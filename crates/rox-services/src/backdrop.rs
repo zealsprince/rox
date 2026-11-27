@@ -30,12 +30,15 @@ use crate::radio_art::{self, StationArt};
 use crate::thumbs::Thumbs;
 
 /// The backdrop shader's element, built by the app, which owns the shader
-/// machinery. None paints the bake bare.
-type ShadeFn = dyn Fn(&Window, &App) -> Option<AnyElement> + Send + Sync;
+/// machinery. None paints the bake bare. It takes the app mutably because a
+/// renderer backdrop makes its per-window view there.
+type ShadeFn = dyn Fn(&mut Window, &mut App) -> Option<AnyElement> + Send + Sync;
 
 static SHADE: RwLock<Option<Arc<ShadeFn>>> = RwLock::new(None);
 
-pub fn set_shade(shade: impl Fn(&Window, &App) -> Option<AnyElement> + Send + Sync + 'static) {
+pub fn set_shade(
+    shade: impl Fn(&mut Window, &mut App) -> Option<AnyElement> + Send + Sync + 'static,
+) {
     *SHADE.write().unwrap() = Some(Arc::new(shade));
 }
 
@@ -511,7 +514,7 @@ impl WindowBackdrop {
         &mut self,
         art: &Entity<NowPlayingArt>,
         window: &mut Window,
-        cx: &App,
+        cx: &mut App,
     ) -> Option<AnyElement> {
         // The switch gates the paint, not the bake, so flipping it mid-track
         // cross-fades right away.

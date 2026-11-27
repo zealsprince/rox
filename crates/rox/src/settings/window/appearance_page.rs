@@ -1,11 +1,14 @@
 //! The Appearance settings page: theme, language, window chrome, transparency
-//! (ADR 10), the frame, fonts, the Milkdrop backdrop and the palette editor.
+//! (ADR 10), the frame, fonts, the Milkdrop and renderer backdrops and the
+//! palette editor.
 //!
 //! The editor works on a copy of the user palette and locks while song theming
 //! drives the colors. Palettes import and export as the settings map's
 //! role-to-hex JSON.
 
 use super::*;
+use crate::canvas::{target, target_settings};
+use crate::enable_card::EnableCard;
 
 impl SettingsWindow {
     /// Clearing the hex field resets the role to its default.
@@ -350,6 +353,90 @@ impl SettingsWindow {
         })
         .detach();
         cx.notify();
+    }
+
+    /// One edit of the renderer backdrop, written now.
+    fn backdrop_renderer_edit(
+        &mut self,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut settings::BackdropRendererConfig),
+    ) {
+        let mut config = crate::backdrop_renderer::config();
+        edit(&mut config);
+        crate::backdrop_renderer::write(config, cx);
+        cx.notify();
+    }
+
+    /// Live into the cache, the file written once a drag rests. The write
+    /// takes the cache as it is then, so a switch flipped meanwhile stays.
+    fn backdrop_renderer_soon(
+        &mut self,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut settings::BackdropRendererConfig),
+    ) {
+        let mut config = crate::backdrop_renderer::config();
+        edit(&mut config);
+        crate::backdrop_renderer::note(config, cx);
+
+        self.backdrop_renderer_persist_gen += 1;
+        let generation = self.backdrop_renderer_persist_gen;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(200))
+                .await;
+            let latest = this
+                .update(cx, |this, _| this.backdrop_renderer_persist_gen)
+                .unwrap_or(generation);
+            if latest == generation {
+                let config = crate::backdrop_renderer::config();
+                Settings::update(move |s| crate::backdrop_renderer::persist(s, config));
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn set_backdrop_renderer_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.backdrop_renderer_edit(cx, |config| config.enabled = on);
+    }
+
+    /// A renderer that isn't switched on raises its enable card over this
+    /// window, the one the pick was made in, and only the card's Switch On
+    /// approves it.
+    fn pick_backdrop_renderer(&mut self, owner: String, cx: &mut Context<Self>) {
+        let card = crate::backdrop_renderer::needs_card(&owner);
+        self.backdrop_renderer_edit(cx, |config| {
+            crate::backdrop_renderer::choose(config, owner);
+        });
+        if card {
+            self.ask_backdrop_renderer_card(cx);
+        }
+    }
+
+    fn ask_backdrop_renderer_card(&mut self, cx: &mut Context<Self>) {
+        let config = crate::backdrop_renderer::config();
+        let Some(card) = config.renderer().and_then(EnableCard::for_renderer) else {
+            return;
+        };
+
+        self.pending = Some(Pending::EnablePlugin(Box::new(card)));
+        cx.notify();
+    }
+
+    fn fix_backdrop_renderer(
+        &mut self,
+        fix: target::Fix,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match fix {
+            target::Fix::SwitchOn => self.ask_backdrop_renderer_card(cx),
+            target::Fix::Settings => self.open_page(Page::Renderers, window, cx),
+            target::Fix::StartAgain => {
+                crate::backdrop_renderer::start_again(cx);
+                cx.notify();
+            }
+        }
     }
 
     fn scalars_edited(&mut self, cx: &mut Context<Self>) {
@@ -906,6 +993,7 @@ impl SettingsWindow {
                 },
             ))
             .section(self.backdrop_visual_section(q, cx))
+            .section(self.backdrop_renderer_section(q, cx))
             .section(Section::new(
                 q,
                 icons::SQUARE_DASHED,
@@ -1319,6 +1407,197 @@ impl SettingsWindow {
                     }),
                     None => rows,
                 }
+            },
+        )
+    }
+
+    /// After the Milkdrop backdrop, the other live backdrop. The picker and
+    /// its empty and not-installed states are the Renderer panel's, and the
+    /// renderer's own settings follow as rows, kept with the backdrop.
+    fn backdrop_renderer_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
+        let config = crate::backdrop_renderer::config();
+        let installed = rox_services::renderers::all();
+
+        // A saved renderer this machine doesn't have stays picked, by its id.
+        let mut choices: Vec<(String, SharedString)> = target::renderer_choices(&installed)
+            .into_iter()
+            .map(|choice| (choice.owner.clone(), choice.shown()))
+            .collect();
+        let owner = config.owner.clone();
+        if !choices.iter().any(|(listed, _)| *listed == owner) {
+            let shown = match target::renderer_id(&owner) {
+                Some(id) => rox_i18n::t!("canvas-target-not-installed", id = id),
+                None => rox_i18n::t!("canvas-target-renderer-none"),
+            };
+            choices.insert(0, (owner.clone(), shown));
+        }
+
+        // Before any window runs a session, the gate says what one would
+        // meet, so a renderer switched off reads as that straight away.
+        let status = config.renderer().map(|id| {
+            crate::backdrop_renderer::status(cx).unwrap_or_else(|| {
+                match rox_services::renderers::refusal(id) {
+                    Some(refused) => target::Status::Stopped(Some(refused)),
+                    None => target::Status::Starting(None),
+                }
+            })
+        });
+        let status_row = status.map(|status| {
+            let fix = target::status_fix(&status)
+                .map(|fix| target::fix_button(fix, Self::fix_backdrop_renderer, cx));
+            // One line: a wrapped button would spill over the row below.
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(tokens::SPACE_SM)
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .text_color(palette::text_muted())
+                        .child(target::status_words(&status)),
+                )
+                .children(fix.map(|fix| div().flex_shrink_0().child(fix)))
+        });
+
+        let declared = config
+            .renderer()
+            .and_then(|id| installed.iter().find(|renderer| renderer.id == id))
+            .map(|renderer| renderer.settings.clone())
+            .unwrap_or_default();
+        let scrubs = &self.backdrop_renderer_scrubs;
+        let mut scrub = |key: &str| {
+            scrubs
+                .borrow_mut()
+                .entry(key.to_string())
+                .or_default()
+                .clone()
+        };
+        let setting_rows = target_settings::setting_rows(
+            &declared,
+            &config.settings,
+            &mut scrub,
+            &self.value_edit,
+            |this: &mut Self, key: &str, value: serde_json::Value, cx: &mut Context<Self>| {
+                this.backdrop_renderer_soon(cx, |config| {
+                    config.settings = target_settings::with(&config.settings, key, value);
+                });
+            },
+            cx,
+        );
+
+        Section::new(
+            q,
+            icons::MONITOR_PLAY,
+            rox_i18n::t!("settings-appearance-section-renderer"),
+            None,
+            move |mut rows| {
+                rows = rows.keyed(
+                    "settings-appearance-renderer-enabled",
+                    &["renderer", "visual", "background", "program", "backdrop"],
+                    panel::toggle(config.enabled, Self::set_backdrop_renderer_enabled, cx),
+                );
+                if !config.enabled {
+                    return rows;
+                }
+
+                if installed.is_empty() {
+                    return rows.custom(&["renderer", "install", "program"], || {
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(tokens::SPACE_SM)
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(palette::text_muted())
+                                    .child(rox_i18n::t!("canvas-target-panel-none")),
+                            )
+                            .child(target::fix_button(
+                                target::Fix::Settings,
+                                Self::fix_backdrop_renderer,
+                                cx,
+                            ))
+                            .into_any_element()
+                    });
+                }
+
+                rows = rows
+                    .keyed(
+                        "settings-appearance-renderer-renderer",
+                        &["renderer", "program", "draw", "pick"],
+                        panel::picker(
+                            "backdrop-renderer",
+                            owner,
+                            choices,
+                            false,
+                            Self::pick_backdrop_renderer,
+                            cx,
+                        ),
+                    )
+                    .when_some(status_row, |rows, status| {
+                        rows.keyed(
+                            "canvas-target-status",
+                            &["renderer", "running", "stopped", "switch on", "start again"],
+                            status,
+                        )
+                    })
+                    .keyed(
+                        "canvas-target-scale",
+                        &["renderer", "resolution", "performance", "cost", "percent"],
+                        panel::choices_shared(
+                            &target_settings::scale_choices(),
+                            config.scale,
+                            |this: &mut Self, scale, cx| {
+                                this.backdrop_renderer_edit(cx, |config| config.scale = scale)
+                            },
+                            cx,
+                        ),
+                    )
+                    .keyed(
+                        "settings-appearance-renderer-strength",
+                        &["renderer", "opacity", "blend", "intensity"],
+                        settings_ui::slider_edit(
+                            &self.backdrop_renderer_strength_scrub,
+                            &self.value_edit,
+                            config.strength,
+                            |this: &mut Self, value, cx| {
+                                this.backdrop_renderer_soon(cx, |config| config.strength = value)
+                            },
+                            cx,
+                        ),
+                    )
+                    .keyed(
+                        "canvas-target-rests",
+                        &["renderer", "pause", "music", "stop", "idle"],
+                        panel::toggle(
+                            config.rests,
+                            |this: &mut Self, on, cx| {
+                                this.backdrop_renderer_edit(cx, |config| config.rests = on)
+                            },
+                            cx,
+                        ),
+                    )
+                    .keyed(
+                        "settings-appearance-renderer-all-windows",
+                        &["renderer", "child windows", "settings", "everywhere"],
+                        panel::toggle(
+                            config.all_windows,
+                            |this: &mut Self, on, cx| {
+                                this.backdrop_renderer_edit(cx, |config| config.all_windows = on)
+                            },
+                            cx,
+                        ),
+                    );
+
+                setting_rows.into_iter().fold(rows, |rows, row| {
+                    let title = row.title.clone();
+                    rows.row_dyn(&[title.as_ref()], row.title, None, row.control)
+                })
             },
         )
     }

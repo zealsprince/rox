@@ -6,6 +6,7 @@
 
 mod asset_import;
 mod autoeq_window;
+mod backdrop_renderer;
 mod backdrop_visual;
 mod bake;
 mod bake_dialog;

@@ -314,6 +314,11 @@ struct SettingsWindow {
     backdrop_visual_sensitivity_scrub: ScrubState,
     backdrop_visual_fade_scrub: ScrubState,
     backdrop_visual_persist_gen: u64,
+    /// The renderer backdrop's strength, and its renderer's number strips
+    /// by setting key. Its file writes are debounced the same way.
+    backdrop_renderer_strength_scrub: ScrubState,
+    backdrop_renderer_scrubs: std::cell::RefCell<std::collections::HashMap<String, ScrubState>>,
+    backdrop_renderer_persist_gen: u64,
     font_size: f32,
     frame: Frame,
     restore_last_track: bool,
@@ -1109,6 +1114,9 @@ impl SettingsWindow {
             backdrop_visual_sensitivity_scrub: ScrubState::default(),
             backdrop_visual_fade_scrub: ScrubState::default(),
             backdrop_visual_persist_gen: 0,
+            backdrop_renderer_strength_scrub: ScrubState::default(),
+            backdrop_renderer_scrubs: Default::default(),
+            backdrop_renderer_persist_gen: 0,
             font_size: settings.app_font_size,
             frame: appearance_frame,
             restore_last_track: settings.restore_last_track,

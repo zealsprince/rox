@@ -230,8 +230,9 @@ pub struct WorkspaceBundle {
     pub meta: WorkspaceMeta,                      // the card: author, description, ...
     pub post_shader: Option<PostShaderConfig>,
     pub backdrop_shader: Option<PostShaderConfig>,
+    pub backdrop_renderer: Option<BackdropRendererConfig>, // a renderer as the backdrop
     pub appearance: AppearanceBundle,             // opacity, frame, fonts, rating style, ...
-    pub requires: Vec<String>,                    // plugin ids the panels came from
+    pub requires: Vec<String>,                    // plugin ids the panels and the backdrop came from
 }
 ```
 

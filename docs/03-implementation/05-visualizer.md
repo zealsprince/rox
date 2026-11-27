@@ -403,7 +403,9 @@ opt-in because focus is sticky (the dock focuses the active tab, any click on th
 takes it), and a paused track with the visual still cycling under it reads as the pause
 not having taken. The backdrop has the same hold-or-fade switch on the Appearance
 page, fade by default, and parks on whether any window's player is playing rather than on
-focus, which it hasn't got.
+focus, which it hasn't got. A renderer can draw the backdrop too, under its own section
+of the Appearance page, over this one and under the backdrop shader
+([11-renderers.md](11-renderers.md#the-backdrop)).
 
 **Presets on disk.** `settings::milkdrop_dir()` is `data_dir()/milkdrop`, with
 `presets/` and `textures/` under it, plus any extra roots from the config. Nothing

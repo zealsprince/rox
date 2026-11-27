@@ -444,17 +444,33 @@ fn heavy_line(bundle: &WorkspaceBundle) -> Option<SharedString> {
 /// Informational: the look applies either way, and its plugin panels restore
 /// with their rows hidden until the plugin runs again.
 fn requires_line(bundle: &WorkspaceBundle) -> Vec<SharedString> {
+    let (requires, renderers) = required(bundle);
+
+    requires_lines(
+        &requires,
+        &renderers,
+        &|id| rox_services::plugins::is_running(id),
+        &renderer_ready,
+    )
+}
+
+/// What a look says it requires, and which of those are renderers. A
+/// backdrop's renderer counts even when the file's `requires` leaves it
+/// out, as a hand-written look can.
+fn required(bundle: &WorkspaceBundle) -> (Vec<String>, BTreeSet<String>) {
     let mut renderers = BTreeSet::new();
     for layout in &bundle.layouts {
         crate::canvas::target::named_renderers(&layout.dump, &mut renderers);
     }
 
-    requires_lines(
-        &bundle.requires,
-        &renderers,
-        &|id| rox_services::plugins::is_running(id),
-        &renderer_ready,
-    )
+    let mut requires = bundle.requires.clone();
+    if let Some(id) = bundle.backdrop_renderer_id() {
+        renderers.insert(id.to_string());
+        if !requires.iter().any(|named| named == id) {
+            requires.push(id.to_string());
+        }
+    }
+    (requires, renderers)
 }
 
 /// Whether renderer `id` would run here once a render target shows it. One
@@ -1417,6 +1433,7 @@ fn reload_live(file: &Path, seen: &mut LiveSeen, cx: &mut App) {
     show_look(&look.bundle, cx);
     settings::note_shader_pool(look.bundle.shaders.clone());
     settings::note_backdrop_shader(look.bundle.backdrop_shader.clone());
+    settings::note_backdrop_renderer(look.bundle.backdrop_renderer.clone());
     crate::workspace::reload_live_look_in_front(&look, dock_moved, cx);
 }
 
@@ -1836,6 +1853,60 @@ mod tests {
         crate::canvas::target::named_renderers(&bundle.layouts[0].dump, &mut renderers);
         assert!(renderers.is_empty(), "{renderers:?}");
         assert_eq!(weight.cost.targets, 1);
+    }
+
+    #[test]
+    fn a_look_whose_backdrop_names_a_renderer_lists_it_on_the_apply_card() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        // Hand-written, so its own `requires` doesn't name the renderer.
+        let bundle: WorkspaceBundle = serde_json::from_value(serde_json::json!({
+            "version": WORKSPACE_VERSION,
+            "name": "Ember Night",
+            "backdrop_renderer": { "enabled": true, "owner": "plugin:ember" },
+            "appearance": {},
+        }))
+        .unwrap();
+
+        let (requires, renderers) = required(&bundle);
+        assert_eq!(requires, ["ember"]);
+        assert!(renderers.contains("ember"));
+
+        let missing = requires_lines(&requires, &renderers, &|_| true, &|_| false);
+        assert_eq!(
+            missing,
+            [rox_i18n::t!(
+                "workspace-requires-missing-renderers",
+                count = 1u64,
+                renderers = "ember"
+            )]
+        );
+        let ready = requires_lines(&requires, &renderers, &|_| false, &|_| true);
+        assert!(ready.is_empty(), "{ready:?}");
+
+        // Switched off in the look, it asks for nothing.
+        let mut off = bundle.clone();
+        if let Some(config) = off.backdrop_renderer.as_mut() {
+            config.enabled = false;
+        }
+        assert!(required(&off).0.is_empty());
+    }
+
+    #[test]
+    fn every_shipped_workspace_reads_and_writes_back_without_a_backdrop_renderer() {
+        for (stem, bytes) in assets::shipped_workspaces() {
+            let bundle: WorkspaceBundle =
+                serde_json::from_slice(&bytes).unwrap_or_else(|err| panic!("{stem}: {err}"));
+            assert!(bundle.backdrop_renderer.is_none(), "{stem}");
+
+            let once = serde_json::to_string_pretty(&bundle).unwrap();
+            assert!(!once.contains("backdrop_renderer"), "{stem}");
+            let again: WorkspaceBundle = serde_json::from_str(&once).unwrap();
+            assert_eq!(
+                serde_json::to_string_pretty(&again).unwrap(),
+                once,
+                "{stem}"
+            );
+        }
     }
 
     /// Aero is the look the harness may apply, so it holds no panel that

@@ -1803,6 +1803,28 @@ pub fn note_backdrop_shader(config: Option<PostShaderConfig>) {
     *BACKDROP_SHADER.write().unwrap() = config;
 }
 
+/// Cached like the backdrop shader: every window's backdrop reads it per
+/// frame.
+static BACKDROP_RENDERER: LazyLock<RwLock<Option<BackdropRendererConfig>>> = LazyLock::new(|| {
+    RwLock::new(
+        Settings::load()
+            .look
+            .bundle
+            .backdrop_renderer
+            .map(BackdropRendererConfig::clamped),
+    )
+});
+
+/// None for no renderer backdrop.
+pub fn backdrop_renderer() -> Option<BackdropRendererConfig> {
+    BACKDROP_RENDERER.read().unwrap().clone()
+}
+
+/// Cache only, like [`note_backdrop_shader`].
+pub fn note_backdrop_renderer(config: Option<BackdropRendererConfig>) {
+    *BACKDROP_RENDERER.write().unwrap() = config.map(BackdropRendererConfig::clamped);
+}
+
 /// The switch alone, without cloning the source for one bool.
 pub fn backdrop_shader_on() -> bool {
     BACKDROP_SHADER
@@ -2828,6 +2850,10 @@ pub struct WorkspaceBundle {
     /// backdrop.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backdrop_shader: Option<PostShaderConfig>,
+    /// A renderer drawing the backdrop, over the cover and under the
+    /// backdrop shader. None means none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backdrop_renderer: Option<BackdropRendererConfig>,
     /// The appearance knobs.
     pub appearance: AppearanceBundle,
     /// The ids of the plugins whose panels the layouts and panel presets
@@ -2857,6 +2883,7 @@ impl Default for WorkspaceBundle {
             meta: WorkspaceMeta::default(),
             post_shader: None,
             backdrop_shader: None,
+            backdrop_renderer: None,
             appearance: AppearanceBundle::default(),
             requires: Vec::new(),
         }
@@ -3086,6 +3113,82 @@ impl Default for MilkdropLook {
             flip_horizontal: false,
             flip_vertical: false,
         }
+    }
+}
+
+/// The render scales a renderer backdrop offers, in percent: a render
+/// target's.
+pub const BACKDROP_RENDERER_SCALES: [u32; 5] = [50, 75, 100, 150, 200];
+
+/// Half the window's pixels, as the Milkdrop backdrop starts: it draws the
+/// whole time it shows, mostly under panels.
+pub const BACKDROP_RENDERER_SCALE: u32 = 50;
+
+/// A renderer drawing the backdrop (ADR 37): one session per window that
+/// shows it, at the window's size times the render scale. Naming one
+/// switches nothing on: it runs only once its own switch and approval say
+/// so.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct BackdropRendererConfig {
+    /// Whether it draws at all.
+    pub enabled: bool,
+    /// The renderer, as `plugin:<id>`. Empty with none picked.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub owner: String,
+    /// Its pixels as a percent of the window's: 50, 75, 100, 150 or 200.
+    pub scale: u32,
+    /// The picture over the cover, 0 to 1.
+    pub strength: f32,
+    /// Pause it while the music is paused or stopped.
+    pub rests: bool,
+    /// Child windows draw it too, each with a session of its own.
+    pub all_windows: bool,
+    /// The renderer's settings by key, as its manifest declares them.
+    #[schemars(with = "Option<BTreeMap<String, serde_json::Value>>")]
+    #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    pub settings: serde_json::Value,
+    /// The settings of each renderer it drew with before, by id, so picking
+    /// one again finds them.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub aside: BTreeMap<String, serde_json::Value>,
+}
+
+impl Default for BackdropRendererConfig {
+    fn default() -> Self {
+        BackdropRendererConfig {
+            enabled: false,
+            owner: String::new(),
+            scale: BACKDROP_RENDERER_SCALE,
+            strength: 1.0,
+            rests: false,
+            all_windows: false,
+            settings: serde_json::Value::Null,
+            aside: BTreeMap::new(),
+        }
+    }
+}
+
+impl BackdropRendererConfig {
+    /// The renderer `owner` names, if it names one.
+    pub fn renderer(&self) -> Option<&str> {
+        self.owner
+            .strip_prefix(PLUGIN_OWNER)
+            .filter(|id| !id.is_empty())
+    }
+
+    /// Hand-edited numbers pulled into range: the scale sizes a mapping and
+    /// the strength is an alpha.
+    pub fn clamped(mut self) -> BackdropRendererConfig {
+        if !BACKDROP_RENDERER_SCALES.contains(&self.scale) {
+            self.scale = BACKDROP_RENDERER_SCALE;
+        }
+        self.strength = if self.strength.is_finite() {
+            self.strength.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        self
     }
 }
 
@@ -3351,8 +3454,20 @@ impl WorkspaceBundle {
         for preset in &self.panel_presets {
             collect_owners(&preset.panel, &mut ids);
         }
+        if let Some(id) = self.backdrop_renderer_id() {
+            ids.insert(id.to_string());
+        }
 
         ids.into_iter().collect()
+    }
+
+    /// The renderer the backdrop draws with, when it's switched on and
+    /// names one.
+    pub fn backdrop_renderer_id(&self) -> Option<&str> {
+        self.backdrop_renderer
+            .as_ref()
+            .filter(|config| config.enabled)
+            .and_then(BackdropRendererConfig::renderer)
     }
 
     /// Pull path-only shaders' files inline so they travel. Best effort: an
@@ -5145,6 +5260,126 @@ mod tests {
         };
 
         assert_eq!(bundle.required_plugins(), ["bars", "waves"]);
+    }
+
+    #[test]
+    fn a_backdrop_renderer_is_required_while_it_draws() {
+        let mut bundle = WorkspaceBundle {
+            backdrop_renderer: Some(BackdropRendererConfig {
+                enabled: true,
+                owner: "plugin:ember".into(),
+                ..BackdropRendererConfig::default()
+            }),
+            ..WorkspaceBundle::default()
+        };
+        assert_eq!(bundle.required_plugins(), ["ember"]);
+        assert_eq!(bundle.backdrop_renderer_id(), Some("ember"));
+
+        // Switched off, or naming nothing, it runs nothing anywhere.
+        if let Some(config) = bundle.backdrop_renderer.as_mut() {
+            config.enabled = false;
+        }
+        assert!(bundle.required_plugins().is_empty());
+        if let Some(config) = bundle.backdrop_renderer.as_mut() {
+            config.enabled = true;
+            config.owner = "plugin:".into();
+        }
+        assert!(bundle.required_plugins().is_empty());
+    }
+
+    #[test]
+    fn a_workspace_without_a_backdrop_renderer_writes_back_as_it_was() {
+        let written = serde_json::json!({
+            "version": WORKSPACE_VERSION,
+            "name": "Plain",
+            "backdrop_shader": { "enabled": true, "source": "// wash" },
+            "appearance": { "surface_opacity": 0.8 },
+        });
+        let bundle: WorkspaceBundle = serde_json::from_value(written).unwrap();
+        assert!(bundle.backdrop_renderer.is_none());
+
+        let once = serde_json::to_string_pretty(&bundle).unwrap();
+        assert!(!once.contains("backdrop_renderer"), "{once}");
+        let again: WorkspaceBundle = serde_json::from_str(&once).unwrap();
+        assert_eq!(serde_json::to_string_pretty(&again).unwrap(), once);
+    }
+
+    #[test]
+    fn a_look_names_its_backdrop_renderer_in_a_few_keys() {
+        let written = serde_json::json!({
+            "version": WORKSPACE_VERSION,
+            "name": "Ember Night",
+            "backdrop_renderer": {
+                "enabled": true,
+                "owner": "plugin:ember",
+                "settings": { "look": "coals" },
+            },
+            "appearance": {},
+        });
+        let bundle: WorkspaceBundle = serde_json::from_value(written).unwrap();
+        let config = bundle.backdrop_renderer.clone().unwrap();
+
+        assert_eq!(config.renderer(), Some("ember"));
+        assert_eq!(config.scale, BACKDROP_RENDERER_SCALE);
+        assert_eq!(config.strength, 1.0);
+        assert!(!config.rests && !config.all_windows);
+        assert_eq!(config.settings, serde_json::json!({ "look": "coals" }));
+
+        // What it doesn't hold isn't written, so the block stays the one
+        // its author wrote, defaults aside.
+        let saved = serde_json::to_value(&bundle).unwrap();
+        let block = saved["backdrop_renderer"].as_object().unwrap();
+        assert!(!block.contains_key("aside"));
+        let back: WorkspaceBundle = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(back.backdrop_renderer, bundle.backdrop_renderer);
+
+        // A scale a hand edit got wrong, and a strength past the range, read
+        // as what a session can be made with.
+        let odd = BackdropRendererConfig {
+            scale: 33,
+            strength: f32::NAN,
+            ..config
+        }
+        .clamped();
+        assert_eq!(odd.scale, BACKDROP_RENDERER_SCALE);
+        assert_eq!(odd.strength, 1.0);
+    }
+
+    #[test]
+    fn applying_a_look_with_a_backdrop_renderer_switches_nothing_on() {
+        let mut s = Settings::default();
+        s.accounts.plugins = vec![PluginRecord {
+            id: "ember".into(),
+            enabled: false,
+            hash: "old".into(),
+            ..PluginRecord::default()
+        }];
+        let before = serde_json::to_value(&s.accounts.plugins).unwrap();
+
+        let bundle = WorkspaceBundle {
+            backdrop_renderer: Some(BackdropRendererConfig {
+                enabled: true,
+                owner: "plugin:ember".into(),
+                ..BackdropRendererConfig::default()
+            }),
+            ..WorkspaceBundle::default()
+        };
+        bundle.apply_to(&mut s);
+
+        assert_eq!(serde_json::to_value(&s.accounts.plugins).unwrap(), before);
+        assert!(!settings_approves("ember", &s));
+        assert_eq!(
+            s.look.bundle.backdrop_renderer_id(),
+            Some("ember"),
+            "it's named, and only named"
+        );
+    }
+
+    fn settings_approves(id: &str, s: &Settings) -> bool {
+        s.accounts
+            .plugins
+            .iter()
+            .any(|record| record.id == id && record.enabled)
     }
 
     #[test]

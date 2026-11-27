@@ -103,6 +103,17 @@
         }
       ]
     },
+    "backdrop_renderer": {
+      "description": "A renderer drawing the backdrop, over the cover and under the\nbackdrop shader. None means none.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BackdropRendererConfig"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "appearance": {
       "description": "The appearance knobs.",
       "$ref": "#/$defs/AppearanceBundle",
@@ -723,6 +734,57 @@
           "additionalProperties": false
         }
       ]
+    },
+    "BackdropRendererConfig": {
+      "description": "A renderer drawing the backdrop (ADR 37): one session per window that\nshows it, at the window's size times the render scale. Naming one\nswitches nothing on: it runs only once its own switch and approval say\nso.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Whether it draws at all.",
+          "type": "boolean",
+          "default": false
+        },
+        "owner": {
+          "description": "The renderer, as `plugin:<id>`. Empty with none picked.",
+          "type": "string"
+        },
+        "scale": {
+          "description": "Its pixels as a percent of the window's: 50, 75, 100, 150 or 200.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 50
+        },
+        "strength": {
+          "description": "The picture over the cover, 0 to 1.",
+          "type": "number",
+          "format": "float",
+          "default": 1.0
+        },
+        "rests": {
+          "description": "Pause it while the music is paused or stopped.",
+          "type": "boolean",
+          "default": false
+        },
+        "all_windows": {
+          "description": "Child windows draw it too, each with a session of its own.",
+          "type": "boolean",
+          "default": false
+        },
+        "settings": {
+          "description": "The renderer's settings by key, as its manifest declares them.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "aside": {
+          "description": "The settings of each renderer it drew with before, by id, so picking\none again finds them.",
+          "type": "object",
+          "additionalProperties": true
+        }
+      }
     },
     "AppearanceBundle": {
       "description": "The appearance knobs a workspace carries. The theme pick and font size\nstay out: they're the user's own choices.",

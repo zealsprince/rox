@@ -763,7 +763,7 @@ impl RendererPanel {
 
 /// The cover a session should hold now. None between two tracks, where the
 /// old cover holds, as a canvas target's does.
-fn playing_cover(state: &AppState, cx: &App) -> Option<CoverAsk> {
+pub(crate) fn playing_cover(state: &AppState, cx: &App) -> Option<CoverAsk> {
     let player = state.player.read(cx);
     let now = player.now_playing();
     if now.is_none() && player.is_active() && !player.queue_ended() {

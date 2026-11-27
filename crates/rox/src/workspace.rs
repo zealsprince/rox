@@ -532,15 +532,16 @@ pub(crate) fn write_backdrop_shader(config: PostShaderConfig, cx: &mut App) {
 /// service can't tell a workspace from a settings window.
 pub(crate) fn install_backdrop_shade() {
     rox_services::backdrop::set_shade(|window, cx| {
-        // The Milkdrop visual goes first, straight over the art wash, so a
-        // backdrop shader painted after it reads the composite the way it
-        // reads the bare wash today.
+        // The Milkdrop visual goes first, straight over the art wash, then a
+        // renderer's picture, so a backdrop shader painted after both reads
+        // the composite the way it reads the bare wash.
         let visual = crate::backdrop_visual::layer(window, backdrop_allowed(window, cx));
+        let renderer = crate::backdrop_renderer::layer(window, cx);
         let shader = settings::backdrop_shader()
             .filter(|config| config.enabled)
             .filter(|config| config.all_windows || workspace_window(window, cx))
             .and_then(|_| backdrop_shader_layer());
-        if visual.is_none() && shader.is_none() {
+        if visual.is_none() && renderer.is_none() && shader.is_none() {
             return None;
         }
         Some(
@@ -548,6 +549,7 @@ pub(crate) fn install_backdrop_shade() {
                 .absolute()
                 .inset_0()
                 .children(visual)
+                .children(renderer)
                 .children(shader)
                 .into_any_element(),
         )
@@ -5226,6 +5228,8 @@ impl Workspace {
         // The backdrop shader is inside the bundle apply_look already
         // wrote, so only the cache needs the news.
         settings::note_backdrop_shader(bundle.backdrop_shader.clone());
+        // A renderer it names runs only if it's already switched on here.
+        settings::note_backdrop_renderer(bundle.backdrop_renderer.clone());
         // A shader that came in with the look gets the keep-or-revert window
         // a risky apply from the settings page does, but only where nothing
         // said it was coming: the confirms name the shader and the hotkey

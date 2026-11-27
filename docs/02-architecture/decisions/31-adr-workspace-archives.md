@@ -97,3 +97,16 @@ or export it. An archive's table entry for an `mp4`, `webm` or `glb` file gets w
 entry for any kind rox doesn't read gets. A renderer that plays a clip brings its own
 file or is pointed at one by the user ([ADR 37](37-adr-render-targets.md)).
 Export size, the cost above, now comes from images and fonts alone.
+
+**Amended 2026-11-27: screenshots.** Andrew's product call. A workspace's card can name
+pictures of the look in `meta.previews`, each a file under `previews/` in the archive, in
+the shape a package's use ([ADR 32](32-adr-plugin-packages.md)'s amendment). The asset
+table doesn't list them, since nothing in the look uses them, and they are never
+extracted: rox reads one into memory under the archive's limits and [ADR
+35](35-adr-package-security.md)'s preview rules. A reader that doesn't know the key
+ignores it and the files beside it, so the format stays at version 2. rox makes them as
+well as reads them: Export offers to capture the front window as it is, in the current
+theme or in both, where the platform can read a window back. An export with pictures is
+packed fresh rather than copied, so it's the one export that differs from the saved
+file. Applying a look leaves its pictures in the file they came in; the live look has no
+folder for them.

@@ -27,6 +27,7 @@ use rox_core::settings::{
 use rox_design::assets;
 use rox_design::palette::{self, Palette};
 use rox_design::tokens;
+use rox_package::preview::{self, Preview};
 use rox_panel_api::panel::shader;
 
 /// Building the list costs a directory read and nothing more.
@@ -425,6 +426,8 @@ pub struct ApplyCard {
     pub heavy: Option<SharedString>,
     /// A line for each weight count the heaviest layout is over.
     pub weight: Vec<SharedString>,
+    /// The look's own screenshots, or a shipped one's light and dark.
+    pub previews: Option<crate::previews::Set>,
 }
 
 fn heavy_line(bundle: &WorkspaceBundle) -> Option<SharedString> {
@@ -537,6 +540,7 @@ impl ApplyCard {
                 requires: Vec::new(),
                 heavy: None,
                 weight: Vec::new(),
+                previews: None,
             },
         }
     }
@@ -564,6 +568,7 @@ impl ApplyCard {
             requires: requires_line(bundle),
             heavy: heavy_line(bundle),
             weight: crate::canvas::cost::warnings(&crate::canvas::cost::heaviest(bundle)),
+            previews: crate::previews::Set::of_workspace(&bundle.name),
         }
     }
 
@@ -682,8 +687,12 @@ struct Files<'a> {
     drained: Drained,
     /// A folder holding them by file name.
     dir: Option<&'a Path>,
-    /// Archives holding them under any name.
+    /// Archives holding them under any name, and the card's pictures under
+    /// theirs.
     archives: Vec<PathBuf>,
+    /// Pictures taken for this write, which stand in for any the archives
+    /// hold under the same name.
+    previews: Vec<(Preview, Vec<u8>)>,
 }
 
 /// Write `bundle` to `path` as an archive. A bundle still carrying version
@@ -697,6 +706,13 @@ fn pack_in(path: &Path, bundle: &WorkspaceBundle, mut files: Files) -> Result<()
     }
     note_own_write(path);
 
+    // The pictures are staged whatever else happens: they come from an
+    // archive or from memory, never from a folder of the live look.
+    let pictures = suffixed(path, ".previews");
+    let _ = std::fs::remove_dir_all(&pictures);
+    let staged = stage_previews(&pictures, &mut bundle, &files);
+    let previews_from = staged.then_some(pictures.as_path());
+
     // The common save: every file already sits in one folder. With an empty
     // table the folder is never read.
     let direct = files.drained.is_empty()
@@ -704,16 +720,66 @@ fn pack_in(path: &Path, bundle: &WorkspaceBundle, mut files: Files) -> Result<()
             .assets
             .iter()
             .all(|asset| files.dir.is_some_and(|from| holds(from, asset)));
-    if direct {
-        return roxw::write(path, &bundle, files.dir.unwrap_or(path));
-    }
-
-    let staging = suffixed(path, ".files");
-    let result =
-        gather(&staging, &bundle, &files).and_then(|()| roxw::write(path, &bundle, &staging));
-    let _ = std::fs::remove_dir_all(&staging);
+    let result = match direct {
+        true => roxw::write_with(path, &bundle, files.dir.unwrap_or(path), previews_from),
+        false => {
+            let staging = suffixed(path, ".files");
+            let result = gather(&staging, &bundle, &files)
+                .and_then(|()| roxw::write_with(path, &bundle, &staging, previews_from));
+            let _ = std::fs::remove_dir_all(&staging);
+            result
+        }
+    };
+    let _ = std::fs::remove_dir_all(&pictures);
 
     result
+}
+
+/// The card's pictures into `staging/previews/`, each from the ones taken
+/// for this write or else from an archive, under the preview rules. One
+/// that can't be found or fails a rule leaves the card, with a line in the
+/// log, so a bad picture in someone's file never fails their import.
+/// Answers whether any were staged.
+fn stage_previews(staging: &Path, bundle: &mut WorkspaceBundle, files: &Files) -> bool {
+    let declared = preview::usable(&bundle.meta.previews);
+    if declared.is_empty() {
+        bundle.meta.previews.clear();
+        return false;
+    }
+
+    let folder = staging.join(preview::DIR.trim_end_matches('/'));
+    if let Err(e) = rox_package::fresh::dir(staging).and_then(|()| std::fs::create_dir(&folder)) {
+        log::warn!("workspace: staging previews: {e}");
+        bundle.meta.previews.clear();
+        return false;
+    }
+
+    let mut kept = Vec::new();
+    for picture in declared {
+        let taken = files
+            .previews
+            .iter()
+            .find(|(held, _)| held.file == picture.file)
+            .map(|(_, bytes)| preview::check(&picture.file, bytes).map(|_| bytes.clone()));
+        let bytes = taken.unwrap_or_else(|| {
+            files
+                .archives
+                .iter()
+                .find_map(|archive| roxw::read_preview(archive, &picture).ok())
+                .ok_or_else(|| format!("{} isn't in the file it came from", picture.file))
+        });
+
+        let written = bytes.and_then(|bytes| {
+            std::fs::write(staging.join(&picture.file), bytes).map_err(|e| e.to_string())
+        });
+        match written {
+            Ok(()) => kept.push(picture),
+            Err(e) => log::warn!("workspace {:?}: leaving a preview out: {e}", bundle.name),
+        }
+    }
+
+    bundle.meta.previews = kept;
+    !bundle.meta.previews.is_empty()
 }
 
 /// Each table file into `staging`, from the first source holding its bytes.
@@ -912,8 +978,51 @@ fn shipped_asset(stem: &str, asset: &Asset) -> Result<Cow<'static, [u8]>, String
 
 /// A saved workspace's archive copied out byte for byte, a shipped one packed
 /// from the files it embeds. Returns the size written.
-pub(crate) fn export_to(name: &str, origin: &Origin, to: &Path) -> Result<u64, String> {
+///
+/// With `pictures`, the card's previews are replaced by them and the file
+/// is packed fresh, the way an import packs one, with every other file
+/// checked against its table on the way.
+pub(crate) fn export_to(
+    name: &str,
+    origin: &Origin,
+    to: &Path,
+    pictures: Vec<(Preview, Vec<u8>)>,
+) -> Result<u64, String> {
     let fail = |e: std::io::Error| format!("{}: {e}", to.display());
+
+    if !pictures.is_empty() {
+        let (mut bundle, origin) =
+            resolve_with_origin(name).ok_or_else(|| format!("{name} isn't a workspace"))?;
+        bundle.meta.previews = pictures.iter().map(|(held, _)| held.clone()).collect();
+
+        let staging = suffixed(to, ".assets");
+        let result = match &origin {
+            Origin::Saved(archive) => pack_in(
+                to,
+                &bundle,
+                Files {
+                    archives: vec![archive.clone()],
+                    previews: pictures,
+                    ..Files::default()
+                },
+            ),
+            Origin::Shipped(_) => stage_in(&staging, &bundle, &origin).and_then(|()| {
+                pack_in(
+                    to,
+                    &bundle,
+                    Files {
+                        dir: Some(&staging),
+                        previews: pictures,
+                        ..Files::default()
+                    },
+                )
+            }),
+        };
+        let _ = std::fs::remove_dir_all(&staging);
+        result?;
+
+        return std::fs::metadata(to).map(|meta| meta.len()).map_err(fail);
+    }
 
     match origin {
         Origin::Saved(archive) => {

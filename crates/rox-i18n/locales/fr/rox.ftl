@@ -1528,6 +1528,28 @@ settings-plugins-pack = Empaqueter en .roxp pour le partager
 settings-plugins-packed = Empaqueté dans { $path }
 settings-plugins-install-failed = Impossible d'installer { $file }
 settings-plugins-pack-failed = Impossible d'empaqueter { $name }
+previews-from = Captures d'écran de { $name }
+previews-thumb-tip = Captures d'écran de { $name }. Cliquez pour les agrandir
+previews-window-title = Captures d'écran : { $name }
+previews-count = { $at } sur { $count }
+previews-previous = Précédente
+previews-next = Suivante
+previews-close = Fermer
+previews-failed = Impossible d'afficher cette capture. La console en donne la raison
+previews-packed = Empaqueté dans { $path }, avec { $count ->
+    [one] une capture d'écran
+   *[other] { $count } captures d'écran
+} ({ $size })
+previews-export-title = Exporter « { $name } »
+previews-export-body = Une capture d'écran peut accompagner le fichier, pour voir le thème avant de l'appliquer. Elle montre la fenêtre principale telle qu'elle est maintenant.
+previews-export-capture = Exporter avec une capture
+previews-export-plain = Exporter sans
+previews-export-both = Une par thème
+previews-export-failed = Impossible de faire une capture de la fenêtre
+previews-exported = { $name } exporté avec { $count ->
+    [one] une capture d'écran
+   *[other] { $count } captures d'écran
+}
 settings-plugins-synced = Collections synchronisées
 settings-plugins-synced-none = Rien de synchronisé pour l'instant. Activez la synchronisation d'une collection dans le navigateur de source du plugin
 settings-plugins-sync-now = Synchroniser

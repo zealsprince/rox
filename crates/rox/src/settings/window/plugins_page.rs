@@ -850,9 +850,9 @@ impl SettingsWindow {
                 .await;
 
             let toast = match packed {
-                Ok(()) => Toast::new(
+                Ok(previews) => Toast::new(
                     panel::Tone::Good,
-                    rox_i18n::t!("settings-plugins-packed", path = path.display().to_string()),
+                    crate::previews::packed_line(&path, &previews),
                 ),
                 Err(e) => Toast::new(panel::Tone::Bad, e)
                     .title(rox_i18n::t!("settings-plugins-pack-failed", name = name)),
@@ -1117,6 +1117,11 @@ impl SettingsWindow {
                     .flex_none()
                     .text_color(palette::text_muted()),
             )
+            .children(crate::previews::row_thumb(
+                folder.and_then(crate::previews::Set::of_plugin),
+                &key,
+                cx,
+            ))
             .child(div().min_w_0().truncate().child(match refused {
                 Some((folder, _)) => file_name(&folder.dir),
                 None => self.plugin_name(id),

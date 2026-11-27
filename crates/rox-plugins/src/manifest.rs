@@ -76,6 +76,10 @@ pub struct Meta {
     pub website: String,
     pub version: String,
     pub license: String,
+    /// Screenshots of what it does, each under `previews/` in the folder and
+    /// hashed with it. A list that doesn't read costs only itself.
+    #[serde(deserialize_with = "rox_package::preview::lenient")]
+    pub previews: Vec<rox_package::preview::Preview>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

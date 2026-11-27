@@ -1507,6 +1507,32 @@ settings-plugins-pack = Запакувати в .roxp, щоб поділитис
 settings-plugins-packed = Запаковано в { $path }
 settings-plugins-install-failed = Не вдалося встановити { $file }
 settings-plugins-pack-failed = Не вдалося запакувати { $name }
+previews-from = Знімки екрана від { $name }
+previews-thumb-tip = Знімки екрана від { $name }. Натисніть, щоб збільшити
+previews-window-title = Знімки екрана: { $name }
+previews-count = { $at } з { $count }
+previews-previous = Назад
+previews-next = Далі
+previews-close = Закрити
+previews-failed = Цей знімок не вдається показати. Причина є в консолі
+previews-packed = Запаковано в { $path }, { $count ->
+    [one] { $count } знімок
+    [few] { $count } знімки
+    [many] { $count } знімків
+   *[other] { $count } знімка
+} ({ $size })
+previews-export-title = Експорт «{ $name }»
+previews-export-body = До файлу можна додати знімок екрана, щоб той, хто його відкриє, побачив оформлення до застосування. На ньому головне вікно в теперішньому вигляді.
+previews-export-capture = Експорт зі знімком
+previews-export-plain = Експорт без нього
+previews-export-both = По одному в кожній темі
+previews-export-failed = Не вдалося зробити знімок вікна
+previews-exported = { $name } експортовано, { $count ->
+    [one] { $count } знімок
+    [few] { $count } знімки
+    [many] { $count } знімків
+   *[other] { $count } знімка
+}
 settings-plugins-synced = Синхронізовані колекції
 settings-plugins-synced-none = Поки нічого не синхронізовано. Увімкніть синхронізацію колекції в оглядачі джерела плагіна
 settings-plugins-sync-now = Синхронізувати

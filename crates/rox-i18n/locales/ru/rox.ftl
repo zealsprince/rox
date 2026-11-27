@@ -1502,6 +1502,32 @@ settings-plugins-pack = Упаковать в .roxp, чтобы поделить
 settings-plugins-packed = Упаковано в { $path }
 settings-plugins-install-failed = Не удалось установить { $file }
 settings-plugins-pack-failed = Не удалось упаковать { $name }
+previews-from = Скриншоты от { $name }
+previews-thumb-tip = Скриншоты от { $name }. Нажмите, чтобы увеличить
+previews-window-title = Скриншоты: { $name }
+previews-count = { $at } из { $count }
+previews-previous = Назад
+previews-next = Далее
+previews-close = Закрыть
+previews-failed = Этот скриншот не удаётся показать. Причина есть в консоли
+previews-packed = Упаковано в { $path }, { $count ->
+    [one] { $count } скриншот
+    [few] { $count } скриншота
+    [many] { $count } скриншотов
+   *[other] { $count } скриншота
+} ({ $size })
+previews-export-title = Экспорт «{ $name }»
+previews-export-body = В файл можно добавить скриншот, чтобы тот, кто его откроет, увидел оформление до применения. На нём главное окно в его нынешнем виде.
+previews-export-capture = Экспорт со скриншотом
+previews-export-plain = Экспорт без него
+previews-export-both = По одному в каждой теме
+previews-export-failed = Не удалось сделать скриншот окна
+previews-exported = { $name } экспортировано, { $count ->
+    [one] { $count } скриншот
+    [few] { $count } скриншота
+    [many] { $count } скриншотов
+   *[other] { $count } скриншота
+}
 settings-plugins-synced = Синхронизируемые коллекции
 settings-plugins-synced-none = Пока ничего не синхронизировано. Включите синхронизацию коллекции в обозревателе источника плагина
 settings-plugins-sync-now = Синхронизировать

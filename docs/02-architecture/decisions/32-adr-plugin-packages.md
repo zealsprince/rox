@@ -54,3 +54,16 @@ Costs. Every installed package is on disk twice, once as the `.roxp` and once un
 Installing is now an action in rox where it used to be a folder someone dropped in,
 though dropping a folder still works. Remove deletes a package and its unpacked copies,
 and a folder stays on disk as it does today.
+
+**Amended 2026-11-27: screenshots.** Andrew's product call. A package can carry
+pictures of itself: `meta.previews` lists files under `previews/` in the folder, each
+with an optional caption and the theme it was taken in. `meta` already ignores keys a
+host doesn't know, so the manifest stays readable by every rox and `api` stays 1. The
+pictures are folder files like any other and the hash covers them, so changing one is a
+new hash that takes the re-approval path. Keeping them out of the hash would spare an
+author a re-approval for a new screenshot, and it would let anything that can write the
+folder swap a picture after approval and show it at the next card. ADR 30's threat model
+already concedes local software, but the card is the one place a user reads before
+approving, and a preview shown there should be the one approved. Pack checks every
+picture and refuses the package with the reason; a reader skips a bad one. [ADR
+35](35-adr-package-security.md)'s amendment of the same date holds the rules.

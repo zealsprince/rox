@@ -305,7 +305,9 @@ impl SettingsWindow {
                     false,
                     {
                         let name = name.clone();
-                        cx.listener(move |this, _, _, cx| this.export_workspace(&name, cx))
+                        cx.listener(move |this, _, window, cx| {
+                            this.export_workspace(&name, window, cx)
+                        })
                     },
                 ))
                 .child(small_button(
@@ -1081,6 +1083,7 @@ impl SettingsWindow {
             // Unapproved code splits an apply, and so does any look with
             // shaders.
             Pending::ApplyWorkspace { card, .. } => card.splits_apply(),
+            Pending::ExportWorkspace { .. } => true,
             // Only with imported rows to tell apart; otherwise "none" and "all"
             // are one answer.
             Pending::ClearListens => self.listens().imported > 0,
@@ -1250,6 +1253,12 @@ impl SettingsWindow {
                 rox_i18n::t!("canvas-target-signals-confirm"),
                 None,
             ),
+            Pending::ExportWorkspace { name, .. } => (
+                rox_i18n::t!("previews-export-title", name = name.as_str()),
+                rox_i18n::t!("previews-export-body"),
+                rox_i18n::t!("previews-export-plain"),
+                Some(rox_i18n::t!("previews-export-capture")),
+            ),
             Pending::RemovePlugin(id) => (
                 rox_i18n::t!("settings-plugins-remove-title", name = self.plugin_name(id)),
                 match self.plugin_folder_present(id) {
@@ -1375,6 +1384,9 @@ impl SettingsWindow {
                                 .child(div().child(title))
                                 .children(card.and_then(|card| card.byline.clone()).map(line))
                                 .children(card.and_then(|card| card.description.clone()).map(line))
+                                .children(card.and_then(|card| {
+                                    crate::previews::Strip::new(card.previews.clone())
+                                }))
                                 .children(
                                     card.map(|card| card.requires.clone())
                                         .unwrap_or_default()
@@ -1389,6 +1401,7 @@ impl SettingsWindow {
                                 )
                                 .child(line(body))
                                 .children(signals.into_iter().map(|word| line(word.into())))
+                                .children(self.export_both_row(cx))
                                 // A screen shader covers the window, so say so before the
                                 // apply, with the way back off.
                                 .children(screen.clone().map(line))
@@ -1407,8 +1420,9 @@ impl SettingsWindow {
                                 }))
                                 .children(shaders.clone().map(line))
                                 // Shaders from a look are somebody else's code, so the
-                                // yes that runs them says so.
-                                .children(split.then(|| {
+                                // yes that runs them says so. Only an apply's split is
+                                // about shaders.
+                                .children((split && card.is_some()).then(|| {
                                     line(if shaders.is_some() {
                                         rox_i18n::t!("workspace-apply-shaders-approve-body")
                                     } else {
@@ -1484,6 +1498,10 @@ impl SettingsWindow {
             }
             Some(Pending::RemoveStation { url, .. }) => self.remove_station(&url, cx),
             Some(Pending::DeleteWorkspace(name)) => self.delete_workspace(&name, cx),
+            Some(Pending::ExportWorkspace { name, both }) => {
+                let capture = matches!(yes, Yes::Second).then_some(both);
+                self.export_workspace_to(&name, capture, window, cx)
+            }
             Some(Pending::DeletePreset(name)) => self.delete_preset(&name, cx),
             Some(Pending::DeletePanelPreset { scope, name }) => {
                 rox_core::settings::panel_presets::remove_from(scope, &name);
@@ -1649,13 +1667,61 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    /// Where a screenshot can be taken, the export asks first whether to add
+    /// one. Otherwise it goes straight to the save prompt.
+    fn export_workspace(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let can =
+            crate::previews::can_capture() && rox_panel_api::windows::front_workspace(cx).is_some();
+        if can {
+            self.pending = Some(Pending::ExportWorkspace {
+                name: name.to_string(),
+                both: false,
+            });
+            cx.notify();
+            return;
+        }
+
+        self.export_workspace_to(name, None, window, cx);
+    }
+
+    /// The export confirm's switch for a second screenshot in the other theme.
+    fn export_both_row(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let Some(Pending::ExportWorkspace { both, .. }) = self.pending.as_ref() else {
+            return None;
+        };
+
+        Some(panel::setting_row(
+            rox_i18n::t!("previews-export-both"),
+            None,
+            panel::toggle(
+                *both,
+                |this: &mut Self, on, cx| {
+                    if let Some(Pending::ExportWorkspace { both, .. }) = this.pending.as_mut() {
+                        *both = on;
+                    }
+                    cx.notify();
+                },
+                cx,
+            ),
+        ))
+    }
+
     /// A saved workspace exports as its archive, byte for byte, so a shared
-    /// file and a saved one are the same file. Past [`EXPORT_SIZE_WARN`] that
-    /// goes to the log, never a cap (ADR 23).
-    fn export_workspace(&mut self, name: &str, cx: &mut Context<Self>) {
+    /// file and a saved one are the same file. With `capture` the front
+    /// window is captured after the save prompt answers, and the file is
+    /// packed fresh with the screenshots in its card. Past
+    /// [`EXPORT_SIZE_WARN`] that goes to the log, never a cap (ADR 23).
+    fn export_workspace_to(
+        &mut self,
+        name: &str,
+        capture: Option<bool>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some((_, origin)) = crate::workspaces::resolve_with_origin(name) else {
             return;
         };
+        let toast_on = window.window_handle();
         let home = dirs::home_dir().unwrap_or_default();
         let file = format!(
             "{}.{}",
@@ -1669,17 +1735,54 @@ impl SettingsWindow {
             &home,
             Some(file.as_str()),
         );
-        cx.spawn(async move |_, _| {
+        cx.spawn(async move |_, cx| {
             let Ok(Ok(Some(path))) = rx.await else {
                 return;
             };
-            let written = match crate::workspaces::export_to(&label, &origin, &path) {
+
+            let pictures = match capture {
+                Some(both) => {
+                    let taking = cx.update(|cx| crate::previews::capture_look(both, cx));
+                    let taken = match taking {
+                        Ok(task) => task.await,
+                        Err(e) => Err(e.to_string()),
+                    };
+                    match taken {
+                        Ok(pictures) => pictures,
+                        Err(e) => {
+                            log::warn!("workspace {label:?}: capturing a preview: {e}");
+                            let toast = rox_panel_api::toast::Toast::new(panel::Tone::Bad, e)
+                                .title(rox_i18n::t!("previews-export-failed"));
+                            cx.update(|cx| toast.post(toast_on, cx)).ok();
+                            return;
+                        }
+                    }
+                }
+                None => Vec::new(),
+            };
+            let count = pictures.len();
+
+            let target = path.clone();
+            let exporting = {
+                let label = label.clone();
+                cx.background_executor().spawn(async move {
+                    crate::workspaces::export_to(&label, &origin, &target, pictures)
+                })
+            };
+            let written = match exporting.await {
                 Ok(written) => written,
                 Err(e) => {
                     log::warn!("workspace {label:?}: exporting to {}: {e}", path.display());
                     return;
                 }
             };
+            if count > 0 {
+                let toast = rox_panel_api::toast::Toast::new(
+                    panel::Tone::Good,
+                    rox_i18n::t!("previews-exported", name = label.as_str(), count = count as u64),
+                );
+                cx.update(|cx| toast.post(toast_on, cx)).ok();
+            }
             if written > EXPORT_SIZE_WARN {
                 log::warn!(
                     "workspace {label:?}: exported at {:.1} MiB, heavier than a look usually runs. Its assets ride inside the archive.",

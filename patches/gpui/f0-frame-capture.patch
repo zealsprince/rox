@@ -1,0 +1,318 @@
+Frame capture: a window can read back the next frame it draws.
+
+`Window::request_frame_capture` asks the platform to copy the next frame
+out after its whole-window shader, and `Window::take_frame_capture` hands
+it over as opaque RGBA once it's been read. rox uses it to take a
+screenshot of a look for the preview a shared workspace carries.
+
+Only the blade renderer reads one back, so Linux and FreeBSD capture and
+macOS and Windows answer false from the trait's default. A capture routes
+that one frame through the post intermediate, and with a post shader the
+pass lands in a scratch texture that is then blitted to the swapchain, so
+the shader still runs once.
+
+Droppable when upstream offers a readback of its own.
+
+diff -ruN -x .rox-stamp a/src/platform/blade/blade_renderer.rs b/src/platform/blade/blade_renderer.rs
+--- a/src/platform/blade/blade_renderer.rs
++++ b/src/platform/blade/blade_renderer.rs
+@@ -716,6 +716,10 @@
+     path_intermediate_msaa_texture_view: Option<gpu::TextureView>,
+     post_shader: Option<PostShader>,
+     post_intermediate: Option<(gpu::Texture, gpu::TextureView)>,
++    // rox patch: a capture asked for and not yet drawn, and the last one
++    // read, waiting to be taken.
++    capture_requested: bool,
++    captured: Option<crate::FrameCapture>,
+     // Ping-pong pair for a post shader that reads `prev`: this frame renders
+     // into one and samples the other, then they swap. Only allocated when a
+     // post shader actually asks for feedback.
+@@ -850,6 +854,8 @@
+             path_intermediate_msaa_texture_view,
+             post_shader: None,
+             post_intermediate: None,
++            capture_requested: false,
++            captured: None,
+             post_prev: None,
+             post_prev_index: 0,
+             post_targets: Vec::new(),
+@@ -1633,6 +1639,15 @@
+         }
+     }
+ 
++    /// rox patch: the next frame drawn is read back. See `draw`.
++    pub fn request_capture(&mut self) {
++        self.capture_requested = true;
++    }
++
++    pub fn take_capture(&mut self) -> Option<crate::FrameCapture> {
++        self.captured.take()
++    }
++
+     pub fn destroy(&mut self) {
+         // rox patch: the resources below are handed back by raw pointer and
+         // the fields keep pointing at them, so a second pass through here
+@@ -2244,6 +2259,92 @@
+ 
+     /// Straight copy of `source` onto `target`, as a draw rather than a
+     /// transfer because the swapchain texture isn't a copy destination.
++    /// rox patch: a copy of `texture`, the window's size, into a buffer the
++    /// CPU can read once the frame's work is done.
++    fn encode_capture(&mut self, texture: gpu::Texture) -> (gpu::Buffer, (u32, u32)) {
++        let (width, height) = (
++            self.surface_config.size.width,
++            self.surface_config.size.height,
++        );
++        let buffer = self.gpu.create_buffer(gpu::BufferDesc {
++            name: "frame capture",
++            size: u64::from(width) * u64::from(height) * 4,
++            memory: gpu::Memory::Shared,
++        });
++
++        let mut transfers = self.command_encoder.transfer("frame capture");
++        transfers.copy_texture_to_buffer(
++            gpu::TexturePiece {
++                texture,
++                mip_level: 0,
++                array_layer: 0,
++                origin: [0, 0, 0],
++            },
++            buffer.into(),
++            width * 4,
++            gpu::Extent {
++                width,
++                height,
++                depth: 1,
++            },
++        );
++
++        (buffer, (width, height))
++    }
++
++    /// rox patch: waits for the frame, then copies the pixels out as opaque
++    /// RGBA. A format other than 8-bit RGBA or BGRA reads as no capture.
++    fn read_capture(
++        &mut self,
++        sync_point: &gpu::SyncPoint,
++        buffer: gpu::Buffer,
++        width: u32,
++        height: u32,
++    ) -> Option<crate::FrameCapture> {
++        let done = self.gpu.wait_for(sync_point, MAX_FRAME_TIME_MS);
++        let format = self.surface.info().format;
++        let premultiplied = matches!(self.surface.info().alpha, gpu::AlphaMode::PreMultiplied);
++        let swap = match format {
++            gpu::TextureFormat::Bgra8Unorm | gpu::TextureFormat::Bgra8UnormSrgb => true,
++            gpu::TextureFormat::Rgba8Unorm | gpu::TextureFormat::Rgba8UnormSrgb => false,
++            _ => {
++                self.gpu.destroy_buffer(buffer);
++                return None;
++            }
++        };
++
++        let len = width as usize * height as usize * 4;
++        let mut rgba = match done {
++            // SAFETY: the buffer is host-visible, `len` bytes long, and the
++            // wait above means the GPU has finished writing it.
++            true => unsafe { std::slice::from_raw_parts(buffer.data(), len) }.to_vec(),
++            false => Vec::new(),
++        };
++        self.gpu.destroy_buffer(buffer);
++        if rgba.len() != len {
++            return None;
++        }
++
++        for pixel in rgba.chunks_exact_mut(4) {
++            if swap {
++                pixel.swap(0, 2);
++            }
++            if !premultiplied {
++                let alpha = u16::from(pixel[3]);
++                for channel in &mut pixel[..3] {
++                    *channel = (u16::from(*channel) * alpha / 255) as u8;
++                }
++            }
++            pixel[3] = 255;
++        }
++
++        Some(crate::FrameCapture {
++            width,
++            height,
++            rgba,
++        })
++    }
++
+     fn blit(&mut self, target_view: gpu::TextureView, source_view: gpu::TextureView) {
+         if self.blit_pipeline.is_none() {
+             self.blit_pipeline = Some(create_blit_pipeline(&self.gpu, self.surface.info()));
+@@ -2657,8 +2758,12 @@
+         // in the intermediate first: the one so it can be read back per
+         // region, the other so it can be read whole. With neither, the main
+         // pass goes straight to the swapchain and this all costs nothing.
+-        let needs_intermediate =
+-            self.post_shader.is_some() || !scene.user_shader_regions().is_empty();
++        // rox patch: a capture takes the frame through the intermediate too,
++        // so there's a copyable texture holding it.
++        let capturing = std::mem::take(&mut self.capture_requested);
++        let needs_intermediate = capturing
++            || self.post_shader.is_some()
++            || !scene.user_shader_regions().is_empty();
+         if needs_intermediate && self.post_intermediate.is_none() {
+             self.post_intermediate = Some(create_post_intermediate_texture(
+                 &self.gpu,
+@@ -3052,17 +3157,46 @@
+         }
+         drop(pass);
+ 
+-        if let Some((_, intermediate_view)) = intermediate {
+-            if self.post_shader.is_some() {
+-                self.draw_post_pass(frame.texture_view(), intermediate_view);
+-            } else {
+-                self.blit(frame.texture_view(), intermediate_view);
++        // rox patch: a capture reads what the window shows. With a post
++        // shader its pass lands in a copyable texture first and that is
++        // blitted to the swapchain, so the shader runs once either way.
++        let mut capture = None;
++        if let Some((intermediate_texture, intermediate_view)) = intermediate {
++            match (self.post_shader.is_some(), capturing) {
++                (true, true) => {
++                    let (texture, view) = create_post_intermediate_texture(
++                        &self.gpu,
++                        self.surface.info().format,
++                        self.surface_config.size.width,
++                        self.surface_config.size.height,
++                    );
++                    self.command_encoder.init_texture(texture);
++                    self.draw_post_pass(view, intermediate_view);
++                    let (buffer, size) = self.encode_capture(texture);
++                    self.blit(frame.texture_view(), view);
++                    capture = Some((buffer, size, Some((texture, view))));
++                }
++                (true, false) => self.draw_post_pass(frame.texture_view(), intermediate_view),
++                (false, true) => {
++                    let (buffer, size) = self.encode_capture(intermediate_texture);
++                    self.blit(frame.texture_view(), intermediate_view);
++                    capture = Some((buffer, size, None));
++                }
++                (false, false) => self.blit(frame.texture_view(), intermediate_view),
+             }
+         }
+ 
+         self.command_encoder.present(frame);
+         let sync_point = self.gpu.submit(&mut self.command_encoder);
+ 
++        if let Some((buffer, (width, height), scratch)) = capture {
++            self.captured = self.read_capture(&sync_point, buffer, width, height);
++            if let Some((texture, view)) = scratch {
++                self.gpu.destroy_texture_view(view);
++                self.gpu.destroy_texture(texture);
++            }
++        }
++
+         profiling::scope!("finish");
+         self.instance_belt.flush(&sync_point);
+         self.texture_belt.flush(&sync_point);
+diff -ruN -x .rox-stamp a/src/platform/linux/wayland/window.rs b/src/platform/linux/wayland/window.rs
+--- a/src/platform/linux/wayland/window.rs
++++ b/src/platform/linux/wayland/window.rs
+@@ -1079,6 +1079,15 @@
+         state.renderer.sprite_atlas().clone()
+     }
+ 
++    fn request_capture(&self) -> bool {
++        self.borrow_mut().renderer.request_capture();
++        true
++    }
++
++    fn take_capture(&self) -> Option<crate::FrameCapture> {
++        self.borrow_mut().renderer.take_capture()
++    }
++
+     fn show_window_menu(&self, position: Point<Pixels>) {
+         let state = self.borrow();
+         let serial = state.client.get_serial(SerialKind::MousePress);
+diff -ruN -x .rox-stamp a/src/platform/linux/x11/window.rs b/src/platform/linux/x11/window.rs
+--- a/src/platform/linux/x11/window.rs
++++ b/src/platform/linux/x11/window.rs
+@@ -1583,6 +1583,15 @@
+         inner.renderer.sprite_atlas().clone()
+     }
+ 
++    fn request_capture(&self) -> bool {
++        self.0.state.borrow_mut().renderer.request_capture();
++        true
++    }
++
++    fn take_capture(&self) -> Option<crate::FrameCapture> {
++        self.0.state.borrow_mut().renderer.take_capture()
++    }
++
+     fn show_window_menu(&self, position: Point<Pixels>) {
+         let state = self.0.state.borrow();
+ 
+diff -ruN -x .rox-stamp a/src/platform.rs b/src/platform.rs
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -478,6 +478,19 @@
+     }
+ }
+ 
++/// rox patch: one frame as the window showed it, read back from the GPU.
++/// Rows top to bottom, four bytes a pixel in RGBA order, opaque: what a
++/// see-through window lets through reads as black.
++#[derive(Clone)]
++pub struct FrameCapture {
++    /// In device pixels.
++    pub width: u32,
++    /// In device pixels.
++    pub height: u32,
++    /// `width * height * 4` bytes.
++    pub rgba: Vec<u8>,
++}
++
+ #[derive(Debug, Copy, Clone, Eq, PartialEq, Default)]
+ pub(crate) struct RequestFrameOptions {
+     pub(crate) require_presentation: bool,
+@@ -583,6 +596,15 @@
+     fn completed_frame(&self) {}
+     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas>;
+ 
++    // rox patch: read the next drawn frame back. A backend that can't
++    // answers false and never captures.
++    fn request_capture(&self) -> bool {
++        false
++    }
++    fn take_capture(&self) -> Option<FrameCapture> {
++        None
++    }
++
+     // macOS specific methods
+     fn get_title(&self) -> String {
+         String::new()
+diff -ruN -x .rox-stamp a/src/window.rs b/src/window.rs
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -3543,6 +3543,23 @@
+         });
+     }
+ 
++    /// rox patch: read back the next frame this window draws, after its
++    /// whole-window shader. False where the platform can't, and then
++    /// [`Window::take_frame_capture`] never answers. Asks for the frame.
++    pub fn request_frame_capture(&mut self) -> bool {
++        let asked = self.platform_window.request_capture();
++        if asked {
++            self.refresh();
++        }
++        asked
++    }
++
++    /// rox patch: the frame [`Window::request_frame_capture`] asked for,
++    /// once it's been drawn and read.
++    pub fn take_frame_capture(&mut self) -> Option<crate::FrameCapture> {
++        self.platform_window.take_capture()
++    }
++
+     /// Removes an image from the sprite atlas.
+     pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
+         for frame_index in 0..data.frame_count() {

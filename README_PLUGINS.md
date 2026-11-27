@@ -235,6 +235,34 @@ should be square, and at most 64 KiB. An icon that holds an `<image>`, `<feImage
 `<foreignObject>` is refused, since the renderer would read the file one of those names
 from disk. The icon is part of the folder hash like every other file.
 
+### Screenshots
+
+A package can show what it does before anyone switches it on. Put the pictures in a
+`previews/` folder beside `plugin.json` and list them under `meta`:
+
+```json
+"meta": {
+  "previews": [
+    { "file": "previews/dark.png", "caption": "Browsing an album", "theme": "dark" },
+    { "file": "previews/light.png", "caption": "Browsing an album", "theme": "light" }
+  ]
+}
+```
+
+They show on the package's row, on its enable card and in a viewer a click opens. Each
+picture is a PNG, JPEG or WebP of at most 2 MiB and 3840 by 2160 pixels, and rox shows
+six. `theme` says which theme the picture was taken in; rox shows the one that matches
+its own where it has room for one, so a pair taken in each looks right on both. A
+caption is a short line, at most 120 characters.
+
+A good one is rox with your plugin doing its job, at the size a person would use it,
+cropped to the part that matters. 1280 by 800 is plenty: a screenshot of a whole 4K
+screen is mostly empty space at thumbnail size and costs megabytes. JPEG or WebP keeps a
+photo-like picture small; PNG suits flat UI.
+
+Pack checks every picture and says which one it refused and why. The pictures are part
+of the folder hash, so changing one asks for approval again like any other file.
+
 A manifest is refused, with the reason on the Plugins page, when:
 
 - it isn't valid JSON, is over 256 KiB, or isn't a plain file

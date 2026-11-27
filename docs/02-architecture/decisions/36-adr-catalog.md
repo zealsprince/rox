@@ -60,3 +60,10 @@ layout is in use. Review load on one person, since every entry is merged by hand
 second background request beside the update check for people who installed from the
 catalog. The origin is compiled in, so moving it takes a rox release. And the hash is
 only as trustworthy as the origin it came from, which ADR 35 records as the open gap.
+
+**Amended 2026-11-27: a record's previews take the package's shape.** An entry in a
+record's `previews` is a path, as before, or the shape a package's card uses ([ADR
+32](32-adr-plugin-packages.md)'s amendment) with `file` a plain path on the origin, so
+one set of pictures serves the catalog and the package. They're fetched only while the
+catalog window is open and held to [ADR 35](35-adr-package-security.md)'s preview rules
+like a package's own.

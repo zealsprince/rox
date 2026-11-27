@@ -159,7 +159,10 @@ pub fn save_workspace(request: Request, cx: &mut App) {
 }
 
 /// A saved or shipped workspace written out as its `.roxw`, the Workspace
-/// page's Export without the save prompt.
+/// page's Export without the save prompt. `capture` takes a screenshot of
+/// the front window into the file's card, in this theme (`current`) or in
+/// both (`both`), as the export confirm does. It writes a picture of rox's
+/// own window into a file the caller named, and approves nothing.
 pub fn export_workspace(request: Request, cx: &mut App) {
     let (_, params, responder) = request.into_parts();
     let parsed = name_param(&params).and_then(|name| Ok((name, out_param(&params, "path")?)));
@@ -167,20 +170,40 @@ pub fn export_workspace(request: Request, cx: &mut App) {
         Ok(parsed) => parsed,
         Err(e) => return responder.respond(Err(e)),
     };
+    let capture = match params.get("capture").and_then(Value::as_str) {
+        None => None,
+        Some("current") => Some(false),
+        Some("both") => Some(true),
+        Some(_) => {
+            return responder.respond(Err(RpcError::invalid_params(
+                "capture is \"current\" or \"both\"",
+            )));
+        }
+    };
     let Some((_, origin)) = crate::workspaces::resolve_with_origin(&name) else {
         return responder.respond(Err(RpcError::app(format!("no workspace named {name:?}"))));
     };
+    let taking = capture.map(|both| crate::previews::capture_look(both, cx));
 
     cx.spawn(async move |cx| {
+        let pictures = match taking {
+            Some(task) => match task.await {
+                Ok(pictures) => pictures,
+                Err(e) => return responder.respond(Err(RpcError::app(e))),
+            },
+            None => Vec::new(),
+        };
+        let count = pictures.len();
+
         let target = out.clone();
         let written = cx
             .background_executor()
-            .spawn(async move { crate::workspaces::export_to(&name, &origin, &target) })
+            .spawn(async move { crate::workspaces::export_to(&name, &origin, &target, pictures) })
             .await;
 
         responder.respond(
             written
-                .map(|bytes| json!({ "path": out, "bytes": bytes }))
+                .map(|bytes| json!({ "path": out, "bytes": bytes, "previews": count }))
                 .map_err(RpcError::app),
         );
     })
@@ -282,7 +305,20 @@ pub fn pack_plugin(request: Request, cx: &mut App) {
 
         responder.respond(
             packed
-                .map(|()| json!({ "path": out }))
+                .map(|previews| {
+                    let previews: Vec<Value> = previews
+                        .iter()
+                        .map(|packed| {
+                            json!({
+                                "file": packed.file,
+                                "bytes": packed.bytes,
+                                "width": packed.picture.width,
+                                "height": packed.picture.height,
+                            })
+                        })
+                        .collect();
+                    json!({ "path": out, "previews": previews })
+                })
                 .map_err(RpcError::app),
         );
     })

@@ -535,8 +535,50 @@
         "updated": {
           "description": "When it was last exported, same shape.",
           "type": "string"
+        },
+        "previews": {
+          "description": "Screenshots of the look, each a file under `previews/` in the\narchive. A list that doesn't read costs only itself.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Preview"
+          }
         }
       }
+    },
+    "Preview": {
+      "description": "One screenshot as a card declares it.",
+      "type": "object",
+      "properties": {
+        "file": {
+          "description": "The picture: `previews/<name>` ending in `.png`, `.jpg`, `.jpeg` or\n`.webp`.",
+          "type": "string"
+        },
+        "caption": {
+          "description": "A line shown under the picture.",
+          "type": "string"
+        },
+        "theme": {
+          "description": "The theme it was taken in, `light` or `dark`, so rox can show the one\nthat suits its own. Anything else counts as either.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Theme"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "file"
+      ]
+    },
+    "Theme": {
+      "type": "string",
+      "enum": [
+        "light",
+        "dark"
+      ]
     },
     "PostShaderConfig": {
       "description": "The whole-window post-process shader.",

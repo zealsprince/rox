@@ -97,3 +97,18 @@ approves it. The enable card shows what a plugin declares, and nothing in rox ch
 what its code does. A compromised catalog origin isn't defended against while the index
 is unsigned. The name rules refuse files that would be legal on the platform that made
 them: a Linux author can't ship two files that differ only by case, or one named `aux`.
+
+**Amended 2026-11-27: previews.** A package's screenshots are data and never gate, and
+they follow one set of rules in every format, kept in the same leaf crate as the archive
+rules: PNG, JPEG or WebP whose content matches its name, at most 2 MiB and 3840 by 2160
+pixels, six to a card, each named as a plain file under `previews/`. A packer refuses a
+package that breaks one. A reader skips the picture with a line in the log and shows the
+rest, since a file from elsewhere can skip the packer. They decode off the UI thread
+through the decoder rox already runs on cover art from arbitrary music files, with the
+header checked against the caps before the body is read.
+
+A preview is the package's claim about itself and can show anything, a fake of rox's own
+card included. So rox draws one only at a fixed small size inside a frame of its own,
+under a label naming whose picture it is, never over rox's words, and a click on one
+only opens a viewer window whose header, count and buttons are rox's. A renderer's
+pictures are read by rox and never reach the renderer.

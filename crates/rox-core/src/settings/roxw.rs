@@ -1,7 +1,8 @@
 //! `.roxw`, the workspace archive: `workspace.json` holding the bundle at
-//! version 2, plus one flat `assets/<file>` per entry in its asset table.
-//! Nothing else in an archive is read, and the zip rules themselves live in
-//! rox-package.
+//! version 2, plus one flat `assets/<file>` per entry in its asset table,
+//! and the pictures its card's `previews` names under `previews/`. Nothing
+//! else in an archive is read, a preview is only ever read into memory and
+//! never extracted, and the zip rules themselves live in rox-package.
 //!
 //! Also the move from version 1, whose bundles carried shader images inline
 //! as base64. [`upgrade`] drains those into asset table entries and bytes.
@@ -9,7 +10,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use rox_package::{Entry, Limits};
+use rox_package::{Entry, Limits, preview};
 
 use crate::settings::{Asset, WORKSPACE_VERSION, WorkspaceBundle, assets, safe_file_stem};
 
@@ -79,6 +80,12 @@ pub fn read_asset(archive: &Path, bundle: &WorkspaceBundle, id: &str) -> Result<
     Ok(bytes)
 }
 
+/// One of the card's pictures, read under the archive's limits and the
+/// preview rules. Undecoded.
+pub fn read_preview(archive: &Path, picture: &preview::Preview) -> Result<Vec<u8>, String> {
+    preview::read_archive(archive, &LIMITS, picture)
+}
+
 /// The table's files into `into`. Only names the table holds, each stopped
 /// at its stated size and checked against its hash.
 pub fn extract_assets(archive: &Path, bundle: &WorkspaceBundle, into: &Path) -> Result<(), String> {
@@ -125,8 +132,22 @@ pub fn extract_assets(archive: &Path, bundle: &WorkspaceBundle, into: &Path) -> 
     result
 }
 
-/// Pack `bundle` with its files read from `assets_from`.
+/// Pack `bundle` with its files read from `assets_from`. A card naming
+/// pictures packs none of them: see [`write_with`].
 pub fn write(archive: &Path, bundle: &WorkspaceBundle, assets_from: &Path) -> Result<(), String> {
+    write_with(archive, bundle, assets_from, None)
+}
+
+/// [`write`], with the card's pictures read from `previews_from`, a folder
+/// holding them at their `previews/` names. A picture that isn't there or
+/// fails its rules is left out of the card as well as the archive, so a
+/// written card never names a file the archive lacks.
+pub fn write_with(
+    archive: &Path,
+    bundle: &WorkspaceBundle,
+    assets_from: &Path,
+    previews_from: Option<&Path>,
+) -> Result<(), String> {
     check_table(&bundle.assets)?;
 
     // Version 1's images are never written, so one still inline would be
@@ -148,6 +169,22 @@ pub fn write(archive: &Path, bundle: &WorkspaceBundle, assets_from: &Path) -> Re
 
     let mut bundle = bundle.clone();
     bundle.version = WORKSPACE_VERSION;
+
+    let mut kept = Vec::new();
+    for picture in preview::usable(&bundle.meta.previews) {
+        let read = match previews_from {
+            Some(dir) => preview::read_file(dir, &picture).map(|_| dir.join(&picture.file)),
+            None => Err(format!("{} wasn't given to the export", picture.file)),
+        };
+        match read {
+            Ok(path) => {
+                files.push((picture.file.clone(), path));
+                kept.push(picture);
+            }
+            Err(e) => log::warn!("workspace: leaving a preview out: {e}"),
+        }
+    }
+    bundle.meta.previews = kept;
 
     // Stamped during serialization, not through a Value, so the manifest
     // keeps its field order with `$schema` first.

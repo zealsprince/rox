@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::SystemTime;
 
-use rox_package::Limits;
+use rox_package::{Limits, preview};
 
 use crate::hash;
 use crate::loader::{self, Origin};
@@ -144,8 +144,10 @@ pub fn unpack(archive: &Path, cache: &Path) -> Result<PathBuf, String> {
     })
 }
 
-/// A folder that loads cleanly, packed.
-pub fn pack(folder: &Path, archive: &Path) -> Result<(), String> {
+/// A folder that loads cleanly, packed. Answers the previews it took, which
+/// all have to pass their rules: an author can fix a picture, a reader
+/// can only skip one.
+pub fn pack(folder: &Path, archive: &Path) -> Result<Vec<preview::Packed>, String> {
     let id = folder
         .file_name()
         .and_then(|name| name.to_str())
@@ -162,6 +164,13 @@ pub fn pack(folder: &Path, archive: &Path) -> Result<(), String> {
         return Err(format!("the package can't go inside {id}/"));
     }
 
+    let declared = loaded
+        .manifest
+        .as_ref()
+        .map(|manifest| manifest.meta.previews.as_slice())
+        .unwrap_or_default();
+    let previews = preview::check_folder(folder, declared)?;
+
     let mut files = Vec::new();
     hash::walk(folder, "", &mut files)?;
     rox_package::pack(archive, &files)?;
@@ -169,7 +178,7 @@ pub fn pack(folder: &Path, archive: &Path) -> Result<(), String> {
     // A file saved mid-pack would ship bytes nobody approved under this hash.
     let packed = hash::archive_hash(archive);
     if packed.as_ref().is_ok_and(|hash| *hash == loaded.hash) {
-        return Ok(());
+        return Ok(previews);
     }
 
     let _ = std::fs::remove_file(archive);

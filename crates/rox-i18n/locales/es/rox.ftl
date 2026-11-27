@@ -1516,6 +1516,28 @@ settings-plugins-pack = Empaquetar en un .roxp para compartirlo
 settings-plugins-packed = Empaquetado en { $path }
 settings-plugins-install-failed = No se pudo instalar { $file }
 settings-plugins-pack-failed = No se pudo empaquetar { $name }
+previews-from = Capturas de { $name }
+previews-thumb-tip = Capturas de { $name }. Haz clic para verlas más grandes
+previews-window-title = Capturas: { $name }
+previews-count = { $at } de { $count }
+previews-previous = Anterior
+previews-next = Siguiente
+previews-close = Cerrar
+previews-failed = Esta captura no se puede mostrar. La consola dice por qué
+previews-packed = Empaquetado en { $path }, con { $count ->
+    [one] una captura
+   *[other] { $count } capturas
+} ({ $size })
+previews-export-title = Exportar «{ $name }»
+previews-export-body = Puede ir una captura en el archivo, para que quien lo abra vea el aspecto antes de aplicarlo. Muestra la ventana principal tal como está ahora.
+previews-export-capture = Exportar con una captura
+previews-export-plain = Exportar sin ella
+previews-export-both = Una en cada tema
+previews-export-failed = No se pudo capturar la ventana
+previews-exported = { $name } exportado con { $count ->
+    [one] una captura
+   *[other] { $count } capturas
+}
 settings-plugins-synced = Colecciones sincronizadas
 settings-plugins-synced-none = Aún no hay nada sincronizado. Activa la sincronización de una colección en el explorador de la fuente del plugin
 settings-plugins-sync-now = Sincronizar ahora

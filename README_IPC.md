@@ -71,10 +71,10 @@ did without a second round trip.
 | `tasks.stop`                                               | `{"pass": ..}`                                | `{"stopping": true}`; the pass drops out at the next file               |
 | `workspace.import`                                         | `{"path": ".."}`                              | `{"name": ".."}`, the name it was stored under                          |
 | `workspace.save`                                           | `{"name": ".."}`                              | `{"name": ".."}`; the live look saved under a name no workspace holds yet |
-| `workspace.export`                                         | `{"name": "..", "path": ".."}`                | `{"path", "bytes"}`, a saved or shipped workspace written as a `.roxw`  |
+| `workspace.export`                                         | `{"name": "..", "path": "..", "capture"?: "current"/"both"}` | `{"path", "bytes", "previews"}`, a saved or shipped workspace written as a `.roxw`, with a screenshot of the front window in this theme or in both |
 | `assets.import`                                            | `{"path": ".."}`                              | `{"id", "file", "kind", "bytes"}`, the asset the live workspace now holds |
 | `plugins.install`                                          | `{"path": ".."}`                              | `{"id": ".."}`, the plugin it listed                                    |
-| `plugins.pack`                                             | `{"id": "..", "path": ".."}`                  | `{"path": ".."}`, an installed plugin folder written as a `.roxp`       |
+| `plugins.pack`                                             | `{"id": "..", "path": ".."}`                  | `{"path", "previews"}`, an installed plugin folder written as a `.roxp`, with each screenshot's `file`, `bytes`, `width` and `height` |
 | `objects.install`                                          | `{"path": ".."}`                              | `{"name": ".."}`, the name it was stored under, placed nowhere          |
 | `objects.export`                                           | `{"item": "..", "path": "..", "name"?, "author"?, "description"?, "license"?, "window"?}` | `{"path", "name"}`, a canvas item written as a `.roxo` |
 | `ai.status`                                                |                                               | `{"enabled": bool, "mcp": bool}`, the toggles rox-mcp checks            |
@@ -130,7 +130,10 @@ prompt asks before it replaces a file and a socket call has no one to ask.
 `workspace.save` refuses a name already saved for the same reason. `objects.export`
 names the item by its id in the canvas config `debug.panels` dumps, and finds the
 canvas in the front workspace window, or the one `window` names, that holds it. None of
-these applies, places, approves or switches anything on.
+these applies, places, approves or switches anything on. `workspace.export` with
+`capture` writes a picture of rox's own front window into the file it names, as the
+export confirm's Export with a Screenshot does; where rox can't read a window back the
+call fails with the reason.
 
 ## Library folders
 
@@ -362,8 +365,10 @@ commands:
   workspace import <file>    store a .roxw in the workspace list and offer
                              it for applying in the front window
   workspace save <name>      save the live look under a new name
-  workspace export <name> <file>
-                             write a saved or shipped workspace as a .roxw
+  workspace export <name> <file> [--capture | --capture-both]
+                             write a saved or shipped workspace as a .roxw,
+                             with a screenshot of the front window in this
+                             theme or in both
   asset import <file>        add an image or font to the live workspace
   plugin install <file>      list a .roxp on the Plugins page, switched off
   plugin pack <id> <file>    pack an installed plugin folder as a .roxp

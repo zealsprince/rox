@@ -1500,6 +1500,28 @@ settings-plugins-pack = Impacchetta in un .roxp da condividere
 settings-plugins-packed = Impacchettato in { $path }
 settings-plugins-install-failed = Impossibile installare { $file }
 settings-plugins-pack-failed = Impossibile impacchettare { $name }
+previews-from = Schermate di { $name }
+previews-thumb-tip = Schermate di { $name }. Fai clic per vederle più grandi
+previews-window-title = Schermate: { $name }
+previews-count = { $at } di { $count }
+previews-previous = Precedente
+previews-next = Successiva
+previews-close = Chiudi
+previews-failed = Impossibile mostrare questa schermata. La console dice perché
+previews-packed = Impacchettato in { $path }, con { $count ->
+    [one] una schermata
+   *[other] { $count } schermate
+} ({ $size })
+previews-export-title = Esporta «{ $name }»
+previews-export-body = Nel file può andare una schermata, così chi lo apre vede l'aspetto prima di applicarlo. Mostra la finestra principale com'è adesso.
+previews-export-capture = Esporta con una schermata
+previews-export-plain = Esporta senza
+previews-export-both = Una per ogni tema
+previews-export-failed = Impossibile catturare la finestra
+previews-exported = { $name } esportato con { $count ->
+    [one] una schermata
+   *[other] { $count } schermate
+}
 settings-plugins-synced = Raccolte sincronizzate
 settings-plugins-synced-none = Ancora niente di sincronizzato. Attiva la sincronizzazione di una raccolta nel browser della fonte del plugin
 settings-plugins-sync-now = Sincronizza ora

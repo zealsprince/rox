@@ -2978,6 +2978,7 @@ pub(crate) fn object_dialog(
                 )))
                 .children(card.byline.clone().map(line))
                 .children(card.description.clone().map(line))
+                .children(crate::previews::Strip::new(card.previews.clone()))
                 .children(card.requires.iter().cloned().map(line))
                 .children(card.heavy.clone().map(line))
                 .children(card.weight.iter().cloned().map(line))

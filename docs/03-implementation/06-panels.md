@@ -315,7 +315,9 @@ naming a file outside the folder.
   of the store. A file the store doesn't hold comes out of the archive already saved
   under that name, so a card edit on a workspace that isn't live keeps its files.
 - Export copies the saved archive, so an exported workspace and a saved one are the same
-  bytes. Past 4 MiB the export logs the size and still writes.
+  bytes. Past 4 MiB the export logs the size and still writes. Where rox can read a window
+  back, Export first asks whether to add a screenshot (below), and with one the file is
+  packed fresh instead of copied.
 - Applying (`Workspace::apply_workspace`) stages the incoming files in
   `<data>/assets.incoming/` first: extracted from the archive, or written from the
   app's embedded copy for a shipped workspace. `assets::swap_in` then swaps the folder
@@ -326,6 +328,34 @@ naming a file outside the folder.
   it. A bundle carrying code nobody on this machine approved, or more than
   `roxw::WARN_BYTES` (256 MiB) unpacked, opens the apply confirm, whose card then shows
   the size. A heavy workspace still imports.
+
+A workspace's card can name screenshots in `meta.previews`, in the shape and under the
+rules a plugin's use (`rox_package::preview`, and [the plugins
+doc](10-plugins.md#screenshots)), each a file under `previews/` in the archive. A preview
+is read into memory under the archive's limits and never extracted, and the asset table
+doesn't list it. Import, a catalog Replace and a card edit carry the pictures over from
+the file they came in; one that's missing or fails a rule leaves the card with a line in
+the log. Applying a look clears `meta.previews` from the live bundle, which has no folder
+for them, so a save of the live look carries none until it's exported with a capture. An
+imported workspace's pictures show on its apply confirm in the settings window and the
+main window, under "Screenshots from" and its name, and a shipped look's apply confirm
+shows its `_Light` and `_Dark` pictures the same way.
+
+The export confirm (`Pending::ExportWorkspace`, `workspace_page.rs`) offers Export Without
+and Export with a Screenshot, with Take One in Each Theme. The capture
+(`previews::capture_look`) reads back the front workspace window's next frame after its
+screen shader, through `Window::request_frame_capture` from the gpui patch
+`f0-frame-capture`. With both themes it shows the other theme with no ease, captures
+again after 300 ms and puts the theme back; the saved theme setting never moves. A frame
+is scaled to 1920 pixels on its longer side and kept as PNG, or as JPEG at quality 85
+where the PNG would pass 2 MiB, named `previews/dark.png` or `previews/light.png`. Only
+the blade renderer reads a frame back, so Linux and FreeBSD capture and macOS and Windows
+export as before without asking. `workspace.export` takes `"capture": "current"` or
+`"both"` for the same thing over the socket.
+
+An object's card is the same `WorkspaceMeta`, so a `.roxo` names pictures the same way
+and its place confirm shows them. Install copies the file, so they arrive with it. Export
+Object writes none, since lifting an item takes no screenshot.
 
 `workspace.json` is the file to hand-edit (ADR 22). `workspaces::watch_live` watches its
 folder, and an outside edit re-applies the look after a 500 ms debounce: the palettes,
@@ -1148,7 +1178,9 @@ mode toggle), `crates/rox/src/composition_window.rs` (the Composition view and w
 and `theme_ease`), and
 `crates/rox/src/workspaces.rs` (store, import, the stage before apply, `apply_look`,
 `presets_elsewhere`, the version 1 folder migration). Workspace files span
-`crates/rox-core/src/settings/roxw.rs` (the archive, `upgrade`, `read_v1`),
+`crates/rox-core/src/settings/roxw.rs` (the archive, `upgrade`, `read_v1`, `read_preview`),
+`crates/rox-package/src/preview.rs` (a screenshot's rules), `crates/rox/src/previews.rs`
+(the strip, the viewer and `capture_look`),
 `crates/rox-core/src/settings/assets.rs` (the asset store, `swap_in`, `rev`),
 `crates/rox-core/src/settings/live_look.rs` (own writes, the last good look),
 `crates/rox-package/src/lib.rs` (the zip rules), `crates/rox-design/src/assets.rs`

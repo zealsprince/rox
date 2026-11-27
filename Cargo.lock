@@ -7184,6 +7184,11 @@ name = "rox-package"
 version = "2.0.0"
 dependencies = [
  "flate2",
+ "image",
+ "log",
+ "schemars",
+ "serde",
+ "serde_json",
  "zip",
 ]
 

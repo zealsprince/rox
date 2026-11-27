@@ -1,6 +1,7 @@
 //! `.roxo`, the object archive: `object.json` holding one canvas item and
-//! what it uses, plus one flat `assets/<file>` per entry in its asset table.
-//! Nothing else in an archive is read, and nothing is ever unpacked: an
+//! what it uses, plus one flat `assets/<file>` per entry in its asset table,
+//! and the pictures its card's `previews` names under `previews/`, read
+//! only into memory. Nothing else in an archive is read, and nothing is ever unpacked: an
 //! object's files are read one at a time, straight into the asset store,
 //! when it's placed. The zip rules themselves live in rox-package.
 //!
@@ -176,7 +177,17 @@ pub fn read_asset(archive: &Path, asset: &Asset) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Pack `bundle` with each table entry's file from `files`.
+/// One of the card's pictures, read under the archive's limits and the
+/// preview rules. Undecoded.
+pub fn read_preview(
+    archive: &Path,
+    picture: &rox_package::preview::Preview,
+) -> Result<Vec<u8>, String> {
+    rox_package::preview::read_archive(archive, &LIMITS, picture)
+}
+
+/// Pack `bundle` with each table entry's file from `files`. An export lifts
+/// the item from a canvas and takes no pictures, so the card names none.
 pub fn write(
     archive: &Path,
     bundle: &ObjectBundle,
@@ -201,6 +212,7 @@ pub fn write(
 
     let mut bundle = bundle.clone();
     bundle.version = OBJECT_VERSION;
+    bundle.meta.previews.clear();
     let text = serde_json::to_string_pretty(&bundle).map_err(|e| format!("{MANIFEST}: {e}"))?;
 
     let manifest = suffixed(archive, ".manifest");

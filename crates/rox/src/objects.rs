@@ -626,6 +626,8 @@ pub(crate) struct PlaceCard {
     pub heavy: Option<SharedString>,
     pub weight: Vec<SharedString>,
     pub shaders: Vec<PendingShader>,
+    /// The object's own screenshots, read from its installed file.
+    pub previews: Option<crate::previews::Set>,
 }
 
 impl PlaceCard {
@@ -683,6 +685,15 @@ impl PlaceCard {
             }),
             weight: crate::canvas::cost::warnings(&crate::canvas::cost::weigh_object(bundle)),
             shaders: workspaces::unapproved_shaders(&look),
+            previews: crate::previews::Set::of_object(
+                if bundle.name.trim().is_empty() {
+                    name
+                } else {
+                    &bundle.name
+                },
+                &roxo::objects_dir().join(file_name(name)),
+                &meta.previews,
+            ),
         }
     }
 
@@ -1506,6 +1517,7 @@ mod tests {
             heavy: None,
             weight: Vec::new(),
             shaders: Vec::new(),
+            previews: None,
         }
     }
 

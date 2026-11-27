@@ -2955,6 +2955,13 @@ pub struct WorkspaceMeta {
     /// When it was last exported, same shape.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub updated: String,
+    /// Screenshots of the look, each a file under `previews/` in the
+    /// archive. A list that doesn't read costs only itself.
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "rox_package::preview::lenient"
+    )]
+    pub previews: Vec<rox_package::preview::Preview>,
 }
 
 impl WorkspaceMeta {
@@ -2966,6 +2973,7 @@ impl WorkspaceMeta {
             && self.license.is_empty()
             && self.created.is_empty()
             && self.updated.is_empty()
+            && self.previews.is_empty()
     }
 
     /// `updated` always moves; `created` is written once.
@@ -3509,9 +3517,12 @@ impl WorkspaceBundle {
 
     /// The apply's persistence half. The layout swap and the live statics
     /// are the caller's, since they need the workspace and an `App`.
-    pub fn apply_to(self, s: &mut Settings) {
+    pub fn apply_to(mut self, s: &mut Settings) {
         // Old working copies would shadow the incoming layouts.
         s.look.layout_edits.clear();
+        // The pictures stay in the file they came in. The live look has no
+        // folder for them, and the first edit would make them untrue.
+        self.meta.previews.clear();
         s.look.bundle = self;
     }
 }
@@ -4853,6 +4864,7 @@ mod tests {
                 license: "CC BY 4.0".to_string(),
                 created: "2026-01-02".to_string(),
                 updated: "2026-08-07".to_string(),
+                previews: Vec::new(),
             },
             post_shader: Some(PostShaderConfig {
                 enabled: true,
@@ -4916,6 +4928,7 @@ mod tests {
             license: "CC BY".into(),
             created: "2026-01-02".into(),
             updated: "2026-03-04".into(),
+            previews: Vec::new(),
         };
 
         let mut fresh = WorkspaceMeta::default();

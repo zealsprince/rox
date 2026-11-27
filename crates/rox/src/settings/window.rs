@@ -256,6 +256,12 @@ enum Pending {
         name: String,
     },
     DeleteWorkspace(String),
+    /// An export that can take a screenshot of the look along. Splits its
+    /// yes: without one, or with one in this theme, and in both with `both`.
+    ExportWorkspace {
+        name: String,
+        both: bool,
+    },
     /// A saved layout, by name.
     DeletePreset(String),
     DeletePanelPreset {
@@ -295,7 +301,9 @@ impl Pending {
 
             Pending::EnablePlugin(card) => card.cautious(),
 
-            Pending::ApplyWorkspace { .. } | Pending::AddSignals { .. } => false,
+            Pending::ApplyWorkspace { .. }
+            | Pending::AddSignals { .. }
+            | Pending::ExportWorkspace { .. } => false,
         }
     }
 }

@@ -18,7 +18,6 @@
 //! open.
 
 use std::cell::Cell;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
@@ -156,8 +155,6 @@ pub(crate) struct Model {
     pub(crate) why: Vec<Item>,
     /// The package's own words, cleaned and capped.
     pub(crate) description: Option<SharedString>,
-    /// Image files in the package folder showing what it draws or adds.
-    pub(crate) previews: Vec<PathBuf>,
     pub(crate) runs: Runs,
     /// What it will have access to, or what it adds to rox, then the
     /// programs it uses. A section with no rows isn't here.
@@ -349,7 +346,6 @@ impl EnableCard {
             purpose: renderer.then(|| rox_i18n::t!("settings-plugins-card-purpose-renderer")),
             why: self.why(),
             description: self.description(),
-            previews: self.previews(),
             runs: self.runs(),
             sections,
         }
@@ -414,12 +410,6 @@ impl EnableCard {
     fn description(&self) -> Option<SharedString> {
         let text = plain(&self.manifest.meta.description, DESCRIPTION_MAX, true);
         (!text.is_empty()).then(|| text.into())
-    }
-
-    /// The package's screenshots, in its order. None yet: packages don't
-    /// carry them.
-    fn previews(&self) -> Vec<PathBuf> {
-        Vec::new()
     }
 
     /// Why the card is up again, with what moved in a list. Empty on a
@@ -854,6 +844,7 @@ impl EnableCard {
         div().flex().flex_col().min_h_0().child(CardView {
             model: self.model(),
             open: self.open.clone(),
+            previews: crate::previews::Strip::new(crate::previews::Set::of_plugin(&self.folder)),
         })
     }
 
@@ -969,6 +960,8 @@ fn domain_name(domain: ProviderDomain) -> SharedString {
 struct CardView {
     model: Model,
     open: Rc<Open>,
+    /// The package's own screenshots, after its description.
+    previews: Option<crate::previews::Strip>,
 }
 
 impl RenderOnce for CardView {
@@ -981,17 +974,17 @@ impl RenderOnce for CardView {
             purpose,
             why,
             description,
-            previews,
             runs,
             sections,
         } = self.model;
         let open = self.open;
+        let previews = self.previews;
 
         let mut card = div().flex().flex_col().min_h_0().gap(tokens::SPACE_MD);
         let mut head = Some((title, kind, byline, purpose));
         let mut why = Some(why);
         let mut description = description;
-        let mut previews = Some(previews);
+        let mut previews = previews;
         let mut runs = Some(runs);
         let mut sections = Some(sections);
 
@@ -1007,9 +1000,7 @@ impl RenderOnce for CardView {
                 Part::Description => description
                     .take()
                     .map(|text| description_view(text, &open, host).into_any_element()),
-                Part::Previews => previews
-                    .take()
-                    .and_then(|previews| previews_view(&previews)),
+                Part::Previews => previews.take().map(IntoElement::into_any_element),
                 Part::Runs => runs
                     .take()
                     .map(|runs| runs_view(runs, &open, host).into_any_element()),
@@ -1207,13 +1198,6 @@ fn description_view(text: SharedString, open: &Rc<Open>, host: EntityId) -> Div 
         )
         .child(words)
         .children(toggle)
-}
-
-/// The package's screenshots, after its description and before how it
-/// runs. Nothing draws them yet.
-fn previews_view(previews: &[PathBuf]) -> Option<AnyElement> {
-    let _ = previews;
-    None
 }
 
 /// The banner: how it runs, in a tone that says how much it can reach, with
@@ -1955,7 +1939,6 @@ mod tests {
                 "The music's spectrum: how loud each frequency is, never the sound itself",
             ]
         );
-        assert!(model.previews.is_empty());
 
         // A program it names is listed under its own heading.
         let named = with_document(

@@ -323,14 +323,6 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Arc<RenderImage>, String> {
     still(bytes, limits)
 }
 
-/// [`decode`] held to frame 0, for a picture shown small, where an
-/// animation's frames would be memory spent on nothing.
-pub(crate) fn decode_still(bytes: &[u8]) -> Result<Arc<RenderImage>, String> {
-    let (_, _, _, limits) = head(bytes)?;
-
-    still(bytes, limits)
-}
-
 fn reader(bytes: &[u8]) -> Result<image::ImageReader<Cursor<&[u8]>>, String> {
     image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()

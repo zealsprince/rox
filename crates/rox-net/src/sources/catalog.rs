@@ -13,6 +13,7 @@ use std::io::Read;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use rox_package::preview::Preview;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -170,7 +171,9 @@ pub struct Record {
     pub id: String,
     pub description: String,
     pub homepage: String,
-    pub previews: Vec<String>,
+    /// In the card's shape (`rox_package::preview`), with `file` a plain
+    /// path on the origin.
+    pub previews: Vec<Preview>,
     pub versions: Vec<Version>,
     #[serde(skip)]
     pub dropped: Vec<String>,
@@ -210,7 +213,7 @@ struct RawRecord {
     #[serde(default)]
     homepage: String,
     #[serde(default)]
-    previews: Vec<String>,
+    previews: Vec<Value>,
     #[serde(default)]
     versions: Vec<Value>,
 }
@@ -329,13 +332,23 @@ pub fn parse_record(id: &str, text: &str) -> Result<Record, String> {
         ..Record::default()
     };
 
-    for preview in raw.previews {
-        if plain_path(&preview) {
-            record.previews.push(preview);
-        } else {
-            record
+    // A path alone, or the card's shape with a caption and a theme. A theme
+    // or caption that doesn't read costs only itself.
+    for entry in raw.previews {
+        let preview = match entry {
+            Value::String(file) => Some(Preview {
+                file,
+                ..Preview::default()
+            }),
+            entry => serde_json::from_value::<Preview>(entry).ok(),
+        };
+
+        match preview {
+            Some(preview) if plain_path(&preview.file) => record.previews.push(preview),
+            Some(_) => record
                 .dropped
-                .push("a preview that isn't a plain relative path".into());
+                .push("a preview that isn't a plain relative path".into()),
+            None => record.dropped.push("a preview that doesn't read".into()),
         }
     }
 
@@ -448,6 +461,7 @@ fn image((content_type, bytes): (String, Vec<u8>)) -> Result<Vec<u8>, Failure> {
 mod tests {
     use super::*;
     use crate::download::canned;
+    use rox_package::preview::Theme;
 
     const SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -683,8 +697,32 @@ mod tests {
         })
         .to_string();
         let record = parse_record("aurora", &text).unwrap();
-        assert_eq!(record.previews, vec!["previews/a.webp"]);
+        let files: Vec<&str> = record.previews.iter().map(|p| p.file.as_str()).collect();
+        assert_eq!(files, vec!["previews/a.webp"]);
         assert_eq!(record.versions.len(), 1);
+        assert_eq!(record.dropped.len(), 2);
+    }
+
+    #[test]
+    fn a_record_preview_takes_the_cards_shape() {
+        let text = serde_json::json!({
+            "id": "aurora",
+            "previews": [
+                "previews/plain.webp",
+                { "file": "previews/dark.png", "caption": "At night", "theme": "dark" },
+                { "file": "previews/odd.png", "theme": "sepia" },
+                { "file": "../out.png" },
+                { "caption": "no file" },
+            ],
+            "versions": [],
+        })
+        .to_string();
+
+        let record = parse_record("aurora", &text).unwrap();
+        assert_eq!(record.previews.len(), 3);
+        assert_eq!(record.previews[1].caption, "At night");
+        assert_eq!(record.previews[1].theme, Some(Theme::Dark));
+        assert_eq!(record.previews[2].theme, None);
         assert_eq!(record.dropped.len(), 2);
     }
 

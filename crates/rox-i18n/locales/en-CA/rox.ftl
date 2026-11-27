@@ -1545,6 +1545,28 @@ settings-plugins-pack = Pack into a .roxp to share
 settings-plugins-packed = Packed into { $path }
 settings-plugins-install-failed = Couldn't install { $file }
 settings-plugins-pack-failed = Couldn't pack { $name }
+previews-from = Screenshots from { $name }
+previews-thumb-tip = Screenshots from { $name }. Click to see them larger
+previews-window-title = Screenshots: { $name }
+previews-count = { $at } of { $count }
+previews-previous = Previous
+previews-next = Next
+previews-close = Close
+previews-failed = This screenshot can't be shown. The console says why
+previews-packed = Packed into { $path }, with { $count ->
+    [one] one screenshot
+   *[other] { $count } screenshots
+} ({ $size })
+previews-export-title = Export "{ $name }"
+previews-export-body = A screenshot can go in the file, so whoever opens it sees the look before applying it. It shows the main window as it is now.
+previews-export-capture = Export with a Screenshot
+previews-export-plain = Export Without
+previews-export-both = Take One in Each Theme
+previews-export-failed = Couldn't take a screenshot of the window
+previews-exported = Exported { $name } with { $count ->
+    [one] one screenshot
+   *[other] { $count } screenshots
+}
 settings-plugins-synced = Synced Collections
 settings-plugins-synced-none = Nothing synced yet. Switch sync on for a collection in the plugin's source browser
 settings-plugins-sync-now = Sync Now

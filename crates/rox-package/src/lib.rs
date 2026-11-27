@@ -9,7 +9,9 @@
 //! renamed into place only once every entry is out.
 //!
 //! It also holds [`fresh`], the exclusive create every staged write in rox
-//! goes through, since this is the lowest crate those writes share.
+//! goes through, since this is the lowest crate those writes share, and
+//! [`preview`], the rules a package's screenshots are held to in every
+//! format.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -20,6 +22,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
 pub mod fresh;
+pub mod preview;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {

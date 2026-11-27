@@ -97,8 +97,10 @@ commands:
   workspace import <file>    store a .roxw in the workspace list and offer
                              it for applying in the front window
   workspace save <name>      save the live look under a new name
-  workspace export <name> <file>
-                             write a saved or shipped workspace as a .roxw
+  workspace export <name> <file> [--capture | --capture-both]
+                             write a saved or shipped workspace as a .roxw,
+                             with a screenshot of the front window in this
+                             theme or in both
   asset import <file>        add an image or font to the live workspace
   plugin install <file>      list a .roxp on the Plugins page, switched off
   plugin pack <id> <file>    pack an installed plugin folder as a .roxp
@@ -456,9 +458,20 @@ fn run(
                 "workspace.export".into(),
                 json!({ "name": name, "path": out_path(file) }),
             ),
+            [verb, name, file, how] if verb == "export" && how.starts_with("--capture") => {
+                let capture = match how.as_str() {
+                    "--capture" => "current",
+                    "--capture-both" => "both",
+                    _ => return Err("export takes --capture or --capture-both".into()),
+                };
+                (
+                    "workspace.export".into(),
+                    json!({ "name": name, "path": out_path(file), "capture": capture }),
+                )
+            }
             _ => {
                 return Err(
-                    "workspace takes import <file>, save <name>, or export <name> <file>".into(),
+                    "workspace takes import <file>, save <name>, or export <name> <file> [--capture | --capture-both]".into(),
                 );
             }
         },
@@ -553,9 +566,10 @@ fn run(
         "workspace" => match args.first().map(String::as_str) {
             Some("save") => outln!("saved as {}", result["name"].as_str().unwrap_or_default()),
             Some("export") => outln!(
-                "{}: {} bytes",
+                "{}: {} bytes, {} previews",
                 result["path"].as_str().unwrap_or_default(),
-                result["bytes"].as_u64().unwrap_or_default()
+                result["bytes"].as_u64().unwrap_or_default(),
+                result["previews"].as_u64().unwrap_or_default()
             ),
             _ => outln!(
                 "imported as {}",
@@ -563,7 +577,16 @@ fn run(
             ),
         },
         "plugin" if args.first().is_some_and(|verb| verb == "pack") => {
-            outln!("packed to {}", result["path"].as_str().unwrap_or_default())
+            outln!("packed to {}", result["path"].as_str().unwrap_or_default());
+            for preview in result["previews"].as_array().into_iter().flatten() {
+                outln!(
+                    "  preview {}: {} by {}, {} bytes",
+                    preview["file"].as_str().unwrap_or_default(),
+                    preview["width"].as_u64().unwrap_or_default(),
+                    preview["height"].as_u64().unwrap_or_default(),
+                    preview["bytes"].as_u64().unwrap_or_default()
+                );
+            }
         }
         "plugin" => outln!(
             "installed {}, switched off",

@@ -251,6 +251,68 @@ What refuses a manifest, with the reason the page shows:
   Sources panel's picker: `running_plugins` and `live_sources` skip a host whose manifest
   has no source.
 
+## Screenshots
+
+A package can carry pictures of itself, listed under `meta.previews`. Each names a file
+under `previews/` in the folder, with an optional caption and the theme it was taken in:
+
+```json
+"meta": {
+  "previews": [
+    { "file": "previews/dark.png", "caption": "The bars on a dark theme", "theme": "dark" },
+    { "file": "previews/light.png", "theme": "light" }
+  ]
+}
+```
+
+The shape and its rules are `rox_package::preview`, the same for a plugin, a renderer, a
+workspace, an object and a catalog record. A picture is PNG, JPEG or WebP, at most 2 MiB
+and at most 3840 by 2160 pixels, and a card shows six. `theme` is `light` or `dark`;
+anything else counts as either, and where rox has room for one picture it shows the
+first taken in its own theme, then the first with none, then the first. `meta` ignores
+keys it doesn't know, so a host from before previews loads the package unchanged, and
+the list reads leniently: an entry that doesn't parse costs only itself.
+
+The files are part of the folder, so the folder hash covers them like any other file.
+Changing a screenshot is a new hash and takes the re-approval path, and Developer mode
+treats a changed `previews` list as a manifest change. A preview is the package's own
+claim about itself, and keeping it under the hash means a picture swapped into the folder
+after approval can't be the one shown at the next card.
+
+Pack (`package::pack`) checks every declared picture and refuses the package with the
+reason: more than six, a name outside `previews/`, a file over 2 MiB or past the pixel
+cap, a picture whose content doesn't match its extension, a caption past 120 characters.
+It answers each picture's size, which `plugins.pack` and the Pack toast report. A reader
+is lenient where the packer isn't, since a package from elsewhere can skip the packer: a
+picture that fails a rule at read time is skipped with one line in the log, and the
+rest show.
+
+Reading goes through `rox/src/previews.rs`. A picture is read from the folder, or from
+the unpacked copy rox runs, never through a link, and decoded on the background executor
+by the `image` crate, the decoder rox already runs on cover art from arbitrary music
+files. The header is read first and a picture past the pixel cap is refused before its
+body is decoded, and the decoder is held to the same sides and an allocation ceiling in
+case the header lied (`preview::decode`). Thumbnails are decoded at 320 pixels and kept in
+one cache of 48 across every window, dropped from the atlases least recently used. The
+viewer holds only the picture in front of it.
+
+Where they show:
+
+| Place | What it draws |
+|---|---|
+| A Plugins or Renderers row | The picture that suits the theme, 56 by 35, beside the name. A click opens the viewer |
+| The enable card | Every picture small, after the description, under "Screenshots from" and the package's name |
+| The viewer | A window of rox's own: its header names whose pictures they are, with the count, the caption under the picture, Previous, Next and Close. Left and Right step through, Escape closes |
+| The Catalog | The record's pictures, the one for the theme large with its caption, the rest small, under the same label. A click opens the viewer |
+
+A picture is only ever drawn inside a frame of its own at a fixed size, never over rox's
+words and never in the card's banner, and clicking one only ever opens the viewer.
+
+A catalog record's `previews` takes the same entries, with `file` a plain path on the
+origin. A bare path string still reads, as a picture with no caption or theme. Its
+pictures are fetched only while the Catalog window is open, through the client's capped
+and cached fetch, and decoded under the same rules.
+
 ## The wire
 
 Newline-delimited JSON-RPC 2.0 over the plugin's stdin (rox to plugin) and stdout
@@ -1194,6 +1256,7 @@ approvals are `PluginRecord`, `SyncedCollection` and `approved_plugins` in
 `crates/rox-playback/src/plugin.rs` (`Opener`, `PluginSource`, recovery, live streams)
 and `download.rs` (whole-track download). The UI is
 `crates/rox/src/settings/window/plugins_page.rs` (the Plugins page and the enable card),
-`application_page.rs` (Enable Plugins), `crates/rox-panels/src/source_browser.rs`
+`application_page.rs` (Enable Plugins), `crates/rox/src/previews.rs` (the thumbnails,
+the strip, the viewer and the screenshot capture), `crates/rox-panels/src/source_browser.rs`
 (the External Sources panel), `crates/rox/src/panel_catalog.rs` (`plugin_sections`) and
 `panel_presets.rs` (`plugins_submenu`).

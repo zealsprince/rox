@@ -56,3 +56,8 @@ dropped on a canvas, or installed or updated from the catalog ([ADR
 36](36-adr-catalog.md)) is stored and then offered to the canvas that last had focus. An
 offer with nothing to review places at once, as [ADR 35](35-adr-package-security.md)'s
 amendment records.
+
+**Amended 2026-11-27: screenshots.** An object's card is a workspace's, so it names
+pictures the way [ADR 31](31-adr-workspace-archives.md)'s amendment of the same date
+describes, under `previews/` in the `.roxo`, and the place confirm shows them. Export
+Object takes none: lifting an item from a canvas has no picture of it alone to take.

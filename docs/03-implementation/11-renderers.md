@@ -357,6 +357,16 @@ with the whole set again, or for a `restart` setting a new session, which doesn'
 as an exit. A paused renderer hears a change when it resumes. On a canvas each change is
 one undo step.
 
+### Screenshots
+
+A renderer carries pictures of itself the way a plugin does, under `meta.previews` with
+the files in `previews/` (see [the plugins doc](10-plugins.md#screenshots) for the rules).
+They show on its Renderers row, on its enable card and in the viewer. rox reads and
+decodes them itself; the renderer never sees them and nothing about them runs in its
+sandbox. Both examples carry one: `examples/renderers/bars/previews/bars.png` and
+`examples/renderers/plasma/previews/plasma.png`, each a frame the stand-in host dumped
+(`standin.py --dump`) at 640 by 400.
+
 ## Lifecycle
 
 A renderer runs one process per render target. Two targets naming the same renderer are

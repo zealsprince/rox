@@ -36,6 +36,7 @@ use rox_services::plugins as host;
 
 use crate::catalog;
 use crate::startup::updates::CURRENT;
+use rox_package::preview::Preview;
 use rox_panel_kit::PlaceholderKey as _;
 
 const DEFAULT_SIZE: (f32, f32) = (920., 640.);
@@ -44,6 +45,10 @@ const MIN_SIZE: gpui::Size<Pixels> = gpui::Size {
     width: px(640.),
     height: px(420.),
 };
+
+/// A preview is decoded no larger than this on its longer side: twice the
+/// banner's width on a HiDPI screen.
+const BANNER_SIDE: u32 = 1280;
 
 /// Past this a list stops being browsed and starts being searched.
 const RESULT_LIMIT: usize = 200;
@@ -334,7 +339,7 @@ fn listing(index: Index) -> Listing {
 struct Detail {
     description: String,
     homepage: Option<Homepage>,
-    previews: Vec<String>,
+    previews: Vec<Preview>,
     published: String,
     notes: String,
 }
@@ -914,8 +919,8 @@ impl CatalogWindow {
             this.update(cx, |this, cx| {
                 let card = match card {
                     Ok(detail) => {
-                        for path in detail.previews.clone() {
-                            this.want_preview(path, cx);
+                        for preview in &detail.previews {
+                            this.want_preview(preview.file.clone(), cx);
                         }
                         Card::Ready(detail)
                     }
@@ -948,7 +953,7 @@ impl CatalogWindow {
     }
 
     /// The bytes come only through the client's capped fetch, and they
-    /// decode under the canvas's pixel cap before gpui sees them.
+    /// decode under the preview rules before gpui sees them.
     fn pump(&mut self, cx: &mut Context<Self>) {
         while self.fetching < PREVIEW_JOBS {
             let Some(path) = self.queue.pop_front() else {
@@ -962,8 +967,9 @@ impl CatalogWindow {
                     .spawn({
                         let path = path.clone();
                         async move {
-                            catalog::preview(&path)
-                                .and_then(|bytes| crate::canvas::image::decode_still(&bytes))
+                            catalog::preview(&path).and_then(|bytes| {
+                                crate::previews::render_image(&bytes, Some(BANNER_SIDE))
+                            })
                         }
                     })
                     .await;
@@ -1377,11 +1383,16 @@ impl CatalogWindow {
         };
 
         // The record's previews, or the index's one until the record lands.
-        let previews: Vec<&str> = match detail {
-            Some(detail) if !detail.previews.is_empty() => {
-                detail.previews.iter().map(String::as_str).collect()
-            }
-            _ => entry.preview.as_deref().into_iter().collect(),
+        let previews: Vec<Preview> = match detail {
+            Some(detail) if !detail.previews.is_empty() => detail.previews.clone(),
+            _ => entry
+                .preview
+                .iter()
+                .map(|file| Preview {
+                    file: file.clone(),
+                    ..Preview::default()
+                })
+                .collect(),
         };
 
         let mut page = div()
@@ -1389,7 +1400,7 @@ impl CatalogWindow {
             .flex_col()
             .gap(tokens::SPACE_SM)
             .p(tokens::SPACE_MD)
-            .children(self.banner(&previews, entry.kind))
+            .children(self.banner(&previews, entry))
             .child(
                 div()
                     .text_lg()
@@ -1476,23 +1487,66 @@ impl CatalogWindow {
         .into_any_element()
     }
 
-    /// The first preview large and whole, the rest small beneath it, and no
-    /// box at all for a package that names none.
-    fn banner(&self, previews: &[&str], kind: Kind) -> Option<Div> {
-        let (first, rest) = previews.split_first()?;
+    /// The preview that suits the theme large and whole with its caption,
+    /// the rest small beneath it, under a label that says whose pictures
+    /// they are, and no box at all for a package that names none. A click
+    /// on any of them opens the viewer.
+    fn banner(&self, previews: &[Preview], entry: &Entry) -> Option<Div> {
+        let set = crate::previews::Set::of_catalog(&entry.name, previews)?;
+        let first = set.first();
+        let kind = entry.kind;
 
-        let mut banner = div().flex().flex_col().gap(tokens::SPACE_XS).child(
-            self.picture(Some(first), kind, ObjectFit::Contain)
-                .w_full()
-                .h(px(200.)),
-        );
+        let clickable = |index: usize, picture: Div| {
+            let set = set.clone();
+            div()
+                .id(("catalog-preview", index))
+                .cursor_pointer()
+                .child(picture)
+                .on_click(move |_, _, cx| crate::previews::open(set.clone(), index, cx))
+        };
 
+        let caption = previews
+            .get(first)
+            .map(|preview| line(&preview.caption, rox_package::preview::CAPTION_MAX))
+            .filter(|caption| !caption.is_empty());
+
+        let mut banner = div()
+            .flex()
+            .flex_col()
+            .gap(tokens::SPACE_XS)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette::text_faint())
+                    .child(rox_i18n::t!(
+                        "previews-from",
+                        name = line(&entry.name, NAME_MAX)
+                    )),
+            )
+            .child(clickable(
+                first,
+                self.picture(Some(&previews[first].file), kind, ObjectFit::Contain)
+                    .w_full()
+                    .h(px(200.)),
+            ))
+            .children(caption.map(|caption| {
+                div()
+                    .text_xs()
+                    .italic()
+                    .text_color(palette::text_muted())
+                    .child(SharedString::from(caption))
+            }));
+
+        let rest: Vec<usize> = (0..previews.len()).filter(|ix| *ix != first).collect();
         if !rest.is_empty() {
             banner = banner.child(div().flex().flex_wrap().gap(tokens::SPACE_XS).children(
-                rest.iter().map(|path| {
-                    self.picture(Some(path), kind, ObjectFit::Cover)
-                        .w(px(96.))
-                        .h(px(72.))
+                rest.into_iter().map(|ix| {
+                    clickable(
+                        ix,
+                        self.picture(Some(&previews[ix].file), kind, ObjectFit::Cover)
+                            .w(px(96.))
+                            .h(px(72.)),
+                    )
                 }),
             ));
         }

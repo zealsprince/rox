@@ -168,6 +168,37 @@ until rox quits, as long as `plugin.json` stays as you approved it. Pack, beside
 writes the folder to a `.roxp` to share. What the renderer prints to stderr is in rox's
 log and the Console window (F12), along with rox's own lines about it.
 
+## Screenshots
+
+A package can show what it does before anyone switches it on. Put the pictures in a
+`previews/` folder beside `plugin.json` and list them under `meta`:
+
+```json
+"meta": {
+  "previews": [
+    { "file": "previews/dark.png", "caption": "Browsing an album", "theme": "dark" },
+    { "file": "previews/light.png", "caption": "Browsing an album", "theme": "light" }
+  ]
+}
+```
+
+They show on the package's row, on its enable card and in a viewer a click opens. Each
+picture is a PNG, JPEG or WebP of at most 2 MiB and 3840 by 2160 pixels, and rox shows
+six. `theme` says which theme the picture was taken in; rox shows the one that matches
+its own where it has room for one, so a pair taken in each looks right on both. A
+caption is a short line, at most 120 characters.
+
+A good one is rox with your renderer doing its job, at the size a person would use it,
+cropped to the part that matters. 1280 by 800 is plenty: a screenshot of a whole 4K
+screen is mostly empty space at thumbnail size and costs megabytes. JPEG or WebP keeps a
+photo-like picture small; PNG suits flat UI.
+
+Pack checks every picture and says which one it refused and why. The pictures are part
+of the folder hash, so changing one asks for approval again like any other file.
+
+The stand-in can make one for you: `--dump 80 --dump-dir .` writes frame 80 as a PPM,
+which any image tool turns into a PNG. Both examples carry a picture made that way.
+
 ## The full contract
 
 [docs/03-implementation/11-renderers.md](docs/03-implementation/11-renderers.md) holds

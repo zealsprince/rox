@@ -1487,6 +1487,28 @@ settings-plugins-pack = Als .roxp packen, um es weiterzugeben
 settings-plugins-packed = Gepackt nach { $path }
 settings-plugins-install-failed = { $file } ließ sich nicht installieren
 settings-plugins-pack-failed = { $name } ließ sich nicht packen
+previews-from = Screenshots von { $name }
+previews-thumb-tip = Screenshots von { $name }. Klicken, um sie größer zu sehen
+previews-window-title = Screenshots: { $name }
+previews-count = { $at } von { $count }
+previews-previous = Zurück
+previews-next = Weiter
+previews-close = Schließen
+previews-failed = Dieser Screenshot lässt sich nicht anzeigen. Die Konsole nennt den Grund
+previews-packed = Gepackt nach { $path }, mit { $count ->
+    [one] einem Screenshot
+   *[other] { $count } Screenshots
+} ({ $size })
+previews-export-title = „{ $name }“ exportieren
+previews-export-body = Ein Screenshot kann mit in die Datei, damit man den Look sieht, bevor man ihn anwendet. Er zeigt das Hauptfenster, wie es gerade aussieht.
+previews-export-capture = Mit Screenshot exportieren
+previews-export-plain = Ohne exportieren
+previews-export-both = Je einen pro Theme
+previews-export-failed = Vom Fenster ließ sich kein Screenshot machen
+previews-exported = { $name } exportiert, mit { $count ->
+    [one] einem Screenshot
+   *[other] { $count } Screenshots
+}
 settings-plugins-synced = Abgeglichene Sammlungen
 settings-plugins-synced-none = Noch nichts abgeglichen. Schalte den Abgleich für eine Sammlung im Quellen-Browser des Plugins ein
 settings-plugins-sync-now = Jetzt abgleichen

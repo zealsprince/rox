@@ -387,6 +387,14 @@ pub fn workspace_preview(stem: &str, mode: palette::Mode) -> Option<SharedString
     .map(Into::into)
 }
 
+/// A shipped look's preview picture by the path [`workspace_preview`] gave.
+pub fn workspace_preview_bytes(path: &str) -> Option<Cow<'static, [u8]>> {
+    path.strip_prefix("workspaces/")
+        .filter(|rest| !rest.contains('/') && rest.ends_with(".png"))
+        .and_then(|_| Assets::get(path))
+        .map(|file| file.data)
+}
+
 /// Read straight from the IHDR header, so the quick-start tile's hover pan
 /// sweeps the whole screenshot.
 pub fn png_aspect(path: &str) -> Option<f32> {

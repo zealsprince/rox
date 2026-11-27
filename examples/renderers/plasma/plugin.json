@@ -16,7 +16,10 @@
     "author": "rox",
     "description": "An example renderer in Rust. It draws a plasma that the music's signals speed up, the playing position tints and a ring under the pointer lights.",
     "website": "https://github.com/zealsprince/rox",
-    "license": "AGPL-3.0-only"
+    "license": "AGPL-3.0-only",
+    "previews": [
+      { "file": "previews/plasma.png", "caption": "The Rainbow look, with the ring under the pointer" }
+    ]
   },
   "capabilities": {
     "renderer": {

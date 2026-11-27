@@ -792,7 +792,7 @@ fn other_package(plugins: &Path, target: &Path, id: &str) -> Option<String> {
 /// A folder copied in since the last scan is looked for afresh: the watch may
 /// not be running, and a socket client has no Rescan button.
 /// Packing runs nothing, so the fresh read leaves the listed set alone.
-pub fn pack(id: &str, out: &Path) -> Result<(), String> {
+pub fn pack(id: &str, out: &Path) -> Result<Vec<rox_package::preview::Packed>, String> {
     let mut folders = loaded();
     if !folders.iter().any(|folder| folder.id == id) {
         folders = scan(&settings::plugins_dir());

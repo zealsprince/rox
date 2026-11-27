@@ -935,9 +935,26 @@ pub fn backdropped<R>(on: bool, f: impl FnOnce() -> R) -> R {
     })
 }
 
+/// The least the look's surface opacity gives a child window under the All
+/// Windows switch. Its backdrop is the cover wash alone, and a settings page
+/// drawn straight on a busy cover can't be read; a workspace has its own
+/// layout behind. A panel's own opacity still goes as set.
+const CHILD_SURFACE_FLOOR: f32 = 0.75;
+
 fn effective_opacity() -> f32 {
-    if BACKDROPPED.with(std::cell::Cell::get) || BASE.read().unwrap().backdrop_all_windows {
-        scope_opacity().unwrap_or_else(base_surface_opacity)
+    window_opacity(
+        BACKDROPPED.with(std::cell::Cell::get),
+        BASE.read().unwrap().backdrop_all_windows,
+        scope_opacity(),
+        base_surface_opacity(),
+    )
+}
+
+fn window_opacity(backdropped: bool, all_windows: bool, panel: Option<f32>, look: f32) -> f32 {
+    if backdropped {
+        panel.unwrap_or(look)
+    } else if all_windows {
+        panel.unwrap_or(look.max(CHILD_SURFACE_FLOOR))
     } else {
         1.0
     }
@@ -2018,6 +2035,22 @@ mod tests {
             backdrop_all_windows: true,
             font_size: FONT_SIZE_DEFAULT,
         }
+    }
+
+    #[test]
+    fn a_child_window_keeps_its_surfaces_under_a_see_through_look() {
+        // A workspace takes the look as it is.
+        assert_eq!(window_opacity(true, true, None, 0.0), 0.0);
+        assert_eq!(window_opacity(true, false, None, 0.5), 0.5);
+
+        // A child window under the switch lifts the look to the floor and no
+        // further, and leaves a panel's own opacity alone.
+        assert_eq!(window_opacity(false, true, None, 0.0), CHILD_SURFACE_FLOOR);
+        assert_eq!(window_opacity(false, true, None, 0.9), 0.9);
+        assert_eq!(window_opacity(false, true, Some(0.2), 0.0), 0.2);
+
+        // Without the switch it paints no backdrop, so it reads opaque.
+        assert_eq!(window_opacity(false, false, Some(0.2), 0.0), 1.0);
     }
 
     #[test]

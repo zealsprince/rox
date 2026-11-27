@@ -1537,7 +1537,7 @@ impl Workspace {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
-                    this.close_menus(cx);
+                    this.picked(cx);
                     this.run(action, window, cx);
                 }),
             )
@@ -1733,7 +1733,7 @@ impl Workspace {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
-                    this.close_menus(cx);
+                    this.picked(cx);
                     this.open_save_dialog(window, cx);
                 }),
             )
@@ -1760,7 +1760,7 @@ impl Workspace {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
-                    this.close_menus(cx);
+                    this.picked(cx);
                     this.run_layout(name.clone(), target, cx);
                 }),
             )
@@ -1972,7 +1972,7 @@ impl Workspace {
 
     fn panel_window_item(&self, def: &'static PanelDef, cx: &mut Context<Self>) -> Div {
         menu_row(cx.listener(move |this, _, window, cx| {
-            this.close_menus(cx);
+            this.picked(cx);
             this.open_panel_window(def, window, cx);
         }))
         .child(
@@ -1989,7 +1989,7 @@ impl Workspace {
         let label = SharedString::from(entry.preset.name.clone());
         let (scope, name) = (panel_presets::save_scope(&entry.scope), entry.preset.name);
         menu_row(cx.listener(move |this, _, window, cx| {
-            this.close_menus(cx);
+            this.picked(cx);
             this.run_panel_preset(scope, name.clone(), target, window, cx);
         }))
         .child(
@@ -2006,7 +2006,7 @@ impl Workspace {
     fn plugin_item(&self, panel: PluginPanel, target: PanelTarget, cx: &mut Context<Self>) -> Div {
         let (plugin, key) = (panel.plugin, panel.key);
         menu_row(cx.listener(move |this, _, window, cx| {
-            this.close_menus(cx);
+            this.picked(cx);
             this.run_plugin_panel(&plugin, &key, target, window, cx);
         }))
         .child(
@@ -2034,6 +2034,15 @@ impl Workspace {
         self.menu_group_slot = None;
         self.reset_menu_scrolls(0);
         cx.notify();
+    }
+
+    /// A pick from a dropdown ends the menus' turn, the pin and the access
+    /// letters with it. The workspace's press capture can't see the press:
+    /// the dropdown occludes what's under it.
+    fn picked(&mut self, cx: &mut Context<Self>) {
+        self.close_menus(cx);
+        self.unpin_menubar(cx);
+        self.drop_menu_keys(cx);
     }
 
     /// The keyboard cursor goes with it, so no highlight is left in a list it
@@ -2144,7 +2153,7 @@ impl Workspace {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
-                    this.close_menus(cx);
+                    this.picked(cx);
                     this.open_save_workspace_dialog(window, cx);
                 }),
             )
@@ -2178,7 +2187,7 @@ impl Workspace {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
-                    this.close_menus(cx);
+                    this.picked(cx);
                     this.run_workspace(name.clone(), target, cx);
                 }),
             )

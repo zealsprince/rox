@@ -538,6 +538,13 @@ impl DockItem {
         cx: &mut App,
     ) -> Self {
         let active_ix = active_ix.unwrap_or(0);
+
+        // rox: each add focuses the panel it adds, which would leave focus on
+        // the last one while the first is shown. A tab that isn't shown isn't
+        // in the window's tree, so keys and modifier changes would reach
+        // nothing: a hidden menubar wouldn't come back for Alt until a click.
+        // Building a group leaves focus where it was.
+        let prior = window.focused(cx);
         let tab_panel = cx.new(|cx| {
             let mut tab_panel = TabPanel::new(None, dock_area.clone(), window, cx);
             for item in items.iter() {
@@ -546,6 +553,10 @@ impl DockItem {
             tab_panel.active_ix = active_ix;
             tab_panel
         });
+        match prior {
+            Some(prior) => prior.focus(window),
+            None => window.blur(),
+        }
 
         Self::Tabs {
             size: None,
@@ -2017,5 +2028,73 @@ impl Render for DockArea {
                     }
                 }
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Context, FocusHandle, Focusable, TestAppContext, div};
+
+    struct Probe {
+        focus: FocusHandle,
+    }
+
+    impl EventEmitter<PanelEvent> for Probe {}
+
+    impl Focusable for Probe {
+        fn focus_handle(&self, _: &App) -> FocusHandle {
+            self.focus.clone()
+        }
+    }
+
+    impl Render for Probe {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    impl Panel for Probe {
+        fn panel_name(&self) -> &'static str {
+            "probe"
+        }
+    }
+
+    struct Host {
+        focus: FocusHandle,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().track_focus(&self.focus)
+        }
+    }
+
+    /// rox: focus left on a tab that isn't shown reaches nothing, so building
+    /// a group of several mustn't move it.
+    #[gpui::test]
+    fn building_a_tab_group_leaves_focus_where_it_was(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, cx| Host {
+            focus: cx.focus_handle(),
+        });
+
+        window
+            .update(cx, |host, window, cx| {
+                let before = host.focus.clone();
+                window.focus(&before);
+
+                let panels: Vec<Arc<dyn PanelView>> = (0..3)
+                    .map(|_| {
+                        let probe = cx.new(|cx| Probe {
+                            focus: cx.focus_handle(),
+                        });
+                        Arc::new(probe) as Arc<dyn PanelView>
+                    })
+                    .collect();
+                let _tabs = DockItem::tabs(panels, &WeakEntity::new_invalid(), window, cx);
+
+                assert_eq!(window.focused(cx), Some(before));
+            })
+            .unwrap();
     }
 }

@@ -7943,14 +7943,12 @@ impl Render for Workspace {
                     // A press anywhere but the bar itself is the user going
                     // back to the app, so the pin has done its job. The bar
                     // is full width at the top, so the height is the whole
-                    // test; a dropdown hangs below it and counts as outside,
-                    // which is what closing the menu should do anyway.
+                    // test. A dropdown occludes the body, so a press on one
+                    // never gets here; a pick does this itself.
                     if event.position.y > px(MENU_BAR_H) {
                         this.unpin_menubar(cx);
                         // The pointer taking over ends the keyboard's turn,
-                        // so the letters and the cursor go with it. A press
-                        // on an open dropdown lands here too, since that
-                        // hangs below the bar; its own handler still runs.
+                        // so the letters and the cursor go with it.
                         this.drop_menu_keys(cx);
                     }
                     if !this.pointer_down {

@@ -152,9 +152,19 @@ impl Render for Framed {
             window.remove_window()
         });
 
+        // A look can make every surface see-through, and the compositor shows
+        // whatever it has under a window that paints nothing. So every child
+        // window gets the solid floor under its body; one that holds a
+        // backdrop paints it over this.
+        let floor = match player {
+            Some(player) => palette::tinted(palette::window_tint(player), palette::backdrop_floor),
+            None => palette::backdrop_floor(),
+        };
+
         div()
             .relative()
             .size_full()
+            .bg(floor)
             .child(body)
             .children(crate::toast::layer(window, cx))
     }
@@ -169,4 +179,57 @@ fn window_title(window: &Window) -> SharedString {
     crate::windows::window_title(id)
         .map(SharedString::from)
         .unwrap_or_else(|| "rox".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    fn rust_sources(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                rust_sources(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// The floor under a child window's surfaces lives in [`super::Framed`],
+    /// so a window opened around the shared helpers would show the compositor
+    /// through a see-through look. The workspace window paints its own
+    /// backdrop whatever the switches say.
+    #[test]
+    fn every_window_opens_through_the_framed_helpers() {
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut sources = Vec::new();
+        rust_sources(&crates, &mut sources);
+
+        // Split so this file doesn't match itself.
+        let opens = [".open", "_window("].concat();
+        let allowed = ["rox-panel-api/src/panel.rs", "rox/src/main.rs"];
+
+        for path in &sources {
+            let text = std::fs::read_to_string(path).unwrap();
+            let shown = path.to_string_lossy().replace('\\', "/");
+            let calls = text.matches(opens.as_str()).count();
+            if calls == 0 {
+                continue;
+            }
+
+            assert!(
+                allowed.iter().any(|ok| shown.ends_with(ok)),
+                "{shown} opens a window outside panel::open_child_window and friends"
+            );
+
+            if shown.ends_with("rox-panel-api/src/panel.rs") {
+                assert_eq!(
+                    calls,
+                    text.matches("fallback_chrome::wrap(").count(),
+                    "a window in panel.rs opens without fallback_chrome::wrap"
+                );
+            }
+        }
+    }
 }

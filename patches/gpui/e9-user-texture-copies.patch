@@ -1,0 +1,303 @@
+User texture copies: one texture's corner copied into another on the GPU.
+
+A render target lent an external texture (e5) shows whatever the renderer
+process left in it whenever the window paints. When the target's size
+changes, the renderer draws the new size into the same memory before the
+window has heard which rectangle to sample, and a paint in between samples
+the old rectangle over the new picture. The window keeps the last good
+frame by copying it out first, and samples the copy until a frame at the
+new size is announced.
+
+`Window::copy_user_texture(from, to, width, height)` copies the top-left
+`width` by `height` of a dynamic or external texture into the top-left of a
+dynamic one. It's checked like an update: both ids dynamic and this
+window's, both at least that size, and the target not external. A
+`PlatformWindow` method whose default does nothing carries it to the
+Wayland and X11 windows, which queue it on the blade renderer. The next
+`draw` records each copy in a transfer pass right after the uploads, so a
+texture registered in the same frame has had its clear first, and before
+the main pass, so the same frame can sample the copy. A copy whose texture
+was released meanwhile is dropped. The formats differ only in sRGB, which
+`vkCmdCopyImage` allows between images of one class; both are `GENERAL`,
+the layout blade keeps every image in.
+
+The frame that records a copy has finished on the GPU once the next frame
+is drawn, since `draw` waits on the frame before it. A caller that has to
+know the copy landed before it tells another process to write counts two
+paints.
+
+Everywhere but Linux and FreeBSD this answers `Err("unsupported")`, as
+external textures do.
+
+Not a backport. A gpui bump carries this forward with c6 and e5.
+
+diff -ruN -x .rox-stamp -x target a/src/platform/blade/blade_renderer.rs b/src/platform/blade/blade_renderer.rs
+--- a/src/platform/blade/blade_renderer.rs
++++ b/src/platform/blade/blade_renderer.rs
+@@ -742,6 +742,10 @@
+     empty_mask: Option<(gpu::Texture, gpu::TextureView)>,
+     user_textures: HashMap<u32, UserTexture>,
+     pending_texture_uploads: Vec<PendingTextureUpload>,
++    // rox patch: corners of one user texture to copy into another on the next
++    // frame, as (from, to, width, height). Recorded after the uploads, so a
++    // texture registered in the same frame has had its clear by then.
++    pending_texture_copies: Vec<(u32, u32, u32, u32)>,
+     // A 1x1 transparent stand-in bound where a chain names an asset whose
+     // texture is gone, which happens when the caller released a dynamic id
+     // while a chain still binds it. Same idea as `empty_mask`: the program
+@@ -864,6 +868,7 @@
+             empty_mask: None,
+             user_textures: HashMap::default(),
+             pending_texture_uploads: Vec::new(),
++            pending_texture_copies: Vec::new(),
+             empty_texture: None,
+             retired_textures: Vec::new(),
+             transition_encoder: None,
+@@ -1360,6 +1365,15 @@
+         });
+     }
+ 
++    /// rox patch: copies the top-left `width` by `height` of `from` into the
++    /// top-left of `to` on the next frame, ahead of its draw. `Window` has
++    /// checked both ids and the size. From an external texture it takes what
++    /// the other process left there when the frame runs, read in `GENERAL`
++    /// like a paint's sampling.
++    pub fn copy_user_texture(&mut self, from: u32, to: u32, width: u32, height: u32) {
++        self.pending_texture_copies.push((from, to, width, height));
++    }
++
+     /// Frees a dynamic texture. The GPU may still be reading it through the
+     /// frame that just went out, so the handles go on the retirement list and
+     /// die at the end of the next `draw`, after the wait that says the
+@@ -1368,6 +1382,8 @@
+     pub fn release_user_texture(&mut self, id: u32) {
+         self.pending_texture_uploads
+             .retain(|upload| upload.id != id);
++        self.pending_texture_copies
++            .retain(|&(from, to, _, _)| from != id && to != id);
+         if let Some(texture) = self.user_textures.remove(&id) {
+             self.retired_textures.push(texture);
+         }
+@@ -2635,6 +2651,46 @@
+         }
+     }
+ 
++    /// rox patch: the corners `copy_user_texture` asked for, after the
++    /// uploads. The two formats are the same bytes, `Rgba8Unorm` for an
++    /// external texture and its sRGB twin for a dynamic one, which a copy
++    /// between images allows. A copy whose texture went since is dropped.
++    fn flush_texture_copies(&mut self) {
++        for (from, to, width, height) in std::mem::take(&mut self.pending_texture_copies) {
++            let (Some(source), Some(target)) =
++                (self.user_textures.get(&from), self.user_textures.get(&to))
++            else {
++                continue;
++            };
++            let (source, target) = (source.texture, target.texture);
++
++            // A target with no upload behind it yet leaves `UNDEFINED` here.
++            if let Some(texture) = self.user_textures.get_mut(&to)
++                && !texture.initialised
++            {
++                self.command_encoder.init_texture(target);
++                texture.initialised = true;
++            }
++
++            let piece = |texture| gpu::TexturePiece {
++                texture,
++                mip_level: 0,
++                array_layer: 0,
++                origin: [0, 0, 0],
++            };
++            let mut transfers = self.command_encoder.transfer("user texture copy");
++            transfers.copy_texture_to_texture(
++                piece(source),
++                piece(target),
++                gpu::Extent {
++                    width,
++                    height,
++                    depth: 1,
++                },
++            );
++        }
++    }
++
+     pub fn draw(&mut self, scene: &Scene) {
+         // rox patch: nothing to draw into once the surface is gone, and the
+         // OS can still ask for a frame during a window's teardown. See
+@@ -2646,6 +2702,7 @@
+         self.command_encoder.start();
+         self.atlas.before_frame(&mut self.command_encoder);
+         self.flush_texture_uploads();
++        self.flush_texture_copies();
+ 
+         let frame = {
+             profiling::scope!("acquire frame");
+diff -ruN -x .rox-stamp -x target a/src/platform/linux/wayland/window.rs b/src/platform/linux/wayland/window.rs
+--- a/src/platform/linux/wayland/window.rs
++++ b/src/platform/linux/wayland/window.rs
+@@ -1196,6 +1196,12 @@
+             .register_external_texture(id, width, height)
+     }
+ 
++    fn copy_user_texture(&self, from: u32, to: u32, width: u32, height: u32) {
++        self.borrow_mut()
++            .renderer
++            .copy_user_texture(from, to, width, height);
++    }
++
+     fn release_user_texture(&self, id: u32) {
+         self.borrow_mut().renderer.release_user_texture(id);
+     }
+diff -ruN -x .rox-stamp -x target a/src/platform/linux/x11/window.rs b/src/platform/linux/x11/window.rs
+--- a/src/platform/linux/x11/window.rs
++++ b/src/platform/linux/x11/window.rs
+@@ -1830,6 +1830,14 @@
+             .register_external_texture(id, width, height)
+     }
+ 
++    fn copy_user_texture(&self, from: u32, to: u32, width: u32, height: u32) {
++        self.0
++            .state
++            .borrow_mut()
++            .renderer
++            .copy_user_texture(from, to, width, height);
++    }
++
+     fn release_user_texture(&self, id: u32) {
+         self.0.state.borrow_mut().renderer.release_user_texture(id);
+     }
+diff -ruN -x .rox-stamp -x target a/src/platform.rs b/src/platform.rs
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -674,6 +674,9 @@
+     ) -> std::result::Result<ExternalTexture, String> {
+         Err("unsupported".to_string())
+     }
++    /// rox patch: copies one texture's top-left corner into another's on the
++    /// next frame, see `Window::copy_user_texture`.
++    fn copy_user_texture(&self, _from: u32, _to: u32, _width: u32, _height: u32) {}
+     fn release_user_texture(&self, _id: u32) {}
+     fn set_post_shader(&self, _chain: Option<&[ChainPassDesc]>) {}
+     fn set_post_signals(&self, _signals: [f32; 16], _meta: [f32; 8], _mouse: [f32; 4]) {}
+diff -ruN -x .rox-stamp -x target a/src/window.rs b/src/window.rs
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -3795,6 +3795,43 @@
+         }
+     }
+ 
++    /// Copies the top-left `width` by `height` of texture `from` into the
++    /// top-left of dynamic texture `to`, on the GPU, ahead of anything the
++    /// next frame draws. `from` can be an external texture: the copy takes
++    /// whatever its memory holds when the frame runs, which is how a caller
++    /// keeps a frame another process drew before that process overwrites
++    /// it. The frame that records the copy has finished on the GPU once the
++    /// next frame has been drawn.
++    ///
++    /// Both ids have to be dynamic textures of this window, at least that
++    /// size, and `to` can't be external. Linux and FreeBSD only.
++    ///
++    /// rox patch: holding a render target's last frame while it resizes
++    /// (ADR 37).
++    pub fn copy_user_texture(
++        &mut self,
++        from: UserTextureId,
++        to: UserTextureId,
++        width: u32,
++        height: u32,
++    ) -> std::result::Result<(), String> {
++        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
++        {
++            if !self.platform_window.user_shaders_supported() {
++                return Err("unsupported".to_string());
++            }
++            self.user_textures.check_copy(from, to, width, height)?;
++            self.platform_window
++                .copy_user_texture(from.0, to.0, width, height);
++            Ok(())
++        }
++        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
++        {
++            let _ = (from, to, width, height);
++            Err("unsupported".to_string())
++        }
++    }
++
+     /// Replaces a dynamic texture's pixels.
+     ///
+     /// `rgba8` is `width * height * 4` bytes for the size the texture was made
+@@ -7052,6 +7089,48 @@
+         self.external.insert(id);
+         Ok(id)
+     }
++
++    /// rox patch: whether the top-left `width` by `height` of dynamic id
++    /// `from` can be copied into dynamic id `to`: both this window's, both at
++    /// least that size, and `to` not drawn by another process.
++    #[cfg_attr(
++        not(any(target_os = "linux", target_os = "freebsd")),
++        allow(dead_code)
++    )]
++    fn check_copy(
++        &self,
++        from: UserTextureId,
++        to: UserTextureId,
++        width: u32,
++        height: u32,
++    ) -> std::result::Result<(), String> {
++        let size = |id: UserTextureId| {
++            self.dynamic
++                .get(&id)
++                .copied()
++                .ok_or_else(|| format!("user texture {} is not a dynamic texture", id.0))
++        };
++        let (from_size, to_size) = (size(from)?, size(to)?);
++
++        if from == to {
++            return Err(format!("user texture {} can't be copied into itself", from.0));
++        }
++        if self.external.contains(&to) {
++            return Err(format!(
++                "user texture {} is drawn by another process and takes no copies",
++                to.0
++            ));
++        }
++        if width == 0 || height == 0 {
++            return Err("a copy needs a non-zero width and height".to_string());
++        }
++        for (w, h) in [from_size, to_size] {
++            if width > w || height > h {
++                return Err(format!("a {width}x{height} copy doesn't fit a {w}x{h} texture"));
++            }
++        }
++        Ok(())
++    }
+ }
+ 
+ #[cfg(all(
+@@ -7771,6 +7850,24 @@
+         assert!(registry.check_update(external, 2 * 2 * 4).is_err());
+     }
+ 
++    #[test]
++    fn a_copy_goes_from_any_dynamic_texture_into_one_that_isnt_external() {
++        let mut registry = UserTextureRegistry::default();
++        let external = registry.register_external(8, 4).unwrap();
++        let held = registry.register_dynamic(4, 4).unwrap();
++        let (hashed, _) = registry.register(1, 1, &[0; 4]).unwrap();
++
++        assert!(registry.check_copy(external, held, 4, 4).is_ok());
++        assert!(registry.check_copy(external, held, 5, 4).is_err(), "past the target");
++        assert!(registry.check_copy(held, external, 4, 4).is_err(), "into another's frames");
++        assert!(registry.check_copy(held, held, 4, 4).is_err());
++        assert!(registry.check_copy(external, held, 0, 4).is_err());
++        assert!(registry.check_copy(hashed, held, 1, 1).is_err(), "a shared image");
++
++        registry.release(held);
++        assert!(registry.check_copy(external, held, 4, 4).is_err());
++    }
++
+     // A chain pass that reaches for everything a pass can have: the composed
+     // frame, its own last output, the pass ahead of it and a declared image.
+     const EVERYTHING: &str = "fn fs_user(uv: vec2<f32>) -> vec4<f32> {

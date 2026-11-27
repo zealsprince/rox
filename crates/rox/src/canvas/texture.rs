@@ -19,9 +19,10 @@ use gpui::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, IntoElement, Render, UserTextureId, Window,
     canvas, point, prelude::*, px,
 };
-use rox_canvas::{Content, Projected};
+use rox_canvas::{Content, ImageFit, Projected};
 
 use crate::canvas::bbox;
+use crate::canvas::target::fit_box;
 
 /// One frame for the texture: `width * height * 4` bytes of straight-alpha
 /// RGBA. `seq` moves on with each new frame, so a repaint of the same one
@@ -56,6 +57,66 @@ impl Picture {
             Picture::External { width, height, .. } => [*width, *height],
         }
     }
+
+    /// `crop` of the picture as a part of the texture it's in: a texture drawn
+    /// smaller than it is shows only its drawn corner.
+    pub(crate) fn source(&self, crop: Bounds<f32>) -> Bounds<f32> {
+        let Picture::External {
+            width,
+            height,
+            extent,
+        } = self
+        else {
+            return crop;
+        };
+
+        let part = [
+            *width as f32 / extent[0].max(1) as f32,
+            *height as f32 / extent[1].max(1) as f32,
+        ];
+        Bounds::new(
+            point(crop.origin.x * part[0], crop.origin.y * part[1]),
+            gpui::size(crop.size.width * part[0], crop.size.height * part[1]),
+        )
+    }
+}
+
+/// A picture fitted to the bounds the view is given at paint, rather than
+/// to a box worked out before layout: a host whose size moves this frame
+/// paints at its new size this frame.
+#[derive(Clone, Copy)]
+pub(crate) struct Fill {
+    pub fit: ImageFit,
+}
+
+/// Where a copy of the external texture's drawn corner stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kept {
+    /// None asked for, or it's being made on the next paint.
+    Waiting,
+    /// Made, and painted in place of the external texture, but the GPU may
+    /// not have run the copy yet.
+    Copying,
+    /// The copy has run: what the external texture holds from now on can't
+    /// reach it.
+    Landed,
+    /// The window couldn't make one.
+    Failed,
+}
+
+/// Paints between a copy being recorded and the GPU having run it: a draw
+/// waits on the frame before it, so two paints on, the copy's frame is done
+/// (`patches/gpui/e9-user-texture-copies.patch`).
+const COPY_LANDS: u64 = 2;
+
+/// Where a copy made on the paint `at` stands on the paint `paints`.
+fn kept_at(failed: bool, at: Option<u64>, paints: u64) -> Kept {
+    match at {
+        _ if failed => Kept::Failed,
+        None => Kept::Waiting,
+        Some(at) if paints >= at + COPY_LANDS => Kept::Landed,
+        Some(_) => Kept::Copying,
+    }
 }
 
 /// Where a view's external texture goes once it's registered: a render
@@ -89,12 +150,24 @@ struct External {
     id: UserTextureId,
 }
 
+/// A copy of the external texture's drawn corner, made on the paint `at`.
+struct FrameCopy {
+    window: AnyWindowHandle,
+    id: UserTextureId,
+    size: [u32; 2],
+    at: u64,
+}
+
 /// The textures one item draws from. The dynamic one is reallocated when
-/// the frame size moves; both are released when the item goes.
+/// the frame size moves; all are released when the item goes.
 #[derive(Default)]
 pub(crate) struct Texture {
     held: Option<Held>,
     external: Option<External>,
+    copy: Option<FrameCopy>,
+    copy_failed: bool,
+    /// Paints of this item, for when a copy has landed.
+    paints: u64,
 }
 
 impl Texture {
@@ -211,6 +284,69 @@ impl Texture {
         quad(window, corners, source, external.id, opacity);
     }
 
+    /// Copies the external texture's top-left `size` into a texture of this
+    /// item's own, once: the frame on show while another process may be
+    /// about to draw over it.
+    fn keep(&mut self, size: [u32; 2], window: &mut Window) {
+        if self.copy.is_some() || self.copy_failed {
+            return;
+        }
+        let Some(external) = self
+            .external
+            .as_ref()
+            .filter(|e| e.window == window.window_handle())
+        else {
+            self.copy_failed = true;
+            return;
+        };
+        let from = external.id;
+
+        let made = window
+            .register_dynamic_texture(size[0], size[1])
+            .and_then(
+                |id| match window.copy_user_texture(from, id, size[0], size[1]) {
+                    Ok(()) => Ok(id),
+                    Err(e) => {
+                        window.release_user_texture(id);
+                        Err(e)
+                    }
+                },
+            );
+        match made {
+            Ok(id) => {
+                self.copy = Some(FrameCopy {
+                    window: window.window_handle(),
+                    id,
+                    size,
+                    at: self.paints,
+                })
+            }
+            Err(e) => {
+                log::info!(
+                    "canvas: no copy of a target's frame at {}x{}: {e}",
+                    size[0],
+                    size[1]
+                );
+                self.copy_failed = true;
+            }
+        }
+    }
+
+    fn release_copy(&mut self, window: &mut Window, cx: &mut App) {
+        self.copy_failed = false;
+        if let Some(copy) = self.copy.take() {
+            free(copy.window, copy.id, window, cx);
+        }
+    }
+
+    fn kept(&self) -> Kept {
+        kept_at(
+            self.copy_failed,
+            self.copy.as_ref().map(|copy| copy.at),
+            self.paints,
+        )
+    }
+
     /// Only the registry that made a texture can free it. From another
     /// window's paint that one is updated in turn; if it's busy or gone the
     /// texture lives until it closes, the way an unreleased one does.
@@ -218,6 +354,7 @@ impl Texture {
         if let Some(held) = self.held.take() {
             free(held.window, held.id, window, cx);
         }
+        self.release_copy(window, cx);
         self.release_external(window, cx);
     }
 
@@ -227,6 +364,7 @@ impl Texture {
             self.external
                 .take()
                 .map(|external| (external.window, external.id)),
+            self.copy.take().map(|copy| (copy.window, copy.id)),
         ];
 
         for (window, id) in ids.into_iter().flatten() {
@@ -278,8 +416,14 @@ pub(crate) struct TextureView {
     /// A render target on the GPU path, whose texture this view registers
     /// when it's asked for one.
     lender: Option<Arc<dyn Lender>>,
-    /// The part of the texture it paints. None paints all of it.
+    /// The part of the picture it paints. None paints all of it.
     crop: Option<Bounds<f32>>,
+    /// Fitted to its bounds at paint, filling its parent, in place of the
+    /// face's own box.
+    fill: Option<Fill>,
+    /// Keep a copy of the external texture's top-left this size, and paint
+    /// that in its place.
+    keep: Option<[u32; 2]>,
 }
 
 impl TextureView {
@@ -309,6 +453,8 @@ impl TextureView {
             face: None,
             lender,
             crop: None,
+            fill: None,
+            keep: None,
         }
     }
 
@@ -323,10 +469,28 @@ impl TextureView {
         self.face = face;
     }
 
-    /// Which part of the texture it paints, 0 to 1 across and down. None
+    /// Which part of the picture it paints, 0 to 1 across and down. None
     /// paints the whole of it.
     pub(crate) fn crop(&mut self, crop: Option<Bounds<f32>>) {
         self.crop = crop;
+    }
+
+    /// Fits the picture to the bounds the view gets at paint, filling its
+    /// parent, rather than painting on the face's box. The face still gives
+    /// the opacity.
+    pub(crate) fn fill(&mut self, fill: Option<Fill>) {
+        self.fill = fill;
+    }
+
+    /// Keeps a copy of the external texture's top-left `size` from the next
+    /// paint, and paints it in place of the external texture until this is
+    /// None again, which lets it go.
+    pub(crate) fn keep(&mut self, size: Option<[u32; 2]>) {
+        self.keep = size;
+    }
+
+    pub(crate) fn kept(&self) -> Kept {
+        self.texture.borrow().kept()
     }
 
     /// For the canvas's own cleanup, which has the window in hand.
@@ -358,9 +522,14 @@ impl Render for TextureView {
         let texture = self.texture.clone();
         let picture = self.picture.clone();
         let lender = self.lender.clone();
-        let source = self.crop.unwrap_or(WHOLE);
-        on_box(face.corners, move |corners, window, cx| {
+        let crop = self.crop.unwrap_or(WHOLE);
+        let (fill, keep) = (self.fill, self.keep);
+        let paint = move |at: Option<[gpui::Point<gpui::Pixels>; 4]>,
+                          bounds: Bounds<gpui::Pixels>,
+                          window: &mut Window,
+                          cx: &mut App| {
             let mut texture = texture.borrow_mut();
+            texture.paints += 1;
 
             // The one place with the window in hand, so a render target's
             // texture is made here and handed to its supervisor. A dock back
@@ -389,17 +558,73 @@ impl Render for TextureView {
                 lender.lend(made);
             }
 
-            match &picture {
-                Some(Picture::Frame(frame)) => {
-                    texture.paint(frame, corners, source, face.opacity, window, cx)
-                }
-                Some(Picture::External { .. }) => {
-                    texture.paint_external(corners, source, face.opacity, window)
-                }
-                None => {}
+            match keep {
+                Some(size) => texture.keep(size, window),
+                None => texture.release_copy(window, cx),
             }
-        })
+            let copy = texture.copy.as_ref().map(|copy| (copy.id, copy.size));
+
+            // The copy, while one is kept, has the shape it was drawn at.
+            let shape = copy
+                .map(|(_, size)| size)
+                .or(picture.as_ref().map(Picture::size));
+            let (corners, crop) = match (fill, at) {
+                (Some(fill), _) => {
+                    let Some(shape) = shape else {
+                        return;
+                    };
+                    let room = [f32::from(bounds.size.width), f32::from(bounds.size.height)];
+                    let fitted = fit_box(fill.fit, shape, room);
+                    (corners_in(bounds, fitted.rect), fitted.crop)
+                }
+                (None, Some(corners)) => (corners, crop),
+                (None, None) => return,
+            };
+
+            match (copy, &picture) {
+                (Some((id, _)), _) => quad(window, corners, crop, id, face.opacity),
+                (None, Some(Picture::Frame(frame))) => {
+                    texture.paint(frame, corners, crop, face.opacity, window, cx)
+                }
+                (None, Some(external @ Picture::External { .. })) => {
+                    texture.paint_external(corners, external.source(crop), face.opacity, window)
+                }
+                (None, None) => {}
+            }
+        };
+
+        match fill {
+            Some(_) => canvas(
+                |_, _, _| (),
+                move |bounds, _, window, cx| paint(None, bounds, window, cx),
+            )
+            .absolute()
+            .inset_0()
+            .into_any_element(),
+            None => on_box(face.corners, move |corners, window, cx| {
+                paint(Some(corners), Bounds::default(), window, cx)
+            }),
+        }
     }
+}
+
+/// The corners of `rect`, fractions of `bounds` as left, top, width and
+/// height, clockwise from the top-left.
+fn corners_in(bounds: Bounds<gpui::Pixels>, rect: [f32; 4]) -> [gpui::Point<gpui::Pixels>; 4] {
+    let [left, top, width, height] = rect;
+    let at = |x: f32, y: f32| {
+        point(
+            bounds.origin.x + bounds.size.width * x,
+            bounds.origin.y + bounds.size.height * y,
+        )
+    };
+
+    [
+        at(left, top),
+        at(left + width, top),
+        at(left + width, top + height),
+        at(left, top + height),
+    ]
 }
 
 /// A canvas over the box around `corners`, which are panel-relative. The
@@ -470,6 +695,38 @@ mod tests {
         let px = |x: usize, y: usize| &frame.rgba8[(y * 4 + x) * 4..][..4];
         assert_eq!(px(0, 0), &[0, 96, 0, 255]);
         assert_eq!(px(3, 2), &[255, 96, 255, 255]);
+    }
+
+    #[test]
+    fn a_texture_drawn_smaller_shows_only_its_corner() {
+        let picture = Picture::External {
+            width: 960,
+            height: 540,
+            extent: [1920, 1080],
+        };
+        let crop = Bounds::new(point(0.25, 0.), gpui::size(0.5, 1.));
+
+        let source = picture.source(crop);
+        assert_eq!(source.origin, point(0.125, 0.));
+        assert_eq!(source.size, gpui::size(0.25, 0.5));
+        assert_eq!(
+            Picture::Frame(gradient(2, 2)).source(crop),
+            crop,
+            "a frame is all its own"
+        );
+    }
+
+    #[test]
+    fn a_copy_lands_two_paints_after_the_one_that_made_it() {
+        assert_eq!(kept_at(false, None, 7), Kept::Waiting);
+        assert_eq!(kept_at(false, Some(7), 7), Kept::Copying);
+        assert_eq!(
+            kept_at(false, Some(7), 8),
+            Kept::Copying,
+            "its frame may still run"
+        );
+        assert_eq!(kept_at(false, Some(7), 9), Kept::Landed);
+        assert_eq!(kept_at(true, None, 9), Kept::Failed);
     }
 
     #[cfg(debug_assertions)]

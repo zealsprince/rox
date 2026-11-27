@@ -34,7 +34,9 @@ written for x86_64 and aarch64. What [A GPU renderer](#a-gpu-renderer) and
 [A GPU texture](#a-gpu-texture) say of wgpu was read in wgpu, wgpu-core and wgpu-hal
 30.0.2, which rox doesn't depend on. The texture comes from blade-graphics 0.7.1, vendored with
 `patches/blade-graphics/a0-shared-textures.patch`, through gpui's
-`Window::register_external_texture` (`patches/gpui/e5-external-user-textures.patch`).
+`Window::register_external_texture` (`patches/gpui/e5-external-user-textures.patch`),
+and the copy rox keeps of its frame across a resize through `Window::copy_user_texture`
+(`patches/gpui/e9-user-texture-copies.patch`).
 
 ## Trying the examples
 
@@ -479,7 +481,8 @@ bass keeps its size. A following size is rounded to a multiple of 16 pixels and
 held to 16 by 16 at the least (`follow_size` and `SIZE_STEP`,
 `rox/src/canvas/target.rs`). While the box is being resized, rox waits until its size has
 held for 250 ms, with no mouse button down over a Renderer panel's window, then tells the
-renderer once (`SETTLE`).
+renderer once (`SETTLE`). On the GPU texture the line goes three of rox's frames later, once
+rox has a copy of the frame on show ([A new size on the texture](#a-new-size-on-the-texture)).
 
 What the renderer gets depends on its manifest:
 
@@ -502,7 +505,9 @@ What the renderer gets depends on its manifest:
 The ceiling is the largest connected display's pixels on each side, times the Render
 Scale, held to 3840 by 2160 (`ceiling`, `target.rs`). It's worked out when the target's
 session is made, from gpui's displays and the window's scale factor, and holds for the
-target's life. A box that outgrows it, as a window spanning two displays can, draws at
+target's life. A following session isn't made before the platform has named its displays,
+which on Wayland can be a frame or two after launch, so it never takes the 1920 by 1080
+fallback on a larger screen (`Shown::paint`). A box that outgrows it, as a window spanning two displays can, draws at
 the largest size of its own shape that fits inside the ceiling and is scaled up
 (`held_to`). A Fixed target's ceiling is its own size.
 
@@ -550,6 +555,11 @@ now follows the panel without starting again. Its settings rows follow, when its
 renderer declares any ([Settings](#settings)), stored with the panel. Every change to
 the panel's settings, the renderer it picks included, saves the layout half a second
 later, as a dock change does.
+
+The picture is fitted to the panel's size as the panel is painted, not to the size it had
+the frame before (`Fill`, `rox/src/canvas/texture.rs`), so the frame that zooms the panel or
+resizes its window already shows the picture filling the panel at its new size. Until the
+renderer has drawn that size, it's the frame before, fitted.
 
 A Renderer panel paints the theme's background around the picture, so its `palette` line
 has `stage`, that colour, whenever Surface Opacity is 100%, docked or popped out alike
@@ -1190,7 +1200,9 @@ backdrop's does.
 `size` goes only to a renderer whose manifest says `resizes`, when the box it follows
 settles at another size ([The size](#the-size)): draw at this width and height from the
 next frame on. It's never more than `frames`. A frame already drawn at the size before
-it still shows, and one drawn at any older size is refused. Paused, it waits for the
+it still shows from the slots, and one drawn at any older size is refused. On the GPU
+texture rox shows its copy of the frame on show from the line until a frame at the new
+size comes ([A new size on the texture](#a-new-size-on-the-texture)). Paused, it waits for the
 resume. A renderer that doesn't resize is never sent one.
 
 `settings` goes only to a renderer that declares settings, when the user changes one
@@ -1413,6 +1425,7 @@ stderr goes to rox's log a line at a time as `renderer <id>: <line>`, cut at 4 K
 | The cover | 256 by 256 pixels | `SIZE`, `rox-frames/src/cover.rs` |
 | The spectrum | 128 log bins and 512 linear bins, at most 62.5 writes a second | `LOG_BINS`, `LINEAR_BINS`, `RATE`, `rox-frames/src/spectrum.rs` |
 | The GPU texture | One per target, at its mapping's size; Linux only; the canvas's wait to make it is 2 s, then the session runs on slots | `LIMITS.texture_wait`, `target.rs` |
+| A resize on the texture | Told three of rox's frames after it settles; the copy of the last frame shows for at most 1 s | `COPY_LANDS`, `texture.rs`; `HOLD_MAX`, `target.rs` |
 | `t` from a session lent no texture | Counts as a refused frame: 60 in a row stop the renderer | `show_texture`, `target.rs` |
 
 The flood rule counts lines in one-second spans from the first line, and stops a
@@ -1911,6 +1924,40 @@ than half a texel to its edge so nothing past it filters in (the texture quad's 
 that doesn't resize gets after a resize, a new size mode, a move to another window and a
 switch-off each let it go, and the next session is lent a new one.
 
+### A new size on the texture
+
+The texture is one image, and rox samples whatever it holds whenever the window paints.
+A renderer told a new size draws it into the same corner the frame on show came from, and
+rox learns the frame's size only from its announce, so a paint between the two would
+sample the old rectangle over the new picture: the new frame's top-left blown up when the
+size grows, or the new frame small in its corner with the old frame's leftovers beside it
+when it shrinks. Measured on 2026-11-27 with a test renderer that draws the new size on the
+frame after the line and announces it once the GPU has finished it, in a Renderer panel
+zoomed in and out ten times in a debug build on a headless compositor at 1280x720 and 60 Hz,
+3 of the 20 new sizes showed one or two such frames.
+
+rox keeps the last frame instead (`hold_step`, `rox/src/canvas/target.rs`). Once the box
+has settled at a new size, it copies the frame on show out of the texture on the GPU into
+a texture of its own (`Window::copy_user_texture`, `patches/gpui/e9-user-texture-copies.patch`)
+and paints the copy in its place, fitted to the box as the frame was. It writes the `size`
+line only once the copy has run, since a frame that records a copy has finished on the GPU
+by the time the next one is drawn: three of its frames later, 49 ms at 60 Hz in the run
+above, with the first frame at the new size on show 65 ms after the copy was made. The same
+twenty new sizes then showed no wrong frame. The copy shows until a `t`
+at the new size has been announced, and from that paint on rox samples the texture at the
+new size. A `t` at the old size after the line isn't shown on this path, since the
+renderer can draw over that frame at any moment. A renderer that hasn't announced the new
+size a second after the line (`HOLD_MAX`) has its frames shown again as they come, and a
+window that can't make the copy writes the line at once, as before.
+
+So a renderer that resizes on the texture checks three things, which the slots ask of it
+too:
+
+- After a `size` line, draw the next frame at the new size, whole, into the corner.
+- Name the size in every `t`, the size that frame was drawn at.
+- Announce a frame only once the GPU has finished it ([Each frame](#each-frame)), at the
+  new size as at any other.
+
 ### hello's texture
 
 The values are the image's create info as raw Vulkan numbers, for an importer to repeat
@@ -2049,7 +2096,7 @@ against rox's texture by a renderer outside rox. The render pass path with
    top-left corner at a size rox told it, which a renderer that resizes always writes.
 
 rox never waits on your fence and never looks at your queue: whenever it paints, it
-samples whatever the memory holds. Announcing only after the wait is what keeps a
+samples whatever the memory holds, but for the copy it keeps across a new size. Announcing only after the wait is what keeps a
 half-drawn frame off the screen. The pacing rule is the slots': announce at most once per
 display frame (see [How often to announce](#how-often-to-announce)), since a `t` line
 counts toward the flood rule like any other.
@@ -2088,7 +2135,8 @@ renderer.
   with a lying shape crashed the importing process in the driver's own error path, so the
   process that has to survive is the one that allocates.
 - rox shares no fence, semaphore or lock with a renderer and waits on nothing it controls.
-  The only wait in the path is rox's own fence at registration.
+  The only waits in the path are rox's own: its fence at registration, and its own frames
+  before a `size` line, for the copy of the frame on show.
 - rox believes nothing a renderer says about the texture. A `t` line carries a number rox
   doesn't read, and all the line can do is have the canvas paint rox's own texture again:
   it can't move, resize or reformat it, or reach anything outside it.
@@ -2105,7 +2153,7 @@ renderer.
 |---|---|
 | A restart after an exit | The same texture, lent again |
 | A new size mode, scale or fixed resolution | The target is new: the old texture is released and a new one made |
-| A resize, for a renderer that resizes | Kept: it's at the ceiling, and the renderer draws the new size into its corner |
+| A resize, for a renderer that resizes | Kept: it's at the ceiling, and the renderer draws the new size into its corner. rox paints a copy of the frame on show until a frame at the new size comes |
 | A resize, for one that doesn't | Kept until its next session, which is lent a new one at the box's size then |
 | Pop Out, Dock Back, or a move to another window | The texture belongs to the window that made it, so rox lets it go, makes one in the new window and starts the renderer again with its fd. That doesn't count as an exit, and the log says `moved window, starting again` for each move |
 | Switching the renderer off, a changed package, the fifth exit | The session ends and the target gives its texture back. The next session gets a new one |
@@ -2136,6 +2184,7 @@ Console window (F12). rox's own lines about a target name the renderer's id:
 | `sandbox: couldn't be applied, renderers stay off until approved again: <why>` | The apply failed, and the renderer didn't start |
 | `render target <id>: no texture from the canvas, this session uses shared memory` | The canvas didn't make the texture within 2 s |
 | `canvas: no GPU texture at <w>x<h>, shared memory it is: <why>` | The window couldn't make one, for the target's life |
+| `canvas: no copy of a target's frame at <w>x<h>: <why>` | The window couldn't copy the frame on show before a new size, so the size went at once |
 | `render target <id>: moved window, starting again` | The target was lent a texture and its canvas moved to another window, by Pop Out or Dock Back, so it starts again with a texture made there. A session on the slots carries on through either, with the same process |
 | `render target <id>: didn't start: <why>` | The spawn or `hello` failed, as an exit |
 | `render target <id>: not started: <why>` | The gate refused it |
@@ -2429,10 +2478,12 @@ The spectrum's rows are `crates/rox-viz/src/spectrum.rs` (`Rows`, `log_edge`,
 The item is `crates/rox/src/canvas/target.rs` (the supervisor, the limits, the reader,
 the copy, the texture's handoff in `Lend` and `Supervisor::texture`, every line sent, the
 cover's decode, the status, and the size: `Sizing`, `ceiling`, `follow_size`, `fit_box`,
-`Shown::want`, `Told`), drawn through `crates/rox/src/canvas/texture.rs` (`Picture`,
-`Lender`, and the external texture's registration and paint). The texture itself is
+`Shown::want`, `Told`, and the copy across a new size: `Holding`, `hold_step`), drawn
+through `crates/rox/src/canvas/texture.rs` (`Picture`, `Lender`, `Fill`, `Kept`, and the
+external texture's registration, copy and paint). The texture itself is
 `Window::register_external_texture` in the vendored gpui (`patches/gpui/e5-external-user-textures.patch`)
-over blade's `export_texture` (`patches/blade-graphics/a0-shared-textures.patch`). `crates/rox/src/panels/canvas.rs` places it, reads
+over blade's `export_texture` (`patches/blade-graphics/a0-shared-textures.patch`), and
+its copy is `Window::copy_user_texture` (`patches/gpui/e9-user-texture-copies.patch`). `crates/rox/src/panels/canvas.rs` places it, reads
 the signals, the palette and the stage for it each frame, follows the playing track for its cover,
 sends it the pointer (`hit`, `point_at`, `button_name`, `scroll_lines`), adds it from the
 Add menu, and offers its wanted signals (`offer_signals`). The prompt and the inspector's

@@ -524,6 +524,7 @@ impl RendererPanel {
             pressed: self.pressed.get(),
             ceiling,
             settings: &self.config.settings,
+            fill: true,
         };
         let rest = self.config.rests && !self.reading.playing();
 
@@ -1176,6 +1177,14 @@ impl Render for RendererPanel {
         let watch = canvas(
             move |bounds, _, cx| {
                 if captured.get() != bounds {
+                    #[cfg(debug_assertions)]
+                    if target::tracing() {
+                        log::info!(
+                            "trace panel: at {} bounds {:?}",
+                            rox_frames::clock_ns(),
+                            bounds.size
+                        );
+                    }
                     captured.set(bounds);
                     cx.defer(move |cx| cx.notify(me));
                 }

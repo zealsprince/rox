@@ -274,6 +274,7 @@ impl Layer {
             pressed: false,
             ceiling: target::ceiling(cx, device, self.scale()),
             settings: &self.settings,
+            fill: false,
         };
         let (view, showing) = self.shown.paint(place, rest, feed, cx);
 
@@ -437,16 +438,7 @@ impl Render for BackdropRenderer {
         for layer in leaving.iter_mut() {
             pictures.extend(layer.paint(size, device, false, reading.feed(), cx));
         }
-        // The first paint after launch can come before the platform has named
-        // its displays, and a session made then would keep the fallback
-        // ceiling for its whole life. Wait the frame or two out.
-        let waiting = current
-            .as_ref()
-            .is_some_and(|layer| layer.shown.target().is_none())
-            && cx.displays().is_empty();
-        if waiting {
-            window.request_animation_frame();
-        } else if let Some(layer) = current.as_mut() {
+        if let Some(layer) = current.as_mut() {
             pictures.extend(layer.paint(size, device, rest, reading.feed(), cx));
         }
 

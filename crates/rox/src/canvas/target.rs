@@ -63,7 +63,7 @@ use rox_services::renderers::{self, Refused, Session, Sizes};
 use rox_viz::signal::{Signal, SignalHub, Source as SignalSource};
 
 use crate::canvas::bbox;
-use crate::canvas::texture::{Frame, Lender, Picture, TextureView, WHOLE};
+use crate::canvas::texture::{Fill, Frame, Kept, Lender, Picture, TextureView, WHOLE};
 
 /// What a target's `owner` starts with: renderers are packages, named the
 /// way a plugin's panel names its plugin.
@@ -627,6 +627,9 @@ struct State {
     /// count that moves with each change.
     stored: serde_json::Value,
     stored_seq: u64,
+    /// The session draws into the GPU texture at the sizes it's told, so a
+    /// new size is drawn over the frame on show.
+    texture_resizes: bool,
 }
 
 /// What an announce line named.
@@ -782,6 +785,7 @@ impl Source {
                 want,
                 stored,
                 stored_seq: 0,
+                texture_resizes: false,
             }),
             wake: Condvar::new(),
             copies: AtomicU64::new(0),
@@ -1208,6 +1212,7 @@ impl Supervisor {
                 state.session = session;
                 state.ended = None;
                 state.pending = None;
+                state.texture_resizes = wants.texture && wants.resizes;
                 state.out.restart(wants);
             }
             self.set(Phase::Running, None);
@@ -1324,6 +1329,12 @@ impl Supervisor {
         {
             state.lend = Lend::Idle;
             state.released = true;
+
+            // The frame on show is in the texture going away, and the new
+            // one holds nothing until this session's first `t`.
+            if let Some(Picture::External { .. }) = state.frame {
+                state.frame = None;
+            }
         }
         if let Lend::Idle = state.lend {
             state.lend = Lend::Asked { width, height };
@@ -2560,6 +2571,12 @@ impl Target {
     }
 
     /// The supervisor waits for the canvas to make the GPU texture.
+    /// Whether the session draws each new size into the GPU texture the
+    /// canvas samples, over the frame on show.
+    pub(crate) fn texture_resizes(&self) -> bool {
+        self.source.shared.lock().texture_resizes
+    }
+
     pub(crate) fn texture_asked(&self) -> bool {
         self.source.shared.asked().is_some()
     }
@@ -3254,6 +3271,102 @@ pub(crate) struct Place<'a> {
     pub(crate) ceiling: [u32; 2],
     /// The target's settings for its renderer, as it stores them.
     pub(crate) settings: &'a serde_json::Value,
+    /// The picture fills the element it's painted in, fitted to that
+    /// element's bounds at paint: a host whose own box comes a frame late,
+    /// as a panel's does, still paints at its size that frame.
+    pub(crate) fill: bool,
+}
+
+/// How long a copy of the last frame stands in for a renderer that hasn't
+/// drawn the size it was told. One that ignores a size line gets its frames
+/// shown again after this.
+const HOLD_MAX: Duration = Duration::from_secs(1);
+
+/// How soon a paint comes back to see whether the copy has landed, or the
+/// displays have been named.
+const TICK: Duration = Duration::from_millis(8);
+
+/// A copy of the frame on show, painted in its place while a renderer that
+/// draws into the GPU texture moves to a new size. The texture is one
+/// image, sampled whenever the window paints, so the renderer's first frame
+/// at the new size lands under whatever rectangle the window samples until
+/// that frame's announce is read. The copy is made first, the size line
+/// goes once the GPU has run it, and the copy shows until a frame at the
+/// new size has been announced.
+struct Holding {
+    /// The frame on show's size, and the copy's.
+    size: [u32; 2],
+    since: Instant,
+    /// The size line went.
+    told: bool,
+}
+
+/// What a paint does about the size it wants.
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    /// Hand the session the size now.
+    Tell,
+    /// The copy hasn't landed: paint again soon and tell nothing yet.
+    Wait,
+    /// The size went, and the copy stands in until a frame at it comes.
+    Hold,
+}
+
+/// A renderer drawing into the GPU texture hears a new size only once a copy
+/// of the frame on show has landed, and that copy shows until a frame at the
+/// new size comes or [`HOLD_MAX`] passes. Everything else hears it at once.
+/// `sent` is the size last handed over, `kept` where the copy stands.
+fn hold_step(
+    holding: &mut Option<Holding>,
+    (sent, want): (Option<[u32; 2]>, [u32; 2]),
+    picture: Option<&Picture>,
+    texture_resizes: bool,
+    kept: impl FnOnce() -> Kept,
+    now: Instant,
+) -> Step {
+    if holding.is_none()
+        && sent.is_some_and(|sent| sent != want)
+        && texture_resizes
+        && let Some(Picture::External { width, height, .. }) = picture
+    {
+        *holding = Some(Holding {
+            size: [*width, *height],
+            since: now,
+            told: false,
+        });
+    }
+
+    let Some(held) = holding.as_mut() else {
+        return Step::Tell;
+    };
+
+    if held.told {
+        // Copied frames are whole by the counter, and no picture has nothing
+        // to cover.
+        let arrived = match picture {
+            Some(Picture::External { width, height, .. }) => Some([*width, *height]) == sent,
+            Some(Picture::Frame(_)) | None => true,
+        };
+        if arrived || now.duration_since(held.since) >= HOLD_MAX {
+            *holding = None;
+        }
+        return Step::Hold;
+    }
+
+    match kept() {
+        Kept::Landed => {
+            held.told = true;
+            Step::Tell
+        }
+        Kept::Failed => {
+            *holding = None;
+            Step::Tell
+        }
+
+        // The copy is made and run on paints, which a renderer's frames bring
+        // anyway. This one comes while it pauses too.
+        Kept::Waiting | Kept::Copying => Step::Wait,
+    }
 }
 
 /// One render target's session and the view that paints it: a canvas item's,
@@ -3271,6 +3384,12 @@ pub(crate) struct Shown {
     _settle: Option<Task<()>>,
     /// The ceiling the session was made with.
     ceiling: Option<[u32; 2]>,
+    /// The size last handed to the session, and the copy that stands in
+    /// while a size reaches a renderer drawing into the GPU texture.
+    sent: Option<[u32; 2]>,
+    holding: Option<Holding>,
+    /// A paint asked for soon: the copy landing, or the displays.
+    _tick: Option<Task<()>>,
     /// Where the last picture went in the box, for the pointer.
     fitted: Fitted,
     /// The pointer was over the picture.
@@ -3287,6 +3406,9 @@ impl Shown {
             settling: None,
             _settle: None,
             ceiling: None,
+            sent: None,
+            holding: None,
+            _tick: None,
             fitted: Fitted {
                 rect: WHOLE_BOX,
                 crop: WHOLE,
@@ -3366,6 +3488,14 @@ impl Shown {
         if self.target.is_none()
             && let Some(id) = renderer_id(&self.key.owner)
         {
+            // The first paint after launch can come before the platform has
+            // named its displays, and a following session made then would
+            // keep the fallback ceiling for its whole life.
+            if matches!(self.key.size, Sizing::Follow(_)) && cx.displays().is_empty() {
+                self.tick(cx);
+                return (None, false);
+            }
+
             let ceiling = match self.key.size {
                 Sizing::Fixed(size) => size,
                 Sizing::Follow(_) => place.ceiling,
@@ -3374,7 +3504,6 @@ impl Shown {
             self.target = Some(Target::new(id, ceiling, want, place.settings, cx));
         }
         if let Some(target) = &self.target {
-            target.resize(want);
             target.configure(place.settings);
         }
 
@@ -3391,6 +3520,7 @@ impl Shown {
         if !rest && let (Some(target), Some(feed)) = (&self.target, feed) {
             target.feed(feed);
         }
+        self.size_to(want, picture.as_ref(), cx);
 
         let busy = self
             .target
@@ -3400,28 +3530,13 @@ impl Shown {
             return (None, false);
         };
 
-        // Fitted to the picture's own shape, which for a renderer catching
-        // up with a new size is still the old one.
-        let shape = picture.as_ref().map_or(want, Picture::size);
+        // Fitted to the shape of what shows: the copy while one stands in,
+        // or the picture's own, which for a renderer catching up with a new
+        // size is still the old one.
+        let held = self.holding.as_ref().map(|holding| holding.size);
+        let shape = held.or(picture.as_ref().map(Picture::size)).unwrap_or(want);
         self.fitted = fit_box(place.fit, shape, place.room);
-
-        // A texture drawn smaller than it is shows only its drawn corner.
-        let mut crop = self.fitted.crop;
-        if let Some(Picture::External {
-            width,
-            height,
-            extent,
-        }) = &picture
-        {
-            let part = [
-                *width as f32 / extent[0].max(1) as f32,
-                *height as f32 / extent[1].max(1) as f32,
-            ];
-            crop = gpui::Bounds::new(
-                gpui::point(crop.origin.x * part[0], crop.origin.y * part[1]),
-                gpui::size(crop.size.width * part[0], crop.size.height * part[1]),
-            );
-        }
+        let crop = self.fitted.crop;
 
         let view = match &self.view {
             Some(view) => view.clone(),
@@ -3433,14 +3548,70 @@ impl Shown {
             }
         };
         let showing = picture.is_some();
-        let face = self.fitted.on(place.face);
+        let face = match place.fill {
+            true => place.face,
+            false => self.fitted.on(place.face),
+        };
+        #[cfg(debug_assertions)]
+        trace_paint(
+            &self.key.owner,
+            [self.told, self.sent, held],
+            want,
+            place.room,
+            picture.as_ref(),
+            crop,
+            &face,
+        );
+        let fill = place.fill.then_some(Fill { fit: place.fit });
         view.update(cx, |view, _| {
             view.show(picture);
             view.place(Some(face));
             view.crop((crop != WHOLE).then_some(crop));
+            view.fill(fill);
+            view.keep(held);
         });
 
         (Some(view.into_any_element()), showing)
+    }
+
+    /// Hands the session the size to draw at, through [`hold_step`].
+    fn size_to<V: 'static>(
+        &mut self,
+        want: [u32; 2],
+        picture: Option<&Picture>,
+        cx: &mut Context<V>,
+    ) {
+        let Some(target) = &self.target else {
+            return;
+        };
+
+        let view = self.view.clone();
+        let kept = || view.map_or(Kept::Failed, |view| view.read(cx).kept());
+        let step = hold_step(
+            &mut self.holding,
+            (self.sent, want),
+            picture,
+            target.texture_resizes(),
+            kept,
+            Instant::now(),
+        );
+
+        match step {
+            Step::Tell => {
+                target.resize(want);
+                self.sent = Some(want);
+            }
+            Step::Wait => self.tick(cx),
+            Step::Hold => {}
+        }
+    }
+
+    /// Paints the host again shortly, whether or not anything else does.
+    fn tick<V: 'static>(&mut self, cx: &mut Context<V>) {
+        self._tick = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TICK).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        }));
     }
 
     /// A pointer event at a point 0 to 1 across the box, mapped onto the
@@ -3716,6 +3887,7 @@ impl Targets {
             pressed: false,
             ceiling,
             settings: config,
+            fill: false,
         };
         let resting = *rests && !self.reading.playing();
         let (view, showing) = shown.paint(place, resting, self.reading.feed(), cx);
@@ -3845,6 +4017,93 @@ impl Targets {
             log::info!("render target {id}: moved window, starting again");
         }
     }
+}
+
+/// Whether `ROX_TRACE_TARGETS` asks a debug build to log every paint of a
+/// render target, for catching a single bad frame in a log.
+#[cfg(debug_assertions)]
+pub(crate) fn tracing() -> bool {
+    static ON: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var_os("ROX_TRACE_TARGETS").is_some());
+    *ON
+}
+
+/// One paint of a target: what it was told, what the picture names, the
+/// texels it samples, the box it fills, and a few of a copied frame's pixels.
+#[cfg(debug_assertions)]
+fn trace_paint(
+    owner: &str,
+    [told, sent, held]: [Option<[u32; 2]>; 3],
+    want: [u32; 2],
+    room: [f32; 2],
+    picture: Option<&Picture>,
+    crop: gpui::Bounds<f32>,
+    face: &Projected,
+) {
+    if !tracing() {
+        return;
+    }
+    let crop = match (held, picture) {
+        (None, Some(picture)) => picture.source(crop),
+        _ => crop,
+    };
+
+    let pixel = |frame: &Frame, x: u32, y: u32| {
+        let at = (y.min(frame.height - 1) * frame.width + x.min(frame.width - 1)) as usize * 4;
+        frame
+            .rgba8
+            .get(at..at + 3)
+            .map_or([0; 3], |p| [p[0], p[1], p[2]])
+    };
+    let (kind, size, extent, seq, sample) = match picture {
+        Some(Picture::Frame(frame)) if frame.width > 0 && frame.height > 0 => {
+            let [w, h] = [frame.width, frame.height];
+            let sample = [
+                pixel(frame, 2, 2),
+                pixel(frame, w / 2, h / 4),
+                pixel(frame, w - 3, h - 3),
+            ];
+            ("copy", [w, h], [w, h], frame.seq, format!("{sample:?}"))
+        }
+        Some(Picture::Frame(_)) => ("copy", [0, 0], [0, 0], 0, String::new()),
+        Some(Picture::External {
+            width,
+            height,
+            extent,
+        }) => ("texture", [*width, *height], *extent, 0, String::new()),
+        None => ("none", [0, 0], [0, 0], 0, String::new()),
+    };
+    let (kind, extent) = match held {
+        Some(size) => ("kept", size),
+        None => (kind, extent),
+    };
+    let rect = [
+        crop.origin.x * extent[0] as f32,
+        crop.origin.y * extent[1] as f32,
+        crop.size.width * extent[0] as f32,
+        crop.size.height * extent[1] as f32,
+    ];
+    let (origin, span) = bbox(&face.corners);
+
+    log::info!(
+        "trace {owner}: at {} room {:.0}x{:.0} told {told:?} sent {sent:?} want {want:?} {kind} {}x{} seq {seq} \
+         rect {:.0},{:.0} {:.0}x{:.0} of {}x{} box {:.0},{:.0} {:.0}x{:.0} px {sample}",
+        rox_frames::clock_ns(),
+        room[0],
+        room[1],
+        size[0],
+        size[1],
+        rect[0],
+        rect[1],
+        rect[2],
+        rect[3],
+        extent[0],
+        extent[1],
+        origin[0],
+        origin[1],
+        span[0],
+        span[1],
+    );
 }
 
 /// Design mode's mark for a target with no picture: its box, and the
@@ -4527,6 +4786,137 @@ mod tests {
         assert_eq!(starts[1].1["rate"], 30);
         assert_eq!(rig.exits(), 0, "and that isn't counted as an exit");
         rig.finish();
+    }
+
+    fn external(width: u32, height: u32) -> Picture {
+        Picture::External {
+            width,
+            height,
+            extent: [1920, 1080],
+        }
+    }
+
+    #[test]
+    fn a_new_size_on_the_texture_waits_for_the_copy_then_a_frame_at_it() {
+        let mut holding = None;
+        let now = Instant::now();
+        let (old, new) = ([960, 540], [1920, 1072]);
+        let shown = external(960, 540);
+        let step = |holding: &mut Option<Holding>, sent, picture: &Picture, kept| {
+            hold_step(
+                holding,
+                (Some(sent), new),
+                Some(picture),
+                true,
+                || kept,
+                now,
+            )
+        };
+
+        assert_eq!(step(&mut holding, old, &shown, Kept::Waiting), Step::Wait);
+        assert_eq!(
+            holding.as_ref().map(|h| h.size),
+            Some(old),
+            "the copy is the frame on show"
+        );
+        assert_eq!(step(&mut holding, old, &shown, Kept::Copying), Step::Wait);
+        assert_eq!(step(&mut holding, old, &shown, Kept::Landed), Step::Tell);
+
+        // Told: frames at the old size still come, and the copy stays.
+        assert_eq!(step(&mut holding, new, &shown, Kept::Landed), Step::Hold);
+        assert!(holding.is_some());
+        assert_eq!(
+            step(&mut holding, new, &external(1920, 1072), Kept::Landed),
+            Step::Hold
+        );
+        assert!(holding.is_none(), "a frame at the new size ends it");
+
+        let at = hold_step(
+            &mut holding,
+            (Some(new), new),
+            Some(&external(1920, 1072)),
+            true,
+            || Kept::Waiting,
+            now,
+        );
+        assert_eq!(at, Step::Tell, "nothing new to hold");
+        assert!(holding.is_none());
+    }
+
+    #[test]
+    fn a_new_size_goes_at_once_where_nothing_is_drawn_over() {
+        let now = Instant::now();
+        let sizes = (Some([960, 540]), [1920, 1072]);
+        let frame = Picture::Frame(Frame {
+            width: 960,
+            height: 540,
+            rgba8: Arc::new(vec![0; 960 * 540 * 4]),
+            seq: 1,
+        });
+        let cases: [(Option<&Picture>, bool); 4] = [
+            (Some(&frame), true),
+            (Some(&external(960, 540)), false),
+            (None, true),
+            (Some(&external(960, 540)), true),
+        ];
+
+        // Copied frames, a renderer that doesn't resize, nothing on show,
+        // and a window that can't copy.
+        for (i, (picture, resizes)) in cases.into_iter().enumerate() {
+            let mut holding = None;
+            let kept = if i == 3 { Kept::Failed } else { Kept::Waiting };
+            assert_eq!(
+                hold_step(&mut holding, sizes, picture, resizes, || kept, now),
+                Step::Tell,
+                "case {i}"
+            );
+            assert!(holding.is_none(), "case {i}");
+        }
+
+        let mut holding = None;
+        assert_eq!(
+            hold_step(
+                &mut holding,
+                (None, [960, 540]),
+                None,
+                true,
+                || Kept::Waiting,
+                now
+            ),
+            Step::Tell,
+            "the first size"
+        );
+    }
+
+    #[test]
+    fn a_renderer_that_never_draws_the_new_size_is_shown_again() {
+        let since = Instant::now();
+        let mut holding = Some(Holding {
+            size: [960, 540],
+            since,
+            told: true,
+        });
+        let sizes = (Some([1920, 1072]), [1920, 1072]);
+        let old = external(960, 540);
+
+        let soon = since + Duration::from_millis(500);
+        assert_eq!(
+            hold_step(&mut holding, sizes, Some(&old), true, || Kept::Landed, soon),
+            Step::Hold
+        );
+        assert!(holding.is_some());
+        assert_eq!(
+            hold_step(
+                &mut holding,
+                sizes,
+                Some(&old),
+                true,
+                || Kept::Landed,
+                since + HOLD_MAX
+            ),
+            Step::Hold
+        );
+        assert!(holding.is_none());
     }
 
     #[test]
@@ -5625,6 +6015,34 @@ mod tests {
             assert_eq!(rig.source.shared.asked(), None, "made once");
             fake.exit();
         }
+
+        rig.finish();
+    }
+
+    #[test]
+    fn a_new_texture_for_another_size_drops_the_frame_the_old_one_held() {
+        let rig = Rig::gpu(slow());
+        rig.lend(Ok(()));
+        let fake = rig.session();
+        fake.announce("t 0\n");
+        until("the texture frame", || rig.peek_texture().is_some());
+
+        // A renderer that doesn't resize starts again at the box's new size,
+        // in a new texture that holds nothing yet.
+        rig.source.take();
+        rig.source.resize([32, 16]);
+        fake.exit();
+        assert_eq!(rig.asked(), (32, 16));
+        assert!(
+            rig.source.shared.lock().frame.is_none(),
+            "nothing painted from it"
+        );
+
+        rig.lend(Ok(()));
+        let again = rig.session();
+        assert!(again.textured);
+        again.announce("t 0\n");
+        until("its first frame", || rig.peek_texture().is_some());
 
         rig.finish();
     }

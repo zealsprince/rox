@@ -766,7 +766,14 @@ fn store(summary: &Summary, file: &Path, into: Option<&Path>) -> Result<(Stored,
             let id = host::install_file(file)?;
             let path = settings::plugins_dir().join(format!("{id}.{}", package::EXT));
 
-            Ok((Stored::Plugin(peek.manifest.name), path))
+            Ok((
+                Stored::Plugin(rox_plugins::shown::plain(
+                    &peek.manifest.name,
+                    rox_plugins::shown::NAME_MAX,
+                    false,
+                )),
+                path,
+            ))
         }
 
         Kind::Object => {

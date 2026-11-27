@@ -1004,11 +1004,11 @@ mod tests {
 
     #[test]
     fn every_plugin_leads_with_its_own_external_sources() {
-        let preset = browser_preset("ytdlp");
+        let preset = browser_preset("streamer");
         assert_eq!(preset.name, BROWSER_ENTRY);
         assert_eq!(preset.panel_name(), Some("source browser"));
-        assert_eq!(preset.panel["info"]["panel"]["source"], "plugin:ytdlp");
-        assert_eq!(preset.panel["info"]["panel"]["owner"], "plugin:ytdlp");
+        assert_eq!(preset.panel["info"]["panel"]["source"], "plugin:streamer");
+        assert_eq!(preset.panel["info"]["panel"]["owner"], "plugin:streamer");
 
         let state: rox_dock::PanelState =
             serde_json::from_value(preset.panel).expect("a dock panel state");
@@ -1018,20 +1018,20 @@ mod tests {
     #[test]
     fn a_plugin_branches_only_with_panels_of_its_own() {
         let section = |presets: Vec<PanelPreset>| PluginSection {
-            plugin: "ytdlp".into(),
-            label: "YouTube".into(),
+            plugin: "streamer".into(),
+            label: "Streamer".into(),
             presets,
         };
-        assert!(section(vec![browser_preset("ytdlp")]).single());
+        assert!(section(vec![browser_preset("streamer")]).single());
 
         let library = PanelPreset {
             name: "Library".into(),
             panel: serde_json::json!({}),
         };
-        assert!(!section(vec![browser_preset("ytdlp"), library.clone()]).single());
+        assert!(!section(vec![browser_preset("streamer"), library.clone()]).single());
 
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
-        assert_eq!(entry_label(&browser_preset("ytdlp")), "External Sources");
+        assert_eq!(entry_label(&browser_preset("streamer")), "External Sources");
         assert_eq!(entry_label(&library), "Library");
     }
 

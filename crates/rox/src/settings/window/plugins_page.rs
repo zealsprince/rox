@@ -21,7 +21,7 @@ use rox_library::members::InLibrary;
 use rox_library::projection::{FilterField, FilterSet};
 use rox_panel_api::toast::Toast;
 use rox_plugins::host::STOPPED_AFTER_CRASHES;
-use rox_plugins::{Loaded, Origin, Status, package};
+use rox_plugins::{Loaded, Origin, Status, package, shown};
 use rox_services::plugin_library;
 use rox_services::plugins as host;
 use serde_json::Value;
@@ -269,7 +269,7 @@ pub(super) fn install_plugins(window: &mut Window, cx: &mut App) {
                     let peek = package::peek(&archive)?;
                     host::install_file(&archive)?;
 
-                    Ok::<_, String>(peek.manifest.name)
+                    Ok::<_, String>(shown::plain(&peek.manifest.name, shown::NAME_MAX, false))
                 })
                 .await;
 
@@ -694,6 +694,7 @@ impl SettingsWindow {
             host::approve(&folder, cx);
             self.plugin_page.open.insert(id.to_string());
             self.refresh_plugins(cx);
+            self.offer_renderer_signals(id);
         } else if let Some(card) = EnableCard::of(folder, self.record(id)) {
             self.pending = Some(Pending::EnablePlugin(Box::new(card)));
         }
@@ -705,8 +706,60 @@ impl SettingsWindow {
     pub(super) fn confirm_enable_plugin(&mut self, card: Box<EnableCard>, cx: &mut Context<Self>) {
         let id = card.folder().id.clone();
         card.accept(cx);
-        self.plugin_page.open.insert(id);
+        self.plugin_page.open.insert(id.clone());
         self.refresh_plugins(cx);
+        self.offer_renderer_signals(&id);
+        cx.notify();
+    }
+
+    /// The signals renderer `id` asks for that the pool lacks, once it's
+    /// switched on as it stands, for the offer and its Add.
+    fn renderer_signals_missing(&self, id: &str) -> (String, Vec<rox_viz::signal::Signal>) {
+        let renderer = rox_services::renderers::all()
+            .into_iter()
+            .find(|renderer| renderer.id == id && renderer.approved && renderer.enabled);
+
+        match renderer {
+            Some(renderer) => (
+                crate::canvas::target::renderer_label(&renderer),
+                rox_services::renderers::signals_to_add(&renderer.signals, &self.signals.pool()),
+            ),
+            None => (String::new(), Vec::new()),
+        }
+    }
+
+    /// Offers what a renderer just switched on here asks for, as a canvas
+    /// and a Renderer panel offer it. Nothing goes in the pool until Add.
+    pub(super) fn offer_renderer_signals(&mut self, id: &str) {
+        let (name, missing) = self.renderer_signals_missing(id);
+        if missing.is_empty() {
+            return;
+        }
+
+        let words = crate::canvas::target::words_for(&missing, &self.signals.pool());
+        self.pending = Some(Pending::AddSignals {
+            id: id.to_string(),
+            name,
+            words,
+        });
+    }
+
+    /// The offer's Add, read again, since the pool can move while it's up.
+    pub(super) fn add_renderer_signals(&mut self, id: &str, cx: &mut Context<Self>) {
+        let (_, adding) = self.renderer_signals_missing(id);
+        if adding.is_empty() {
+            return;
+        }
+
+        let hub = self.signals.clone();
+        hub.edit(|pool| {
+            crate::objects::merge_signals(pool, &adding);
+        });
+        rox_panel_api::signal_ui::persist_pool_soon(&hub, cx);
+        log::info!(
+            "settings: added {} signals renderer:{id} asks for",
+            adding.len()
+        );
         cx.notify();
     }
 
@@ -821,7 +874,7 @@ impl SettingsWindow {
         manifest_name
             .or_else(|| {
                 self.record(id)
-                    .map(|record| record.label.clone())
+                    .map(|record| shown::plain(&record.label, shown::NAME_MAX, false))
                     .filter(|label| !label.is_empty())
             })
             .unwrap_or_else(|| id.to_string())

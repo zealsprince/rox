@@ -133,3 +133,5 @@ for it or ships it, and the profile's system paths are tested on NixOS only.
 **Open.**
 
 - Should the catalog refuse unconfined packages, or only mark them?
+
+**Amended 2026-11-27: the card's words.** Andrew's call after reading the rebuilt card, whose rows didn't say what they were. A sandboxed renderer's banner now opens with what it can't reach: "Sandboxed: it can't read your files or use the network.", then "It can use the graphics card and a cache folder of its own." Its asks are listed under "It also asks for", what this kernel can't stop under "This system's kernel can't stop it", and what rox sends it under "It will have access to". The package's description now comes before the banner, under its own caption. Each line claims what it claimed before, so the tiers, the asks and the approval record are unchanged. This supersedes the line quoted in 2.

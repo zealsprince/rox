@@ -636,7 +636,10 @@ fn reconcile(wanted: HashMap<String, (Loaded, PluginRecord)>) -> (Vec<Host>, Vec
             continue;
         };
         let label = match (record.label.is_empty(), &manifest.capabilities.source) {
-            (false, _) => record.label.clone(),
+            // A record from before the scan made labels plain may not be.
+            (false, _) => {
+                rox_plugins::shown::plain(&record.label, rox_plugins::shown::NAME_MAX, false)
+            }
             (true, Some(cap)) => cap.label.clone(),
             (true, None) => manifest.name.clone(),
         };

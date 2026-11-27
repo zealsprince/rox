@@ -163,6 +163,15 @@ impl Prompt {
             Prompt::Enable { focus, .. } | Prompt::Signals { focus, .. } => focus,
         }
     }
+
+    /// A card past the calm tier, which defaults to Cancel: Enter backs out,
+    /// Cancel takes the accent, and Switch On takes a click.
+    fn cautious(&self) -> bool {
+        match self {
+            Prompt::Enable { card, .. } => card.cautious(),
+            Prompt::Signals { .. } => false,
+        }
+    }
 }
 
 pub struct RendererPanel {
@@ -576,6 +585,10 @@ impl RendererPanel {
         let status = self.status();
         let installed = status.is_some() || !rox_services::renderers::all().is_empty();
         let target::Prompt { words, ask } = target::prompt_for(status.as_ref(), installed)?;
+        let words = match &status {
+            Some(status @ target::Status::Stopped(_)) => status_words(self.renderer(), status),
+            _ => words,
+        };
         let button = ask.map(|ask| target::ask_button(ask, Self::answer, cx));
 
         Some(
@@ -645,17 +658,20 @@ impl RendererPanel {
 
     fn prompt_layer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let prompt = self.prompt.as_ref()?;
+        let cautious = prompt.cautious();
         let cancel = settings_ui::dialog_button(
             rox_i18n::t!("workspace-dialog-cancel"),
-            false,
+            cautious,
             cx.listener(|this, _, window, cx| this.close_prompt(window, cx)),
         );
 
         let (body, buttons, width) = match prompt {
+            // Switch On takes the accent only on the calm tier; past it
+            // Cancel does, as every host of the card has it.
             Prompt::Enable { card, .. } => {
                 let switch_on = settings_ui::dialog_button(
                     rox_i18n::t!("settings-plugins-switch-on"),
-                    true,
+                    !cautious,
                     cx.listener(|this, _, window, cx| this.confirm_enable(window, cx)),
                 );
                 (card.body(), vec![cancel, switch_on], 380.)
@@ -697,7 +713,14 @@ impl RendererPanel {
         };
 
         let keys = cx.listener(|this: &mut Self, event: &gpui::KeyDownEvent, window, cx| {
-            if event.keystroke.key == "escape" {
+            // Past the calm tier Enter backs out too, while the dialog itself
+            // holds focus: a focused button keeps its own Enter.
+            let enter = event.keystroke.key == "enter"
+                && this
+                    .prompt
+                    .as_ref()
+                    .is_some_and(|prompt| prompt.cautious() && prompt.focus().is_focused(window));
+            if event.keystroke.key == "escape" || enter {
                 this.close_prompt(window, cx);
                 cx.stop_propagation();
             }
@@ -758,6 +781,19 @@ impl RendererPanel {
         let both = [inputs[0].0.clone(), inputs[1].0.clone()];
         self.size_inputs = Some((window.window_handle(), inputs));
         both
+    }
+}
+
+/// A status line's words, with a renderer that was never switched on here
+/// told apart from one that changed on disk since its yes.
+pub(crate) fn status_words(id: Option<&str>, status: &target::Status) -> SharedString {
+    match status {
+        target::Status::Stopped(Some(rox_services::renderers::Refused::NotApproved))
+            if id.is_some_and(rox_services::renderers::never_approved) =>
+        {
+            rox_i18n::t!("canvas-target-refused-never")
+        }
+        status => target::status_words(status),
     }
 }
 

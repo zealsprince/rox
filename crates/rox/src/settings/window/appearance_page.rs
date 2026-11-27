@@ -402,14 +402,20 @@ impl SettingsWindow {
 
     /// A renderer that isn't switched on raises its enable card over this
     /// window, the one the pick was made in, and only the card's Switch On
-    /// approves it.
+    /// approves it. One that is offers the signals it asks for.
     fn pick_backdrop_renderer(&mut self, owner: String, cx: &mut Context<Self>) {
         let card = crate::backdrop_renderer::needs_card(&owner);
         self.backdrop_renderer_edit(cx, |config| {
             crate::backdrop_renderer::choose(config, owner);
         });
-        if card {
-            self.ask_backdrop_renderer_card(cx);
+
+        let picked = crate::backdrop_renderer::config()
+            .renderer()
+            .map(str::to_string);
+        match (card, picked) {
+            (true, _) => self.ask_backdrop_renderer_card(cx),
+            (false, Some(id)) => self.offer_renderer_signals(&id),
+            (false, None) => {}
         }
     }
 
@@ -1457,7 +1463,10 @@ impl SettingsWindow {
                         .truncate()
                         .text_xs()
                         .text_color(palette::text_muted())
-                        .child(target::status_words(&status)),
+                        .child(crate::panels::renderer::status_words(
+                            config.renderer(),
+                            &status,
+                        )),
                 )
                 .children(fix.map(|fix| div().flex_shrink_0().child(fix)))
         });

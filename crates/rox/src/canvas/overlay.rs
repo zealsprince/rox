@@ -2191,10 +2191,9 @@ fn target_status(
             rox_i18n::t!("canvas-target-status"),
             None,
             fix,
-            div()
-                .text_xs()
-                .text_color(palette::text_muted())
-                .child(target::status_words(&status)),
+            div().text_xs().text_color(palette::text_muted()).child(
+                crate::panels::renderer::status_words(target::renderer_id(owner), &status),
+            ),
         )
         .into_any_element(),
     )

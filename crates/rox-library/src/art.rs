@@ -4,8 +4,8 @@
 //!
 //! One carve-out: ID3v2.4 tags whose header and APIC frame both flag
 //! unsynchronisation get their picture read raw, because lofty (through
-//! 0.24) de-syncs that shape twice and mangles the image. Bandcamp writes
-//! exactly this. Drop the workaround once lofty reads it clean.
+//! 0.24) de-syncs that shape twice and mangles the image. At least one
+//! download store writes exactly this. Drop the workaround once lofty reads it clean.
 
 use std::io::Read;
 use std::panic::{AssertUnwindSafe, catch_unwind};

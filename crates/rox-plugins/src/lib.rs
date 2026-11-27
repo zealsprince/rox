@@ -19,6 +19,7 @@ pub mod process;
 pub mod renderer_settings;
 pub mod sandbox;
 pub mod search;
+pub mod shown;
 pub mod stream;
 pub mod wire;
 

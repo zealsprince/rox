@@ -97,8 +97,8 @@ mod tests {
         let mut conn = Connection::open_in_memory().unwrap();
         store::init_schema(&conn).unwrap();
 
-        // Rox's own play of a Tidal track, and Last.fm handing it back with
-        // its own casing, unmatched.
+        // Rox's own play of a streaming plugin's track, and the scrobbling
+        // service handing it back with its own casing, unmatched.
         listen(&conn, 7, 100, "KATSEYE", "Hootie Frutti", ORIGIN_LOCAL);
         let echo = rox_library::unknown::row(&conn, "KATSEYE", "HOOTIE FRUTTI", "").unwrap();
         listen(

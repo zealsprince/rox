@@ -238,6 +238,14 @@ enum Pending {
     /// The enable card: switching a plugin or a renderer on is the approving
     /// act, and this is the one dialog in front of it (ADR 30).
     EnablePlugin(Box<plugins_page::EnableCard>),
+    /// The signals a renderer just switched on asks for that the pool
+    /// lacks, by the renderer's id and name, worded when it opened.
+    /// Additive: nothing goes in the pool until Add.
+    AddSignals {
+        id: String,
+        name: String,
+        words: Vec<String>,
+    },
     /// Asked for for the same reason as a server: rows and synced
     /// collections only come back by syncing again.
     RemovePlugin(String),
@@ -287,7 +295,7 @@ impl Pending {
 
             Pending::EnablePlugin(card) => card.cautious(),
 
-            Pending::ApplyWorkspace { .. } => false,
+            Pending::ApplyWorkspace { .. } | Pending::AddSignals { .. } => false,
         }
     }
 }

@@ -54,10 +54,11 @@ either way.
 
 A plugin runs as a program on your computer with your permissions, its own network
 access and its own filesystem access. rox doesn't sandbox it, and the enable card says
-so first, in its strongest banner. Under that, each thing the manifest declares is a row:
-the source, scrobbling, lyrics, favourites, menu actions, panels, providers and every
-program it names, with whether that program was found. Its description sits apart,
-under "From the package". A renderer runs in a sandbox on Linux instead, which
+so in its strongest banner, after the plugin's description, which sits apart under "The
+author's description". Under the banner, each thing the manifest declares is a row
+under "What it adds to rox": the source, scrobbling, lyrics, favourites, menu actions,
+panels and providers. Every program it names is a row under "Programs it uses", with
+whether that program was found. A renderer runs in a sandbox on Linux instead, which
 [README_RENDERERS.md](README_RENDERERS.md#the-sandbox) describes.
 
 Switching a plugin on approves exactly the files in it, by a SHA-256 hash over every

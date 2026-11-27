@@ -27,6 +27,8 @@ and every byte of the shared memory, is the
   pick Add Render Target. A target moves, scales and tilts with the rest of the canvas,
   and its Size, Render Scale and Fit rows in the inspector choose how many pixels the
   renderer draws and how the picture fills the box.
+- The backdrop is a renderer drawing rox's window background behind every panel. Settings
+  > Appearance > Renderer Backdrop picks it, and it's never sent the pointer.
 
 Each panel and each target runs its own copy of the renderer, and only while it's on
 screen. One the window hides, or a target off the stage, is paused, and rox never starts
@@ -42,9 +44,10 @@ with Explain When Empty in the inspector.
 1. Open Settings > Renderers and press Install, then pick the renderer's `.roxp`. Or
    press Reveal Folder and put the package, or a renderer's folder, in the folder it
    opens. The renderer lists on the page switched off. Installing runs nothing.
-2. Switch it on, with the switch on its row, or by picking it in a Renderer panel or a
-   render target. Either way its enable card comes up first, and only the card's Switch
-   On switches it on.
+2. Switch it on, with the switch on its row, or by picking it in a Renderer panel, a
+   render target or the Renderer Backdrop picker. Either way its enable card comes up
+   first, and only the card's Switch On switches it on. When it asks for signals your
+   pool doesn't have, rox then offers to add them, and adds nothing until you press Add.
 
 To update a renderer, install its new `.roxp`. It replaces the old one, and the renderer
 switches off until you switch it on again, when the card lists what changed. Install
@@ -57,24 +60,28 @@ the renderer keep its name and say it isn't installed.
 ## The enable card
 
 The card is the one place rox asks. Its title names the renderer, with a Renderer chip
-beside it and the author and version under it. Then, in this order:
+beside it, the author, the version and the name the pickers list it by under it, and a
+line saying where a renderer draws. Then, in this order:
 
 - why it's asking again, when it isn't the first time: what moved since you last
   switched it on, each item marked New, Removed or Changed;
+- its description, under "The author's description", in a muted italic set apart from
+  everything rox says. A long one folds to three lines behind More;
 - how it runs, in a banner whose colour and icon follow what it can reach: a lock for
   the sandbox with nothing extra, an open lock when it asks for more or this kernel
   can't stop something, and a struck-out shield when nothing confines it (see
-  [The sandbox](#the-sandbox)). Each ask past the sandbox is a row of its own under the
-  banner: the network, your library's folders, the folders it names, an interpreter
-  outside the system's folders with its paths, and anything an older kernel can't stop;
-- its description, set apart under "From the package", since those are the package's
-  words and not rox's. A long one folds to three lines behind More;
-- what rox sends it, a row each: where it draws, the music's signals and the playing
-  position, the pointer while it's over its picture, and each thing its manifest asks
-  for on top: the theme's colours, the playing track's cover as a picture, the music's
-  spectrum (how loud each frequency is, never the sound itself) and the signals it would
-  like added to your pool. Only that last row's list of signals folds away, under a
-  count. Every grant and every ask is always a row you can see.
+  [The sandbox](#the-sandbox)). The banner says first what it can't reach. Each ask past
+  the sandbox is a row of its own under "It also asks for": the network, your library's
+  folders, the folders it names, and an interpreter outside the system's folders with
+  its paths. Anything an older kernel can't stop is a row under its own heading;
+- what it will have access to, a row each: the music's signals and the playing
+  position, your pointer while it's over its picture, and each thing its manifest asks
+  for on top: your theme's colours, the playing track's cover art, the music's spectrum
+  (how loud each frequency is, never the sound itself) and the signals it asks rox to
+  make from the music. Outside the sandbox the same rows sit under "From rox, it also
+  gets", since the banner already says it can reach everything else. Only the list of
+  signals folds away, under a count. Every grant and every ask is always a row you can
+  see.
 
 Switch On approves exactly the files in the package, by a hash over every one of them,
 on this machine only. When any file changes, the renderer switches off and its row reads

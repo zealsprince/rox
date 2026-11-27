@@ -1153,6 +1153,12 @@ impl SettingsWindow {
             Pending::EnablePlugin(card) => Some(card),
             _ => None,
         };
+        // What a renderer's signals offer would add, a line each.
+        let signals = match self.pending.as_ref()? {
+            Pending::AddSignals { words, .. } => words.clone(),
+            _ => Vec::new(),
+        };
+        let offer = matches!(self.pending.as_ref()?, Pending::AddSignals { .. });
         let split = self.splits_yes(self.pending.as_ref()?);
         let destructive = self.pending.as_ref()?.destructive();
         // The shader list and the hotkey line need the room.
@@ -1236,6 +1242,12 @@ impl SettingsWindow {
                 card.title(),
                 SharedString::default(),
                 rox_i18n::t!("settings-plugins-switch-on"),
+                None,
+            ),
+            Pending::AddSignals { name, .. } => (
+                rox_i18n::t!("canvas-target-signals-title", name = name.as_str()),
+                rox_i18n::t!("canvas-target-signals-body"),
+                rox_i18n::t!("canvas-target-signals-confirm"),
                 None,
             ),
             Pending::RemovePlugin(id) => (
@@ -1376,6 +1388,7 @@ impl SettingsWindow {
                                         .map(line),
                                 )
                                 .child(line(body))
+                                .children(signals.into_iter().map(|word| line(word.into())))
                                 // A screen shader covers the window, so say so before the
                                 // apply, with the way back off.
                                 .children(screen.clone().map(line))
@@ -1410,7 +1423,10 @@ impl SettingsWindow {
                             .justify_end()
                             .gap(tokens::SPACE_SM)
                             .child(dialog_button(
-                                rox_i18n::t!("workspace-dialog-cancel"),
+                                match offer {
+                                    true => rox_i18n::t!("canvas-target-signals-not-now"),
+                                    false => rox_i18n::t!("workspace-dialog-cancel"),
+                                },
                                 destructive,
                                 cx.listener(|this, _, _, cx| {
                                     this.pending = None;
@@ -1460,6 +1476,7 @@ impl SettingsWindow {
             Some(Pending::ClearMeasuredBpm) => self.clear_measured_bpm(cx),
             Some(Pending::RemoveSubsonic(id)) => self.remove_subsonic(id, cx),
             Some(Pending::EnablePlugin(card)) => self.confirm_enable_plugin(card, cx),
+            Some(Pending::AddSignals { id, .. }) => self.add_renderer_signals(&id, cx),
             Some(Pending::RemovePlugin(id)) => self.remove_plugin(id, cx),
             Some(Pending::RemoveFolder(folder)) => {
                 self.library

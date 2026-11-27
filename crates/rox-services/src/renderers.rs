@@ -295,6 +295,20 @@ pub fn refusal(id: &str) -> Option<Refused> {
     }
 }
 
+/// Whether renderer `id` has never been switched on here: its record holds
+/// no approval at any hash, or there's no record. Only words a refusal; the
+/// gate never reads it.
+pub fn never_approved(id: &str) -> bool {
+    never_approved_in(id, &Settings::load().accounts.plugins)
+}
+
+fn never_approved_in(id: &str, records: &[PluginRecord]) -> bool {
+    records
+        .iter()
+        .find(|record| record.id == id)
+        .is_none_or(|record| record.hash.is_empty() && record.approved_manifest.is_null())
+}
+
 /// Forgets renderer `id`'s exits, as switching it off and on does. A render
 /// target's Start Again, which approves and switches on nothing.
 pub fn forgive(id: &str) {
@@ -1170,6 +1184,24 @@ mod tests {
 
     fn renderer(id: &str) -> Loaded {
         package(id, json!({ "renderer": { "label": "Bars" } }))
+    }
+
+    #[test]
+    fn a_renderer_never_switched_on_is_told_from_a_changed_one() {
+        let changed = PluginRecord {
+            hash: "old".into(),
+            ..record("bars", false)
+        };
+        let bare = PluginRecord {
+            hash: String::new(),
+            approved_manifest: serde_json::Value::Null,
+            ..record("bars", false)
+        };
+
+        assert!(never_approved_in("bars", &[]));
+        assert!(never_approved_in("bars", &[bare]));
+        assert!(!never_approved_in("bars", std::slice::from_ref(&changed)));
+        assert!(never_approved_in("plasma", &[changed]));
     }
 
     fn record(id: &str, enabled: bool) -> PluginRecord {

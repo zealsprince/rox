@@ -2890,7 +2890,7 @@ mod tests {
         assert_eq!(value_of(&fields, &Field::Title).as_deref(), Some("Harry"));
     }
 
-    /// The Bandcamp shape: a text commit has to carry the mangled cover through
+    /// The download store's shape: a text commit has to carry the mangled cover through
     /// byte-identical.
     #[test]
     fn text_commit_keeps_unsync_apic_bytes() {

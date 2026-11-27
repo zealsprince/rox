@@ -262,7 +262,7 @@ pub(crate) fn load(id: String, dir: PathBuf, origin: Origin) -> Loaded {
         id,
         dir,
         origin,
-        manifest: Some(manifest),
+        manifest: Some(crate::shown::manifest(manifest)),
         document,
         hash,
         programs,

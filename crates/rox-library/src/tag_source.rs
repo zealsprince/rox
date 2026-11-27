@@ -9,8 +9,8 @@
 //!   clearing the header flag reads clean.
 //! - A stray null after a UTF-16 frame's terminator: lofty rejects the odd
 //!   length and aborts the tag, even in Relaxed mode. Trimming it fixes it.
-//! - Junk between the declared tag end and the first MPEG frame (Bandcamp's
-//!   leftover LAME frame): reads fine, but lofty's write path gives up past
+//! - Junk between the declared tag end and the first MPEG frame (a download
+//!   store's leftover LAME frame): reads fine, but lofty's write path gives up past
 //!   1024 junk bytes. [`needs_repair`] flags it and the writer folds the
 //!   junk into the tag.
 

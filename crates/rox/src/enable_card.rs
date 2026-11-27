@@ -1,42 +1,48 @@
 //! The enable card (ADR 30, ADR 37): what a package is and what it's given,
 //! read out before it runs for the first time or again after it changed.
 //! Switching a package on is the approving act, and this card is the one
-//! dialog in front of it. The Plugins and Renderers settings pages raise it
-//! over the settings window, and a canvas or a Renderer panel raises the same
-//! card over its own window when a renderer that isn't ready is picked there.
+//! dialog in front of it. The Plugins and Renderers settings pages and the
+//! backdrop's picker raise it over the settings window, and a canvas or a
+//! Renderer panel raises the same card over its own window when a renderer
+//! that isn't ready is picked there.
 //!
 //! Only [`EnableCard::accept`] approves, and only a Switch On press on a card
 //! calls it. Building a card approves nothing.
 //!
-//! The words come from a [`Model`] the view draws: the package, why the card
-//! is up again, how it runs with each ask past the sandbox, and what rox
-//! sends it or what it adds. A renderer's tier (ADR 38) sets the banner's
-//! tone, and the approval records exactly that tier. Only detail is ever
-//! folded away. Every grant and every ask is a row of its own, shown open.
+//! The words come from a [`Model`] the view draws in [`ORDER`]: the package
+//! and what it's for, what changed since the last yes, the package's own
+//! description, how it runs with each ask past the sandbox, then what it
+//! will have access to or what it adds. A renderer's tier (ADR 38) sets the
+//! banner's tone, and the approval records exactly that tier. Only detail is
+//! ever folded away. Every grant and every ask is a row of its own, shown
+//! open.
 
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui::{App, Div, EntityId, FontWeight, Rgba, SharedString, Window, div, prelude::*, px, svg};
+use gpui::{
+    AnyElement, App, Div, EntityId, FontWeight, Rgba, SharedString, Window, div, prelude::*, px,
+    svg,
+};
 use rox_core::settings::{PluginRecord, Settings};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_kit::ui as settings_ui;
 use rox_plugins::Loaded;
-use rox_plugins::manifest::{Manifest, ProviderDomain, misleads};
+use rox_plugins::manifest::{Manifest, ProviderDomain};
 use rox_plugins::sandbox::{Folder, Tier, Unavailable};
+use rox_plugins::shown::{DESCRIPTION_MAX, NAME_MAX, VERSION_MAX, plain};
 use rox_services::plugins::{self as host, Change, Grant, Since};
-
-/// How long a line from the package can run on the card. A manifest can be
-/// 256 KiB, and none of it may push rox's own words off the card.
-const NAME_MAX: usize = 64;
-const VERSION_MAX: usize = 32;
-const DESCRIPTION_MAX: usize = 1000;
 
 /// Past this many characters, or this many lines, the description folds to
 /// [`DESCRIPTION_LINES`] behind More.
 const DESCRIPTION_FOLD: usize = 160;
 const DESCRIPTION_LINES: usize = 3;
+
+/// How tall an unfolded description grows before it scrolls inside itself,
+/// so the banner under it stays on the card.
+const DESCRIPTION_OPEN_H: f32 = 160.;
 
 /// What the confirm reads out. The package and what changed are read once,
 /// when the switch is pressed, and the words are made at each render so the
@@ -107,19 +113,55 @@ pub(crate) enum Mark {
     Changed,
 }
 
+/// The card's parts, top to bottom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Part {
+    /// The title, the kind, the byline and what it's for.
+    Head,
+    /// What changed since the last approval.
+    Why,
+    /// The package's own words.
+    Description,
+    /// The package's screenshots.
+    Previews,
+    /// The banner: how it runs, with its asks and this system's gaps.
+    Runs,
+    /// What it will have access to or adds, and the programs it uses.
+    Sections,
+}
+
+/// The order every host draws the card in. What the package is comes
+/// first, then the change list on a re-ask, since that's the news to
+/// someone who said yes before. The package's own words come before rox's
+/// banner, set apart so they never read as rox's.
+pub(crate) const ORDER: [Part; 6] = [
+    Part::Head,
+    Part::Why,
+    Part::Description,
+    Part::Previews,
+    Part::Runs,
+    Part::Sections,
+];
+
 /// The card's words, built without a window.
 pub(crate) struct Model {
     pub(crate) title: SharedString,
     /// Renderer, or Plugin with what it declares.
     pub(crate) kind: SharedString,
     pub(crate) byline: SharedString,
+    /// What it's for, in rox's words. None for a plugin, whose kind and
+    /// sections say it.
+    pub(crate) purpose: Option<SharedString>,
+    /// Why the card is up again. Empty on a first approval.
+    pub(crate) why: Vec<Item>,
     /// The package's own words, cleaned and capped.
     pub(crate) description: Option<SharedString>,
-    /// Why the card is up again. None on a first approval.
-    pub(crate) why: Vec<Item>,
+    /// Image files in the package folder showing what it draws or adds.
+    pub(crate) previews: Vec<PathBuf>,
     pub(crate) runs: Runs,
-    /// What rox sends a renderer, or what a plugin adds to rox.
-    pub(crate) receives: Vec<Row>,
+    /// What it will have access to, or what it adds to rox, then the
+    /// programs it uses. A section with no rows isn't here.
+    pub(crate) sections: Vec<Section>,
 }
 
 pub(crate) struct Item {
@@ -127,20 +169,34 @@ pub(crate) struct Item {
     pub(crate) text: SharedString,
 }
 
-/// How it runs: the banner, and each ask past the sandbox under it.
+/// How it runs: the banner, each ask past the sandbox, and each thing this
+/// system's kernel can't stop.
 pub(crate) struct Runs {
     pub(crate) tone: Tone,
     /// The first is the banner's sentence. Any after it add to it.
     pub(crate) lines: Vec<SharedString>,
-    pub(crate) asks: Vec<Row>,
+    pub(crate) asks: Option<Section>,
+    pub(crate) gaps: Option<Section>,
+}
+
+pub(crate) struct Section {
+    /// What the rows are, like "It will have access to".
+    pub(crate) heading: SharedString,
+    pub(crate) rows: Vec<Row>,
 }
 
 pub(crate) struct Row {
     pub(crate) icon: &'static str,
-    pub(crate) label: SharedString,
-    pub(crate) clause: SharedString,
-    /// Detail, folded until it's opened. The row's label and clause always
-    /// show.
+    /// The grant the row states, when it states one. Only the tests read
+    /// it, to hold every grant to a row of its own whatever the words say.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) grant: Option<Grant>,
+    /// The statement, leading with the thing. Always rox's words.
+    pub(crate) text: SharedString,
+    /// What it means exactly, where that needs saying. Package text, like
+    /// a label or a program's name, only ever goes here.
+    pub(crate) note: Option<SharedString>,
+    /// Detail, folded until it's opened. The text and note always show.
     pub(crate) detail: Option<Detail>,
 }
 
@@ -151,13 +207,21 @@ pub(crate) struct Detail {
 }
 
 impl Row {
-    fn new(icon: &'static str, label: SharedString, clause: SharedString) -> Row {
+    fn new(icon: &'static str, text: SharedString, note: Option<SharedString>) -> Row {
         Row {
             icon,
-            label,
-            clause,
+            grant: None,
+            text,
+            note,
             detail: None,
         }
+    }
+}
+
+impl Section {
+    /// None when there's nothing under the heading.
+    fn of(heading: SharedString, rows: Vec<Row>) -> Option<Section> {
+        (!rows.is_empty()).then_some(Section { heading, rows })
     }
 }
 
@@ -259,17 +323,35 @@ impl EnableCard {
     }
 
     pub(crate) fn model(&self) -> Model {
+        let renderer = self.manifest.is_renderer();
+
+        // Outside the sandbox it reaches everything the banner says, so its
+        // rows can't read as the whole of what it can reach.
+        let gets = match self.tier.as_ref().is_some_and(Tier::sandboxed) {
+            true => rox_i18n::t!("settings-plugins-card-gets"),
+            false => rox_i18n::t!("settings-plugins-card-gets-loose"),
+        };
+
+        let mut sections = Vec::new();
+        sections.extend(match renderer {
+            true => Section::of(gets, self.access_rows()),
+            false => Section::of(rox_i18n::t!("settings-plugins-card-adds"), self.adds_rows()),
+        });
+        sections.extend(Section::of(
+            rox_i18n::t!("settings-plugins-card-programs"),
+            self.program_rows(),
+        ));
+
         Model {
             title: self.title(),
             kind: self.kind(),
             byline: self.byline(),
-            description: self.description(),
+            purpose: renderer.then(|| rox_i18n::t!("settings-plugins-card-purpose-renderer")),
             why: self.why(),
+            description: self.description(),
+            previews: self.previews(),
             runs: self.runs(),
-            receives: match self.manifest.is_renderer() {
-                true => self.renderer_rows(),
-                false => self.plugin_rows(),
-            },
+            sections,
         }
     }
 
@@ -314,12 +396,30 @@ impl EnableCard {
             .to_string(),
         );
 
+        // The pickers list a renderer by its label, so the card names it too
+        // when it isn't the name.
+        let label = manifest
+            .capabilities
+            .renderer
+            .as_ref()
+            .map(|cap| plain(&cap.label, NAME_MAX, false))
+            .unwrap_or_default();
+        if !label.is_empty() && label != plain(&manifest.name, NAME_MAX, false) {
+            byline.push(rox_i18n::t!("settings-plugins-card-listed-as", label = label).to_string());
+        }
+
         byline.join(", ").into()
     }
 
     fn description(&self) -> Option<SharedString> {
         let text = plain(&self.manifest.meta.description, DESCRIPTION_MAX, true);
         (!text.is_empty()).then(|| text.into())
+    }
+
+    /// The package's screenshots, in its order. None yet: packages don't
+    /// carry them.
+    fn previews(&self) -> Vec<PathBuf> {
+        Vec::new()
     }
 
     /// Why the card is up again, with what moved in a list. Empty on a
@@ -346,7 +446,7 @@ impl EnableCard {
                 .filter(|grant| self.says(**grant))
                 .map(|grant| Item {
                     mark: Some(Mark::Removed),
-                    text: grant_label(*grant),
+                    text: grant_name(*grant),
                 }),
         );
 
@@ -441,7 +541,7 @@ impl EnableCard {
                     true => Mark::Changed,
                     false => Mark::New,
                 },
-                grant_label(*grant),
+                grant_name(*grant),
             ),
             Change::Unconfined(on) => (
                 on_off(*on),
@@ -459,13 +559,14 @@ impl EnableCard {
     /// Only what this system enforces is promised: an older kernel's gaps
     /// get a row each.
     fn runs(&self) -> Runs {
-        let reach = || rox_i18n::t!("settings-plugins-card-reach");
+        let loose = || rox_i18n::t!("settings-plugins-card-not-sandboxed");
 
         let Some(tier) = &self.tier else {
             return Runs {
                 tone: Tone::Strong,
-                lines: vec![rox_i18n::t!("settings-plugins-card-runs"), reach()],
-                asks: Vec::new(),
+                lines: vec![loose()],
+                asks: None,
+                gaps: None,
             };
         };
 
@@ -480,11 +581,13 @@ impl EnableCard {
                     true => rox_i18n::t!("settings-plugins-card-sandboxed-asks"),
                     false => rox_i18n::t!("settings-plugins-card-sandboxed"),
                 },
+                rox_i18n::t!("settings-plugins-card-sandboxed-uses"),
             ],
 
-            Tier::Unconfined => vec![rox_i18n::t!("settings-plugins-card-unconfined")],
+            Tier::Unconfined => vec![loose(), rox_i18n::t!("settings-plugins-card-unconfined")],
 
             Tier::Permissions(why) => vec![
+                loose(),
                 match why {
                     Unavailable::Platform => rox_i18n::t!("settings-plugins-card-host"),
                     Unavailable::NoLandlock => {
@@ -501,7 +604,6 @@ impl EnableCard {
                         error = error.as_str()
                     ),
                 },
-                reach(),
             ],
         };
 
@@ -510,9 +612,12 @@ impl EnableCard {
             .filter(|grant| is_ask(*grant) && self.says(*grant))
             .map(|grant| self.grant_row(grant))
             .collect();
+        let mut gaps = Vec::new();
 
         if let Tier::Sandboxed {
-            interpreter, gaps, ..
+            interpreter,
+            gaps: open,
+            ..
         } = tier
         {
             // The paths themselves, since only they say whose program it is.
@@ -523,106 +628,96 @@ impl EnableCard {
                     .collect();
                 asks.push(Row::new(
                     icons::SQUARE_TERMINAL,
-                    rox_i18n::t!("settings-plugins-card-row-interpreter"),
-                    rox_i18n::t!(
-                        "settings-plugins-card-row-interpreter-clause",
+                    rox_i18n::t!("settings-plugins-card-ask-interpreter"),
+                    Some(rox_i18n::t!(
+                        "settings-plugins-card-ask-interpreter-note",
                         paths = paths.join(", ")
-                    ),
+                    )),
                 ));
             }
 
-            let gap = |key: &str| {
-                Row::new(
-                    icons::ALERT,
-                    rox_i18n::t!("settings-plugins-card-row-gap"),
-                    rox_i18n::t!(key),
-                )
-            };
-            if gaps.signals {
-                asks.push(gap("settings-plugins-card-gap-signals"));
+            let gap = |key: &str| Row::new(icons::ALERT, rox_i18n::t!(key), None);
+            if open.signals {
+                gaps.push(gap("settings-plugins-card-gap-signals"));
             }
-            if gaps.truncate {
-                asks.push(gap("settings-plugins-card-gap-truncate"));
+            if open.truncate {
+                gaps.push(gap("settings-plugins-card-gap-truncate"));
             }
         }
 
         Runs {
             tone: self.tone(),
             lines,
-            asks,
+            asks: Section::of(rox_i18n::t!("settings-plugins-card-asks"), asks),
+            gaps: Section::of(rox_i18n::t!("settings-plugins-card-gaps"), gaps),
         }
     }
 
     /// What rox sends a renderer, from the grants the host hands it, so the
     /// card can't promise less than it gets.
-    fn renderer_rows(&self) -> Vec<Row> {
-        let manifest = &self.manifest;
-        let label = manifest
-            .capabilities
-            .renderer
-            .as_ref()
-            .map(|cap| plain(&cap.label, NAME_MAX, false))
-            .unwrap_or_default();
-
-        let mut rows = vec![Row::new(
-            icons::MONITOR_PLAY,
-            rox_i18n::t!("settings-plugins-card-row-draws"),
-            rox_i18n::t!("settings-plugins-card-row-draws-clause", label = label),
-        )];
-        rows.extend(
-            host::grants(manifest)
-                .into_iter()
-                .filter(|grant| !is_ask(*grant))
-                .map(|grant| self.grant_row(grant)),
-        );
-        rows.extend(self.program_rows());
-
-        rows
+    fn access_rows(&self) -> Vec<Row> {
+        host::grants(&self.manifest)
+            .into_iter()
+            .filter(|grant| !is_ask(*grant))
+            .map(|grant| self.grant_row(grant))
+            .collect()
     }
 
     /// A grant as its row. A new grant needs an arm here, and the compiler
-    /// asks for one in [`grant_label`] too.
+    /// asks for one in [`grant_name`] too.
     fn grant_row(&self, grant: Grant) -> Row {
-        let (icon, clause) = match grant {
+        let t = |key: &str| Some(rox_i18n::t!(key));
+        let read_only = || t("settings-plugins-card-ask-read-note");
+
+        let (icon, text, note) = match grant {
             Grant::MusicSignals => (
                 icons::ACTIVITY,
-                rox_i18n::t!("settings-plugins-card-row-signals-clause"),
+                rox_i18n::t!("settings-plugins-card-gets-signals"),
+                None,
             ),
             Grant::Pointer => (
                 icons::POINTER,
-                rox_i18n::t!("settings-plugins-card-row-pointer-clause"),
+                rox_i18n::t!("settings-plugins-card-gets-pointer"),
+                None,
             ),
             Grant::WantedSignals => (
                 icons::AUDIO_WAVEFORM,
-                rox_i18n::t!("settings-plugins-card-row-wanted-clause"),
+                rox_i18n::t!("settings-plugins-card-gets-wanted"),
+                t("settings-plugins-card-gets-wanted-note"),
             ),
             Grant::Palette => (
                 icons::PALETTE,
-                rox_i18n::t!("settings-plugins-card-row-palette-clause"),
+                rox_i18n::t!("settings-plugins-card-gets-palette"),
+                t("settings-plugins-card-gets-palette-note"),
             ),
             Grant::Cover => (
                 icons::IMAGE,
-                rox_i18n::t!("settings-plugins-card-row-cover-clause"),
+                rox_i18n::t!("settings-plugins-card-gets-cover"),
+                None,
             ),
             Grant::Spectrum => (
                 icons::AUDIO_LINES,
-                rox_i18n::t!("settings-plugins-card-row-spectrum-clause"),
+                rox_i18n::t!("settings-plugins-card-gets-spectrum"),
+                None,
             ),
             Grant::Network => (
                 icons::GLOBE,
-                rox_i18n::t!("settings-plugins-card-row-network-clause"),
+                rox_i18n::t!("settings-plugins-card-ask-network"),
+                t("settings-plugins-card-ask-network-note"),
             ),
             Grant::ReadLibrary => (
                 icons::MUSIC,
-                rox_i18n::t!("settings-plugins-card-row-library-clause"),
+                rox_i18n::t!("settings-plugins-card-ask-library"),
+                read_only(),
             ),
-            // The folders themselves, in the clause: they're the ask.
+            // The folders themselves, in the row: they're the ask.
             Grant::ReadFolders => (
                 icons::FOLDER,
                 rox_i18n::t!(
-                    "settings-plugins-card-row-folders-clause",
+                    "settings-plugins-card-ask-folders",
                     folders = folder_list(&self.manifest)
                 ),
+                read_only(),
             ),
         };
 
@@ -630,7 +725,7 @@ impl EnableCard {
             let signals = wanted_signals(&self.manifest);
             Detail {
                 summary: rox_i18n::t!(
-                    "settings-plugins-card-row-wanted-count",
+                    "settings-plugins-card-gets-wanted-count",
                     count = signals.len()
                 ),
                 lines: signals.into_iter().map(Into::into).collect(),
@@ -639,45 +734,48 @@ impl EnableCard {
 
         Row {
             icon,
-            label: grant_label(grant),
-            clause,
+            grant: Some(grant),
+            text,
+            note,
             detail,
         }
     }
 
-    /// What a plugin adds to rox, from what its manifest declares.
-    fn plugin_rows(&self) -> Vec<Row> {
+    /// What a plugin adds to rox, from what its manifest declares. The
+    /// package's own labels and names go in the notes.
+    fn adds_rows(&self) -> Vec<Row> {
         let caps = &self.manifest.capabilities;
+        let t = |key: &str| rox_i18n::t!(key);
         let mut rows = Vec::new();
 
         if let Some(source) = &caps.source {
             rows.push(Row::new(
                 icons::DATABASE,
-                rox_i18n::t!("settings-plugins-card-role-source"),
-                rox_i18n::t!(
-                    "settings-plugins-card-source",
+                t("settings-plugins-card-adds-source"),
+                Some(rox_i18n::t!(
+                    "settings-plugins-card-adds-source-note",
                     label = plain(&source.label, NAME_MAX, false)
-                ),
+                )),
             ));
             if source.scrobble {
                 rows.push(Row::new(
                     icons::CLOUD_UPLOAD,
-                    rox_i18n::t!("settings-plugins-card-row-scrobbles"),
-                    rox_i18n::t!("settings-plugins-card-scrobbles"),
+                    t("settings-plugins-card-adds-scrobbles"),
+                    Some(t("settings-plugins-card-adds-scrobbles-note")),
                 ));
             }
             if source.lyrics {
                 rows.push(Row::new(
                     icons::FILE_TEXT,
-                    rox_i18n::t!("settings-plugins-card-row-lyrics"),
-                    rox_i18n::t!("settings-plugins-card-lyrics"),
+                    t("settings-plugins-card-adds-lyrics"),
+                    Some(t("settings-plugins-card-adds-lyrics-note")),
                 ));
             }
             if source.favourites.is_some() {
                 rows.push(Row::new(
                     icons::HEART,
-                    rox_i18n::t!("settings-plugins-card-row-favourites"),
-                    rox_i18n::t!("settings-plugins-card-favourites"),
+                    t("settings-plugins-card-adds-favourites"),
+                    Some(t("settings-plugins-card-adds-favourites-note")),
                 ));
             }
             if !source.actions.is_empty() {
@@ -688,8 +786,8 @@ impl EnableCard {
                     .collect();
                 rows.push(Row::new(
                     icons::MENU,
-                    rox_i18n::t!("settings-plugins-card-row-actions"),
-                    rox_i18n::t!("settings-plugins-card-actions", actions = labels.join(", ")),
+                    t("settings-plugins-card-adds-actions"),
+                    Some(labels.join(", ").into()),
                 ));
             }
         }
@@ -702,8 +800,11 @@ impl EnableCard {
                 .collect();
             rows.push(Row::new(
                 icons::LAYOUT_DASHBOARD,
-                rox_i18n::t!("settings-plugins-card-role-panels"),
-                rox_i18n::t!("settings-plugins-card-panels", panels = names.join(", ")),
+                t("settings-plugins-card-adds-panels"),
+                Some(rox_i18n::t!(
+                    "settings-plugins-card-adds-panels-note",
+                    panels = names.join(", ")
+                )),
             ));
         }
 
@@ -716,15 +817,14 @@ impl EnableCard {
                 .collect();
             rows.push(Row::new(
                 icons::TAG,
-                rox_i18n::t!("settings-plugins-card-role-providers"),
                 rox_i18n::t!(
-                    "settings-plugins-card-providers",
+                    "settings-plugins-card-adds-providers",
                     domains = domains.join(", ")
                 ),
+                Some(t("settings-plugins-card-adds-providers-note")),
             ));
         }
 
-        rows.extend(self.program_rows());
         rows
     }
 
@@ -735,27 +835,21 @@ impl EnableCard {
             .programs
             .iter()
             .map(|(program, found)| {
-                let program = plain(program, NAME_MAX, false);
                 Row::new(
                     icons::SQUARE_TERMINAL,
-                    rox_i18n::t!("settings-plugins-card-row-program"),
-                    match found {
-                        true => {
-                            rox_i18n::t!("settings-plugins-card-program-found", program = program)
-                        }
-                        false => {
-                            rox_i18n::t!("settings-plugins-card-program-missing", program = program)
-                        }
-                    },
+                    rox_i18n::t!(match found {
+                        true => "settings-plugins-card-program-found",
+                        false => "settings-plugins-card-program-missing",
+                    }),
+                    Some(plain(program, NAME_MAX, false).into()),
                 )
             })
             .collect()
     }
 
-    /// The card's words, in the order every host reads them out: the
-    /// package, why it's asked again, how it runs, then what it's given.
-    /// The head and the banner stay put and the rest scrolls, so a long
-    /// card never pushes the buttons or the banner out of view.
+    /// The card's words, in [`ORDER`]. The head, the change list, the
+    /// description and the banner stay put and the sections scroll, so a
+    /// long card never pushes the buttons or the banner out of view.
     pub(crate) fn body(&self) -> Div {
         div().flex().flex_col().min_h_0().child(CardView {
             model: self.model(),
@@ -788,32 +882,6 @@ fn on_off(on: bool) -> Mark {
     }
 }
 
-/// Text from the package as the card shows it: no control or direction
-/// characters, which could hide or reorder rox's own words around it, and
-/// at most `max` characters. `lines` keeps its line breaks; otherwise every
-/// break is a space.
-fn plain(text: &str, max: usize, lines: bool) -> String {
-    let mut out = String::new();
-
-    for (count, c) in text.trim().chars().filter(|c| *c != '\r').enumerate() {
-        if count == max {
-            out.truncate(out.trim_end().len());
-            out.push_str("...");
-            break;
-        }
-
-        let c = match c {
-            '\n' | '\u{2028}' | '\u{2029}' if lines => '\n',
-            '\n' | '\t' | '\u{2028}' | '\u{2029}' => ' ',
-            c if misleads(c) => continue,
-            c => c,
-        };
-        out.push(c);
-    }
-
-    out
-}
-
 /// A tier key with its interpreter's paths left out, the `run:` words a
 /// [`Tier::key`] puts between its reads and its gaps.
 fn without_interpreter(key: &str) -> String {
@@ -827,18 +895,18 @@ fn without_interpreter(key: &str) -> String {
     kept
 }
 
-/// A grant's two or three words, as its row and the change list name it.
-fn grant_label(grant: Grant) -> SharedString {
+/// A grant's two or three words, as the change list names it.
+fn grant_name(grant: Grant) -> SharedString {
     rox_i18n::t!(match grant {
-        Grant::MusicSignals => "settings-plugins-card-row-signals",
-        Grant::Pointer => "settings-plugins-card-row-pointer",
-        Grant::WantedSignals => "settings-plugins-card-row-wanted",
-        Grant::Palette => "settings-plugins-card-row-palette",
-        Grant::Cover => "settings-plugins-card-row-cover",
-        Grant::Spectrum => "settings-plugins-card-row-spectrum",
-        Grant::Network => "settings-plugins-card-row-network",
-        Grant::ReadLibrary => "settings-plugins-card-row-library",
-        Grant::ReadFolders => "settings-plugins-card-row-folders",
+        Grant::MusicSignals => "settings-plugins-card-grant-signals",
+        Grant::Pointer => "settings-plugins-card-grant-pointer",
+        Grant::WantedSignals => "settings-plugins-card-grant-wanted",
+        Grant::Palette => "settings-plugins-card-grant-palette",
+        Grant::Cover => "settings-plugins-card-grant-cover",
+        Grant::Spectrum => "settings-plugins-card-grant-spectrum",
+        Grant::Network => "settings-plugins-card-grant-network",
+        Grant::ReadLibrary => "settings-plugins-card-grant-library",
+        Grant::ReadFolders => "settings-plugins-card-grant-folders",
     })
 }
 
@@ -910,66 +978,50 @@ impl RenderOnce for CardView {
             title,
             kind,
             byline,
-            description,
+            purpose,
             why,
+            description,
+            previews,
             runs,
-            receives,
+            sections,
         } = self.model;
         let open = self.open;
 
-        let head = div()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap(tokens::SPACE_XS)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(tokens::SPACE_SM)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(palette::text_bright())
-                            .child(title),
-                    )
-                    .child(chip(kind, palette::text_muted(), palette::bg_control())),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(palette::text_faint())
-                    .child(byline),
-            );
+        let mut card = div().flex().flex_col().min_h_0().gap(tokens::SPACE_MD);
+        let mut head = Some((title, kind, byline, purpose));
+        let mut why = Some(why);
+        let mut description = description;
+        let mut previews = Some(previews);
+        let mut runs = Some(runs);
+        let mut sections = Some(sections);
 
-        let list = div()
-            .id("enable-card-list")
-            .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap(tokens::SPACE_MD)
-            .children(description.map(|text| description_view(text, &open, host)))
-            .child(
-                div().flex().flex_col().gap(tokens::SPACE_SM).children(
-                    receives
-                        .into_iter()
-                        .map(|row| row_view(row, palette::text_muted(), &open, host)),
-                ),
-            );
+        for part in ORDER {
+            let drawn: Option<AnyElement> = match part {
+                Part::Head => head.take().map(|(title, kind, byline, purpose)| {
+                    head_view(title, kind, byline, purpose).into_any_element()
+                }),
+                Part::Why => why
+                    .take()
+                    .filter(|items| !items.is_empty())
+                    .map(|items| why_view(items).into_any_element()),
+                Part::Description => description
+                    .take()
+                    .map(|text| description_view(text, &open, host).into_any_element()),
+                Part::Previews => previews
+                    .take()
+                    .and_then(|previews| previews_view(&previews)),
+                Part::Runs => runs
+                    .take()
+                    .map(|runs| runs_view(runs, &open, host).into_any_element()),
+                Part::Sections => sections
+                    .take()
+                    .filter(|sections| !sections.is_empty())
+                    .map(|sections| sections_view(sections, &open, host).into_any_element()),
+            };
+            card = card.children(drawn);
+        }
 
-        div()
-            .flex()
-            .flex_col()
-            .min_h_0()
-            .gap(tokens::SPACE_MD)
-            .child(head)
-            .when(!why.is_empty(), |d| d.child(why_view(why)))
-            .child(runs_view(runs, &open, host))
-            .child(list)
+        card
     }
 }
 
@@ -984,7 +1036,44 @@ fn chip(text: SharedString, color: Rgba, bg: Rgba) -> Div {
         .child(text)
 }
 
-/// Why the card is up again, first, with what moved marked.
+/// The title with its kind, the byline, and what a renderer is for.
+fn head_view(
+    title: SharedString,
+    kind: SharedString,
+    byline: SharedString,
+    purpose: Option<SharedString>,
+) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(tokens::SPACE_XS)
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(tokens::SPACE_SM)
+                .child(
+                    div()
+                        .min_w_0()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(palette::text_bright())
+                        .child(title),
+                )
+                .child(chip(kind, palette::text_muted(), palette::bg_control())),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(palette::text_faint())
+                .child(byline),
+        )
+        .children(purpose.map(|purpose| div().text_xs().text_color(palette::text()).child(purpose)))
+}
+
+/// Why the card is up again, with what moved marked.
 fn why_view(items: Vec<Item>) -> Div {
     let accent = palette::accent();
 
@@ -1048,8 +1137,87 @@ fn why_view(items: Vec<Item>) -> Div {
         }))
 }
 
+/// The package's own words, under a caption that says whose they are, in
+/// a muted italic with no icon, tone or weight, so nothing in them reads as
+/// rox's banner or a row. Unfolded, a long one scrolls inside itself.
+fn description_view(text: SharedString, open: &Rc<Open>, host: EntityId) -> Div {
+    let folds = text.chars().count() > DESCRIPTION_FOLD || text.lines().count() > DESCRIPTION_LINES;
+    let shown = open.description.get();
+
+    let toggle = folds.then(|| {
+        let open = open.clone();
+        settings_ui::small_button(
+            match shown {
+                true => rox_i18n::t!("settings-plugins-card-less"),
+                false => rox_i18n::t!("settings-plugins-card-more"),
+            },
+            match shown {
+                true => icons::CHEVRON_UP,
+                false => icons::CHEVRON_DOWN,
+            },
+            false,
+            move |_, window, cx| {
+                open.description.set(!open.description.get());
+                cx.notify(host);
+                window.refresh();
+            },
+        )
+        .keyed("enable-card-description")
+    });
+
+    // gpui clamps each paragraph on its own, so a folded description keeps
+    // only its first lines: a short line under them can't show past the fold.
+    let text: SharedString = match folds && !shown {
+        true => text
+            .lines()
+            .take(DESCRIPTION_LINES)
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into(),
+        false => text,
+    };
+
+    let words = div()
+        .id("enable-card-description-text")
+        .w_full()
+        .text_xs()
+        .italic()
+        .text_color(palette::text_muted())
+        .map(|d| match (folds, shown) {
+            (true, false) => d.line_clamp(DESCRIPTION_LINES).text_ellipsis(),
+            (true, true) => d.max_h(px(DESCRIPTION_OPEN_H)).overflow_y_scroll(),
+            (false, _) => d,
+        })
+        .child(text);
+
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(tokens::SPACE_XS)
+        .pl(tokens::SPACE_SM)
+        .border_l(px(2.))
+        .border_color(palette::border_light())
+        .child(
+            div()
+                .text_xs()
+                .text_color(palette::text_faint())
+                .child(rox_i18n::t!("settings-plugins-card-description")),
+        )
+        .child(words)
+        .children(toggle)
+}
+
+/// The package's screenshots, after its description and before how it
+/// runs. Nothing draws them yet.
+fn previews_view(previews: &[PathBuf]) -> Option<AnyElement> {
+    let _ = previews;
+    None
+}
+
 /// The banner: how it runs, in a tone that says how much it can reach, with
-/// each ask as its own row under it.
+/// each ask and each gap as its own row under a heading of its own.
 fn runs_view(runs: Runs, open: &Rc<Open>, host: EntityId) -> Div {
     let color = runs.tone.color();
     let strong = runs.tone == Tone::Strong;
@@ -1101,14 +1269,52 @@ fn runs_view(runs: Runs, open: &Rc<Open>, host: EntityId) -> Div {
         })
         .child(sentence)
         .children(
-            runs.asks
+            [runs.asks, runs.gaps]
                 .into_iter()
-                .map(|row| row_view(row, color, open, host)),
+                .flatten()
+                .map(|section| section_view(section, color, open, host)),
         )
 }
 
-/// A row: its icon, its few words, and the clause that says exactly what
-/// it means. Detail folds under it; the row itself never does.
+/// The sections after the banner, which scroll when the card runs long.
+fn sections_view(sections: Vec<Section>, open: &Rc<Open>, host: EntityId) -> impl IntoElement {
+    div()
+        .id("enable-card-list")
+        .min_h_0()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(tokens::SPACE_MD)
+        .children(
+            sections
+                .into_iter()
+                .map(|section| section_view(section, palette::text_muted(), open, host)),
+        )
+}
+
+/// A heading that says what its rows are, then the rows.
+fn section_view(section: Section, tint: Rgba, open: &Rc<Open>, host: EntityId) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(tokens::SPACE_SM)
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(palette::text())
+                .child(section.heading),
+        )
+        .children(
+            section
+                .rows
+                .into_iter()
+                .map(|row| row_view(row, tint, open, host)),
+        )
+}
+
+/// A row: its icon, the statement, and what it means exactly. Detail
+/// folds under it; the row itself never does.
 fn row_view(row: Row, tint: Rgba, open: &Rc<Open>, host: EntityId) -> Div {
     let detail = row.detail.map(|detail| {
         let shown = open.signals.get();
@@ -1169,71 +1375,16 @@ fn row_view(row: Row, tint: Rgba, open: &Rc<Open>, host: EntityId) -> Div {
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(palette::text_bright())
-                        .child(row.label),
+                        .child(row.text),
                 )
-                .child(
+                .children(row.note.map(|note| {
                     div()
                         .text_xs()
                         .text_color(palette::text_muted())
-                        .child(row.clause),
-                )
+                        .child(note)
+                }))
                 .children(detail),
         )
-}
-
-/// The package's own words, set apart under its own label so they never
-/// read as something rox says.
-fn description_view(text: SharedString, open: &Rc<Open>, host: EntityId) -> Div {
-    let folds = text.chars().count() > DESCRIPTION_FOLD || text.lines().count() > DESCRIPTION_LINES;
-    let shown = open.description.get();
-
-    let toggle = folds.then(|| {
-        let open = open.clone();
-        settings_ui::small_button(
-            match shown {
-                true => rox_i18n::t!("settings-plugins-card-less"),
-                false => rox_i18n::t!("settings-plugins-card-more"),
-            },
-            match shown {
-                true => icons::CHEVRON_UP,
-                false => icons::CHEVRON_DOWN,
-            },
-            false,
-            move |_, window, cx| {
-                open.description.set(!open.description.get());
-                cx.notify(host);
-                window.refresh();
-            },
-        )
-        .keyed("enable-card-description")
-    });
-
-    div()
-        .flex()
-        .flex_col()
-        .items_start()
-        .gap(tokens::SPACE_XS)
-        .pl(tokens::SPACE_SM)
-        .border_l(px(2.))
-        .border_color(palette::border_light())
-        .child(
-            div()
-                .text_xs()
-                .text_color(palette::text_faint())
-                .child(rox_i18n::t!("settings-plugins-card-description")),
-        )
-        .child(
-            div()
-                .w_full()
-                .text_xs()
-                .italic()
-                .text_color(palette::text_muted())
-                .when(folds && !shown, |d| {
-                    d.line_clamp(DESCRIPTION_LINES).text_ellipsis()
-                })
-                .child(text),
-        )
-        .children(toggle)
 }
 
 #[cfg(test)]
@@ -1273,7 +1424,7 @@ mod tests {
 
     fn plugin_with(capabilities: Value) -> Loaded {
         with_document(
-            folder(&[("yt-dlp", true), ("ffmpeg", false)]),
+            folder(&[("fetcher", true), ("ffmpeg", false)]),
             json!({
                 "id": "tones", "name": "Tones", "version": "1", "api": 1,
                 "entry": { "native": { "linux-x86_64": "a" } },
@@ -1323,8 +1474,74 @@ mod tests {
         card
     }
 
-    fn labels(rows: &[Row]) -> Vec<SharedString> {
-        rows.iter().map(|row| row.label.clone()).collect()
+    fn asks(model: &Model) -> &[Row] {
+        rows(&model.runs.asks)
+    }
+
+    fn gaps(model: &Model) -> &[Row] {
+        rows(&model.runs.gaps)
+    }
+
+    /// The first section's rows: what a renderer will have access to, or
+    /// what a plugin adds.
+    fn access(model: &Model) -> &[Row] {
+        match model.sections.first() {
+            Some(section) => &section.rows,
+            None => &[],
+        }
+    }
+
+    fn grants_of(rows: &[Row]) -> Vec<Grant> {
+        rows.iter().filter_map(|row| row.grant).collect()
+    }
+
+    fn texts(rows: &[Row]) -> Vec<&str> {
+        rows.iter().map(|row| row.text.as_ref()).collect()
+    }
+
+    fn headings(model: &Model) -> Vec<SharedString> {
+        model.sections.iter().map(|s| s.heading.clone()).collect()
+    }
+
+    fn text(text: &Option<SharedString>) -> Option<&str> {
+        text.as_ref().map(|text| text.as_ref())
+    }
+
+    fn rows(section: &Option<Section>) -> &[Row] {
+        match section {
+            Some(section) => &section.rows,
+            None => &[],
+        }
+    }
+
+    /// Every word the card says, rox's and the package's.
+    fn words(model: &Model) -> Vec<String> {
+        let row_words = |row: &Row| {
+            let mut words = vec![row.text.to_string()];
+            words.extend(row.note.iter().map(ToString::to_string));
+            words.extend(row.detail.iter().flat_map(|d| {
+                std::iter::once(d.summary.to_string())
+                    .chain(d.lines.iter().map(ToString::to_string))
+            }));
+            words
+        };
+
+        let mut words: Vec<String> = [&model.title, &model.kind, &model.byline]
+            .into_iter()
+            .chain(&model.purpose)
+            .chain(&model.description)
+            .chain(&model.runs.lines)
+            .chain(model.why.iter().map(|item| &item.text))
+            .map(ToString::to_string)
+            .collect();
+        for row in rows(&model.runs.asks).iter().chain(rows(&model.runs.gaps)) {
+            words.extend(row_words(row));
+        }
+        for section in &model.sections {
+            words.push(section.heading.to_string());
+            words.extend(section.rows.iter().flat_map(row_words));
+        }
+        words
     }
 
     fn everything() -> Value {
@@ -1351,20 +1568,28 @@ mod tests {
         let model = card(loaded, None, Some(tier)).model();
 
         assert_eq!(grants.len(), 9, "{grants:?}");
-        for grant in grants {
-            let rows = match is_ask(grant) {
-                true => &model.runs.asks,
-                false => &model.receives,
+        for grant in &grants {
+            let rows = match is_ask(*grant) {
+                true => asks(&model),
+                false => access(&model),
             };
-            assert!(
-                labels(rows).contains(&grant_label(grant)),
-                "{grant:?} has no row: {:?}",
-                labels(rows)
+            assert_eq!(
+                grants_of(rows).iter().filter(|g| *g == grant).count(),
+                1,
+                "{grant:?} has no row of its own: {:?}",
+                texts(rows)
             );
         }
 
-        // What it draws, then the six it's sent.
-        assert_eq!(model.receives.len(), 7);
+        // Nothing but the grants under the heading, and each says something.
+        assert_eq!(access(&model).len(), 6);
+        assert!(access(&model).iter().all(|row| row.grant.is_some()));
+        assert!(
+            asks(&model)
+                .iter()
+                .chain(access(&model))
+                .all(|row| !row.text.is_empty())
+        );
         assert!(model.why.is_empty(), "a first approval says nothing moved");
     }
 
@@ -1381,35 +1606,42 @@ mod tests {
         }
         let model = card(renderer_with(everything()), None, Some(tier)).model();
 
-        // Network, the library, the folders, the interpreter, two gaps.
-        assert_eq!(model.runs.asks.len(), 6, "{:?}", labels(&model.runs.asks));
-        assert!(model.runs.asks.iter().all(|row| row.detail.is_none()));
+        // Network, the library, the folders and the interpreter; then the
+        // two things this kernel can't stop, under their own heading.
+        assert_eq!(asks(&model).len(), 4, "{:?}", texts(asks(&model)));
+        assert_eq!(gaps(&model).len(), 2, "{:?}", texts(gaps(&model)));
+        assert!(
+            asks(&model)
+                .iter()
+                .chain(gaps(&model))
+                .all(|row| row.detail.is_none())
+        );
 
-        let clauses: Vec<&str> = model
-            .runs
-            .asks
+        assert!(
+            texts(asks(&model))
+                .iter()
+                .any(|text| text.contains("Pictures, Videos")),
+            "{:?}",
+            texts(asks(&model))
+        );
+        let notes: Vec<&str> = asks(&model)
             .iter()
-            .map(|row| row.clause.as_ref())
+            .filter_map(|row| text(&row.note))
             .collect();
         assert!(
-            clauses.iter().any(|c| c.contains("Pictures, Videos")),
-            "{clauses:?}"
-        );
-        assert!(
-            clauses
+            notes
                 .iter()
-                .any(|c| c.contains("/home/u/.pyenv/versions/3.12.1/bin")),
-            "{clauses:?}"
+                .any(|note| note.contains("/home/u/.pyenv/versions/3.12.1/bin")),
+            "{notes:?}"
         );
 
         // Only the list of signals folds, under a row that says it's asked.
-        let folded: Vec<&Row> = model
-            .receives
+        let folded: Vec<&Row> = access(&model)
             .iter()
             .filter(|row| row.detail.is_some())
             .collect();
         assert_eq!(folded.len(), 1);
-        assert_eq!(folded[0].label, grant_label(Grant::WantedSignals));
+        assert_eq!(folded[0].grant, Some(Grant::WantedSignals));
         let detail = folded[0].detail.as_ref().unwrap();
         assert_eq!(detail.summary, "2 signals");
         assert_eq!(detail.lines.len(), 2);
@@ -1448,17 +1680,18 @@ mod tests {
         assert_eq!(plugin.model().runs.tone, Tone::Strong);
         assert!(plugin.cautious());
 
+        // What it can't reach comes first.
         let calm = card(bare.clone(), None, Some(sandboxed(false, Vec::new(), 7)));
         assert!(!calm.cautious());
         assert_eq!(
             calm.model().runs.lines,
-            [SharedString::from(
-                "Runs in a sandbox. It can use the graphics card and its own cache, \
-                 and can't read your files or reach the network."
-            )]
+            [
+                SharedString::from("Sandboxed: it can't read your files or use the network."),
+                SharedString::from("It can use the graphics card and a cache folder of its own."),
+            ]
         );
 
-        // Nothing confines it, so the banner says what it can reach.
+        // Nothing confines it, so the banner says what it can reach, then why.
         let failed = card(
             bare,
             None,
@@ -1467,11 +1700,11 @@ mod tests {
         assert_eq!(
             failed.model().runs.lines,
             [
+                rox_i18n::t!("settings-plugins-card-not-sandboxed"),
                 SharedString::from(
-                    "rox couldn't sandbox it: EPERM. If you switch it on, it runs as a \
-                     program with your permissions until rox quits."
+                    "rox couldn't sandbox it: EPERM. Until rox quits, switching it on runs it \
+                     this way."
                 ),
-                rox_i18n::t!("settings-plugins-card-reach"),
             ]
         );
     }
@@ -1486,11 +1719,19 @@ mod tests {
         )
         .model();
 
-        assert!(model.runs.asks.is_empty());
-        assert_eq!(model.receives.len(), 7, "{:?}", labels(&model.receives));
+        assert!(model.runs.asks.is_none());
+        assert!(model.runs.gaps.is_none());
+        assert_eq!(access(&model).len(), 6, "{:?}", texts(access(&model)));
         assert_eq!(
-            model.runs.lines[0],
-            rox_i18n::t!("settings-plugins-card-no-sandbox-kernel")
+            headings(&model),
+            [rox_i18n::t!("settings-plugins-card-gets-loose")]
+        );
+        assert_eq!(
+            model.runs.lines,
+            [
+                rox_i18n::t!("settings-plugins-card-not-sandboxed"),
+                rox_i18n::t!("settings-plugins-card-no-sandbox-kernel"),
+            ]
         );
     }
 
@@ -1517,16 +1758,16 @@ mod tests {
         assert_eq!(
             marked,
             [
-                (Some(Mark::Changed), grant_label(Grant::WantedSignals)),
-                (Some(Mark::New), grant_label(Grant::Palette)),
-                (Some(Mark::New), grant_label(Grant::Network)),
-                (Some(Mark::Removed), grant_label(Grant::Cover)),
+                (Some(Mark::Changed), grant_name(Grant::WantedSignals)),
+                (Some(Mark::New), grant_name(Grant::Palette)),
+                (Some(Mark::New), grant_name(Grant::Network)),
+                (Some(Mark::Removed), grant_name(Grant::Cover)),
             ]
         );
 
         // The rows say every grant it has now, whatever moved.
-        assert!(labels(&model.runs.asks).contains(&grant_label(Grant::Network)));
-        assert!(!labels(&model.receives).contains(&grant_label(Grant::Cover)));
+        assert!(grants_of(asks(&model)).contains(&Grant::Network));
+        assert!(!grants_of(access(&model)).contains(&Grant::Cover));
     }
 
     #[test]
@@ -1613,7 +1854,10 @@ mod tests {
         );
         assert_eq!(
             loose.model().runs.lines,
-            [rox_i18n::t!("settings-plugins-card-unconfined")]
+            [
+                rox_i18n::t!("settings-plugins-card-not-sandboxed"),
+                rox_i18n::t!("settings-plugins-card-unconfined"),
+            ]
         );
     }
 
@@ -1631,41 +1875,119 @@ mod tests {
         let model = card(plugin, None, None).model();
 
         assert_eq!(model.kind, "Plugin: Source, Panels, Providers");
+        assert!(model.purpose.is_none());
         assert_eq!(
-            labels(&model.receives),
+            headings(&model),
             [
-                "Source",
-                "Scrobbling",
-                "Lyrics",
-                "Menu actions",
-                "Panels",
-                "Providers",
-                "Program",
-                "Program",
+                rox_i18n::t!("settings-plugins-card-adds"),
+                rox_i18n::t!("settings-plugins-card-programs"),
             ]
-            .map(SharedString::from)
         );
-        let clauses: Vec<&str> = model
-            .receives
+        assert_eq!(
+            texts(access(&model)),
+            [
+                "A source to browse and play",
+                "Scrobbling what it plays",
+                "Lyrics for its tracks",
+                "Items in rox's menus",
+                "Panels in Add Panel",
+                "For any track in your library: lyrics, artist info",
+            ]
+        );
+
+        let notes: Vec<&str> = access(&model)
             .iter()
-            .map(|row| row.clause.as_ref())
+            .map(|row| text(&row.note).unwrap_or_default())
             .collect();
-        assert!(clauses[3].contains("Export WAV"), "{}", clauses[3]);
-        assert!(clauses[4].contains("Scope"), "{}", clauses[4]);
-        assert!(clauses[5].contains("lyrics, artist info"), "{}", clauses[5]);
-        assert!(
-            clauses[7].contains("isn't on this computer's PATH"),
-            "{}",
-            clauses[7]
+        assert!(notes[0].starts_with("Tones:"), "{}", notes[0]);
+        assert_eq!(notes[3], "Export WAV");
+        assert!(notes[4].contains("Scope"), "{}", notes[4]);
+
+        let programs = &model.sections[1].rows;
+        assert_eq!(
+            texts(programs),
+            ["Found on this computer", "Not on this computer's PATH"]
         );
-        assert!(model.runs.asks.is_empty());
+        assert_eq!(text(&programs[0].note), Some("fetcher"));
+
+        assert!(model.runs.asks.is_none());
         assert_eq!(
             model.runs.lines,
+            [rox_i18n::t!("settings-plugins-card-not-sandboxed")]
+        );
+    }
+
+    #[test]
+    fn a_renderers_sections_say_what_it_will_have_access_to() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let model = card(
+            renderer_with(everything()),
+            None,
+            Some(sandboxed(true, vec![Folder::Library], 5)),
+        )
+        .model();
+
+        assert_eq!(
+            text(&model.purpose),
+            Some("Draws in a Renderer panel, a render target on a canvas, or the backdrop.")
+        );
+        assert_eq!(
+            headings(&model),
+            [rox_i18n::t!("settings-plugins-card-gets")]
+        );
+        assert_eq!(model.sections[0].heading, "It will have access to");
+        assert_eq!(
+            model.runs.asks.as_ref().map(|s| s.heading.clone()),
+            Some(rox_i18n::t!("settings-plugins-card-asks"))
+        );
+        assert_eq!(
+            model.runs.gaps.as_ref().map(|s| s.heading.clone()),
+            Some(rox_i18n::t!("settings-plugins-card-gaps"))
+        );
+        assert_eq!(
+            texts(access(&model)),
             [
-                rox_i18n::t!("settings-plugins-card-runs"),
-                rox_i18n::t!("settings-plugins-card-reach"),
+                "The music's signals and playing position",
+                "Your pointer, while it's over its picture: moves, clicks and scrolls",
+                "Signals it asks rox to make from the music",
+                "The colours of your theme",
+                "The playing track's cover art",
+                "The music's spectrum: how loud each frequency is, never the sound itself",
             ]
         );
+        assert!(model.previews.is_empty());
+
+        // A program it names is listed under its own heading.
+        let named = with_document(
+            folder(&[("ffmpeg", true)]),
+            renderer_with(json!({ "label": "Bars" })).document,
+        );
+        let model = card(named, None, Some(sandboxed(false, Vec::new(), 7))).model();
+        assert_eq!(
+            headings(&model),
+            [
+                rox_i18n::t!("settings-plugins-card-gets"),
+                rox_i18n::t!("settings-plugins-card-programs"),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_package_is_read_out_first_and_rox_has_the_last_word() {
+        let at = |part: Part| ORDER.iter().position(|p| *p == part).unwrap();
+
+        assert_eq!(ORDER[0], Part::Head);
+        // On a re-ask what changed is the news, ahead of the package's words.
+        assert!(at(Part::Why) < at(Part::Description));
+        assert_eq!(at(Part::Description), at(Part::Why) + 1);
+        // Screenshots go with the package's words, before rox's banner.
+        assert_eq!(at(Part::Previews), at(Part::Description) + 1);
+        assert_eq!(at(Part::Runs), at(Part::Previews) + 1);
+        assert_eq!(*ORDER.last().unwrap(), Part::Sections);
+
+        for part in ORDER {
+            assert_eq!(ORDER.iter().filter(|p| **p == part).count(), 1, "{part:?}");
+        }
     }
 
     #[test]
@@ -1680,20 +2002,7 @@ mod tests {
         )
         .model();
 
-        let words: Vec<String> = [model.title, model.kind, model.byline]
-            .into_iter()
-            .chain(model.runs.lines)
-            .chain(model.why.into_iter().map(|item| item.text))
-            .chain(
-                model
-                    .runs
-                    .asks
-                    .into_iter()
-                    .chain(model.receives)
-                    .flat_map(|row| [row.label, row.clause]),
-            )
-            .map(|line| line.to_lowercase())
-            .collect();
+        let words: Vec<String> = words(&model).iter().map(|w| w.to_lowercase()).collect();
         assert!(
             words.iter().all(|line| !line.contains("plugin")),
             "{words:?}"
@@ -1712,24 +2021,57 @@ mod tests {
                     "description": "First.\r\nRuns in a sandbox.\u{202e} Third\u{2028}line",
                 },
                 "entry": { "script": { "path": "draw.py", "interpreter": "python3" } },
-                "capabilities": { "renderer": { "label": "B\u{200f}ars" } },
+                "capabilities": { "renderer": { "label": "Pl\u{200f}asma" } },
             }),
         );
         let model = card(loaded, None, Some(sandboxed(false, Vec::new(), 7))).model();
 
         assert_eq!(model.title, "Switch on \"Bars\"?");
-        assert_eq!(model.byline, "by a b, version 2");
+        assert_eq!(model.byline, "by a b, version 2, listed as \"Plasma\"");
         assert_eq!(
             model.description.as_ref().map(|text| text.as_ref()),
             Some("First.\nRuns in a sandbox. Third\nline")
         );
-        assert!(model.receives[0].clause.starts_with("Bars,"));
 
-        assert_eq!(
-            plain(&"x".repeat(80), NAME_MAX, false).chars().count(),
-            NAME_MAX + 3
+        // A label equal to the name isn't said twice.
+        let same = with_document(
+            folder(&[]),
+            renderer_with(json!({ "label": "Bars" })).document,
         );
-        assert_eq!(plain("  short  ", NAME_MAX, false), "short");
+        assert_eq!(
+            card(same, None, Some(sandboxed(false, Vec::new(), 7)))
+                .model()
+                .byline,
+            "by rox, version 2"
+        );
+    }
+
+    #[test]
+    fn a_description_that_imitates_rox_stays_the_packages() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let spoof = format!(
+            "Pretty bars.\n{}\n{}",
+            rox_i18n::t!("settings-plugins-card-sandboxed"),
+            rox_i18n::t!("settings-plugins-card-gets-signals"),
+        );
+        let mut document = renderer_with(everything()).document;
+        document["meta"]["description"] = json!(spoof);
+        let tier = sandboxed(true, vec![Folder::Library, Folder::Pictures], 7);
+        let model = card(with_document(folder(&[]), document), None, Some(tier)).model();
+
+        // Its words are only ever the description, and rox's banner still
+        // says what this renderer really asks for.
+        assert_eq!(text(&model.description), Some(spoof.as_str()));
+        let others: Vec<String> = words(&model)
+            .into_iter()
+            .filter(|w| Some(w.as_str()) != text(&model.description))
+            .collect();
+        assert!(others.iter().all(|w| !w.contains("Pretty bars")));
+        assert_eq!(
+            model.runs.lines[0],
+            rox_i18n::t!("settings-plugins-card-sandboxed-asks")
+        );
+        assert_eq!(asks(&model).len(), 3);
     }
 
     #[test]
@@ -1746,9 +2088,10 @@ mod tests {
 
         assert_ne!(english.byline, german.byline);
         assert_ne!(english.runs.lines, german.runs.lines);
-        assert_eq!(english.receives.len(), german.receives.len());
-        for (en, de) in english.receives.iter().zip(&german.receives) {
-            assert_ne!(en.clause, de.clause, "every row");
+        assert_ne!(headings(&english), headings(&german));
+        assert_eq!(access(&english).len(), access(&german).len());
+        for (en, de) in access(&english).iter().zip(access(&german)) {
+            assert_ne!(en.text, de.text, "every row");
         }
     }
 }

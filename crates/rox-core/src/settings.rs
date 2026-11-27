@@ -4961,9 +4961,9 @@ mod tests {
             name: "Main".into(),
             dump: serde_json::json!({
                 "center": { "panel_name": "stack", "children": [
-                    panel("plugin:youtube"),
+                    panel("plugin:streamer"),
                     panel("plugin:tones"),
-                    panel("plugin:youtube"),
+                    panel("plugin:streamer"),
                     panel(""),
                     panel("local"),
                 ], "info": { "stack": { "sizes": [], "axis": 0 } } },
@@ -4976,7 +4976,7 @@ mod tests {
         });
 
         let bundle = WorkspaceBundle::from_settings("mine".into(), &settings);
-        assert_eq!(bundle.requires, vec!["radio", "tones", "youtube"]);
+        assert_eq!(bundle.requires, vec!["radio", "streamer", "tones"]);
 
         let empty = WorkspaceBundle::from_settings("bare".into(), &Settings::default());
         assert!(empty.requires.is_empty());

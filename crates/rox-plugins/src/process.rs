@@ -408,8 +408,9 @@ fn drain_stderr(tag: &str, stderr: impl Read) {
             Ok(Line::End) | Err(_) => return,
 
             Ok(Line::Whole | Line::Clipped) => {
-                let text = String::from_utf8_lossy(&line);
-                let text = text.trim_end();
+                // The Console shows these lines, so no direction character
+                // from the package reorders what's around them.
+                let text = crate::shown::plain(&String::from_utf8_lossy(&line), STDERR_LINE, false);
                 if !text.is_empty() {
                     log::info!("{tag}: {text}");
                 }

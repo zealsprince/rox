@@ -1362,6 +1362,25 @@ pub fn changes(approved: &Value, now: &Value) -> Vec<Change> {
     found
 }
 
+/// The grants a renderer's approved manifest had that the current one no
+/// longer asks for. Asking for less never needs a yes, so these aren't
+/// [`changes`]: the card lists them beside the changes, as removed.
+pub fn dropped(approved: &Value, now: &Value) -> Vec<Grant> {
+    let has = grants_in(now);
+    grants_in(approved)
+        .into_iter()
+        .filter(|grant| !has.contains(grant))
+        .collect()
+}
+
+/// [`grants`] read from a manifest as written, as the record keeps the
+/// approved one. Empty for anything but a renderer.
+pub fn grants_in(doc: &Value) -> Vec<Grant> {
+    serde_json::from_value::<RendererCap>(doc["capabilities"]["renderer"].clone())
+        .map(|cap| renderer_grants(&cap))
+        .unwrap_or_default()
+}
+
 /// What a re-approval's card can truthfully say moved since the last one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Since {
@@ -3673,6 +3692,11 @@ mod tests {
             Since::Manifest,
             "dropping a grant is a manifest change"
         );
+        assert_eq!(
+            dropped(&with_band, &bare),
+            [Grant::WantedSignals, Grant::Cover]
+        );
+        assert!(dropped(&bare, &with_band).is_empty());
     }
 
     #[test]

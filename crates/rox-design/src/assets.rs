@@ -180,6 +180,9 @@ pub mod icons {
     pub const CHEVRON_LEFT: &str = "icons/chevron-left.svg";
     pub const LOCK: &str = "icons/lock.svg";
     pub const LOCK_OPEN: &str = "icons/lock-open.svg";
+    /// The enable card's strongest tier: nothing confines it.
+    pub const SHIELD_OFF: &str = "icons/shield-off.svg";
+    pub const POINTER: &str = "icons/mouse-pointer-2.svg";
     pub const PIN: &str = "icons/pin.svg";
     pub const PIN_OFF: &str = "icons/pin-off.svg";
     pub const ARROW_UP: &str = "icons/arrow-up.svg";
@@ -315,6 +318,8 @@ pub mod icons {
         PLUG,
         LOCK,
         LOCK_OPEN,
+        SHIELD_OFF,
+        POINTER,
         PIN,
         PIN_OFF,
         // The chrome, sunk to the bottom because a button rarely wants one.

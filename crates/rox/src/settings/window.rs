@@ -263,9 +263,10 @@ enum Pending {
 }
 
 impl Pending {
-    /// Whether the yes deletes or replaces something. Such a confirm defaults
-    /// to Cancel: Enter backs out, Cancel wears the accent, and the yes takes
-    /// a click.
+    /// Whether the yes deletes or replaces something, or switches on a
+    /// package that reaches past a calm sandbox. Such a confirm defaults to
+    /// Cancel: Enter backs out, Cancel wears the accent, and the yes takes a
+    /// click.
     fn destructive(&self) -> bool {
         match self {
             Pending::OverwritePreset(_)
@@ -284,7 +285,9 @@ impl Pending {
             | Pending::DeleteDictionary(_)
             | Pending::DeleteModel(_) => true,
 
-            Pending::ApplyWorkspace { .. } | Pending::EnablePlugin(_) => false,
+            Pending::EnablePlugin(card) => card.cautious(),
+
+            Pending::ApplyWorkspace { .. } => false,
         }
     }
 }

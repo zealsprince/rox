@@ -43,11 +43,11 @@ written for x86_64 and aarch64. What [A GPU renderer](#a-gpu-renderer) and
    the folder while it's open, so a copied folder shows without Rescan.
 2. Add a Renderer panel: an empty window offers one, and in design mode (the toggle at
    the left end of the menubar) the Panels menu lists it under Visualizers. Press Pick a Renderer and pick Bars, marked "switched off". Its enable
-   card comes up over the window: it says Bars draws in a Renderer panel or a render
-   target on a canvas, gets the music's signals and the playing position, gets the
-   pointer while it's over the render target, gets the colours of the current theme,
-   since its manifest asks for the palette, and gets the music's spectrum, since it asks
-   for that too. Switch On approves exactly the files in the
+   card comes up over the window: its banner says it runs in the sandbox, and its rows
+   say Bars draws in a Renderer panel or a render target on a canvas and gets the
+   music's signals and the playing position, the pointer while it's over its picture,
+   the colours of the current theme, since its manifest asks for the palette, and the
+   music's spectrum, since it asks for that too. Switch On approves exactly the files in the
    package and switches it on, as the switch on the Renderers page does, and the panel
    starts it.
 3. Or on a canvas: with design mode on, right-click empty stage, or press the
@@ -106,12 +106,12 @@ or offers it only to a renderer whose approved manifest asks (`grants`,
 `rox-services/src/plugins.rs`). Left out, each is off, and the card says nothing of
 it.
 
-| Key | Type | What it gets | The card says |
+| Key | Type | What it gets | The card's row |
 |---|---|---|---|
-| `signals` | a list | rox offers to add these to the user's pool | Follows these signals: Kick (Band 30-120 Hz), Level. When you place a render target for it, rox offers to add the ones you don't have yet. |
-| `palette` | `true` or `false` | the theme's colours, on [`palette` lines](#rox-to-the-renderer) | Gets the colours of the current theme, which follow the cover when song theming is on. |
-| `cover` | `true` or `false` | the playing track's cover as pixels, through [the cover mapping](#the-cover-mapping) | Gets the cover of the playing track, as a picture. |
-| `spectrum` | `true` or `false` | the music's frequency magnitudes, through [the spectrum mapping](#the-spectrum) | Gets the music's spectrum: how loud each frequency is as it plays, never the sound itself. |
+| `signals` | a list | rox offers to add these to the user's pool | Signals it follows: rox offers to add the ones you don't have yet. Nothing is added until you say so. The signals themselves, as "Kick (Band 30-120 Hz)", fold under a count, "2 signals". |
+| `palette` | `true` or `false` | the theme's colours, on [`palette` lines](#rox-to-the-renderer) | Theme colours: The current theme's colours, which follow the cover when song theming is on |
+| `cover` | `true` or `false` | the playing track's cover as pixels, through [the cover mapping](#the-cover-mapping) | Track cover: The playing track's cover, as a picture |
+| `spectrum` | `true` or `false` | the music's frequency magnitudes, through [the spectrum mapping](#the-spectrum) | Spectrum: How loud each frequency is as it plays, never the sound itself |
 
 A fourth key, `gpu`, says the renderer can draw into a GPU texture rox lends it (see
 [A GPU texture](#a-gpu-texture)). It's `true` or `false`, off when left out, and refused
@@ -182,7 +182,12 @@ signal.
 `id`, `name`, `version`, `api` and `entry` are required, and a key at the top level the
 manifest doesn't know refuses it. `meta` can be left out, and so can each key in it
 (`Meta`, `manifest.rs`). The enable card shows `meta.author` and `meta.description`
-when they're there, with the top-level `version`. rox reads `meta.website`,
+when they're there, with the top-level `version`. The description sits apart under "From
+the package", folded to three lines behind More when it's long. Every piece of the
+manifest's text the card shows has its control and direction characters dropped and is
+capped, 64 characters for a name, 32 for the version and 1000 for the description
+(`plain`, `rox/src/enable_card.rs`), so the package's words can't reorder or push aside
+rox's own. rox reads `meta.website`,
 `meta.version` and `meta.license` and shows none of them.
 
 The entry resolves the way a plugin's does (`entry_for`, `manifest.rs`). A script
@@ -1321,9 +1326,10 @@ announces once a frame is far inside it at any display rate.
 ## What a renderer is sent
 
 `hello`, `pause`, `pool`, `signals` with `time` and `playing`, and `pointer`, and nothing
-else unless its approved manifest asks. The enable card names the two grants behind them: "Gets the
-music's signals and the playing position" and "Gets the pointer while it's over the
-render target" (`plugins::grants`, `rox-services/src/plugins.rs`). Whether music plays is
+else unless its approved manifest asks. The enable card names the two grants behind them as
+rows: "Music signals: The music's signals and the playing position" and "Pointer: Its
+moves, clicks and scrolls while it's over the picture" (`plugins::grants`,
+`rox-services/src/plugins.rs`). Whether music plays is
 part of what the playing position says, so `playing` comes under the first. A renderer
 that asks
 for the palette also gets `palette` lines, and one that asks for the cover gets the cover
@@ -1358,8 +1364,10 @@ on. On Linux it runs in [the sandbox](#the-sandbox) unless its manifest asks to 
 unconfined, and elsewhere with the user's permissions, and the card says which.
 
 A manifest that gains a grant is a changed manifest. The renderer switches off, and its
-card lists the new grant under "Changed since you last switched it on" (`Change::Grant`).
-Asking for other signals than before counts the same way.
+card lists the new grant at its top, under "Changed since you last switched it on", marked
+New (`Change::Grant`). Asking for other signals than before counts the same way, marked
+Changed. A grant the manifest no longer asks for is listed there too, marked Removed
+(`plugins::dropped`), though asking for less never needs a yes on its own.
 
 A workspace or an object with a render target lists the renderer in `requires`, the way
 it lists a plugin, and never includes it (`named_renderers`, `target.rs`). An
@@ -1483,8 +1491,9 @@ them would hand over whatever else they hold. A file beside an install is still 
 a renderer on `~/.pyenv/versions/3.12.1/bin/python3` can't read
 `~/.pyenv/versions/notes.txt`.
 
-The paths granted are part of the tier. The card names them in one line, "Can read and
-run its interpreter from outside the system's folders:" and the paths, and the approval
+The paths granted are part of the tier. The card names them in one row under its banner,
+"Its interpreter: Can read and run it from outside the system's folders:" and the paths,
+and the approval
 records them. When the entry resolves to an interpreter at another path, as after a
 change to Program Folders or PATH, the renderer switches off, and its card asks again
 with "Its interpreter is at another path than when you last switched it on." A start
@@ -1504,11 +1513,13 @@ off until the user approves it again.
 }
 ```
 
-| Key | What it reaches | The card says |
+Each ask is a row of its own under the card's banner, never folded:
+
+| Key | What it reaches | The card's row |
 |---|---|---|
-| `access.network` | TCP and UDP sockets to any address, this machine's included. Name lookups and TLS read `/etc/resolv.conf`, `hosts`, `nsswitch.conf`, `ssl` and the rest | Can use the network: it can connect to any computer, on the internet, on your local network or this one. It still can't reach your desktop or its session bus. |
-| `access.read: ["library"]` | Every folder in rox's library, read-only | Can read the files in your library's folders, without changing them. |
-| `access.read: ["music", "pictures", "videos", "documents", "downloads"]` | The user's standard folders as XDG names them, read-only | Can read these folders of yours, without changing them: Pictures. |
+| `access.network` | TCP and UDP sockets to any address, this machine's included. Name lookups and TLS read `/etc/resolv.conf`, `hosts`, `nsswitch.conf`, `ssl` and the rest | Network: Can connect to any computer, on the internet, on your local network or this one. It still can't reach your desktop or its session bus. |
+| `access.read: ["library"]` | Every folder in rox's library, read-only | Library folders: Can read the files in your library's folders, without changing them |
+| `access.read: ["music", "pictures", "videos", "documents", "downloads"]` | The user's standard folders as XDG names them, read-only | Your folders: Can read these, without changing them: Pictures |
 | `unconfined: true` | Everything the user can, as before the sandbox | See [The tiers](#the-tiers) |
 
 `network` is a bool, `read` a list of names, and anything else refuses the manifest. A
@@ -1538,17 +1549,25 @@ differs: Unconfined, or what it asks for, as "Asks for the network, your library
 (`tier_mark`, `rox/src/settings/window/plugins_page.rs`). A row whose files are the ones
 approved and whose tier moved reads "Off: the sandbox changed".
 
-| Tier | When | The card says |
+The tier sets the card's banner. A sandboxed renderer that asks for nothing, on a kernel
+that enforces everything, gets the calm one, green with a lock. One with an ask or a
+kernel gap gets the cautious one, amber with an open lock, and its asks and gaps as rows
+under it. Unconfined and your permissions get the strongest, amber filled and outlined
+with a struck-out shield, the tone a plugin's card has. Past the calm tier, over the
+settings window and a canvas, Cancel is the default: Enter backs out, Cancel takes the
+accent and Switch On takes a click, as on a destructive confirm (`EnableCard::cautious`).
+
+| Tier | When | The banner says |
 |---|---|---|
 | Sandboxed | Linux with Landlock and seccomp, and no `unconfined` | Runs in a sandbox. It can use the graphics card and its own cache, and can't read your files or reach the network. With an ask: Runs in a sandbox. It can use the graphics card and its own cache, and reaches only what's listed below. |
 | Unconfined | The manifest says `"unconfined": true` | Asks to run outside the sandbox, as a program on this computer with your permissions. It can read and change your files, use the network, and reach your desktop and the other programs you run. |
-| Your permissions | macOS and Windows | It runs as a program on this computer with your permissions. rox has no sandbox for renderers on this system. |
-| Your permissions | Linux that can't sandbox: no Landlock, Landlock off, no seccomp, or applying it failed this session | rox can't sandbox it on this system: the kernel has no Landlock. If you switch it on, it runs as a program with your permissions. (or: Landlock is switched off in the kernel; the kernel can't filter what a program asks of it; rox couldn't sandbox it: the reason, until rox quits) |
+| Your permissions | macOS and Windows | It runs as a program on this computer with your permissions. rox has no sandbox for renderers on this system. Then: It can read and change your files, use the network, and reach your desktop and the other programs you run. |
+| Your permissions | Linux that can't sandbox: no Landlock, Landlock off, no seccomp, or applying it failed this session | rox can't sandbox it on this system: the kernel has no Landlock. If you switch it on, it runs as a program with your permissions. (or: Landlock is switched off in the kernel; the kernel can't filter what a program asks of it; rox couldn't sandbox it: the reason, until rox quits), then the same line as above on what it can reach |
 
 A kernel older than the newest Landlock still sandboxes, with the rules it knows. Before
 ABI 6 a renderer can send signals to rox and the user's other programs, and before ABI
-3 it can empty a file the user can write by calling `truncate`. The card adds a line for
-each: "This system's kernel is too old to stop it sending signals to rox and your other
+3 it can empty a file the user can write by calling `truncate`. The card adds an "Older
+kernel" row under its banner for each: "This system's kernel is too old to stop it sending signals to rox and your other
 programs." and "This system's kernel is too old to stop it emptying files you can
 change." Network and unix sockets are the filter's on every ABI.
 

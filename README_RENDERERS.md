@@ -56,22 +56,30 @@ the renderer keep its name and say it isn't installed.
 
 ## The enable card
 
-The card is the one place rox asks. It names the renderer, its author and version and
-its description, then a line for everything it will get:
+The card is the one place rox asks. Its title names the renderer, with a Renderer chip
+beside it and the author and version under it. Then, in this order:
 
-- what it runs as: in the sandbox, outside it, or with your permissions on a system rox
-  can't sandbox (see [The sandbox](#the-sandbox));
-- that it draws in a Renderer panel or a render target on a canvas;
-- that it gets the music's signals and the playing position, and the pointer while it's
-  over its own picture. Every renderer gets these two;
-- each thing its manifest asks for on top: the theme's colours, the playing track's
-  cover as a picture, the music's spectrum (how loud each frequency is, never the sound
-  itself), signals it would like added to your pool, the network, or folders to read.
+- why it's asking again, when it isn't the first time: what moved since you last
+  switched it on, each item marked New, Removed or Changed;
+- how it runs, in a banner whose colour and icon follow what it can reach: a lock for
+  the sandbox with nothing extra, an open lock when it asks for more or this kernel
+  can't stop something, and a struck-out shield when nothing confines it (see
+  [The sandbox](#the-sandbox)). Each ask past the sandbox is a row of its own under the
+  banner: the network, your library's folders, the folders it names, an interpreter
+  outside the system's folders with its paths, and anything an older kernel can't stop;
+- its description, set apart under "From the package", since those are the package's
+  words and not rox's. A long one folds to three lines behind More;
+- what rox sends it, a row each: where it draws, the music's signals and the playing
+  position, the pointer while it's over its picture, and each thing its manifest asks
+  for on top: the theme's colours, the playing track's cover as a picture, the music's
+  spectrum (how loud each frequency is, never the sound itself) and the signals it would
+  like added to your pool. Only that last row's list of signals folds away, under a
+  count. Every grant and every ask is always a row you can see.
 
 Switch On approves exactly the files in the package, by a hash over every one of them,
 on this machine only. When any file changes, the renderer switches off and its row reads
 Changed on disk. When the manifest changes, its card shows what changed since you last
-switched it on, and a new ask gets a line of its own. When what rox can enforce on this
+switched it on, at the top, and a new ask is marked New. When what rox can enforce on this
 system changes, its row reads Off: the sandbox changed, and the card says what it runs as
 now. Nothing switches a renderer back on except Switch On.
 
@@ -84,7 +92,7 @@ any local socket, reach your desktop or its session bus, or signal or trace rox 
 other programs. A kernel too old for part of that still sandboxes the rest, and the card
 names each thing it can't stop.
 
-A renderer can ask for more in its manifest, and each ask is a line on its card and a
+A renderer can ask for more in its manifest, and each ask is a row on its card and a
 mark on its row:
 
 ```json

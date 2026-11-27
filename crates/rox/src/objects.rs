@@ -761,15 +761,14 @@ pub(crate) enum Dialog {
 }
 
 impl Dialog {
-    /// Whether the yes deletes something. Such a confirm defaults to Cancel:
-    /// Enter backs out, Cancel wears the accent, and the yes takes a click.
+    /// Whether the yes deletes something, or switches on a renderer that
+    /// reaches past a calm sandbox. Such a confirm defaults to Cancel: Enter
+    /// backs out, Cancel wears the accent, and the yes takes a click.
     pub(crate) fn destructive(&self) -> bool {
         match self {
             Dialog::Remove { .. } => true,
-            Dialog::Export { .. }
-            | Dialog::Place { .. }
-            | Dialog::Signals { .. }
-            | Dialog::Enable { .. } => false,
+            Dialog::Enable { card, .. } => card.cautious(),
+            Dialog::Export { .. } | Dialog::Place { .. } | Dialog::Signals { .. } => false,
         }
     }
 

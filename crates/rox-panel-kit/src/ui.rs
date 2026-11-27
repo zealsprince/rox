@@ -960,9 +960,14 @@ pub fn dialog_card(
         .border_1()
         .border_color(palette::border_light())
         .shadow_md()
+        // A column, so a body that sets `min_h_0` can shrink to the card and
+        // scroll only part of itself. Any other body keeps its height and
+        // scrolls here whole.
         .child(
             div()
                 .id(id)
+                .flex()
+                .flex_col()
                 .min_h_0()
                 .overflow_y_scroll()
                 .p(tokens::SPACE_MD)

@@ -3068,11 +3068,12 @@ pub(crate) fn object_dialog(
         }
 
         // The enable card a settings page shows, raised here. Switch On is
-        // the approving act, so it's the accent and nothing else approves.
+        // the approving act and nothing else approves. It takes the accent
+        // only on the calm tier; past it Cancel does.
         Dialog::Enable { card, .. } => {
             let switch_on = settings_ui::dialog_button(
                 rox_i18n::t!("settings-plugins-switch-on"),
-                true,
+                !destructive,
                 cx.listener(|this, _, window, cx| this.confirm_enable(window, cx)),
             );
 

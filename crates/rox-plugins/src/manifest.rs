@@ -570,7 +570,9 @@ fn check_wanted(signals: &[WantedSignal]) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn misleads(c: char) -> bool {
+/// A control or direction character, which could hide or reorder the text
+/// shown around it.
+pub fn misleads(c: char) -> bool {
     // The bidi marks, embeddings, overrides and isolates, by code point.
     c.is_control()
         || matches!(

@@ -2885,7 +2885,8 @@
                                               "axis": "y",
                                               "gap": 0,
                                               "align": "center",
-                                              "justify": "start"
+                                              "justify": "start",
+                                              "hug": "along"
                                             }
                                           }
                                         ]

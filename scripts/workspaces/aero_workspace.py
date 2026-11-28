@@ -549,7 +549,9 @@ def deck():
     controls = item(
         "controls", group([*lines, seek, buttons, volume]),
         size=(S(1), U(CONTROLS_H)),
-        stack=column(justify="start"),
+        # It takes its height from the lines and controls it holds, so with
+        # nothing loaded the block stays centred in the card.
+        stack=dict(column(justify="start"), hug="along"),
         name="Controls",
         # Beside the cover it's the card's height and centres what it holds,
         # and its width is a share of the card's, so the cover keeps the rest.

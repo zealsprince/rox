@@ -5041,6 +5041,46 @@ catalog-downloading-from = { $host } から { $total } 中 { $done }
 catalog-install-failed-from = { $host } からインストールできませんでした: { $reason }
 catalog-installed-from-file = ファイルからインストール済み
 catalog-why-not-a-package = ダウンロードしたものは rox が読めるパッケージではありません
+catalog-tier-sandboxed = サンドボックス内
+catalog-tier-network = サンドボックス内、ネットワークを使う
+catalog-tier-folders = サンドボックス内、フォルダーを読む
+catalog-tier-network-folders = サンドボックス内、ネットワークとフォルダーを使う
+catalog-tier-unconfined = あなたの権限で動く
+catalog-tier-unknown = サンドボックス内かどうか書かれていません
+catalog-tier-here = ここではあなたの権限で動く
+catalog-runs = このカタログに載っている動き方
+catalog-runs-card = このコンピューターで何を受け取るかは、オンにする前にそのもの自身のカードに出ます。
+catalog-runs-unknown = カタログにはサンドボックスで動くかどうか書かれていないため、rox はあなたの権限で動くものと一緒に並べています。
+catalog-hosts = { $count ->
+   *[other] 名前を挙げているホスト { $count } 件: { $hosts }
+}
+catalog-hosts-more = { $hosts }、ほか { $more } 件
+catalog-loose-count = { $count ->
+   *[other] ここには、あなたの権限で動くものが { $count } 件あります
+}
+catalog-loose-held = { $count ->
+   *[other] ほかに { $count } 件が一致し、あなたの権限で動きます
+}
+catalog-loose-shown = { $count ->
+   *[other] あなたの権限で動く { $count } 件を表示中
+}
+catalog-loose-show = 表示
+catalog-loose-hide = 隠す
+catalog-loose-only = このタブのものはすべてあなたの権限で動きます
+catalog-none-sandboxed = 「{ $text }」に一致するサンドボックス内のものはありません
+catalog-no-sandbox-here = このシステムでは rox にサンドボックスがないため、ここではすべてあなたの権限で動きます。
+catalog-source = ソース
+catalog-no-build = このコンピューター用のビルドなし
+catalog-no-build-why = このコンピューター ({ $platform }) 用のビルドはありません。ビルドがあるのは { $platforms } です。
+catalog-no-build-none = このコンピューター ({ $platform }) 用のビルドはありません。
+catalog-no-build-count = { $count ->
+   *[other] { $count } 件はこのコンピューター用のビルドがありません
+}
+catalog-update-wider-mark = 求めるものが増える
+catalog-update-wider = この更新は、今あるバージョンより多くを求めます:
+catalog-wider-hosts = 今あるバージョンより多いホスト
+catalog-update-changed = この更新で動き方は変わりますが、新たに届くものはありません。今あるバージョン: { $was }
+catalog-update-uncompared = 今あるバージョンの動き方が rox にはわからないため、この更新で何が変わるかは言えません。カードに出ます。
 need-missing = { $name } ({ $kind }) はインストールされていません
 need-unlisted = { $id } はインストールされておらず、カタログにも載っていません
 need-unknown = { $id } はインストールされていません

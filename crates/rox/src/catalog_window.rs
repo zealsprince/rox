@@ -17,8 +17,9 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, Div, Entity, EntityId, FocusHandle,
-    Focusable as _, Global, KeyDownEvent, MouseButton, ObjectFit, Pixels, RenderImage,
-    SharedString, Subscription, WeakEntity, Window, div, img, prelude::*, px, relative, size, svg,
+    Focusable as _, FontWeight, Global, KeyDownEvent, MouseButton, ObjectFit, Pixels, RenderImage,
+    Rgba, SharedString, Subscription, WeakEntity, Window, div, img, prelude::*, px, relative, size,
+    svg,
 };
 use gpui_component::button::Button;
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -28,9 +29,10 @@ use gpui_component::{Disableable as _, Icon, Sizable as _};
 use rox_core::fmt::fmt_bytes;
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
-use rox_net::sources::catalog::{Index, Kind, Record, Summary, is_slug};
+use rox_net::sources::catalog::{self as wire, Index, Kind, Link, Record, Summary, Tier, is_slug};
 use rox_panel_api::panel;
-use rox_panel_api::toast::Toast;
+use rox_panel_api::toast::{self, Toast};
+use rox_plugins::sandbox::{Support, Unavailable};
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
 
 use crate::catalog;
@@ -74,8 +76,13 @@ const DESCRIPTION_MAX: usize = 4000;
 const DESCRIPTION_LINES: usize = 60;
 const NOTES_MAX: usize = 1000;
 const NOTES_LINES: usize = 20;
-const HOMEPAGE_MAX: usize = 300;
 const REASON_MAX: usize = 200;
+const SOURCE_MAX: usize = 200;
+const PROGRAM_MAX: usize = 64;
+const HOST_MAX: usize = 253;
+
+/// Hosts shown before the rest fold into a count.
+const HOSTS_SHOWN: usize = 3;
 
 // ── Opening ──
 
@@ -205,7 +212,7 @@ fn open_now(select: Option<String>, updates: bool, cx: &mut App) {
 
 // ── What the window shows ──
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Tab {
     Workspaces,
     Renderers,
@@ -262,6 +269,12 @@ struct Entry {
     sha256: String,
     requires: Vec<String>,
     preview: Option<String>,
+    /// How it runs as the index lists it, for what runs code.
+    tier: Option<Tier>,
+    programs: Vec<String>,
+    platforms: Option<Vec<String>>,
+    source: String,
+    source_url: Option<Link>,
     /// Name, author, summary and tags, lowercased, for the search.
     haystack: String,
 }
@@ -301,8 +314,53 @@ fn entry(summary: &Summary) -> Entry {
         sha256: summary.latest.sha256.clone(),
         requires: summary.latest.requires.clone(),
         preview: summary.preview.clone(),
+        tier: summary.tier.clone().map(plain_tier),
+        programs: summary
+            .programs
+            .iter()
+            .map(|program| line(program, PROGRAM_MAX))
+            .collect(),
+        platforms: summary
+            .platforms
+            .as_ref()
+            .map(|keys| keys.iter().map(|key| line(key, TAG_MAX)).collect()),
+        source: line(&summary.source, SOURCE_MAX),
+        source_url: summary.source_url.clone(),
         haystack,
     }
+}
+
+/// The index's hosts and folder names through the cleaning every outside
+/// text gets, on top of the wire's own rules.
+fn plain_tier(tier: Tier) -> Tier {
+    match tier {
+        Tier::Asks(asks) => Tier::Asks(wire::Asks {
+            network: asks.network,
+            hosts: asks.hosts.iter().map(|host| line(host, HOST_MAX)).collect(),
+            read: asks
+                .read
+                .iter()
+                .map(|folder| line(folder, TAG_MAX))
+                .collect(),
+        }),
+        tier => tier,
+    }
+}
+
+/// Listed behind the filter on its tab: it runs code, and either the
+/// catalog doesn't place it in the sandbox or this system has none.
+fn loose(entry: &Entry, sandbox_here: bool) -> bool {
+    entry
+        .tier
+        .as_ref()
+        .is_some_and(|tier| !(tier.sandboxed() && sandbox_here))
+}
+
+fn builds_here(entry: &Entry, platform: &str) -> bool {
+    entry
+        .platforms
+        .as_ref()
+        .is_none_or(|keys| keys.iter().any(|key| key == platform))
 }
 
 /// Every word of the query has to turn up in one of the fields.
@@ -341,6 +399,17 @@ struct Listing {
     /// Plugins and renderers whose package file a user installed by hand is
     /// the very file the index lists, by id and by hash.
     from_file: HashSet<String>,
+    /// Why this system can't sandbox, when it can't. Then everything that
+    /// runs code runs with the user's permissions here, whatever the
+    /// catalog says.
+    unavailable: Option<Unavailable>,
+    /// This computer's platform key, for the builds an entry lists.
+    platform: String,
+    /// The programs entries name that are found on this computer.
+    found: HashSet<String>,
+    /// For an update to something that runs code, how the version installed
+    /// runs, or None when nothing on this computer says.
+    was: HashMap<String, Option<Tier>>,
 }
 
 /// Whether the package the plugins folder holds under this entry's id is
@@ -407,16 +476,96 @@ fn listing(index: Index) -> Listing {
         .collect();
     let updates = catalog::updates();
     listing.asking = catalog::asking(&updates);
+    listing.was = updates
+        .iter()
+        .filter(|summary| summary.tier.is_some())
+        .map(|summary| (summary.id.clone(), catalog::installed_tier(&summary.id)))
+        .collect();
     listing.updates = updates.into_iter().map(|summary| summary.id).collect();
 
+    listing.unavailable = match rox_plugins::sandbox::support() {
+        Support::Sandbox { .. } => None,
+        Support::Unavailable(why) => Some(why),
+    };
+    listing.platform = catalog::platform();
+
+    // Looked up by name on the search path rox gives a package: nothing is
+    // run, only stat'ed.
+    listing.found = listing
+        .entries
+        .iter()
+        .flat_map(|entry| &entry.programs)
+        .filter(|program| rox_plugins::manifest::find_program(program, None).is_some())
+        .cloned()
+        .collect();
+
     listing
+}
+
+/// What a tab lists for a search, in its order, and the counts the list's
+/// own lines give.
+#[derive(Debug, Default, PartialEq)]
+struct View {
+    hits: Vec<usize>,
+    /// Matches the filter holds back.
+    held: usize,
+    /// Everything on the tab the filter holds back, whatever the search.
+    loose: usize,
+    /// Hits with no build for this computer.
+    no_build: usize,
+}
+
+/// Renderers and Plugins hold back what runs with the user's permissions
+/// unless `show_loose`. The entry `selected` lists whatever the filter
+/// says, since a link or a Needs row asked for it by name. Updates holds
+/// nothing back: it's for what's already installed.
+fn view(
+    listing: &Listing,
+    tab: Tab,
+    query: &str,
+    show_loose: bool,
+    selected: Option<&str>,
+) -> View {
+    let filtered = matches!(tab, Tab::Renderers | Tab::Plugins);
+    let sandbox_here = listing.unavailable.is_none();
+    let mut view = View::default();
+    let mut hits = Vec::new();
+
+    for (ix, entry) in listing.entries.iter().enumerate() {
+        if !in_tab(entry, tab, &listing.updates) {
+            continue;
+        }
+
+        let loose = filtered && loose(entry, sandbox_here);
+        view.loose += usize::from(loose);
+        if !matches(entry, query) {
+            continue;
+        }
+
+        let asked = selected == Some(entry.id.as_str());
+        if loose && !show_loose && !asked {
+            view.held += 1;
+            continue;
+        }
+
+        let unbuilt = !builds_here(entry, &listing.platform);
+        view.no_build += usize::from(unbuilt);
+        hits.push((unbuilt, loose, ix));
+    }
+
+    // Sandboxed first, then what runs with the user's permissions, then
+    // what has no build here, each in the index's order.
+    hits.sort_by_key(|(unbuilt, loose, _)| (*unbuilt, *loose));
+    view.hits = hits.into_iter().map(|(_, _, ix)| ix).collect();
+
+    view
 }
 
 /// The part of a record the card shows, made plain.
 #[derive(Clone, Debug)]
 struct Detail {
     description: String,
-    homepage: Option<Homepage>,
+    homepage: Option<Link>,
     previews: Vec<Preview>,
     published: String,
     notes: String,
@@ -433,7 +582,7 @@ fn detail(record: Record, sha256: &str) -> Detail {
 
     Detail {
         description: block(&record.description, DESCRIPTION_MAX, DESCRIPTION_LINES),
-        homepage: homepage(&record.homepage),
+        homepage: wire::link(&record.homepage),
         previews: record.previews.into_iter().take(RECORD_PREVIEWS).collect(),
         published: latest
             .map(|version| line(&version.published, DATE_MAX))
@@ -442,47 +591,6 @@ fn detail(record: Record, sha256: &str) -> Detail {
             .map(|version| block(&version.notes, NOTES_MAX, NOTES_LINES))
             .unwrap_or_default(),
     }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct Homepage {
-    url: String,
-    host: String,
-}
-
-/// Only an `https://` link opens, to a plain ASCII host with an optional
-/// port. Refused: any other scheme, credentials before the host, an IP
-/// literal in brackets, a non-ASCII host, and a space, a control character
-/// or anything non-ASCII anywhere in the link.
-fn homepage(text: &str) -> Option<Homepage> {
-    if text.len() > HOMEPAGE_MAX || !text.bytes().all(|b| b.is_ascii_graphic()) {
-        return None;
-    }
-
-    let rest = text.strip_prefix("https://")?;
-    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
-    let (host, port) = match authority.split_once(':') {
-        Some((host, port)) => (host, Some(port)),
-        None => (authority, None),
-    };
-
-    let plain_host = !host.is_empty()
-        && !host.starts_with(['.', '-'])
-        && !host.ends_with(['.', '-'])
-        && host
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
-    let plain_port = port.is_none_or(|port| {
-        (1..=5).contains(&port.len()) && port.bytes().all(|b| b.is_ascii_digit())
-    });
-    if !plain_host || !plain_port {
-        return None;
-    }
-
-    Some(Homepage {
-        url: text.to_string(),
-        host: host.to_ascii_lowercase(),
-    })
 }
 
 /// One line of catalog text, through the cleaning every outside text gets.
@@ -604,6 +712,12 @@ struct CatalogWindow {
     query: String,
     shown: Vec<usize>,
     matched: usize,
+    /// The tabs whose filter shows what runs with the user's permissions.
+    /// Off at every open: the sandboxed view is the one rox starts on.
+    show_loose: HashSet<Tab>,
+    held: usize,
+    loose: usize,
+    no_build: usize,
     selected: Option<String>,
     /// A link's id, waiting for an index to look it up in.
     link: Option<String>,
@@ -672,6 +786,10 @@ impl CatalogWindow {
             query: String::new(),
             shown: Vec::new(),
             matched: 0,
+            show_loose: HashSet::new(),
+            held: 0,
+            loose: 0,
+            no_build: 0,
             selected: None,
             link,
             updates_wanted,
@@ -871,6 +989,9 @@ impl CatalogWindow {
                 self.tab = tab;
             }
 
+            // Selected before the filter runs, so one it would hold back
+            // still lists: the link named it.
+            self.selected = Some(id.clone());
             self.find
                 .update(cx, |find, cx| find.set_value("", window, cx));
             self.refilter(cx);
@@ -897,21 +1018,25 @@ impl CatalogWindow {
         let Some(listing) = &self.listing else {
             self.shown.clear();
             self.matched = 0;
+            self.held = 0;
+            self.loose = 0;
+            self.no_build = 0;
             cx.notify();
             return;
         };
 
-        let hits: Vec<usize> = listing
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| {
-                in_tab(entry, self.tab, &listing.updates) && matches(entry, &self.query)
-            })
-            .map(|(ix, _)| ix)
-            .collect();
-        self.matched = hits.len();
-        self.shown = hits.into_iter().take(RESULT_LIMIT).collect();
+        let view = view(
+            listing,
+            self.tab,
+            &self.query,
+            self.show_loose.contains(&self.tab),
+            self.selected.as_deref(),
+        );
+        self.matched = view.hits.len();
+        self.shown = view.hits.into_iter().take(RESULT_LIMIT).collect();
+        self.held = view.held;
+        self.loose = view.loose;
+        self.no_build = view.no_build;
 
         let wanted: Vec<String> = self
             .shown
@@ -923,6 +1048,14 @@ impl CatalogWindow {
         }
 
         cx.notify();
+    }
+
+    fn toggle_loose(&mut self, cx: &mut Context<Self>) {
+        if !self.show_loose.remove(&self.tab) {
+            self.show_loose.insert(self.tab);
+        }
+
+        self.refilter(cx);
     }
 
     fn pick_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
@@ -1303,13 +1436,27 @@ impl CatalogWindow {
             .border_r_1()
             .border_color(palette::border());
 
+        let column = column.children(self.loose_control(cx));
+
         if self.shown.is_empty() {
-            let said = if self.query.is_empty() {
-                rox_i18n::t!("catalog-empty")
-            } else {
-                rox_i18n::t!("catalog-none", text = self.query.clone())
+            let said = match (self.query.is_empty(), self.loose > 0) {
+                (true, false) => rox_i18n::t!("catalog-empty"),
+                (true, true) => rox_i18n::t!("catalog-loose-only"),
+                (false, false) => rox_i18n::t!("catalog-none", text = self.query.clone()),
+                (false, true) => rox_i18n::t!("catalog-none-sandboxed", text = self.query.clone()),
             };
-            return column.child(Self::centered(said));
+            let mut empty = Self::centered(said);
+            if self.loose > 0 && listing.unavailable.is_some() {
+                empty = empty.child(
+                    div()
+                        .max_w(px(320.))
+                        .text_xs()
+                        .text_color(palette::text_faint())
+                        .child(rox_i18n::t!("catalog-no-sandbox-here")),
+                );
+            }
+
+            return column.child(empty);
         }
 
         let mut rows: Vec<AnyElement> = self
@@ -1318,15 +1465,25 @@ impl CatalogWindow {
             .map(|&ix| self.row(ix, &listing.entries[ix], listing, cx))
             .collect();
 
+        let footnote = |said: SharedString| {
+            div()
+                .p(tokens::SPACE_SM)
+                .text_xs()
+                .text_color(palette::text_faint())
+                .child(said)
+                .into_any_element()
+        };
         if self.matched > self.shown.len() {
-            rows.push(
-                div()
-                    .p(tokens::SPACE_SM)
-                    .text_xs()
-                    .text_color(palette::text_faint())
-                    .child(rox_i18n::t!("catalog-more", shown = self.shown.len()))
-                    .into_any_element(),
-            );
+            rows.push(footnote(rox_i18n::t!(
+                "catalog-more",
+                shown = self.shown.len()
+            )));
+        }
+        if self.no_build > 0 {
+            rows.push(footnote(rox_i18n::t!(
+                "catalog-no-build-count",
+                count = self.no_build
+            )));
         }
 
         column.child(
@@ -1338,6 +1495,69 @@ impl CatalogWindow {
                 .flex()
                 .flex_col()
                 .children(rows),
+        )
+    }
+
+    /// The one control that shows what runs with the user's permissions on
+    /// this tab, saying how many there are, or how many more a search
+    /// matches. Never hidden while there are any.
+    fn loose_control(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.loose == 0 {
+            return None;
+        }
+
+        let showing = self.show_loose.contains(&self.tab);
+        let (said, label, icon) = match showing {
+            true => (
+                rox_i18n::t!("catalog-loose-shown", count = self.loose),
+                rox_i18n::t!("catalog-loose-hide"),
+                icons::EYE_OFF,
+            ),
+            false if !self.query.is_empty() && self.held > 0 => (
+                rox_i18n::t!("catalog-loose-held", count = self.held),
+                rox_i18n::t!("catalog-loose-show"),
+                icons::EYE,
+            ),
+            false => (
+                rox_i18n::t!("catalog-loose-count", count = self.loose),
+                rox_i18n::t!("catalog-loose-show"),
+                icons::EYE,
+            ),
+        };
+
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(tokens::SPACE_SM)
+                .px(tokens::SPACE_SM)
+                .py(tokens::SPACE_XS)
+                .border_b_1()
+                .border_color(palette::border())
+                .child(
+                    svg()
+                        .path(icons::SHIELD_OFF)
+                        .size(px(14.))
+                        .flex_none()
+                        .text_color(palette::tone_warn()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(palette::text_muted())
+                        .child(said),
+                )
+                .child(
+                    Button::new("catalog-loose")
+                        .icon(Icon::default().path(icon))
+                        .label(label)
+                        .xsmall()
+                        .outline()
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_loose(cx))),
+                ),
         )
     }
 
@@ -1420,7 +1640,8 @@ impl CatalogWindow {
                             .text_xs()
                             .text_color(palette::text_faint())
                             .child(SharedString::from(entry.summary.clone())),
-                    ),
+                    )
+                    .children(row_marks(entry, listing)),
             )
             .into_any_element()
     }
@@ -1501,6 +1722,11 @@ impl CatalogWindow {
             )
             .child(self.action(entry, cx));
 
+        let listing = self.listing.as_ref();
+        if let Some(moved) = listing.and_then(|listing| moved(entry, listing)) {
+            page = page.child(moved_block(moved));
+        }
+
         if !entry.summary.is_empty() {
             page = page.child(
                 div()
@@ -1536,6 +1762,7 @@ impl CatalogWindow {
             _ => page,
         };
 
+        page = page.children(listing.and_then(|listing| runs_block(entry, listing)));
         page = page.child(self.facts(entry, detail, cx));
 
         if let Some(detail) = detail.filter(|detail| !detail.notes.is_empty()) {
@@ -1748,6 +1975,7 @@ impl CatalogWindow {
                     rox_i18n::t!("catalog-install")
                 };
                 let id = entry.id.clone();
+                let unbuilt = listing.filter(|listing| !builds_here(entry, &listing.platform));
 
                 column = column.child(
                     div().flex().child(
@@ -1756,13 +1984,39 @@ impl CatalogWindow {
                             .label(label)
                             .small()
                             .outline()
-                            .disabled(running.is_some())
+                            .disabled(running.is_some() || unbuilt.is_some())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.install(id.clone(), catalog::Choice::KeepBoth, cx)
                             })),
                     ),
                 );
                 column = self.busy_line(column, running.as_ref().map(|(id, _)| id.as_str()));
+
+                if let Some(listing) = unbuilt {
+                    let builds = entry
+                        .platforms
+                        .iter()
+                        .flatten()
+                        .map(|key| platform_name(key))
+                        .collect::<Vec<_>>();
+                    let said = match builds.is_empty() {
+                        true => rox_i18n::t!(
+                            "catalog-no-build-none",
+                            platform = platform_name(&listing.platform)
+                        ),
+                        false => rox_i18n::t!(
+                            "catalog-no-build-why",
+                            platform = platform_name(&listing.platform),
+                            platforms = builds.join(", ")
+                        ),
+                    };
+                    column = column.child(
+                        div()
+                            .text_xs()
+                            .text_color(palette::text_muted())
+                            .child(said),
+                    );
+                }
 
                 let from_file =
                     listing.is_some_and(|listing| listing.from_file.contains(&entry.id));
@@ -1836,13 +2090,17 @@ impl CatalogWindow {
         let button = match (&need.act, &listed) {
             (Some(crate::needs::Act::Catalog(_)), Some(listed)) => {
                 let package = listed.id.clone();
+                let unbuilt = self
+                    .listing
+                    .as_ref()
+                    .is_some_and(|listing| !builds_here(listed, &listing.platform));
                 Some(
                     Button::new(SharedString::from(format!("catalog-need-{package}")))
                         .icon(Icon::default().path(icons::DOWNLOAD))
                         .label(rox_i18n::t!("catalog-install"))
                         .xsmall()
                         .outline()
-                        .disabled(catalog::running(cx).is_some())
+                        .disabled(catalog::running(cx).is_some() || unbuilt)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.install(package.clone(), catalog::Choice::KeepBoth, cx)
                         }))
@@ -1857,6 +2115,21 @@ impl CatalogWindow {
             (Some(act), _) => Some(crate::needs::button(act, id)),
         };
 
+        // An install from here runs what the line names, so it says how that
+        // runs when it isn't in the sandbox.
+        let sandbox_here = self
+            .listing
+            .as_ref()
+            .is_some_and(|listing| listing.unavailable.is_none());
+        let tier = listed
+            .as_ref()
+            .filter(|entry| loose(entry, sandbox_here))
+            .and_then(|entry| entry.tier.as_ref())
+            .map(|tier| {
+                let (icon, said, color) = tier_words(tier, sandbox_here);
+                mark(icon, said, color)
+            });
+
         div()
             .flex()
             .flex_row()
@@ -1864,7 +2137,35 @@ impl CatalogWindow {
             .items_center()
             .gap(tokens::SPACE_SM)
             .child(div().child(need.words.clone()))
+            .children(tier)
             .children(button)
+            .into_any_element()
+    }
+
+    /// The repository as text with Copy beside it, and as a link only under
+    /// the rules a homepage opens under.
+    fn source(&self, entry: &Entry, cx: &mut Context<Self>) -> AnyElement {
+        let copied = entry.source.clone();
+
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(tokens::SPACE_SM)
+            .child(SharedString::from(entry.source.clone()))
+            .child(
+                Button::new("catalog-copy-source")
+                    .icon(Icon::default().path(icons::COPY))
+                    .label(rox_i18n::t!("settings-common-copy"))
+                    .xsmall()
+                    .outline()
+                    .on_click(
+                        cx.listener(move |_, _, window, cx| {
+                            toast::copy(copied.clone(), window, cx)
+                        }),
+                    ),
+            )
+            .children(entry.source_url.clone().map(link_view))
             .into_any_element()
     }
 
@@ -1905,8 +2206,38 @@ impl CatalogWindow {
             ));
         }
 
+        if !entry.programs.is_empty() {
+            let found = self.listing.as_ref().map(|listing| &listing.found);
+            let rows = entry.programs.iter().map(|program| {
+                let status = match found.is_some_and(|found| found.contains(program)) {
+                    true => rox_i18n::t!("settings-plugins-card-program-found"),
+                    false => rox_i18n::t!("settings-plugins-card-program-missing"),
+                };
+
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(tokens::SPACE_XS)
+                    .child(SharedString::from(program.clone()))
+                    .child(div().text_color(palette::text_muted()).child(status))
+            });
+            facts.push((
+                rox_i18n::t!("settings-plugins-card-programs"),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .children(rows)
+                    .into_any_element(),
+            ));
+        }
+
+        if !entry.source.is_empty() {
+            facts.push((rox_i18n::t!("catalog-source"), self.source(entry, cx)));
+        }
+
         if let Some(homepage) = detail.and_then(|d| d.homepage.clone()) {
-            facts.push((rox_i18n::t!("catalog-homepage"), link(homepage)));
+            facts.push((rox_i18n::t!("catalog-homepage"), link_view(homepage)));
         }
 
         div()
@@ -1975,6 +2306,419 @@ fn update_mark() -> Div {
         .text_color(palette::text_on_accent())
 }
 
+// ── How an entry runs ──
+
+/// A tier in a few words, with the icon and tone the enable card's banner
+/// gives the same tier, for a row and the card.
+fn tier_words(tier: &Tier, sandbox_here: bool) -> (&'static str, SharedString, Rgba) {
+    let warn = palette::tone_warn();
+
+    match tier {
+        Tier::Sandboxed | Tier::Asks(_) if !sandbox_here => {
+            (icons::SHIELD_OFF, rox_i18n::t!("catalog-tier-here"), warn)
+        }
+        Tier::Sandboxed => (
+            icons::LOCK,
+            rox_i18n::t!("catalog-tier-sandboxed"),
+            palette::tone_good(),
+        ),
+        Tier::Asks(asks) => {
+            let said = match (asks.network, asks.read.is_empty()) {
+                (true, false) => rox_i18n::t!("catalog-tier-network-folders"),
+                (true, true) => rox_i18n::t!("catalog-tier-network"),
+                (false, _) => rox_i18n::t!("catalog-tier-folders"),
+            };
+            (icons::LOCK_OPEN, said, warn)
+        }
+        Tier::Unconfined => (
+            icons::SHIELD_OFF,
+            rox_i18n::t!("catalog-tier-unconfined"),
+            warn,
+        ),
+        Tier::Unknown => (
+            icons::SHIELD_OFF,
+            rox_i18n::t!("catalog-tier-unknown"),
+            warn,
+        ),
+    }
+}
+
+fn mark(icon: &'static str, said: SharedString, color: Rgba) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(3.))
+        .min_w_0()
+        .text_xs()
+        .text_color(color)
+        .child(svg().path(icon).size(px(12.)).flex_none().text_color(color))
+        .child(div().truncate().child(said))
+}
+
+/// The row's line of marks for what runs code: its tier, a missing build,
+/// an update that reaches more.
+fn row_marks(entry: &Entry, listing: &Listing) -> Option<Div> {
+    let tier = entry.tier.as_ref()?;
+    let (icon, said, color) = tier_words(tier, listing.unavailable.is_none());
+
+    let mut marks = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(tokens::SPACE_SM)
+        .child(mark(icon, said, color));
+
+    if !builds_here(entry, &listing.platform) {
+        marks = marks.child(mark(
+            icons::INFO,
+            rox_i18n::t!("catalog-no-build"),
+            palette::text_muted(),
+        ));
+    }
+    if matches!(moved(entry, listing), Some(Moved::Wider(_))) {
+        marks = marks.child(mark(
+            icons::ALERT,
+            rox_i18n::t!("catalog-update-wider-mark"),
+            palette::tone_warn(),
+        ));
+    }
+
+    Some(marks)
+}
+
+/// How an update to something installed runs against the version there.
+enum Moved {
+    /// It reaches what the installed one doesn't.
+    Wider(Vec<wire::Wider>),
+    /// Its tier moved and it reaches nothing new: what the installed one ran
+    /// as.
+    Changed(Tier),
+    /// Nothing on this computer says how the installed one runs, or the
+    /// index doesn't say how this one does.
+    Unknown,
+}
+
+fn moved(entry: &Entry, listing: &Listing) -> Option<Moved> {
+    if !listing.updates.contains(&entry.id) {
+        return None;
+    }
+    let now = entry.tier.as_ref()?;
+
+    let Some(Some(was)) = listing.was.get(&entry.id) else {
+        return Some(Moved::Unknown);
+    };
+    match wire::wider(was, now) {
+        Some(wider) if !wider.is_empty() => Some(Moved::Wider(wider)),
+        Some(_) if was != now => Some(Moved::Changed(was.clone())),
+        Some(_) => None,
+        None => Some(Moved::Unknown),
+    }
+}
+
+/// The enable card's reason for a system it can't sandbox on, in its words.
+fn no_sandbox(why: &Unavailable, renderer: bool) -> SharedString {
+    match why {
+        Unavailable::Platform if renderer => rox_i18n::t!("settings-plugins-card-host"),
+        Unavailable::Platform => rox_i18n::t!("settings-plugins-card-host-plugin"),
+        Unavailable::NoLandlock => rox_i18n::t!("settings-plugins-card-no-sandbox-kernel"),
+        Unavailable::LandlockOff => rox_i18n::t!("settings-plugins-card-no-sandbox-off"),
+        Unavailable::NoSeccomp => rox_i18n::t!("settings-plugins-card-no-sandbox-seccomp"),
+        Unavailable::Failed(error) => rox_i18n::t!(
+            "settings-plugins-card-no-sandbox-failed",
+            error = error.as_str()
+        ),
+    }
+}
+
+/// A folder by the enable card's name for it, or the index's own word for
+/// one this build can't name.
+fn folder_name(key: &str) -> SharedString {
+    match key {
+        "music" => rox_i18n::t!("settings-plugins-folder-music"),
+        "pictures" => rox_i18n::t!("settings-plugins-folder-pictures"),
+        "videos" => rox_i18n::t!("settings-plugins-folder-videos"),
+        "documents" => rox_i18n::t!("settings-plugins-folder-documents"),
+        "downloads" => rox_i18n::t!("settings-plugins-folder-downloads"),
+        key => SharedString::from(key.to_string()),
+    }
+}
+
+/// An ask as the enable card words it: its icon, its line and its note.
+fn ask_rows(asks: &wire::Asks) -> Vec<(&'static str, SharedString, SharedString)> {
+    let mut rows = Vec::new();
+
+    if asks.network {
+        let note = match asks.hosts.len() {
+            0 => rox_i18n::t!("settings-plugins-card-ask-network-note"),
+            count => {
+                let mut hosts = asks.hosts[..count.min(HOSTS_SHOWN)].join(", ");
+                if count > HOSTS_SHOWN {
+                    hosts = rox_i18n::t!(
+                        "catalog-hosts-more",
+                        hosts = hosts,
+                        more = count - HOSTS_SHOWN
+                    )
+                    .to_string();
+                }
+                rox_i18n::t!("catalog-hosts", count = count, hosts = hosts)
+            }
+        };
+        rows.push((
+            icons::GLOBE,
+            rox_i18n::t!("settings-plugins-card-ask-network"),
+            note,
+        ));
+    }
+
+    let read_only = || rox_i18n::t!("settings-plugins-card-ask-read-note");
+    if asks.read.iter().any(|folder| folder == "library") {
+        rows.push((
+            icons::MUSIC,
+            rox_i18n::t!("settings-plugins-card-ask-library"),
+            read_only(),
+        ));
+    }
+
+    let folders: Vec<String> = asks
+        .read
+        .iter()
+        .filter(|folder| *folder != "library")
+        .map(|folder| folder_name(folder).to_string())
+        .collect();
+    if !folders.is_empty() {
+        rows.push((
+            icons::FOLDER,
+            rox_i18n::t!(
+                "settings-plugins-card-ask-folders",
+                folders = folders.join(", ")
+            ),
+            read_only(),
+        ));
+    }
+
+    rows
+}
+
+fn ask_row(icon: &'static str, text: SharedString, note: SharedString, tint: Rgba) -> Div {
+    div()
+        .flex()
+        .items_start()
+        .gap(tokens::SPACE_SM)
+        .child(
+            svg()
+                .path(icon)
+                .size(px(14.))
+                .mt(px(1.))
+                .flex_none()
+                .text_color(tint),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .child(div().text_xs().text_color(palette::text()).child(text))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(palette::text_muted())
+                        .child(note),
+                ),
+        )
+}
+
+/// How it runs, as the catalog lists it, drawn as the enable card draws its
+/// banner and in its words, so the two read alike. Headed as the catalog's
+/// claim: the card built from the package is what decides.
+fn runs_block(entry: &Entry, listing: &Listing) -> Option<Div> {
+    let tier = entry.tier.as_ref()?;
+    let renderer = entry.kind == Kind::Renderer;
+    let unavailable = listing.unavailable.as_ref();
+
+    let (icon, _, color) = tier_words(tier, unavailable.is_none());
+    let strong = !tier.sandboxed() || unavailable.is_some();
+
+    let uses = || match renderer {
+        true => rox_i18n::t!("settings-plugins-card-sandboxed-uses"),
+        false => rox_i18n::t!("settings-plugins-card-sandboxed-uses-plugin"),
+    };
+    let lines: Vec<SharedString> = match (tier, unavailable) {
+        (Tier::Sandboxed | Tier::Asks(_), Some(why)) => vec![
+            rox_i18n::t!("settings-plugins-card-not-sandboxed"),
+            no_sandbox(why, renderer),
+        ],
+        (Tier::Sandboxed, None) => vec![rox_i18n::t!("settings-plugins-card-sandboxed"), uses()],
+        (Tier::Asks(_), None) => vec![rox_i18n::t!("settings-plugins-card-sandboxed-asks"), uses()],
+        (Tier::Unconfined, _) => vec![rox_i18n::t!("settings-plugins-card-not-sandboxed")],
+        (Tier::Unknown, _) => vec![rox_i18n::t!("catalog-runs-unknown")],
+    };
+    let mut lines = lines.into_iter();
+
+    let sentence = div()
+        .flex()
+        .items_start()
+        .gap(tokens::SPACE_SM)
+        .child(
+            svg()
+                .path(icon)
+                .size(px(16.))
+                .mt(px(1.))
+                .flex_none()
+                .text_color(color),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap(tokens::SPACE_XS)
+                .children(lines.next().map(|line| {
+                    div()
+                        .text_sm()
+                        .text_color(palette::text_bright())
+                        .when(strong, |d| d.font_weight(FontWeight::SEMIBOLD))
+                        .child(line)
+                }))
+                .children(
+                    lines.map(|line| div().text_xs().text_color(palette::text()).child(line)),
+                ),
+        );
+
+    let mut block = div()
+        .flex()
+        .flex_col()
+        .gap(tokens::SPACE_SM)
+        .p(tokens::SPACE_SM)
+        .pl(tokens::SPACE_MD)
+        .rounded(tokens::RADIUS)
+        .bg(palette::alpha(color, if strong { 0x30 } else { 0x1c }))
+        .map(|d| match strong {
+            true => d.border_1().border_color(color),
+            false => d.border_l(px(2.)).border_color(color),
+        })
+        .child(sentence);
+
+    if let (Some(asks), None) = (tier.asks(), unavailable) {
+        block = block
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette::text_muted())
+                    .child(rox_i18n::t!("settings-plugins-card-asks")),
+            )
+            .children(
+                ask_rows(asks)
+                    .into_iter()
+                    .map(|(icon, text, note)| ask_row(icon, text, note, color)),
+            );
+    }
+
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(tokens::SPACE_XS)
+            .pt(tokens::SPACE_XS)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette::text_muted())
+                    .child(rox_i18n::t!("catalog-runs")),
+            )
+            .child(block)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette::text_faint())
+                    .child(rox_i18n::t!("catalog-runs-card")),
+            ),
+    )
+}
+
+/// What an update changes about how it runs, against the version installed.
+fn moved_block(moved: Moved) -> Div {
+    let warn = palette::tone_warn();
+    let line = |said: SharedString| div().text_xs().text_color(palette::text()).child(said);
+
+    match moved {
+        Moved::Wider(wider) => {
+            let rows = wider.into_iter().map(|wider| {
+                let (icon, said) = match wider {
+                    wire::Wider::Unconfined => {
+                        (icons::SHIELD_OFF, rox_i18n::t!("catalog-tier-unconfined"))
+                    }
+                    wire::Wider::Network => (
+                        icons::GLOBE,
+                        rox_i18n::t!("settings-plugins-card-ask-network"),
+                    ),
+                    wire::Wider::Hosts => (icons::GLOBE, rox_i18n::t!("catalog-wider-hosts")),
+                    wire::Wider::Read(folder) if folder == "library" => (
+                        icons::MUSIC,
+                        rox_i18n::t!("settings-plugins-card-ask-library"),
+                    ),
+                    wire::Wider::Read(folder) => (
+                        icons::FOLDER,
+                        rox_i18n::t!(
+                            "settings-plugins-card-ask-folders",
+                            folders = folder_name(&folder).to_string()
+                        ),
+                    ),
+                };
+                mark(icon, said, warn)
+            });
+
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(tokens::SPACE_XS)
+                        .text_xs()
+                        .text_color(warn)
+                        .child(svg().path(icons::ALERT).size(px(12.)).text_color(warn))
+                        .child(rox_i18n::t!("catalog-update-wider")),
+                )
+                .children(rows.map(|row| row.pl(tokens::SPACE_MD)))
+        }
+
+        Moved::Changed(was) => {
+            let (_, was, _) = tier_words(&was, true);
+            div().child(line(rox_i18n::t!(
+                "catalog-update-changed",
+                was = was.to_string()
+            )))
+        }
+
+        Moved::Unknown => div().child(line(rox_i18n::t!("catalog-update-uncompared"))),
+    }
+}
+
+/// A platform key as people read it. The names are the systems' own.
+fn platform_name(key: &str) -> String {
+    let (os, arch) = key.split_once('-').unwrap_or((key, ""));
+    let os = match os {
+        "linux" => "Linux",
+        "macos" => "macOS",
+        "windows" => "Windows",
+        os => os,
+    };
+    let arch = match arch {
+        "x86_64" => "x86-64",
+        "aarch64" => "ARM",
+        arch => arch,
+    };
+
+    match arch.is_empty() {
+        true => os.to_string(),
+        false => format!("{os} ({arch})"),
+    }
+}
+
 fn bar(fraction: f32) -> Div {
     div()
         .h(px(4.))
@@ -1992,8 +2736,8 @@ fn bar(fraction: f32) -> Div {
 
 /// Labelled with the host it goes to, so the place a click lands is never
 /// text the catalog chose.
-fn link(homepage: Homepage) -> AnyElement {
-    let url = homepage.url;
+fn link_view(link: Link) -> AnyElement {
+    let url = link.url;
 
     div()
         .flex()
@@ -2006,7 +2750,7 @@ fn link(homepage: Homepage) -> AnyElement {
         .on_mouse_down(MouseButton::Left, move |_, _, cx: &mut App| {
             rox_core::desktop::open_url(cx, "catalog: open link", &url)
         })
-        .child(SharedString::from(homepage.host))
+        .child(SharedString::from(link.host))
         .child(Icon::default().path(icons::EXTERNAL_LINK).xsmall())
         .into_any_element()
 }
@@ -2251,41 +2995,6 @@ mod tests {
     }
 
     #[test]
-    fn a_homepage_opens_only_as_https_to_a_plain_host() {
-        assert_eq!(
-            homepage("https://example.org/aurora?x=1"),
-            Some(Homepage {
-                url: "https://example.org/aurora?x=1".into(),
-                host: "example.org".into(),
-            })
-        );
-        assert_eq!(
-            homepage("https://Example.org:8443").map(|h| h.host),
-            Some("example.org".into())
-        );
-
-        for refused in [
-            "",
-            "http://example.org",
-            "javascript:alert(1)",
-            "file:///etc/passwd",
-            "HTTPS://example.org",
-            "https://",
-            "https://user:pw@example.org",
-            "https://good.example@evil.example",
-            "https://[::1]/",
-            "https://exämple.org",
-            "https://example.org/a b",
-            "https://example.org:port",
-            "https://.example.org",
-            "https://example.org\u{202E}/",
-            &format!("https://example.org/{}", "a".repeat(400)),
-        ] {
-            assert_eq!(homepage(refused), None, "{refused:?}");
-        }
-    }
-
-    #[test]
     fn a_selection_from_another_tab_does_not_stay_open() {
         let listing = Listing {
             entries: vec![
@@ -2346,5 +3055,177 @@ mod tests {
         let most = rox_package::preview::MAX_COUNT;
         assert_eq!(card(most).previews.len(), most);
         assert_eq!(card(most + 1).previews.len(), most);
+    }
+
+    fn listed(fields: &[(&str, &str, serde_json::Value)]) -> Listing {
+        let packages: Vec<serde_json::Value> = fields
+            .iter()
+            .map(|(id, kind, extra)| {
+                let mut value = serde_json::json!({
+                    "id": id,
+                    "kind": kind,
+                    "name": id,
+                    "author": "someone",
+                    "summary": "One line.",
+                    "latest": {
+                        "version": "1.0",
+                        "file": format!("files/{id}.roxp"),
+                        "bytes": 10,
+                        "sha256": "0".repeat(64),
+                        "min_rox": "2.0.0",
+                    },
+                });
+                for (key, field) in extra.as_object().unwrap() {
+                    value[key] = field.clone();
+                }
+                value
+            })
+            .collect();
+        let text = serde_json::json!({ "version": 1, "packages": packages }).to_string();
+
+        Listing {
+            entries: wire::parse_index(&text)
+                .unwrap()
+                .packages
+                .iter()
+                .map(entry)
+                .collect(),
+            platform: "linux-x86_64".into(),
+            ..Listing::default()
+        }
+    }
+
+    fn ids(listing: &Listing, view: &View) -> Vec<String> {
+        view.hits
+            .iter()
+            .map(|&ix| listing.entries[ix].id.clone())
+            .collect()
+    }
+
+    fn mixed() -> Listing {
+        use serde_json::json;
+
+        listed(&[
+            ("loose", "plugin", json!({ "sandbox": "unconfined" })),
+            ("silent", "plugin", json!({})),
+            ("tones", "plugin", json!({ "sandbox": "sandboxed" })),
+            (
+                "far",
+                "plugin",
+                json!({ "sandbox": "sandboxed", "platforms": ["macos-aarch64"] }),
+            ),
+            (
+                "radio",
+                "plugin",
+                json!({ "sandbox": "sandboxed", "asks": { "network": true } }),
+            ),
+            ("bars", "renderer", json!({ "sandbox": "unconfined" })),
+        ])
+    }
+
+    #[test]
+    fn the_default_view_lists_the_sandboxed_and_counts_the_rest() {
+        let listing = mixed();
+
+        let shown = view(&listing, Tab::Plugins, "", false, None);
+        assert_eq!(ids(&listing, &shown), vec!["tones", "radio", "far"]);
+        assert_eq!((shown.held, shown.loose, shown.no_build), (2, 2, 1));
+
+        // A tier the index doesn't give gets no benefit of the doubt.
+        assert!(listing.entries[1].tier == Some(Tier::Unknown));
+
+        // The filter on: the rest after the sandboxed, a missing build last.
+        let all = view(&listing, Tab::Plugins, "", true, None);
+        assert_eq!(
+            ids(&listing, &all),
+            vec!["tones", "radio", "loose", "silent", "far"]
+        );
+        assert_eq!((all.held, all.loose), (0, 2));
+
+        // Each tab counts its own.
+        let renderers = view(&listing, Tab::Renderers, "", false, None);
+        assert!(renderers.hits.is_empty());
+        assert_eq!((renderers.held, renderers.loose), (1, 1));
+    }
+
+    #[test]
+    fn a_search_says_what_the_filter_holds_back() {
+        let listing = mixed();
+
+        let searched = view(&listing, Tab::Plugins, "loose", false, None);
+        assert!(searched.hits.is_empty());
+        assert_eq!((searched.held, searched.loose), (1, 2));
+
+        let missed = view(&listing, Tab::Plugins, "nothing", false, None);
+        assert_eq!((missed.held, missed.loose), (0, 2));
+    }
+
+    #[test]
+    fn an_entry_asked_for_by_name_lists_whatever_the_filter_says() {
+        let listing = mixed();
+
+        let linked = view(&listing, Tab::Plugins, "", false, Some("loose"));
+        assert_eq!(
+            ids(&listing, &linked),
+            vec!["tones", "radio", "loose", "far"]
+        );
+        assert_eq!(linked.held, 1);
+    }
+
+    #[test]
+    fn updates_hold_nothing_back() {
+        let mut listing = mixed();
+        listing.updates = ["loose".to_string(), "bars".to_string()].into();
+
+        let updates = view(&listing, Tab::Updates, "", false, None);
+        assert_eq!(ids(&listing, &updates), vec!["loose", "bars"]);
+        assert_eq!((updates.held, updates.loose), (0, 0));
+    }
+
+    #[test]
+    fn without_a_sandbox_here_everything_that_runs_code_is_held_back() {
+        let mut listing = mixed();
+        listing.unavailable = Some(Unavailable::Platform);
+
+        let shown = view(&listing, Tab::Plugins, "", false, None);
+        assert!(shown.hits.is_empty());
+        assert_eq!(shown.loose, 5);
+
+        // A workspace runs nothing, so it's never held back.
+        let looks = listed(&[("aurora", "workspace", serde_json::json!({}))]);
+        assert!(!loose(&looks.entries[0], false));
+    }
+
+    #[test]
+    fn an_update_says_what_it_reaches_that_the_installed_one_doesnt() {
+        let mut listing = mixed();
+        listing.updates = [
+            "radio".to_string(),
+            "tones".to_string(),
+            "loose".to_string(),
+        ]
+        .into();
+        listing.was.insert("radio".into(), Some(Tier::Sandboxed));
+        listing.was.insert("tones".into(), Some(Tier::Sandboxed));
+        listing.was.insert("loose".into(), None);
+
+        let by_id = |id: &str| listing.entries.iter().find(|e| e.id == id).unwrap();
+        assert!(matches!(
+            moved(by_id("radio"), &listing),
+            Some(Moved::Wider(wider)) if wider == vec![wire::Wider::Network]
+        ));
+        assert!(moved(by_id("tones"), &listing).is_none());
+        assert!(matches!(
+            moved(by_id("loose"), &listing),
+            Some(Moved::Unknown)
+        ));
+        assert!(moved(by_id("far"), &listing).is_none());
+    }
+
+    #[test]
+    fn a_platform_reads_as_its_systems_name() {
+        assert_eq!(platform_name("linux-x86_64"), "Linux (x86-64)");
+        assert_eq!(platform_name("macos-aarch64"), "macOS (ARM)");
+        assert_eq!(platform_name("plan9-mips"), "plan9 (mips)");
     }
 }

@@ -581,6 +581,94 @@ fn forget_in(installs: &mut Installs, file: &str) {
     installs.installed.retain(|record| record.file != file);
 }
 
+// ── How an installed package runs ──
+
+/// How the installed package `id` runs, in the index's terms, for an update
+/// to be held against. Its manifest's asks first, which are what the index's
+/// tier is made from too, then the tier its approval recorded when its file
+/// is gone. None when neither is on this computer. The install record holds
+/// no tier. Reads the settings file, so it's for the background executor.
+pub(crate) fn installed_tier(id: &str) -> Option<wire::Tier> {
+    let loaded = host::loaded().into_iter().find(|folder| folder.id == id);
+    if let Some(manifest) = loaded.and_then(|folder| folder.manifest) {
+        return Some(declared(&manifest.capabilities));
+    }
+
+    settings::Settings::load()
+        .accounts
+        .plugins
+        .iter()
+        .find(|record| record.id == id && !record.sandbox.is_empty())
+        .map(|record| from_key(&record.sandbox))
+}
+
+/// What a manifest asks to run as, on a system that holds the whole
+/// sandbox, as `rox --check` reports it to a catalog's build.
+fn declared(caps: &rox_plugins::manifest::Capabilities) -> wire::Tier {
+    let (unconfined, access) = match &caps.renderer {
+        Some(cap) => (cap.unconfined, cap.access.clone()),
+        None => match rox_plugins::sandbox::plugin_asks(caps) {
+            Some(asked) => asked,
+            None => return wire::Tier::Unconfined,
+        },
+    };
+    if unconfined {
+        return wire::Tier::Unconfined;
+    }
+
+    sandboxed(
+        access.network,
+        access
+            .folders()
+            .iter()
+            .map(|folder| folder.key().to_string())
+            .collect(),
+    )
+}
+
+fn sandboxed(network: bool, read: Vec<String>) -> wire::Tier {
+    match network || !read.is_empty() {
+        true => wire::Tier::Asks(wire::Asks {
+            network,
+            hosts: Vec::new(),
+            read,
+        }),
+        false => wire::Tier::Sandboxed,
+    }
+}
+
+/// An approval's tier key (`rox_plugins::sandbox::Tier::key`). Its
+/// interpreter paths and kernel gaps are this computer's, which an index
+/// never carries, so reading stops at them: a path can hold a space.
+fn from_key(key: &str) -> wire::Tier {
+    let mut words = key.split(' ');
+
+    match words.next() {
+        Some("sandboxed") => {}
+        Some("unconfined" | "permissions") => return wire::Tier::Unconfined,
+        _ => return wire::Tier::Unknown,
+    }
+
+    let mut network = false;
+    let mut read = Vec::new();
+    for word in words.take_while(|word| !word.starts_with("run:") && !word.starts_with("gap:")) {
+        match word {
+            "network" => network = true,
+            word => match word.strip_prefix("read:") {
+                Some(folders) => read.extend(folders.split(',').map(str::to_string)),
+                None => return wire::Tier::Unknown,
+            },
+        }
+    }
+
+    sandboxed(network, read)
+}
+
+/// The key rox looks a native build up under on this computer.
+pub(crate) fn platform() -> String {
+    rox_plugins::manifest::platform()
+}
+
 // ── The updates chip ──
 
 /// The updates the menubar chip announces: pending and not dismissed. A
@@ -1736,5 +1824,71 @@ mod tests {
         let data = Path::new("/data/rox");
         let path = data.join("workspaces").join("Aurora.roxw");
         assert_eq!(relative_in(data, &path), "workspaces/Aurora.roxw");
+    }
+
+    #[test]
+    fn an_approvals_tier_reads_in_the_indexs_terms() {
+        assert_eq!(from_key("sandboxed"), wire::Tier::Sandboxed);
+        assert_eq!(
+            from_key("sandboxed network read:music,library run:/home/a b/network gap:signals"),
+            wire::Tier::Asks(wire::Asks {
+                network: true,
+                hosts: Vec::new(),
+                read: vec!["music".into(), "library".into()],
+            })
+        );
+
+        // A path after run: never reads as an ask.
+        assert_eq!(
+            from_key("sandboxed run:/opt/x network gap:truncate"),
+            wire::Tier::Sandboxed
+        );
+
+        assert_eq!(from_key("unconfined"), wire::Tier::Unconfined);
+        assert_eq!(from_key("permissions"), wire::Tier::Unconfined);
+        assert_eq!(from_key("sandboxed sideways"), wire::Tier::Unknown);
+        assert_eq!(from_key(""), wire::Tier::Unknown);
+    }
+
+    #[test]
+    fn a_manifests_asks_read_as_the_check_reports_them() {
+        let caps = |json: serde_json::Value| -> rox_plugins::manifest::Capabilities {
+            serde_json::from_value(json).unwrap()
+        };
+
+        assert_eq!(
+            declared(&caps(
+                serde_json::json!({ "renderer": { "label": "Bars" } })
+            )),
+            wire::Tier::Sandboxed
+        );
+        assert_eq!(
+            declared(&caps(serde_json::json!({
+                "renderer": { "label": "Bars", "access": { "network": true, "read": ["music"] } }
+            }))),
+            wire::Tier::Asks(wire::Asks {
+                network: true,
+                hosts: Vec::new(),
+                read: vec!["music".into()],
+            })
+        );
+        assert_eq!(
+            declared(&caps(
+                serde_json::json!({ "renderer": { "label": "Bars", "unconfined": true } })
+            )),
+            wire::Tier::Unconfined
+        );
+        assert!(declared(&caps(serde_json::json!({ "sandbox": { "network": true } }))).sandboxed());
+        assert_eq!(
+            declared(&caps(serde_json::json!({ "unconfined": true }))),
+            wire::Tier::Unconfined
+        );
+
+        // A plugin that asks for neither runs as the default says.
+        let neither = declared(&caps(serde_json::json!({})));
+        assert_eq!(
+            neither.sandboxed(),
+            rox_plugins::sandbox::PLUGINS_SANDBOXED_BY_DEFAULT
+        );
     }
 }

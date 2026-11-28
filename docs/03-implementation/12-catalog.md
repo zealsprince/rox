@@ -45,6 +45,36 @@ and both have to hold a manifest whose `id` is the entry's.
 `requires` lists the ids a workspace or an object uses: each a plain id, and an entry
 naming one that isn't is dropped.
 
+The fields that say where a package comes from, how it runs and where it has builds are
+read after the rest, each on its own (`extras`). One that doesn't read is left out with a
+line in the log and the entry still lists, and `rox --check-catalog` names it, since
+those lines land in `dropped` too.
+
+```json
+{
+  "id": "radio",
+  "kind": "plugin",
+  "source": "forge:someone/radio",
+  "source_url": "https://forge.example/someone/radio",
+  "sandbox": "sandboxed",
+  "asks": { "network": true, "hosts": ["api.example.org"], "read": ["music"] },
+  "programs": ["ffmpeg"],
+  "platforms": ["linux-x86_64", "macos-aarch64"]
+}
+```
+
+| Field | Read as | When it doesn't read |
+|---|---|---|
+| `source` | `<forge>:<owner>/<repo>`: a slug, then letters, digits, dots, hyphens and underscores. Shown as text | Left out |
+| `source_url` | A link held to the homepage rule (`link`): `https://`, a plain host and port, nothing non-ASCII | Left out, and no link shows |
+| `sandbox` | `sandboxed` or `unconfined`, for a renderer or a plugin only | `Tier::Unknown` |
+| `asks` | Beside `sandboxed`: `network`, a bool; `hosts`, plain hosts and only with `network`; `read`, folder slugs. All of it or nothing | `Tier::Unknown`: a host or a folder left out would make the entry look as if it reached less |
+| `programs` | Plain program names, no path | Left out |
+| `platforms` | `<os>-<arch>` keys, as `platform()` makes them | An empty list, so no build here |
+
+A renderer or a plugin with no `sandbox` is `Tier::Unknown` and lists with the unconfined
+ones. A workspace and an object have no tier.
+
 ## Where it's kept
 
 Under the data folder's `catalog/`:
@@ -66,6 +96,45 @@ the one in use (`updates_in`).
 The index read last is also kept in memory with the origin it came from (`keep` and
 `listed`), read at startup off the main thread (`prime`) and on every refresh. The lines
 that name a required package read only that, so a line drawn every frame never fetches.
+
+## How an entry runs, and what the Catalog lists first
+
+The tier is the catalog's word for how a package runs. The enable card, built from the
+package's own manifest once it's installed, is what's true, and only its Switch On
+approves. The card in the Catalog says so once, under its banner: "Its own card says
+what it gets on this computer before you switch it on."
+
+An entry that runs code is held back on its tab when its tier isn't sandboxed, when it's
+`Unknown`, or when this system can't sandbox at all (`support`), since there everything
+runs with the user's permissions (`loose`, `rox/src/catalog_window.rs`). Workspaces,
+objects and the Updates tab hold nothing back.
+
+| Where | What it does |
+|---|---|
+| Renderers, Plugins | Sandboxed entries first, then the held-back ones when the filter is on, then entries with no build here. A line above the list counts the held-back ones with Show, off at every open (`view`) |
+| A search | Held-back matches are counted on that line: "2 more match, and they run with your permissions" |
+| A link or Find in Catalog | The entry it names lists and opens whatever the filter says, with its tier on the card |
+| The Catalog's Needs row | Names the tier beside Install when the need isn't sandboxed |
+| Updates | Every update for something installed. One for a package that runs code is held against the installed one's tier (`installed_tier`): its manifest's asks, or the tier its approval recorded when its file is gone. The install record holds no tier. What it reaches that the installed one doesn't is listed under "This update asks for more than the version you have", and the row says "Asks for more". When nothing on this computer says, the card says rox can't tell |
+
+A row and the card word a tier as the enable card's banner does, with its icon and tone:
+
+| Tier | Row | Card's banner |
+|---|---|---|
+| Sandboxed | Sandboxed | Sandboxed: it can't read your files or use the network. |
+| Sandboxed, asking | Sandboxed, uses the network (or reads your folders) | Sandboxed: it can't read your files or use the network, except for what it asks for below. Then each ask as the card words it, hosts folded after three with the count kept |
+| Unconfined | Runs with your permissions | Not sandboxed: it runs with your permissions... |
+| Unknown | Doesn't say whether it's sandboxed | The catalog doesn't say whether it runs in the sandbox... |
+| Any, on a system rox can't sandbox | Runs with your permissions here | Not sandboxed, then the card's own reason for this system |
+
+A program the entry names is looked up on the search path a package gets
+(`find_program`), found or not, and nothing is run. An entry whose `platforms` don't
+hold this computer's key reads "No build for this computer" on its row, lists after the
+rest with a count under the list, and its Install is off with the builds it has named.
+
+The source shows as text with Copy beside it, and its `source_url` as a link labelled
+with its host. rox holds no table of forges: the index builds the URL, and rox only
+checks it.
 
 ## What a look needs
 
@@ -171,7 +240,7 @@ checking nor installing runs a file the package ships.
 |---|---|
 | `rox-net/src/sources/catalog.rs` | The wire: `Origin`, `Origin::user`, `Kind`, the index and the record |
 | `rox/src/catalog.rs` | The client: the origin in use, the saved index, the record of installs, the install |
-| `rox/src/catalog_window.rs` | The window: tabs by kind, the card, the Needs row |
+| `rox/src/catalog_window.rs` | The window: tabs by kind, the filter, the card, the Needs row |
 | `rox/src/needs.rs` | A required id's words and what it offers |
 | `rox/src/settings/window/application_page.rs` | The Catalog Address field |
 | `rox/src/check.rs` | `rox --check` and `rox --check-catalog` |

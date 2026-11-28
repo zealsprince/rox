@@ -5311,6 +5311,51 @@ catalog-downloading-from = { $done } of { $total } from { $host }
 catalog-install-failed-from = Couldn't install from { $host }: { $reason }
 catalog-installed-from-file = Installed from a file
 catalog-why-not-a-package = the download isn't a package rox can read
+catalog-tier-sandboxed = Sandboxed
+catalog-tier-network = Sandboxed, uses the network
+catalog-tier-folders = Sandboxed, reads your folders
+catalog-tier-network-folders = Sandboxed, uses the network and your folders
+catalog-tier-unconfined = Runs with your permissions
+catalog-tier-unknown = Doesn't say whether it's sandboxed
+catalog-tier-here = Runs with your permissions here
+catalog-runs = How it runs, as this catalog lists it
+catalog-runs-card = Its own card says what it gets on this computer before you switch it on.
+catalog-runs-unknown = The catalog doesn't say whether it runs in the sandbox, so rox lists it with the ones that run with your permissions.
+catalog-hosts = { $count ->
+    [one] The host it names: { $hosts }
+   *[other] The { $count } hosts it names: { $hosts }
+}
+catalog-hosts-more = { $hosts } and { $more } more
+catalog-loose-count = { $count ->
+    [one] One here runs with your permissions
+   *[other] { $count } here run with your permissions
+}
+catalog-loose-held = { $count ->
+    [one] One more matches, and it runs with your permissions
+   *[other] { $count } more match, and they run with your permissions
+}
+catalog-loose-shown = { $count ->
+    [one] Showing the one that runs with your permissions
+   *[other] Showing the { $count } that run with your permissions
+}
+catalog-loose-show = Show
+catalog-loose-hide = Hide
+catalog-loose-only = Everything on this tab runs with your permissions
+catalog-none-sandboxed = Nothing sandboxed matches "{ $text }"
+catalog-no-sandbox-here = rox has no sandbox on this system, so these all run with your permissions here.
+catalog-source = Source
+catalog-no-build = No build for this computer
+catalog-no-build-why = There's no build of it for this computer, { $platform }. It has builds for { $platforms }.
+catalog-no-build-none = There's no build of it for this computer, { $platform }.
+catalog-no-build-count = { $count ->
+    [one] One doesn't have a build for this computer
+   *[other] { $count } don't have a build for this computer
+}
+catalog-update-wider-mark = Asks for more
+catalog-update-wider = This update asks for more than the version you have:
+catalog-wider-hosts = More hosts than the version you have
+catalog-update-changed = This update changes how it runs, and reaches nothing new. The version you have: { $was }
+catalog-update-uncompared = rox can't tell how the version you have runs, so it can't say what this update changes. Its card will.
 need-missing = { $name } ({ $kind }) isn't installed
 need-unlisted = { $id } isn't installed, and the catalog doesn't list it
 need-unknown = { $id } isn't installed

@@ -8,6 +8,10 @@
 //! [`Origin::resolve`] puts under the origin, and anything else costs the
 //! entry that carried it. A package id is a plain slug before it reaches a
 //! URL, a file name or a log line.
+//!
+//! What an entry says about how it runs ([`Tier`]) is the catalog's claim,
+//! shown as that. The enable card, built from the package's own manifest,
+//! is what decides, and nothing here approves anything.
 
 use std::io::Read;
 use std::sync::OnceLock;
@@ -81,16 +85,7 @@ impl Origin {
             None => (authority, None),
         };
 
-        let plain_host = !host.is_empty()
-            && !host.starts_with(['.', '-'])
-            && !host.ends_with(['.', '-'])
-            && host
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
-        let plain_port = port.is_none_or(|port| {
-            (1..=5).contains(&port.len()) && port.bytes().all(|b| b.is_ascii_digit())
-        });
-        if !plain_host || !plain_port {
+        if !plain_host(host) || !plain_port(port) {
             return Err(refused());
         }
 
@@ -128,6 +123,62 @@ fn loopback(text: &str) -> Option<&str> {
 #[cfg(not(any(test, debug_assertions)))]
 fn loopback(_: &str) -> Option<&str> {
     None
+}
+
+/// An ASCII host of letters, digits, dots and hyphens that doesn't start or
+/// end with a dot or a hyphen: no IP literal in brackets, no credentials,
+/// nothing a lookalike character could hide in.
+pub fn plain_host(host: &str) -> bool {
+    (1..=HOST_MAX).contains(&host.len())
+        && !host.starts_with(['.', '-'])
+        && !host.ends_with(['.', '-'])
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+}
+
+fn plain_port(port: Option<&str>) -> bool {
+    port.is_none_or(|port| {
+        (1..=5).contains(&port.len()) && port.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
+const HOST_MAX: usize = 253;
+
+/// A link a catalog gives for people to follow, a homepage or a source
+/// repository, labelled with the host it goes to so where a click lands is
+/// never text the catalog chose.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Link {
+    pub url: String,
+    pub host: String,
+}
+
+pub const LINK_MAX: usize = 300;
+
+/// Only an `https://` link opens, to a plain ASCII host with an optional
+/// port. Refused: any other scheme, credentials before the host, an IP
+/// literal in brackets, a non-ASCII host, and a space, a control character
+/// or anything non-ASCII anywhere in the link.
+pub fn link(text: &str) -> Option<Link> {
+    if text.len() > LINK_MAX || !text.bytes().all(|b| b.is_ascii_graphic()) {
+        return None;
+    }
+
+    let rest = text.strip_prefix("https://")?;
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    if !plain_host(host) || !plain_port(port) {
+        return None;
+    }
+
+    Some(Link {
+        url: text.to_string(),
+        host: host.to_ascii_lowercase(),
+    })
 }
 
 /// `[a-z0-9-]`, 1 to 64 characters, starting with a letter or digit. Safe as
@@ -175,8 +226,9 @@ pub struct Index {
     pub version: u32,
     pub generated: String,
     pub packages: Vec<Summary>,
-    /// Why each refused entry was refused, for the log. Ids are only named
-    /// when they're slugs.
+    /// Why each refused entry, or field of an entry, was refused, for the
+    /// log and for `rox --check-catalog`. Ids are only named when they're
+    /// slugs.
     #[serde(skip)]
     pub dropped: Vec<String>,
 }
@@ -201,6 +253,136 @@ pub struct Summary {
     #[serde(default)]
     pub preview: Option<String>,
     pub latest: Latest,
+    /// The fields below are read from the entry after the rest, by
+    /// [`extras`], so one that doesn't read costs only itself.
+    ///
+    /// For a renderer or a plugin, how it runs as the index lists it. None
+    /// for a workspace or an object, which run nothing of their own.
+    #[serde(skip_deserializing)]
+    pub tier: Option<Tier>,
+    /// Programs it needs installed, as plain file names.
+    #[serde(skip_deserializing)]
+    pub programs: Vec<String>,
+    /// The platform keys a native package has builds for. None for a
+    /// package that names none, which runs wherever its interpreter does.
+    #[serde(skip_deserializing)]
+    pub platforms: Option<Vec<String>>,
+    /// `<forge>:<owner>/<repo>`, shown as text. Empty when the index gives
+    /// none or one of another shape.
+    #[serde(skip_deserializing)]
+    pub source: String,
+    #[serde(skip_deserializing)]
+    pub source_url: Option<Link>,
+}
+
+/// How a package that runs code runs, as the index says. That's the
+/// catalog's word for it. What the package gets on this computer is its
+/// own enable card's, built from its manifest when it's installed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Tier {
+    /// In rox's sandbox, asking for nothing past it.
+    Sandboxed,
+    /// In rox's sandbox, with what it asks for past it.
+    Asks(Asks),
+    /// With the user's permissions.
+    Unconfined,
+    /// The index says nothing, or nothing this build reads. Listed with the
+    /// unconfined ones: a catalog that says nothing gets no benefit of the
+    /// doubt.
+    Unknown,
+}
+
+impl Tier {
+    pub fn sandboxed(&self) -> bool {
+        matches!(self, Tier::Sandboxed | Tier::Asks(_))
+    }
+
+    pub fn asks(&self) -> Option<&Asks> {
+        match self {
+            Tier::Asks(asks) => Some(asks),
+            _ => None,
+        }
+    }
+}
+
+/// What a sandboxed package asks for past the sandbox.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Asks {
+    pub network: bool,
+    /// The hosts it says it reaches, when the index lists them. Empty with
+    /// `network` means any host.
+    pub hosts: Vec<String>,
+    /// The folders it reads, by the manifest's names for them.
+    pub read: Vec<String>,
+}
+
+impl Asks {
+    fn any(&self) -> bool {
+        self.network || !self.hosts.is_empty() || !self.read.is_empty()
+    }
+}
+
+/// What one listing of a package reaches that another didn't.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Wider {
+    /// It leaves the sandbox.
+    Unconfined,
+    Network,
+    /// It had the network for named hosts and now names more, or any.
+    Hosts,
+    Read(String),
+}
+
+/// How `after` differs from `before`. None when either is
+/// [`Tier::Unknown`], which can't be compared. An empty list for a change
+/// that reaches nothing new, as one into the sandbox does.
+pub fn wider(before: &Tier, after: &Tier) -> Option<Vec<Wider>> {
+    if matches!(before, Tier::Unknown) || matches!(after, Tier::Unknown) {
+        return None;
+    }
+
+    let asks = |tier: &Tier| tier.asks().cloned().unwrap_or_default();
+
+    // Outside the sandbox it already reaches everything, so nothing after
+    // reaches more. The caller tells a change from none by comparing.
+    let (before_asks, after_asks) = match (before.sandboxed(), after.sandboxed()) {
+        (true, false) => return Some(vec![Wider::Unconfined]),
+        (false, _) => return Some(Vec::new()),
+        (true, true) => (asks(before), asks(after)),
+    };
+
+    let mut wider = Vec::new();
+    if after_asks.network && !before_asks.network {
+        wider.push(Wider::Network);
+    } else if after_asks.network && !before_asks.hosts.is_empty() {
+        let more = after_asks.hosts.is_empty()
+            || after_asks
+                .hosts
+                .iter()
+                .any(|host| !before_asks.hosts.contains(host));
+        if more {
+            wider.push(Wider::Hosts);
+        }
+    }
+
+    wider.extend(
+        after_asks
+            .read
+            .iter()
+            .filter(|folder| !before_asks.read.contains(folder))
+            .map(|folder| Wider::Read(folder.clone())),
+    );
+
+    Some(wider)
+}
+
+/// Whether the package has a build for the platform key `here`. One that
+/// names no platforms runs anywhere its interpreter does.
+pub fn builds_for(summary: &Summary, here: &str) -> bool {
+    summary
+        .platforms
+        .as_ref()
+        .is_none_or(|platforms| platforms.iter().any(|key| key == here))
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -285,7 +467,7 @@ pub fn parse_index(text: &str) -> Result<Index, String> {
     };
 
     for (n, entry) in raw.packages.into_iter().enumerate() {
-        let summary = match serde_json::from_value::<Summary>(entry) {
+        let mut summary = match Summary::deserialize(&entry) {
             Ok(summary) => summary,
             Err(e) => {
                 index.dropped.push(format!("entry {n}: {e}"));
@@ -304,6 +486,14 @@ pub fn parse_index(text: &str) -> Result<Index, String> {
                 .push(format!("entry {n}: {} is listed twice", summary.id));
             continue;
         }
+
+        let mut notes = Vec::new();
+        extras(&entry, &mut summary, &mut notes);
+        index.dropped.extend(
+            notes
+                .into_iter()
+                .map(|note| format!("entry {n}: {}'s {note}", summary.id)),
+        );
 
         index.packages.push(summary);
     }
@@ -339,6 +529,177 @@ fn check_summary(summary: &Summary) -> Result<(), String> {
         &summary.latest.sha256,
     )
     .map_err(|reason| format!("{id}: {reason}"))
+}
+
+const SOURCE_MAX: usize = 200;
+const PROGRAM_MAX: usize = 64;
+const PROGRAMS_MAX: usize = 32;
+const HOSTS_MAX: usize = 64;
+const PLATFORMS_MAX: usize = 16;
+
+/// The fields that say how a package runs, where it comes from and where it
+/// has builds. Each is read on its own: one that doesn't read is left out
+/// with a note, never guessed at, and the entry still lists. A tier that
+/// doesn't read is [`Tier::Unknown`], which lists with the unconfined ones.
+fn extras(entry: &Value, summary: &mut Summary, notes: &mut Vec<String>) {
+    match entry.get("source") {
+        None => {}
+        Some(Value::String(source)) if is_source(source) => summary.source = source.clone(),
+        Some(_) => notes.push("source isn't <forge>:<owner>/<repo>".into()),
+    }
+
+    match entry.get("source_url") {
+        None => {}
+        Some(Value::String(url)) if link(url).is_some() => summary.source_url = link(url),
+        Some(_) => notes.push("source_url isn't an https link to a plain host".into()),
+    }
+
+    if !matches!(summary.kind, Kind::Renderer | Kind::Plugin) {
+        return;
+    }
+
+    summary.tier = Some(tier(entry, notes));
+
+    if let Some(listed) = entry.get("programs") {
+        summary.programs = names(listed, PROGRAMS_MAX, is_program).unwrap_or_else(|| {
+            notes.push("programs aren't a list of plain program names".into());
+            Vec::new()
+        });
+    }
+
+    if let Some(listed) = entry.get("platforms") {
+        // Without a readable list there's no saying it runs here, so it's
+        // shown as having no build for this computer rather than offered.
+        summary.platforms = Some(
+            names(listed, PLATFORMS_MAX, is_platform).unwrap_or_else(|| {
+                notes.push("platforms aren't a list of platform keys".into());
+                Vec::new()
+            }),
+        );
+    }
+}
+
+fn tier(entry: &Value, notes: &mut Vec<String>) -> Tier {
+    let said = match entry.get("sandbox") {
+        None => return Tier::Unknown,
+        Some(said) => said.as_str(),
+    };
+
+    match said {
+        Some("unconfined") => Tier::Unconfined,
+        Some("sandboxed") => match entry.get("asks").map(asks) {
+            None => Tier::Sandboxed,
+            Some(Some(asks)) if asks.any() => Tier::Asks(asks),
+            Some(Some(_)) => Tier::Sandboxed,
+            Some(None) => {
+                notes.push("asks don't read, so how it runs isn't known".into());
+                Tier::Unknown
+            }
+        },
+        _ => {
+            notes.push("sandbox isn't sandboxed or unconfined".into());
+            Tier::Unknown
+        }
+    }
+}
+
+/// None for anything that doesn't read whole: a host or a folder dropped
+/// would make the entry look as if it reached less than it says.
+fn asks(value: &Value) -> Option<Asks> {
+    let object = value.as_object()?;
+
+    let network = match object.get("network") {
+        None => false,
+        Some(network) => network.as_bool()?,
+    };
+    let hosts = match object.get("hosts") {
+        None => Vec::new(),
+        Some(hosts) => names(hosts, HOSTS_MAX, plain_host)?,
+    };
+    let read = match object.get("read") {
+        None => Vec::new(),
+        Some(read) => names(read, ID_MAX, is_slug)?,
+    };
+
+    // Hosts are where it reaches the network, so they mean nothing without it.
+    if !network && !hosts.is_empty() {
+        return None;
+    }
+
+    Some(Asks {
+        network,
+        hosts: hosts
+            .into_iter()
+            .map(|host| host.to_ascii_lowercase())
+            .collect(),
+        read,
+    })
+}
+
+/// A list of strings that each pass `plain`, at most `max` of them, once
+/// each in their order. None when any doesn't.
+fn names(value: &Value, max: usize, plain: impl Fn(&str) -> bool) -> Option<Vec<String>> {
+    let listed = value.as_array()?;
+    if listed.len() > max {
+        return None;
+    }
+
+    let mut names: Vec<String> = Vec::new();
+    for name in listed {
+        let name = name.as_str().filter(|name| plain(name))?;
+        if !names.iter().any(|kept| kept == name) {
+            names.push(name.to_string());
+        }
+    }
+
+    Some(names)
+}
+
+/// `<forge>:<owner>/<repo>`: a slug for the forge, and an owner and a
+/// repository of letters, digits, dots, hyphens and underscores.
+fn is_source(source: &str) -> bool {
+    let part = |text: &str| {
+        !text.is_empty()
+            && text != "."
+            && text != ".."
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    };
+
+    let Some((forge, path)) = source.split_once(':') else {
+        return false;
+    };
+    let Some((owner, repo)) = path.split_once('/') else {
+        return false;
+    };
+
+    source.len() <= SOURCE_MAX && is_slug(forge) && part(owner) && part(repo)
+}
+
+/// A program is looked up by name on the search path, so a path or
+/// anything that could climb out of a folder is refused.
+fn is_program(name: &str) -> bool {
+    (1..=PROGRAM_MAX).contains(&name.len())
+        && !name.starts_with(['.', '-'])
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
+}
+
+/// `<os>-<arch>`, Rust's own names for both, as rox looks a build up.
+fn is_platform(key: &str) -> bool {
+    let part = |text: &str| {
+        !text.is_empty()
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    };
+
+    key.len() <= ID_MAX
+        && key
+            .split_once('-')
+            .is_some_and(|(os, arch)| part(os) && part(arch))
 }
 
 fn check_file(file: &str, bytes: u64, sha256: &str) -> Result<(), String> {
@@ -856,6 +1217,234 @@ mod tests {
         assert!(matches!(e, Failure::Redirected(_)), "{e}");
 
         assert!(format!("{:?}", agent()).contains("redirects: 0"));
+    }
+
+    fn one(entry: Value) -> (Summary, Vec<String>) {
+        let read = parse_index(&index(vec![entry])).unwrap();
+        (read.packages[0].clone(), read.dropped)
+    }
+
+    fn with(mut entry: Value, fields: Value) -> Value {
+        for (key, field) in fields.as_object().unwrap() {
+            entry[key] = field.clone();
+        }
+        entry
+    }
+
+    #[test]
+    fn a_tier_reads_from_sandbox_and_asks() {
+        let plugin = || entry("tones", "plugin", "files/tones.roxp");
+
+        let (read, dropped) = one(with(
+            plugin(),
+            serde_json::json!({ "sandbox": "sandboxed" }),
+        ));
+        assert_eq!(read.tier, Some(Tier::Sandboxed));
+        assert!(dropped.is_empty(), "{dropped:?}");
+
+        let (read, dropped) = one(with(
+            plugin(),
+            serde_json::json!({
+                "sandbox": "sandboxed",
+                "asks": { "network": true, "hosts": ["API.example.org"], "read": ["music", "music"] },
+            }),
+        ));
+        assert_eq!(
+            read.tier,
+            Some(Tier::Asks(Asks {
+                network: true,
+                hosts: vec!["api.example.org".into()],
+                read: vec!["music".into()],
+            }))
+        );
+        assert!(dropped.is_empty(), "{dropped:?}");
+
+        // An empty asks is no ask.
+        let (read, _) = one(with(
+            plugin(),
+            serde_json::json!({ "sandbox": "sandboxed", "asks": {} }),
+        ));
+        assert_eq!(read.tier, Some(Tier::Sandboxed));
+
+        let (read, _) = one(with(
+            plugin(),
+            serde_json::json!({ "sandbox": "unconfined" }),
+        ));
+        assert_eq!(read.tier, Some(Tier::Unconfined));
+    }
+
+    #[test]
+    fn a_tier_that_says_nothing_or_doesnt_read_is_unknown() {
+        let renderer = || entry("bars", "renderer", "files/bars.roxp");
+
+        // Nothing said is no claim, and no complaint either.
+        let (read, dropped) = one(renderer());
+        assert_eq!(read.tier, Some(Tier::Unknown));
+        assert!(dropped.is_empty(), "{dropped:?}");
+
+        for fields in [
+            serde_json::json!({ "sandbox": "sandboxed network" }),
+            serde_json::json!({ "sandbox": true }),
+            serde_json::json!({ "sandbox": "sandboxed", "asks": "network" }),
+            serde_json::json!({ "sandbox": "sandboxed", "asks": { "network": "yes" } }),
+            serde_json::json!({ "sandbox": "sandboxed", "asks": { "network": true, "hosts": ["a b"] } }),
+            serde_json::json!({ "sandbox": "sandboxed", "asks": { "network": true, "hosts": ["https://x.org"] } }),
+            serde_json::json!({ "sandbox": "sandboxed", "asks": { "hosts": ["x.org"] } }),
+            serde_json::json!({ "sandbox": "sandboxed", "asks": { "read": ["../home"] } }),
+        ] {
+            let (read, dropped) = one(with(renderer(), fields.clone()));
+            assert_eq!(read.tier, Some(Tier::Unknown), "{fields}");
+            assert_eq!(dropped.len(), 1, "{fields}: {dropped:?}");
+            assert!(dropped[0].starts_with("entry 0: bars's "), "{dropped:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_package_that_runs_code_has_a_tier() {
+        let (read, _) = one(with(
+            entry("aurora", "workspace", "files/aurora.roxw"),
+            serde_json::json!({ "sandbox": "unconfined", "programs": ["ffmpeg"], "platforms": ["linux-x86_64"] }),
+        ));
+        assert_eq!(read.tier, None);
+        assert!(read.programs.is_empty() && read.platforms.is_none());
+    }
+
+    #[test]
+    fn programs_and_platforms_are_plain_names() {
+        let plugin = || entry("tones", "plugin", "files/tones.roxp");
+
+        let (read, dropped) = one(with(
+            plugin(),
+            serde_json::json!({ "programs": ["ffmpeg", "yt-dlp", "g++"], "platforms": ["linux-x86_64", "macos-aarch64"] }),
+        ));
+        assert_eq!(read.programs, vec!["ffmpeg", "yt-dlp", "g++"]);
+        assert_eq!(
+            read.platforms,
+            Some(vec!["linux-x86_64".into(), "macos-aarch64".into()])
+        );
+        assert!(dropped.is_empty(), "{dropped:?}");
+        assert!(builds_for(&read, "linux-x86_64"));
+        assert!(!builds_for(&read, "windows-x86_64"));
+
+        // A path isn't a program name, and a list that doesn't read is
+        // no build anywhere rather than a build everywhere.
+        let (read, dropped) = one(with(
+            plugin(),
+            serde_json::json!({ "programs": ["/bin/sh"], "platforms": ["Linux x86"] }),
+        ));
+        assert!(read.programs.is_empty());
+        assert_eq!(read.platforms, Some(Vec::new()));
+        assert!(!builds_for(&read, "linux-x86_64"));
+        assert_eq!(dropped.len(), 2, "{dropped:?}");
+
+        // A script package names none and runs anywhere.
+        let (read, _) = one(plugin());
+        assert!(builds_for(&read, "windows-aarch64"));
+    }
+
+    #[test]
+    fn a_source_is_text_and_its_url_a_checked_link() {
+        let (read, dropped) = one(with(
+            entry("tones", "plugin", "files/tones.roxp"),
+            serde_json::json!({
+                "source": "forge:some-one/tones.rox",
+                "source_url": "https://forge.example/some-one/tones.rox",
+            }),
+        ));
+        assert_eq!(read.source, "forge:some-one/tones.rox");
+        assert_eq!(read.source_url.unwrap().host, "forge.example");
+        assert!(dropped.is_empty(), "{dropped:?}");
+
+        for (source, url) in [
+            ("forge:owner", "http://forge.example/x"),
+            ("Forge:o/r", "https://user@forge.example/x"),
+            ("forge:o/r/extra", "javascript:alert(1)"),
+            ("forge:../r", "https://[::1]/x"),
+        ] {
+            let (read, dropped) = one(with(
+                entry("aurora", "workspace", "files/aurora.roxw"),
+                serde_json::json!({ "source": source, "source_url": url }),
+            ));
+            assert_eq!(read.source, "", "{source}");
+            assert_eq!(read.source_url, None, "{url}");
+            assert_eq!(dropped.len(), 2, "{dropped:?}");
+        }
+    }
+
+    #[test]
+    fn a_link_opens_only_as_https_to_a_plain_host() {
+        assert_eq!(
+            link("https://example.org/aurora?x=1"),
+            Some(Link {
+                url: "https://example.org/aurora?x=1".into(),
+                host: "example.org".into(),
+            })
+        );
+        assert_eq!(
+            link("https://Example.org:8443").map(|h| h.host),
+            Some("example.org".into())
+        );
+
+        for refused in [
+            "",
+            "http://example.org",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "HTTPS://example.org",
+            "https://",
+            "https://user:pw@example.org",
+            "https://good.example@evil.example",
+            "https://[::1]/",
+            "https://exämple.org",
+            "https://example.org/a b",
+            "https://example.org:port",
+            "https://.example.org",
+            "https://example.org\u{202E}/",
+            &format!("https://example.org/{}", "a".repeat(400)),
+        ] {
+            assert_eq!(link(refused), None, "{refused:?}");
+        }
+    }
+
+    #[test]
+    fn a_change_of_tier_says_what_it_reaches_that_it_didnt() {
+        let asks = |network: bool, hosts: &[&str], read: &[&str]| {
+            Tier::Asks(Asks {
+                network,
+                hosts: hosts.iter().map(|h| h.to_string()).collect(),
+                read: read.iter().map(|r| r.to_string()).collect(),
+            })
+        };
+
+        assert_eq!(wider(&Tier::Sandboxed, &Tier::Sandboxed), Some(vec![]));
+        assert_eq!(
+            wider(&Tier::Sandboxed, &Tier::Unconfined),
+            Some(vec![Wider::Unconfined])
+        );
+        assert_eq!(
+            wider(&Tier::Sandboxed, &asks(true, &[], &["music"])),
+            Some(vec![Wider::Network, Wider::Read("music".into())])
+        );
+        assert_eq!(
+            wider(&asks(true, &["a.org"], &[]), &asks(true, &[], &[])),
+            Some(vec![Wider::Hosts])
+        );
+        assert_eq!(
+            wider(
+                &asks(true, &["a.org"], &[]),
+                &asks(true, &["a.org", "b.org"], &[])
+            ),
+            Some(vec![Wider::Hosts])
+        );
+        assert_eq!(
+            wider(&asks(true, &[], &[]), &asks(true, &["a.org"], &[])),
+            Some(vec![])
+        );
+
+        // Into the sandbox reaches nothing new; unknown can't be compared.
+        assert_eq!(wider(&Tier::Unconfined, &Tier::Sandboxed), Some(vec![]));
+        assert_eq!(wider(&Tier::Unknown, &Tier::Sandboxed), None);
+        assert_eq!(wider(&Tier::Sandboxed, &Tier::Unknown), None);
     }
 
     #[test]

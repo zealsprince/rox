@@ -5040,6 +5040,46 @@ catalog-downloading-from = 从 { $host } 下载 { $done } / { $total }
 catalog-install-failed-from = 无法从 { $host } 安装：{ $reason }
 catalog-installed-from-file = 已从文件安装
 catalog-why-not-a-package = 下载的内容不是 rox 能读取的包
+catalog-tier-sandboxed = 在沙盒中
+catalog-tier-network = 在沙盒中，使用网络
+catalog-tier-folders = 在沙盒中，读取你的文件夹
+catalog-tier-network-folders = 在沙盒中，使用网络和你的文件夹
+catalog-tier-unconfined = 以你的权限运行
+catalog-tier-unknown = 没说明是否在沙盒中
+catalog-tier-here = 在这里以你的权限运行
+catalog-runs = 这个目录所列的运行方式
+catalog-runs-card = 在你打开它之前，它自己的卡片会说明它在这台电脑上能得到什么。
+catalog-runs-unknown = 目录没有说明它是否在沙盒中运行，所以 rox 把它和以你的权限运行的放在一起。
+catalog-hosts = { $count ->
+   *[other] 它列出的 { $count } 个主机：{ $hosts }
+}
+catalog-hosts-more = { $hosts }，另有 { $more } 个
+catalog-loose-count = { $count ->
+   *[other] 这里有 { $count } 个以你的权限运行
+}
+catalog-loose-held = { $count ->
+   *[other] 还有 { $count } 个匹配，它们以你的权限运行
+}
+catalog-loose-shown = { $count ->
+   *[other] 正在显示以你的权限运行的 { $count } 个
+}
+catalog-loose-show = 显示
+catalog-loose-hide = 隐藏
+catalog-loose-only = 这个标签页里的都以你的权限运行
+catalog-none-sandboxed = 没有在沙盒中的内容与“{ $text }”匹配
+catalog-no-sandbox-here = rox 在这个系统上没有沙盒，所以这些在这里都以你的权限运行。
+catalog-source = 来源
+catalog-no-build = 没有适用于这台电脑的版本
+catalog-no-build-why = 没有适用于这台电脑（{ $platform }）的版本。现有版本适用于 { $platforms }。
+catalog-no-build-none = 没有适用于这台电脑（{ $platform }）的版本。
+catalog-no-build-count = { $count ->
+   *[other] 有 { $count } 个没有适用于这台电脑的版本
+}
+catalog-update-wider-mark = 要求更多
+catalog-update-wider = 这个更新比你现有的版本要求更多：
+catalog-wider-hosts = 比你现有的版本更多的主机
+catalog-update-changed = 这个更新改变了它的运行方式，但没有触及新的内容。你现有的版本：{ $was }
+catalog-update-uncompared = rox 无法判断你现有的版本如何运行，所以说不出这个更新改变了什么。它的卡片会说明。
 need-missing = { $name }（{ $kind }）未安装
 need-unlisted = { $id } 未安装，目录中也没有它
 need-unknown = { $id } 未安装

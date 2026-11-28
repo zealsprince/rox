@@ -5288,6 +5288,51 @@ catalog-downloading-from = { $done } de { $total } desde { $host }
 catalog-install-failed-from = No se pudo instalar desde { $host }: { $reason }
 catalog-installed-from-file = Instalado desde un archivo
 catalog-why-not-a-package = la descarga no es un paquete que rox pueda leer
+catalog-tier-sandboxed = Aislado
+catalog-tier-network = Aislado, usa la red
+catalog-tier-folders = Aislado, lee tus carpetas
+catalog-tier-network-folders = Aislado, usa la red y tus carpetas
+catalog-tier-unconfined = Se ejecuta con tus permisos
+catalog-tier-unknown = No dice si está aislado
+catalog-tier-here = Aquí se ejecuta con tus permisos
+catalog-runs = Cómo se ejecuta, según este catálogo
+catalog-runs-card = Su propia tarjeta dice lo que obtiene en este equipo antes de que lo actives.
+catalog-runs-unknown = El catálogo no dice si se ejecuta en el entorno aislado, así que rox lo muestra con los que se ejecutan con tus permisos.
+catalog-hosts = { $count ->
+    [one] El host que nombra: { $hosts }
+   *[other] Los { $count } hosts que nombra: { $hosts }
+}
+catalog-hosts-more = { $hosts } y { $more } más
+catalog-loose-count = { $count ->
+    [one] Uno de aquí se ejecuta con tus permisos
+   *[other] { $count } de aquí se ejecutan con tus permisos
+}
+catalog-loose-held = { $count ->
+    [one] Coincide uno más, y se ejecuta con tus permisos
+   *[other] Coinciden { $count } más, y se ejecutan con tus permisos
+}
+catalog-loose-shown = { $count ->
+    [one] Se muestra el que se ejecuta con tus permisos
+   *[other] Se muestran los { $count } que se ejecutan con tus permisos
+}
+catalog-loose-show = Mostrar
+catalog-loose-hide = Ocultar
+catalog-loose-only = Todo en esta pestaña se ejecuta con tus permisos
+catalog-none-sandboxed = Nada aislado coincide con "{ $text }"
+catalog-no-sandbox-here = rox no tiene entorno aislado en este sistema, así que aquí todos se ejecutan con tus permisos.
+catalog-source = Origen
+catalog-no-build = Sin versión para este equipo
+catalog-no-build-why = No hay una versión para este equipo, { $platform }. Hay versiones para { $platforms }.
+catalog-no-build-none = No hay una versión para este equipo, { $platform }.
+catalog-no-build-count = { $count ->
+    [one] Uno no tiene versión para este equipo
+   *[other] { $count } no tienen versión para este equipo
+}
+catalog-update-wider-mark = Pide más
+catalog-update-wider = Esta actualización pide más que la versión que tienes:
+catalog-wider-hosts = Más hosts que la versión que tienes
+catalog-update-changed = Esta actualización cambia cómo se ejecuta, y no llega a nada nuevo. La versión que tienes: { $was }
+catalog-update-uncompared = rox no sabe cómo se ejecuta la versión que tienes, así que no puede decir qué cambia esta actualización. Su tarjeta lo dirá.
 need-missing = { $name } ({ $kind }) no está instalado
 need-unlisted = { $id } no está instalado y el catálogo no lo incluye
 need-unknown = { $id } no está instalado

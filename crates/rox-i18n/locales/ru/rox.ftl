@@ -5264,6 +5264,61 @@ catalog-downloading-from = { $done } из { $total } с { $host }
 catalog-install-failed-from = Не удалось установить с { $host }: { $reason }
 catalog-installed-from-file = Установлено из файла
 catalog-why-not-a-package = загруженный файл не является пакетом, который rox может прочитать
+catalog-tier-sandboxed = В песочнице
+catalog-tier-network = В песочнице, пользуется сетью
+catalog-tier-folders = В песочнице, читает ваши папки
+catalog-tier-network-folders = В песочнице, пользуется сетью и вашими папками
+catalog-tier-unconfined = Работает с вашими правами
+catalog-tier-unknown = Не сообщает, в песочнице ли он
+catalog-tier-here = Здесь работает с вашими правами
+catalog-runs = Как он работает, по данным этого каталога
+catalog-runs-card = Его собственная карточка скажет, что он получит на этом компьютере, прежде чем вы его включите.
+catalog-runs-unknown = Каталог не сообщает, работает ли он в песочнице, поэтому rox показывает его вместе с теми, что работают с вашими правами.
+catalog-hosts = { $count ->
+    [one] Он называет { $count } хост: { $hosts }
+    [few] Он называет { $count } хоста: { $hosts }
+    [many] Он называет { $count } хостов: { $hosts }
+   *[other] Он называет { $count } хоста: { $hosts }
+}
+catalog-hosts-more = { $hosts } и ещё { $more }
+catalog-loose-count = { $count ->
+    [one] { $count } пакет здесь работает с вашими правами
+    [few] { $count } пакета здесь работают с вашими правами
+    [many] { $count } пакетов здесь работают с вашими правами
+   *[other] { $count } пакета здесь работают с вашими правами
+}
+catalog-loose-held = { $count ->
+    [one] Подходит ещё { $count }, и он работает с вашими правами
+    [few] Подходят ещё { $count }, и они работают с вашими правами
+    [many] Подходят ещё { $count }, и они работают с вашими правами
+   *[other] Подходят ещё { $count }, и они работают с вашими правами
+}
+catalog-loose-shown = { $count ->
+    [one] Показан { $count } пакет, который работает с вашими правами
+    [few] Показаны { $count } пакета, которые работают с вашими правами
+    [many] Показаны { $count } пакетов, которые работают с вашими правами
+   *[other] Показаны { $count } пакета, которые работают с вашими правами
+}
+catalog-loose-show = Показать
+catalog-loose-hide = Скрыть
+catalog-loose-only = Всё на этой вкладке работает с вашими правами
+catalog-none-sandboxed = Ничего в песочнице не найдено по запросу «{ $text }»
+catalog-no-sandbox-here = У rox нет песочницы на этой системе, поэтому здесь все они работают с вашими правами.
+catalog-source = Источник
+catalog-no-build = Нет сборки для этого компьютера
+catalog-no-build-why = Для этого компьютера, { $platform }, сборки нет. Есть сборки для { $platforms }.
+catalog-no-build-none = Для этого компьютера, { $platform }, сборки нет.
+catalog-no-build-count = { $count ->
+    [one] У { $count } пакета нет сборки для этого компьютера
+    [few] У { $count } пакетов нет сборки для этого компьютера
+    [many] У { $count } пакетов нет сборки для этого компьютера
+   *[other] У { $count } пакета нет сборки для этого компьютера
+}
+catalog-update-wider-mark = Просит больше
+catalog-update-wider = Это обновление просит больше, чем ваша версия:
+catalog-wider-hosts = Больше хостов, чем у вашей версии
+catalog-update-changed = Это обновление меняет то, как он работает, но не получает доступа ни к чему новому. Ваша версия: { $was }
+catalog-update-uncompared = rox не может определить, как работает ваша версия, поэтому не может сказать, что меняет это обновление. Это скажет его карточка.
 need-missing = { $name } ({ $kind }) не установлен
 need-unlisted = { $id } не установлен, и в каталоге его нет
 need-unknown = { $id } не установлен

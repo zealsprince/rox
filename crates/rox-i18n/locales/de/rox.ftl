@@ -5192,6 +5192,51 @@ catalog-downloading-from = { $done } von { $total } von { $host }
 catalog-install-failed-from = Installation von { $host } fehlgeschlagen: { $reason }
 catalog-installed-from-file = Aus einer Datei installiert
 catalog-why-not-a-package = der Download ist kein Paket, das rox lesen kann
+catalog-tier-sandboxed = In einer Sandbox
+catalog-tier-network = In einer Sandbox, nutzt das Netzwerk
+catalog-tier-folders = In einer Sandbox, liest deine Ordner
+catalog-tier-network-folders = In einer Sandbox, nutzt das Netzwerk und deine Ordner
+catalog-tier-unconfined = Läuft mit deinen Rechten
+catalog-tier-unknown = Sagt nicht, ob es in einer Sandbox läuft
+catalog-tier-here = Läuft hier mit deinen Rechten
+catalog-runs = Wie es läuft, laut diesem Katalog
+catalog-runs-card = Seine eigene Karte sagt, was es auf diesem Computer bekommt, bevor du es einschaltest.
+catalog-runs-unknown = Der Katalog sagt nicht, ob es in der Sandbox läuft, deshalb listet rox es bei denen, die mit deinen Rechten laufen.
+catalog-hosts = { $count ->
+    [one] Der Host, den es nennt: { $hosts }
+   *[other] Die { $count } Hosts, die es nennt: { $hosts }
+}
+catalog-hosts-more = { $hosts } und { $more } weitere
+catalog-loose-count = { $count ->
+    [one] Eines hier läuft mit deinen Rechten
+   *[other] { $count } hier laufen mit deinen Rechten
+}
+catalog-loose-held = { $count ->
+    [one] Eines passt noch, und es läuft mit deinen Rechten
+   *[other] { $count } weitere passen, und sie laufen mit deinen Rechten
+}
+catalog-loose-shown = { $count ->
+    [one] Das eine, das mit deinen Rechten läuft, wird gezeigt
+   *[other] Die { $count }, die mit deinen Rechten laufen, werden gezeigt
+}
+catalog-loose-show = Zeigen
+catalog-loose-hide = Ausblenden
+catalog-loose-only = Alles auf diesem Tab läuft mit deinen Rechten
+catalog-none-sandboxed = Nichts in einer Sandbox passt zu „{ $text }“
+catalog-no-sandbox-here = rox hat auf diesem System keine Sandbox, deshalb laufen diese hier alle mit deinen Rechten.
+catalog-source = Quelle
+catalog-no-build = Kein Build für diesen Computer
+catalog-no-build-why = Es gibt keinen Build davon für diesen Computer, { $platform }. Builds gibt es für { $platforms }.
+catalog-no-build-none = Es gibt keinen Build davon für diesen Computer, { $platform }.
+catalog-no-build-count = { $count ->
+    [one] Eines hat keinen Build für diesen Computer
+   *[other] { $count } haben keinen Build für diesen Computer
+}
+catalog-update-wider-mark = Will mehr
+catalog-update-wider = Dieses Update will mehr als die Version, die du hast:
+catalog-wider-hosts = Mehr Hosts als die Version, die du hast
+catalog-update-changed = Dieses Update ändert, wie es läuft, und erreicht nichts Neues. Die Version, die du hast: { $was }
+catalog-update-uncompared = rox kann nicht erkennen, wie die Version läuft, die du hast, und deshalb nicht sagen, was dieses Update ändert. Seine Karte sagt es.
 need-missing = { $name } ({ $kind }) ist nicht installiert
 need-unlisted = { $id } ist nicht installiert, und der Katalog führt es nicht
 need-unknown = { $id } ist nicht installiert

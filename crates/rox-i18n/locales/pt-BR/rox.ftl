@@ -5214,6 +5214,51 @@ catalog-downloading-from = { $done } de { $total } de { $host }
 catalog-install-failed-from = Não foi possível instalar de { $host }: { $reason }
 catalog-installed-from-file = Instalado a partir de um arquivo
 catalog-why-not-a-package = o download não é um pacote que o rox consiga ler
+catalog-tier-sandboxed = Numa sandbox
+catalog-tier-network = Numa sandbox, usa a rede
+catalog-tier-folders = Numa sandbox, lê as suas pastas
+catalog-tier-network-folders = Numa sandbox, usa a rede e as suas pastas
+catalog-tier-unconfined = Roda com as suas permissões
+catalog-tier-unknown = Não diz se está numa sandbox
+catalog-tier-here = Aqui roda com as suas permissões
+catalog-runs = Como roda, segundo este catálogo
+catalog-runs-card = O próprio cartão dele diz o que ele recebe neste computador antes de você ativá-lo.
+catalog-runs-unknown = O catálogo não diz se ele roda na sandbox, então o rox o lista junto com os que rodam com as suas permissões.
+catalog-hosts = { $count ->
+    [one] O host que ele cita: { $hosts }
+   *[other] Os { $count } hosts que ele cita: { $hosts }
+}
+catalog-hosts-more = { $hosts } e mais { $more }
+catalog-loose-count = { $count ->
+    [one] Um aqui roda com as suas permissões
+   *[other] { $count } aqui rodam com as suas permissões
+}
+catalog-loose-held = { $count ->
+    [one] Mais um corresponde, e ele roda com as suas permissões
+   *[other] Mais { $count } correspondem, e eles rodam com as suas permissões
+}
+catalog-loose-shown = { $count ->
+    [one] Mostrando o que roda com as suas permissões
+   *[other] Mostrando os { $count } que rodam com as suas permissões
+}
+catalog-loose-show = Mostrar
+catalog-loose-hide = Ocultar
+catalog-loose-only = Tudo nesta aba roda com as suas permissões
+catalog-none-sandboxed = Nada numa sandbox corresponde a "{ $text }"
+catalog-no-sandbox-here = O rox não tem sandbox neste sistema, então aqui todos rodam com as suas permissões.
+catalog-source = Origem
+catalog-no-build = Sem versão para este computador
+catalog-no-build-why = Não há uma versão dele para este computador, { $platform }. Há versões para { $platforms }.
+catalog-no-build-none = Não há uma versão dele para este computador, { $platform }.
+catalog-no-build-count = { $count ->
+    [one] Um não tem versão para este computador
+   *[other] { $count } não têm versão para este computador
+}
+catalog-update-wider-mark = Pede mais
+catalog-update-wider = Esta atualização pede mais que a versão que você tem:
+catalog-wider-hosts = Mais hosts que a versão que você tem
+catalog-update-changed = Esta atualização muda como ele roda, e não alcança nada novo. A versão que você tem: { $was }
+catalog-update-uncompared = O rox não sabe como roda a versão que você tem, então não pode dizer o que esta atualização muda. O cartão dele dirá.
 need-missing = { $name } ({ $kind }) não está instalado
 need-unlisted = { $id } não está instalado, e o catálogo não o lista
 need-unknown = { $id } não está instalado

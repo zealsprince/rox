@@ -5284,6 +5284,51 @@ catalog-downloading-from = { $done } sur { $total } depuis { $host }
 catalog-install-failed-from = Impossible d'installer depuis { $host } : { $reason }
 catalog-installed-from-file = Installé depuis un fichier
 catalog-why-not-a-package = le téléchargement n'est pas un paquet que rox sait lire
+catalog-tier-sandboxed = Dans un bac à sable
+catalog-tier-network = Dans un bac à sable, utilise le réseau
+catalog-tier-folders = Dans un bac à sable, lit vos dossiers
+catalog-tier-network-folders = Dans un bac à sable, utilise le réseau et vos dossiers
+catalog-tier-unconfined = S'exécute avec vos droits
+catalog-tier-unknown = Ne dit pas s'il est dans un bac à sable
+catalog-tier-here = S'exécute ici avec vos droits
+catalog-runs = Comment il s'exécute, d'après ce catalogue
+catalog-runs-card = Sa propre carte dit ce qu'il obtient sur cet ordinateur avant que vous l'activiez.
+catalog-runs-unknown = Le catalogue ne dit pas s'il s'exécute dans le bac à sable, alors rox le range avec ceux qui s'exécutent avec vos droits.
+catalog-hosts = { $count ->
+    [one] L'hôte qu'il nomme : { $hosts }
+   *[other] Les { $count } hôtes qu'il nomme : { $hosts }
+}
+catalog-hosts-more = { $hosts } et { $more } de plus
+catalog-loose-count = { $count ->
+    [one] Un ici s'exécute avec vos droits
+   *[other] { $count } ici s'exécutent avec vos droits
+}
+catalog-loose-held = { $count ->
+    [one] Un de plus correspond, et il s'exécute avec vos droits
+   *[other] { $count } de plus correspondent, et ils s'exécutent avec vos droits
+}
+catalog-loose-shown = { $count ->
+    [one] Celui qui s'exécute avec vos droits est affiché
+   *[other] Les { $count } qui s'exécutent avec vos droits sont affichés
+}
+catalog-loose-show = Afficher
+catalog-loose-hide = Masquer
+catalog-loose-only = Tout dans cet onglet s'exécute avec vos droits
+catalog-none-sandboxed = Rien dans un bac à sable ne correspond à « { $text } »
+catalog-no-sandbox-here = rox n'a pas de bac à sable sur ce système, donc ici tous s'exécutent avec vos droits.
+catalog-source = Source
+catalog-no-build = Pas de version pour cet ordinateur
+catalog-no-build-why = Il n'y en a pas de version pour cet ordinateur, { $platform }. Il y en a pour { $platforms }.
+catalog-no-build-none = Il n'y en a pas de version pour cet ordinateur, { $platform }.
+catalog-no-build-count = { $count ->
+    [one] Un n'a pas de version pour cet ordinateur
+   *[other] { $count } n'ont pas de version pour cet ordinateur
+}
+catalog-update-wider-mark = Demande plus
+catalog-update-wider = Cette mise à jour demande plus que la version que vous avez :
+catalog-wider-hosts = Plus d'hôtes que la version que vous avez
+catalog-update-changed = Cette mise à jour change sa façon de s'exécuter, sans rien atteindre de nouveau. La version que vous avez : { $was }
+catalog-update-uncompared = rox ne sait pas comment s'exécute la version que vous avez, il ne peut donc pas dire ce que change cette mise à jour. Sa carte le dira.
 need-missing = { $name } ({ $kind }) n'est pas installé
 need-unlisted = { $id } n'est pas installé, et le catalogue ne le propose pas
 need-unknown = { $id } n'est pas installé

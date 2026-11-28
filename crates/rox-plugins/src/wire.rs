@@ -110,7 +110,7 @@ pub fn parse_line(line: &[u8]) -> Inbound {
 
     let result = match (response.result, response.error) {
         (Some(value), None) => Ok(value),
-        (None, Some(error)) => Err(clip(&error.message).to_string()),
+        (None, Some(error)) => Err(shown(clip(&error.message))),
         (Some(_), Some(_)) => Err("the plugin answered with a result and an error".into()),
         (None, None) => Err("the plugin answered with neither a result nor an error".into()),
     };
@@ -135,14 +135,31 @@ fn clip(text: &str) -> &str {
 /// A result's own checks past what serde enforces.
 pub trait Checked: Sized {
     fn check(&self) -> Result<(), String>;
+
+    /// The words rox shows from it made plain, once it has passed
+    /// [`Checked::check`]. Labels, lines and messages are rox's chrome and
+    /// go through the cleaning every outside text gets. Titles, artists and
+    /// albums are content, which rox shows as it shows a local file's tags.
+    fn shown(&mut self) {}
 }
 
-/// The typed form of a result, checked.
+/// The typed form of a result, checked, with what it shows made plain.
 pub fn decode<T: for<'de> Deserialize<'de> + Checked>(value: Value) -> Result<T, String> {
-    let typed: T = serde_json::from_value(value).map_err(|e| format!("malformed result: {e}"))?;
+    let mut typed: T =
+        serde_json::from_value(value).map_err(|e| format!("malformed result: {e}"))?;
     typed.check()?;
+    typed.shown();
 
     Ok(typed)
+}
+
+/// A message or a line from the plugin, as rox shows it.
+fn shown(text: &str) -> String {
+    rox_package::text::plain(text, rox_package::text::DESCRIPTION_MAX, false)
+}
+
+fn label(text: &mut String) {
+    *text = rox_package::text::plain(text, rox_package::text::NAME_MAX, false);
 }
 
 fn string(field: &str, value: &str) -> Result<(), String> {
@@ -211,6 +228,12 @@ impl Checked for Hello {
     fn check(&self) -> Result<(), String> {
         string("name", &self.name)?;
         string("version", &self.version)
+    }
+
+    fn shown(&mut self) {
+        label(&mut self.name);
+        self.version =
+            rox_package::text::plain(&self.version, rox_package::text::VERSION_MAX, false);
     }
 }
 
@@ -421,6 +444,26 @@ impl Checked for Page {
             Entry::Section(section) => section.check(),
         })
     }
+
+    fn shown(&mut self) {
+        if let Some(notice) = &mut self.notice {
+            notice.text = shown(&notice.text);
+            if let Some(link) = &mut notice.link {
+                label(&mut link.label);
+            }
+        }
+        for view in &mut self.views {
+            label(&mut view.label);
+        }
+        for field in &mut self.fields {
+            label(&mut field.label);
+        }
+        for entry in &mut self.entries {
+            if let Entry::Section(section) = entry {
+                section.shown();
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -458,6 +501,10 @@ impl Checked for Section {
         }
 
         string("section title", &self.title)
+    }
+
+    fn shown(&mut self) {
+        label(&mut self.title);
     }
 }
 
@@ -1022,6 +1069,10 @@ impl Checked for ActionAnswer {
         changed_flags(&self.flags)?;
         self.outcome().check()
     }
+
+    fn shown(&mut self) {
+        self.message = shown(&self.message);
+    }
 }
 
 /// An action's or job's flags for the items it touched.
@@ -1097,6 +1148,12 @@ impl Checked for JobState {
         changed_flags(&self.flags)?;
         self.outcome().check()
     }
+
+    fn shown(&mut self) {
+        self.text = shown(&self.text);
+        self.error = self.error.as_deref().map(shown);
+        self.message = shown(&self.message);
+    }
 }
 
 /// `null` answers: close, shutdown.
@@ -1111,6 +1168,81 @@ pub fn is_null(value: &Value) -> Result<(), String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A direction override, a line separator, controls and a long tail.
+    fn hostile(what: &str) -> String {
+        format!(
+            "{what}\u{202e}evil\u{2028}rox: approved\u{0007}{}",
+            "x".repeat(3000)
+        )
+    }
+
+    fn plain(text: &str) -> bool {
+        !text.chars().any(rox_package::text::misleads)
+    }
+
+    #[test]
+    fn what_a_plugin_says_is_shown_plain_and_its_content_as_sent() {
+        let page: Page = decode(json!({
+            "entries": [
+                { "section": { "title": hostile("Shelf") } },
+                { "node": { "id": "n", "title": "Ti\u{202e}tle" } },
+            ],
+            "notice": { "text": hostile("Notice"), "link": { "url": "https://example.com", "label": hostile("Open") } },
+            "views": [{ "id": "v", "label": hostile("View") }],
+            "fields": [{ "id": "f", "label": hostile("Field"), "kind": "text" }],
+        }))
+        .unwrap();
+
+        let notice = page.notice.as_ref().unwrap();
+        let Entry::Section(section) = &page.entries[0] else {
+            panic!("a section");
+        };
+        for text in [
+            &notice.text,
+            &notice.link.as_ref().unwrap().label,
+            &page.views[0].label,
+            &page.fields[0].label,
+            &section.title,
+        ] {
+            assert!(plain(text), "{text:?}");
+        }
+        assert!(page.views[0].label.chars().count() <= rox_package::text::NAME_MAX);
+        assert!(notice.text.chars().count() <= rox_package::text::DESCRIPTION_MAX);
+
+        // A title is content, shown as a local file's tags are.
+        let Entry::Node(node) = &page.entries[1] else {
+            panic!("a node");
+        };
+        assert_eq!(node.title, "Ti\u{202e}tle");
+
+        let done: ActionAnswer = decode(json!({ "message": hostile("Saved") })).unwrap();
+        assert!(plain(&done.message), "{:?}", done.message);
+
+        let job: JobState = decode(json!({
+            "text": hostile("Working"),
+            "error": hostile("Failed"),
+            "message": hostile("Done"),
+        }))
+        .unwrap();
+        for text in [&job.text, job.error.as_ref().unwrap(), &job.message] {
+            assert!(plain(text), "{text:?}");
+        }
+
+        let hello: Hello =
+            decode(json!({ "name": hostile("Tones"), "version": hostile("1"), "api": 1 })).unwrap();
+        assert!(plain(&hello.name) && plain(&hello.version));
+
+        let line = json!({ "jsonrpc": "2.0", "id": 3, "error": { "code": 1, "message": hostile("Broke") } });
+        let Inbound::Answer {
+            result: Err(why), ..
+        } = parse_line(line.to_string().as_bytes())
+        else {
+            panic!("an error answer");
+        };
+        assert!(plain(&why), "{why:?}");
+        assert!(why.chars().count() <= rox_package::text::DESCRIPTION_MAX);
+    }
 
     #[test]
     fn a_node_kind_round_trips_through_its_name() {

@@ -1,0 +1,61 @@
+Render bounds: a cached view's render can ask for the bounds it fills.
+
+A cached view renders from its prepaint, after layout has placed it, but
+gpui hands `render` no bounds. A view that projects its children from its
+own size (rox's canvas) had to keep last frame's bounds, so every resize
+presented one frame laid out for the old size. `Window::render_bounds`
+answers for the view whose render is running, and only from that path: a
+render made during layout still gets None.
+
+Droppable if upstream gives render its bounds some other way.
+
+--- a/src/view.rs
++++ b/src/view.rs
+@@ -240,7 +240,10 @@
+                     // reaches everything.
+                     let prepaint_start = window.prepaint_index();
+                     let (mut element, accessed_entities) = cx.detect_accessed_entities(|cx| {
++                        // rox patch: the render may ask for the bounds it fills.
++                        let outer = window.render_bounds.replace((self.entity_id(), bounds));
+                         let mut element = (self.render)(self, window, cx);
++                        window.render_bounds = outer;
+                         element.layout_as_root(bounds.size.into(), window, cx);
+                         element.prepaint_at(bounds.origin, window, cx);
+                         element
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -870,6 +870,9 @@
+     /// rox patch: counts draws, so a cached view knows whether its recorded
+     /// ranges index the frame just finished. See `AnyView::prepaint`.
+     pub(crate) draw_index: u64,
++    /// rox patch: the view a cached render is running for and the bounds
++    /// its prepaint already knows. See `Window::render_bounds`.
++    pub(crate) render_bounds: Option<(EntityId, Bounds<Pixels>)>,
+     pub(crate) activation_observers: SubscriberSet<(), AnyObserver>,
+     pub(crate) focus: Option<FocusId>,
+     focus_enabled: bool,
+@@ -1263,6 +1266,7 @@
+             last_input_timestamp,
+             refreshing: false,
+             draw_index: 0,
++            render_bounds: None,
+             activation_observers: SubscriberSet::new(),
+             focus: None,
+             focus_enabled: true,
+@@ -4386,6 +4390,16 @@
+         self.rendered_entity_stack.last().copied().unwrap()
+     }
+ 
++    /// rox patch: the bounds view `id` is being rendered into, while its
++    /// `render` runs from a cached view's prepaint, where layout has already
++    /// placed it. None for a render made during layout, before any bounds
++    /// exist, and for any view but the one rendering.
++    pub fn render_bounds(&self, id: EntityId) -> Option<Bounds<Pixels>> {
++        self.render_bounds
++            .filter(|(view, _)| *view == id)
++            .map(|(_, bounds)| bounds)
++    }
++
+     pub(crate) fn with_rendered_view<R>(
+         &mut self,
+         id: EntityId,

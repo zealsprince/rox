@@ -24,6 +24,7 @@ use rox_design::{palette, tokens};
 use rox_library::cue::TrackKey;
 use rox_playback::IcyTitle;
 
+use crate::catalog::{Library, LibraryEvent};
 use crate::player::Player;
 use crate::radio::{Radio, TitleChanged};
 use crate::radio_art::{self, StationArt};
@@ -105,6 +106,7 @@ pub struct NowPlayingArt {
     has_art: bool,
     _player_changed: Subscription,
     _title_changed: Subscription,
+    _library_changed: Subscription,
 }
 
 impl NowPlayingArt {
@@ -112,6 +114,7 @@ impl NowPlayingArt {
         player: Entity<Player>,
         radio: &Entity<Radio>,
         thumbs: &Entity<Thumbs>,
+        library: &Entity<Library>,
         cx: &mut Context<Self>,
     ) -> Self {
         let _player_changed =
@@ -119,6 +122,17 @@ impl NowPlayingArt {
         let _title_changed = cx.subscribe(radio, |this: &mut Self, _, event: &TitleChanged, cx| {
             this.on_title(&event.title, cx);
         });
+        // A tag or cover write reindexes the files it touched, so the
+        // playing file's cover is read again: an edit shows before the next
+        // track, and an unchanged picture costs nothing past the read.
+        let _library_changed =
+            cx.subscribe(library, |this: &mut Self, _, event: &LibraryEvent, cx| {
+                if matches!(event, LibraryEvent::Updated)
+                    && let Some(Playing::File(path)) = this.current.clone()
+                {
+                    this.read_file(path, cx);
+                }
+            });
 
         NowPlayingArt {
             player,
@@ -134,6 +148,7 @@ impl NowPlayingArt {
             has_art: false,
             _player_changed,
             _title_changed,
+            _library_changed,
         }
     }
 
@@ -183,24 +198,7 @@ impl NowPlayingArt {
         self.station.clear();
 
         match playing {
-            Some(Playing::File(path)) => {
-                cx.spawn(async move |this, cx| {
-                    let bytes = cx
-                        .background_executor()
-                        .spawn(async move {
-                            rox_library::art::cover_art(&path).map(|(bytes, _mime)| bytes)
-                        })
-                        .await;
-                    this.update(cx, |this, cx| {
-                        if this.generation != generation {
-                            return;
-                        }
-                        this.show(bytes, cx);
-                    })
-                    .ok();
-                })
-                .detach();
-            }
+            Some(Playing::File(path)) => self.read_file(path, cx),
 
             // A queued server row may never have been on screen, so fetch
             // its cover now if the pool has none.
@@ -229,6 +227,28 @@ impl NowPlayingArt {
 
             None => self.show(None, cx),
         }
+    }
+
+    /// The playing file's cover, read off the UI thread. A track change
+    /// since drops the answer.
+    fn read_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let generation = self.generation;
+        cx.spawn(async move |this, cx| {
+            let bytes = cx
+                .background_executor()
+                .spawn(
+                    async move { rox_library::art::cover_art(&path).map(|(bytes, _mime)| bytes) },
+                )
+                .await;
+            this.update(cx, |this, cx| {
+                if this.generation != generation {
+                    return;
+                }
+                this.show(bytes, cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Nothing is written anywhere; see [`crate::radio_art`].

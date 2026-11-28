@@ -215,7 +215,11 @@ fn commit(assets: Vec<Asset>) {
 /// Whether `file` is one plain name. A bundle's JSON is untrusted, and this
 /// is what keeps a workspace from naming a path outside the asset folder.
 pub fn flat_name(file: &str) -> bool {
-    !file.is_empty() && file != "." && file != ".." && !file.contains(['/', '\\', ':', '\0'])
+    !file.is_empty()
+        && file != "."
+        && file != ".."
+        && !file.contains(['/', '\\', ':'])
+        && !file.chars().any(rox_package::text::misleads)
 }
 
 pub(crate) fn path_in(dir: &Path, asset: &Asset) -> Option<PathBuf> {
@@ -310,7 +314,7 @@ pub(crate) fn free_name(
 /// file under a name the table holds.
 pub(crate) fn write_file_in(dir: &Path, file: &str, bytes: &[u8]) -> Result<(), String> {
     if !flat_name(file) {
-        return Err(format!("{file} isn't a plain file name"));
+        return Err(format!("{file:?} isn't a plain file name"));
     }
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
 

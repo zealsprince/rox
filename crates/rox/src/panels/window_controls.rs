@@ -420,7 +420,18 @@ impl WindowControlsPanel {
         };
         let mut buttons = buttons.map(Some);
 
-        let items = self.config.items.clone();
+        // While the bar a hidden menubar reveals is up, its own buttons
+        // cover this strip and stand in for these.
+        let stood_in = crate::workspace::is_workspace_window(window, cx)
+            && self
+                .workspace
+                .upgrade()
+                .is_some_and(|ws| ws.read(cx).bar_stands_in());
+        let items = if stood_in {
+            Vec::new()
+        } else {
+            self.config.items.clone()
+        };
         let children: Vec<AnyElement> = items
             .into_iter()
             .filter_map(|item| match item {

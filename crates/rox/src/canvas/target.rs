@@ -2732,9 +2732,22 @@ pub(crate) fn renderer_label(renderer: &renderers::Renderer) -> String {
     }
 }
 
-/// A status line's words, for the canvas inspector and the Renderer panel.
-pub(crate) fn status_words(status: &Status) -> SharedString {
+/// A status line's words for renderer `id`, everywhere a target's status
+/// shows: the prompt in its box, the canvas inspector, the Renderer panel
+/// and the backdrop row. A renderer never switched on here is told apart
+/// from one that changed on disk since its yes.
+pub(crate) fn status_words(id: Option<&str>, status: &Status) -> SharedString {
+    let never = matches!(status, Status::Stopped(Some(Refused::NotApproved)))
+        && id.is_some_and(renderers::never_approved);
+
+    worded(status, never)
+}
+
+fn worded(status: &Status, never: bool) -> SharedString {
     match status {
+        Status::Stopped(Some(Refused::NotApproved)) if never => {
+            rox_i18n::t!("canvas-target-refused-never")
+        }
         Status::Starting(None) => rox_i18n::t!("canvas-target-starting"),
         Status::Starting(Some(why)) => {
             rox_i18n::t!("canvas-target-retrying", error = why.as_str())
@@ -2847,8 +2860,12 @@ pub(crate) struct Prompt {
 }
 
 /// None while it's starting, running or paused: its picture is on the way,
-/// or the last one holds.
-pub(crate) fn prompt_for(status: Option<&Status>, installed: bool) -> Option<Prompt> {
+/// or the last one holds. `id` is the renderer the target names.
+pub(crate) fn prompt_for(
+    id: Option<&str>,
+    status: Option<&Status>,
+    installed: bool,
+) -> Option<Prompt> {
     match status {
         None if !installed => Some(Prompt {
             words: rox_i18n::t!("canvas-target-panel-none"),
@@ -2859,7 +2876,7 @@ pub(crate) fn prompt_for(status: Option<&Status>, installed: bool) -> Option<Pro
             ask: Some(Ask::Pick),
         }),
         Some(status @ (Status::Stopped(_) | Status::Starting(Some(_)))) => Some(Prompt {
-            words: status_words(status),
+            words: status_words(id, status),
             ask: status_fix(status).map(Ask::Fix),
         }),
         Some(_) => None,
@@ -3914,7 +3931,7 @@ impl Targets {
         // As the inspector reads it: a picked renderer with no session yet
         // is paused until it's drawn.
         let status = picked.then(|| shown.target.as_ref().map_or(Status::Paused, Target::status));
-        if let Some(prompt) = prompt_for(status.as_ref(), installed) {
+        if let Some(prompt) = prompt_for(renderer_id(&key.owner), status.as_ref(), installed) {
             let id = item.id.clone();
             let press = prompt.ask.map(|ask| {
                 cx.listener(move |this: &mut V, _: &gpui::MouseDownEvent, window, cx| {
@@ -6437,33 +6454,33 @@ mod tests {
 
     #[test]
     fn an_empty_target_says_why_and_offers_the_fix() {
-        let none = prompt_for(None, false).expect("nothing installed says so");
+        let none = prompt_for(None, None, false).expect("nothing installed says so");
         assert_eq!(none.words, rox_i18n::t!("canvas-target-panel-none"));
         assert_eq!(none.ask, Some(Ask::Fix(Fix::Settings)));
 
-        let unpicked = prompt_for(None, true).expect("nothing picked says so");
+        let unpicked = prompt_for(None, None, true).expect("nothing picked says so");
         assert_eq!(unpicked.words, rox_i18n::t!("canvas-target-panel-empty"));
         assert_eq!(unpicked.ask, Some(Ask::Pick));
 
         // Switched off or never approved, it only raises the card.
         for refused in [Refused::Off, Refused::NotApproved, Refused::Tier] {
             let stopped = Status::Stopped(Some(refused));
-            let prompt = prompt_for(Some(&stopped), true).expect("a stopped one says so");
-            assert_eq!(prompt.words, status_words(&stopped));
+            let prompt = prompt_for(None, Some(&stopped), true).expect("a stopped one says so");
+            assert_eq!(prompt.words, status_words(None, &stopped));
             assert_eq!(prompt.ask, Some(Ask::Fix(Fix::SwitchOn)));
         }
 
         let missing = Status::Stopped(Some(Refused::Missing));
-        let prompt = prompt_for(Some(&missing), true).expect("a missing one says so");
+        let prompt = prompt_for(None, Some(&missing), true).expect("a missing one says so");
         assert_eq!(prompt.ask, Some(Ask::Fix(Fix::Settings)));
 
         let quit = Status::Stopped(Some(Refused::Stopped));
-        let prompt = prompt_for(Some(&quit), true).expect("one that quit says so");
+        let prompt = prompt_for(None, Some(&quit), true).expect("one that quit says so");
         assert_eq!(prompt.ask, Some(Ask::Fix(Fix::StartAgain)));
 
         // Retrying on its own: the line, and nothing to press.
         let retrying = Status::Starting(Some("no python3".into()));
-        let prompt = prompt_for(Some(&retrying), true).expect("a retry says why");
+        let prompt = prompt_for(None, Some(&retrying), true).expect("a retry says why");
         assert_eq!(prompt.ask, None);
 
         // A picture on the way, or the last one held, isn't covered up.
@@ -6473,7 +6490,28 @@ mod tests {
             Status::Paused,
             Status::Resting,
         ] {
-            assert!(prompt_for(Some(&status), true).is_none(), "{status:?}");
+            assert!(
+                prompt_for(None, Some(&status), true).is_none(),
+                "{status:?}"
+            );
         }
+    }
+
+    #[test]
+    fn a_renderer_never_switched_on_says_so_in_every_place() {
+        let refused = Status::Stopped(Some(Refused::NotApproved));
+        assert_eq!(
+            worded(&refused, true),
+            rox_i18n::t!("canvas-target-refused-never")
+        );
+        assert_eq!(
+            worded(&refused, false),
+            rox_i18n::t!("canvas-target-refused-not-approved")
+        );
+
+        // Only the approval refusal has a never-switched-on wording.
+        let off = Status::Stopped(Some(Refused::Off));
+        assert_eq!(worded(&off, true), worded(&off, false));
+        assert_eq!(status_words(None, &refused), worded(&refused, false));
     }
 }

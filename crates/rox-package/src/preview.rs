@@ -144,10 +144,11 @@ pub fn check_name(file: &str) -> Result<Format, String> {
     let plain = !name.is_empty()
         && name != "."
         && name != ".."
-        && !name.contains(['/', '\\', ':', '\0'])
+        && !name.contains(['/', '\\', ':'])
+        && !name.chars().any(crate::text::misleads)
         && name.len() <= 255;
     if !plain {
-        return Err(format!("{file} isn't a plain name inside {DIR}"));
+        return Err(format!("{file:?} isn't a plain name inside {DIR}"));
     }
 
     Format::of_name(name).ok_or_else(|| format!("{file} isn't a .png, .jpg or .webp file"))

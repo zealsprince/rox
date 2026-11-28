@@ -1,6 +1,6 @@
 # ADR 38: Renderers are confined by what they ask for
 
-**Status:** Decided 2026-11-26, on spike LL-S; built for Linux, with [the guide](../../03-implementation/11-renderers.md#the-sandbox). macOS and Windows aren't built.
+**Status:** Decided 2026-11-26, on spike LL-S; built for Linux, with [the guide](../../03-implementation/11-renderers.md#the-sandbox). macOS and Windows aren't built, and neither is the plugins' filesystem confinement in 6.
 
 Decision: a renderer ([ADR 37](37-adr-render-targets.md)) runs in a sandbox by default.
 Where the platform allows, rox starts it with no network of any kind and no filesystem
@@ -135,3 +135,5 @@ for it or ships it, and the profile's system paths are tested on NixOS only.
 - Should the catalog refuse unconfined packages, or only mark them?
 
 **Amended 2026-11-27: the card's words.** Andrew's call after reading the rebuilt card, whose rows didn't say what they were. A sandboxed renderer's banner now opens with what it can't reach: "Sandboxed: it can't read your files or use the network.", then "It can use the graphics card and a cache folder of its own." Its asks are listed under "It also asks for", what this kernel can't stop under "This system's kernel can't stop it", and what rox sends it under "It will have access to". The package's description now comes before the banner, under its own caption. Each line claims what it claimed before, so the tiers, the asks and the approval record are unchanged. This supersedes the line quoted in 2.
+
+**Amended 2026-11-27: a banner for a renderer that asks.** A check of this record against the code. A sandboxed renderer that asks for the network, a folder or an interpreter outside the system's folders reads a banner of its own, "Sandboxed: it can't read your files or use the network, except for what it asks for below.", and the amendment above quotes the banner of one that asks for nothing. The second line and the lists under it are the same for both.

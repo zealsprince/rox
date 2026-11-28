@@ -19,7 +19,7 @@ pub use project::{
     Frame, Live, Projected, Viewport, box_size, child_frame, child_frames, inside, paint_order,
     project, project_points, quad_point, rest_size, unit_point, unproject_delta,
 };
-pub use stack::{Stack, StackAlign, StackAxis, StackCell, StackJustify};
+pub use stack::{Stack, StackAlign, StackAxis, StackCell, StackHug, StackJustify};
 pub use state::{
     Align, Anchor, CANVAS_VERSION, Camera, CanvasItem, CanvasState, Case, Content, Cost, Fit, Hit,
     Idle, ImageFit, Length, Look, MAX_CANVAS_DEPTH, MAX_DEPTH, Place, Stage, Sway, TargetSize,

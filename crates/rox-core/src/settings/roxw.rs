@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use rox_package::{Entry, Limits, preview};
 
-use crate::settings::{Asset, WORKSPACE_VERSION, WorkspaceBundle, assets, safe_file_stem};
+use crate::settings::{Asset, WORKSPACE_VERSION, WorkspaceBundle, assets, safe_file_stem, shown};
 
 pub const EXT: &str = "roxw";
 pub const MANIFEST: &str = "workspace.json";
@@ -35,7 +35,8 @@ const ASSETS: &str = "assets/";
 /// Asset table entries with the bytes drained out of a version 1 bundle.
 pub type Drained = Vec<(Asset, Vec<u8>)>;
 
-/// The bundle alone, without extracting. Refuses a newer version.
+/// The bundle alone, without extracting, with everything it shows made
+/// plain (see [`shown`]). Refuses a newer version.
 pub fn read_bundle(archive: &Path) -> Result<WorkspaceBundle, String> {
     rox_package::list(archive, &LIMITS)?;
 
@@ -57,6 +58,7 @@ pub fn read_bundle(archive: &Path) -> Result<WorkspaceBundle, String> {
     check_table(&bundle.assets)?;
 
     upgrade(&mut bundle);
+    shown::workspace(&mut bundle);
 
     Ok(bundle)
 }
@@ -69,7 +71,7 @@ pub fn read_asset(archive: &Path, bundle: &WorkspaceBundle, id: &str) -> Result<
         .find(|asset| asset.id == id)
         .ok_or_else(|| format!("the workspace has no asset {id}"))?;
     if !assets::flat_name(&asset.file) {
-        return Err(format!("{} isn't a plain file name", asset.file));
+        return Err(format!("{:?} isn't a plain file name", asset.file));
     }
 
     let bytes = rox_package::read(archive, &format!("{ASSETS}{}", asset.file), asset.bytes)?;
@@ -316,6 +318,7 @@ pub fn read_v1(json: &Path) -> Result<(WorkspaceBundle, Drained), String> {
     }
 
     let drained = upgrade(&mut bundle);
+    shown::workspace(&mut bundle);
 
     Ok((bundle, drained))
 }
@@ -336,7 +339,7 @@ fn check_table(table: &[Asset]) -> Result<(), String> {
 
     for asset in table {
         if !assets::flat_name(&asset.file) {
-            return Err(format!("{} isn't a plain file name", asset.file));
+            return Err(format!("{:?} isn't a plain file name", asset.file));
         }
         if assets::kind_for(&asset.file).is_none() {
             return Err(format!("{} isn't a kind of file rox reads", asset.file));
@@ -448,6 +451,83 @@ mod tests {
             })
             .collect();
         rox_package::pack(path, &files).unwrap();
+    }
+
+    /// Ten thousand letters that don't compress past the archive's ratio.
+    fn long() -> String {
+        (0..10_000u32)
+            .map(|i| char::from(b'a' + (i.wrapping_mul(2_654_435_761) >> 27) as u8 % 26))
+            .collect()
+    }
+
+    /// Text with a direction override, a line separator, controls and
+    /// ten thousand more characters.
+    fn hostile(what: &str) -> String {
+        format!("{what}\u{202e}evil\u{2028}rox: approved\u{0007}{}", long())
+    }
+
+    fn plain_text(text: &str) -> bool {
+        !text
+            .chars()
+            .any(|c| c != '\n' && rox_package::text::misleads(c))
+    }
+
+    #[test]
+    fn a_hostile_archive_reads_plain() {
+        let root = scratch("hostile");
+        let archive = root.join("hostile.roxw");
+        let manifest = serde_json::json!({
+            "version": 2,
+            "name": hostile("Look"),
+            "layouts": [{ "name": hostile("Main"), "dump": {} }],
+            "primary_layout": hostile("Main"),
+            "meta": {
+                "author": hostile("h8"),
+                "description": hostile("About"),
+                "version": hostile("1"),
+                "license": hostile("MIT"),
+                "previews": [{ "file": "previews/a.png", "caption": hostile("Night") }],
+            },
+        });
+        raw_zip(&archive, &[(MANIFEST, manifest.to_string().as_bytes())]);
+
+        let back = read_bundle(&archive).unwrap();
+        let meta = &back.meta;
+        for text in [
+            &back.name,
+            &back.layouts[0].name,
+            &meta.author,
+            &meta.description,
+            &meta.version,
+            &meta.license,
+            &meta.previews[0].caption,
+        ] {
+            assert!(plain_text(text), "{text:?}");
+            assert!(text.chars().count() <= rox_package::text::DESCRIPTION_MAX);
+        }
+        assert_eq!(back.primary_layout.as_ref(), Some(&back.layouts[0].name));
+        assert!(meta.author.chars().count() <= rox_package::text::NAME_MAX);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_hostile_version_1_export_reads_plain() {
+        let root = scratch("hostile-v1");
+        let json = root.join("old.json");
+        let manifest = serde_json::json!({
+            "version": 1,
+            "name": hostile("Old"),
+            "meta": { "author": hostile("h8") },
+        });
+        std::fs::write(&json, manifest.to_string()).unwrap();
+
+        let (back, _) = read_v1(&json).unwrap();
+        assert!(plain_text(&back.name), "{:?}", back.name);
+        assert!(plain_text(&back.meta.author), "{:?}", back.meta.author);
+        assert!(back.meta.author.chars().count() <= rox_package::text::NAME_MAX);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

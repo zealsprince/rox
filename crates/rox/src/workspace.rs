@@ -3753,6 +3753,10 @@ pub struct Workspace {
     /// pointer leaves it the pin drops. Without this the pin would fall the
     /// instant it went up, before the pointer ever reached the bar.
     menubar_touched: bool,
+    /// The revealed bar is up with its own window buttons, so a Window
+    /// Controls panel in this window leaves its own out (see
+    /// [`Workspace::controls_state`]).
+    bar_stands_in: bool,
     state: AppState,
     /// Fallback focus so the key bindings keep a dispatch path under the
     /// Workspace context even before a panel takes focus. The dock focuses
@@ -4058,7 +4062,8 @@ impl Workspace {
             let listenbrainz = cx.new(|cx| ListenBrainz::new(&scrobbler, cx));
             let librefm = cx.new(|cx| LibreFm::new(&scrobbler, cx));
             AppState {
-                now_art: cx.new(|cx| NowPlayingArt::new(player.clone(), &radio, &thumbs, cx)),
+                now_art: cx
+                    .new(|cx| NowPlayingArt::new(player.clone(), &radio, &thumbs, &library, cx)),
                 thumbs,
                 portraits: cx.new(|_| Portraits::default()),
                 history: cx.new(|cx| History::new(&scrobbler, cx)),
@@ -4434,6 +4439,7 @@ impl Workspace {
             alt_tap: menubar::AltTap::default(),
             menubar_pinned: false,
             menubar_touched: false,
+            bar_stands_in: false,
             state,
             focus,
             dock,
@@ -5333,8 +5339,19 @@ impl Workspace {
 
     /// What the window controls show: mini assigned, on mini, and the pin as
     /// last set here.
-    pub(crate) fn controls_state(&self) -> (bool, bool, bool) {
-        (self.mini_assigned(), self.on_mini(), self.pinned)
+    pub(crate) fn controls_state(&self) -> (bool, bool, bool, bool) {
+        (
+            self.mini_assigned(),
+            self.on_mini(),
+            self.pinned,
+            self.bar_stands_in,
+        )
+    }
+
+    /// Whether the bar a hidden menubar reveals is up with window buttons of
+    /// its own, standing in for the look's.
+    pub(crate) fn bar_stands_in(&self) -> bool {
+        self.bar_stands_in
     }
 
     /// A presets-flyout pick, shared with the menu panel: build the saved
@@ -7211,7 +7228,11 @@ impl Workspace {
                         )
                     }))
                     .children(bundle_card.byline.clone().map(line))
-                    .children(bundle_card.description.clone().map(line))
+                    .children(
+                        bundle_card.description.clone().map(|text| {
+                            crate::enable_card::authors_words(text, "apply-card-words")
+                        }),
+                    )
                     .children(crate::previews::Strip::new(bundle_card.previews.clone()))
                     .children(bundle_card.requires.iter().cloned().map(line))
                     .children(bundle_card.heavy.clone().map(line))
@@ -7762,6 +7783,17 @@ impl Render for Workspace {
             || self.open_menu.is_some()
             || self.menu_root
             || (window.modifiers().alt && !self.pointer_down);
+        // The window controls observe this to step aside, and a notify made
+        // while the window draws is dropped, so it goes on the next turn.
+        let stands_in = menubar_hidden
+            && menubar_revealed
+            && !cfg!(target_os = "macos")
+            && !settings::os_decorations();
+        if stands_in != self.bar_stands_in {
+            self.bar_stands_in = stands_in;
+            let me = cx.entity_id();
+            cx.defer(move |cx| cx.notify(me));
+        }
         // Every panel in this window renders under its player's art tint,
         // and the window claims the one widget theme while it holds focus.
         let player = self.state.player.entity_id();
@@ -8014,7 +8046,9 @@ impl Render for Workspace {
                         )
                     },
                 )
-                .when(!menubar_hidden, |d| d.child(self.menubar(window, cx)))
+                .when(!menubar_hidden, |d| {
+                    d.child(self.menubar(false, window, cx))
+                })
                 .child(
                     div()
                         .flex_1()
@@ -8044,7 +8078,9 @@ impl Render for Workspace {
                             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                                 this.note_menubar_hover(*hovered, cx);
                             }))
-                            .child(self.menubar(window, cx)),
+                            // Its own near-solid surface, whatever the look's:
+                            // it floats over the look's drawing.
+                            .child(palette::floored(|| self.menubar(true, window, cx))),
                     )
                 })
                 // The quick-play modal floats over everything on an occluding

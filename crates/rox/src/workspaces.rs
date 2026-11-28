@@ -177,7 +177,8 @@ fn saved_in(dir: &Path) -> Vec<Entry> {
         .filter_map(|path| {
             let name = stem_of(&path)?;
             Some(Entry {
-                title: name.clone().into(),
+                // A file copied in by hand is named by whoever made it.
+                title: rox_package::text::plain(&name, rox_package::text::TITLE_MAX, false).into(),
                 name,
                 path: Some(path),
                 builtin: false,
@@ -1172,7 +1173,11 @@ fn import_file_in(dir: &Path, path: &Path) -> Result<WorkspaceBundle, String> {
     };
 
     if bundle.name.trim().is_empty() {
-        bundle.name = stem_of(path).unwrap_or_else(|| "imported".to_string());
+        // The file's own name came from outside too.
+        bundle.name = stem_of(path)
+            .map(|stem| rox_package::text::plain(&stem, rox_package::text::TITLE_MAX, false))
+            .filter(|stem| !stem.is_empty())
+            .unwrap_or_else(|| "imported".to_string());
     }
     // A name whose file is taken would overwrite another workspace's
     // archive, so the file counts as well as the listed names.

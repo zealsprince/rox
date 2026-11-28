@@ -407,35 +407,9 @@ fn homepage(text: &str) -> Option<Homepage> {
     })
 }
 
-/// Characters that draw nothing or reorder what's around them, so a name
-/// could pass for another one or hide a line.
-fn hidden(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{061C}'
-                | '\u{200B}'
-                | '\u{200E}'
-                | '\u{200F}'
-                | '\u{202A}'..='\u{202E}'
-                | '\u{2060}'..='\u{2069}'
-                | '\u{FEFF}'
-        )
-}
-
-/// One line of catalog text: breaks and runs of space fold to one space,
-/// hidden characters go, and it's cut to `max` characters.
+/// One line of catalog text, through the cleaning every outside text gets.
 fn line(text: &str, max: usize) -> String {
-    let visible: String = text
-        .chars()
-        .map(|c| if c.is_whitespace() { ' ' } else { c })
-        .filter(|&c| !hidden(c))
-        .collect();
-
-    cut(
-        &visible.split_whitespace().collect::<Vec<_>>().join(" "),
-        max,
-    )
+    rox_package::text::plain(text, max, false)
 }
 
 /// A failure as a person reads it, in their language. Only what's open-ended
@@ -477,41 +451,17 @@ fn why(problem: &catalog::Problem) -> SharedString {
     }
 }
 
-/// Several lines with their breaks kept: each line made plain, runs of
-/// blank lines kept to one, capped in lines and in characters.
+/// Several lines with their breaks kept, one blank line at most, capped in
+/// lines and in characters.
 fn block(text: &str, max: usize, max_lines: usize) -> String {
-    let mut lines: Vec<String> = Vec::new();
-    let mut more = false;
-
-    let text = text.replace("\r\n", "\n");
-    for raw in text.split(['\n', '\r', '\u{2028}', '\u{2029}']) {
-        let folded = line(raw, max);
-        if folded.is_empty() && lines.last().is_none_or(|last| last.is_empty()) {
-            continue;
-        }
-
-        if lines.len() == max_lines {
-            more = true;
-            break;
-        }
-        lines.push(folded);
+    let text = rox_package::text::plain(text, max, true);
+    let mut lines: Vec<&str> = text.lines().collect();
+    if lines.len() > max_lines {
+        lines.truncate(max_lines);
+        lines.push("...");
     }
 
-    while lines.last().is_some_and(|last| last.is_empty()) {
-        lines.pop();
-    }
-    if more {
-        lines.push("...".into());
-    }
-
-    cut(&lines.join("\n"), max)
-}
-
-fn cut(text: &str, max: usize) -> String {
-    match text.char_indices().nth(max) {
-        Some((at, _)) => format!("{}...", text[..at].trim_end()),
-        None => text.to_string(),
-    }
+    rox_package::text::plain(&lines.join("\n"), max, true)
 }
 
 fn kind_icon(kind: Kind) -> &'static str {
@@ -2073,7 +2023,7 @@ mod tests {
         assert_eq!(line("<b>bold</b> **x**", 80), "<b>bold</b> **x**");
 
         // Cut by characters, not bytes.
-        assert_eq!(line(&"ü".repeat(100), 10), format!("{}...", "ü".repeat(10)));
+        assert_eq!(line(&"ü".repeat(100), 10), format!("{}...", "ü".repeat(7)));
 
         // A block keeps its breaks, one blank line at most, and its cap.
         assert_eq!(

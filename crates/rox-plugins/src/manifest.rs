@@ -574,17 +574,7 @@ fn check_wanted(signals: &[WantedSignal]) -> Result<(), String> {
     Ok(())
 }
 
-/// A control or direction character, or a line or paragraph separator,
-/// which could hide, reorder or break up the text shown around it.
-pub fn misleads(c: char) -> bool {
-    // The bidi marks, embeddings, overrides and isolates, and the two
-    // separators, which aren't controls to `is_control`, by code point.
-    c.is_control()
-        || matches!(
-            u32::from(c),
-            0x061C | 0x200E | 0x200F | 0x2028 | 0x2029 | 0x202A..=0x202E | 0x2066..=0x2069
-        )
-}
+pub use rox_package::text::misleads;
 
 /// Two entries of one kind that would match the same pool signal.
 fn same_ask(a: &WantedSignal, b: &WantedSignal) -> bool {
@@ -2001,17 +1991,5 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err, "entry tones.py is missing");
-    }
-
-    #[test]
-    fn the_line_separators_mislead_like_controls() {
-        for c in [
-            '\u{2028}', '\u{2029}', '\u{202e}', '\u{2066}', '\n', '\u{0085}',
-        ] {
-            assert!(misleads(c), "{:?}", c);
-        }
-        for c in ['a', ' ', '\u{00e9}', '\u{4e00}', '-'] {
-            assert!(!misleads(c), "{:?}", c);
-        }
     }
 }

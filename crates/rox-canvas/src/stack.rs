@@ -26,6 +26,14 @@
 //! Each child takes room by its presence, 0 to 1: a hidden one none, its
 //! margins included, and one easing in or out a share, so its neighbours
 //! close up as it fades.
+//!
+//! A stack that hugs sizes its group to what it holds: along the axis to
+//! the run of its children, their lengths, margins and gaps, and across it
+//! to its widest child, each plus the padding and held to the group's own
+//! limits. Its size follows its children's presence, so it shrinks as a
+//! hidden one fades. A child measured as a fraction of a hugging group along
+//! a hugged axis would size the group by itself, so that fraction counts as
+//! nothing there.
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -33,7 +41,7 @@ use serde_json::Value;
 use crate::mat::Mat4;
 use crate::place::fitted;
 use crate::project::Frame;
-use crate::state::CanvasItem;
+use crate::state::{CanvasItem, Content, Place};
 
 /// A grown box that ends this close to what it was offered took all of it.
 const SLACK: f32 = 1e-3;
@@ -57,6 +65,9 @@ pub struct Stack {
     /// `justify`'s start is that end.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub reverse: bool,
+    /// Which of the group's sides follow what it holds instead of its size.
+    #[serde(skip_serializing_if = "StackHug::is_none")]
+    pub hug: StackHug,
 }
 
 impl Default for Stack {
@@ -68,6 +79,7 @@ impl Default for Stack {
             justify: StackJustify::Start,
             padding: [0.; 4],
             reverse: false,
+            hug: StackHug::None,
         }
     }
 }
@@ -87,6 +99,28 @@ impl Stack {
             (group[0] - left - right).max(0.),
             (group[1] - top - bottom).max(0.),
         ]
+    }
+
+    /// Whether the group's side along `axis`, 0 for x, follows its children.
+    pub fn hugs(&self, axis: usize) -> bool {
+        match self.hug {
+            StackHug::None => false,
+            StackHug::Along => axis == self.axis.along(),
+            StackHug::Across => axis == self.axis.across(),
+            StackHug::Both => true,
+        }
+    }
+
+    /// The box the children are measured against: the one inside the
+    /// padding, with no room along a hugged side.
+    fn measure(&self, group: [f32; 2]) -> [f32; 2] {
+        let mut inner = self.inner(group);
+        for (axis, side) in inner.iter_mut().enumerate() {
+            if self.hugs(axis) {
+                *side = 0.;
+            }
+        }
+        inner
     }
 
     /// The frame a group hands its children, moved in to the box inside the
@@ -124,6 +158,26 @@ impl StackAxis {
 
     pub fn across(self) -> usize {
         1 - self.along()
+    }
+}
+
+/// Which sides of a stacking group follow its children, named against the
+/// stack's own axis.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StackHug {
+    #[default]
+    None,
+    /// The side along the axis takes the run of the children.
+    Along,
+    /// The side across takes the widest child.
+    Across,
+    Both,
+}
+
+impl StackHug {
+    fn is_none(&self) -> bool {
+        *self == StackHug::None
     }
 }
 
@@ -406,7 +460,16 @@ pub fn entries(
     group: [f32; 2],
     mut presence: impl FnMut(&CanvasItem) -> f32,
 ) -> Vec<Entry> {
-    let inner = stack.inner(group);
+    entries_with(stack, children, group, &mut presence)
+}
+
+fn entries_with(
+    stack: &Stack,
+    children: &[CanvasItem],
+    group: [f32; 2],
+    presence: &mut dyn FnMut(&CanvasItem) -> f32,
+) -> Vec<Entry> {
+    let inner = stack.measure(group);
     let along = stack.axis.along();
 
     children
@@ -414,7 +477,7 @@ pub fn entries(
         .map(|child| {
             let place = &child.place;
             Entry {
-                size: place.size_in(inner),
+                size: hugged(child, place.size_in(inner), presence),
                 presence: presence(child),
                 grow: place.grow,
                 margin: place.margin,
@@ -425,6 +488,89 @@ pub fn entries(
             }
         })
         .collect()
+}
+
+/// `item`'s box of `size` with each side its stack hugs taken from what it
+/// holds (see [`hugged_with`]). Anything but a hugging group comes back as
+/// it was.
+pub fn hugged(
+    item: &CanvasItem,
+    size: [f32; 2],
+    presence: &mut dyn FnMut(&CanvasItem) -> f32,
+) -> [f32; 2] {
+    match (&item.stack, &item.content) {
+        (Some(stack), Content::Group { items }) => {
+            hugged_with(stack, &item.place, items, size, presence)
+        }
+        _ => size,
+    }
+}
+
+/// A group box of `size` with each side `stack` hugs taken from `children`:
+/// the run along the axis, the widest child across, each plus the padding
+/// and held to `place`'s limits.
+pub fn hugged_with(
+    stack: &Stack,
+    place: &Place,
+    children: &[CanvasItem],
+    size: [f32; 2],
+    presence: &mut dyn FnMut(&CanvasItem) -> f32,
+) -> [f32; 2] {
+    if stack.hug == StackHug::None {
+        return size;
+    }
+
+    let along = stack.axis.along();
+    let across = stack.axis.across();
+    let [left, top, right, bottom] = stack.pads();
+    let pads = [left + right, top + bottom];
+
+    // Measured with no room along a hugged side, so nothing grows into it
+    // and a fraction of it counts as nothing.
+    let mut probe = size;
+    for (axis, side) in probe.iter_mut().enumerate() {
+        if stack.hugs(axis) {
+            *side = pads[axis];
+        }
+    }
+    let entries = entries_with(stack, children, probe, presence);
+
+    let mut out = size;
+    if stack.hugs(along) {
+        let (_, run) = cells(stack, probe, &entries);
+        out[along] = place.limited(along, run + pads[along]);
+    }
+    if stack.hugs(across) {
+        let widest = entries
+            .iter()
+            .map(|entry| self::presence(entry.presence) * entry.size[across])
+            .fold(0f32, f32::max);
+        out[across] = place.limited(across, widest + pads[across]);
+    }
+    out
+}
+
+/// The frame a hugging group is placed in when its parent doesn't stack
+/// it: `parent` with a cell at the spot its anchor would put a box of its
+/// hugged size, so it lays out as an anchored box of that size would.
+pub fn hug_frame(
+    stack: &Stack,
+    place: &Place,
+    children: &[CanvasItem],
+    parent: &Frame,
+    presence: &mut dyn FnMut(&CanvasItem) -> f32,
+) -> Frame {
+    if parent.cell.is_some() || stack.hug == StackHug::None {
+        return *parent;
+    }
+
+    let size = hugged_with(stack, place, children, place.size_in(parent.size), presence);
+    let [fx, fy] = place.anchor.fraction();
+    let at = [
+        fx * (parent.size[0] - size[0]),
+        fy * (parent.size[1] - size[1]),
+    ];
+    parent.at_cell(StackCell { at, size })
 }
 
 /// What a child takes in the editor and anywhere no case is read: all of
@@ -1031,5 +1177,189 @@ mod tests {
         let wrong: CanvasItem =
             serde_json::from_value(json!({ "id": "w", "stack": { "align": "between" } })).unwrap();
         assert_eq!(wrong.stack, None);
+    }
+
+    /// A group stacking `children` down, centred, hugging as `hug` says.
+    fn hugging(hug: StackHug, padding: [f32; 4], children: Vec<CanvasItem>) -> CanvasItem {
+        CanvasItem {
+            id: "column".into(),
+            place: Place {
+                size: [Length::Stage(1.), Length::Units(264.)],
+                ..Place::default()
+            },
+            stack: Some(Stack {
+                gap: 10.,
+                padding,
+                hug,
+                ..column(10., StackAlign::Center, StackJustify::Start)
+            }),
+            content: Content::Group { items: children },
+            ..CanvasItem::default()
+        }
+    }
+
+    fn line(id: &str, w: f32, h: f32) -> CanvasItem {
+        CanvasItem {
+            id: id.into(),
+            ..child(Place {
+                size: [Length::Units(w), Length::Units(h)],
+                ..Place::default()
+            })
+        }
+    }
+
+    #[test]
+    fn a_hugging_column_takes_the_run_of_what_it_holds() {
+        let mut lines = vec![
+            line("a", 200., 36.),
+            line("b", 150., 28.),
+            line("c", 100., 24.),
+        ];
+        lines[1].place.margin = [2., 4.];
+        let group = hugging(StackHug::Along, [5., 6., 5., 8.], lines);
+
+        // 36 + 2 + 28 + 4 + 24, two gaps of 10, and 6 + 8 of padding.
+        let size = hugged(&group, [400., 264.], &mut shown);
+        assert_eq!(size, [400., 36. + 2. + 28. + 4. + 24. + 20. + 14.]);
+
+        // A hidden line gives its room up, margins and its gap with it, and
+        // one halfway through its fade gives half.
+        let mut presence = |child: &CanvasItem| match child.id.as_str() {
+            "b" => 0.,
+            "c" => 0.5,
+            _ => 1.,
+        };
+        let size = hugged(&group, [400., 264.], &mut presence);
+        assert_eq!(size[1], 36. + 0.5 * (10. + 24.) + 14.);
+    }
+
+    #[test]
+    fn hugging_across_takes_the_widest_and_limits_still_hold() {
+        let mut group = hugging(
+            StackHug::Both,
+            [5., 0., 7., 0.],
+            vec![line("a", 200., 36.), line("b", 150., 28.)],
+        );
+        assert_eq!(hugged(&group, [400., 264.], &mut shown), [212., 74.]);
+
+        group.place.max_size = [Some(180.), None];
+        group.place.min_size = [None, Some(100.)];
+        assert_eq!(hugged(&group, [400., 264.], &mut shown), [180., 100.]);
+
+        // A group that doesn't hug, and anything but a group, keep their box.
+        let plain = hugging(StackHug::None, [0.; 4], vec![line("a", 200., 36.)]);
+        assert_eq!(hugged(&plain, [400., 264.], &mut shown), [400., 264.]);
+        assert_eq!(hugged(&line("x", 1., 1.), [9., 9.], &mut shown), [9., 9.]);
+    }
+
+    #[test]
+    fn a_fraction_of_a_hugging_side_counts_as_nothing() {
+        let tall = CanvasItem {
+            id: "tall".into(),
+            ..child(Place {
+                size: [Length::Stage(0.5), Length::Stage(0.5)],
+                ..Place::default()
+            })
+        };
+        let mixed = CanvasItem {
+            id: "mixed".into(),
+            ..child(Place {
+                size: [
+                    Length::Units(80.),
+                    Length::Mixed {
+                        stage: 1.,
+                        units: 12.,
+                    },
+                ],
+                ..Place::default()
+            })
+        };
+        let group = hugging(StackHug::Along, [0.; 4], vec![tall, mixed]);
+
+        // Along y the fraction is nothing and the mixed length keeps its
+        // units; across, the group isn't hugged, so half of 400 holds.
+        let size = hugged(&group, [400., 264.], &mut shown);
+        assert_eq!(size[1], 0. + 10. + 12.);
+
+        let frame = Frame {
+            transform: Mat4::IDENTITY,
+            size,
+            opacity: 1.,
+            k: 1.,
+            rest: 1.,
+            cell: None,
+        };
+        let Content::Group { items } = &group.content else {
+            unreachable!()
+        };
+        let stack = group.stack.unwrap();
+        let entries = entries(&stack, items, frame.size, shown);
+        assert_eq!(entries[0].size, [200., 0.]);
+        assert_eq!(entries[1].size, [80., 12.]);
+
+        // Laid out at its hugged size it runs exactly to its end: nothing
+        // grows into the side it hugs and nothing overflows it.
+        let (_, run) = cells(&stack, frame.size, &entries);
+        assert_eq!(run, size[1]);
+    }
+
+    #[test]
+    fn a_hugging_group_inside_a_stack_takes_its_room_there() {
+        let held = hugging(
+            StackHug::Along,
+            [0.; 4],
+            vec![line("a", 100., 40.), line("b", 100., 20.)],
+        );
+        let outer = column(0., StackAlign::Center, StackJustify::Center);
+        let entries = entries(&outer, &[held], [400., 600.], shown);
+        assert_eq!(entries[0].size, [400., 70.]);
+    }
+
+    #[test]
+    fn an_unstacked_hugging_group_sits_where_its_anchor_puts_it() {
+        let group = hugging(StackHug::Along, [0.; 4], vec![line("a", 100., 40.)]);
+        let parent = Frame {
+            transform: Mat4::IDENTITY,
+            size: [400., 600.],
+            opacity: 1.,
+            k: 1.,
+            rest: 1.,
+            cell: None,
+        };
+        let Content::Group { items } = &group.content else {
+            unreachable!()
+        };
+        let framed = hug_frame(
+            group.stack.as_ref().unwrap(),
+            &group.place,
+            items,
+            &parent,
+            &mut shown,
+        );
+        let cell = framed.cell.expect("a hugged box");
+        assert_eq!(cell.size, [400., 40.]);
+        assert_eq!(cell.at, [0., 280.], "centred, as its anchor puts it");
+    }
+
+    #[test]
+    fn a_hug_writes_only_when_set() {
+        let plain =
+            serde_json::to_value(column(0., StackAlign::Start, StackJustify::Start)).unwrap();
+        assert!(plain.get("hug").is_none(), "{plain}");
+
+        let item: CanvasItem = serde_json::from_value(json!({
+            "id": "controls",
+            "stack": { "axis": "y", "align": "center", "hug": "along" },
+            "content": { "kind": "group", "items": [] },
+        }))
+        .unwrap();
+        assert_eq!(item.stack.map(|s| s.hug), Some(StackHug::Along));
+        let saved = serde_json::to_value(&item).unwrap();
+        assert_eq!(saved["stack"]["hug"], json!("along"));
+
+        for (word, hug) in [("across", StackHug::Across), ("both", StackHug::Both)] {
+            let read: Stack = serde_json::from_value(json!({ "hug": word })).unwrap();
+            assert_eq!(read.hug, hug);
+        }
     }
 }

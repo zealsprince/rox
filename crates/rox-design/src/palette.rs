@@ -1011,6 +1011,28 @@ pub fn scoped<R>(scope: &Scope, f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// `f` with the surfaces at least as solid as a child window's under a
+/// see-through look ([`CHILD_SURFACE_FLOOR`]): for chrome that floats over a
+/// look's own drawing, like the menubar a hidden bar reveals, which can't be
+/// read at the look's own opacity. The innermost scope's colours still hold.
+pub fn floored<R>(f: impl FnOnce() -> R) -> R {
+    let opacity = effective_opacity().max(CHILD_SURFACE_FLOOR);
+    let scope = SCOPES.with(|scopes| match scopes.borrow().last() {
+        Some(inner) => Scope {
+            surface_opacity: Some(opacity),
+            ..inner.clone()
+        },
+        None => Scope {
+            colors: Arc::from([]),
+            surface_opacity: Some(opacity),
+            slider_rounding: None,
+            slider_knob: None,
+        },
+    });
+
+    scoped(&scope, f)
+}
+
 /// What a cover contributes to derivation. The backdrop bake extracts one
 /// per track.
 #[derive(Clone, Copy)]

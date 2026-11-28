@@ -1,12 +1,14 @@
 //! The inspector's rows for a stacking group: the switch, then the axis,
-//! the gap, the padding, where the children sit across and along it, and
-//! whether it runs from the far end. A run longer than the group says by how
-//! much under the rows, since nothing shrinks to fit. And on a stacked
-//! child: the note that its x and y are offsets, then its growth, its
-//! margins and where it sits across.
+//! the gap, the padding, where the children sit across and along it,
+//! whether it runs from the far end, and which sides fit its items. A run
+//! longer than the group says by how much under the rows, since nothing
+//! shrinks to fit. And on a stacked child: the note that its x and y are
+//! offsets, then its growth, its margins and where it sits across.
 
 use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div};
-use rox_canvas::{CanvasItem, Stack, StackAlign, StackAxis, StackJustify, Viewport, stack};
+use rox_canvas::{
+    CanvasItem, Stack, StackAlign, StackAxis, StackHug, StackJustify, Viewport, stack,
+};
 use rox_design::{palette, tokens};
 use rox_panel_api::panel::{self, setting_row};
 
@@ -142,6 +144,23 @@ pub(super) fn rows(
         panel::toggle(stack.reverse, reverse, cx),
     )));
 
+    let hugs = [
+        (rox_i18n::t!("canvas-stack-hug-none"), StackHug::None),
+        (rox_i18n::t!("canvas-stack-hug-along"), StackHug::Along),
+        (rox_i18n::t!("canvas-stack-hug-across"), StackHug::Across),
+        (rox_i18n::t!("canvas-length-both"), StackHug::Both),
+    ];
+    rows = rows.child(nested(panel::setting_row_wrap(
+        rox_i18n::t!("canvas-stack-hug"),
+        Some(rox_i18n::t!("canvas-stack-hug.description")),
+        panel::choices_shared(
+            &hugs,
+            stack.hug,
+            edit_stack(&id, viewport, "stack.hug", |stack, hug| stack.hug = hug),
+            cx,
+        ),
+    )));
+
     if let Some(over) = overflow(panel, group, &stack, viewport) {
         let units = (over.round() as i64).to_string();
         rows = rows.child(note(rox_i18n::t!("canvas-stack-overflow", units = units)));
@@ -153,6 +172,22 @@ pub(super) fn rows(
 /// Under a stacked child's x and y: what they mean there.
 pub(super) fn offset_note() -> AnyElement {
     note(rox_i18n::t!("canvas-stack-offset-note"))
+}
+
+/// In place of the width or height a group's stack fits to its items.
+pub(super) fn hugged_row(axis: usize) -> AnyElement {
+    let label = if axis == 0 {
+        rox_i18n::t!("canvas-item-width")
+    } else {
+        rox_i18n::t!("canvas-item-height")
+    };
+
+    setting_row(label, Some(rox_i18n::t!("canvas-stack-hug-held")), div()).into_any_element()
+}
+
+/// Under a size that's a fraction of a parent fitting its items on that side.
+pub(super) fn hug_fraction_note() -> AnyElement {
+    note(rox_i18n::t!("canvas-stack-hug-fraction"))
 }
 
 /// A stacked child's own rows: its weight in the room left over, its
@@ -294,9 +329,14 @@ fn overflow(
         return None;
     };
 
+    let along = stack.axis.along();
+    if stack.hugs(along) {
+        return None;
+    }
+
     let entries = stack::entries(stack, items, frame.size, stack::shown);
     let (_, run) = stack::cells(stack, frame.size, &entries);
-    let over = run - stack.inner(frame.size)[stack.axis.along()];
+    let over = run - stack.inner(frame.size)[along];
     (over > OVERFLOW_SLACK).then_some(over)
 }
 

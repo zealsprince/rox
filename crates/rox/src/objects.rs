@@ -62,7 +62,10 @@ fn install_in(dir: &Path, archive: &Path) -> Result<String, String> {
     } else {
         bundle.name.clone()
     };
-    let base = settings::safe_file_stem(&base, "object");
+    let base = settings::safe_file_stem(
+        &rox_package::text::plain(&base, rox_package::text::TITLE_MAX, false),
+        "object",
+    );
     let name = workspaces::unique_name(&base, |candidate| dir.join(file_name(candidate)).exists());
 
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -125,7 +128,9 @@ fn all_in(dir: &Path) -> Vec<(String, PathBuf)> {
         .filter(|path| is_object(path))
         .filter_map(|path| {
             let stem = path.file_stem()?.to_str()?.to_string();
-            (!stem.starts_with('.')).then_some((stem, path))
+            // A name rox stores is already plain; one copied in by hand that
+            // isn't can't be placed, so it isn't listed either.
+            (!stem.starts_with('.') && assets::flat_name(&stem)).then_some((stem, path))
         })
         .collect();
     found.sort_by_key(|a| a.0.to_lowercase());
@@ -148,7 +153,7 @@ pub fn remove(name: &str) -> Result<(), String> {
 /// folder as one plain component.
 fn path_in(dir: &Path, name: &str) -> Result<PathBuf, String> {
     if !assets::flat_name(name) || name.starts_with('.') {
-        return Err(format!("{name} isn't an object name"));
+        return Err(format!("{name:?} isn't an object name"));
     }
 
     Ok(dir.join(file_name(name)))

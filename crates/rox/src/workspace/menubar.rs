@@ -804,8 +804,8 @@ impl Workspace {
             })
     }
     /// One builder, so the docked row and the alt-revealed overlay stay the same
-    /// bar.
-    pub(crate) fn menubar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    /// bar. `revealed` is the overlay a hidden bar shows over the look.
+    pub(crate) fn menubar(&self, revealed: bool, window: &Window, cx: &mut Context<Self>) -> Div {
         let native_menus = cfg!(target_os = "macos");
         div()
             .relative()
@@ -841,6 +841,37 @@ impl Workspace {
             })
             .child(div().flex_1().h_full())
             .child(self.library_status(window, cx))
+            .children(revealed.then(|| self.window_buttons(window, cx)).flatten())
+    }
+
+    /// Minimize, maximize and close at the revealed bar's end, with the OS
+    /// drawing none. The bar spans the top edge, where a look puts its own
+    /// window controls, so while it's shown it covers them and stands in for
+    /// them, wherever along the edge the look placed them. macOS has its
+    /// traffic lights at the bar's start instead.
+    fn window_buttons(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        if cfg!(target_os = "macos") || settings::os_decorations() {
+            return None;
+        }
+
+        let close = cx.listener(|this: &mut Workspace, _: &MouseDownEvent, window, cx| {
+            this.run(MenuAction::CloseWindow, window, cx);
+        });
+        Some(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .h_full()
+                .flex_none()
+                .gap(tokens::SPACE_XS)
+                .px(tokens::SPACE_SM)
+                .children(rox_panel_kit::icon_controls(window, close).map(bar_control)),
+        )
     }
 
     /// Design mode's switch at the bar's start. Lit while on, which is also

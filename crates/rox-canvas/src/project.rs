@@ -490,11 +490,17 @@ impl View {
 }
 
 /// An item's box in its parent's units: its own size, or in a stack the
-/// size its cell gives it, which a child that grows takes.
+/// size its cell gives it, which a child that grows takes. A group that
+/// hugs takes its children's size.
 pub fn box_size(item: &CanvasItem, parent: &Frame) -> [f32; 2] {
     match parent.cell {
         Some(cell) => cell.size,
-        None => item.place.size_in(parent.size),
+        // Each child that's switched on takes its room, as in the editor.
+        None => crate::stack::hugged(
+            item,
+            item.place.size_in(parent.size),
+            &mut crate::stack::shown,
+        ),
     }
 }
 

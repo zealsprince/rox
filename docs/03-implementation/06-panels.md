@@ -665,6 +665,29 @@ grower fading out keeps its grown box and takes a share of its room by its prese
 design mode every child that's switched on keeps its room whatever its case, so a hidden
 one draws as a ghost in its own slot and the layout holds still while it's edited.
 
+A stack can size its group to what it holds: `"hug"` names the sides that follow the
+children, `"along"` the axis, `"across"` the other one, or `"both"`, and left out it
+hugs nothing and isn't written. Along the axis the group takes the run, its children's
+lengths, margins and gaps, and across it takes its widest child, each plus the padding and
+held to the group's own limits. The run counts each child by its presence, so a hugging
+group shrinks over the same fade a hidden child gives its room up over, and its
+neighbours in an outer stack close up with it. A child sized as a fraction of a hugging
+group along a hugged side would size the group by itself, so that fraction counts as
+nothing there and only a mixed length's units remain; nothing grows into a hugged side
+either. A column that keeps hidden lines' room until it's told to hug:
+
+```json
+{ "id": "controls", "stack": { "axis": "y", "align": "center", "hug": "along" } }
+```
+
+Inside a stack the hugged size is the child's entry (`stack::hugged`). A hugging group
+no stack places sits where its anchor would put a box of that size
+(`stack::hug_frame`), and the live canvas measures it over what its saved copy holds,
+since a case's placed copy holds nothing (`crates/rox/src/canvas/stack.rs`). The
+inspector shows a hugged side's width or height as following its items, with its limits
+still settable, notes a child's fraction of a hugged side as counting for nothing, and
+carries the choice as Fit to Items among the stack's rows.
+
 In the editor a drag along a stack's axis reorders: the child takes the slot past every
 sibling whose middle its own has crossed, and its offset along the axis stays as it was.
 A reversed stack reads the drag against the list, so the slot still follows the pointer.

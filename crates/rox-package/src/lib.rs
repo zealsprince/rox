@@ -9,9 +9,10 @@
 //! renamed into place only once every entry is out.
 //!
 //! It also holds [`fresh`], the exclusive create every staged write in rox
-//! goes through, since this is the lowest crate those writes share, and
+//! goes through, since this is the lowest crate those writes share,
 //! [`preview`], the rules a package's screenshots are held to in every
-//! format.
+//! format, and [`text`], the one cleaning every format's words get before
+//! rox shows them.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -23,6 +24,7 @@ use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
 pub mod fresh;
 pub mod preview;
+pub mod text;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -331,6 +333,12 @@ fn safe_name(raw: &str) -> Result<String, String> {
     if raw.is_empty() {
         return Err("the archive holds an empty name".to_string());
     }
+    // First, so no reason below quotes a name that could reorder it.
+    if raw.chars().any(text::misleads) {
+        return Err(format!(
+            "{raw:?} holds a control, direction or zero-width character"
+        ));
+    }
     if raw.contains('\\') {
         return Err(format!("{raw} holds a backslash"));
     }
@@ -607,6 +615,21 @@ mod tests {
         let scratch = Scratch::new("backslash");
         for name in ["assets\\a.png", "..\\evil.txt"] {
             assert!(refused(&scratch, name).contains("backslash"), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_name_that_could_reorder_its_reason_is_refused() {
+        let scratch = Scratch::new("misleads");
+        for name in [
+            "assets/gnp\u{202e}.exe",
+            "previews/a\u{2028}b.png",
+            "a\u{0007}.txt",
+            "zero\u{200b}.png",
+        ] {
+            let why = refused(&scratch, name);
+            assert!(why.contains("direction"), "{name}: {why}");
+            assert!(!why.chars().any(text::misleads), "{why}");
         }
     }
 

@@ -29,7 +29,7 @@ use gpui::{
     AnyElement, AnyView, AnyWindowHandle, App, Axis, Bounds, Context, CursorStyle, DismissEvent,
     Div, Entity, EntityId, EventEmitter, ExternalPaths, FocusHandle, Focusable, HitboxBehavior,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, PathBuilder,
-    PathPromptOptions, Pixels, Point, Rgba, ScrollDelta, ScrollWheelEvent, SharedString,
+    PathPromptOptions, Pixels, Point, Rgba, ScrollDelta, ScrollWheelEvent, SharedString, Size,
     StyleRefinement, Subscription, WeakEntity, Window, actions, anchored, canvas, deferred, div,
     point, prelude::*, px,
 };
@@ -519,7 +519,14 @@ pub struct CanvasPanel {
     textures: HashMap<String, Entity<TextureView>>,
     /// The render targets' sessions and views, by item id.
     targets: Targets,
+    /// The box the stage fills, as this frame lays it out.
     bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// The box as the last paint found it.
+    watched: Rc<Cell<Bounds<Pixels>>>,
+    /// The view's own box when this render was told it, and where the
+    /// stage's box sat inside it at the last paint that knew both.
+    view_box: Rc<Cell<Option<Bounds<Pixels>>>>,
+    inset: Rc<Cell<Option<Inset>>>,
     /// Renders still owed after a resize.
     settle: Rc<Cell<u8>>,
     /// The pointer while it's over the panel, for drop routing.
@@ -708,6 +715,9 @@ impl CanvasPanel {
             textures: HashMap::new(),
             targets: Targets::default(),
             bounds: Rc::default(),
+            watched: Rc::default(),
+            view_box: Rc::default(),
+            inset: Rc::default(),
             settle: Rc::default(),
             pointer: Rc::default(),
             near_edge: Rc::default(),
@@ -1175,7 +1185,11 @@ impl CanvasPanel {
     }
 
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let bounds = self.bounds.get();
+        let view_box = window.render_bounds(cx.entity_id());
+        self.view_box.set(view_box);
+        let bounds = laid_out(self.watched.get(), view_box, self.inset.get());
+        self.bounds.set(bounds);
+
         let camera = self.config.canvas.camera;
         let parallax = camera.parallax > 0.;
         let design = self.design;
@@ -1356,13 +1370,17 @@ impl CanvasPanel {
             self.pace.stop();
         }
 
-        // Bounds land a frame late, so a resize re-renders once they move.
-        // gpui drops a notify made while the window draws, so it's deferred.
-        // A grid's splits fit themselves to the new size during that next
-        // paint and lose their notify the same way, and they render cached,
-        // so they're notified straight on the pass after.
+        // A render told the view's box lays out for this frame's size. One
+        // that wasn't, rendered during layout, uses the box the last paint
+        // found, so a resize re-renders once it moves. gpui drops a notify
+        // made while the window draws, so it's deferred. A grid's splits
+        // fit themselves to the new size during that next paint and lose
+        // their notify the same way, and they render cached, so they're
+        // notified straight on the pass after.
         let me = cx.entity_id();
         let captured = self.bounds.clone();
+        let watched = self.watched.clone();
+        let inset = self.inset.clone();
         let settle = self.settle.clone();
         let grids = self.grids();
         let pointer = self.pointer.clone();
@@ -1370,8 +1388,21 @@ impl CanvasPanel {
         let left = self.inspector.on_left();
         let watch = canvas(
             move |bounds, _, cx| {
-                if captured.get() != bounds {
-                    captured.set(bounds);
+                if let Some(view) = view_box {
+                    inset.set(Some(Inset::between(view, bounds)));
+                }
+                #[cfg(debug_assertions)]
+                if crate::canvas::target::tracing() && captured.get() != bounds {
+                    log::info!(
+                        "canvas {me:?}: painted {:?} laid out for {:?}",
+                        bounds.size,
+                        captured.get().size
+                    );
+                }
+
+                captured.set(bounds);
+                if watched.get() != bounds {
+                    watched.set(bounds);
                     settle.set(2);
                 }
                 if settle.get() > 0 {
@@ -1784,12 +1815,18 @@ fn place(
             }
 
             (Body::Group(children), Content::Group { items }) => {
+                // A hugging group no stack places is sized here, from what
+                // it holds, since its placed copy holds nothing.
+                let parent = &canvas::stack::placed_in(
+                    item, items, parent, draw.cases, at.design, draw.still, draw.rooms, draw.now,
+                );
                 let frame = child_frame(item, parent, &live);
                 let center = [frame.size[0] / 2., frame.size[1] / 2., 0.];
                 let depth = frame.transform.point(center)[2];
                 let laid = states::placed_children(items, draw.cases, draw.preview);
                 let frames = canvas::stack::frames(
-                    item, &frame, &laid, draw.cases, at.design, draw.still, draw.rooms, draw.now,
+                    item, &frame, &laid, items, draw.cases, at.design, draw.still, draw.rooms,
+                    draw.now,
                 );
 
                 let mut path = groups.to_vec();
@@ -3314,8 +3351,13 @@ impl CanvasPanel {
         };
 
         let levels = self.levels_left();
+        let viewport = self.viewport();
         let mut made = None;
-        self.change(|canvas| made = edit::group(canvas, &id, levels), window, cx);
+        self.change(
+            |canvas| made = edit::group(canvas, &id, viewport, levels),
+            window,
+            cx,
+        );
 
         if made.is_some() {
             self.select(made, window, cx);
@@ -3914,6 +3956,44 @@ fn edge_band(bounds: Bounds<Pixels>, at: Point<Pixels>, left: bool) -> bool {
 /// insets, which count from the padding box. Left at its static position a
 /// layer sits inside a framed panel's padding, and every hit, the parallax
 /// and the outlines land that far off what's drawn.
+/// Where the stage's box sits inside the view's own box: the offset of its
+/// origin, and the size the view's margins and borders take.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Inset {
+    origin: Point<Pixels>,
+    spare: Size<Pixels>,
+}
+
+impl Inset {
+    fn between(view: Bounds<Pixels>, stage: Bounds<Pixels>) -> Inset {
+        Inset {
+            origin: stage.origin - view.origin,
+            spare: view.size - stage.size,
+        }
+    }
+}
+
+/// The stage's box for this frame: the view's box less the inset the last
+/// paint measured, or the box that paint found when either is unknown.
+fn laid_out(
+    painted: Bounds<Pixels>,
+    view: Option<Bounds<Pixels>>,
+    inset: Option<Inset>,
+) -> Bounds<Pixels> {
+    let (Some(view), Some(inset)) = (view, inset) else {
+        return painted;
+    };
+
+    let size = view.size - inset.spare;
+    Bounds {
+        origin: view.origin + inset.origin,
+        size: Size {
+            width: size.width.max(px(0.)),
+            height: size.height.max(px(0.)),
+        },
+    }
+}
+
 fn pinned<E: Styled>(element: E) -> E {
     element.absolute().top_0().left_0().size_full()
 }
@@ -4319,6 +4399,41 @@ impl Render for CanvasPanel {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_render_told_its_box_lays_out_for_this_frame() {
+        let rect = |x: f32, y: f32, w: f32, h: f32| Bounds {
+            origin: point(px(x), px(y)),
+            size: Size {
+                width: px(w),
+                height: px(h),
+            },
+        };
+
+        // Last paint: an 8 px margin and a 1 px border around the stage.
+        let view = rect(100., 50., 800., 600.);
+        let stage = rect(109., 59., 782., 582.);
+        let inset = Inset::between(view, stage);
+
+        // The window grows by 120 by 40: the stage follows this frame.
+        let grown = rect(100., 50., 920., 640.);
+        assert_eq!(
+            laid_out(stage, Some(grown), Some(inset)),
+            rect(109., 59., 902., 622.)
+        );
+
+        // A render made during layout, or before any paint, keeps the box
+        // the last paint found.
+        assert_eq!(laid_out(stage, None, Some(inset)), stage);
+        assert_eq!(laid_out(stage, Some(grown), None), stage);
+
+        // A view squeezed past its own margins lays out at no size.
+        let squeezed = rect(100., 50., 10., 10.);
+        assert_eq!(
+            laid_out(stage, Some(squeezed), Some(inset)).size,
+            Size::default()
+        );
+    }
 
     fn layout() -> Value {
         json!({

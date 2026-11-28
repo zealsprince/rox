@@ -785,17 +785,32 @@ fn item_rows(
             rows = rows.child(sway_row(panel, &id, SwayAxis::Position(axis), item, cx));
         }
     }
-    if crate::canvas::edit::stack_of(&panel.drawn_canvas(cx), &id).is_some() {
+    let parent_stack = crate::canvas::edit::stack_of(&panel.drawn_canvas(cx), &id);
+    if parent_stack.is_some() {
         rows = rows
             .child(stack_rows::offset_note())
             .child(stack_rows::child_rows(panel, item, cx));
     }
 
+    // A side the group's own stack fits to its items has no size to set,
+    // and a fraction of a parent that fits its items counts as nothing.
+    let hugged = item
+        .stack
+        .map_or([false; 2], |stack| [0, 1].map(|axis| stack.hugs(axis)));
+    let in_hug = parent_stack.map_or([false; 2], |stack| [0, 1].map(|axis| stack.hugs(axis)));
     for axis in 0..2 {
-        rows = rows.child(length_row(panel, &id, axis, place.size[axis], viewport, cx));
+        if hugged[axis] {
+            rows = rows.child(stack_rows::hugged_row(axis));
+        } else {
+            rows = rows.child(length_row(panel, &id, axis, place.size[axis], viewport, cx));
+            if in_hug[axis] && place.size[axis].is_fraction() {
+                rows = rows.child(stack_rows::hug_fraction_note());
+            }
+        }
 
+        // The limits still hold a side that fits its items.
         let limits = [place.min_size[axis], place.max_size[axis]];
-        if place.size[axis].is_fraction() || limits.iter().any(Option::is_some) {
+        if hugged[axis] || place.size[axis].is_fraction() || limits.iter().any(Option::is_some) {
             rows = rows.child(place_rows::limit_rows(panel, &id, axis, limits, cx));
         }
     }
@@ -2191,9 +2206,10 @@ fn target_status(
             rox_i18n::t!("canvas-target-status"),
             None,
             fix,
-            div().text_xs().text_color(palette::text_muted()).child(
-                crate::panels::renderer::status_words(target::renderer_id(owner), &status),
-            ),
+            div()
+                .text_xs()
+                .text_color(palette::text_muted())
+                .child(target::status_words(target::renderer_id(owner), &status)),
         )
         .into_any_element(),
     )
@@ -2977,7 +2993,11 @@ pub(crate) fn object_dialog(
                     name = card.title.as_str()
                 )))
                 .children(card.byline.clone().map(line))
-                .children(card.description.clone().map(line))
+                .children(
+                    card.description
+                        .clone()
+                        .map(|text| crate::enable_card::authors_words(text, "place-card-words")),
+                )
                 .children(crate::previews::Strip::new(card.previews.clone()))
                 .children(card.requires.iter().cloned().map(line))
                 .children(card.heavy.clone().map(line))

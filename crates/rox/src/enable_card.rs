@@ -1128,6 +1128,39 @@ fn why_view(items: Vec<Item>) -> Div {
         }))
 }
 
+/// A workspace's or an object's description on its apply or place card, set
+/// apart as the enable card sets a package's: under the caption that says
+/// whose words they are, muted and italic, scrolling past a few lines so
+/// the card's buttons stay on screen.
+pub(crate) fn authors_words(text: SharedString, id: &'static str) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(tokens::SPACE_XS)
+        .pl(tokens::SPACE_SM)
+        .border_l(px(2.))
+        .border_color(palette::border_light())
+        .child(
+            div()
+                .text_xs()
+                .text_color(palette::text_faint())
+                .child(rox_i18n::t!("settings-plugins-card-description")),
+        )
+        .child(
+            div()
+                .id(id)
+                .w_full()
+                .text_xs()
+                .italic()
+                .text_color(palette::text_muted())
+                .max_h(px(DESCRIPTION_OPEN_H))
+                .overflow_y_scroll()
+                .child(text),
+        )
+}
+
 /// The package's own words, under a caption that says whose they are, in
 /// a muted italic with no icon, tone or weight, so nothing in them reads as
 /// rox's banner or a row. Unfolded, a long one scrolls inside itself.

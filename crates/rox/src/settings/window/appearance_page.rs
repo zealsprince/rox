@@ -1463,7 +1463,7 @@ impl SettingsWindow {
                         .truncate()
                         .text_xs()
                         .text_color(palette::text_muted())
-                        .child(crate::panels::renderer::status_words(
+                        .child(crate::canvas::target::status_words(
                             config.renderer(),
                             &status,
                         )),

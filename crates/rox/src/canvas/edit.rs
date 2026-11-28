@@ -695,9 +695,15 @@ pub(crate) fn cascaded(siblings: &[CanvasItem], place: &Place, parent: [f32; 2])
 
 /// Wraps `id` in a new group at its place, with the item at the group's
 /// center filling it, so nothing moves on screen. The group's id.
-pub(crate) fn group(canvas: &mut CanvasState, id: &str, levels_left: usize) -> Option<String> {
+pub(crate) fn group(
+    canvas: &mut CanvasState,
+    id: &str,
+    viewport: Viewport,
+    levels_left: usize,
+) -> Option<String> {
     let group_id = canvas.fresh_id("group");
     let before = canvas.clone();
+    let parent = parent_frame(canvas, id, viewport);
 
     let (list, ix) = siblings_mut(&mut canvas.items, id)?;
     let mut item = list.remove(ix);
@@ -710,13 +716,23 @@ pub(crate) fn group(canvas: &mut CanvasState, id: &str, levels_left: usize) -> O
         },
     );
 
+    let wrapper = CanvasItem {
+        id: group_id.clone(),
+        place,
+        ..CanvasItem::default()
+    };
+    // A case's own place was in the parent's units, and the item now sits
+    // in the group's.
+    if let Some(parent) = parent {
+        let inner = child_frame(&wrapper, &parent.without_cell(), &Live::default());
+        carry_cases(&mut item, place, &parent.without_cell(), &inner, false);
+    }
+
     list.insert(
         ix,
         CanvasItem {
-            id: group_id.clone(),
-            place,
             content: Content::Group { items: vec![item] },
-            ..CanvasItem::default()
+            ..wrapper
         },
     );
 
@@ -741,7 +757,7 @@ pub(crate) fn group_many(
 ) -> Option<String> {
     let first = ids.first()?;
     if ids.len() == 1 {
-        return group(canvas, first, levels_left);
+        return group(canvas, first, viewport, levels_left);
     }
 
     let (frames, _) = sibling_frames(canvas, first, viewport)?;
@@ -784,7 +800,9 @@ pub(crate) fn group_many(
     let children = children
         .into_iter()
         .map(|(mut child, from)| {
+            let was = child.place;
             child.place = reexpress(&child, &from, &inner);
+            carry_cases(&mut child, was, &from, &inner, false);
             child
         })
         .collect();
@@ -838,7 +856,9 @@ pub(crate) fn ungroup(canvas: &mut CanvasState, id: &str, viewport: Viewport) ->
     // Lifted into a stack, the stack places them.
     let into_stack = parent.cell.is_some();
     let lifted = items.into_iter().zip(froms).map(|(mut child, from)| {
+        let was = child.place;
         child.place = reexpress(&child, &from, &parent.without_cell());
+        carry_cases(&mut child, was, &from, &parent.without_cell(), into_stack);
         if into_stack {
             zero_offsets(&mut child.place);
         }
@@ -889,7 +909,9 @@ pub(crate) fn move_into(
     let Some(mut item) = remove(canvas, id) else {
         return false;
     };
+    let was = item.place;
     item.place = reexpress(&item, &from, &to);
+    carry_cases(&mut item, was, &from, &to, into_stack);
     if into_stack {
         zero_offsets(&mut item.place);
     }
@@ -912,6 +934,49 @@ pub(crate) fn move_into(
     }
 
     true
+}
+
+/// Each case of `item` that has a place of its own re-placed from `from`
+/// into `to`, as the item's own place was, so the item stays where that
+/// case put it on screen. `was` is the item's own place before the move,
+/// which the case's stands over. Every field a case set follows the move,
+/// and any other the move leaves different from the item's new place joins
+/// the case. Into a stack, the stack places it in every case.
+fn carry_cases(item: &mut CanvasItem, was: Place, from: &Frame, to: &Frame, into_stack: bool) {
+    let now = item.place;
+    let mut probe = CanvasItem {
+        cases: Vec::new(),
+        ..item.clone()
+    };
+
+    for case in &mut item.cases {
+        let Some(own) = case.place.as_mut() else {
+            continue;
+        };
+
+        probe.place = own.over(was);
+        let mut moved = reexpress(&probe, from, to);
+        if into_stack {
+            zero_offsets(&mut moved);
+        }
+
+        if own.anchor.is_some() {
+            own.anchor = Some(moved.anchor);
+        }
+        if own.position.is_some() {
+            own.position = Some(moved.position);
+        }
+        if own.size.is_some() {
+            own.size = Some(moved.size);
+        }
+        if own.rotation.is_some() {
+            own.rotation = Some(moved.rotation);
+        }
+        if own.scale.is_some() {
+            own.scale = Some(moved.scale);
+        }
+        own.take(&now, &moved);
+    }
 }
 
 /// The place in `to` that lands `item` where it sits in `from`: the same
@@ -1871,14 +1936,14 @@ mod tests {
         let before = on_screen(&canvas, "pic");
         let grid_before = on_screen(&canvas, "g");
 
-        let group_id = group(&mut canvas, "pic", MAX_DEPTH).expect("groups");
+        let group_id = group(&mut canvas, "pic", VIEW, MAX_DEPTH).expect("groups");
         assert_eq!(
             path_to(&canvas.items, "pic"),
             Some(vec![group_id, "pic".into()])
         );
         assert!(same_corners(&before, &on_screen(&canvas, "pic")));
 
-        group(&mut canvas, "g", MAX_DEPTH).expect("groups");
+        group(&mut canvas, "g", VIEW, MAX_DEPTH).expect("groups");
         assert!(same_corners(&grid_before, &on_screen(&canvas, "g")));
     }
 
@@ -2023,6 +2088,77 @@ mod tests {
         assert!(same_corners(&before, &on_screen(&canvas, "pic")));
     }
 
+    /// Where `id` draws in its first case, which has a place of its own.
+    fn in_case(canvas: &CanvasState, id: &str) -> Projected {
+        let parent = parent_frame(canvas, id, VIEW).expect("placed");
+        let item = canvas.find(id).expect("present");
+        let own = item.cases[0].place.expect("a case place");
+        let shown = CanvasItem {
+            place: own.over(item.place),
+            ..item.clone()
+        };
+        put(&shown, &parent)
+    }
+
+    #[test]
+    fn a_case_place_stays_on_screen_through_group_ungroup_and_move() {
+        let mut pic = image("pic", [120., -40., 0.], [300., 200.]);
+        pic.place.rotation = [0., 0., 12.];
+        pic.cases = vec![rox_canvas::Case {
+            when: "tall".into(),
+            place: Some(rox_canvas::PlaceOverride {
+                position: Some(Position::units([-200., 90., 30.])),
+                size: Some([Length::Units(150.), Length::Stage(0.2)]),
+                ..rox_canvas::PlaceOverride::default()
+            }),
+            ..rox_canvas::Case::default()
+        }];
+        let turned = CanvasItem {
+            id: "turned".into(),
+            place: Place {
+                position: Position::units([250., -60., -150.]),
+                rotation: [-20., 35., 5.],
+                scale: 1.25,
+                ..Place::default()
+            },
+            content: Content::Group { items: Vec::new() },
+            ..CanvasItem::default()
+        };
+        let mut canvas = CanvasState {
+            items: vec![pic, turned],
+            ..CanvasState::default()
+        };
+        let base = on_screen(&canvas, "pic");
+        let case = in_case(&canvas, "pic");
+
+        let made = group(&mut canvas, "pic", VIEW, MAX_DEPTH).expect("groups");
+        assert!(same_corners(&case, &in_case(&canvas, "pic")), "grouped");
+        assert!(same_corners(&base, &on_screen(&canvas, "pic")));
+
+        assert!(ungroup(&mut canvas, &made, VIEW));
+        assert!(same_corners(&case, &in_case(&canvas, "pic")), "ungrouped");
+
+        assert!(move_into(
+            &mut canvas,
+            "pic",
+            Some("turned"),
+            VIEW,
+            MAX_DEPTH
+        ));
+        assert!(same_corners(&case, &in_case(&canvas, "pic")), "moved in");
+        assert!(same_corners(&base, &on_screen(&canvas, "pic")));
+
+        assert!(move_into(&mut canvas, "pic", None, VIEW, MAX_DEPTH));
+        assert!(same_corners(&case, &in_case(&canvas, "pic")), "moved out");
+
+        let ids = ["pic".to_string(), "turned".to_string()];
+        group_many(&mut canvas, &ids, VIEW, MAX_DEPTH).expect("groups both");
+        assert!(
+            same_corners(&case, &in_case(&canvas, "pic")),
+            "grouped with another"
+        );
+    }
+
     #[test]
     fn grouping_stops_at_the_cap() {
         let mut canvas = CanvasState {
@@ -2031,11 +2167,11 @@ mod tests {
         };
 
         for _ in 0..2 {
-            group(&mut canvas, "pic", 2).expect("under the cap");
+            group(&mut canvas, "pic", VIEW, 2).expect("under the cap");
         }
 
         let saved = canvas.clone();
-        assert_eq!(group(&mut canvas, "pic", 2), None);
+        assert_eq!(group(&mut canvas, "pic", VIEW, 2), None);
         assert_eq!(canvas, saved);
     }
 

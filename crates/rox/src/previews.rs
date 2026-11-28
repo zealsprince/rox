@@ -34,9 +34,9 @@ use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_package::Limits;
 use rox_package::preview::{self, Preview, Theme};
+use rox_package::text::NAME_MAX;
 use rox_panel_api::panel;
 use rox_panel_kit::ui as settings_ui;
-use rox_plugins::manifest::misleads;
 use rox_plugins::{Loaded, Origin, package};
 
 /// The longer side a thumbnail is decoded to: twice the largest one drawn,
@@ -48,9 +48,6 @@ const THUMB_CACHE: usize = 48;
 
 /// Reads and decodes at once, so a page of rows doesn't start dozens.
 const JOBS: usize = 3;
-
-/// The package's name as a label shows it.
-const NAME_MAX: usize = 64;
 
 /// Row thumbnail and strip thumbnail sizes. Small on purpose: nothing a
 /// package draws can grow past these on rox's own surfaces.
@@ -261,24 +258,9 @@ pub(crate) fn current_theme() -> Theme {
     }
 }
 
-/// Text from the package as a label shows it: one line, no control or
-/// direction characters, which could hide or reorder rox's own words
-/// beside it, and at most `max` characters.
+/// Text from the package as a label shows it, one line.
 fn plain(text: &str, max: usize) -> String {
-    let line: String = text
-        .trim()
-        .chars()
-        .map(|c| if c == '\n' || c == '\t' { ' ' } else { c })
-        .filter(|c| !misleads(*c))
-        .collect();
-
-    match line.chars().count() > max {
-        true => {
-            let cut: String = line.chars().take(max).collect();
-            format!("{}…", cut.trim_end())
-        }
-        false => line,
-    }
+    rox_package::text::plain(text, max, false)
 }
 
 /// Decoded under the preview caps, shrunk to `fit`, in the BGRA gpui
@@ -1005,7 +987,7 @@ mod tests {
             plain("  Night\nmode \u{202e}reversed ", 64),
             "Night mode reversed"
         );
-        assert_eq!(plain("abcdef", 3), "abc…");
+        assert_eq!(plain("abcdefgh", 6), "abc...");
         assert_eq!(plain("\u{200f}\u{2066}", 10), "");
     }
 }

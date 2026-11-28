@@ -17,6 +17,7 @@ pub mod live_look;
 pub mod panel_presets;
 pub mod roxo;
 pub mod roxw;
+pub mod shown;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};

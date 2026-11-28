@@ -585,11 +585,8 @@ impl RendererPanel {
     fn empty_state(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let status = self.status();
         let installed = status.is_some() || !rox_services::renderers::all().is_empty();
-        let target::Prompt { words, ask } = target::prompt_for(status.as_ref(), installed)?;
-        let words = match &status {
-            Some(status @ target::Status::Stopped(_)) => status_words(self.renderer(), status),
-            _ => words,
-        };
+        let target::Prompt { words, ask } =
+            target::prompt_for(self.renderer(), status.as_ref(), installed)?;
         let button = ask.map(|ask| target::ask_button(ask, Self::answer, cx));
 
         Some(
@@ -782,19 +779,6 @@ impl RendererPanel {
         let both = [inputs[0].0.clone(), inputs[1].0.clone()];
         self.size_inputs = Some((window.window_handle(), inputs));
         both
-    }
-}
-
-/// A status line's words, with a renderer that was never switched on here
-/// told apart from one that changed on disk since its yes.
-pub(crate) fn status_words(id: Option<&str>, status: &target::Status) -> SharedString {
-    match status {
-        target::Status::Stopped(Some(rox_services::renderers::Refused::NotApproved))
-            if id.is_some_and(rox_services::renderers::never_approved) =>
-        {
-            rox_i18n::t!("canvas-target-refused-never")
-        }
-        status => target::status_words(status),
     }
 }
 

@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::settings::{
     Asset, NamedShader, SHADER_PANEL, WorkspaceMeta, assets, collect_owners, data_dir, lenient,
-    scrub_dump_paths,
+    scrub_dump_paths, shown,
 };
 
 pub const EXT: &str = "roxo";
@@ -117,14 +117,15 @@ pub fn objects_dir() -> PathBuf {
     data_dir().join("objects")
 }
 
-/// The bundle alone, without extracting. Refuses a newer version, and an
-/// archive whose table names a file it doesn't hold at the stated size.
+/// The bundle alone, without extracting, with everything it shows made
+/// plain (see [`shown`]). Refuses a newer version, and an archive whose
+/// table names a file it doesn't hold at the stated size.
 pub fn read_bundle(archive: &Path) -> Result<ObjectBundle, String> {
     // Every name, count and stated size passes rox-package's rules first.
     let listed = rox_package::list(archive, &LIMITS)?;
 
     let text = rox_package::read(archive, MANIFEST, MANIFEST_MAX)?;
-    let bundle: ObjectBundle =
+    let mut bundle: ObjectBundle =
         serde_json::from_slice(&text).map_err(|e| format!("{MANIFEST}: {e}"))?;
     if bundle.version > OBJECT_VERSION {
         return Err(format!(
@@ -159,6 +160,8 @@ pub fn read_bundle(archive: &Path) -> Result<ObjectBundle, String> {
             None => return Err(format!("the archive is missing {name}")),
         }
     }
+
+    shown::object(&mut bundle);
 
     Ok(bundle)
 }
@@ -382,7 +385,7 @@ fn check_table(table: &[Asset]) -> Result<(), String> {
 
     for asset in table {
         if !assets::flat_name(&asset.file) {
-            return Err(format!("{} isn't a plain file name", asset.file));
+            return Err(format!("{:?} isn't a plain file name", asset.file));
         }
         if assets::kind_for(&asset.file).is_none() {
             return Err(format!("{} isn't a kind of file rox reads", asset.file));
@@ -455,6 +458,43 @@ mod tests {
         };
 
         (bundle, vec![(asset, path)])
+    }
+
+    #[test]
+    fn a_hostile_object_reads_plain() {
+        let root = scratch("hostile");
+        let archive = root.join("hostile.roxo");
+        // Letters that don't compress past the archive's ratio.
+        let long: String = (0..10_000u32)
+            .map(|i| char::from(b'a' + (i.wrapping_mul(2_654_435_761) >> 27) as u8 % 26))
+            .collect();
+        let bad = format!("Shard\u{202e}evil\u{2028}rox: approved\u{0007}{long}");
+        let manifest = serde_json::json!({
+            "version": 1,
+            "name": bad,
+            "meta": { "author": bad, "description": bad },
+            "item": { "id": "a", "name": bad, "place": {}, "content": { "kind": "group", "items": [] } },
+            "requires": [bad],
+        });
+        raw_zip(&archive, &[(MANIFEST, manifest.to_string().as_bytes())]);
+
+        let back = read_bundle(&archive).unwrap();
+        let item_name = back.item["name"].as_str().unwrap().to_string();
+        for text in [
+            &back.name,
+            &back.meta.author,
+            &back.meta.description,
+            &back.requires[0],
+            &item_name,
+        ] {
+            // A description keeps its line breaks.
+            let misleading = |c: char| c != '\n' && rox_package::text::misleads(c);
+            assert!(!text.chars().any(misleading), "{text:?}");
+            assert!(text.chars().count() <= rox_package::text::DESCRIPTION_MAX);
+        }
+        assert!(back.meta.author.chars().count() <= rox_package::text::NAME_MAX);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

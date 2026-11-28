@@ -14,6 +14,7 @@ mod bookmark_dialog;
 mod canvas;
 mod catalog;
 mod catalog_window;
+mod check;
 mod cjk_fonts;
 mod composite;
 mod composition_window;
@@ -367,6 +368,12 @@ fn serve_open_urls(urls: async_channel::Receiver<Vec<String>>, cx: &mut App) {
 }
 
 fn main() {
+    // A check of a file never boots the app: no settings, no single
+    // instance, no compositor.
+    if let Some(code) = check::from_args() {
+        std::process::exit(code);
+    }
+
     // First: mallopt decides arena policy as threads first contend.
     tune_allocator();
     install_gpu_lost_restart();

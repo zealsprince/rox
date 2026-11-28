@@ -136,6 +136,26 @@ A zip has unix permissions only when the tool that made it stores them, and rox
 takes the executable bit only from those. A package made on Windows usually has
 none, so a native binary in it unpacks without its executable bit on Linux and macOS.
 
+### Checking a package
+
+```sh
+rox --check my-plugin.roxp
+rox --check my-plugin-2.roxp --since my-plugin-1.roxp
+```
+
+`rox --check` reads a `.roxp`, `.roxw` or `.roxo` the way installing it does, without
+opening a window or touching your data folder, and prints what it found as JSON: the
+kind, the id, the card's author, version and licence, the previews it would show, and
+for a plugin or a renderer its sandbox tier, what it asks for and the enable card's words
+as text. It exits 1 with rox's reason when rox would refuse the file. `--since` words the
+card as someone who approved the older file sees it, with what changed at the top.
+`--previews <folder>` writes the pictures that passed into a new folder. A catalog's
+build runs the same command on every file it lists.
+
+The card is worded for a system that holds the whole sandbox, with the programs your
+manifest declares as not found. A plugin whose interpreter isn't on the checking
+machine's PATH doesn't load there, so check on a machine that has it.
+
 ## The manifest
 
 `plugin.json`, at most 256 KiB. The tones example's:

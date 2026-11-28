@@ -228,6 +228,25 @@ impl Section {
 
 impl EnableCard {
     pub(crate) fn of(folder: Loaded, record: Option<&PluginRecord>) -> Option<EnableCard> {
+        let tier = folder
+            .manifest
+            .as_ref()?
+            .capabilities
+            .renderer
+            .as_ref()
+            .map(|cap| rox_services::renderers::tier(&folder, cap));
+
+        EnableCard::with_tier(folder, record, tier)
+    }
+
+    /// The card with the tier given rather than read off this system, for
+    /// `rox --check`, which words a package for a system other than the one
+    /// it runs on. Approving goes through [`accept`](Self::accept) as ever.
+    pub(crate) fn with_tier(
+        folder: Loaded,
+        record: Option<&PluginRecord>,
+        tier: Option<Tier>,
+    ) -> Option<EnableCard> {
         let manifest = folder.manifest.clone()?;
 
         // Only a re-approval has something to diff against.
@@ -250,11 +269,6 @@ impl EnableCard {
             _ => (Vec::new(), Vec::new()),
         };
 
-        let tier = manifest
-            .capabilities
-            .renderer
-            .as_ref()
-            .map(|cap| rox_services::renderers::tier(&folder, cap));
         let approved_tier = record
             .map(|record| record.sandbox.clone())
             .filter(|sandbox| !sandbox.is_empty());
@@ -882,7 +896,7 @@ impl EnableCard {
 
 /// The asks a sandboxed renderer makes past its package, its cache and the
 /// GPU. They go under the banner; every other grant is something rox sends.
-fn is_ask(grant: Grant) -> bool {
+pub(crate) fn is_ask(grant: Grant) -> bool {
     matches!(
         grant,
         Grant::Network | Grant::ReadLibrary | Grant::ReadFolders

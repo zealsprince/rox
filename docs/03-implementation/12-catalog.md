@@ -121,6 +121,50 @@ resolved against whatever catalog is set. A workspace, an object and a package c
 settings. Plugins can't write settings, and the control socket's `settings.set` reaches
 only the keys it lists, which this isn't.
 
+## Checking without the app
+
+A catalog's build has to refuse what rox would refuse, and it runs where no rox is
+running. The `rox` binary does that on its own when its first argument asks, before it
+claims the single instance, reads a setting or opens a window (`from_args`,
+`rox/src/check.rs`):
+
+```sh
+rox --check <file> [--since <older file>] [--previews <folder>]
+rox --check-catalog <site folder>
+```
+
+Each prints one JSON report on stdout and exits 0 when everything passes, 1 when rox
+refuses something and 2 on a usage error. The text is always English (`en-CA`).
+
+`--check` pins the data folder to a scratch folder under the system's temp folder first
+(`use_data_dir`, `rox-core/src/settings.rs`), so the user's settings, approvals and
+installs are never read or written, and removes it after. Then it runs the path a file
+from disk takes:
+
+| File | What runs |
+|---|---|
+| `.roxw` | The workspace import into the scratch folder (`import_file_in`), then the card's previews through `roxw::read_preview`. Its shaders are the ones the apply confirm would ask about (`unapproved_shaders`) |
+| `.roxo` | The object install into the scratch folder (`install_in`), every file in its table read against its hash as a place does (`roxo::read_asset`), then its previews |
+| `.roxp` | `package::peek`, a copy into a scratch plugins folder under the name install gives it, and a scan of that folder (`loader::scan`). It passes only when the scan loads it, as Pack requires |
+
+For a plugin or a renderer the report carries the enable card's `Model`, both as data
+and as text in the order every host draws it (`ORDER`). The tier the card words is the
+one the manifest gives on a system that holds the whole sandbox (`declared_tier`), with
+no interpreter path and every declared program marked not found, so two machines give
+the same report. `--since` builds the card with a record approved for the older file,
+so the change list is the one someone updating sees. Building the card approves
+nothing: approval is still only `EnableCard::accept`.
+
+`--check-catalog` reads `<site folder>/v1/` the way the client does: the index and every
+record through `parse_index` and `parse_record` under their caps, nothing dropped, each
+record's newest version equal to the index's `latest`, every `min_rox` readable by
+`runs_here`, and every file and preview present at its stated size and hash, each
+preview a picture rox decodes under the preview cap.
+
+A scan resolves a `python3` interpreter by running each candidate with `--version`, and
+a package's own `bin/` is searched first. So checking, like installing, runs a package's
+`bin/python3` if it ships one.
+
 ## Reference
 
 | File | What it holds |
@@ -130,3 +174,4 @@ only the keys it lists, which this isn't.
 | `rox/src/catalog_window.rs` | The window: tabs by kind, the card, the Needs row |
 | `rox/src/needs.rs` | A required id's words and what it offers |
 | `rox/src/settings/window/application_page.rs` | The Catalog Address field |
+| `rox/src/check.rs` | `rox --check` and `rox --check-catalog` |

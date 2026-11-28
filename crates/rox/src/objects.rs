@@ -49,7 +49,7 @@ pub fn install(archive: &Path) -> Result<String, String> {
     install_in(&roxo::objects_dir(), archive)
 }
 
-fn install_in(dir: &Path, archive: &Path) -> Result<String, String> {
+pub(crate) fn install_in(dir: &Path, archive: &Path) -> Result<String, String> {
     // Read through rox-package's rules before anything is copied, so a file
     // that fails them never lands in the folder.
     let bundle = roxo::read_bundle(archive)?;

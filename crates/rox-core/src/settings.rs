@@ -139,6 +139,13 @@ fn choose_data_dir(portable: bool, exe_dir: Option<&Path>) -> (PathBuf, bool) {
     (dir, false)
 }
 
+/// Points this process at `dir` before anything has read the data dir, so
+/// a run that only checks a file never reads or writes the user's own.
+/// False when the data dir was already decided.
+pub fn use_data_dir(dir: PathBuf) -> bool {
+    DATA_DIR.set((dir, false)).is_ok()
+}
+
 pub fn data_dir() -> PathBuf {
     let (dir, _) = DATA_DIR.get_or_init(resolve_data_dir);
     let _ = std::fs::create_dir_all(dir);

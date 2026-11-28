@@ -170,6 +170,11 @@ until rox quits, as long as `plugin.json` stays as you approved it. Pack, beside
 writes the folder to a `.roxp` to share. What the renderer prints to stderr is in rox's
 log and the Console window (F12), along with rox's own lines about it.
 
+`rox --check bars.roxp` reads a package the way installing it does and prints, as JSON,
+its sandbox tier, each thing it asks for past the sandbox and its enable card as text,
+without opening a window. [Checking a package](README_PLUGINS.md#checking-a-package) has
+the options.
+
 ## Screenshots
 
 A package can show what it does before anyone switches it on. Put the pictures in a

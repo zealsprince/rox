@@ -1100,7 +1100,7 @@ pub fn import_file(path: &Path) -> Result<WorkspaceBundle, String> {
 /// Deduped against the current workspaces, so an import never shadows one.
 /// The stored copy is always a fresh archive, so whatever an imported one
 /// held past its manifest and table stays behind.
-fn import_file_in(dir: &Path, path: &Path) -> Result<WorkspaceBundle, String> {
+pub(crate) fn import_file_in(dir: &Path, path: &Path) -> Result<WorkspaceBundle, String> {
     let ext = path
         .extension()
         .and_then(|ext| ext.to_str())

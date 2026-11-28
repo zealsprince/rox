@@ -57,8 +57,8 @@ const RESULT_LIMIT: usize = 200;
 /// requests and decodes together.
 const PREVIEW_JOBS: usize = 4;
 
-/// A record's previews shown on its card.
-const RECORD_PREVIEWS: usize = 4;
+/// A record's previews shown on its card: as many as a package may carry.
+const RECORD_PREVIEWS: usize = rox_package::preview::MAX_COUNT;
 
 const POLL: Duration = Duration::from_millis(200);
 
@@ -292,6 +292,13 @@ fn in_tab(entry: &Entry, tab: Tab, updates: &HashSet<String>) -> bool {
         Tab::Updates => updates.contains(&entry.id),
         tab => Tab::of(entry.kind) == Some(tab),
     }
+}
+
+/// Whether the selected package lists in `tab`.
+fn selection_in_tab(listing: &Listing, selected: Option<&str>, tab: Tab) -> bool {
+    selected
+        .and_then(|id| listing.entries.iter().find(|entry| entry.id == id))
+        .is_some_and(|entry| in_tab(entry, tab, &listing.updates))
 }
 
 #[derive(Default)]
@@ -831,6 +838,17 @@ impl CatalogWindow {
 
     fn pick_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.tab = tab;
+
+        // A card left open from another tab reads as this tab's, and a
+        // workspace and its renderer can share a name.
+        let kept = self
+            .listing
+            .as_ref()
+            .is_some_and(|listing| selection_in_tab(listing, self.selected.as_deref(), tab));
+        if !kept {
+            self.selected = None;
+        }
+
         self.refilter(cx);
     }
 
@@ -2074,5 +2092,54 @@ mod tests {
         ] {
             assert_eq!(homepage(refused), None, "{refused:?}");
         }
+    }
+
+    #[test]
+    fn a_selection_from_another_tab_does_not_stay_open() {
+        let listing = Listing {
+            entries: vec![
+                entry(&summary("aero", "workspace", serde_json::json!({}))),
+                entry(&summary("roxr-aero", "plugin", serde_json::json!({}))),
+            ],
+            updates: ["aero".to_string()].into(),
+            ..Listing::default()
+        };
+
+        assert!(selection_in_tab(&listing, Some("aero"), Tab::Workspaces));
+        assert!(!selection_in_tab(&listing, Some("aero"), Tab::Plugins));
+        assert!(selection_in_tab(&listing, Some("roxr-aero"), Tab::Plugins));
+
+        // Updates holds every kind that has one.
+        assert!(selection_in_tab(&listing, Some("aero"), Tab::Updates));
+        assert!(!selection_in_tab(&listing, Some("roxr-aero"), Tab::Updates));
+
+        assert!(!selection_in_tab(&listing, None, Tab::Workspaces));
+        assert!(!selection_in_tab(&listing, Some("gone"), Tab::Workspaces));
+    }
+
+    #[test]
+    fn a_card_shows_every_preview_a_package_may_carry() {
+        let pictures = |n: usize| -> Vec<Preview> {
+            (0..n)
+                .map(|ix| Preview {
+                    file: format!("previews/{ix}.png"),
+                    ..Preview::default()
+                })
+                .collect()
+        };
+        let card = |n: usize| {
+            detail(
+                Record {
+                    id: "aero".into(),
+                    previews: pictures(n),
+                    ..Record::default()
+                },
+                "",
+            )
+        };
+
+        let most = rox_package::preview::MAX_COUNT;
+        assert_eq!(card(most).previews.len(), most);
+        assert_eq!(card(most + 1).previews.len(), most);
     }
 }

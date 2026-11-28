@@ -5,11 +5,12 @@
 //! draws nothing.
 //!
 //! An install applies nothing and switches nothing on. It ends where the
-//! same file opened from disk ends: the apply confirm, the Plugins page, or
-//! the place an object with nothing to review gets without asking, and
-//! nothing the catalog serves can skip a confirm (ADR 35). The
-//! index's sha256 proves a file is the one the index meant, fetched from the
-//! same origin as the file, so it proves nothing about the origin itself.
+//! same file opened from disk ends: the apply confirm, the Plugins or
+//! Renderers page, or the place an object with nothing to review gets
+//! without asking, and nothing the catalog serves can skip a confirm (ADR
+//! 35). The index's sha256 proves a file is the one the index meant,
+//! fetched from the same origin as the file, so it proves nothing about the
+//! origin itself.
 
 use std::collections::HashSet;
 use std::io::Read;
@@ -547,7 +548,8 @@ pub(crate) fn cancel(cx: &mut App) {
 /// What the store step kept, for the offer that follows on the main thread.
 enum Stored {
     Workspace(Box<WorkspaceBundle>),
-    Plugin(String),
+    /// The name to show, and whether it's a renderer.
+    Plugin(String, bool),
     /// Offered to a canvas whether it's a first install or an update.
     Object(String),
 }
@@ -767,11 +769,14 @@ fn store(summary: &Summary, file: &Path, into: Option<&Path>) -> Result<(Stored,
             let path = settings::plugins_dir().join(format!("{id}.{}", package::EXT));
 
             Ok((
-                Stored::Plugin(rox_plugins::shown::plain(
-                    &peek.manifest.name,
-                    rox_plugins::shown::NAME_MAX,
-                    false,
-                )),
+                Stored::Plugin(
+                    rox_plugins::shown::plain(
+                        &peek.manifest.name,
+                        rox_plugins::shown::NAME_MAX,
+                        false,
+                    ),
+                    peek.manifest.is_renderer(),
+                ),
                 path,
             ))
         }
@@ -886,9 +891,10 @@ fn relative_in(data: &Path, path: &Path) -> String {
 }
 
 /// What a file opened from disk shows next, in the front window: the apply
-/// confirm, the Plugins page with the new row off, or an object's place. An
-/// object's update is offered like its first install, and the copies
-/// already placed are the canvas's own items, which stay as they are.
+/// confirm, the Plugins or Renderers page with the new row off, or an
+/// object's place. An object's update is offered like its first install,
+/// and the copies already placed are the canvas's own items, which stay as
+/// they are.
 fn offer(stored: Stored, cx: &mut App) {
     match stored {
         Stored::Workspace(bundle) => {
@@ -897,10 +903,11 @@ fn offer(stored: Stored, cx: &mut App) {
             });
         }
 
-        Stored::Plugin(name) => {
+        Stored::Plugin(name, renderer) => {
             host::rescan(cx);
             crate::workspace::with_front_workspace(cx, move |_, window, cx| {
-                rox_panel_api::panel_settings::open_app_page("settings-page-plugins", window, cx);
+                let page = crate::documents::installed_page(renderer);
+                rox_panel_api::panel_settings::open_app_page(page, window, cx);
                 Toast::new(
                     panel::Tone::Good,
                     rox_i18n::t!("settings-plugins-installed", name = name),

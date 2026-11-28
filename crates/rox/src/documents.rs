@@ -26,7 +26,7 @@ static OBJECT_HANDLER: OnceLock<fn(PathBuf, &mut App)> = OnceLock::new();
 static LINK_HANDLER: OnceLock<fn(&str, &mut App)> = OnceLock::new();
 
 /// A workspace is imported and offered through the apply confirm. A plugin
-/// is installed and the Plugins page opens on it. An object goes to the
+/// is installed and the page that lists it opens. An object goes to the
 /// object handler, a link to the link handler. Queues until a workspace
 /// window exists.
 pub(crate) fn open(documents: Vec<Document>, cx: &mut App) {
@@ -130,9 +130,19 @@ pub(crate) fn open_object(path: PathBuf, cx: &mut App) {
     });
 }
 
+/// The settings page a package just installed lists on. A renderer has a
+/// page of its own and never shows on the Plugins page.
+pub(crate) fn installed_page(renderer: bool) -> &'static str {
+    if renderer {
+        crate::panels::canvas::RENDERERS_PAGE
+    } else {
+        "settings-page-plugins"
+    }
+}
+
 /// Install off the UI thread, the way the Plugins page does: the hash and
-/// the copy both scale with the archive. The page opens on success so the
-/// new row is in view. Switching it on stays the user's call.
+/// the copy both scale with the archive. The page that lists it opens on
+/// success so the new row is in view. Switching it on stays the user's call.
 fn install_plugin(path: PathBuf, origin: AnyWindowHandle, cx: &mut App) {
     cx.spawn(async move |cx| {
         let archive = path.clone();
@@ -142,18 +152,19 @@ fn install_plugin(path: PathBuf, origin: AnyWindowHandle, cx: &mut App) {
                 let peek = package::peek(&archive)?;
                 host::install_file(&archive)?;
 
-                Ok::<_, String>(peek.manifest.name)
+                let renderer = peek.manifest.is_renderer();
+                Ok::<_, String>((peek.manifest.name, renderer))
             })
             .await;
 
         cx.update(|cx| {
             let toast = match installed {
-                Ok(name) => {
+                Ok((name, renderer)) => {
                     host::rescan(cx);
                     origin
                         .update(cx, |_, window, cx| {
                             rox_panel_api::panel_settings::open_app_page(
-                                "settings-page-plugins",
+                                installed_page(renderer),
                                 window,
                                 cx,
                             );
@@ -184,4 +195,15 @@ fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_renderer_lands_on_the_page_that_lists_it() {
+        assert_eq!(installed_page(true), "settings-page-renderers");
+        assert_eq!(installed_page(false), "settings-page-plugins");
+    }
 }

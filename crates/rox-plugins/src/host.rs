@@ -79,6 +79,12 @@ pub struct HostConfig {
     pub timeouts: Timeouts,
     /// [`BACKOFF`] outside tests.
     pub backoff: [Duration; 4],
+    /// The sandbox its approved tier names (ADR 39), and the Landlock ABI
+    /// to build it at. Every start is confined by it, and one that can't be
+    /// fails rather than run unconfined. None runs it with the user's
+    /// permissions.
+    #[cfg(target_os = "linux")]
+    pub confine: Option<(crate::sandbox::Profile, u32)>,
 }
 
 impl HostConfig {
@@ -91,6 +97,8 @@ impl HostConfig {
             locale: String::new(),
             timeouts: Timeouts::default(),
             backoff: BACKOFF,
+            #[cfg(target_os = "linux")]
+            confine: None,
         }
     }
 }
@@ -361,7 +369,7 @@ impl Host {
 
         let command = manifest::entry_for(&config.manifest, &config.dir)?;
         let began = Instant::now();
-        let (process, Pipes { stdin, stdout }) = process::spawn(&id, command, &config.dir)?;
+        let (process, Pipes { stdin, stdout }) = self.spawn(&id, command)?;
         let spawned = began.elapsed();
 
         let (writer, lines) = mpsc::channel::<Vec<u8>>();
@@ -424,6 +432,34 @@ impl Host {
         );
 
         Ok(conn)
+    }
+
+    /// Starts the process, in its sandbox when the config names one.
+    #[cfg(target_os = "linux")]
+    fn spawn(&self, id: &str, command: std::process::Command) -> Result<(Process, Pipes), String> {
+        let config = &self.0.config;
+        let Some((profile, abi)) = &config.confine else {
+            return process::spawn(id, command, &config.dir);
+        };
+
+        // A Landlock rule needs its folder to exist when the sandbox is built.
+        std::fs::create_dir_all(&config.data_dir)
+            .map_err(|e| format!("could not create {}: {e}", config.data_dir.display()))?;
+
+        process::spawn_confined(
+            "plugin",
+            id,
+            command,
+            &config.dir,
+            process::Extra::None,
+            profile,
+            *abi,
+        )
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn spawn(&self, id: &str, command: std::process::Command) -> Result<(Process, Pipes), String> {
+        process::spawn(id, command, &self.0.config.dir)
     }
 
     /// Sends and returns at once; the answer arrives on the [`Pending`].

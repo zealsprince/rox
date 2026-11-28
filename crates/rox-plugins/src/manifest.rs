@@ -92,6 +92,13 @@ pub struct Capabilities {
     /// Draws a render target (ADR 37). A package that declares it declares
     /// nothing else, and never runs as a plugin.
     pub renderer: Option<RendererCap>,
+    /// A plugin asks to run in the sandbox (ADR 39), with what it reaches
+    /// past its package and its data folder. Each ask is a grant the card
+    /// names. A renderer asks under `renderer.access` instead.
+    pub sandbox: Option<crate::sandbox::Access>,
+    /// A plugin asks to run with the user's permissions, outside the
+    /// sandbox, and the card says so in stronger words.
+    pub unconfined: bool,
 }
 
 /// Each field past the label but `gpu`, `rests`, `resizes` and `settings`
@@ -444,6 +451,7 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
         ));
     }
     check_renderer(&manifest)?;
+    check_confinement(&manifest)?;
     check_panels(&manifest)?;
     check_actions(&manifest)?;
 
@@ -491,6 +499,27 @@ fn check_renderer(manifest: &Manifest) -> Result<(), String> {
 
     check_wanted(&renderer.signals)?;
     crate::renderer_settings::check(&renderer.settings)
+}
+
+/// A plugin's sandbox asks. Outside the sandbox it reaches everything, so
+/// an ask beside `unconfined` would be a card line that means nothing, and
+/// a renderer's asks have one place, under `renderer.access`.
+fn check_confinement(manifest: &Manifest) -> Result<(), String> {
+    let caps = &manifest.capabilities;
+    let asks = caps.sandbox.is_some() || caps.unconfined;
+
+    if caps.renderer.is_some() && asks {
+        return Err(format!(
+            "{FILE}: a renderer asks under capabilities.renderer, not capabilities.sandbox or capabilities.unconfined"
+        ));
+    }
+    if caps.sandbox.is_some() && caps.unconfined {
+        return Err(format!(
+            "{FILE}: a plugin that runs unconfined declares no sandbox"
+        ));
+    }
+
+    Ok(())
 }
 
 /// The signals a renderer asks for. Each one lands in the user's pool if
@@ -1801,6 +1830,68 @@ mod tests {
         for bad in [r#""rests": "yes""#, r#""rests": 1"#, r#""rests": null"#] {
             let err = renderer_asking(bad).unwrap_err();
             assert!(err.contains("plugin.json"), "{bad}: {err}");
+        }
+    }
+
+    /// A plugin manifest with these capabilities beside its source.
+    fn plugin_asking(caps: &str) -> Result<Manifest, String> {
+        parse(&script_manifest("").replace(
+            r#""capabilities": { "source": { "label": "Tones", "scrobble": false } }"#,
+            &format!(r#""capabilities": {{ "source": {{ "label": "Tones" }}{caps} }}"#),
+        ))
+    }
+
+    #[test]
+    fn a_plugin_asks_for_the_sandbox_or_to_run_unconfined() {
+        use crate::sandbox::{Access, Folder, plugin_asks};
+
+        // Asking for neither is every plugin from before it could ask.
+        let plain = plugin_asking("").unwrap();
+        assert_eq!(plain.capabilities.sandbox, None);
+        assert_eq!(plugin_asks(&plain.capabilities), None);
+
+        let closed = plugin_asking(r#", "sandbox": {}"#).unwrap();
+        assert_eq!(
+            plugin_asks(&closed.capabilities),
+            Some((false, Access::default()))
+        );
+
+        let asking =
+            plugin_asking(r#", "sandbox": { "network": true, "read": ["music", "library"] }"#)
+                .unwrap();
+        let (unconfined, access) = plugin_asks(&asking.capabilities).unwrap();
+        assert!(!unconfined && access.network);
+        assert_eq!(access.folders(), [Folder::Library, Folder::Music]);
+
+        let loose = plugin_asking(r#", "unconfined": true"#).unwrap();
+        assert_eq!(
+            plugin_asks(&loose.capabilities),
+            Some((true, Access::default()))
+        );
+
+        let both = plugin_asking(r#", "unconfined": true, "sandbox": {}"#).unwrap_err();
+        assert!(both.contains("declares no sandbox"), "{both}");
+
+        for bad in [
+            r#", "sandbox": true"#,
+            r#", "sandbox": { "network": "yes" }"#,
+            r#", "unconfined": 1"#,
+        ] {
+            assert!(plugin_asking(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_renderer_asks_only_under_its_own_capability() {
+        for caps in [r#""sandbox": {}"#, r#""unconfined": true"#] {
+            let text = renderer_manifest(&format!(
+                r#"{{ "renderer": {{ "label": "Bars" }}, {caps} }}"#
+            ));
+            let err = parse(&text).unwrap_err();
+            assert!(
+                err.contains("asks under capabilities.renderer"),
+                "{caps}: {err}"
+            );
         }
     }
 

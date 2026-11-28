@@ -383,29 +383,13 @@ fn standing(
 /// asks to run unconfined, or for the network or folders, named. The card
 /// says the rest.
 fn tier_mark(tier: &rox_plugins::sandbox::Tier) -> Option<SharedString> {
-    use rox_plugins::sandbox::{Folder, Tier};
+    use rox_plugins::sandbox::Tier;
 
     match tier {
         Tier::Sandboxed {
             network, folders, ..
         } => {
-            let asks: Vec<SharedString> = network
-                .then(|| rox_i18n::t!("settings-plugins-tier-network"))
-                .into_iter()
-                .chain(folders.iter().map(|folder| match folder {
-                    Folder::Library => rox_i18n::t!("settings-plugins-tier-library"),
-                    Folder::Music => rox_i18n::t!("settings-plugins-folder-music"),
-                    Folder::Pictures => rox_i18n::t!("settings-plugins-folder-pictures"),
-                    Folder::Videos => rox_i18n::t!("settings-plugins-folder-videos"),
-                    Folder::Documents => rox_i18n::t!("settings-plugins-folder-documents"),
-                    Folder::Downloads => rox_i18n::t!("settings-plugins-folder-downloads"),
-                }))
-                .collect();
-            if asks.is_empty() {
-                return None;
-            }
-
-            let what = asks.join(", ");
+            let what = asks_words(*network, folders)?;
             Some(rox_i18n::t!("settings-plugins-tier-asks", what = what))
         }
 
@@ -414,6 +398,44 @@ fn tier_mark(tier: &rox_plugins::sandbox::Tier) -> Option<SharedString> {
         // Every renderer runs so here, and the line over the list says why.
         Tier::Permissions(_) => None,
     }
+}
+
+/// A plugin's tier on its row (ADR 39). No line over the plugin list says
+/// what they run as, since most ask for nothing, so each tier is named.
+fn plugin_tier_mark(tier: &rox_plugins::sandbox::Tier) -> SharedString {
+    use rox_plugins::sandbox::Tier;
+
+    match tier {
+        Tier::Sandboxed {
+            network, folders, ..
+        } => match asks_words(*network, folders) {
+            Some(what) => rox_i18n::t!("settings-plugins-tier-sandboxed-asks", what = what),
+            None => rox_i18n::t!("settings-plugins-tier-sandboxed"),
+        },
+        Tier::Unconfined => rox_i18n::t!("settings-plugins-tier-unconfined"),
+        Tier::Permissions(_) => rox_i18n::t!("settings-plugins-tier-not-here"),
+    }
+}
+
+/// A sandboxed tier's asks, as a row names them. None when it asks for
+/// nothing.
+fn asks_words(network: bool, folders: &[rox_plugins::sandbox::Folder]) -> Option<String> {
+    use rox_plugins::sandbox::Folder;
+
+    let asks: Vec<SharedString> = network
+        .then(|| rox_i18n::t!("settings-plugins-tier-network"))
+        .into_iter()
+        .chain(folders.iter().map(|folder| match folder {
+            Folder::Library => rox_i18n::t!("settings-plugins-tier-library"),
+            Folder::Music => rox_i18n::t!("settings-plugins-folder-music"),
+            Folder::Pictures => rox_i18n::t!("settings-plugins-folder-pictures"),
+            Folder::Videos => rox_i18n::t!("settings-plugins-folder-videos"),
+            Folder::Documents => rox_i18n::t!("settings-plugins-folder-documents"),
+            Folder::Downloads => rox_i18n::t!("settings-plugins-folder-downloads"),
+        }))
+        .collect();
+
+    (!asks.is_empty()).then(|| asks.join(", "))
 }
 
 /// The line over the renderer list: what every renderer runs as on this
@@ -1111,11 +1133,14 @@ impl SettingsWindow {
             .map(|m| m.version.clone())
             .unwrap_or_default();
 
-        // What a renderer runs as here, beside its version (ADR 38).
-        let tier = folder.and_then(|f| {
-            let cap = f.manifest.as_ref()?.capabilities.renderer.as_ref()?;
-            tier_mark(&rox_services::renderers::tier(f, cap))
-        });
+        // What a renderer runs as here, beside its version (ADR 38), and a
+        // plugin that asks for a tier (ADR 39).
+        let tier = folder.and_then(
+            |f| match f.manifest.as_ref()?.capabilities.renderer.as_ref() {
+                Some(cap) => tier_mark(&rox_services::renderers::tier(f, cap)),
+                None => rox_services::renderers::plugin_tier(f).map(|t| plugin_tier_mark(&t)),
+            },
+        );
 
         // Only a switched-on plugin has details to fold. The rest keep the
         // chevron's width so every name lines up.
@@ -1888,6 +1913,37 @@ mod tests {
         assert_eq!(
             standing(Some(&ok), Some(&record(false, "")), false, None),
             Standing::Off
+        );
+    }
+
+    #[test]
+    fn a_plugin_row_names_its_tier() {
+        use rox_plugins::sandbox::{Gaps, Tier, Unavailable};
+
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let sandboxed = |network, folders| Tier::Sandboxed {
+            network,
+            folders,
+            interpreter: Vec::new(),
+            gaps: Gaps::default(),
+        };
+
+        assert_eq!(
+            plugin_tier_mark(&sandboxed(false, Vec::new())),
+            rox_i18n::t!("settings-plugins-tier-sandboxed")
+        );
+        let what = rox_i18n::t!("settings-plugins-tier-network").to_string();
+        assert_eq!(
+            plugin_tier_mark(&sandboxed(true, Vec::new())),
+            rox_i18n::t!("settings-plugins-tier-sandboxed-asks", what = what)
+        );
+        assert_eq!(
+            plugin_tier_mark(&Tier::Unconfined),
+            rox_i18n::t!("settings-plugins-tier-unconfined")
+        );
+        assert_eq!(
+            plugin_tier_mark(&Tier::Permissions(Unavailable::Platform)),
+            rox_i18n::t!("settings-plugins-tier-not-here")
         );
     }
 

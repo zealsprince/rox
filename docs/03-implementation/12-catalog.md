@@ -161,9 +161,9 @@ record's newest version equal to the index's `latest`, every `min_rox` readable 
 `runs_here`, and every file and preview present at its stated size and hash, each
 preview a picture rox decodes under the preview cap.
 
-A scan resolves a `python3` interpreter by running each candidate with `--version`, and
-a package's own `bin/` is searched first. So checking, like installing, runs a package's
-`bin/python3` if it ships one.
+A scan resolves a `python3` interpreter by running each candidate with `--version`. A
+candidate inside the package's own folder is taken as found and never run, so neither
+checking nor installing runs a file the package ships.
 
 ## Reference
 

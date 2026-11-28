@@ -7,7 +7,8 @@ starts the program as a subprocess and speaks newline-delimited JSON-RPC 2.0 wit
 over stdin and stdout.
 
 rox doesn't ship plugins for streaming services. Three examples are there to copy, all on
-nothing beyond Python 3's standard library. [`examples/plugins/tones`](examples/plugins/tones/)
+nothing beyond Python 3's standard library. Tones and the Internet Archive example run in
+[the sandbox](#the-sandbox), the second with the network. [`examples/plugins/tones`](examples/plugins/tones/)
 generates sine tones and chords, so it needs no network, and it's the place to start.
 [`examples/plugins/internet-archive`](examples/plugins/internet-archive/) browses the
 Internet Archive's freely licensed netlabel releases and uses every optional part of the
@@ -53,13 +54,73 @@ either way.
 ## Trust
 
 A plugin runs as a program on your computer with your permissions, its own network
-access and its own filesystem access. rox doesn't sandbox it, and the enable card says
-so in its strongest banner, after the plugin's description, which sits apart under "The
-author's description". Under the banner, each thing the manifest declares is a row
-under "What it adds to rox": the source, scrobbling, lyrics, favourites, menu actions,
-panels and providers. Every program it names is a row under "Programs it uses", with
-whether that program was found. A renderer runs in a sandbox on Linux instead, which
+access and its own filesystem access, unless its manifest asks for the sandbox. rox
+doesn't sandbox a plugin that doesn't ask, and the enable card says so in its strongest
+banner, after the plugin's description, which sits apart under "The author's
+description". Under the banner, each thing the manifest declares is a row under "What
+it adds to rox": the source, scrobbling, lyrics, favourites, menu actions, panels and
+providers. Every program it names is a row under "Programs it uses", with whether that
+program was found. A renderer runs in a sandbox on Linux instead, which
 [README_RENDERERS.md](README_RENDERERS.md#the-sandbox) describes.
+
+### The sandbox
+
+A plugin can ask to run in the same sandbox a renderer runs in, on Linux:
+
+```json
+"capabilities": {
+  "source": { "label": "Tones" },
+  "sandbox": {}
+}
+```
+
+Sandboxed, it reads and runs its own folder, writes its `data_dir` and a home folder rox
+makes for it, and uses the system's libraries and programs. It can't read your files or
+rox's data, can't reach rox's process or signal it, can't open a unix socket, so it
+never reaches the session bus or the display, and has no network. The card's banner
+reads "Sandboxed: it can't read your files or use the network." and its row on the
+Plugins page reads Sandboxed.
+
+It asks for more the way a renderer does, and the card names each ask:
+
+```json
+"sandbox": { "network": true, "read": ["library", "music"] }
+```
+
+`network` is TCP and UDP to any address, this machine's included, plus what name lookups
+and TLS read under `/etc`. `read` takes `library` (every folder in rox's library when the
+plugin starts), `music`, `pictures`, `videos`, `documents` and `downloads`, each read-only.
+A name this rox doesn't know is skipped. With an ask, the banner reads "Sandboxed: it
+can't read your files or use the network, except for what it asks for below." and each
+ask is a row under "It also asks for".
+
+What changes for the plugin:
+
+- `HOME`, the XDG folders and `TMPDIR` point into its home folder,
+  `<data>/plugin-home/<id>/`, and its temp folder is emptied at every start. Keep what
+  has to last in `data_dir`. Nothing in your real home is reachable, so a library that
+  reads config there finds none.
+- The display, session bus and runtime folder variables aren't set. A plugin can't open
+  a browser, show a notification or keep a token in the keyring.
+- A program it runs from outside the system's folders and its own folder, like one under
+  your home, starts only when the manifest lists it in `programs`. Each listed program's
+  install is granted read and run, the card names its paths, and a program at another
+  path asks again. One it doesn't list doesn't start.
+- A system that answers name lookups through a cache on a unix socket, as NixOS does,
+  can't be asked, so glibc sends the lookup to the servers in `/etc/resolv.conf` itself.
+
+`"unconfined": true` under `capabilities` says the plugin runs with your permissions on
+purpose. The card adds "Its manifest asks to run outside the sandbox." and its row reads
+Unconfined. A manifest that asks for both is refused, and so is a renderer that asks
+under `capabilities` rather than under `capabilities.renderer`.
+
+The approval records the tier the card read out, every ask in it, and what this system's
+kernel can and can't hold. A manifest that asks for more, and a system that can enforce
+more or less than it could, each switch the plugin off until you say yes again. On a
+system rox can't sandbox, macOS and Windows among them, a plugin that asks for the
+sandbox shows a card that says it will run with your permissions here, and its row reads
+Not sandboxed on this system. One approved as sandboxed never runs unconfined: if the
+sandbox can't be applied, it doesn't start.
 
 Switching a plugin on approves exactly the files in it, by a SHA-256 hash over every
 file in its package or folder. A package hashes the same as the folder it was packed
@@ -198,7 +259,9 @@ machine's PATH doesn't load there, so check on a machine that has it.
 | `capabilities.source` | `label` names the source in rox. `scrobble` defaults to false. `icon` is optional, see [The icon](#the-icon). `radio: true` says the plugin answers [`source.radio`](#sourceradio). `links: true` says it answers [`source.link`](#sourcelink). `lyrics: true` says it answers [`source.lyrics`](#sourcelyrics). `actions` lists what it can do with its items, see [Actions](#actions). `favourites` names the pair of actions rox's heart runs, see [Favourites](#favourites). |
 | `capabilities.providers` | `lyrics`, `metadata` and `artist`, each false by default. `true` says the plugin answers [`provider.lyrics`](#providerlyrics), [`provider.metadata`](#providermetadata) or [`provider.artist`](#providerartist) for any track in the library, not just its own. A plugin can declare providers and no source. |
 | `capabilities.panels` | Extra panels listed under the plugin in Add Panel. Optional. See [Panels](#panels).                              |
-| `programs`            | Programs the plugin runs, by name. The page checks the plugin's own `bin/` folder, then Program Folders, then PATH, and reports each name as found or missing. rox doesn't enforce the list. |
+| `capabilities.sandbox` | Runs the plugin in the sandbox, with what it asks for past it: `network` and `read`. Optional. See [The sandbox](#the-sandbox). |
+| `capabilities.unconfined` | `true` says it runs with your permissions on purpose. Optional, and never beside `sandbox`. |
+| `programs`            | Programs the plugin runs, by name. The page checks the plugin's own `bin/` folder, then Program Folders, then PATH, and reports each name as found or missing. Outside the sandbox rox doesn't enforce the list. A sandboxed plugin can run a program from outside the system's folders only when it's listed. |
 | `config_schema`       | JSON Schema for the plugin's settings.                                                                           |
 
 A script entry runs `<interpreter> <path>` from inside the plugin folder. Every
@@ -296,6 +359,7 @@ A manifest is refused, with the reason on the Plugins page, when:
 - a declared panel has no name or shares one with another, has no `panel_name`, holds
   children, doesn't have `info` as `{ "panel": { ... } }`, or is a `source browser`
   whose `source` isn't the plugin's own `plugin:<id>`
+- `capabilities` holds both `sandbox` and `unconfined`, or a renderer's holds either
 
 Unknown keys inside `meta` and `capabilities` are ignored, so fields added there later
 don't break older hosts. A new top-level key means a new `api` version. A plugin with
@@ -1141,6 +1205,10 @@ that call.
   by filesystem permission and can't tell a plugin from any other local program.
 - Write into its own folder without switching itself off.
 - Scrobble without declaring it.
+
+A plugin that doesn't ask for the sandbox does run with your permissions, its own network
+and its own filesystem access. One that asks gets what [The sandbox](#the-sandbox) lists
+and nothing more.
 
 ## Developer mode
 

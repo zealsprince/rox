@@ -42,8 +42,8 @@ use rox_library::store;
 use rox_net::providers::{LyricsCandidate, MetadataCandidate, TrackQuery};
 use rox_playback::continuation::{self, Pick};
 use rox_playback::plugin::{Opened, ReadAt};
-use rox_plugins::manifest::{Manifest, ProviderDomain, RendererCap, SourceCap};
-use rox_plugins::sandbox::Folder;
+use rox_plugins::manifest::{Capabilities, Manifest, ProviderDomain, RendererCap, SourceCap};
+use rox_plugins::sandbox::{Access, Folder};
 use rox_plugins::{
     Host, HostConfig, Loaded, Options, Origin, Status, Stream, loader, package, wire,
 };
@@ -644,7 +644,26 @@ fn reconcile(wanted: HashMap<String, (Loaded, PluginRecord)>) -> (Vec<Host>, Vec
             (true, None) => manifest.name.clone(),
         };
 
+        // The tier the gate just held its approval to (ADR 39).
+        let tier = crate::renderers::plugin_tier(&folder);
+        #[cfg(target_os = "linux")]
+        let confine = match crate::renderers::plugin_confinement(&folder, tier.as_ref()) {
+            Ok(confine) => confine,
+            Err(e) => {
+                log::warn!("{source}: not started, {e}");
+                continue;
+            }
+        };
+        #[cfg(not(target_os = "linux"))]
+        if tier.as_ref().is_some_and(|tier| tier.sandboxed()) {
+            log::warn!("{source}: not started, the sandbox can't be applied here");
+            continue;
+        }
+
         log::info!("{source}: loaded, folder hash {}", folder.hash);
+        if let Some(tier) = &tier {
+            log::info!("{source}: runs {}", tier.key());
+        }
         let mut config = HostConfig::new(
             folder.dir.clone(),
             manifest,
@@ -654,6 +673,10 @@ fn reconcile(wanted: HashMap<String, (Loaded, PluginRecord)>) -> (Vec<Host>, Vec
         // Taken at start: a language switch reaches a running plugin the next
         // time it starts, rather than cutting off what it's playing.
         config.locale = rox_i18n::locale().to_string();
+        #[cfg(target_os = "linux")]
+        {
+            config.confine = confine;
+        }
         table.insert(
             source.clone(),
             Arc::new(Running {
@@ -869,7 +892,10 @@ fn record_approval(folder: &Loaded, sandbox: Option<String>) {
     };
     let sandbox = match &manifest.capabilities.renderer {
         Some(cap) => sandbox.unwrap_or_else(|| crate::renderers::tier(folder, cap).key()),
-        None => String::new(),
+        // A plugin with no tier records none, as before it could ask.
+        None => sandbox
+            .or_else(|| crate::renderers::plugin_tier(folder).map(|tier| tier.key()))
+            .unwrap_or_default(),
     };
 
     settings::approve_plugin(&folder.id, &folder.hash);
@@ -1066,9 +1092,16 @@ pub fn remove(id: &str, cx: &mut App) -> Task<Result<usize, String>> {
         .map(|archive| (archive, settings::plugin_cache_dir().join(id)));
     let rescans = package.is_some();
 
-    // A renderer's own folder of caches, which nothing else reads. The same
-    // plain-name check keeps the delete inside `renderer-cache`.
-    let cache = rox_plugins::manifest::valid_id(id).then(|| settings::renderer_cache_dir(id));
+    // A renderer's own folder of caches, or a sandboxed plugin's home, which
+    // nothing else reads. The same plain-name check keeps each delete inside
+    // its own folder.
+    let caches: Vec<PathBuf> = match rox_plugins::manifest::valid_id(id) {
+        true => vec![
+            settings::renderer_cache_dir(id),
+            settings::plugin_home_dir(id),
+        ],
+        false => Vec::new(),
+    };
 
     let source = source_of(id);
     let stopping = HOSTS
@@ -1096,7 +1129,7 @@ pub fn remove(id: &str, cx: &mut App) -> Task<Result<usize, String>> {
         if let Some((archive, copies)) = &package {
             remove_package(archive, copies);
         }
-        if let Some(cache) = &cache {
+        for cache in &caches {
             remove_cache(cache);
         }
 
@@ -1159,7 +1192,7 @@ pub enum Grant {
     Cover,
     /// It gets the music's frequency magnitudes, never the audio.
     Spectrum,
-    /// A sandboxed renderer reaches the network: TCP and UDP, never a unix
+    /// A sandboxed package reaches the network: TCP and UDP, never a unix
     /// socket.
     Network,
     /// It reads the folders in rox's library.
@@ -1169,12 +1202,11 @@ pub enum Grant {
 }
 
 pub fn grants(manifest: &Manifest) -> Vec<Grant> {
-    manifest
-        .capabilities
-        .renderer
-        .as_ref()
-        .map(renderer_grants)
-        .unwrap_or_default()
+    let caps = &manifest.capabilities;
+    match &caps.renderer {
+        Some(cap) => renderer_grants(cap),
+        None => plugin_grants(caps),
+    }
 }
 
 fn renderer_grants(cap: &RendererCap) -> Vec<Grant> {
@@ -1198,6 +1230,40 @@ fn renderer_grants(cap: &RendererCap) -> Vec<Grant> {
     .filter(|(_, asked)| *asked)
     .map(|(grant, _)| grant)
     .collect()
+}
+
+/// A plugin's asks past the sandbox (ADR 39): none when it runs outside it.
+/// Everything else a plugin gets is what its capabilities say it adds.
+fn plugin_grants(caps: &Capabilities) -> Vec<Grant> {
+    let Some((false, access)) = rox_plugins::sandbox::plugin_asks(caps) else {
+        return Vec::new();
+    };
+
+    let folders = access.folders();
+    [
+        (Grant::Network, access.network),
+        (Grant::ReadLibrary, folders.contains(&Folder::Library)),
+        (
+            Grant::ReadFolders,
+            folders.iter().any(|folder| *folder != Folder::Library),
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, asked)| *asked)
+    .map(|(grant, _)| grant)
+    .collect()
+}
+
+/// A plugin's capabilities as written, None for a renderer.
+fn plugin_caps(doc: &Value) -> Option<Capabilities> {
+    serde_json::from_value::<Capabilities>(doc["capabilities"].clone())
+        .ok()
+        .filter(|caps| caps.renderer.is_none())
+}
+
+/// Whether a plugin's capabilities leave it outside the sandbox.
+fn runs_outside(caps: &Capabilities) -> bool {
+    !matches!(rox_plugins::sandbox::plugin_asks(caps), Some((false, _)))
 }
 
 /// What changed in a manifest since it was approved, for the enable card.
@@ -1226,9 +1292,15 @@ pub enum Change {
 /// know yet still shows.
 pub fn changes(approved: &Value, now: &Value) -> Vec<Change> {
     let keys = |doc: &Value| -> Vec<String> {
+        // A plugin's sandbox asks aren't capabilities: they're compared below.
         doc["capabilities"]
             .as_object()
-            .map(|caps| caps.keys().cloned().collect())
+            .map(|caps| {
+                caps.keys()
+                    .filter(|key| *key != "sandbox" && *key != "unconfined")
+                    .cloned()
+                    .collect()
+            })
             .unwrap_or_default()
     };
     let programs = |doc: &Value| -> Vec<String> {
@@ -1362,10 +1434,30 @@ pub fn changes(approved: &Value, now: &Value) -> Vec<Change> {
         }
     }
 
+    // A plugin's sandbox asks (ADR 39), held as a renderer's are, and
+    // leaving the sandbox or coming into it.
+    if let (Some(was), Some(is)) = (plugin_caps(approved), plugin_caps(now)) {
+        let had = plugin_grants(&was);
+        let folders = |caps: &Capabilities| caps.sandbox.as_ref().map(Access::folders);
+        found.extend(
+            plugin_grants(&is)
+                .into_iter()
+                .filter(|grant| match grant {
+                    Grant::ReadFolders => !had.contains(grant) || folders(&was) != folders(&is),
+                    _ => !had.contains(grant),
+                })
+                .map(Change::Grant),
+        );
+
+        if runs_outside(&was) != runs_outside(&is) {
+            found.push(Change::Unconfined(runs_outside(&is)));
+        }
+    }
+
     found
 }
 
-/// The grants a renderer's approved manifest had that the current one no
+/// The grants a package's approved manifest had that the current one no
 /// longer asks for. Asking for less never needs a yes, so these aren't
 /// [`changes`]: the card lists them beside the changes, as removed.
 pub fn dropped(approved: &Value, now: &Value) -> Vec<Grant> {
@@ -1377,8 +1469,12 @@ pub fn dropped(approved: &Value, now: &Value) -> Vec<Grant> {
 }
 
 /// [`grants`] read from a manifest as written, as the record keeps the
-/// approved one. Empty for anything but a renderer.
+/// approved one. Empty for a plugin outside the sandbox.
 pub fn grants_in(doc: &Value) -> Vec<Grant> {
+    if let Some(caps) = plugin_caps(doc) {
+        return plugin_grants(&caps);
+    }
+
     serde_json::from_value::<RendererCap>(doc["capabilities"]["renderer"].clone())
         .map(|cap| renderer_grants(&cap))
         .unwrap_or_default()
@@ -3631,6 +3727,43 @@ mod tests {
         let loose = doc(json!({ "label": "B", "unconfined": true }));
         assert_eq!(changes(&bare, &loose), [Change::Unconfined(true)]);
         assert_eq!(changes(&loose, &bare), [Change::Unconfined(false)]);
+    }
+
+    #[test]
+    fn a_plugins_sandbox_asks_are_grants_and_leaving_it_a_change() {
+        let doc = |extra: Value| {
+            let mut caps = json!({ "source": { "label": "T" } });
+            for (key, value) in extra.as_object().unwrap() {
+                caps[key] = value.clone();
+            }
+            folder_of("tones", caps).document
+        };
+        let plain = doc(json!({}));
+        let closed = doc(json!({ "sandbox": {} }));
+        let open = doc(json!({ "sandbox": { "network": true, "read": ["library"] } }));
+
+        // No capability line for the declaration itself.
+        assert_eq!(changes(&plain, &closed), [Change::Unconfined(false)]);
+        assert_eq!(changes(&closed, &plain), [Change::Unconfined(true)]);
+        assert_eq!(
+            changes(&closed, &open),
+            [
+                Change::Grant(Grant::Network),
+                Change::Grant(Grant::ReadLibrary)
+            ]
+        );
+        assert_eq!(
+            dropped(&open, &closed),
+            [Grant::Network, Grant::ReadLibrary]
+        );
+
+        let loose = doc(json!({ "unconfined": true }));
+        assert_eq!(changes(&closed, &loose), [Change::Unconfined(true)]);
+        assert!(changes(&plain, &loose).is_empty(), "outside it either way");
+
+        assert!(grants_in(&plain).is_empty());
+        assert!(grants_in(&loose).is_empty(), "no asks outside the sandbox");
+        assert_eq!(grants_in(&open), [Grant::Network, Grant::ReadLibrary]);
     }
 
     #[test]

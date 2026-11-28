@@ -210,6 +210,66 @@ fn tier_in(folder: &Loaded, cap: &RendererCap, support: &Support) -> Tier {
     })
 }
 
+/// What the plugin in `folder` runs as on this system now (ADR 39): a tier
+/// when its manifest asks for the sandbox or for unconfined, None when it
+/// asks for neither and runs with the user's permissions, as every plugin
+/// did before it could ask. None for a renderer, whose tier is [`tier`].
+pub fn plugin_tier(folder: &Loaded) -> Option<Tier> {
+    plugin_tier_in(folder, &sandbox::support())
+}
+
+fn plugin_tier_in(folder: &Loaded, support: &Support) -> Option<Tier> {
+    let (unconfined, access) = sandbox::plugin_asks(&folder.manifest.as_ref()?.capabilities)?;
+
+    Some(Tier::of(unconfined, &access, support, || {
+        interpreter_install(folder)
+    }))
+}
+
+/// Either kind's tier: a renderer's always, a plugin's when it has one.
+pub fn package_tier(folder: &Loaded) -> Option<Tier> {
+    match folder
+        .manifest
+        .as_ref()
+        .and_then(|manifest| manifest.capabilities.renderer.as_ref())
+    {
+        Some(cap) => Some(tier(folder, cap)),
+        None => plugin_tier(folder),
+    }
+}
+
+/// The sandbox a plugin's host starts it in, from the tier its approval
+/// recorded and the gate just passed: a profile for a sandboxed tier, None
+/// for one that runs with the user's permissions. A sandboxed tier on a
+/// system that can't apply it now is an error, never an unconfined start.
+#[cfg(target_os = "linux")]
+pub(crate) fn plugin_confinement(
+    folder: &Loaded,
+    tier: Option<&Tier>,
+) -> Result<Option<(sandbox::Profile, u32)>, String> {
+    let Some(Tier::Sandboxed {
+        network,
+        folders,
+        interpreter,
+        ..
+    }) = tier
+    else {
+        return Ok(None);
+    };
+
+    let Support::Sandbox { abi, .. } = sandbox::support() else {
+        return Err("the sandbox can't be applied here".into());
+    };
+
+    let home = settings::plugin_home_dir(&folder.id);
+    let data = settings::plugin_data_dir(&folder.id);
+    let reads = read_folders(folders);
+    let profile =
+        sandbox::Profile::plugin(&folder.dir, interpreter, &home, &data, &reads, *network);
+
+    Ok(Some((profile, abi)))
+}
+
 /// What the interpreter the package's entry resolves to, and each program
 /// its manifest declares, need from outside the system's folders (ADR 38 as
 /// amended). The Program Folders as a whole are never granted: only the
@@ -256,17 +316,27 @@ fn sandbox_holds(
 }
 
 /// [`sandbox_holds`] for the settings page and the switch, which raise the
-/// card when it doesn't. True for anything that isn't a renderer.
+/// card when it doesn't. A plugin's tier is held the same way (ADR 39), and
+/// a plugin with no tier always passes.
 pub fn sandbox_approved(folder: &Loaded, record: Option<&PluginRecord>) -> bool {
     let Some(cap) = folder
         .manifest
         .as_ref()
         .and_then(|m| m.capabilities.renderer.as_ref())
     else {
-        return true;
+        return record.is_none_or(|record| {
+            plugin_holds(record, plugin_tier_in(folder, &sandbox::support()))
+        });
     };
 
     record.is_none_or(|record| sandbox_holds(record, folder, cap, &sandbox::support()))
+}
+
+/// [`sandbox_holds`] for a plugin: an approval from before it recorded a
+/// tier stands, as a renderer's does, and one that recorded a tier holds
+/// only for that tier.
+fn plugin_holds(record: &PluginRecord, tier: Option<Tier>) -> bool {
+    record.sandbox.is_empty() || tier.is_some_and(|tier| tier.key() == record.sandbox)
 }
 
 /// The gate, read from what's on disk and in the records now. Every start
@@ -774,9 +844,9 @@ fn spawn(
     process::spawn_with("renderer", &folder.id, command, &folder.dir, extra)
 }
 
-/// The folders a renderer's read asks name, as this system has them when
-/// it starts: the library's folders from the settings, the rest from the
-/// user's XDG folders. A running renderer keeps what it started with; a
+/// The folders a renderer's or a plugin's read asks name, as this system
+/// has them when it starts: the library's folders from the settings, the
+/// rest from the user's XDG folders. A running one keeps what it started with; a
 /// folder added to the library reaches it at its next start, and one
 /// removed stays readable until then, since Landlock adds rules and never
 /// takes one back.
@@ -802,7 +872,7 @@ fn read_folders(folders: &[sandbox::Folder]) -> Vec<std::path::PathBuf> {
             match sandbox::grantable(&path, home.as_deref(), data.as_deref()) {
                 Some(path) => reads.push(path),
                 None => log::warn!(
-                    "renderer: not granting {} for {}: it holds the home or rox's data folder",
+                    "sandbox: not granting {} for {}: it holds the home or rox's data folder",
                     path.display(),
                     folder.key()
                 ),
@@ -1387,6 +1457,69 @@ mod tests {
             abi: 7,
             gaps: Gaps::default(),
         }
+    }
+
+    /// A plugin's tier (ADR 39): none unless it asks, its asks in the key,
+    /// and an approval that recorded a tier holding for that tier alone.
+    #[test]
+    fn a_plugins_tier_follows_its_asks_and_its_approval_holds_it() {
+        let plugin = |extra: serde_json::Value| {
+            let mut caps = json!({ "source": { "label": "Tones" } });
+            for (key, value) in extra.as_object().unwrap() {
+                caps[key] = value.clone();
+            }
+            package("tones", caps)
+        };
+        let key = |extra| plugin_tier_in(&plugin(extra), &full()).map(|tier| tier.key());
+
+        assert_eq!(key(json!({})), None, "a plugin that asks for neither");
+        assert_eq!(key(json!({ "sandbox": {} })).as_deref(), Some("sandboxed"));
+        assert_eq!(
+            key(json!({ "sandbox": { "network": true } })).as_deref(),
+            Some("sandboxed network")
+        );
+        assert_eq!(
+            key(json!({ "sandbox": { "network": true, "read": ["music"] } })).as_deref(),
+            Some("sandboxed network read:music")
+        );
+        assert_eq!(
+            key(json!({ "unconfined": true })).as_deref(),
+            Some("unconfined")
+        );
+
+        let lost = Support::Unavailable(Unavailable::NoLandlock);
+        let without = plugin_tier_in(&plugin(json!({ "sandbox": {} })), &lost);
+        assert_eq!(without, Some(Tier::Permissions(Unavailable::NoLandlock)));
+
+        // Never a renderer: its tier is its own.
+        assert_eq!(plugin_tier_in(&renderer("bars"), &full()), None);
+
+        let approved_as = |sandbox: &str| PluginRecord {
+            id: "tones".into(),
+            sandbox: sandbox.into(),
+            ..Default::default()
+        };
+        let closed = plugin_tier_in(&plugin(json!({ "sandbox": {} })), &full());
+        let open = plugin_tier_in(&plugin(json!({ "sandbox": { "network": true } })), &full());
+
+        assert!(
+            plugin_holds(&approved_as(""), None),
+            "a plugin as it always was"
+        );
+        assert!(
+            plugin_holds(&approved_as(""), closed.clone()),
+            "approved before it asked"
+        );
+        assert!(plugin_holds(&approved_as("sandboxed"), closed.clone()));
+        assert!(
+            !plugin_holds(&approved_as("sandboxed"), open),
+            "asks for more"
+        );
+        assert!(
+            !plugin_holds(&approved_as("sandboxed"), without),
+            "the sandbox went"
+        );
+        assert!(!plugin_holds(&approved_as("sandboxed"), None));
     }
 
     #[test]

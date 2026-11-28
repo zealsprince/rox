@@ -245,6 +245,13 @@ pub fn renderer_cache_dir(id: &str) -> PathBuf {
     data_dir().join("renderer-cache").join(id)
 }
 
+/// A sandboxed plugin's home, caches and temp files (ADR 39), apart from
+/// the data folder `hello` hands it, since its temp folder is emptied at
+/// every start. Not created here.
+pub fn plugin_home_dir(id: &str) -> PathBuf {
+    data_dir().join("plugin-home").join(id)
+}
+
 /// Unpacked packages, rebuilt from the plugins folder and safe to delete.
 /// Kept outside it so unpacking doesn't wake the plugins watch.
 pub fn plugin_cache_dir() -> PathBuf {
@@ -2347,9 +2354,11 @@ pub struct PluginRecord {
     pub hash: String,
     /// The manifest at the last approval, for the diff a re-approval shows.
     pub approved_manifest: serde_json::Value,
-    /// What a renderer was approved to run as, in the sandbox's words
-    /// (ADR 38). Empty for a plugin, and for a renderer approved before the
-    /// sandbox, which runs as its manifest and this system now allow.
+    /// What a renderer, or a plugin that asks for the sandbox or for
+    /// unconfined, was approved to run as, in the sandbox's words (ADR 38,
+    /// ADR 39). Empty for a plugin that asks for neither, and for a package
+    /// approved before the sandbox, which runs as its manifest and this
+    /// system now allow.
     pub sandbox: String,
     /// Off by default: a plugin row never scrobbles unless this is on.
     pub scrobble: bool,

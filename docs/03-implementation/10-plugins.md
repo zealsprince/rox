@@ -5,7 +5,8 @@ manifest, the wire rox speaks to it, how its rows enter and leave the library, h
 streams reach the engine, and the switch that approves it. This makes [ADR 30](../02-architecture/decisions/30-adr-plugins.md)
 concrete, along with ADR 29's amendments for plugin streams and rows by membership
 ([ADR 29](../02-architecture/decisions/29-adr-source-contract.md)) and the `.roxp`
-package of [ADR 32](../02-architecture/decisions/32-adr-plugin-packages.md). The numbers behind
+package of [ADR 32](../02-architecture/decisions/32-adr-plugin-packages.md), and the sandbox a plugin
+can ask for under [ADR 39](../02-architecture/decisions/39-adr-plugin-sandbox.md). The numbers behind
 the timeouts, the read size and the buffering are in
 [research 04](../0R-research/04-plugin-host.md). A plugin author can start from the
 example in [`examples/plugins/tones`](../../examples/plugins/tones/).
@@ -197,7 +198,9 @@ The host sets `PYTHONDONTWRITEBYTECODE=1` for every plugin
 | `capabilities.source` | `label` names the source in rox. `scrobble` defaults to false. `lyrics` says it answers `source.lyrics`, which rox asks only once the user switches Lyrics on for it. `favourites` names the actions a heart runs; see [Favourites](#favourites). |
 | `capabilities.providers` | `lyrics`, `metadata` and `artist`, each false by default, say the plugin answers `provider.lyrics`, `provider.metadata` or `provider.artist` for any track in the library. Each waits on its own switch on the Plugins page. See [`provider.lyrics`](#providerlyrics). |
 | `capabilities.panels` | Extra presets of core panel kinds, listed under the plugin in Add Panel. See [Panels](#panels). |
-| `programs` | Programs the plugin runs, by name. The page reports each as found on PATH or missing. rox enforces nothing with it. |
+| `capabilities.sandbox` | Runs the plugin in the sandbox, with `network` and `read` asks past it (`Access`, `rox-plugins/src/sandbox.rs`). See [The sandbox](#the-sandbox). |
+| `capabilities.unconfined` | Runs it with the user's permissions on purpose, and the card says so. Never beside `sandbox`. |
+| `programs` | Programs the plugin runs, by name. The page reports each as found on PATH or missing. Outside the sandbox rox enforces nothing with it. A sandboxed plugin's listed programs are granted their installs, and nothing else outside the system's folders runs. |
 | `config_schema` | JSON Schema for the plugin's settings. |
 
 A native entry names a binary per platform, keyed `<os>-<arch>` from Rust's own names
@@ -244,6 +247,9 @@ What refuses a manifest, with the reason the page shows:
 - A declared panel with no name or a repeated one, no `panel_name`, any children, `info`
   that isn't `{ "panel": { ... } }`, or a `source browser` naming any source but
   `plugin:<id>` (`check_panels`, `manifest.rs`).
+- `capabilities.sandbox` beside `capabilities.unconfined`, or either in a renderer's
+  manifest, whose asks go under `capabilities.renderer` (`check_confinement`,
+  `manifest.rs`).
 - A plugin with neither `capabilities.source` nor a true flag under
   `capabilities.providers` loads but gets no host, since those are the capabilities that
   run anything (`apply`, `rox-services/src/plugins.rs`). One with providers only runs,
@@ -752,9 +758,11 @@ or key in rox's environment stays with rox. The interpreter probe runs in the sa
 environment (`speaks_python3`, `manifest.rs`), so a Python that won't start without
 something left out is reported as not found instead of failing at start.
 
-This is no sandbox. The plugin still runs as the user, reads their files and reaches
-their session bus, which is what the enable card says it can do. The list only keeps rox
-from handing on what it was handed.
+This is no sandbox. A plugin that doesn't ask for one still runs as the user, reads their
+files and reaches their session bus, which is what the enable card says it can do. The
+list only keeps rox from handing on what it was handed. One that asks gets the
+[sandbox](#the-sandbox) on top, which drops the display and bus variables and points its
+home and temp folders at its own.
 
 | Variable | What breaks without it |
 |---|---|
@@ -827,6 +835,71 @@ Per OS:
   ends everything in it. A grandchild started between the spawn and the assignment can
   escape the job; that window is accepted. If the job can't be created the plugin still
   runs, with a warning in the log.
+
+## The sandbox
+
+A plugin that declares `capabilities.sandbox` runs in the renderer's sandbox
+([the renderers doc](11-renderers.md#the-sandbox)), built the same way: Landlock rules
+and a seccomp filter made in rox, applied in the child between fork and exec
+(`spawn_confined`, `rox-plugins/src/process.rs`). Nothing about the mechanism is a
+plugin's own. What differs is the profile (`Profile::plugin`,
+`rox-plugins/src/sandbox.rs`):
+
+| Path | Rights |
+|---|---|
+| The plugin's folder, its interpreter's install and each listed program's when outside the system's folders, the system's library and program folders | Read and run |
+| The `/etc` files the loader, locales and fonts read, `/sys/devices/system/cpu`, `/dev/urandom` and `/dev/random` | Read |
+| With `network`: `resolv.conf`, `hosts`, `nsswitch.conf`, `host.conf`, `gai.conf`, `services`, `protocols`, `/etc/ssl`, `/etc/pki`, `/etc/ca-certificates`, `/etc/crypto-policies` | Read |
+| The folders its `read` asks name, as the renderer's do (`read_folders`, `rox-services/src/renderers.rs`) | Read |
+| `plugin-data/<id>`, its `data_dir`, and `plugin-home/<id>`, its home | Read and write, never run |
+| `/dev/null`, `/dev/zero`, `/dev/full` | Read, write |
+
+No GPU node, no sysfs device folder. The seccomp filter is the renderer's: `socket(2)`
+answers EACCES for every family, or for all but `AF_INET` and `AF_INET6` with `network`,
+and io_uring and the keyring calls answer EPERM. `socketpair(2)` isn't filtered, so
+asyncio's self-pipe still works. Landlock from ABI 6 keeps it from signalling anything
+outside its own sandbox; its own children are inside it. The environment is the
+renderer's (`Profile::environment`): `HOME`, the XDG folders and `TMPDIR` in
+`plugin-home/<id>`, whose `tmp` is emptied at every start, and no display, bus or runtime
+folder variables. `plugin-home` is a folder of its own rather than the data folder so
+that emptying `tmp` never touches what the plugin keeps. Remove deletes it with the
+renderer cache (`remove`, `rox-services/src/plugins.rs`).
+
+What a plugin runs as is a `Tier`, the renderer's type (`plugin_tier`,
+`rox-services/src/renderers.rs`), from what its manifest asks (`plugin_asks`,
+`sandbox.rs`) and what this system can hold. A plugin that asks for neither `sandbox` nor
+`unconfined` has no tier: its card, its record and its start are what they were before
+plugins could ask. `PLUGINS_SANDBOXED_BY_DEFAULT` (`sandbox.rs`) is the line that would
+give such a plugin the sandbox instead.
+
+The approval records the tier's key in `PluginRecord::sandbox` (`record_approval`,
+`plugins.rs`), and `apply` switches a plugin off when its tier no longer matches it
+(`sandbox_approved`, `renderers.rs`), exactly as a renderer's. `reconcile` builds the host
+with the profile its approved tier names (`plugin_confinement`, `renderers.rs`;
+`HostConfig::confine`, `rox-plugins/src/host.rs`), and the host starts every run of the
+process inside it, creating the data folder first since a Landlock rule needs its folder
+to exist. A host whose sandbox fails to apply counts the failure as a crash and never
+starts the plugin another way, so five failures stop it.
+
+The re-approval card's diff treats the sandbox asks as a renderer's grants: a new
+`network` or folder ask is `Change::Grant`, and leaving the sandbox or coming into it is
+`Change::Unconfined` (`changes`, `plugins.rs`). `sandbox` and `unconfined` aren't listed
+as capabilities. The Plugins page names each plugin's tier on its row (`plugin_tier_mark`,
+`rox/src/settings/window/plugins_page.rs`): Sandboxed, Sandboxed with what it asks for,
+Unconfined, or Not sandboxed on this system.
+
+The card's words for a plugin, past the renderer's ones it shares:
+
+| Where | English |
+|---|---|
+| Banner, second line | It can keep files in a data folder of its own. |
+| Banner, no sandbox here | rox has no sandbox for plugins on this system. |
+| Row marks | Sandboxed / Sandboxed, asks for { $what } / Unconfined / Not sandboxed on this system |
+
+`crates/rox-plugins/tests/sandbox.rs` runs the probe fixture as a plugin, with and without
+the network, a helper program under a fake home declared and not, and the tones example
+through a sandboxed `Host`. They skip with a line where the kernel can't sandbox or no
+Python resolves.
 
 ## Streams
 
@@ -1133,7 +1206,7 @@ The Plugins page's copy, in English, for finding each string in the other locale
 | Row status | Missing, Failed, Changed on disk, Stopped after repeated crashes, Needs { $programs }, On, Off |
 | Under a failed row | This plugin can't run |
 | Card title | Switch on "{ $name }"?, with a chip: Plugin: { $roles } (Source, Panels, Providers) |
-| Card banner | It runs as a program on this computer with your permissions. rox doesn't sandbox it. / It can read and change your files, use the network, and reach your desktop and the other programs you run. |
+| Card banner | It runs as a program on this computer with your permissions. rox doesn't sandbox it. / It can read and change your files, use the network, and reach your desktop and the other programs you run. A plugin that asks for the sandbox reads [the sandbox's](#the-sandbox) banner instead. |
 | Card, description | From the package, then the manifest's description, folded behind More / Less when long |
 | Card rows | Each a label over a clause: Source, Scrobbling, Lyrics, Favourites, Menu actions, Panels, Providers, Program |
 | Card, source | Adds { $label } as a source: rox browses, searches, syncs and plays it through the plugin. |
@@ -1146,7 +1219,7 @@ The Plugins page's copy, in English, for finding each string in the other locale
 | Card, re-approval | Changed since you last switched it on, at the top / Its manifest changed, though not in anything it asks for: its description, version or another detail. / The manifest says the same as last time. Files in the plugin changed. |
 | Card, changes | Each marked New, Removed or Changed: Capability: { $name } / Program: { $program } / Scrobbling what it plays / Starts a different way / Action: { $label } / Offers { $domain } for your library |
 | Card button | Switch On |
-| Page switch | Enable Plugins: Let the plugins in the plugins folder run. Each one still has its own switch below, and runs as a program on this computer with your permissions |
+| Page switch | Enable Plugins: Let the plugins in the plugins folder run. Each one still has its own switch below, and runs as a program on this computer with your permissions unless its row says it's sandboxed |
 | Favourites switch | Sync Favourites: A heart on a plugin's track also favourites it on the plugin's service, for plugins that offer it. Hearts from before you switch this on stay where they are and show half filled until you click them |
 | Card, favourites | Can favourite its tracks on its service once you switch on Sync Favourites. |
 | Under a switched-on plugin | Scrobble Plays, Lyrics, Tag Lookup, Artist Info, Synced Collections, Sync Now, The last sync failed |
@@ -1185,15 +1258,17 @@ didn't switch on, and shows what a plugin declared before any of it runs.
 - Write into its own folder without switching itself off.
 - Scrobble without declaring it, or record through capture.
 
-A plugin does run with the user's permissions, its own network and its own filesystem
-access. rox doesn't sandbox it, and the enable card says so.
+A plugin that doesn't ask for the sandbox does run with the user's permissions, its own
+network and its own filesystem access, and the enable card says so. One that asks gets
+what [The sandbox](#the-sandbox) lists.
 
 ## The example
 
 [`examples/plugins/tones`](../../examples/plugins/tones/) is a source that makes its own
 audio: sine tones and triads, each generated as a 16-bit mono WAV at 44.1 kHz the first
 time it's opened, with its length known up front. It needs no network, no service and
-no program beyond Python 3's standard library. It demonstrates two collections, paged
+no program beyond Python 3's standard library, and it declares `"sandbox": {}`, so it runs
+confined with no network. It demonstrates two collections, paged
 browsing and syncing with a token, search by name, a `null` cover, a config field, a
 thread pool so reads never wait on searches, and exiting on stdin EOF.
 
@@ -1209,7 +1284,9 @@ it declares `providers.lyrics` and no source, and answers `provider.lyrics` from
 `.lrc` files under a folder its one config field names. It matches on the file's
 `[ar:]` and `[ti:]` tags, or on an `Artist - Title` file name without them, folded the
 way rox's `normalize` folds, and sends `confidence` 1.0 only for a match by tags. It
-reads nothing outside that folder and writes nothing at all. Its row on the Plugins page
+reads nothing outside that folder and writes nothing at all. It doesn't ask for the
+sandbox: the folder is any path the user types into its config, and no `read` ask names
+an arbitrary folder. Its row on the Plugins page
 carries a Lyrics switch and no library or synced blocks, and it adds nothing to Add
 Panel. `crates/rox-plugins/tests/lyrics_folder.rs` runs it against the real host
 with a scratch folder holding one word-timed sheet: the manifest loads with no source,
@@ -1233,7 +1310,8 @@ The host is `crates/rox-plugins`: `manifest.rs` (the manifest, `SUPPORTED_API`, 
 entry and the interpreter table), `hash.rs` (the folder hash), `loader.rs` (the scan and
 the folder watch), `wire.rs` (framing, the typed results and the caps), `process.rs`
 (spawn, stderr, the process group and the job object), `env.rs` (the environment a
-package starts with and `ROX_PLUGIN_ENV`), `host.rs` (one plugin's process,
+package starts with and `ROX_PLUGIN_ENV`), `sandbox.rs` (the sandbox and a plugin's
+profile and asks), `host.rs` (one plugin's process,
 calls, timeouts, crashes and shutdown) and `stream.rs` (reads by offset with read-ahead).
 Its tests are `tests/echo.rs` against the fixture in `tests/fixtures/echo/`,
 `tests/tones.rs` against the tones example and `tests/lyrics_folder.rs` against the

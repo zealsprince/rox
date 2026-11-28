@@ -181,6 +181,13 @@ def main():
         attempt("install-file", lambda: read_file(t["install_file"]))
         attempt("beside-install", lambda: read_file(t["beside_install"]))
 
+    # Only run as a plugin (ADR 39): its data folder, and a name lookup
+    # through /etc/hosts the way a plugin with the network makes one.
+    if "plugin_data" in t:
+        attempt("plugin-data", lambda: write_file(os.path.join(t["plugin_data"], "probe-wrote")))
+    if t.get("resolve"):
+        attempt("resolve-localhost", lambda: str(socket.getaddrinfo("localhost", 80)[0][4]))
+
     # Learning a path exists isn't stopped.
     attempt("home-stat", lambda: f"size {os.stat(t['home_file']).st_size}")
 

@@ -2,7 +2,9 @@
 //! manifest asks to run unconfined: it reads its own package, writes a cache
 //! folder rox makes for it, uses the system's libraries and the GPU, and
 //! reaches nothing else unless it asks and the user said yes on its card.
-//! Plugins aren't confined here (ADR 30).
+//! A plugin runs in the same sandbox when its manifest asks for it (ADR
+//! 39), with its data folder in place of the GPU and the cache, and as it
+//! always has otherwise.
 //!
 //! On Linux the sandbox is Landlock for files, TCP and signals, a seccomp
 //! filter on `socket(2)` for what Landlock leaves open, and no_new_privs,
@@ -221,6 +223,29 @@ impl Tier {
 
     pub fn sandboxed(&self) -> bool {
         matches!(self, Tier::Sandboxed { .. })
+    }
+}
+
+/// Whether a plugin that declares neither `capabilities.sandbox` nor
+/// `capabilities.unconfined` runs in the sandbox (ADR 39). Off: a plugin
+/// runs confined only when its manifest asks. Turning it on makes the
+/// sandbox every plugin's default, as it is a renderer's, and a plugin
+/// that needs the user's permissions then asks for `unconfined`.
+pub const PLUGINS_SANDBOXED_BY_DEFAULT: bool = false;
+
+/// What a plugin's manifest asks to run as: `(unconfined, access)` for
+/// [`Tier::of`], or None for a plugin that runs with the user's
+/// permissions because it asked for nothing, as every plugin did before
+/// it could ask. None for a renderer too, whose asks are its own.
+pub fn plugin_asks(caps: &crate::manifest::Capabilities) -> Option<(bool, Access)> {
+    if caps.renderer.is_some() {
+        return None;
+    }
+
+    match (&caps.sandbox, caps.unconfined) {
+        (_, true) => Some((true, Access::default())),
+        (Some(access), false) => Some((false, access.clone())),
+        (None, false) => PLUGINS_SANDBOXED_BY_DEFAULT.then(|| (false, Access::default())),
     }
 }
 
@@ -744,6 +769,43 @@ mod linux {
                 devices,
                 network,
                 cache: cache.to_path_buf(),
+            }
+        }
+
+        /// A plugin's (ADR 39): its package folder, `interpreter` as its
+        /// approved tier names it, the system's libraries, `home` and
+        /// `data` writable, and `reads` read-only. No GPU: a plugin draws
+        /// nothing. `home` is a folder rox makes for it, which
+        /// [`Profile::environment`] points its home, caches and temp files
+        /// at, and `data` the folder `hello` hands it.
+        pub fn plugin(
+            package: &Path,
+            interpreter: &[PathBuf],
+            home: &Path,
+            data: &Path,
+            reads: &[PathBuf],
+            network: bool,
+        ) -> Profile {
+            let paths = |list: &[&str]| list.iter().map(PathBuf::from).collect::<Vec<_>>();
+
+            let mut run = vec![package.to_path_buf()];
+            run.extend(interpreter.iter().cloned());
+            run.extend(paths(SYSTEM_RUN));
+
+            let mut read = paths(SYSTEM_READ);
+            if network {
+                read.extend(paths(NETWORK_READ));
+            }
+            read.extend(reads.iter().cloned());
+
+            Profile {
+                run,
+                read,
+                list: Vec::new(),
+                write: vec![home.to_path_buf(), data.to_path_buf()],
+                devices: paths(NULL_DEVICES),
+                network,
+                cache: home.to_path_buf(),
             }
         }
 

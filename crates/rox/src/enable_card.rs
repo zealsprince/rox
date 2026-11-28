@@ -12,8 +12,9 @@
 //! The words come from a [`Model`] the view draws in [`ORDER`]: the package
 //! and what it's for, what changed since the last yes, the package's own
 //! description, how it runs with each ask past the sandbox, then what it
-//! will have access to or what it adds. A renderer's tier (ADR 38) sets the
-//! banner's tone, and the approval records exactly that tier. Only detail is
+//! will have access to or what it adds. A renderer's tier (ADR 38), or a
+//! plugin's when it asks for one (ADR 39), sets the banner's tone, and the
+//! approval records exactly that tier. Only detail is
 //! ever folded away. Every grant and every ask is a row of its own, shown
 //! open.
 
@@ -63,8 +64,9 @@ pub(crate) struct EnableCard {
     dropped: Vec<Grant>,
     /// The grants the last approval had, to tell a new ask from a changed one.
     had: Vec<Grant>,
-    /// What a renderer runs as here, read when the card opened: what
-    /// Switch On approves. None for a plugin.
+    /// What a renderer, or a plugin that asks for the sandbox or for
+    /// unconfined, runs as here, read when the card opened: what Switch On
+    /// approves. None for a plugin that asks for neither.
     tier: Option<Tier>,
     /// The tier its last approval recorded, when it recorded one.
     approved_tier: Option<String>,
@@ -234,7 +236,8 @@ impl EnableCard {
             .capabilities
             .renderer
             .as_ref()
-            .map(|cap| rox_services::renderers::tier(&folder, cap));
+            .map(|cap| rox_services::renderers::tier(&folder, cap))
+            .or_else(|| rox_services::renderers::plugin_tier(&folder));
 
         EnableCard::with_tier(folder, record, tier)
     }
@@ -262,7 +265,7 @@ impl EnableCard {
             )
         });
         let (dropped, had) = match approved {
-            Some(approved) if manifest.is_renderer() => (
+            Some(approved) => (
                 host::dropped(approved, &folder.document),
                 host::grants_in(approved),
             ),
@@ -581,6 +584,7 @@ impl EnableCard {
     /// get a row each.
     fn runs(&self) -> Runs {
         let loose = || rox_i18n::t!("settings-plugins-card-not-sandboxed");
+        let renderer = self.manifest.is_renderer();
 
         let Some(tier) = &self.tier else {
             return Runs {
@@ -602,7 +606,10 @@ impl EnableCard {
                     true => rox_i18n::t!("settings-plugins-card-sandboxed-asks"),
                     false => rox_i18n::t!("settings-plugins-card-sandboxed"),
                 },
-                rox_i18n::t!("settings-plugins-card-sandboxed-uses"),
+                match renderer {
+                    true => rox_i18n::t!("settings-plugins-card-sandboxed-uses"),
+                    false => rox_i18n::t!("settings-plugins-card-sandboxed-uses-plugin"),
+                },
             ],
 
             Tier::Unconfined => vec![loose(), rox_i18n::t!("settings-plugins-card-unconfined")],
@@ -610,7 +617,8 @@ impl EnableCard {
             Tier::Permissions(why) => vec![
                 loose(),
                 match why {
-                    Unavailable::Platform => rox_i18n::t!("settings-plugins-card-host"),
+                    Unavailable::Platform if renderer => rox_i18n::t!("settings-plugins-card-host"),
+                    Unavailable::Platform => rox_i18n::t!("settings-plugins-card-host-plugin"),
                     Unavailable::NoLandlock => {
                         rox_i18n::t!("settings-plugins-card-no-sandbox-kernel")
                     }
@@ -894,8 +902,9 @@ impl EnableCard {
     }
 }
 
-/// The asks a sandboxed renderer makes past its package, its cache and the
-/// GPU. They go under the banner; every other grant is something rox sends.
+/// The asks a sandboxed package makes past its package, its own folders
+/// and, for a renderer, the GPU. They go under the banner; every other
+/// grant is something rox sends.
 pub(crate) fn is_ask(grant: Grant) -> bool {
     matches!(
         grant,
@@ -938,15 +947,18 @@ fn grant_name(grant: Grant) -> SharedString {
     })
 }
 
-/// The user's folders a renderer asks to read, past the library, named as
+/// The user's folders a package asks to read, past the library, named as
 /// the card names them.
 fn folder_list(manifest: &Manifest) -> String {
-    let folders = manifest
-        .capabilities
-        .renderer
-        .as_ref()
-        .map(|cap| cap.access.folders())
-        .unwrap_or_default();
+    let caps = &manifest.capabilities;
+    let folders = match &caps.renderer {
+        Some(cap) => cap.access.folders(),
+        None => caps
+            .sandbox
+            .as_ref()
+            .map(|access| access.folders())
+            .unwrap_or_default(),
+    };
 
     folders
         .into_iter()
@@ -1990,6 +2002,71 @@ mod tests {
         assert!(model.runs.asks.is_none());
         assert_eq!(
             model.runs.lines,
+            [rox_i18n::t!("settings-plugins-card-not-sandboxed")]
+        );
+    }
+
+    /// A plugin that asks for the sandbox (ADR 39) reads the renderer's
+    /// banner, with its own folder in place of the GPU and the cache, and
+    /// its asks under it. One that asks for neither reads as it always has.
+    #[test]
+    fn a_sandboxed_plugins_card_says_what_is_enforced() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let source = json!({ "label": "T" });
+
+        let asking = plugin_with(json!({ "source": source, "sandbox": { "network": true } }));
+        let model = {
+            let mut card = EnableCard::of(asking.clone(), None).unwrap();
+            assert!(card.tier.is_some(), "a plugin that asks has a tier");
+            card.tier = Some(sandboxed(true, Vec::new(), 7));
+            card.model()
+        };
+        assert_eq!(
+            model.runs.lines,
+            [
+                rox_i18n::t!("settings-plugins-card-sandboxed-asks"),
+                rox_i18n::t!("settings-plugins-card-sandboxed-uses-plugin"),
+            ]
+        );
+        assert_eq!(model.runs.tone, Tone::Caution);
+        assert_eq!(grants_of(asks(&model)), [Grant::Network]);
+        assert_eq!(
+            headings(&model)[0],
+            rox_i18n::t!("settings-plugins-card-adds")
+        );
+
+        let closed = plugin_with(json!({ "source": source, "sandbox": {} }));
+        let model = {
+            let mut card = EnableCard::of(closed.clone(), None).unwrap();
+            card.tier = Some(sandboxed(false, Vec::new(), 7));
+            card.model()
+        };
+        assert_eq!(
+            model.runs.lines[0],
+            rox_i18n::t!("settings-plugins-card-sandboxed")
+        );
+        assert_eq!(model.runs.tone, Tone::Calm);
+        assert!(asks(&model).is_empty());
+
+        // On a system rox can't sandbox, it says so in a plugin's words.
+        let model = {
+            let mut card = EnableCard::of(closed, None).unwrap();
+            card.tier = Some(Tier::Permissions(Unavailable::Platform));
+            card.model()
+        };
+        assert_eq!(
+            model.runs.lines,
+            [
+                rox_i18n::t!("settings-plugins-card-not-sandboxed"),
+                rox_i18n::t!("settings-plugins-card-host-plugin"),
+            ]
+        );
+        assert_eq!(model.runs.tone, Tone::Strong);
+
+        let plain = EnableCard::of(plugin_with(json!({ "source": source })), None).unwrap();
+        assert!(plain.tier.is_none());
+        assert_eq!(
+            plain.model().runs.lines,
             [rox_i18n::t!("settings-plugins-card-not-sandboxed")]
         );
     }

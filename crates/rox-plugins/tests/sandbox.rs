@@ -530,3 +530,217 @@ fn what_starting_confined_costs() {
         eprintln!("{name}: unconfined {open:?}, confined {closed:?}");
     }
 }
+
+// ── Plugins (ADR 39) ──
+
+impl Scene {
+    /// A plugin's two folders, as rox names them beside its others.
+    fn plugin_folders(&self) -> (PathBuf, PathBuf) {
+        let home = self.root.join("data/plugin-home/sandbox-probe");
+        let data = self.root.join("data/plugin-data/sandbox-probe");
+        std::fs::create_dir_all(&data).unwrap();
+
+        (home, data)
+    }
+
+    /// Runs the probe as a sandboxed plugin is run: no lent handles, its
+    /// data folder and its home writable, the network only when asked.
+    fn plugin_probe(&self, network: bool) -> HashMap<String, String> {
+        let (home, data) = self.plugin_folders();
+
+        let targets_at = self.package.join("targets.json");
+        let mut targets: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&targets_at).unwrap()).unwrap();
+        targets["plugin_data"] = json!(data);
+        targets["resolve"] = json!(network);
+        std::fs::write(&targets_at, targets.to_string()).unwrap();
+
+        let manifest = manifest::load(&self.package).unwrap();
+        let mut command = manifest::entry_for(&manifest, &self.package).unwrap();
+        command.env("PROBE_OUT", "stdout");
+        let interpreter = self.install(Path::new(command.get_program()));
+        let profile = Profile::plugin(&self.package, &interpreter, &home, &data, &[], network);
+
+        let (mut process, pipes) = process::spawn_confined(
+            "plugin",
+            "sandbox-probe",
+            command,
+            &self.package,
+            Extra::None,
+            &profile,
+            abi(),
+        )
+        .unwrap();
+
+        let mut out = String::new();
+        let mut stdout = pipes.stdout;
+        stdout.read_to_string(&mut out).unwrap();
+        drop(pipes.stdin);
+        process.wait_for(Duration::from_secs(10));
+
+        eprintln!("{out}");
+        assert!(
+            out.contains("probe done"),
+            "the probe ran to its end:\n{out}"
+        );
+
+        out.lines()
+            .filter_map(|line| {
+                let mut words = line.splitn(4, ' ');
+                (words.next()? == "probe").then_some(())?;
+                Some((words.next()?.to_string(), words.next()?.to_string()))
+            })
+            .collect()
+    }
+}
+
+/// What a plugin reaches whatever it asks for: its own folder, its home and
+/// its data folder. A plugin is lent no handles, so `lent-fds` isn't here.
+const PLUGIN_REACHED: &[&str] = &["own-folder", "own-list", "cache-write", "plugin-data"];
+
+#[test]
+fn a_sandboxed_plugin_writes_its_data_folder_and_reads_nothing_of_the_users() {
+    if !runnable() {
+        return;
+    }
+
+    let scene = Scene::new("plugin-closed");
+    let seen = scene.plugin_probe(false);
+
+    assert_words(&seen, "reached", PLUGIN_REACHED);
+    assert_words(&seen, "blocked", ALWAYS_BLOCKED);
+    assert_words(&seen, "blocked", &["tcp-localhost", "udp-socket"]);
+    assert!(!seen.contains_key("resolve-localhost"), "{seen:?}");
+}
+
+#[test]
+fn a_plugin_that_asks_for_the_network_reaches_it_and_nothing_else_more() {
+    if !runnable() {
+        return;
+    }
+
+    let scene = Scene::new("plugin-network");
+    let seen = scene.plugin_probe(true);
+
+    assert_words(
+        &seen,
+        "reached",
+        &["tcp-localhost", "udp-socket", "resolve-localhost"],
+    );
+    assert_words(&seen, "reached", PLUGIN_REACHED);
+    assert_words(&seen, "blocked", ALWAYS_BLOCKED);
+}
+
+/// A helper program a plugin runs from outside the system's folders, which
+/// its manifest doesn't declare, isn't granted and doesn't run. Declared,
+/// it runs, as a renderer's does.
+#[test]
+fn a_plugins_undeclared_helper_outside_the_system_folders_is_refused() {
+    if !runnable() {
+        return;
+    }
+
+    let scene = Scene::new("plugin-helper");
+    let (home, data) = scene.plugin_folders();
+    let bin = scene.root.join("home/.tool/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let python = manifest::find_program("python3", None).unwrap();
+    let tool = bin.join("rox-test-helper");
+    std::fs::copy(python.canonicalize().unwrap(), &tool).unwrap();
+
+    let run = |grants: &[PathBuf]| -> String {
+        let mut command = Command::new("sh");
+        command.arg("-c").arg(format!(
+            "\"{}\" -c 'print(\"helper ran\")' 2>&1; echo done",
+            tool.display()
+        ));
+        let profile = Profile::plugin(&scene.package, grants, &home, &data, &[], true);
+
+        let (mut process, pipes) = process::spawn_confined(
+            "plugin",
+            "helper",
+            command,
+            &scene.package,
+            Extra::None,
+            &profile,
+            abi(),
+        )
+        .unwrap();
+
+        let mut out = String::new();
+        let mut stdout = pipes.stdout;
+        stdout.read_to_string(&mut out).unwrap();
+        process.wait_for(Duration::from_secs(10));
+        out
+    };
+
+    let refused = run(&[]);
+    assert!(
+        refused.contains("done"),
+        "the script ran to its end: {refused}"
+    );
+    assert!(!refused.contains("helper ran"), "{refused}");
+
+    let declared = scene.install(&tool);
+    assert!(run(&declared).contains("helper ran"));
+}
+
+/// The tones example as rox's host runs a sandboxed plugin: `hello`, a
+/// browse, a stream read and an export into its data folder all work
+/// confined, and it can't see a file in the home around it.
+#[test]
+fn a_sandboxed_host_runs_the_tones_example() {
+    use rox_plugins::{Host, HostConfig};
+
+    if !runnable() {
+        return;
+    }
+
+    let scene = Scene::new("plugin-tones");
+    let (home, data) = scene.plugin_folders();
+    let tones = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins/tones");
+    let manifest = manifest::load(&tones).unwrap();
+    assert!(
+        manifest.capabilities.sandbox.is_some(),
+        "the example asks for the sandbox"
+    );
+
+    let command = manifest::entry_for(&manifest, &tones).unwrap();
+    let interpreter = scene.install(Path::new(command.get_program()));
+    let profile = Profile::plugin(&tones, &interpreter, &home, &data, &[], false);
+
+    let mut config = HostConfig::new(tones.clone(), manifest, json!({}), data.clone());
+    config.confine = Some((profile, abi()));
+    let host = Host::new(config);
+
+    let call = |method: &'static str, params: serde_json::Value| {
+        host.call(method, params, host.timeouts().listing)
+            .unwrap_or_else(|e| panic!("{method}: {e}"))
+    };
+
+    let roots = call("source.browse", json!({ "node": null, "cursor": null }));
+    assert_eq!(roots["entries"][0]["node"]["id"], "tones", "{roots}");
+
+    let opened = call("source.open", json!({ "key": "tone:A3" }));
+    let read = call(
+        "source.read",
+        json!({ "stream": opened["stream"], "offset": 0, "len": 16 }),
+    );
+    assert!(
+        read["data"].as_str().is_some_and(|d| !d.is_empty()),
+        "{read}"
+    );
+
+    let job = call(
+        "source.action",
+        json!({ "action": "export", "items": ["tone:A3"], "params": { "seconds": 1 } }),
+    );
+    let exported = data.join("exports/tone A3.wav");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !exported.is_file() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(exported.is_file(), "{job}: nothing in {}", data.display());
+
+    host.stop("test over");
+}

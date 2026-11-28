@@ -282,18 +282,24 @@ fn scan_package(scratch: &Scratch, file: &Path, slot: &str) -> Result<Loaded, St
     }
 }
 
-/// What a renderer runs as on a system that holds the whole sandbox: its
-/// manifest's asks and nothing of the machine running the check. An
-/// interpreter outside a user's system folders is an ask only their own
-/// rox can see.
+/// What a renderer, or a plugin that asks for a tier (ADR 39), runs as on a
+/// system that holds the whole sandbox: its manifest's asks and nothing of
+/// the machine running the check. An interpreter outside a user's system
+/// folders is an ask only their own rox can see. None for a plugin that
+/// asks for neither.
 fn declared_tier(loaded: &Loaded) -> Option<Tier> {
-    let cap = loaded.manifest.as_ref()?.capabilities.renderer.as_ref()?;
+    let caps = &loaded.manifest.as_ref()?.capabilities;
     let full = Support::Sandbox {
         abi: FULL_ABI,
         gaps: Gaps::default(),
     };
 
-    Some(Tier::of(cap.unconfined, &cap.access, &full, Vec::new))
+    let (unconfined, access) = match &caps.renderer {
+        Some(cap) => (cap.unconfined, cap.access.clone()),
+        None => rox_plugins::sandbox::plugin_asks(caps)?,
+    };
+
+    Some(Tier::of(unconfined, &access, &full, Vec::new))
 }
 
 /// The card's programs are worded as on a computer that has none of them,
@@ -353,11 +359,13 @@ fn check_package(scratch: &Scratch, file: &Path, since: Option<&Path>) -> Result
         .filter(|grant| enable_card::is_ask(**grant))
         .map(|grant| grant_key(*grant))
         .collect();
-    let folders: Vec<&str> = manifest
-        .capabilities
-        .renderer
-        .as_ref()
-        .map(|cap| cap.access.folders().into_iter().map(|f| f.key()).collect())
+    let caps = &manifest.capabilities;
+    let access = match &caps.renderer {
+        Some(cap) => Some(&cap.access),
+        None => caps.sandbox.as_ref(),
+    };
+    let folders: Vec<&str> = access
+        .map(|access| access.folders().into_iter().map(|f| f.key()).collect())
         .unwrap_or_default();
 
     let kind = match manifest.is_renderer() {

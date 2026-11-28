@@ -13,7 +13,8 @@
     "license": "AGPL-3.0-only"
   },
   "capabilities": {
-    "providers": { "lyrics": true }
+    "providers": { "lyrics": true },
+    "sandbox": { "read": ["config:folder"] }
   },
   "programs": [],
   "config_schema": {
@@ -21,6 +22,7 @@
     "properties": {
       "folder": {
         "type": "string",
+        "format": "folder",
         "title": "Folder",
         "description": "The folder of .lrc files to search, subfolders included. Changing it restarts the plugin."
       }

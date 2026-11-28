@@ -1465,7 +1465,7 @@ settings-playback-unrated-dots = Точки без оценки
 
 ## Settings: plugins
 settings-plugins-enable = Включить плагины
-    .description = Разрешает запуск плагинов из папки плагинов. У каждого по-прежнему свой переключатель ниже, и каждый работает как программа на этом компьютере с вашими правами, если в его строке не сказано, что он в песочнице
+    .description = Разрешает запуск плагинов из папки плагинов. У каждого по-прежнему свой переключатель ниже, и каждый работает в песочнице, если в его строке не сказано, что он без песочницы или что на этой системе песочницы нет
 settings-plugins-intro = Плагин это файл .roxp в папке плагинов или папка, пока вы его пишете. Ничего из него не запускается, пока вы его не включите, а изменившийся на диске плагин выключается, пока вы не включите его снова
 settings-plugins-install = Установить
 settings-plugins-reveal = Показать папку
@@ -1652,6 +1652,49 @@ settings-plugins-tier-asks = Просит доступ: { $what }
 settings-plugins-tier-network = сеть
 settings-plugins-tier-library = медиатека
 settings-plugins-standing-sandbox-changed = Выключен: песочница изменилась
+settings-plugins-card-ask-hosts = { $count ->
+    [one] Только этот { $count } компьютер в сети
+    [few] Только эти { $count } компьютера в сети
+    [many] Только эти { $count } компьютеров в сети
+   *[other] Только эти { $count } компьютера в сети
+}
+settings-plugins-card-hosts-count = { $count ->
+    [one] { $count } компьютер
+    [few] { $count } компьютера
+    [many] { $count } компьютеров
+   *[other] { $count } компьютера
+}
+settings-plugins-card-host-line = { $host }: { $about }
+settings-plugins-card-host-wildcard = любое одно имя прямо под { $parent }
+settings-plugins-card-host-private = компьютер в вашей собственной сети
+settings-plugins-card-host-plain = обычный HTTP, без шифрования
+settings-plugins-card-gap-hosts = Обращаться к компьютерам, которых нет в его списке: эта система не может дать ему собственную сеть
+settings-plugins-card-ask-picked = Папку, которую вы выбираете в его настройках
+settings-plugins-card-ask-picked-note = { $fields }. Только чтение: менять папку он не может. Если выбрать другую на странице плагинов, он перезапустится с ней.
+settings-plugins-card-grant-hosts = Компьютеры, к которым он обращается
+settings-plugins-card-grant-picked = Папка на ваш выбор
+settings-plugins-card-now-sandboxed = Теперь работает в песочнице. Вы включили его, когда плагины работали с вашими правами.
+settings-plugins-tier-hosts = { $count ->
+    [one] { $count } компьютер
+    [few] { $count } компьютера
+    [many] { $count } компьютеров
+   *[other] { $count } компьютера
+}
+settings-plugins-tier-picked = папку на ваш выбор
+settings-plugins-now-sandboxed-title = Теперь работает в песочнице
+settings-plugins-now-sandboxed = Вы включили его, когда плагины работали с вашими правами. Теперь он не может читать ваши файлы и пользоваться сетью, и остаётся включённым.
+settings-plugins-now-sandboxed-stopped = Если он остановился из-за этого, его автор должен указать в манифесте, что ему нужно: сеть, компьютеры, к которым он обращается, или папку, либо попросить запуск без песочницы.
+settings-plugins-refused-title = Он пытался обратиться к компьютерам, к которым ему нельзя
+settings-plugins-refused-undeclared = { $target }: этого нет в его манифесте
+settings-plugins-refused-not-plain = { $target }: указан для HTTPS, запрошен по обычному HTTP
+settings-plugins-refused-private = { $target }: ведёт к компьютеру в вашей собственной сети
+settings-plugins-refused-special = { $target }: ведёт к этому компьютеру или к зарезервированному адресу
+settings-plugins-refused-unresolved = { $target }: имя не разрешается
+settings-plugins-picked-granted = Песочница даёт ему читать { $path } и ничего рядом.
+settings-plugins-picked-unset = Папка не выбрана, поэтому он не читает ни одной.
+settings-plugins-picked-relative = Не выдана: укажите полный путь к папке.
+settings-plugins-picked-missing = Не выдана: по этому пути нет папки.
+settings-plugins-picked-too-wide = Не выдана: это ваша домашняя папка, папка над ней или данные самого rox.
 settings-plugins-renderers-sandboxed = В этой системе рендереры работают в песочнице. Каждый может пользоваться видеокартой и своим кэшем, но не может читать ваши файлы и выходить в сеть, если в его строке не сказано, что он это просит.
 settings-plugins-renderers-sandboxed-gaps = В этой системе рендереры работают в песочнице. Каждый может пользоваться видеокартой и своим кэшем, но не может читать ваши файлы и выходить в сеть, если в его строке не сказано, что он это просит. Ядро этой системы слишком старое, чтобы обеспечить всё это, и карточка каждого рендерера говорит, чему она не может помешать.
 settings-plugins-renderers-unsandboxed-platform = Здесь рендереры работают как программы с вашими правами: в этой системе у rox нет для них песочницы.

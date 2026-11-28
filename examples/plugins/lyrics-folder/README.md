@@ -21,6 +21,8 @@ The protocol it speaks is in the [plugin guide](../../../README_PLUGINS.md), und
 
 It doesn't show under Add Panel: it's no source, so there's nothing to browse.
 
+It runs in rox's sandbox and reads one folder of yours: the one you set in its Folder field. Its manifest asks for that with `"sandbox": { "read": ["config:folder"] }`, and the field says `"format": "folder"`. The enable card names the field, the Plugins page shows the path under it, and changing it restarts the plugin with the new folder. It can't change the folder, and it can't read anything beside it.
+
 Python 3 has to be on PATH as `python3` or `python`, or as `py` on Windows.
 
 ## How it matches
@@ -32,8 +34,8 @@ from its name otherwise, split at the first ` - `, so `Some Artist - Some Song.l
 matches with no tags at all. A match by tags tells rox it's sure (`confidence` 1.0). A
 match by name leaves the ranking to rox's own comparison.
 
-Subfolders are searched too. A link that points out of the folder is skipped, and the
-plugin writes nothing anywhere.
+Subfolders are searched too. A link that points out of the folder is skipped, as the
+sandbox would refuse it anyway, and the plugin writes nothing anywhere.
 
 ## Talking to it without rox
 

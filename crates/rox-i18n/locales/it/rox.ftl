@@ -1463,7 +1463,7 @@ settings-playback-unrated-dots = Punti per le non valutate
 
 ## Settings: plugins
 settings-plugins-enable = Attiva i plugin
-    .description = Lascia girare i plugin nella cartella dei plugin. Ognuno ha comunque il suo interruttore qui sotto e gira come programma su questo computer, con i tuoi permessi, a meno che la sua riga dica che è in una sandbox
+    .description = Lascia girare i plugin nella cartella dei plugin. Ognuno ha comunque il suo interruttore qui sotto e gira in una sandbox, a meno che la sua riga dica che è fuori sandbox o non in sandbox su questo sistema
 settings-plugins-intro = Un plugin è un file .roxp nella cartella dei plugin, o una cartella mentre lo scrivi. Niente parte finché non lo attivi, e uno che cambia sul disco si spegne finché non lo riattivi
 settings-plugins-install = Installa
 settings-plugins-reveal = Mostra cartella
@@ -1644,6 +1644,43 @@ settings-plugins-tier-asks = Chiede { $what }
 settings-plugins-tier-network = la rete
 settings-plugins-tier-library = la tua libreria
 settings-plugins-standing-sandbox-changed = Spento: la sandbox è cambiata
+settings-plugins-card-ask-hosts = { $count ->
+    [one] Solo questo computer in rete
+   *[other] Solo questi { $count } computer in rete
+}
+settings-plugins-card-hosts-count = { $count ->
+    [one] { $count } computer
+   *[other] { $count } computer
+}
+settings-plugins-card-host-line = { $host }: { $about }
+settings-plugins-card-host-wildcard = qualsiasi nome subito sotto { $parent }
+settings-plugins-card-host-private = un computer della tua rete
+settings-plugins-card-host-plain = HTTP semplice, non cifrato
+settings-plugins-card-gap-hosts = Raggiungere computer che non nomina: questo sistema non può dargli una rete tutta sua
+settings-plugins-card-ask-picked = Una cartella che scegli nelle sue impostazioni
+settings-plugins-card-ask-picked-note = { $fields }. Sola lettura: non può modificare la cartella. Sceglierne un'altra nella pagina Plugin lo riavvia con quella.
+settings-plugins-card-grant-hosts = Computer che raggiunge
+settings-plugins-card-grant-picked = Una cartella a tua scelta
+settings-plugins-card-now-sandboxed = Ora gira nella sandbox. L'hai attivato quando i plugin giravano con i tuoi permessi.
+settings-plugins-tier-hosts = { $count ->
+    [one] un computer
+   *[other] { $count } computer
+}
+settings-plugins-tier-picked = una cartella a tua scelta
+settings-plugins-now-sandboxed-title = Ora gira nella sandbox
+settings-plugins-now-sandboxed = L'hai attivato quando i plugin giravano con i tuoi permessi. Ora non può leggere i tuoi file né usare la rete, e resta attivo.
+settings-plugins-now-sandboxed-stopped = Se si è fermato per questo, il suo autore deve dichiarare nel manifest ciò che gli serve: la rete, i computer che raggiunge o una cartella, oppure chiedere di girare senza sandbox.
+settings-plugins-refused-title = Ha provato a raggiungere computer che non gli sono permessi
+settings-plugins-refused-undeclared = { $target }: il suo manifest non lo nomina
+settings-plugins-refused-not-plain = { $target }: dichiarato per HTTPS, chiesto in HTTP semplice
+settings-plugins-refused-private = { $target }: porta a un computer della tua rete
+settings-plugins-refused-special = { $target }: porta a questo computer o a un indirizzo riservato
+settings-plugins-refused-unresolved = { $target }: il nome non si risolve
+settings-plugins-picked-granted = La sandbox gli lascia leggere { $path }, e niente accanto.
+settings-plugins-picked-unset = Nessuna cartella scelta, quindi non ne legge nessuna.
+settings-plugins-picked-relative = Non concessa: scrivi il percorso completo della cartella.
+settings-plugins-picked-missing = Non concessa: a quel percorso non c'è nessuna cartella.
+settings-plugins-picked-too-wide = Non concessa: è la tua cartella home, una cartella sopra di essa o i dati di rox.
 settings-plugins-renderers-sandboxed = Su questo sistema i renderer girano in una sandbox. Ognuno può usare la scheda grafica e la sua cache, e non può leggere i tuoi file né accedere alla rete a meno che la sua riga non dica che lo chiede.
 settings-plugins-renderers-sandboxed-gaps = Su questo sistema i renderer girano in una sandbox. Ognuno può usare la scheda grafica e la sua cache, e non può leggere i tuoi file né accedere alla rete a meno che la sua riga non dica che lo chiede. Il kernel di questo sistema è troppo vecchio per farla rispettare tutta, e la scheda di ogni renderer dice cosa non può impedire.
 settings-plugins-renderers-unsandboxed-platform = Qui i renderer girano come programmi con i tuoi permessi: rox non ha una sandbox per loro su questo sistema.

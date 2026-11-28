@@ -1470,7 +1470,7 @@ settings-playback-unrated-dots = Крапки замість порожніх з
 
 ## Settings: plugins
 settings-plugins-enable = Увімкнути плагіни
-    .description = Дозволяє запуск плагінів із теки плагінів. Кожен і далі має власний перемикач нижче й працює як програма на цьому комп'ютері з вашими правами, якщо в його рядку не сказано, що він у пісочниці
+    .description = Дозволяє запуск плагінів із теки плагінів. Кожен і далі має власний перемикач нижче й працює в пісочниці, якщо в його рядку не сказано, що він без пісочниці або що на цій системі пісочниці немає
 settings-plugins-intro = Плагін це файл .roxp у теці плагінів або тека, доки ви його пишете. Нічого з нього не запускається, доки ви його не ввімкнете, а плагін, що змінився на диску, вимикається, доки ви не ввімкнете його знову
 settings-plugins-install = Встановити
 settings-plugins-reveal = Показати теку
@@ -1657,6 +1657,49 @@ settings-plugins-tier-asks = Просить доступ: { $what }
 settings-plugins-tier-network = мережа
 settings-plugins-tier-library = медіатека
 settings-plugins-standing-sandbox-changed = Вимкнено: пісочниця змінилася
+settings-plugins-card-ask-hosts = { $count ->
+    [one] Лише цей { $count } комп'ютер у мережі
+    [few] Лише ці { $count } комп'ютери в мережі
+    [many] Лише ці { $count } комп'ютерів у мережі
+   *[other] Лише ці { $count } комп'ютери в мережі
+}
+settings-plugins-card-hosts-count = { $count ->
+    [one] { $count } комп'ютер
+    [few] { $count } комп'ютери
+    [many] { $count } комп'ютерів
+   *[other] { $count } комп'ютери
+}
+settings-plugins-card-host-line = { $host }: { $about }
+settings-plugins-card-host-wildcard = будь-яке одне ім'я безпосередньо під { $parent }
+settings-plugins-card-host-private = комп'ютер у вашій власній мережі
+settings-plugins-card-host-plain = звичайний HTTP, без шифрування
+settings-plugins-card-gap-hosts = Звертатися до комп'ютерів, яких немає в його списку: ця система не може дати йому власну мережу
+settings-plugins-card-ask-picked = Теку, яку ви вибираєте в його налаштуваннях
+settings-plugins-card-ask-picked-note = { $fields }. Лише читання: змінювати теку він не може. Якщо вибрати іншу на сторінці плагінів, він перезапуститься з нею.
+settings-plugins-card-grant-hosts = Комп'ютери, до яких він звертається
+settings-plugins-card-grant-picked = Тека на ваш вибір
+settings-plugins-card-now-sandboxed = Тепер працює в пісочниці. Ви ввімкнули його, коли плагіни працювали з вашими правами.
+settings-plugins-tier-hosts = { $count ->
+    [one] { $count } комп'ютер
+    [few] { $count } комп'ютери
+    [many] { $count } комп'ютерів
+   *[other] { $count } комп'ютери
+}
+settings-plugins-tier-picked = теку на ваш вибір
+settings-plugins-now-sandboxed-title = Тепер працює в пісочниці
+settings-plugins-now-sandboxed = Ви ввімкнули його, коли плагіни працювали з вашими правами. Тепер він не може читати ваші файли й користуватися мережею, і лишається ввімкненим.
+settings-plugins-now-sandboxed-stopped = Якщо він зупинився через це, його автор має вказати в маніфесті, що йому потрібно: мережу, комп'ютери, до яких він звертається, або теку, чи попросити запуск без пісочниці.
+settings-plugins-refused-title = Він намагався звернутися до комп'ютерів, до яких йому не можна
+settings-plugins-refused-undeclared = { $target }: цього немає в його маніфесті
+settings-plugins-refused-not-plain = { $target }: указаний для HTTPS, запитаний через звичайний HTTP
+settings-plugins-refused-private = { $target }: веде до комп'ютера у вашій власній мережі
+settings-plugins-refused-special = { $target }: веде до цього комп'ютера або до зарезервованої адреси
+settings-plugins-refused-unresolved = { $target }: ім'я не розв'язується
+settings-plugins-picked-granted = Пісочниця дає йому читати { $path } і нічого поруч.
+settings-plugins-picked-unset = Теку не вибрано, тож він не читає жодної.
+settings-plugins-picked-relative = Не надано: укажіть повний шлях до теки.
+settings-plugins-picked-missing = Не надано: за цим шляхом немає теки.
+settings-plugins-picked-too-wide = Не надано: це ваша домашня тека, тека над нею або дані самого rox.
 settings-plugins-renderers-sandboxed = У цій системі рендерери працюють у пісочниці. Кожен може користуватися відеокартою та власним кешем, але не може читати ваші файли й виходити в мережу, якщо в його рядку не сказано, що він це просить.
 settings-plugins-renderers-sandboxed-gaps = У цій системі рендерери працюють у пісочниці. Кожен може користуватися відеокартою та власним кешем, але не може читати ваші файли й виходити в мережу, якщо в його рядку не сказано, що він це просить. Ядро цієї системи надто старе, щоб забезпечити все це, і картка кожного рендерера каже, чому вона не може завадити.
 settings-plugins-renderers-unsandboxed-platform = Тут рендерери працюють як програми з вашими правами: у цій системі rox не має для них пісочниці.

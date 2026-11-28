@@ -16,9 +16,10 @@ week, and you'll be credited in the fix unless you'd rather not be.
 
 ## Scope
 
-The latest release and main. A plugin runs with your permissions, and its enable
-card says so. A renderer runs in a sandbox on Linux, so one that reaches more than its
-card names is in scope too.
+The latest release and main. Plugins and renderers run in a sandbox on Linux unless
+their enable card says they run with your permissions, so one that reaches more than
+its card names is in scope too, and so is a plugin that reaches a computer its host
+list doesn't name.
 
 Crashes without a security angle are regular bugs;
 the [bug report form](https://github.com/zealsprince/rox/issues/new/choose) is

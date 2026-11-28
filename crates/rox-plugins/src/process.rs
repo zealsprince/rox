@@ -60,6 +60,10 @@ pub struct Process {
     /// The lent handles' values inside the child, in lending order, on
     /// Windows only.
     handles: Vec<u64>,
+    /// The socket a plugin with a host list listens on in its own network
+    /// namespace, for its proxy to serve.
+    #[cfg(target_os = "linux")]
+    listener: Option<std::os::fd::OwnedFd>,
 }
 
 pub struct Pipes {
@@ -214,11 +218,31 @@ fn start(
     if spawned.is_err()
         && let Some(why) = sandbox.as_ref().and_then(sandbox::Prepared::failure)
     {
-        sandbox::note_failure(&why);
+        match sandbox::Prepared::failed_network(&why) {
+            true => sandbox::note_network_failure(&why),
+            false => sandbox::note_failure(&why),
+        }
         return Err(format!("the sandbox couldn't be applied: {why}"));
     }
 
     let mut child = spawned.map_err(|e| format!("could not start: {e}"))?;
+
+    // A host list's proxy listener, made in the child's own namespace. A
+    // child that ran without sending one is a sandbox that didn't apply.
+    #[cfg(target_os = "linux")]
+    let listener = match sandbox.as_ref() {
+        Some(prepared) if confine.is_some_and(|(profile, _)| !profile.hosts.is_empty()) => {
+            match prepared.listener() {
+                Some(listener) => Some(listener),
+                None => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("the sandbox couldn't be applied: no proxy listener".into());
+                }
+            }
+        }
+        _ => None,
+    };
 
     #[cfg(target_os = "linux")]
     if let Some(sandbox) = &sandbox {
@@ -281,6 +305,8 @@ fn start(
         #[cfg(windows)]
         job,
         handles,
+        #[cfg(target_os = "linux")]
+        listener,
     };
 
     Ok((process, Pipes { stdin, stdout }))
@@ -511,6 +537,13 @@ pub fn read_line(reader: &mut impl BufRead, buf: &mut Vec<u8>, cap: usize) -> io
 impl Process {
     pub fn pid(&self) -> u32 {
         self.child.id()
+    }
+
+    /// The socket the proxy serves, once: a plugin with a host list listens
+    /// on it in its own network namespace. None for any other child.
+    #[cfg(target_os = "linux")]
+    pub fn take_listener(&mut self) -> Option<std::os::fd::OwnedFd> {
+        self.listener.take()
     }
 
     /// The first lent handle's value in the child on Windows. None on Unix,

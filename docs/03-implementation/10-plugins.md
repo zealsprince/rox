@@ -6,7 +6,7 @@ streams reach the engine, and the switch that approves it. This makes [ADR 30](.
 concrete, along with ADR 29's amendments for plugin streams and rows by membership
 ([ADR 29](../02-architecture/decisions/29-adr-source-contract.md)) and the `.roxp`
 package of [ADR 32](../02-architecture/decisions/32-adr-plugin-packages.md), and the sandbox a plugin
-can ask for under [ADR 39](../02-architecture/decisions/39-adr-plugin-sandbox.md). The numbers behind
+runs in under [ADR 39](../02-architecture/decisions/39-adr-plugin-sandbox.md). The numbers behind
 the timeouts, the read size and the buffering are in
 [research 04](../0R-research/04-plugin-host.md). A plugin author can start from the
 example in [`examples/plugins/tones`](../../examples/plugins/tones/).
@@ -15,7 +15,10 @@ Version-sensitive: the host speaks plugin API version 1 and nothing else
 (`SUPPORTED_API = 1..=1`, `rox-plugins/src/manifest.rs`). The wire is JSON-RPC 2.0,
 one object per line. A plugin's bytes are decoded by symphonia 0.6, so its containers and
 codecs are the ones the engine reads. Folder hashes are sha2 0.10's SHA-256, the folder
-watch is notify-debouncer-full 0.7, and the Windows job object is windows-sys 0.61.
+watch is notify-debouncer-full 0.7, and the Windows job object is windows-sys 0.61. A
+host list's network namespace needs unprivileged user namespaces, and its port rule
+Landlock ABI 4 (Linux 6.7); the proxy is the standard library's blocking sockets on
+threads, no new dependency.
 
 ## Using a plugin
 
@@ -758,11 +761,12 @@ or key in rox's environment stays with rox. The interpreter probe runs in the sa
 environment (`speaks_python3`, `manifest.rs`), so a Python that won't start without
 something left out is reported as not found instead of failing at start.
 
-This is no sandbox. A plugin that doesn't ask for one still runs as the user, reads their
-files and reaches their session bus, which is what the enable card says it can do. The
-list only keeps rox from handing on what it was handed. One that asks gets the
-[sandbox](#the-sandbox) on top, which drops the display and bus variables and points its
-home and temp folders at its own.
+The list alone is no sandbox: it only keeps rox from handing on what it was handed. A
+plugin that asks to run unconfined runs as the user with it, reads their files and
+reaches their session bus, which is what its card says. Every other plugin gets the
+[sandbox](#the-sandbox) on top, which drops the display and bus variables, points its
+home and temp folders at its own, and for a host list replaces the proxy variables
+with rox's.
 
 | Variable | What breaks without it |
 |---|---|
@@ -776,7 +780,7 @@ home and temp folders at its own.
 | `WAYLAND_DISPLAY`, `DISPLAY`, `XAUTHORITY`, `XDG_SESSION_TYPE`, `XDG_CURRENT_DESKTOP`, `DBUS_SESSION_BUS_ADDRESS` | A plugin can't open a browser to sign in, show a notification or keep a token in the keyring. |
 | `LD_LIBRARY_PATH` | A GPU renderer can't open `libvulkan.so.1` on NixOS, where no default library path holds it. |
 | `VK_ICD_FILENAMES`, `VK_DRIVER_FILES`, `VK_ADD_DRIVER_FILES`, `VK_LAYER_PATH`, `VK_ADD_LAYER_PATH`, `__EGL_VENDOR_LIBRARY_FILENAMES`, `__EGL_VENDOR_LIBRARY_DIRS`, `LIBGL_DRIVERS_PATH`, `DRI_PRIME`, `MESA_VK_DEVICE_SELECT`, `__NV_PRIME_RENDER_OFFLOAD`, `__VK_LAYER_NV_optimus` | These pick the driver and the GPU, set by a wrapper such as nixGL or by a user choosing a GPU. Without them a renderer loads another driver or none, and a texture rox made on one GPU can't be imported on another. |
-| `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY`, and each in lower case | A network plugin behind a proxy reaches nothing. Tools read either case. |
+| `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY`, and each in lower case | A network plugin behind a proxy reaches nothing. Tools read either case. A plugin with a host list gets rox's proxy in their place ([Hosts](#hosts)). |
 | `SSL_CERT_FILE`, `SSL_CERT_DIR`, `NIX_SSL_CERT_FILE` | TLS fails where the certificates aren't at the system default. A Nix-built program on macOS or another distro reads `NIX_SSL_CERT_FILE`. |
 | `SystemRoot`, `SystemDrive`, `windir`, `ComSpec`, `PATHEXT`, `USERPROFILE`, `USERNAME`, `HOMEDRIVE`, `HOMEPATH`, `APPDATA`, `LOCALAPPDATA`, `ProgramData`, `ProgramFiles`, `ProgramFiles(x86)`, `ProgramW6432`, `CommonProgramFiles`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`, `OS` | Windows. Without `SystemRoot` a process can't load Winsock or the crypto provider. `ComSpec` runs `cmd`, `PATHEXT` finds a bare program name, and the profile and program folders are where Python and installers look. Python's `platform` reads the processor and OS names. |
 | `__CF_USER_TEXT_ENCODING` | macOS. CoreFoundation reads the user's text encoding from it for every string it converts. |
@@ -838,7 +842,7 @@ Per OS:
 
 ## The sandbox
 
-A plugin that declares `capabilities.sandbox` runs in the renderer's sandbox
+A plugin runs in the renderer's sandbox unless its manifest asks for `unconfined`
 ([the renderers doc](11-renderers.md#the-sandbox)), built the same way: Landlock rules
 and a seccomp filter made in rox, applied in the child between fork and exec
 (`spawn_confined`, `rox-plugins/src/process.rs`). Nothing about the mechanism is a
@@ -849,8 +853,8 @@ plugin's own. What differs is the profile (`Profile::plugin`,
 |---|---|
 | The plugin's folder, its interpreter's install and each listed program's when outside the system's folders, the system's library and program folders | Read and run |
 | The `/etc` files the loader, locales and fonts read, `/sys/devices/system/cpu`, `/dev/urandom` and `/dev/random` | Read |
-| With `network`: `resolv.conf`, `hosts`, `nsswitch.conf`, `host.conf`, `gai.conf`, `services`, `protocols`, `/etc/ssl`, `/etc/pki`, `/etc/ca-certificates`, `/etc/crypto-policies` | Read |
-| The folders its `read` asks name, as the renderer's do (`read_folders`, `rox-services/src/renderers.rs`) | Read |
+| With `network` as `true` or a list: `resolv.conf`, `hosts`, `nsswitch.conf`, `host.conf`, `gai.conf`, `services`, `protocols`, `/etc/ssl`, `/etc/pki`, `/etc/ca-certificates`, `/etc/crypto-policies` | Read |
+| The folders its `read` asks name, as the renderer's do (`read_folders`, `rox-services/src/renderers.rs`), and the folder each `config:<key>` field holds ([A folder the user picks](#a-folder-the-user-picks)) | Read |
 | `plugin-data/<id>`, its `data_dir`, and `plugin-home/<id>`, its home | Read and write, never run |
 | `/dev/null`, `/dev/zero`, `/dev/full` | Read, write |
 
@@ -868,9 +872,12 @@ renderer cache (`remove`, `rox-services/src/plugins.rs`).
 What a plugin runs as is a `Tier`, the renderer's type (`plugin_tier`,
 `rox-services/src/renderers.rs`), from what its manifest asks (`plugin_asks`,
 `sandbox.rs`) and what this system can hold. A plugin that asks for neither `sandbox` nor
-`unconfined` has no tier: its card, its record and its start are what they were before
-plugins could ask. `PLUGINS_SANDBOXED_BY_DEFAULT` (`sandbox.rs`) is the line that would
-give such a plugin the sandbox instead.
+`unconfined` is sandboxed with no asks (`PLUGINS_SANDBOXED_BY_DEFAULT`, `sandbox.rs`),
+the same tier as `"sandbox": {}`. A plugin's tier adds two things a renderer's never
+has: `hosts`, its list as written, and `picked`, the config fields it reads a folder
+from. The key spells them `hosts:<list>` and `pick:<keys>`, after the network and
+before the folders' and programs' paths, and `gap:hosts` when this system can't give it
+a network namespace. A renderer's key is unchanged.
 
 The approval records the tier's key in `PluginRecord::sandbox` (`record_approval`,
 `plugins.rs`), and `apply` switches a plugin off when its tier no longer matches it
@@ -888,18 +895,102 @@ as capabilities. The Plugins page names each plugin's tier on its row (`plugin_t
 `rox/src/settings/window/plugins_page.rs`): Sandboxed, Sandboxed with what it asks for,
 Unconfined, or Not sandboxed on this system.
 
+### Hosts
+
+A host list (`Access::hosts`, read at load by `hosts::parse_all`,
+`rox-plugins/src/hosts.rs`, whose tests hold the grammar) puts the plugin in a user and
+network namespace of its own. The child makes it between fork and exec, before the
+filter and Landlock go up (`enter_private_network`, `sandbox.rs`): `unshare` with
+`CLONE_NEWUSER | CLONE_NEWNET`, its own uid and gid mapped to themselves, loopback
+brought up, and a TCP socket listening on `127.0.0.1:3128` there. It sends that socket
+to rox over a `SOCK_SEQPACKET` pair made before the fork (`send_fd`), and rox's host
+serves the proxy on it (`Proxy::serve`, `rox-plugins/src/proxy.rs`;
+`serve_proxy`, `host.rs`). The namespace has no other interface, so the plugin's own
+sockets reach nothing past its loopback. The filter is the one for `network`, so
+`AF_INET` and `AF_INET6` sockets can be made, and Landlock from ABI 4 lets them connect
+to port 3128 only and bind nothing. A unix socket stays refused by the filter, so the
+display, the session bus and a name service cache stay out of reach, and abstract unix
+sockets are scoped to the namespace anyway.
+
+The socket lives in the plugin's namespace, so nothing outside it can connect: rox
+accepts on it from its own namespace and dials out from there. That's why it's a TCP
+port, which every HTTP client can be pointed at, with no secret in the URL. Measured
+against the probe: `CONNECT` to a listed host through the proxy reaches the test's
+server, an undeclared host, another port and a listed name that resolves to
+`192.168.77.7` answer 403, a direct connection to a public address or to the test's own
+loopback port answers EACCES, and a datagram to a public address ENETUNREACH.
+
+The proxy accepts `CONNECT host:port`, and an absolute-form plain HTTP request for an
+entry written with `http://`, rewritten to origin form with the proxy's own headers
+dropped and `Connection: close`. It finds the entry the host and port match
+(`Target::matches`), resolves a name through its `Net` (the system's resolver in rox;
+a test stands its own in), keeps only public addresses (`hosts::class`) and dials the
+first that answers. A literal written in the manifest is dialled as written, a private
+one included, since the card named it. At most 32 tunnels are open at once, a head has
+16 KiB and 10 s, a connect 10 s, and a tunnel with no byte either way for 120 s is
+closed. Bytes aren't counted or capped. Each refusal is logged with its host and kept
+on the host's `Refusals`, eight at most, one per target, across restarts, which the
+row reads (`refused`, `rox-services/src/plugins.rs`). Stopping or losing the process
+stops the proxy (`stop_proxy`, `host.rs`): the listener is shut and every tunnel with
+it.
+
+The environment's proxy variables, upper and lower case, and `ROX_PROXY` name
+`http://127.0.0.1:3128`, `NODE_USE_ENV_PROXY=1` is set, and `NO_PROXY` is removed
+(`Profile::environment`).
+
+Whether the namespace can be made is probed once, by a forked child doing exactly that
+(`private_network_works`). Where it can't, the support's `gaps.hosts` is set, and a
+tier with a list carries `gap:hosts`: its card lists reaching computers it doesn't list
+under what this system's kernel can't stop, and it runs with `network` as if it had
+asked for any host. A namespace that fails at a start marks the same gap for the rest
+of the session (`note_network_failure`), so a plugin approved with the list held goes
+off and asks again, and renderers are left alone. `ROX_SANDBOX_SIMULATE=no-netns` shows
+that card in a debug build.
+
+### A folder the user picks
+
+`"read": ["config:<key>"]` names a config property that has to be a string with
+`"format": "folder"` (`check_confinement`, `manifest.rs`). The tier records the key,
+never the path. At each start the host reads the field from the record's config
+(`plugin_confinement`, `renderers.rs`) and grants the folder read-only when
+`chosen_folder` (`sandbox.rs`) allows it: an absolute path to a folder, held to
+`grantable`, with no step on the way to it resolving into rox's data folder, so a link
+the plugin planted in its own folders can't redirect it. A changed config replaces the
+host (`reconcile`), so the new folder is granted at once and the old one isn't. Only the
+Plugins page writes a plugin's config (`set_config`, `plugins.rs`), and no socket verb
+does. The page shows the granted path, or why it isn't one, under the field
+(`picked_words`, `plugins_page.rs`).
+
+### Plugins switched on before the default
+
+A record whose `sandbox` is empty was approved when a plugin that asked for nothing ran
+with the user's permissions. It still holds (`plugin_holds`, `renderers.rs`), as a
+renderer's from before its record does: the plugin runs sandboxed, which only takes
+access away. `sandboxed_since_approval` (`renderers.rs`) tells the row, which says so
+in an info banner until the next approval, and in a warning with what its author has to
+declare once it has stopped. The next card's change list says it runs in the sandbox
+now.
+
 The card's words for a plugin, past the renderer's ones it shares:
 
 | Where | English |
 |---|---|
 | Banner, second line | It can keep files in a data folder of its own. |
 | Banner, no sandbox here | rox has no sandbox for plugins on this system. |
+| Ask, any host | The network: Any computer, on the internet, your local network or this one. |
+| Ask, a list | Only these { $count } computers on the network, each host as written below it, folded behind "{ $count } computers" past five |
+| A host's words | { $host }: any one name directly under { $parent } / a computer on your own network / plain HTTP, unencrypted |
+| Ask, a picked folder | A folder you choose in its settings: { $fields }. Read only: it can't change the folder. |
+| Gap | Reaching computers it doesn't list: this system can't give it a network of its own |
+| Change | Runs in the sandbox now. You switched it on when plugins ran with your permissions. |
 | Row marks | Sandboxed / Sandboxed, asks for { $what } / Unconfined / Not sandboxed on this system |
+| Row, refused | It tried to reach computers it isn't allowed to: { $target }: its manifest doesn't list it |
 
 `crates/rox-plugins/tests/sandbox.rs` runs the probe fixture as a plugin, with and without
-the network, a helper program under a fake home declared and not, and the tones example
-through a sandboxed `Host`. They skip with a line where the kernel can't sandbox or no
-Python resolves.
+the network, with a host list behind the proxy, a helper program under a fake home
+declared and not, and the tones example through a sandboxed `Host`, and checks a host's
+proxy threads go when its plugin is killed. They skip with a line where the kernel can't
+sandbox, can't make the namespace, or no Python resolves.
 
 ## Streams
 
@@ -1284,9 +1375,9 @@ it declares `providers.lyrics` and no source, and answers `provider.lyrics` from
 `.lrc` files under a folder its one config field names. It matches on the file's
 `[ar:]` and `[ti:]` tags, or on an `Artist - Title` file name without them, folded the
 way rox's `normalize` folds, and sends `confidence` 1.0 only for a match by tags. It
-reads nothing outside that folder and writes nothing at all. It doesn't ask for the
-sandbox: the folder is any path the user types into its config, and no `read` ask names
-an arbitrary folder. Its row on the Plugins page
+reads nothing outside that folder and writes nothing at all. It runs sandboxed and
+reads that folder through `"read": ["config:folder"]`, its field declared
+`"format": "folder"` ([A folder the user picks](#a-folder-the-user-picks)). Its row on the Plugins page
 carries a Lyrics switch and no library or synced blocks, and it adds nothing to Add
 Panel. `crates/rox-plugins/tests/lyrics_folder.rs` runs it against the real host
 with a scratch folder holding one word-timed sheet: the manifest loads with no source,
@@ -1311,7 +1402,9 @@ entry and the interpreter table), `hash.rs` (the folder hash), `loader.rs` (the 
 the folder watch), `wire.rs` (framing, the typed results and the caps), `process.rs`
 (spawn, stderr, the process group and the job object), `env.rs` (the environment a
 package starts with and `ROX_PLUGIN_ENV`), `sandbox.rs` (the sandbox and a plugin's
-profile and asks), `host.rs` (one plugin's process,
+profile and asks, its network namespace and a picked folder's grant), `hosts.rs` (the
+host list's grammar, address classes and refusals), `proxy.rs` (the proxy a host list
+reaches the network through), `host.rs` (one plugin's process,
 calls, timeouts, crashes and shutdown) and `stream.rs` (reads by offset with read-ahead).
 Its tests are `tests/echo.rs` against the fixture in `tests/fixtures/echo/`,
 `tests/tones.rs` against the tones example and `tests/lyrics_folder.rs` against the

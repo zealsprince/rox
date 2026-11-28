@@ -5,17 +5,20 @@
 //! streams. It knows nothing of the library, the player or the
 //! UI; `rox-services` turns a host into an opener and a sync.
 //!
-//! A plugin runs with the user's permissions. What the host guarantees is
-//! narrower: it only runs what the user switched on, it never trusts a byte
-//! the plugin sends, and nothing it starts outlives it.
+//! A plugin runs in the sandbox unless its manifest asks to run unconfined
+//! (ADR 39). Either way the host only runs what the user switched on, never
+//! trusts a byte the plugin sends, and leaves nothing it started running.
 
 pub mod env;
 pub mod hash;
 pub mod host;
+pub mod hosts;
 pub mod loader;
 pub mod manifest;
 pub mod package;
 pub mod process;
+#[cfg(target_os = "linux")]
+pub mod proxy;
 pub mod renderer_settings;
 pub mod sandbox;
 pub mod search;

@@ -367,6 +367,10 @@ fn check_package(scratch: &Scratch, file: &Path, since: Option<&Path>) -> Result
     let folders: Vec<&str> = access
         .map(|access| access.folders().into_iter().map(|f| f.key()).collect())
         .unwrap_or_default();
+    // The computers a plugin's host list reaches, as written, for the
+    // catalogue's review to read without the card's words.
+    let hosts: Option<Vec<String>> = access.and_then(|access| access.hosts.clone());
+    let picked: Vec<String> = access.map(|access| access.picked()).unwrap_or_default();
 
     let kind = match manifest.is_renderer() {
         true => "renderer",
@@ -377,7 +381,7 @@ fn check_package(scratch: &Scratch, file: &Path, since: Option<&Path>) -> Result
         None => "plugin".to_string(),
     };
 
-    Ok(json!({
+    let mut report = json!({
         "kind": kind,
         "id": manifest.id,
         "name": manifest.name,
@@ -397,10 +401,24 @@ fn check_package(scratch: &Scratch, file: &Path, since: Option<&Path>) -> Result
         "grants": grants.iter().map(|grant| grant_key(*grant)).collect::<Vec<_>>(),
         "asks": asks,
         "folders": folders,
+        "network": match access {
+            Some(access) if access.network => json!("any"),
+            Some(access) if access.hosts.is_some() => json!("hosts"),
+            _ => json!("none"),
+        },
+        "picked_folders": picked,
         "card": model_json(&model, &pictures.0),
         "card_text": model_text(&model, &pictures.0),
         "update": record.is_some(),
-    }))
+    });
+
+    // Only a host list has hosts: a catalogue reads their absence as no
+    // list, whether the plugin reaches any host or none.
+    if let Some(hosts) = hosts {
+        report["hosts"] = json!(hosts);
+    }
+
+    Ok(report)
 }
 
 fn entry_json(entry: &rox_plugins::manifest::Entry) -> Value {
@@ -424,6 +442,8 @@ fn grant_key(grant: Grant) -> &'static str {
         Grant::Network => "network",
         Grant::ReadLibrary => "read-library",
         Grant::ReadFolders => "read-folders",
+        Grant::Hosts => "hosts",
+        Grant::PickedFolder => "picked-folder",
     }
 }
 

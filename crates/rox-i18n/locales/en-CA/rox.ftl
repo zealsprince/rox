@@ -1508,7 +1508,7 @@ settings-playback-unrated-dots = Unrated Dots
 ## Settings: plugins
 
 settings-plugins-enable = Enable Plugins
-    .description = Let the plugins in the plugins folder run. Each one still has its own switch below, and runs as a program on this computer with your permissions unless its row says it's sandboxed
+    .description = Let the plugins in the plugins folder run. Each one still has its own switch below, and runs in a sandbox unless its row says it's unconfined or not sandboxed on this system
 settings-plugins-intro = A plugin is a .roxp file in the plugins folder, or a folder while you're writing one. Nothing in it runs until you switch it on, and one that changes on disk switches off until you switch it on again
 settings-plugins-install = Install
 settings-plugins-reveal = Reveal Folder
@@ -1689,6 +1689,43 @@ settings-plugins-tier-asks = Asks for { $what }
 settings-plugins-tier-network = the network
 settings-plugins-tier-library = your library
 settings-plugins-standing-sandbox-changed = Off: the sandbox changed
+settings-plugins-card-ask-hosts = { $count ->
+    [one] Only this computer on the network
+   *[other] Only these { $count } computers on the network
+}
+settings-plugins-card-hosts-count = { $count ->
+    [one] { $count } computer
+   *[other] { $count } computers
+}
+settings-plugins-card-host-line = { $host }: { $about }
+settings-plugins-card-host-wildcard = any one name directly under { $parent }
+settings-plugins-card-host-private = a computer on your own network
+settings-plugins-card-host-plain = plain HTTP, unencrypted
+settings-plugins-card-gap-hosts = Reaching computers it doesn't list: this system can't give it a network of its own
+settings-plugins-card-ask-picked = A folder you choose in its settings
+settings-plugins-card-ask-picked-note = { $fields }. Read only: it can't change the folder. Choosing another one on the Plugins page restarts it with that one.
+settings-plugins-card-grant-hosts = Computers it reaches
+settings-plugins-card-grant-picked = A folder you choose
+settings-plugins-card-now-sandboxed = Runs in the sandbox now. You switched it on when plugins ran with your permissions.
+settings-plugins-tier-hosts = { $count ->
+    [one] one computer
+   *[other] { $count } computers
+}
+settings-plugins-tier-picked = a folder you choose
+settings-plugins-now-sandboxed-title = Runs in the sandbox now
+settings-plugins-now-sandboxed = You switched it on when plugins ran with your permissions. It now can't read your files or use the network, and it stays on.
+settings-plugins-now-sandboxed-stopped = If it stopped because of that, its author has to declare what it needs in its manifest: the network, the computers it reaches or a folder, or ask to run unconfined.
+settings-plugins-refused-title = It tried to reach computers it isn't allowed to
+settings-plugins-refused-undeclared = { $target }: its manifest doesn't list it
+settings-plugins-refused-not-plain = { $target }: listed for HTTPS, asked for over plain HTTP
+settings-plugins-refused-private = { $target }: it leads to a computer on your own network
+settings-plugins-refused-special = { $target }: it leads to this computer or a reserved address
+settings-plugins-refused-unresolved = { $target }: the name doesn't resolve
+settings-plugins-picked-granted = The sandbox lets it read { $path }, and nothing beside it.
+settings-plugins-picked-unset = No folder chosen, so it reads none.
+settings-plugins-picked-relative = Not granted: write the folder's full path.
+settings-plugins-picked-missing = Not granted: there's no folder at that path.
+settings-plugins-picked-too-wide = Not granted: that's your home folder, a folder above it, or rox's own data.
 settings-plugins-renderers-sandboxed = Renderers run in a sandbox on this system. Each one can use the graphics card and its own cache, and can't read your files or reach the network unless its row says it asks to.
 settings-plugins-renderers-sandboxed-gaps = Renderers run in a sandbox on this system. Each one can use the graphics card and its own cache, and can't read your files or reach the network unless its row says it asks to. This system's kernel is too old to enforce all of it, and each renderer's card says what it can't stop.
 settings-plugins-renderers-unsandboxed-platform = Renderers run as programs with your permissions here: rox has no sandbox for them on this system.

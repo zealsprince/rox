@@ -561,6 +561,22 @@ def sync(params):
 # ── Streams ──
 
 
+def https_connection(host, port):
+    """An HTTPS connection to host, through the proxy the environment names
+    when it names one. urllib reads HTTPS_PROXY itself and http.client
+    doesn't, and a sandboxed plugin with a host list reaches the network
+    only through rox's proxy. The proxy tunnels, so TLS is still end to end
+    with the host."""
+    proxy = urllib.request.getproxies().get("https")
+    if not proxy:
+        return http.client.HTTPSConnection(host, port, timeout=HTTP_TIMEOUT)
+
+    via = urllib.parse.urlsplit(proxy)
+    conn = http.client.HTTPSConnection(via.hostname, via.port or 80, timeout=HTTP_TIMEOUT)
+    conn.set_tunnel(host, port or 443)
+    return conn
+
+
 class Conn:
     """A kept-alive connection that follows redirects, host to host."""
 
@@ -581,7 +597,7 @@ class Conn:
             origin = (parts.scheme, parts.hostname, parts.port)
             if self.conn is None or origin != self.origin:
                 self.close()
-                self.conn = http.client.HTTPSConnection(parts.hostname, parts.port, timeout=HTTP_TIMEOUT)
+                self.conn = https_connection(parts.hostname, parts.port)
                 self.origin = origin
 
             path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")

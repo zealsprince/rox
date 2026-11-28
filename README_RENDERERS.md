@@ -11,7 +11,7 @@ folder. Past that the two have little in common. A plugin brings a music source 
 library and speaks JSON-RPC. A renderer adds nothing to the library and speaks a wire of
 its own: JSON lines in, frame announcements out, pixels through the shared memory. It
 lists on the Renderers settings page with a switch of its own, the Plugins page's Enable
-Plugins doesn't reach it, and on Linux it runs in a sandbox, which a plugin doesn't.
+Plugins doesn't reach it, and on Linux it runs in a sandbox, as a plugin does.
 
 This page is for installing and writing one. The full contract, every line on the wire
 and every byte of the shared memory, is the

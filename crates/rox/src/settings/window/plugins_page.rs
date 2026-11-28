@@ -389,7 +389,7 @@ fn tier_mark(tier: &rox_plugins::sandbox::Tier) -> Option<SharedString> {
         Tier::Sandboxed {
             network, folders, ..
         } => {
-            let what = asks_words(*network, folders)?;
+            let what = asks_words(*network, 0, folders, false)?;
             Some(rox_i18n::t!("settings-plugins-tier-asks", what = what))
         }
 
@@ -407,8 +407,12 @@ fn plugin_tier_mark(tier: &rox_plugins::sandbox::Tier) -> SharedString {
 
     match tier {
         Tier::Sandboxed {
-            network, folders, ..
-        } => match asks_words(*network, folders) {
+            network,
+            hosts,
+            folders,
+            picked,
+            ..
+        } => match asks_words(*network, hosts.len(), folders, !picked.is_empty()) {
             Some(what) => rox_i18n::t!("settings-plugins-tier-sandboxed-asks", what = what),
             None => rox_i18n::t!("settings-plugins-tier-sandboxed"),
         },
@@ -417,14 +421,22 @@ fn plugin_tier_mark(tier: &rox_plugins::sandbox::Tier) -> SharedString {
     }
 }
 
-/// A sandboxed tier's asks, as a row names them. None when it asks for
-/// nothing.
-fn asks_words(network: bool, folders: &[rox_plugins::sandbox::Folder]) -> Option<String> {
+/// A sandboxed tier's asks, as a row names them: the network, how many
+/// hosts it lists, its folders and one the user picks. None when it asks
+/// for nothing.
+fn asks_words(
+    network: bool,
+    hosts: usize,
+    folders: &[rox_plugins::sandbox::Folder],
+    picked: bool,
+) -> Option<String> {
     use rox_plugins::sandbox::Folder;
 
     let asks: Vec<SharedString> = network
         .then(|| rox_i18n::t!("settings-plugins-tier-network"))
         .into_iter()
+        .chain((hosts > 0).then(|| rox_i18n::t!("settings-plugins-tier-hosts", count = hosts)))
+        .chain(picked.then(|| rox_i18n::t!("settings-plugins-tier-picked")))
         .chain(folders.iter().map(|folder| match folder {
             Folder::Library => rox_i18n::t!("settings-plugins-tier-library"),
             Folder::Music => rox_i18n::t!("settings-plugins-folder-music"),
@@ -436,6 +448,40 @@ fn asks_words(network: bool, folders: &[rox_plugins::sandbox::Folder]) -> Option
         .collect();
 
     (!asks.is_empty()).then(|| asks.join(", "))
+}
+
+/// One refusal by a plugin's proxy, as its row says it. The host is the
+/// plugin's own choice, shown plain and capped by the proxy.
+fn refusal_words(refusal: &rox_plugins::hosts::Refusal) -> SharedString {
+    use rox_plugins::hosts::{Class, Why};
+
+    let target = refusal.target.as_str();
+    match &refusal.why {
+        Why::Undeclared => rox_i18n::t!("settings-plugins-refused-undeclared", target = target),
+        Why::NotPlain => rox_i18n::t!("settings-plugins-refused-not-plain", target = target),
+        Why::Resolves(Class::Private) => {
+            rox_i18n::t!("settings-plugins-refused-private", target = target)
+        }
+        Why::Resolves(_) => rox_i18n::t!("settings-plugins-refused-special", target = target),
+        Why::Unresolved(_) => rox_i18n::t!("settings-plugins-refused-unresolved", target = target),
+    }
+}
+
+/// What a folder a plugin reads from its config field is, under the field:
+/// the folder it's granted, or why it isn't one.
+fn picked_words(written: &str) -> SharedString {
+    use rox_plugins::sandbox::NotGranted;
+
+    match rox_services::renderers::chosen_folder(written) {
+        Ok(path) => rox_i18n::t!(
+            "settings-plugins-picked-granted",
+            path = path.display().to_string()
+        ),
+        Err(NotGranted::Unset) => rox_i18n::t!("settings-plugins-picked-unset"),
+        Err(NotGranted::NotAbsolute) => rox_i18n::t!("settings-plugins-picked-relative"),
+        Err(NotGranted::NotAFolder) => rox_i18n::t!("settings-plugins-picked-missing"),
+        Err(NotGranted::TooWide) => rox_i18n::t!("settings-plugins-picked-too-wide"),
+    }
 }
 
 /// The line over the renderer list: what every renderer runs as on this
@@ -1339,7 +1385,49 @@ impl SettingsWindow {
             Some(_) => None,
             None => self.plugin_page.errors.get(id).cloned(),
         };
-        let below = open || failure.is_some() || sync_error.is_some() || said.is_some();
+
+        // Approved when a plugin that asked for nothing ran with the user's
+        // permissions, and sandboxed now (ADR 39). Said on its row until a
+        // new approval, louder once it has stopped.
+        let upgraded = (on && refused.is_none())
+            .then_some(folder)
+            .flatten()
+            .filter(|folder| rox_services::renderers::sandboxed_since_approval(folder, record))
+            .map(|_| {
+                let stopped = matches!(standing, Standing::Stopped(_));
+                let mut lines = vec![rox_i18n::t!("settings-plugins-now-sandboxed")];
+                if stopped {
+                    lines.push(rox_i18n::t!("settings-plugins-now-sandboxed-stopped"));
+                }
+                panel::banner(
+                    match stopped {
+                        true => panel::Tone::Warn,
+                        false => panel::Tone::Info,
+                    },
+                    rox_i18n::t!("settings-plugins-now-sandboxed-title"),
+                    lines,
+                )
+            });
+
+        // What its proxy turned away, for the user and the plugin's author.
+        let turned_away = match refused {
+            Some(_) => Vec::new(),
+            None => host::refused(id),
+        };
+        let turned_away = (!turned_away.is_empty()).then(|| {
+            panel::banner(
+                panel::Tone::Warn,
+                rox_i18n::t!("settings-plugins-refused-title"),
+                turned_away.iter().rev().map(refusal_words).collect(),
+            )
+        });
+
+        let below = open
+            || failure.is_some()
+            || sync_error.is_some()
+            || said.is_some()
+            || upgraded.is_some()
+            || turned_away.is_some();
 
         div()
             .id(SharedString::from(format!("plugin-{key}")))
@@ -1373,6 +1461,8 @@ impl SettingsWindow {
                     vec![error.into()],
                 ))
             })
+            .children(upgraded)
+            .children(turned_away)
             .when(open, |d| {
                 d.children(folder.map(|folder| self.plugin_details(folder, cx)))
             })
@@ -1447,6 +1537,12 @@ impl SettingsWindow {
             )));
         }
 
+        // The config fields whose folder the sandbox lets it read.
+        let picked: Vec<String> = match rox_services::renderers::plugin_tier(folder) {
+            Some(rox_plugins::sandbox::Tier::Sandboxed { picked, .. }) => picked,
+            _ => Vec::new(),
+        };
+
         for (key, schema) in properties(folder) {
             let title = schema["title"]
                 .as_str()
@@ -1458,6 +1554,19 @@ impl SettingsWindow {
                 .filter(|text| !text.is_empty())
                 .map(|text| SharedString::from(text.to_string()));
             let current = &config[key.as_str()];
+
+            // Whatever the plugin's own description says, rox says what the
+            // sandbox grants from this field.
+            let description = match picked.contains(&key) {
+                true => {
+                    let grant = picked_words(current.as_str().unwrap_or_default());
+                    Some(match description {
+                        Some(text) => format!("{text}\n{grant}").into(),
+                        None => grant,
+                    })
+                }
+                false => description,
+            };
 
             let control = self.config_control(&id, &key, &schema, current, cx);
             body = body.child(row(&format!("config-{key}")).child(panel::setting_row(
@@ -1923,7 +2032,9 @@ mod tests {
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
         let sandboxed = |network, folders| Tier::Sandboxed {
             network,
+            hosts: Vec::new(),
             folders,
+            picked: Vec::new(),
             interpreter: Vec::new(),
             gaps: Gaps::default(),
         };
@@ -1945,6 +2056,45 @@ mod tests {
             plugin_tier_mark(&Tier::Permissions(Unavailable::Platform)),
             rox_i18n::t!("settings-plugins-tier-not-here")
         );
+
+        let listed = Tier::Sandboxed {
+            network: false,
+            hosts: vec!["api.example.org".into(), "*.cdn.example.org".into()],
+            folders: Vec::new(),
+            picked: vec!["folder".into()],
+            interpreter: Vec::new(),
+            gaps: Gaps::default(),
+        };
+        assert_eq!(
+            plugin_tier_mark(&listed),
+            "Sandboxed, asks for 2 computers, a folder you choose"
+        );
+    }
+
+    #[test]
+    fn a_refusal_says_where_and_why() {
+        use rox_plugins::hosts::{Class, Refusal, Why};
+
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let words = |why| {
+            refusal_words(&Refusal {
+                target: "elsewhere.example.net:443".into(),
+                why,
+            })
+        };
+
+        assert_eq!(
+            words(Why::Undeclared),
+            "elsewhere.example.net:443: its manifest doesn't list it"
+        );
+        assert_eq!(
+            words(Why::Resolves(Class::Private)),
+            "elsewhere.example.net:443: it leads to a computer on your own network"
+        );
+        assert_eq!(
+            words(Why::Unresolved("x".into())),
+            "elsewhere.example.net:443: the name doesn't resolve"
+        );
     }
 
     #[test]
@@ -1953,7 +2103,9 @@ mod tests {
 
         let sandboxed = |network, folders| Tier::Sandboxed {
             network,
+            hosts: Vec::new(),
             folders,
+            picked: Vec::new(),
             interpreter: Vec::new(),
             gaps: Gaps::default(),
         };
@@ -1992,7 +2144,8 @@ mod tests {
         assert_eq!(
             sandbox_line(&sandbox(Gaps {
                 signals: true,
-                truncate: false
+                truncate: false,
+                hosts: false,
             })),
             rox_i18n::t!("settings-plugins-renderers-sandboxed-gaps")
         );

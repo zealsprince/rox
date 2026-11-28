@@ -13,7 +13,7 @@
     "license": "AGPL-3.0-only"
   },
   "capabilities": {
-    "sandbox": { "network": true },
+    "sandbox": { "network": ["archive.org", "*.us.archive.org", "*.ca.archive.org"] },
     "source": {
       "label": "Internet Archive",
       "scrobble": true,

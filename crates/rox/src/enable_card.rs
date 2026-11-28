@@ -39,6 +39,9 @@ use rox_services::plugins::{self as host, Change, Grant, Since};
 /// window, so a small window gets a narrower card.
 pub(crate) const WIDTH: f32 = 560.;
 
+/// Past this many hosts, a host list folds behind its count.
+const HOSTS_OPEN: usize = 5;
+
 /// Past this many characters, or this many lines, the description folds to
 /// [`DESCRIPTION_LINES`] behind More.
 const DESCRIPTION_FOLD: usize = 160;
@@ -333,12 +336,11 @@ impl EnableCard {
 
     fn tone(&self) -> Tone {
         match &self.tier {
-            Some(Tier::Sandboxed {
-                network,
-                folders,
-                interpreter,
-                gaps,
-            }) => match *network || !folders.is_empty() || !interpreter.is_empty() || gaps.any() {
+            Some(
+                tier @ Tier::Sandboxed {
+                    interpreter, gaps, ..
+                },
+            ) => match asks_past(tier) || !interpreter.is_empty() || gaps.any() || gaps.hosts {
                 true => Tone::Caution,
                 false => Tone::Calm,
             },
@@ -493,6 +495,19 @@ impl EnableCard {
             });
         }
 
+        // Approved when a plugin that asked for nothing ran with the user's
+        // permissions, and sandboxed now (ADR 39).
+        let upgraded = self.since.is_some()
+            && self.approved_tier.is_none()
+            && !manifest.is_renderer()
+            && self.tier.as_ref().is_some_and(Tier::sandboxed);
+        if upgraded {
+            items.push(Item {
+                mark: Some(Mark::Changed),
+                text: rox_i18n::t!("settings-plugins-card-now-sandboxed"),
+            });
+        }
+
         let note = match &self.since {
             Some(Since::Manifest) => Some("settings-plugins-card-why-manifest"),
             Some(Since::Files) if manifest.is_renderer() => {
@@ -596,13 +611,8 @@ impl EnableCard {
         };
 
         let lines = match tier {
-            Tier::Sandboxed {
-                network,
-                folders,
-                interpreter,
-                ..
-            } => vec![
-                match *network || !folders.is_empty() || !interpreter.is_empty() {
+            Tier::Sandboxed { interpreter, .. } => vec![
+                match asks_past(tier) || !interpreter.is_empty() {
                     true => rox_i18n::t!("settings-plugins-card-sandboxed-asks"),
                     false => rox_i18n::t!("settings-plugins-card-sandboxed"),
                 },
@@ -678,6 +688,9 @@ impl EnableCard {
             if open.truncate {
                 gaps.push(gap("settings-plugins-card-gap-truncate"));
             }
+            if open.hosts {
+                gaps.push(gap("settings-plugins-card-gap-hosts"));
+            }
         }
 
         Runs {
@@ -740,6 +753,17 @@ impl EnableCard {
                 rox_i18n::t!("settings-plugins-card-ask-network"),
                 t("settings-plugins-card-ask-network-note"),
             ),
+            // Each host as the manifest wrote it, with what it means where
+            // that isn't a plain name over HTTPS.
+            Grant::Hosts => {
+                let hosts = host_lines(&self.manifest);
+                let note = (hosts.len() <= HOSTS_OPEN).then(|| hosts.join("\n").into());
+                (
+                    icons::GLOBE,
+                    rox_i18n::t!("settings-plugins-card-ask-hosts", count = hosts.len()),
+                    note,
+                )
+            }
             Grant::ReadLibrary => (
                 icons::MUSIC,
                 rox_i18n::t!("settings-plugins-card-ask-library"),
@@ -754,18 +778,39 @@ impl EnableCard {
                 ),
                 read_only(),
             ),
+            // The fields' titles are the package's words, so they're the
+            // note; the folder itself is the user's, set on the Plugins page.
+            Grant::PickedFolder => (
+                icons::FOLDER,
+                rox_i18n::t!("settings-plugins-card-ask-picked"),
+                Some(rox_i18n::t!(
+                    "settings-plugins-card-ask-picked-note",
+                    fields = picked_titles(&self.manifest)
+                )),
+            ),
         };
 
-        let detail = (grant == Grant::WantedSignals).then(|| {
-            let signals = wanted_signals(&self.manifest);
-            Detail {
-                summary: rox_i18n::t!(
-                    "settings-plugins-card-gets-wanted-count",
-                    count = signals.len()
-                ),
-                lines: signals.into_iter().map(Into::into).collect(),
+        let detail = match grant {
+            Grant::WantedSignals => {
+                let signals = wanted_signals(&self.manifest);
+                Some(Detail {
+                    summary: rox_i18n::t!(
+                        "settings-plugins-card-gets-wanted-count",
+                        count = signals.len()
+                    ),
+                    lines: signals.into_iter().map(Into::into).collect(),
+                })
             }
-        });
+            // A long list folds behind its count, which always shows.
+            Grant::Hosts => {
+                let hosts = host_lines(&self.manifest);
+                (hosts.len() > HOSTS_OPEN).then(|| Detail {
+                    summary: rox_i18n::t!("settings-plugins-card-hosts-count", count = hosts.len()),
+                    lines: hosts,
+                })
+            }
+            _ => None,
+        };
 
         Row {
             icon,
@@ -908,8 +953,93 @@ impl EnableCard {
 pub(crate) fn is_ask(grant: Grant) -> bool {
     matches!(
         grant,
-        Grant::Network | Grant::ReadLibrary | Grant::ReadFolders
+        Grant::Network
+            | Grant::Hosts
+            | Grant::ReadLibrary
+            | Grant::ReadFolders
+            | Grant::PickedFolder
     )
+}
+
+/// Whether a sandboxed tier asks for anything past its own folders.
+fn asks_past(tier: &Tier) -> bool {
+    match tier {
+        Tier::Sandboxed {
+            network,
+            hosts,
+            folders,
+            picked,
+            ..
+        } => *network || !hosts.is_empty() || !folders.is_empty() || !picked.is_empty(),
+        _ => false,
+    }
+}
+
+/// Each host a plugin's manifest lists, worded for the card: as written,
+/// then what it means when it's a wildcard, plain HTTP or a computer on the
+/// user's own network.
+pub(crate) fn host_lines(manifest: &Manifest) -> Vec<SharedString> {
+    let hosts = manifest
+        .capabilities
+        .sandbox
+        .as_ref()
+        .map(|access| access.host_list().to_vec())
+        .unwrap_or_default();
+
+    hosts.iter().map(|written| host_line(written)).collect()
+}
+
+pub(crate) fn host_line(written: &str) -> SharedString {
+    use rox_plugins::hosts::{Name, Target};
+
+    let shown = plain(written, NAME_MAX * 4, false);
+    let Ok(target) = Target::parse(written) else {
+        return shown.into();
+    };
+
+    let mut about: Vec<SharedString> = Vec::new();
+    if let Name::Wildcard(parent) = &target.name {
+        about.push(rox_i18n::t!(
+            "settings-plugins-card-host-wildcard",
+            parent = parent.as_str()
+        ));
+    }
+    if target.private() {
+        about.push(rox_i18n::t!("settings-plugins-card-host-private"));
+    }
+    if target.plain {
+        about.push(rox_i18n::t!("settings-plugins-card-host-plain"));
+    }
+
+    match about.is_empty() {
+        true => shown.into(),
+        false => rox_i18n::t!(
+            "settings-plugins-card-host-line",
+            host = shown,
+            about = about.join(", ")
+        ),
+    }
+}
+
+/// The titles of the config fields whose folder a plugin asks to read.
+fn picked_titles(manifest: &Manifest) -> String {
+    let keys = manifest
+        .capabilities
+        .sandbox
+        .as_ref()
+        .map(|access| access.picked())
+        .unwrap_or_default();
+
+    keys.iter()
+        .map(|key| {
+            let title = manifest.config_schema["properties"][key.as_str()]["title"]
+                .as_str()
+                .filter(|title| !title.trim().is_empty())
+                .unwrap_or(key);
+            plain(title, NAME_MAX, false)
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn on_off(on: bool) -> Mark {
@@ -944,6 +1074,8 @@ fn grant_name(grant: Grant) -> SharedString {
         Grant::Network => "settings-plugins-card-grant-network",
         Grant::ReadLibrary => "settings-plugins-card-grant-library",
         Grant::ReadFolders => "settings-plugins-card-grant-folders",
+        Grant::Hosts => "settings-plugins-card-grant-hosts",
+        Grant::PickedFolder => "settings-plugins-card-grant-picked",
     })
 }
 
@@ -1547,7 +1679,9 @@ mod tests {
     fn sandboxed(network: bool, folders: Vec<Folder>, abi: u32) -> Tier {
         Tier::Sandboxed {
             network,
+            hosts: Vec::new(),
             folders,
+            picked: Vec::new(),
             interpreter: Vec::new(),
             gaps: rox_plugins::sandbox::Gaps::of_abi(abi),
         }
@@ -1798,6 +1932,156 @@ mod tests {
         );
     }
 
+    fn hosts_tier(hosts: &[&str], hosts_gap: bool) -> Tier {
+        Tier::Sandboxed {
+            network: false,
+            hosts: hosts.iter().map(|h| h.to_string()).collect(),
+            folders: Vec::new(),
+            picked: Vec::new(),
+            interpreter: Vec::new(),
+            gaps: rox_plugins::sandbox::Gaps {
+                hosts: hosts_gap,
+                ..rox_plugins::sandbox::Gaps::of_abi(7)
+            },
+        }
+    }
+
+    #[test]
+    fn a_host_list_is_one_ask_naming_each_host_as_written() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let hosts = [
+            "api.example.org",
+            "*.cdn.example.org",
+            "http://radio.example.net:8000",
+            "192.168.1.20:8000",
+        ];
+        let loaded = plugin_with(json!({
+            "source": { "label": "T" },
+            "sandbox": { "network": hosts },
+        }));
+        let model = card(loaded, None, Some(hosts_tier(&hosts, false))).model();
+
+        assert_eq!(grants_of(asks(&model)), [Grant::Hosts]);
+        let row = &asks(&model)[0];
+        assert_eq!(row.text, "Only these 4 computers on the network");
+        assert_eq!(
+            text(&row.note),
+            Some(
+                "api.example.org\n\
+                 *.cdn.example.org: any one name directly under cdn.example.org\n\
+                 http://radio.example.net:8000: plain HTTP, unencrypted\n\
+                 192.168.1.20:8000: a computer on your own network"
+            )
+        );
+        assert!(row.detail.is_none(), "a handful shows open");
+        assert!(gaps(&model).is_empty());
+        assert_eq!(model.runs.tone, Tone::Caution);
+    }
+
+    #[test]
+    fn a_long_host_list_folds_behind_its_count() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let hosts: Vec<String> = (0..9).map(|n| format!("h{n}.example.org")).collect();
+        let refs: Vec<&str> = hosts.iter().map(String::as_str).collect();
+        let loaded = plugin_with(json!({
+            "source": { "label": "T" },
+            "sandbox": { "network": hosts },
+        }));
+        let model = card(loaded, None, Some(hosts_tier(&refs, false))).model();
+
+        let row = &asks(&model)[0];
+        assert_eq!(row.text, "Only these 9 computers on the network");
+        assert!(row.note.is_none());
+        let detail = row.detail.as_ref().unwrap();
+        assert_eq!(detail.summary, "9 computers", "the count never hides");
+        assert_eq!(detail.lines.len(), 9);
+    }
+
+    #[test]
+    fn a_list_this_system_cant_hold_is_a_gap_on_the_card() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let loaded = plugin_with(json!({
+            "source": { "label": "T" },
+            "sandbox": { "network": ["api.example.org"] },
+        }));
+        let model = card(loaded, None, Some(hosts_tier(&["api.example.org"], true))).model();
+
+        assert_eq!(
+            texts(gaps(&model)),
+            ["Reaching computers it doesn't list: this system can't give it a network of its own"]
+        );
+    }
+
+    #[test]
+    fn a_picked_folder_is_an_ask_naming_its_field() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let loaded = with_document(
+            folder(&[]),
+            json!({
+                "id": "tones", "name": "Tones", "version": "1", "api": 1,
+                "entry": { "native": { "linux-x86_64": "a" } },
+                "capabilities": { "providers": { "lyrics": true }, "sandbox": { "read": ["config:folder"] } },
+                "config_schema": { "type": "object", "properties": {
+                    "folder": { "type": "string", "format": "folder", "title": "Lyrics folder" }
+                } },
+            }),
+        );
+        let mut tier = hosts_tier(&[], false);
+        if let Tier::Sandboxed { picked, .. } = &mut tier {
+            picked.push("folder".into());
+        }
+        let model = card(loaded, None, Some(tier)).model();
+
+        assert_eq!(grants_of(asks(&model)), [Grant::PickedFolder]);
+        let row = &asks(&model)[0];
+        assert_eq!(row.text, "A folder you choose in its settings");
+        assert!(
+            text(&row.note).is_some_and(|note| note.starts_with("Lyrics folder. Read only")),
+            "{:?}",
+            row.note
+        );
+    }
+
+    #[test]
+    fn a_plugin_approved_before_the_default_says_it_runs_sandboxed_now() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let was = plugin_with(json!({ "source": { "label": "T" } }));
+        let approved = PluginRecord {
+            id: "tones".into(),
+            enabled: true,
+            hash: "old".into(),
+            approved_manifest: was.document.clone(),
+            ..Default::default()
+        };
+        let model = card(was, Some(&approved), Some(sandboxed(false, Vec::new(), 7))).model();
+
+        assert!(
+            model.why.iter().any(|item| item.mark == Some(Mark::Changed)
+                && item.text == "Runs in the sandbox now. You switched it on when plugins ran with your permissions."),
+            "{:?}",
+            model.why.iter().map(|i| i.text.to_string()).collect::<Vec<_>>()
+        );
+
+        // One approved with its tier recorded says nothing of the sort.
+        let recorded = PluginRecord {
+            sandbox: "sandboxed".into(),
+            ..approved
+        };
+        let loaded = plugin_with(json!({ "source": { "label": "T" } }));
+        let model = card(
+            loaded,
+            Some(&recorded),
+            Some(sandboxed(false, Vec::new(), 7)),
+        )
+        .model();
+        assert!(
+            model
+                .why
+                .iter()
+                .all(|item| !item.text.contains("sandbox now"))
+        );
+    }
+
     #[test]
     fn outside_the_sandbox_the_asks_are_not_rows() {
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
@@ -1915,7 +2199,9 @@ mod tests {
         };
         let tier = Tier::Sandboxed {
             network: false,
+            hosts: Vec::new(),
             folders: Vec::new(),
+            picked: Vec::new(),
             interpreter: vec!["/home/u/.pyenv/versions/3.13.0/bin".into()],
             gaps: rox_plugins::sandbox::Gaps::of_abi(5),
         };
@@ -2063,11 +2349,27 @@ mod tests {
         );
         assert_eq!(model.runs.tone, Tone::Strong);
 
-        let plain = EnableCard::of(plugin_with(json!({ "source": source })), None).unwrap();
-        assert!(plain.tier.is_none());
+        // Asking for nothing is the sandbox with no asks (ADR 39).
+        let mut plain = EnableCard::of(plugin_with(json!({ "source": source })), None).unwrap();
+        assert!(plain.tier.is_some(), "every plugin has a tier");
+        plain.tier = Some(sandboxed(false, Vec::new(), 7));
         assert_eq!(
-            plain.model().runs.lines,
-            [rox_i18n::t!("settings-plugins-card-not-sandboxed")]
+            plain.model().runs.lines[0],
+            rox_i18n::t!("settings-plugins-card-sandboxed")
+        );
+
+        let loose = EnableCard::of(
+            plugin_with(json!({ "source": source, "unconfined": true })),
+            None,
+        )
+        .unwrap();
+        assert_eq!(loose.tier, Some(Tier::Unconfined));
+        assert_eq!(
+            loose.model().runs.lines,
+            [
+                rox_i18n::t!("settings-plugins-card-not-sandboxed"),
+                rox_i18n::t!("settings-plugins-card-unconfined"),
+            ]
         );
     }
 

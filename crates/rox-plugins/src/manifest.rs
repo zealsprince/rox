@@ -496,6 +496,16 @@ fn check_renderer(manifest: &Manifest) -> Result<(), String> {
             "{FILE}: a renderer that runs unconfined asks for nothing under access"
         ));
     }
+    // Hosts are held by a proxy only a plugin's host runs, and a renderer
+    // has no config to pick a folder in.
+    if access.hosts.is_some() {
+        return Err(format!(
+            "{FILE}: a renderer's network is true or false, never a list of hosts"
+        ));
+    }
+    if !access.picked().is_empty() {
+        return Err(format!("{FILE}: a renderer reads no folder from config"));
+    }
 
     check_wanted(&renderer.signals)?;
     crate::renderer_settings::check(&renderer.settings)
@@ -517,6 +527,25 @@ fn check_confinement(manifest: &Manifest) -> Result<(), String> {
         return Err(format!(
             "{FILE}: a plugin that runs unconfined declares no sandbox"
         ));
+    }
+
+    let Some(access) = &caps.sandbox else {
+        return Ok(());
+    };
+
+    if let Some(hosts) = &access.hosts {
+        crate::hosts::parse_all(hosts).map_err(|why| format!("{FILE}: sandbox.network {why}"))?;
+    }
+
+    // A picked folder is a config field the user fills with a path, so
+    // the card can name the field and the page can show the path.
+    for key in access.picked() {
+        let property = &manifest.config_schema["properties"][key.as_str()];
+        if property["type"] != "string" || property["format"] != "folder" {
+            return Err(format!(
+                "{FILE}: sandbox.read names config:{key}, which isn't a string property with \"format\": \"folder\" in config_schema"
+            ));
+        }
     }
 
     Ok(())
@@ -1845,10 +1874,13 @@ mod tests {
     fn a_plugin_asks_for_the_sandbox_or_to_run_unconfined() {
         use crate::sandbox::{Access, Folder, plugin_asks};
 
-        // Asking for neither is every plugin from before it could ask.
+        // Asking for neither runs it sandboxed with no asks (ADR 39).
         let plain = plugin_asking("").unwrap();
         assert_eq!(plain.capabilities.sandbox, None);
-        assert_eq!(plugin_asks(&plain.capabilities), None);
+        assert_eq!(
+            plugin_asks(&plain.capabilities),
+            Some((false, Access::default()))
+        );
 
         let closed = plugin_asking(r#", "sandbox": {}"#).unwrap();
         assert_eq!(
@@ -1879,6 +1911,79 @@ mod tests {
         ] {
             assert!(plugin_asking(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_plugin_lists_the_hosts_it_reaches() {
+        let listed = plugin_asking(
+            r#", "sandbox": { "network": ["api.example.org", "*.cdn.example.org", "http://radio.example.net:8000"] }"#,
+        )
+        .unwrap();
+        let access = listed.capabilities.sandbox.unwrap();
+        assert!(!access.network, "a list is not any host");
+        assert_eq!(access.host_list().len(), 3);
+
+        for (bad, why) in [
+            (r#", "sandbox": { "network": [] }"#, "lists no host"),
+            (
+                r#", "sandbox": { "network": ["127.0.0.1"] }"#,
+                "never reaches",
+            ),
+            (
+                r#", "sandbox": { "network": ["https://api.example.org"] }"#,
+                "is a URL",
+            ),
+            (r#", "sandbox": { "network": ["*.org"] }"#, "single label"),
+            (r#", "sandbox": { "network": [443] }"#, "as strings"),
+            (
+                r#", "sandbox": { "network": "api.example.org" }"#,
+                "true, false or a list",
+            ),
+        ] {
+            let err = plugin_asking(bad).unwrap_err();
+            assert!(err.contains(why), "{bad}: {err}");
+        }
+
+        let renderer =
+            renderer_asking(r#""access": { "network": ["api.example.org"] }"#).unwrap_err();
+        assert!(renderer.contains("true or false"), "{renderer}");
+    }
+
+    #[test]
+    fn a_plugin_reads_the_folder_a_config_field_names() {
+        let with_schema = |property: &str| {
+            parse(
+                &script_manifest("")
+                    .replace(
+                        r#""capabilities": { "source": { "label": "Tones", "scrobble": false } }"#,
+                        r#""capabilities": { "source": { "label": "Tones" }, "sandbox": { "read": ["config:folder"] } }"#,
+                    )
+                    .replace(
+                        r#""properties": {}"#,
+                        &format!(r#""properties": {{ "folder": {property} }}"#),
+                    ),
+            )
+        };
+
+        let picked =
+            with_schema(r#"{ "type": "string", "format": "folder", "title": "Lyrics" }"#).unwrap();
+        let access = picked.capabilities.sandbox.unwrap();
+        assert_eq!(access.picked(), ["folder"]);
+        assert!(access.folders().is_empty(), "not one of the named folders");
+
+        for property in [
+            r#"{ "type": "string" }"#,
+            r#"{ "type": "integer", "format": "folder" }"#,
+        ] {
+            let err = with_schema(property).unwrap_err();
+            assert!(err.contains("format"), "{property}: {err}");
+        }
+
+        let missing = plugin_asking(r#", "sandbox": { "read": ["config:nowhere"] }"#).unwrap_err();
+        assert!(missing.contains("config:nowhere"), "{missing}");
+
+        let renderer = renderer_asking(r#""access": { "read": ["config:folder"] }"#).unwrap_err();
+        assert!(renderer.contains("no folder from config"), "{renderer}");
     }
 
     #[test]

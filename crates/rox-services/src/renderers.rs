@@ -242,32 +242,89 @@ pub fn package_tier(folder: &Loaded) -> Option<Tier> {
 /// recorded and the gate just passed: a profile for a sandboxed tier, None
 /// for one that runs with the user's permissions. A sandboxed tier on a
 /// system that can't apply it now is an error, never an unconfined start.
+///
+/// A folder the user set in a config field the tier picks is read from
+/// `config` as it is now, so changing it restarts the plugin with the new
+/// one. A host list puts the plugin behind its proxy, and a system that
+/// can't hold one is an error too, since the tier says it's held.
 #[cfg(target_os = "linux")]
 pub(crate) fn plugin_confinement(
     folder: &Loaded,
     tier: Option<&Tier>,
+    config: &serde_json::Value,
 ) -> Result<Option<(sandbox::Profile, u32)>, String> {
     let Some(Tier::Sandboxed {
         network,
+        hosts,
         folders,
+        picked,
         interpreter,
-        ..
+        gaps,
     }) = tier
     else {
         return Ok(None);
     };
 
-    let Support::Sandbox { abi, .. } = sandbox::support() else {
+    let Support::Sandbox { abi, gaps: now } = sandbox::support() else {
         return Err("the sandbox can't be applied here".into());
     };
+    if !hosts.is_empty() && now.hosts && !gaps.hosts {
+        return Err("its host list can't be held here".into());
+    }
 
     let home = settings::plugin_home_dir(&folder.id);
     let data = settings::plugin_data_dir(&folder.id);
-    let reads = read_folders(folders);
+    let mut reads = read_folders(folders);
+    for key in picked {
+        let written = config[key.as_str()].as_str().unwrap_or_default();
+        match chosen_folder(written) {
+            Ok(path) => reads.push(path),
+            Err(why) => log::warn!(
+                "plugin:{}: not granting the folder in {key}: {why:?}",
+                folder.id
+            ),
+        }
+    }
+
     let profile =
         sandbox::Profile::plugin(&folder.dir, interpreter, &home, &data, &reads, *network);
+    let profile = match hosts.is_empty() || gaps.hosts {
+        true => profile,
+        false => profile.through_proxy(
+            rox_plugins::hosts::parse_all(hosts).map_err(|why| format!("its host list {why}"))?,
+        ),
+    };
 
     Ok(Some((profile, abi)))
+}
+
+/// The folder a user set in a plugin's config field, as the read grant it
+/// becomes, or why it isn't one (ADR 39 as amended).
+pub fn chosen_folder(written: &str) -> Result<std::path::PathBuf, sandbox::NotGranted> {
+    let home = dirs::home_dir().and_then(|home| home.canonicalize().ok());
+    let data = settings::data_dir().canonicalize().ok();
+
+    sandbox::chosen_folder(written, home.as_deref(), data.as_deref())
+}
+
+/// Whether the plugin was switched on before plugins ran sandboxed by
+/// default and runs in the sandbox now: its approval was given for a card
+/// that said it runs with the user's permissions. It stays on, since it
+/// runs with less than it was approved for, and its row and next card say
+/// so (ADR 39).
+pub fn sandboxed_since_approval(folder: &Loaded, record: Option<&PluginRecord>) -> bool {
+    let Some(record) = record else {
+        return false;
+    };
+
+    record.sandbox.is_empty()
+        && !record.approved_manifest.is_null()
+        && !is_renderer_folder(folder)
+        && plugin_tier(folder).is_some_and(|tier| tier.sandboxed())
+}
+
+fn is_renderer_folder(folder: &Loaded) -> bool {
+    folder.manifest.as_ref().is_some_and(|m| m.is_renderer())
 }
 
 /// What the interpreter the package's entry resolves to, and each program
@@ -1459,8 +1516,9 @@ mod tests {
         }
     }
 
-    /// A plugin's tier (ADR 39): none unless it asks, its asks in the key,
-    /// and an approval that recorded a tier holding for that tier alone.
+    /// A plugin's tier (ADR 39): sandboxed unless it asks to run unconfined,
+    /// its asks in the key, and an approval that recorded a tier holding
+    /// for that tier alone.
     #[test]
     fn a_plugins_tier_follows_its_asks_and_its_approval_holds_it() {
         let plugin = |extra: serde_json::Value| {
@@ -1472,7 +1530,11 @@ mod tests {
         };
         let key = |extra| plugin_tier_in(&plugin(extra), &full()).map(|tier| tier.key());
 
-        assert_eq!(key(json!({})), None, "a plugin that asks for neither");
+        assert_eq!(
+            key(json!({})).as_deref(),
+            Some("sandboxed"),
+            "a plugin that asks for neither"
+        );
         assert_eq!(key(json!({ "sandbox": {} })).as_deref(), Some("sandboxed"));
         assert_eq!(
             key(json!({ "sandbox": { "network": true } })).as_deref(),

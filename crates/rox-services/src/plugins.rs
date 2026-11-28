@@ -339,8 +339,10 @@ pub fn present(id: &str) -> bool {
     })
 }
 
+/// Moves when anything a plugin row shows moves, a refusal by a plugin's
+/// proxy included.
 pub fn generation() -> u64 {
-    GENERATION.load(Ordering::Relaxed)
+    GENERATION.load(Ordering::Relaxed) + rox_plugins::hosts::refusals_generation()
 }
 
 fn bump() {
@@ -350,6 +352,15 @@ fn bump() {
 /// The running host's status, None while the plugin has no host.
 pub fn status(id: &str) -> Option<Status> {
     running(&source_of(id)).map(|running| running.host.status())
+}
+
+/// What the plugin's proxy refused since its host started, newest last:
+/// hosts its manifest doesn't list, or listed names that resolve to the
+/// user's own network.
+pub fn refused(id: &str) -> Vec<rox_plugins::hosts::Refusal> {
+    running(&source_of(id))
+        .map(|running| running.host.refused())
+        .unwrap_or_default()
 }
 
 /// Installs the stream opener, follows `player` to open upcoming plugin
@@ -647,13 +658,14 @@ fn reconcile(wanted: HashMap<String, (Loaded, PluginRecord)>) -> (Vec<Host>, Vec
         // The tier the gate just held its approval to (ADR 39).
         let tier = crate::renderers::plugin_tier(&folder);
         #[cfg(target_os = "linux")]
-        let confine = match crate::renderers::plugin_confinement(&folder, tier.as_ref()) {
-            Ok(confine) => confine,
-            Err(e) => {
-                log::warn!("{source}: not started, {e}");
-                continue;
-            }
-        };
+        let confine =
+            match crate::renderers::plugin_confinement(&folder, tier.as_ref(), &record.config) {
+                Ok(confine) => confine,
+                Err(e) => {
+                    log::warn!("{source}: not started, {e}");
+                    continue;
+                }
+            };
         #[cfg(not(target_os = "linux"))]
         if tier.as_ref().is_some_and(|tier| tier.sandboxed()) {
             log::warn!("{source}: not started, the sandbox can't be applied here");
@@ -1195,10 +1207,16 @@ pub enum Grant {
     /// A sandboxed package reaches the network: TCP and UDP, never a unix
     /// socket.
     Network,
+    /// A sandboxed plugin reaches the hosts its manifest lists and nothing
+    /// else, through rox's proxy.
+    Hosts,
     /// It reads the folders in rox's library.
     ReadLibrary,
     /// It reads the user's folders its manifest names.
     ReadFolders,
+    /// It reads the folder the user sets in a config field its manifest
+    /// names.
+    PickedFolder,
 }
 
 pub fn grants(manifest: &Manifest) -> Vec<Grant> {
@@ -1242,11 +1260,13 @@ fn plugin_grants(caps: &Capabilities) -> Vec<Grant> {
     let folders = access.folders();
     [
         (Grant::Network, access.network),
+        (Grant::Hosts, !access.host_list().is_empty()),
         (Grant::ReadLibrary, folders.contains(&Folder::Library)),
         (
             Grant::ReadFolders,
             folders.iter().any(|folder| *folder != Folder::Library),
         ),
+        (Grant::PickedFolder, !access.picked().is_empty()),
     ]
     .into_iter()
     .filter(|(_, asked)| *asked)
@@ -1439,11 +1459,16 @@ pub fn changes(approved: &Value, now: &Value) -> Vec<Change> {
     if let (Some(was), Some(is)) = (plugin_caps(approved), plugin_caps(now)) {
         let had = plugin_grants(&was);
         let folders = |caps: &Capabilities| caps.sandbox.as_ref().map(Access::folders);
+        let hosts = |caps: &Capabilities| caps.sandbox.as_ref().map(|a| a.host_list().to_vec());
+        let picked = |caps: &Capabilities| caps.sandbox.as_ref().map(Access::picked);
         found.extend(
             plugin_grants(&is)
                 .into_iter()
                 .filter(|grant| match grant {
                     Grant::ReadFolders => !had.contains(grant) || folders(&was) != folders(&is),
+                    // Another list is another set of computers.
+                    Grant::Hosts => !had.contains(grant) || hosts(&was) != hosts(&is),
+                    Grant::PickedFolder => !had.contains(grant) || picked(&was) != picked(&is),
                     _ => !had.contains(grant),
                 })
                 .map(Change::Grant),
@@ -3742,9 +3767,10 @@ mod tests {
         let closed = doc(json!({ "sandbox": {} }));
         let open = doc(json!({ "sandbox": { "network": true, "read": ["library"] } }));
 
-        // No capability line for the declaration itself.
-        assert_eq!(changes(&plain, &closed), [Change::Unconfined(false)]);
-        assert_eq!(changes(&closed, &plain), [Change::Unconfined(true)]);
+        // No capability line for the declaration itself, and asking for
+        // nothing is the sandbox written out or not (ADR 39).
+        assert!(changes(&plain, &closed).is_empty());
+        assert!(changes(&closed, &plain).is_empty());
         assert_eq!(
             changes(&closed, &open),
             [
@@ -3759,11 +3785,45 @@ mod tests {
 
         let loose = doc(json!({ "unconfined": true }));
         assert_eq!(changes(&closed, &loose), [Change::Unconfined(true)]);
-        assert!(changes(&plain, &loose).is_empty(), "outside it either way");
+        assert_eq!(changes(&plain, &loose), [Change::Unconfined(true)]);
+        assert_eq!(changes(&loose, &plain), [Change::Unconfined(false)]);
 
         assert!(grants_in(&plain).is_empty());
         assert!(grants_in(&loose).is_empty(), "no asks outside the sandbox");
         assert_eq!(grants_in(&open), [Grant::Network, Grant::ReadLibrary]);
+    }
+
+    #[test]
+    fn another_host_list_or_picked_field_is_a_change_to_approve() {
+        let doc = |sandbox: Value| {
+            json!({
+                "id": "p", "name": "P", "version": "1", "api": 1,
+                "entry": { "native": { "linux-x86_64": "a" } },
+                "capabilities": { "source": { "label": "P" }, "sandbox": sandbox },
+            })
+        };
+
+        let one = doc(json!({ "network": ["api.example.org"] }));
+        let two = doc(json!({ "network": ["api.example.org", "*.cdn.example.org"] }));
+        assert_eq!(changes(&one, &two), [Change::Grant(Grant::Hosts)]);
+        assert!(changes(&one, &one).is_empty());
+        assert_eq!(dropped(&two, &doc(json!({}))), [Grant::Hosts]);
+
+        // From any host to a list is a new ask, and the old one dropped.
+        let any = doc(json!({ "network": true }));
+        assert_eq!(changes(&any, &one), [Change::Grant(Grant::Hosts)]);
+        assert_eq!(dropped(&any, &one), [Grant::Network]);
+
+        let picked = doc(json!({ "read": ["config:folder"] }));
+        let other = doc(json!({ "read": ["config:elsewhere"] }));
+        assert_eq!(
+            changes(&doc(json!({})), &picked),
+            [Change::Grant(Grant::PickedFolder)]
+        );
+        assert_eq!(
+            changes(&picked, &other),
+            [Change::Grant(Grant::PickedFolder)]
+        );
     }
 
     #[test]

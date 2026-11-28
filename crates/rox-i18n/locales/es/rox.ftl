@@ -1479,7 +1479,7 @@ settings-playback-unrated-dots = Puntos sin valorar
 
 ## Settings: plugins
 settings-plugins-enable = Activar plugins
-    .description = Deja que se ejecuten los plugins de la carpeta de plugins. Cada uno sigue teniendo su propio interruptor debajo y se ejecuta como programa en este equipo con tus permisos, salvo que su fila diga que está aislado
+    .description = Deja que se ejecuten los plugins de la carpeta de plugins. Cada uno sigue teniendo su propio interruptor debajo y se ejecuta aislado, salvo que su fila diga que está sin aislar o que no se aísla en este sistema
 settings-plugins-intro = Un plugin es un archivo .roxp en la carpeta de plugins, o una carpeta mientras lo escribes. Nada de él se ejecuta hasta que lo actives, y uno que cambia en el disco se desactiva hasta que lo vuelvas a activar
 settings-plugins-install = Instalar
 settings-plugins-reveal = Mostrar carpeta
@@ -1660,6 +1660,43 @@ settings-plugins-tier-asks = Pide { $what }
 settings-plugins-tier-network = la red
 settings-plugins-tier-library = tu biblioteca
 settings-plugins-standing-sandbox-changed = Desactivado: cambió el aislamiento
+settings-plugins-card-ask-hosts = { $count ->
+    [one] Solo este equipo de la red
+   *[other] Solo estos { $count } equipos de la red
+}
+settings-plugins-card-hosts-count = { $count ->
+    [one] { $count } equipo
+   *[other] { $count } equipos
+}
+settings-plugins-card-host-line = { $host }: { $about }
+settings-plugins-card-host-wildcard = cualquier nombre que esté justo debajo de { $parent }
+settings-plugins-card-host-private = un equipo de tu propia red
+settings-plugins-card-host-plain = HTTP simple, sin cifrar
+settings-plugins-card-gap-hosts = Llegar a equipos que no nombra: este sistema no puede darle una red propia
+settings-plugins-card-ask-picked = Una carpeta que eliges en sus ajustes
+settings-plugins-card-ask-picked-note = { $fields }. Solo lectura: no puede cambiar la carpeta. Elegir otra en la página de plugins lo reinicia con esa.
+settings-plugins-card-grant-hosts = Ordenadores a los que llega
+settings-plugins-card-grant-picked = Una carpeta que eliges
+settings-plugins-card-now-sandboxed = Ahora se ejecuta aislado. Lo activaste cuando los plugins se ejecutaban con tus permisos.
+settings-plugins-tier-hosts = { $count ->
+    [one] un equipo
+   *[other] { $count } equipos
+}
+settings-plugins-tier-picked = una carpeta que eliges
+settings-plugins-now-sandboxed-title = Ahora se ejecuta aislado
+settings-plugins-now-sandboxed = Lo activaste cuando los plugins se ejecutaban con tus permisos. Ahora no puede leer tus archivos ni usar la red, y sigue activado.
+settings-plugins-now-sandboxed-stopped = Si se ha detenido por eso, su autor tiene que declarar lo que necesita en su manifiesto: la red, los equipos a los que llega o una carpeta, o pedir ejecutarse sin aislar.
+settings-plugins-refused-title = Intentó llegar a equipos que no tiene permitidos
+settings-plugins-refused-undeclared = { $target }: su manifiesto no lo nombra
+settings-plugins-refused-not-plain = { $target }: declarado para HTTPS, pedido por HTTP simple
+settings-plugins-refused-private = { $target }: lleva a un equipo de tu propia red
+settings-plugins-refused-special = { $target }: lleva a este equipo o a una dirección reservada
+settings-plugins-refused-unresolved = { $target }: el nombre no se resuelve
+settings-plugins-picked-granted = El aislamiento le deja leer { $path } y nada a su lado.
+settings-plugins-picked-unset = No hay carpeta elegida, así que no lee ninguna.
+settings-plugins-picked-relative = No concedida: escribe la ruta completa de la carpeta.
+settings-plugins-picked-missing = No concedida: no hay ninguna carpeta en esa ruta.
+settings-plugins-picked-too-wide = No concedida: es tu carpeta personal, una carpeta por encima o los datos de rox.
 settings-plugins-renderers-sandboxed = En este sistema los renderizadores se ejecutan en un entorno aislado. Cada uno puede usar la tarjeta gráfica y su propia caché, y no puede leer tus archivos ni acceder a la red salvo que su fila diga que lo pide.
 settings-plugins-renderers-sandboxed-gaps = En este sistema los renderizadores se ejecutan en un entorno aislado. Cada uno puede usar la tarjeta gráfica y su propia caché, y no puede leer tus archivos ni acceder a la red salvo que su fila diga que lo pide. El kernel de este sistema es demasiado antiguo para hacerlo cumplir del todo, y la tarjeta de cada renderizador dice lo que no puede impedir.
 settings-plugins-renderers-unsandboxed-platform = Aquí los renderizadores se ejecutan como programas con tus permisos: rox no tiene un entorno aislado para ellos en este sistema.

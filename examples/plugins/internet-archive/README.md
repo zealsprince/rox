@@ -29,6 +29,10 @@ Each of these is sent only when `hello` listed it, so an older rox gets plain ro
 
 A track plays from the best file the Archive holds for it that rox decodes from a plugin, MP3 or Ogg Vorbis. A lossless original plays through one of its derivatives. Reads are range requests on a kept-alive connection to the storage node the download redirects to, so a seek in rox is a seek on the server. A file the release doesn't list is never fetched, whatever key rox sends.
 
+## What it reaches
+
+It runs in rox's sandbox and lists the computers it talks to: `archive.org` for search, metadata, covers and downloads, and `*.us.archive.org` and `*.ca.archive.org` for the storage nodes a download redirects to. The enable card names each of them, and rox's proxy refuses anything else. Its listings go through `urllib`, which uses the proxy rox names on its own, and its streams through `http.client`, whose `set_tunnel` does the same in `https_connection`. A storage node under another name shows on its row on the Plugins page as refused, and adding it to the list asks you again.
+
 ## Being a good client
 
 The plugin names itself in its User-Agent, as the Archive asks, and only reads what rox asks for. If you copy it for another catalogue, keep both habits, and check that catalogue's terms before you point a plugin at it.

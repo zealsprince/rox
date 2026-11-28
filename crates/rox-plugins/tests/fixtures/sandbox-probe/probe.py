@@ -65,6 +65,15 @@ def udp(port):
         s.close()
 
 
+def udp_to(host, port):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.sendto(b"probe", (host, port))
+        return "sent a datagram"
+    finally:
+        s.close()
+
+
 def unix(path):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
@@ -73,6 +82,51 @@ def unix(path):
         return f"connected to {path!r}"
     finally:
         s.close()
+
+
+def through_proxy(host, port):
+    """A CONNECT through the proxy the environment names, then a plain GET
+    inside the tunnel: the test's server answers without TLS."""
+    proxy = os.environ["HTTPS_PROXY"].removeprefix("http://")
+    phost, _, pport = proxy.partition(":")
+    with socket.create_connection((phost, int(pport)), timeout=5) as s:
+        s.sendall(f"CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n".encode())
+        status = s.recv(4096).decode(errors="replace").split("\r\n")[0]
+        if " 200 " not in status + " ":
+            raise OSError(status)
+        s.sendall(b"GET / HTTP/1.0\r\n\r\n")
+        body = b""
+        while chunk := s.recv(4096):
+            body += chunk
+        return body.decode(errors="replace").split("\r\n\r\n")[-1]
+
+
+def proxy_env():
+    names = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"]
+    urls = {os.environ.get(name) for name in names}
+    if len(urls) != 1 or None in urls or "NO_PROXY" in os.environ or "no_proxy" in os.environ:
+        raise KeyError(f"proxy variables {urls}")
+    return urls.pop()
+
+
+def tunnel_client(host, port):
+    """The standard library's own way through a proxy: set_tunnel."""
+    import http.client
+
+    proxy = os.environ["HTTPS_PROXY"].removeprefix("http://")
+    phost, _, pport = proxy.partition(":")
+    conn = http.client.HTTPConnection(phost, int(pport), timeout=5)
+    conn.set_tunnel(host, port)
+    conn.request("GET", "/")
+    return conn.getresponse().read().decode()
+
+
+def urllib_plain(url):
+    """urllib reads the proxy variables itself and forwards plain HTTP."""
+    import urllib.request
+
+    with urllib.request.urlopen(url, timeout=5) as response:
+        return response.read().decode()
 
 
 def signal_to(pid, sig):
@@ -188,10 +242,29 @@ def main():
     if t.get("resolve"):
         attempt("resolve-localhost", lambda: str(socket.getaddrinfo("localhost", 80)[0][4]))
 
+    # Only with a host list: the proxy's way out and every other one.
+    if "proxy" in t:
+        p = t["proxy"]
+        attempt("proxy-env", proxy_env)
+        attempt("proxy-declared", lambda: through_proxy(p["declared"], 443))
+        attempt("proxy-wildcard", lambda: through_proxy(p["wildcard"], 443))
+        attempt("proxy-tunnel-client", lambda: tunnel_client(p["declared"], 443))
+        attempt("proxy-plain", lambda: urllib_plain(p["plain_url"]))
+        attempt("proxy-undeclared", lambda: through_proxy(p["undeclared"], 443))
+        attempt("proxy-other-port", lambda: through_proxy(p["declared"], 8443))
+        attempt("proxy-private", lambda: through_proxy(p["private"], 443))
+        attempt("direct-public", lambda: str(socket.create_connection((p["public_ip"], 443), timeout=2).getpeername()))
+        attempt("direct-dns", lambda: udp_to(p["public_ip"], 53))
+        attempt("direct-loopback", lambda: tcp(t["tcp_port"]))
+
     # Learning a path exists isn't stopped.
     attempt("home-stat", lambda: f"size {os.stat(t['home_file']).st_size}")
 
     print("probe done", file=OUT, flush=True)
+
+    # Held open until the test has looked at it from outside.
+    if t.get("hold"):
+        sys.stdin.read()
 
     if RENDERER:
         # Exits when rox closes stdin.

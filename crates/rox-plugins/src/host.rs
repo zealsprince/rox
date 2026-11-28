@@ -85,6 +85,10 @@ pub struct HostConfig {
     /// permissions.
     #[cfg(target_os = "linux")]
     pub confine: Option<(crate::sandbox::Profile, u32)>,
+    /// How the proxy of a plugin with a host list resolves and dials, the
+    /// system's outside tests.
+    #[cfg(target_os = "linux")]
+    pub net: Arc<dyn crate::proxy::Net>,
 }
 
 impl HostConfig {
@@ -99,6 +103,8 @@ impl HostConfig {
             backoff: BACKOFF,
             #[cfg(target_os = "linux")]
             confine: None,
+            #[cfg(target_os = "linux")]
+            net: Arc::new(crate::proxy::System),
         }
     }
 }
@@ -117,6 +123,8 @@ pub struct Host(Arc<Shared>);
 
 struct Shared {
     config: HostConfig,
+    /// What its proxy refused, across restarts, for its row.
+    refusals: Arc<crate::hosts::Refusals>,
     life: Mutex<Life>,
     /// Woken when a start finishes, for callers that found one under way.
     started: Condvar,
@@ -141,6 +149,10 @@ pub(crate) struct Conn {
     pending: Mutex<HashMap<u64, Sender<Result<Value, String>>>>,
     process: Mutex<Process>,
     dead: AtomicBool,
+    /// The proxy a plugin with a host list reaches the network through,
+    /// which goes when this run does.
+    #[cfg(target_os = "linux")]
+    proxy: Option<crate::proxy::Proxy>,
 }
 
 /// A request on its way. Waiting consumes it; dropping it abandons the
@@ -211,12 +223,20 @@ impl Conn {
     pub(crate) fn alive(&self) -> bool {
         !self.dead.load(Ordering::Acquire)
     }
+
+    fn stop_proxy(&self) {
+        #[cfg(target_os = "linux")]
+        if let Some(proxy) = &self.proxy {
+            proxy.stop();
+        }
+    }
 }
 
 impl Host {
     pub fn new(config: HostConfig) -> Host {
         Host(Arc::new(Shared {
             config,
+            refusals: Arc::default(),
             life: Mutex::new(Life {
                 phase: Phase::Down,
                 crashes: VecDeque::new(),
@@ -236,6 +256,13 @@ impl Host {
 
     pub fn timeouts(&self) -> Timeouts {
         self.0.config.timeouts
+    }
+
+    /// The connections its proxy refused, newest last: what it tried to
+    /// reach that its manifest doesn't list, or that resolves to the user's
+    /// own network.
+    pub fn refused(&self) -> Vec<crate::hosts::Refusal> {
+        self.0.refusals.list()
     }
 
     pub fn status(&self) -> Status {
@@ -369,8 +396,17 @@ impl Host {
 
         let command = manifest::entry_for(&config.manifest, &config.dir)?;
         let began = Instant::now();
-        let (process, Pipes { stdin, stdout }) = self.spawn(&id, command)?;
+        let (mut process, Pipes { stdin, stdout }) = self.spawn(&id, command)?;
         let spawned = began.elapsed();
+
+        #[cfg(target_os = "linux")]
+        let proxy = match self.serve_proxy(&id, &mut process) {
+            Ok(proxy) => proxy,
+            Err(e) => {
+                process.kill();
+                return Err(e);
+            }
+        };
 
         let (writer, lines) = mpsc::channel::<Vec<u8>>();
         let conn = Arc::new(Conn {
@@ -378,6 +414,8 @@ impl Host {
             pending: Mutex::new(HashMap::new()),
             process: Mutex::new(process),
             dead: AtomicBool::new(false),
+            #[cfg(target_os = "linux")]
+            proxy,
         });
 
         let tag = id.clone();
@@ -460,6 +498,34 @@ impl Host {
     #[cfg(not(target_os = "linux"))]
     fn spawn(&self, id: &str, command: std::process::Command) -> Result<(Process, Pipes), String> {
         process::spawn(id, command, &self.0.config.dir)
+    }
+
+    /// The proxy for a plugin whose sandbox lists hosts, on the socket its
+    /// child listens on. None for any other plugin.
+    #[cfg(target_os = "linux")]
+    fn serve_proxy(
+        &self,
+        id: &str,
+        process: &mut Process,
+    ) -> Result<Option<crate::proxy::Proxy>, String> {
+        let config = &self.0.config;
+        let Some((profile, _)) = config.confine.as_ref().filter(|(p, _)| !p.hosts.is_empty())
+        else {
+            return Ok(None);
+        };
+        let listener = process
+            .take_listener()
+            .ok_or("the plugin's proxy has nothing to listen on")?;
+
+        crate::proxy::Proxy::serve(
+            &format!("plugin {id}"),
+            listener,
+            profile.hosts.clone(),
+            Arc::clone(&config.net),
+            Arc::clone(&self.0.refusals),
+        )
+        .map(Some)
+        .map_err(|e| format!("could not start its proxy: {e}"))
     }
 
     /// Sends and returns at once; the answer arrives on the [`Pending`].
@@ -579,6 +645,7 @@ impl Host {
     fn hang_up_within(&self, conn: &Arc<Conn>, grace: Duration) {
         conn.dead.store(true, Ordering::Release);
         conn.fail_all("the plugin stopped");
+        conn.stop_proxy();
 
         if let Ok(mut process) = conn.process.lock() {
             if !grace.is_zero() {
@@ -650,6 +717,7 @@ fn read_answers(id: &str, host: Weak<Shared>, conn: Arc<Conn>, stdout: std::proc
 
     conn.dead.store(true, Ordering::Release);
     conn.fail_all("the plugin exited");
+    conn.stop_proxy();
 
     if let Ok(mut process) = conn.process.lock() {
         if process.wait_for(Duration::from_millis(500)) {

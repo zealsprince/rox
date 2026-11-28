@@ -1491,7 +1491,7 @@ settings-playback-unrated-dots = Points sans note
 
 ## Settings: plugins
 settings-plugins-enable = Activer les plugins
-    .description = Laisse s'exécuter les plugins du dossier des plugins. Chacun garde son propre interrupteur ci-dessous et s'exécute comme un programme sur cet ordinateur, avec vos droits, sauf si sa ligne dit qu'il est dans un bac à sable
+    .description = Laisse s'exécuter les plugins du dossier des plugins. Chacun garde son propre interrupteur ci-dessous et s'exécute dans un bac à sable, sauf si sa ligne dit qu'il n'est pas isolé ou pas dans un bac à sable sur ce système
 settings-plugins-intro = Un plugin est un fichier .roxp dans le dossier des plugins, ou un dossier tant que vous l'écrivez. Rien ne s'exécute avant que vous ne l'activiez, et un plugin modifié sur le disque se désactive jusqu'à ce que vous le réactiviez
 settings-plugins-install = Installer
 settings-plugins-reveal = Afficher le dossier
@@ -1672,6 +1672,43 @@ settings-plugins-tier-asks = Demande { $what }
 settings-plugins-tier-network = le réseau
 settings-plugins-tier-library = votre bibliothèque
 settings-plugins-standing-sandbox-changed = Désactivé : l'isolation a changé
+settings-plugins-card-ask-hosts = { $count ->
+    [one] Seulement cet ordinateur du réseau
+   *[other] Seulement ces { $count } ordinateurs du réseau
+}
+settings-plugins-card-hosts-count = { $count ->
+    [one] { $count } ordinateur
+   *[other] { $count } ordinateurs
+}
+settings-plugins-card-host-line = { $host } : { $about }
+settings-plugins-card-host-wildcard = n'importe quel nom placé directement sous { $parent }
+settings-plugins-card-host-private = un ordinateur de votre propre réseau
+settings-plugins-card-host-plain = HTTP simple, non chiffré
+settings-plugins-card-gap-hosts = Joindre des ordinateurs qu'il ne nomme pas : ce système ne peut pas lui donner un réseau à lui
+settings-plugins-card-ask-picked = Un dossier que vous choisissez dans ses réglages
+settings-plugins-card-ask-picked-note = { $fields }. En lecture seule : il ne peut pas modifier le dossier. En choisir un autre sur la page Plugins le redémarre avec celui-là.
+settings-plugins-card-grant-hosts = Ordinateurs qu'il joint
+settings-plugins-card-grant-picked = Un dossier de votre choix
+settings-plugins-card-now-sandboxed = Tourne désormais dans le bac à sable. Vous l'avez activé quand les plugins tournaient avec vos droits.
+settings-plugins-tier-hosts = { $count ->
+    [one] un ordinateur
+   *[other] { $count } ordinateurs
+}
+settings-plugins-tier-picked = un dossier de votre choix
+settings-plugins-now-sandboxed-title = Tourne désormais dans le bac à sable
+settings-plugins-now-sandboxed = Vous l'avez activé quand les plugins tournaient avec vos droits. Il ne peut plus lire vos fichiers ni utiliser le réseau, et il reste activé.
+settings-plugins-now-sandboxed-stopped = S'il s'est arrêté pour cette raison, son auteur doit déclarer ce dont il a besoin dans son manifeste : le réseau, les ordinateurs qu'il joint ou un dossier, ou demander à tourner sans bac à sable.
+settings-plugins-refused-title = Il a tenté de joindre des ordinateurs qui lui sont interdits
+settings-plugins-refused-undeclared = { $target } : son manifeste ne le nomme pas
+settings-plugins-refused-not-plain = { $target } : déclaré pour HTTPS, demandé en HTTP simple
+settings-plugins-refused-private = { $target } : mène à un ordinateur de votre propre réseau
+settings-plugins-refused-special = { $target } : mène à cet ordinateur ou à une adresse réservée
+settings-plugins-refused-unresolved = { $target } : le nom ne se résout pas
+settings-plugins-picked-granted = Le bac à sable le laisse lire { $path }, et rien à côté.
+settings-plugins-picked-unset = Aucun dossier choisi, il n'en lit donc aucun.
+settings-plugins-picked-relative = Non accordé : écrivez le chemin complet du dossier.
+settings-plugins-picked-missing = Non accordé : il n'y a pas de dossier à ce chemin.
+settings-plugins-picked-too-wide = Non accordé : c'est votre dossier personnel, un dossier au-dessus, ou les données de rox.
 settings-plugins-renderers-sandboxed = Sur ce système, les moteurs de rendu s'exécutent dans un bac à sable. Chacun peut utiliser la carte graphique et son propre cache, mais ne peut ni lire vos fichiers ni accéder au réseau, sauf si sa ligne indique qu'il le demande.
 settings-plugins-renderers-sandboxed-gaps = Sur ce système, les moteurs de rendu s'exécutent dans un bac à sable. Chacun peut utiliser la carte graphique et son propre cache, mais ne peut ni lire vos fichiers ni accéder au réseau, sauf si sa ligne indique qu'il le demande. Le noyau de ce système est trop ancien pour tout faire respecter, et la carte de chaque moteur de rendu dit ce qu'il ne peut pas empêcher.
 settings-plugins-renderers-unsandboxed-platform = Ici, les moteurs de rendu s'exécutent comme des programmes avec vos droits : rox n'a pas de bac à sable pour eux sur ce système.

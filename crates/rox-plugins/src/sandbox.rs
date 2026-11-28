@@ -61,19 +61,88 @@ impl Folder {
     }
 }
 
-/// `capabilities.renderer.access`: what a sandboxed renderer asks for past
-/// its package, its cache and the GPU. Each ask is a grant the card names.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default)]
+/// `capabilities.renderer.access`, or a plugin's `capabilities.sandbox`:
+/// what a sandboxed package asks for past its own folders. Each ask is a
+/// grant the card names.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Access {
-    /// TCP and UDP to any address. Never a unix socket, so never the
-    /// session bus or the display server.
+    /// `"network": true`: TCP and UDP to any address. Never a unix socket,
+    /// so never the session bus or the display server.
     pub network: bool,
-    /// Folders to read, by [`Folder::key`].
+    /// `"network": [...]`, a plugin's alone: only these hosts, through
+    /// rox's proxy ([`crate::hosts`]). Checked at load, so a loaded
+    /// manifest's list parses.
+    pub hosts: Option<Vec<String>>,
+    /// Folders to read, by [`Folder::key`], and a plugin's `config:<key>`
+    /// for the folder the user sets in that config field.
     pub read: Vec<String>,
 }
 
+/// How a `read` entry names a folder the user picks in a config field.
+pub const PICKED: &str = "config:";
+
+impl<'de> Deserialize<'de> for Access {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Access, D::Error> {
+        use serde::de::Error;
+
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Raw {
+            network: serde_json::Value,
+            read: Vec<String>,
+        }
+
+        let raw = Raw::deserialize(d)?;
+        let (network, hosts) = match raw.network {
+            serde_json::Value::Null => (false, None),
+            serde_json::Value::Bool(any) => (any, None),
+            serde_json::Value::Array(list) => {
+                let hosts = list
+                    .into_iter()
+                    .map(|host| match host {
+                        serde_json::Value::String(host) => Ok(host),
+                        _ => Err(D::Error::custom("network lists hosts as strings")),
+                    })
+                    .collect::<Result<Vec<String>, D::Error>>()?;
+                (false, Some(hosts))
+            }
+            _ => {
+                return Err(D::Error::custom(
+                    "network is true, false or a list of hosts",
+                ));
+            }
+        };
+
+        Ok(Access {
+            network,
+            hosts,
+            read: raw.read,
+        })
+    }
+}
+
 impl Access {
+    /// The config keys whose folder a plugin asks to read, once each, in
+    /// the manifest's order.
+    pub fn picked(&self) -> Vec<String> {
+        let mut keys: Vec<String> = Vec::new();
+        for key in self
+            .read
+            .iter()
+            .filter_map(|name| name.strip_prefix(PICKED))
+        {
+            if !keys.iter().any(|seen| seen == key) {
+                keys.push(key.to_string());
+            }
+        }
+        keys
+    }
+
+    /// The hosts it lists, empty when it lists none.
+    pub fn host_list(&self) -> &[String] {
+        self.hosts.as_deref().unwrap_or_default()
+    }
+
     /// The folders asked for that this rox knows, once each, in
     /// [`Folder::ALL`]'s order. A name it doesn't know is skipped, so a
     /// renderer written for a later rox loads with nothing this one can't
@@ -95,9 +164,15 @@ pub struct Gaps {
     /// Landlock before ABI 3 doesn't handle truncate(2): a renderer can
     /// empty any file the user can write, by path.
     pub truncate: bool,
+    /// The system won't make a network namespace for a plugin (no user
+    /// namespaces for an unprivileged process), so a host list isn't held
+    /// and the plugin reaches any computer. Only in a tier that lists hosts.
+    pub hosts: bool,
 }
 
 impl Gaps {
+    /// Whether Landlock leaves anything open here, which every sandboxed
+    /// package shares. [`Gaps::hosts`] is one plugin's and isn't counted.
     pub fn any(self) -> bool {
         self.signals || self.truncate
     }
@@ -109,6 +184,7 @@ impl Gaps {
         Gaps {
             signals: abi < 6,
             truncate: abi < 3,
+            hosts: false,
         }
     }
 }
@@ -116,7 +192,8 @@ impl Gaps {
 /// Whether rox can sandbox a renderer here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Support {
-    /// Landlock at `abi` and the seccomp filter.
+    /// Landlock at `abi` and the seccomp filter. `gaps.hosts` says the
+    /// system makes no network namespace for a plugin.
     Sandbox {
         abi: u32,
         gaps: Gaps,
@@ -146,7 +223,13 @@ pub enum Unavailable {
 pub enum Tier {
     Sandboxed {
         network: bool,
+        /// A plugin's host list as written, which only rox's proxy reaches.
+        hosts: Vec<String>,
         folders: Vec<Folder>,
+        /// The config fields whose folder, as the user sets it, a plugin
+        /// reads. The folder isn't part of the tier: setting it in rox's
+        /// settings is the user's own act.
+        picked: Vec<String>,
         /// What its interpreter and the programs its manifest declares need
         /// from outside the system's folders, read and run
         /// ([`interpreter_install`], [`program_installs`]). Empty when the
@@ -174,12 +257,22 @@ impl Tier {
         }
 
         match support {
-            Support::Sandbox { gaps, .. } => Tier::Sandboxed {
-                network: access.network,
-                folders: access.folders(),
-                interpreter: interpreter(),
-                gaps: *gaps,
-            },
+            Support::Sandbox { gaps, .. } => {
+                let hosts = access.host_list().to_vec();
+                let gaps = Gaps {
+                    hosts: gaps.hosts && !hosts.is_empty(),
+                    ..*gaps
+                };
+
+                Tier::Sandboxed {
+                    network: access.network,
+                    hosts,
+                    folders: access.folders(),
+                    picked: access.picked(),
+                    interpreter: interpreter(),
+                    gaps,
+                }
+            }
             Support::Unavailable(why) => Tier::Permissions(why.clone()),
         }
     }
@@ -193,7 +286,9 @@ impl Tier {
         match self {
             Tier::Sandboxed {
                 network,
+                hosts,
                 folders,
+                picked,
                 interpreter,
                 gaps,
             } => {
@@ -201,9 +296,15 @@ impl Tier {
                 if *network {
                     key.push_str(" network");
                 }
+                if !hosts.is_empty() {
+                    key.push_str(&format!(" hosts:{}", hosts.join(",")));
+                }
                 if !folders.is_empty() {
                     let names: Vec<&str> = folders.iter().map(|folder| folder.key()).collect();
                     key.push_str(&format!(" read:{}", names.join(",")));
+                }
+                if !picked.is_empty() {
+                    key.push_str(&format!(" pick:{}", picked.join(",")));
                 }
                 for path in interpreter {
                     key.push_str(&format!(" run:{}", path.display()));
@@ -213,6 +314,9 @@ impl Tier {
                 }
                 if gaps.truncate {
                     key.push_str(" gap:truncate");
+                }
+                if gaps.hosts {
+                    key.push_str(" gap:hosts");
                 }
                 key
             }
@@ -227,16 +331,14 @@ impl Tier {
 }
 
 /// Whether a plugin that declares neither `capabilities.sandbox` nor
-/// `capabilities.unconfined` runs in the sandbox (ADR 39). Off: a plugin
-/// runs confined only when its manifest asks. Turning it on makes the
-/// sandbox every plugin's default, as it is a renderer's, and a plugin
-/// that needs the user's permissions then asks for `unconfined`.
-pub const PLUGINS_SANDBOXED_BY_DEFAULT: bool = false;
+/// `capabilities.unconfined` runs in the sandbox (ADR 39). On for 2.0, as
+/// for a renderer: a plugin that asks for nothing runs confined with no
+/// asks, and one that needs the user's permissions asks for `unconfined`.
+pub const PLUGINS_SANDBOXED_BY_DEFAULT: bool = true;
 
 /// What a plugin's manifest asks to run as: `(unconfined, access)` for
-/// [`Tier::of`], or None for a plugin that runs with the user's
-/// permissions because it asked for nothing, as every plugin did before
-/// it could ask. None for a renderer too, whose asks are its own.
+/// [`Tier::of`]. None for a renderer, whose asks are its own, and, were
+/// the default off, for a plugin that asked for nothing.
 pub fn plugin_asks(caps: &crate::manifest::Capabilities) -> Option<(bool, Access)> {
     if caps.renderer.is_some() {
         return None;
@@ -260,7 +362,13 @@ pub fn support() -> Support {
     #[cfg(target_os = "linux")]
     {
         static PROBED: std::sync::OnceLock<Support> = std::sync::OnceLock::new();
-        PROBED.get_or_init(linux::probe).clone()
+        let mut support = PROBED.get_or_init(linux::probe).clone();
+        if let Support::Sandbox { gaps, .. } = &mut support
+            && NETWORK_FAILED.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            gaps.hosts = true;
+        }
+        support
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -287,6 +395,56 @@ pub fn grantable(path: &Path, home: Option<&Path>, data: Option<&Path>) -> Optio
     Some(path)
 }
 
+/// Why a folder the user set in a plugin's config field isn't granted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotGranted {
+    /// The field is empty.
+    Unset,
+    NotAbsolute,
+    /// It isn't there, or isn't a folder.
+    NotAFolder,
+    /// It's the home folder or above it, or holds or is inside rox's data
+    /// folder, which no grant ever is ([`grantable`]).
+    TooWide,
+}
+
+/// The folder a user set in a plugin's config field, as the read grant it
+/// becomes. Choosing it in rox's settings is the user's consent, so this
+/// only holds it to what any grant is held to, and to one thing more: no
+/// step on the way to it may lead into rox's data folder. A plugin writes
+/// its own data and home folders there, so a link it planted could
+/// otherwise turn a path the user chose into one it chose.
+pub fn chosen_folder(
+    written: &str,
+    home: Option<&Path>,
+    data: Option<&Path>,
+) -> Result<PathBuf, NotGranted> {
+    let written = written.trim();
+    if written.is_empty() {
+        return Err(NotGranted::Unset);
+    }
+
+    let path = Path::new(written);
+    if !path.is_absolute() {
+        return Err(NotGranted::NotAbsolute);
+    }
+    if !path.is_dir() {
+        return Err(NotGranted::NotAFolder);
+    }
+
+    if let Some(data) = data {
+        let mut step = PathBuf::new();
+        for part in path.components() {
+            step.push(part);
+            if step.canonicalize().is_ok_and(|at| at.starts_with(data)) {
+                return Err(NotGranted::TooWide);
+            }
+        }
+    }
+
+    grantable(path, home, data).ok_or(NotGranted::TooWide)
+}
+
 static FAILED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// Records that applying the sandbox failed, so every renderer approved as
@@ -299,6 +457,18 @@ pub fn note_failure(why: &str) {
 
 fn failure() -> Option<String> {
     FAILED.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+static NETWORK_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Records that a plugin's network namespace couldn't be made, so every
+/// plugin approved with a host list stays off and asks again, its card
+/// saying the list isn't held here. The rest of the sandbox stands.
+pub fn note_network_failure(why: &str) {
+    log::warn!(
+        "sandbox: a plugin's network namespace couldn't be made, host lists aren't held: {why}"
+    );
+    NETWORK_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 #[cfg(target_os = "linux")]
@@ -345,6 +515,8 @@ mod linux {
     const NET_BIND_TCP: u64 = 1 << 0;
     const NET_CONNECT_TCP: u64 = 1 << 1;
 
+    const RULE_NET_PORT: libc::c_int = 2;
+
     /// ABI 6: no connecting to an abstract unix socket made outside the
     /// sandbox, and no signal to a process outside it.
     const SCOPE_ABSTRACT_UNIX: u64 = 1 << 0;
@@ -364,6 +536,12 @@ mod linux {
     struct PathBeneath {
         allowed_access: u64,
         parent_fd: i32,
+    }
+
+    #[repr(C)]
+    struct NetPort {
+        allowed_access: u64,
+        port: u64,
     }
 
     /// Every filesystem right Landlock at `abi` knows. A right it doesn't
@@ -439,17 +617,228 @@ mod linux {
             return Support::Unavailable(Unavailable::NoSeccomp);
         }
 
-        log::info!("sandbox: Landlock ABI {abi}, seccomp filters available");
+        let private = private_network_works();
+        log::info!(
+            "sandbox: Landlock ABI {abi}, seccomp filters available, {}",
+            match private {
+                true => "a plugin's network namespace can be made",
+                false => "no network namespace for a plugin: host lists aren't held",
+            }
+        );
         Support::Sandbox {
             abi,
-            gaps: Gaps::of_abi(abi),
+            gaps: Gaps {
+                hosts: !private,
+                ..Gaps::of_abi(abi)
+            },
+        }
+    }
+
+    /// The uid and gid maps a plugin's user namespace is written, made
+    /// before the fork: the user stays who they are inside it.
+    struct IdMaps {
+        uid: Vec<u8>,
+        gid: Vec<u8>,
+    }
+
+    impl IdMaps {
+        fn new() -> IdMaps {
+            // SAFETY: neither call can fail or touches memory.
+            let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
+            IdMaps {
+                uid: format!("{uid} {uid} 1\n").into_bytes(),
+                gid: format!("{gid} {gid} 1\n").into_bytes(),
+            }
+        }
+    }
+
+    /// Whether an unprivileged process here can make the user and network
+    /// namespace a plugin with a host list runs in, tried once in a child
+    /// that does exactly what a plugin's start does and exits.
+    fn private_network_works() -> bool {
+        let maps = IdMaps::new();
+
+        // SAFETY: the child makes only raw syscalls on memory made before
+        // the fork, then leaves with _exit, so the threads rox has running
+        // and the locks they hold never matter to it.
+        unsafe {
+            match libc::fork() {
+                -1 => false,
+                0 => {
+                    let made = enter_private_network(&maps).is_ok();
+                    libc::_exit(if made { 0 } else { 1 })
+                }
+                pid => {
+                    let mut status = 0;
+                    libc::waitpid(pid, &mut status, 0) == pid
+                        && libc::WIFEXITED(status)
+                        && libc::WEXITSTATUS(status) == 0
+                }
+            }
+        }
+    }
+
+    /// Moves this process into a user namespace of its own and a network
+    /// namespace with only loopback, up, and answers a socket listening on
+    /// loopback at the proxy's port there. Nothing else in that namespace
+    /// can reach the network, and nothing outside it can reach this socket.
+    ///
+    /// SAFETY: for a forked child before exec. Only async-signal-safe raw
+    /// syscalls, on `maps` made before the fork; nothing allocates.
+    unsafe fn enter_private_network(maps: &IdMaps) -> Result<RawFd, ()> {
+        // SAFETY: see the function's contract.
+        unsafe {
+            if libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNET) != 0 {
+                return Err(());
+            }
+
+            let write = |path: &[u8], text: &[u8]| -> Result<(), ()> {
+                let fd = libc::open(path.as_ptr().cast(), libc::O_WRONLY | libc::O_CLOEXEC);
+                if fd < 0 {
+                    return Err(());
+                }
+                let wrote = libc::write(fd, text.as_ptr().cast(), text.len());
+                libc::close(fd);
+                match wrote == text.len() as isize {
+                    true => Ok(()),
+                    false => Err(()),
+                }
+            };
+            // A process may map only its own ids, and its gid only once
+            // setgroups is denied.
+            write(b"/proc/self/setgroups\0", b"deny")?;
+            write(b"/proc/self/uid_map\0", &maps.uid)?;
+            write(b"/proc/self/gid_map\0", &maps.gid)?;
+
+            // A new namespace's loopback starts down.
+            let probe = libc::socket(libc::AF_INET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0);
+            if probe < 0 {
+                return Err(());
+            }
+            let mut request: libc::ifreq = std::mem::zeroed();
+            request.ifr_name[0] = b'l' as libc::c_char;
+            request.ifr_name[1] = b'o' as libc::c_char;
+            let up = libc::ioctl(probe, libc::SIOCGIFFLAGS, &mut request) == 0 && {
+                request.ifr_ifru.ifru_flags |= libc::IFF_UP as libc::c_short;
+                libc::ioctl(probe, libc::SIOCSIFFLAGS, &request) == 0
+            };
+            libc::close(probe);
+            if !up {
+                return Err(());
+            }
+
+            let listener = libc::socket(libc::AF_INET, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0);
+            if listener < 0 {
+                return Err(());
+            }
+            let mut at: libc::sockaddr_in = std::mem::zeroed();
+            at.sin_family = libc::AF_INET as libc::sa_family_t;
+            at.sin_port = crate::proxy::PORT.to_be();
+            at.sin_addr.s_addr = u32::from(std::net::Ipv4Addr::LOCALHOST).to_be();
+            let bound = libc::bind(
+                listener,
+                (&at as *const libc::sockaddr_in).cast(),
+                std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t,
+            ) == 0
+                && libc::listen(listener, 64) == 0;
+            if !bound {
+                libc::close(listener);
+                return Err(());
+            }
+
+            Ok(listener)
+        }
+    }
+
+    /// Room for one fd's control message, aligned as cmsghdr wants.
+    #[repr(C, align(8))]
+    struct FdMessage([u8; 32]);
+
+    /// Hands `fd` over `channel` as SCM_RIGHTS.
+    ///
+    /// SAFETY: async-signal-safe: sendmsg on a stack buffer.
+    unsafe fn send_fd(channel: RawFd, fd: RawFd) -> bool {
+        // SAFETY: see the function's contract; the buffer outlives the call.
+        unsafe {
+            let mut byte = [0u8; 1];
+            let mut iov = libc::iovec {
+                iov_base: byte.as_mut_ptr().cast(),
+                iov_len: 1,
+            };
+            let mut room = FdMessage([0; 32]);
+            let mut message: libc::msghdr = std::mem::zeroed();
+            message.msg_iov = &mut iov;
+            message.msg_iovlen = 1;
+            message.msg_control = room.0.as_mut_ptr().cast();
+            message.msg_controllen = libc::CMSG_SPACE(std::mem::size_of::<RawFd>() as u32) as _;
+
+            let header = libc::CMSG_FIRSTHDR(&message);
+            if header.is_null() {
+                return false;
+            }
+            (*header).cmsg_level = libc::SOL_SOCKET;
+            (*header).cmsg_type = libc::SCM_RIGHTS;
+            (*header).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<RawFd>() as u32) as _;
+            std::ptr::copy_nonoverlapping(
+                (&fd as *const RawFd).cast::<u8>(),
+                libc::CMSG_DATA(header),
+                std::mem::size_of::<RawFd>(),
+            );
+
+            libc::sendmsg(channel, &message, libc::MSG_NOSIGNAL) == 1
+        }
+    }
+
+    /// The fd a child sent with [`send_fd`], if it sent one.
+    fn receive_fd(channel: &OwnedFd) -> Option<OwnedFd> {
+        let mut byte = [0u8; 1];
+        let mut iov = libc::iovec {
+            iov_base: byte.as_mut_ptr().cast(),
+            iov_len: 1,
+        };
+        let mut room = FdMessage([0; 32]);
+
+        // SAFETY: recvmsg into stack buffers that outlive the call; the fd
+        // it hands back is fresh and owned here.
+        unsafe {
+            let mut message: libc::msghdr = std::mem::zeroed();
+            message.msg_iov = &mut iov;
+            message.msg_iovlen = 1;
+            message.msg_control = room.0.as_mut_ptr().cast();
+            message.msg_controllen = room.0.len() as _;
+
+            let got = libc::recvmsg(
+                channel.as_raw_fd(),
+                &mut message,
+                libc::MSG_DONTWAIT | libc::MSG_CMSG_CLOEXEC,
+            );
+            if got != 1 {
+                return None;
+            }
+
+            let header = libc::CMSG_FIRSTHDR(&message);
+            if header.is_null()
+                || (*header).cmsg_level != libc::SOL_SOCKET
+                || (*header).cmsg_type != libc::SCM_RIGHTS
+            {
+                return None;
+            }
+
+            let mut fd: RawFd = -1;
+            std::ptr::copy_nonoverlapping(
+                libc::CMSG_DATA(header),
+                (&mut fd as *mut RawFd).cast::<u8>(),
+                std::mem::size_of::<RawFd>(),
+            );
+            (fd >= 0).then(|| OwnedFd::from_raw_fd(fd))
         }
     }
 
     /// `ROX_SANDBOX_SIMULATE`, for showing what a lesser system gets
-    /// without one: `no-landlock`, `landlock-off`, `no-seccomp`, `abi=N` (a
-    /// real sandbox at that ABI's rules) or `apply-fails` (the apply fails
-    /// for real in the child). Debug builds and tests only: a release build
+    /// without one: `no-landlock`, `landlock-off`, `no-seccomp`, `no-netns`
+    /// (no network namespace for a plugin's host list), `abi=N` (a real
+    /// sandbox at that ABI's rules) or `apply-fails` (the apply fails for
+    /// real in the child). Debug builds and tests only: a release build
     /// never reads it, so nothing outside the code can loosen the sandbox.
     #[cfg(debug_assertions)]
     fn simulated() -> Option<Support> {
@@ -461,6 +850,13 @@ mod linux {
             "no-landlock" => Some(Support::Unavailable(Unavailable::NoLandlock)),
             "landlock-off" => Some(Support::Unavailable(Unavailable::LandlockOff)),
             "no-seccomp" => Some(Support::Unavailable(Unavailable::NoSeccomp)),
+            "no-netns" => Some(Support::Sandbox {
+                abi: real.max(1),
+                gaps: Gaps {
+                    hosts: true,
+                    ..Gaps::of_abi(real.max(1))
+                },
+            }),
             // Never above what the kernel has: that would claim rules it
             // can't hold.
             other => {
@@ -508,6 +904,10 @@ mod linux {
         pub devices: Vec<PathBuf>,
         /// TCP and UDP sockets. Never unix ones.
         pub network: bool,
+        /// A plugin's host list: it runs in a network namespace of its own
+        /// whose one way out is rox's proxy, which holds it to these. Empty
+        /// for every other package.
+        pub hosts: Vec<crate::hosts::Target>,
         /// The cache folder, which [`Profile::environment`] points the
         /// renderer's caches, temp files and home at.
         pub cache: PathBuf,
@@ -768,6 +1168,7 @@ mod linux {
                 write: vec![cache.to_path_buf()],
                 devices,
                 network,
+                hosts: Vec::new(),
                 cache: cache.to_path_buf(),
             }
         }
@@ -805,8 +1206,22 @@ mod linux {
                 write: vec![home.to_path_buf(), data.to_path_buf()],
                 devices: paths(NULL_DEVICES),
                 network,
+                hosts: Vec::new(),
                 cache: home.to_path_buf(),
             }
+        }
+
+        /// This plugin's profile, reaching `hosts` and nothing else through
+        /// rox's proxy: the internet families for its own namespace, the
+        /// name and certificate files TLS reads, and every proxy variable
+        /// naming the proxy.
+        pub fn through_proxy(mut self, hosts: Vec<crate::hosts::Target>) -> Profile {
+            if !self.network {
+                self.read.extend(NETWORK_READ.iter().map(PathBuf::from));
+            }
+            self.network = true;
+            self.hosts = hosts;
+            self
         }
 
         /// Points what a renderer writes at its cache folder: home, the
@@ -848,6 +1263,28 @@ mod linux {
                 "TMP",
             ] {
                 command.env_remove(name);
+            }
+
+            // Every client that reads a proxy variable goes to rox's, the
+            // one way out of its namespace. A bypass list would only name
+            // hosts that can't be reached from there.
+            if !self.hosts.is_empty() {
+                let url = crate::proxy::url();
+                for name in [
+                    "HTTPS_PROXY",
+                    "https_proxy",
+                    "HTTP_PROXY",
+                    "http_proxy",
+                    "ALL_PROXY",
+                    "all_proxy",
+                    "ROX_PROXY",
+                ] {
+                    command.env(name, &url);
+                }
+                command
+                    .env("NODE_USE_ENV_PROXY", "1")
+                    .env_remove("NO_PROXY")
+                    .env_remove("no_proxy");
             }
 
             Ok(())
@@ -960,6 +1397,9 @@ mod linux {
         filter: Vec<libc::sock_filter>,
         report: OwnedFd,
         report_write: OwnedFd,
+        /// For a host list: the channel the child sends its proxy listener
+        /// back on, rox's end and the child's, and the maps it writes.
+        private: Option<(OwnedFd, OwnedFd, IdMaps)>,
         /// What it granted, for the log.
         pub granted: Vec<String>,
         abi: u32,
@@ -972,9 +1412,11 @@ mod linux {
         let fs = handled_fs(abi);
         // Network is denied by default and allowed by no rule. A renderer
         // granted it gets TCP unhandled; the filter still keeps it off unix
-        // sockets.
-        let net = match (abi >= 4, profile.network) {
-            (true, false) => NET_BIND_TCP | NET_CONNECT_TCP,
+        // sockets. A plugin with a host list connects to the proxy's port
+        // and no other, which in its own namespace is the proxy alone.
+        let proxied = !profile.hosts.is_empty();
+        let net = match (abi >= 4, profile.network, proxied) {
+            (true, false, _) | (true, true, true) => NET_BIND_TCP | NET_CONNECT_TCP,
             _ => 0,
         };
         let scoped = match abi >= 6 {
@@ -1023,6 +1465,54 @@ mod linux {
             }
         }
 
+        if proxied && net != 0 {
+            let rule = NetPort {
+                allowed_access: NET_CONNECT_TCP,
+                port: u64::from(crate::proxy::PORT),
+            };
+            // SAFETY: `rule` is a live struct of the kernel's layout, and the
+            // ruleset fd is open.
+            let added = unsafe {
+                libc::syscall(
+                    libc::SYS_landlock_add_rule,
+                    ruleset.as_raw_fd(),
+                    RULE_NET_PORT,
+                    &rule as *const NetPort,
+                    0u32,
+                )
+            };
+            if added < 0 {
+                return Err(format!(
+                    "landlock port rule: {}",
+                    io::Error::last_os_error()
+                ));
+            }
+            granted.push(format!("Connect 127.0.0.1:{}", crate::proxy::PORT));
+        }
+
+        let private = match proxied {
+            true => {
+                let mut ends = [0 as RawFd; 2];
+                // SAFETY: socketpair writes two fresh fds into the array.
+                let made = unsafe {
+                    libc::socketpair(
+                        libc::AF_UNIX,
+                        libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC,
+                        0,
+                        ends.as_mut_ptr(),
+                    )
+                };
+                if made != 0 {
+                    return Err(format!("proxy channel: {}", io::Error::last_os_error()));
+                }
+                // SAFETY: both just made, owned nowhere else.
+                let (ours, theirs) =
+                    unsafe { (OwnedFd::from_raw_fd(ends[0]), OwnedFd::from_raw_fd(ends[1])) };
+                Some((ours, above_fd(theirs, above)?, IdMaps::new()))
+            }
+            false => None,
+        };
+
         let mut ends = [0 as RawFd; 2];
         // SAFETY: pipe2 writes two fresh fds into the array it's handed.
         if unsafe { libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } != 0 {
@@ -1038,6 +1528,7 @@ mod linux {
             filter: socket_filter(profile.network),
             report: read,
             report_write,
+            private,
             granted,
             abi,
         })
@@ -1117,6 +1608,7 @@ mod linux {
     const STEP_NO_NEW_PRIVS: u32 = 1;
     const STEP_SECCOMP: u32 = 2;
     const STEP_LANDLOCK: u32 = 3;
+    const STEP_NETWORK: u32 = 4;
 
     impl Prepared {
         /// Sets `command` up to confine its child before exec. Register it
@@ -1125,6 +1617,15 @@ mod linux {
         pub fn install(&self, command: &mut Command) {
             let filter = self.filter.clone();
             let report = self.report_write.as_raw_fd();
+            let private = self.private.as_ref().map(|(_, theirs, maps)| {
+                (
+                    theirs.as_raw_fd(),
+                    IdMaps {
+                        uid: maps.uid.clone(),
+                        gid: maps.gid.clone(),
+                    },
+                )
+            });
             // The simulated failure hands restrict_self a closed fd, so the
             // real failure path runs in the child.
             let ruleset = match simulate_apply_failure() {
@@ -1133,10 +1634,11 @@ mod linux {
             };
 
             // SAFETY: the closure runs in the forked child before exec and
-            // only makes async-signal-safe raw syscalls: prctl, seccomp,
-            // landlock_restrict_self and write. It reads `filter`, `report`
-            // and `ruleset`, all made before the fork, and allocates
-            // nothing: an io::Error from an errno is a plain value.
+            // only makes async-signal-safe raw syscalls: the namespace and
+            // socket calls for a host list, prctl, seccomp,
+            // landlock_restrict_self and write. It reads `filter`, `report`,
+            // `ruleset` and `private`, all made before the fork, and
+            // allocates nothing: an io::Error from an errno is a plain value.
             unsafe {
                 command.pre_exec(move || {
                     let failed = |step: u32| {
@@ -1147,6 +1649,20 @@ mod linux {
                         libc::write(report, note.as_ptr().cast(), note.len());
                         Err(io::Error::from_raw_os_error(errno))
                     };
+
+                    // First, while nothing restricts it: the namespace the
+                    // proxy is its only way out of, and the listener rox
+                    // serves the proxy on, sent back before exec.
+                    if let Some((channel, maps)) = &private {
+                        let Ok(listener) = enter_private_network(maps) else {
+                            return failed(STEP_NETWORK);
+                        };
+                        let sent = send_fd(*channel, listener);
+                        libc::close(listener);
+                        if !sent {
+                            return failed(STEP_NETWORK);
+                        }
+                    }
 
                     // Unprivileged seccomp and Landlock both need it, and it
                     // keeps a setuid program from running with more.
@@ -1200,6 +1716,7 @@ mod linux {
                 STEP_NO_NEW_PRIVS => "no_new_privs",
                 STEP_SECCOMP => "the seccomp filter",
                 STEP_LANDLOCK => "Landlock",
+                STEP_NETWORK => "the plugin's network namespace",
                 _ => "the sandbox",
             };
 
@@ -1211,6 +1728,19 @@ mod linux {
 
         pub fn abi(&self) -> u32 {
             self.abi
+        }
+
+        /// After the spawn: the socket the child listens on for the proxy
+        /// in its own namespace. None without a host list.
+        pub fn listener(&self) -> Option<OwnedFd> {
+            receive_fd(&self.private.as_ref()?.0)
+        }
+
+        /// Whether the failure [`failure`](Self::failure) read was the
+        /// network namespace's alone, which leaves every other sandbox
+        /// standing.
+        pub fn failed_network(why: &str) -> bool {
+            why.starts_with("the plugin's network namespace")
         }
     }
 
@@ -1317,6 +1847,7 @@ mod tests {
     fn folders_come_known_once_and_in_order() {
         let access = Access {
             network: false,
+            hosts: None,
             read: vec![
                 "videos".into(),
                 "library".into(),
@@ -1343,6 +1874,7 @@ mod tests {
         };
         let asks = Access {
             network: true,
+            hosts: None,
             read: vec!["pictures".into(), "library".into()],
         };
 
@@ -1438,6 +1970,97 @@ mod tests {
         assert_eq!(grant(&data.join("..")), None, "around the data folder");
         assert_eq!(grant(&data), None);
         assert_eq!(grant(&root.join("missing")), None, "not there");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_plugins_key_names_its_hosts_and_picked_fields_and_a_renderers_never_does() {
+        let full = Support::Sandbox {
+            abi: 7,
+            gaps: Gaps::of_abi(7),
+        };
+        let no_namespace = Support::Sandbox {
+            abi: 7,
+            gaps: Gaps {
+                hosts: true,
+                ..Gaps::of_abi(7)
+            },
+        };
+        let listed = Access {
+            network: false,
+            hosts: Some(vec!["api.example.org".into(), "*.cdn.example.org".into()]),
+            read: vec!["config:folder".into(), "music".into()],
+        };
+
+        assert_eq!(
+            Tier::of(false, &listed, &full, Vec::new).key(),
+            "sandboxed hosts:api.example.org,*.cdn.example.org read:music pick:folder"
+        );
+        assert_eq!(
+            Tier::of(false, &listed, &no_namespace, Vec::new).key(),
+            "sandboxed hosts:api.example.org,*.cdn.example.org read:music pick:folder gap:hosts"
+        );
+
+        // The namespace's gap is one plugin's: a tier without a list never
+        // carries it, so a renderer's key is what it was.
+        let renderer = Access {
+            network: true,
+            hosts: None,
+            read: vec!["pictures".into()],
+        };
+        assert_eq!(
+            Tier::of(false, &renderer, &no_namespace, Vec::new).key(),
+            "sandboxed network read:pictures"
+        );
+    }
+
+    #[test]
+    fn a_picked_folder_is_granted_unless_a_step_to_it_leads_into_roxs_data() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!("rox-sandbox-picked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = |rel: &str| {
+            let path = root.join(rel);
+            std::fs::create_dir_all(&path).unwrap();
+            path
+        };
+
+        let home = dir("home");
+        let data = dir("home/.local/share/rox");
+        let own = dir("home/.local/share/rox/plugin-data/lyrics");
+        let lyrics = dir("home/lyrics");
+        let secrets = dir("home/.ssh");
+        // The plugin's own folder holds a link it made to the user's secrets,
+        // and the user once linked a folder of theirs into it.
+        symlink(&secrets, own.join("lrc")).unwrap();
+        symlink(&own, home.join("from-plugin")).unwrap();
+
+        let (home, data) = (home.canonicalize().unwrap(), data.canonicalize().unwrap());
+        let chosen = |path: &Path| chosen_folder(&path.to_string_lossy(), Some(&home), Some(&data));
+
+        assert_eq!(chosen(&lyrics), Ok(lyrics.canonicalize().unwrap()));
+        assert_eq!(
+            chosen_folder("", Some(&home), Some(&data)),
+            Err(NotGranted::Unset)
+        );
+        assert_eq!(
+            chosen_folder("lyrics", Some(&home), Some(&data)),
+            Err(NotGranted::NotAbsolute)
+        );
+        assert_eq!(chosen(&root.join("nowhere")), Err(NotGranted::NotAFolder));
+        assert_eq!(chosen(&home), Err(NotGranted::TooWide));
+        assert_eq!(
+            chosen(&own.join("lrc")),
+            Err(NotGranted::TooWide),
+            "through the plugin's link"
+        );
+        assert_eq!(
+            chosen(&home.join("from-plugin/lrc")),
+            Err(NotGranted::TooWide),
+            "through the plugin's folder by another name"
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }

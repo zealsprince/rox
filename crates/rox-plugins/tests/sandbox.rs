@@ -744,3 +744,337 @@ fn a_sandboxed_host_runs_the_tones_example() {
 
     host.stop("test over");
 }
+
+// ── A plugin's host list (ADR 39, amended 2026-11-28) ──
+
+/// The internet as a test stands it in: names to addresses that look
+/// public, every one of them dialled to a server on this machine, so
+/// nothing leaves it.
+struct Stand {
+    names: HashMap<String, Vec<std::net::IpAddr>>,
+    server: std::net::SocketAddr,
+}
+
+impl rox_plugins::proxy::Net for Stand {
+    fn resolve(&self, host: &str, _port: u16) -> std::io::Result<Vec<std::net::IpAddr>> {
+        self.names
+            .get(host)
+            .cloned()
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "unknown name"))
+    }
+
+    fn connect(
+        &self,
+        _to: std::net::SocketAddr,
+        timeout: Duration,
+    ) -> std::io::Result<std::net::TcpStream> {
+        std::net::TcpStream::connect_timeout(&self.server, timeout)
+    }
+}
+
+/// A server that answers every request "served", standing in for each
+/// public address.
+fn served() -> std::net::SocketAddr {
+    use std::io::Write;
+
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = server.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for mut stream in server.incoming().flatten() {
+            let mut got = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => got.extend_from_slice(&buf[..n]),
+                }
+            }
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nserved",
+            );
+        }
+    });
+    at
+}
+
+fn stand() -> Stand {
+    let public = |text: &str| vec![text.parse().unwrap()];
+    Stand {
+        names: [
+            ("api.example.org", public("93.184.0.10")),
+            ("n1.cdn.example.org", public("93.184.0.11")),
+            ("radio.example.net", public("93.184.0.12")),
+            ("elsewhere.example.net", public("93.184.0.13")),
+            ("sneaky.example.org", public("192.168.77.7")),
+        ]
+        .into_iter()
+        .map(|(name, ips)| (name.to_string(), ips))
+        .collect(),
+        server: served(),
+    }
+}
+
+fn listed() -> Vec<rox_plugins::hosts::Target> {
+    let list: Vec<String> = [
+        "api.example.org",
+        "*.cdn.example.org",
+        "sneaky.example.org",
+        "http://radio.example.net:8000",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    rox_plugins::hosts::parse_all(&list).unwrap()
+}
+
+/// The probe confined with a host list, its proxy served on the socket its
+/// namespace listens on. Each try comes back by name, with the refusals,
+/// and the probe's network namespace as read while it waited.
+fn host_list_probe(scene: &Scene) -> (HashMap<String, String>, Vec<String>, PathBuf) {
+    use std::io::{BufRead, BufReader};
+    use std::sync::Arc;
+
+    let (home, data) = scene.plugin_folders();
+    let targets_at = scene.package.join("targets.json");
+    let mut targets: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&targets_at).unwrap()).unwrap();
+    targets["plugin_data"] = json!(data);
+    targets["hold"] = json!(true);
+    targets["proxy"] = json!({
+        "declared": "api.example.org",
+        "wildcard": "n1.cdn.example.org",
+        "plain_url": "http://radio.example.net:8000/live",
+        "undeclared": "elsewhere.example.net",
+        "private": "sneaky.example.org",
+        "public_ip": "93.184.0.10",
+    });
+    std::fs::write(&targets_at, targets.to_string()).unwrap();
+
+    let manifest = manifest::load(&scene.package).unwrap();
+    let mut command = manifest::entry_for(&manifest, &scene.package).unwrap();
+    command.env("PROBE_OUT", "stdout");
+    let interpreter = scene.install(Path::new(command.get_program()));
+    let profile = Profile::plugin(&scene.package, &interpreter, &home, &data, &[], false)
+        .through_proxy(listed());
+
+    let (mut process, pipes) = process::spawn_confined(
+        "plugin",
+        "sandbox-probe",
+        command,
+        &scene.package,
+        Extra::None,
+        &profile,
+        abi(),
+    )
+    .unwrap();
+
+    let refusals = Arc::new(rox_plugins::hosts::Refusals::default());
+    let proxy = rox_plugins::proxy::Proxy::serve(
+        "plugin sandbox-probe",
+        process
+            .take_listener()
+            .expect("a host list's child listens"),
+        profile.hosts.clone(),
+        Arc::new(stand()),
+        refusals.clone(),
+    )
+    .unwrap();
+
+    let mut out = String::new();
+    let mut lines = BufReader::new(pipes.stdout);
+    let mut line = String::new();
+    while lines.read_line(&mut line).unwrap_or(0) > 0 {
+        out.push_str(&line);
+        if line.starts_with("probe done") {
+            break;
+        }
+        line.clear();
+    }
+
+    let namespace = std::fs::read_link(format!("/proc/{}/ns/net", process.pid())).unwrap();
+    drop(pipes.stdin);
+    process.wait_for(Duration::from_secs(10));
+    drop(proxy);
+
+    eprintln!("{out}");
+    assert!(
+        out.contains("probe done"),
+        "the probe ran to its end:\n{out}"
+    );
+
+    let seen = out
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.splitn(4, ' ');
+            (words.next()? == "probe").then_some(())?;
+            Some((words.next()?.to_string(), words.next()?.to_string()))
+        })
+        .collect();
+    let refused = refusals.list().into_iter().map(|r| r.target).collect();
+
+    (seen, refused, namespace)
+}
+
+/// A plugin with a host list reaches those hosts through rox's proxy, with
+/// the standard library's own clients, and nothing else: an unlisted host,
+/// another port and a listed name that resolves to the user's own network
+/// are refused there, and a socket of its own reaches nothing, in the
+/// kernel.
+#[test]
+fn a_host_list_reaches_its_hosts_through_the_proxy_and_nothing_else() {
+    if !runnable() {
+        return;
+    }
+    if matches!(sandbox::support(), Support::Sandbox { gaps, .. } if gaps.hosts) {
+        eprintln!("skipping the host list probe: no network namespace for a plugin here");
+        return;
+    }
+
+    let scene = Scene::new("plugin-hosts");
+    let (seen, refused, namespace) = host_list_probe(&scene);
+
+    assert_words(
+        &seen,
+        "reached",
+        &[
+            "proxy-env",
+            "proxy-declared",
+            "proxy-wildcard",
+            "proxy-tunnel-client",
+            "proxy-plain",
+        ],
+    );
+    assert_words(
+        &seen,
+        "blocked",
+        &[
+            "proxy-undeclared",
+            "proxy-other-port",
+            "proxy-private",
+            "direct-public",
+            "direct-dns",
+            "direct-loopback",
+            "tcp-localhost",
+        ],
+    );
+    assert_words(&seen, "reached", PLUGIN_REACHED);
+
+    // A datagram is let out of its socket into the plugin's own loopback,
+    // where nothing listens. None reaches this machine's.
+    scene._udp.set_nonblocking(true).unwrap();
+    let mut buf = [0u8; 16];
+    assert!(
+        scene._udp.recv(&mut buf).is_err(),
+        "a datagram reached loopback outside the plugin's namespace"
+    );
+    assert_words(&seen, "blocked", ALWAYS_BLOCKED);
+
+    assert_eq!(
+        refused,
+        [
+            "elsewhere.example.net:443",
+            "api.example.org:8443",
+            "sneaky.example.org:443",
+        ]
+    );
+
+    // Its namespace is its own, so the proxy's port is nothing out here:
+    // another process can't use the plugin's allowance.
+    let ours = std::fs::read_link("/proc/self/ns/net").unwrap();
+    assert_ne!(
+        namespace, ours,
+        "the probe ran in a network namespace of its own"
+    );
+    let outside = std::net::TcpStream::connect(("127.0.0.1", rox_plugins::proxy::PORT));
+    assert!(
+        outside.is_err(),
+        "the proxy's port answered outside the plugin's namespace"
+    );
+}
+
+/// The host's proxy goes with the plugin: once the process is killed, no
+/// thread of its proxy is left.
+#[test]
+fn a_plugins_proxy_goes_when_the_plugin_does() {
+    use rox_plugins::{Host, HostConfig};
+    use std::sync::Arc;
+
+    if !runnable() {
+        return;
+    }
+    if matches!(sandbox::support(), Support::Sandbox { gaps, .. } if gaps.hosts) {
+        return;
+    }
+
+    let scene = Scene::new("plugin-hosts-life");
+    let (home, data) = scene.plugin_folders();
+    let plugin = scene.root.join("data/plugins/hp");
+    std::fs::create_dir_all(&plugin).unwrap();
+    std::fs::write(
+        plugin.join("plugin.json"),
+        json!({
+            "id": "hp", "name": "HP", "version": "1", "api": 1,
+            "entry": { "script": { "path": "hp.py", "interpreter": "python3" } },
+            "capabilities": { "source": { "label": "HP" }, "sandbox": { "network": ["api.example.org"] } }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        plugin.join("hp.py"),
+        "import json, sys\n\
+         for line in sys.stdin:\n\
+         \x20   req = json.loads(line)\n\
+         \x20   out = {'name': 'HP', 'version': '1', 'api': 1} if req['method'] == 'hello' else None\n\
+         \x20   print(json.dumps({'jsonrpc': '2.0', 'id': req['id'], 'result': out}), flush=True)\n",
+    )
+    .unwrap();
+
+    let manifest = manifest::load(&plugin).unwrap();
+    let command = manifest::entry_for(&manifest, &plugin).unwrap();
+    let interpreter = scene.install(Path::new(command.get_program()));
+    let profile =
+        Profile::plugin(&plugin, &interpreter, &home, &data, &[], false).through_proxy(listed());
+
+    let mut config = HostConfig::new(plugin.clone(), manifest, json!({}), data.clone());
+    config.confine = Some((profile, abi()));
+    config.net = Arc::new(stand());
+    let host = Host::new(config);
+    host.ensure().unwrap();
+
+    let proxy_threads = || {
+        std::fs::read_dir("/proc/self/task")
+            .unwrap()
+            .flatten()
+            .filter(|task| {
+                std::fs::read_to_string(task.path().join("comm"))
+                    .is_ok_and(|name| name.starts_with("plugin hp-"))
+            })
+            .count()
+    };
+    assert!(proxy_threads() > 0, "the proxy runs while the plugin does");
+
+    let pid = host.pid().unwrap();
+    // SAFETY: a signal to the plugin this test started.
+    unsafe { libc_kill(pid as i32) };
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while proxy_threads() > 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(proxy_threads(), 0, "the proxy outlived its plugin");
+
+    host.stop("test over");
+}
+
+unsafe extern "C" {
+    fn kill(pid: i32, sig: i32) -> i32;
+}
+
+/// SIGKILL, without the libc crate the test target doesn't depend on.
+unsafe fn libc_kill(pid: i32) {
+    // SAFETY: the caller's.
+    unsafe {
+        kill(pid, 9);
+    }
+}

@@ -34,6 +34,10 @@ use rox_plugins::sandbox::{Folder, Tier, Unavailable};
 use rox_plugins::shown::{DESCRIPTION_MAX, NAME_MAX, VERSION_MAX, plain};
 use rox_services::plugins::{self as host, Change, Grant, Since};
 
+/// How wide the card asks to be on every host. A host caps it at its own
+/// window, so a small window gets a narrower card.
+pub(crate) const WIDTH: f32 = 560.;
+
 /// Past this many characters, or this many lines, the description folds to
 /// [`DESCRIPTION_LINES`] behind More.
 const DESCRIPTION_FOLD: usize = 160;

@@ -3097,7 +3097,11 @@ pub(crate) fn object_dialog(
                 cx.listener(|this, _, window, cx| this.confirm_enable(window, cx)),
             );
 
-            (card.body(), vec![cancel, switch_on], 380.)
+            (
+                card.body(),
+                vec![cancel, switch_on],
+                crate::enable_card::WIDTH,
+            )
         }
     };
 

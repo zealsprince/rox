@@ -1165,7 +1165,9 @@ impl SettingsWindow {
         let split = self.splits_yes(self.pending.as_ref()?);
         let destructive = self.pending.as_ref()?.destructive();
         // The shader list and the hotkey line need the room.
-        let width = if split || screen.is_some() || plugin.is_some() {
+        let width = if plugin.is_some() {
+            crate::enable_card::WIDTH
+        } else if split || screen.is_some() {
             380.
         } else {
             320.

@@ -32,7 +32,6 @@ use rox_net::sources::catalog::{Index, Kind, Record, Summary, is_slug};
 use rox_panel_api::panel;
 use rox_panel_api::toast::Toast;
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
-use rox_services::plugins as host;
 
 use crate::catalog;
 use crate::startup::updates::CURRENT;
@@ -111,6 +110,29 @@ pub(crate) fn refreshed(cx: &mut App) {
     });
 }
 
+/// The catalog address moved: an open window drops what it showed, which
+/// was another catalog's, and fetches the new one's index.
+pub(crate) fn origin_moved(cx: &mut App) {
+    let Some(open) = cx.try_global::<OpenCatalog>() else {
+        return;
+    };
+    let (handle, view) = (open.window, open.view.clone());
+
+    let _ = handle.update(cx, |_, window, cx| {
+        if let Some(view) = view.upgrade() {
+            view.update(cx, |this, cx| this.start_over(window, cx));
+        }
+    });
+}
+
+/// Opens the window on package `id`, as an install link does, for a line
+/// that names something a look needs.
+pub(crate) fn open_package(id: &str, cx: &mut App) {
+    if is_slug(id) {
+        open_on(Some(id.to_string()), false, cx);
+    }
+}
+
 /// The link handler. Any web page can make one of these, so a link only
 /// ever opens this window and selects a package rox's own index names. It
 /// starts no download, installs nothing and switches nothing on.
@@ -186,6 +208,7 @@ fn open_now(select: Option<String>, updates: bool, cx: &mut App) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tab {
     Workspaces,
+    Renderers,
     Plugins,
     Objects,
     Updates,
@@ -195,6 +218,7 @@ impl Tab {
     fn of(kind: Kind) -> Option<Tab> {
         match kind {
             Kind::Workspace => Some(Tab::Workspaces),
+            Kind::Renderer => Some(Tab::Renderers),
             Kind::Plugin => Some(Tab::Plugins),
             Kind::Object => Some(Tab::Objects),
             Kind::Unknown => None,
@@ -204,6 +228,7 @@ impl Tab {
     fn label(self) -> SharedString {
         match self {
             Tab::Workspaces => rox_i18n::t!("catalog-tab-workspaces"),
+            Tab::Renderers => rox_i18n::t!("catalog-tab-renderers"),
             Tab::Plugins => rox_i18n::t!("catalog-tab-plugins"),
             Tab::Objects => rox_i18n::t!("catalog-tab-objects"),
             Tab::Updates => rox_i18n::t!("catalog-tab-updates"),
@@ -213,7 +238,7 @@ impl Tab {
 
 /// Updates only shows while there is one.
 fn tabs(updates: usize) -> Vec<Tab> {
-    let mut tabs = vec![Tab::Workspaces, Tab::Plugins, Tab::Objects];
+    let mut tabs = vec![Tab::Workspaces, Tab::Renderers, Tab::Plugins, Tab::Objects];
     if updates > 0 {
         tabs.push(Tab::Updates);
     }
@@ -313,6 +338,46 @@ struct Listing {
     updates: HashSet<String>,
     /// Updates whose Update asks Replace or Keep Both.
     asking: HashSet<String>,
+    /// Plugins and renderers whose package file a user installed by hand is
+    /// the very file the index lists, by id and by hash.
+    from_file: HashSet<String>,
+}
+
+/// Whether the package the plugins folder holds under this entry's id is
+/// the file the index lists. Its size is checked before it's hashed, so a
+/// different package costs a stat. Blocking.
+fn from_a_file(entry: &Entry) -> bool {
+    use sha2::{Digest, Sha256};
+
+    if !matches!(entry.kind, Kind::Plugin | Kind::Renderer) {
+        return false;
+    }
+
+    let path = rox_core::settings::plugins_dir().join(format!(
+        "{}.{}",
+        entry.id,
+        rox_plugins::package::EXT
+    ));
+    let sized = std::fs::symlink_metadata(&path)
+        .is_ok_and(|meta| meta.is_file() && meta.len() == entry.bytes);
+    if !sized {
+        return false;
+    }
+
+    let Ok(mut file) = std::fs::File::open(&path) else {
+        return false;
+    };
+    let mut hasher = Sha256::new();
+    if std::io::copy(&mut file, &mut hasher).is_err() {
+        return false;
+    }
+
+    let hex: String = hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    hex == entry.sha256
 }
 
 /// Reads the record of installs, so it's for the background executor.
@@ -331,8 +396,14 @@ fn listing(index: Index) -> Listing {
 
     listing.installed = catalog::installed()
         .into_iter()
-        .filter(catalog::on_disk)
+        .filter(|record| catalog::from_here(record) && catalog::on_disk(record))
         .map(|installed| installed.id)
+        .collect();
+    listing.from_file = listing
+        .entries
+        .iter()
+        .filter(|entry| !listing.installed.contains(&entry.id) && from_a_file(entry))
+        .map(|entry| entry.id.clone())
         .collect();
     let updates = catalog::updates();
     listing.asking = catalog::asking(&updates);
@@ -452,6 +523,9 @@ fn why(problem: &catalog::Problem) -> SharedString {
             rox_i18n::t!("catalog-why-too-new", version = need.to_string())
         }
         Problem::Busy(_) => rox_i18n::t!("catalog-why-busy"),
+        Problem::Package(text) if text == rox_package::NOT_A_PACKAGE => {
+            rox_i18n::t!("catalog-why-not-a-package")
+        }
         Problem::Package(text) => rox_i18n::t!("catalog-why-not-package", detail = detail(text)),
         Problem::Interrupted(_) => rox_i18n::t!("catalog-why-interrupted"),
         Problem::Other(text) => detail(text).into(),
@@ -474,14 +548,16 @@ fn block(text: &str, max: usize, max_lines: usize) -> String {
 fn kind_icon(kind: Kind) -> &'static str {
     match kind {
         Kind::Workspace => icons::APP_WINDOW,
+        Kind::Renderer => icons::MONITOR_PLAY,
         Kind::Plugin => icons::PLUG,
         Kind::Object | Kind::Unknown => icons::LAYERS,
     }
 }
 
-fn kind_label(kind: Kind) -> SharedString {
+pub(crate) fn kind_label(kind: Kind) -> SharedString {
     match kind {
         Kind::Workspace => rox_i18n::t!("catalog-kind-workspace"),
+        Kind::Renderer => rox_i18n::t!("catalog-kind-renderer"),
         Kind::Plugin => rox_i18n::t!("catalog-kind-plugin"),
         Kind::Object | Kind::Unknown => rox_i18n::t!("catalog-kind-object"),
     }
@@ -540,6 +616,8 @@ struct CatalogWindow {
     outcome: Option<(String, Outcome)>,
     cancelled: Option<String>,
     polling: bool,
+    /// The host of the catalog shown when it isn't rox's own.
+    elsewhere: Option<String>,
     focus: FocusHandle,
     _find_events: Subscription,
     /// This window pumps its own frames, so the backdrop needs its own wake.
@@ -604,6 +682,7 @@ impl CatalogWindow {
             outcome: None,
             cancelled: None,
             polling: false,
+            elsewhere: catalog::elsewhere(),
             focus: cx.focus_handle(),
             _find_events,
             _art_changed,
@@ -710,11 +789,7 @@ impl CatalogWindow {
             self.updates_wanted = false;
         }
 
-        if !self.tabs().contains(&self.tab) {
-            self.tab = Tab::Workspaces;
-        }
-
-        self.refilter(cx);
+        self.keep_tab(cx);
         self.settle_link(settled, window, cx);
     }
 
@@ -743,6 +818,20 @@ impl CatalogWindow {
             .ok();
         })
         .detach();
+    }
+
+    fn start_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.listing = None;
+        self.fresh = false;
+        self.selected = None;
+        self.cards.clear();
+        self.previews.clear();
+        self.queue.clear();
+        self.outcome = None;
+        self.elsewhere = catalog::elsewhere();
+        self.refilter(cx);
+        self.load_saved(window, cx);
+        self.refresh(window, cx);
     }
 
     fn want_updates(&mut self, cx: &mut Context<Self>) {
@@ -850,6 +939,16 @@ impl CatalogWindow {
         }
 
         self.refilter(cx);
+    }
+
+    /// Back to Workspaces when the tab shown went away, as Updates does once
+    /// the last one installs, through [`pick_tab`](Self::pick_tab) so a card
+    /// from the old tab doesn't stay open under the new one.
+    fn keep_tab(&mut self, cx: &mut Context<Self>) {
+        match self.tabs().contains(&self.tab) {
+            true => self.refilter(cx),
+            false => self.pick_tab(Tab::Workspaces, cx),
+        }
     }
 
     fn entry(&self, id: &str) -> Option<&Entry> {
@@ -994,10 +1093,7 @@ impl CatalogWindow {
                             listing.updates.remove(&installed.id);
                             listing.installed.insert(installed.id);
                         }
-                        if !this.tabs().contains(&this.tab) {
-                            this.tab = Tab::Workspaces;
-                        }
-                        this.refilter(cx);
+                        this.keep_tab(cx);
 
                         if let Some(said) = settled(object_update, quiet) {
                             this.outcome = Some((id, said));
@@ -1015,9 +1111,14 @@ impl CatalogWindow {
                             catalog::Choice::Replace => {
                                 rox_i18n::t!("catalog-replace-failed", reason = reason)
                             }
-                            catalog::Choice::KeepBoth => {
-                                rox_i18n::t!("catalog-install-failed", reason = reason)
-                            }
+                            catalog::Choice::KeepBoth => match &this.elsewhere {
+                                Some(host) => rox_i18n::t!(
+                                    "catalog-install-failed-from",
+                                    host = host.as_str(),
+                                    reason = reason
+                                ),
+                                None => rox_i18n::t!("catalog-install-failed", reason = reason),
+                            },
                         };
                         this.outcome = Some((id, Outcome::Failed(said)));
                     }
@@ -1070,12 +1171,22 @@ impl CatalogWindow {
         div()
             .flex_none()
             .flex()
-            .items_center()
+            .flex_col()
             .gap(tokens::SPACE_XS)
             .p(tokens::SPACE_SM)
             .border_b_1()
             .border_color(palette::border())
-            .child(div().flex_1().min_w_0().child(Input::new(&self.find)))
+            .child(div().w_full().min_w_0().child(Input::new(&self.find)))
+            .children(self.elsewhere.as_ref().map(|host| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(tokens::SPACE_XS)
+                    .text_xs()
+                    .text_color(palette::text_muted())
+                    .child(Icon::default().path(icons::GLOBE).xsmall())
+                    .child(rox_i18n::t!("catalog-elsewhere", host = host.clone()))
+            }))
     }
 
     fn tab_row(&self, cx: &mut Context<Self>) -> Div {
@@ -1425,7 +1536,7 @@ impl CatalogWindow {
             _ => page,
         };
 
-        page = page.child(self.facts(entry, detail));
+        page = page.child(self.facts(entry, detail, cx));
 
         if let Some(detail) = detail.filter(|detail| !detail.notes.is_empty()) {
             page = page
@@ -1549,11 +1660,19 @@ impl CatalogWindow {
                                 .flex_none()
                                 .text_xs()
                                 .text_color(palette::text_muted())
-                                .child(rox_i18n::t!(
-                                    "catalog-downloading",
-                                    done = fmt_bytes(progress.done()),
-                                    total = fmt_bytes(progress.total())
-                                )),
+                                .child(match &self.elsewhere {
+                                    Some(host) => rox_i18n::t!(
+                                        "catalog-downloading-from",
+                                        done = fmt_bytes(progress.done()),
+                                        total = fmt_bytes(progress.total()),
+                                        host = host.as_str()
+                                    ),
+                                    None => rox_i18n::t!(
+                                        "catalog-downloading",
+                                        done = fmt_bytes(progress.done()),
+                                        total = fmt_bytes(progress.total())
+                                    ),
+                                }),
                         )
                         .child(
                             Button::new("catalog-cancel")
@@ -1644,6 +1763,17 @@ impl CatalogWindow {
                     ),
                 );
                 column = self.busy_line(column, running.as_ref().map(|(id, _)| id.as_str()));
+
+                let from_file =
+                    listing.is_some_and(|listing| listing.from_file.contains(&entry.id));
+                if from_file && !update {
+                    column = column.child(
+                        div()
+                            .text_xs()
+                            .text_color(palette::text_muted())
+                            .child(rox_i18n::t!("catalog-installed-from-file")),
+                    );
+                }
             }
         }
 
@@ -1683,7 +1813,62 @@ impl CatalogWindow {
         }
     }
 
-    fn facts(&self, entry: &Entry, detail: Option<&Detail>) -> Div {
+    /// One package an entry needs: what it is and whether it's ready here,
+    /// with Install when this catalog lists it, which runs the same install
+    /// as its own card's button, and Switch On when it's installed and off,
+    /// which raises its own enable card.
+    fn needed(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
+        let listed = self.entry(id).cloned();
+        let need = crate::needs::for_catalog(id, listed.as_ref().map(|entry| entry.kind));
+
+        let Some(need) = need else {
+            let name = match &listed {
+                Some(entry) => rox_i18n::t!(
+                    "need-ready",
+                    name = entry.name.clone(),
+                    kind = kind_label(entry.kind).to_string()
+                ),
+                None => rox_i18n::t!("need-ready-bare", id = id),
+            };
+            return div().child(name).into_any_element();
+        };
+
+        let button = match (&need.act, &listed) {
+            (Some(crate::needs::Act::Catalog(_)), Some(listed)) => {
+                let package = listed.id.clone();
+                Some(
+                    Button::new(SharedString::from(format!("catalog-need-{package}")))
+                        .icon(Icon::default().path(icons::DOWNLOAD))
+                        .label(rox_i18n::t!("catalog-install"))
+                        .xsmall()
+                        .outline()
+                        .disabled(catalog::running(cx).is_some())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.install(package.clone(), catalog::Choice::KeepBoth, cx)
+                        }))
+                        .into_any_element(),
+                )
+            }
+
+            // Not in this listing: the line says so, and the window it
+            // would open is this one.
+            (Some(crate::needs::Act::Catalog(_)), None) | (None, _) => None,
+
+            (Some(act), _) => Some(crate::needs::button(act, id)),
+        };
+
+        div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(tokens::SPACE_SM)
+            .child(div().child(need.words.clone()))
+            .children(button)
+            .into_any_element()
+    }
+
+    fn facts(&self, entry: &Entry, detail: Option<&Detail>, cx: &mut Context<Self>) -> Div {
         let text = |value: String| SharedString::from(value).into_any_element();
         let mut facts: Vec<(SharedString, AnyElement)> = Vec::new();
 
@@ -1701,20 +1886,23 @@ impl CatalogWindow {
             facts.push((rox_i18n::t!("catalog-tags"), text(entry.tags.join(", "))));
         }
 
-        // Read per draw, so a plugin installed meanwhile stops showing as missing.
+        // Read per draw, so a package installed or switched on meanwhile
+        // stops showing as needed.
         if !entry.requires.is_empty() {
-            let needs: Vec<String> = entry
+            let needs: Vec<AnyElement> = entry
                 .requires
                 .iter()
-                .map(|id| {
-                    if host::present(id) {
-                        id.clone()
-                    } else {
-                        rox_i18n::t!("catalog-needs-missing", id = id.clone()).to_string()
-                    }
-                })
+                .map(|id| self.needed(id, cx))
                 .collect();
-            facts.push((rox_i18n::t!("catalog-needs"), text(needs.join(", "))));
+            facts.push((
+                rox_i18n::t!("catalog-needs"),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .children(needs)
+                    .into_any_element(),
+            ));
         }
 
         if let Some(homepage) = detail.and_then(|d| d.homepage.clone()) {
@@ -1939,7 +2127,10 @@ mod tests {
     #[test]
     fn the_updates_tab_hides_when_there_are_none() {
         assert!(!tabs(0).contains(&Tab::Updates));
-        assert_eq!(tabs(0), vec![Tab::Workspaces, Tab::Plugins, Tab::Objects]);
+        assert_eq!(
+            tabs(0),
+            vec![Tab::Workspaces, Tab::Renderers, Tab::Plugins, Tab::Objects]
+        );
         assert_eq!(tabs(2).last(), Some(&Tab::Updates));
 
         let lamp = entry(&summary("lamp", "object", serde_json::json!({})));
@@ -2115,6 +2306,20 @@ mod tests {
 
         assert!(!selection_in_tab(&listing, None, Tab::Workspaces));
         assert!(!selection_in_tab(&listing, Some("gone"), Tab::Workspaces));
+    }
+
+    #[test]
+    fn a_renderer_lists_under_renderers_whatever_its_name() {
+        let bars = entry(&summary("bars", "renderer", serde_json::json!({})));
+        let none = HashSet::new();
+
+        assert!(in_tab(&bars, Tab::Renderers, &none));
+        assert!(!in_tab(&bars, Tab::Plugins, &none));
+        assert_eq!(Tab::of(Kind::Renderer), Some(Tab::Renderers));
+        assert_eq!(
+            kind_label(Kind::Renderer),
+            rox_i18n::t!("catalog-kind-renderer")
+        );
     }
 
     #[test]

@@ -2,9 +2,126 @@
 //! updates, layout, window residency and the mini pin, the data folder and the
 //! control socket.
 
+use rox_net::sources::catalog::Origin;
+
 use super::*;
 
+/// The Catalog's address field (ADR 36, amended). The one place the
+/// address is set: an edit is checked as it's typed and saved when it ends,
+/// and only an address [`Origin::user`] reads, or an empty one for rox's
+/// own, is ever saved.
+pub(super) struct CatalogAddress {
+    pub(super) input: Entity<InputState>,
+    /// The text as typed doesn't read as an address.
+    refused: bool,
+    _change: Subscription,
+}
+
+impl CatalogAddress {
+    pub(super) fn new(
+        value: &str,
+        window: &mut Window,
+        cx: &mut Context<SettingsWindow>,
+    ) -> CatalogAddress {
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::catalog::ORIGIN)
+                .default_value(value.to_string())
+        });
+
+        let _change = cx.subscribe_in(
+            &input,
+            window,
+            |this: &mut SettingsWindow, input, event: &InputEvent, _, cx| match event {
+                InputEvent::Change => {
+                    let text = input.read(cx).value().to_string();
+                    this.catalog_address.refused = !address_reads(&text);
+                    cx.notify();
+                }
+
+                InputEvent::Blur | InputEvent::PressEnter { .. } => {
+                    this.commit_catalog_address(cx);
+                    cx.notify();
+                }
+
+                _ => {}
+            },
+        );
+
+        CatalogAddress {
+            input,
+            refused: !address_reads(value),
+            _change,
+        }
+    }
+}
+
+/// Empty is rox's own catalog.
+fn address_reads(text: &str) -> bool {
+    text.trim().is_empty() || Origin::user(text).is_ok()
+}
+
 impl SettingsWindow {
+    /// Saves an address that reads, normalized, and moves the catalog to it.
+    /// Nothing installed is touched: the record keeps where each came from.
+    pub(super) fn commit_catalog_address(&mut self, cx: &mut App) {
+        let text = self
+            .catalog_address
+            .input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
+        if !address_reads(&text) {
+            return;
+        }
+
+        let saved = match text.is_empty() {
+            true => String::new(),
+            false => Origin::user(&text)
+                .map(|origin| origin.as_str().to_string())
+                .unwrap_or_default(),
+        };
+        if Settings::load().catalog_origin == saved {
+            return;
+        }
+
+        log::info!(
+            "catalog: address set to {}",
+            match saved.is_empty() {
+                true => "rox's own",
+                false => saved.as_str(),
+            }
+        );
+        crate::catalog::set_address(&saved);
+        Settings::update({
+            let saved = saved.clone();
+            move |s| s.catalog_origin = saved
+        });
+        crate::catalog::moved(cx);
+    }
+
+    fn catalog_address_field(&self) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap(tokens::SPACE_XS)
+            .child(Input::new(&self.catalog_address.input).w(px(280.)))
+            .when(self.catalog_address.refused, |d| {
+                // Wider than the field, so the example address in it stays
+                // on one line.
+                d.child(
+                    div()
+                        .max_w(px(440.))
+                        .text_xs()
+                        .text_color(palette::tone_bad())
+                        .child(rox_i18n::t!("settings-application-catalog-address-refused")),
+                )
+            })
+            .into_any_element()
+    }
+
     /// Reads the static, so it matches the Window menu toggle.
     fn set_quit_to_tray(&mut self, on: bool, cx: &mut Context<Self>) {
         settings::set_quit_to_tray(on, cx);
@@ -170,6 +287,26 @@ impl SettingsWindow {
                             )
                         })
                     })
+                },
+            ))
+            .section(Section::new(
+                q,
+                icons::DOWNLOAD,
+                rox_i18n::t!("settings-application-section-catalog"),
+                None,
+                |rows| {
+                    rows.keyed(
+                        "settings-application-catalog-address",
+                        &[
+                            "catalog",
+                            "catalogue",
+                            "address",
+                            "origin",
+                            "host",
+                            "server",
+                        ],
+                        self.catalog_address_field(),
+                    )
                 },
             ))
             .section(Section::new(

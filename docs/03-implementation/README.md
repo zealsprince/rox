@@ -40,3 +40,6 @@ speculated ahead of the code. The set, one per domain:
   mapping byte for byte, the counter a renderer writes, the lines in both directions, the
   GPU texture a renderer can import on Linux, the limits that stop one, and the two
   examples
+- [12-catalog.md](12-catalog.md) - the index and its kinds, what's kept per catalog and
+  the record of installs, how a look's required packages are named and offered, and the
+  address of another catalog

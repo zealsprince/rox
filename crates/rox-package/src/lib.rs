@@ -143,12 +143,17 @@ pub fn pack(archive: &Path, files: &[(String, PathBuf)]) -> Result<(), String> {
     result
 }
 
+/// What reading a file that isn't a zip archive at all answers. It names no
+/// path and no zip term: a person sees it, and the file's name is already
+/// in the title over it.
+pub const NOT_A_PACKAGE: &str = "it isn't a package rox can read";
+
 fn open(archive: &Path) -> Result<(ZipArchive<BufReader<File>>, u64), String> {
     let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", archive.display());
 
     let file = File::open(archive).map_err(|e| fail(&e))?;
     let size = file.metadata().map_err(|e| fail(&e))?.len();
-    let zip = ZipArchive::new(BufReader::new(file)).map_err(|e| fail(&e))?;
+    let zip = ZipArchive::new(BufReader::new(file)).map_err(|_| NOT_A_PACKAGE.to_string())?;
 
     Ok((zip, size))
 }
@@ -466,6 +471,16 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn a_file_that_isnt_an_archive_says_so_without_its_path() {
+        let scratch = Scratch::new("not-zip");
+        let file = scratch.write("download-3.roxp", b"<html>not a package</html>");
+
+        let refused = list(&file, &roomy()).unwrap_err();
+        assert_eq!(refused, NOT_A_PACKAGE);
+        assert!(!refused.contains("download-3"), "{refused}");
     }
 
     fn roomy() -> Limits {

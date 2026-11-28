@@ -471,6 +471,7 @@ struct SettingsWindow {
     /// Cleared by an edit to the path or the program folders.
     ffmpeg_test: Option<Result<String, String>>,
     program_folders: plugins_page::ProgramFolders,
+    catalog_address: application_page::CatalogAddress,
     /// CJK text this machine's fonts can only draw through the slow fallback
     /// (see [`crate::cjk_fonts`]). Checked once at open, off the UI thread.
     cjk_fonts_missing: bool,
@@ -977,6 +978,8 @@ impl SettingsWindow {
         });
         let program_folders =
             plugins_page::ProgramFolders::new(&settings.program_folders, window, cx);
+        let catalog_address =
+            application_page::CatalogAddress::new(&settings.catalog_origin, window, cx);
         // Plus a reload, so the card on someone else's screen follows the
         // typing.
         let discord_first_line = cx.new(|cx| {
@@ -1225,6 +1228,7 @@ impl SettingsWindow {
             ffmpeg_path,
             ffmpeg_test: None,
             program_folders,
+            catalog_address,
             cjk_fonts_missing: false,
             threshold_scrub: ScrubState::default(),
             storage: None,
@@ -1357,6 +1361,7 @@ impl SettingsWindow {
         self.broadcast_moved();
         self.commit_plugin_config(cx);
         self.commit_program_folders(cx);
+        self.commit_catalog_address(cx);
 
         self.subsonic_commit(this, cx).unwrap_or(Task::ready(()))
     }
@@ -1404,6 +1409,15 @@ impl SettingsWindow {
         };
 
         self.open_page(page, window, cx);
+
+        // A Switch On on a line naming what a look needs: the card comes up
+        // here, and its own Switch On is still the only yes.
+        let card = crate::needs::requested_card(cx)
+            .and_then(|id| plugins_page::EnableCard::for_package(&id));
+        if let Some(card) = card {
+            self.pending = Some(Pending::EnablePlugin(Box::new(card)));
+            cx.notify();
+        }
     }
 
     fn build_page(

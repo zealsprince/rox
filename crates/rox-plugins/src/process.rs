@@ -23,8 +23,38 @@ pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Longest stderr line kept; the rest of the line is dropped.
 const STDERR_LINE: usize = 4096;
 
+/// The last stderr lines a child's [`Process::last_words`] gives back, and
+/// the most characters kept of each: enough for "program: not found" or a
+/// stack trace's last line, never a page.
+const LAST_LINES: usize = 2;
+const LAST_LINE_MAX: usize = 200;
+
+/// The end of a child's stderr, as its drain thread reads it.
+#[derive(Default)]
+struct Tail {
+    lines: std::sync::Mutex<std::collections::VecDeque<String>>,
+    /// The drain reached the end of the pipe.
+    done: std::sync::atomic::AtomicBool,
+}
+
+impl Tail {
+    fn push(&self, text: &str) {
+        let line = crate::shown::plain(text, LAST_LINE_MAX, false);
+        if line.is_empty() {
+            return;
+        }
+
+        let mut lines = self.lines.lock().unwrap_or_else(|e| e.into_inner());
+        if lines.len() == LAST_LINES {
+            lines.pop_front();
+        }
+        lines.push_back(line);
+    }
+}
+
 pub struct Process {
     child: Child,
+    tail: std::sync::Arc<Tail>,
     #[cfg(windows)]
     job: Option<job::Job>,
     /// The lent handles' values inside the child, in lending order, on
@@ -233,15 +263,21 @@ fn start(
     };
 
     let tag = format!("{kind} {id}");
+    let tail = std::sync::Arc::new(Tail::default());
     let drained = std::thread::Builder::new()
         .name(format!("{kind}-{id}-stderr"))
-        .spawn(move || drain_stderr(&tag, stderr));
+        .spawn({
+            let tail = tail.clone();
+            move || drain_stderr(&tag, stderr, &tail)
+        });
     if let Err(e) = drained {
         log::warn!("{kind} {id}: stderr goes unread: {e}");
+        tail.done.store(true, std::sync::atomic::Ordering::Release);
     }
 
     let process = Process {
         child,
+        tail,
         #[cfg(windows)]
         job,
         handles,
@@ -399,13 +435,16 @@ pub fn never_block(_stdin: &ChildStdin) -> io::Result<()> {
 }
 
 /// `tag` is the child's kind and id, as its lines lead with them.
-fn drain_stderr(tag: &str, stderr: impl Read) {
+fn drain_stderr(tag: &str, stderr: impl Read, tail: &Tail) {
     let mut reader = BufReader::new(stderr);
     let mut line = Vec::new();
 
     loop {
         match read_line(&mut reader, &mut line, STDERR_LINE) {
-            Ok(Line::End) | Err(_) => return,
+            Ok(Line::End) | Err(_) => {
+                tail.done.store(true, std::sync::atomic::Ordering::Release);
+                return;
+            }
 
             Ok(Line::Whole | Line::Clipped) => {
                 // The Console shows these lines, so no direction character
@@ -413,6 +452,7 @@ fn drain_stderr(tag: &str, stderr: impl Read) {
                 let text = crate::shown::plain(&String::from_utf8_lossy(&line), STDERR_LINE, false);
                 if !text.is_empty() {
                     log::info!("{tag}: {text}");
+                    tail.push(&text);
                 }
             }
         }
@@ -483,6 +523,22 @@ impl Process {
     /// Empty on Unix, where they are fd 3 and up.
     pub fn handles(&self) -> &[u64] {
         &self.handles
+    }
+
+    /// The last lines it wrote to stderr, cleaned by the one text filter and
+    /// capped. Waits up to `within` for the drain to reach the end of the
+    /// pipe, which it does once the child and anything holding its stderr
+    /// are gone.
+    pub fn last_words(&self, within: Duration) -> Vec<String> {
+        let deadline = Instant::now() + within;
+        while !self.tail.done.load(std::sync::atomic::Ordering::Acquire)
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        let lines = self.tail.lines.lock().unwrap_or_else(|e| e.into_inner());
+        lines.iter().cloned().collect()
     }
 
     pub fn exited(&mut self) -> Option<ExitStatus> {
@@ -642,6 +698,23 @@ mod tests {
                 Line::Clipped => out.push((String::from_utf8_lossy(&buf).into_owned(), true)),
             }
         }
+    }
+
+    #[test]
+    fn the_tail_keeps_the_last_lines_cleaned_and_capped() {
+        let tail = Tail::default();
+        drain_stderr(
+            "renderer test",
+            "first\nsecond\n\u{202E}third\n".as_bytes(),
+            &tail,
+        );
+        tail.push(&"x".repeat(LAST_LINE_MAX * 2));
+
+        let lines: Vec<String> = tail.lines.lock().unwrap().iter().cloned().collect();
+        assert_eq!(lines.len(), LAST_LINES);
+        assert_eq!(lines[0], "third", "a direction mark goes");
+        assert!(lines[1].chars().count() <= LAST_LINE_MAX, "{}", lines[1]);
+        assert!(tail.done.load(std::sync::atomic::Ordering::Acquire));
     }
 
     #[test]

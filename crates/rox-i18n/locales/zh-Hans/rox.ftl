@@ -1917,12 +1917,6 @@ workspace-apply-screen-shader-plain = 会在整个窗口上应用一个覆盖着
 workspace-apply-shader-count = { $count ->
    *[other] 包含 { $count } 个着色器：{ $names }
 }
-workspace-requires-missing = { $count ->
-   *[other] 使用了未运行的插件：{ $plugins }
-}
-workspace-requires-missing-renderers = { $count ->
-   *[other] 使用了未安装或未打开的渲染器：{ $renderers }
-}
 workspace-apply-shaders-approve-body = 批准之后它们就能在这台机器上运行。不带它们应用，这套外观会是光秃秃的，着色器仍留在它的池子里。
 workspace-apply-shaders-plain-body = 不带它们应用，这套外观会是光秃秃的，着色器仍留在它的池子里。
 workspace-byline-author = 作者 { $author }
@@ -4857,7 +4851,7 @@ canvas-weight-heavy-targets-following = 渲染目标：{ $megapixels } 百万像
 ## Catalog
 
 catalog-window-title = 目录
-menu-catalog = 工作区与插件目录
+menu-catalog = 目录
 keymap-open-catalog = 目录
     .description = 浏览可安装的工作区、插件和对象
 catalog-placeholder = 按名称、作者、简介或标签搜索
@@ -4900,7 +4894,6 @@ catalog-license = 许可
 catalog-size = 大小
 catalog-tags = 标签
 catalog-needs = 需要
-catalog-needs-missing = { $id }（未安装）
 catalog-homepage = 主页
 catalog-notes = 此版本内容
 catalog-link-unknown = 目录中没有名为 { $id } 的包
@@ -5018,3 +5011,38 @@ canvas-ease = 情况切换
 canvas-ease-default = 默认（{ $ms } 毫秒）
 canvas-ease-cut = 立即
 canvas-ease-ms = { $ms } 毫秒
+
+## Catalog: renderers, what a look needs, and the catalog's address
+
+catalog-tab-renderers = 渲染器
+catalog-kind-renderer = 渲染器
+catalog-elsewhere = { $host } 上的目录，在设置中指定
+catalog-downloading-from = 从 { $host } 下载 { $done } / { $total }
+catalog-install-failed-from = 无法从 { $host } 安装：{ $reason }
+catalog-installed-from-file = 已从文件安装
+catalog-why-not-a-package = 下载的内容不是 rox 能读取的包
+need-missing = { $name }（{ $kind }）未安装
+need-unlisted = { $id } 未安装，目录中也没有它
+need-unknown = { $id } 未安装
+need-off = { $name }（{ $kind }）已关闭
+need-not-running = { $name }（{ $kind }）没有运行
+need-broken = { $name }（{ $kind }）无法加载
+need-no-program = { $name }（{ $kind }）需要的程序找不到
+need-ready = { $name }（{ $kind }）
+need-ready-bare = { $id }
+need-find = 在目录中查找
+need-open-plugins = 打开插件设置
+canvas-target-needs = 已停止：{ $need }
+canvas-target-last-words = { $reason }。最后输出：{ $words }
+canvas-target-refused-no-program = { $count ->
+   *[other] 已停止：它需要 { $programs }，但找不到。请把包含它们的文件夹添加到“程序文件夹”
+}
+settings-plugins-standing-quit = 已停止：十分钟内退出了五次
+settings-plugins-standing-restarting = 已退出，正在重新启动
+settings-plugins-renderer-last-words = 最后输出
+settings-plugins-card-ask-programs = 它运行的、位于系统文件夹之外的程序
+settings-plugins-card-programs-moved = 它运行的某个程序所在路径与你上次打开它时不同。
+settings-application-section-catalog = 目录
+settings-application-catalog-address = 目录地址
+    .description = 目录窗口及其更新检查读取的位置。留空则使用 rox 自己的目录。从某个目录安装的内容只会从该目录获取更新
+settings-application-catalog-address-refused = 只含主机的 https 地址，例如 https://catalog.example.org

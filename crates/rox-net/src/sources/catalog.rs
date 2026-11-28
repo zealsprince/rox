@@ -59,8 +59,53 @@ impl Origin {
         Ok(Origin(text.to_string()))
     }
 
+    /// An address the user typed for a catalog of their choosing, held to
+    /// the rules a catalog's homepage link is: `https://`, a plain ASCII
+    /// host of letters, digits, dots and hyphens that doesn't start or end
+    /// with a dot or a hyphen, an optional port of digits, and nothing
+    /// else. One trailing slash is dropped. No path, query, fragment,
+    /// credentials or IP literal in brackets. A debug build also takes
+    /// plain http to 127.0.0.1, as [`Origin::new`] does.
+    pub fn user(text: &str) -> Result<Origin, String> {
+        let text = text.trim();
+        let text = text.strip_suffix('/').unwrap_or(text);
+        let refused = || format!("{text} isn't a catalog address rox can use");
+
+        if let Some(authority) = loopback(text) {
+            return Origin::new(&format!("http://{authority}")).map_err(|_| refused());
+        }
+
+        let authority = text.strip_prefix("https://").ok_or_else(refused)?;
+        let (host, port) = match authority.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        };
+
+        let plain_host = !host.is_empty()
+            && !host.starts_with(['.', '-'])
+            && !host.ends_with(['.', '-'])
+            && host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+        let plain_port = port.is_none_or(|port| {
+            (1..=5).contains(&port.len()) && port.bytes().all(|b| b.is_ascii_digit())
+        });
+        if !plain_host || !plain_port {
+            return Err(refused());
+        }
+
+        Origin::new(&format!("https://{}", authority.to_ascii_lowercase())).map_err(|_| refused())
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// The host and any port, as a person would read where the catalog is.
+    pub fn host(&self) -> &str {
+        self.0
+            .split_once("://")
+            .map_or(self.0.as_str(), |(_, authority)| authority)
     }
 
     /// The URL for a path under `/v1/`, checked every time so nothing the
@@ -114,6 +159,10 @@ pub fn plain_path(path: &str) -> bool {
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Workspace,
+    /// A package whose manifest declares `renderer`. The index's kind only
+    /// says where it lists: once installed, the package's manifest says
+    /// what it is.
+    Renderer,
     Plugin,
     Object,
     /// A kind this build doesn't know. The index drops these entries.
@@ -506,11 +555,13 @@ mod tests {
         let read = parse_index(&index(vec![
             full,
             entry("tones", "plugin", "files/tones-1.roxp"),
+            entry("bars", "renderer", "files/bars-1.roxp"),
             entry("lamp", "object", "files/lamp.roxo"),
         ]))
         .unwrap();
 
-        assert_eq!(ids(&read), vec!["aurora", "tones", "lamp"]);
+        assert_eq!(ids(&read), vec!["aurora", "tones", "bars", "lamp"]);
+        assert_eq!(read.get("bars").unwrap().kind, Kind::Renderer);
         assert!(read.dropped.is_empty(), "{:?}", read.dropped);
 
         let aurora = read.get("aurora").unwrap();
@@ -669,6 +720,61 @@ mod tests {
             "https://catalog.example/v1/files/a.roxw"
         );
         assert!(origin.resolve("https://elsewhere.example/a").is_err());
+    }
+
+    #[test]
+    fn a_users_address_is_a_plain_https_host() {
+        for (typed, origin) in [
+            ("https://catalog.example", "https://catalog.example"),
+            ("https://catalog.example/", "https://catalog.example"),
+            (
+                "  https://Catalog.Example:8443 ",
+                "https://catalog.example:8443",
+            ),
+            ("https://my-host.example.org", "https://my-host.example.org"),
+        ] {
+            let read = Origin::user(typed).unwrap();
+            assert_eq!(read.as_str(), origin, "{typed}");
+        }
+        assert_eq!(
+            Origin::user("https://catalog.example:8443").unwrap().host(),
+            "catalog.example:8443"
+        );
+
+        for refused in [
+            "",
+            "catalog.example",
+            "http://catalog.example",
+            "ftp://catalog.example",
+            "HTTPS://catalog.example",
+            "https://",
+            "https://catalog.example/v1",
+            "https://catalog.example//",
+            "https://catalog.example/?x",
+            "https://catalog.example#top",
+            "https://user@catalog.example",
+            "https://user:pw@catalog.example",
+            "https://[::1]",
+            "https://exämple.org",
+            "https://.catalog.example",
+            "https://catalog.example-",
+            "https://catalog.example:port",
+            "https://catalog.example:123456",
+            "https://catalog.example:80:80",
+            "https://catalog example",
+            "https://catalog.example\u{202E}",
+            "http://localhost:8000",
+            "http://127.0.0.1.example",
+        ] {
+            assert!(Origin::user(refused).is_err(), "{refused:?}");
+        }
+
+        // A test or debug build reads plain http to loopback, as the
+        // override does. A release build never compiles that in.
+        assert_eq!(
+            Origin::user("http://127.0.0.1:8765").unwrap().as_str(),
+            "http://127.0.0.1:8765"
+        );
     }
 
     #[test]

@@ -2017,14 +2017,6 @@ workspace-apply-shader-count = { $count ->
     [one] Includes { $count } shader: { $names }
    *[other] Includes { $count } shaders: { $names }
 }
-workspace-requires-missing = { $count ->
-    [one] Uses a plugin that isn't running: { $plugins }
-   *[other] Uses { $count } plugins that aren't running: { $plugins }
-}
-workspace-requires-missing-renderers = { $count ->
-    [one] Uses a renderer that isn't installed or switched on: { $renderers }
-   *[other] Uses { $count } renderers that aren't installed or switched on: { $renderers }
-}
 workspace-apply-shaders-approve-body = Approving lets them run on this machine. Applying without them leaves the look bare, with the shaders still in its pool.
 workspace-apply-shaders-plain-body = Applying without them leaves the look bare, with the shaders still in its pool.
 workspace-byline-author = by { $author }
@@ -5124,7 +5116,7 @@ canvas-weight-heavy-targets-following = Render targets: { $megapixels } megapixe
 ## Catalog
 
 catalog-window-title = Catalog
-menu-catalog = Workspace and Plugin Catalog
+menu-catalog = Catalog
 keymap-open-catalog = Catalog
     .description = Browse workspaces, plugins and objects to install
 catalog-placeholder = Search by name, author, summary or tag
@@ -5167,7 +5159,6 @@ catalog-license = License
 catalog-size = Size
 catalog-tags = Tags
 catalog-needs = Needs
-catalog-needs-missing = { $id } (not installed)
 catalog-homepage = Homepage
 catalog-notes = In this version
 catalog-link-unknown = The catalog has no package called { $id }
@@ -5291,3 +5282,39 @@ canvas-ease = Case Change
 canvas-ease-default = Default ({ $ms } ms)
 canvas-ease-cut = Cut
 canvas-ease-ms = { $ms } ms
+
+## Catalog: renderers, what a look needs, and the catalog's address
+
+catalog-tab-renderers = Renderers
+catalog-kind-renderer = Renderer
+catalog-elsewhere = The catalog at { $host }, set in Settings
+catalog-downloading-from = { $done } of { $total } from { $host }
+catalog-install-failed-from = Couldn't install from { $host }: { $reason }
+catalog-installed-from-file = Installed from a file
+catalog-why-not-a-package = the download isn't a package rox can read
+need-missing = { $name } ({ $kind }) isn't installed
+need-unlisted = { $id } isn't installed, and the catalog doesn't list it
+need-unknown = { $id } isn't installed
+need-off = { $name } ({ $kind }) is switched off
+need-not-running = { $name } ({ $kind }) isn't running
+need-broken = { $name } ({ $kind }) doesn't load
+need-no-program = { $name } ({ $kind }) needs a program that isn't found
+need-ready = { $name } ({ $kind })
+need-ready-bare = { $id }
+need-find = Find in Catalog
+need-open-plugins = Open Plugins Settings
+canvas-target-needs = Stopped: { $need }
+canvas-target-last-words = { $reason }. It last wrote: { $words }
+canvas-target-refused-no-program = { $count ->
+    [one] Stopped: it needs { $programs }, which isn't found. Add the folder that holds it under Program Folders
+   *[other] Stopped: it needs { $programs }, which aren't found. Add the folders that hold them under Program Folders
+}
+settings-plugins-standing-quit = Stopped: it quit five times in ten minutes
+settings-plugins-standing-restarting = Quit, starting again
+settings-plugins-renderer-last-words = It last wrote
+settings-plugins-card-ask-programs = The programs it runs, outside the system's folders
+settings-plugins-card-programs-moved = A program it runs is at another path than when you last switched it on.
+settings-application-section-catalog = Catalog
+settings-application-catalog-address = Catalog Address
+    .description = Where the Catalog window and its update check read from. Leave it empty for rox's own catalog. What you installed from one catalog only gets updates from that one
+settings-application-catalog-address-refused = An https address with only a host, like https://catalog.example.org

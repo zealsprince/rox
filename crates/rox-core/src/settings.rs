@@ -552,6 +552,10 @@ pub struct Settings {
     /// Download and stage a newer release for the next start. Moot where the
     /// install can't update itself.
     pub download_updates: bool,
+    /// The catalog's address when the user points rox at another one
+    /// (ADR 36, amended), empty for rox's own. Only the Settings field
+    /// writes it.
+    pub catalog_origin: String,
     /// Offer experimental panels. A layout already holding one restores it
     /// either way.
     pub experimental: bool,
@@ -3875,6 +3879,7 @@ impl Default for Settings {
             design_mode: true,
             resize_lock: false,
             check_updates: true,
+            catalog_origin: String::new(),
             prerelease_updates: false,
             download_updates: false,
             experimental: false,

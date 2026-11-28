@@ -1989,14 +1989,6 @@ workspace-apply-shader-count = { $count ->
     [one] Contient { $count } shader : { $names }
    *[other] Contient { $count } shaders : { $names }
 }
-workspace-requires-missing = { $count ->
-    [one] Utilise un plugin qui ne tourne pas : { $plugins }
-   *[other] Utilise { $count } plugins qui ne tournent pas : { $plugins }
-}
-workspace-requires-missing-renderers = { $count ->
-    [one] Utilise un moteur de rendu qui n'est pas installé ou activé : { $renderers }
-   *[other] Utilise { $count } moteurs de rendu qui ne sont pas installés ou activés : { $renderers }
-}
 workspace-apply-shaders-approve-body = Les approuver les laisse tourner sur cette machine. L'appliquer sans eux laisse l'habillage nu, avec les shaders toujours dans l'espace de travail.
 workspace-apply-shaders-plain-body = L'appliquer sans eux laisse l'habillage nu, avec les shaders toujours dans l'espace de travail.
 workspace-byline-author = par { $author }
@@ -5099,7 +5091,7 @@ canvas-weight-heavy-targets-following = Cibles de rendu : { $megapixels } mégap
 ## Catalog
 
 catalog-window-title = Catalogue
-menu-catalog = Catalogue d'espaces de travail et de plugins
+menu-catalog = Catalogue
 keymap-open-catalog = Catalogue
     .description = Parcourir les espaces de travail, plugins et objets à installer
 catalog-placeholder = Chercher par nom, auteur, résumé ou étiquette
@@ -5142,7 +5134,6 @@ catalog-license = Licence
 catalog-size = Taille
 catalog-tags = Étiquettes
 catalog-needs = Nécessite
-catalog-needs-missing = { $id } (non installé)
 catalog-homepage = Site web
 catalog-notes = Dans cette version
 catalog-link-unknown = Le catalogue n'a aucun paquet nommé { $id }
@@ -5264,3 +5255,39 @@ canvas-ease = Changement de cas
 canvas-ease-default = Par défaut ({ $ms } ms)
 canvas-ease-cut = Coupe
 canvas-ease-ms = { $ms } ms
+
+## Catalog: renderers, what a look needs, and the catalog's address
+
+catalog-tab-renderers = Moteurs de rendu
+catalog-kind-renderer = Moteur de rendu
+catalog-elsewhere = Le catalogue sur { $host }, choisi dans les réglages
+catalog-downloading-from = { $done } sur { $total } depuis { $host }
+catalog-install-failed-from = Impossible d'installer depuis { $host } : { $reason }
+catalog-installed-from-file = Installé depuis un fichier
+catalog-why-not-a-package = le téléchargement n'est pas un paquet que rox sait lire
+need-missing = { $name } ({ $kind }) n'est pas installé
+need-unlisted = { $id } n'est pas installé, et le catalogue ne le propose pas
+need-unknown = { $id } n'est pas installé
+need-off = { $name } ({ $kind }) est désactivé
+need-not-running = { $name } ({ $kind }) ne tourne pas
+need-broken = { $name } ({ $kind }) ne se charge pas
+need-no-program = { $name } ({ $kind }) a besoin d'un programme introuvable
+need-ready = { $name } ({ $kind })
+need-ready-bare = { $id }
+need-find = Chercher dans le catalogue
+need-open-plugins = Ouvrir les réglages des plugins
+canvas-target-needs = Arrêté : { $need }
+canvas-target-last-words = { $reason }. Sa dernière sortie : { $words }
+canvas-target-refused-no-program = { $count ->
+    [one] Arrêté : il a besoin de { $programs }, introuvable. Ajoutez le dossier qui le contient dans Dossiers de programmes
+   *[other] Arrêté : il a besoin de { $programs }, introuvables. Ajoutez les dossiers qui les contiennent dans Dossiers de programmes
+}
+settings-plugins-standing-quit = Arrêté : il a quitté cinq fois en dix minutes
+settings-plugins-standing-restarting = A quitté, redémarrage
+settings-plugins-renderer-last-words = Sa dernière sortie
+settings-plugins-card-ask-programs = Les programmes qu'il lance, hors des dossiers du système
+settings-plugins-card-programs-moved = Un programme qu'il lance se trouve à un autre chemin que lors de votre dernière activation.
+settings-application-section-catalog = Catalogue
+settings-application-catalog-address = Adresse du catalogue
+    .description = Là où la fenêtre du catalogue et sa recherche de mises à jour lisent. Laissez vide pour le catalogue de rox. Ce que vous avez installé depuis un catalogue n'est mis à jour que par celui-ci
+settings-application-catalog-address-refused = Une adresse https avec seulement un hôte, comme https://catalog.example.org

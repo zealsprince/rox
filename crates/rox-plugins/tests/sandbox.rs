@@ -354,6 +354,76 @@ fn an_interpreter_under_home_reaches_its_install_and_nothing_beside_it() {
     assert!(refused.is_err(), "it ran without its install granted");
 }
 
+/// A program a renderer's manifest declares in `programs`, installed under
+/// home where no system folder holds it, gets the grant an interpreter
+/// there gets, and runs from the renderer's own script. The same program
+/// undeclared gets nothing and doesn't run.
+#[test]
+fn a_declared_program_under_home_runs_and_an_undeclared_one_doesnt() {
+    if !runnable() {
+        return;
+    }
+
+    let scene = Scene::new("declared");
+    let bin = scene.root.join("home/.tool/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let python = manifest::find_program("python3", None).unwrap();
+    let tool = bin.join("rox-test-tool");
+    std::fs::copy(python.canonicalize().unwrap(), &tool).unwrap();
+
+    let home = scene.root.join("home").canonicalize().unwrap();
+    let data = scene.root.join("data").canonicalize().unwrap();
+    let declared = sandbox::program_installs(
+        std::slice::from_ref(&tool),
+        &scene.package,
+        Some(&home),
+        Some(&data),
+    );
+    assert_eq!(
+        declared,
+        [tool.canonicalize().unwrap()],
+        "its own file alone"
+    );
+
+    // The renderer's script runs the program by path, as one run from PATH
+    // would be found.
+    let run = |grants: &[PathBuf]| -> String {
+        let mut command = Command::new("sh");
+        command.arg("-c").arg(format!(
+            "\"{}\" -c 'print(\"tool ran\")' 2>&1; echo done",
+            tool.display()
+        ));
+        let profile = Profile::renderer(&scene.package, grants, &scene.cache, &[], false);
+
+        let (mut process, pipes) = process::spawn_confined(
+            "renderer",
+            "declared",
+            command,
+            &scene.package,
+            Extra::None,
+            &profile,
+            abi(),
+        )
+        .unwrap();
+
+        let mut out = String::new();
+        let mut stdout = pipes.stdout;
+        stdout.read_to_string(&mut out).unwrap();
+        process.wait_for(Duration::from_secs(10));
+        out
+    };
+
+    let granted = run(&declared);
+    assert!(granted.contains("tool ran"), "{granted}");
+
+    let refused = run(&[]);
+    assert!(
+        refused.contains("done"),
+        "the script ran to its end: {refused}"
+    );
+    assert!(!refused.contains("tool ran"), "{refused}");
+}
+
 /// The shell a renderer's script starts with, confined, still runs.
 #[test]
 fn a_shell_runs_confined() {

@@ -635,6 +635,11 @@ impl RendererPanel {
                 }
                 cx.notify();
             }
+            Fix::Catalog => {
+                if let Some(id) = self.renderer() {
+                    crate::catalog_window::open_package(id, cx);
+                }
+            }
         }
     }
 

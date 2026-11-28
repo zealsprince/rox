@@ -1917,12 +1917,6 @@ workspace-apply-screen-shader-plain = ウィンドウ全体にオーバーレイ
 workspace-apply-shader-count = { $count ->
    *[other] シェーダー { $count } 個を含みます: { $names }
 }
-workspace-requires-missing = { $count ->
-   *[other] 動いていないプラグインを使います: { $plugins }
-}
-workspace-requires-missing-renderers = { $count ->
-   *[other] インストールされていないか、オンになっていないレンダラーを使います: { $renderers }
-}
 workspace-apply-shaders-approve-body = 承認するとこのマシンで動くようになります。承認せずに適用すると見た目は素のままで、シェーダーはプールに残ります。
 workspace-apply-shaders-plain-body = 承認せずに適用すると見た目は素のままで、シェーダーはプールに残ります。
 workspace-byline-author = 作者 { $author }
@@ -4858,7 +4852,7 @@ canvas-weight-heavy-targets-following = レンダーターゲット: { $megapixe
 ## Catalog
 
 catalog-window-title = カタログ
-menu-catalog = ワークスペースとプラグインのカタログ
+menu-catalog = カタログ
 keymap-open-catalog = カタログ
     .description = インストールできるワークスペース、プラグイン、オブジェクトを見る
 catalog-placeholder = 名前、作者、概要、タグで検索
@@ -4901,7 +4895,6 @@ catalog-license = ライセンス
 catalog-size = サイズ
 catalog-tags = タグ
 catalog-needs = 必要なもの
-catalog-needs-missing = { $id } (未インストール)
 catalog-homepage = ホームページ
 catalog-notes = このバージョンの内容
 catalog-link-unknown = カタログに { $id } というパッケージはありません
@@ -5019,3 +5012,38 @@ canvas-ease = ケースの切り替え
 canvas-ease-default = 既定 ({ $ms } ミリ秒)
 canvas-ease-cut = 即時
 canvas-ease-ms = { $ms } ミリ秒
+
+## Catalog: renderers, what a look needs, and the catalog's address
+
+catalog-tab-renderers = レンダラー
+catalog-kind-renderer = レンダラー
+catalog-elsewhere = { $host } のカタログ (設定で指定)
+catalog-downloading-from = { $host } から { $total } 中 { $done }
+catalog-install-failed-from = { $host } からインストールできませんでした: { $reason }
+catalog-installed-from-file = ファイルからインストール済み
+catalog-why-not-a-package = ダウンロードしたものは rox が読めるパッケージではありません
+need-missing = { $name } ({ $kind }) はインストールされていません
+need-unlisted = { $id } はインストールされておらず、カタログにも載っていません
+need-unknown = { $id } はインストールされていません
+need-off = { $name } ({ $kind }) はオフです
+need-not-running = { $name } ({ $kind }) は動いていません
+need-broken = { $name } ({ $kind }) を読み込めません
+need-no-program = { $name } ({ $kind }) に必要なプログラムが見つかりません
+need-ready = { $name } ({ $kind })
+need-ready-bare = { $id }
+need-find = カタログで探す
+need-open-plugins = プラグインの設定を開く
+canvas-target-needs = 停止: { $need }
+canvas-target-last-words = { $reason }。最後の出力: { $words }
+canvas-target-refused-no-program = { $count ->
+   *[other] 停止: { $programs } が必要ですが、見つかりません。それらを含むフォルダーを「プログラムのフォルダー」に追加してください
+}
+settings-plugins-standing-quit = 停止: 10 分間に 5 回終了しました
+settings-plugins-standing-restarting = 終了したため、再起動しています
+settings-plugins-renderer-last-words = 最後の出力
+settings-plugins-card-ask-programs = システムのフォルダー外にある、実行するプログラム
+settings-plugins-card-programs-moved = 実行するプログラムが、前回オンにしたときとは別のパスにあります。
+settings-application-section-catalog = カタログ
+settings-application-catalog-address = カタログのアドレス
+    .description = カタログのウィンドウと更新の確認が読み込む場所です。空にすると rox 自身のカタログを使います。あるカタログからインストールしたものは、そのカタログからのみ更新されます
+settings-application-catalog-address-refused = https://catalog.example.org のような、ホストだけの https アドレス

@@ -234,8 +234,42 @@ enum Standing {
     SandboxChanged,
     Stopped(String),
     Needs(Vec<String>),
+    /// A renderer that quit five times inside ten minutes and isn't started
+    /// again until it's switched off and on, or a target's Start Again.
+    Quit,
+    /// A renderer that quit and is waiting out its restart.
+    Restarting,
     On,
     Off,
+}
+
+/// A switched-on renderer's standing from what its sessions did: what its
+/// render targets say, in the row's few words. Programs are looked up as its
+/// start looks them up, so the row and the pane agree.
+fn renderer_standing(folder: &Loaded, standing: Standing) -> Standing {
+    use rox_services::renderers;
+
+    let on = match standing {
+        Standing::On => true,
+        Standing::Needs(_) => false,
+        standing => return standing,
+    };
+
+    let missing = renderers::missing_programs(folder);
+    if !missing.is_empty() {
+        return Standing::Needs(missing);
+    }
+    if !on {
+        return Standing::Off;
+    }
+
+    if renderers::due(&folder.id).is_none() {
+        Standing::Quit
+    } else if renderers::exits(&folder.id) > 0 {
+        Standing::Restarting
+    } else {
+        Standing::On
+    }
 }
 
 /// Each picked file installs on its own and toasts its own outcome. The row
@@ -426,6 +460,8 @@ impl Standing {
                 "settings-plugins-standing-needs",
                 programs = programs.join(", ")
             ),
+            Standing::Quit => rox_i18n::t!("settings-plugins-standing-quit"),
+            Standing::Restarting => rox_i18n::t!("settings-plugins-standing-restarting"),
             Standing::On => rox_i18n::t!("settings-library-source-on"),
             Standing::Off => rox_i18n::t!("settings-library-source-off"),
         }
@@ -1060,6 +1096,10 @@ impl SettingsWindow {
             Standing::Changed if files_approved => Standing::SandboxChanged,
             standing => standing,
         };
+        let standing = match folder.filter(|folder| is_renderer(folder)) {
+            Some(folder) => renderer_standing(folder, standing),
+            None => standing,
+        };
         let on = record.is_some_and(|r| r.enabled) && folder.is_some_and(Loaded::runs);
         // A renderer has no source, providers or config rows to unfold.
         let renderer = folder.is_some_and(is_renderer);
@@ -1261,13 +1301,20 @@ impl SettingsWindow {
             Standing::Failed(reason) if !reason.is_empty() => Some(reason.clone()),
             _ => None,
         };
+        // What a renderer that quit last wrote to stderr, behind the reason.
+        let said = match &standing {
+            Standing::Quit | Standing::Restarting => {
+                Some(rox_services::renderers::last_words(id)).filter(|said| !said.is_empty())
+            }
+            _ => None,
+        };
         // A refused package shares the holder's id, and the error is the
         // holder's.
         let sync_error = match refused {
             Some(_) => None,
             None => self.plugin_page.errors.get(id).cloned(),
         };
-        let below = open || failure.is_some() || sync_error.is_some();
+        let below = open || failure.is_some() || sync_error.is_some() || said.is_some();
 
         div()
             .id(SharedString::from(format!("plugin-{key}")))
@@ -1285,6 +1332,13 @@ impl SettingsWindow {
                         false => rox_i18n::t!("settings-plugins-failed-title"),
                     },
                     vec![reason.into()],
+                ))
+            })
+            .when_some(said, |d, said| {
+                d.child(panel::banner(
+                    panel::Tone::Bad,
+                    rox_i18n::t!("settings-plugins-renderer-last-words"),
+                    said.into_iter().map(Into::into).collect(),
                 ))
             })
             .when_some(sync_error, |d, error| {

@@ -145,6 +145,11 @@ trait Run: Send {
 
     /// Closes stdin, gives it a moment, then kills it and its group.
     fn stop(&mut self);
+
+    /// The last lines it wrote to stderr, once it's stopped.
+    fn last_words(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 enum Sent {
@@ -230,6 +235,9 @@ trait Host: Send + 'static {
 
     /// Forgets its exits: the user pressed Start Again.
     fn forgive(&self) {}
+
+    /// Keeps what it said on its way out, for its stopped line and its row.
+    fn note_words(&self, _said: Vec<String>) {}
 }
 
 /// A renderer package started through the gate.
@@ -355,6 +363,10 @@ impl Host for Renderer {
     fn forgive(&self) {
         renderers::forgive(&self.id);
     }
+
+    fn note_words(&self, said: Vec<String>) {
+        renderers::note_words(&self.id, said);
+    }
 }
 
 #[cfg(unix)]
@@ -408,6 +420,10 @@ impl Run for Leased {
     fn stop(&mut self) {
         self.run.stop();
     }
+
+    fn last_words(&self) -> Vec<String> {
+        self.run.last_words()
+    }
 }
 
 /// A session with its stdin still inside, so a stop gets the grace.
@@ -452,6 +468,10 @@ impl Run for Live {
 
     fn stop(&mut self) {
         self.0.stop();
+    }
+
+    fn last_words(&self) -> Vec<String> {
+        self.0.last_words()
     }
 }
 
@@ -559,6 +579,10 @@ impl Run for Live {
         }
 
         self.session.stop();
+    }
+
+    fn last_words(&self) -> Vec<String> {
+        self.session.last_words()
     }
 }
 
@@ -1255,6 +1279,10 @@ impl Supervisor {
             // Asked before the stop, which sets it too.
             let ours = run.stopped();
             run.stop();
+            let said = match ours {
+                true => Vec::new(),
+                false => run.last_words(),
+            };
             drop(run);
             self.join_reader(session, reader.ok());
             drop(mapping);
@@ -1301,6 +1329,7 @@ impl Supervisor {
                         _ => log::info!("render target {}: the renderer exited", self.tag),
                     }
 
+                    self.host.note_words(said);
                     self.host.note_exit();
                     if !self.after_exit() {
                         return;
@@ -2689,7 +2718,8 @@ impl Readiness {
         match renderers::refusal(id) {
             Some(Refused::Off | Refused::NotApproved | Refused::Tier) => Readiness::Off,
             Some(Refused::Missing | Refused::Broken(_) | Refused::NotRenderer) => Readiness::Broken,
-            Some(Refused::Stopped | Refused::Size | Refused::Start(_)) | None => Readiness::Ready,
+            Some(Refused::Stopped | Refused::Size | Refused::Start(_) | Refused::NoProgram(_))
+            | None => Readiness::Ready,
         }
     }
 }
@@ -2746,7 +2776,34 @@ pub(crate) fn status_words(id: Option<&str>, status: &Status) -> SharedString {
     let never = matches!(status, Status::Stopped(Some(Refused::NotApproved)))
         && id.is_some_and(renderers::never_approved);
 
-    worded(status, never)
+    // A missing renderer is named from the catalog, which says whether it
+    // lists one by this id.
+    if let (Status::Stopped(Some(Refused::Missing)), Some(id)) = (status, id) {
+        let need = crate::needs::missing(id);
+        return rox_i18n::t!("canvas-target-needs", need = need.words.to_string());
+    }
+
+    let reason = worded(status, never);
+    let said = match status {
+        Status::Stopped(None | Some(Refused::Stopped)) => {
+            id.map(renderers::last_words).unwrap_or_default()
+        }
+        _ => Vec::new(),
+    };
+
+    with_words(reason, &said)
+}
+
+/// The reason, then what the renderer last wrote to stderr behind it.
+fn with_words(reason: SharedString, said: &[String]) -> SharedString {
+    match said.is_empty() {
+        true => reason,
+        false => rox_i18n::t!(
+            "canvas-target-last-words",
+            reason = reason.to_string(),
+            words = said.join(" / ")
+        ),
+    }
 }
 
 fn worded(status: &Status, never: bool) -> SharedString {
@@ -2770,6 +2827,11 @@ fn worded(status: &Status, never: bool) -> SharedString {
             Refused::Tier => rox_i18n::t!("canvas-target-refused-tier"),
             Refused::Off => rox_i18n::t!("canvas-target-refused-off"),
             Refused::Stopped => rox_i18n::t!("canvas-target-refused-stopped"),
+            Refused::NoProgram(programs) => rox_i18n::t!(
+                "canvas-target-refused-no-program",
+                count = programs.len() as u64,
+                programs = programs.join(", ")
+            ),
             Refused::Size => rox_i18n::t!(
                 "canvas-target-refused-size",
                 min_width = *renderers::WIDTHS.start() as u64,
@@ -2793,16 +2855,24 @@ pub(crate) enum Fix {
     Settings,
     /// Stopped after its exits, or by rox: the gate would let it run.
     StartAgain,
+    /// Not installed, and the catalog lists it or hasn't been read: the
+    /// Catalog, opened on it. Its install runs from there.
+    Catalog,
 }
 
-pub(crate) fn status_fix(status: &Status) -> Option<Fix> {
+/// `id` is the renderer the target names.
+pub(crate) fn status_fix(id: Option<&str>, status: &Status) -> Option<Fix> {
     match status {
         Status::Stopped(Some(Refused::Off | Refused::NotApproved | Refused::Tier)) => {
             Some(Fix::SwitchOn)
         }
-        Status::Stopped(Some(Refused::Missing | Refused::Broken(_) | Refused::NotRenderer)) => {
-            Some(Fix::Settings)
-        }
+        Status::Stopped(Some(Refused::Missing)) => match id.map(crate::needs::missing) {
+            Some(need) if need.act.is_some() => Some(Fix::Catalog),
+            _ => Some(Fix::Settings),
+        },
+        Status::Stopped(Some(
+            Refused::Broken(_) | Refused::NotRenderer | Refused::NoProgram(_),
+        )) => Some(Fix::Settings),
         Status::Stopped(None | Some(Refused::Stopped | Refused::Start(_))) => Some(Fix::StartAgain),
         _ => None,
     }
@@ -2825,6 +2895,11 @@ fn fix_words(fix: Fix) -> (SharedString, &'static str, &'static str) {
             rox_i18n::t!("canvas-target-start-again"),
             icons::REFRESH_CW,
             "canvas-target-start-again",
+        ),
+        Fix::Catalog => (
+            rox_i18n::t!("need-find"),
+            icons::DOWNLOAD,
+            "canvas-target-find",
         ),
     }
 }
@@ -2873,6 +2948,14 @@ pub(crate) fn prompt_for(
     installed: bool,
 ) -> Option<Prompt> {
     match status {
+        // A target that names a renderer nothing has installed says which.
+        None if !installed && id.is_some() => {
+            let missing = Status::Stopped(Some(Refused::Missing));
+            Some(Prompt {
+                words: status_words(id, &missing),
+                ask: status_fix(id, &missing).map(Ask::Fix),
+            })
+        }
         None if !installed => Some(Prompt {
             words: rox_i18n::t!("canvas-target-panel-none"),
             ask: Some(Ask::Fix(Fix::Settings)),
@@ -2883,7 +2966,7 @@ pub(crate) fn prompt_for(
         }),
         Some(status @ (Status::Stopped(_) | Status::Starting(Some(_)))) => Some(Prompt {
             words: status_words(id, status),
-            ask: status_fix(status).map(Ask::Fix),
+            ask: status_fix(id, status).map(Ask::Fix),
         }),
         Some(_) => None,
     }

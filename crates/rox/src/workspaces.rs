@@ -422,6 +422,8 @@ pub struct ApplyCard {
     pub wears_shaders: bool,
     /// The plugins the look's panels came from that aren't running here.
     pub requires: Vec<SharedString>,
+    /// The same, each with what gets it, for a confirm that draws buttons.
+    pub needs: Vec<crate::needs::Need>,
     /// The unpacked size, said only past [`roxw::WARN_BYTES`]. A heavy look
     /// still applies.
     pub heavy: Option<SharedString>,
@@ -446,16 +448,13 @@ fn heavy_line(bundle: &WorkspaceBundle) -> Option<SharedString> {
 }
 
 /// Informational: the look applies either way, and its plugin panels restore
-/// with their rows hidden until the plugin runs again.
-fn requires_line(bundle: &WorkspaceBundle) -> Vec<SharedString> {
+/// with their rows hidden until the plugin runs again. Each one names the
+/// package and offers the way to get it, never more than one click from its
+/// own install or its own enable card.
+fn needs_of(bundle: &WorkspaceBundle) -> Vec<crate::needs::Need> {
     let (requires, renderers) = required(bundle);
 
-    requires_lines(
-        &requires,
-        &renderers,
-        &|id| rox_services::plugins::is_running(id),
-        &renderer_ready,
-    )
+    crate::needs::needs(&requires, &renderers)
 }
 
 /// What a look says it requires, and which of those are renderers. A
@@ -477,55 +476,6 @@ fn required(bundle: &WorkspaceBundle) -> (Vec<String>, BTreeSet<String>) {
     (requires, renderers)
 }
 
-/// Whether renderer `id` would run here once a render target shows it. One
-/// stopped after its exits is installed and switched on, so it doesn't count.
-pub(crate) fn renderer_ready(id: &str) -> bool {
-    use rox_services::renderers::{self, Refused};
-
-    matches!(renderers::refusal(id), None | Some(Refused::Stopped))
-}
-
-/// What a look or an object uses that won't run here, a line for plugins and
-/// one for renderers. A renderer never has a plugin host, so it's told apart
-/// by the render targets that name it, and asked about through its gate.
-pub(crate) fn requires_lines(
-    requires: &[String],
-    renderers: &BTreeSet<String>,
-    plugin_running: &dyn Fn(&str) -> bool,
-    renderer_ready: &dyn Fn(&str) -> bool,
-) -> Vec<SharedString> {
-    let (renderer_ids, plugin_ids): (Vec<&String>, Vec<&String>) =
-        requires.iter().partition(|id| renderers.contains(*id));
-
-    let plugins: Vec<&str> = plugin_ids
-        .into_iter()
-        .filter(|id| !plugin_running(id))
-        .map(String::as_str)
-        .collect();
-    let renderers: Vec<&str> = renderer_ids
-        .into_iter()
-        .filter(|id| !renderer_ready(id))
-        .map(String::as_str)
-        .collect();
-
-    let mut lines = Vec::new();
-    if !plugins.is_empty() {
-        lines.push(rox_i18n::t!(
-            "workspace-requires-missing",
-            count = plugins.len() as u64,
-            plugins = plugins.join(", ")
-        ));
-    }
-    if !renderers.is_empty() {
-        lines.push(rox_i18n::t!(
-            "workspace-requires-missing-renderers",
-            count = renderers.len() as u64,
-            renderers = renderers.join(", ")
-        ));
-    }
-    lines
-}
-
 impl ApplyCard {
     /// A name that no longer resolves still gets a bare card.
     pub fn for_name(name: &str) -> ApplyCard {
@@ -539,6 +489,7 @@ impl ApplyCard {
                 screen_shader: None,
                 wears_shaders: false,
                 requires: Vec::new(),
+                needs: Vec::new(),
                 heavy: None,
                 weight: Vec::new(),
                 previews: None,
@@ -559,6 +510,8 @@ impl ApplyCard {
                 rox_i18n::t!("workspace-byline-version", version = meta.version.trim()).to_string(),
             );
         }
+        let needs = needs_of(bundle);
+
         ApplyCard {
             name: bundle.name.clone(),
             byline: (!byline.is_empty()).then(|| byline.join(", ").into()),
@@ -566,7 +519,8 @@ impl ApplyCard {
             shaders: unapproved_shaders(bundle),
             screen_shader: screen_shader_line(bundle),
             wears_shaders: wears_shaders(bundle),
-            requires: requires_line(bundle),
+            requires: needs.iter().map(|need| need.words.clone()).collect(),
+            needs,
             heavy: heavy_line(bundle),
             weight: crate::canvas::cost::warnings(&crate::canvas::cost::heaviest(bundle)),
             previews: crate::previews::Set::of_workspace(&bundle.name),
@@ -1984,18 +1938,6 @@ mod tests {
         let (requires, renderers) = required(&bundle);
         assert_eq!(requires, ["ember"]);
         assert!(renderers.contains("ember"));
-
-        let missing = requires_lines(&requires, &renderers, &|_| true, &|_| false);
-        assert_eq!(
-            missing,
-            [rox_i18n::t!(
-                "workspace-requires-missing-renderers",
-                count = 1u64,
-                renderers = "ember"
-            )]
-        );
-        let ready = requires_lines(&requires, &renderers, &|_| false, &|_| true);
-        assert!(ready.is_empty(), "{ready:?}");
 
         // Switched off in the look, it asks for nothing.
         let mut off = bundle.clone();

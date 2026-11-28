@@ -145,9 +145,10 @@ pub enum Tier {
     Sandboxed {
         network: bool,
         folders: Vec<Folder>,
-        /// What its interpreter needs from outside the system's folders,
-        /// read and run ([`interpreter_install`]). Empty for one the system
-        /// or the package holds.
+        /// What its interpreter and the programs its manifest declares need
+        /// from outside the system's folders, read and run
+        /// ([`interpreter_install`], [`program_installs`]). Empty when the
+        /// system or the package holds them all.
         interpreter: Vec<PathBuf>,
         gaps: Gaps,
     },
@@ -276,7 +277,7 @@ fn failure() -> Option<String> {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::{Prepared, Profile, interpreter_install, prepare};
+pub use linux::{Prepared, Profile, interpreter_install, prepare, program_installs};
 
 #[cfg(target_os = "linux")]
 mod linux {
@@ -625,6 +626,30 @@ mod linux {
                 "sandbox: not granting {}: it's inside rox's data folder",
                 file.display()
             ),
+        }
+
+        grants
+    }
+
+    /// [`interpreter_install`] for each of `programs`, as found on the
+    /// package's search path, in order and once each. A renderer's entry
+    /// often runs a program its manifest declares in `programs` rather than
+    /// naming it as the interpreter, and that program gets the same grant
+    /// the interpreter does, on the same card line. A program it runs and
+    /// doesn't declare gets nothing.
+    pub fn program_installs(
+        programs: &[PathBuf],
+        package: &Path,
+        home: Option<&Path>,
+        data: Option<&Path>,
+    ) -> Vec<PathBuf> {
+        let mut grants: Vec<PathBuf> = Vec::new();
+        for program in programs {
+            for path in interpreter_install(program, package, home, data) {
+                if !grants.contains(&path) {
+                    grants.push(path);
+                }
+            }
         }
 
         grants

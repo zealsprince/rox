@@ -118,6 +118,10 @@ pub enum Refused {
     Off,
     /// Five exits inside ten minutes; switching it off and on clears it.
     Stopped,
+    /// Programs its manifest declares aren't found on its search path. It
+    /// isn't started, so it never runs into the exit count, and it starts
+    /// once they're found.
+    NoProgram(Vec<String>),
     /// A size outside [`WIDTHS`] by [`HEIGHTS`].
     Size,
     /// It was allowed to run and didn't start.
@@ -137,6 +141,13 @@ impl std::fmt::Display for Refused {
             ),
             Refused::Off => write!(f, "the renderer is switched off"),
             Refused::Stopped => write!(f, "stopped after repeated exits"),
+            Refused::NoProgram(programs) => {
+                write!(
+                    f,
+                    "it needs programs that aren't found: {}",
+                    programs.join(", ")
+                )
+            }
             Refused::Size => write!(
                 f,
                 "the size is outside {}..={} by {}..={}",
@@ -199,27 +210,31 @@ fn tier_in(folder: &Loaded, cap: &RendererCap, support: &Support) -> Tier {
     })
 }
 
-/// What the interpreter the package's entry resolves to needs from outside
-/// the system's folders (ADR 38). The Program Folders as a whole are never
-/// granted: only the install of the one program the entry runs.
+/// What the interpreter the package's entry resolves to, and each program
+/// its manifest declares, need from outside the system's folders (ADR 38 as
+/// amended). The Program Folders as a whole are never granted: only the
+/// install of each program the manifest names, resolved here before the
+/// sandbox goes up. A program it doesn't declare gets nothing.
 #[cfg(target_os = "linux")]
 fn interpreter_install(folder: &Loaded) -> Vec<std::path::PathBuf> {
-    let Some(command) = folder
-        .manifest
-        .as_ref()
-        .and_then(|manifest| manifest::entry_for(manifest, &folder.dir).ok())
-    else {
+    let Some(manifest) = folder.manifest.as_ref() else {
         return Vec::new();
     };
 
+    let mut programs = Vec::new();
+    if let Ok(command) = manifest::entry_for(manifest, &folder.dir) {
+        programs.push(std::path::PathBuf::from(command.get_program()));
+    }
+    programs.extend(
+        manifest
+            .programs
+            .iter()
+            .filter_map(|program| manifest::find_program(program, Some(&folder.dir))),
+    );
+
     let home = dirs::home_dir().and_then(|home| home.canonicalize().ok());
     let data = settings::data_dir().canonicalize().ok();
-    sandbox::interpreter_install(
-        std::path::Path::new(command.get_program()),
-        &folder.dir,
-        home.as_deref(),
-        data.as_deref(),
-    )
+    sandbox::program_installs(&programs, &folder.dir, home.as_deref(), data.as_deref())
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -313,9 +328,62 @@ pub fn refusal(id: &str) -> Option<Refused> {
 
     match gate {
         Err(refused) => Some(refused),
-        Ok(_) if due(id).is_none() => Some(Refused::Stopped),
-        Ok(_) => None,
+        Ok(folder) => match missing_programs(folder) {
+            missing if !missing.is_empty() => Some(Refused::NoProgram(missing)),
+            _ if due(id).is_none() => Some(Refused::Stopped),
+            _ => None,
+        },
     }
+}
+
+/// The programs `folder`'s manifest declares that aren't on its search
+/// path now: the package's `bin`, the Program Folders, then PATH, the same
+/// lookup the renderer's own PATH gets. Looked up live, so a program
+/// installed since the last scan is found.
+pub fn missing_programs(folder: &Loaded) -> Vec<String> {
+    let Some(manifest) = folder.manifest.as_ref() else {
+        return Vec::new();
+    };
+
+    manifest
+        .programs
+        .iter()
+        .filter(|program| !manifest::program_found(program, &folder.dir))
+        .cloned()
+        .collect()
+}
+
+/// What renderer `id` last wrote to its stderr before it quit on its own,
+/// cleaned and capped, for its stopped line and its row. Empty when it
+/// hasn't quit, or said nothing.
+pub fn last_words(id: &str) -> Vec<String> {
+    WORDS
+        .lock()
+        .ok()
+        .and_then(|words| words.get(id).cloned())
+        .unwrap_or_default()
+}
+
+/// Keeps what renderer `id` said on its way out. An exit with nothing on
+/// stderr keeps what an earlier one said.
+pub fn note_words(id: &str, said: Vec<String>) {
+    if said.is_empty() {
+        return;
+    }
+
+    if let Ok(mut words) = WORDS.lock() {
+        words.insert(id.to_string(), said);
+    }
+}
+
+/// How many times renderer `id` has quit inside [`CRASH_WINDOW`].
+pub fn exits(id: &str) -> usize {
+    let mut exits = EXITS.lock().unwrap_or_else(|e| e.into_inner());
+    let times = exits.entry(id.to_string()).or_default();
+    let now = Instant::now();
+    times.retain(|at| now.duration_since(*at) < CRASH_WINDOW);
+
+    times.len()
 }
 
 /// Whether renderer `id` has never been switched on here: its record holds
@@ -400,6 +468,10 @@ static LIVE: Mutex<Vec<Weak<Run>>> = Mutex::new(Vec::new());
 static EXITS: LazyLock<Mutex<HashMap<String, VecDeque<Instant>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// The last stderr lines per id, from its last exit that said anything.
+static WORDS: LazyLock<Mutex<HashMap<String, Vec<String>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
 /// A session's sizes: the one it draws at first, and the frame mapping's,
 /// which a renderer that resizes can draw anything up to. For one that
 /// doesn't, the two are the same.
@@ -454,6 +526,11 @@ pub fn start(
     let records = Settings::load().accounts.plugins;
     let support = sandbox::support();
     let folder = check(id, &folders, &records, &settings::plugin_approved, &support)?;
+
+    let missing = missing_programs(folder);
+    if !missing.is_empty() {
+        return Err(Refused::NoProgram(missing));
+    }
 
     if due(id).is_none() {
         return Err(Refused::Stopped);
@@ -899,6 +976,16 @@ impl Session {
             .is_ok_and(|mut process| process.exited().is_some())
     }
 
+    /// The last lines it wrote to stderr, waiting a moment for the reader to
+    /// reach the end once it's gone.
+    pub fn last_words(&self) -> Vec<String> {
+        self.run
+            .process
+            .lock()
+            .map(|process| process.last_words(GRACE))
+            .unwrap_or_default()
+    }
+
     /// Whether rox ended it: [`stop`](Self::stop), a switch-off or a quit.
     /// An exit that isn't is the one [`note_exit`] counts.
     pub fn stopped(&self) -> bool {
@@ -957,6 +1044,9 @@ pub fn note_exit(id: &str) {
 fn forget_exits(passes: &dyn Fn(&str) -> bool) {
     if let Ok(mut exits) = EXITS.lock() {
         exits.retain(|id, _| passes(id));
+    }
+    if let Ok(mut words) = WORDS.lock() {
+        words.retain(|id, _| passes(id));
     }
 }
 
@@ -1223,6 +1313,35 @@ mod tests {
 
     fn renderer(id: &str) -> Loaded {
         package(id, json!({ "renderer": { "label": "Bars" } }))
+    }
+
+    #[test]
+    fn a_declared_program_that_isnt_found_is_named_and_one_that_is_isnt() {
+        let mut folder = renderer("needs-tools");
+        if let Some(manifest) = folder.manifest.as_mut() {
+            manifest.programs = vec!["sh".into(), "rox-no-such-program-k1".into()];
+        }
+
+        assert_eq!(missing_programs(&folder), ["rox-no-such-program-k1"]);
+        assert!(missing_programs(&renderer("plain")).is_empty());
+        assert!(
+            Refused::NoProgram(missing_programs(&folder))
+                .to_string()
+                .contains("rox-no-such-program-k1")
+        );
+    }
+
+    #[test]
+    fn what_a_renderer_said_on_its_way_out_is_kept_until_it_starts_fresh() {
+        note_words("words-k1", vec!["sh: 1: tool: not found".into()]);
+        assert_eq!(last_words("words-k1"), ["sh: 1: tool: not found"]);
+
+        // An exit that said nothing keeps the earlier words.
+        note_words("words-k1", Vec::new());
+        assert_eq!(last_words("words-k1"), ["sh: 1: tool: not found"]);
+
+        forgive("words-k1");
+        assert!(last_words("words-k1").is_empty());
     }
 
     #[test]

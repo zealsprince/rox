@@ -7234,7 +7234,7 @@ impl Workspace {
                         }),
                     )
                     .children(crate::previews::Strip::new(bundle_card.previews.clone()))
-                    .children(bundle_card.requires.iter().cloned().map(line))
+                    .children(bundle_card.needs.iter().map(crate::needs::row))
                     .children(bundle_card.heavy.clone().map(line))
                     .children(bundle_card.weight.iter().cloned().map(line))
                     .child(line(if *imported {

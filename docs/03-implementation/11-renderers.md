@@ -234,26 +234,32 @@ an exit. A name found nowhere fails the package when the folder is scanned, with
 "interpreter <name> not found" on its row on the Renderers page (`load`,
 `rox-plugins/src/loader.rs`).
 
-A runtime that needs flags gets a launcher of its own in `bin`. With
-`"interpreter": "run-deno"` and this as `bin/run-deno`, executable:
+A runtime that needs flags gets a launcher of its own in `bin`, and the runtime goes in
+the manifest's `programs`. With `"interpreter": "run-runtime"`, `"programs":
+["runtime"]` and this as `bin/run-runtime`, executable:
 
 ```sh
 #!/bin/sh
-# The script's path comes in as $1. deno itself is looked up on the same search
-# path, so a deno in a Program Folder is found too.
-exec deno run --allow-env --allow-read "$1"
+# The script's path comes in as $1. The runtime is looked up on the same search
+# path, so one in a Program Folder is found too.
+exec runtime run --some-flag "$1"
 ```
 
 In the sandbox the launcher runs, since it's in the package, and so does whatever it
-starts from the system's folders. Anything else it starts from outside them is refused,
-a `deno` under `~/.deno` included: only the program the entry resolves to is granted its
-install ([The interpreter](#the-interpreter)), and here that program is the launcher. A
-renderer that needs a deno from the user's home names `deno` as its interpreter instead
-and takes deno's defaults, since the entry passes no flags. A Deno renderer gets
-`DENO_DIR` in its cache folder.
+starts from the system's folders. A program it starts from outside them, as one under
+the user's home, runs only when the manifest declares it in `programs`: then it gets the
+grant the interpreter gets ([The interpreter](#the-interpreter)). Anything the launcher
+starts that the manifest doesn't declare is refused.
 
-On Windows the launcher would be `bin/run-deno.cmd`, found through `PATHEXT`, ending in
-`deno run --allow-env --allow-read %*`. Rust's standard library starts a `.cmd` through
+A declared program that isn't found on the search path keeps the renderer from
+starting. Its target says "Stopped: it needs runtime, which isn't found. Add the folder
+that holds it under Program Folders", its row on the Renderers page says "Needs
+runtime", and it isn't counted as an exit. It starts once the program is found: an edit
+to Program Folders rescans, and Start Again looks again (`missing_programs`,
+`rox-services/src/renderers.rs`).
+
+On Windows the launcher would be `bin/run-runtime.cmd`, found through `PATHEXT`, ending
+in `runtime run --some-flag %*`. Rust's standard library starts a `.cmd` through
 `cmd.exe`. That's read from the lookup and the standard library's documentation, and
 hasn't been run.
 
@@ -381,7 +387,8 @@ package approved for its current hash, switched on, and not stopped by exits (`c
 and `start`, `rox-services/src/renderers.rs`). Enable Plugins isn't part of it, and a
 package that declares `renderer` can't declare a source, panels or providers, so the
 gate can't start a plugin. rox never starts a renderer at launch, only when a target
-asks.
+asks. A renderer whose declared `programs` aren't all found isn't started
+([Other interpreters](#other-interpreters)).
 
 The process starts in the package's folder (for a `.roxp`, rox's unpacked copy under
 `plugin-cache`) in the environment a plugin gets: a fixed list of rox's variables, PATH
@@ -409,6 +416,14 @@ from there rather than counting. Every fd past the last one lent is marked to cl
 `close_from`, `process.rs`).
 rox writes `hello` as soon as the process runs. A renderer that can't be spawned, or
 whose `hello` can't be written, counts as an exit (`launch`, `renderers.rs`).
+
+rox keeps the last two lines a renderer writes to stderr, each cleaned as all outside
+text is and cut to 200 characters (`Tail`, `rox-plugins/src/process.rs`). When it quits
+on its own, its stopped line and its row on the Renderers page show them behind the
+reason: "Stopped after it quit five times in ten minutes. It last wrote: sh: 1: runtime:
+not found". While it waits out a restart its row says "Quit, starting again", and once
+it's stopped, "Stopped: it quit five times in ten minutes", with the same lines under the
+row. Start Again forgets them. Every stderr line still goes to the log.
 
 A target pauses its renderer when nothing shows it. On a canvas that draws, a target
 item the canvas skips is paused straight away with `{"pause":true}` (`hold`,
@@ -545,8 +560,12 @@ enable card over the panel's window. The panel saves the renderer as `plugin:<id
 `requires` and its apply card names it when it won't run (`named_renderers`). With no
 renderer picked the panel says so and offers Pick a Renderer. With none installed it
 offers Open Renderers Settings. A stopped session shows its status with the same button
-the canvas inspector has: Switch On... for one switched off or not approved, Open
-Renderers Settings for one missing or broken, Start Again for one stopped after its exits.
+the canvas inspector has: Switch On... for one switched off or not approved, Find in
+Catalog for one that isn't installed when the catalog lists it or hasn't been read, Open
+Renderers Settings for one that doesn't load or that the catalog doesn't list, Start
+Again for one stopped after its exits. A renderer that isn't installed is named from the
+catalog's saved index, "Stopped: Bars (Renderer) isn't installed", and never fetched for
+the line.
 
 The panel's settings choose its size the way the canvas inspector does ([The
 size](#the-size)): Follow the Panel, the default for a new panel, with its Render Scale,
@@ -1614,7 +1633,10 @@ A native renderer runs from its package. A script renderer runs on the program i
 resolves to ([The package](#the-package)), and in the sandbox that program has to be
 reachable. One in the system's folders above, or in the package's `bin`, always is. One
 anywhere else, as under the user's home, is granted its install and nothing more
-(`interpreter_install`, `rox-plugins/src/sandbox.rs`):
+(`interpreter_install`, `rox-plugins/src/sandbox.rs`). Each program the manifest
+declares in `programs` is looked up on the same search path and granted the same way
+(`program_installs`), so a launcher in the package can run a runtime from the user's
+home. A program it runs and doesn't declare gets nothing:
 
 - the file the program resolves to, read and run;
 - its install's `bin` and `lib`, read and run, when the program sits in a folder named
@@ -1632,8 +1654,8 @@ a read ask ([The asks](#the-asks)). A Python in `~/.local/bin` with packages in
 
 | Interpreter | Granted |
 |---|---|
-| A `python3` or `deno` in the Nix store, `/usr` or another system folder | Nothing more |
-| `~/.deno/bin/deno`, a single binary | That file |
+| A `python3` or another runtime in the Nix store, `/usr` or another system folder | Nothing more |
+| `~/.runtime/bin/runtime`, a single binary | That file |
 | `~/.pyenv/versions/3.12.1/bin/python3` | That install's `bin` and `lib` |
 | `~/project/.venv/bin/python`, over that pyenv | The venv's `bin`, `lib` and `pyvenv.cfg`, and the pyenv install's `bin` and `lib` |
 | `~/.pyenv/shims/python3` | That file. A shim is a script that runs pyenv from `~/.pyenv/libexec`, which is refused, so list the version's own `bin` under Program Folders instead |
@@ -1645,13 +1667,14 @@ a renderer on `~/.pyenv/versions/3.12.1/bin/python3` can't read
 `~/.pyenv/versions/notes.txt`.
 
 The paths granted are part of the tier. The card names them in one row under its banner,
-"Its interpreter: Can read and run it from outside the system's folders:" and the paths,
-and the approval
-records them. When the entry resolves to an interpreter at another path, as after a
-change to Program Folders or PATH, the renderer switches off, and its card asks again
-with "Its interpreter is at another path than when you last switched it on." A start
-whose program resolved somewhere else since the gate passed gets only the approved
-paths, and doesn't run.
+"Its interpreter, outside the system's folders" with "To read and run:" and the paths,
+or "The programs it runs, outside the system's folders" for a renderer that declares
+`programs`, and the approval records them. When the entry or a declared program
+resolves to another path, as after a change to Program Folders or PATH, the renderer
+switches off, and its card asks again with "Its interpreter is at another path than when
+you last switched it on.", or "A program it runs is at another path than when you last
+switched it on." for one that declares programs. A start whose program resolved
+somewhere else since the gate passed gets only the approved paths, and doesn't run.
 
 ### The asks
 

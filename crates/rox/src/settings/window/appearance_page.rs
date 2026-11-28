@@ -442,6 +442,11 @@ impl SettingsWindow {
                 crate::backdrop_renderer::start_again(cx);
                 cx.notify();
             }
+            target::Fix::Catalog => {
+                if let Some(id) = crate::backdrop_renderer::config().renderer() {
+                    crate::catalog_window::open_package(id, cx);
+                }
+            }
         }
     }
 
@@ -1449,7 +1454,7 @@ impl SettingsWindow {
             })
         });
         let status_row = status.map(|status| {
-            let fix = target::status_fix(&status)
+            let fix = target::status_fix(config.renderer(), &status)
                 .map(|fix| target::fix_button(fix, Self::fix_backdrop_renderer, cx));
             // One line: a wrapped button would spill over the row below.
             div()

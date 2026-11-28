@@ -2182,7 +2182,7 @@ fn target_status(
     cx: &mut Context<CanvasPanel>,
 ) -> Option<AnyElement> {
     let status = panel.target_status(item)?;
-    let fix = target::status_fix(&status).map(|fix| {
+    let fix = target::status_fix(target::renderer_id(owner), &status).map(|fix| {
         let owner = owner.to_string();
         let id = item.id.clone();
         target::fix_button(
@@ -2195,6 +2195,11 @@ fn target_status(
                 target::Fix::StartAgain => {
                     this.start_target_again(&id);
                     cx.notify();
+                }
+                target::Fix::Catalog => {
+                    if let Some(renderer) = target::renderer_id(&owner) {
+                        crate::catalog_window::open_package(renderer, cx);
+                    }
                 }
             },
             cx,
@@ -2999,7 +3004,7 @@ pub(crate) fn object_dialog(
                         .map(|text| crate::enable_card::authors_words(text, "place-card-words")),
                 )
                 .children(crate::previews::Strip::new(card.previews.clone()))
-                .children(card.requires.iter().cloned().map(line))
+                .children(card.needs.iter().map(crate::needs::row))
                 .children(card.heavy.clone().map(line))
                 .children(card.weight.iter().cloned().map(line))
                 .child(line(rox_i18n::t!("canvas-object-place-body")))

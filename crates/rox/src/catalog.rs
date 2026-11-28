@@ -40,6 +40,7 @@ const INDEX_FILE: &str = "index.json";
 const INSTALLED_FILE: &str = "installed.json";
 const INCOMING: &str = "incoming";
 const PREVIEWS: &str = "previews";
+const ELSEWHERE: &str = "elsewhere";
 
 /// Why a refresh, a record or an install failed. This module draws nothing,
 /// so the window words each cause through its own keys; `Display` is the
@@ -92,19 +93,75 @@ impl From<Failure> for Problem {
     }
 }
 
-/// The compiled-in origin. Only a debug build reads an override, for a
-/// local test server; a release build has no other origin to reach.
+/// The catalog address from Settings, empty for rox's own. Only the
+/// Settings field writes it, so nothing a package, a link or the socket
+/// sends can point rox at another catalog.
+static ADDRESS: RwLock<String> = RwLock::new(String::new());
+
+/// Called at startup and on every edit of the Settings field. An address
+/// that doesn't pass [`Origin::user`] isn't saved there, so it never gets
+/// here from the field.
+pub(crate) fn set_address(text: &str) {
+    *ADDRESS.write().unwrap_or_else(PoisonError::into_inner) = text.trim().to_string();
+}
+
+/// The origin in use: a debug build's override for a local test server,
+/// then the address the user set, then the compiled-in one.
 fn origin() -> Result<Origin, Problem> {
     #[cfg(debug_assertions)]
     if let Ok(text) = std::env::var("ROX_CATALOG_ORIGIN") {
         return Origin::new(&text).map_err(Problem::Other);
     }
 
-    Origin::new(ORIGIN).map_err(Problem::Other)
+    let address = ADDRESS
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    origin_for(&address)
+}
+
+/// An address that stopped passing is refused rather than swapped for
+/// rox's own, so the window never shows one catalog under another's name.
+fn origin_for(address: &str) -> Result<Origin, Problem> {
+    if address.is_empty() {
+        return Origin::new(ORIGIN).map_err(Problem::Other);
+    }
+
+    Origin::user(address)
+        .map_err(|_| Problem::Other("the catalog address in Settings isn't one rox can use".into()))
+}
+
+/// How an install record names its origin: empty for rox's own, so a
+/// record from before origins were kept reads as rox's.
+fn origin_key(origin: &Origin) -> String {
+    match origin.as_str() == ORIGIN {
+        true => String::new(),
+        false => origin.as_str().to_string(),
+    }
+}
+
+/// The host of the catalog in use when it isn't rox's own, for the window
+/// to name. None for rox's own, and for an address that doesn't read.
+pub(crate) fn elsewhere() -> Option<String> {
+    let origin = origin().ok()?;
+    (origin.as_str() != ORIGIN).then(|| origin.host().to_string())
+}
+
+/// Where this origin's index and previews are kept. rox's own keeps the
+/// folder it always had; another gets one of its own, so switching never
+/// shows one catalog's saved listing under another's name.
+fn origin_dir() -> PathBuf {
+    let root = settings::catalog_dir();
+    match origin() {
+        Ok(origin) if origin.as_str() != ORIGIN => {
+            root.join(ELSEWHERE).join(preview_name(origin.as_str()))
+        }
+        _ => root,
+    }
 }
 
 fn index_path() -> PathBuf {
-    settings::catalog_dir().join(INDEX_FILE)
+    origin_dir().join(INDEX_FILE)
 }
 
 fn installed_path() -> PathBuf {
@@ -114,9 +171,64 @@ fn installed_path() -> PathBuf {
 // ── The index ──
 
 /// The last index a refresh fetched, read under the same cap as the wire.
+/// What it reads is also kept in memory for [`listed`].
 pub(crate) fn load() -> Option<Index> {
     let text = read_capped(&index_path(), wire::INDEX_MAX)?;
-    wire::parse_index(&text).ok()
+    let index = wire::parse_index(&text).ok()?;
+    keep(&index);
+
+    Some(index)
+}
+
+/// The saved index as the lines that name a required package read it, with
+/// the origin it came from. Filled by any load or refresh.
+static SAVED: RwLock<Option<(String, Arc<Index>)>> = RwLock::new(None);
+
+fn keep(index: &Index) {
+    let Ok(origin) = origin() else {
+        return;
+    };
+
+    *SAVED.write().unwrap_or_else(PoisonError::into_inner) =
+        Some((origin.as_str().to_string(), Arc::new(index.clone())));
+}
+
+/// What the catalog in use says about package `id`, from the index in
+/// memory. Never fetches and never reads the disk, so a line drawn every
+/// frame can ask.
+pub(crate) enum Listed {
+    Entry(Box<Summary>),
+    /// The index is known and doesn't name it.
+    Unlisted,
+    /// No index for this origin has been read yet, or none was ever saved.
+    NoIndex,
+}
+
+pub(crate) fn listed(id: &str) -> Listed {
+    let Ok(origin) = origin() else {
+        return Listed::NoIndex;
+    };
+    let saved = SAVED.read().unwrap_or_else(PoisonError::into_inner);
+
+    match saved.as_ref() {
+        Some((from, index)) if *from == origin.as_str() => match index.get(id) {
+            Some(summary) => Listed::Entry(Box::new(summary.clone())),
+            None => Listed::Unlisted,
+        },
+        _ => Listed::NoIndex,
+    }
+}
+
+/// Reads the saved index into memory off the main thread, for the lines
+/// that name a required package. Startup and an address change call it.
+pub(crate) fn prime(cx: &mut App) {
+    cx.background_executor()
+        .spawn(async move {
+            if load().is_none() {
+                *SAVED.write().unwrap_or_else(PoisonError::into_inner) = None;
+            }
+        })
+        .detach();
 }
 
 fn read_capped(path: &Path, cap: u64) -> Option<String> {
@@ -161,12 +273,35 @@ pub(crate) fn refresh_now() -> Result<Index, Problem> {
 
     // The exact bytes, so a later signature check reads what was served.
     write_atomic(&index_path(), text.as_bytes()).map_err(Problem::Other)?;
+    keep(&index);
     edit_installs(|installs| installs.checked_at = crate::startup::updates::now());
     note_updates();
     prune_previews(&index);
 
     log::info!("catalog: {} packages", index.packages.len());
     Ok(index)
+}
+
+/// The address in Settings moved: the saved index for the new origin is
+/// read, the chip follows its record, and an open window starts over on it.
+/// Nothing installed is removed or switched off.
+pub(crate) fn moved(cx: &mut App) {
+    let reading = cx.background_executor().spawn(async move {
+        if load().is_none() {
+            *SAVED.write().unwrap_or_else(PoisonError::into_inner) = None;
+        }
+        note_updates();
+    });
+
+    cx.spawn(async move |cx| {
+        reading.await;
+        cx.update(|cx| {
+            crate::catalog_window::origin_moved(cx);
+            cx.refresh_windows();
+        })
+        .ok();
+    })
+    .detach();
 }
 
 /// After a refresh or an install lands: an open catalog window reloads,
@@ -216,9 +351,7 @@ pub(crate) fn fetch_record(id: &str, cx: &App) -> Task<Result<Record, Problem>> 
 pub(crate) fn preview(path: &str) -> Result<Vec<u8>, String> {
     let origin = origin().map_err(|e| e.to_string())?;
     let url = origin.resolve(path)?;
-    let file = settings::catalog_dir()
-        .join(PREVIEWS)
-        .join(preview_name(&url));
+    let file = origin_dir().join(PREVIEWS).join(preview_name(&url));
 
     if let Some(bytes) = read_bytes_capped(&file, wire::PREVIEW_MAX) {
         // A read counts as use, so the prune keeps what the window shows.
@@ -265,7 +398,7 @@ fn prune_previews(index: &Index) {
         .map(|url| preview_name(&url))
         .collect();
 
-    let dir = settings::catalog_dir().join(PREVIEWS);
+    let dir = origin_dir().join(PREVIEWS);
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return;
     };
@@ -343,6 +476,10 @@ pub(crate) struct Installed {
     pub kind: Kind,
     pub sha256: String,
     pub file: String,
+    /// The catalog it came from, empty for rox's own. Only that catalog
+    /// offers it an update.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub origin: String,
 }
 
 /// Serializes every read-modify-write of `installed.json`: a refresh and an
@@ -391,7 +528,20 @@ pub(crate) fn updates() -> Vec<Summary> {
         return Vec::new();
     };
 
-    updates_in(&index, &read_installs().installed, CURRENT)
+    updates_in(&index, &read_installs().installed, CURRENT, &here())
+}
+
+/// The origin key installs from the catalog in use are recorded under.
+fn here() -> String {
+    origin()
+        .map(|origin| origin_key(&origin))
+        .unwrap_or_default()
+}
+
+/// Whether a record was installed from the catalog in use, for the window's
+/// Installed mark.
+pub(crate) fn from_here(record: &Installed) -> bool {
+    record.origin == here()
 }
 
 /// Everything on record as installed from the catalog, with its file still
@@ -447,16 +597,22 @@ pub(crate) fn chip_count() -> usize {
 /// files, so it's for the background executor; the caller repaints.
 pub(crate) fn note_updates() {
     let index = load();
+    let from = here();
 
     edit_installs(|installs| {
         *CHIP.write().unwrap_or_else(PoisonError::into_inner) =
-            chip_in(installs, index.as_ref(), CURRENT);
+            chip_in(installs, index.as_ref(), CURRENT, &from);
     });
 }
 
-fn chip_in(installs: &mut Installs, index: Option<&Index>, current: &str) -> Vec<Offered> {
+fn chip_in(
+    installs: &mut Installs,
+    index: Option<&Index>,
+    current: &str,
+    from: &str,
+) -> Vec<Offered> {
     let pending: Vec<Offered> = index
-        .map(|index| updates_in(index, &installs.installed, current))
+        .map(|index| updates_in(index, &installs.installed, current, from))
         .unwrap_or_default()
         .into_iter()
         .map(|summary| Offered {
@@ -494,10 +650,11 @@ pub(crate) fn dismiss_chip(cx: &mut App) {
 }
 
 /// A record whose file was deleted is still one: its update stores a fresh
-/// copy.
-fn updates_in(index: &Index, installed: &[Installed], current: &str) -> Vec<Summary> {
+/// copy. Only the catalog a package came from, `from`, offers it one.
+fn updates_in(index: &Index, installed: &[Installed], current: &str, from: &str) -> Vec<Summary> {
     installed
         .iter()
+        .filter(|record| record.origin == from)
         .filter_map(|record| {
             let summary = index.get(&record.id)?;
             let moved = summary.latest.sha256 != record.sha256;
@@ -672,13 +829,14 @@ fn fetch_and_store(
         .ok_or_else(|| Problem::NoSuchPackage(id.to_string()))?;
     runs_here(&summary.latest.min_rox, CURRENT)?;
 
-    let url = origin()?
+    let origin = origin()?;
+    let url = origin
         .resolve(&summary.latest.file)
         .map_err(Problem::Other)?;
 
     let ext = match summary.kind {
         Kind::Workspace => roxw::EXT,
-        Kind::Plugin => package::EXT,
+        Kind::Plugin | Kind::Renderer => package::EXT,
         Kind::Object => roxo::EXT,
         Kind::Unknown => {
             return Err(Problem::Package(
@@ -729,6 +887,7 @@ fn fetch_and_store(
         kind: summary.kind,
         sha256: summary.latest.sha256.clone(),
         file: relative(&path),
+        origin: origin_key(&origin),
     };
     record(installed.clone());
     note_updates();
@@ -754,7 +913,9 @@ fn store(summary: &Summary, file: &Path, into: Option<&Path>) -> Result<(Stored,
             Ok((Stored::Workspace(Box::new(bundle)), path))
         }
 
-        Kind::Plugin => {
+        // The manifest says which page it lands on, whichever of the two the
+        // index listed it as.
+        Kind::Plugin | Kind::Renderer => {
             // The catalog's id for a plugin is its manifest's. One that
             // differs would record an install under the wrong name.
             let peek = package::peek(file)?;
@@ -812,7 +973,9 @@ fn replaceable_in(data: &Path, record: &Installed, kind: Kind) -> Result<PathBuf
     let (folder, ext) = match kind {
         Kind::Workspace => ("workspaces", roxw::EXT),
         Kind::Object => ("objects", roxo::EXT),
-        Kind::Plugin | Kind::Unknown => return Err("only a workspace or an object asks".into()),
+        Kind::Plugin | Kind::Renderer | Kind::Unknown => {
+            return Err("only a workspace or an object asks".into());
+        }
     };
     if record.kind != kind {
         return Err("the record is for another kind of package".into());
@@ -897,9 +1060,12 @@ fn relative_in(data: &Path, path: &Path) -> String {
 /// they are.
 fn offer(stored: Stored, cx: &mut App) {
     match stored {
+        // The confirm is drawn in the workspace's window, which comes in
+        // front of the Catalog the user pressed Install in.
         Stored::Workspace(bundle) => {
-            crate::workspace::with_front_workspace(cx, move |ws, _, cx| {
+            crate::workspace::with_front_workspace(cx, move |ws, window, cx| {
                 ws.offer_imported(&bundle, cx);
+                window.activate_window();
             });
         }
 
@@ -918,6 +1084,7 @@ fn offer(stored: Stored, cx: &mut App) {
 
         Stored::Object(name) => {
             crate::workspace::with_front_workspace(cx, move |ws, window, cx| {
+                window.activate_window();
                 match crate::objects::canvas_for(ws, cx) {
                     // Outside this workspace update: a place with nothing to
                     // review edits the canvas at once, which reaches back into
@@ -976,6 +1143,7 @@ mod tests {
             kind: Kind::Workspace,
             sha256: sha256.to_string(),
             file: format!("workspaces/{id}.roxw"),
+            origin: String::new(),
         }
     }
 
@@ -1005,7 +1173,65 @@ mod tests {
             installed("gone-from-index", OLD),
         ];
 
-        assert_eq!(ids(&updates_in(&index, &records, CURRENT)), vec!["moved"]);
+        assert_eq!(
+            ids(&updates_in(&index, &records, CURRENT, "")),
+            vec!["moved"]
+        );
+    }
+
+    #[test]
+    fn an_empty_address_is_rox_s_own_catalog() {
+        let own = origin_for("").unwrap();
+        assert_eq!(own.as_str(), ORIGIN);
+        assert_eq!(origin_key(&own), "");
+
+        let other = origin_for("https://catalog.example").unwrap();
+        assert_eq!(origin_key(&other), "https://catalog.example");
+
+        // One that stopped reading is refused, never swapped for rox's own.
+        assert!(origin_for("http://catalog.example").is_err());
+        assert!(origin_for("https://catalog.example/v1").is_err());
+    }
+
+    #[test]
+    fn only_the_catalog_a_package_came_from_offers_its_update() {
+        let index = index(&[("look", NEW, "1.0.0"), ("lamp", NEW, "1.0.0")]);
+        let elsewhere = "https://catalog.example";
+        let records = [
+            installed("look", OLD),
+            Installed {
+                origin: elsewhere.to_string(),
+                ..installed("lamp", OLD)
+            },
+        ];
+
+        // rox's own offers its own install, and not the other catalog's.
+        assert_eq!(
+            ids(&updates_in(&index, &records, CURRENT, "")),
+            vec!["look"]
+        );
+        assert_eq!(
+            ids(&updates_in(&index, &records, CURRENT, elsewhere)),
+            vec!["lamp"]
+        );
+
+        // The chip follows the same rule.
+        let mut installs = Installs {
+            installed: records.to_vec(),
+            ..Installs::default()
+        };
+        assert_eq!(
+            chip_in(&mut installs, Some(&index), CURRENT, elsewhere),
+            vec![offered("lamp", NEW)]
+        );
+
+        // A record from before origins were kept reads as rox's own.
+        let old: Installed = serde_json::from_str(
+            r#"{"id": "look", "kind": "workspace", "sha256": "00", "file": "workspaces/Look.roxw"}"#,
+        )
+        .unwrap();
+        assert_eq!(old.origin, "");
+        assert!(!serde_json::to_string(&old).unwrap().contains("origin"));
     }
 
     #[test]
@@ -1015,7 +1241,7 @@ mod tests {
         let records = [installed("kept", OLD), installed("deleted", OLD)];
 
         assert_eq!(
-            ids(&updates_in(&index, &records, CURRENT)),
+            ids(&updates_in(&index, &records, CURRENT, "")),
             vec!["kept", "deleted"]
         );
     }
@@ -1029,7 +1255,7 @@ mod tests {
         };
 
         assert_eq!(
-            chip_in(&mut installs, Some(&index), CURRENT),
+            chip_in(&mut installs, Some(&index), CURRENT, ""),
             vec![offered("deleted", NEW)]
         );
         assert_eq!(installs.installed.len(), 2);
@@ -1068,7 +1294,7 @@ mod tests {
 
         // An update this build can't install isn't offered.
         let index = index(&[("ahead", NEW, &newer)]);
-        assert!(updates_in(&index, &[installed("ahead", OLD)], CURRENT).is_empty());
+        assert!(updates_in(&index, &[installed("ahead", OLD)], CURRENT, "").is_empty());
     }
 
     fn offered(id: &str, sha256: &str) -> Offered {
@@ -1089,20 +1315,20 @@ mod tests {
         };
 
         assert_eq!(
-            chip_in(&mut installs, Some(&index), CURRENT),
+            chip_in(&mut installs, Some(&index), CURRENT, ""),
             vec![offered("aurora", NEW)]
         );
 
         // The same update, dismissed, stays gone however often it's asked.
         installs.dismissed.push(offered("aurora", NEW));
         for _ in 0..2 {
-            assert!(chip_in(&mut installs, Some(&index), CURRENT).is_empty());
+            assert!(chip_in(&mut installs, Some(&index), CURRENT, "").is_empty());
             assert_eq!(installs.dismissed, vec![offered("aurora", NEW)]);
         }
 
         // The tab's list doesn't read the dismissals.
         assert_eq!(
-            ids(&updates_in(&index, &installs.installed, CURRENT)),
+            ids(&updates_in(&index, &installs.installed, CURRENT, "")),
             vec!["aurora"]
         );
     }
@@ -1119,7 +1345,7 @@ mod tests {
         // and the stale dismissal is forgotten.
         let moved = index(&[("aurora", NEWER, "1.0.0"), ("lamp", NEW, "1.0.0")]);
         assert_eq!(
-            chip_in(&mut installs, Some(&moved), CURRENT),
+            chip_in(&mut installs, Some(&moved), CURRENT, ""),
             vec![offered("aurora", NEWER), offered("lamp", NEW)]
         );
         assert!(installs.dismissed.is_empty());
@@ -1131,7 +1357,7 @@ mod tests {
             ..Installs::default()
         };
         let current = index(&[("aurora", NEW, "1.0.0")]);
-        assert!(chip_in(&mut installs, Some(&current), CURRENT).is_empty());
+        assert!(chip_in(&mut installs, Some(&current), CURRENT, "").is_empty());
         assert!(installs.dismissed.is_empty());
     }
 
@@ -1233,6 +1459,7 @@ mod tests {
             kind,
             sha256: OLD.to_string(),
             file: file.to_string(),
+            origin: String::new(),
         }
     }
 

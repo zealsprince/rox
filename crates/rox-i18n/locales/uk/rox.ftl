@@ -1978,18 +1978,6 @@ workspace-apply-shader-count = { $count ->
     [many] Містить { $count } шейдерів: { $names }
    *[other] Містить { $count } шейдера: { $names }
 }
-workspace-requires-missing = { $count ->
-    [one] Використовує { $count } плагін, який не запущено: { $plugins }
-    [few] Використовує { $count } плагіни, які не запущено: { $plugins }
-    [many] Використовує { $count } плагінів, які не запущено: { $plugins }
-   *[other] Використовує { $count } плагіна, які не запущено: { $plugins }
-}
-workspace-requires-missing-renderers = { $count ->
-    [one] Використовує { $count } рендерер, який не встановлено або не ввімкнено: { $renderers }
-    [few] Використовує { $count } рендерери, які не встановлено або не ввімкнено: { $renderers }
-    [many] Використовує { $count } рендерерів, які не встановлено або не ввімкнено: { $renderers }
-   *[other] Використовує { $count } рендерера, які не встановлено або не ввімкнено: { $renderers }
-}
 workspace-apply-shaders-approve-body = Підтвердження дозволяє їм працювати на цій машині. Застосування без них лишає вигляд голим, а шейдери - в його пулі.
 workspace-apply-shaders-plain-body = Застосування без них лишає вигляд голим, а шейдери - в його пулі.
 workspace-byline-author = від { $author }
@@ -5102,7 +5090,7 @@ canvas-weight-heavy-targets-following = Цілі рендеру: { $megapixels }
 ## Catalog
 
 catalog-window-title = Каталог
-menu-catalog = Каталог робочих просторів і плагінів
+menu-catalog = Каталог
 keymap-open-catalog = Каталог
     .description = Робочі простори, плагіни й об'єкти для встановлення
 catalog-placeholder = Пошук за назвою, автором, описом або тегом
@@ -5145,7 +5133,6 @@ catalog-license = Ліцензія
 catalog-size = Розмір
 catalog-tags = Теги
 catalog-needs = Потребує
-catalog-needs-missing = { $id } (не встановлено)
 catalog-homepage = Сайт
 catalog-notes = У цій версії
 catalog-link-unknown = У каталозі немає пакета { $id }
@@ -5270,3 +5257,41 @@ canvas-ease = Зміна випадку
 canvas-ease-default = Типово ({ $ms } мс)
 canvas-ease-cut = Одразу
 canvas-ease-ms = { $ms } мс
+
+## Catalog: renderers, what a look needs, and the catalog's address
+
+catalog-tab-renderers = Рендерери
+catalog-kind-renderer = Рендерер
+catalog-elsewhere = Каталог на { $host }, заданий у налаштуваннях
+catalog-downloading-from = { $done } з { $total } з { $host }
+catalog-install-failed-from = Не вдалося встановити з { $host }: { $reason }
+catalog-installed-from-file = Встановлено з файлу
+catalog-why-not-a-package = завантажений файл не є пакетом, який rox може прочитати
+need-missing = { $name } ({ $kind }) не встановлено
+need-unlisted = { $id } не встановлено, і в каталозі його немає
+need-unknown = { $id } не встановлено
+need-off = { $name } ({ $kind }) вимкнено
+need-not-running = { $name } ({ $kind }) не запущено
+need-broken = { $name } ({ $kind }) не завантажується
+need-no-program = { $name } ({ $kind }) потрібна програма, якої не знайдено
+need-ready = { $name } ({ $kind })
+need-ready-bare = { $id }
+need-find = Знайти в каталозі
+need-open-plugins = Відкрити налаштування плагінів
+canvas-target-needs = Зупинено: { $need }
+canvas-target-last-words = { $reason }. Останній вивід: { $words }
+canvas-target-refused-no-program = { $count ->
+    [one] Зупинено: потрібна програма { $programs }, її не знайдено. Додайте теку з нею в «Теки програм»
+    [few] Зупинено: потрібні програми { $programs }, їх не знайдено. Додайте теки з ними в «Теки програм»
+    [many] Зупинено: потрібні програми { $programs }, їх не знайдено. Додайте теки з ними в «Теки програм»
+   *[other] Зупинено: потрібні програми { $programs }, їх не знайдено. Додайте теки з ними в «Теки програм»
+}
+settings-plugins-standing-quit = Зупинено: завершився п’ять разів за десять хвилин
+settings-plugins-standing-restarting = Завершився, запускається знову
+settings-plugins-renderer-last-words = Останній вивід
+settings-plugins-card-ask-programs = Програми, які він запускає, поза системними теками
+settings-plugins-card-programs-moved = Програма, яку він запускає, лежить за іншим шляхом, ніж коли ви востаннє його вмикали.
+settings-application-section-catalog = Каталог
+settings-application-catalog-address = Адреса каталогу
+    .description = Звідки читають вікно каталогу та його перевірка оновлень. Залиште порожнім для власного каталогу rox. Встановлене з одного каталогу отримує оновлення лише з нього
+settings-application-catalog-address-refused = Адреса https лише з хостом, наприклад https://catalog.example.org

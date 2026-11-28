@@ -625,8 +625,10 @@ pub(crate) struct PlaceCard {
     pub title: String,
     pub byline: Option<SharedString>,
     pub description: Option<SharedString>,
-    /// What it uses that won't run here: plugins, then renderers.
+    /// What it uses that won't run here, in the order it names them.
     pub requires: Vec<SharedString>,
+    /// The same, each with what gets it.
+    pub needs: Vec<crate::needs::Need>,
     /// The unpacked size, said only past [`roxo::WARN_BYTES`].
     pub heavy: Option<SharedString>,
     pub weight: Vec<SharedString>,
@@ -666,6 +668,7 @@ impl PlaceCard {
         crate::canvas::target::named_renderers(&bundle.item, &mut renderers);
 
         let unpacked = bundle.unpacked();
+        let needs = crate::needs::needs(&bundle.requires, &renderers);
 
         PlaceCard {
             name: name.to_string(),
@@ -677,12 +680,8 @@ impl PlaceCard {
             byline: (!byline.is_empty()).then(|| byline.join(", ").into()),
             description: (!meta.description.trim().is_empty())
                 .then(|| meta.description.trim().to_string().into()),
-            requires: workspaces::requires_lines(
-                &bundle.requires,
-                &renderers,
-                &|id| rox_services::plugins::is_running(id),
-                &workspaces::renderer_ready,
-            ),
+            requires: needs.iter().map(|need| need.words.clone()).collect(),
+            needs,
             heavy: (unpacked > roxo::WARN_BYTES).then(|| {
                 // Decimal, since the string says MB.
                 let mb = unpacked as f64 / 1_000_000.0;
@@ -1519,6 +1518,7 @@ mod tests {
             byline: Some("By someone".into()),
             description: Some("A badge".into()),
             requires: Vec::new(),
+            needs: Vec::new(),
             heavy: None,
             weight: Vec::new(),
             shaders: Vec::new(),
@@ -1587,37 +1587,15 @@ mod tests {
     #[test]
     fn a_place_missing_its_renderer_needs_review() {
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
-        let bundle = lifted(&target_stage(), &[], &[], "show").bundle;
-        let mut renderers = BTreeSet::new();
-        crate::canvas::target::named_renderers(&bundle.item, &mut renderers);
-
-        // The plugin runs and the renderer isn't installed.
-        let lines = workspaces::requires_lines(&bundle.requires, &renderers, &|_| true, &|_| false);
-        assert_eq!(lines.len(), 1, "{lines:?}");
-        assert!(
-            lines[0].contains("renderer") && lines[0].contains("bars"),
-            "{}",
-            lines[0]
-        );
-        assert!(!lines[0].contains("plugin"), "{}", lines[0]);
+        let need = crate::needs::missing("bars");
+        assert!(need.words.contains("bars"), "{}", need.words);
 
         let card = PlaceCard {
-            requires: lines,
+            requires: vec![need.words.clone()],
+            needs: vec![need],
             ..quiet_card()
         };
         assert!(card.needs_review());
-
-        // A renderer never has a plugin host, so it isn't asked whether one
-        // runs. Ready, it's left out even where no plugin runs at all.
-        let ready = workspaces::requires_lines(&bundle.requires, &renderers, &|_| false, &|_| true);
-        assert_eq!(
-            ready,
-            [rox_i18n::t!(
-                "workspace-requires-missing",
-                count = 1u64,
-                plugins = "tones"
-            )]
-        );
     }
 
     #[test]

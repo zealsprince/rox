@@ -285,6 +285,18 @@ impl EnableCard {
         EnableCard::of(folder, record)
     }
 
+    /// [`for_renderer`](Self::for_renderer) for any package, plugin or
+    /// renderer.
+    pub(crate) fn for_package(id: &str) -> Option<EnableCard> {
+        let folder = host::loaded()
+            .into_iter()
+            .find(|folder| folder.id == id && folder.runs())?;
+        let records = Settings::load().accounts.plugins;
+        let record = records.iter().find(|record| record.id == id);
+
+        EnableCard::of(folder, record)
+    }
+
     pub(crate) fn folder(&self) -> &Loaded {
         &self.folder
     }
@@ -450,6 +462,7 @@ impl EnableCard {
         let moved = match (&self.approved_tier, &self.tier) {
             (Some(was), Some(now)) if !declared && *was != now.key() => Some(
                 match without_interpreter(was) == without_interpreter(&now.key()) {
+                    true if !manifest.programs.is_empty() => "settings-plugins-card-programs-moved",
                     true => "settings-plugins-card-interpreter-moved",
                     false => "settings-plugins-card-sandbox-changed",
                 },
@@ -620,9 +633,15 @@ impl EnableCard {
                     .iter()
                     .map(|path| path.display().to_string())
                     .collect();
+                // One that declares programs may have them in the list too,
+                // so the line names programs, the interpreter among them.
+                let key = match self.manifest.programs.is_empty() {
+                    true => "settings-plugins-card-ask-interpreter",
+                    false => "settings-plugins-card-ask-programs",
+                };
                 asks.push(Row::new(
                     icons::SQUARE_TERMINAL,
-                    rox_i18n::t!("settings-plugins-card-ask-interpreter"),
+                    rox_i18n::t!(key),
                     Some(rox_i18n::t!(
                         "settings-plugins-card-ask-interpreter-note",
                         paths = paths.join(", ")
@@ -1193,15 +1212,8 @@ fn description_view(text: SharedString, open: &Rc<Open>, host: EntityId) -> Div 
         .keyed("enable-card-description")
     });
 
-    // gpui clamps each paragraph on its own, so a folded description keeps
-    // only its first lines: a short line under them can't show past the fold.
     let text: SharedString = match folds && !shown {
-        true => text
-            .lines()
-            .take(DESCRIPTION_LINES)
-            .collect::<Vec<_>>()
-            .join("\n")
-            .into(),
+        true => folded(&text).into(),
         false => text,
     };
 
@@ -1212,9 +1224,8 @@ fn description_view(text: SharedString, open: &Rc<Open>, host: EntityId) -> Div 
         .italic()
         .text_color(palette::text_muted())
         .map(|d| match (folds, shown) {
-            (true, false) => d.line_clamp(DESCRIPTION_LINES).text_ellipsis(),
             (true, true) => d.max_h(px(DESCRIPTION_OPEN_H)).overflow_y_scroll(),
-            (false, _) => d,
+            _ => d,
         })
         .child(text);
 
@@ -1235,6 +1246,24 @@ fn description_view(text: SharedString, open: &Rc<Open>, host: EntityId) -> Div 
         )
         .child(words)
         .children(toggle)
+}
+
+/// A folded description: its first lines, cut to [`DESCRIPTION_FOLD`]
+/// characters, always ending in "..." since more follows. gpui's own clamp
+/// measures the ellipsis against unwrapped width and then drops the wrapped
+/// line it landed on, which left the fold cut mid-word with no ellipsis.
+fn folded(text: &str) -> String {
+    let head = text
+        .lines()
+        .take(DESCRIPTION_LINES)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let cut = plain(&head, DESCRIPTION_FOLD, true);
+
+    match cut.ends_with("...") {
+        true => cut,
+        false => format!("{}...", cut.trim_end()),
+    }
 }
 
 /// The banner: how it runs, in a tone that says how much it can reach, with
@@ -1412,6 +1441,19 @@ fn row_view(row: Row, tint: Rgba, open: &Rc<Open>, host: EntityId) -> Div {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn a_folded_description_always_ends_in_an_ellipsis() {
+        // One long paragraph is cut at the fold's length, with the mark.
+        let long = "word ".repeat(80);
+        let cut = folded(long.trim());
+        assert!(cut.ends_with("..."), "{cut}");
+        assert!(cut.chars().count() <= DESCRIPTION_FOLD + 3, "{cut}");
+
+        // Short lines past the fold's count keep the first ones, marked too.
+        let lines = "one\ntwo\nthree\nfour";
+        assert_eq!(folded(lines), "one\ntwo\nthree...");
+    }
 
     fn folder(programs: &[(&str, bool)]) -> Loaded {
         let manifest = rox_plugins::manifest::parse(

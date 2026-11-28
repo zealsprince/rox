@@ -213,12 +213,13 @@ the panels. It's switched on from the Renderers settings page, and the
 
 ## Catalog
 
-Application > Catalog browses workspaces, plugins and objects that were reviewed before
-they were listed. Install downloads one, checks it against the size and checksum the
+Application > Catalog browses workspaces, renderers, plugins and objects that were
+reviewed before they were listed. Install downloads one, checks it against the size and checksum the
 catalog states, and hands it to the same path a file opened from disk takes, with the
 same confirm. Nothing applies, places or switches on until you say so. An install button
 on a web page is a `rox://install/<id>` link, which opens the catalog on that package and
-leaves pressing Install to you.
+leaves pressing Install to you. Settings > Application > Catalog Address points rox at
+another catalog; left empty, it reads rox's own.
 
 ## Development
 

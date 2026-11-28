@@ -1955,14 +1955,6 @@ workspace-apply-shader-count = { $count ->
     [one] Inclui { $count } shader: { $names }
    *[other] Inclui { $count } shaders: { $names }
 }
-workspace-requires-missing = { $count ->
-    [one] Usa um plugin que não está rodando: { $plugins }
-   *[other] Usa { $count } plugins que não estão rodando: { $plugins }
-}
-workspace-requires-missing-renderers = { $count ->
-    [one] Usa um renderizador que não está instalado ou ligado: { $renderers }
-   *[other] Usa { $count } renderizadores que não estão instalados ou ligados: { $renderers }
-}
 workspace-apply-shaders-approve-body = Aprovar deixa que eles rodem nesta máquina. Aplicar sem eles deixa o visual pelado, com os shaders ainda no conjunto dele.
 workspace-apply-shaders-plain-body = Aplicar sem eles deixa o visual pelado, com os shaders ainda no conjunto dele.
 workspace-byline-author = por { $author }
@@ -5029,7 +5021,7 @@ canvas-weight-heavy-targets-following = Alvos de renderização: { $megapixels }
 ## Catalog
 
 catalog-window-title = Catálogo
-menu-catalog = Catálogo de espaços de trabalho e plugins
+menu-catalog = Catálogo
 keymap-open-catalog = Catálogo
     .description = Explore espaços de trabalho, plugins e objetos para instalar
 catalog-placeholder = Buscar por nome, autor, resumo ou tag
@@ -5072,7 +5064,6 @@ catalog-license = Licença
 catalog-size = Tamanho
 catalog-tags = Tags
 catalog-needs = Precisa de
-catalog-needs-missing = { $id } (não instalado)
 catalog-homepage = Site
 catalog-notes = Nesta versão
 catalog-link-unknown = O catálogo não tem nenhum pacote chamado { $id }
@@ -5194,3 +5185,39 @@ canvas-ease = Troca de caso
 canvas-ease-default = Padrão ({ $ms } ms)
 canvas-ease-cut = Corte
 canvas-ease-ms = { $ms } ms
+
+## Catalog: renderers, what a look needs, and the catalog's address
+
+catalog-tab-renderers = Renderizadores
+catalog-kind-renderer = Renderizador
+catalog-elsewhere = O catálogo em { $host }, definido nas configurações
+catalog-downloading-from = { $done } de { $total } de { $host }
+catalog-install-failed-from = Não foi possível instalar de { $host }: { $reason }
+catalog-installed-from-file = Instalado a partir de um arquivo
+catalog-why-not-a-package = o download não é um pacote que o rox consiga ler
+need-missing = { $name } ({ $kind }) não está instalado
+need-unlisted = { $id } não está instalado, e o catálogo não o lista
+need-unknown = { $id } não está instalado
+need-off = { $name } ({ $kind }) está desligado
+need-not-running = { $name } ({ $kind }) não está em execução
+need-broken = { $name } ({ $kind }) não carrega
+need-no-program = { $name } ({ $kind }) precisa de um programa que não foi encontrado
+need-ready = { $name } ({ $kind })
+need-ready-bare = { $id }
+need-find = Procurar no catálogo
+need-open-plugins = Abrir configurações de plugins
+canvas-target-needs = Parado: { $need }
+canvas-target-last-words = { $reason }. A última coisa que escreveu: { $words }
+canvas-target-refused-no-program = { $count ->
+    [one] Parado: ele precisa de { $programs }, que não foi encontrado. Adicione a pasta que o contém em Pastas de programas
+   *[other] Parado: ele precisa de { $programs }, que não foram encontrados. Adicione as pastas que os contêm em Pastas de programas
+}
+settings-plugins-standing-quit = Parado: fechou cinco vezes em dez minutos
+settings-plugins-standing-restarting = Fechou, iniciando de novo
+settings-plugins-renderer-last-words = A última coisa que escreveu
+settings-plugins-card-ask-programs = Os programas que ele executa, fora das pastas do sistema
+settings-plugins-card-programs-moved = Um programa que ele executa está em outro caminho do que quando você o ligou pela última vez.
+settings-application-section-catalog = Catálogo
+settings-application-catalog-address = Endereço do catálogo
+    .description = De onde a janela do catálogo e a verificação de atualizações leem. Deixe vazio para o catálogo do próprio rox. O que você instalou de um catálogo só recebe atualizações dele
+settings-application-catalog-address-refused = Um endereço https só com um host, como https://catalog.example.org

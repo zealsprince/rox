@@ -1968,18 +1968,6 @@ workspace-apply-shader-count = { $count ->
     [many] Включает { $count } шейдеров: { $names }
    *[other] Включает { $count } шейдера: { $names }
 }
-workspace-requires-missing = { $count ->
-    [one] Использует { $count } плагин, который не запущен: { $plugins }
-    [few] Использует { $count } плагина, которые не запущены: { $plugins }
-    [many] Использует { $count } плагинов, которые не запущены: { $plugins }
-   *[other] Использует { $count } плагина, которые не запущены: { $plugins }
-}
-workspace-requires-missing-renderers = { $count ->
-    [one] Использует { $count } рендерер, который не установлен или не включён: { $renderers }
-    [few] Использует { $count } рендерера, которые не установлены или не включены: { $renderers }
-    [many] Использует { $count } рендереров, которые не установлены или не включены: { $renderers }
-   *[other] Использует { $count } рендерера, которые не установлены или не включены: { $renderers }
-}
 workspace-apply-shaders-approve-body = Подтверждение позволит им работать на этой машине. Если применить без них, внешний вид останется голым, а шейдеры останутся в его пуле.
 workspace-apply-shaders-plain-body = Если применить без них, внешний вид останется голым, а шейдеры останутся в его пуле.
 workspace-byline-author = автор { $author }
@@ -5080,7 +5068,7 @@ canvas-weight-heavy-targets-following = Цели рендера: { $megapixels }
 ## Catalog
 
 catalog-window-title = Каталог
-menu-catalog = Каталог рабочих пространств и плагинов
+menu-catalog = Каталог
 keymap-open-catalog = Каталог
     .description = Рабочие пространства, плагины и объекты для установки
 catalog-placeholder = Поиск по названию, автору, описанию или тегу
@@ -5123,7 +5111,6 @@ catalog-license = Лицензия
 catalog-size = Размер
 catalog-tags = Теги
 catalog-needs = Требует
-catalog-needs-missing = { $id } (не установлен)
 catalog-homepage = Сайт
 catalog-notes = В этой версии
 catalog-link-unknown = В каталоге нет пакета { $id }
@@ -5248,3 +5235,41 @@ canvas-ease = Смена случая
 canvas-ease-default = По умолчанию ({ $ms } мс)
 canvas-ease-cut = Сразу
 canvas-ease-ms = { $ms } мс
+
+## Catalog: renderers, what a look needs, and the catalog's address
+
+catalog-tab-renderers = Рендереры
+catalog-kind-renderer = Рендерер
+catalog-elsewhere = Каталог на { $host }, задан в настройках
+catalog-downloading-from = { $done } из { $total } с { $host }
+catalog-install-failed-from = Не удалось установить с { $host }: { $reason }
+catalog-installed-from-file = Установлено из файла
+catalog-why-not-a-package = загруженный файл не является пакетом, который rox может прочитать
+need-missing = { $name } ({ $kind }) не установлен
+need-unlisted = { $id } не установлен, и в каталоге его нет
+need-unknown = { $id } не установлен
+need-off = { $name } ({ $kind }) выключен
+need-not-running = { $name } ({ $kind }) не запущен
+need-broken = { $name } ({ $kind }) не загружается
+need-no-program = { $name } ({ $kind }) нужна программа, которая не найдена
+need-ready = { $name } ({ $kind })
+need-ready-bare = { $id }
+need-find = Найти в каталоге
+need-open-plugins = Открыть настройки плагинов
+canvas-target-needs = Остановлен: { $need }
+canvas-target-last-words = { $reason }. Последний вывод: { $words }
+canvas-target-refused-no-program = { $count ->
+    [one] Остановлен: нужна программа { $programs }, она не найдена. Добавьте папку с ней в «Папки программ»
+    [few] Остановлен: нужны программы { $programs }, они не найдены. Добавьте папки с ними в «Папки программ»
+    [many] Остановлен: нужны программы { $programs }, они не найдены. Добавьте папки с ними в «Папки программ»
+   *[other] Остановлен: нужны программы { $programs }, они не найдены. Добавьте папки с ними в «Папки программ»
+}
+settings-plugins-standing-quit = Остановлен: завершился пять раз за десять минут
+settings-plugins-standing-restarting = Завершился, запускается снова
+settings-plugins-renderer-last-words = Последний вывод
+settings-plugins-card-ask-programs = Программы, которые он запускает, вне системных папок
+settings-plugins-card-programs-moved = Программа, которую он запускает, находится по другому пути, чем при последнем включении.
+settings-application-section-catalog = Каталог
+settings-application-catalog-address = Адрес каталога
+    .description = Откуда читают окно каталога и его проверка обновлений. Оставьте пустым для собственного каталога rox. Установленное из одного каталога получает обновления только из него
+settings-application-catalog-address-refused = Адрес https только с хостом, например https://catalog.example.org

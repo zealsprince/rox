@@ -1977,14 +1977,6 @@ workspace-apply-shader-count = { $count ->
     [one] Incluye { $count } shader: { $names }
    *[other] Incluye { $count } shaders: { $names }
 }
-workspace-requires-missing = { $count ->
-    [one] Usa un plugin que no está en marcha: { $plugins }
-   *[other] Usa { $count } plugins que no están en marcha: { $plugins }
-}
-workspace-requires-missing-renderers = { $count ->
-    [one] Usa un renderizador que no está instalado o activado: { $renderers }
-   *[other] Usa { $count } renderizadores que no están instalados o activados: { $renderers }
-}
 workspace-apply-shaders-approve-body = Aprobarlos les deja correr en esta máquina. Aplicarlo sin ellos deja el aspecto desnudo, con los shaders todavía en su conjunto.
 workspace-apply-shaders-plain-body = Aplicarlo sin ellos deja el aspecto desnudo, con los shaders todavía en su conjunto.
 workspace-byline-author = de { $author }
@@ -5103,7 +5095,7 @@ canvas-weight-heavy-targets-following = Destinos de render: { $megapixels } mega
 ## Catalog
 
 catalog-window-title = Catálogo
-menu-catalog = Catálogo de espacios de trabajo y plugins
+menu-catalog = Catálogo
 keymap-open-catalog = Catálogo
     .description = Explora espacios de trabajo, plugins y objetos para instalar
 catalog-placeholder = Buscar por nombre, autor, resumen o etiqueta
@@ -5146,7 +5138,6 @@ catalog-license = Licencia
 catalog-size = Tamaño
 catalog-tags = Etiquetas
 catalog-needs = Necesita
-catalog-needs-missing = { $id } (no instalado)
 catalog-homepage = Sitio web
 catalog-notes = En esta versión
 catalog-link-unknown = El catálogo no tiene ningún paquete llamado { $id }
@@ -5268,3 +5259,39 @@ canvas-ease = Cambio de caso
 canvas-ease-default = Predeterminado ({ $ms } ms)
 canvas-ease-cut = Corte
 canvas-ease-ms = { $ms } ms
+
+## Catalog: renderers, what a look needs, and the catalog's address
+
+catalog-tab-renderers = Renderizadores
+catalog-kind-renderer = Renderizador
+catalog-elsewhere = El catálogo en { $host }, elegido en Ajustes
+catalog-downloading-from = { $done } de { $total } desde { $host }
+catalog-install-failed-from = No se pudo instalar desde { $host }: { $reason }
+catalog-installed-from-file = Instalado desde un archivo
+catalog-why-not-a-package = la descarga no es un paquete que rox pueda leer
+need-missing = { $name } ({ $kind }) no está instalado
+need-unlisted = { $id } no está instalado y el catálogo no lo incluye
+need-unknown = { $id } no está instalado
+need-off = { $name } ({ $kind }) está desactivado
+need-not-running = { $name } ({ $kind }) no está en marcha
+need-broken = { $name } ({ $kind }) no se carga
+need-no-program = { $name } ({ $kind }) necesita un programa que no se encuentra
+need-ready = { $name } ({ $kind })
+need-ready-bare = { $id }
+need-find = Buscar en el catálogo
+need-open-plugins = Abrir ajustes de plugins
+canvas-target-needs = Detenido: { $need }
+canvas-target-last-words = { $reason }. Lo último que escribió: { $words }
+canvas-target-refused-no-program = { $count ->
+    [one] Detenido: necesita { $programs }, que no se encuentra. Añade la carpeta que lo contiene en Carpetas de programas
+   *[other] Detenido: necesita { $programs }, que no se encuentran. Añade las carpetas que los contienen en Carpetas de programas
+}
+settings-plugins-standing-quit = Detenido: se cerró cinco veces en diez minutos
+settings-plugins-standing-restarting = Se cerró, arrancando de nuevo
+settings-plugins-renderer-last-words = Lo último que escribió
+settings-plugins-card-ask-programs = Los programas que ejecuta, fuera de las carpetas del sistema
+settings-plugins-card-programs-moved = Un programa que ejecuta está en otra ruta que cuando lo activaste por última vez.
+settings-application-section-catalog = Catálogo
+settings-application-catalog-address = Dirección del catálogo
+    .description = De dónde leen la ventana del catálogo y su búsqueda de actualizaciones. Déjalo vacío para el catálogo propio de rox. Lo que instalaste desde un catálogo solo recibe actualizaciones de ese
+settings-application-catalog-address-refused = Una dirección https con solo un host, como https://catalog.example.org

@@ -1236,6 +1236,27 @@ impl CanvasPanel {
             HashMap::new()
         };
 
+        // A tab group paints the widget theme's background, which follows the
+        // focused window. Docked straight in one with solid surfaces, the
+        // canvas paints its own window's under its items instead, the colour
+        // its targets are told is their stage. A popped-out canvas, or one
+        // inside a composite, sits on another surface and paints nothing.
+        let docked = self
+            .tab_panel
+            .as_ref()
+            .and_then(WeakEntity::upgrade)
+            .is_some_and(|tabs| {
+                // By id alone: reading a panel's visibility would read this
+                // canvas, mid render.
+                let me = cx.entity_id();
+                tabs.read(cx)
+                    .panels()
+                    .iter()
+                    .any(|held| held.view().entity_id() == me)
+            });
+        let solid = docked && palette::surfaces_opaque();
+        let ground = solid.then(palette::bg_root);
+
         // Every render target drawn this frame is sent the same reading.
         // It rides on frames the canvas draws anyway and asks for none.
         if target::holds_targets(&self.config.canvas) {
@@ -1249,26 +1270,9 @@ impl CanvasPanel {
             let art = palette::art_theming()
                 .then(|| palette::seed(self.state.player.entity_id()))
                 .flatten();
-
-            // A tab group paints the theme's background under the panel it
-            // holds, solid only while surfaces are opaque. A popped-out
-            // canvas, or one inside a composite, sits on another surface.
-            let docked = self
-                .tab_panel
-                .as_ref()
-                .and_then(WeakEntity::upgrade)
-                .is_some_and(|tabs| {
-                    // By id alone: reading a panel's visibility would read
-                    // this canvas, mid render.
-                    let me = cx.entity_id();
-                    tabs.read(cx)
-                        .panels()
-                        .iter()
-                        .any(|held| held.view().entity_id() == me)
-                });
-            let stage = (docked && palette::app_surface_opacity() >= 1.0)
-                .then(|| palette::theme_target().bg_root);
-            let colours = target::palette_line(&palette::resolved(), art.as_ref(), stage);
+            let settled = palette::settled();
+            let stage = solid.then_some(settled.bg_root);
+            let colours = target::palette_line(&settled, art.as_ref(), stage);
 
             let player = self.state.player.read(cx);
             let running = routes::playback_running(player.is_playing(), player.queue_ended());
@@ -1462,6 +1466,7 @@ impl CanvasPanel {
             .relative()
             .size_full()
             .overflow_hidden()
+            .when_some(ground, |d, ground| d.bg(ground))
             .track_focus(&self.focus)
             .when(scoped, |d| d.key_context(context))
             .on_action(cx.listener(|this, _: &Undo, window, cx| this.undo(window, cx)))

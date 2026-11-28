@@ -13,6 +13,9 @@
 //! the line, and its frame rate, which it reads once at its start, so rox
 //! starts it again when that one moves.
 //!
+//! `hello` says where the picture is shown. As the backdrop it sits behind
+//! the panels and their text, so it turns slower and draws darker there.
+//!
 //! rox's lines are read with a few string searches, so the example needs
 //! nothing beyond std and rox-frames. It leans on rox writing compact JSON.
 //! A real renderer wants a JSON parser.
@@ -22,6 +25,10 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use rox_frames::{Spec, Writer, announce};
+
+/// How much of its speed and brightness the plasma keeps as the backdrop.
+const BACKDROP_PACE: f32 = 0.4;
+const BACKDROP_LIGHT: f32 = 0.45;
 
 /// Frames a second, off this program's own clock, when the `rate` setting
 /// doesn't say otherwise. rox sends signals on the frames it paints, so a
@@ -63,6 +70,7 @@ fn run() -> Result<(), String> {
         handle,
         size,
         settings,
+        backdrop,
     }) = rx.recv()
     else {
         return Err("no hello from rox".into());
@@ -74,6 +82,7 @@ fn run() -> Result<(), String> {
 
     let mut state = State {
         size,
+        backdrop,
         ..State::default()
     };
     state.take(Line::Settings(settings));
@@ -89,9 +98,10 @@ fn run() -> Result<(), String> {
     loop {
         let now = Instant::now();
         if !state.paused && now >= due {
-            // Louder signals turn the plasma faster.
+            // Louder signals turn the plasma faster, and the backdrop slower.
             let energy = state.signals.iter().sum::<f32>() / state.signals.len().max(1) as f32;
-            phase += frame_time.as_secs_f32() * (0.5 + 4.0 * energy);
+            let pace = if state.backdrop { BACKDROP_PACE } else { 1.0 };
+            phase += frame_time.as_secs_f32() * (0.5 + 4.0 * energy) * pace;
 
             // The newest size it was told, inside the mapping.
             let [w, h] = [state.size[0].min(width), state.size[1].min(height)];
@@ -128,6 +138,8 @@ struct State {
     paused: bool,
     /// The size to draw at, as rox last said.
     size: [u32; 2],
+    /// It's the window's backdrop, which never changes within a session.
+    backdrop: bool,
     signals: Vec<f32>,
     /// The playing position, in seconds.
     time: f32,
@@ -191,11 +203,12 @@ fn draw(pixels: &mut [u8], width: usize, height: usize, phase: f32, state: &Stat
 
     // The position moves the palette, so a seek shifts the colours.
     let shift = state.time * 0.1;
+    let light = if state.backdrop { BACKDROP_LIGHT } else { 1.0 };
     let palette: Vec<[u8; 4]> = (0..256)
         .map(|i| {
             let a = i as f32 / 256.0 * std::f32::consts::TAU + shift;
             let wave = |offset: f32| (a + offset).sin() * 0.5 + 0.5;
-            let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
+            let byte = |v: f32| (v.clamp(0.0, 1.0) * light * 255.0) as u8;
             match state.look {
                 Look::Rainbow => [
                     byte(wave(0.0) * 0.86 + 0.04),
@@ -256,6 +269,8 @@ enum Line {
         /// The size to draw at first.
         size: [u32; 2],
         settings: Settings,
+        /// `host` says the backdrop. A missing or unknown host is a panel.
+        backdrop: bool,
     },
     Pause(bool),
     /// Draw at this size from the next frame on.
@@ -297,10 +312,12 @@ fn parse(line: &str) -> Line {
             number(line, "width").unwrap_or(0.0) as u32,
             number(line, "height").unwrap_or(0.0) as u32,
         ];
+        let host = after(line, "host").and_then(|text| text.split('"').nth(1));
         return Line::Hello {
             handle,
             size,
             settings: settings(line),
+            backdrop: host == Some("backdrop"),
         };
     }
 

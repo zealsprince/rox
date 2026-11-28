@@ -39,6 +39,7 @@ use rox_panel_api::panel::{
 use rox_panel_api::panel_settings;
 use rox_panel_kit::ui::{self as settings_ui, PageBody, Section};
 use rox_panel_kit::{choices_shared, picker, toggle};
+use rox_services::renderers::HostKind;
 use serde::{Deserialize, Serialize};
 
 use crate::canvas::target::{
@@ -461,11 +462,12 @@ impl RendererPanel {
         let art = palette::art_theming()
             .then(|| palette::seed(self.state.player.entity_id()))
             .flatten();
-        // The panel paints the theme's background around the picture, solid
-        // only while surfaces are opaque.
-        let stage =
-            (palette::app_surface_opacity() >= 1.0).then(|| palette::theme_target().bg_root);
-        let colours = target::palette_line(&palette::resolved(), art.as_ref(), stage);
+        // Read where the body reads its background, so `stage` is the colour
+        // painted around the picture in this window, solid only while its
+        // surfaces are opaque.
+        let settled = palette::settled();
+        let stage = palette::surfaces_opaque().then_some(settled.bg_root);
+        let colours = target::palette_line(&settled, art.as_ref(), stage);
 
         let player = self.state.player.read(cx);
         let running =
@@ -528,7 +530,9 @@ impl RendererPanel {
         };
         let rest = self.config.rests && !self.reading.playing();
 
-        let shown = self.shown.get_or_insert_with(|| Shown::new(key));
+        let shown = self
+            .shown
+            .get_or_insert_with(|| Shown::new(key, HostKind::Panel));
         let (view, _) = shown.paint(place, rest, self.reading.feed(), cx);
         view
     }

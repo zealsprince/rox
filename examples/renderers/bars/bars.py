@@ -10,6 +10,9 @@ draws RGBA pixels into one of the block's two slots and prints `f <frame>
 <slot>` on stdout when a frame is whole. The full contract is in
 docs/03-implementation/11-renderers.md.
 
+`hello` says where the picture is shown. As the backdrop it sits behind the
+panels and their text, so the bars draw at half strength there.
+
 Its manifest says `resizes`, so rox makes the block at the target's largest
 size and says what size to draw at: in `hello`, then in a `size` line each
 time the box it fills settles at another. Each frame is drawn at the newest
@@ -94,7 +97,7 @@ def hex_colour(text):
         return None
 
 
-def draw(levels, position, playing, pointer, pressed, accent, background, bands):
+def draw(levels, position, playing, pointer, pressed, accent, background, bands, backdrop):
     """One frame as bytes, top row first: four bytes a pixel, R G B A."""
     count = max(len(levels), 1)
     edges = [width * i // count for i in range(count + 1)]
@@ -126,6 +129,8 @@ def draw(levels, position, playing, pointer, pressed, accent, background, bands)
             gap = max(span // 8, 1)
             lit = i < len(levels) and (height - y) <= levels[i] * (height - 12 - strip)
             hue = accent or COLOURS[i % len(COLOURS)]
+            if backdrop:
+                hue = tuple((a + b) // 2 for a, b in zip(hue, background))
             colour = bytes(hue + (255,)) if lit else TRACK
             row += background * gap + colour * (span - 2 * gap) + background * gap
 
@@ -158,6 +163,7 @@ def publish(n, pixels):
 
 levels, position, playing = [], 0.0, False
 pointer, pressed, paused = None, False, False
+backdrop = False  # hello's host; a missing or unknown one is a panel
 accent = None  # the theme's, once a palette line comes
 background = BACKGROUND  # the stage's, while a palette line names one
 bands = [0.0] * SPECTRUM_BARS if spectrum else None
@@ -182,6 +188,8 @@ while True:
             if "hello" in message or "size" in message:
                 # The size to draw at, never past the block.
                 size = message if "hello" in message else message["size"]
+                if "hello" in message:
+                    backdrop = message.get("host") == "backdrop"
                 width = min(size["width"], frames_width)
                 height = min(size["height"], frames_height)
             elif "pause" in message:
@@ -215,6 +223,6 @@ while True:
             pairs = [max(row[2 * i], row[2 * i + 1]) for i in range(SPECTRUM_BARS)]
             bands = [max(new, old * FALL) for new, old in zip(pairs, bands)]
 
-    publish(frame, draw(levels, position, playing, pointer, pressed, accent, background, bands))
+    publish(frame, draw(levels, position, playing, pointer, pressed, accent, background, bands, backdrop))
     frame += 1
     due = max(due + 1 / FPS, now)  # fall behind, and it doesn't race to catch up

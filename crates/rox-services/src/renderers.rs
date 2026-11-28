@@ -43,6 +43,29 @@ use rox_viz::signal::{Signal, Source};
 /// What `ROX_RENDER_API` and the `hello` line say.
 pub const API: u32 = 1;
 
+/// Where a session's picture is shown, named in `hello` as `host`. A session
+/// never moves between them: each host starts sessions of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostKind {
+    /// A Renderer panel's body.
+    Panel,
+    /// A render target on a canvas.
+    Target,
+    /// A window's backdrop, behind every panel.
+    Backdrop,
+}
+
+impl HostKind {
+    /// The word `hello` carries.
+    pub fn key(self) -> &'static str {
+        match self {
+            HostKind::Panel => "panel",
+            HostKind::Target => "target",
+            HostKind::Backdrop => "backdrop",
+        }
+    }
+}
+
 /// The sizes a render target can ask for.
 pub const WIDTHS: std::ops::RangeInclusive<u32> = 16..=3840;
 pub const HEIGHTS: std::ops::RangeInclusive<u32> = 16..=2160;
@@ -410,7 +433,8 @@ impl Sizes {
 /// only to one that asks for the spectrum, and `texture` only to one whose
 /// approved manifest says `gpu`. `stored` is the target's own settings for
 /// it, held to what the approved manifest declares before `hello` carries
-/// them. Blocking: it may probe an interpreter, so never on the UI thread.
+/// them, and `host` where the picture is shown. Blocking: it may probe an
+/// interpreter, so never on the UI thread.
 #[allow(clippy::too_many_arguments)]
 pub fn start(
     id: &str,
@@ -420,6 +444,7 @@ pub fn start(
     texture: Option<&gpui::ExternalTexture>,
     sizes: Sizes,
     stored: &serde_json::Value,
+    host: HostKind,
 ) -> Result<Session, Refused> {
     if !sizes.fits() {
         return Err(Refused::Size);
@@ -470,6 +495,7 @@ pub fn start(
         sizes,
         resizes: asks.resizes,
         settings: (!asks.settings.is_empty()).then_some(&settings),
+        host,
     };
     let started = launch(folder, &tier, handle, cover, spectrum, texture, &hello);
     if started.is_err() {
@@ -520,6 +546,7 @@ struct Hello<'a> {
     resizes: bool,
     /// The settings' values, for a renderer that declares any.
     settings: Option<&'a serde_json::Map<String, serde_json::Value>>,
+    host: HostKind,
 }
 
 type Launched = (Process, ChildStdin, ChildStdout);
@@ -586,6 +613,7 @@ fn launch(
         "width": width,
         "height": height,
         "handle": process.handle().unwrap_or(0),
+        "host": said.host.key(),
     });
     if said.resizes {
         hello["frames"] = json!({ "width": frames_w, "height": frames_h });
@@ -1153,6 +1181,17 @@ mod tests {
         assert_eq!(stand_in("API"), u64::from(API));
         assert_eq!(stand_in("FIRST_FD"), u64::from(FIRST_FD));
         assert_eq!(stand_in("GRACE_MS"), GRACE.as_millis() as u64);
+
+        // Its --host takes exactly the words hello carries.
+        let source = include_str!("../../../examples/renderers/standin.py");
+        let hosts: Vec<String> = source
+            .lines()
+            .find_map(|line| line.strip_prefix("HOSTS = "))
+            .and_then(|value| value.split("  #").next())
+            .and_then(|list| serde_json::from_str(list).ok())
+            .expect("standin.py has no HOSTS");
+        let words = [HostKind::Panel, HostKind::Target, HostKind::Backdrop].map(HostKind::key);
+        assert_eq!(hosts, words);
     }
 
     use rox_plugins::Origin;
@@ -1682,6 +1721,7 @@ mod tests {
             sizes: Sizes::fixed(64, 32),
             resizes: false,
             settings: None,
+            host: HostKind::Panel,
         };
         spawned_with(tag, cover, texture, spectrum, &fixed)
     }
@@ -1831,8 +1871,8 @@ done
         assert!(vars.ends_with("|unset"), "no ROX_SPECTRUM_FD: {vars}");
         assert_eq!(
             hello,
-            json!({ "hello": API, "width": 64, "height": 32, "handle": 0 }),
-            "hello is what it was before any grant"
+            json!({ "hello": API, "width": 64, "height": 32, "handle": 0, "host": "panel" }),
+            "hello holds the sizes, the handle and the host, and no grant"
         );
 
         let (hello, _, _) = spawned("spectrum-hello", false, false, true);
@@ -1853,6 +1893,7 @@ done
             },
             resizes: true,
             settings: Some(&settings),
+            host: HostKind::Target,
         };
         let (hello, vars, _) = spawned_with("resizes", false, false, false, &said);
 
@@ -1863,6 +1904,7 @@ done
                 "width": 640,
                 "height": 360,
                 "handle": 0,
+                "host": "target",
                 "frames": { "width": 1920, "height": 1080 },
                 "settings": { "look": "ice" },
             })
@@ -1871,6 +1913,27 @@ done
             vars.ends_with("|1920x1080"),
             "the environment names the mapping's size: {vars}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hello_says_where_the_picture_is_shown() {
+        let hosts = [
+            (HostKind::Panel, "panel"),
+            (HostKind::Target, "target"),
+            (HostKind::Backdrop, "backdrop"),
+        ];
+
+        for (host, word) in hosts {
+            let said = Hello {
+                sizes: Sizes::fixed(64, 32),
+                resizes: false,
+                settings: None,
+                host,
+            };
+            let (hello, _, _) = spawned_with(&format!("host-{word}"), false, false, false, &said);
+            assert_eq!(hello["host"], word);
+        }
     }
 
     #[test]

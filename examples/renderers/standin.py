@@ -138,6 +138,7 @@ ROW_LINEAR_BYTES = 2816  # spectrum::rows::LINEAR_BYTES
 API = 1  # API: `ROX_RENDER_API` and hello's number
 FIRST_FD = 3  # FIRST_FD: the frame mapping's fd, with the cover's and the spectrum's after it
 GRACE_MS = 200  # GRACE: after stdin closes, then the kill
+HOSTS = ["panel", "target", "backdrop"]  # HostKind::key: where hello says the picture is shown
 
 # crates/rox/src/canvas/target.rs
 FLOOD_LINES = 500  # LIMITS.flood_lines in one span
@@ -207,6 +208,9 @@ PALETTE = {
     "muted": "#808080", "accent": "#ffb300", "highlight": "#facc15",
     "dark": True, "stage": "#121212",
 }
+
+# A backdrop's stage is the window's floor, the stock look's bg_elevated.
+BACKDROP_STAGE = "#1c1c1c"
 
 
 def page_up(n):
@@ -913,7 +917,7 @@ def run(args):
         # between runs, as rox's is, and nothing confines the renderer to it.
         "ROX_CACHE_DIR": cache_dir(args.cache),
     }
-    hello = {"hello": API, "width": width, "height": height, "handle": 0}
+    hello = {"hello": API, "width": width, "height": height, "handle": 0, "host": args.host}
     if resizes:
         hello["frames"] = {"width": frames.width, "height": frames.height}
     settings = None
@@ -1032,7 +1036,8 @@ def run(args):
         pending[:] = keep
 
     drive = Drive(args.seconds)
-    pointer = pointer_events(args.seconds)
+    # A backdrop sits under the panels, and rox sends it no pointer.
+    pointer = pointer_events(args.seconds) if args.host != "backdrop" else []
 
     # The sizes to tell, spread across the run, and the settings changes at
     # their times.
@@ -1054,7 +1059,8 @@ def run(args):
         send({"cover": None})
     send({"pool": [] if args.empty_pool else POOL})
     if args.palette:
-        send({"palette": PALETTE})
+        stage = BACKDROP_STAGE if args.host == "backdrop" else PALETTE["stage"]
+        send({"palette": {**PALETTE, "stage": stage}})
     flush()
 
     # The drive's clock starts once the renderer prints `ready`, for a test
@@ -1296,6 +1302,7 @@ def main():
     parser.add_argument("--cover", action="store_true", help="lend the cover mapping with a test picture")
     parser.add_argument("--spectrum", action="store_true", help="lend the spectrum mapping")
     parser.add_argument("--palette", action="store_true", help="send palette lines")
+    parser.add_argument("--host", choices=HOSTS, default="panel", help="where hello says the picture is shown: panel, target or backdrop (panel)")
     parser.add_argument("--empty-pool", action="store_true", help="send an empty pool")
     parser.add_argument("--program-folder", dest="program_folders", action="append", default=[], help="a Program Folder, searched after the package's bin")
     parser.add_argument("--dump", type=lambda s: {int(n) for n in s.split(",")}, default=set(), help="frame numbers to save as PPM, comma-separated")

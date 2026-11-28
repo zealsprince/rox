@@ -300,8 +300,8 @@ Where they show:
 
 | Place | What it draws |
 |---|---|
-| A Plugins or Renderers row | The picture that suits the theme, 56 by 35, beside the name. A click opens the viewer |
-| The enable card | Every picture small, after the description, under "Screenshots from" and the package's name |
+| A Plugins or Renderers row | The picture that suits the theme, 56 by 35, beside the name, and a count of the others after it, "+2", when there are others. A click on the picture opens the viewer on it, and one on the count opens it on the next |
+| The enable card, and a workspace's or an object's apply card | The pictures small, 112 by 70, in one row after the description, under "Screenshots from" and the package's name. When they don't all fit the card's width, the last place in the row is a tile of the same size counting the rest, "+3", which opens the viewer on the first of them (`strip_layout`). A click on a picture opens the viewer on it |
 | The viewer | A window of rox's own: its header names whose pictures they are, with the count, the caption under the picture, Previous, Next and Close. Left and Right step through, Escape closes |
 | The Catalog | The record's pictures, the one for the theme large with its caption, the rest small, under the same label. A click opens the viewer |
 

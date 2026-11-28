@@ -1646,19 +1646,40 @@ pub fn resolved() -> Palette {
     *BASE.read().unwrap().active()
 }
 
-/// What the widget theme eases toward: the focused window's tint target,
-/// else the base. Its `bg_root` is what a tab group paints under its panel
-/// while surfaces are opaque, whichever window the group is in.
-pub fn theme_target() -> Palette {
-    let tints = TINTS.read().unwrap();
-    if let Some(tint) = FOCUSED
-        .read()
-        .unwrap()
-        .and_then(|id| tints.get(&id).copied())
-    {
-        return tint.target;
-    }
-    *BASE.read().unwrap().active()
+/// The palette the window being drawn settles on once any ease lands: its
+/// own tint's target, with the innermost panel's colours over it. It never
+/// falls back to the focused window, so a window that isn't focused reads
+/// its own colours.
+pub fn settled() -> Palette {
+    let tint = TINT_STACK
+        .with(|stack| stack.borrow().last().copied())
+        .unwrap_or_else(base_tint);
+    let mut palette = tint.target;
+
+    SCOPES.with(|scopes| {
+        let scopes = scopes.borrow();
+        let Some(scope) = scopes.last() else {
+            return;
+        };
+
+        for (name, color) in scope.colors.iter() {
+            let color = match color {
+                ScopeColor::Literal(color) => *color,
+                ScopeColor::Reference(get) => get(&tint.target),
+            };
+            if let Some(role) = ROLES.iter().find(|role| role.name == *name) {
+                (role.set)(&mut palette, color);
+            }
+        }
+    });
+
+    palette
+}
+
+/// Whether the surfaces the window being drawn paints are solid: its
+/// opacity after the panel's own, the backdrop and the All Windows switch.
+pub fn surfaces_opaque() -> bool {
+    effective_opacity() >= 1.0
 }
 
 /// Snapshotted per frame; the easing reads live off `eased_at`.
@@ -2621,5 +2642,42 @@ mod tests {
         assert!(theme.is_empty());
         assert!(theme.scope().is_none());
         assert_eq!(serde_json::to_string(&theme).unwrap(), "{}");
+    }
+
+    #[test]
+    fn a_tinted_window_settles_on_its_own_colours_with_no_window_focused() {
+        // A navy cover tints this window, and nothing here has focus: the
+        // colours come from the tint the window pushes, never the focused
+        // window's, which with none focused is the untinted base.
+        let mut base = base(Mode::Dark);
+        base.art_theming = true;
+        let seed = Seed {
+            primary: Some(rgb(0x1a2448)),
+            secondary: None,
+            lightness: 0.2,
+        };
+        let navy = derive(&base, Some(seed));
+        assert_ne!(to_hex(navy.bg_root), to_hex(Palette::default().bg_root));
+
+        let mut tint = Tint {
+            seed: Some(seed),
+            ..Tint::settled(Palette::default())
+        };
+        tint.retarget(&base, Duration::from_secs(10));
+        assert!(focused_player().is_none());
+
+        // Mid-ease the window still paints near the old colour, and settles
+        // on the cover's.
+        let (painted, landed) = tinted(tint, || (bg_root(), settled()));
+        assert_ne!(to_hex(painted), to_hex(navy.bg_root));
+        assert_eq!(to_hex(landed.bg_root), to_hex(navy.bg_root));
+        assert_eq!(to_hex(landed.bg_elevated), to_hex(navy.bg_elevated));
+
+        // A panel's own colour goes over the window's.
+        let mut theme = PanelTheme::default();
+        theme.set_color("bg_root", Some(rgb(0x336699)));
+        let scope = theme.scope().unwrap();
+        let root = tinted(tint, || scoped(&scope, || settled().bg_root));
+        assert_eq!(to_hex(root), "#336699");
     }
 }

@@ -7,8 +7,8 @@ makes [ADR 37](../02-architecture/decisions/37-adr-render-targets.md) concrete, 
 amendments of 2026-11-16 (renderers are listed apart from plugins), 2026-11-23 (shared
 memory is rox's own channel), 2026-11-25 (a GPU texture, Linux first), 2026-11-26 (a
 page and a switch of their own, the Renderer panel, and a size that follows the box with
-settings of the renderer's own) and 2026-11-27 (a renderer as the backdrop). A renderer
-runs in the sandbox of
+settings of the renderer's own) and 2026-11-27 (a renderer as the backdrop, and told
+where its picture is shown). A renderer runs in the sandbox of
 [ADR 38](../02-architecture/decisions/38-adr-renderer-sandbox.md) on Linux. Underneath, a renderer is the package of
 [ADR 30](../02-architecture/decisions/30-adr-plugins.md) under its renderer amendment:
 the same folder or `.roxp`, the same hash and the same approval, so
@@ -116,10 +116,10 @@ it.
 
 | Key | Type | What it gets | The card's row |
 |---|---|---|---|
-| `signals` | a list | rox offers to add these to the user's pool | Signals it follows: rox offers to add the ones you don't have yet. Nothing is added until you say so. The signals themselves, as "Kick (Band 30-120 Hz)", fold under a count, "2 signals". |
-| `palette` | `true` or `false` | the theme's colours, on [`palette` lines](#rox-to-the-renderer) | Theme colours: The current theme's colours, which follow the cover when song theming is on |
-| `cover` | `true` or `false` | the playing track's cover as pixels, through [the cover mapping](#the-cover-mapping) | Track cover: The playing track's cover, as a picture |
-| `spectrum` | `true` or `false` | the music's frequency magnitudes, through [the spectrum mapping](#the-spectrum) | Spectrum: How loud each frequency is as it plays, never the sound itself |
+| `signals` | a list | rox offers to add these to the user's pool | Signals it asks rox to make from the music: Measures like the bass, the level or a kick. rox offers to add the ones you don't have and adds nothing until you say so. The signals themselves, as "Kick (Band 30-120 Hz)", fold under a count, "2 signals". |
+| `palette` | `true` or `false` | the theme's colours, on [`palette` lines](#rox-to-the-renderer) | The colours of your theme: They follow the cover while song theming is on. |
+| `cover` | `true` or `false` | the playing track's cover as pixels, through [the cover mapping](#the-cover-mapping) | The playing track's cover art |
+| `spectrum` | `true` or `false` | the music's frequency magnitudes, through [the spectrum mapping](#the-spectrum) | The music's spectrum: how loud each frequency is, never the sound itself |
 
 A fourth key, `gpu`, says the renderer can draw into a GPU texture rox lends it (see
 [A GPU texture](#a-gpu-texture)). It's `true` or `false`, off when left out, and refused
@@ -363,8 +363,9 @@ one undo step.
 
 A renderer carries pictures of itself the way a plugin does, under `meta.previews` with
 the files in `previews/` (see [the plugins doc](10-plugins.md#screenshots) for the rules).
-They show on its Renderers row, on its enable card and in the viewer. rox reads and
-decodes them itself; the renderer never sees them and nothing about them runs in its
+They show on its Renderers row, the one for the theme with a count of the others, on its
+enable card, as many as the card's width holds and a tile counting the rest, and in the
+viewer, which steps through every one. rox reads and decodes them itself; the renderer never sees them and nothing about them runs in its
 sandbox. Both examples carry one: `examples/renderers/bars/previews/bars.png` and
 `examples/renderers/plasma/previews/plasma.png`, each a frame the stand-in host dumped
 (`standin.py --dump`) at 640 by 400.
@@ -534,7 +535,8 @@ A Renderer panel shows one renderer filling a panel: add it from Visualizers, do
 tab it, pop it out (`RendererPanel`, `rox/src/panels/renderer.rs`). It runs the same
 session as a canvas target (`Shown`, `Target` and `Reading`, `rox/src/canvas/target.rs`),
 so everything above holds for it: the gate, the frame paths, the grants, the signals, the
-palette, the cover and the pointer. A renderer can't tell the two apart.
+palette, the cover and the pointer. `hello`'s `host` says which of the two it is,
+`"panel"` or `"target"`.
 
 Its menu and its settings pick the renderer from every installed one, marked when it
 isn't switched on or doesn't load, and picking one that isn't switched on raises its
@@ -561,10 +563,13 @@ the frame before (`Fill`, `rox/src/canvas/texture.rs`), so the frame that zooms 
 resizes its window already shows the picture filling the panel at its new size. Until the
 renderer has drawn that size, it's the frame before, fitted.
 
-A Renderer panel paints the theme's background around the picture, so its `palette` line
-has `stage`, that colour, whenever Surface Opacity is 100%, docked or popped out alike
-(`read`, `rox/src/panels/renderer.rs`). Under 100% it leaves `stage` out, as a canvas
-does.
+A Renderer panel paints its window's background around the picture and behind any of it
+that's see-through, so its `palette` line has `stage`, that colour, whenever the window's
+surfaces are opaque, docked or popped out alike (`read`, `rox/src/panels/renderer.rs`).
+That's Surface Opacity at 100% in a workspace window. A popped-out panel's window follows
+Surface Opacity, held to at least 75%, while Transparency's All Windows is on, and is
+opaque with it off. Where the surfaces are see-through the panel leaves `stage` out, as a
+canvas does.
 
 The pointer over the picture goes to the renderer, mapped through the fit, as over a
 canvas target outside design mode. The right button is the panel's: its press opens the
@@ -610,12 +615,18 @@ cover, the spectrum, the settings and the exit rules all hold as above. What dif
 - The picture is always fitted by Cover, since a backdrop has to reach every corner, and
   there's no Fit to choose. Draw for a wide window, a tall one and everything between:
   only the middle is sure to show.
+- Its `hello` says `"host":"backdrop"` ([rox to the renderer](#rox-to-the-renderer)). It
+  sits behind the panels and their text, seen through surfaces at whatever opacity the
+  look gives them, so a renderer can draw calmer there: both examples do, Plasma turning
+  slower and darker and Bars drawing its bars at half strength.
 - It's sent no pointer. A backdrop sits under every panel, and what the pointer does over
   the window is theirs. Its session never gets a `pointer` line.
-- Its `palette` line's `stage` is the window's own background, which is what shows
-  wherever the picture is see-through, while song theming is off. With song theming on
-  the blurred cover sits there instead, which isn't one colour, and `stage` is left out
-  ([rox to the renderer](#rox-to-the-renderer)).
+- Its `palette` line's `stage` is the window's floor, the palette's `bg_elevated` and not
+  its `background`, while song theming is off and no Milkdrop backdrop runs under it. rox
+  paints that floor under the picture then, solid whatever Surface Opacity is
+  (`BackdropRenderer`), so it's what shows wherever the picture is see-through or faded by
+  Strength. With song theming on the blurred cover sits there instead, and with the
+  Milkdrop backdrop its picture. Neither is one colour, so `stage` is left out.
 - It pauses when its window isn't drawn, minimised or out of sight, after the untaken
   frame's 500 ms, as a target does. It doesn't pause because panels cover it: rox draws
   the backdrop whatever covers it, as it draws the Milkdrop backdrop and the backdrop
@@ -1066,12 +1077,12 @@ These are every line rox writes (`launch` in `rox-services/src/renderers.rs` for
 `cover_line`, `size_line` and `settings_line` in `target.rs`):
 
 ```json
-{"hello":1,"width":1280,"height":720,"handle":0}
-{"hello":1,"width":1008,"height":560,"handle":0,"frames":{"width":1920,"height":1080}}
-{"hello":1,"width":1008,"height":560,"handle":0,"frames":{"width":1920,"height":1080},"settings":{"look":"rainbow","rate":60}}
-{"hello":1,"width":1280,"height":720,"handle":0,"cover":{"fd":4,"width":256,"height":256}}
-{"hello":1,"width":1280,"height":720,"handle":0,"spectrum":{"fd":4,"bytes":4096,"log_bins":128,"linear_bins":512,"rate":62.5}}
-{"hello":1,"width":1920,"height":1080,"handle":0,"texture":{"fd":4,"width":1920,"height":1080,"allocation_size":8847360,"memory_type":0,"handle_type":"opaque-fd","format":37,"view_formats":[43,37],"flags":8,"usage":31,"tiling":0,"layout":1,"device_uuid":"00000000100000000000000000000000","driver_uuid":"414d442d4d4553412d44525600000000"}}
+{"hello":1,"width":1280,"height":720,"handle":0,"host":"panel"}
+{"hello":1,"width":1008,"height":560,"handle":0,"host":"target","frames":{"width":1920,"height":1080}}
+{"hello":1,"width":1008,"height":560,"handle":0,"host":"panel","frames":{"width":1920,"height":1080},"settings":{"look":"rainbow","rate":60}}
+{"hello":1,"width":1280,"height":720,"handle":0,"host":"panel","cover":{"fd":4,"width":256,"height":256}}
+{"hello":1,"width":1280,"height":720,"handle":0,"host":"backdrop","spectrum":{"fd":4,"bytes":4096,"log_bins":128,"linear_bins":512,"rate":62.5}}
+{"hello":1,"width":1920,"height":1080,"handle":0,"host":"target","texture":{"fd":4,"width":1920,"height":1080,"allocation_size":8847360,"memory_type":0,"handle_type":"opaque-fd","format":37,"view_formats":[43,37],"flags":8,"usage":31,"tiling":0,"layout":1,"device_uuid":"00000000100000000000000000000000","driver_uuid":"414d442d4d4553412d44525600000000"}}
 {"pool":[{"id":1,"name":"Kick","kind":"band","low":30,"high":120},{"id":2,"name":"onset 30-120 Hz","kind":"onset","low":30,"high":120},{"id":3,"name":"level","kind":"level"},{"id":4,"name":"total of 1","kind":"aggregate"}]}
 {"signals":[0.3958,0.0,1.0],"time":4.224,"playing":true}
 {"pointer":{"kind":"move","x":0.27,"y":0.36}}
@@ -1084,7 +1095,14 @@ These are every line rox writes (`launch` in `rox-services/src/renderers.rs` for
 ```
 
 `hello` is always first. Its `width` and `height` are the size to draw at, and `handle`
-is the mapping's handle value on Windows and 0 elsewhere. A renderer whose manifest says
+is the mapping's handle value on Windows and 0 elsewhere. `host` says where the picture
+is shown: `"panel"` for a Renderer panel, `"target"` for a render target on a canvas, and
+`"backdrop"` for the window's backdrop (`HostKind`, `renderers.rs`). A session never moves
+from one to another, since each host starts sessions of its own, so `hello` is the only
+line that says it. Treat a missing `host`, as an older rox sends, and one the renderer
+doesn't know as `"panel"`. The lines that follow are the same for every host, but a
+backdrop is sent no pointer and names the window's floor as its stage
+([The backdrop](#the-backdrop)). A renderer whose manifest says
 `resizes` finds the mapping's own size under `frames`, the same as
 `ROX_FRAMES_WIDTH` and `ROX_FRAMES_HEIGHT`: the most it can draw at. One that doesn't
 gets no `frames` key, and its `width` and `height` are the mapping's. A renderer whose
@@ -1142,7 +1160,22 @@ go at most every 8 ms with the newest position. At most 64 events wait for a ren
 that's behind: moves are dropped first, then scrolls, then leaves, and presses last
 (`Outbox`, `target.rs`). `leave` comes when the pointer goes to another item or off
 the canvas, and when design mode comes on, and it ends any press. An `up` can come with
-no `down` before it, from a press that started elsewhere.
+no `down` before it, from a press that started elsewhere. A Renderer panel sends the same
+lines over its picture, and a backdrop is sent none ([The backdrop](#the-backdrop)).
+
+A `scroll` is the platform's own delta, passed on (`scroll_lines`, `canvas.rs`). A
+positive `dy` is the wheel turned away from the user, which scrolls a page up, and a
+negative one turned toward them. A positive `dx` scrolls left. On Linux one notch of a
+wheel is 3 lines, gpui's `SCROLL_LINES`, and a touchpad's movement comes in pixels, so
+it's a fraction of a line, in the same directions. That was measured on Wayland with
+wheel and touchpad events sent through the compositor: a notch toward the user came
+through as `"dy":-3.0` and one away as `"dy":3.0`. gpui turns the compositor's axis
+around on Wayland and reads it the same way round on X11 (`wayland/client.rs`,
+`x11/client.rs`), which hasn't been run. Natural scrolling is the compositor's setting,
+and rox sees the direction after it: with it on, the same swipe arrives with the other
+sign, and gpui doesn't read the compositor's word for which it is. A renderer that pans
+or zooms with the content under the fingers uses the deltas as they come. Shift with a
+vertical wheel comes as `dx`.
 
 `palette` goes only to a renderer granted it: the theme's colours as `#rrggbb`, under
 fixed names, and whether the theme is dark (`palette_line`, `target.rs`):
@@ -1157,38 +1190,42 @@ fixed names, and whether the theme is dark (`palette_line`, `target.rs`):
 | `highlight` | The mark drawn over accent fills. With song theming on it's the cover's second colour |
 | `dark` | `true` when the background wants light text over it |
 | `art_primary`, `art_secondary` | The cover's two colours, only while song theming is on and the cover has them |
-| `stage` | The solid colour around the canvas's items, only when there is one (below) |
+| `stage` | The solid colour rox paints behind and around the picture, only when there is one (below) |
 
-`stage` is what shows behind and around the canvas's items where none covers the stage,
-so a renderer can fill its background with it and blend into what surrounds the target.
-A canvas has no background of its own: what shows is what its container paints under it.
-For a canvas held directly in a tab group, that's the theme's background as the widget
-theme has it, which follows the focused window's colours and can differ from
-`background` in a window that isn't focused (`theme_target`, `rox-design/src/palette.rs`).
-rox sends `stage` only when it's one solid colour, and leaves it out:
+Every colour is the one the window the picture is drawn in settles on, with the panel's
+own colours over it where the panel sets any (`settled`, `rox-design/src/palette.rs`).
+It's never the focused window's: a window that isn't focused, or a second window playing
+another cover, is sent its own.
 
-- while Surface Opacity is under 100%, since the tab group's background is then
-  transparent and the backdrop shows through: the cover, the backdrop shader, or the
-  window's own transparency;
-- for a popped-out canvas, and a canvas inside a Group, Overlay, Slide or Drawer, which
-  sit on surfaces rox doesn't name.
+`stage` is what rox paints behind the picture and around it, so a renderer can fill its
+background with it, or fade its edges into it, and blend into what surrounds it. It's
+sent only when that's one solid colour, which differs with the host:
 
-A Renderer panel sends `stage` under the first rule alone, popped out too, since it paints
-the background around its picture itself ([The Renderer panel](#the-renderer-panel)).
-The backdrop sends the window's own background as `stage` while song theming is off,
-whatever Surface Opacity is, since that's what shows wherever its picture is see-through
-([The backdrop](#the-backdrop)).
+| Host | `stage` | Left out |
+|---|---|---|
+| A Renderer panel | The window's `background`, which the panel paints around the picture and behind it | While the window's surfaces are see-through ([The Renderer panel](#the-renderer-panel)) |
+| A render target | The window's `background`, which the canvas paints under its items while it sits straight in a tab group with opaque surfaces (`body`, `rox/src/panels/canvas.rs`) | While Surface Opacity is under 100%, where the backdrop shows through the canvas; for a popped-out canvas, and one inside a Group, Overlay, Slide or Drawer, which sit on surfaces rox doesn't name |
+| The backdrop | The window's floor, `bg_elevated` in the palette, which rox paints under the picture | While song theming is on or the Milkdrop backdrop runs under it ([The backdrop](#the-backdrop)) |
 
-Another item behind the target isn't the stage either. With no `stage`, a renderer that
+Another item behind a target isn't the stage either. With no `stage`, a renderer that
 wants to blend in has to stay see-through: alpha below 255 shows whatever is behind it.
 
-The colours are the theme's as the target's window shows it once a change has eased in,
-so a theme that eases over a third of a second sends one line, not one a frame. The line
-comes once the session runs and the canvas draws, then again whenever a colour changes:
-a theme switch, song theming switched on or off, Surface Opacity crossing 100%, and with
-song theming on, a track whose cover gives other colours. It rides on the redraw the theme's own change already makes,
-and asks for none. With song theming on, the palette changing tells a renderer that the
-album changed, though not which album.
+The colours are the end of any change that's easing in, sent once. A switch between the
+dark and the light theme eases over the look's `theme_ease`, 350 ms when the look doesn't
+say and at most 5 seconds (`THEME_EASE_DEFAULT` and `THEME_EASE_MAX_MS`,
+`rox-design/src/palette.rs`), and lands at once under Reduce Motion. A cover's colours,
+and song theming or Keep Theme switched, ease over 350 ms (`EASE_SECS`,
+`rox-design/src/tokens.rs`). An edit to the palette lands at once in a window no cover
+tints, and over those 350 ms in one a cover does. The line carries
+where each of those ends, not the colours on screen partway, so a fade sends one line,
+not one a frame. A renderer isn't told how long the fade runs. One that wants to move
+with it eases toward the new colours on its own clock: over about a third of a second it
+keeps step with a cover's change and a theme switch at the default. The line comes once
+the session runs and the canvas draws, then again whenever a colour changes: a theme
+switch, song theming switched on or off, the surfaces crossing to opaque or back, and
+with song theming on, a track whose cover gives other colours. It goes with the redraw
+the change already makes, and asks for none. With song theming on, the palette changing
+tells a renderer that the album changed, though not which album.
 
 `cover` goes only to a renderer granted it, after rox writes the cover mapping: the even
 counter of that write, or `null` when nothing plays or the track has no cover and the
@@ -1436,11 +1473,13 @@ announces once a frame is far inside it at any display rate.
 
 `hello`, `pause`, `pool`, `signals` with `time` and `playing`, and `pointer`, and nothing
 else unless its approved manifest asks. The enable card names the two grants behind them as
-rows: "Music signals: The music's signals and the playing position" and "Pointer: Its
-moves, clicks and scrolls while it's over the picture" (`plugins::grants`,
-`rox-services/src/plugins.rs`). A backdrop is sent no `pointer` at all, which keeps that
-row true: the pointer is never over a backdrop's own picture, only over the panels on
-top of it. Whether music plays is
+rows: "The music's signals and playing position" and "Your pointer, while it's over its
+picture: moves, clicks and scrolls" (`plugins::grants`, `rox-services/src/plugins.rs`).
+The card approves the package for every place it can draw, so a renderer switched on
+from the backdrop picker can be put in a panel a minute later under the same approval,
+and the pointer row is there whichever place raised the card. A backdrop is sent no
+`pointer` at all, which keeps that row true: the pointer is never over a backdrop's own
+picture, only over the panels on top of it. Whether music plays is
 part of what the playing position says, so `playing` comes under the first. A renderer
 that asks
 for the palette also gets `palette` lines, and one that asks for the cover gets the cover
@@ -1454,7 +1493,9 @@ what it got before these grants existed.
 A renderer that says `resizes` also gets `frames` in `hello` and `size` lines, and one
 that declares settings gets `settings` in `hello` and `settings` lines. Neither is a
 grant and neither has a card line: a size is its own target's, which it already draws,
-and a setting's value is one the user picked for it from the choices it declared.
+and a setting's value is one the user picked for it from the choices it declared. Every
+renderer gets `host` in `hello`, and that isn't a grant either: where its own picture is
+shown tells it nothing about the music, the user or the theme.
 
 A renderer isn't told the track, a path, a key press, or anything about another item,
 and its wire has no way to call into rox. The cover is pixels with a counter.
@@ -2240,6 +2281,7 @@ python3 examples/renderers/standin.py --spectrum --palette --cover path/to/rende
 python3 examples/renderers/standin.py --size 640x360 -- ./my-renderer --verbose
 python3 examples/renderers/standin.py --size 320x180 --frames 1280x720 --resize 640x360,1280x720 path/to/renderer
 python3 examples/renderers/standin.py --settings '{"look":"ember"}' --set look=ice@3 --set rate=30@5 path/to/renderer
+python3 examples/renderers/standin.py --host backdrop --palette path/to/renderer
 ```
 
 Given a folder, it starts the renderer from its `plugin.json` as rox would, the
@@ -2249,7 +2291,8 @@ it runs the command as given. It makes the frame mapping, and with `--cover` and
 synthetic spectrum, lends them from fd 3 up in rox's order with rox's environment, a
 `ROX_CACHE_DIR` included, `rox-standin-cache` in the temp folder unless `--cache DIR`
 names another, and
-writes `hello`, a pool of one signal of each kind (`--empty-pool` for none), and
+writes `hello`, with `--host` as its `host`, `panel` unless it names `target` or
+`backdrop`, a pool of one signal of each kind (`--empty-pool` for none), and
 `signals` lines about 60 a second from a scripted drive: a rest, a bass swell, then beats
 at 120 a minute, then the music stopping. With `--palette` it sends a `palette` line.
 With `--cover` it writes the transparent square and sends `{"cover":null}` ahead of the
@@ -2262,7 +2305,8 @@ first and copies it in with one slice assignment between the two counter stores,
 holds the counter odd for about half a microsecond. Partway through it pauses the
 renderer for half a second and reads nothing meanwhile, dropping the pointer events and
 `signals` lines still waiting as rox does, and it sends pointer moves, a press and
-release, a scroll and a leave. At the end it closes stdin and kills the renderer's
+release, a scroll and a leave, all but to a backdrop, which gets no pointer and the floor's
+`#1c1c1c` as its palette's `stage`, as from the stock dark look. At the end it closes stdin and kills the renderer's
 process group 200 ms later.
 
 For a renderer whose manifest says `resizes`, or a command after `--` with `--resizes`,
@@ -2305,7 +2349,8 @@ which also runs its settings check and its values against rox's own). One runs i
 the bars example and wants frames with nothing refused, another watches its spectrum
 and cover mappings through a run and wants them written as rox writes them, and a third
 resizes the bars example three times and runs a renderer written before sizes beside it,
-which has to come back with no size line and nothing refused.
+which has to come back with no size line and nothing refused. A fourth gives it each
+`--host` and wants a backdrop sent no pointer and a host rox never names refused.
 
 ## Costs
 
@@ -2459,7 +2504,8 @@ its layout, `Spectrum`, and `SpectrumReader` behind the same feature) and `lib.r
 `clock_ns`).
 
 The package side is `crates/rox-services/src/renderers.rs` (the listing, the gate,
-`asks`, `start`, `Session`, the exit count, `enforce`, and the wanted signals' matching)
+`asks`, `start`, `HostKind`, `Session`, the exit count, `enforce`, and the wanted
+signals' matching)
 on top of `crates/rox-plugins`: `manifest.rs` (`capabilities.renderer`, `check_renderer`,
 `check_wanted`, the entry and the interpreter table), `renderer_settings.rs` (a setting's
 declaration, `check`, `values`, `restarts`), `process.rs` (the spawn, fd 3 and up,
@@ -2492,7 +2538,8 @@ settings rows in `crates/rox/src/canvas/overlay/target_rows.rs`, and the setting
 controls both hosts draw in `crates/rox/src/canvas/target_settings.rs`. A pool entry's kind and band come from `Source` in
 `crates/rox-viz/src/signal.rs`. The Renderer panel is `crates/rox/src/panels/renderer.rs`,
 over the same `Shown` session the canvas uses. The backdrop is
-`crates/rox/src/backdrop_renderer.rs` over that session too, its section on the Appearance
+`crates/rox/src/backdrop_renderer.rs` over that session too, with the floor it paints under
+the picture, its section on the Appearance
 page is `backdrop_renderer_section` in `crates/rox/src/settings/window/appearance_page.rs`,
 and the look's `BackdropRendererConfig` is in `crates/rox-core/src/settings.rs`. The Renderers settings page is
 `crates/rox/src/settings/window/renderers_page.rs`, drawing its rows with the row code in

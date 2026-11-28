@@ -59,7 +59,7 @@ use rox_frames::cover::{self, Cover};
 use rox_frames::{ANNOUNCE_MAX, Mapping, Refusal, Spec};
 use rox_plugins::process::{self, Line};
 use rox_plugins::renderer_settings::{self, RendererSetting};
-use rox_services::renderers::{self, Refused, Session, Sizes};
+use rox_services::renderers::{self, HostKind, Refused, Session, Sizes};
 use rox_viz::signal::{Signal, SignalHub, Source as SignalSource};
 
 use crate::canvas::bbox;
@@ -235,6 +235,7 @@ trait Host: Send + 'static {
 /// A renderer package started through the gate.
 struct Renderer {
     id: String,
+    host: HostKind,
 }
 
 impl Host for Renderer {
@@ -285,6 +286,7 @@ impl Host for Renderer {
             texture,
             sizes,
             stored,
+            self.host,
         )?;
         let spectrum = spectrum.filter(|_| session.asks().spectrum);
 
@@ -2514,13 +2516,14 @@ pub(crate) struct Target {
 
 impl Target {
     /// Starts supervising renderer `id`, drawing at `want` inside `ceiling`
-    /// with the target's `stored` settings. Nothing blocks here: the gate
-    /// and the spawn run on the supervisor.
+    /// with the target's `stored` settings, for `host`. Nothing blocks here:
+    /// the gate and the spawn run on the supervisor.
     pub(crate) fn new<V: 'static>(
         id: &str,
         ceiling: [u32; 2],
         want: [u32; 2],
         stored: &serde_json::Value,
+        host: HostKind,
         cx: &mut Context<V>,
     ) -> Target {
         let [width, height] = within_limits(ceiling);
@@ -2544,7 +2547,10 @@ impl Target {
             }
         });
 
-        let host = Renderer { id: id.to_string() };
+        let host = Renderer {
+            id: id.to_string(),
+            host,
+        };
         let notify = Box::new(move || {
             let _ = tx.try_send(());
         });
@@ -3391,6 +3397,8 @@ fn hold_step(
 /// [`Shown::paint`], so a target behaves the same in either.
 pub(crate) struct Shown {
     key: Key,
+    /// Where the picture is shown, which every session's `hello` names.
+    host: HostKind,
     /// None for an owner that names no renderer.
     target: Option<Target>,
     view: Option<Entity<TextureView>>,
@@ -3414,9 +3422,10 @@ pub(crate) struct Shown {
 }
 
 impl Shown {
-    pub(crate) fn new(key: Key) -> Shown {
+    pub(crate) fn new(key: Key, host: HostKind) -> Shown {
         Shown {
             key,
+            host,
             target: None,
             view: None,
             told: None,
@@ -3518,7 +3527,14 @@ impl Shown {
                 Sizing::Follow(_) => place.ceiling,
             };
             self.ceiling = Some(ceiling);
-            self.target = Some(Target::new(id, ceiling, want, place.settings, cx));
+            self.target = Some(Target::new(
+                id,
+                ceiling,
+                want,
+                place.settings,
+                self.host,
+                cx,
+            ));
         }
         if let Some(target) = &self.target {
             target.configure(place.settings);
@@ -3887,9 +3903,9 @@ impl Targets {
         let shown = self
             .shown
             .entry(item.id.clone())
-            .or_insert_with(|| Shown::new(key.clone()));
+            .or_insert_with(|| Shown::new(key.clone(), HostKind::Target));
         if shown.key != key {
-            *shown = Shown::new(key.clone());
+            *shown = Shown::new(key.clone(), HostKind::Target);
         }
 
         let Some(face) = face else {

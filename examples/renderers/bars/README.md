@@ -9,9 +9,12 @@ It's one Python file on nothing beyond the standard library.
 Its manifest asks for the palette (`"palette": true` under `capabilities.renderer`), so
 its enable card says it gets the colours of the current theme, and the bars take the
 theme's accent from the first `palette` line rox sends. The background between them takes
-the line's `stage`, the colour around the canvas's items, when rox sends one. Take that
-line out of `plugin.json` and the bars keep their own four colours on their own
+the line's `stage`, the colour rox paints around the picture, when rox sends one. Take
+that line out of `plugin.json` and the bars keep their own four colours on their own
 background.
+
+`hello` says where the picture is shown, under `host`. As the backdrop, behind the panels
+and their text, the bars draw at half strength, mixed halfway into the background.
 
 It asks for the music's spectrum too (`"spectrum": true`), so its card says it gets the
 music's spectrum, and it draws 64 thin bars along the top from the spectrum's log row,

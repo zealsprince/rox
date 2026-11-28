@@ -28,7 +28,9 @@ and every byte of the shared memory, is the
   and its Size, Render Scale and Fit rows in the inspector choose how many pixels the
   renderer draws and how the picture fills the box.
 - The backdrop is a renderer drawing rox's window background behind every panel. Settings
-  > Appearance > Renderer Backdrop picks it, and it's never sent the pointer.
+  > Appearance > Renderer Backdrop picks it, and it's never sent the pointer. It sits
+  behind the panels' text, and `hello` tells it it's the backdrop, so it can draw calmer
+  there, as both examples do.
 
 Each panel and each target runs its own copy of the renderer, and only while it's on
 screen. One the window hides, or a target off the stage, is paused, and rox never starts
@@ -146,8 +148,8 @@ The smallest manifest that loads, as `plugin.json` in a folder named for its `id
 
 `label` is what the pickers list. A renderer can't also declare a source, panels or
 providers, and a native program takes an `entry.native` table by platform instead of a
-script. The program reads `hello` from stdin, which gives the size to draw at, then
-writes each frame into one of the shared memory's two slots and announces it on stdout
+script. The program reads `hello` from stdin, which gives the size to draw at and where
+the picture is shown, `"host"` as `panel`, `target` or `backdrop`, then writes each frame into one of the shared memory's two slots and announces it on stdout
 as `f <frame> <slot>`. The guide's [Writing a frame](docs/03-implementation/11-renderers.md#writing-a-frame)
 and [The wire](docs/03-implementation/11-renderers.md#the-wire) give the exact steps, and
 the bars example follows them.
@@ -182,7 +184,10 @@ A package can show what it does before anyone switches it on. Put the pictures i
 }
 ```
 
-They show on the package's row, on its enable card and in a viewer a click opens. Each
+They show on the package's row, on its enable card and in a viewer a click opens. The
+row shows the one for the theme with a count of the rest beside it, and the card shows as
+many as its width holds and a tile counting the rest. Either opens the viewer, which
+steps through every one. Each
 picture is a PNG, JPEG or WebP of at most 2 MiB and 3840 by 2160 pixels, and rox shows
 six. `theme` says which theme the picture was taken in; rox shows the one that matches
 its own where it has room for one, so a pair taken in each looks right on both. A

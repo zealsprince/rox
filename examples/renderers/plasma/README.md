@@ -2,7 +2,9 @@
 
 An example rox renderer in Rust. It draws a plasma on the CPU at 60 frames a second off
 its own clock. The music's signals turn it faster, the playing position shifts its
-colours, and a ring follows the pointer and widens while a button is held. The frame
+colours, and a ring follows the pointer and widens while a button is held. As the
+backdrop, which `hello` names as its `host`, it turns slower and draws darker, since it
+sits behind the panels and their text there. The frame
 mapping goes through `rox_frames::Writer`, rox's own crate, so the counter protocol is
 the crate's and not this program's.
 

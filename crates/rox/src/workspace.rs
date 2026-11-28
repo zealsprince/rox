@@ -536,7 +536,7 @@ pub(crate) fn install_backdrop_shade() {
         // renderer's picture, so a backdrop shader painted after both reads
         // the composite the way it reads the bare wash.
         let visual = crate::backdrop_visual::layer(window, backdrop_allowed(window, cx));
-        let renderer = crate::backdrop_renderer::layer(window, cx);
+        let renderer = crate::backdrop_renderer::layer(window, visual.is_some(), cx);
         let shader = settings::backdrop_shader()
             .filter(|config| config.enabled)
             .filter(|config| config.all_windows || workspace_window(window, cx))

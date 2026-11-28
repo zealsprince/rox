@@ -28,6 +28,7 @@ use rox_design::palette;
 use rox_panel_api::panel::AppState;
 use rox_panel_api::windows::WorkspaceWindows;
 use rox_panel_kit::fade::{self, Fade};
+use rox_services::renderers::HostKind;
 
 use crate::canvas::target::{self, Key, Place, Readiness, Reading, Shown, Sizing, Status, Target};
 use crate::canvas::target_settings;
@@ -165,10 +166,11 @@ fn state_for(window: &Window, cx: &App) -> Option<AppState> {
         .map(|w| w.state.clone())
 }
 
-/// The window's layer, from the backdrop's shade hook. A host still fading
-/// a session out or holding a texture gets drawn after the backdrop is
-/// switched off, since only its own render can let them go.
-pub(crate) fn layer(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+/// The window's layer, from the backdrop's shade hook, `over_visual` when a
+/// Milkdrop visual is drawn under it. A host still fading a session out or
+/// holding a texture gets drawn after the backdrop is switched off, since
+/// only its own render can let them go.
+pub(crate) fn layer(window: &mut Window, over_visual: bool, cx: &mut App) -> Option<AnyElement> {
     let id = window.window_handle().window_id();
     let wanted = wanted(window, cx).is_some();
 
@@ -201,6 +203,7 @@ pub(crate) fn layer(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         None => return None,
     };
 
+    host.update(cx, |host, _| host.bare = bare(over_visual));
     Some(host.into_any_element())
 }
 
@@ -218,7 +221,7 @@ struct Layer {
 impl Layer {
     fn new(key: Key) -> Layer {
         Layer {
-            shown: Shown::new(key),
+            shown: Shown::new(key, HostKind::Backdrop),
             fade: Fade::settled(0.0),
             leaving: false,
             strength: 1.0,
@@ -292,11 +295,18 @@ fn opacity(strength: f32, fade: f32) -> f32 {
     (strength * fade::mix(fade)).clamp(0.0, 1.0).max(0.0)
 }
 
-/// The window's base background, which shows wherever the picture is
-/// see-through. With song theming on the blurred cover sits there instead,
-/// which isn't one colour.
-fn stage(colours: &palette::Palette) -> Option<Rgba> {
-    (!palette::art_theming()).then_some(Rgba {
+/// Whether the window's backdrop under the picture is its bare floor: song
+/// theming off, so no cover is baked, and no Milkdrop visual under it. Only
+/// then is there one colour to name.
+fn bare(over_visual: bool) -> bool {
+    !palette::art_theming() && !over_visual
+}
+
+/// The floor the host paints under the picture on a bare backdrop, and the
+/// colour it names as the stage: the window's `bg_elevated` once any ease
+/// lands, solid whatever the surfaces' opacity.
+fn stage(colours: &palette::Palette, bare: bool) -> Option<Rgba> {
+    bare.then_some(Rgba {
         a: 1.0,
         ..colours.bg_elevated
     })
@@ -311,6 +321,8 @@ pub(crate) struct BackdropRenderer {
     reading: Reading,
     /// The status last drawn, so a change repaints the settings line.
     status: Option<Status>,
+    /// The backdrop under the picture is the bare floor, as of this frame.
+    bare: bool,
     _player: Subscription,
 }
 
@@ -343,6 +355,7 @@ impl BackdropRenderer {
             leaving: Vec::new(),
             reading: Reading::default(),
             status: None,
+            bare: false,
             _player: player,
         }
     }
@@ -377,8 +390,8 @@ impl BackdropRenderer {
         let art = palette::art_theming()
             .then(|| palette::seed(self.state.player.entity_id()))
             .flatten();
-        let colours = palette::resolved();
-        let line = target::palette_line(&colours, art.as_ref(), stage(&colours));
+        let colours = palette::settled();
+        let line = target::palette_line(&colours, art.as_ref(), stage(&colours, self.bare));
 
         let player = self.state.player.read(cx);
         let running =
@@ -467,9 +480,17 @@ impl Render for BackdropRenderer {
             cx.defer(|cx| cx.refresh_windows());
         }
 
+        // The window's backdrop leaves its floor out once anything draws over
+        // it, this host included. Without one here a see-through picture
+        // shows the window's root at the surfaces' opacity, not the floor.
+        let floor = self
+            .bare
+            .then(|| div().absolute().inset_0().bg(palette::backdrop_floor()));
+
         div()
             .absolute()
             .inset_0()
+            .children(floor)
             .children(pictures)
             .into_any_element()
     }

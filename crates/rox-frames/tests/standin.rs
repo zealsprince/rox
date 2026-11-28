@@ -449,3 +449,87 @@ fn a_renderer_that_resizes_follows_and_one_that_doesnt_is_left_alone() {
     assert_eq!(said["sizes"], "['48x32']", "{said:?}");
     assert!(out.status.success(), "{said:?}");
 }
+
+/// A renderer that draws nothing and writes every line it's sent to the file
+/// named in its argument, until stdin closes.
+#[cfg(unix)]
+const LISTENER: &str = r#"
+import os, sys
+
+out = open(sys.argv[1], "wb")
+while True:
+    chunk = os.read(0, 65536)
+    if not chunk:
+        break
+    out.write(chunk)
+    out.flush()
+"#;
+
+/// `--host` puts the host in `hello`, panel when it's left out. A backdrop
+/// gets no pointer, as in rox, and a host rox never names is refused. The
+/// stand-in writes its lines compact, `"key":value`.
+#[cfg(unix)]
+#[test]
+fn the_stand_in_says_where_the_picture_is_shown() {
+    let Some(python) = python3() else {
+        eprintln!("skipped: no python3 on PATH to run the stand-in");
+        return;
+    };
+
+    let heard = |host: Option<&str>| -> Vec<String> {
+        let at = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("standin-host-{}.txt", host.unwrap_or("default")));
+        let _ = std::fs::remove_file(&at);
+
+        let mut command = Command::new(python);
+        command.arg(examples().join("standin.py")).args([
+            "--seconds",
+            "1",
+            "--size",
+            "16x16",
+            "--palette",
+        ]);
+        if let Some(host) = host {
+            command.args(["--host", host]);
+        }
+        command
+            .arg("--")
+            .args([python, "-c", LISTENER])
+            .arg(&at)
+            .output()
+            .expect("the stand-in starts");
+
+        std::fs::read_to_string(&at)
+            .expect("the listener wrote what it heard")
+            .lines()
+            .map(str::to_string)
+            .collect()
+    };
+    let pointed = |lines: &[String]| lines.iter().any(|line| line.contains(r#""pointer":"#));
+
+    let panel = heard(None);
+    assert!(panel[0].contains(r#""host":"panel""#), "{panel:?}");
+    assert!(pointed(&panel), "{panel:?}");
+
+    let target = heard(Some("target"));
+    assert!(target[0].contains(r#""host":"target""#), "{target:?}");
+
+    let backdrop = heard(Some("backdrop"));
+    assert!(backdrop[0].contains(r#""host":"backdrop""#), "{backdrop:?}");
+    assert!(!pointed(&backdrop), "{backdrop:?}");
+    let palette = backdrop
+        .iter()
+        .find(|line| line.starts_with(r#"{"palette":"#));
+    assert!(
+        palette.is_some_and(|line| line.contains(r##""stage":"#1c1c1c""##)),
+        "the window's floor: {palette:?}"
+    );
+
+    let refused = Command::new(python)
+        .arg(examples().join("standin.py"))
+        .args(["--host", "window", "--", "true"])
+        .output()
+        .expect("the stand-in starts");
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("invalid choice"));
+}

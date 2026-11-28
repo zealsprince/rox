@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Bounds, Context, FocusHandle, Global, KeyDownEvent, ObjectFit, RenderImage,
-    SharedString, Window, div, img, prelude::*, px, size, svg,
+    SharedString, Window, canvas, div, img, prelude::*, px, size, svg,
 };
 use gpui_component::spinner::Spinner;
 use gpui_component::tooltip::Tooltip;
@@ -439,28 +439,81 @@ fn framed(set: &Set, index: usize, w: f32, h: f32, cx: &mut App) -> gpui::Div {
 }
 
 /// A list row's thumbnail: the picture that suits the theme, which opens
-/// the viewer on a click. None for a package that carries none.
+/// the viewer on a click. When the package carries more, a count follows it
+/// that opens the viewer on the next one. None for a package that carries
+/// none.
 pub(crate) fn row_thumb(set: Option<Set>, id: &str, cx: &mut App) -> Option<AnyElement> {
     let set = set?;
     let index = shown_first(&set, cx);
     let tip = rox_i18n::t!("previews-thumb-tip", name = set.name.to_string());
 
+    // The others that load, counted from the one on show, as the viewer's
+    // Next steps through them.
+    let others: Vec<usize> = (1..set.len())
+        .map(|step| (index + step) % set.len())
+        .filter(|other| !failed(&set, *other, cx))
+        .collect();
+
     let thumb = framed(&set, index, ROW_W, ROW_H, cx);
-    Some(
+    let open_set = set.clone();
+    let shown = div()
+        .id(SharedString::from(format!("preview-thumb-{id}")))
+        .flex_none()
+        .cursor_pointer()
+        .child(thumb)
+        .tooltip({
+            let tip = tip.clone();
+            move |window, cx| Tooltip::new(tip.clone()).build(window, cx)
+        })
+        .on_click(move |_, _, cx| open(open_set.clone(), index, cx));
+
+    let more = others.first().map(|&next| {
         div()
-            .id(SharedString::from(format!("preview-thumb-{id}")))
+            .id(SharedString::from(format!("preview-more-{id}")))
             .flex_none()
             .cursor_pointer()
-            .child(thumb)
+            .text_xs()
+            .text_color(palette::text_muted())
+            .hover(|d| d.text_color(palette::text()))
+            .child(format!("+{}", others.len()))
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            .on_click(move |_, _, cx| open(set.clone(), index, cx))
+            .on_click(move |_, _, cx| open(set.clone(), next, cx))
+    });
+
+    Some(
+        div()
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(tokens::SPACE_XS)
+            .child(shown)
+            .children(more)
             .into_any_element(),
     )
 }
 
+/// How a strip `room` pixels wide shows `count` pictures: how many as
+/// thumbnails, and how many more the tile after them stands for. With the
+/// room not measured yet, all of them, clipped at the edge for a frame.
+fn strip_layout(count: usize, room: Option<f32>) -> (usize, usize) {
+    let Some(room) = room else {
+        return (count, 0);
+    };
+
+    let gap = f32::from(tokens::SPACE_XS);
+    let fits = (((room + gap) / (STRIP_W + gap)).floor() as usize).max(2);
+    match count <= fits {
+        true => (count, 0),
+        false => (fits - 1, count - (fits - 1)),
+    }
+}
+
 /// The strip on a card: every picture small, in an area set apart under a
-/// label that names whose pictures they are. A click opens the viewer on
-/// that picture.
+/// label that names whose pictures they are. What doesn't fit the card's
+/// width ends in a tile that counts the rest and opens the viewer on the
+/// first of them, where Next reaches each. A click on a picture opens the
+/// viewer on that picture.
 #[derive(IntoElement)]
 pub(crate) struct Strip {
     set: Set,
@@ -474,15 +527,25 @@ impl Strip {
 }
 
 impl RenderOnce for Strip {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let set = self.set;
         // A picture that failed its rules leaves the strip; the log says why.
         let shown: Vec<usize> = (0..set.len())
             .filter(|index| !failed(&set, *index, cx))
             .collect();
-        let thumbs: Vec<AnyElement> = shown
-            .into_iter()
-            .map(|index| {
+
+        // The row's width as the frame before laid it out.
+        let room = window.use_keyed_state(
+            SharedString::from(format!("preview-strip-room-{}", set.key)),
+            cx,
+            |_, _| None::<f32>,
+        );
+        let (count, more) = strip_layout(shown.len(), *room.read(cx));
+
+        let mut thumbs: Vec<AnyElement> = shown
+            .iter()
+            .take(count)
+            .map(|&index| {
                 let picture = framed(&set, index, STRIP_W, STRIP_H, cx);
                 let open_set = set.clone();
                 div()
@@ -495,7 +558,57 @@ impl RenderOnce for Strip {
             })
             .collect();
 
+        if let Some(&next) = shown.get(count).filter(|_| more > 0) {
+            let tip = rox_i18n::t!("previews-thumb-tip", name = set.name.to_string());
+            let open_set = set.clone();
+            thumbs.push(
+                div()
+                    .id("preview-strip-more")
+                    .flex_none()
+                    .w(px(STRIP_W))
+                    .h(px(STRIP_H))
+                    .rounded(tokens::RADIUS)
+                    .border_1()
+                    .border_color(palette::border_light())
+                    .bg(palette::bg_control())
+                    .hover(|d| d.bg(palette::bg_control_hover()))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(palette::text())
+                    .child(format!("+{more}"))
+                    .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    .on_click(move |_, _, cx| open(open_set.clone(), next, cx))
+                    .into_any_element(),
+            );
+        }
+
+        // Measures the room once laid out. A change lands after the frame,
+        // since a notify made while the window draws is dropped.
+        let probe = canvas(
+            move |bounds, _, cx| {
+                let width = f32::from(bounds.size.width);
+                if *room.read(cx) != Some(width) {
+                    cx.defer(move |cx| {
+                        room.update(cx, |room, cx| {
+                            *room = Some(width);
+                            cx.notify();
+                        });
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left(tokens::SPACE_SM)
+        .right_0()
+        .h(px(0.));
+
         div()
+            .relative()
+            .w_full()
             .flex_none()
             .flex()
             .flex_col()
@@ -510,11 +623,11 @@ impl RenderOnce for Strip {
                     .text_color(palette::text_faint())
                     .child(rox_i18n::t!("previews-from", name = set.name.to_string())),
             )
+            .child(probe)
             .child(
                 div()
-                    .id("preview-strip-row")
                     .max_w_full()
-                    .overflow_x_scroll()
+                    .overflow_hidden()
                     .flex()
                     .flex_row()
                     .gap(tokens::SPACE_XS)
@@ -989,5 +1102,23 @@ mod tests {
         );
         assert_eq!(plain("abcdefgh", 6), "abc...");
         assert_eq!(plain("\u{200f}\u{2066}", 10), "");
+    }
+
+    #[test]
+    fn a_strip_counts_what_doesnt_fit_in_a_tile_after_the_rest() {
+        // 344 pixels hold three 112-pixel pictures with their gaps.
+        assert_eq!(strip_layout(3, Some(344.)), (3, 0));
+        assert_eq!(strip_layout(5, Some(344.)), (2, 3), "two, then +3");
+        assert_eq!(strip_layout(6, Some(344.)), (2, 4));
+
+        // A wider card shows more before the tile, and all six at 700.
+        assert_eq!(strip_layout(6, Some(600.)), (4, 2));
+        assert_eq!(strip_layout(6, Some(700.)), (6, 0));
+
+        // The narrowest card still shows one picture beside the tile.
+        assert_eq!(strip_layout(5, Some(200.)), (1, 4));
+
+        // Before the first layout it shows them all.
+        assert_eq!(strip_layout(5, None), (5, 0));
     }
 }

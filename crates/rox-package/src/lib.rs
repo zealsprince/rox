@@ -23,6 +23,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
 pub mod fresh;
+pub mod hosts;
 pub mod preview;
 pub mod text;
 

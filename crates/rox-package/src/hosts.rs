@@ -1,8 +1,9 @@
 //! The computers a sandboxed plugin may reach when its manifest lists them
 //! (ADR 39 as amended 2026-11-28): `"sandbox": {"network": ["api.example.org"]}`.
 //! This is the grammar, read at load, and the address classes the proxy
-//! holds every connection to. What enforces the list is [`crate::proxy`]
-//! and the plugin's own network namespace in [`crate::sandbox`].
+//! holds every connection to. What enforces the list is the proxy and the
+//! plugin's own network namespace, both in `rox-plugins`. It lives here so
+//! the catalog's client reads a listed host with the same grammar.
 //!
 //! An entry is a host, never a URL: a lowercase name of two labels or more,
 //! a name under `*.` that stands for exactly one label more, or an IP
@@ -388,7 +389,7 @@ impl Refusals {
             .unwrap_or_default()
     }
 
-    pub(crate) fn note(&self, refusal: Refusal) {
+    pub fn note(&self, refusal: Refusal) {
         let Ok(mut seen) = self.seen.lock() else {
             return;
         };

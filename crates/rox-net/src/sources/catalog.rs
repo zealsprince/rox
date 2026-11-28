@@ -534,7 +534,6 @@ fn check_summary(summary: &Summary) -> Result<(), String> {
 const SOURCE_MAX: usize = 200;
 const PROGRAM_MAX: usize = 64;
 const PROGRAMS_MAX: usize = 32;
-const HOSTS_MAX: usize = 64;
 const PLATFORMS_MAX: usize = 16;
 
 /// The fields that say how a package runs, where it comes from and where it
@@ -614,7 +613,11 @@ fn asks(value: &Value) -> Option<Asks> {
     };
     let hosts = match object.get("hosts") {
         None => Vec::new(),
-        Some(hosts) => names(hosts, HOSTS_MAX, plain_host)?,
+        // The manifest's own grammar, so a host a package may declare is one
+        // the catalog may list.
+        Some(hosts) => names(hosts, rox_package::hosts::MAX_HOSTS, |host| {
+            rox_package::hosts::Target::parse(host).is_ok()
+        })?,
     };
     let read = match object.get("read") {
         None => Vec::new(),
@@ -1246,7 +1249,7 @@ mod tests {
             plugin(),
             serde_json::json!({
                 "sandbox": "sandboxed",
-                "asks": { "network": true, "hosts": ["API.example.org"], "read": ["music", "music"] },
+                "asks": { "network": true, "hosts": ["api.example.org"], "read": ["music", "music"] },
             }),
         ));
         assert_eq!(
@@ -1453,5 +1456,31 @@ mod tests {
 
         assert!(read(canned::typed("text/html", "<html></html>")).is_err());
         assert_eq!(read(canned::typed("image/png", "PNG")).unwrap(), b"PNG");
+    }
+    #[test]
+    fn a_listed_host_reads_by_the_manifests_own_grammar() {
+        let asks = |hosts: &[&str]| asks(&serde_json::json!({ "network": true, "hosts": hosts }));
+
+        // Each a form a plugin's manifest may write.
+        let written = [
+            "api.example.org",
+            "api.example.org:8443",
+            "*.cdn.example.org",
+            "http://radio.example.net:8000",
+            "192.168.1.20:8000",
+            "[2001:4860::8888]",
+        ];
+        assert_eq!(asks(&written).unwrap().hosts, written);
+
+        // One the manifest would refuse makes the whole tier unreadable, so
+        // an entry never looks as if it reaches less than it says.
+        for bad in [
+            "localhost",
+            "https://api.example.org",
+            "*.org",
+            "a b.example.org",
+        ] {
+            assert!(asks(&[bad]).is_none(), "{bad}");
+        }
     }
 }

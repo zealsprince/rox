@@ -12,7 +12,7 @@
 pub mod env;
 pub mod hash;
 pub mod host;
-pub mod hosts;
+pub use rox_package::hosts;
 pub mod loader;
 pub mod manifest;
 pub mod package;

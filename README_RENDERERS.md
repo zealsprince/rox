@@ -75,7 +75,9 @@ line saying where a renderer draws. Then, in this order:
   [The sandbox](#the-sandbox)). The banner says first what it can't reach. Each ask past
   the sandbox is a row of its own under "It also asks for": the network, your library's
   folders, the folders it names, and an interpreter outside the system's folders with
-  its paths. Anything an older kernel can't stop is a row under its own heading;
+  its paths. Under the network's row, one line says what it could send to any computer:
+  what it reads and what rox sends it, each named. Anything an older kernel can't stop
+  is a row under its own heading;
 - what it will have access to, a row each: the music's signals and the playing
   position, your pointer while it's over its picture, and each thing its manifest asks
   for on top: your theme's colours, the playing track's cover art, the music's spectrum

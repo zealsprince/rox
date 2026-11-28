@@ -145,8 +145,6 @@ default, gets the gap on the card and any host.
 
 **Open.**
 
-- Should the card name what rox hands a plugin with the network (its config, the tracks
-  rox asks about), as a renderer's card names what rox sends it?
 - Should a renderer's asks move to `capabilities.sandbox` too, so a package has one place
   for them whatever its kind?
 - Should `*.` refuse a name directly under a public suffix, like `*.co.uk`, which needs
@@ -156,3 +154,5 @@ default, gets the gap on the card and any host.
   the user's?
 - Should a sandboxed plugin get somewhere better than plain files for a token, now that
   the keyring is out of reach?
+
+**Amended 2026-11-28: the card says what it could send.** Andrew's call, on whether the card should name what rox hands a plugin with the network, which this record left open. When a plugin's tier lets it reach the network, the card adds one line under the network ask naming what it could send there, built from what its manifest makes rox hand it: what's in the folders it reads, what the user types into its settings with passwords named, what the user browses, searches for, plays and keeps through a source, what they fill in for an action, the tags of tracks a lyrics or tag provider is asked about and the artists an artist provider is asked about while that switch is on, and the paths of its own folders, which can show the user's name. A renderer with the network gets the same line from the same function, for what rox sends it. The banner is unchanged, and the line follows from asks the approval already records, so tiers, keys and change lists are unchanged.

@@ -2373,6 +2373,10 @@ pub struct PluginRecord {
     /// The plugin's own settings, secrets included, as its config schema
     /// shapes them.
     pub config: serde_json::Value,
+    /// The user hid the row's note that a plugin approved before plugins
+    /// were sandboxed runs in the sandbox now. It shows again while the
+    /// plugin is stopped, when it may say why.
+    pub sandbox_note_hidden: bool,
 }
 
 /// A collection the user switched sync on for.
@@ -4618,6 +4622,7 @@ mod tests {
                 token: "t-1".into(),
             }],
             config: serde_json::json!({ "region": "ca" }),
+            sandbox_note_hidden: true,
         });
 
         let back: AccountsState =

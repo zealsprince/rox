@@ -97,7 +97,7 @@ pub(crate) enum Tone {
 }
 
 impl Tone {
-    fn icon(self) -> &'static str {
+    pub(crate) fn icon(self) -> &'static str {
         match self {
             Tone::Calm => icons::LOCK,
             Tone::Caution => icons::LOCK_OPEN,
@@ -105,11 +105,27 @@ impl Tone {
         }
     }
 
-    fn color(self) -> Rgba {
+    pub(crate) fn color(self) -> Rgba {
         match self {
             Tone::Calm => palette::tone_good(),
             Tone::Caution | Tone::Strong => palette::tone_warn(),
         }
+    }
+}
+
+/// Why rox can't sandbox a package on this system, as the banner's second
+/// line says it. The Catalog says it in the same words.
+pub(crate) fn no_sandbox(why: &Unavailable, renderer: bool) -> SharedString {
+    match why {
+        Unavailable::Platform if renderer => rox_i18n::t!("settings-plugins-card-host"),
+        Unavailable::Platform => rox_i18n::t!("settings-plugins-card-host-plugin"),
+        Unavailable::NoLandlock => rox_i18n::t!("settings-plugins-card-no-sandbox-kernel"),
+        Unavailable::LandlockOff => rox_i18n::t!("settings-plugins-card-no-sandbox-off"),
+        Unavailable::NoSeccomp => rox_i18n::t!("settings-plugins-card-no-sandbox-seccomp"),
+        Unavailable::Failed(error) => rox_i18n::t!(
+            "settings-plugins-card-no-sandbox-failed",
+            error = error.as_str()
+        ),
     }
 }
 
@@ -204,6 +220,8 @@ pub(crate) struct Row {
     pub(crate) note: Option<SharedString>,
     /// Detail, folded until it's opened. The text and note always show.
     pub(crate) detail: Option<Detail>,
+    /// Under a network ask: what the package could send to what it reaches.
+    pub(crate) sends: Option<SharedString>,
 }
 
 pub(crate) struct Detail {
@@ -220,6 +238,7 @@ impl Row {
             text,
             note,
             detail: None,
+            sends: None,
         }
     }
 }
@@ -624,26 +643,7 @@ impl EnableCard {
 
             Tier::Unconfined => vec![loose(), rox_i18n::t!("settings-plugins-card-unconfined")],
 
-            Tier::Permissions(why) => vec![
-                loose(),
-                match why {
-                    Unavailable::Platform if renderer => rox_i18n::t!("settings-plugins-card-host"),
-                    Unavailable::Platform => rox_i18n::t!("settings-plugins-card-host-plugin"),
-                    Unavailable::NoLandlock => {
-                        rox_i18n::t!("settings-plugins-card-no-sandbox-kernel")
-                    }
-                    Unavailable::LandlockOff => {
-                        rox_i18n::t!("settings-plugins-card-no-sandbox-off")
-                    }
-                    Unavailable::NoSeccomp => {
-                        rox_i18n::t!("settings-plugins-card-no-sandbox-seccomp")
-                    }
-                    Unavailable::Failed(error) => rox_i18n::t!(
-                        "settings-plugins-card-no-sandbox-failed",
-                        error = error.as_str()
-                    ),
-                },
-            ],
+            Tier::Permissions(why) => vec![loose(), no_sandbox(why, renderer)],
         };
 
         let mut asks: Vec<Row> = host::grants(&self.manifest)
@@ -812,12 +812,23 @@ impl EnableCard {
             _ => None,
         };
 
+        // Where the kernel can't give it a network of its own, a host list
+        // reaches any computer, as the gap row says.
+        let unheld = matches!(&self.tier, Some(Tier::Sandboxed { gaps, .. }) if gaps.hosts);
+        let reach = match grant {
+            Grant::Network => Some(Reach::Any),
+            Grant::Hosts if unheld => Some(Reach::Any),
+            Grant::Hosts => Some(Reach::Listed),
+            _ => None,
+        };
+
         Row {
             icon,
             grant: Some(grant),
             text,
             note,
             detail,
+            sends: reach.map(|reach| sends(&given(&self.manifest), reach)),
         }
     }
 
@@ -972,6 +983,174 @@ fn asks_past(tier: &Tier) -> bool {
             ..
         } => *network || !hosts.is_empty() || !folders.is_empty() || !picked.is_empty(),
         _ => false,
+    }
+}
+
+/// What a package with the network can reach.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reach {
+    /// The computers its host list names, held there by the proxy.
+    Listed,
+    Any,
+}
+
+/// Something rox hands a package, or lets it read, that it could pass on
+/// to what it reaches. Each traces to a call or a grant in the host, which
+/// the tests hold the manifest kinds to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Given {
+    /// Every folder in the library, read.
+    Library,
+    /// The user's standard folders it reads, as the card names them.
+    Folders {
+        names: String,
+        count: usize,
+    },
+    /// The folder set in one of its config fields, read.
+    Picked,
+    /// Its config in `hello`. `secret` when a field is a password field.
+    Settings {
+        secret: bool,
+    },
+    /// A source's browse, search, open, sync and flags calls, and the
+    /// artist and title of an Unknown row played from it.
+    Browsing,
+    /// What the user fills in for an action that declares params.
+    ActionParams,
+    /// `provider.lyrics`, while its Lyrics switch is on.
+    Lyrics,
+    /// `provider.metadata`, while its Tag Lookup switch is on.
+    Tags,
+    /// `provider.artist`, while its Artist Info switch is on.
+    Artists,
+    Cover,
+    /// The signals line, with the playing position.
+    Signals,
+    Spectrum,
+    Palette,
+    Pointer,
+    /// The paths of its data, home or cache folders, under the user's.
+    Paths,
+}
+
+/// What rox hands a package by its manifest, most revealing first: what it
+/// reads, then what the user types or does, then what a renderer is sent.
+pub(crate) fn given(manifest: &Manifest) -> Vec<Given> {
+    let caps = &manifest.capabilities;
+    let grants = host::grants(manifest);
+    let mut given = Vec::new();
+
+    if grants.contains(&Grant::ReadLibrary) {
+        given.push(Given::Library);
+    }
+    if grants.contains(&Grant::ReadFolders) {
+        let count = match &caps.renderer {
+            Some(cap) => cap.access.folders(),
+            None => caps
+                .sandbox
+                .as_ref()
+                .map(|access| access.folders())
+                .unwrap_or_default(),
+        }
+        .into_iter()
+        .filter(|folder| *folder != Folder::Library)
+        .count();
+        given.push(Given::Folders {
+            names: folder_list(manifest),
+            count,
+        });
+    }
+    if grants.contains(&Grant::PickedFolder) {
+        given.push(Given::Picked);
+    }
+
+    // A renderer has no config: its settings are values picked from the
+    // choices it declared.
+    let fields = manifest.config_schema["properties"].as_object();
+    if !manifest.is_renderer() && fields.is_some_and(|fields| !fields.is_empty()) {
+        let secret = fields
+            .into_iter()
+            .flatten()
+            .any(|(_, field)| field["format"] == "password");
+        given.push(Given::Settings { secret });
+    }
+
+    if let Some(source) = &caps.source {
+        given.push(Given::Browsing);
+        let asks = |params: &serde_json::Value| {
+            params["properties"]
+                .as_object()
+                .is_some_and(|fields| !fields.is_empty())
+        };
+        if source.actions.iter().any(|action| asks(&action.params)) {
+            given.push(Given::ActionParams);
+        }
+    }
+
+    let providers = caps.providers;
+    for (domain, said) in [
+        (ProviderDomain::Lyrics, Given::Lyrics),
+        (ProviderDomain::Metadata, Given::Tags),
+        (ProviderDomain::Artist, Given::Artists),
+    ] {
+        if !manifest.is_renderer() && providers.has(domain) {
+            given.push(said);
+        }
+    }
+
+    for (grant, said) in [
+        (Grant::Cover, Given::Cover),
+        (Grant::MusicSignals, Given::Signals),
+        (Grant::Spectrum, Given::Spectrum),
+        (Grant::Palette, Given::Palette),
+        (Grant::Pointer, Given::Pointer),
+    ] {
+        if grants.contains(&grant) {
+            given.push(said);
+        }
+    }
+
+    given.push(Given::Paths);
+    given
+}
+
+/// The one line under a network ask, a plugin's or a renderer's: what it
+/// could send to what it reaches, from what it's given.
+pub(crate) fn sends(given: &[Given], reach: Reach) -> SharedString {
+    let what: Vec<SharedString> = given
+        .iter()
+        .map(|given| match given {
+            Given::Library => rox_i18n::t!("settings-plugins-card-sends-library"),
+            Given::Folders { names, count } => rox_i18n::t!(
+                "settings-plugins-card-sends-folders",
+                folders = names.as_str(),
+                count = *count
+            ),
+            Given::Picked => rox_i18n::t!("settings-plugins-card-sends-picked"),
+            Given::Settings { secret: false } => {
+                rox_i18n::t!("settings-plugins-card-sends-settings")
+            }
+            Given::Settings { secret: true } => {
+                rox_i18n::t!("settings-plugins-card-sends-settings-secret")
+            }
+            Given::Browsing => rox_i18n::t!("settings-plugins-card-sends-browsing"),
+            Given::ActionParams => rox_i18n::t!("settings-plugins-card-sends-action-params"),
+            Given::Lyrics => rox_i18n::t!("settings-plugins-card-sends-lyrics"),
+            Given::Tags => rox_i18n::t!("settings-plugins-card-sends-tags"),
+            Given::Artists => rox_i18n::t!("settings-plugins-card-sends-artists"),
+            Given::Cover => rox_i18n::t!("settings-plugins-card-sends-cover"),
+            Given::Signals => rox_i18n::t!("settings-plugins-card-sends-signals"),
+            Given::Spectrum => rox_i18n::t!("settings-plugins-card-sends-spectrum"),
+            Given::Palette => rox_i18n::t!("settings-plugins-card-sends-palette"),
+            Given::Pointer => rox_i18n::t!("settings-plugins-card-sends-pointer"),
+            Given::Paths => rox_i18n::t!("settings-plugins-card-sends-paths"),
+        })
+        .collect();
+    let what = what.join(&rox_i18n::t!("settings-plugins-card-sends-join"));
+
+    match reach {
+        Reach::Listed => rox_i18n::t!("settings-plugins-card-sends-listed", what = what),
+        Reach::Any => rox_i18n::t!("settings-plugins-card-sends-any", what = what),
     }
 }
 
@@ -1591,7 +1770,34 @@ fn row_view(row: Row, tint: Rgba, open: &Rc<Open>, host: EntityId) -> Div {
                         .text_color(palette::text_muted())
                         .child(note)
                 }))
-                .children(detail),
+                .children(detail)
+                .children(row.sends.map(sends_view)),
+        )
+}
+
+/// The line under a network ask: what it could send there.
+fn sends_view(sends: SharedString) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(tokens::SPACE_XS)
+        .pt(tokens::SPACE_XS)
+        .child(
+            svg()
+                .path(icons::UPLOAD)
+                .size(px(12.))
+                .mt(px(1.))
+                .flex_none()
+                .text_color(palette::text_muted()),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .text_xs()
+                .text_color(palette::text())
+                .child(sends),
         )
 }
 
@@ -2548,5 +2754,260 @@ mod tests {
         for (en, de) in access(&english).iter().zip(access(&german)) {
             assert_ne!(en.text, de.text, "every row");
         }
+    }
+
+    /// What the line under the network ask says, or None when no row has one.
+    fn sends_of(model: &Model) -> Option<String> {
+        let mut lines = rows(&model.runs.asks)
+            .iter()
+            .chain(rows(&model.runs.gaps))
+            .chain(model.sections.iter().flat_map(|section| &section.rows))
+            .filter_map(|row| row.sends.as_ref().map(ToString::to_string));
+        let first = lines.next();
+        assert!(lines.next().is_none(), "one line at most");
+        first
+    }
+
+    #[test]
+    fn a_source_with_a_host_list_says_what_it_could_send_there() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let hosts = ["api.example.org"];
+        let loaded = plugin_with(json!({
+            "source": { "label": "T" },
+            "sandbox": { "network": hosts },
+        }));
+        let model = card(loaded, None, Some(hosts_tier(&hosts, false))).model();
+
+        // Under the hosts row, the ask it follows from.
+        let row = &asks(&model)[0];
+        assert_eq!(row.grant, Some(Grant::Hosts));
+        assert_eq!(
+            text(&row.sends),
+            Some(
+                "What it could send there: what you browse, search for, play and keep from it; \
+                 the paths of its own folders, which can show your user name."
+            )
+        );
+        assert_eq!(sends_of(&model).as_deref(), text(&row.sends));
+    }
+
+    #[test]
+    fn the_line_names_folders_first_then_what_you_type_and_ask() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let loaded = with_document(
+            folder(&[]),
+            json!({
+                "id": "tones", "name": "Tones", "version": "1", "api": 1,
+                "entry": { "native": { "linux-x86_64": "a" } },
+                "capabilities": {
+                    "providers": { "lyrics": true, "metadata": true, "artist": true },
+                    "sandbox": { "network": true, "read": ["library", "music", "pictures"] },
+                },
+                "config_schema": { "type": "object", "properties": {
+                    "user": { "type": "string", "title": "User" },
+                    "token": { "type": "string", "format": "password", "title": "Token" },
+                } },
+            }),
+        );
+        let tier = sandboxed(
+            true,
+            vec![Folder::Library, Folder::Music, Folder::Pictures],
+            7,
+        );
+        let model = card(loaded.clone(), None, Some(tier)).model();
+
+        assert_eq!(
+            given(loaded.manifest.as_ref().unwrap()),
+            [
+                Given::Library,
+                Given::Folders {
+                    names: "Music, Pictures".into(),
+                    count: 2
+                },
+                Given::Settings { secret: true },
+                Given::Lyrics,
+                Given::Tags,
+                Given::Artists,
+                Given::Paths,
+            ]
+        );
+        assert_eq!(
+            sends_of(&model).as_deref(),
+            Some(
+                "What it could send to any computer: what's in your library's folders; \
+                 what's in your Music, Pictures folders; \
+                 what you type into its settings, passwords included; \
+                 the artist, title, album and length of tracks rox looks up lyrics for, \
+                 while its Lyrics switch is on; \
+                 the artist, title, album and length of tracks you look up tags for, \
+                 while its Tag Lookup switch is on; \
+                 the artists a Biography panel shows, while its Artist Info switch is on; \
+                 the paths of its own folders, which can show your user name."
+            )
+        );
+    }
+
+    #[test]
+    fn a_picked_folder_and_an_actions_choices_are_named() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let document = json!({
+            "id": "tones", "name": "Tones", "version": "1", "api": 1,
+            "entry": { "native": { "linux-x86_64": "a" } },
+            "capabilities": {
+                "source": { "label": "T", "actions": [
+                    { "id": "a", "label": "A", "on": ["track"] },
+                    { "id": "b", "label": "B", "on": ["track"], "params": {
+                        "type": "object", "properties": { "n": { "type": "integer" } },
+                    } },
+                ] },
+                "sandbox": { "network": ["api.example.org"], "read": ["config:folder"] },
+            },
+            "config_schema": { "type": "object", "properties": {
+                "folder": { "type": "string", "format": "folder", "title": "Folder" },
+            } },
+        });
+        let loaded = with_document(folder(&[]), document);
+
+        assert_eq!(
+            given(loaded.manifest.as_ref().unwrap()),
+            [
+                Given::Picked,
+                Given::Settings { secret: false },
+                Given::Browsing,
+                Given::ActionParams,
+                Given::Paths,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_renderer_with_the_network_could_send_what_rox_sends_it() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let model = card(
+            renderer_with(everything()),
+            None,
+            Some(sandboxed(
+                true,
+                vec![Folder::Library, Folder::Pictures, Folder::Videos],
+                7,
+            )),
+        )
+        .model();
+
+        let row = asks(&model)
+            .iter()
+            .find(|row| row.grant == Some(Grant::Network))
+            .unwrap();
+        assert_eq!(
+            text(&row.sends),
+            Some(
+                "What it could send to any computer: what's in your library's folders; \
+                 what's in your Pictures, Videos folders; the playing track's cover art; \
+                 the music's signals and playing position; the music's spectrum; \
+                 your theme's colours; your pointer over its picture; \
+                 the paths of its own folders, which can show your user name."
+            )
+        );
+
+        // Its settings are values picked from its own choices, so they aren't
+        // named, and a renderer has no providers to be asked as.
+        let words = text(&row.sends).unwrap();
+        assert!(
+            !words.contains("settings") && !words.contains("plugin"),
+            "{words}"
+        );
+    }
+
+    #[test]
+    fn without_the_network_or_outside_the_sandbox_there_is_no_line() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+
+        // Folders and a source, but no network.
+        let quiet = plugin_with(json!({
+            "source": { "label": "T" },
+            "sandbox": { "read": ["music"] },
+        }));
+        let model = card(quiet, None, Some(sandboxed(false, vec![Folder::Music], 7))).model();
+        assert_eq!(sends_of(&model), None);
+
+        // The network asked for, but nothing confines it, so no ask is a row.
+        let loose = card(
+            renderer_with(everything()),
+            None,
+            Some(Tier::Permissions(Unavailable::NoLandlock)),
+        )
+        .model();
+        assert_eq!(sends_of(&loose), None);
+        let unconfined = card(renderer_with(everything()), None, Some(Tier::Unconfined)).model();
+        assert_eq!(sends_of(&unconfined), None);
+    }
+
+    #[test]
+    fn a_list_this_system_cant_hold_could_send_anywhere() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let loaded = plugin_with(json!({
+            "source": { "label": "T" },
+            "sandbox": { "network": ["api.example.org"] },
+        }));
+        let model = card(loaded, None, Some(hosts_tier(&["api.example.org"], true))).model();
+
+        assert!(
+            sends_of(&model)
+                .unwrap()
+                .starts_with("What it could send to any computer: "),
+        );
+    }
+
+    /// The line follows from grants already recorded, so a card that gains
+    /// it moves no tier key, grant or change.
+    #[test]
+    fn the_line_moves_nothing_an_approval_records() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let hosts = ["api.example.org"];
+        let loaded = plugin_with(json!({
+            "source": { "label": "T" },
+            "sandbox": { "network": hosts },
+        }));
+        let record = PluginRecord {
+            id: "tones".into(),
+            hash: loaded.hash.clone(),
+            approved_manifest: loaded.document.clone(),
+            sandbox: hosts_tier(&hosts, false).key(),
+            ..Default::default()
+        };
+        let card = card(loaded, Some(&record), Some(hosts_tier(&hosts, false)));
+
+        assert!(sends_of(&card.model()).is_some());
+        assert!(card.model().why.is_empty(), "nothing moved");
+        assert_eq!(card.tier.as_ref().map(Tier::key), Some(record.sandbox));
+    }
+
+    #[test]
+    fn the_line_reads_in_every_language_with_its_plural() {
+        let loaded = with_document(
+            folder(&[]),
+            json!({
+                "id": "tones", "name": "Tones", "version": "1", "api": 1,
+                "entry": { "native": { "linux-x86_64": "a" } },
+                "capabilities": {
+                    "source": { "label": "T" },
+                    "sandbox": { "network": true, "read": ["music"] },
+                },
+            }),
+        );
+        let card = card(loaded, None, Some(sandboxed(true, vec![Folder::Music], 7)));
+
+        let mut seen = Vec::new();
+        for locale in ["de", "es", "fr", "it", "ja", "pt-BR", "ru", "uk", "zh-Hans"] {
+            rox_i18n::pin_thread_locale(locale);
+            let line = sends_of(&card.model()).unwrap();
+            assert!(!line.contains("settings-plugins"), "{locale}: {line}");
+            seen.push(line);
+        }
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+
+        // One folder takes the singular in Russian and Ukrainian.
+        assert!(seen[6].contains("вашей папки"), "{}", seen[6]);
+        assert!(seen[7].contains("вашої папки"), "{}", seen[7]);
     }
 }

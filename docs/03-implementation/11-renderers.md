@@ -1693,10 +1693,19 @@ Each ask is a row of its own under the card's banner, never folded:
 
 | Key | What it reaches | The card's row |
 |---|---|---|
-| `access.network` | TCP and UDP sockets to any address, this machine's included. Name lookups and TLS read `/etc/resolv.conf`, `hosts`, `nsswitch.conf`, `ssl` and the rest | Network: Can connect to any computer, on the internet, on your local network or this one. It still can't reach your desktop or its session bus. |
-| `access.read: ["library"]` | Every folder in rox's library, read-only | Library folders: Can read the files in your library's folders, without changing them |
-| `access.read: ["music", "pictures", "videos", "documents", "downloads"]` | The user's standard folders as XDG names them, read-only | Your folders: Can read these, without changing them: Pictures |
+| `access.network` | TCP and UDP sockets to any address, this machine's included. Name lookups and TLS read `/etc/resolv.conf`, `hosts`, `nsswitch.conf`, `ssl` and the rest | The network: Any computer, on the internet, your local network or this one. Your desktop and its session bus stay out of reach. |
+| `access.read: ["library"]` | Every folder in rox's library, read-only | Your library's folders: Read only: it can't change them. |
+| `access.read: ["music", "pictures", "videos", "documents", "downloads"]` | The user's standard folders as XDG names them, read-only | Your folders: Pictures: Read only: it can't change them. |
 | `unconfined: true` | Everything the user can, as before the sandbox | See [The tiers](#the-tiers) |
+
+Under the network's row the card adds one line, "What it could send to any computer:",
+then what the renderer reads and what rox sends it, in that order: your library's
+folders and the folders it names, the cover, the signals with the playing position,
+the spectrum, the palette and the pointer, each only when granted, and the paths of its
+own folders, which can show the user's name. Its settings aren't named, since their
+values are ones the user picked from the choices it declared. The line is built from
+the grants the rows are (`given` and `sends`, `rox/src/enable_card.rs`), the same
+function a plugin's card uses, so it records nothing and never asks again on its own.
 
 `network` is a bool, `read` a list of names, and anything else refuses the manifest. A
 name rox doesn't know is skipped, so a renderer written for a later rox loads with what

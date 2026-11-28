@@ -1060,6 +1060,12 @@ pub fn set_artist(id: &str, on: bool) {
     edit(id, move |record| record.artist = on);
 }
 
+/// Hides the row's note that a plugin approved before the sandbox default
+/// runs in it now (ADR 39).
+pub fn hide_sandbox_note(id: &str) {
+    edit(id, |record| record.sandbox_note_hidden = true);
+}
+
 /// One config value. The host picks it up when [`apply`] next runs, which
 /// restarts it with the new config.
 pub fn set_config(id: &str, key: &str, value: Value) {

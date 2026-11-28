@@ -105,6 +105,15 @@ It asks for more under `sandbox`, and the card names each ask:
 With an ask, the banner reads "Sandboxed: it can't read your files or use the network,
 except for what it asks for below." and each ask is a row under "It also asks for".
 
+Under the network's row, one line says what the plugin could send to the computers it
+reaches, built from what your manifest makes rox hand it: what's in the folders it
+reads, what the user types into its settings (with passwords named when a field has
+`"format": "password"`), what the user browses, searches for, plays and keeps through a
+source, what they fill in for an action with `params`, the tags of tracks rox asks a
+lyrics or tag provider about and the artists it asks an artist provider about, each
+while that switch is on, and the paths of its own folders, which can show the user's
+name. Declare only what you use: each capability adds to that line.
+
 What changes for the plugin:
 
 - `HOME`, the XDG folders and `TMPDIR` point into its home folder,
@@ -248,8 +257,10 @@ sandboxed with no asks, and this is what that takes from it, with the way throug
 | Run a program from under your home | List it in `programs`. |
 
 A plugin you switched on before this keeps its switch and runs sandboxed. Its row says
-it runs in the sandbox now, and if it stops working because of it, the row says what its
-author has to declare. Its next card, when it updates, says so too.
+it runs in the sandbox now, with a Hide button that puts the note away for that plugin.
+If it stops working because of it, the note comes back with what its author has to
+declare, and stays while the plugin is stopped. Its next card, when it updates, says so
+too.
 
 The approval records the tier the card read out, every ask in it, and what this system's
 kernel can and can't hold. A manifest that asks for more, and a system that can enforce
@@ -504,8 +515,8 @@ A manifest is refused, with the reason on the Plugins page, when:
 
 Unknown keys inside `meta` and `capabilities` are ignored, so fields added there later
 don't break older hosts. A new top-level key means a new `api` version. A plugin with
-no `capabilities.source` loads but never starts, since source is the only capability
-the host runs.
+neither `capabilities.source` nor a provider loads but never starts, since those are
+the capabilities the host runs.
 
 ## Wire format
 

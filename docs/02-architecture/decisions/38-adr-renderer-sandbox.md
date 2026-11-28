@@ -143,3 +143,5 @@ for it or ships it, and the profile's system paths are tested on NixOS only.
 **Amended 2026-11-28: plugins can ask.** Decision 6's filesystem confinement for plugins is [ADR 39](39-adr-plugin-sandbox.md), proposed: a plugin that asks gets this sandbox with its data folder in place of the GPU and the cache. One that doesn't ask stays as 6 says. Host enforcement stays undecided.
 
 **Amended 2026-11-28: plugins sandboxed by default.** Andrew's call. [ADR 39](39-adr-plugin-sandbox.md) is decided: a plugin runs in this sandbox unless it asks for `unconfined`, and a plugin with a host list is held to it by a proxy in rox. Decision 6 no longer describes plugins. A renderer's tier, its key and its card are unchanged.
+
+**Amended 2026-11-28: what a renderer with the network could send.** [ADR 39](39-adr-plugin-sandbox.md)'s card line applies to a renderer: under its network ask, one line names what it could send to any computer, from what it reads and what rox sends it. Its tier, key and change list are unchanged.

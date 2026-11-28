@@ -642,6 +642,7 @@ fn row_json(row: &Row) -> Value {
             "summary": detail.summary.as_ref(),
             "lines": detail.lines.iter().map(|line| line.to_string()).collect::<Vec<_>>(),
         })),
+        "sends": row.sends.as_ref().map(|sends| sends.to_string()),
     })
 }
 
@@ -684,6 +685,9 @@ fn rows_text(section: &Section, out: &mut Vec<String>) {
         }
         if let Some(detail) = &row.detail {
             out.push(format!("  {}: {}", detail.summary, detail.lines.join(", ")));
+        }
+        if let Some(sends) = &row.sends {
+            out.push(format!("  {sends}"));
         }
     }
 }

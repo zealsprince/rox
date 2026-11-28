@@ -1657,6 +1657,29 @@ settings-plugins-tier-picked = ein Ordner deiner Wahl
 settings-plugins-now-sandboxed-title = Läuft jetzt in der Sandbox
 settings-plugins-now-sandboxed = Du hast es eingeschaltet, als Plugins mit deinen Rechten liefen. Jetzt kann es deine Dateien nicht lesen und das Netzwerk nicht nutzen, und es bleibt eingeschaltet.
 settings-plugins-now-sandboxed-stopped = Wenn es deshalb gestoppt hat, muss sein Autor im Manifest angeben, was es braucht: das Netzwerk, die Computer, die es erreicht, oder einen Ordner, oder darum bitten, ohne Sandbox zu laufen.
+settings-plugins-card-sends-listed = Was es dorthin senden könnte: { $what }.
+settings-plugins-card-sends-any = Was es an jeden Computer senden könnte: { $what }.
+settings-plugins-card-sends-join = {"; "}
+settings-plugins-card-sends-library = was in den Ordnern deiner Bibliothek liegt
+settings-plugins-card-sends-folders = { $count ->
+    [one] was in deinem Ordner { $folders } liegt
+   *[other] was in deinen Ordnern { $folders } liegt
+}
+settings-plugins-card-sends-picked = was in dem Ordner liegt, den du in seinen Einstellungen wählst
+settings-plugins-card-sends-settings = was du in seine Einstellungen eingibst
+settings-plugins-card-sends-settings-secret = was du in seine Einstellungen eingibst, Passwörter eingeschlossen
+settings-plugins-card-sends-browsing = was du darüber durchstöberst, suchst, abspielst und behältst
+settings-plugins-card-sends-action-params = was du ausfüllst, wenn du seine Menüeinträge ausführst
+settings-plugins-card-sends-lyrics = Interpret, Titel, Album und Länge der Titel, für die rox Songtexte sucht, solange sein Schalter „Songtexte“ an ist
+settings-plugins-card-sends-tags = Interpret, Titel, Album und Länge der Titel, deren Tags du suchst, solange sein Schalter „Tag-Suche“ an ist
+settings-plugins-card-sends-artists = die Interpreten, die ein Biografie-Panel zeigt, solange sein Schalter „Interpreteninfos“ an ist
+settings-plugins-card-sends-cover = das Cover des laufenden Titels
+settings-plugins-card-sends-signals = die Signale der Musik und die Abspielposition
+settings-plugins-card-sends-spectrum = das Spektrum der Musik
+settings-plugins-card-sends-palette = die Farben deines Farbschemas
+settings-plugins-card-sends-pointer = deinen Mauszeiger über seinem Bild
+settings-plugins-card-sends-paths = die Pfade seiner eigenen Ordner, an denen dein Benutzername zu sehen sein kann
+settings-plugins-now-sandboxed-hide = Ausblenden
 settings-plugins-refused-title = Es wollte Computer erreichen, die es nicht darf
 settings-plugins-refused-undeclared = { $target }: Sein Manifest nennt ihn nicht
 settings-plugins-refused-not-plain = { $target }: für HTTPS genannt, über einfaches HTTP angefragt

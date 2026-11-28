@@ -1698,6 +1698,29 @@ settings-plugins-tier-picked = un dossier de votre choix
 settings-plugins-now-sandboxed-title = Tourne désormais dans le bac à sable
 settings-plugins-now-sandboxed = Vous l'avez activé quand les plugins tournaient avec vos droits. Il ne peut plus lire vos fichiers ni utiliser le réseau, et il reste activé.
 settings-plugins-now-sandboxed-stopped = S'il s'est arrêté pour cette raison, son auteur doit déclarer ce dont il a besoin dans son manifeste : le réseau, les ordinateurs qu'il joint ou un dossier, ou demander à tourner sans bac à sable.
+settings-plugins-card-sends-listed = Ce qu'il pourrait y envoyer : { $what }.
+settings-plugins-card-sends-any = Ce qu'il pourrait envoyer à n'importe quel ordinateur : { $what }.
+settings-plugins-card-sends-join = {" ; "}
+settings-plugins-card-sends-library = le contenu des dossiers de votre bibliothèque
+settings-plugins-card-sends-folders = { $count ->
+    [one] le contenu de votre dossier { $folders }
+   *[other] le contenu de vos dossiers { $folders }
+}
+settings-plugins-card-sends-picked = le contenu du dossier que vous choisissez dans ses réglages
+settings-plugins-card-sends-settings = ce que vous saisissez dans ses réglages
+settings-plugins-card-sends-settings-secret = ce que vous saisissez dans ses réglages, mots de passe compris
+settings-plugins-card-sends-browsing = ce que vous parcourez, cherchez, écoutez et gardez par son biais
+settings-plugins-card-sends-action-params = ce que vous remplissez en lançant ses entrées de menu
+settings-plugins-card-sends-lyrics = l'artiste, le titre, l'album et la durée des morceaux dont rox cherche les paroles, tant que son interrupteur Paroles est activé
+settings-plugins-card-sends-tags = l'artiste, le titre, l'album et la durée des morceaux dont vous cherchez les tags, tant que son interrupteur Recherche de tags est activé
+settings-plugins-card-sends-artists = les artistes qu'affiche un panneau biographie, tant que son interrupteur Infos sur l'artiste est activé
+settings-plugins-card-sends-cover = la pochette du morceau en cours
+settings-plugins-card-sends-signals = les signaux de la musique et la position de lecture
+settings-plugins-card-sends-spectrum = le spectre de la musique
+settings-plugins-card-sends-palette = les couleurs de votre thème
+settings-plugins-card-sends-pointer = votre pointeur sur son image
+settings-plugins-card-sends-paths = les chemins de ses propres dossiers, qui peuvent montrer votre nom d'utilisateur
+settings-plugins-now-sandboxed-hide = Masquer
 settings-plugins-refused-title = Il a tenté de joindre des ordinateurs qui lui sont interdits
 settings-plugins-refused-undeclared = { $target } : son manifeste ne le nomme pas
 settings-plugins-refused-not-plain = { $target } : déclaré pour HTTPS, demandé en HTTP simple

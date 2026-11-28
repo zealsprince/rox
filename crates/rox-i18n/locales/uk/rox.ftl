@@ -1689,6 +1689,31 @@ settings-plugins-tier-picked = теку на ваш вибір
 settings-plugins-now-sandboxed-title = Тепер працює в пісочниці
 settings-plugins-now-sandboxed = Ви ввімкнули його, коли плагіни працювали з вашими правами. Тепер він не може читати ваші файли й користуватися мережею, і лишається ввімкненим.
 settings-plugins-now-sandboxed-stopped = Якщо він зупинився через це, його автор має вказати в маніфесті, що йому потрібно: мережу, комп'ютери, до яких він звертається, або теку, чи попросити запуск без пісочниці.
+settings-plugins-card-sends-listed = Що він може надіслати туди: { $what }.
+settings-plugins-card-sends-any = Що він може надіслати на будь-який комп'ютер: { $what }.
+settings-plugins-card-sends-join = {"; "}
+settings-plugins-card-sends-library = вміст папок вашої медіатеки
+settings-plugins-card-sends-folders = { $count ->
+    [one] вміст вашої папки { $folders }
+    [few] вміст ваших папок { $folders }
+    [many] вміст ваших папок { $folders }
+   *[other] вміст ваших папок { $folders }
+}
+settings-plugins-card-sends-picked = вміст теки, яку ви вибираєте в його налаштуваннях
+settings-plugins-card-sends-settings = те, що ви вводите в його налаштуваннях
+settings-plugins-card-sends-settings-secret = те, що ви вводите в його налаштуваннях, зокрема паролі
+settings-plugins-card-sends-browsing = те, що ви переглядаєте, шукаєте, відтворюєте й зберігаєте через нього
+settings-plugins-card-sends-action-params = те, що ви заповнюєте, запускаючи його пункти меню
+settings-plugins-card-sends-lyrics = виконавця, назву, альбом і тривалість треків, для яких rox шукає тексти, доки ввімкнено його перемикач «Тексти пісень»
+settings-plugins-card-sends-tags = виконавця, назву, альбом і тривалість треків, для яких ви шукаєте теги, доки ввімкнено його перемикач «Пошук тегів»
+settings-plugins-card-sends-artists = виконавців, яких показує панель біографії, доки ввімкнено його перемикач «Відомості про виконавця»
+settings-plugins-card-sends-cover = обкладинку поточного треку
+settings-plugins-card-sends-signals = сигнали музики та позицію відтворення
+settings-plugins-card-sends-spectrum = спектр музики
+settings-plugins-card-sends-palette = кольори вашої теми
+settings-plugins-card-sends-pointer = ваш вказівник над його зображенням
+settings-plugins-card-sends-paths = шляхи до його власних папок, з яких може бути видно ваше ім'я користувача
+settings-plugins-now-sandboxed-hide = Сховати
 settings-plugins-refused-title = Він намагався звернутися до комп'ютерів, до яких йому не можна
 settings-plugins-refused-undeclared = { $target }: цього немає в його маніфесті
 settings-plugins-refused-not-plain = { $target }: указаний для HTTPS, запитаний через звичайний HTTP

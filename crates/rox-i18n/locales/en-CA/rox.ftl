@@ -1715,6 +1715,29 @@ settings-plugins-tier-picked = a folder you choose
 settings-plugins-now-sandboxed-title = Runs in the sandbox now
 settings-plugins-now-sandboxed = You switched it on when plugins ran with your permissions. It now can't read your files or use the network, and it stays on.
 settings-plugins-now-sandboxed-stopped = If it stopped because of that, its author has to declare what it needs in its manifest: the network, the computers it reaches or a folder, or ask to run unconfined.
+settings-plugins-card-sends-listed = What it could send there: { $what }.
+settings-plugins-card-sends-any = What it could send to any computer: { $what }.
+settings-plugins-card-sends-join = {"; "}
+settings-plugins-card-sends-library = what's in your library's folders
+settings-plugins-card-sends-folders = { $count ->
+    [one] what's in your { $folders } folder
+   *[other] what's in your { $folders } folders
+}
+settings-plugins-card-sends-picked = what's in the folder you choose in its settings
+settings-plugins-card-sends-settings = what you type into its settings
+settings-plugins-card-sends-settings-secret = what you type into its settings, passwords included
+settings-plugins-card-sends-browsing = what you browse, search for, play and keep from it
+settings-plugins-card-sends-action-params = what you fill in when you run its menu items
+settings-plugins-card-sends-lyrics = the artist, title, album and length of tracks rox looks up lyrics for, while its Lyrics switch is on
+settings-plugins-card-sends-tags = the artist, title, album and length of tracks you look up tags for, while its Tag Lookup switch is on
+settings-plugins-card-sends-artists = the artists a Biography panel shows, while its Artist Info switch is on
+settings-plugins-card-sends-cover = the playing track's cover art
+settings-plugins-card-sends-signals = the music's signals and playing position
+settings-plugins-card-sends-spectrum = the music's spectrum
+settings-plugins-card-sends-palette = your theme's colours
+settings-plugins-card-sends-pointer = your pointer over its picture
+settings-plugins-card-sends-paths = the paths of its own folders, which can show your user name
+settings-plugins-now-sandboxed-hide = Hide
 settings-plugins-refused-title = It tried to reach computers it isn't allowed to
 settings-plugins-refused-undeclared = { $target }: its manifest doesn't list it
 settings-plugins-refused-not-plain = { $target }: listed for HTTPS, asked for over plain HTTP

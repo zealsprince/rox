@@ -961,6 +961,30 @@ Plugins page writes a plugin's config (`set_config`, `plugins.rs`), and no socke
 does. The page shows the granted path, or why it isn't one, under the field
 (`picked_words`, `plugins_page.rs`).
 
+### What it could send
+
+A sandboxed plugin's network ask, a host list or any host, has one line under its row
+that names what the plugin could send to what it reaches. `given`
+(`rox/src/enable_card.rs`) reads it off the manifest and `sends` words it, the same pair
+a renderer's card uses. Each item is a call or a grant in the host:
+
+| Item | Where rox hands it over |
+|---|---|
+| What's in the library's folders, the folders it names, the folder a config field picks | The `read` grants (`plugin_confinement`, `renderers.rs`) |
+| What you type into its settings, passwords included when a field has `"format": "password"` | `config` in `hello` (`Host::start`, `rox-plugins/src/host.rs`) |
+| What you browse, search for, play and keep from a source | `source.browse`, `source.search`, `source.open`, `source.radio`, `source.sync` and `source.flags` (`plugins.rs`, `stream.rs`), and the artist and title of an Unknown row played from it (`find_track`) |
+| What you fill in for its menu items, when an action declares `params` | `source.action` (`plugin_actions.rs`) |
+| The artist, title, album and length of tracks rox looks up lyrics or tags for | `provider.lyrics` and `provider.metadata`, only while the record's switch is on (`providers_on`, `plugins.rs`) |
+| The artists a Biography panel shows | `provider.artist`, only while Artist Info is on (`artists.rs`) |
+| The paths of its own folders | `data_dir` in `hello` and the folder it runs in |
+
+The locale and platform in `hello` aren't named: a language tag and an OS and CPU say
+little about the user. Neither are the keys of its own tracks behind a heart or a menu
+item, which the plugin made and the feature exists to tell it. Where the kernel can't
+give a host list a network of its own, the line says any computer, as the gap row does.
+The line follows from asks the approval already records, so it moves no tier key and no
+change, and `rox --check` carries it as each row's `sends`.
+
 ### Plugins switched on before the default
 
 A record whose `sandbox` is empty was approved when a plugin that asked for nothing ran
@@ -968,7 +992,9 @@ with the user's permissions. It still holds (`plugin_holds`, `renderers.rs`), as
 renderer's from before its record does: the plugin runs sandboxed, which only takes
 access away. `sandboxed_since_approval` (`renderers.rs`) tells the row, which says so
 in an info banner until the next approval, and in a warning with what its author has to
-declare once it has stopped. The next card's change list says it runs in the sandbox
+declare once it has stopped. The info banner has a Hide button, which sets the record's
+`sandbox_note_hidden` (`hide_sandbox_note`, `plugins.rs`); the warning shows whatever
+that says, and has no Hide. The next card's change list says it runs in the sandbox
 now.
 
 The card's words for a plugin, past the renderer's ones it shares:
@@ -982,7 +1008,9 @@ The card's words for a plugin, past the renderer's ones it shares:
 | A host's words | { $host }: any one name directly under { $parent } / a computer on your own network / plain HTTP, unencrypted |
 | Ask, a picked folder | A folder you choose in its settings: { $fields }. Read only: it can't change the folder. |
 | Gap | Reaching computers it doesn't list: this system can't give it a network of its own |
+| Under the network ask | What it could send there: { $what }. / What it could send to any computer: { $what }. Each item as [What it could send](#what-it-could-send) lists them, joined by semicolons |
 | Change | Runs in the sandbox now. You switched it on when plugins ran with your permissions. |
+| Row, before the default | Runs in the sandbox now, with Hide while it runs |
 | Row marks | Sandboxed / Sandboxed, asks for { $what } / Unconfined / Not sandboxed on this system |
 | Row, refused | It tried to reach computers it isn't allowed to: { $target }: its manifest doesn't list it |
 

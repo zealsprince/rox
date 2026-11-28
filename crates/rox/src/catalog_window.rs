@@ -36,6 +36,7 @@ use rox_plugins::sandbox::{Support, Unavailable};
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
 
 use crate::catalog;
+use crate::enable_card::{Tone, no_sandbox};
 use crate::startup::updates::CURRENT;
 use rox_package::preview::Preview;
 use rox_panel_kit::PlaceholderKey as _;
@@ -2308,39 +2309,33 @@ fn update_mark() -> Div {
 
 // ── How an entry runs ──
 
+/// The enable card's tone for a tier as the catalog lists it.
+fn tier_tone(tier: &Tier, sandbox_here: bool) -> Tone {
+    match tier {
+        Tier::Sandboxed | Tier::Asks(_) if !sandbox_here => Tone::Strong,
+        Tier::Sandboxed => Tone::Calm,
+        Tier::Asks(_) => Tone::Caution,
+        Tier::Unconfined | Tier::Unknown => Tone::Strong,
+    }
+}
+
 /// A tier in a few words, with the icon and tone the enable card's banner
 /// gives the same tier, for a row and the card.
 fn tier_words(tier: &Tier, sandbox_here: bool) -> (&'static str, SharedString, Rgba) {
-    let warn = palette::tone_warn();
+    let said = match tier {
+        Tier::Sandboxed | Tier::Asks(_) if !sandbox_here => rox_i18n::t!("catalog-tier-here"),
+        Tier::Sandboxed => rox_i18n::t!("catalog-tier-sandboxed"),
+        Tier::Asks(asks) => match (asks.network, asks.read.is_empty()) {
+            (true, false) => rox_i18n::t!("catalog-tier-network-folders"),
+            (true, true) => rox_i18n::t!("catalog-tier-network"),
+            (false, _) => rox_i18n::t!("catalog-tier-folders"),
+        },
+        Tier::Unconfined => rox_i18n::t!("catalog-tier-unconfined"),
+        Tier::Unknown => rox_i18n::t!("catalog-tier-unknown"),
+    };
+    let tone = tier_tone(tier, sandbox_here);
 
-    match tier {
-        Tier::Sandboxed | Tier::Asks(_) if !sandbox_here => {
-            (icons::SHIELD_OFF, rox_i18n::t!("catalog-tier-here"), warn)
-        }
-        Tier::Sandboxed => (
-            icons::LOCK,
-            rox_i18n::t!("catalog-tier-sandboxed"),
-            palette::tone_good(),
-        ),
-        Tier::Asks(asks) => {
-            let said = match (asks.network, asks.read.is_empty()) {
-                (true, false) => rox_i18n::t!("catalog-tier-network-folders"),
-                (true, true) => rox_i18n::t!("catalog-tier-network"),
-                (false, _) => rox_i18n::t!("catalog-tier-folders"),
-            };
-            (icons::LOCK_OPEN, said, warn)
-        }
-        Tier::Unconfined => (
-            icons::SHIELD_OFF,
-            rox_i18n::t!("catalog-tier-unconfined"),
-            warn,
-        ),
-        Tier::Unknown => (
-            icons::SHIELD_OFF,
-            rox_i18n::t!("catalog-tier-unknown"),
-            warn,
-        ),
-    }
+    (tone.icon(), said, tone.color())
 }
 
 fn mark(icon: &'static str, said: SharedString, color: Rgba) -> Div {
@@ -2412,21 +2407,6 @@ fn moved(entry: &Entry, listing: &Listing) -> Option<Moved> {
         Some(_) if was != now => Some(Moved::Changed(was.clone())),
         Some(_) => None,
         None => Some(Moved::Unknown),
-    }
-}
-
-/// The enable card's reason for a system it can't sandbox on, in its words.
-fn no_sandbox(why: &Unavailable, renderer: bool) -> SharedString {
-    match why {
-        Unavailable::Platform if renderer => rox_i18n::t!("settings-plugins-card-host"),
-        Unavailable::Platform => rox_i18n::t!("settings-plugins-card-host-plugin"),
-        Unavailable::NoLandlock => rox_i18n::t!("settings-plugins-card-no-sandbox-kernel"),
-        Unavailable::LandlockOff => rox_i18n::t!("settings-plugins-card-no-sandbox-off"),
-        Unavailable::NoSeccomp => rox_i18n::t!("settings-plugins-card-no-sandbox-seccomp"),
-        Unavailable::Failed(error) => rox_i18n::t!(
-            "settings-plugins-card-no-sandbox-failed",
-            error = error.as_str()
-        ),
     }
 }
 
@@ -2537,7 +2517,7 @@ fn runs_block(entry: &Entry, listing: &Listing) -> Option<Div> {
     let unavailable = listing.unavailable.as_ref();
 
     let (icon, _, color) = tier_words(tier, unavailable.is_none());
-    let strong = !tier.sandboxed() || unavailable.is_some();
+    let strong = tier_tone(tier, unavailable.is_none()) == Tone::Strong;
 
     let uses = || match renderer {
         true => rox_i18n::t!("settings-plugins-card-sandboxed-uses"),

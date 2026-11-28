@@ -1663,6 +1663,29 @@ settings-plugins-tier-picked = uma pasta que você escolhe
 settings-plugins-now-sandboxed-title = Agora roda numa sandbox
 settings-plugins-now-sandboxed = Você o ativou quando os plugins rodavam com as suas permissões. Agora ele não pode ler seus arquivos nem usar a rede, e continua ativado.
 settings-plugins-now-sandboxed-stopped = Se ele parou por isso, o autor precisa declarar no manifesto o que ele usa: a rede, os computadores que alcança ou uma pasta, ou pedir para rodar fora da sandbox.
+settings-plugins-card-sends-listed = O que ele poderia enviar para lá: { $what }.
+settings-plugins-card-sends-any = O que ele poderia enviar para qualquer computador: { $what }.
+settings-plugins-card-sends-join = {"; "}
+settings-plugins-card-sends-library = o que há nas pastas da sua biblioteca
+settings-plugins-card-sends-folders = { $count ->
+    [one] o que há na sua pasta { $folders }
+   *[other] o que há nas suas pastas { $folders }
+}
+settings-plugins-card-sends-picked = o que há na pasta que você escolhe nas configurações dele
+settings-plugins-card-sends-settings = o que você digita nas configurações dele
+settings-plugins-card-sends-settings-secret = o que você digita nas configurações dele, senhas incluídas
+settings-plugins-card-sends-browsing = o que você navega, busca, toca e guarda por meio dele
+settings-plugins-card-sends-action-params = o que você preenche ao usar os itens de menu dele
+settings-plugins-card-sends-lyrics = o artista, o título, o álbum e a duração das faixas cuja letra o rox busca, enquanto a chave Letras dele estiver ligada
+settings-plugins-card-sends-tags = o artista, o título, o álbum e a duração das faixas cujas tags você consulta, enquanto a chave Consulta de tags dele estiver ligada
+settings-plugins-card-sends-artists = os artistas que um painel de biografia mostra, enquanto a chave Informações do artista dele estiver ligada
+settings-plugins-card-sends-cover = a capa da faixa que está tocando
+settings-plugins-card-sends-signals = os sinais da música e a posição de reprodução
+settings-plugins-card-sends-spectrum = o espectro da música
+settings-plugins-card-sends-palette = as cores do seu tema
+settings-plugins-card-sends-pointer = o seu ponteiro sobre a imagem dele
+settings-plugins-card-sends-paths = os caminhos das pastas dele, que podem mostrar o seu nome de usuário
+settings-plugins-now-sandboxed-hide = Ocultar
 settings-plugins-refused-title = Ele tentou alcançar computadores que não tem permissão
 settings-plugins-refused-undeclared = { $target }: o manifesto dele não o lista
 settings-plugins-refused-not-plain = { $target }: listado para HTTPS, pedido por HTTP simples

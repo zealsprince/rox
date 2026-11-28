@@ -1388,25 +1388,51 @@ impl SettingsWindow {
 
         // Approved when a plugin that asked for nothing ran with the user's
         // permissions, and sandboxed now (ADR 39). Said on its row until a
-        // new approval, louder once it has stopped.
+        // new approval, louder once it has stopped. The user can hide the
+        // quiet form; a stop brings it back, since the note may say why.
         let upgraded = (on && refused.is_none())
             .then_some(folder)
             .flatten()
             .filter(|folder| rox_services::renderers::sandboxed_since_approval(folder, record))
-            .map(|_| {
+            .and_then(|_| {
                 let stopped = matches!(standing, Standing::Stopped(_));
+                if !stopped && record.is_some_and(|r| r.sandbox_note_hidden) {
+                    return None;
+                }
+
                 let mut lines = vec![rox_i18n::t!("settings-plugins-now-sandboxed")];
                 if stopped {
                     lines.push(rox_i18n::t!("settings-plugins-now-sandboxed-stopped"));
                 }
-                panel::banner(
+                let banner = panel::banner(
                     match stopped {
                         true => panel::Tone::Warn,
                         false => panel::Tone::Info,
                     },
                     rox_i18n::t!("settings-plugins-now-sandboxed-title"),
                     lines,
-                )
+                );
+
+                let page = cx.entity().downgrade();
+                let plugin = id.to_string();
+                let hide = (!stopped).then(|| {
+                    small_button(
+                        rox_i18n::t!("settings-plugins-now-sandboxed-hide"),
+                        icons::CLOSE,
+                        false,
+                        move |_, _, cx| {
+                            host::hide_sandbox_note(&plugin);
+                            page.update(cx, |page, cx| {
+                                page.refresh_plugins(cx);
+                                cx.notify();
+                            })
+                            .ok();
+                        },
+                    )
+                    .keyed(SharedString::from(format!("plugin-{id}-hide-sandbox-note")))
+                });
+
+                Some(banner.children(hide))
             });
 
         // What its proxy turned away, for the user and the plugin's author.

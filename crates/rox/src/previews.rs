@@ -969,7 +969,8 @@ pub(crate) fn can_capture() -> bool {
 }
 
 /// Screenshots of the front workspace window for a workspace's card: one in
-/// the theme showing now, and with `both` one in the other, put back after.
+/// the theme showing now, and with `both` one in the other, put back after,
+/// each with design mode's chrome out of the picture.
 /// The other theme is shown without an ease and without touching the saved
 /// theme. Encoded as PNG, or JPEG where a PNG would be over the cap.
 pub(crate) fn capture_look(both: bool, cx: &mut App) -> gpui::Task<Result<Pictures, String>> {
@@ -978,23 +979,21 @@ pub(crate) fn capture_look(both: bool, cx: &mut App) -> gpui::Task<Result<Pictur
     };
 
     cx.spawn(async move |cx| {
-        let now = current_theme();
-        let mut frames = vec![(now, grab(window, cx).await?)];
-
-        if both {
-            let other = match now {
-                Theme::Dark => Theme::Light,
-                Theme::Light => Theme::Dark,
-            };
-            cx.update(|cx| palette::set_mode(mode_of(other), std::time::Duration::ZERO, cx))
+        // The look as its users see it: design mode's headers and outlines
+        // are hidden for the capture and put back after, whatever it answers.
+        let design = rox_core::settings::design_mode();
+        if design {
+            cx.update(|cx| rox_core::settings::set_design_mode(false, cx))
                 .map_err(|e| e.to_string())?;
             cx.background_executor().timer(THEME_SETTLE).await;
-
-            let shot = grab(window, cx).await;
-            cx.update(|cx| palette::set_mode(mode_of(now), std::time::Duration::ZERO, cx))
-                .map_err(|e| e.to_string())?;
-            frames.push((other, shot?));
         }
+
+        let frames = grab_themes(window, both, cx).await;
+        if design {
+            cx.update(|cx| rox_core::settings::set_design_mode(true, cx))
+                .map_err(|e| e.to_string())?;
+        }
+        let frames = frames?;
 
         cx.background_executor()
             .spawn(async move {
@@ -1005,6 +1004,38 @@ pub(crate) fn capture_look(both: bool, cx: &mut App) -> gpui::Task<Result<Pictur
             })
             .await
     })
+}
+
+/// A frame in the theme showing, and with `both` one in the other, which
+/// is put back after either way.
+async fn grab_themes(
+    window: gpui::AnyWindowHandle,
+    both: bool,
+    cx: &mut gpui::AsyncApp,
+) -> Result<Vec<(Theme, gpui::FrameCapture)>, String> {
+    let now = current_theme();
+    let mut frames = vec![(now, grab(window, cx).await?)];
+
+    if both {
+        let other = match now {
+            Theme::Dark => Theme::Light,
+            Theme::Light => Theme::Dark,
+        };
+        cx.update(|cx| palette::set_mode(mode_of(other), std::time::Duration::ZERO, cx))
+            .map_err(|e| e.to_string())?;
+        // The palette cuts, and a canvas item that follows the theme still
+        // fades over the look's own ease.
+        cx.background_executor()
+            .timer(THEME_SETTLE + palette::theme_ease())
+            .await;
+
+        let shot = grab(window, cx).await;
+        cx.update(|cx| palette::set_mode(mode_of(now), std::time::Duration::ZERO, cx))
+            .map_err(|e| e.to_string())?;
+        frames.push((other, shot?));
+    }
+
+    Ok(frames)
 }
 
 fn mode_of(theme: Theme) -> palette::Mode {

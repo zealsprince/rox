@@ -592,17 +592,61 @@ pub(crate) fn chip_count() -> usize {
     CHIP.read().unwrap_or_else(PoisonError::into_inner).len()
 }
 
-/// Works the chip out again from the saved index and the record, and
-/// forgets dismissals that no longer match a pending update. Reads two
-/// files, so it's for the background executor; the caller repaints.
+/// Each workspace file the catalog installed, by its path under the data
+/// dir, and whether an update to it is pending. A live static for the
+/// Workspace page's rows, which say so even when a look hides the menubar
+/// and its chip.
+static MARKS: RwLock<Vec<(String, bool)>> = RwLock::new(Vec::new());
+
+/// For a saved workspace's file: None when the catalog didn't install it,
+/// else whether an update to it is pending.
+pub(crate) fn workspace_mark(path: &Path) -> Option<bool> {
+    let file = relative(path);
+
+    MARKS
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .find(|(marked, _)| *marked == file)
+        .map(|(_, update)| *update)
+}
+
+/// Works the chip and the page's marks out again from the saved index and
+/// the record, and forgets dismissals that no longer match a pending
+/// update. Reads two files, so it's for the background executor; the caller
+/// repaints.
 pub(crate) fn note_updates() {
     let index = load();
     let from = here();
 
     edit_installs(|installs| {
+        *MARKS.write().unwrap_or_else(PoisonError::into_inner) =
+            marks_in(&installs.installed, index.as_ref(), CURRENT, &from);
         *CHIP.write().unwrap_or_else(PoisonError::into_inner) =
             chip_in(installs, index.as_ref(), CURRENT, &from);
     });
+}
+
+/// A dismissed chip leaves the mark: the row is where the update stays
+/// reachable.
+fn marks_in(
+    installed: &[Installed],
+    index: Option<&Index>,
+    current: &str,
+    from: &str,
+) -> Vec<(String, bool)> {
+    let pending: HashSet<String> = index
+        .map(|index| updates_in(index, installed, current, from))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|summary| summary.id)
+        .collect();
+
+    installed
+        .iter()
+        .filter(|record| record.kind == Kind::Workspace)
+        .map(|record| (record.file.clone(), pending.contains(&record.id)))
+        .collect()
 }
 
 fn chip_in(
@@ -704,16 +748,33 @@ pub(crate) fn cancel(cx: &mut App) {
 
 /// What the store step kept, for the offer that follows on the main thread.
 enum Stored {
-    Workspace(Box<WorkspaceBundle>),
+    /// With what its card says when it went over an earlier install's file.
+    Workspace(Box<WorkspaceBundle>, Option<Update>),
     /// The name to show, and whether it's a renderer.
     Plugin(String, bool),
     /// Offered to a canvas whether it's a first install or an update.
     Object(String),
 }
 
-/// What an Update does with the file an earlier install of a workspace or
-/// an object stored. A first install, a plugin and an update whose recorded
-/// file doesn't pass [`replaceable`] all store as Keep Both does.
+/// A workspace install that went over the file an earlier install of the
+/// same entry stored, for the confirm that follows it. Plain text: the
+/// versions are the author's own strings and the notes are the catalog's.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Update {
+    /// The version the replaced file's card gave, empty when it gave none.
+    pub from: String,
+    pub to: String,
+    pub notes: String,
+}
+
+/// How much of a version's notes the confirm shows.
+const NOTES_MAX: usize = 1000;
+
+/// What an Update does with the file an earlier install of an object
+/// stored. A workspace's re-install or update always goes over the file its
+/// earlier install stored, when that still passes [`replaceable`]. A first
+/// install, a plugin and an update whose recorded file doesn't pass all
+/// store as Keep Both does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Choice {
     /// A copy beside the old file under a deduped name, and the record moves
@@ -861,11 +922,13 @@ fn fetch_and_store(
         progress,
     )?;
 
+    // Two catalogs can list the same id. Only an install from this one is
+    // the earlier copy an update may write over.
     let earlier = installed()
         .into_iter()
-        .find(|record| record.id == summary.id);
-    let into = match (choice, &earlier) {
-        (Choice::Replace, Some(record)) => match replaceable(record, summary.kind) {
+        .find(|record| record.id == summary.id && from_here(record));
+    let into = match (goes_over(choice, summary.kind), &earlier) {
+        (true, Some(record)) => match replaceable(record, summary.kind) {
             Ok(path) => Some(path),
             Err(why) => {
                 log::warn!(
@@ -878,7 +941,16 @@ fn fetch_and_store(
         _ => None,
     };
 
-    let stored = store(summary, &file, into.as_deref());
+    // Installing the same file again is no update, and gets the import's card.
+    let moved = earlier
+        .as_ref()
+        .is_some_and(|record| record.sha256 != summary.latest.sha256);
+    let update = match (summary.kind, into.as_deref()) {
+        (Kind::Workspace, Some(into)) if moved => Some(update_of(summary, into)),
+        _ => None,
+    };
+
+    let stored = store(summary, &file, into.as_deref(), update);
     let _ = std::fs::remove_dir_all(&dir);
     let (stored, path) = stored.map_err(Problem::Package)?;
 
@@ -895,22 +967,61 @@ fn fetch_and_store(
     Ok((installed, stored))
 }
 
+/// The confirm's update line for a workspace about to go over `into`. The
+/// version it replaces is read off the file before it's touched. The notes
+/// come from the package's record, when it can be fetched and its newest
+/// version is the one being installed.
+fn update_of(summary: &Summary, into: &Path) -> Update {
+    let from = roxw::read_bundle(into)
+        .map(|saved| saved.meta.version)
+        .unwrap_or_default();
+
+    let notes = origin()
+        .ok()
+        .and_then(|origin| wire::fetch_record(&origin, &summary.id).ok())
+        .and_then(|record| record.versions.into_iter().next())
+        .filter(|newest| newest.sha256 == summary.latest.sha256)
+        .map(|newest| newest.notes)
+        .unwrap_or_default();
+
+    Update {
+        from: rox_package::text::plain(&from, rox_package::text::TITLE_MAX, false),
+        to: rox_package::text::plain(&summary.latest.version, rox_package::text::TITLE_MAX, false),
+        notes: rox_package::text::plain(&notes, NOTES_MAX, true),
+    }
+}
+
+/// Whether an install goes over the file an earlier install of the same
+/// entry stored. A workspace is one entry with one file, so installing it
+/// again never makes a numbered copy beside the first.
+fn goes_over(choice: Choice, kind: Kind) -> bool {
+    choice == Choice::Replace || kind == Kind::Workspace
+}
+
 /// The disk path's store step for each kind, and where it put the file.
 /// `into` is a recorded file that passed [`replaceable`], for a Replace.
-fn store(summary: &Summary, file: &Path, into: Option<&Path>) -> Result<(Stored, PathBuf), String> {
+fn store(
+    summary: &Summary,
+    file: &Path,
+    into: Option<&Path>,
+    update: Option<Update>,
+) -> Result<(Stored, PathBuf), String> {
     match summary.kind {
         Kind::Workspace => {
             if let Some(into) = into {
                 let bundle = crate::workspaces::replace_file(file, into)?;
                 log::info!("catalog: replaced {}", into.display());
 
-                return Ok((Stored::Workspace(Box::new(bundle)), into.to_path_buf()));
+                return Ok((
+                    Stored::Workspace(Box::new(bundle), update),
+                    into.to_path_buf(),
+                ));
             }
 
             let bundle = crate::workspaces::import_file(file)?;
             let path = crate::workspaces::path_for(&bundle.name);
 
-            Ok((Stored::Workspace(Box::new(bundle)), path))
+            Ok((Stored::Workspace(Box::new(bundle), None), path))
         }
 
         // The manifest says which page it lands on, whichever of the two the
@@ -1011,10 +1122,16 @@ fn replaceable_in(data: &Path, record: &Installed, kind: Kind) -> Result<PathBuf
     Ok(path)
 }
 
-/// Whether an Update of `summary` asks Replace or Keep Both: a workspace or
-/// an object with an update pending whose recorded file a Replace could
-/// write. Anything else gets the one Update button.
+/// Whether an Update of `summary` asks Replace or Keep Both: an object with
+/// an update pending whose recorded file a Replace could write. Anything
+/// else gets the one Update button.
 fn asks_in(data: &Path, summary: &Summary, installed: &[Installed]) -> bool {
+    // A workspace's update always goes over its file, and Restore Previous
+    // Look is the way back from applying it.
+    if summary.kind == Kind::Workspace {
+        return false;
+    }
+
     installed
         .iter()
         .find(|record| record.id == summary.id)
@@ -1062,9 +1179,12 @@ fn offer(stored: Stored, cx: &mut App) {
     match stored {
         // The confirm is drawn in the workspace's window, which comes in
         // front of the Catalog the user pressed Install in.
-        Stored::Workspace(bundle) => {
+        Stored::Workspace(bundle, update) => {
             crate::workspace::with_front_workspace(cx, move |ws, window, cx| {
-                ws.offer_imported(&bundle, cx);
+                match update {
+                    Some(update) => ws.offer_update(&bundle, update, cx),
+                    None => ws.offer_imported(&bundle, cx),
+                }
                 window.activate_window();
             });
         }
@@ -1464,7 +1584,41 @@ mod tests {
     }
 
     #[test]
-    fn an_update_of_a_workspace_or_an_object_asks_and_a_plugin_doesnt() {
+    fn a_workspace_always_goes_over_its_earlier_file() {
+        for choice in [Choice::KeepBoth, Choice::Replace] {
+            assert!(goes_over(choice, Kind::Workspace), "{choice:?}");
+        }
+        assert!(goes_over(Choice::Replace, Kind::Object));
+        assert!(!goes_over(Choice::KeepBoth, Kind::Object));
+        assert!(!goes_over(Choice::KeepBoth, Kind::Plugin));
+    }
+
+    #[test]
+    fn the_page_marks_each_installed_workspace_and_its_pending_update() {
+        let index = index(&[("moved", NEW, "1.0.0"), ("same", OLD, "1.0.0")]);
+        let lamp = record("lamp", Kind::Object, "objects/Lamp.roxo");
+        let installed = [installed("moved", OLD), installed("same", OLD), lamp];
+
+        assert_eq!(
+            marks_in(&installed, Some(&index), CURRENT, ""),
+            vec![
+                ("workspaces/moved.roxw".to_string(), true),
+                ("workspaces/same.roxw".to_string(), false),
+            ]
+        );
+
+        // No index yet: still marked, nothing pending.
+        assert_eq!(
+            marks_in(&installed, None, CURRENT, ""),
+            vec![
+                ("workspaces/moved.roxw".to_string(), false),
+                ("workspaces/same.roxw".to_string(), false),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_update_of_an_object_asks_and_a_workspace_or_a_plugin_doesnt() {
         let data = scratch("asks");
         std::fs::write(data.join("workspaces/Look.roxw"), b"saved").unwrap();
         std::fs::write(data.join("objects/Lamp.roxo"), b"saved").unwrap();
@@ -1476,12 +1630,14 @@ mod tests {
             record("gone", Kind::Workspace, "workspaces/Gone.roxw"),
         ];
 
-        assert!(asks_in(
+        assert!(asks_in(&data, &package("lamp", "object", NEW), &installed));
+
+        // A workspace's update always goes over its file.
+        assert!(!asks_in(
             &data,
             &package("look", "workspace", NEW),
             &installed
         ));
-        assert!(asks_in(&data, &package("lamp", "object", NEW), &installed));
 
         // A plugin is always replaced in place, so it never asks.
         assert!(!asks_in(
@@ -1491,21 +1647,11 @@ mod tests {
         ));
 
         // No update pending, no record, or the file deleted: one button.
-        assert!(!asks_in(
-            &data,
-            &package("look", "workspace", OLD),
-            &installed
-        ));
-        assert!(!asks_in(
-            &data,
-            &package("new", "workspace", NEW),
-            &installed
-        ));
-        assert!(!asks_in(
-            &data,
-            &package("gone", "workspace", NEW),
-            &installed
-        ));
+        let gone = record("gone", Kind::Object, "objects/Gone.roxo");
+        let installed = [installed.as_slice(), &[gone]].concat();
+        assert!(!asks_in(&data, &package("lamp", "object", OLD), &installed));
+        assert!(!asks_in(&data, &package("new", "object", NEW), &installed));
+        assert!(!asks_in(&data, &package("gone", "object", NEW), &installed));
 
         let _ = std::fs::remove_dir_all(&data);
     }

@@ -1,0 +1,2584 @@
+{
+ "version": 2,
+ "name": "Staged",
+ "layouts": [
+  {
+   "name": "Staged",
+   "dump": {
+    "version": 1,
+    "center": {
+     "panel_name": "StackPanel",
+     "children": [
+      {
+       "panel_name": "TabPanel",
+       "children": [
+        {
+         "panel_name": "canvas",
+         "children": [],
+         "info": {
+          "panel": {
+           "version": 1,
+           "stage": {
+            "width": 1920.0,
+            "height": 1080.0,
+            "fit": "anchor"
+           },
+           "camera": {
+            "fov": 35.0,
+            "parallax": 22.0
+           },
+           "items": [
+            {
+             "id": "panes",
+             "name": "Panes",
+             "place": {
+              "anchor": "center",
+              "position": [
+               0.0,
+               0.0,
+               0.0
+              ],
+              "size": [
+               {
+                "stage": 1
+               },
+               {
+                "stage": 1
+               }
+              ],
+              "rotation": [
+               0.0,
+               0.0,
+               0.0
+              ],
+              "scale": 1.0
+             },
+             "visible": true,
+             "locked": false,
+             "opacity": 1.0,
+             "content": {
+              "kind": "group",
+              "items": [
+               {
+                "id": "deck",
+                "name": "Deck",
+                "place": {
+                 "anchor": "center",
+                 "position": [
+                  0.0,
+                  8.0,
+                  0.0
+                 ],
+                 "size": [
+                  {
+                   "stage": 0.33,
+                   "units": -48
+                  },
+                  {
+                   "stage": 0.9,
+                   "units": -48
+                  }
+                 ],
+                 "min_size": [
+                  242.0,
+                  512.0
+                 ],
+                 "rotation": [
+                  0.0,
+                  0.0,
+                  0.0
+                 ],
+                 "scale": 1.0
+                },
+                "visible": true,
+                "locked": false,
+                "opacity": 1.0,
+                "content": {
+                 "kind": "group",
+                 "items": [
+                  {
+                   "id": "deck-frame",
+                   "name": "",
+                   "place": {
+                    "anchor": "center",
+                    "position": [
+                     0.0,
+                     0.0,
+                     -4.0
+                    ],
+                    "size": [
+                     {
+                      "stage": 1,
+                      "units": 48
+                     },
+                     {
+                      "stage": 1,
+                      "units": 48
+                     }
+                    ],
+                    "rotation": [
+                     0.0,
+                     0.0,
+                     0.0
+                    ],
+                    "scale": 1.0
+                   },
+                   "visible": true,
+                   "locked": false,
+                   "opacity": 1.0,
+                   "content": {
+                    "kind": "image",
+                    "asset": "glass_pane",
+                    "fit": "stretch",
+                    "slice": [
+                     64,
+                     244,
+                     64,
+                     68
+                    ]
+                   },
+                   "state": "app.theme",
+                   "cases": [
+                    {
+                     "when": "dark",
+                     "visible": true,
+                     "opacity": 1.0,
+                     "asset": "glass_pane_night"
+                    }
+                   ]
+                  },
+                  {
+                   "id": "card",
+                   "name": "Card",
+                   "place": {
+                    "anchor": "center",
+                    "position": [
+                     0.0,
+                     0.0,
+                     0.0
+                    ],
+                    "size": [
+                     {
+                      "stage": 1
+                     },
+                     {
+                      "stage": 1
+                     }
+                    ],
+                    "rotation": [
+                     0.0,
+                     0.0,
+                     0.0
+                    ],
+                    "scale": 1.0
+                   },
+                   "visible": true,
+                   "locked": false,
+                   "opacity": 1.0,
+                   "content": {
+                    "kind": "group",
+                    "items": [
+                     {
+                      "id": "cover-box",
+                      "name": "Cover",
+                      "place": {
+                       "anchor": "center",
+                       "position": [
+                        0.0,
+                        0.0,
+                        0.0
+                       ],
+                       "size": [
+                        {
+                         "stage": 0.8,
+                         "units": 40
+                        },
+                        {
+                         "units": 0
+                        }
+                       ],
+                       "max_size": [
+                        540.0,
+                        540.0
+                       ],
+                       "aspect": 1.0,
+                       "rotation": [
+                        0.0,
+                        0.0,
+                        0.0
+                       ],
+                       "scale": 1.0,
+                       "grow": 1.0,
+                       "margin": [
+                        0.0,
+                        14.0
+                       ]
+                      },
+                      "visible": true,
+                      "locked": false,
+                      "opacity": 1.0,
+                      "content": {
+                       "kind": "group",
+                       "items": [
+                        {
+                         "id": "cover-shadow",
+                         "name": "",
+                         "place": {
+                          "anchor": "center",
+                          "position": [
+                           0.0,
+                           10.0,
+                           -2.0
+                          ],
+                          "size": [
+                           {
+                            "stage": 1.12
+                           },
+                           {
+                            "stage": 1.12
+                           }
+                          ],
+                          "rotation": [
+                           0.0,
+                           0.0,
+                           0.0
+                          ],
+                          "scale": 1.0
+                         },
+                         "visible": true,
+                         "locked": false,
+                         "opacity": 1.0,
+                         "content": {
+                          "kind": "image",
+                          "asset": "shadow",
+                          "fit": "stretch"
+                         },
+                         "state": "player.art",
+                         "cases": [
+                          {
+                           "when": "none",
+                           "visible": false,
+                           "opacity": 1.0
+                          }
+                         ],
+                         "ease": 250
+                        },
+                        {
+                         "id": "cover",
+                         "name": "",
+                         "place": {
+                          "anchor": "center",
+                          "position": [
+                           0.0,
+                           0.0,
+                           0.0
+                          ],
+                          "size": [
+                           {
+                            "stage": 1
+                           },
+                           {
+                            "stage": 1
+                           }
+                          ],
+                          "rotation": [
+                           0.0,
+                           0.0,
+                           0.0
+                          ],
+                          "scale": 1.0
+                         },
+                         "visible": true,
+                         "locked": false,
+                         "opacity": 1.0,
+                         "content": {
+                          "kind": "grid",
+                          "dock": {
+                           "version": 1,
+                           "center": {
+                            "panel_name": "StackPanel",
+                            "children": [
+                             {
+                              "panel_name": "TabPanel",
+                              "children": [
+                               {
+                                "panel_name": "cover art",
+                                "children": [],
+                                "info": {
+                                 "panel": {
+                                  "theme": {
+                                   "rounding": 14.0,
+                                   "surface_opacity": 0.7
+                                  },
+                                  "source": "playing",
+                                  "align": "center",
+                                  "stretch": false
+                                 }
+                                }
+                               }
+                              ],
+                              "info": {
+                               "tabs": {
+                                "active_index": 0
+                               }
+                              }
+                             }
+                            ],
+                            "info": {
+                             "stack": {
+                              "sizes": [],
+                              "axis": 1
+                             }
+                            }
+                           }
+                          }
+                         }
+                        },
+                        {
+                         "id": "cover-gloss",
+                         "name": "",
+                         "place": {
+                          "anchor": "center",
+                          "position": [
+                           0.0,
+                           0.0,
+                           2.0
+                          ],
+                          "size": [
+                           {
+                            "stage": 1
+                           },
+                           {
+                            "stage": 1
+                           }
+                          ],
+                          "rotation": [
+                           0.0,
+                           0.0,
+                           0.0
+                          ],
+                          "scale": 1.0
+                         },
+                         "visible": true,
+                         "locked": false,
+                         "opacity": 1.0,
+                         "content": {
+                          "kind": "image",
+                          "asset": "cover_gloss",
+                          "fit": "stretch"
+                         }
+                        }
+                       ]
+                      },
+                      "state": "canvas.shape",
+                      "cases": [
+                       {
+                        "when": "tall",
+                        "visible": true,
+                        "opacity": 1.0,
+                        "place": {
+                         "size": [
+                          {
+                           "units": 0
+                          },
+                          {
+                           "stage": 1
+                          }
+                         ]
+                        }
+                       }
+                      ]
+                     },
+                     {
+                      "id": "controls",
+                      "name": "Controls",
+                      "place": {
+                       "anchor": "center",
+                       "position": [
+                        0.0,
+                        0.0,
+                        0.0
+                       ],
+                       "size": [
+                        {
+                         "stage": 1
+                        },
+                        {
+                         "units": 264
+                        }
+                       ],
+                       "rotation": [
+                        0.0,
+                        0.0,
+                        0.0
+                       ],
+                       "scale": 1.0
+                      },
+                      "visible": true,
+                      "locked": false,
+                      "opacity": 1.0,
+                      "content": {
+                       "kind": "group",
+                       "items": [
+                        {
+                         "id": "title",
+                         "name": "",
+                         "place": {
+                          "anchor": "center",
+                          "position": [
+                           0.0,
+                           0.0,
+                           0.0
+                          ],
+                          "size": [
+                           {
+                            "stage": 1
+                           },
+                           {
+                            "units": 36
+                           }
+                          ],
+                          "rotation": [
+                           0.0,
+                           0.0,
+                           0.0
+                          ],
+                          "scale": 1.0,
+                          "margin": [
+                           0.0,
+                           2.0
+                          ]
+                         },
+                         "visible": true,
+                         "locked": false,
+                         "opacity": 1.0,
+                         "content": {
+                          "kind": "text",
+                          "text": "%title%",
+                          "font": null,
+                          "size": 26,
+                          "color": "text_bright",
+                          "align": "center"
+                         },
+                         "state": "track.title",
+                         "cases": [
+                          {
+                           "when": "empty",
+                           "visible": false,
+                           "opacity": 1.0
+                          }
+                         ]
+                        },
+                        {
+                         "id": "artist",
+                         "name": "",
+                         "place": {
+                          "anchor": "center",
+                          "position": [
+                           0.0,
+                           0.0,
+                           0.0
+                          ],
+                          "size": [
+                           {
+                            "stage": 1
+                           },
+                           {
+                            "units": 28
+                           }
+                          ],
+                          "rotation": [
+                           0.0,
+                           0.0,
+                           0.0
+                          ],
+                          "scale": 1.0,
+                          "margin": [
+                           0.0,
+                           2.0
+                          ]
+                         },
+                         "visible": true,
+                         "locked": false,
+                         "opacity": 1.0,
+                         "content": {
+                          "kind": "text",
+                          "text": "%artist%",
+                          "font": null,
+                          "size": 19,
+                          "color": "text",
+                          "align": "center"
+                         },
+                         "state": "track.artist",
+                         "cases": [
+                          {
+                           "when": "empty",
+                           "visible": false,
+                           "opacity": 1.0
+                          }
+                         ]
+                        },
+                        {
+                         "id": "album",
+                         "name": "",
+                         "place": {
+                          "anchor": "center",
+                          "position": [
+                           0.0,
+                           0.0,
+                           0.0
+                          ],
+                          "size": [
+                           {
+                            "stage": 1
+                           },
+                           {
+                            "units": 24
+                           }
+                          ],
+                          "rotation": [
+                           0.0,
+                           0.0,
+                           0.0
+                          ],
+                          "scale": 1.0
+                         },
+                         "visible": true,
+                         "locked": false,
+                         "opacity": 1.0,
+                         "content": {
+                          "kind": "text",
+                          "text": "%album% - %year%",
+                          "font": null,
+                          "size": 15,
+                          "color": "text_dim",
+                          "align": "center"
+                         },
+                         "state": "track.album",
+                         "cases": [
+                          {
+                           "when": "empty",
+                           "visible": false,
+                           "opacity": 1.0
+                          }
+                         ]
+                        },
+                        {
+                         "id": "seek",
+                         "name": "",
+                         "place": {
+                          "anchor": "center",
+                          "position": [
+                           0.0,
+                           0.0,
+                           0.0
+                          ],
+                          "size": [
+                           {
+                            "stage": 1,
+                            "units": 16
+                           },
+                           {
+                            "units": 30
+                           }
+                          ],
+                          "max_size": [
+                           480.0,
+                           null
+                          ],
+                          "rotation": [
+                           0.0,
+                           0.0,
+                           0.0
+                          ],
+                          "scale": 1.0,
+                          "margin": [
+                           14.0,
+                           4.0
+                          ]
+                         },
+                         "visible": true,
+                         "locked": false,
+                         "opacity": 1.0,
+                         "content": {
+                          "kind": "grid",
+                          "dock": {
+                           "version": 1,
+                           "center": {
+                            "panel_name": "StackPanel",
+                            "children": [
+                             {
+                              "panel_name": "TabPanel",
+                              "children": [
+                               {
+                                "panel_name": "seek",
+                                "children": [],
+                                "info": {
+                                 "panel": {
+                                  "theme": {
+                                   "surface_opacity": 0.0
+                                  },
+                                  "show_total": false,
+                                  "thickness": 6.0,
+                                  "rounding": 6.0,
+                                  "playhead_max": 16.0,
+                                  "items": [
+                                   "elapsed",
+                                   "strip",
+                                   "ending"
+                                  ]
+                                 }
+                                }
+                               }
+                              ],
+                              "info": {
+                               "tabs": {
+                                "active_index": 0
+                               }
+                              }
+                             }
+                            ],
+                            "info": {
+                             "stack": {
+                              "sizes": [],
+                              "axis": 1
+                             }
+                            }
+                           }
+                          }
+                         }
+                        },
+                        {
+                         "id": "buttons",
+                         "name": "Buttons",
+                         "place": {
+                          "anchor": "center",
+                          "position": [
+                           0.0,
+                           0.0,
+                           0.0
+                          ],
+                          "size": [
+                           {
+                            "stage": 1,
+                            "units": 16
+                           },
+                           {
+                            "units": 84
+                           }
+                          ],
+                          "max_size": [
+                           400.0,
+                           null
+                          ],
+                          "rotation": [
+                           0.0,
+                           0.0,
+                           0.0
+                          ],
+                          "scale": 1.0,
+                          "margin": [
+                           4.0,
+                           4.0
+                          ]
+                         },
+                         "visible": true,
+                         "locked": false,
+                         "opacity": 1.0,
+                         "content": {
+                          "kind": "group",
+                          "items": [
+                           {
+                            "id": "shuffle",
+                            "name": "Shuffle",
+                            "place": {
+                             "anchor": "left",
+                             "position": [
+                              0.0,
+                              4.0,
+                              0.0
+                             ],
+                             "size": [
+                              {
+                               "stage": 0.14
+                              },
+                              {
+                               "units": 44
+                              }
+                             ],
+                             "max_size": [
+                              44.0,
+                              null
+                             ],
+                             "rotation": [
+                              0.0,
+                              0.0,
+                              0.0
+                             ],
+                             "scale": 1.0
+                            },
+                            "visible": true,
+                            "locked": false,
+                            "opacity": 1.0,
+                            "content": {
+                             "kind": "group",
+                             "items": [
+                              {
+                               "id": "shuffle-body",
+                               "name": "",
+                               "place": {
+                                "anchor": "center",
+                                "position": [
+                                 0.0,
+                                 0.0,
+                                 0.0
+                                ],
+                                "size": [
+                                 {
+                                  "stage": 1
+                                 },
+                                 {
+                                  "stage": 1
+                                 }
+                                ],
+                                "rotation": [
+                                 0.0,
+                                 0.0,
+                                 0.0
+                                ],
+                                "scale": 1.0
+                               },
+                               "visible": true,
+                               "locked": false,
+                               "opacity": 1.0,
+                               "content": {
+                                "kind": "image",
+                                "asset": "gel_round_clear",
+                                "fit": "contain"
+                               },
+                               "state": "player.shuffle_on",
+                               "cases": [
+                                {
+                                 "when": "on",
+                                 "visible": true,
+                                 "opacity": 1.0,
+                                 "asset": "gel_round_green",
+                                 "hover": {
+                                  "asset": "gel_round_green_lit"
+                                 },
+                                 "pressed": {
+                                  "asset": "gel_round_green_down"
+                                 }
+                                }
+                               ],
+                               "hover": {
+                                "asset": "gel_round_clear_lit"
+                               },
+                               "pressed": {
+                                "asset": "gel_round_clear_down"
+                               },
+                               "hit": "picture"
+                              },
+                              {
+                               "id": "shuffle-glyph",
+                               "name": "",
+                               "place": {
+                                "anchor": "center",
+                                "position": [
+                                 0.0,
+                                 0.0,
+                                 1.0
+                                ],
+                                "size": [
+                                 {
+                                  "stage": 0.6
+                                 },
+                                 {
+                                  "stage": 0.6
+                                 }
+                                ],
+                                "rotation": [
+                                 0.0,
+                                 0.0,
+                                 0.0
+                                ],
+                                "scale": 1.0
+                               },
+                               "visible": true,
+                               "locked": false,
+                               "opacity": 1.0,
+                               "content": {
+                                "kind": "image",
+                                "asset": "glyph_shuffle",
+                                "fit": "contain"
+                               },
+                               "pressed": {
+                                "opacity": 0.8
+                               },
+                               "hit": false
+                              }
+                             ]
+                            },
+                            "action": "toggle_shuffle"
+                           },
+                           {
+                            "id": "previous",
+                            "name": "Previous",
+                            "place": {
+                             "anchor": "center",
+                             "position": [
+                              {
+                               "stage": -0.25
+                              },
+                              2.0,
+                              0.0
+                             ],
+                             "size": [
+                              {
+                               "stage": 0.17
+                              },
+                              {
+                               "units": 54
+                              }
+                             ],
+                             "max_size": [
+                              54.0,
+                              null
+                             ],
+                             "rotation": [
+                              0.0,
+                              0.0,
+                              0.0
+                             ],
+                             "scale": 1.0
+                            },
+                            "visible": true,
+                            "locked": false,
+                            "opacity": 1.0,
+                            "content": {
+                             "kind": "group",
+                             "items": [
+                              {
+                               "id": "previous-body",
+                               "name": "",
+                               "place": {
+                                "anchor": "center",
+                                "position": [
+                                 0.0,
+                                 0.0,
+                                 0.0
+                                ],
+                                "size": [
+                                 {
+                                  "stage": 1
+                                 },
+                                 {
+                                  "stage": 1
+                                 }
+                                ],
+                                "rotation": [
+                                 0.0,
+                                 0.0,
+                                 0.0
+                                ],
+                                "scale": 1.0
+                               },
+                               "visible": true,
+                               "locked": false,
+                               "opacity": 1.0,
+                               "content": {
+                                "kind": "image",
+                                "asset": "gel_round_aqua",
+                                "fit": "contain"
+                               },
+                               "hover": {
+                                "asset": "gel_round_aqua_lit"
+                               },
+                               "pressed": {
+                                "asset": "gel_round_aqua_down"
+                               },
+                               "hit": "picture"
+                              },
+                              {
+                               "id": "previous-glyph",
+                               "name": "",
+                               "place": {
+                                "anchor": "center",
+                                "position": [
+                                 0.0,
+                                 0.0,
+                                 1.0
+                                ],
+                                "size": [
+                                 {
+                                  "stage": 0.6
+                                 },
+                                 {
+                                  "stage": 0.6
+                                 }
+                                ],
+                                "rotation": [
+                                 0.0,
+                                 0.0,
+                                 0.0
+                                ],
+                                "scale": 1.0
+                               },
+                               "visible": true,
+                               "locked": false,
+                               "opacity": 1.0,
+                               "content": {
+                                "kind": "image",
+                                "asset": "glyph_prev",
+                                "fit": "contain"
+                               },
+                               "pressed": {
+                                "opacity": 0.8
+                               },
+                               "hit": false
+                              }
+                             ]
+                            },
+                            "action": "previous_track"
+                           },
+                           {
+                            "id": "play",
+                            "name": "Play",
+                            "place": {
+                             "anchor": "center",
+                             "position": [
+                              0.0,
+                              0.0,
+                              0.0
+                             ],
+                             "size": [
+                              {
+                               "stage": 0.26
+                              },
+                              {
+                               "units": 84
+                              }
+                             ],
+                             "max_size": [
+                              84.0,
+                              null
+                             ],
+                             "rotation": [
+                              0.0,
+                              0.0,
+                              0.0
+                             ],
+                             "scale": 1.0
+                            },
+                            "visible": true,
+                            "locked": false,
+                            "opacity": 1.0,
+                            "content": {
+                             "kind": "group",
+                             "items": [
+                              {
+                               "id": "play-body",
+                               "name": "",
+                               "place": {
+                                "anchor": "center",
+                                "position": [
+                                 0.0,
+                                 0.0,
+                                 0.0
+                                ],
+                                "size": [
+                                 {
+                                  "stage": 1
+                                 },
+                                 {
+                                  "stage": 1
+                                 }
+                                ],
+                                "rotation": [
+                                 0.0,
+                                 0.0,
+                                 0.0
+                                ],
+                                "scale": 1.0
+                               },
+                               "visible": true,
+                               "locked": false,
+                               "opacity": 1.0,
+                               "content": {
+                                "kind": "image",
+                                "asset": "gel_round_aqua",
+                                "fit": "contain"
+                               },
+                               "state": "player.playback",
+                               "cases": [
+                                {
+                                 "when": "playing",
+                                 "visible": true,
+                                 "opacity": 1.0,
+                                 "asset": "gel_round_green",
+                                 "hover": {
+                                  "asset": "gel_round_green_lit"
+                                 },
+                                 "pressed": {
+                                  "asset": "gel_round_green_down"
+                                 }
+                                }
+                               ],
+                               "hover": {
+                                "asset": "gel_round_aqua_lit"
+                               },
+                               "pressed": {
+                                "asset": "gel_round_aqua_down"
+                               },
+                               "hit": "picture"
+                              },
+                              {
+                               "id": "play-glyph",
+                               "name": "",
+                               "place": {
+                                "anchor": "center",
+                                "position": [
+                                 0.0,
+                                 0.0,
+                                 1.0
+                                ],
+                                "size": [
+                                 {
+                                  "stage": 0.6
+                                 },
+                                 {
+                                  "stage": 0.6
+                                 }
+                                ],
+                                "rotation": [
+                                 0.0,
+                                 0.0,
+                                 0.0
+                                ],
+                                "scale": 1.0
+                               },
+                               "visible": true,
+                               "locked": false,
+                               "opacity": 1.0,
+                               "content": {
+                                "kind": "image",
+                                "asset": "glyph_play",
+                                "fit": "contain"
+                               },
+                               "state": "player.playback",
+                               "cases": [
+                                {
+                                 "when": "playing",
+                                 "visible": true,
+                                 "opacity": 1.0,
+                                 "asset": "glyph_pause"
+                                }
+                               ],
+                               "pressed": {
+                                "opacity": 0.8
+                               },
+                               "hit": false,
+                               "ease": 0
+                              }
+                             ]
+                            },
+                            "action": "toggle_playback"
+                           },
+                           {
+                            "id": "next",
+                            "name": "Next",
+                            "place": {
+                             "anchor": "center",
+                             "position": [
+                              {
+                               "stage": 0.25
+                              },
+                              2.0,
+                              0.0
+                             ],
+                             "size": [
+                              {
+                               "stage": 0.17
+                              },
+                              {
+                               "units": 54
+                              }
+                             ],
+                             "max_size": [
+                              54.0,
+                              null
+                             ],
+                             "rotation": [
+                              0.0,
+                              0.0,
+                              0.0
+                             ],
+                             "scale": 1.0
+                            },
+                            "visible": true,
+                            "locked": false,
+                            "opacity": 1.0,
+                            "content": {
+                             "kind": "group",
+                             "items": [
+                              {
+                               "id": "next-body",
+                               "name": "",
+                               "place": {
+                                "anchor": "center",
+                                "position": [
+                                 0.0,
+                                 0.0,
+                                 0.0
+                                ],
+                                "size": [
+                                 {
+                                  "stage": 1
+                                 },
+                                 {
+                                  "stage": 1
+                                 }
+                                ],
+                                "rotation": [
+                                 0.0,
+                                 0.0,
+                                 0.0
+                                ],
+                                "scale": 1.0
+                               },
+                               "visible": true,
+                               "locked": false,
+                               "opacity": 1.0,
+                               "content": {
+                                "kind": "image",
+                                "asset": "gel_round_aqua",
+                                "fit": "contain"
+                               },
+                               "hover": {
+                                "asset": "gel_round_aqua_lit"
+                               },
+                               "pressed": {
+                                "asset": "gel_round_aqua_down"
+                               },
+                               "hit": "picture"
+                              },
+                              {
+                               "id": "next-glyph",
+                               "name": "",
+                               "place": {
+                                "anchor": "center",
+                                "position": [
+                                 0.0,
+                                 0.0,
+                                 1.0
+                                ],
+                                "size": [
+                                 {
+                                  "stage": 0.6
+                                 },
+                                 {
+                                  "stage": 0.6
+                                 }
+                                ],
+                                "rotation": [
+                                 0.0,
+                                 0.0,
+                                 0.0
+                                ],
+                                "scale": 1.0
+                               },
+                               "visible": true,
+                               "locked": false,
+                               "opacity": 1.0,
+                               "content": {
+                                "kind": "image",
+                                "asset": "glyph_next",
+                                "fit": "contain"
+                               },
+                               "pressed": {
+                                "opacity": 0.8
+                               },
+                               "hit": false
+                              }
+                             ]
+                            },
+                            "action": "next_track"
+                           },
+                           {
+                            "id": "repeat",
+                            "name": "Repeat",
+                            "place": {
+                             "anchor": "right",
+                             "position": [
+                              0.0,
+                              4.0,
+                              0.0
+                             ],
+                             "size": [
+                              {
+                               "stage": 0.14
+                              },
+                              {
+                               "units": 44
+                              }
+                             ],
+                             "max_size": [
+                              44.0,
+                              null
+                             ],
+                             "rotation": [
+                              0.0,
+                              0.0,
+                              0.0
+                             ],
+                             "scale": 1.0
+                            },
+                            "visible": true,
+                            "locked": false,
+                            "opacity": 1.0,
+                            "content": {
+                             "kind": "group",
+                             "items": [
+                              {
+                               "id": "repeat-body",
+                               "name": "",
+                               "place": {
+                                "anchor": "center",
+                                "position": [
+                                 0.0,
+                                 0.0,
+                                 0.0
+                                ],
+                                "size": [
+                                 {
+                                  "stage": 1
+                                 },
+                                 {
+                                  "stage": 1
+                                 }
+                                ],
+                                "rotation": [
+                                 0.0,
+                                 0.0,
+                                 0.0
+                                ],
+                                "scale": 1.0
+                               },
+                               "visible": true,
+                               "locked": false,
+                               "opacity": 1.0,
+                               "content": {
+                                "kind": "image",
+                                "asset": "gel_round_clear",
+                                "fit": "contain"
+                               },
+                               "state": "player.repeat",
+                               "cases": [
+                                {
+                                 "when": "all",
+                                 "visible": true,
+                                 "opacity": 1.0,
+                                 "asset": "gel_round_green",
+                                 "hover": {
+                                  "asset": "gel_round_green_lit"
+                                 },
+                                 "pressed": {
+                                  "asset": "gel_round_green_down"
+                                 }
+                                },
+                                {
+                                 "when": "one",
+                                 "visible": true,
+                                 "opacity": 1.0,
+                                 "asset": "gel_round_green",
+                                 "hover": {
+                                  "asset": "gel_round_green_lit"
+                                 },
+                                 "pressed": {
+                                  "asset": "gel_round_green_down"
+                                 }
+                                }
+                               ],
+                               "hover": {
+                                "asset": "gel_round_clear_lit"
+                               },
+                               "pressed": {
+                                "asset": "gel_round_clear_down"
+                               },
+                               "hit": "picture"
+                              },
+                              {
+                               "id": "repeat-glyph",
+                               "name": "",
+                               "place": {
+                                "anchor": "center",
+                                "position": [
+                                 0.0,
+                                 0.0,
+                                 1.0
+                                ],
+                                "size": [
+                                 {
+                                  "stage": 0.6
+                                 },
+                                 {
+                                  "stage": 0.6
+                                 }
+                                ],
+                                "rotation": [
+                                 0.0,
+                                 0.0,
+                                 0.0
+                                ],
+                                "scale": 1.0
+                               },
+                               "visible": true,
+                               "locked": false,
+                               "opacity": 1.0,
+                               "content": {
+                                "kind": "image",
+                                "asset": "glyph_repeat",
+                                "fit": "contain"
+                               },
+                               "state": "player.repeat",
+                               "cases": [
+                                {
+                                 "when": "one",
+                                 "visible": true,
+                                 "opacity": 1.0,
+                                 "asset": "glyph_repeat1"
+                                }
+                               ],
+                               "pressed": {
+                                "opacity": 0.8
+                               },
+                               "hit": false,
+                               "ease": 0
+                              }
+                             ]
+                            },
+                            "action": "cycle_loop"
+                           }
+                          ]
+                         }
+                        },
+                        {
+                         "id": "volume",
+                         "name": "",
+                         "place": {
+                          "anchor": "center",
+                          "position": [
+                           0.0,
+                           0.0,
+                           0.0
+                          ],
+                          "size": [
+                           {
+                            "stage": 0.9
+                           },
+                           {
+                            "units": 28
+                           }
+                          ],
+                          "max_size": [
+                           420.0,
+                           null
+                          ],
+                          "rotation": [
+                           0.0,
+                           0.0,
+                           0.0
+                          ],
+                          "scale": 1.0,
+                          "margin": [
+                           4.0,
+                           0.0
+                          ]
+                         },
+                         "visible": true,
+                         "locked": false,
+                         "opacity": 1.0,
+                         "content": {
+                          "kind": "grid",
+                          "dock": {
+                           "version": 1,
+                           "center": {
+                            "panel_name": "StackPanel",
+                            "children": [
+                             {
+                              "panel_name": "TabPanel",
+                              "children": [
+                               {
+                                "panel_name": "volume",
+                                "children": [],
+                                "info": {
+                                 "panel": {
+                                  "theme": {
+                                   "surface_opacity": 0.0
+                                  },
+                                  "align": "center",
+                                  "stretch": true,
+                                  "items": [
+                                   "icon",
+                                   "slider",
+                                   "percent"
+                                  ]
+                                 }
+                                }
+                               }
+                              ],
+                              "info": {
+                               "tabs": {
+                                "active_index": 0
+                               }
+                              }
+                             }
+                            ],
+                            "info": {
+                             "stack": {
+                              "sizes": [],
+                              "axis": 1
+                             }
+                            }
+                           }
+                          }
+                         }
+                        }
+                       ]
+                      },
+                      "state": "canvas.shape",
+                      "cases": [
+                       {
+                        "when": "tall",
+                        "visible": true,
+                        "opacity": 1.0,
+                        "place": {
+                         "size": [
+                          {
+                           "stage": 0.55
+                          },
+                          {
+                           "stage": 1
+                          }
+                         ],
+                         "min_size": [
+                          280.0,
+                          null
+                         ],
+                         "max_size": [
+                          500.0,
+                          null
+                         ]
+                        },
+                        "stack": {
+                         "axis": "y",
+                         "gap": 0,
+                         "align": "center",
+                         "justify": "center"
+                        }
+                       }
+                      ],
+                      "stack": {
+                       "axis": "y",
+                       "gap": 0,
+                       "align": "center",
+                       "justify": "start",
+                       "hug": "along"
+                      }
+                     }
+                    ]
+                   },
+                   "state": "canvas.shape",
+                   "cases": [
+                    {
+                     "when": "tall",
+                     "visible": true,
+                     "opacity": 1.0,
+                     "stack": {
+                      "axis": "x",
+                      "gap": 24,
+                      "align": "center",
+                      "justify": "center",
+                      "padding": [
+                       28.0,
+                       20.0,
+                       28.0,
+                       20.0
+                      ]
+                     }
+                    }
+                   ],
+                   "stack": {
+                    "axis": "y",
+                    "gap": 0,
+                    "align": "center",
+                    "justify": "center",
+                    "padding": [
+                     20.0,
+                     20.0,
+                     20.0,
+                     20.0
+                    ]
+                   }
+                  },
+                  {
+                   "id": "droplet",
+                   "name": "Paused drop",
+                   "place": {
+                    "anchor": "top_right",
+                    "position": [
+                     -26.0,
+                     30.0,
+                     4.0
+                    ],
+                    "size": [
+                     {
+                      "units": 30
+                     },
+                     {
+                      "units": 40
+                     }
+                    ],
+                    "rotation": [
+                     0.0,
+                     0.0,
+                     0.0
+                    ],
+                    "scale": 1.0
+                   },
+                   "visible": true,
+                   "locked": false,
+                   "opacity": 0.9,
+                   "content": {
+                    "kind": "image",
+                    "asset": "droplet",
+                    "fit": "contain"
+                   },
+                   "state": "player.playback",
+                   "cases": [
+                    {
+                     "when": "playing",
+                     "visible": false,
+                     "opacity": 1.0
+                    }
+                   ],
+                   "ease": 300
+                  }
+                 ]
+                },
+                "state": "canvas.shape",
+                "cases": [
+                 {
+                  "when": "tall",
+                  "visible": true,
+                  "opacity": 1.0,
+                  "place": {
+                   "position": [
+                    0.0,
+                    0.0,
+                    0.0
+                   ],
+                   "size": [
+                    {
+                     "stage": 1
+                    },
+                    {
+                     "stage": 0.3
+                    }
+                   ],
+                   "min_size": [
+                    null,
+                    340.0
+                   ],
+                   "max_size": [
+                    null,
+                    460.0
+                   ]
+                  }
+                 }
+                ]
+               },
+               {
+                "id": "sheet",
+                "name": "Sheet",
+                "place": {
+                 "anchor": "center",
+                 "position": [
+                  0.0,
+                  8.0,
+                  0.0
+                 ],
+                 "size": [
+                  {
+                   "units": 0
+                  },
+                  {
+                   "stage": 0.9,
+                   "units": -48
+                  }
+                 ],
+                 "min_size": [
+                  492.0,
+                  512.0
+                 ],
+                 "rotation": [
+                  0.0,
+                  0.0,
+                  0.0
+                 ],
+                 "scale": 1.0,
+                 "grow": 1.0
+                },
+                "visible": true,
+                "locked": false,
+                "opacity": 1.0,
+                "content": {
+                 "kind": "group",
+                 "items": [
+                  {
+                   "id": "sheet-frame",
+                   "name": "",
+                   "place": {
+                    "anchor": "center",
+                    "position": [
+                     0.0,
+                     0.0,
+                     -4.0
+                    ],
+                    "size": [
+                     {
+                      "stage": 1,
+                      "units": 48
+                     },
+                     {
+                      "stage": 1,
+                      "units": 48
+                     }
+                    ],
+                    "rotation": [
+                     0.0,
+                     0.0,
+                     0.0
+                    ],
+                    "scale": 1.0
+                   },
+                   "visible": true,
+                   "locked": false,
+                   "opacity": 1.0,
+                   "content": {
+                    "kind": "image",
+                    "asset": "glass_pane",
+                    "fit": "stretch",
+                    "slice": [
+                     64,
+                     244,
+                     64,
+                     68
+                    ]
+                   },
+                   "state": "app.theme",
+                   "cases": [
+                    {
+                     "when": "dark",
+                     "visible": true,
+                     "opacity": 1.0,
+                     "asset": "glass_pane_night"
+                    }
+                   ]
+                  },
+                  {
+                   "id": "shimmer",
+                   "name": "",
+                   "place": {
+                    "anchor": "center",
+                    "position": [
+                     0.0,
+                     0.0,
+                     -3.0
+                    ],
+                    "size": [
+                     {
+                      "stage": 1
+                     },
+                     {
+                      "stage": 1
+                     }
+                    ],
+                    "rotation": [
+                     0.0,
+                     0.0,
+                     0.0
+                    ],
+                    "scale": 1.0
+                   },
+                   "visible": true,
+                   "locked": false,
+                   "opacity": 1.0,
+                   "content": {
+                    "kind": "shader",
+                    "shader": {
+                     "enabled": true,
+                     "source": "",
+                     "name": "Shimmer",
+                     "path": null,
+                     "routes": [
+                      {
+                       "enabled": true,
+                       "signal": 3,
+                       "target": "slot0",
+                       "from": 0.0,
+                       "to": 1.0
+                      },
+                      {
+                       "enabled": true,
+                       "signal": 1,
+                       "target": "slot1",
+                       "from": 0.0,
+                       "to": 1.0
+                      }
+                     ],
+                     "run_when_idle": false
+                    }
+                   }
+                  },
+                  {
+                   "id": "browser",
+                   "name": "Library",
+                   "place": {
+                    "anchor": "top",
+                    "position": [
+                     0.0,
+                     24.0,
+                     0.0
+                    ],
+                    "size": [
+                     {
+                      "stage": 1,
+                      "units": -48
+                     },
+                     {
+                      "stage": 0.69,
+                      "units": -72
+                     }
+                    ],
+                    "rotation": [
+                     0.0,
+                     0.0,
+                     0.0
+                    ],
+                    "scale": 1.0
+                   },
+                   "visible": true,
+                   "locked": false,
+                   "opacity": 1.0,
+                   "content": {
+                    "kind": "grid",
+                    "dock": {
+                     "version": 1,
+                     "center": {
+                      "panel_name": "StackPanel",
+                      "children": [
+                       {
+                        "panel_name": "TabPanel",
+                        "children": [
+                         {
+                          "panel_name": "library",
+                          "children": [],
+                          "info": {
+                           "panel": {
+                            "theme": {
+                             "surface_opacity": 0.0
+                            },
+                            "density": "compact",
+                            "headers": "expanded",
+                            "group_by": "album",
+                            "row_height": 26.0,
+                            "follow_playing": true,
+                            "smooth_follow": true,
+                            "art_rounding": 8.0,
+                            "header_art": true,
+                            "header_year": true,
+                            "header_details": true
+                           }
+                          }
+                         },
+                         {
+                          "panel_name": "queue",
+                          "children": [],
+                          "info": {
+                           "panel": {
+                            "theme": {
+                             "surface_opacity": 0.0
+                            },
+                            "headers": "off",
+                            "columns": [
+                             "number",
+                             "cover",
+                             "name",
+                             "artist",
+                             "duration"
+                            ]
+                           }
+                          }
+                         },
+                         {
+                          "panel_name": "playlists",
+                          "children": [],
+                          "info": {
+                           "panel": {
+                            "theme": {
+                             "surface_opacity": 0.0
+                            },
+                            "headers": "off",
+                            "columns": [
+                             "cover",
+                             "number",
+                             "name",
+                             "artist",
+                             "rating",
+                             "favourite"
+                            ]
+                           }
+                          }
+                         }
+                        ],
+                        "info": {
+                         "tabs": {
+                          "active_index": 0
+                         }
+                        }
+                       }
+                      ],
+                      "info": {
+                       "stack": {
+                        "sizes": [],
+                        "axis": 1
+                       }
+                      }
+                     }
+                    }
+                   }
+                  },
+                  {
+                   "id": "lower",
+                   "name": "Lower",
+                   "place": {
+                    "anchor": "bottom",
+                    "position": [
+                     0.0,
+                     -24.0,
+                     0.0
+                    ],
+                    "size": [
+                     {
+                      "stage": 1,
+                      "units": -48
+                     },
+                     {
+                      "stage": 0.31
+                     }
+                    ],
+                    "min_size": [
+                     null,
+                     180.0
+                    ],
+                    "rotation": [
+                     0.0,
+                     0.0,
+                     0.0
+                    ],
+                    "scale": 1.0
+                   },
+                   "visible": true,
+                   "locked": false,
+                   "opacity": 1.0,
+                   "content": {
+                    "kind": "group",
+                    "items": [
+                     {
+                      "id": "well",
+                      "name": "Spectrum",
+                      "place": {
+                       "anchor": "left",
+                       "position": [
+                        0.0,
+                        0.0,
+                        0.0
+                       ],
+                       "size": [
+                        {
+                         "stage": 0.62
+                        },
+                        {
+                         "stage": 1
+                        }
+                       ],
+                       "rotation": [
+                        0.0,
+                        0.0,
+                        0.0
+                       ],
+                       "scale": 1.0
+                      },
+                      "visible": true,
+                      "locked": false,
+                      "opacity": 1.0,
+                      "content": {
+                       "kind": "group",
+                       "items": [
+                        {
+                         "id": "well-frame",
+                         "name": "",
+                         "place": {
+                          "anchor": "center",
+                          "position": [
+                           0.0,
+                           0.0,
+                           0.0
+                          ],
+                          "size": [
+                           {
+                            "stage": 1,
+                            "units": 12
+                           },
+                           {
+                            "stage": 1,
+                            "units": 12
+                           }
+                          ],
+                          "rotation": [
+                           0.0,
+                           0.0,
+                           0.0
+                          ],
+                          "scale": 1.0
+                         },
+                         "visible": true,
+                         "locked": false,
+                         "opacity": 1.0,
+                         "content": {
+                          "kind": "image",
+                          "asset": "glass_well",
+                          "fit": "stretch",
+                          "slice": [
+                           38,
+                           80,
+                           38,
+                           42
+                          ]
+                         },
+                         "state": "app.theme",
+                         "cases": [
+                          {
+                           "when": "dark",
+                           "visible": true,
+                           "opacity": 1.0,
+                           "asset": "glass_well_night"
+                          }
+                         ]
+                        },
+                        {
+                         "id": "spectrum",
+                         "name": "",
+                         "place": {
+                          "anchor": "center",
+                          "position": [
+                           0.0,
+                           0.0,
+                           0.0
+                          ],
+                          "size": [
+                           {
+                            "stage": 1,
+                            "units": -20
+                           },
+                           {
+                            "stage": 1,
+                            "units": -40
+                           }
+                          ],
+                          "rotation": [
+                           0.0,
+                           0.0,
+                           0.0
+                          ],
+                          "scale": 1.0
+                         },
+                         "visible": true,
+                         "locked": false,
+                         "opacity": 1.0,
+                         "content": {
+                          "kind": "grid",
+                          "dock": {
+                           "version": 1,
+                           "center": {
+                            "panel_name": "StackPanel",
+                            "children": [
+                             {
+                              "panel_name": "TabPanel",
+                              "children": [
+                               {
+                                "panel_name": "spectrum",
+                                "children": [],
+                                "info": {
+                                 "panel": {
+                                  "theme": {
+                                   "surface_opacity": 0.0
+                                  },
+                                  "style": "bars",
+                                  "orientation": "bottom",
+                                  "symmetry": "none",
+                                  "freq_lo": 30.0,
+                                  "freq_hi": 16000.0,
+                                  "bar_width": 6.0,
+                                  "bar_gap": 3.0,
+                                  "fft_size": 8192,
+                                  "gradient": "custom",
+                                  "gradient_lo": "#2fd06a",
+                                  "gradient_hi": "#2fb8ff",
+                                  "gradient_curve": 2.0,
+                                  "caps": true,
+                                  "freeze": false,
+                                  "cap_gravity": 0.05,
+                                  "labels": false
+                                 }
+                                }
+                               }
+                              ],
+                              "info": {
+                               "tabs": {
+                                "active_index": 0
+                               }
+                              }
+                             }
+                            ],
+                            "info": {
+                             "stack": {
+                              "sizes": [],
+                              "axis": 1
+                             }
+                            }
+                           }
+                          }
+                         }
+                        }
+                       ]
+                      }
+                     },
+                     {
+                      "id": "screen",
+                      "name": "Screen",
+                      "place": {
+                       "anchor": "right",
+                       "position": [
+                        -24.0,
+                        0.0,
+                        24.0
+                       ],
+                       "size": [
+                        {
+                         "stage": 0.38,
+                         "units": -40
+                        },
+                        {
+                         "stage": 0.96
+                        }
+                       ],
+                       "rotation": [
+                        0.0,
+                        -12.0,
+                        0.0
+                       ],
+                       "scale": 1.0
+                      },
+                      "visible": true,
+                      "locked": false,
+                      "opacity": 1.0,
+                      "content": {
+                       "kind": "group",
+                       "items": [
+                        {
+                         "id": "screen-frame",
+                         "name": "",
+                         "place": {
+                          "anchor": "center",
+                          "position": [
+                           0.0,
+                           0.0,
+                           0.0
+                          ],
+                          "size": [
+                           {
+                            "stage": 1,
+                            "units": 32
+                           },
+                           {
+                            "stage": 1,
+                            "units": 32
+                           }
+                          ],
+                          "rotation": [
+                           0.0,
+                           0.0,
+                           0.0
+                          ],
+                          "scale": 1.0
+                         },
+                         "visible": true,
+                         "locked": false,
+                         "opacity": 0.8,
+                         "content": {
+                          "kind": "image",
+                          "asset": "glass_screen",
+                          "fit": "stretch",
+                          "slice": [
+                           48,
+                           106,
+                           48,
+                           52
+                          ]
+                         },
+                         "state": "app.theme",
+                         "cases": [
+                          {
+                           "when": "dark",
+                           "visible": true,
+                           "opacity": 1.0,
+                           "asset": "glass_screen_night"
+                          }
+                         ]
+                        },
+                        {
+                         "id": "renderer",
+                         "name": "Render target",
+                         "place": {
+                          "anchor": "center",
+                          "position": [
+                           0.0,
+                           0.0,
+                           1.0
+                          ],
+                          "size": [
+                           {
+                            "stage": 0.93
+                           },
+                           {
+                            "stage": 0.88
+                           }
+                          ],
+                          "rotation": [
+                           0.0,
+                           0.0,
+                           0.0
+                          ],
+                          "scale": 1.0
+                         },
+                         "visible": true,
+                         "locked": false,
+                         "opacity": 1.0,
+                         "content": {
+                          "kind": "target",
+                          "owner": "",
+                          "width": 560,
+                          "height": 400,
+                          "rests": false,
+                          "sizing": "follow",
+                          "fit": "cover",
+                          "config": null
+                         }
+                        },
+                        {
+                         "id": "screen-gloss",
+                         "name": "",
+                         "place": {
+                          "anchor": "center",
+                          "position": [
+                           0.0,
+                           0.0,
+                           2.0
+                          ],
+                          "size": [
+                           {
+                            "stage": 1,
+                            "units": 32
+                           },
+                           {
+                            "stage": 1,
+                            "units": 32
+                           }
+                          ],
+                          "rotation": [
+                           0.0,
+                           0.0,
+                           0.0
+                          ],
+                          "scale": 1.0
+                         },
+                         "visible": true,
+                         "locked": false,
+                         "opacity": 0.8,
+                         "content": {
+                          "kind": "image",
+                          "asset": "glass_screen_gloss",
+                          "fit": "stretch",
+                          "slice": [
+                           48,
+                           106,
+                           48,
+                           52
+                          ]
+                         },
+                         "state": "app.theme",
+                         "cases": [
+                          {
+                           "when": "dark",
+                           "visible": true,
+                           "opacity": 1.0,
+                           "asset": "glass_screen_gloss_night"
+                          }
+                         ],
+                         "hit": false
+                        }
+                       ]
+                      },
+                      "sway": {
+                       "position": [
+                        0.0,
+                        0.0,
+                        0.0
+                       ],
+                       "rotation": [
+                        1.5,
+                        4.0,
+                        0.0
+                       ]
+                      }
+                     }
+                    ]
+                   }
+                  }
+                 ]
+                },
+                "state": "canvas.shape",
+                "cases": [
+                 {
+                  "when": "tall",
+                  "visible": true,
+                  "opacity": 1.0,
+                  "place": {
+                   "position": [
+                    0.0,
+                    0.0,
+                    0.0
+                   ],
+                   "size": [
+                    {
+                     "stage": 1
+                    },
+                    {
+                     "units": 0
+                    }
+                   ],
+                   "min_size": [
+                    null,
+                    420.0
+                   ]
+                  }
+                 }
+                ]
+               }
+              ]
+             },
+             "state": "canvas.shape",
+             "cases": [
+              {
+               "when": "tall",
+               "visible": true,
+               "opacity": 1.0,
+               "stack": {
+                "axis": "y",
+                "gap": 48,
+                "align": "center",
+                "justify": "center",
+                "padding": [
+                 40.0,
+                 64.0,
+                 40.0,
+                 40.0
+                ]
+               }
+              }
+             ],
+             "stack": {
+              "axis": "x",
+              "gap": 72,
+              "align": "center",
+              "justify": "center",
+              "padding": [
+               56.0,
+               0.0,
+               56.0,
+               0.0
+              ]
+             }
+            },
+            {
+             "id": "handle",
+             "name": "Drag handle",
+             "place": {
+              "anchor": "top",
+              "position": [
+               0.0,
+               6.0,
+               0.0
+              ],
+              "size": [
+               {
+                "stage": 0.3
+               },
+               {
+                "units": 30
+               }
+              ],
+              "rotation": [
+               0.0,
+               0.0,
+               0.0
+              ],
+              "scale": 1.0
+             },
+             "visible": true,
+             "locked": false,
+             "opacity": 1.0,
+             "content": {
+              "kind": "grid",
+              "dock": {
+               "version": 1,
+               "center": {
+                "panel_name": "StackPanel",
+                "children": [
+                 {
+                  "panel_name": "TabPanel",
+                  "children": [
+                   {
+                    "panel_name": "drag anchor",
+                    "children": [],
+                    "info": {
+                     "panel": {
+                      "theme": {
+                       "surface_opacity": 0.0
+                      },
+                      "align": "center"
+                     }
+                    }
+                   }
+                  ],
+                  "info": {
+                   "tabs": {
+                    "active_index": 0
+                   }
+                  }
+                 }
+                ],
+                "info": {
+                 "stack": {
+                  "sizes": [],
+                  "axis": 1
+                 }
+                }
+               }
+              }
+             }
+            },
+            {
+             "id": "window",
+             "name": "Window controls",
+             "place": {
+              "anchor": "top_right",
+              "position": [
+               -12.0,
+               8.0,
+               0.0
+              ],
+              "size": [
+               {
+                "units": 112
+               },
+               {
+                "units": 28
+               }
+              ],
+              "rotation": [
+               0.0,
+               0.0,
+               0.0
+              ],
+              "scale": 1.0
+             },
+             "visible": true,
+             "locked": false,
+             "opacity": 1.0,
+             "content": {
+              "kind": "grid",
+              "dock": {
+               "version": 1,
+               "center": {
+                "panel_name": "StackPanel",
+                "children": [
+                 {
+                  "panel_name": "TabPanel",
+                  "children": [
+                   {
+                    "panel_name": "window controls",
+                    "children": [],
+                    "info": {
+                     "panel": {
+                      "theme": {
+                       "surface_opacity": 0.0
+                      },
+                      "anchor": true,
+                      "style": "icons",
+                      "items": [
+                       "minimize",
+                       "maximize",
+                       "close"
+                      ],
+                      "pin_mini_only": false,
+                      "align": "right"
+                     }
+                    }
+                   }
+                  ],
+                  "info": {
+                   "tabs": {
+                    "active_index": 0
+                   }
+                  }
+                 }
+                ],
+                "info": {
+                 "stack": {
+                  "sizes": [],
+                  "axis": 1
+                 }
+                }
+               }
+              }
+             }
+            }
+           ],
+           "routes": [
+            {
+             "enabled": true,
+             "signal": 5,
+             "target": "play.scale",
+             "from": 1.0,
+             "to": 1.06
+            },
+            {
+             "enabled": true,
+             "signal": 2,
+             "target": "screen.ry",
+             "from": 0.0,
+             "to": 1.0
+            },
+            {
+             "enabled": true,
+             "signal": 0,
+             "target": "screen.rx",
+             "from": -1.0,
+             "to": 1.0,
+             "time": {
+              "period": 41.0,
+              "shape": "sine",
+              "phase": 0.4
+             },
+             "curve": "ease_in_out"
+            }
+           ]
+          }
+         }
+        }
+       ],
+       "info": {
+        "tabs": {
+         "active_index": 0
+        }
+       }
+      }
+     ],
+     "info": {
+      "stack": {
+       "sizes": [],
+       "axis": 1
+      }
+     }
+    }
+   }
+  }
+ ],
+ "primary_layout": "Staged",
+ "signals": [
+  {
+   "id": 1,
+   "name": "",
+   "source": {
+    "kind": "band",
+    "lo": 30.0,
+    "hi": 150.0
+   },
+   "smooth": 0.45,
+   "threshold": 0.1,
+   "reset_on_track": false
+  },
+  {
+   "id": 2,
+   "name": "",
+   "source": {
+    "kind": "band",
+    "lo": 250.0,
+    "hi": 2000.0
+   },
+   "smooth": 0.7,
+   "threshold": 0.0,
+   "reset_on_track": false
+  },
+  {
+   "id": 3,
+   "name": "",
+   "source": {
+    "kind": "band",
+    "lo": 4000.0,
+    "hi": 12000.0
+   },
+   "smooth": 0.45,
+   "threshold": 0.05,
+   "reset_on_track": false
+  },
+  {
+   "id": 4,
+   "name": "",
+   "source": {
+    "kind": "level"
+   },
+   "smooth": 0.6,
+   "threshold": 0.0,
+   "reset_on_track": false
+  },
+  {
+   "id": 5,
+   "name": "",
+   "source": {
+    "kind": "beat",
+    "lo": 40.0,
+    "hi": 160.0
+   },
+   "smooth": 0.55,
+   "threshold": 0.0,
+   "reset_on_track": false
+  }
+ ],
+ "appearance": {
+  "theme_ease": 600
+ }
+}

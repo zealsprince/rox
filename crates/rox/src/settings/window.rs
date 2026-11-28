@@ -261,6 +261,9 @@ enum Pending {
     ExportWorkspace {
         name: String,
         both: bool,
+        /// A caption for each picture, by the theme it's taken in.
+        light: Entity<InputState>,
+        dark: Entity<InputState>,
     },
     /// A saved layout, by name.
     DeletePreset(String),

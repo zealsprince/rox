@@ -3600,11 +3600,13 @@ enum LayoutDialog {
     /// Holds the card the confirm reads out, built when the dialog opens so
     /// the bundle behind it isn't reparsed every frame the dialog is up.
     ConfirmApplyWorkspace {
-        card: crate::workspaces::ApplyCard,
+        card: Box<crate::workspaces::ApplyCard>,
         /// Whether the bundle just arrived from a file, which changes what
         /// the dialog says: an import has already saved it, so the offer is
         /// to apply it now rather than to replace what's there.
         imported: bool,
+        /// A catalog install that went over an earlier install's file.
+        update: Option<crate::catalog::Update>,
     },
     /// Taking a pinned panel out of the layout. Holds what to close so the
     /// confirm can do it without going looking again.
@@ -5181,6 +5183,60 @@ impl Workspace {
         let Some((bundle, origin)) = crate::workspaces::resolve_with_origin(name) else {
             return false;
         };
+        let applied = self.apply_resolved(bundle, origin, shaders, notice, window, cx);
+        if applied {
+            self.offer_restore("workspace-applied-title", name, window, cx);
+        }
+
+        applied
+    }
+
+    /// Bring back the look the last apply replaced, through the same apply.
+    /// Its shaders come back as they were and nothing is approved: code
+    /// nobody agreed to stays off. The look this replaces is kept in turn,
+    /// so a second restore goes back again.
+    pub(crate) fn restore_previous_look(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((bundle, aside)) = crate::workspaces::take_previous() else {
+            return false;
+        };
+        let name = bundle.name.clone();
+        let origin = crate::workspaces::Origin::Saved(aside.clone());
+        let applied = self.apply_resolved(
+            bundle,
+            origin,
+            ApplyShaders::Wear,
+            ShaderNotice::Told,
+            window,
+            cx,
+        );
+        let _ = std::fs::remove_file(&aside);
+
+        if applied {
+            self.offer_restore("workspace-restored-title", &name, window, cx);
+        }
+        applied
+    }
+
+    fn apply_resolved(
+        &mut self,
+        bundle: rox_core::settings::WorkspaceBundle,
+        origin: crate::workspaces::Origin,
+        shaders: ApplyShaders,
+        notice: ShaderNotice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let name = bundle.name.clone();
+
+        // One copy of the look on screen, kept before anything of it is
+        // replaced, with the dock as it stands written to it first.
+        self.persist(window, cx);
+        crate::workspaces::keep_previous(&Settings::load());
+
         if let Err(e) = crate::workspaces::swap_in_files(&bundle, &origin) {
             log::warn!("workspace: applying {name:?}: {e}");
             rox_panel_api::toast::Toast::new(panel::Tone::Bad, e)
@@ -5280,6 +5336,34 @@ impl Workspace {
         }
         cx.notify();
         true
+    }
+
+    /// The toast after an apply, with the way back to the look it replaced
+    /// while one is kept.
+    fn offer_restore(
+        &mut self,
+        title: &'static str,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if crate::workspaces::previous_name().is_none() {
+            return;
+        }
+
+        Toast::new(Tone::Good, rox_i18n::t!("workspace-applied-body"))
+            .title(rox_i18n::t!(title, name = name))
+            .key("workspace-applied")
+            .action(
+                rox_i18n::t!("workspace-restore-previous"),
+                icons::ITERATION_CCW,
+                |_, cx| {
+                    with_front_workspace(cx, |ws, window, cx| {
+                        ws.restore_previous_look(window, cx);
+                    })
+                },
+            )
+            .show(window, cx);
     }
 
     /// The live look's file changed outside rox, and this window takes the
@@ -5457,8 +5541,9 @@ impl Workspace {
         self.layout_dialog = Some(match target {
             WorkspaceTarget::Overwrite => LayoutDialog::ConfirmOverwriteWorkspace(name),
             WorkspaceTarget::Apply => LayoutDialog::ConfirmApplyWorkspace {
-                card: crate::workspaces::ApplyCard::for_name(&name),
+                card: Box::new(crate::workspaces::ApplyCard::for_name(&name)),
                 imported: false,
+                update: None,
             },
         });
         cx.notify();
@@ -5636,8 +5721,27 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.layout_dialog = Some(LayoutDialog::ConfirmApplyWorkspace {
-            card: crate::workspaces::ApplyCard::of(bundle),
+            card: Box::new(crate::workspaces::ApplyCard::of(bundle)),
             imported: true,
+            update: None,
+        });
+        cx.notify();
+        native_menu::rebuild(cx);
+    }
+
+    /// The apply confirm for a catalog update that went over the file an
+    /// earlier install stored: the same card and the same yeses, saying
+    /// which version it was and is.
+    pub(crate) fn offer_update(
+        &mut self,
+        bundle: &rox_core::settings::WorkspaceBundle,
+        update: crate::catalog::Update,
+        cx: &mut Context<Self>,
+    ) {
+        self.layout_dialog = Some(LayoutDialog::ConfirmApplyWorkspace {
+            card: Box::new(crate::workspaces::ApplyCard::of(bundle)),
+            imported: true,
+            update: Some(update),
         });
         cx.notify();
         native_menu::rebuild(cx);
@@ -7198,6 +7302,7 @@ impl Workspace {
             LayoutDialog::ConfirmApplyWorkspace {
                 card: bundle_card,
                 imported,
+                update,
             } => {
                 let shaders = bundle_card.shader_line();
                 let screen = bundle_card.screen_shader.clone();
@@ -7216,17 +7321,39 @@ impl Workspace {
                     // need the room; a plain apply keeps the dialogs' shared
                     // width.
                     .when(split || screen.is_some(), |d| d.w(px(380.)))
-                    .child(div().child(if *imported {
-                        rox_i18n::t!(
+                    .child(div().child(match (update, *imported) {
+                        (Some(_), _) => rox_i18n::t!(
+                            "workspace-apply-updated-title",
+                            name = bundle_card.name.as_str()
+                        ),
+                        (None, true) => rox_i18n::t!(
                             "workspace-apply-imported-title",
                             name = bundle_card.name.as_str()
-                        )
-                    } else {
-                        rox_i18n::t!(
+                        ),
+                        (None, false) => rox_i18n::t!(
                             "workspace-dialog-apply-title",
                             name = bundle_card.name.as_str()
-                        )
+                        ),
                     }))
+                    .children(update.as_ref().map(|update| {
+                        line(match update.from.is_empty() {
+                            true => rox_i18n::t!(
+                                "workspace-apply-updated-version",
+                                to = update.to.as_str()
+                            ),
+                            false => rox_i18n::t!(
+                                "workspace-apply-updated-versions",
+                                from = update.from.as_str(),
+                                to = update.to.as_str()
+                            ),
+                        })
+                    }))
+                    .children(
+                        update
+                            .as_ref()
+                            .filter(|update| !update.notes.is_empty())
+                            .map(|update| line(update.notes.clone().into())),
+                    )
                     .children(bundle_card.byline.clone().map(line))
                     .children(
                         bundle_card.description.clone().map(|text| {
@@ -7237,10 +7364,10 @@ impl Workspace {
                     .children(bundle_card.needs.iter().map(crate::needs::row))
                     .children(bundle_card.heavy.clone().map(line))
                     .children(bundle_card.weight.iter().cloned().map(line))
-                    .child(line(if *imported {
-                        rox_i18n::t!("workspace-apply-imported-body")
-                    } else {
-                        rox_i18n::t!("workspace-apply-body")
+                    .child(line(match (update, *imported) {
+                        (Some(_), _) => rox_i18n::t!("workspace-apply-updated-body"),
+                        (None, true) => rox_i18n::t!("workspace-apply-imported-body"),
+                        (None, false) => rox_i18n::t!("workspace-apply-body"),
                     }))
                     // A screen shader covers the whole window, so it gets said
                     // before the apply rather than asked about after, and the

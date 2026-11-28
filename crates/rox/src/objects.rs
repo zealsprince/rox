@@ -208,10 +208,7 @@ pub(crate) fn export(
         lifted.bundle.name = card.name.trim().to_string();
     }
     lifted.bundle.meta = card.meta;
-    lifted
-        .bundle
-        .meta
-        .stamp(&chrono::Utc::now().format("%Y-%m-%d").to_string());
+    lifted.bundle.meta.stamp(&rox_core::settings::local_today());
 
     roxo::write(out, &lifted.bundle, &lifted.files)
 }

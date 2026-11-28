@@ -3010,8 +3010,10 @@ impl WorkspaceMeta {
     }
 }
 
-fn utc_today() -> String {
-    chrono::Utc::now().format("%Y-%m-%d").to_string()
+/// The user's own date, so a card stamped late in the evening doesn't read
+/// as tomorrow.
+pub fn local_today() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
 /// The appearance knobs a workspace carries. The theme pick and font size
@@ -3454,7 +3456,7 @@ impl WorkspaceBundle {
         bundle.inline_post_shader();
         bundle.scrub_paths();
         bundle.requires = bundle.required_plugins();
-        bundle.meta.stamp(&utc_today());
+        bundle.meta.stamp(&local_today());
         bundle
     }
 
@@ -5009,7 +5011,7 @@ mod tests {
     #[test]
     fn from_settings_stamps_the_card() {
         let bundle = WorkspaceBundle::from_settings("mine".into(), &Settings::default());
-        let today = utc_today();
+        let today = local_today();
         assert_eq!(bundle.meta.created, today);
         assert_eq!(bundle.meta.updated, today);
         // A reader elsewhere parses this as a date.

@@ -288,9 +288,9 @@ to weigh against a long `theme_ease`. Measured 2026-11-27 in the release build i
 headless sway at 1920x1080, design mode off, nothing playing, `theme_ease` 600,
 `debug.frames` over 1.5 s from 0.2 s before the switch, three switches each way, load under
 6: the shipped Default look drew 38 or 39 frames across a switch at 8.4 to 9.2 ms each
-(worst 12), where a switch that cut drew 2 at 9.2 to 10.1 ms. Aero drew 57 or 58 at 4.8
-to 5.3 ms (worst 9), against 31 at rest, its paced drift, and 56 to 58 at 1.7 to 2.5 ms
-when only its canvas items faded and the panels cut. Under Reduce Motion it drew 2 across a
+(worst 12), where a switch that cut drew 2 at 9.2 to 10.1 ms. The Aero look, one canvas,
+drew 57 or 58 at 4.8 to 5.3 ms (worst 9), against 31 at rest, its paced drift, and 56 to
+58 at 1.7 to 2.5 ms when only its canvas items faded and the panels cut. Under Reduce Motion it drew 2 across a
 switch and none at rest.
 
 Saved workspaces are `.roxw` files under `workspaces/` in the data directory, which makes
@@ -385,19 +385,18 @@ from the look and survives only in that backup.
 Shipped workspaces are JSON in `crates/rox/assets/workspaces/`, the manifest of an
 archive on its own, with their files in a sibling `<Stem>/assets/` folder. Both are
 embedded through `rox_design::assets`, and applying one checks each file against its
-table entry the way an archive's are checked. Aero is the one written by a script rather
-than exported: a single canvas filling the window, generated with its images by
-`scripts/workspaces/aero_workspace.py` and `aero_assets.py`. It draws every canvas item
-kind, follows playback, shuffle, repeat, the theme, the playing track's fields, whether
-it has a cover and the canvas's shape through cases, lights its buttons through hover and
-pressed looks, stacks its panes and its now-playing card with a growing cover, sizes its
-panes as their glass plus a fixed shadow, and routes a beat, three bands, the level and
-the canvas's clock, so it doubles as the canvas's test bed. On a tall window its deck goes
-across the top as a row, the cover beside the lines and the transport, with the library
-under it. Tests in `workspaces.rs` hold it to one canvas, its assets, a beat, buttons that
-light, the weight limits, one theme fade, panes whose boxes are their glass, a tall case
-on every item that follows the shape, grids that never overlap, and a card that fits in
-both arrangements at every window shape.
+table entry the way an archive's are checked. No shipped look has a canvas. Aero, a single
+canvas filling the window with a renderer in its glass screen, is built in a repository of
+its own, `rox-aero`, which writes it with its images from scripts and packs it beside its
+renderer for the catalog. The canvas tests in `workspaces.rs` read a cut-down canvas look
+instead, `crates/rox/tests/fixtures/staged-canvas.json`: grids, stacked panes and a
+now-playing card with a growing cover, cases on the canvas's shape and the playing track's
+fields, buttons lit through hover and pressed looks, a shader item, a render target, panes
+sized as their glass plus a fixed shadow, routes and a beat in the pool. They hold it to
+items that all parse, routes that reach their items, buttons that light, the weight limits,
+one theme fade, panes whose boxes are their glass, a tall case on every item that follows
+the shape, grids that never overlap, and a card that fits in both arrangements at every
+window shape.
 
 ## Panel presets
 

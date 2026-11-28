@@ -1185,6 +1185,110 @@ fn kept_name(into: &Path) -> Result<String, String> {
     Ok(inside.unwrap_or(stem))
 }
 
+/// The look the last apply replaced, kept one apply back for Restore Previous
+/// Look. In the data dir, outside the workspaces folder, so it never lists
+/// as a saved workspace.
+const PREVIOUS_FILE: &str = "previous-look.roxw";
+
+/// Past this many bytes of files a look being replaced gets no copy, since
+/// the copy is packed while the apply waits. The copy before it goes too, so
+/// a restore never brings back an older look than the one just replaced.
+const PREVIOUS_MAX: u64 = 64 * 1024 * 1024;
+
+fn previous_path() -> PathBuf {
+    settings::data_dir().join(PREVIOUS_FILE)
+}
+
+/// The kept look's name, read off the file once and then kept in step by
+/// [`keep_previous`] and [`take_previous`]. The outer None is "not read yet".
+static PREVIOUS: std::sync::RwLock<Option<Option<String>>> = std::sync::RwLock::new(None);
+
+fn note_previous(name: Option<String>) {
+    *PREVIOUS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(name);
+}
+
+/// The name of the look Restore Previous Look brings back, if one is kept.
+/// Read per frame by the Workspace page, so it reads the disk only once.
+pub fn previous_name() -> Option<String> {
+    if let Some(known) = PREVIOUS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+    {
+        return known;
+    }
+
+    let name = roxw::read_bundle(&previous_path())
+        .ok()
+        .map(|bundle| bundle.name);
+    note_previous(name.clone());
+    name
+}
+
+/// A copy of the live look as it stands, packed with its files from the
+/// live asset folder, before an apply replaces it. The window persists its
+/// dock first, so the copy holds the arrangement on screen.
+pub(crate) fn keep_previous(s: &Settings) {
+    let kept = keep_previous_in(&previous_path(), s, &asset_store::dir());
+    note_previous(kept);
+}
+
+fn keep_previous_in(path: &Path, s: &Settings, assets_from: &Path) -> Option<String> {
+    let mut bundle = WorkspaceBundle::from_settings(s.look.bundle.name.clone(), s);
+    // The card as it was, not stamped as a fresh save. Its previews were
+    // in the archive it came from, which this copy doesn't read.
+    bundle.meta = s.look.bundle.meta.clone();
+    bundle.meta.previews.clear();
+
+    let bytes: u64 = bundle.assets.iter().map(|asset| asset.bytes).sum();
+    if bytes > PREVIOUS_MAX {
+        log::info!(
+            "workspace: {:?} carries {bytes} bytes of files, past what's kept to restore",
+            bundle.name
+        );
+        let _ = std::fs::remove_file(path);
+        return None;
+    }
+
+    let files = Files {
+        dir: Some(assets_from),
+        ..Files::default()
+    };
+    match pack_in(path, &bundle, files) {
+        Ok(()) => Some(bundle.name),
+        Err(e) => {
+            log::warn!("workspace: keeping {:?} to restore: {e}", bundle.name);
+            let _ = std::fs::remove_file(path);
+            None
+        }
+    }
+}
+
+/// The kept look, moved aside so the apply that restores it can keep the
+/// look it replaces in its place. The caller applies from the returned
+/// archive and deletes it after.
+pub(crate) fn take_previous() -> Option<(WorkspaceBundle, PathBuf)> {
+    let taken = take_previous_in(&previous_path());
+    note_previous(None);
+    taken
+}
+
+fn take_previous_in(path: &Path) -> Option<(WorkspaceBundle, PathBuf)> {
+    let aside = suffixed(path, ".restoring");
+    std::fs::rename(path, &aside).ok()?;
+
+    match roxw::read_bundle(&aside) {
+        Ok(bundle) => Some((bundle, aside)),
+        Err(e) => {
+            log::warn!("workspace: the look kept to restore doesn't read: {e}");
+            let _ = std::fs::remove_file(&aside);
+            None
+        }
+    }
+}
+
 /// Where the folder migration puts the JSON files it converted.
 const V1_BACKUP: &str = "v1-backup";
 
@@ -1740,18 +1844,19 @@ mod tests {
         }
     }
 
-    fn aero() -> (WorkspaceBundle, serde_json::Value) {
-        let (_, bytes) = assets::shipped_workspaces()
-            .into_iter()
-            .find(|(stem, _)| stem == "Aero")
-            .expect("Aero ships");
-        let bundle: WorkspaceBundle = serde_json::from_slice(&bytes).unwrap();
-        let canvas = aero_canvas(&bundle);
+    /// A cut-down canvas look holding stacks, cases, grids, a render
+    /// target, a shader item, buttons with hover and pressed looks, routes
+    /// and a beat in the pool. No shipped look has a canvas, so the canvas
+    /// tests below read this.
+    fn staged() -> (WorkspaceBundle, serde_json::Value) {
+        let bundle: WorkspaceBundle =
+            serde_json::from_str(include_str!("../tests/fixtures/staged-canvas.json")).unwrap();
+        let canvas = staged_canvas(&bundle);
         (bundle, canvas)
     }
 
     /// The one panel the window's dock holds, which has to be a canvas.
-    fn aero_canvas(bundle: &WorkspaceBundle) -> serde_json::Value {
+    fn staged_canvas(bundle: &WorkspaceBundle) -> serde_json::Value {
         assert_eq!(bundle.layouts.len(), 1);
         let center = &bundle.layouts[0].dump["center"];
         let groups = center["children"].as_array().expect("a stack");
@@ -1763,8 +1868,8 @@ mod tests {
     }
 
     #[test]
-    fn aero_is_one_canvas_and_every_item_is_a_kind_this_build_draws() {
-        let (_, canvas) = aero();
+    fn a_canvas_reads_every_item_as_a_kind_this_build_draws() {
+        let (_, canvas) = staged();
         let state: rox_canvas::CanvasState = serde_json::from_value(canvas.clone()).unwrap();
 
         // The item lists read leniently, so a typo would drop an item quietly.
@@ -1789,34 +1894,8 @@ mod tests {
     }
 
     #[test]
-    fn aero_names_only_assets_it_carries_and_keeps_them_small() {
-        let (bundle, canvas) = aero();
-        let state: rox_canvas::CanvasState = serde_json::from_value(canvas).unwrap();
-
-        let carried: HashSet<&str> = bundle.assets.iter().map(|a| a.id.as_str()).collect();
-        state.walk(&mut |item, _| {
-            for asset in item.assets() {
-                assert!(carried.contains(asset), "{} names {asset}", item.id);
-            }
-        });
-
-        // In line with what the other looks weigh, and small enough to ship.
-        let mut total = 0;
-        for entry in &bundle.assets {
-            assert!(
-                entry.bytes <= 256 * 1024,
-                "{} is {} bytes",
-                entry.file,
-                entry.bytes
-            );
-            total += entry.bytes;
-        }
-        assert!(total <= 3 * 1024 * 1024, "Aero carries {total} bytes");
-    }
-
-    #[test]
-    fn aero_pools_a_beat_and_every_route_reads_the_pool() {
-        let (bundle, canvas) = aero();
+    fn a_canvas_pools_a_beat_and_every_route_reads_the_pool() {
+        let (bundle, canvas) = staged();
         let pooled: HashSet<u64> = bundle.signals.iter().map(|s| s.id).collect();
 
         assert!(
@@ -1842,8 +1921,8 @@ mod tests {
     /// A route aimed at an id the canvas doesn't hold, and a button with no
     /// look, both fail silently in the app.
     #[test]
-    fn aero_routes_reach_its_items_and_every_button_lights_up() {
-        let (_, canvas) = aero();
+    fn a_canvas_routes_reach_its_items_and_every_button_lights_up() {
+        let (_, canvas) = staged();
         let state: rox_canvas::CanvasState = serde_json::from_value(canvas.clone()).unwrap();
         let routes: Vec<rox_viz::signal::Route> =
             serde_json::from_value(canvas["routes"].clone()).unwrap();
@@ -1865,7 +1944,7 @@ mod tests {
                 "{} shows no look under the pointer",
                 item.id
             );
-            aero_swaps_in_every_case(item);
+            swaps_in_every_case(item);
         });
         assert!(buttons > 0);
     }
@@ -1874,7 +1953,7 @@ mod tests {
     /// that gives the item another picture, or a green gel lights aqua. It
     /// takes the pointer only where it's drawn, so a button's corners stay
     /// dead.
-    fn aero_swaps_in_every_case(item: &rox_canvas::CanvasItem) {
+    fn swaps_in_every_case(item: &rox_canvas::CanvasItem) {
         let swaps = |look: &Option<rox_canvas::Look>| {
             look.as_ref().is_some_and(|look| !look.asset.is_empty())
         };
@@ -1898,14 +1977,14 @@ mod tests {
 
         if let rox_canvas::Content::Group { items } = &item.content {
             for child in items.iter().filter(|child| child.action.is_empty()) {
-                aero_swaps_in_every_case(child);
+                swaps_in_every_case(child);
             }
         }
     }
 
     #[test]
-    fn aero_weighs_under_every_warning_and_needs_nothing_installed() {
-        let (bundle, _) = aero();
+    fn a_canvas_weighs_under_every_warning_and_needs_nothing_installed() {
+        let (bundle, _) = staged();
         let weight = crate::canvas::cost::heaviest(&bundle);
 
         assert!(
@@ -1965,31 +2044,16 @@ mod tests {
         }
     }
 
-    /// Aero is the look the harness may apply, so it holds no panel that
-    /// fetches anything.
-    #[test]
-    fn aero_holds_no_panel_that_reaches_the_network() {
-        let (bundle, _) = aero();
-        let dump = bundle.layouts[0].dump.to_string();
-
-        for kind in ["biography", "artist grid", "metadata", "lyrics", "stations"] {
-            assert!(
-                !dump.contains(&format!("\"panel_name\":\"{kind}\"")),
-                "Aero holds a {kind} panel"
-            );
-        }
-    }
-
     /// Items following the theme leave their ease to the look's, so a switch
     /// fades the glass and the scenery with the panels. One with its own ease
     /// fades out of step and nothing else says so.
     #[test]
-    fn aero_fades_with_the_theme_as_one() {
-        let (bundle, canvas) = aero();
+    fn a_canvas_fades_with_the_theme_as_one() {
+        let (bundle, canvas) = staged();
         let ease = bundle
             .appearance
             .theme_ease
-            .expect("Aero sets a theme ease");
+            .expect("the look sets a theme ease");
         assert!((350..=5000).contains(&ease), "a theme ease of {ease} ms");
 
         let state: rox_canvas::CanvasState = serde_json::from_value(canvas).unwrap();
@@ -2005,35 +2069,12 @@ mod tests {
         assert!(themed > 0);
     }
 
-    /// A group paints at its own depth, whatever its children's, so the
-    /// bokeh's group has to sit behind the hills and the shard on the stage
-    /// for its spots to show behind them.
-    #[test]
-    fn aero_paints_its_bokeh_behind_the_hills_and_the_shard() {
-        let (_, canvas) = aero();
-        let state: rox_canvas::CanvasState = serde_json::from_value(canvas).unwrap();
-        let depth = |id: &str| {
-            state
-                .items
-                .iter()
-                .find(|item| item.id == id)
-                .unwrap_or_else(|| panic!("{id} sits on the stage"))
-                .place
-                .position
-                .z
-        };
-
-        for front in ["hills-back", "hills-front", "shard"] {
-            assert!(depth("air") < depth(front), "the bokeh paints over {front}");
-        }
-    }
-
     /// A pane's box is its glass, so the panels inside line up with the
     /// glass: the picture reaches past the box by its shadow on every side.
     /// A picture sized to its box draws the glass a shadow inside it.
     #[test]
-    fn aero_panes_reach_past_their_box_by_their_shadow() {
-        let (_, canvas) = aero();
+    fn a_canvas_pane_reaches_past_its_box_by_its_shadow() {
+        let (_, canvas) = staged();
         let state: rox_canvas::CanvasState = serde_json::from_value(canvas).unwrap();
 
         let mut panes = 0;
@@ -2065,10 +2106,10 @@ mod tests {
         assert!(panes >= 4, "{panes} panes");
     }
 
-    /// Aero's windows: wide ones, tall ones, and two either side of square,
+    /// Window sizes: wide ones, tall ones, and two either side of square,
     /// each with the shapes it can show. The two near square sit inside the
     /// shape's band, so they show whichever shape the window came from.
-    const AERO_WINDOWS: &[([f32; 2], &[&str])] = &[
+    const WINDOWS: &[([f32; 2], &[&str])] = &[
         ([1100., 700.], &["wide"]),
         ([1440., 900.], &["wide"]),
         ([1600., 1000.], &["wide"]),
@@ -2081,21 +2122,21 @@ mod tests {
         ([800., 1300.], &["tall"]),
     ];
 
-    /// Aero laid out as the app lays it out: each item placed by its case
+    /// The canvas laid out as the app lays it out: each item placed by its case
     /// for `shape`, with every track field empty when `idle`, through the
     /// stacks. Each item's flat box on screen by id, and each stack that runs
     /// past its group or a child wider across than the group.
-    struct AeroLaid {
+    struct Laid {
         boxes: HashMap<String, [f32; 4]>,
         overruns: Vec<String>,
     }
 
-    fn aero_laid(
+    fn lay_out(
         state: &rox_canvas::CanvasState,
         window: [f32; 2],
         shape: &'static str,
         idle: bool,
-    ) -> AeroLaid {
+    ) -> Laid {
         use crate::canvas::states;
         use rox_canvas::{Frame, Live, Viewport};
 
@@ -2110,7 +2151,7 @@ mod tests {
             width: window[0],
             height: window[1],
         };
-        let mut laid = AeroLaid {
+        let mut laid = Laid {
             boxes: HashMap::new(),
             overruns: Vec::new(),
         };
@@ -2184,8 +2225,8 @@ mod tests {
         laid
     }
 
-    fn aero_state() -> rox_canvas::CanvasState {
-        let (_, canvas) = aero();
+    fn staged_state() -> rox_canvas::CanvasState {
+        let (_, canvas) = staged();
         serde_json::from_value(canvas).unwrap()
     }
 
@@ -2193,8 +2234,8 @@ mod tests {
     /// playing and with nothing loaded, and its cover stays square. A stack
     /// that runs past its group says so only in the editor.
     #[test]
-    fn aero_card_fits_its_glass_in_both_arrangements() {
-        let state = aero_state();
+    fn a_stacked_card_fits_its_glass_in_both_arrangements() {
+        let state = staged_state();
         let card = state.find("card").expect("a card");
         let rox_canvas::Content::Group { items } = &card.content else {
             panic!("the card is a group");
@@ -2208,10 +2249,10 @@ mod tests {
                 && inner[3] <= outer[3] + 0.5
         };
 
-        for &(window, shapes) in AERO_WINDOWS {
+        for &(window, shapes) in WINDOWS {
             for &shape in shapes {
                 for idle in [false, true] {
-                    let laid = aero_laid(&state, window, shape, idle);
+                    let laid = lay_out(&state, window, shape, idle);
                     let at = format!("at {window:?} {shape}{}", if idle { " idle" } else { "" });
 
                     let card_runs: Vec<&String> = laid
@@ -2249,8 +2290,8 @@ mod tests {
     /// Two panels docked over each other take each other's clicks. Each grid
     /// sits apart from every other in both arrangements.
     #[test]
-    fn aero_grids_never_overlap() {
-        let state = aero_state();
+    fn a_canvas_keeps_its_grids_apart() {
+        let state = staged_state();
         let mut grids = Vec::new();
         state.walk(&mut |item, _| {
             if matches!(item.content, rox_canvas::Content::Grid { .. }) {
@@ -2259,9 +2300,9 @@ mod tests {
         });
         assert!(grids.len() >= 6, "{grids:?}");
 
-        for &(window, shapes) in AERO_WINDOWS {
+        for &(window, shapes) in WINDOWS {
             for &shape in shapes {
-                let laid = aero_laid(&state, window, shape, false);
+                let laid = lay_out(&state, window, shape, false);
                 for (ix, a) in grids.iter().enumerate() {
                     for b in &grids[ix + 1..] {
                         let (p, q) = (laid.boxes[a], laid.boxes[b]);
@@ -2280,8 +2321,8 @@ mod tests {
     /// An item following the canvas's shape with no tall case of its own
     /// stays where the wide look put it, and nothing else says so.
     #[test]
-    fn aero_moves_every_item_that_follows_the_shape() {
-        let state = aero_state();
+    fn a_canvas_moves_every_item_that_follows_the_shape() {
+        let state = staged_state();
         let mut followers = 0;
         state.walk(&mut |item, _| {
             if item.state != "canvas.shape" {
@@ -3365,6 +3406,78 @@ mod tests {
                 .map(String::as_str),
             Some("#222222")
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_look_an_apply_replaces_is_kept_and_taken_back_once() {
+        let dir = scratch("previous");
+        let assets = dir.join("assets");
+        std::fs::create_dir_all(&assets).unwrap();
+        std::fs::write(assets.join("plate.png"), b"a plate").unwrap();
+
+        let mut s = Settings::default();
+        s.look.bundle.name = "Nightfall".into();
+        s.look.bundle.meta.updated = "2026-01-02".into();
+        s.look
+            .bundle
+            .palette_dark
+            .insert("accent".into(), "#336699".into());
+        s.look.bundle.assets = vec![Asset {
+            id: "plate".into(),
+            file: "plate.png".into(),
+            sha256: asset_store::sha256_hex(b"a plate"),
+            bytes: 7,
+            ..Asset::default()
+        }];
+
+        let path = dir.join(PREVIOUS_FILE);
+        assert_eq!(
+            keep_previous_in(&path, &s, &assets).as_deref(),
+            Some("Nightfall")
+        );
+
+        let (kept, aside) = take_previous_in(&path).expect("a look is kept");
+        assert!(!path.exists(), "taken once");
+        assert_eq!(kept.name, "Nightfall");
+        assert_eq!(kept.meta.updated, "2026-01-02", "the card isn't restamped");
+        assert_eq!(
+            kept.palette_dark.get("accent").map(String::as_str),
+            Some("#336699")
+        );
+        assert_eq!(
+            roxw::read_asset(&aside, &kept, "plate").unwrap(),
+            b"a plate"
+        );
+        assert!(take_previous_in(&path).is_none());
+
+        // A file the table names and the folder lacks keeps nothing, and
+        // drops the copy before it.
+        std::fs::write(&path, b"an older copy").unwrap();
+        std::fs::remove_file(assets.join("plate.png")).unwrap();
+        assert!(keep_previous_in(&path, &s, &assets).is_none());
+        assert!(!path.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_very_large_look_is_not_kept_to_restore() {
+        let dir = scratch("previous-large");
+        let mut s = Settings::default();
+        s.look.bundle.name = "Huge".into();
+        s.look.bundle.assets = vec![Asset {
+            id: "film".into(),
+            file: "film.png".into(),
+            bytes: PREVIOUS_MAX + 1,
+            ..Asset::default()
+        }];
+
+        let path = dir.join(PREVIOUS_FILE);
+        std::fs::write(&path, b"an older copy").unwrap();
+        assert!(keep_previous_in(&path, &s, &dir).is_none());
+        assert!(!path.exists(), "the older copy goes too");
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 

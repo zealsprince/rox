@@ -28,6 +28,7 @@ type CardField = (
     &'static str,
     fn(&mut WorkspaceMeta) -> &mut String,
 );
+const DESCRIPTION_LABEL: &str = "settings-workspace-card-description";
 const CARD_FIELDS: [CardField; 5] = [
     (
         "settings-workspace-card-author",
@@ -35,7 +36,7 @@ const CARD_FIELDS: [CardField; 5] = [
         |meta| &mut meta.author,
     ),
     (
-        "settings-workspace-card-description",
+        DESCRIPTION_LABEL,
         "settings-workspace-card-description-placeholder",
         |meta| &mut meta.description,
     ),
@@ -59,6 +60,31 @@ const CARD_FIELDS: [CardField; 5] = [
 /// Soft: past this an export logs a note, never a refusal. Image assets push a
 /// look into megabytes.
 const EXPORT_SIZE_WARN: u64 = 4 * 1024 * 1024;
+
+/// What the export confirm's screenshot yes asked for: one or both themes, and
+/// the caption typed for each.
+struct Capture {
+    both: bool,
+    light: String,
+    dark: String,
+}
+
+impl Capture {
+    /// Each picture takes the caption typed for its theme, cleaned and capped
+    /// as a reader would show it.
+    fn caption(&self, mut pictures: crate::previews::Pictures) -> crate::previews::Pictures {
+        for (picture, _) in &mut pictures {
+            let typed = match picture.theme {
+                Some(rox_package::preview::Theme::Light) => &self.light,
+                Some(rox_package::preview::Theme::Dark) => &self.dark,
+                None => continue,
+            };
+            picture.caption =
+                rox_package::text::plain(typed.trim(), rox_package::preview::CAPTION_MAX, false);
+        }
+        pictures
+    }
+}
 
 /// One batch of asset imports at a time, across every window, with its files
 /// copied one after another. Add stays inert while a batch runs.
@@ -176,6 +202,7 @@ impl SettingsWindow {
                 false,
                 cx.listener(|this, _, window, cx| this.import_workspace(window, cx)),
             ));
+        let previous = crate::workspaces::previous_name();
 
         Section::new(
             q,
@@ -192,6 +219,9 @@ impl SettingsWindow {
                                 .text_color(palette::text_muted())
                                 .child(rox_i18n::t!("settings-workspace-hint")),
                         );
+                        if let Some(previous) = previous {
+                            list = list.child(self.restore_row(&previous, live, cx));
+                        }
                         if entries.is_empty() {
                             list = list.child(
                                 div()
@@ -282,6 +312,23 @@ impl SettingsWindow {
                     }),
             )
             .when(entry.builtin, |d| d.child(shipped_tag()))
+            .when_some(
+                entry
+                    .path
+                    .as_deref()
+                    .and_then(crate::catalog::workspace_mark),
+                |d, update| {
+                    d.child(tag(rox_i18n::t!("settings-workspace-from-catalog")))
+                        .when(update, |d| {
+                            d.child(small_button(
+                                rox_i18n::t!("settings-workspace-update-available"),
+                                icons::DOWNLOAD,
+                                false,
+                                cx.listener(|_, _, _, cx| crate::catalog_window::open_updates(cx)),
+                            ))
+                        })
+                },
+            )
             .child(small_button(
                 rox_i18n::t!("workspace-dialog-apply"),
                 icons::CHECK,
@@ -297,20 +344,18 @@ impl SettingsWindow {
                     })
                 },
             ))
+            .child(small_button(
+                rox_i18n::t!("workspace-dialog-export"),
+                icons::UPLOAD,
+                false,
+                {
+                    let name = name.clone();
+                    cx.listener(move |this, _, window, cx| this.export_workspace(&name, window, cx))
+                },
+            ))
             .when(!entry.builtin, |d| {
-                // A shipped workspace has no export, overwrite or delete.
+                // A shipped workspace has no overwrite or delete.
                 d.child(small_button(
-                    rox_i18n::t!("workspace-dialog-export"),
-                    icons::UPLOAD,
-                    false,
-                    {
-                        let name = name.clone();
-                        cx.listener(move |this, _, window, cx| {
-                            this.export_workspace(&name, window, cx)
-                        })
-                    },
-                ))
-                .child(small_button(
                     rox_i18n::t!("workspace-dialog-overwrite"),
                     icons::REFRESH_CW,
                     !live,
@@ -331,6 +376,58 @@ impl SettingsWindow {
                 }))
             })
             .into_any_element()
+    }
+
+    /// The look the last apply replaced, one press from coming back.
+    fn restore_row(&self, previous: &str, live: bool, cx: &mut Context<Self>) -> AnyElement {
+        let said = match previous.trim() {
+            "" => rox_i18n::t!("settings-workspace-previous-unnamed"),
+            name => rox_i18n::t!(
+                "settings-workspace-previous",
+                name = crate::workspaces::display_title(name)
+            ),
+        };
+
+        div()
+            .id("workspace-restore-previous")
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(tokens::SPACE_SM)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(palette::text_muted())
+                    .child(said),
+            )
+            .child(small_button(
+                rox_i18n::t!("workspace-restore-previous"),
+                icons::ITERATION_CCW,
+                !live,
+                cx.listener(|this, _, window, cx| this.restore_previous(window, cx)),
+            ))
+            .into_any_element()
+    }
+
+    fn restore_previous(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let workspace = self.workspace.clone();
+        let restored = self
+            .workspace_window
+            .update(cx, |_, window, cx| {
+                workspace.upgrade().is_some_and(|workspace| {
+                    workspace.update(cx, |workspace, cx| {
+                        workspace.restore_previous_look(window, cx)
+                    })
+                })
+            })
+            .unwrap_or(false);
+
+        if restored {
+            self.mirror_look(&Settings::load().look.bundle, window, cx);
+        }
+        cx.notify();
     }
 
     fn workspace_card_body(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -434,11 +531,17 @@ impl SettingsWindow {
         let fields = (!builtin).then(|| {
             CARD_FIELDS
                 .iter()
-                .map(|(_, placeholder, field)| {
+                .map(|(label, placeholder, field)| {
                     let mut seed = meta.clone();
                     let value = field(&mut seed).clone();
                     cx.new(|cx| {
-                        InputState::new(window, cx)
+                        let input = InputState::new(window, cx);
+                        // A description can run to paragraphs.
+                        let input = match *label == DESCRIPTION_LABEL {
+                            true => input.auto_grow(3, 10),
+                            false => input,
+                        };
+                        input
                             .placeholder_key(placeholder, window, cx)
                             .default_value(value)
                     })
@@ -1500,8 +1603,17 @@ impl SettingsWindow {
             }
             Some(Pending::RemoveStation { url, .. }) => self.remove_station(&url, cx),
             Some(Pending::DeleteWorkspace(name)) => self.delete_workspace(&name, cx),
-            Some(Pending::ExportWorkspace { name, both }) => {
-                let capture = matches!(yes, Yes::Second).then_some(both);
+            Some(Pending::ExportWorkspace {
+                name,
+                both,
+                light,
+                dark,
+            }) => {
+                let capture = matches!(yes, Yes::Second).then(|| Capture {
+                    both,
+                    light: light.read(cx).value().to_string(),
+                    dark: dark.read(cx).value().to_string(),
+                });
                 self.export_workspace_to(&name, capture, window, cx)
             }
             Some(Pending::DeletePreset(name)) => self.delete_preset(&name, cx),
@@ -1672,12 +1784,26 @@ impl SettingsWindow {
     /// Where a screenshot can be taken, the export asks first whether to add
     /// one. Otherwise it goes straight to the save prompt.
     fn export_workspace(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let can =
-            crate::previews::can_capture() && rox_panel_api::windows::front_workspace(cx).is_some();
+        // A capture is of the window as it is, so it's offered only for the
+        // look that's showing.
+        let can = crate::previews::can_capture()
+            && rox_panel_api::windows::front_workspace(cx).is_some()
+            && Settings::load().look.bundle.name == name;
         if can {
+            let caption = |window: &mut Window, cx: &mut Context<Self>| {
+                cx.new(|cx| {
+                    InputState::new(window, cx).placeholder_key(
+                        "previews-export-caption-placeholder",
+                        window,
+                        cx,
+                    )
+                })
+            };
             self.pending = Some(Pending::ExportWorkspace {
                 name: name.to_string(),
                 both: false,
+                light: caption(window, cx),
+                dark: caption(window, cx),
             });
             cx.notify();
             return;
@@ -1686,26 +1812,55 @@ impl SettingsWindow {
         self.export_workspace_to(name, None, window, cx);
     }
 
-    /// The export confirm's switch for a second screenshot in the other theme.
+    /// The export confirm's switch for a second screenshot in the other theme,
+    /// and a caption for each picture it would take.
     fn export_both_row(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let Some(Pending::ExportWorkspace { both, .. }) = self.pending.as_ref() else {
+        let Some(Pending::ExportWorkspace {
+            both, light, dark, ..
+        }) = self.pending.as_ref()
+        else {
             return None;
         };
 
-        Some(panel::setting_row(
-            rox_i18n::t!("previews-export-both"),
-            None,
-            panel::toggle(
-                *both,
-                |this: &mut Self, on, cx| {
-                    if let Some(Pending::ExportWorkspace { both, .. }) = this.pending.as_mut() {
-                        *both = on;
-                    }
-                    cx.notify();
-                },
-                cx,
-            ),
-        ))
+        let now = crate::previews::current_theme();
+        let caption = |theme: rox_package::preview::Theme, input: &Entity<InputState>| {
+            let label = match theme {
+                rox_package::preview::Theme::Light => "previews-export-caption-light",
+                rox_package::preview::Theme::Dark => "previews-export-caption-dark",
+            };
+            (*both || theme == now).then(|| {
+                panel::setting_row(
+                    rox_i18n::t!(label),
+                    None,
+                    Input::new(input).small().w(px(200.)),
+                )
+            })
+        };
+
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(tokens::SPACE_SM)
+                .child(panel::setting_row(
+                    rox_i18n::t!("previews-export-both"),
+                    None,
+                    panel::toggle(
+                        *both,
+                        |this: &mut Self, on, cx| {
+                            if let Some(Pending::ExportWorkspace { both, .. }) =
+                                this.pending.as_mut()
+                            {
+                                *both = on;
+                            }
+                            cx.notify();
+                        },
+                        cx,
+                    ),
+                ))
+                .children(caption(rox_package::preview::Theme::Light, light))
+                .children(caption(rox_package::preview::Theme::Dark, dark)),
+        )
     }
 
     /// A saved workspace exports as its archive, byte for byte, so a shared
@@ -1716,7 +1871,7 @@ impl SettingsWindow {
     fn export_workspace_to(
         &mut self,
         name: &str,
-        capture: Option<bool>,
+        capture: Option<Capture>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1743,14 +1898,14 @@ impl SettingsWindow {
             };
 
             let pictures = match capture {
-                Some(both) => {
-                    let taking = cx.update(|cx| crate::previews::capture_look(both, cx));
+                Some(capture) => {
+                    let taking = cx.update(|cx| crate::previews::capture_look(capture.both, cx));
                     let taken = match taking {
                         Ok(task) => task.await,
                         Err(e) => Err(e.to_string()),
                     };
                     match taken {
-                        Ok(pictures) => pictures,
+                        Ok(pictures) => capture.caption(pictures),
                         Err(e) => {
                             log::warn!("workspace {label:?}: capturing a preview: {e}");
                             let toast = rox_panel_api::toast::Toast::new(panel::Tone::Bad, e)
@@ -1901,8 +2056,17 @@ impl SettingsWindow {
                 crate::workspaces::apply_look(&bundle, cx);
             }
         }
-        // Mirror the applied look into the editor. The apply may have flipped
-        // the theme side.
+        self.mirror_look(&bundle, window, cx);
+    }
+
+    /// The applied look into the editor. The apply may have flipped the
+    /// theme side.
+    fn mirror_look(
+        &mut self,
+        bundle: &rox_core::settings::WorkspaceBundle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.editor_mode = palette::mode();
         let mirrored = match self.editor_mode {
             palette::Mode::Dark => Palette::from_map(&bundle.palette_dark),
@@ -1950,6 +2114,10 @@ fn card_readout_line(label: impl Into<SharedString>, value: String) -> Div {
 }
 
 fn shipped_tag() -> Div {
+    tag(rox_i18n::t!("settings-common-built-in"))
+}
+
+fn tag(text: SharedString) -> Div {
     div()
         .flex_none()
         .px(tokens::SPACE_SM)
@@ -1958,7 +2126,7 @@ fn shipped_tag() -> Div {
         .rounded(tokens::RADIUS)
         .bg(palette::bg_control())
         .text_color(palette::text_muted())
-        .child(rox_i18n::t!("settings-common-built-in"))
+        .child(text)
 }
 
 fn role_chip(
@@ -1988,4 +2156,39 @@ fn role_chip(
         })
         .on_mouse_down(MouseButton::Left, on_click)
         .child(label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rox_package::preview::{CAPTION_MAX, Preview, Theme};
+
+    fn taken(theme: Option<Theme>) -> (Preview, Vec<u8>) {
+        let preview = Preview {
+            file: "previews/shot.png".into(),
+            theme,
+            ..Preview::default()
+        };
+        (preview, Vec::new())
+    }
+
+    #[test]
+    fn each_picture_takes_the_caption_typed_for_its_theme() {
+        let capture = Capture {
+            both: true,
+            light: "  A sunny\nmorning  ".into(),
+            dark: "x".repeat(CAPTION_MAX + 20),
+        };
+
+        let pictures = capture.caption(vec![
+            taken(Some(Theme::Light)),
+            taken(Some(Theme::Dark)),
+            taken(None),
+        ]);
+
+        assert_eq!(pictures[0].0.caption, "A sunny morning");
+        assert!(pictures[1].0.caption.chars().count() <= CAPTION_MAX);
+        assert!(pictures[1].0.caption.ends_with("..."));
+        assert!(pictures[2].0.caption.is_empty());
+    }
 }

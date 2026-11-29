@@ -268,6 +268,9 @@ pub trait PresetHost: 'static {
     fn title(&self, cx: &App) -> SharedString;
     /// Asked on open and when the favorites or folder lists move, not per frame.
     fn presets(&self, cx: &mut App) -> Vec<PathBuf>;
+    /// Walks the preset folders again. Nothing watches them, so this is how
+    /// a file dropped in while rox runs gets listed.
+    fn rescan(&self, cx: &mut App);
     fn current(&self, cx: &App) -> Option<PathBuf>;
     /// The host writes whatever it keeps of the choice.
     fn pick(&self, path: PathBuf, cx: &mut App);

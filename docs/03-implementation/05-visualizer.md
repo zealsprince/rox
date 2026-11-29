@@ -361,6 +361,12 @@ organise themselves by category folder, and a `Rotation` narrows what Next, Prev
 the timed switch step through to one folder or to the favourites list. With no presets
 found projectM's built-in idle preset renders, so the panel is never blank.
 
+Nothing watches the roots. The preset picker asks its host (`PresetHost::rescan`) to
+walk them again when it opens and each time its window takes focus back, which is the
+moment after a file was dropped in from a file manager. A changed scan goes to the
+worker as `Command::SetLibrary`. The panel's Presets page also rescans on a visit when a
+root's modified time has moved, and has a Rescan button.
+
 **Driving it from the socket.** `debug.milkdrop` (ADR 22's debug scope, `roxctl
 milkdrop` from a shell) reaches the first Milkdrop panel in the front workspace by verb
 rather than by pixel: `status` reads back the preset that's up, the lock, the scan

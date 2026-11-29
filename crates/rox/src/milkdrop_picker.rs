@@ -85,9 +85,12 @@ struct PickerWindow {
     player: Option<EntityId>,
     /// The lists edit the presets were last handed in at, so it happens on change.
     lists_gen: Option<u64>,
+    /// The folders get another walk before the next list is read.
+    stale: bool,
     /// The host went away; the next render closes the window.
     orphaned: bool,
     _browser_events: Subscription,
+    _activation: Subscription,
     _host_events: Vec<Subscription>,
 }
 
@@ -141,14 +144,24 @@ impl PickerWindow {
                     });
                 }
             });
+        // Presets get dropped into the folder from a file manager while this
+        // window sits open, so coming back to it is when to look again.
+        let _activation = cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.stale = true;
+                cx.notify();
+            }
+        });
         let _host_events = Self::watch(&*host, cx);
         PickerWindow {
             host,
             browser,
             player,
             lists_gen: None,
+            stale: true,
             orphaned: false,
             _browser_events,
+            _activation,
             _host_events,
         }
     }
@@ -176,11 +189,18 @@ impl PickerWindow {
         self._host_events = Self::watch(&*host, cx);
         self.host = host;
         self.lists_gen = None;
+        self.stale = true;
         self.orphaned = false;
         cx.notify();
     }
 
     fn follow_host(&mut self, cx: &mut Context<Self>) {
+        if self.stale {
+            self.stale = false;
+            self.host.rescan(cx);
+            self.lists_gen = None;
+        }
+
         let generation = core_settings::milkdrop_gen();
         if self.lists_gen != Some(generation) {
             self.lists_gen = Some(generation);

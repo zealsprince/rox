@@ -1,0 +1,128 @@
+The Windows frame offset follows the frame.
+
+`border_offset` is the window rect less the client rect: the frame that
+`resize`, `move_to`, the saved window bounds and the minimum track size
+are all corrected by. gpui 0.2.2 measures it at creation, on a DPI change
+and on a settings change, which covered every frame change while the
+caption was fixed for the window's life. b9's `request_decorations` strips
+and restores the caption at runtime and left the offset as it was, so in
+a session that switched decorations every programmatic size was off by
+the caption's height (about 30 px at 100% scale: a mini that came out too
+tall, saved sizes that came out short) until a restart.
+
+It's measured again wherever the frame changes: after the frame change in
+`request_decorations`, on the way out of fullscreen (whose style swap is
+the other runtime frame change, and which a decorations switch or a DPI
+change can happen during), and when WM_SIZE reports a restored window,
+since a captionless window's frame is thicker along the top while it's
+maximized. `resize` and `move_to` read the offset in their executor task
+rather than when they're called, so one asked for in the same turn as a
+decorations switch uses the frame that switch leaves.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/platform/windows/window.rs
++++ b/src/platform/windows/window.rs
+@@ -313,10 +313,34 @@
+                     )
+                 }
+                 .log_err();
++                // rox patch: the frame is back, and may not be the one the
++                // window went fullscreen with (see `refresh_border_offset`).
++                this.refresh_border_offset();
+             })
+             .detach();
+     }
+ 
++    // rox patch: `border_offset` is the window rect less the client rect, the
++    // frame every programmatic size, move and saved bound is corrected by.
++    // gpui 0.2.2 measured it at creation, on a DPI change and on a settings
++    // change, which was every time the frame could change while the caption
++    // was fixed for the window's life. It's measured here wherever the frame
++    // changes after that: a decorations switch, the way out of fullscreen,
++    // and a restore from maximized.
++    //
++    // Skipped while fullscreen. That style has no frame, and the offset kept
++    // through it is the one the saved restore bounds were worked out with.
++    //
++    // Call it with the frame change already applied (after SetWindowPos with
++    // SWP_FRAMECHANGED returns, or from WM_SIZE) and with `state` unborrowed.
++    pub(crate) fn refresh_border_offset(&self) {
++        let mut state = self.state.borrow_mut();
++        if state.is_fullscreen() {
++            return;
++        }
++        state.border_offset.update(self.hwnd).log_err();
++    }
++
+     fn set_window_placement(&self) -> Result<()> {
+         let Some(open_status) = self.state.borrow_mut().initial_placement.take() else {
+             return Ok(());
+@@ -558,11 +582,16 @@
+         let hwnd = self.0.hwnd;
+         let bounds =
+             crate::bounds(self.bounds().origin, size).to_device_pixels(self.scale_factor());
+-        let rect = calculate_window_rect(bounds, self.0.state.borrow().border_offset);
++        // rox patch: the frame offset is read in the task, not here. A
++        // decorations switch asked for just before this resize changes the
++        // frame on the executor, ahead of this task, and the offset from
++        // before it would size the window for a caption it no longer has.
++        let this = self.0.clone();
+ 
+         self.0
+             .executor
+             .spawn(async move {
++                let rect = calculate_window_rect(bounds, this.state.borrow().border_offset);
+                 unsafe {
+                     SetWindowPos(
+                         hwnd,
+@@ -586,11 +615,13 @@
+         let hwnd = self.0.hwnd;
+         let bounds =
+             crate::bounds(origin, self.bounds().size).to_device_pixels(self.scale_factor());
+-        let rect = calculate_window_rect(bounds, self.0.state.borrow().border_offset);
++        // Read in the task, for the reason `resize` gives.
++        let this = self.0.clone();
+ 
+         self.0
+             .executor
+             .spawn(async move {
++                let rect = calculate_window_rect(bounds, this.state.borrow().border_offset);
+                 unsafe {
+                     SetWindowPos(
+                         hwnd,
+@@ -837,6 +868,7 @@
+         }
+         self.0.hide_title_bar.set(hide);
+         let hwnd = self.0.hwnd;
++        let this = self.0.clone();
+         // Deferred to the executor, the way gpui's own toggle_fullscreen is:
+         // request_decorations runs inside a window update, and the frame change
+         // forces a WM_SIZE that Windows dispatches synchronously, whose resize
+@@ -862,6 +894,9 @@
+                     )
+                     .log_err();
+                 }
++                // The caption came or went inside that call, so the frame the
++                // offset describes is the new one from here.
++                this.refresh_border_offset();
+             })
+             .detach();
+     }
+--- a/src/platform/windows/events.rs
++++ b/src/platform/windows/events.rs
+@@ -185,6 +185,14 @@
+     }
+ 
+     fn handle_size_msg(&self, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
++        // rox patch: a captionless window's frame is thicker along the top
++        // while it's maximized. An offset measured then (decorations switched
++        // on a maximized window, or a DPI change on one) is the maximized
++        // frame's, so the restored window gets its own measured as it lands.
++        if wparam.0 == SIZE_RESTORED as usize {
++            self.refresh_border_offset();
++        }
++
+         let mut lock = self.state.borrow_mut();
+ 
+         // Don't resize the renderer when the window is minimized, but record that it was minimized so

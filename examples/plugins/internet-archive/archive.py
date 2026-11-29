@@ -534,7 +534,7 @@ def search_method(params):
             section("Releases", [release(d) for d in releases.result()[0]], tiles=True)
             + section("Netlabels", [label(d) for d in labels.result()[0]], tiles=True)
         )
-        return offer({"entries": entries, "cursor": None}, SEARCH_VIEWS, view, True)
+        return offer(with_fields({"entries": entries, "cursor": None}), SEARCH_VIEWS, view, True)
 
     query = f"({text}) AND {RELEASES if view == 'releases' else LABELS}"
     docs, total = search(query, "downloads desc", page)

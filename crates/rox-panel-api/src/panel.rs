@@ -312,14 +312,53 @@ pub fn seek_hover<V: 'static>(
                 cx.notify();
             }
         }))
-        .when_some(hover, |d, fraction| d.child(seek_pill(fraction, duration)))
+        .when_some(hover, |d, fraction| {
+            d.child(hover_pill(
+                scrub,
+                fraction,
+                fmt_time(fraction as f64 * duration),
+            ))
+        })
 }
 
-/// A zero-width column at the fraction centers the pill on the cursor.
-fn seek_pill(fraction: f32, duration: f64) -> Div {
-    div()
+/// A strip shorter than this can't hold the pill clear of the pointer on it.
+const PILL_INSIDE_MIN_H: f32 = 56.0;
+
+/// The pill's own height and its gap, the room it needs over a strip.
+const PILL_ROOM: f32 = 36.0;
+
+/// A pointer's body hangs about this far under its hot spot.
+const POINTER_DROP: Pixels = px(24.);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PillSide {
+    Inside,
+    Above,
+    Below,
+}
+
+/// A short strip puts its pill outside itself, where the pointer on the
+/// strip can't cover it: above, or below when the window ends too soon
+/// over the strip. None is a strip not laid out yet.
+fn pill_side(strip: Option<Bounds<Pixels>>, scale: f32) -> PillSide {
+    let Some(strip) = strip else {
+        return PillSide::Inside;
+    };
+
+    if strip.size.height >= px(PILL_INSIDE_MIN_H * scale) {
+        PillSide::Inside
+    } else if strip.origin.y >= px(PILL_ROOM * scale) {
+        PillSide::Above
+    } else {
+        PillSide::Below
+    }
+}
+
+/// A readout pill centered on the pointer's place along a strip, by a
+/// zero-width column at the fraction. Drop it into the strip's hover layer.
+pub fn hover_pill(scrub: &ScrubState, fraction: f32, text: String) -> AnyElement {
+    let column = div()
         .absolute()
-        .top(tokens::SPACE_XS)
         .left(relative(fraction))
         .w_0()
         .flex()
@@ -338,8 +377,20 @@ fn seek_pill(fraction: f32, duration: f64) -> Div {
                 .border_color(palette::border())
                 .text_sm()
                 .text_color(palette::text())
-                .child(fmt_time(fraction as f64 * duration)),
-        )
+                .child(text),
+        );
+
+    // Outside the strip the pill is deferred: that takes it past the panel's
+    // clip and draws it over the neighbour it lands on.
+    match pill_side(scrub.bounds(), palette::row_scale()) {
+        PillSide::Inside => column.top(tokens::SPACE_XS).into_any_element(),
+
+        PillSide::Above => {
+            deferred(column.bottom(relative(1.)).pb(tokens::SPACE_XS)).into_any_element()
+        }
+
+        PillSide::Below => deferred(column.top(relative(1.)).pt(POINTER_DROP)).into_any_element(),
+    }
 }
 
 /// Repaint the tab panel hosting a renamed panel. The tab bar only repaints
@@ -1587,6 +1638,7 @@ fn arm_window_move(root: Div) -> Div {
     root.cursor_grab()
         .capture_any_mouse_down(|event, window, _| {
             if event.button == MouseButton::Left {
+                rox_panel_kit::forget_press_scrub();
                 ANCHOR_ARM.set(Some((window.window_handle().window_id(), event.position)));
             }
         })
@@ -1602,6 +1654,14 @@ fn arm_window_move(root: Div) -> Div {
                 ANCHOR_ARM.set(None);
                 return;
             }
+
+            // A slider under the anchor took the press. Moving the window now would
+            // hand the pointer to the compositor and leave the slider stuck mid-drag.
+            if rox_panel_kit::press_scrubs() {
+                ANCHOR_ARM.set(None);
+                return;
+            }
+
             if (event.position.x - start.x).abs() < ANCHOR_SLOP
                 && (event.position.y - start.y).abs() < ANCHOR_SLOP
             {
@@ -2191,5 +2251,41 @@ mod naming_tests {
     fn the_switch_turns_every_reading_off() {
         assert!(!shows_reading("秋ノ風", "Aki no kaze", false));
         assert!(!shows_reading("米津玄師", "Yonezu Kenshi", false));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PillSide, pill_side};
+    use gpui::{Bounds, point, px, size};
+
+    fn strip(top: f32, height: f32) -> Option<Bounds<gpui::Pixels>> {
+        Some(Bounds::new(
+            point(px(40.), px(top)),
+            size(px(600.), px(height)),
+        ))
+    }
+
+    #[test]
+    fn a_short_strip_keeps_its_pill_off_the_pointer() {
+        // A seek strip's bar is about one control tall: the pill goes over it.
+        assert_eq!(pill_side(strip(700., 24.), 1.0), PillSide::Above);
+
+        // At the top of the window there's nothing over it to draw on.
+        assert_eq!(pill_side(strip(4., 24.), 1.0), PillSide::Below);
+
+        // A waveform has the room, and so does a strip before its first layout.
+        assert_eq!(pill_side(strip(700., 120.), 1.0), PillSide::Inside);
+        assert_eq!(pill_side(None, 1.0), PillSide::Inside);
+    }
+
+    #[test]
+    fn the_pill_placement_follows_the_font_scale() {
+        // A strip that holds the pill at the stock size is short at twice it.
+        assert_eq!(pill_side(strip(700., 60.), 1.0), PillSide::Inside);
+        assert_eq!(pill_side(strip(700., 60.), 2.0), PillSide::Above);
+
+        assert_eq!(pill_side(strip(40., 24.), 1.0), PillSide::Above);
+        assert_eq!(pill_side(strip(40., 24.), 2.0), PillSide::Below);
     }
 }

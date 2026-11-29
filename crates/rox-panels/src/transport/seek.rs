@@ -1536,42 +1536,19 @@ fn shift_hover(
             }
         }))
         .when_some(hover, |d, fraction| {
-            d.child(shift_pill(fraction, shift_behind(fraction, &shift)))
+            d.child(shift_pill(scrub, fraction, shift_behind(fraction, &shift)))
         })
 }
 
 /// The right end says LIVE rather than -0:00.
-fn shift_pill(fraction: f32, behind_secs: f64) -> Div {
+fn shift_pill(scrub: &ScrubState, fraction: f32, behind_secs: f64) -> AnyElement {
     let text = if at_live_edge(behind_secs) {
         rox_i18n::t!("transport-live").to_string()
     } else {
         format!("-{}", fmt_time(behind_secs))
     };
 
-    div()
-        .absolute()
-        .top(tokens::SPACE_XS)
-        .left(relative(fraction))
-        .w_0()
-        .flex()
-        .flex_col()
-        .items_center()
-        .child(
-            div()
-                .flex_none()
-                // The zero-width column gives the text no room, so without this it
-                // wraps one glyph per line.
-                .whitespace_nowrap()
-                .px(tokens::SPACE_SM)
-                .py(px(2.))
-                .rounded(tokens::RADIUS)
-                .bg(palette::bg_menu_opaque())
-                .border_1()
-                .border_color(palette::border())
-                .text_sm()
-                .text_color(palette::text())
-                .child(text),
-        )
+    panel::hover_pill(scrub, fraction, text)
 }
 
 /// The sweep measures against the whole span, so every dash shades off

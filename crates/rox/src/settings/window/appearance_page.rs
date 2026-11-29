@@ -934,6 +934,32 @@ impl SettingsWindow {
             .section(self.colors_section(q, columns, cx))
     }
 
+    /// The folders every Milkdrop surface reads presets from: the list a
+    /// Milkdrop panel's Presets page draws, here for someone who only runs
+    /// the backdrop.
+    fn milkdrop_folders<'a>(
+        rows: settings_ui::Rows<'a>,
+        cx: &mut Context<Self>,
+    ) -> settings_ui::Rows<'a> {
+        let label = rox_i18n::t!("milkdrop-roots");
+
+        rows.labelled(
+            &label.clone(),
+            &[
+                "milkdrop", "preset", "folder", "path", "pack", "add", "remove", "rescan",
+                "skipped",
+            ],
+            || {
+                let list = rox_panel_api::preset_browser::preset_folders(
+                    &crate::backdrop_visual::folders_scan(cx),
+                    |_: &mut Self, cx| crate::backdrop_visual::rescan(cx),
+                    cx,
+                );
+                panel::setting_block(label, None, None, list).into_any_element()
+            },
+        )
+    }
+
     /// Right after Transparency, whose backdrop strength it composites with.
     fn backdrop_visual_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
         let config = settings::backdrop_visual();
@@ -961,8 +987,11 @@ impl SettingsWindow {
                     &["milkdrop", "visual", "visualizer", "background"],
                     panel::toggle(config.enabled, Self::set_backdrop_visual_enabled, cx),
                 );
+                // App-wide, so it stays up with the backdrop off: a Milkdrop
+                // panel reads the same folders, and the picker sends its
+                // Manage Folders here.
                 if !config.enabled {
-                    return rows;
+                    return Self::milkdrop_folders(rows, cx);
                 }
                 // Straight under the switch that didn't do anything.
                 if let Some(error) = error {
@@ -1083,7 +1112,9 @@ impl SettingsWindow {
                             )
                             .into_any_element()
                         })
-                    })
+                    });
+                rows = Self::milkdrop_folders(rows, cx);
+                rows = rows
                     .keyed(
                         "settings-appearance-milkdrop-locked",
                         &["milkdrop", "preset", "lock", "hold", "stay"],

@@ -92,6 +92,8 @@ unsafe extern "C" {
     pub fn projectm_set_beat_sensitivity(instance: projectm_handle, sensitivity: f32);
     pub fn projectm_set_preset_duration(instance: projectm_handle, seconds: f64);
     pub fn projectm_set_hard_cut_enabled(instance: projectm_handle, enabled: bool);
+    /// Seconds a smooth switch draws both presets for.
+    pub fn projectm_get_soft_cut_duration(instance: projectm_handle) -> f64;
     pub fn projectm_set_preset_locked(instance: projectm_handle, lock: bool);
     pub fn projectm_set_aspect_correction(instance: projectm_handle, enabled: bool);
     pub fn projectm_set_mesh_size(instance: projectm_handle, width: usize, height: usize);

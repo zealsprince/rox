@@ -194,9 +194,10 @@ pub fn open<P: PanelSettings>(panel: Entity<P>, cx: &mut App) {
 }
 
 /// The app settings page a panel asked for, taken by that window so an
-/// already-open one jumps too.
+/// already-open one jumps too. The search that goes with it narrows the
+/// page to the rows the caller is sending the user to.
 #[derive(Default)]
-struct RequestedAppPage(Option<&'static str>);
+struct RequestedAppPage(Option<(&'static str, Option<SharedString>)>);
 
 impl Global for RequestedAppPage {}
 
@@ -210,7 +211,23 @@ pub const SETTINGS_ACTION: &str = "rox::OpenSettings";
 /// binary, so this leaves the page behind and dispatches the action by
 /// name. A key the window doesn't know leaves it where it was.
 pub fn open_app_page(key: &'static str, window: &mut Window, cx: &mut App) {
-    cx.set_global(RequestedAppPage(Some(key)));
+    open_app_rows(key, None, window, cx);
+}
+
+/// [`open_app_page`], with the window's search box set to `search` so the
+/// page comes up on the rows that match it. Pass a row's own label, in the
+/// active locale, to land on that row.
+pub fn open_app_search(key: &'static str, search: SharedString, window: &mut Window, cx: &mut App) {
+    open_app_rows(key, Some(search), window, cx);
+}
+
+fn open_app_rows(
+    key: &'static str,
+    search: Option<SharedString>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    cx.set_global(RequestedAppPage(Some((key, search))));
 
     let Ok(action) = cx.build_action(SETTINGS_ACTION, None) else {
         log::warn!("the settings window's action is not registered");
@@ -221,7 +238,7 @@ pub fn open_app_page(key: &'static str, window: &mut Window, cx: &mut App) {
 }
 
 /// Cleared as it's read, so the next open lands where the user left it.
-pub fn requested_app_page(cx: &mut App) -> Option<&'static str> {
+pub fn requested_app_page(cx: &mut App) -> Option<(&'static str, Option<SharedString>)> {
     cx.default_global::<RequestedAppPage>().0.take()
 }
 

@@ -4346,7 +4346,15 @@ milkdrop-tuning = Tuning
 milkdrop-roots = Preset Folders
 milkdrop-add-root = Add Folder
 milkdrop-remove-root = Remove
-milkdrop-folder = Where rox Looks
+milkdrop-roots-note = Every Milkdrop panel and the backdrop read presets from these folders. Removing one takes it off this list and leaves its files on disk.
+milkdrop-root-builtin = rox's own folder
+milkdrop-root-count = { $count ->
+    [one] { $count } preset
+   *[other] { $count } presets
+}
+milkdrop-root-missing = Folder not found
+milkdrop-open-root = Open
+milkdrop-manage-folders = Manage Folders...
 milkdrop-filter-presets = Filter presets
 milkdrop-preset-count = { $count } of { $total } presets
 milkdrop-locked = Lock Preset
@@ -4437,6 +4445,14 @@ milkdrop-scanning = Looking for presets...
 milkdrop-preset-failed = { $name } didn't load
 milkdrop-preset-missing = The file is no longer in its folder.
 milkdrop-empty-panel = No presets yet. Click to add some.
+milkdrop-note-warp = Its warp shader didn't compile, so it runs without one.
+milkdrop-note-composite = Its composite shader didn't compile, so it runs on a plain one.
+milkdrop-note-texture = { $count ->
+    [one] It uses a texture named { $names } that isn't in your textures folder.
+   *[other] It uses textures named { $names } that aren't in your textures folder.
+}
+milkdrop-note-texture-where = rox looks in { $folder } and in any folder named textures inside your preset folders, for a .jpg, .png, .bmp, .tga or .dds file with that name.
+milkdrop-open-textures = Open Textures Folder
 
 ## Source browser
 

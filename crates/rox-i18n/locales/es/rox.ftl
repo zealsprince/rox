@@ -4325,7 +4325,15 @@ milkdrop-tuning = Ajustes
 milkdrop-roots = Carpetas de presets
 milkdrop-add-root = Añadir carpeta
 milkdrop-remove-root = Quitar
-milkdrop-folder = Dónde busca rox
+milkdrop-roots-note = Todos los paneles Milkdrop y el fondo leen los presets de estas carpetas. Quitar una la saca de esta lista y deja sus archivos en el disco.
+milkdrop-root-builtin = Carpeta propia de rox
+milkdrop-root-count = { $count ->
+    [one] { $count } preset
+   *[other] { $count } presets
+}
+milkdrop-root-missing = Carpeta no encontrada
+milkdrop-open-root = Abrir
+milkdrop-manage-folders = Gestionar carpetas...
 milkdrop-filter-presets = Filtrar presets
 milkdrop-preset-count = { $count } de { $total } presets
 milkdrop-locked = Fijar preset
@@ -4416,6 +4424,14 @@ milkdrop-scanning = Buscando presets...
 milkdrop-preset-failed = { $name } no se cargó
 milkdrop-preset-missing = El archivo ya no está en su carpeta.
 milkdrop-empty-panel = Aún no hay presets. Haz clic para añadir alguno.
+milkdrop-note-warp = Su shader de warp no compiló, así que funciona sin él.
+milkdrop-note-composite = Su shader de composición no compiló, así que funciona con uno básico.
+milkdrop-note-texture = { $count ->
+    [one] Usa una textura llamada { $names } que no está en tu carpeta de texturas.
+   *[other] Usa texturas llamadas { $names } que no están en tu carpeta de texturas.
+}
+milkdrop-note-texture-where = rox busca en { $folder } y en cualquier carpeta llamada textures dentro de tus carpetas de presets un archivo .jpg, .png, .bmp, .tga o .dds con ese nombre.
+milkdrop-open-textures = Abrir la carpeta de texturas
 
 ## Source browser
 

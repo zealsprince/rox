@@ -93,6 +93,10 @@ pub enum View {
 /// narrower than the picker at its smallest, so the tooltip stays in the window.
 const FAILED_TOOLTIP_W: Pixels = px(300.);
 
+/// A GLSL compiler's log runs to a screen of lines. The first of it names
+/// the error, and the rest is in rox's own log.
+const NOTE_DETAIL_CHARS: usize = 240;
+
 /// Polls only while thumbnails are pending.
 const THUMB_POLL: Duration = Duration::from_millis(300);
 
@@ -190,11 +194,25 @@ pub enum Thumb {
     Failed(String),
 }
 
+/// Something a preset that loaded is running without. The engine's own type
+/// is a crate away, like [`Thumb`]'s.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PresetNote {
+    /// Holds projectM's reason, empty when it gave none.
+    WarpShader(String),
+    CompositeShader(String),
+    /// Holds the name the preset samples it under.
+    Texture(String),
+}
+
 /// Implemented over the Milkdrop engine elsewhere, so this crate never names
 /// a renderer.
 pub trait Thumbnails: 'static {
     /// Cheap: a set lookup.
     fn thumb(&self, preset: &Path) -> Thumb;
+    /// What the preset ran without the last time an engine loaded it this
+    /// run. Cheap: a map lookup.
+    fn notes(&self, preset: &Path) -> Vec<PresetNote>;
     /// Which presets are on screen, in order. Replaces the last ask.
     fn want(&self, presets: Vec<PathBuf>);
     /// Moves when a thumbnail lands.
@@ -272,6 +290,15 @@ pub fn open_presets_folder(cx: &mut App) {
     cx.open_with_system(&folder);
 }
 
+/// The app's own textures folder, which projectM searches first. Created
+/// here for the same reason as the presets folder, and a host's next walk
+/// starts handing it to projectM.
+pub fn open_textures_folder(cx: &mut App) {
+    let folder = core_settings::milkdrop_dir().join("textures");
+    std::fs::create_dir_all(&folder).ok();
+    cx.open_with_system(&folder);
+}
+
 /// Asks for a folder and adds it to the app-wide preset folders. Directories
 /// only: a pack is a folder, and a file would be a preset. The write moves
 /// the lists' generation, which is what every host and the picker follow.
@@ -312,6 +339,12 @@ pub fn failure_text(preset: &Path, message: &str) -> String {
         return rox_i18n::t!("milkdrop-preset-missing").to_string();
     }
 
+    clean_reason(preset, message)
+}
+
+/// projectM's line without the tag it opens with, and with the file's name
+/// in place of its whole path.
+fn clean_reason(preset: &Path, message: &str) -> String {
     let reason = match message.split_once("] ") {
         Some((tag, rest)) if tag.starts_with('[') => rest,
         _ => message,
@@ -323,6 +356,95 @@ pub fn failure_text(preset: &Path, message: &str) -> String {
         .unwrap_or_default();
 
     reason.replace(whole.as_ref(), name.as_ref())
+}
+
+/// The textures a preset samples that weren't found, each once, in the
+/// order projectM asked for them.
+fn missing_textures(notes: &[PresetNote]) -> Vec<&str> {
+    let mut names: Vec<&str> = Vec::new();
+    for note in notes {
+        if let PresetNote::Texture(name) = note
+            && !names.contains(&name.as_str())
+        {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// Whether a missing texture is among the notes, which is the one a user
+/// can fix by adding a file.
+pub fn misses_texture(notes: &[PresetNote]) -> bool {
+    !missing_textures(notes).is_empty()
+}
+
+/// What a preset runs without, a line per kind: rox's own words, never
+/// projectM's. Empty for a preset with nothing noted.
+pub fn note_lines(notes: &[PresetNote]) -> Vec<SharedString> {
+    let mut lines = Vec::new();
+    if notes
+        .iter()
+        .any(|note| matches!(note, PresetNote::WarpShader(_)))
+    {
+        lines.push(rox_i18n::t!("milkdrop-note-warp"));
+    }
+    if notes
+        .iter()
+        .any(|note| matches!(note, PresetNote::CompositeShader(_)))
+    {
+        lines.push(rox_i18n::t!("milkdrop-note-composite"));
+    }
+
+    let textures = missing_textures(notes);
+    if !textures.is_empty() {
+        let names = textures
+            .iter()
+            .map(|name| format!("\"{name}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        lines.push(rox_i18n::t!(
+            "milkdrop-note-texture",
+            count = textures.len() as i64,
+            names = names
+        ));
+    }
+    lines
+}
+
+/// The quieter lines under [`note_lines`]: projectM's reason for each
+/// shader, cleaned the way [`failure_text`] cleans one and cut to its
+/// start, and where rox looks for a texture.
+pub fn note_details(preset: &Path, notes: &[PresetNote]) -> Vec<SharedString> {
+    let mut details: Vec<SharedString> = notes
+        .iter()
+        .filter_map(|note| match note {
+            PresetNote::WarpShader(detail) | PresetNote::CompositeShader(detail) => Some(detail),
+            PresetNote::Texture(_) => None,
+        })
+        .filter(|detail| !detail.trim().is_empty())
+        .map(|detail| SharedString::from(clip(&clean_reason(preset, detail), NOTE_DETAIL_CHARS)))
+        .collect();
+
+    if misses_texture(notes) {
+        let folder = core_settings::milkdrop_dir().join("textures");
+        details.push(rox_i18n::t!(
+            "milkdrop-note-texture-where",
+            folder = folder.to_string_lossy().into_owned()
+        ));
+    }
+    details
+}
+
+/// One line of at most `max` characters, with runs of whitespace folded.
+fn clip(text: &str, max: usize) -> String {
+    let folded = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if folded.chars().count() <= max {
+        return folded;
+    }
+
+    let mut cut: String = folded.chars().take(max).collect();
+    cut.push_str("...");
+    cut
 }
 
 /// The line that accounts for files a scan passed over, or None when it
@@ -364,6 +486,180 @@ pub struct Scan {
     pub pending: bool,
     /// Files the walk passed over: a lowercase extension and how many.
     pub skipped: Vec<(String, usize)>,
+    /// Each folder the walk read and the presets under it, None for one
+    /// that wasn't there.
+    pub folders: Vec<(PathBuf, Option<usize>)>,
+}
+
+/// Takes a folder off the app-wide preset folders. Only the list changes:
+/// the folder and what's in it stay on disk.
+fn remove_preset_folder(path: &Path) {
+    let mut roots = core_settings::milkdrop_roots();
+    roots.retain(|root| root != path);
+    core_settings::set_milkdrop_roots(roots);
+}
+
+/// The folders rox reads presets from, for a settings page: rox's own
+/// folder first, then the user's, each with its preset count and a way to
+/// open it, and Remove on the user's. Under them Add Folder, Rescan, and
+/// what the last walk passed over.
+///
+/// The list is app-wide, so a Milkdrop panel's Presets page and the
+/// backdrop's section on the Appearance page both draw this one. `scan` is
+/// the drawing host's own walk, and `rescan` asks it for another.
+pub fn preset_folders<V: 'static>(
+    scan: &Scan,
+    rescan: impl Fn(&mut V, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) -> Div {
+    let mut list = div().flex().flex_col().gap(tokens::SPACE_SM).child(
+        div()
+            .text_xs()
+            .text_color(palette::text_muted())
+            .child(rox_i18n::t!("milkdrop-roots-note")),
+    );
+
+    for (index, root) in core_settings::milkdrop_scan_roots().into_iter().enumerate() {
+        // The first is rox's own folder, which nothing creates until it's
+        // opened. It can't be missing and it can't be removed.
+        let own = index == 0;
+        let walked = scan
+            .folders
+            .iter()
+            .find(|(folder, _)| *folder == root)
+            .map(|(_, count)| *count);
+        let count = match walked {
+            Some(count) if own => Some(count.unwrap_or(0)),
+            Some(count) => count,
+            None => None,
+        };
+        let missing = walked == Some(None) && !own;
+
+        let facts = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap(tokens::SPACE_SM)
+            .text_xs()
+            .text_color(palette::text_muted())
+            .when(own, |facts| {
+                facts.child(rox_i18n::t!("milkdrop-root-builtin"))
+            })
+            .when_some(count, |facts, count| {
+                facts.child(rox_i18n::t!("milkdrop-root-count", count = count as i64))
+            })
+            .when(missing, |facts| {
+                facts.child(rox_i18n::t!("milkdrop-root-missing"))
+            });
+
+        let open = root.clone();
+        let remove = root.clone();
+        let buttons = div()
+            .flex()
+            .flex_row()
+            .flex_none()
+            .gap(tokens::SPACE_XS)
+            .child(
+                settings_ui::small_button(
+                    rox_i18n::t!("milkdrop-open-root"),
+                    icons::FOLDER,
+                    missing,
+                    move |_, _, cx| {
+                        if own {
+                            open_presets_folder(cx);
+                        } else {
+                            cx.open_with_system(&open);
+                        }
+                    },
+                )
+                .keyed(SharedString::from(format!(
+                    "milkdrop-open-root:{}",
+                    root.display()
+                ))),
+            )
+            .when(!own, |buttons| {
+                buttons.child(
+                    settings_ui::small_button(
+                        rox_i18n::t!("milkdrop-remove-root"),
+                        icons::CLOSE,
+                        false,
+                        cx.listener(move |_, _, _, cx| {
+                            remove_preset_folder(&remove);
+                            cx.notify();
+                        }),
+                    )
+                    .keyed(SharedString::from(format!(
+                        "milkdrop-remove-root:{}",
+                        root.display()
+                    ))),
+                )
+            });
+
+        list = list.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(tokens::SPACE_MD)
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(div().text_xs().child(root.to_string_lossy().into_owned()))
+                        .child(facts),
+                )
+                .child(buttons),
+        );
+    }
+
+    let mut skipped: Vec<SharedString> = skipped_line(&scan.skipped).into_iter().collect();
+    if skipped_archive(&scan.skipped) {
+        skipped.push(rox_i18n::t!("milkdrop-skipped-archive"));
+    }
+
+    list.child(
+        div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(tokens::SPACE_XS)
+            .child(settings_ui::small_button(
+                rox_i18n::t!("milkdrop-add-root"),
+                icons::FOLDER_PLUS,
+                false,
+                cx.listener(|_, _, window, cx| add_preset_folder(window, cx)),
+            ))
+            .child(settings_ui::small_button(
+                rox_i18n::t!("milkdrop-rescan"),
+                icons::REFRESH_CW,
+                false,
+                cx.listener(move |this, _, _, cx| rescan(this, cx)),
+            ))
+            // Until the first walk is back there are no counts to show.
+            .when(scan.pending, |row| {
+                row.child(
+                    div()
+                        .text_xs()
+                        .text_color(palette::text_muted())
+                        .child(rox_i18n::t!("milkdrop-scanning")),
+                )
+            }),
+    )
+    .when(!skipped.is_empty(), |list| {
+        list.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .text_xs()
+                .text_color(palette::text_muted())
+                .children(skipped),
+        )
+    })
 }
 
 /// What the picker window needs from what it's picking for. The backdrop and
@@ -1230,6 +1526,47 @@ impl PresetBrowser {
             )
     }
 
+    /// A quiet mark on a preset that runs without something, with what on
+    /// hover. Fainter than the star and nothing like the failed tile's
+    /// warning: this preset plays.
+    fn note_mark(&self, index: usize, preset: &Path) -> Option<Stateful<Div>> {
+        let notes = self.thumbs.as_ref()?.notes(preset);
+        let lines = note_lines(&notes);
+        if lines.is_empty() {
+            return None;
+        }
+        let details = note_details(preset, &notes);
+
+        Some(
+            div()
+                .id(("milkdrop-note", index))
+                .flex_none()
+                .child(
+                    Icon::default()
+                        .path(icons::INFO)
+                        .xsmall()
+                        .text_color(palette::text_faint()),
+                )
+                .tooltip(move |window, cx| {
+                    let (lines, details) = (lines.clone(), details.clone());
+                    // A set width and a block per line: text that wraps inside
+                    // a flex column is measured a line tall and overlaps.
+                    Tooltip::element(move |_, _| {
+                        div()
+                            .w(FAILED_TOOLTIP_W)
+                            .children(lines.iter().cloned().map(|line| div().child(line)))
+                            .children(
+                                details
+                                    .iter()
+                                    .cloned()
+                                    .map(|detail| div().opacity(0.7).child(detail)),
+                            )
+                    })
+                    .build(window, cx)
+                }),
+        )
+    }
+
     fn row(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let selected = self.cursor == Some(index);
         match self.listed.get(index) {
@@ -1288,6 +1625,7 @@ impl PresetBrowser {
                         .truncate()
                         .child(entry.label.clone()),
                 )
+                .children(self.note_mark(index, &entry.path))
                 .child(self.star(&entry.path, cx))
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(BrowserEvent::Pick(target.clone()));
@@ -1447,6 +1785,7 @@ impl PresetBrowser {
                                 })
                                 .child(entry.label.clone()),
                         )
+                        .children(self.note_mark(index, &entry.path))
                         .child(self.star(&entry.path, cx)),
                 )
                 .on_click(cx.listener(move |_, _, _, cx| {
@@ -2058,6 +2397,39 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_texture_two_shaders_sample_is_named_once() {
+        let notes = [
+            PresetNote::Texture("lava".into()),
+            PresetNote::CompositeShader(String::new()),
+            PresetNote::Texture("clouds".into()),
+            PresetNote::Texture("lava".into()),
+        ];
+        assert_eq!(missing_textures(&notes), vec!["lava", "clouds"]);
+        assert!(misses_texture(&notes));
+        assert!(!misses_texture(&[PresetNote::WarpShader(String::new())]));
+    }
+
+    #[test]
+    fn a_shaders_reason_reads_as_one_short_line() {
+        assert_eq!(
+            clip("0:12(3): error:\n   syntax  error", 240),
+            "0:12(3): error: syntax error"
+        );
+        assert_eq!(clip("abcdef", 3), "abc...");
+        // Cut on characters, since a compiler's log isn't all ASCII.
+        assert_eq!(clip("\u{e4}\u{f6}\u{fc}\u{df}", 2), "\u{e4}\u{f6}...");
+
+        let preset = Path::new("/packs/cream/Geiss - Bloom.milk");
+        assert_eq!(
+            clean_reason(
+                preset,
+                "[MilkdropShader] Preset composite shader is missing \"shader_body\" entry point."
+            ),
+            "Preset composite shader is missing \"shader_body\" entry point."
+        );
     }
 
     #[test]

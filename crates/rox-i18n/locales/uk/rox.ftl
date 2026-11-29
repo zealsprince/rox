@@ -4309,7 +4309,17 @@ milkdrop-tuning = Налаштування
 milkdrop-roots = Теки з пресетами
 milkdrop-add-root = Додати теку
 milkdrop-remove-root = Прибрати
-milkdrop-folder = Де rox шукає
+milkdrop-roots-note = Усі панелі Milkdrop і тло читають пресети з цих тек. Якщо прибрати теку, вона зникне лише з цього списку, а її файли залишаться на диску.
+milkdrop-root-builtin = Власна тека rox
+milkdrop-root-count = { $count ->
+    [one] { $count } пресет
+    [few] { $count } пресети
+    [many] { $count } пресетів
+   *[other] { $count } пресета
+}
+milkdrop-root-missing = Теку не знайдено
+milkdrop-open-root = Відкрити
+milkdrop-manage-folders = Керування теками...
 milkdrop-filter-presets = Фільтр пресетів
 milkdrop-preset-count = { $count } з { $total } пресетів
 milkdrop-locked = Закріпити пресет
@@ -4402,6 +4412,16 @@ milkdrop-scanning = Шукаємо пресети...
 milkdrop-preset-failed = { $name } не завантажився
 milkdrop-preset-missing = Файлу більше немає в його теці.
 milkdrop-empty-panel = Пресетів поки немає. Натисни, щоб додати.
+milkdrop-note-warp = Його warp-шейдер не скомпілювався, тому пресет іде без нього.
+milkdrop-note-composite = Його композитний шейдер не скомпілювався, тому пресет іде на простому.
+milkdrop-note-texture = { $count ->
+    [one] Йому потрібна текстура { $names }, а у твоїй теці з текстурами її немає.
+    [few] Йому потрібні текстури { $names }, а у твоїй теці з текстурами їх немає.
+    [many] Йому потрібні текстури { $names }, а у твоїй теці з текстурами їх немає.
+   *[other] Йому потрібні текстури { $names }, а у твоїй теці з текстурами їх немає.
+}
+milkdrop-note-texture-where = rox шукає файл .jpg, .png, .bmp, .tga або .dds з такою назвою в { $folder } і в будь-якій теці textures усередині твоїх тек з пресетами.
+milkdrop-open-textures = Відкрити теку з текстурами
 
 ## Source browser
 

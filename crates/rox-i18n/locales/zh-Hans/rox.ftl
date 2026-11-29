@@ -4095,7 +4095,12 @@ milkdrop-tuning = 调节
 milkdrop-roots = 预设文件夹
 milkdrop-add-root = 添加文件夹
 milkdrop-remove-root = 移除
-milkdrop-folder = rox 查找的位置
+milkdrop-roots-note = 所有 Milkdrop 面板和背景都从这些文件夹读取预设。移除只是把文件夹从这个列表里拿掉，里面的文件仍留在磁盘上。
+milkdrop-root-builtin = rox 自带的文件夹
+milkdrop-root-count = { $count } 个预设
+milkdrop-root-missing = 找不到文件夹
+milkdrop-open-root = 打开
+milkdrop-manage-folders = 管理文件夹...
 milkdrop-filter-presets = 筛选预设
 milkdrop-preset-count = { $total } 个预设中的 { $count } 个
 milkdrop-locked = 锁定预设
@@ -4183,6 +4188,13 @@ milkdrop-scanning = 正在查找预设…
 milkdrop-preset-failed = { $name } 没能加载
 milkdrop-preset-missing = 文件已经不在原来的文件夹里。
 milkdrop-empty-panel = 还没有预设。点这里添加。
+milkdrop-note-warp = 它的扭曲着色器没有编译通过，所以不带它运行。
+milkdrop-note-composite = 它的合成着色器没有编译通过，所以改用一个简单的运行。
+milkdrop-note-texture = { $count ->
+   *[other] 它用到名为 { $names } 的纹理，但你的纹理文件夹里没有。
+}
+milkdrop-note-texture-where = rox 会在 { $folder } 以及预设文件夹内任何名为 textures 的文件夹里，查找这个名字的 .jpg、.png、.bmp、.tga 或 .dds 文件。
+milkdrop-open-textures = 打开纹理文件夹
 
 ## Source browser
 

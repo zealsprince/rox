@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::{Command, Engine, EngineOptions, Event, PresetLibrary, Status};
+use crate::{Command, Engine, EngineOptions, Event, NoteKind, PresetLibrary, Status};
 
 /// 16:9 at the worker's minimum render size (128 a side); enough to tell a
 /// fractal from a waveform.
@@ -74,6 +74,9 @@ struct State {
     /// Known to be on disk, so a row doesn't stat per render.
     ready: HashSet<PathBuf>,
     failed: HashMap<PathBuf, String>,
+    /// What each preset ran without, the last time an engine loaded it this
+    /// run. Kept here beside `failed` so the browser reads both in one place.
+    notes: HashMap<PathBuf, Vec<(NoteKind, String)>>,
     running: usize,
     /// Ever started, for the stagger.
     started: usize,
@@ -106,6 +109,7 @@ impl Thumbnailer {
                     active: HashSet::new(),
                     ready: HashSet::new(),
                     failed: HashMap::new(),
+                    notes: HashMap::new(),
                     running: 0,
                     started: 0,
                     frames_per_hold: 0.0,
@@ -150,12 +154,33 @@ impl Thumbnailer {
         Thumb::Pending
     }
 
-    /// A real engine loaded it, so any failure note is stale.
+    /// A real engine loaded it, so any failure note is stale, and so is
+    /// what an earlier load ran without: this load's notes follow it.
     pub fn loaded(&self, preset: &Path) {
         let mut state = self.inner.state.lock().unwrap();
         state.failed.remove(preset);
+        if state.notes.remove(preset).is_some() {
+            self.inner.generation.fetch_add(1, Ordering::Release);
+        }
         // The note may be on disk from an earlier run, unread this one.
         std::fs::remove_file(self.failed_path(preset)).ok();
+    }
+
+    /// A real engine put the preset up without something.
+    pub fn noted(&self, preset: &Path, kind: NoteKind, detail: String) {
+        let mut state = self.inner.state.lock().unwrap();
+        let notes = state.notes.entry(preset.to_path_buf()).or_default();
+        if notes.iter().all(|(held, _)| *held != kind) {
+            notes.push((kind, detail));
+            self.inner.generation.fetch_add(1, Ordering::Release);
+        }
+    }
+
+    /// What the preset ran without the last time it loaded this run. Empty
+    /// for one that loaded clean and for one nothing has loaded yet.
+    pub fn notes(&self, preset: &Path) -> Vec<(NoteKind, String)> {
+        let state = self.inner.state.lock().unwrap();
+        state.notes.get(preset).cloned().unwrap_or_default()
     }
 
     /// Replaces the queue with what's on screen. An empty ask lets the workers
@@ -333,7 +358,11 @@ fn run(inner: Arc<Inner>, index: usize) {
         let (engine, feed) = engine.as_ref().expect("just started");
 
         match render(engine, feed, &mut tone, &preset) {
-            Ok((frame, frames)) => {
+            Ok(Rendered {
+                frame,
+                frames,
+                shaders,
+            }) => {
                 let path = Thumbnailer {
                     inner: Arc::clone(&inner),
                 }
@@ -342,6 +371,7 @@ fn run(inner: Arc<Inner>, index: usize) {
                     Ok(()) => {
                         let mut state = inner.state.lock().unwrap();
                         state.active.remove(&preset);
+                        note_shaders(&mut state, &preset, shaders);
                         state.ready.insert(preset);
                         note_job(&inner, &mut state, frames);
                         inner.generation.fetch_add(1, Ordering::Release);
@@ -376,6 +406,22 @@ fn run(inner: Arc<Inner>, index: usize) {
     }
 }
 
+/// Takes what a thumbnail's load said about the preset's shaders, in place of
+/// what was held about them. Texture notes a real engine left are kept.
+fn note_shaders(state: &mut State, preset: &Path, shaders: Vec<(NoteKind, String)>) {
+    let held = state.notes.get(preset).map_or(0, Vec::len);
+    if held == 0 && shaders.is_empty() {
+        return;
+    }
+
+    let notes = state.notes.entry(preset.to_path_buf()).or_default();
+    notes.retain(|(kind, _)| matches!(kind, NoteKind::Texture(_)));
+    notes.extend(shaders);
+    if notes.is_empty() {
+        state.notes.remove(preset);
+    }
+}
+
 fn start(inner: &Inner) -> Result<(Engine, Arc<rox_viz::AudioFeed>), String> {
     let feed = Arc::new(rox_viz::AudioFeed::new());
     feed.set_sample_rate(TONE_RATE);
@@ -405,12 +451,24 @@ fn start(inner: &Inner) -> Result<(Engine, Arc<rox_viz::AudioFeed>), String> {
     }
 }
 
+/// One preset's turn on a thumbnail engine.
+struct Rendered {
+    frame: crate::Frame,
+    /// How many frames the hold rendered.
+    frames: u64,
+    /// What the load said about the preset's shaders, and only those: a
+    /// shader compiles the same on every engine, but this engine searches
+    /// the app's own textures folder alone, so a texture it can't find may
+    /// be one the panel or the backdrop finds inside a pack.
+    shaders: Vec<(NoteKind, String)>,
+}
+
 fn render(
     engine: &Engine,
     feed: &rox_viz::AudioFeed,
     tone: &mut Tone,
     preset: &Path,
-) -> Result<(crate::Frame, u64), String> {
+) -> Result<Rendered, String> {
     // Leftover events from the last preset would read as this one's answer.
     engine.take_events();
     engine.send(Command::LoadPreset {
@@ -419,13 +477,20 @@ fn render(
     });
     let frames_per_step = (TONE_RATE as f64 * TONE_STEP.as_secs_f64()) as usize;
     let deadline = Instant::now() + LOAD_TIMEOUT;
+    let mut shaders = Vec::new();
     loop {
         feed.push(&tone.samples(frames_per_step));
         let mut up = false;
+        // A load's notes come in the batch its change does.
         for event in engine.take_events() {
             match event {
                 Event::PresetChanged(path) if path == preset => up = true,
                 Event::PresetFailed { path, message } if path == preset => return Err(message),
+                Event::PresetNote { path, kind, detail }
+                    if path == preset && !matches!(kind, NoteKind::Texture(_)) =>
+                {
+                    shaders.push((kind, detail));
+                }
                 _ => {}
             }
         }
@@ -449,7 +514,11 @@ fn render(
         .frame_after(0)
         .ok_or_else(|| "rendered no frame".to_string())?;
     let frames = frame.seq.saturating_sub(first);
-    Ok((frame, frames))
+    Ok(Rendered {
+        frame,
+        frames,
+        shaders,
+    })
 }
 
 /// Pixels go out opaque: the readback's alpha is whatever projectM left, and
@@ -517,6 +586,37 @@ mod tests {
             thumbs.thumb(preset),
             Thumb::Ready(thumbs.thumb_path(preset))
         );
+    }
+
+    #[test]
+    fn a_real_load_replaces_what_was_noted_and_a_thumbnail_only_its_shaders() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let thumbs = Thumbnailer::new(dir.path().to_path_buf(), None);
+        let preset = Path::new("/packs/cream/Geiss - Bloom.milk");
+        let texture = NoteKind::Texture("clouds".into());
+
+        thumbs.noted(preset, texture.clone(), String::new());
+        thumbs.noted(preset, texture.clone(), String::new());
+        thumbs.noted(preset, NoteKind::WarpShader, "old".into());
+        assert_eq!(thumbs.notes(preset).len(), 2);
+
+        // The thumbnail engine's word on the shaders stands in for the old
+        // one, and it has none on textures.
+        {
+            let mut state = thumbs.inner.state.lock().unwrap();
+            let shaders = vec![(NoteKind::CompositeShader, String::new())];
+            note_shaders(&mut state, preset, shaders);
+        }
+        assert_eq!(
+            thumbs.notes(preset),
+            vec![
+                (texture, String::new()),
+                (NoteKind::CompositeShader, String::new())
+            ]
+        );
+
+        thumbs.loaded(preset);
+        assert!(thumbs.notes(preset).is_empty());
     }
 
     #[test]

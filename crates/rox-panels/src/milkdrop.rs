@@ -27,10 +27,12 @@ use rox_dock::{Panel, PanelEvent, TabPanel};
 use serde::{Deserialize, Serialize};
 
 use rox_core::settings::{self as core_settings, MilkdropColor};
-use rox_milkdrop::{Command, Engine, EngineOptions, Event, PresetLibrary, Rotation, Status};
+use rox_milkdrop::{
+    Command, Engine, EngineOptions, Event, NoteKind, PresetLibrary, Rotation, Status,
+};
 use rox_panel_api::preset_browser::{
-    PresetHost, Scan, Thumb, Thumbnails, add_preset_folder, failure_text, find_folder_by_relative,
-    folder_label, preset_label, relative_to_roots, skipped_archive, skipped_line,
+    PresetHost, PresetNote, Scan, Thumb, Thumbnails, failure_text, find_folder_by_relative,
+    folder_label, note_lines, preset_folders, preset_label, relative_to_roots,
 };
 use rox_panel_kit::fade::{self, Fade};
 use rox_panel_kit::grade::{self, Grade, GradeMode};
@@ -55,6 +57,10 @@ const BANNER_HOLD: Duration = Duration::from_secs(2);
 
 /// A pick that didn't load keeps its reason up long enough to read.
 const FAILED_HOLD: Duration = Duration::from_secs(6);
+
+/// A pick that loaded without something keeps the name up this long, with
+/// what's missing under it.
+const NOTE_HOLD: Duration = Duration::from_secs(6);
 
 /// The least time between two walks that the window taking focus asks for,
 /// so stepping between rox's own windows doesn't walk the folders per click.
@@ -465,6 +471,18 @@ pub struct MilkdropPanel {
     notice: Option<(SharedString, String, Instant)>,
     /// A preset somebody picked that the worker hasn't answered for yet.
     asked: Option<PathBuf>,
+    /// A preset picked by hand this run, until the worker answers. Unlike
+    /// `asked` it leaves out the one restored at startup, which nobody is
+    /// watching come up.
+    picked: Option<PathBuf>,
+    /// Next, Previous or Random was pressed, so the next preset up is the
+    /// user's doing. A cell because the menu and the picker press through a
+    /// shared borrow.
+    stepped: std::cell::Cell<bool>,
+    /// The preset the user brought up, and until when the banner says what
+    /// it runs without. The rotation's own switches never set it: nobody
+    /// watching a rotation asked.
+    noting: Option<(PathBuf, Instant)>,
     failed: Option<String>,
     /// Set at the bottom of a fade-out or on the first frame of a hold,
     /// cleared on play.
@@ -552,6 +570,9 @@ impl MilkdropPanel {
             banner: None,
             notice: None,
             asked: None,
+            picked: None,
+            stepped: std::cell::Cell::new(false),
+            noting: None,
             failed: None,
             parked: false,
             hovered: false,
@@ -827,6 +848,12 @@ impl MilkdropPanel {
         }
     }
 
+    /// A preset change the user pressed for, as opposed to the rotation's.
+    fn step(&self, command: Command) {
+        self.stepped.set(true);
+        self.send(command);
+    }
+
     /// The library goes in by value, a snapshot rather than a lock on the
     /// render loop. A rescan sends a new one with `Command::SetLibrary`.
     fn start(&mut self, size: (u32, u32), cx: &mut Context<Self>) {
@@ -977,12 +1004,18 @@ impl MilkdropPanel {
                     self.note_preset(&path);
                     self.asked = None;
                     self.failed = None;
-                    // A preset that runs here has earned another thumbnail attempt.
+                    // A preset that runs here has earned another thumbnail
+                    // attempt, and this load's notes stand in for the last's.
                     thumbnails().loaded(&path);
                     if self.config.show_preset_name {
                         self.banner = Some((preset_label(&path), Instant::now()));
                     }
+
+                    let picked = self.picked.take_if(|picked| *picked == path).is_some();
+                    let own = self.stepped.take() || picked;
+                    self.noting = own.then(|| (path, Instant::now() + NOTE_HOLD));
                 }
+                Event::PresetNote { path, kind, detail } => noted(&path, kind, detail),
                 Event::PresetFailed { path, message } => {
                     log::warn!("milkdrop preset {} failed: {message}", path.display());
 
@@ -1000,6 +1033,7 @@ impl MilkdropPanel {
                     // A pick keeps its reason up long enough to read. The
                     // rotation passing a broken file gets the banner's blink.
                     let asked = self.asked.take_if(|asked| *asked == path).is_some();
+                    self.picked.take_if(|picked| *picked == path);
                     let hold = if asked { FAILED_HOLD } else { BANNER_HOLD };
                     self.notice = Some((
                         rox_i18n::t!("milkdrop-preset-failed", name = preset_label(&path)),
@@ -1061,6 +1095,7 @@ impl MilkdropPanel {
     pub fn load_preset(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.note_preset(&path);
         self.asked = Some(path.clone());
+        self.picked = Some(path.clone());
         self.send(Command::LoadPreset { path, smooth: true });
         cx.notify();
     }
@@ -1079,11 +1114,11 @@ impl MilkdropPanel {
 
     /// A hard cut, the same command the context menu's Random sends.
     pub fn next_preset(&self) {
-        self.send(Command::NextPreset { smooth: false });
+        self.step(Command::NextPreset { smooth: false });
     }
 
     pub fn previous_preset(&self) {
-        self.send(Command::PreviousPreset { smooth: false });
+        self.step(Command::PreviousPreset { smooth: false });
     }
 
     /// As projectM drew it, before the tint, the grade, and the flips.
@@ -1126,12 +1161,13 @@ impl MilkdropPanel {
         }
     }
 
-    fn remove_root(&mut self, index: usize, cx: &mut Context<Self>) {
-        let mut roots = core_settings::milkdrop_roots();
-        if index < roots.len() {
-            roots.remove(index);
-            core_settings::set_milkdrop_roots(roots);
-            cx.notify();
+    /// Where the panel's walk stands, for the picker and the folder list.
+    fn scan(&self) -> Scan {
+        Scan {
+            generation: self.scan_gen,
+            pending: self.library.is_none(),
+            skipped: self.library().skipped().to_vec(),
+            folders: self.library().counted_roots(),
         }
     }
 }
@@ -1139,18 +1175,33 @@ impl MilkdropPanel {
 /// One for the app: one tiny engine is plenty, and two would race for
 /// the same files.
 pub fn thumbnails() -> Arc<dyn Thumbnails> {
+    thumb_service().clone()
+}
+
+fn thumb_service() -> &'static Arc<ThumbService> {
     static THUMBS: std::sync::OnceLock<Arc<ThumbService>> = std::sync::OnceLock::new();
-    THUMBS
-        .get_or_init(|| {
-            let dir = core_settings::milkdrop_dir();
-            let textures = dir.join("textures");
-            let textures = textures.is_dir().then_some(textures);
-            Arc::new(ThumbService(rox_milkdrop::thumbs::Thumbnailer::new(
-                dir.join("thumbs"),
-                textures,
-            )))
-        })
-        .clone()
+    THUMBS.get_or_init(|| {
+        let dir = core_settings::milkdrop_dir();
+        let textures = dir.join("textures");
+        let textures = textures.is_dir().then_some(textures);
+        Arc::new(ThumbService(rox_milkdrop::thumbs::Thumbnailer::new(
+            dir.join("thumbs"),
+            textures,
+        )))
+    })
+}
+
+/// A panel's or the backdrop's engine put a preset up without something.
+/// Kept for the run beside the thumbnails, where the picker marks the tile.
+/// The load that follows clears it through [`Thumbnails::loaded`], so a
+/// texture dropped in since is gone from the tile on the next load.
+pub fn noted(preset: &Path, kind: NoteKind, detail: String) {
+    thumb_service().0.noted(preset, kind, detail);
+}
+
+/// What a preset ran without the last time an engine loaded it this run.
+pub fn notes(preset: &Path) -> Vec<PresetNote> {
+    thumb_service().notes(preset)
 }
 
 struct ThumbService(rox_milkdrop::thumbs::Thumbnailer);
@@ -1162,6 +1213,20 @@ impl Thumbnails for ThumbService {
             rox_milkdrop::thumbs::Thumb::Pending => Thumb::Pending,
             rox_milkdrop::thumbs::Thumb::Failed(message) => Thumb::Failed(message),
         }
+    }
+
+    fn notes(&self, preset: &Path) -> Vec<PresetNote> {
+        self.0
+            .notes(preset)
+            .into_iter()
+            .map(|(kind, detail)| match kind {
+                NoteKind::WarpShader => PresetNote::WarpShader(detail),
+
+                NoteKind::CompositeShader => PresetNote::CompositeShader(detail),
+
+                NoteKind::Texture(name) => PresetNote::Texture(name),
+            })
+            .collect()
     }
 
     fn want(&self, presets: Vec<PathBuf>) {
@@ -1201,16 +1266,10 @@ impl PresetHost for PanelHost {
     }
 
     fn scan(&self, cx: &App) -> Scan {
-        let Some(panel) = self.0.upgrade() else {
-            return Scan::default();
-        };
-        let panel = panel.read(cx);
-
-        Scan {
-            generation: panel.scan_gen,
-            pending: panel.library.is_none(),
-            skipped: panel.library().skipped().to_vec(),
-        }
+        self.0
+            .upgrade()
+            .map(|panel| panel.read(cx).scan())
+            .unwrap_or_default()
     }
 
     fn current(&self, cx: &App) -> Option<PathBuf> {
@@ -1227,7 +1286,7 @@ impl PresetHost for PanelHost {
 
     fn random(&self, cx: &mut App) {
         if let Some(panel) = self.0.upgrade() {
-            panel.read(cx).send(Command::NextPreset { smooth: false });
+            panel.read(cx).step(Command::NextPreset { smooth: false });
         }
     }
 
@@ -1490,74 +1549,20 @@ impl MilkdropPanel {
         // [`RootsStamp`].
         self.rescan_if_stale(cx);
 
-        let roots = core_settings::milkdrop_roots();
-        let mut roots_body = div().flex().flex_col().gap(tokens::SPACE_SM);
-        for (index, root) in roots.iter().enumerate() {
-            roots_body = roots_body.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap(tokens::SPACE_MD)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .text_xs()
-                            .child(root.to_string_lossy().into_owned()),
-                    )
-                    .child(crate::settings::ui::small_button(
-                        rox_i18n::t!("milkdrop-remove-root"),
-                        icons::CLOSE,
-                        false,
-                        cx.listener(move |this, _, _, cx| this.remove_root(index, cx)),
-                    )),
-            );
-        }
-        roots_body = roots_body.child(crate::settings::ui::small_button(
-            rox_i18n::t!("milkdrop-add-root"),
-            icons::FOLDER_PLUS,
-            false,
-            cx.listener(|_, _, window, cx| add_preset_folder(window, cx)),
-        ));
-
-        let folder = rox_core::settings::milkdrop_dir();
-        let home = div()
-            .flex()
-            .flex_col()
-            .gap(tokens::SPACE_SM)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .text_xs()
-                            .child(folder.join("presets").to_string_lossy().into_owned()),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(palette::text_muted())
-                            .child(rox_i18n::t!("milkdrop-packs-hint")),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .child(crate::settings::ui::small_button(
-                        rox_i18n::t!("milkdrop-open-folder"),
-                        icons::FOLDER,
-                        false,
-                        |_, _, cx| Self::open_presets_folder(cx),
-                    )),
-            );
+        // The app-wide list, the same one the Appearance page draws for the
+        // backdrop.
+        let folders = preset_folders(
+            &self.scan(),
+            |this: &mut Self, cx| this.rescan_presets(cx),
+            cx,
+        );
+        let packs = div()
+            .text_xs()
+            .text_color(palette::text_muted())
+            .child(rox_i18n::t!("milkdrop-packs-hint"));
 
         let total = self.library().presets().len();
         let scanned = self.library.is_some();
-        let skipped = self.skipped();
         let favorites: HashSet<PathBuf> = core_settings::milkdrop_favorites().into_iter().collect();
         let locked = self.config.locked;
 
@@ -1655,14 +1660,6 @@ impl MilkdropPanel {
             cx,
         );
 
-        let rescan = crate::settings::ui::small_button(
-            rox_i18n::t!("milkdrop-rescan"),
-            icons::REFRESH_CW,
-            false,
-            cx.listener(|this, _, _, cx| this.rescan_presets(cx)),
-        )
-        .into_any_element();
-
         PageBody::new()
             .section(Section::new(
                 q,
@@ -1670,19 +1667,15 @@ impl MilkdropPanel {
                 rox_i18n::t!("milkdrop-roots"),
                 None,
                 |rows| {
-                    rows.custom(&["folder", "path", "library"], || {
-                        roots_body.into_any_element()
-                    })
-                },
-            ))
-            .section(Section::new(
-                q,
-                icons::FOLDER,
-                rox_i18n::t!("milkdrop-folder"),
-                None,
-                |rows| {
-                    rows.custom(&["folder", "default", "location"], || {
-                        home.into_any_element()
+                    rows.custom(
+                        &[
+                            "folder", "path", "library", "add", "remove", "rescan", "skipped",
+                            "files", "milk2", "zip",
+                        ],
+                        || folders.into_any_element(),
+                    )
+                    .custom(&["folder", "packs", "download"], || {
+                        packs.into_any_element()
                     })
                 },
             ))
@@ -1690,7 +1683,7 @@ impl MilkdropPanel {
                 q,
                 icons::GALLERY,
                 rox_i18n::t!("milkdrop-presets"),
-                Some(rescan),
+                None,
                 |rows| {
                     // Until the first walk is back, an empty list isn't an answer.
                     if !scanned {
@@ -1704,7 +1697,7 @@ impl MilkdropPanel {
                     }
                     if total == 0 {
                         return rows.custom(&["empty", "none"], || {
-                            self.empty_presets(skipped).into_any_element()
+                            self.empty_presets().into_any_element()
                         });
                     }
 
@@ -1746,37 +1739,12 @@ impl MilkdropPanel {
                                 .into_any_element()
                         })
                     })
-                    .when(!skipped.is_empty(), |rows| {
-                        rows.custom(&["skipped", "files", "milk2", "zip"], || {
-                            Self::skipped_note(skipped).into_any_element()
-                        })
-                    })
                 },
             ))
     }
 
-    /// What the last walk passed over, and what to do about an archive.
-    fn skipped(&self) -> Vec<SharedString> {
-        let skipped = self.library().skipped();
-        let mut lines: Vec<SharedString> = skipped_line(skipped).into_iter().collect();
-        if skipped_archive(skipped) {
-            lines.push(rox_i18n::t!("milkdrop-skipped-archive"));
-        }
-        lines
-    }
-
-    fn skipped_note(lines: Vec<SharedString>) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .text_xs()
-            .text_color(palette::text_muted())
-            .children(lines)
-    }
-
-    /// The Rescan button sits in the section header above this.
-    fn empty_presets(&self, skipped: Vec<SharedString>) -> Div {
+    /// Rescan and what the walk passed over are with the folders above this.
+    fn empty_presets(&self) -> Div {
         let mut packs = div().flex().flex_col().gap(px(2.));
         for (name, url) in PACKS {
             packs = packs.child(
@@ -1801,9 +1769,6 @@ impl MilkdropPanel {
                     .child(rox_i18n::t!("milkdrop-empty.description")),
             )
             .child(packs)
-            .when(!skipped.is_empty(), |empty| {
-                empty.child(Self::skipped_note(skipped))
-            })
             .child(
                 div()
                     .flex()
@@ -2165,7 +2130,7 @@ impl Panel for MilkdropPanel {
                     .icon(Icon::default().path(icons::SKIP_FORWARD))
                     .on_click(move |_, _, cx| {
                         if let Some(panel) = next.upgrade() {
-                            panel.read(cx).send(Command::NextPreset { smooth: true });
+                            panel.read(cx).step(Command::NextPreset { smooth: true });
                         }
                     }),
             )
@@ -2176,7 +2141,7 @@ impl Panel for MilkdropPanel {
                         if let Some(panel) = previous.upgrade() {
                             panel
                                 .read(cx)
-                                .send(Command::PreviousPreset { smooth: true });
+                                .step(Command::PreviousPreset { smooth: true });
                         }
                     }),
             )
@@ -2185,7 +2150,7 @@ impl Panel for MilkdropPanel {
                     .icon(Icon::default().path(icons::SHUFFLE))
                     .on_click(move |_, _, cx| {
                         if let Some(panel) = random.upgrade() {
-                            panel.read(cx).send(Command::NextPreset { smooth: false });
+                            panel.read(cx).step(Command::NextPreset { smooth: false });
                         }
                     }),
             )
@@ -2370,10 +2335,19 @@ impl MilkdropPanel {
             flip_vertical: self.config.flip_vertical,
         };
 
+        // What the user's own pick runs without, under its name for a while.
+        let noted: Vec<SharedString> = self
+            .noting
+            .as_ref()
+            .filter(|(path, until)| Instant::now() < *until && self.current.as_ref() == Some(path))
+            .map(|(path, _)| note_lines(&notes(path)))
+            .unwrap_or_default();
         let banner = self
             .banner
             .as_ref()
-            .filter(|(_, at)| self.config.name_always || at.elapsed() < BANNER_HOLD)
+            .filter(|(_, at)| {
+                self.config.name_always || at.elapsed() < BANNER_HOLD || !noted.is_empty()
+            })
             .map(|(text, _)| text.clone());
         let notice = self
             .notice
@@ -2446,7 +2420,20 @@ impl MilkdropPanel {
                     // once, at the deferred-draw boundary, after every ordinary primitive,
                     // so anything painted in tree order sits under the opaque frame. Blade
                     // runs regions in paint order.
-                    .children(banner.map(|text| deferred(Self::pill().child(text))))
+                    .children(banner.map(|text| {
+                        let pill = Self::pill().child(text);
+                        if noted.is_empty() {
+                            return deferred(pill);
+                        }
+
+                        deferred(
+                            pill.max_w(px(420.)).flex().flex_col().children(
+                                noted.into_iter().map(|line| {
+                                    div().text_color(palette::text_muted()).child(line)
+                                }),
+                            ),
+                        )
+                    }))
                     .children(notice.map(|(headline, reason)| {
                         deferred(
                             Self::pill()
@@ -2531,17 +2518,17 @@ impl MilkdropPanel {
             .child(icon_button(
                 icons::SKIP_BACK,
                 false,
-                cx.listener(|this, _, _, _| this.send(Command::PreviousPreset { smooth: true })),
+                cx.listener(|this, _, _, _| this.step(Command::PreviousPreset { smooth: true })),
             ))
             .child(icon_button(
                 icons::SKIP_FORWARD,
                 false,
-                cx.listener(|this, _, _, _| this.send(Command::NextPreset { smooth: true })),
+                cx.listener(|this, _, _, _| this.step(Command::NextPreset { smooth: true })),
             ))
             .child(icon_button(
                 icons::SHUFFLE,
                 false,
-                cx.listener(|this, _, _, _| this.send(Command::NextPreset { smooth: false })),
+                cx.listener(|this, _, _, _| this.step(Command::NextPreset { smooth: false })),
             ))
             .child(
                 icon_button(

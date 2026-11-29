@@ -527,7 +527,29 @@ pub(crate) fn scan() -> Scan {
         generation: visual.scan_gen,
         pending: visual.library.is_none(),
         skipped: library(visual).skipped().to_vec(),
+        folders: library(visual).counted_roots(),
     }
+}
+
+/// [`scan`] for the Appearance page's folder list, which shows with the
+/// backdrop switched off too. Nothing else walks for a backdrop that isn't
+/// painting, so this asks: once for the first walk, and again when the
+/// folders were edited since the one it holds.
+pub(crate) fn folders_scan(cx: &mut App) -> Scan {
+    {
+        let mut guard = visual();
+        let visual = guard.as_mut().expect("initialised on first lock");
+
+        let edited = visual
+            .library
+            .as_ref()
+            .is_some_and(|held| held.roots() != settings::milkdrop_scan_roots().as_slice());
+        if (visual.library.is_none() || edited) && !visual.scanning {
+            request_scan(visual, cx);
+        }
+    }
+
+    scan()
 }
 
 /// The last picked preset that didn't load and why, for the Appearance page.
@@ -1062,6 +1084,12 @@ fn drain(visual: &mut Visual, engine: &Engine, config: &BackdropVisualConfig, cx
                     visual.failed = None;
                 }
                 visual.current = Some(path);
+                wake(cx);
+            }
+            // Kept for the picker's tile and its header. A preset that runs
+            // gets no toast and no banner.
+            Event::PresetNote { path, kind, detail } => {
+                rox_panels::milkdrop::noted(&path, kind, detail);
                 wake(cx);
             }
             Event::PresetFailed { path, message } => {

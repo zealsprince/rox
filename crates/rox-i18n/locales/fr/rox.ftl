@@ -4321,7 +4321,15 @@ milkdrop-tuning = Réglages
 milkdrop-roots = Dossiers de préréglages
 milkdrop-add-root = Ajouter un dossier
 milkdrop-remove-root = Retirer
-milkdrop-folder = Où rox cherche
+milkdrop-roots-note = Tous les panneaux Milkdrop et le fond lisent les préréglages dans ces dossiers. En retirer un l'enlève de cette liste et laisse ses fichiers sur le disque.
+milkdrop-root-builtin = Dossier de rox
+milkdrop-root-count = { $count ->
+    [one] { $count } préréglage
+   *[other] { $count } préréglages
+}
+milkdrop-root-missing = Dossier introuvable
+milkdrop-open-root = Ouvrir
+milkdrop-manage-folders = Gérer les dossiers...
 milkdrop-filter-presets = Filtrer les préréglages
 milkdrop-preset-count = { $count } préréglages sur { $total }
 milkdrop-locked = Verrouiller le préréglage
@@ -4412,6 +4420,14 @@ milkdrop-scanning = Recherche de presets...
 milkdrop-preset-failed = { $name } ne s'est pas chargé
 milkdrop-preset-missing = Le fichier n'est plus dans son dossier.
 milkdrop-empty-panel = Pas encore de presets. Clique pour en ajouter.
+milkdrop-note-warp = Son shader de warp n'a pas compilé, il tourne donc sans.
+milkdrop-note-composite = Son shader composite n'a pas compilé, il tourne donc avec un shader basique.
+milkdrop-note-texture = { $count ->
+    [one] Il utilise une texture nommée { $names } qui n'est pas dans ton dossier de textures.
+   *[other] Il utilise des textures nommées { $names } qui ne sont pas dans ton dossier de textures.
+}
+milkdrop-note-texture-where = rox cherche dans { $folder } et dans tout dossier nommé textures à l'intérieur de tes dossiers de préréglages un fichier .jpg, .png, .bmp, .tga ou .dds portant ce nom.
+milkdrop-open-textures = Ouvrir le dossier des textures
 
 ## Source browser
 

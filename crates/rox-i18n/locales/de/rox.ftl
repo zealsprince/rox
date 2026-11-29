@@ -4229,7 +4229,15 @@ milkdrop-tuning = Feinabstimmung
 milkdrop-roots = Preset-Ordner
 milkdrop-add-root = Ordner hinzufügen
 milkdrop-remove-root = Entfernen
-milkdrop-folder = Wo rox sucht
+milkdrop-roots-note = Jedes Milkdrop-Panel und der Hintergrund lesen Presets aus diesen Ordnern. Entfernen nimmt einen Ordner aus dieser Liste, seine Dateien bleiben auf der Festplatte.
+milkdrop-root-builtin = Eigener Ordner von rox
+milkdrop-root-count = { $count ->
+    [one] { $count } Preset
+   *[other] { $count } Presets
+}
+milkdrop-root-missing = Ordner nicht gefunden
+milkdrop-open-root = Öffnen
+milkdrop-manage-folders = Ordner verwalten...
 milkdrop-filter-presets = Presets filtern
 milkdrop-preset-count = { $count } von { $total } Presets
 milkdrop-locked = Preset sperren
@@ -4320,6 +4328,14 @@ milkdrop-scanning = Suche nach Presets...
 milkdrop-preset-failed = { $name } wurde nicht geladen
 milkdrop-preset-missing = Die Datei liegt nicht mehr in ihrem Ordner.
 milkdrop-empty-panel = Noch keine Presets. Klick hier, um welche hinzuzufügen.
+milkdrop-note-warp = Sein Warp-Shader ließ sich nicht kompilieren, deshalb läuft es ohne ihn.
+milkdrop-note-composite = Sein Composite-Shader ließ sich nicht kompilieren, deshalb läuft es mit einem einfachen.
+milkdrop-note-texture = { $count ->
+    [one] Es nutzt eine Textur namens { $names }, die nicht in deinem Texturordner liegt.
+   *[other] Es nutzt Texturen namens { $names }, die nicht in deinem Texturordner liegen.
+}
+milkdrop-note-texture-where = rox sucht in { $folder } und in jedem Ordner namens textures in deinen Preset-Ordnern nach einer .jpg-, .png-, .bmp-, .tga- oder .dds-Datei mit diesem Namen.
+milkdrop-open-textures = Texturordner öffnen
 
 ## Source browser
 

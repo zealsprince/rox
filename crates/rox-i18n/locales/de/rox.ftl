@@ -1016,6 +1016,7 @@ settings-audio-transport = Transport
 ## Settings: integrations
 settings-integrations-discord-enable = Rich Presence aktivieren
     .description = rox-Aktivität auf Discord zeigen, während Musik läuft
+settings-integrations-discord-art-intro = Discord kann keine Bilder von diesem Computer zeigen, deshalb wird das Cover der Karte online anhand der Tags gesucht, über die Dienste unter Anbieter, Cover. Es kann vom Bild in rox abweichen. Ohne passenden Treffer, oder wenn alle Dienste aus sind, zeigt die Karte das rox-Symbol
 settings-integrations-discord-first-line = Erste Zeile
     .description = Die erste Zeile der Karte, unter rox, und was die Mitgliederliste standardmäßig wiederholt
 settings-integrations-discord-hover-line = Cover-Tooltip

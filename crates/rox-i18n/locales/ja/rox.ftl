@@ -1011,6 +1011,7 @@ settings-audio-transport = 再生操作
 ## Settings: integrations
 settings-integrations-discord-enable = リッチプレゼンスを有効にする
     .description = 再生中に rox の状況を Discord に表示する
+settings-integrations-discord-art-intro = Discord はこのコンピューター上の画像を表示できないため、カードのカバーは曲のタグをもとに、プロバイダー、カバーアートのサービスでオンライン検索する。rox で見えるアートと違うことがある。近い候補が無いか、すべてのサービスがオフなら、カードは rox のアイコンになる
 settings-integrations-discord-first-line = 1 行目
     .description = カードの rox の下に来る 1 行目で、既定ではメンバーリストがこれを繰り返す
 settings-integrations-discord-hover-line = アートワークのツールチップ

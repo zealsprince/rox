@@ -1041,6 +1041,7 @@ settings-audio-transport = Transport
 ## Settings: integrations
 settings-integrations-discord-enable = Activer la présence enrichie
     .description = Afficher l'activité de rox sur Discord pendant la lecture
+settings-integrations-discord-art-intro = Discord ne peut pas afficher d'images de cet ordinateur : la pochette de la carte est donc cherchée en ligne d'après les tags du morceau, via les services de Fournisseurs, Pochettes. Elle peut différer de celle de rox. Sans correspondance proche, ou avec tous les services coupés, la carte affiche l'icône de rox
 settings-integrations-discord-first-line = Première ligne
     .description = La première ligne de la carte, sous rox, et ce que la liste des membres répète par défaut
 settings-integrations-discord-hover-line = Infobulle de la pochette

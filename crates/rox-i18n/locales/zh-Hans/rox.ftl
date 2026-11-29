@@ -1011,6 +1011,7 @@ settings-audio-transport = 播放控制
 ## Settings: integrations
 settings-integrations-discord-enable = 启用 Rich Presence
     .description = 播放音乐时在 Discord 上显示 rox 的活动
+settings-integrations-discord-art-intro = Discord 不能显示这台电脑上的图片，所以卡片的封面会按曲目标签在线查找，用的是 数据源 > 封面 里的服务。它可能和 rox 里的图不一样。没有足够接近的结果，或所有服务都关着时，卡片显示 rox 图标
 settings-integrations-discord-first-line = 第一行
     .description = 卡片上 rox 下面的第一行，默认也是成员列表重复的那一行
 settings-integrations-discord-hover-line = 封面提示

@@ -1026,6 +1026,7 @@ settings-audio-transport = Trasporto
 ## Settings: integrations
 settings-integrations-discord-enable = Attiva Rich Presence
     .description = Mostra l'attività di rox su Discord quando la musica suona
+settings-integrations-discord-art-intro = Discord non può mostrare immagini da questo computer, quindi la copertina della scheda viene cercata online dai tag del brano, tramite i servizi in Provider, Copertine. Può essere diversa da quella in rox. Senza una corrispondenza vicina, o con tutti i servizi spenti, la scheda mostra l'icona di rox
 settings-integrations-discord-first-line = Prima riga
     .description = La prima riga della scheda, sotto rox, e ciò che l'elenco dei membri ripete per impostazione predefinita
 settings-integrations-discord-hover-line = Tooltip della copertina

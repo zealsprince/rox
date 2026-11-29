@@ -1033,6 +1033,7 @@ settings-audio-transport = Керування
 ## Settings: integrations
 settings-integrations-discord-enable = Увімкнути Rich Presence
     .description = Показувати активність rox у Discord, коли грає музика
+settings-integrations-discord-art-intro = Discord не може показувати зображення з цього комп'ютера, тому обкладинку картки шукають у мережі за тегами треку, через сервіси в розділі Постачальники, Обкладинки. Вона може відрізнятися від обкладинки в rox. Якщо близького збігу немає або всі сервіси вимкнено, картка показує значок rox
 settings-integrations-discord-first-line = Перший рядок
     .description = Перший рядок картки, під rox, і те, що список учасників повторює за замовчуванням
 settings-integrations-discord-hover-line = Підказка обкладинки

@@ -1059,6 +1059,7 @@ settings-audio-transport = Transport
 
 settings-integrations-discord-enable = Enable Rich Presence
     .description = Show rox activity on Discord when playing music
+settings-integrations-discord-art-intro = Discord can't show pictures from this computer, so the card's cover is looked up online from the track's tags, through the services under Providers, Cover Art. It can differ from the art in rox. With no close match, or every service off, the card shows the rox icon
 settings-integrations-discord-first-line = First Line
     .description = The card's first line, under rox, and what the member list repeats by default
 settings-integrations-discord-hover-line = Artwork Tooltip

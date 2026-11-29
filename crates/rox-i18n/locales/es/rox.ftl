@@ -1036,6 +1036,7 @@ settings-audio-transport = Transporte
 ## Settings: integrations
 settings-integrations-discord-enable = Activar Rich Presence
     .description = Muestra la actividad de rox en Discord mientras suena la música
+settings-integrations-discord-art-intro = Discord no puede mostrar imágenes de este equipo, así que la carátula de la tarjeta se busca en línea a partir de las etiquetas de la pista, con los servicios de Proveedores, Carátulas. Puede no coincidir con la de rox. Sin una coincidencia cercana, o con todos los servicios apagados, la tarjeta muestra el icono de rox
 settings-integrations-discord-first-line = Primera línea
     .description = La primera línea de la tarjeta, debajo de rox, y lo que la lista de miembros repite por defecto
 settings-integrations-discord-hover-line = Tooltip de la portada

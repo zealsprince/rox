@@ -4390,6 +4390,18 @@ milkdrop-preset-ambient = Ембієнт
 milkdrop-preset-party = Вечірка
 milkdrop-preset-browse = Огляд
 milkdrop-preset-low-power = Економія
+milkdrop-skipped = { $count ->
+    [one] rox не може показати { $count } файл із твоїх тек із пресетами: { $kinds }
+    [few] rox не може показати { $count } файли з твоїх тек із пресетами: { $kinds }
+    [many] rox не може показати { $count } файлів із твоїх тек із пресетами: { $kinds }
+   *[other] rox не може показати { $count } файла з твоїх тек із пресетами: { $kinds }
+}
+milkdrop-skipped-archive = Розпакуй архів у теку, і пресети з нього з'являться у списку.
+milkdrop-empty-picker = rox показує пресети Milkdrop, це файли .milk. Поклади їх у теку з пресетами, окремо або у власних теках, або додай теку, де вони в тебе вже лежать. Вони з'являться у списку, коли ти повернешся до цього вікна.
+milkdrop-scanning = Шукаємо пресети...
+milkdrop-preset-failed = { $name } не завантажився
+milkdrop-preset-missing = Файлу більше немає в його теці.
+milkdrop-empty-panel = Пресетів поки немає. Натисни, щоб додати.
 
 ## Source browser
 

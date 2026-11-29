@@ -4176,6 +4176,13 @@ milkdrop-preset-ambient = 氛围
 milkdrop-preset-party = 派对
 milkdrop-preset-browse = 浏览
 milkdrop-preset-low-power = 省电
+milkdrop-skipped = 预设文件夹里有 { $count } 个文件不是 rox 能播放的预设：{ $kinds }
+milkdrop-skipped-archive = 把压缩包解压到文件夹里，里面的预设才会列出来。
+milkdrop-empty-picker = rox 播放的是 Milkdrop 预设，也就是 .milk 文件。把它们放进预设文件夹，散放或分文件夹都行，或者添加一个你已经存放预设的文件夹。回到这个窗口时它们就会列出来。
+milkdrop-scanning = 正在查找预设…
+milkdrop-preset-failed = { $name } 没能加载
+milkdrop-preset-missing = 文件已经不在原来的文件夹里。
+milkdrop-empty-panel = 还没有预设。点这里添加。
 
 ## Source browser
 

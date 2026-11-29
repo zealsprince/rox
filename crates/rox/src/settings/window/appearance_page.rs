@@ -938,6 +938,7 @@ impl SettingsWindow {
     fn backdrop_visual_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
         let config = settings::backdrop_visual();
         let error = crate::backdrop_visual::error();
+        let failed = crate::backdrop_visual::failed();
         let current = crate::backdrop_visual::current_preset();
         let has_current = current.is_some();
         let starred = current
@@ -962,6 +963,24 @@ impl SettingsWindow {
                 );
                 if !config.enabled {
                     return rows;
+                }
+                // Straight under the switch that didn't do anything.
+                if let Some(error) = error {
+                    rows = rows.custom(&["milkdrop", "visual", "error"], || {
+                        match panel::shader::unsupported(&error) {
+                            true => panel::banner(
+                                panel::Tone::Bad,
+                                panel::shader::no_pipeline_title(),
+                                vec![panel::shader::no_pipeline_note()],
+                            ),
+                            false => panel::banner(
+                                panel::Tone::Bad,
+                                rox_i18n::t!("settings-appearance-milkdrop-error-title"),
+                                vec![error.into()],
+                            ),
+                        }
+                        .into_any_element()
+                    });
                 }
                 rows = rows
                     // Works with nothing playing: the worker takes a load while
@@ -1041,9 +1060,30 @@ impl SettingsWindow {
                                         }
                                     },
                                 ))
+                                .child(small_button(
+                                    rox_i18n::t!("milkdrop-open-folder"),
+                                    icons::FOLDER,
+                                    false,
+                                    |_, _, cx| {
+                                        rox_panel_api::preset_browser::open_presets_folder(cx)
+                                    },
+                                ))
                                 .into_any_element()
                         },
                     )
+                    .when_some(failed, |rows, (path, reason)| {
+                        rows.custom(&["milkdrop", "preset", "failed", "error"], || {
+                            panel::banner(
+                                panel::Tone::Warn,
+                                rox_i18n::t!(
+                                    "milkdrop-preset-failed",
+                                    name = rox_panel_api::preset_browser::preset_label(&path)
+                                ),
+                                vec![reason.into()],
+                            )
+                            .into_any_element()
+                        })
+                    })
                     .keyed(
                         "settings-appearance-milkdrop-locked",
                         &["milkdrop", "preset", "lock", "hold", "stay"],
@@ -1083,7 +1123,7 @@ impl SettingsWindow {
                                 ),
                             ];
                             rotations.extend(
-                                crate::backdrop_visual::rotation_folders().iter().map(
+                                crate::backdrop_visual::rotation_folders(cx).iter().map(
                                     |(key, label)| {
                                         (BackdropRotation::Folder(key.clone()), label.clone())
                                     },
@@ -1243,24 +1283,7 @@ impl SettingsWindow {
                             cx,
                         ),
                     );
-                match error {
-                    Some(error) => rows.custom(&["milkdrop", "visual", "error"], || {
-                        match panel::shader::unsupported(&error) {
-                            true => panel::banner(
-                                panel::Tone::Bad,
-                                panel::shader::no_pipeline_title(),
-                                vec![panel::shader::no_pipeline_note()],
-                            ),
-                            false => panel::banner(
-                                panel::Tone::Bad,
-                                rox_i18n::t!("settings-appearance-milkdrop-error-title"),
-                                vec![error.into()],
-                            ),
-                        }
-                        .into_any_element()
-                    }),
-                    None => rows,
-                }
+                rows
             },
         )
     }

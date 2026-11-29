@@ -4427,6 +4427,16 @@ milkdrop-preset-ambient = Ambient
 milkdrop-preset-party = Party
 milkdrop-preset-browse = Browse
 milkdrop-preset-low-power = Low Power
+milkdrop-skipped = { $count ->
+    [one] { $count } file in your preset folders isn't a preset rox can play: { $kinds }
+   *[other] { $count } files in your preset folders aren't presets rox can play: { $kinds }
+}
+milkdrop-skipped-archive = Unpack an archive into the folder to list the presets inside it.
+milkdrop-empty-picker = rox plays Milkdrop presets, which are .milk files. Put them in the presets folder, loose or in folders of their own, or add a folder you already keep them in. They're listed when you come back to this window.
+milkdrop-scanning = Looking for presets...
+milkdrop-preset-failed = { $name } didn't load
+milkdrop-preset-missing = The file is no longer in its folder.
+milkdrop-empty-panel = No presets yet. Click to add some.
 
 ## Source browser
 

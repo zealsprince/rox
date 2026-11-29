@@ -4406,6 +4406,16 @@ milkdrop-preset-ambient = Ambiente
 milkdrop-preset-party = Fiesta
 milkdrop-preset-browse = Explorar
 milkdrop-preset-low-power = Bajo consumo
+milkdrop-skipped = { $count ->
+    [one] { $count } archivo de tus carpetas de presets no es un preset que rox pueda reproducir: { $kinds }
+   *[other] { $count } archivos de tus carpetas de presets no son presets que rox pueda reproducir: { $kinds }
+}
+milkdrop-skipped-archive = Descomprime un archivo comprimido en la carpeta para listar los presets que contiene.
+milkdrop-empty-picker = rox reproduce presets de Milkdrop, que son archivos .milk. Ponlos en la carpeta de presets, sueltos o en carpetas propias, o añade una carpeta donde ya los tengas. Aparecen en la lista cuando vuelves a esta ventana.
+milkdrop-scanning = Buscando presets...
+milkdrop-preset-failed = { $name } no se cargó
+milkdrop-preset-missing = El archivo ya no está en su carpeta.
+milkdrop-empty-panel = Aún no hay presets. Haz clic para añadir alguno.
 
 ## Source browser
 

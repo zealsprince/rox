@@ -4177,6 +4177,13 @@ milkdrop-preset-ambient = アンビエント
 milkdrop-preset-party = パーティー
 milkdrop-preset-browse = ブラウズ
 milkdrop-preset-low-power = 省電力
+milkdrop-skipped = プリセットのフォルダにある { $count } 件のファイルは、rox が再生できるプリセットではない: { $kinds }
+milkdrop-skipped-archive = アーカイブはフォルダに展開すると、中のプリセットが一覧に出る。
+milkdrop-empty-picker = rox が再生するのは Milkdrop のプリセット、つまり .milk ファイル。プリセットのフォルダにそのまま、またはフォルダ分けして入れるか、すでに保存してあるフォルダを追加する。このウィンドウに戻ると一覧に出る。
+milkdrop-scanning = プリセットを探しています...
+milkdrop-preset-failed = { $name } を読み込めなかった
+milkdrop-preset-missing = ファイルがフォルダからなくなっている。
+milkdrop-empty-panel = プリセットがまだない。クリックして追加する。
 
 ## Source browser
 

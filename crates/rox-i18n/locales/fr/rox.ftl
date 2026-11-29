@@ -4402,6 +4402,16 @@ milkdrop-preset-ambient = Ambiance
 milkdrop-preset-party = Fête
 milkdrop-preset-browse = Parcourir
 milkdrop-preset-low-power = Économie
+milkdrop-skipped = { $count ->
+    [one] { $count } fichier de tes dossiers de préréglages n'est pas un preset que rox peut lire : { $kinds }
+   *[other] { $count } fichiers de tes dossiers de préréglages ne sont pas des presets que rox peut lire : { $kinds }
+}
+milkdrop-skipped-archive = Décompresse une archive dans le dossier pour lister les presets qu'elle contient.
+milkdrop-empty-picker = rox lit les presets Milkdrop, qui sont des fichiers .milk. Mets-les dans le dossier des préréglages, en vrac ou dans leurs propres dossiers, ou ajoute un dossier où tu les ranges déjà. Ils sont listés quand tu reviens sur cette fenêtre.
+milkdrop-scanning = Recherche de presets...
+milkdrop-preset-failed = { $name } ne s'est pas chargé
+milkdrop-preset-missing = Le fichier n'est plus dans son dossier.
+milkdrop-empty-panel = Pas encore de presets. Clique pour en ajouter.
 
 ## Source browser
 

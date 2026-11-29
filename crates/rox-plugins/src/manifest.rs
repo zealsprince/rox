@@ -443,7 +443,7 @@ fn entry_with(
     match &manifest.entry {
         Entry::Script(script) => {
             let file = inside(dir, &script.path, "entry")?;
-            let (program, args) = interpreter(&script.interpreter, path_var, probe)
+            let (program, args) = interpreter(&script.interpreter, dir, path_var, probe)
                 .ok_or_else(|| format!("interpreter {} not found", script.interpreter))?;
 
             let mut command = Command::new(program);
@@ -586,14 +586,24 @@ pub fn program_found(program: &str, plugin_dir: &Path) -> bool {
     find_program(program, Some(plugin_dir)).is_some()
 }
 
-fn interpreter(name: &str, path_var: &OsStr, probe: Probe) -> Option<(PathBuf, Vec<&'static str>)> {
+fn interpreter(
+    name: &str,
+    dir: &Path,
+    path_var: &OsStr,
+    probe: Probe,
+) -> Option<(PathBuf, Vec<&'static str>)> {
     // Only the python3 aliases have known impostors (the Store stub, Python
     // 2); anything else is taken as found.
     let checked = name == "python3";
 
     aliases(name).into_iter().find_map(|(program, args)| {
         let found = on_path(program, path_var)?;
-        let usable = !checked || probe(&found, args);
+
+        // A probe runs the candidate, and resolving happens on every scan,
+        // before anyone has approved the package. One the package ships in
+        // its own folder is taken as found and never run here.
+        let own = found.starts_with(dir);
+        let usable = !checked || own || probe(&found, args);
 
         usable.then(|| (found, args.to_vec()))
     })
@@ -1126,9 +1136,39 @@ mod tests {
     }
 
     #[test]
+    fn a_candidate_the_package_ships_is_never_run_to_probe_it() {
+        let scratch = Scratch::new("own-probe");
+        scratch.file("tones.py");
+        let bin = scratch.0.join("bin");
+        let python3 = scratch.file("bin/python3");
+        let manifest = parse(&script_manifest("")).unwrap();
+
+        // Resolving runs on every scan, before the package is approved.
+        let asked = std::cell::Cell::new(false);
+        let probe = |_: &Path, _: &[&str]| {
+            asked.set(true);
+            false
+        };
+
+        let command = entry_with(
+            &manifest,
+            &scratch.0,
+            "linux-x86_64",
+            bin.as_os_str(),
+            &probe,
+        )
+        .unwrap();
+        assert_eq!(command.get_program(), python3.as_os_str());
+        assert!(!asked.get());
+    }
+
+    #[test]
     fn a_candidate_the_probe_rejects_is_skipped() {
         let scratch = Scratch::new("probe");
-        scratch.file("tones.py");
+        // The package sits beside the folder the candidates are in: one
+        // it shipped itself would never be probed.
+        let package = scratch.0.join("package");
+        scratch.file("package/tones.py");
         let bin = scratch.0.join("bin");
         let python3 = scratch.file("bin/python3");
         let python = scratch.file("bin/python");
@@ -1142,7 +1182,7 @@ mod tests {
 
         let command = entry_with(
             &manifest,
-            &scratch.0,
+            &package,
             "linux-x86_64",
             bin.as_os_str(),
             &not_python3,
@@ -1152,14 +1192,8 @@ mod tests {
         assert_eq!(*asked.borrow(), [python3.clone(), python.clone()]);
 
         let none = |_: &Path, _: &[&str]| false;
-        let err = entry_with(
-            &manifest,
-            &scratch.0,
-            "linux-x86_64",
-            bin.as_os_str(),
-            &none,
-        )
-        .unwrap_err();
+        let err =
+            entry_with(&manifest, &package, "linux-x86_64", bin.as_os_str(), &none).unwrap_err();
         assert_eq!(err, "interpreter python3 not found");
     }
 
@@ -1252,7 +1286,8 @@ mod tests {
         );
 
         // Through the cached probe: python3 here is Python 2, so python wins.
-        scratch.file("tones.py");
+        let package = scratch.0.join("package");
+        scratch.file("package/tones.py");
         let bin = scratch.0.join("bin");
         script(&scratch, "bin/python3", "echo 'Python 2.7.18' >&2");
         let python = script(&scratch, "bin/python", "echo 'Python 3.12.1'");
@@ -1260,7 +1295,7 @@ mod tests {
 
         let command = entry_with(
             &manifest,
-            &scratch.0,
+            &package,
             "linux-x86_64",
             bin.as_os_str(),
             &probed,

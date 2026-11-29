@@ -1,0 +1,32 @@
+`zoom` on Windows restores a maximized window.
+
+gpui 0.2.2's Windows `zoom` only ever sent SW_MAXIMIZE, where macOS,
+Wayland and X11 toggle. A window maximized through `zoom_window` (the
+window controls panel, the fallback titlebar) had no way back through the
+same button, and an app that needs a maximized window restored before it
+resizes it had no call to make.
+
+It sends SW_RESTORE when the window is already zoomed. The branch for a
+window that isn't visible yet is unchanged.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/platform/windows/window.rs
++++ b/src/platform/windows/window.rs
+@@ -939,7 +939,15 @@
+     fn zoom(&self) {
+         unsafe {
+             if IsWindowVisible(self.0.hwnd).as_bool() {
+-                ShowWindowAsync(self.0.hwnd, SW_MAXIMIZE).ok().log_err();
++                // rox patch: a toggle, as it is on macOS, Wayland and X11.
++                // gpui 0.2.2 only ever maximized here, so a window maximized
++                // from the app's own button had no way back through it.
++                let show = if IsZoomed(self.0.hwnd).as_bool() {
++                    SW_RESTORE
++                } else {
++                    SW_MAXIMIZE
++                };
++                ShowWindowAsync(self.0.hwnd, show).ok().log_err();
+             } else if let Some(status) = self.0.state.borrow_mut().initial_placement.as_mut() {
+                 status.state = WindowOpenState::Maximized;
+             }

@@ -1,0 +1,43 @@
+A resize from the app updates the size an un-maximize restores to.
+
+`window_bounds` on Wayland is what `window_bounds()` reports for a
+maximized window and the size the configure path puts back when the
+compositor un-maximizes it. Only a configure wrote it. A resize the app
+asked for (a layout preset's size, the mini toggle) left it at the size
+from before, so maximizing and restoring after one landed on that older
+size, and a layout saved while maximized recorded it.
+
+The deferred half of `resize` now records the new size itself while the
+window is neither maximized nor fullscreen, the same value a configure
+would have written. It goes there and not ahead of the spawn because a
+configure can arrive between the two (labwc sends one when the decoration
+mode changes in the same turn) and would write the old size back.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/platform/linux/wayland/window.rs
++++ b/src/platform/linux/wayland/window.rs
+@@ -900,7 +900,22 @@
+         state
+             .globals
+             .executor
+-            .spawn(async move { state_ptr.resize(size) })
++            .spawn(async move {
++                // rox patch: `window_bounds` is the size an un-maximize goes
++                // back to, and only a configure wrote it. After a resize from
++                // the app, a maximize and restore landed on the size from
++                // before that resize. Written here, where the size lands, so
++                // a configure that races the request doesn't put the old one
++                // back.
++                {
++                    let mut state = state_ptr.state.borrow_mut();
++                    if !state.maximized && !state.fullscreen {
++                        state.window_bounds.size = size;
++                    }
++                }
++
++                state_ptr.resize(size)
++            })
+             .detach();
+     }
+ 

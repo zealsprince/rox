@@ -5770,36 +5770,59 @@ impl Workspace {
         #[cfg(target_os = "macos")]
         if window.is_fullscreen() {
             window.toggle_fullscreen();
-            let name = name.clone();
-            cx.spawn_in(window, async move |this, cx| {
-                // gpui exposes no did-exit hook, so poll: the style mask
-                // cleared and the frame stable across two ticks means the
-                // animation is done. The cap keeps a stuck transition from
-                // swallowing the toggle.
-                let mut last = None;
-                for _ in 0..40 {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(50))
-                        .await;
-                    let Ok(state) = this
-                        .update_in(cx, |_, window, _| (window.is_fullscreen(), window.bounds()))
-                    else {
-                        return;
-                    };
-                    match state {
-                        (false, bounds) if last == Some(bounds) => break,
-                        (_, bounds) => last = Some(bounds),
-                    }
-                }
-                this.update_in(cx, |this, window, cx| {
-                    this.enter_mini_side(&name, window, cx)
-                })
-                .ok();
-            })
-            .detach();
+            self.enter_mini_side_once(name, Window::is_fullscreen, window, cx);
             return;
         }
+
+        // Windows and Wayland keep a window maximized through a resize: the
+        // mini player came up pinned to the screen corner, still maximized,
+        // and the sizes saved for the two layouts got crossed. Restore
+        // first. macOS has no such state: a window there counts as maximized
+        // only while its frame fills the screen.
+        #[cfg(not(target_os = "macos"))]
+        if window.is_maximized() {
+            window.zoom_window();
+            self.enter_mini_side_once(name, Window::is_maximized, window, cx);
+            return;
+        }
+
         self.enter_mini_side(&name, window, cx);
+    }
+
+    /// [`Self::enter_mini_side`] once the window has left the state `held`
+    /// reports. gpui exposes no did-exit hook, so poll: the state cleared
+    /// and the frame stable across two ticks means the transition is done.
+    /// The cap keeps a stuck transition from swallowing the toggle.
+    fn enter_mini_side_once(
+        &mut self,
+        name: String,
+        held: fn(&Window) -> bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            let mut last = None;
+            for _ in 0..40 {
+                cx.background_executor()
+                    .timer(Duration::from_millis(50))
+                    .await;
+                let Ok(state) = this.update_in(cx, |_, window, _| (held(window), window.bounds()))
+                else {
+                    return;
+                };
+
+                match state {
+                    (false, bounds) if last == Some(bounds) => break,
+                    (_, bounds) => last = Some(bounds),
+                }
+            }
+
+            this.update_in(cx, |this, window, cx| {
+                this.enter_mini_side(&name, window, cx)
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Swap to one side of the mini toggle, carrying the window placement

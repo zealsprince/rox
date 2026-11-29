@@ -153,8 +153,7 @@ struct Visual {
     pending: Option<(u32, u32)>,
     parked: bool,
     error: Option<String>,
-    /// Rescanned when the scan folders change. There's no Rescan button, so new
-    /// packs in a folder already walked appear on the next launch.
+    /// Rescanned when the scan folders change and when the picker asks.
     library: Option<PresetLibrary>,
     playing: HashMap<gpui::EntityId, bool>,
     current: Option<PathBuf>,
@@ -412,6 +411,32 @@ pub(crate) fn presets() -> Vec<PathBuf> {
     library(visual).presets().to_vec()
 }
 
+/// Walks the folders again for the picker. The worker took its library by
+/// value, so a changed scan goes out to it or it keeps rotating the old one.
+pub(crate) fn rescan() {
+    let mut guard = visual();
+    let visual = guard.as_mut().expect("initialised on first lock");
+    if !adopt(visual, scan_library()) {
+        return;
+    }
+
+    let rotation = rotation(visual, &settings::backdrop_visual());
+    if let (Some(engine), Some(library)) = (visual.engine.as_ref(), visual.library.clone()) {
+        engine.send(Command::SetLibrary { library, rotation });
+    }
+}
+
+/// Takes a fresh scan in place of the held one, along with the folder lists
+/// built from it. False when the scan matches what's held.
+fn adopt(visual: &mut Visual, scanned: PresetLibrary) -> bool {
+    if visual.library.as_ref() == Some(&scanned) {
+        return false;
+    }
+
+    set_library(visual, scanned);
+    true
+}
+
 /// A unit: the backdrop is a static, read fresh on every call.
 pub(crate) struct BackdropHost;
 
@@ -422,6 +447,10 @@ impl PresetHost for BackdropHost {
 
     fn presets(&self, _cx: &mut App) -> Vec<PathBuf> {
         presets()
+    }
+
+    fn rescan(&self, _cx: &mut App) {
+        rescan();
     }
 
     fn current(&self, _cx: &App) -> Option<PathBuf> {
@@ -939,6 +968,35 @@ mod tests {
             playing: true,
             held: true,
         }
+    }
+
+    /// The shape of the issue #185 report: a preset dropped into the folder
+    /// while rox runs, which the backdrop's first scan never saw.
+    #[test]
+    fn a_rescan_takes_in_a_preset_dropped_in_after_the_first_scan() {
+        let dir = std::env::temp_dir().join(format!("rox-backdrop-rescan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Pack")).unwrap();
+        let roots = [dir.clone()];
+
+        let mut visual = Visual::default();
+        assert!(adopt(&mut visual, PresetLibrary::scan(&roots, None)));
+        assert!(library(&mut visual).is_empty());
+        assert!(folders(&mut visual).is_empty());
+
+        std::fs::write(dir.join("dropped.milk"), b"").unwrap();
+        std::fs::write(dir.join("Pack/nested.milk"), b"").unwrap();
+        assert!(adopt(&mut visual, PresetLibrary::scan(&roots, None)));
+        assert_eq!(
+            library(&mut visual).presets(),
+            &[dir.join("Pack/nested.milk"), dir.join("dropped.milk")]
+        );
+        assert_eq!(folders(&mut visual), &vec![dir.clone(), dir.join("Pack")]);
+
+        // An unchanged folder leaves the library, and so the worker, alone.
+        assert!(!adopt(&mut visual, PresetLibrary::scan(&roots, None)));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

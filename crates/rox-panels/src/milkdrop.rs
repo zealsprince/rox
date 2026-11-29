@@ -1122,6 +1122,10 @@ impl PresetHost for PanelHost {
             .unwrap_or_default()
     }
 
+    fn rescan(&self, cx: &mut App) {
+        self.0.update(cx, |panel, cx| panel.rescan_presets(cx)).ok();
+    }
+
     fn current(&self, cx: &App) -> Option<PathBuf> {
         self.0
             .upgrade()

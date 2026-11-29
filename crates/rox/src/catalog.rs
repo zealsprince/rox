@@ -34,7 +34,7 @@ use rox_services::plugins as host;
 
 use crate::startup::updates::CURRENT;
 
-pub(crate) const ORIGIN: &str = "https://catalog.rox.music";
+pub(crate) const ORIGIN: &str = "https://catalogue.rox.music";
 
 const INDEX_FILE: &str = "index.json";
 const INSTALLED_FILE: &str = "installed.json";

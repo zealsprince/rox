@@ -41,8 +41,8 @@ use super::transport_panel;
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum InfoPiece {
-    /// Zero-padded the way the classic line writes it.
-    TrackNo,
+    /// Written as its [`TrackNoStyle`].
+    TrackNo(TrackNoStyle),
     /// Or the file name for a track the library doesn't know.
     Title,
     /// In parens: the classic line's "(2:17)".
@@ -93,9 +93,18 @@ const ITEMS: &[panel::ArrangeSpec<InfoPiece>] = &[
     panel::ArrangeSpec {
         key: "info-item-track-no",
         icon: Some(icons::LIST_MUSIC),
-        value: InfoPiece::TrackNo,
+        value: InfoPiece::TrackNo(TrackNoStyle::Padded),
         repeats: false,
-        variants: &[],
+        variants: &[
+            panel::ArrangeVariant {
+                key: "track-info-track-no-padded",
+                value: InfoPiece::TrackNo(TrackNoStyle::Padded),
+            },
+            panel::ArrangeVariant {
+                key: "track-info-track-no-plain",
+                value: InfoPiece::TrackNo(TrackNoStyle::Plain),
+            },
+        ],
     },
     panel::ArrangeSpec {
         key: "info-item-title",
@@ -258,7 +267,7 @@ const ITEMS: &[panel::ArrangeSpec<InfoPiece>] = &[
 /// toggle's read.
 fn stock_items(align: Align, chip: bool) -> Vec<InfoPiece> {
     let mut items = vec![
-        InfoPiece::TrackNo,
+        InfoPiece::TrackNo(TrackNoStyle::Padded),
         InfoPiece::Title,
         InfoPiece::Duration,
         InfoPiece::Artist,
@@ -358,8 +367,18 @@ pub fn builtin_presets() -> Vec<(&'static str, TrackInfoConfig)> {
             "track-info-preset-technical",
             TrackInfoConfig {
                 items: vec![
-                    TrackNo, Title, Duration, Spacer, Quality, Break, Artist, Album, Year, Genre,
-                    Spacer, Output,
+                    TrackNo(TrackNoStyle::Padded),
+                    Title,
+                    Duration,
+                    Spacer,
+                    Quality,
+                    Break,
+                    Artist,
+                    Album,
+                    Year,
+                    Genre,
+                    Spacer,
+                    Output,
                 ],
                 ..TrackInfoConfig::default()
             },
@@ -426,7 +445,11 @@ impl From<TrackInfoConfigDump> for TrackInfoConfig {
             // blinks out.
             None if dump.swap => {
                 let mut rows = vec![
-                    vec![InfoPiece::TrackNo, InfoPiece::Title, InfoPiece::Duration],
+                    vec![
+                        InfoPiece::TrackNo(TrackNoStyle::Padded),
+                        InfoPiece::Title,
+                        InfoPiece::Duration,
+                    ],
                     vec![InfoPiece::Artist, InfoPiece::Album],
                 ];
                 if dump.show_output {
@@ -511,6 +534,27 @@ pub enum ScrobbleStyle {
     Badge,
     /// The activity mark, the word, then the count.
     LabelledBadge,
+}
+
+/// How a track number writes, picked per piece.
+#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TrackNoStyle {
+    /// "01.", the classic line's two digits.
+    #[default]
+    Padded,
+    /// "1.", the number as the library's column shows it.
+    Plain,
+}
+
+impl TrackNoStyle {
+    fn write(self, no: u16) -> String {
+        match self {
+            TrackNoStyle::Padded => format!("{no:02}."),
+
+            TrackNoStyle::Plain => format!("{no}."),
+        }
+    }
 }
 
 /// How a divider draws, picked per piece.
@@ -716,7 +760,7 @@ impl RowCycle {
 
 /// Each None when its field is empty, so the piece drops out of the line.
 struct PieceTexts {
-    trackno: Option<String>,
+    trackno: Option<u16>,
     title: Option<String>,
     duration: Option<String>,
     artist: Option<String>,
@@ -794,7 +838,7 @@ fn row_bits(
     let mut marked_at = None;
     for piece in pieces {
         let text = match piece {
-            InfoPiece::TrackNo => texts.trackno.clone().map(|t| (t, false)),
+            InfoPiece::TrackNo(style) => texts.trackno.map(|no| (style.write(no), false)),
             InfoPiece::Title => texts.title.clone().map(|t| (t, false)),
             InfoPiece::Duration => texts.duration.clone().map(|t| (t, false)),
             InfoPiece::Artist => texts.artist.clone().map(|t| (t, true)),
@@ -1703,10 +1747,7 @@ impl TrackInfoPanel {
             title
         };
         let mut texts = PieceTexts {
-            trackno: meta
-                .map(|m| m.track_no)
-                .filter(|no| *no > 0)
-                .map(|no| format!("{no:02}.")),
+            trackno: meta.map(|m| m.track_no).filter(|no| *no > 0),
             title: Some(title),
             duration: now.duration_secs.map(|d| format!("({})", fmt_time(d))),
             artist: meta.map(|m| m.artist.clone()).filter(|s| !s.is_empty()),
@@ -2261,13 +2302,13 @@ mod tests {
 
     use super::{
         CountText, DividerStyle, InfoPiece, MarqueeScroll, Motion, PieceTexts, RowBit,
-        ScrobbleStyle, TrackInfoConfig, editor_rows, icons, row_bits,
+        ScrobbleStyle, TrackInfoConfig, TrackNoStyle, editor_rows, icons, row_bits,
     };
     use crate::panel::Align;
 
     fn texts() -> PieceTexts {
         PieceTexts {
-            trackno: Some("05.".into()),
+            trackno: Some(5),
             title: Some("Level Up".into()),
             duration: Some("(2:17)".into()),
             artist: Some("USAO".into()),
@@ -2289,6 +2330,7 @@ mod tests {
         })
     }
 
+    const TRACK_NO: InfoPiece = InfoPiece::TrackNo(TrackNoStyle::Padded);
     const ARTIST_TEXT: InfoPiece = InfoPiece::ArtistScrobbles(ScrobbleStyle::Text);
     const TRACK_TEXT: InfoPiece = InfoPiece::TrackScrobbles(ScrobbleStyle::Text);
 
@@ -2411,6 +2453,49 @@ mod tests {
     }
 
     #[test]
+    fn a_track_number_writes_as_its_style() {
+        let row = |style| {
+            let bits = row_bits(
+                &[InfoPiece::TrackNo(style), InfoPiece::Title],
+                &texts(),
+                None,
+            );
+            let RowBit::Run(run) = &bits[0] else {
+                panic!("expected a run");
+            };
+            run[0].0.clone()
+        };
+
+        assert_eq!(row(TrackNoStyle::Padded), "05. Level Up");
+        assert_eq!(row(TrackNoStyle::Plain), "5. Level Up");
+
+        // Past two digits the styles agree.
+        assert_eq!(TrackNoStyle::Padded.write(112), "112.");
+        assert_eq!(TrackNoStyle::Plain.write(112), "112.");
+    }
+
+    #[test]
+    fn a_track_number_saves_bare_until_it_leaves_its_default() {
+        // A layout from before the piece had styles keeps its padding.
+        let old: TrackInfoConfig =
+            serde_json::from_str(r#"{"items": ["trackno", "title"]}"#).unwrap();
+        assert!(old.items == vec![TRACK_NO, InfoPiece::Title]);
+
+        let config = TrackInfoConfig {
+            items: vec![InfoPiece::TrackNo(TrackNoStyle::Plain), InfoPiece::Title],
+            ..TrackInfoConfig::default()
+        };
+        let saved = serde_json::to_value(&config).unwrap();
+        assert_eq!(
+            saved["items"],
+            serde_json::json!([{ "item": "trackno", "variant": "plain" }, "title"])
+        );
+
+        let back: TrackInfoConfig = serde_json::from_value(saved).unwrap();
+        assert!(back.items == config.items);
+    }
+
+    #[test]
     fn an_unknown_variant_fails_the_config_like_an_unknown_item() {
         let unknown_item = r#"{"items": ["title", "nosuchpiece"]}"#;
         assert!(serde_json::from_str::<TrackInfoConfig>(unknown_item).is_err());
@@ -2476,7 +2561,7 @@ mod tests {
         assert!(
             config.items
                 == vec![
-                    InfoPiece::TrackNo,
+                    TRACK_NO,
                     InfoPiece::Title,
                     InfoPiece::Duration,
                     InfoPiece::Artist,
@@ -2497,7 +2582,7 @@ mod tests {
         assert!(
             config.items
                 == vec![
-                    InfoPiece::TrackNo,
+                    TRACK_NO,
                     InfoPiece::Title,
                     InfoPiece::Duration,
                     InfoPiece::Break,
@@ -2563,7 +2648,7 @@ mod tests {
     #[test]
     fn the_stock_row_reads_as_the_classic_line() {
         let pieces = [
-            InfoPiece::TrackNo,
+            TRACK_NO,
             InfoPiece::Title,
             InfoPiece::Duration,
             InfoPiece::Artist,

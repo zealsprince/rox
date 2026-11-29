@@ -1,6 +1,7 @@
 //! Gesture and scroll mechanics shared by the panels: scrub strips, flick
 //! scrolling, glide-to-row, and slider painting.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,6 +12,24 @@ use gpui::{
     ScrollHandle, UniformListScrollHandle, Window, fill, point, px, size,
 };
 use rox_design::{palette, tokens};
+
+thread_local! {
+    /// Whether the press in flight started a scrub. One pointer and one UI
+    /// thread, so a thread local holds it.
+    static PRESS_SCRUBS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Call on a fresh press, in capture phase, before a strip under the pointer
+/// gets to claim it.
+pub fn forget_press_scrub() {
+    PRESS_SCRUBS.set(false);
+}
+
+/// True once the press has gone to a strip. A drag from that press is the
+/// strip's, so nothing else may turn it into a move of its own.
+pub fn press_scrubs() -> bool {
+    PRESS_SCRUBS.get()
+}
 
 /// A click-and-drag strip's bounds and drag state, behind Arcs so paint
 /// closures and window-level handlers can hold it.
@@ -33,6 +52,10 @@ impl ScrubState {
         *self.bounds.lock().unwrap() = Some(bounds);
     }
 
+    pub fn bounds(&self) -> Option<Bounds<Pixels>> {
+        *self.bounds.lock().unwrap()
+    }
+
     pub fn width(&self) -> Option<f32> {
         let bounds = (*self.bounds.lock().unwrap())?;
 
@@ -41,6 +64,7 @@ impl ScrubState {
 
     pub fn begin(&self) {
         self.dragging.store(true, Ordering::Relaxed);
+        PRESS_SCRUBS.set(true);
     }
 
     pub fn end(&self) {
@@ -466,4 +490,27 @@ pub fn scrub_on_paint(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ScrubState, forget_press_scrub, press_scrubs};
+
+    #[test]
+    fn a_scrub_claims_the_press_it_began_on() {
+        forget_press_scrub();
+        assert!(!press_scrubs());
+
+        let scrub = ScrubState::default();
+        scrub.begin();
+        assert!(press_scrubs());
+
+        // The claim is the press's, not the drag's: it outlives the release
+        // and goes with the next press.
+        scrub.end();
+        assert!(press_scrubs());
+
+        forget_press_scrub();
+        assert!(!press_scrubs());
+    }
 }

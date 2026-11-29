@@ -1,11 +1,14 @@
 //! The Internet Archive example (`examples/plugins/internet-archive`) against
 //! the real host. Only what answers without the network runs here: the
-//! manifest, the icon, `hello`, the roots and the links. Skipped with a note
-//! when no interpreter resolves, like the tones tests.
+//! manifest, the icon, `hello`, the roots and the links, and a search whose
+//! results come from a stand-in on loopback. Skipped with a note when no
+//! interpreter resolves, like the tones tests.
 
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 
-use rox_plugins::{Host, HostConfig, hash, loader, manifest};
+use rox_plugins::{Host, HostConfig, hash, loader, manifest, wire};
 use serde_json::{Value, json};
 
 const ID: &str = "internet-archive";
@@ -146,4 +149,119 @@ fn links_point_at_the_archive_and_places_have_none() {
     );
     assert!(link("genre:ambient").is_null());
     assert!(link("home").is_null());
+}
+
+const SEARCH_URL: &str = "https://archive.org/advancedsearch.php";
+
+/// Answers every request with one search result, the shape the Archive's
+/// search API gives, and returns the address it listens on.
+fn stand_in_search() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let address = listener.local_addr().unwrap();
+
+    let body = json!({
+        "response": {
+            "numFound": 1,
+            "docs": [{
+                "identifier": "NS050",
+                "title": "A Release",
+                "creator": "Someone",
+                "downloads": 1234,
+                "year": "2019",
+            }],
+        },
+    })
+    .to_string();
+
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+
+            // The request is one GET with no body, so its head is all of it.
+            let mut head = Vec::new();
+            let mut chunk = [0u8; 1024];
+            while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => head.extend_from_slice(&chunk[..n]),
+                }
+            }
+
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+
+    format!("http://{address}/advancedsearch.php")
+}
+
+/// The example with its search aimed at `search_url`, in a folder of its own.
+fn host_searching(tag: &str, search_url: &str) -> Option<Host> {
+    let source = examples().join(ID);
+    let root =
+        std::env::temp_dir().join(format!("rox-plugins-archive-{tag}-{}", std::process::id()));
+    let dir = root.join(ID);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    for name in ["plugin.json", "icon.svg"] {
+        std::fs::copy(source.join(name), dir.join(name)).unwrap();
+    }
+
+    let script = std::fs::read_to_string(source.join("archive.py")).unwrap();
+    assert!(script.contains(SEARCH_URL), "the search URL moved");
+    std::fs::write(
+        dir.join("archive.py"),
+        script.replace(SEARCH_URL, search_url),
+    )
+    .unwrap();
+
+    let manifest = manifest::load(&dir).expect("the copy's manifest loads");
+    if let Err(e) = manifest::entry_for(&manifest, &dir) {
+        eprintln!("skipping the internet archive example tests: {e}");
+        return None;
+    }
+
+    Some(Host::new(HostConfig::new(
+        dir,
+        manifest,
+        json!({}),
+        root.join("data"),
+    )))
+}
+
+#[test]
+fn every_search_view_declares_the_fields_its_rows_carry() {
+    let Some(host) = host_searching("search", &stand_in_search()) else {
+        return;
+    };
+    host.ensure().expect("hello answers");
+
+    for view in [None, Some("all"), Some("releases"), Some("labels")] {
+        let mut params = json!({"query": "release", "cursor": null});
+        if let Some(view) = view {
+            params["view"] = json!(view);
+        }
+
+        let page = call(&host, "source.search", params);
+        let carries_downloads = page["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["node"]["values"]["downloads"] == json!(1234));
+        assert_eq!(
+            carries_downloads,
+            view != Some("labels"),
+            "{view:?}: {page}"
+        );
+
+        // What rox does with the answer: a value for an undeclared field fails the page.
+        if let Err(e) = wire::decode::<wire::Page>(page) {
+            panic!("{view:?}: {e}");
+        }
+    }
+
+    host.stop("test over");
 }

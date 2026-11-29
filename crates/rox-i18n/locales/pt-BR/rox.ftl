@@ -1171,6 +1171,7 @@ settings-audio-transport = Transporte
 ## Settings: integrations
 settings-integrations-discord-enable = Ativar Rich Presence
     .description = Mostrar a atividade do rox no Discord enquanto a música toca
+settings-integrations-discord-art-intro = O Discord não mostra imagens deste computador, então a capa do cartão é buscada online pelas tags da faixa, com os serviços em Provedores, Capas. Ela pode ser diferente da arte no rox. Sem uma correspondência próxima, ou com todos os serviços desligados, o cartão mostra o ícone do rox
 settings-integrations-discord-first-line = Primeira linha
     .description = A primeira linha do cartão, abaixo do rox, e o que a lista de membros repete por padrão
 settings-integrations-discord-hover-line = Tooltip da capa
@@ -4784,6 +4785,16 @@ milkdrop-preset-ambient = Ambiente
 milkdrop-preset-party = Festa
 milkdrop-preset-browse = Explorar
 milkdrop-preset-low-power = Economia
+milkdrop-skipped = { $count ->
+    [one] { $count } arquivo nas suas pastas de presets não é um preset que o rox consegue tocar: { $kinds }
+   *[other] { $count } arquivos nas suas pastas de presets não são presets que o rox consegue tocar: { $kinds }
+}
+milkdrop-skipped-archive = Descompacte um arquivo compactado na pasta para listar os presets que ele contém.
+milkdrop-empty-picker = O rox toca presets do Milkdrop, que são arquivos .milk. Coloque-os na pasta de presets, soltos ou em pastas próprias, ou adicione uma pasta onde você já os guarda. Eles aparecem na lista quando você volta para esta janela.
+milkdrop-scanning = Procurando presets...
+milkdrop-preset-failed = { $name } não carregou
+milkdrop-preset-missing = O arquivo não está mais na pasta dele.
+milkdrop-empty-panel = Ainda não há presets. Clique para adicionar.
 
 ## Source browser
 

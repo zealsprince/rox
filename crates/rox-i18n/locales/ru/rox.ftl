@@ -1182,6 +1182,7 @@ settings-audio-transport = Транспорт
 ## Settings: integrations
 settings-integrations-discord-enable = Включить Rich Presence
     .description = Показывать активность rox в Discord во время воспроизведения
+settings-integrations-discord-art-intro = Discord не может показывать картинки с этого компьютера, поэтому обложка карточки ищется в сети по тегам трека, через сервисы в разделе Провайдеры, Обложки. Она может отличаться от обложки в rox. Если близкого совпадения нет или все сервисы выключены, карточка показывает значок rox
 settings-integrations-discord-first-line = Первая строка
     .description = Первая строка карточки, под rox, и то, что список участников повторяет по умолчанию
 settings-integrations-discord-hover-line = Подсказка у обложки
@@ -4837,6 +4838,18 @@ milkdrop-preset-ambient = Эмбиент
 milkdrop-preset-party = Вечеринка
 milkdrop-preset-browse = Обзор
 milkdrop-preset-low-power = Экономия
+milkdrop-skipped = { $count ->
+    [one] rox не может показать { $count } файл из твоих папок с пресетами: { $kinds }
+    [few] rox не может показать { $count } файла из твоих папок с пресетами: { $kinds }
+    [many] rox не может показать { $count } файлов из твоих папок с пресетами: { $kinds }
+   *[other] rox не может показать { $count } файла из твоих папок с пресетами: { $kinds }
+}
+milkdrop-skipped-archive = Распакуй архив в папку, и пресеты из него появятся в списке.
+milkdrop-empty-picker = rox показывает пресеты Milkdrop, это файлы .milk. Положи их в папку с пресетами, россыпью или в отдельных папках, или добавь папку, где они у тебя уже лежат. Они появятся в списке, когда ты вернёшься в это окно.
+milkdrop-scanning = Поиск пресетов...
+milkdrop-preset-failed = { $name } не загрузился
+milkdrop-preset-missing = Файла больше нет в его папке.
+milkdrop-empty-panel = Пресетов пока нет. Нажми, чтобы добавить.
 
 ## Source browser
 

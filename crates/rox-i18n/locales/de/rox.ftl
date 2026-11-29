@@ -1165,6 +1165,7 @@ settings-audio-transport = Transport
 ## Settings: integrations
 settings-integrations-discord-enable = Rich Presence aktivieren
     .description = rox-Aktivität auf Discord zeigen, während Musik läuft
+settings-integrations-discord-art-intro = Discord kann keine Bilder von diesem Computer zeigen, deshalb wird das Cover der Karte online anhand der Tags gesucht, über die Dienste unter Anbieter, Cover. Es kann vom Bild in rox abweichen. Ohne passenden Treffer, oder wenn alle Dienste aus sind, zeigt die Karte das rox-Symbol
 settings-integrations-discord-first-line = Erste Zeile
     .description = Die erste Zeile der Karte, unter rox, und was die Mitgliederliste standardmäßig wiederholt
 settings-integrations-discord-hover-line = Cover-Tooltip
@@ -4762,6 +4763,16 @@ milkdrop-preset-ambient = Ambient
 milkdrop-preset-party = Party
 milkdrop-preset-browse = Stöbern
 milkdrop-preset-low-power = Stromsparen
+milkdrop-skipped = { $count ->
+    [one] { $count } Datei in deinen Preset-Ordnern ist kein Preset, das rox abspielen kann: { $kinds }
+   *[other] { $count } Dateien in deinen Preset-Ordnern sind keine Presets, die rox abspielen kann: { $kinds }
+}
+milkdrop-skipped-archive = Entpack ein Archiv in den Ordner, dann werden die Presets darin aufgelistet.
+milkdrop-empty-picker = rox spielt Milkdrop-Presets ab, das sind .milk-Dateien. Leg sie in den Preset-Ordner, einzeln oder in eigenen Unterordnern, oder füg einen Ordner hinzu, in dem du sie schon hast. Sie werden aufgelistet, sobald du zu diesem Fenster zurückkommst.
+milkdrop-scanning = Suche nach Presets...
+milkdrop-preset-failed = { $name } wurde nicht geladen
+milkdrop-preset-missing = Die Datei liegt nicht mehr in ihrem Ordner.
+milkdrop-empty-panel = Noch keine Presets. Klick hier, um welche hinzuzufügen.
 
 ## Source browser
 

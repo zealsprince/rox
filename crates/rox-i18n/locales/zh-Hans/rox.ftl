@@ -1153,6 +1153,7 @@ settings-audio-transport = 播放控制
 ## Settings: integrations
 settings-integrations-discord-enable = 启用 Rich Presence
     .description = 播放音乐时在 Discord 上显示 rox 的活动
+settings-integrations-discord-art-intro = Discord 不能显示这台电脑上的图片，所以卡片的封面会按曲目标签在线查找，用的是 数据源 > 封面 里的服务。它可能和 rox 里的图不一样。没有足够接近的结果，或所有服务都关着时，卡片显示 rox 图标
 settings-integrations-discord-first-line = 第一行
     .description = 卡片上 rox 下面的第一行，默认也是成员列表重复的那一行
 settings-integrations-discord-hover-line = 封面提示
@@ -4605,6 +4606,13 @@ milkdrop-preset-ambient = 氛围
 milkdrop-preset-party = 派对
 milkdrop-preset-browse = 浏览
 milkdrop-preset-low-power = 省电
+milkdrop-skipped = 预设文件夹里有 { $count } 个文件不是 rox 能播放的预设：{ $kinds }
+milkdrop-skipped-archive = 把压缩包解压到文件夹里，里面的预设才会列出来。
+milkdrop-empty-picker = rox 播放的是 Milkdrop 预设，也就是 .milk 文件。把它们放进预设文件夹，散放或分文件夹都行，或者添加一个你已经存放预设的文件夹。回到这个窗口时它们就会列出来。
+milkdrop-scanning = 正在查找预设…
+milkdrop-preset-failed = { $name } 没能加载
+milkdrop-preset-missing = 文件已经不在原来的文件夹里。
+milkdrop-empty-panel = 还没有预设。点这里添加。
 
 ## Source browser
 

@@ -207,7 +207,27 @@ impl SettingsWindow {
                             presence.preview_line(hover.read(cx).value().trim()),
                         );
 
+                        // Discord only takes an image URL, so the card's cover
+                        // never matches the art in rox one for one.
                         rows.custom(
+                            &[
+                                "discord",
+                                "cover",
+                                "art",
+                                "artwork",
+                                "image",
+                                "icon",
+                                "providers",
+                            ],
+                            || {
+                                div()
+                                    .text_xs()
+                                    .text_color(palette::text_muted())
+                                    .child(rox_i18n::t!("settings-integrations-discord-art-intro"))
+                                    .into_any_element()
+                            },
+                        )
+                        .custom(
                             &["discord", "line", "pattern", "title", "artist", "template"],
                             move || {
                                 presence_line_block(

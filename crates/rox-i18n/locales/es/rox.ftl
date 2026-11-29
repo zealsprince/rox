@@ -1185,6 +1185,7 @@ settings-audio-transport = Transporte
 ## Settings: integrations
 settings-integrations-discord-enable = Activar Rich Presence
     .description = Muestra la actividad de rox en Discord mientras suena la música
+settings-integrations-discord-art-intro = Discord no puede mostrar imágenes de este equipo, así que la carátula de la tarjeta se busca en línea a partir de las etiquetas de la pista, con los servicios de Proveedores, Carátulas. Puede no coincidir con la de rox. Sin una coincidencia cercana, o con todos los servicios apagados, la tarjeta muestra el icono de rox
 settings-integrations-discord-first-line = Primera línea
     .description = La primera línea de la tarjeta, debajo de rox, y lo que la lista de miembros repite por defecto
 settings-integrations-discord-hover-line = Tooltip de la portada
@@ -4858,6 +4859,16 @@ milkdrop-preset-ambient = Ambiente
 milkdrop-preset-party = Fiesta
 milkdrop-preset-browse = Explorar
 milkdrop-preset-low-power = Bajo consumo
+milkdrop-skipped = { $count ->
+    [one] { $count } archivo de tus carpetas de presets no es un preset que rox pueda reproducir: { $kinds }
+   *[other] { $count } archivos de tus carpetas de presets no son presets que rox pueda reproducir: { $kinds }
+}
+milkdrop-skipped-archive = Descomprime un archivo comprimido en la carpeta para listar los presets que contiene.
+milkdrop-empty-picker = rox reproduce presets de Milkdrop, que son archivos .milk. Ponlos en la carpeta de presets, sueltos o en carpetas propias, o añade una carpeta donde ya los tengas. Aparecen en la lista cuando vuelves a esta ventana.
+milkdrop-scanning = Buscando presets...
+milkdrop-preset-failed = { $name } no se cargó
+milkdrop-preset-missing = El archivo ya no está en su carpeta.
+milkdrop-empty-panel = Aún no hay presets. Haz clic para añadir alguno.
 
 ## Source browser
 

@@ -17,9 +17,10 @@ use std::time::Duration;
 
 use gpui::{
     App, Asset as _, Context, Div, Entity, EventEmitter, ImageAssetLoader, ImageCache,
-    ImageCacheError, MouseButton, MouseDownEvent, ObjectFit, Pixels, RenderImage, Resource,
-    ScrollStrategy, SharedString, Stateful, Subscription, UniformListScrollHandle, WeakEntity,
-    Window, canvas, div, hash, image_cache, img, prelude::*, px, uniform_list,
+    ImageCacheError, MouseButton, MouseDownEvent, ObjectFit, PathPromptOptions, Pixels,
+    RenderImage, Resource, ScrollStrategy, SharedString, Stateful, Subscription,
+    UniformListScrollHandle, WeakEntity, Window, canvas, div, hash, image_cache, img, prelude::*,
+    px, uniform_list,
 };
 use gpui_component::input::{Enter, Input, InputEvent, InputState, MoveDown, MoveUp};
 use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
@@ -88,6 +89,10 @@ pub enum View {
     Tree,
     Grid,
 }
+
+/// Wide enough for projectM's one-line reasons to wrap twice at most, and
+/// narrower than the picker at its smallest, so the tooltip stays in the window.
+const FAILED_TOOLTIP_W: Pixels = px(300.);
 
 /// Polls only while thumbnails are pending.
 const THUMB_POLL: Duration = Duration::from_millis(300);
@@ -261,17 +266,126 @@ pub fn find_folder_by_relative(
         .cloned()
 }
 
+/// Nothing else creates the folder, and the platform refuses a missing path.
+pub fn open_presets_folder(cx: &mut App) {
+    let folder = core_settings::milkdrop_dir().join("presets");
+    std::fs::create_dir_all(&folder).ok();
+    rox_core::desktop::open_with_system(cx, "milkdrop: open presets folder", &folder);
+}
+
+/// Asks for a folder and adds it to the app-wide preset folders. Directories
+/// only: a pack is a folder, and a file would be a preset. The write moves
+/// the lists' generation, which is what every host and the picker follow.
+pub fn add_preset_folder<V: 'static>(window: &mut Window, cx: &mut Context<V>) {
+    let rx = rox_core::desktop::prompt_for_paths(
+        cx,
+        "milkdrop: add preset folder",
+        PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: None,
+        },
+    );
+
+    cx.spawn_in(window, async move |this, cx| {
+        let Ok(Ok(Some(mut paths))) = rx.await else {
+            return;
+        };
+        let Some(path) = paths.pop() else {
+            return;
+        };
+
+        this.update(cx, |_, cx| {
+            let mut roots = core_settings::milkdrop_roots();
+            if !roots.contains(&path) {
+                roots.push(path);
+                core_settings::set_milkdrop_roots(roots);
+                cx.notify();
+            }
+        })
+        .ok();
+    })
+    .detach();
+}
+
+/// Why a preset didn't load, for a tooltip or a toast. A file that's gone
+/// gets rox's own words. Anything else is projectM's reason, less the tag
+/// it opens with and with the file's name standing in for its whole path.
+pub fn failure_text(preset: &Path, message: &str) -> String {
+    if !preset.is_file() {
+        return rox_i18n::t!("milkdrop-preset-missing").to_string();
+    }
+
+    let reason = match message.split_once("] ") {
+        Some((tag, rest)) if tag.starts_with('[') => rest,
+        _ => message,
+    };
+    let whole = preset.to_string_lossy();
+    let name = preset
+        .file_name()
+        .map(|name| name.to_string_lossy())
+        .unwrap_or_default();
+
+    reason.replace(whole.as_ref(), name.as_ref())
+}
+
+/// The line that accounts for files a scan passed over, or None when it
+/// passed over nothing: how many, and their extensions with a count each.
+pub fn skipped_line(skipped: &[(String, usize)]) -> Option<SharedString> {
+    if skipped.is_empty() {
+        return None;
+    }
+
+    let count: usize = skipped.iter().map(|(_, count)| count).sum();
+    let kinds = skipped
+        .iter()
+        .map(|(kind, count)| format!("{count} .{kind}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    Some(rox_i18n::t!(
+        "milkdrop-skipped",
+        count = count as i64,
+        kinds = kinds
+    ))
+}
+
+/// Whether a scan passed over an archive, which only needs unpacking.
+pub fn skipped_archive(skipped: &[(String, usize)]) -> bool {
+    const ARCHIVES: &[&str] = &["7z", "bz2", "gz", "rar", "tar", "tgz", "xz", "zip"];
+
+    skipped
+        .iter()
+        .any(|(kind, _)| ARCHIVES.contains(&kind.as_str()))
+}
+
+/// Where a host's walk of its preset folders stands.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Scan {
+    /// Moves when a walk changed the list.
+    pub generation: u64,
+    /// The first walk hasn't come back, so an empty list isn't an answer yet.
+    pub pending: bool,
+    /// Files the walk passed over: a lowercase extension and how many.
+    pub skipped: Vec<(String, usize)>,
+}
+
 /// What the picker window needs from what it's picking for. The backdrop and
 /// a Milkdrop panel both answer this, and the window serves both without
 /// naming either.
 pub trait PresetHost: 'static {
     /// The window header's name for the host.
     fn title(&self, cx: &App) -> SharedString;
-    /// Asked on open and when the favorites or folder lists move, not per frame.
+    /// Asked on open and when the scan or the favorites and folder lists
+    /// move, not per frame.
     fn presets(&self, cx: &mut App) -> Vec<PathBuf>;
-    /// Walks the preset folders again. Nothing watches them, so this is how
-    /// a file dropped in while rox runs gets listed.
+    /// Starts another walk of the preset folders, off the UI thread. Nothing
+    /// watches them, so this is how a file dropped in while rox runs gets
+    /// listed. The host repaints the picker when the walk comes back.
     fn rescan(&self, cx: &mut App);
+    /// Cheap enough to ask on every render.
+    fn scan(&self, cx: &App) -> Scan;
     fn current(&self, cx: &App) -> Option<PathBuf>;
     /// The host writes whatever it keeps of the choice.
     fn pick(&self, path: PathBuf, cx: &mut App);
@@ -1205,7 +1319,7 @@ impl PresetBrowser {
                     .object_fit(ObjectFit::Cover),
             ),
             Some(Thumb::Failed(message)) => {
-                let message = SharedString::from(message);
+                let message = SharedString::from(failure_text(preset, &message));
                 slot.flex()
                     .items_center()
                     .justify_center()
@@ -1215,7 +1329,15 @@ impl PresetBrowser {
                             .small()
                             .text_color(palette::text_faint()),
                     )
-                    .tooltip(move |window, cx| Tooltip::new(message.clone()).build(window, cx))
+                    // A plain tooltip is one line however long, and projectM's
+                    // reasons run past the window's edge.
+                    .tooltip(move |window, cx| {
+                        let message = message.clone();
+                        Tooltip::element(move |_, _| {
+                            div().max_w(FAILED_TOOLTIP_W).child(message.clone())
+                        })
+                        .build(window, cx)
+                    })
             }
             Some(Thumb::Pending) | None => slot,
         }
@@ -1921,6 +2043,49 @@ mod tests {
 
         let (folders, presets) = tree.contents(Some("/packs/nowhere"));
         assert!(folders.is_empty() && presets.is_empty());
+    }
+
+    #[test]
+    fn a_failure_reads_without_projectms_tag_or_the_whole_path() {
+        let dir = std::env::temp_dir().join(format!("rox-failure-text-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let preset = dir.join("Geiss - Bloom.milk");
+        std::fs::write(&preset, b"").unwrap();
+
+        let parse = format!(
+            "[MilkdropPreset] Could not parse preset file \"{}\".",
+            preset.display()
+        );
+        assert_eq!(
+            failure_text(&preset, &parse),
+            "Could not parse preset file \"Geiss - Bloom.milk\"."
+        );
+        assert_eq!(
+            failure_text(
+                &preset,
+                "[PerFrameContext] Could not compile per-frame code: syntax error(L3 C18)"
+            ),
+            "Could not compile per-frame code: syntax error(L3 C18)"
+        );
+        // A bracket later in the line isn't a tag.
+        assert_eq!(
+            failure_text(&preset, "took too long [sic] to compile"),
+            "took too long [sic] to compile"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_archive_hint_only_follows_an_archive() {
+        let skipped = |kinds: &[&str]| -> Vec<(String, usize)> {
+            kinds.iter().map(|kind| (kind.to_string(), 1)).collect()
+        };
+        assert!(skipped_archive(&skipped(&["milk2", "zip"])));
+        assert!(skipped_archive(&skipped(&["7z"])));
+        assert!(!skipped_archive(&skipped(&["milk2", "fx"])));
+        assert!(!skipped_archive(&[]));
     }
 
     #[test]

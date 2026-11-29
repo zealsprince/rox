@@ -71,7 +71,10 @@ pub enum Status {
 
 #[derive(Clone, Debug)]
 pub enum Event {
+    /// A preset loaded and is the one on screen.
     PresetChanged(PathBuf),
+    /// projectM refused the file. What was on screen stays; see
+    /// [`Engine::preset`].
     PresetFailed { path: PathBuf, message: String },
 }
 
@@ -253,6 +256,15 @@ impl Engine {
 
     pub fn status(&self) -> Status {
         self.inner.shared.status.lock().unwrap().clone()
+    }
+
+    /// The preset on screen. None before the first load, when projectM's own
+    /// idle preset is up.
+    pub fn preset(&self) -> Option<PathBuf> {
+        match self.status() {
+            Status::Running { preset, .. } => preset,
+            _ => None,
+        }
     }
 
     pub fn take_events(&self) -> Vec<Event> {

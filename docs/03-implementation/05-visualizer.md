@@ -345,8 +345,28 @@ the same load proc. No `gl` or `glow` crate for twenty-eight functions.
 Preset switches are the one reentrant path: projectM's callbacks fire from inside its
 own render call, so they only record what happened and the actual load runs on the
 next loop iteration. The switch-requested callback picks the next preset from the
-library's rotation (random unless locked); the failed callback queues an
-`Event::PresetFailed` the panel drains each frame.
+library's rotation (random unless locked).
+
+**A preset projectM refuses.** `projectm_load_preset_file` runs the failed callback
+before it returns, so `Worker::play` knows the answer when the call comes back. A
+refused file is an `Event::PresetFailed` with projectM's message and nothing else: no
+`PresetChanged`, the preset that was up still up, `Engine::preset` still naming it, and
+the file kept off the Previous trail. `advance`, which Next, the timed switch and the
+first pick at startup share, passes over a refused pick for another, `ADVANCE_TRIES`
+(four) times. A saved preset that's refused at startup falls back to `advance` too, so a
+library with something in it never comes up on the idle preset.
+
+The timed switch needs one more thing. projectM asks for a switch once and waits for a
+load to start before it asks again, and a refused load never starts, so a rotation that
+landed on a broken file would stop for good. After a timed switch that loaded nothing,
+the worker sets the preset lock to the value it already has, the one call that clears
+that wait, and projectM asks again on the next frame. `REFUSED_RUN_LIMIT` (sixteen
+refusals in a row) ends that, so a folder of nothing but broken presets goes quiet
+instead of failing a load every frame.
+
+projectM reports two other problems only to its log, and the preset runs anyway: a warp
+or composite shader that doesn't compile ("Using fallback shader") and a texture it
+can't find. Neither reaches rox as an event.
 
 **Frames are shared, not copied.** `frame_after` used to clone the buffer out of the
 slot, and the texture upload copied it again; at a 776x1049 panel that measured 2.6 ms
@@ -419,21 +439,76 @@ paths it's given and never beside the preset file, and the big packs ship their 
 inside the pack. The directory layout is the one structure it keeps, since the packs
 organise themselves by category folder, and a `Rotation` narrows what Next, Previous and
 the timed switch step through to one folder or to the favourites list. With no presets
-found projectM's built-in idle preset renders, so the panel is never blank.
+found projectM's built-in idle preset renders, so the panel is never blank. The idle
+preset is a picture like any other, so the panel puts "No presets yet. Click to add
+some." in the name banner's corner over it, and the click opens the picker.
 
-Nothing watches the roots. The preset picker asks its host (`PresetHost::rescan`) to
-walk them again when it opens and each time its window takes focus back, which is the
-moment after a file was dropped in from a file manager. A changed scan goes to the
-worker as `Command::SetLibrary`. The panel's Presets page also rescans on a visit when a
-root's modified time has moved, and has a Rescan button.
+The walk also counts what it passed over. `PresetLibrary::skipped` is the files under
+the roots that aren't presets, as a lowercase extension and a count, most first: a
+`.milk2`, a zip of presets that was never unpacked, a shader file. What a pack ships
+beside its presets isn't counted: anything under a `textures/` folder, images, text
+files, dotfiles and files with no extension. The picker's footer, its empty state and
+the panel's Presets page print the count with the extensions, and add a line about
+unpacking when one of them is an archive.
+
+**Walking the roots.** A walk is a stat per file, and a big pack on a slow disk takes
+seconds, so no walk runs on the UI thread. The panel (`MilkdropPanel::request_scan`) and
+the backdrop (`backdrop_visual::request_scan`) each read the roots, the textures folder
+and the favourites on the UI thread, run `PresetLibrary::scan` on the background
+executor, and take the library back in `scan_landed` and `landed`. One walk at a time
+per host: asking during a walk runs another after it. A changed library moves the
+host's scan generation, goes to the worker as `Command::SetLibrary`, and is logged with
+its preset count. Until the first walk is back the host holds no library: the worker
+isn't spawned yet, and the picker and the Presets page say "Looking for presets..."
+where an empty list would have read as an answer.
+
+Nothing watches the roots. A walk is asked for:
+
+- on the panel's first render, and on the backdrop's first paint while it's enabled;
+- when the picker opens and each time its window takes focus back
+  (`PresetHost::rescan`), and when the preset folders are edited from any window;
+- when a window showing the panel or the backdrop takes focus back, at most once per
+  `RESCAN_GAP` (five seconds), which is the moment after a file was dropped in from a
+  file manager and what a backdrop left to rotate by itself relies on;
+- when the panel's Presets page is visited and a root's modified time has moved, and
+  from its Rescan button;
+- when a picked preset turns out to be gone from disk.
+
+The picker reads its host's `Scan` on every render (the generation, whether the first
+walk is still out, and what was passed over) and takes the preset list again when the
+generation or the favourites and folder lists move.
+
+**Telling the user a preset didn't load.** `preset_browser::failure_text` is the one
+wording: "The file is no longer in its folder." when the file is gone, and otherwise
+projectM's reason without the tag it opens with and with the file's name in place of
+its whole path. Where it shows depends on who asked. A preset somebody picked (a tile,
+Random, the one saved from last time) is tracked as `asked` until the worker answers.
+
+- The panel puts "<name> didn't load" and the reason in the name banner's corner, for
+  `FAILED_HOLD` (six seconds) after a pick and the banner's two seconds when the
+  rotation passed a broken file, and puts its Now Showing readout and saved preset back
+  on what the worker is still drawing.
+- The backdrop has no surface of its own. A pick that didn't load raises one toast,
+  keyed so a second replaces the first: in the picker's window when it's open, and
+  otherwise in the window the user is in, with a Choose Preset button. The Appearance
+  page keeps the same line as a banner under the Preset row until a pick loads. The
+  saved preset goes back to what's showing, so a restart doesn't land on the broken
+  file. The rotation passing a broken file is only logged, since the worker has
+  already moved on to another.
+- The picker's tile for a preset the thumbnailer couldn't render carries the same text
+  in a tooltip that wraps inside the window.
+
+A worker that can't start at all is a different thing: the panel says so over its body,
+and the Appearance page shows the driver's message in a banner straight under the
+backdrop's switch.
 
 **Driving it from the socket.** `debug.milkdrop` (ADR 22's debug scope, `roxctl
 milkdrop` from a shell) reaches the first Milkdrop panel in the front workspace by verb
 rather than by pixel: `status` reads back the preset that's up, the lock, the scan
 count, the rotation, the engine state, and projectM's message for the last preset it
 refused; `load <file>` puts a preset up from any path, scanned or not, and re-reads the
-file on a repeat call; `lock`, `rescan`, `next`, and `prev` do what the context menu
-does. `frame <out.png>` hands back the worker's newest readback as PNG. That's engine
+file on a repeat call; `lock`, `next`, and `prev` do what the context menu does, and
+`rescan` asks for a walk, whose count a later `status` shows. `frame <out.png>` hands back the worker's newest readback as PNG. That's engine
 output (the frame before the panel's tint, grade, and flips) rather than a capture of
 the window, which keeps it on the data side of the ADR's "pixels stay a screenshot
 job" line. Together they make the preset-authoring loop a script: write the file, load
@@ -464,7 +539,10 @@ Milkdrop is three crates: `crates/rox-milkdrop-sys` (`build.rs` runs cmake on
 headless GL context per platform; `gl.rs` the twenty-eight raw GL calls; `library.rs`
 `PresetLibrary` and `Rotation`; `examples/headless.rs` the cost baseline), and
 `crates/rox-panels/src/milkdrop.rs` (`MilkdropPanel`, `MilkdropConfig`, `FRAME_WGSL`, the
-paint closure and the settings pages). `AudioFeed::since` in `crates/rox-viz/src/feed.rs`
+paint closure and the settings pages). The preset browser, `PresetHost`, `Scan` and
+`failure_text` are in `crates/rox-panel-api/src/preset_browser.rs`, the picker window in
+`crates/rox/src/milkdrop_picker.rs`, and the backdrop in
+`crates/rox/src/backdrop_visual.rs`. `AudioFeed::since` in `crates/rox-viz/src/feed.rs`
 is the worker's audio pull, `patches/gpui/c6-dynamic-user-textures.patch` adds
 the three window calls the panel draws through, and
 `patches/gpui/c8-dynamic-texture-registration-errors.patch` makes the registration

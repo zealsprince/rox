@@ -4526,7 +4526,12 @@ milkdrop-tuning = 調整
 milkdrop-roots = プリセットのフォルダ
 milkdrop-add-root = フォルダを追加
 milkdrop-remove-root = 削除
-milkdrop-folder = rox が探す場所
+milkdrop-roots-note = Milkdrop のパネルと背景は、どれもこれらのフォルダからプリセットを読み込む。削除しても一覧から外れるだけで、ファイルはディスクに残る。
+milkdrop-root-builtin = rox 専用のフォルダ
+milkdrop-root-count = { $count } 件のプリセット
+milkdrop-root-missing = フォルダが見つからない
+milkdrop-open-root = 開く
+milkdrop-manage-folders = フォルダを管理...
 milkdrop-filter-presets = プリセットを絞り込む
 milkdrop-preset-count = { $total } 件中 { $count } 件のプリセット
 milkdrop-locked = プリセットを固定
@@ -4614,6 +4619,13 @@ milkdrop-scanning = プリセットを探しています...
 milkdrop-preset-failed = { $name } を読み込めなかった
 milkdrop-preset-missing = ファイルがフォルダからなくなっている。
 milkdrop-empty-panel = プリセットがまだない。クリックして追加する。
+milkdrop-note-warp = ワープシェーダーをコンパイルできなかったので、なしで動いている。
+milkdrop-note-composite = コンポジットシェーダーをコンパイルできなかったので、簡素なもので動いている。
+milkdrop-note-texture = { $count ->
+   *[other] { $names } という名前のテクスチャを使うが、テクスチャのフォルダにない。
+}
+milkdrop-note-texture-where = rox は { $folder } と、プリセットのフォルダ内にある textures という名前のフォルダから、その名前の .jpg、.png、.bmp、.tga、.dds ファイルを探す。
+milkdrop-open-textures = テクスチャのフォルダを開く
 
 ## Source browser
 

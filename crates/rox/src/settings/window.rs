@@ -1403,7 +1403,7 @@ impl SettingsWindow {
     /// The request is a nav key, since the panels are a crate below this one
     /// and can't name [`Page`].
     fn sync_requested_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = rox_panel_api::panel_settings::requested_app_page(cx) else {
+        let Some((key, search)) = rox_panel_api::panel_settings::requested_app_page(cx) else {
             return;
         };
 
@@ -1420,6 +1420,12 @@ impl SettingsWindow {
         if let Some(card) = card {
             self.pending = Some(Pending::EnablePlugin(Box::new(card)));
             cx.notify();
+        }
+
+        // After the page: opening one clears a window-wide search.
+        if let Some(search) = search {
+            self.search
+                .update(cx, |box_, cx| box_.set_value(&search, window, cx));
         }
     }
 

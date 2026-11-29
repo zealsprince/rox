@@ -30,6 +30,7 @@
 pub mod context;
 mod gl;
 pub mod library;
+pub mod notes;
 pub mod thumbs;
 mod worker;
 
@@ -42,6 +43,7 @@ use std::time::Duration;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 
 pub use library::{PresetLibrary, Rotation};
+pub use notes::NoteKind;
 
 /// Straight-alpha rgba8, top row first. Shared rather than owned, so handing
 /// one out is a refcount bump.
@@ -76,6 +78,16 @@ pub enum Event {
     /// projectM refused the file. What was on screen stays; see
     /// [`Engine::preset`].
     PresetFailed { path: PathBuf, message: String },
+    /// The preset is up, on a stand-in for something projectM couldn't
+    /// give it. A load's notes follow its [`Event::PresetChanged`] in the
+    /// same batch. One that only shows once the preset draws, a shape's
+    /// image, comes later. `detail` is projectM's own reason when it gave
+    /// one.
+    PresetNote {
+        path: PathBuf,
+        kind: NoteKind,
+        detail: String,
+    },
 }
 
 /// Fire and forget: commands to a failed worker are dropped.
@@ -154,10 +166,16 @@ impl Shared {
     }
 
     pub(crate) fn push_event(&self, event: Event) {
+        self.push_events([event]);
+    }
+
+    /// Under one lock, so a reader never takes a load's change without the
+    /// notes that came with it.
+    pub(crate) fn push_events(&self, batch: impl IntoIterator<Item = Event>) {
         let mut events = self.events.lock().unwrap();
         // A parked or hidden panel stops draining; don't grow without bound.
         if events.len() < 64 {
-            events.push(event);
+            events.extend(batch);
         }
     }
 }

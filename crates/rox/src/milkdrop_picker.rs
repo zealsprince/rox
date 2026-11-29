@@ -18,8 +18,8 @@ use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_api::panel;
 use rox_panel_api::preset_browser::{
-    BrowserEvent, PresetBrowser, PresetHost, Scan, add_preset_folder, open_presets_folder,
-    preset_label, skipped_archive, skipped_line,
+    BrowserEvent, PresetBrowser, PresetHost, Scan, add_preset_folder, misses_texture, note_lines,
+    open_presets_folder, open_textures_folder, preset_label, skipped_archive, skipped_line,
 };
 use rox_panel_kit::ui as settings_ui;
 
@@ -252,6 +252,12 @@ impl PickerWindow {
             .map(gpui::SharedString::from)
             .unwrap_or_else(|| rox_i18n::t!("milkdrop-no-preset"));
         let reveal = current.clone();
+        // What the preset that's up runs without, said once it has loaded.
+        let notes = current
+            .as_deref()
+            .map(rox_panels::milkdrop::notes)
+            .unwrap_or_default();
+        let noted = note_lines(&notes);
         let starred = current
             .as_deref()
             .is_some_and(core_settings::is_milkdrop_favorite);
@@ -336,6 +342,34 @@ impl PickerWindow {
                         },
                     )),
             )
+            .when(!noted.is_empty(), |header| {
+                header.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_start()
+                        .gap(tokens::SPACE_SM)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .text_xs()
+                                .text_color(palette::text_muted())
+                                .children(noted),
+                        )
+                        // The one note a file in a folder fixes.
+                        .when(misses_texture(&notes), |row| {
+                            row.child(settings_ui::small_button(
+                                rox_i18n::t!("milkdrop-open-textures"),
+                                icons::FOLDER,
+                                false,
+                                |_, _, cx| open_textures_folder(cx),
+                            ))
+                        }),
+                )
+            })
     }
 
     /// What the last walk passed over, and what to do about an archive.
@@ -349,13 +383,28 @@ impl PickerWindow {
     }
 
     /// The two ways presets get in: the folder rox always looks in, and a
-    /// folder of the user's own.
+    /// folder of the user's own. The whole list, with its counts and Remove,
+    /// is one place only: Manage Folders opens Settings on it.
     fn folder_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         div()
             .flex()
             .flex_row()
-            .flex_none()
+            .flex_wrap()
+            .justify_end()
             .gap(tokens::SPACE_XS)
+            .child(settings_ui::small_button(
+                rox_i18n::t!("milkdrop-manage-folders"),
+                icons::SETTINGS,
+                false,
+                |_, window, cx| {
+                    rox_panel_api::panel_settings::open_app_search(
+                        "settings-page-appearance",
+                        rox_i18n::t!("milkdrop-roots"),
+                        window,
+                        cx,
+                    );
+                },
+            ))
             .child(settings_ui::small_button(
                 rox_i18n::t!("milkdrop-open-folder"),
                 icons::FOLDER,

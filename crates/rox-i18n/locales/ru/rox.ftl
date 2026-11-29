@@ -4757,7 +4757,17 @@ milkdrop-tuning = Настройка
 milkdrop-roots = Папки с пресетами
 milkdrop-add-root = Добавить папку
 milkdrop-remove-root = Убрать
-milkdrop-folder = Где rox ищет
+milkdrop-roots-note = Все панели Milkdrop и подложка читают пресеты из этих папок. Если убрать папку, она исчезнет только из этого списка, а её файлы останутся на диске.
+milkdrop-root-builtin = Собственная папка rox
+milkdrop-root-count = { $count ->
+    [one] { $count } пресет
+    [few] { $count } пресета
+    [many] { $count } пресетов
+   *[other] { $count } пресета
+}
+milkdrop-root-missing = Папка не найдена
+milkdrop-open-root = Открыть
+milkdrop-manage-folders = Управление папками...
 milkdrop-filter-presets = Фильтр пресетов
 milkdrop-preset-count = { $count } из { $total } пресетов
 milkdrop-locked = Закрепить пресет
@@ -4850,6 +4860,16 @@ milkdrop-scanning = Поиск пресетов...
 milkdrop-preset-failed = { $name } не загрузился
 milkdrop-preset-missing = Файла больше нет в его папке.
 milkdrop-empty-panel = Пресетов пока нет. Нажми, чтобы добавить.
+milkdrop-note-warp = Его warp-шейдер не скомпилировался, поэтому пресет идёт без него.
+milkdrop-note-composite = Его композитный шейдер не скомпилировался, поэтому пресет идёт на простом.
+milkdrop-note-texture = { $count ->
+    [one] Ему нужна текстура { $names }, а в твоей папке с текстурами её нет.
+    [few] Ему нужны текстуры { $names }, а в твоей папке с текстурами их нет.
+    [many] Ему нужны текстуры { $names }, а в твоей папке с текстурами их нет.
+   *[other] Ему нужны текстуры { $names }, а в твоей папке с текстурами их нет.
+}
+milkdrop-note-texture-where = rox ищет файл .jpg, .png, .bmp, .tga или .dds с таким именем в { $folder } и в любой папке textures внутри твоих папок с пресетами.
+milkdrop-open-textures = Открыть папку с текстурами
 
 ## Source browser
 

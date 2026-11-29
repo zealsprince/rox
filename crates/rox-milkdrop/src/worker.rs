@@ -21,6 +21,7 @@ use rox_milkdrop_sys as pm;
 use crate::context::{self, HeadlessGl};
 use crate::gl::{self, Gl};
 use crate::library::Shuffle;
+use crate::notes::{Ledger, NoteKind};
 use crate::{Command, EngineOptions, Event, Frame, PresetLibrary, Rotation, Shared, Status};
 
 /// The floor stops a mid-drag sliver producing a degenerate FBO; the ceiling
@@ -45,6 +46,28 @@ const REFUSED_RUN_LIMIT: u32 = 16;
 /// startup landing on a broken file is still a preset on screen.
 const ADVANCE_TRIES: u32 = 4;
 
+/// Added to projectM's soft cut time before a frame's log lines count for
+/// the incoming preset alone. The blend ends on projectM's clock, read a
+/// frame before the load. Half a second covers that frame at any rate the
+/// worker runs at.
+const BLEND_SLACK: Duration = Duration::from_millis(500);
+
+/// projectM's own default, for a soft cut time it reports as nonsense.
+const BLEND_DEFAULT: Duration = Duration::from_secs(3);
+
+thread_local! {
+    /// This thread's reading of projectM's log, on a worker's thread only.
+    /// The log callback is one per process and runs on the thread that
+    /// called into projectM, so each worker reads its own engine's lines
+    /// and no other's: not the backdrop's, a panel's or a thumbnailer's.
+    static LEDGER: std::cell::RefCell<Option<Ledger>> = const { std::cell::RefCell::new(None) };
+}
+
+/// None off a worker's thread.
+fn with_ledger<R>(read: impl FnOnce(&mut Ledger) -> R) -> Option<R> {
+    LEDGER.with(|ledger| ledger.try_borrow_mut().ok()?.as_mut().map(read))
+}
+
 /// Boxed and kept alive as long as the instance: projectM holds the pointer.
 #[derive(Default)]
 struct Callbacks {
@@ -56,6 +79,7 @@ pub(crate) fn run(options: EngineOptions, commands: Receiver<Command>, shared: A
     // Counted in before the context exists and out after it's gone, so every
     // GL call sits inside the count. See `exit_guard`.
     exit_guard::enter();
+    LEDGER.with(|ledger| *ledger.borrow_mut() = Some(Ledger::default()));
     match Worker::start(options, shared.clone()) {
         // The worker's drop is the GL teardown, so `leave` comes after the match.
         Ok(mut worker) => worker.run(&commands),
@@ -101,6 +125,8 @@ struct Worker {
     trail: Trail,
     preset: Option<PathBuf>,
     refused_run: u32,
+    /// How long a smooth load draws two presets for, slack included.
+    blend: Duration,
     readback_micros: u64,
     locked: bool,
     paused: bool,
@@ -141,6 +167,8 @@ impl Worker {
 
         let mut targets = Targets::default();
         let max_pcm_frames = unsafe { pm::projectm_pcm_get_max_samples() }.max(1) as usize;
+        let soft_cut = unsafe { pm::projectm_get_soft_cut_duration(instance) };
+        let blend = Duration::try_from_secs_f64(soft_cut).unwrap_or(BLEND_DEFAULT) + BLEND_SLACK;
 
         unsafe {
             pm::projectm_set_window_size(instance, width as usize, height as usize);
@@ -195,6 +223,7 @@ impl Worker {
             current: None,
             preset: None,
             refused_run: 0,
+            blend,
             readback_micros: 0,
             locked: false,
             paused: false,
@@ -248,6 +277,9 @@ impl Worker {
                 self.shared.set_status(Status::Failed(message));
                 return;
             }
+            // Before the callbacks: a switch they start opens the next
+            // preset's window, and this frame was the last one's.
+            self.drain_notes();
             self.drain_callbacks();
         }
     }
@@ -469,6 +501,17 @@ impl Worker {
         }
     }
 
+    /// What the frame just rendered logged, for the preset on screen.
+    fn drain_notes(&mut self) {
+        let logged = with_ledger(|ledger| ledger.rendered(Instant::now())).flatten();
+        let Some((path, notes)) = logged else {
+            return;
+        };
+
+        log_notes(&path, &notes);
+        self.shared.push_events(note_events(&path, notes));
+    }
+
     fn drain_callbacks(&mut self) {
         self.drain_failures();
         if let Some(hard_cut) = self.callbacks.switch_requested.take()
@@ -569,14 +612,25 @@ impl Worker {
         };
 
         let failures = self.callbacks.failures.borrow().len();
+        with_ledger(|ledger| ledger.begin(path.clone()));
         unsafe { pm::projectm_load_preset_file(self.instance, c_path.as_ptr(), smooth) };
-        if self.callbacks.failures.borrow().len() > failures {
+        let up = self.callbacks.failures.borrow().len() == failures;
+
+        // The load compiled the shaders and looked the textures up before it
+        // returned, so what projectM logged inside the call is this preset's.
+        let blend = if smooth { self.blend } else { Duration::ZERO };
+        let notes =
+            with_ledger(|ledger| ledger.loaded(up, blend, Instant::now())).unwrap_or_default();
+        if !up {
             self.refused();
             return false;
         }
 
         self.refused_run = 0;
-        self.shared.push_event(Event::PresetChanged(path.clone()));
+        log_notes(&path, &notes);
+        let changed = std::iter::once(Event::PresetChanged(path.clone()));
+        self.shared
+            .push_events(changed.chain(note_events(&path, notes)));
         self.preset = Some(path);
         self.publish_status();
         true
@@ -732,6 +786,26 @@ impl Targets {
     }
 }
 
+fn note_events(
+    path: &std::path::Path,
+    notes: Vec<(NoteKind, String)>,
+) -> impl Iterator<Item = Event> {
+    notes
+        .into_iter()
+        .map(move |(kind, detail)| Event::PresetNote {
+            path: path.to_path_buf(),
+            kind,
+            detail,
+        })
+}
+
+/// projectM's own lines don't say which preset they're about.
+fn log_notes(path: &std::path::Path, notes: &[(NoteKind, String)]) {
+    for (kind, _) in notes {
+        log::info!("milkdrop preset {} is up, but {kind}", path.display());
+    }
+}
+
 fn version_string() -> String {
     unsafe {
         let raw = pm::projectm_get_version_string();
@@ -831,7 +905,9 @@ fn forward_projectm_log() {
 }
 
 /// Fatal and error both map to `error`: they're what a black panel's log
-/// needs.
+/// needs. On a worker's thread the line goes through its ledger first, and
+/// one projectM repeats on every frame (a shape's missing image) is logged
+/// once per load instead of sixty times a second.
 unsafe extern "C" fn on_log(
     message: *const c_char,
     level: pm::projectm_log_level,
@@ -842,6 +918,11 @@ unsafe extern "C" fn on_log(
     }
 
     let message = unsafe { CStr::from_ptr(message) }.to_string_lossy();
+    let message = message.trim_end();
+    if with_ledger(|ledger| ledger.take_line(message)) == Some(false) {
+        return;
+    }
+
     let level = match level {
         pm::PROJECTM_LOG_LEVEL_FATAL | pm::PROJECTM_LOG_LEVEL_ERROR => log::Level::Error,
         pm::PROJECTM_LOG_LEVEL_WARN => log::Level::Warn,
@@ -849,7 +930,7 @@ unsafe extern "C" fn on_log(
         _ => log::Level::Debug,
     };
 
-    log::log!(level, "projectm: {}", message.trim_end());
+    log::log!(level, "projectm: {message}");
 }
 
 /// Never use `user_data`: projectM's resolver keeps the first pointer for the
@@ -1397,7 +1478,7 @@ mod tests {
                 .into_iter()
                 .find_map(|event| match event {
                     Event::PresetChanged(path) => Some(path),
-                    Event::PresetFailed { .. } => None,
+                    Event::PresetFailed { .. } | Event::PresetNote { .. } => None,
                 });
             if let Some(path) = found {
                 break path;
@@ -1520,7 +1601,7 @@ mod tests {
             .into_iter()
             .filter_map(|event| match event {
                 Event::PresetChanged(path) => Some(path),
-                Event::PresetFailed { .. } => None,
+                Event::PresetFailed { .. } | Event::PresetNote { .. } => None,
             })
             .collect();
         assert_eq!(
@@ -1598,7 +1679,7 @@ mod tests {
             for event in engine.take_events() {
                 match event {
                     Event::PresetFailed { path, .. } if path == broken => refused += 1,
-                    Event::PresetFailed { .. } => {}
+                    Event::PresetFailed { .. } | Event::PresetNote { .. } => {}
                     Event::PresetChanged(path) => changed.push(path),
                 }
             }
@@ -1622,6 +1703,84 @@ mod tests {
 
         assert_eq!(changed, vec![good.clone()], "only the good one ever loaded");
         assert_eq!(engine.preset(), Some(good));
+    }
+
+    /// Through the real engine: projectM compiles and looks textures up
+    /// inside the load call, so a preset's notes arrive with its change and a
+    /// healthy preset loaded straight after gets none of them.
+    #[test]
+    #[cfg_attr(not(target_os = "linux"), ignore = "needs a GL driver")]
+    fn a_presets_notes_come_with_its_change_and_stay_off_the_next_preset() {
+        use crate::NoteKind;
+
+        let dir = tempfile::tempdir().unwrap();
+        let clean = dir.path().join("clean.milk");
+        let noted = dir.path().join("noted.milk");
+        preset(&clean);
+        std::fs::write(
+            &noted,
+            "MILKDROP_PRESET_VERSION=201\nPSVERSION=3\nPSVERSION_WARP=3\nPSVERSION_COMP=3\n\
+             [preset00]\nfDecay=0.96\n\
+             warp_1=`sampler sampler_lava;\nwarp_2=`shader_body\nwarp_3=`{\n\
+             warp_4=`ret = tex2D(sampler_main, uv).xyz + tex2D(sampler_lava, uv).xyz;\n\
+             warp_5=`}\n\
+             comp_1=`shader_body\ncomp_2=`{\ncomp_3=`ret = not_hlsl(uv) +;\ncomp_4=`}\n",
+        )
+        .unwrap();
+
+        let engine = Engine::spawn(EngineOptions {
+            feed: Arc::new(rox_viz::AudioFeed::new()),
+            library: PresetLibrary::scan(&[dir.path().to_path_buf()], None),
+            preset: Some(clean.clone()),
+            fps: 60,
+            width: 64,
+            height: 64,
+        });
+        engine.send(Command::SetLocked(true));
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match engine.status() {
+                Status::Running { .. } => break,
+                Status::Failed(message) => {
+                    eprintln!("no usable OpenGL here, skipping: {message}");
+                    return;
+                }
+                Status::Starting => {
+                    assert!(Instant::now() < deadline, "the engine never came up");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        engine.take_events();
+
+        for path in [&noted, &clean] {
+            engine.send(Command::LoadPreset {
+                path: path.clone(),
+                smooth: false,
+            });
+        }
+        std::thread::sleep(Duration::from_millis(400));
+
+        let events: Vec<(std::path::PathBuf, Option<NoteKind>)> = engine
+            .take_events()
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::PresetChanged(path) => Some((path, None)),
+                Event::PresetNote { path, kind, .. } => Some((path, Some(kind))),
+                Event::PresetFailed { .. } => None,
+            })
+            .collect();
+        assert_eq!(
+            events,
+            vec![
+                (noted.clone(), None),
+                (noted.clone(), Some(NoteKind::Texture("lava".into()))),
+                (noted, Some(NoteKind::CompositeShader)),
+                (clean, None),
+            ]
+        );
     }
 
     /// A saved preset that no longer loads doesn't leave the idle preset up

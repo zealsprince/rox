@@ -878,6 +878,46 @@ mod tests {
         }
     }
 
+    /// The same quiet fallback for the other panels the bundles arrange by
+    /// hand, whose spacers and dividers read through the shared piece shape.
+    #[test]
+    fn every_shipped_seek_and_library_config_reads() {
+        fn walk(node: &serde_json::Value, stem: &str) {
+            let info = &node["info"]["panel"];
+            match node.get("panel_name").and_then(|name| name.as_str()) {
+                Some("seek") => {
+                    let read: Result<rox_panels::transport::SeekConfig, _> =
+                        serde_json::from_value(info.clone());
+                    assert!(read.is_ok(), "{stem}: {info}");
+                }
+
+                Some("library") => {
+                    let read: Result<rox_panels::library::LibraryConfig, _> =
+                        serde_json::from_value(info.clone());
+                    assert!(read.is_ok(), "{stem}: {info}");
+                }
+
+                _ => {}
+            }
+
+            for child in node
+                .get("children")
+                .and_then(|kids| kids.as_array())
+                .into_iter()
+                .flatten()
+            {
+                walk(child, stem);
+            }
+        }
+
+        for (stem, bytes) in rox_design::assets::shipped_workspaces() {
+            let bundle: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            for layout in bundle["layouts"].as_array().into_iter().flatten() {
+                walk(&layout["dump"]["center"], &stem);
+            }
+        }
+    }
+
     /// Old layouts load through the legacy fold, but a shipped bundle should
     /// already be in the current shape: no retired mini toggle panel, and
     /// every window controls panel holding its own item list. Walks every

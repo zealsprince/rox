@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use crate::assets::icons;
 use crate::design::{palette, tokens};
 use crate::panel::{
-    self, Align, AppState, PageBody, PanelChrome, PanelSettings, Query, ScrubState, Section,
-    align_rows, justify,
+    self, Align, AppState, DividerStyle, GapLength, PageBody, PanelChrome, PanelSettings, Query,
+    ScrubState, Section, align_rows, justify,
 };
 use crate::panel_settings;
 use crate::player::observe_view;
@@ -40,7 +40,14 @@ pub enum VolumeItem {
     Slider,
     /// While hidden, the icon's tooltip shows the level instead.
     Percent,
-    Spacer,
+    Spacer(GapLength),
+    Divider(DividerStyle),
+}
+
+impl panel::ArrangeItem for VolumeItem {
+    fn catalog() -> &'static [panel::ArrangeSpec<Self>] {
+        ITEMS
+    }
 }
 
 /// Stock order: where a menu toggle slots a re-shown piece back in.
@@ -66,13 +73,8 @@ const ITEMS: &[panel::ArrangeSpec<VolumeItem>] = &[
         repeats: false,
         variants: &[],
     },
-    panel::ArrangeSpec {
-        key: "head-piece-spacer",
-        icon: Some(icons::MOVE_HORIZONTAL),
-        value: VolumeItem::Spacer,
-        repeats: true,
-        variants: &[],
-    },
+    rox_panel_api::spacer_spec!(VolumeItem::Spacer),
+    rox_panel_api::divider_spec!(VolumeItem::Divider),
 ];
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -83,6 +85,7 @@ pub struct VolumeConfig {
     pub align: Align,
     pub stretch: bool,
     pub percent_db: bool,
+    #[serde(serialize_with = "panel::serialize_items")]
     pub items: Vec<VolumeItem>,
 }
 
@@ -156,7 +159,7 @@ struct VolumeConfigDump {
     #[serde(default)]
     percent_db: bool,
     #[serde(default)]
-    items: Option<Vec<VolumeItem>>,
+    items: Option<Vec<panel::SavedItem<VolumeItem>>>,
     #[serde(default)]
     icon_only: bool,
     #[serde(default = "piece_on")]
@@ -174,7 +177,7 @@ fn piece_on() -> PieceDump {
 impl From<VolumeConfigDump> for VolumeConfig {
     fn from(dump: VolumeConfigDump) -> Self {
         let items = match dump.items {
-            Some(items) => panel::dedup(ITEMS, items),
+            Some(items) => panel::dedup(ITEMS, items.into_iter().map(|item| item.0).collect()),
             None => {
                 // Fold in the order the strip rendered: each piece on its side of the
                 // slider.
@@ -524,7 +527,10 @@ impl VolumePanel {
                 VolumeItem::Icon => icon.take().map(|e| e.into_any_element()),
                 VolumeItem::Slider => slider.take().map(|e| e.into_any_element()),
                 VolumeItem::Percent => readout.take().map(|e| e.into_any_element()),
-                VolumeItem::Spacer => Some(div().flex_1().into_any_element()),
+                VolumeItem::Spacer(length) => Some(panel::spacer(*length).into_any_element()),
+                VolumeItem::Divider(style) => {
+                    Some(panel::divider(*style, panel::bar_height(1.0)).into_any_element())
+                }
             })
             .collect();
 
@@ -550,7 +556,7 @@ transport_panel!(
 
 #[cfg(test)]
 mod tests {
-    use super::{VolumeConfig, VolumeItem};
+    use super::{DividerStyle, GapLength, VolumeConfig, VolumeItem};
 
     #[test]
     fn icon_only_folds_into_the_item_list() {
@@ -606,5 +612,31 @@ mod tests {
             assert!(back.items == config.items, "{key}");
             assert!(back.chrome.title.is_none(), "{key}");
         }
+    }
+
+    /// Bare names are the defaults, and the rich forms hold every other
+    /// length and style.
+    #[test]
+    fn spacers_and_dividers_load_every_saved_form() {
+        let saved = serde_json::json!([
+            "spacer",
+            { "item": "spacer", "variant": "small" },
+            "divider",
+            { "item": "divider", "variant": "large" },
+            { "item": "divider", "variant": "bar" },
+        ]);
+        let config: VolumeConfig =
+            serde_json::from_value(serde_json::json!({ "items": saved.clone() })).unwrap();
+        assert!(
+            config.items
+                == vec![
+                    VolumeItem::Spacer(GapLength::Stretch),
+                    VolumeItem::Spacer(GapLength::Small),
+                    VolumeItem::Divider(DividerStyle::Stretch),
+                    VolumeItem::Divider(DividerStyle::Large),
+                    VolumeItem::Divider(DividerStyle::Bar),
+                ]
+        );
+        assert_eq!(serde_json::to_value(&config).unwrap()["items"], saved);
     }
 }

@@ -18,7 +18,9 @@ use crate::integrations::placement;
 use crate::workspace::Workspace;
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
-use rox_panel_api::panel::{self, AppState, PageBody, PanelChrome, PanelSettings, Query, Section};
+use rox_panel_api::panel::{
+    self, AppState, DividerStyle, GapLength, PageBody, PanelChrome, PanelSettings, Query, Section,
+};
 use rox_panel_api::panel_settings;
 use rox_panel_kit::{Align, align_rows, justify};
 
@@ -32,7 +34,8 @@ pub enum ControlItem {
     Minimize,
     Maximize,
     Close,
-    Spacer,
+    Spacer(GapLength),
+    Divider(DividerStyle),
 }
 
 impl ControlItem {
@@ -41,6 +44,16 @@ impl ControlItem {
             self,
             ControlItem::Minimize | ControlItem::Maximize | ControlItem::Close
         )
+    }
+
+    fn furniture(self) -> bool {
+        matches!(self, ControlItem::Spacer(_) | ControlItem::Divider(_))
+    }
+}
+
+impl panel::ArrangeItem for ControlItem {
+    fn catalog() -> &'static [panel::ArrangeSpec<Self>] {
+        ITEMS
     }
 }
 
@@ -81,13 +94,8 @@ const ITEMS: &[panel::ArrangeSpec<ControlItem>] = &[
         repeats: false,
         variants: &[],
     },
-    panel::ArrangeSpec {
-        key: "head-piece-spacer",
-        icon: Some(icons::MOVE_HORIZONTAL),
-        value: ControlItem::Spacer,
-        repeats: true,
-        variants: &[],
-    },
+    rox_panel_api::spacer_spec!(ControlItem::Spacer),
+    rox_panel_api::divider_spec!(ControlItem::Divider),
 ];
 
 /// Each style's platform order for the three window buttons, which is also
@@ -141,6 +149,7 @@ pub struct WindowControlsConfig {
     #[serde(flatten)]
     pub chrome: PanelChrome,
     pub style: ChromeStyle,
+    #[serde(serialize_with = "panel::serialize_items")]
     pub items: Vec<ControlItem>,
     /// The pin shows only while the window is on the mini layout.
     pub pin_mini_only: bool,
@@ -178,7 +187,7 @@ struct WindowControlsDump {
     #[serde(default)]
     style: ChromeStyle,
     #[serde(default)]
-    items: Option<Vec<ControlItem>>,
+    items: Option<Vec<panel::SavedItem<ControlItem>>>,
     #[serde(default)]
     pin_mini_only: bool,
     #[serde(default)]
@@ -192,7 +201,10 @@ struct WindowControlsDump {
 impl From<WindowControlsDump> for WindowControlsConfig {
     fn from(dump: WindowControlsDump) -> Self {
         let (items, pin_mini_only) = match dump.items {
-            Some(items) => (panel::dedup(ITEMS, items), dump.pin_mini_only),
+            Some(items) => (
+                panel::dedup(ITEMS, items.into_iter().map(|item| item.0).collect()),
+                dump.pin_mini_only,
+            ),
             None => {
                 // The order the row rendered: pin, mini, then the buttons.
                 let mut items = Vec::new();
@@ -268,10 +280,7 @@ impl WindowControlsPanel {
 
     fn config_menu(&self, menu: PopupMenu, cx: &mut Context<Self>) -> PopupMenu {
         let mut menu = menu;
-        for spec in ITEMS
-            .iter()
-            .filter(|spec| spec.value != ControlItem::Spacer)
-        {
+        for spec in ITEMS.iter().filter(|spec| !spec.value.furniture()) {
             let value = spec.value;
             let weak = cx.entity().downgrade();
             menu = menu.item(
@@ -435,7 +444,11 @@ impl WindowControlsPanel {
                     buttons[slot].take().map(IntoElement::into_any_element)
                 }
 
-                ControlItem::Spacer => Some(div().flex_1().into_any_element()),
+                ControlItem::Spacer(length) => Some(panel::spacer(length).into_any_element()),
+
+                ControlItem::Divider(style) => {
+                    Some(panel::divider(style, panel::bar_height(1.0)).into_any_element())
+                }
             })
             .collect();
 
@@ -595,7 +608,7 @@ impl Panel for WindowControlsPanel {
             .config
             .items
             .iter()
-            .filter(|item| **item != ControlItem::Spacer)
+            .filter(|item| !item.furniture())
             .count()
             .max(1);
         rox_panel_api::panel::chrome_min_size(
@@ -675,8 +688,11 @@ impl Panel for WindowControlsPanel {
 mod tests {
     use super::{ControlItem, WindowControlsConfig, restyled};
     use rox_core::settings::ChromeStyle;
+    use rox_panel_api::panel::{DividerStyle, GapLength};
 
     use ControlItem::*;
+
+    const SPACER: ControlItem = Spacer(GapLength::Stretch);
 
     #[test]
     fn legacy_switches_fold_into_the_item_list() {
@@ -695,13 +711,13 @@ mod tests {
         let config: WindowControlsConfig =
             serde_json::from_str(r#"{"items": ["close", "spacer", "mini"], "mini": false}"#)
                 .unwrap();
-        assert!(config.items == vec![Close, Spacer, Mini]);
+        assert!(config.items == vec![Close, SPACER, Mini]);
     }
 
     #[test]
     fn a_new_save_reads_back_unchanged() {
         let config = WindowControlsConfig {
-            items: vec![Mini, Spacer, Close],
+            items: vec![Mini, SPACER, Close],
             pin_mini_only: true,
             ..WindowControlsConfig::default()
         };
@@ -723,10 +739,36 @@ mod tests {
         assert!(restyled(&hand, ChromeStyle::Icons, ChromeStyle::Traffic) == hand.to_vec());
 
         // A hidden button doesn't make the rest a hand order.
-        let partial = [Minimize, Spacer, Close];
+        let partial = [Minimize, SPACER, Close];
         assert!(
             restyled(&partial, ChromeStyle::Icons, ChromeStyle::Traffic)
-                == vec![Close, Spacer, Minimize]
+                == vec![Close, SPACER, Minimize]
         );
+    }
+
+    /// Bare names are the defaults, and the rich forms hold every other
+    /// length and style.
+    #[test]
+    fn spacers_and_dividers_load_every_saved_form() {
+        let saved = serde_json::json!([
+            "spacer",
+            { "item": "spacer", "variant": "small" },
+            "divider",
+            { "item": "divider", "variant": "large" },
+            { "item": "divider", "variant": "bar" },
+        ]);
+        let config: WindowControlsConfig =
+            serde_json::from_value(serde_json::json!({ "items": saved.clone() })).unwrap();
+        assert!(
+            config.items
+                == vec![
+                    ControlItem::Spacer(GapLength::Stretch),
+                    ControlItem::Spacer(GapLength::Small),
+                    ControlItem::Divider(DividerStyle::Stretch),
+                    ControlItem::Divider(DividerStyle::Large),
+                    ControlItem::Divider(DividerStyle::Bar),
+                ]
+        );
+        assert_eq!(serde_json::to_value(&config).unwrap()["items"], saved);
     }
 }

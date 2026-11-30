@@ -18,8 +18,8 @@ use crate::catalog::{Library, LibraryEvent};
 use crate::design::{palette, tokens};
 use crate::group_head;
 use crate::panel::{
-    self, Align, AppState, PageBody, PanelChrome, PanelSettings, Query, Section, align_rows,
-    justify,
+    self, Align, AppState, DividerStyle, GapLength, PageBody, PanelChrome, PanelSettings, Query,
+    Section, align_rows, justify,
 };
 use crate::panel_settings;
 use crate::selection::{Selection, SelectionEvent};
@@ -36,7 +36,14 @@ pub enum StatusItem {
     Albums,
     Artists,
     Plays,
-    Spacer,
+    Spacer(GapLength),
+    Divider(DividerStyle),
+}
+
+impl panel::ArrangeItem for StatusItem {
+    fn catalog() -> &'static [panel::ArrangeSpec<Self>] {
+        ITEMS
+    }
 }
 
 /// Stock order: where a menu toggle slots a re-shown readout back in.
@@ -76,13 +83,8 @@ const ITEMS: &[panel::ArrangeSpec<StatusItem>] = &[
         repeats: false,
         variants: &[],
     },
-    panel::ArrangeSpec {
-        key: "head-piece-spacer",
-        icon: Some(icons::MOVE_HORIZONTAL),
-        value: StatusItem::Spacer,
-        repeats: true,
-        variants: &[],
-    },
+    rox_panel_api::spacer_spec!(StatusItem::Spacer),
+    rox_panel_api::divider_spec!(StatusItem::Divider),
 ];
 
 fn stock_items() -> Vec<StatusItem> {
@@ -95,6 +97,7 @@ pub struct StatusConfig {
     #[serde(flatten)]
     pub chrome: PanelChrome,
     pub align: Align,
+    #[serde(serialize_with = "panel::serialize_items")]
     pub items: Vec<StatusItem>,
 }
 
@@ -114,7 +117,7 @@ struct StatusConfigDump {
     chrome: PanelChrome,
     #[serde(default)]
     align: Align,
-    #[serde(default = "stock_items")]
+    #[serde(default = "stock_items", deserialize_with = "panel::deserialize_items")]
     items: Vec<StatusItem>,
 }
 
@@ -662,7 +665,10 @@ impl StatusPanel {
                     count = totals.artists as u64
                 )),
                 StatusItem::Plays => stat(rox_i18n::t!("status-count-plays", count = totals.plays)),
-                StatusItem::Spacer => div().flex_1().into_any_element(),
+                StatusItem::Spacer(length) => panel::spacer(*length).into_any_element(),
+                StatusItem::Divider(style) => {
+                    panel::divider(*style, panel::bar_height(1.0)).into_any_element()
+                }
             })
             .collect();
         root.children(pieces)
@@ -681,7 +687,7 @@ transport_panel!(
 
 #[cfg(test)]
 mod tests {
-    use super::{StatusConfig, StatusItem};
+    use super::{DividerStyle, GapLength, StatusConfig, StatusItem};
 
     #[test]
     fn missing_items_default_to_count_and_time() {
@@ -693,10 +699,43 @@ mod tests {
     fn item_lists_read_ordered_and_deduped() {
         let config: StatusConfig =
             serde_json::from_str(r#"{"items": ["plays", "spacer", "count", "plays"]}"#).unwrap();
-        assert!(config.items == vec![StatusItem::Plays, StatusItem::Spacer, StatusItem::Count]);
+        assert!(
+            config.items
+                == vec![
+                    StatusItem::Plays,
+                    StatusItem::Spacer(GapLength::Stretch),
+                    StatusItem::Count
+                ]
+        );
 
         let saved = serde_json::to_value(&config).unwrap();
         let back: StatusConfig = serde_json::from_value(saved).unwrap();
         assert!(back.items == config.items);
+    }
+
+    /// Bare names are the defaults, and the rich forms hold every other
+    /// length and style.
+    #[test]
+    fn spacers_and_dividers_load_every_saved_form() {
+        let saved = serde_json::json!([
+            "spacer",
+            { "item": "spacer", "variant": "small" },
+            "divider",
+            { "item": "divider", "variant": "large" },
+            { "item": "divider", "variant": "bar" },
+        ]);
+        let config: StatusConfig =
+            serde_json::from_value(serde_json::json!({ "items": saved.clone() })).unwrap();
+        assert!(
+            config.items
+                == vec![
+                    StatusItem::Spacer(GapLength::Stretch),
+                    StatusItem::Spacer(GapLength::Small),
+                    StatusItem::Divider(DividerStyle::Stretch),
+                    StatusItem::Divider(DividerStyle::Large),
+                    StatusItem::Divider(DividerStyle::Bar),
+                ]
+        );
+        assert_eq!(serde_json::to_value(&config).unwrap()["items"], saved);
     }
 }

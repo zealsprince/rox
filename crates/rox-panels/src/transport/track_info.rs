@@ -28,8 +28,8 @@ use crate::design::{palette, tokens};
 use crate::group_head;
 use crate::marks::{MarkCache, Marks};
 use crate::panel::{
-    self, Align, AppState, PageBody, PanelChrome, PanelSettings, Query, ScrubState, Section,
-    align_rows, justify,
+    self, Align, AppState, DividerStyle, GapLength, PageBody, PanelChrome, PanelSettings, Query,
+    ScrubState, Section, align_rows, justify,
 };
 use crate::panel_settings;
 use crate::player::{fmt_time, observe_view};
@@ -68,8 +68,8 @@ pub enum InfoPiece {
     Favourite,
     Rating,
     Art,
-    /// A flexible gap; a row holds as many as the layout needs.
-    Spacer,
+    /// A gap; a row holds as many as the layout needs.
+    Spacer(GapLength),
     /// A rule between its neighbours, drawn as its [`DividerStyle`].
     Divider(DividerStyle),
     Break,
@@ -230,29 +230,8 @@ const ITEMS: &[panel::ArrangeSpec<InfoPiece>] = &[
         repeats: false,
         variants: &[],
     },
-    panel::ArrangeSpec {
-        key: "head-piece-spacer",
-        icon: Some(icons::MOVE_HORIZONTAL),
-        value: InfoPiece::Spacer,
-        repeats: true,
-        variants: &[],
-    },
-    panel::ArrangeSpec {
-        key: "head-piece-divider",
-        icon: Some(icons::MINUS),
-        value: InfoPiece::Divider(DividerStyle::Stretch),
-        repeats: true,
-        variants: &[
-            panel::ArrangeVariant {
-                key: "track-info-divider-stretch",
-                value: InfoPiece::Divider(DividerStyle::Stretch),
-            },
-            panel::ArrangeVariant {
-                key: "track-info-divider-bar",
-                value: InfoPiece::Divider(DividerStyle::Bar),
-            },
-        ],
-    },
+    rox_panel_api::spacer_spec!(InfoPiece::Spacer),
+    rox_panel_api::divider_spec!(InfoPiece::Divider),
 ];
 
 /// The spacers go where the retired align knob put the text, so a layout
@@ -268,10 +247,10 @@ fn stock_items(align: Align, chip: bool) -> Vec<InfoPiece> {
     ];
     if chip {
         if align != Align::Left {
-            items.insert(0, InfoPiece::Spacer);
+            items.insert(0, InfoPiece::Spacer(GapLength::Stretch));
         }
         if align != Align::Right {
-            items.push(InfoPiece::Spacer);
+            items.push(InfoPiece::Spacer(GapLength::Stretch));
         }
         items.push(InfoPiece::Output);
     }
@@ -360,8 +339,18 @@ pub fn builtin_presets() -> Vec<(&'static str, TrackInfoConfig)> {
             "track-info-preset-technical",
             TrackInfoConfig {
                 items: vec![
-                    TrackNo, Title, Duration, Spacer, Quality, Break, Artist, Album, Year, Genre,
-                    Spacer, Output,
+                    TrackNo,
+                    Title,
+                    Duration,
+                    Spacer(GapLength::Stretch),
+                    Quality,
+                    Break,
+                    Artist,
+                    Album,
+                    Year,
+                    Genre,
+                    Spacer(GapLength::Stretch),
+                    Output,
                 ],
                 ..TrackInfoConfig::default()
             },
@@ -433,7 +422,7 @@ impl From<TrackInfoConfigDump> for TrackInfoConfig {
                 ];
                 if dump.show_output {
                     for row in &mut rows {
-                        row.push(InfoPiece::Spacer);
+                        row.push(InfoPiece::Spacer(GapLength::Stretch));
                         row.push(InfoPiece::Output);
                     }
                 }
@@ -528,17 +517,6 @@ fn legacy_track_no_style<'de, D: serde::Deserializer<'de>>(
             &["padded", "plain"],
         )),
     }
-}
-
-/// How a divider draws, picked per piece.
-#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum DividerStyle {
-    /// A spacer with a hairline across its gap, pushing its neighbours apart.
-    #[default]
-    Stretch,
-    /// A short upright rule that takes no more room than itself.
-    Bar,
 }
 
 const MARQUEE_SPEED_MIN: f32 = 10.0;
@@ -828,7 +806,7 @@ fn row_bits(
             | InfoPiece::Favourite
             | InfoPiece::Rating
             | InfoPiece::Art
-            | InfoPiece::Spacer
+            | InfoPiece::Spacer(_)
             | InfoPiece::Divider(_) => {
                 if !run.is_empty() {
                     bits.push(RowBit::Run(std::mem::take(&mut run)));
@@ -2012,21 +1990,12 @@ impl TrackInfoPanel {
                             }));
                         }
                     }
-                    RowBit::Fixed(InfoPiece::Spacer) => {
-                        row = row.child(div().flex_1());
+                    RowBit::Fixed(InfoPiece::Spacer(length)) => {
+                        row = row.child(panel::spacer(length));
                     }
-                    RowBit::Fixed(InfoPiece::Divider(DividerStyle::Stretch)) => {
-                        row = row.child(div().flex_1().h(px(1.)).bg(palette::border()));
-                    }
-                    RowBit::Fixed(InfoPiece::Divider(DividerStyle::Bar)) => {
-                        // Sized with the row's text, like the glyphs.
-                        row = row.child(
-                            div()
-                                .flex_none()
-                                .w(px(1.))
-                                .h(palette::scaled_px(13.) * scale)
-                                .bg(palette::border()),
-                        );
+                    RowBit::Fixed(InfoPiece::Divider(style)) => {
+                        // A bar stands as tall as the row's text, like the glyphs.
+                        row = row.child(panel::divider(style, panel::bar_height(scale)));
                     }
                     RowBit::Glyph(path) => {
                         // Muted and sized with the text, so it reads as byline rather than a
@@ -2277,7 +2246,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        CountText, DividerStyle, InfoPiece, MarqueeScroll, Motion, PieceTexts, RowBit,
+        CountText, DividerStyle, GapLength, InfoPiece, MarqueeScroll, Motion, PieceTexts, RowBit,
         ScrobbleStyle, TrackInfoConfig, editor_rows, icons, row_bits,
     };
     use crate::panel::Align;
@@ -2524,7 +2493,7 @@ mod tests {
 
         let config: TrackInfoConfig = serde_json::from_str(r#"{"align": "center"}"#).unwrap();
         assert!(config.align == Align::Center);
-        assert!(config.items.first() == Some(&InfoPiece::Spacer));
+        assert!(config.items.first() == Some(&InfoPiece::Spacer(GapLength::Stretch)));
     }
 
     #[test]
@@ -2550,7 +2519,7 @@ mod tests {
         assert!(rows.iter().all(|row| row.contains(&InfoPiece::Output)));
         // A spacer pins the chip to the row's end.
         assert!(rows.iter().all(|row| {
-            row.iter().position(|p| *p == InfoPiece::Spacer)
+            row.iter().position(|p| matches!(p, InfoPiece::Spacer(_)))
                 < row.iter().position(|p| *p == InfoPiece::Output)
         }));
     }
@@ -2624,14 +2593,14 @@ mod tests {
     fn fixed_pieces_cut_runs_and_empty_fields_drop() {
         let pieces = [
             InfoPiece::Title,
-            InfoPiece::Spacer,
+            InfoPiece::Spacer(GapLength::Stretch),
             InfoPiece::Year,
             InfoPiece::Artist,
         ];
         let bits = row_bits(&pieces, &texts(), None);
         assert!(bits.len() == 3);
         assert!(matches!(&bits[0], RowBit::Run(run) if run.len() == 1));
-        assert!(matches!(&bits[1], RowBit::Fixed(InfoPiece::Spacer)));
+        assert!(matches!(&bits[1], RowBit::Fixed(InfoPiece::Spacer(_))));
         let RowBit::Run(run) = &bits[2] else {
             panic!("expected a run");
         };
@@ -2778,5 +2747,31 @@ mod tests {
             assert_eq!(back.scales, config.scales, "{key}");
             assert!(back.chrome.title.is_none(), "{key}");
         }
+    }
+
+    /// Bare names are the defaults, and the rich forms hold every other
+    /// length and style.
+    #[test]
+    fn spacers_and_dividers_load_every_saved_form() {
+        let saved = serde_json::json!([
+            "spacer",
+            { "item": "spacer", "variant": "small" },
+            "divider",
+            { "item": "divider", "variant": "large" },
+            { "item": "divider", "variant": "bar" },
+        ]);
+        let config: TrackInfoConfig =
+            serde_json::from_value(serde_json::json!({ "items": saved.clone() })).unwrap();
+        assert!(
+            config.items
+                == vec![
+                    InfoPiece::Spacer(GapLength::Stretch),
+                    InfoPiece::Spacer(GapLength::Small),
+                    InfoPiece::Divider(DividerStyle::Stretch),
+                    InfoPiece::Divider(DividerStyle::Large),
+                    InfoPiece::Divider(DividerStyle::Bar),
+                ]
+        );
+        assert_eq!(serde_json::to_value(&config).unwrap()["items"], saved);
     }
 }

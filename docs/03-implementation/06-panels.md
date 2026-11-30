@@ -124,6 +124,25 @@ variants reads unchanged:
 reshaping for any panel whose item enum implements `ArrangeItem`. An unknown item or
 variant name fails the decode, which puts the panel back on its default config.
 
+Spacers and dividers offer the same choices in every strip that arranges pieces: the
+transport strips, Track Info, Status, the window controls, Custom Controls, and the
+library and playlist headings. A spacer carries a `GapLength`: `stretch` (the default,
+sharing the row's free width with every other stretching piece), or a fixed `small`,
+`medium` or `large` run of 12, 24 or 48 px. A divider carries a `DividerStyle`: a hairline
+across any of those four lengths, or `bar`, a short upright rule as tall as the text
+beside it. Both live in `arrange.rs` with the shared catalog entries (`spacer_spec!`,
+`divider_spec!`) and the one drawing path (`panel::spacer`, `panel::divider`), so a
+panel adds them by naming its own enum variant:
+
+```json
+"items": ["elapsed", "strip", { "item": "spacer", "variant": "small" }, "ending",
+          "divider", { "item": "divider", "variant": "bar" }, "duration"]
+```
+
+Custom Controls saves its well as button ids with furniture between them, and the
+furniture takes the same bare-or-rich shape: `[3, "spacer", { "item": "divider",
+"variant": "bar" }, 7]`.
+
 `PanelTheme` (`crates/rox-design/src/palette.rs`) is the per-panel look override: a
 `colors` map of role name to `#rrggbb`, plus optional `surface_opacity`, `margin`,
 `padding`, `rounding`, `border`, and `font`. Empty means inherit the app palette, so a

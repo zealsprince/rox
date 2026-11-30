@@ -23,7 +23,9 @@ use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_api::buttons::{self, StateSpec};
 use rox_panel_api::marks::{MarkCache, Marks};
-use rox_panel_api::panel::{self, AppState, PageBody, PanelChrome, PanelSettings, Query, Section};
+use rox_panel_api::panel::{
+    self, AppState, DividerStyle, GapLength, PageBody, PanelChrome, PanelSettings, Query, Section,
+};
 use rox_panel_api::panel_settings;
 use rox_panel_api::position_bound;
 use rox_panel_api::source::TrackSource;
@@ -62,19 +64,47 @@ impl Default for ControlsConfig {
     }
 }
 
-/// Untagged so a saved well reads as `[3, "spacer", 7]`.
+/// Untagged so a saved well reads as `[3, "spacer", 7]`. Furniture off its
+/// default writes the other panels' `{ "item": ..., "variant": ... }`.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum WellItem {
     Button(u64),
-    Furniture(Furniture),
+    Furniture(
+        #[serde(serialize_with = "save_furniture", deserialize_with = "load_furniture")] Furniture,
+    ),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Furniture {
-    Spacer,
-    Divider,
+    Spacer(GapLength),
+    Divider(DividerStyle),
+}
+
+impl panel::ArrangeItem for Furniture {
+    fn catalog() -> &'static [panel::ArrangeSpec<Self>] {
+        FURNITURE
+    }
+}
+
+/// The well's catalog is built per render around the buttons; these close it.
+const FURNITURE: &[panel::ArrangeSpec<Furniture>] = &[
+    rox_panel_api::spacer_spec!(Furniture::Spacer),
+    rox_panel_api::divider_spec!(Furniture::Divider),
+];
+
+fn save_furniture<S: serde::Serializer>(
+    piece: &Furniture,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    panel::SavedItem(*piece).serialize(serializer)
+}
+
+fn load_furniture<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Furniture, D::Error> {
+    panel::SavedItem::<Furniture>::deserialize(deserializer).map(|piece| piece.0)
 }
 
 enum Placed<'a> {
@@ -188,22 +218,11 @@ fn well_registry(buttons: &[CustomButton]) -> Vec<panel::ArrangeEntry<WellItem>>
         })
         .collect();
 
-    entries.push(panel::ArrangeEntry {
-        id: SharedString::new_static("spacer"),
-        label: rox_i18n::t!("head-piece-spacer"),
-        icon: Some(icons::MOVE_HORIZONTAL),
-        value: WellItem::Furniture(Furniture::Spacer),
-        repeats: true,
-        variants: Vec::new(),
-    });
-    entries.push(panel::ArrangeEntry {
-        id: SharedString::new_static("divider"),
-        label: rox_i18n::t!("head-piece-divider"),
-        icon: Some(icons::MINUS),
-        value: WellItem::Furniture(Furniture::Divider),
-        repeats: true,
-        variants: Vec::new(),
-    });
+    entries.extend(
+        FURNITURE
+            .iter()
+            .map(|spec| spec.entry_as(WellItem::Furniture)),
+    );
 
     entries
 }
@@ -584,13 +603,13 @@ impl ControlsPanel {
                         .into_any_element()
                 }
 
-                Placed::Furniture(Furniture::Spacer) => div().flex_1().into_any_element(),
+                Placed::Furniture(Furniture::Spacer(length)) => {
+                    panel::spacer(*length).into_any_element()
+                }
 
-                Placed::Furniture(Furniture::Divider) => div()
-                    .flex_1()
-                    .h(px(1.))
-                    .bg(palette::border())
-                    .into_any_element(),
+                Placed::Furniture(Furniture::Divider(style)) => {
+                    panel::divider(*style, panel::bar_height(1.0)).into_any_element()
+                }
             };
             children.push(child);
         }
@@ -1254,7 +1273,11 @@ mod tests {
                 ),
                 button(7, "cycle_loop", "", &[("", icons::REPEAT, "accent")]),
             ],
-            items: vec![b(7), WellItem::Furniture(Furniture::Spacer), b(3)],
+            items: vec![
+                b(7),
+                WellItem::Furniture(Furniture::Spacer(GapLength::Stretch)),
+                b(3),
+            ],
             align: Align::Center,
             ..ControlsConfig::default()
         };
@@ -1279,7 +1302,7 @@ mod tests {
             button(7, "cycle_loop", "", &[]),
         ];
 
-        let spacer = WellItem::Furniture(Furniture::Spacer);
+        let spacer = WellItem::Furniture(Furniture::Spacer(GapLength::Stretch));
         assert_eq!(
             normalize_items(&[b(9), b(7), spacer, b(7), b(3), spacer, b(0)], &buttons),
             vec![b(7), spacer, b(3), spacer]
@@ -1299,9 +1322,9 @@ mod tests {
             mixed,
             vec![
                 b(3),
-                WellItem::Furniture(Furniture::Spacer),
+                WellItem::Furniture(Furniture::Spacer(GapLength::Stretch)),
                 b(7),
-                WellItem::Furniture(Furniture::Divider),
+                WellItem::Furniture(Furniture::Divider(DividerStyle::Stretch)),
             ]
         );
 
@@ -1336,7 +1359,11 @@ mod tests {
         ];
 
         let drawn: Vec<Option<u64>> = placed(
-            &[b(7), WellItem::Furniture(Furniture::Divider), b(3)],
+            &[
+                b(7),
+                WellItem::Furniture(Furniture::Divider(DividerStyle::Stretch)),
+                b(3),
+            ],
             &buttons,
         )
         .iter()
@@ -1529,5 +1556,24 @@ mod tests {
                 "{action} is not a command"
             );
         }
+    }
+
+    /// Furniture on its default stays a bare word beside the button ids.
+    #[test]
+    fn furniture_loads_every_saved_form() {
+        let json = r#"[3,"spacer",{"item":"spacer","variant":"small"},7,"divider",{"item":"divider","variant":"bar"}]"#;
+        let well: Vec<WellItem> = serde_json::from_str(json).expect("the rich shape parses");
+        assert_eq!(
+            well,
+            vec![
+                b(3),
+                WellItem::Furniture(Furniture::Spacer(GapLength::Stretch)),
+                WellItem::Furniture(Furniture::Spacer(GapLength::Small)),
+                b(7),
+                WellItem::Furniture(Furniture::Divider(DividerStyle::Stretch)),
+                WellItem::Furniture(Furniture::Divider(DividerStyle::Bar)),
+            ]
+        );
+        assert_eq!(serde_json::to_string(&well).expect("and writes back"), json);
     }
 }

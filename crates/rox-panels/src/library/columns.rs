@@ -517,11 +517,19 @@ pub struct LibraryConfig {
     #[serde(default)]
     pub header_flush: bool,
     /// Empty falls back to the stock packing.
-    #[serde(default)]
+    #[serde(
+        default,
+        serialize_with = "crate::panel::serialize_items",
+        deserialize_with = "crate::panel::deserialize_items"
+    )]
     pub header_compact: Vec<HeadPiece>,
     /// A rendered block drops its empty lines. Empty falls back to the stock
     /// name and meta pair.
-    #[serde(default)]
+    #[serde(
+        default,
+        serialize_with = "crate::panel::serialize_item_rows",
+        deserialize_with = "crate::panel::deserialize_item_rows"
+    )]
     pub header_lines: Vec<Vec<HeadPiece>>,
     /// Pre-composition layouts' year toggle, folded into the stock lines.
     /// Never written back.
@@ -813,7 +821,7 @@ mod tests {
         LibraryConfig, ROW_HEIGHT_MIN, SharedString, fold_head_lines, label_overrides, mirror_sort,
         reword, track_columns,
     };
-    use crate::panel::letter_initial;
+    use crate::panel::{DividerStyle, GapLength, letter_initial};
     use crate::settings::ui as settings_ui;
     use rox_library::projection::SymTable;
 
@@ -1032,14 +1040,21 @@ mod tests {
         let config: LibraryConfig =
             serde_json::from_str(r#"{"header_year": false, "header_details": false}"#).unwrap();
         let (compact, lines) = fold_head_lines(&config);
-        assert!(compact == vec![HeadPiece::Artist, HeadPiece::Album, HeadPiece::Spacer]);
+        assert!(
+            compact
+                == vec![
+                    HeadPiece::Artist,
+                    HeadPiece::Album,
+                    HeadPiece::Spacer(GapLength::Stretch)
+                ]
+        );
         assert!(lines.len() == HEAD_LINE_SLOTS);
-        assert!(lines[0] == vec![HeadPiece::Artist, HeadPiece::Spacer]);
+        assert!(lines[0] == vec![HeadPiece::Artist, HeadPiece::Spacer(GapLength::Stretch)]);
         assert!(
             lines[1]
                 == vec![
                     HeadPiece::Album,
-                    HeadPiece::Spacer,
+                    HeadPiece::Spacer(GapLength::Stretch),
                     HeadPiece::Tracks,
                     HeadPiece::Time,
                 ]
@@ -1056,7 +1071,14 @@ mod tests {
         let (_, lines) = fold_head_lines(&config);
         assert!(lines.len() == HEAD_LINE_SLOTS);
         assert!(lines[0] == vec![HeadPiece::Artist]);
-        assert!(lines[1] == vec![HeadPiece::Album, HeadPiece::Spacer, HeadPiece::Year]);
+        assert!(
+            lines[1]
+                == vec![
+                    HeadPiece::Album,
+                    HeadPiece::Spacer(GapLength::Stretch),
+                    HeadPiece::Year
+                ]
+        );
         assert!(lines[2].is_empty());
 
         let saved = serde_json::to_value(&config).unwrap();
@@ -1222,5 +1244,37 @@ mod tests {
             assert_eq!(back.row_borders, config.row_borders, "{key}");
             assert!(back.chrome.title.is_none(), "{key}");
         }
+    }
+
+    /// Bare names are the defaults, and the rich forms hold every other
+    /// length and style, on the compact line and in the composed rows.
+    #[test]
+    fn header_gaps_load_every_saved_form() {
+        let line = serde_json::json!([
+            "album",
+            "spacer",
+            { "item": "spacer", "variant": "medium" },
+            "divider",
+            { "item": "divider", "variant": "bar" },
+        ]);
+        let config: LibraryConfig = serde_json::from_value(serde_json::json!({
+            "header_compact": line.clone(),
+            "header_lines": [["artist"], line.clone()],
+        }))
+        .unwrap();
+
+        let pieces = vec![
+            HeadPiece::Album,
+            HeadPiece::Spacer(GapLength::Stretch),
+            HeadPiece::Spacer(GapLength::Medium),
+            HeadPiece::Divider(DividerStyle::Stretch),
+            HeadPiece::Divider(DividerStyle::Bar),
+        ];
+        assert!(config.header_compact == pieces);
+        assert!(config.header_lines == vec![vec![HeadPiece::Artist], pieces]);
+
+        let saved = serde_json::to_value(&config).unwrap();
+        assert_eq!(saved["header_compact"], line);
+        assert_eq!(saved["header_lines"], serde_json::json!([["artist"], line]));
     }
 }

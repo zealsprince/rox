@@ -10,7 +10,7 @@ use gpui::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::panel::ArrangeSpec;
+use crate::panel::{ArrangeItem, ArrangeSpec, DividerStyle, GapLength};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_kit::motif;
@@ -41,10 +41,10 @@ pub enum HeadPiece {
     Quality,
     Tracks,
     Time,
-    /// A flexible gap that splits a line into a left and a right side.
-    Spacer,
-    /// A spacer that draws a hairline in the border color across its gap.
-    Divider,
+    /// A gap; a stretching one splits a line into a left and a right side.
+    Spacer(GapLength),
+    /// A hairline in the border color across a gap, or a short bar.
+    Divider(DividerStyle),
     /// An inline cover square, one line tall.
     Art,
 }
@@ -87,6 +87,12 @@ impl TileFace {
     /// The card faces paint no covers, so they skip the thumbnail cache.
     pub fn is_card(self) -> bool {
         matches!(self, TileFace::Gradient | TileFace::Color)
+    }
+}
+
+impl ArrangeItem for HeadPiece {
+    fn catalog() -> &'static [ArrangeSpec<Self>] {
+        PIECES
     }
 }
 
@@ -141,20 +147,8 @@ pub const PIECES: &[ArrangeSpec<HeadPiece>] = &[
         repeats: false,
         variants: &[],
     },
-    ArrangeSpec {
-        key: "head-piece-spacer",
-        icon: Some(icons::MOVE_HORIZONTAL),
-        value: HeadPiece::Spacer,
-        repeats: true,
-        variants: &[],
-    },
-    ArrangeSpec {
-        key: "head-piece-divider",
-        icon: Some(icons::MINUS),
-        value: HeadPiece::Divider,
-        repeats: true,
-        variants: &[],
-    },
+    crate::spacer_spec!(HeadPiece::Spacer),
+    crate::divider_spec!(HeadPiece::Divider),
     ArrangeSpec {
         key: "head-piece-art",
         icon: Some(icons::IMAGE),
@@ -168,19 +162,23 @@ pub fn stock_compact() -> Vec<HeadPiece> {
     vec![
         HeadPiece::Artist,
         HeadPiece::Album,
-        HeadPiece::Spacer,
+        HeadPiece::Spacer(GapLength::Stretch),
         HeadPiece::Year,
     ]
 }
 
 pub fn stock_name_line() -> Vec<HeadPiece> {
-    vec![HeadPiece::Artist, HeadPiece::Spacer, HeadPiece::Year]
+    vec![
+        HeadPiece::Artist,
+        HeadPiece::Spacer(GapLength::Stretch),
+        HeadPiece::Year,
+    ]
 }
 
 pub fn stock_meta_line() -> Vec<HeadPiece> {
     vec![
         HeadPiece::Album,
-        HeadPiece::Spacer,
+        HeadPiece::Spacer(GapLength::Stretch),
         HeadPiece::Genre,
         HeadPiece::Quality,
         HeadPiece::Tracks,
@@ -618,13 +616,16 @@ pub fn line_content(
             HeadPiece::Time => {
                 stats.push(fmt_total(head.total_ms));
             }
-            HeadPiece::Spacer => {
+            HeadPiece::Spacer(length) => {
                 row = flush_stats(row, &mut stats);
-                row = row.child(div().flex_1());
+                row = row.child(crate::panel::spacer(*length));
             }
-            HeadPiece::Divider => {
+            HeadPiece::Divider(style) => {
                 row = flush_stats(row, &mut stats);
-                row = row.child(div().flex_1().h(px(1.)).bg(palette::border()));
+                row = row.child(crate::panel::divider(
+                    *style,
+                    crate::panel::bar_height(look.font_scale),
+                ));
             }
             HeadPiece::Art => {
                 row = flush_stats(row, &mut stats);

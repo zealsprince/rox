@@ -35,13 +35,18 @@ pub fn read_bundle(archive: &Path) -> Result<WorkspaceBundle, String> {
             bundle.version
         ));
     }
+    if bundle.version < WORKSPACE_VERSION {
+        return Err(format!(
+            "the workspace is version {}, and a .roxw is version {WORKSPACE_VERSION}",
+            bundle.version
+        ));
+    }
 
     if carries_data(&bundle) {
         return Err(format!("{MANIFEST} carries inline shader images"));
     }
     check_table(&bundle.assets)?;
 
-    upgrade(&mut bundle);
     shown::workspace(&mut bundle);
 
     Ok(bundle)
@@ -656,7 +661,7 @@ mod tests {
     }
 
     #[test]
-    fn a_newer_archive_is_refused() {
+    fn an_archive_of_another_version_is_refused() {
         let root = scratch("newer");
         let bundle = WorkspaceBundle {
             version: WORKSPACE_VERSION + 1,
@@ -670,6 +675,11 @@ mod tests {
         let err = read_bundle(&archive).err().unwrap();
         assert!(err.contains("newer"), "{err}");
 
+        let plain = serde_json::json!({ "version": 1, "name": "Plain" });
+        raw_zip(&archive, &[(MANIFEST, plain.to_string().as_bytes())]);
+        let err = read_bundle(&archive).err().unwrap();
+        assert!(err.contains("version 1"), "{err}");
+
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -677,7 +687,7 @@ mod tests {
     fn an_archive_carrying_inline_images_is_refused() {
         let root = scratch("inline");
         let json = serde_json::json!({
-            "version": 1,
+            "version": WORKSPACE_VERSION,
             "shaders": [{
                 "name": "Serpent",
                 "source": "// fs",
@@ -687,11 +697,8 @@ mod tests {
 
         let archive = root.join("inline.roxw");
         raw_zip(&archive, &[(MANIFEST, json.to_string().as_bytes())]);
-        assert!(read_bundle(&archive).is_err());
-
-        let plain = serde_json::json!({ "version": 1, "name": "Plain" });
-        raw_zip(&archive, &[(MANIFEST, plain.to_string().as_bytes())]);
-        assert_eq!(read_bundle(&archive).unwrap().version, WORKSPACE_VERSION);
+        let err = read_bundle(&archive).err().unwrap();
+        assert!(err.contains("inline"), "{err}");
 
         let _ = std::fs::remove_dir_all(&root);
     }

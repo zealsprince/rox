@@ -8,7 +8,6 @@ pub mod package;
 pub mod process;
 #[cfg(target_os = "linux")]
 pub mod proxy;
-pub mod relocate;
 pub mod renderer_settings;
 pub mod sandbox;
 pub mod search;

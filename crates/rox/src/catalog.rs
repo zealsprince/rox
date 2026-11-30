@@ -482,26 +482,6 @@ fn forget_in(installs: &mut Installs, file: &str) {
     installs.installed.retain(|record| record.file != file);
 }
 
-pub(crate) fn relocated(moved: &[rox_plugins::relocate::Moved]) {
-    let moves: Vec<(String, String)> = moved
-        .iter()
-        .map(|moved| (relative(&moved.from), relative(&moved.to)))
-        .collect();
-    if moves.is_empty() {
-        return;
-    }
-
-    edit_installs(|installs| relocated_in(installs, &moves));
-}
-
-fn relocated_in(installs: &mut Installs, moves: &[(String, String)]) {
-    for record in &mut installs.installed {
-        if let Some((_, to)) = moves.iter().find(|(from, _)| *from == record.file) {
-            record.file = to.clone();
-        }
-    }
-}
-
 // ── How an installed package runs ──
 
 pub(crate) fn installed_tier(id: &str) -> Option<wire::Tier> {
@@ -1611,25 +1591,6 @@ mod tests {
         assert!(refused.contains("symlink"), "{refused}");
 
         let _ = std::fs::remove_dir_all(&data);
-    }
-
-    #[test]
-    fn a_moved_renderers_record_follows_it() {
-        let mut installs = Installs {
-            installed: vec![
-                record("bars", Kind::Renderer, "plugins/bars.roxp"),
-                record("tones", Kind::Plugin, "plugins/tones.roxp"),
-            ],
-            ..Installs::default()
-        };
-
-        relocated_in(
-            &mut installs,
-            &[("plugins/bars.roxp".into(), "renderers/bars.roxr".into())],
-        );
-
-        let files: Vec<&str> = installs.installed.iter().map(|r| r.file.as_str()).collect();
-        assert_eq!(files, ["renderers/bars.roxr", "plugins/tones.roxp"]);
     }
 
     #[test]

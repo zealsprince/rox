@@ -44,35 +44,6 @@ pub enum Sizing {
     Panel,
 }
 
-/// Saved under the names the panel first had for the first two.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Scaling {
-    Fit,
-
-    #[default]
-    Fill,
-    Stretch,
-}
-
-impl Scaling {
-    fn fit(self) -> ImageFit {
-        match self {
-            Scaling::Fit => ImageFit::Contain,
-            Scaling::Fill => ImageFit::Cover,
-            Scaling::Stretch => ImageFit::Stretch,
-        }
-    }
-
-    fn of(fit: ImageFit) -> Scaling {
-        match fit {
-            ImageFit::Contain => Scaling::Fit,
-            ImageFit::Cover => Scaling::Fill,
-            ImageFit::Stretch => Scaling::Stretch,
-        }
-    }
-}
-
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RendererConfig {
@@ -81,7 +52,7 @@ pub struct RendererConfig {
     pub sizing: Sizing,
     pub width: u32,
     pub height: u32,
-    pub scaling: Scaling,
+    pub scaling: ImageFit,
     pub scale: u32,
     pub rests: bool,
     pub settings: serde_json::Value,
@@ -97,7 +68,7 @@ impl Default for RendererConfig {
             sizing: Sizing::Panel,
             width: DEFAULT_SIZE[0],
             height: DEFAULT_SIZE[1],
-            scaling: Scaling::Fill,
+            scaling: ImageFit::Cover,
             scale: 100,
             rests: false,
             settings: serde_json::Value::Null,
@@ -447,7 +418,7 @@ impl RendererPanel {
                 opacity: 1.,
             },
             room: panel.map(|side| side * device),
-            fit: self.config.scaling.fit(),
+            fit: self.config.scaling,
             pressed: self.pressed.get(),
             ceiling,
             settings: &self.config.settings,
@@ -802,8 +773,8 @@ impl PanelSettings for RendererPanel {
 
         let fit = choices_shared(
             &fit_choices(),
-            self.config.scaling.fit(),
-            |this: &mut Self, fit, cx| this.edit(cx, |config| config.scaling = Scaling::of(fit)),
+            self.config.scaling,
+            |this: &mut Self, fit, cx| this.edit(cx, |config| config.scaling = fit),
             cx,
         );
 
@@ -1175,29 +1146,10 @@ mod tests {
         let config = RendererConfig::default();
         assert_eq!(config.sizing, Sizing::Panel);
         assert_eq!(config.scale, 100);
-        assert_eq!(config.scaling, Scaling::Fill);
-        assert_eq!(config.scaling.fit(), ImageFit::Cover);
+        assert_eq!(config.scaling, ImageFit::Cover);
         assert!(!config.rests);
         assert!(config.chrome.owner.is_empty());
         assert!(config.settings.is_null());
-    }
-
-    #[test]
-    fn a_panel_saved_before_the_render_scale_reads_as_it_was() {
-        let saved = serde_json::json!({
-            "owner": "plugin:bars",
-            "sizing": "fixed",
-            "width": 1920,
-            "height": 1080,
-            "scaling": "fit",
-            "rests": false,
-        });
-        let config: RendererConfig = serde_json::from_value(saved).unwrap();
-
-        assert_eq!(config.sizing, Sizing::Fixed);
-        assert_eq!([config.width, config.height], [1920, 1080]);
-        assert_eq!(config.scaling.fit(), ImageFit::Contain);
-        assert_eq!(config.scale, 100);
     }
 
     #[test]
@@ -1228,7 +1180,7 @@ mod tests {
                 ..PanelChrome::default()
             },
             sizing: Sizing::Panel,
-            scaling: Scaling::Stretch,
+            scaling: ImageFit::Stretch,
             scale: 150,
             rests: true,
             settings: serde_json::json!({ "look": "ice" }),

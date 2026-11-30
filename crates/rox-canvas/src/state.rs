@@ -522,11 +522,11 @@ pub enum Content {
         config: Value,
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         aside: BTreeMap<String, Value>,
-        #[serde(default, skip_serializing_if = "TargetSize::is_fixed")]
+        #[serde(default)]
         sizing: TargetSize,
         #[serde(default = "full_scale", skip_serializing_if = "is_full_scale")]
         scale: u32,
-        #[serde(default = "stretch", skip_serializing_if = "is_stretch")]
+        #[serde(default = "cover")]
         fit: ImageFit,
         #[serde(default = "prompts", skip_serializing_if = "is_prompting")]
         prompt: bool,
@@ -538,15 +538,10 @@ pub enum Content {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TargetSize {
-    #[default]
     Fixed,
-    Follow,
-}
 
-impl TargetSize {
-    fn is_fixed(&self) -> bool {
-        *self == TargetSize::Fixed
-    }
+    #[default]
+    Follow,
 }
 
 fn full_scale() -> u32 {
@@ -565,12 +560,8 @@ fn is_prompting(prompt: &bool) -> bool {
     *prompt
 }
 
-fn stretch() -> ImageFit {
-    ImageFit::Stretch
-}
-
-fn is_stretch(fit: &ImageFit) -> bool {
-    *fit == ImageFit::Stretch
+fn cover() -> ImageFit {
+    ImageFit::Cover
 }
 
 const KINDS: [&str; 6] = ["grid", "group", "image", "text", "shader", "target"];
@@ -1118,9 +1109,9 @@ mod tests {
                 rests: false,
                 config: Value::Null,
                 aside: BTreeMap::new(),
-                sizing: TargetSize::Fixed,
+                sizing: TargetSize::Follow,
                 scale: 100,
-                fit: ImageFit::Stretch,
+                fit: ImageFit::Cover,
                 prompt: true,
             },
             ..CanvasItem::default()
@@ -1175,43 +1166,25 @@ mod tests {
     }
 
     #[test]
-    fn a_target_saved_before_sizing_keeps_its_pixels_and_its_stretch() {
-        let old: CanvasItem = serde_json::from_value(json!({
-            "id": "t",
-            "content": { "kind": "target", "owner": "plugin:bars", "width": 1920, "height": 1080 },
-        }))
-        .unwrap();
-        let Content::Target {
-            sizing, scale, fit, ..
-        } = &old.content
-        else {
-            panic!("a target");
-        };
-        assert_eq!(
-            (*sizing, *scale, *fit),
-            (TargetSize::Fixed, 100, ImageFit::Stretch)
-        );
+    fn a_target_always_writes_its_sizing_and_fit() {
+        let mut fixed = target("t", "plugin:bars", 1920, 1080);
+        let written = serde_json::to_value(&fixed).unwrap();
+        assert_eq!(written["content"]["sizing"], json!("follow"));
+        assert_eq!(written["content"]["fit"], json!("cover"));
 
-        let written = serde_json::to_value(&old).unwrap();
-        assert_eq!(
-            written["content"],
-            json!({ "kind": "target", "owner": "plugin:bars", "width": 1920, "height": 1080, "config": null })
-        );
-
-        let mut follows = old.clone();
         if let Content::Target {
             sizing, scale, fit, ..
-        } = &mut follows.content
+        } = &mut fixed.content
         {
-            (*sizing, *scale, *fit) = (TargetSize::Follow, 150, ImageFit::Cover);
+            (*sizing, *scale, *fit) = (TargetSize::Fixed, 150, ImageFit::Stretch);
         }
-        let written = serde_json::to_value(&follows).unwrap();
-        assert_eq!(written["content"]["sizing"], json!("follow"));
+        let written = serde_json::to_value(&fixed).unwrap();
+        assert_eq!(written["content"]["sizing"], json!("fixed"));
         assert_eq!(written["content"]["scale"], json!(150));
-        assert_eq!(written["content"]["fit"], json!("cover"));
+        assert_eq!(written["content"]["fit"], json!("stretch"));
         assert_eq!(
             serde_json::from_value::<CanvasItem>(written).unwrap(),
-            follows
+            fixed
         );
     }
 

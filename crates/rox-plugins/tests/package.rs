@@ -3,7 +3,7 @@ use std::time::{Duration, SystemTime};
 
 use rox_plugins::kind::Wrong;
 use rox_plugins::loader::{self, Origin};
-use rox_plugins::{Host, HostConfig, Kind, Options, Stream, hash, manifest, package, relocate};
+use rox_plugins::{Host, HostConfig, Kind, Options, Stream, hash, manifest, package};
 use serde_json::{Value, json};
 
 fn examples() -> PathBuf {
@@ -543,68 +543,8 @@ fn an_id_is_one_packages_across_both_folders() {
 }
 
 #[test]
-fn a_renderer_in_the_plugins_folder_moves_with_its_manifest_renamed() {
-    let scratch = Scratch::new("relocate");
-    let bars = renderers().join("bars");
-
-    for (rel, from) in files_of(&bars, "") {
-        let rel = if rel == "renderer.json" {
-            "plugin.json".to_string()
-        } else {
-            rel
-        };
-        let target = scratch.plugins().join("bars").join(rel);
-        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-        std::fs::copy(from, target).unwrap();
-    }
-    let old_folder_hash = hash::folder_hash(&scratch.plugins().join("bars")).unwrap();
-    let plasma = packed_as(
-        &renderers().join("plasma"),
-        &scratch.plugins(),
-        "plasma.roxp",
-        &[("renderer.json", "plugin.json")],
-    );
-    let old_package_hash = hash::archive_hash(&plasma).unwrap();
-    let tones = scratch.pack("tones", "tones.roxp", &[]);
-
-    let moved = relocate::renderers(&scratch.plugins(), &scratch.renderers(), &scratch.cache());
-    let mut tos: Vec<PathBuf> = moved.iter().map(|m| m.to.clone()).collect();
-    tos.sort();
-    assert_eq!(
-        tos,
-        [
-            scratch.renderers().join("bars"),
-            scratch.renderers().join("plasma.roxr")
-        ]
-    );
-
-    assert!(!scratch.plugins().join("bars").exists());
-    assert!(!plasma.exists());
-    assert!(tones.exists(), "a plugin stays where it is");
-    assert!(scratch.renderers().join("bars/renderer.json").is_file());
-
-    let found = scratch.scan();
-    let by_id = |id: &str| found.iter().find(|l| l.id == id).unwrap();
-    for (id, old) in [("bars", &old_folder_hash), ("plasma", &old_package_hash)] {
-        let loaded = by_id(id);
-        assert!(loaded.manifest.is_some(), "{id}: {:?}", loaded.error);
-        assert_eq!(loaded.kind, Kind::Renderer);
-        assert_ne!(&loaded.hash, old, "{id}");
-    }
-    assert_eq!(by_id("bars").hash, hash::folder_hash(&bars).unwrap());
-    assert_eq!(
-        by_id("plasma").hash,
-        hash::folder_hash(&renderers().join("plasma")).unwrap()
-    );
-
-    assert!(
-        relocate::renderers(&scratch.plugins(), &scratch.renderers(), &scratch.cache()).is_empty()
-    );
-}
-
-#[test]
-fn a_renderer_that_cant_move_stays_and_says_where_it_goes() {
-    let scratch = Scratch::new("relocate-blocked");
+fn a_renderer_packed_as_a_plugin_lists_on_the_renderers_page() {
+    let scratch = Scratch::new("renderer-as-plugin");
     let old = [("renderer.json", "plugin.json")];
     let stuck = packed_as(
         &renderers().join("bars"),
@@ -612,16 +552,6 @@ fn a_renderer_that_cant_move_stays_and_says_where_it_goes() {
         "bars.roxp",
         &old,
     );
-    packed_as(
-        &renderers().join("bars"),
-        &scratch.renderers(),
-        "bars.roxr",
-        &[],
-    );
-
-    let moved = relocate::renderers(&scratch.plugins(), &scratch.renderers(), &scratch.cache());
-    assert!(moved.is_empty());
-    assert!(stuck.exists(), "never deleted when it can't be moved");
 
     let found = scratch.scan();
     let left = found
@@ -633,4 +563,5 @@ fn a_renderer_that_cant_move_stays_and_says_where_it_goes() {
         left.error.as_deref(),
         Some(Kind::Renderer.wrong(Wrong::File).as_str())
     );
+    assert!(stuck.exists());
 }

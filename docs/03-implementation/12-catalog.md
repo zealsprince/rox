@@ -103,8 +103,7 @@ A record in `installed.json` has the package's `id`, `kind`, `sha256` and `file`
 `origin` when it came from a catalog other than rox's own. A record without `origin` is
 rox's own catalog's. An update is offered only by the origin a package came from: the
 index's `latest.sha256` for the id differs from the record's, and the record's origin is
-the one in use (`updates_in`). A renderer moved out of the plugins folder at startup has
-its record's `file` moved with it (`relocated`).
+the one in use (`updates_in`).
 
 The index read last is also kept in memory with the origin it came from (`keep` and
 `listed`), read at startup off the main thread (`prime`) and on every refresh. The lines

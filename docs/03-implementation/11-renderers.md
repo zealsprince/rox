@@ -106,19 +106,6 @@ write a renderer under any name but `.roxr`, with the first line. An id is one p
 across both folders, since one approval record holds it: a second folder or package
 with an id already taken fails to load and names the one that holds it.
 
-A renderer found in `plugins/` at startup, as a folder or a `.roxp` whose `plugin.json`
-declares a renderer, is moved to `renderers/` before the first scan, with its manifest
-renamed `renderer.json`: a folder by
-a rename, a `.roxp` unpacked, renamed and packed again as `<id>.roxr`, then checked to
-read as a renderer and hash as the renamed folder does before the old file goes
-(`relocate.rs`, `rox-plugins/src`). The folder hash covers every file's name, so the
-rename is a new hash. The old approval doesn't stand for it, and the renderer comes up
-switched off as changed on disk, its card saying the manifest is the same as last
-time. Switching it on approves it again, once. A catalog install's record follows the
-file it names. Nothing is switched on, and nothing that can't be moved is deleted: one
-whose new name is taken, or that won't read, stays where it is, and the scan lists it on
-the Renderers page with the line above.
-
 The manifest is held to every rule of a plugin's, with `capabilities.renderer` and
 nothing else. The bars example's:
 
@@ -584,10 +571,8 @@ while the renderer catches up, or a fixed resolution of another shape.
 
 Cover is the default because a following target's picture is the box's own shape but for
 the rounding and the moment after a resize, and Cover shows those with nothing squeezed
-and no bands. A target saved before Size existed keeps its width and height as Fixed and
-reads as Stretch, which is how it drew, so no workspace changes on load. The pointer is
-mapped through the fit: over a contained picture's bands it's off the surface, and the
-renderer gets `leave`.
+and no bands. The pointer is mapped through the fit: over a contained picture's bands
+it's off the surface, and the renderer gets `leave`.
 
 ## The Renderer panel
 
@@ -615,10 +600,9 @@ the line.
 The panel's settings choose its size the way the canvas inspector does ([The
 size](#the-size)): Follow the Panel, the default for a new panel, with its Render Scale,
 or Fixed, with the canvas's presets and a width and height. Fit is Contain, Cover or
-Stretch, saved under the names the panel first had, `fit` and `fill`, for the first two.
-A panel saved with a Fixed resolution keeps it and its fit. One saved on Match the Panel
-now follows the panel without starting again. Its settings rows follow, when its
-renderer declares any ([Settings](#settings)), stored with the panel. Every change to
+Stretch. A panel saved with a Fixed resolution keeps it and its fit. One saved on Match
+the Panel now follows the panel without starting again. Its settings rows follow, when
+its renderer declares any ([Settings](#settings)), stored with the panel. Every change to
 the panel's settings, the renderer it picks included, saves the layout half a second
 later, as a dock change does.
 
@@ -2590,8 +2574,8 @@ declaration, `check`, `values`, `restarts`), `process.rs` (the spawn, fd 3 and u
 the Windows handles, stderr, `never_block`, `spawn_confined`), `sandbox.rs` (`Access`,
 `Tier`, `Support`, `Profile`, `interpreter_install`, `grantable`, the ruleset and the
 filter), `host.rs` (`BACKOFF`,
-`CRASH_WINDOW`), `package.rs` (`peek` and `pack` under each kind's names), `loader.rs`
-(the scan of both folders) and `relocate.rs` (the move out of `plugins/`). Each kind's
+`CRASH_WINDOW`), `package.rs` (`peek` and `pack` under each kind's names) and `loader.rs`
+(the scan of both folders). Each kind's
 extension, manifest name and folder, and the refusal lines, are `Kind` and `Wrong` in
 `crates/rox-package/src/kind.rs`. The tier's gate and the read asks' folders are `sandbox_holds` and
 `read_folders` in `renderers.rs`. The

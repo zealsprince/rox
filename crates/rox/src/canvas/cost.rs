@@ -335,7 +335,9 @@ mod tests {
     #[test]
     fn a_following_target_weighs_what_it_draws() {
         let canvas: CanvasState = serde_json::from_value(json!({ "items": [
-            { "id": "fixed", "content": { "kind": "target", "owner": "plugin:a", "width": 1920, "height": 1080 } },
+            { "id": "fixed", "content": {
+                "kind": "target", "owner": "plugin:a", "width": 1920, "height": 1080, "sizing": "fixed"
+            } },
             { "id": "follows", "content": {
                 "kind": "target", "owner": "plugin:b", "width": 1280, "height": 720, "sizing": "follow"
             } },
@@ -366,12 +368,10 @@ mod tests {
     fn a_card_warns_only_on_the_targets_it_can_size_and_names_the_rest() {
         rox_i18n::pin_thread_locale("en-CA");
         let target = |id: &str, width: u32, follow: bool| {
-            let mut content = json!({
-                "kind": "target", "owner": "plugin:a", "width": width, "height": 2160
+            let sizing = if follow { "follow" } else { "fixed" };
+            let content = json!({
+                "kind": "target", "owner": "plugin:a", "width": width, "height": 2160, "sizing": sizing
             });
-            if follow {
-                content["sizing"] = json!("follow");
-            }
             json!({ "id": id, "content": content })
         };
 
@@ -565,7 +565,9 @@ mod tests {
     fn target(id: &str, width: u32, height: u32) -> Value {
         json!({
             "id": id,
-            "content": { "kind": "target", "owner": "plugin:bars", "width": width, "height": height },
+            "content": {
+                "kind": "target", "owner": "plugin:bars", "width": width, "height": height, "sizing": "fixed"
+            },
         })
     }
 

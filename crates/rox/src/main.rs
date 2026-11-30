@@ -383,7 +383,6 @@ fn main() {
 
         workspaces::migrate_v1_files();
 
-        catalog::relocated(&rox_services::plugins::move_renderers());
         // Before any window opens, or a shipped look's first frame paints bare.
         workspaces::trust_shipped_shaders();
         workspace::install_backdrop_shade();

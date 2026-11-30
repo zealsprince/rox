@@ -24,8 +24,7 @@ use rox_playback::plugin::{Opened, ReadAt};
 use rox_plugins::manifest::{Capabilities, Manifest, ProviderDomain, RendererCap, SourceCap};
 use rox_plugins::sandbox::{Access, Folder};
 use rox_plugins::{
-    Host, HostConfig, Kind, Loaded, Options, Origin, Status, Stream, loader, package, relocate,
-    wire,
+    Host, HostConfig, Kind, Loaded, Options, Origin, Status, Stream, loader, package, wire,
 };
 
 use crate::catalog::Library;
@@ -632,14 +631,6 @@ fn scan() -> Vec<Loaded> {
         .collect();
 
     loader::scan(&roots, &settings::plugin_cache_dir())
-}
-
-pub fn move_renderers() -> Vec<relocate::Moved> {
-    relocate::renderers(
-        &settings::package_dir(Kind::Plugin),
-        &settings::package_dir(Kind::Renderer),
-        &settings::plugin_cache_dir(),
-    )
 }
 
 pub fn install(archive: &Path, cx: &mut App) -> Result<String, String> {

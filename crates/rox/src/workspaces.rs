@@ -2931,6 +2931,82 @@ mod tests {
         let _ = std::fs::remove_dir_all(&into);
     }
 
+    // Critters as 1.36.2 (c4cb69a1) shipped it, with every appearance field its writer puts there.
+    const WRITTEN_BY_1_36_2: &str = include_str!("../tests/fixtures/workspace-1.36.2.json");
+
+    #[test]
+    fn a_bundle_1_36_2_wrote_imports_and_converts() {
+        use base64::Engine as _;
+
+        // Renamed, or the shipped Critters takes the name.
+        let mut source: serde_json::Value = serde_json::from_str(WRITTEN_BY_1_36_2).unwrap();
+        assert_eq!(source["version"], 1);
+        source["name"] = "Etching".into();
+        let plate = base64::engine::general_purpose::STANDARD
+            .decode(source["shaders"][2]["assets"][0]["data"].as_str().unwrap())
+            .unwrap();
+
+        let dir = scratch("import-1362");
+        let into = scratch("import-1362-into");
+        let json = dir.join("Etching.json");
+        std::fs::write(&json, source.to_string()).unwrap();
+
+        let imported = import_file_in(&into, &json).expect("a 1.36.2 export imports");
+        let (stored, _) = resolve_in(&into, "Etching").expect("stored");
+        assert_eq!(
+            serde_json::to_value(&stored).unwrap(),
+            serde_json::to_value(&imported).unwrap()
+        );
+
+        assert_eq!(stored.version, WORKSPACE_VERSION);
+        assert_eq!(stored.name, "Etching");
+        assert_eq!(stored.meta.author, "zealsprince");
+        assert_eq!(
+            serde_json::to_value(&stored.palette_dark).unwrap(),
+            source["palette_dark"]
+        );
+        let layouts: Vec<(&str, &serde_json::Value)> = stored
+            .layouts
+            .iter()
+            .map(|layout| (layout.name.as_str(), &layout.dump))
+            .collect();
+        let wanted: Vec<(&str, &serde_json::Value)> = source["layouts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|layout| (layout["name"].as_str().unwrap(), &layout["dump"]))
+            .collect();
+        assert_eq!(layouts, wanted);
+        assert_eq!(
+            stored.signals.len(),
+            source["signals"].as_array().unwrap().len()
+        );
+        assert_eq!(
+            stored.post_shader.as_ref().unwrap().name.as_deref(),
+            source["post_shader"]["name"].as_str()
+        );
+        assert!(stored.appearance.keep_theme && stored.appearance.hide_menubar);
+        assert!(!stored.appearance.os_decorations);
+
+        let lace = stored.shaders.iter().find(|s| s.name == "Lace").unwrap();
+        assert!(lace.assets[0].data.is_empty());
+        assert_eq!(
+            roxw::read_asset(&into.join("Etching.roxw"), &stored, &lace.assets[0].asset).unwrap(),
+            plate
+        );
+
+        migrate_v1_files_in(&dir);
+        let (migrated, _) = resolve_in(&dir, "Etching").expect("converted in place");
+        assert_eq!(
+            serde_json::to_value(&migrated).unwrap(),
+            serde_json::to_value(&stored).unwrap()
+        );
+        assert!(dir.join(V1_BACKUP).join("Etching.json").is_file());
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&into);
+    }
+
     #[test]
     fn a_card_edit_keeps_the_files_of_a_workspace_that_isnt_live() {
         let dir = scratch("card-files");

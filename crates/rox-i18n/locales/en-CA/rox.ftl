@@ -1777,6 +1777,7 @@ settings-plugins-renderers-unsandboxed-failed = Renderers run as programs with y
 settings-plugins-renderer-failed-title = This renderer can't run
 settings-plugins-renderer-developer = Developer mode: until rox quits, a change to this renderer's folder is approved on its own. A change to its manifest still switches it off
 settings-plugins-remove-renderer-body = Its settings go, and Renderer panels and render targets that use it draw nothing. Its folder stays in the renderers folder, so delete it there to stop it showing here.
+settings-plugins-remove-renderer-body-missing = Its settings go. It's already gone from the renderers folder, so it won't show here again.
 settings-plugins-remove-renderer-package-body = Its settings and its .roxr file go, and Renderer panels and render targets that use it draw nothing.
 
 ## Settings: providers

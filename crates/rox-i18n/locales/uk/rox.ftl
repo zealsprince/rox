@@ -1753,6 +1753,7 @@ settings-plugins-renderers-unsandboxed-failed = Рендерери працюю�
 settings-plugins-renderer-failed-title = Цей рендерер не може працювати
 settings-plugins-renderer-developer = Режим розробника: доки rox не закрито, зміна в теці цього рендерера схвалюється сама. Зміна його маніфесту і далі вимикає його
 settings-plugins-remove-renderer-body = Його налаштування зникають, а панелі й цілі рендеру, які його використовують, нічого не малюють. Тека лишається в теці рендерерів; видаліть її там, щоб він більше тут не з'являвся.
+settings-plugins-remove-renderer-body-missing = Його налаштування зникають. Його вже немає в теці рендерерів, тож тут він більше не з'явиться.
 settings-plugins-remove-renderer-package-body = Його налаштування та файл .roxr зникають, а панелі й цілі рендеру, які його використовують, нічого не малюють.
 
 ## Settings: providers

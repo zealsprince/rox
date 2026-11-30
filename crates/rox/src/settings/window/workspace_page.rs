@@ -1318,6 +1318,9 @@ impl SettingsWindow {
                         rox_i18n::t!("settings-plugins-remove-package-body")
                     }
                     true => rox_i18n::t!("settings-plugins-remove-body"),
+                    false if *kind == rox_plugins::Kind::Renderer => {
+                        rox_i18n::t!("settings-plugins-remove-renderer-body-missing")
+                    }
                     false => rox_i18n::t!("settings-plugins-remove-body-missing"),
                 },
                 rox_i18n::t!("settings-common-remove"),

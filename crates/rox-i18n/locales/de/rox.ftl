@@ -1719,6 +1719,7 @@ settings-plugins-renderers-unsandboxed-failed = Renderer laufen als Programme mi
 settings-plugins-renderer-failed-title = Dieser Renderer kann nicht laufen
 settings-plugins-renderer-developer = Entwicklermodus: Bis rox beendet wird, wird eine Änderung am Ordner dieses Renderers von selbst freigegeben. Eine Änderung an seinem Manifest schaltet ihn weiterhin aus
 settings-plugins-remove-renderer-body = Seine Einstellungen gehen, und Renderer-Panels und Render-Ziele, die ihn nutzen, zeichnen nichts mehr. Sein Ordner bleibt im Renderer-Ordner; lösch ihn dort, damit er hier nicht mehr erscheint.
+settings-plugins-remove-renderer-body-missing = Seine Einstellungen gehen. Er ist schon nicht mehr im Renderer-Ordner, also erscheint er hier danach nicht mehr.
 settings-plugins-remove-renderer-package-body = Seine Einstellungen und seine .roxr-Datei gehen, und Renderer-Panels und Render-Ziele, die ihn nutzen, zeichnen nichts mehr.
 
 ## Settings: providers

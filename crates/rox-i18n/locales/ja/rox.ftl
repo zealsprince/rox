@@ -1682,6 +1682,7 @@ settings-plugins-renderers-unsandboxed-failed = rox を終了するまで、レ�
 settings-plugins-renderer-failed-title = このレンダラーは動かせません
 settings-plugins-renderer-developer = 開発者モード: rox を終了するまで、このレンダラーのフォルダーの変更は自動で承認される。マニフェストが変わった場合は、これまでどおりオフになる
 settings-plugins-remove-renderer-body = 設定が消え、これを使うレンダラーパネルとレンダーターゲットは何も描かなくなります。フォルダーはレンダラーフォルダーに残るので、ここに表示されないようにするにはそちらで削除してください。
+settings-plugins-remove-renderer-body-missing = 設定が消えます。レンダラーはすでにレンダラーフォルダーにないので、ここにはもう表示されません。
 settings-plugins-remove-renderer-package-body = 設定と .roxr ファイルが消え、これを使うレンダラーパネルとレンダーターゲットは何も描かなくなります。
 
 ## Settings: providers

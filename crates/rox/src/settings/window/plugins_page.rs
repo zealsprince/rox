@@ -1060,7 +1060,7 @@ impl SettingsWindow {
         };
         let on = record.is_some_and(|r| r.enabled) && folder.is_some_and(Loaded::runs);
 
-        let renderer = folder.is_some_and(is_renderer);
+        let renderer = kind == Kind::Renderer;
         let foldable = on && !renderer;
         let open = foldable && self.plugin_page.open.contains(&kind.name(id));
 

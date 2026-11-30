@@ -1732,6 +1732,7 @@ settings-plugins-renderers-unsandboxed-failed = I renderer girano come programmi
 settings-plugins-renderer-failed-title = Questo renderer non può girare
 settings-plugins-renderer-developer = Modalità sviluppatore: finché rox resta aperto, una modifica alla cartella di questo renderer viene approvata da sola. Una modifica al suo manifest lo spegne comunque
 settings-plugins-remove-renderer-body = Se ne vanno le sue impostazioni, e i pannelli e i target di rendering che lo usano non disegnano più nulla. La sua cartella resta nella cartella dei renderer; cancellala lì perché non compaia più qui.
+settings-plugins-remove-renderer-body-missing = Se ne vanno le sue impostazioni. Non è già più nella cartella dei renderer, quindi non comparirà più qui.
 settings-plugins-remove-renderer-package-body = Se ne vanno le sue impostazioni e il suo file .roxr, e i pannelli e i target di rendering che lo usano non disegnano più nulla.
 
 ## Settings: providers

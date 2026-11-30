@@ -1682,6 +1682,7 @@ settings-plugins-renderers-unsandboxed-failed = 在你退出 rox 之前，渲染
 settings-plugins-renderer-failed-title = 此渲染器无法运行
 settings-plugins-renderer-developer = 开发者模式：在退出 rox 之前，这个渲染器文件夹里的改动会自动获批。清单有改动时，仍会关闭它
 settings-plugins-remove-renderer-body = 它的设置会删除，用它的渲染器面板和渲染目标什么都不画。它的文件夹留在渲染器文件夹里，要让它不再出现在这里，请在那里删除。
+settings-plugins-remove-renderer-body-missing = 它的设置会删除。它已经不在渲染器文件夹里，所以不会再出现在这里。
 settings-plugins-remove-renderer-package-body = 它的设置和 .roxr 文件都会删除，用它的渲染器面板和渲染目标什么都不画。
 
 ## Settings: providers

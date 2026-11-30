@@ -1760,6 +1760,7 @@ settings-plugins-renderers-unsandboxed-failed = Les moteurs de rendu s'exécuten
 settings-plugins-renderer-failed-title = Ce moteur de rendu ne peut pas s'exécuter
 settings-plugins-renderer-developer = Mode développeur : jusqu'à ce que vous quittiez rox, une modification du dossier de ce moteur de rendu est approuvée d'elle-même. Une modification de son manifeste le désactive toujours
 settings-plugins-remove-renderer-body = Ses réglages disparaissent, et les panneaux et cibles de rendu qui l'utilisent ne dessinent plus rien. Son dossier reste dans le dossier des moteurs de rendu ; supprimez-le là-bas pour qu'il n'apparaisse plus ici.
+settings-plugins-remove-renderer-body-missing = Ses réglages disparaissent. Il n'est déjà plus dans le dossier des moteurs de rendu, il n'apparaîtra donc plus ici.
 settings-plugins-remove-renderer-package-body = Ses réglages et son fichier .roxr disparaissent, et les panneaux et cibles de rendu qui l'utilisent ne dessinent plus rien.
 
 ## Settings: providers

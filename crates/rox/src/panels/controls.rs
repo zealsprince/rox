@@ -218,6 +218,15 @@ fn needs_position(action: &str) -> bool {
     POSITION_BOUND.contains(&action)
 }
 
+const STOCK_ICONS: &[(&str, &str)] = &[("jump_to_playing", icons::LOCATE)];
+
+fn stock_icon(action: &str) -> Option<&'static str> {
+    STOCK_ICONS
+        .iter()
+        .find(|(id, _)| *id == action)
+        .map(|(_, icon)| *icon)
+}
+
 fn command_label(id: &str) -> SharedString {
     keymap::COMMANDS
         .iter()
@@ -833,6 +842,12 @@ impl ControlsPanel {
 
                     if def.cases.is_empty() {
                         def.cases = seed_cases(None, &[]);
+
+                        if let (Some(icon), Some(case)) =
+                            (stock_icon(&def.action), def.cases.first_mut())
+                        {
+                            case.icon = icon.to_string();
+                        }
                     }
                 }
                 cx.notify();
@@ -1448,6 +1463,20 @@ mod tests {
             "",
         ] {
             assert!(!needs_position(action), "{action} should not lock");
+        }
+    }
+
+    #[test]
+    fn stock_icons_are_commands_in_the_catalog() {
+        for (action, icon) in STOCK_ICONS {
+            assert!(
+                keymap::global_commands().any(|c| c.id == *action),
+                "{action} is not a global command"
+            );
+            assert!(
+                icons::CATALOG.contains(icon),
+                "{icon} is not in the catalog"
+            );
         }
     }
 

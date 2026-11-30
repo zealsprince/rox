@@ -417,6 +417,7 @@ pub struct Settings {
     pub fold_case: bool,
     pub split_genre_compounds: bool,
     pub show_readings: bool,
+    pub leading_zero: bool,
     #[serde(deserialize_with = "lenient::or_default")]
     pub theme: Theme,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -927,6 +928,21 @@ pub fn show_readings() -> bool {
 pub fn set_show_readings(on: bool, cx: &mut App) {
     SHOW_READINGS.store(on, Ordering::Relaxed);
     cx.refresh_windows();
+}
+
+pub const DEFAULT_LEADING_ZERO: bool = false;
+
+static LEADING_ZERO: AtomicBool = AtomicBool::new(DEFAULT_LEADING_ZERO);
+
+pub fn leading_zero() -> bool {
+    LEADING_ZERO.load(Ordering::Relaxed)
+}
+
+pub fn set_leading_zero(on: bool, cx: &mut App) {
+    LEADING_ZERO.store(on, Ordering::Relaxed);
+    for window in cx.windows() {
+        window.update(cx, |_, window, _| window.refresh()).ok();
+    }
 }
 
 static OS_DECORATIONS: AtomicBool = AtomicBool::new(true);
@@ -3295,6 +3311,7 @@ impl Default for Settings {
             fold_case: false,
             split_genre_compounds: true,
             show_readings: true,
+            leading_zero: DEFAULT_LEADING_ZERO,
             theme: Theme::default(),
             language: None,
             reduce_motion: ReduceMotion::default(),

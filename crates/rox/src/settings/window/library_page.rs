@@ -32,6 +32,12 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    fn set_leading_zero(&mut self, on: bool, cx: &mut Context<Self>) {
+        settings::set_leading_zero(on, cx);
+        Settings::update(move |s| s.leading_zero = on);
+        cx.notify();
+    }
+
     pub(super) fn add_exclusion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pattern = self.exclude_input.read(cx).value().trim().to_string();
         if pattern.is_empty() {
@@ -423,6 +429,11 @@ impl SettingsWindow {
                         "settings-show-readings",
                         &["romaji", "reading", "pronunciation", "sort name"],
                         panel::toggle(settings::show_readings(), Self::set_show_readings, cx),
+                    )
+                    .keyed(
+                        "settings-track-leading-zero",
+                        &["track number", "zero", "padding", "01", "digits"],
+                        panel::toggle(settings::leading_zero(), Self::set_leading_zero, cx),
                     )
                     .keyed(
                         "settings-library-split-genres",

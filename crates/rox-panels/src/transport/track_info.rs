@@ -11,6 +11,7 @@ use rox_library::cue::{Origin, TrackKey};
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 
+use rox_core::fmt::fmt_track_no;
 use rox_services::plugin_favourites;
 use rox_services::thumbs::Thumb;
 
@@ -32,7 +33,8 @@ use super::transport_panel;
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum InfoPiece {
-    TrackNo(TrackNoStyle),
+    #[serde(deserialize_with = "legacy_track_no_style")]
+    TrackNo,
     Title,
     Duration,
     Artist,
@@ -72,18 +74,9 @@ const ITEMS: &[panel::ArrangeSpec<InfoPiece>] = &[
     panel::ArrangeSpec {
         key: "info-item-track-no",
         icon: Some(icons::LIST_MUSIC),
-        value: InfoPiece::TrackNo(TrackNoStyle::Padded),
+        value: InfoPiece::TrackNo,
         repeats: false,
-        variants: &[
-            panel::ArrangeVariant {
-                key: "track-info-track-no-padded",
-                value: InfoPiece::TrackNo(TrackNoStyle::Padded),
-            },
-            panel::ArrangeVariant {
-                key: "track-info-track-no-plain",
-                value: InfoPiece::TrackNo(TrackNoStyle::Plain),
-            },
-        ],
+        variants: &[],
     },
     panel::ArrangeSpec {
         key: "info-item-title",
@@ -243,7 +236,7 @@ const ITEMS: &[panel::ArrangeSpec<InfoPiece>] = &[
 
 fn stock_items(align: Align, chip: bool) -> Vec<InfoPiece> {
     let mut items = vec![
-        InfoPiece::TrackNo(TrackNoStyle::Padded),
+        InfoPiece::TrackNo,
         InfoPiece::Title,
         InfoPiece::Duration,
         InfoPiece::Artist,
@@ -328,18 +321,8 @@ pub fn builtin_presets() -> Vec<(&'static str, TrackInfoConfig)> {
             "track-info-preset-technical",
             TrackInfoConfig {
                 items: vec![
-                    TrackNo(TrackNoStyle::Padded),
-                    Title,
-                    Duration,
-                    Spacer,
-                    Quality,
-                    Break,
-                    Artist,
-                    Album,
-                    Year,
-                    Genre,
-                    Spacer,
-                    Output,
+                    TrackNo, Title, Duration, Spacer, Quality, Break, Artist, Album, Year, Genre,
+                    Spacer, Output,
                 ],
                 ..TrackInfoConfig::default()
             },
@@ -400,11 +383,7 @@ impl From<TrackInfoConfigDump> for TrackInfoConfig {
 
             None if dump.swap => {
                 let mut rows = vec![
-                    vec![
-                        InfoPiece::TrackNo(TrackNoStyle::Padded),
-                        InfoPiece::Title,
-                        InfoPiece::Duration,
-                    ],
+                    vec![InfoPiece::TrackNo, InfoPiece::Title, InfoPiece::Duration],
                     vec![InfoPiece::Artist, InfoPiece::Album],
                 ];
                 if dump.show_output {
@@ -481,21 +460,18 @@ pub enum ScrobbleStyle {
     LabelledBadge,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum TrackNoStyle {
-    #[default]
-    Padded,
-    Plain,
-}
+/// A saved layout may hold a style beside the Track No piece, `"variant": "plain"`. Its two
+/// names read back as the one piece.
+fn legacy_track_no_style<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<(), D::Error> {
+    match String::deserialize(deserializer)?.as_str() {
+        "padded" | "plain" => Ok(()),
 
-impl TrackNoStyle {
-    fn write(self, no: u16) -> String {
-        match self {
-            TrackNoStyle::Padded => format!("{no:02}."),
-
-            TrackNoStyle::Plain => format!("{no}."),
-        }
+        other => Err(serde::de::Error::unknown_variant(
+            other,
+            &["padded", "plain"],
+        )),
     }
 }
 
@@ -670,7 +646,7 @@ impl RowCycle {
 }
 
 struct PieceTexts {
-    trackno: Option<u16>,
+    trackno: Option<String>,
     title: Option<String>,
     duration: Option<String>,
     artist: Option<String>,
@@ -731,7 +707,7 @@ fn row_bits(
     let mut marked_at = None;
     for piece in pieces {
         let text = match piece {
-            InfoPiece::TrackNo(style) => texts.trackno.map(|no| (style.write(no), false)),
+            InfoPiece::TrackNo => texts.trackno.clone().map(|t| (t, false)),
             InfoPiece::Title => texts.title.clone().map(|t| (t, false)),
             InfoPiece::Duration => texts.duration.clone().map(|t| (t, false)),
             InfoPiece::Artist => texts.artist.clone().map(|t| (t, true)),
@@ -1564,7 +1540,10 @@ impl TrackInfoPanel {
             title
         };
         let mut texts = PieceTexts {
-            trackno: meta.map(|m| m.track_no).filter(|no| *no > 0),
+            trackno: meta
+                .map(|m| m.track_no)
+                .filter(|no| *no > 0)
+                .map(|no| format!("{}.", fmt_track_no(no))),
             title: Some(title),
             duration: now.duration_secs.map(|d| format!("({})", fmt_time(d))),
             artist: meta.map(|m| m.artist.clone()).filter(|s| !s.is_empty()),
@@ -2076,13 +2055,13 @@ mod tests {
 
     use super::{
         CountText, DividerStyle, InfoPiece, MarqueeScroll, Motion, PieceTexts, RowBit,
-        ScrobbleStyle, TrackInfoConfig, TrackNoStyle, editor_rows, icons, row_bits,
+        ScrobbleStyle, TrackInfoConfig, editor_rows, icons, row_bits,
     };
     use crate::panel::Align;
 
     fn texts() -> PieceTexts {
         PieceTexts {
-            trackno: Some(5),
+            trackno: Some("05.".into()),
             title: Some("Level Up".into()),
             duration: Some("(2:17)".into()),
             artist: Some("USAO".into()),
@@ -2104,7 +2083,6 @@ mod tests {
         })
     }
 
-    const TRACK_NO: InfoPiece = InfoPiece::TrackNo(TrackNoStyle::Padded);
     const ARTIST_TEXT: InfoPiece = InfoPiece::ArtistScrobbles(ScrobbleStyle::Text);
     const TRACK_TEXT: InfoPiece = InfoPiece::TrackScrobbles(ScrobbleStyle::Text);
 
@@ -2223,44 +2201,23 @@ mod tests {
     }
 
     #[test]
-    fn a_track_number_writes_as_its_style() {
-        let row = |style| {
-            let bits = row_bits(
-                &[InfoPiece::TrackNo(style), InfoPiece::Title],
-                &texts(),
-                None,
-            );
-            let RowBit::Run(run) = &bits[0] else {
-                panic!("expected a run");
-            };
-            run[0].0.clone()
-        };
-
-        assert_eq!(row(TrackNoStyle::Padded), "05. Level Up");
-        assert_eq!(row(TrackNoStyle::Plain), "5. Level Up");
-
-        assert_eq!(TrackNoStyle::Padded.write(112), "112.");
-        assert_eq!(TrackNoStyle::Plain.write(112), "112.");
-    }
-
-    #[test]
-    fn a_track_number_saves_bare_until_it_leaves_its_default() {
-        let old: TrackInfoConfig =
+    fn a_track_number_reads_from_any_release_and_saves_bare() {
+        let bare: TrackInfoConfig =
             serde_json::from_str(r#"{"items": ["trackno", "title"]}"#).unwrap();
-        assert!(old.items == vec![TRACK_NO, InfoPiece::Title]);
+        assert!(bare.items == vec![InfoPiece::TrackNo, InfoPiece::Title]);
 
-        let config = TrackInfoConfig {
-            items: vec![InfoPiece::TrackNo(TrackNoStyle::Plain), InfoPiece::Title],
-            ..TrackInfoConfig::default()
-        };
-        let saved = serde_json::to_value(&config).unwrap();
-        assert_eq!(
-            saved["items"],
-            serde_json::json!([{ "item": "trackno", "variant": "plain" }, "title"])
-        );
+        for style in ["plain", "padded"] {
+            let legacy =
+                format!(r#"{{"items": [{{"item": "trackno", "variant": "{style}"}}, "title"]}}"#);
+            let config: TrackInfoConfig = serde_json::from_str(&legacy).unwrap();
+            assert!(config.items == vec![InfoPiece::TrackNo, InfoPiece::Title]);
+        }
 
-        let back: TrackInfoConfig = serde_json::from_value(saved).unwrap();
-        assert!(back.items == config.items);
+        let saved = serde_json::to_value(&bare).unwrap();
+        assert_eq!(saved["items"], serde_json::json!(["trackno", "title"]));
+
+        let sparkle = r#"{"items": [{"item": "trackno", "variant": "sparkle"}]}"#;
+        assert!(serde_json::from_str::<TrackInfoConfig>(sparkle).is_err());
     }
 
     #[test]
@@ -2328,7 +2285,7 @@ mod tests {
         assert!(
             config.items
                 == vec![
-                    TRACK_NO,
+                    InfoPiece::TrackNo,
                     InfoPiece::Title,
                     InfoPiece::Duration,
                     InfoPiece::Artist,
@@ -2349,7 +2306,7 @@ mod tests {
         assert!(
             config.items
                 == vec![
-                    TRACK_NO,
+                    InfoPiece::TrackNo,
                     InfoPiece::Title,
                     InfoPiece::Duration,
                     InfoPiece::Break,
@@ -2415,7 +2372,7 @@ mod tests {
     #[test]
     fn the_stock_row_reads_as_the_classic_line() {
         let pieces = [
-            TRACK_NO,
+            InfoPiece::TrackNo,
             InfoPiece::Title,
             InfoPiece::Duration,
             InfoPiece::Artist,

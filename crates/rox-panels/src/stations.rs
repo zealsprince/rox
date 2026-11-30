@@ -551,6 +551,7 @@ impl StationsPanel {
 
         let homepage = (urls.len() == 1).then(|| self.homepage(&url, cx)).flatten();
         let play_urls = urls.clone();
+        let copy_text = urls.join("\n");
         let remove_urls = urls;
         let play_panel = cx.entity().downgrade();
         let remove_panel = cx.entity().downgrade();
@@ -564,6 +565,11 @@ impl StationsPanel {
             0 | 1 => rox_i18n::t!("stations-remove"),
 
             n => rox_i18n::t!("stations-remove-count", count = n),
+        };
+        let copy_label = match count {
+            0 | 1 => rox_i18n::t!("stations-copy-url"),
+
+            n => rox_i18n::t!("stations-copy-url-count", count = n),
         };
 
         let menu = menu.item(
@@ -584,6 +590,13 @@ impl StationsPanel {
                     remove_panel
                         .update(cx, |this, cx| this.ask_remove(remove_urls.clone(), cx))
                         .ok();
+                }),
+        );
+        let menu = menu.item(
+            PopupMenuItem::new(copy_label)
+                .icon(Icon::default().path(icons::COPY))
+                .on_click(move |_, window, cx| {
+                    rox_panel_api::toast::copy(copy_text.clone(), window, cx);
                 }),
         );
 

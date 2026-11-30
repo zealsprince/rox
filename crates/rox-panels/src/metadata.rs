@@ -2565,7 +2565,7 @@ impl MetadataPanel {
                         "disc" => (d.disc_no > 0).then(|| d.disc_no.to_string()),
 
                         "track" => (d.track_no > 0).then(|| {
-                            let track = format!("{:02}", d.track_no);
+                            let track = rox_core::fmt::fmt_track_no(d.track_no).to_string();
                             if d.album_tracks > 1 {
                                 rox_i18n::t!(
                                     "metadata-track-of",

@@ -7,7 +7,8 @@ actions!(
         SeekBackward,
         SeekForward,
         TypeAheadNext,
-        TypeAheadPrev
+        TypeAheadPrev,
+        JumpToPlaying
     ]
 );
 

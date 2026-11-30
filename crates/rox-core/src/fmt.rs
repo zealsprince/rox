@@ -13,6 +13,21 @@ pub fn fmt_num(n: u16) -> SharedString {
     }
 }
 
+/// Track numbers only. Disc numbers and counts stay on [`fmt_num`].
+pub fn fmt_track_no(n: u16) -> SharedString {
+    fmt_track_no_as(n, crate::settings::leading_zero())
+}
+
+pub fn fmt_track_no_as(n: u16, leading_zero: bool) -> SharedString {
+    if n == 0 {
+        SharedString::default()
+    } else if leading_zero {
+        format!("{n:02}").into()
+    } else {
+        n.to_string().into()
+    }
+}
+
 pub fn fmt_time(secs: f64) -> String {
     fmt_time_padded(secs, 1)
 }
@@ -164,6 +179,21 @@ mod tests {
         rox_i18n::pin_thread_locale("de");
         assert_eq!(fmt_span(90), "1 Minute, 30 Sekunden");
         assert_eq!(fmt_span(86_400 * 23), "3 Wochen, 2 Tage");
+    }
+
+    #[test]
+    fn track_numbers_follow_the_leading_zero() {
+        assert_eq!(fmt_track_no_as(1, true), "01");
+        assert_eq!(fmt_track_no_as(1, false), "1");
+        assert_eq!(fmt_track_no_as(12, true), "12");
+        assert_eq!(fmt_track_no_as(112, true), "112");
+        assert_eq!(fmt_track_no_as(0, true), "");
+        assert_eq!(fmt_track_no_as(0, false), "");
+
+        let stock = crate::settings::DEFAULT_LEADING_ZERO;
+        assert_eq!(fmt_track_no(7), fmt_track_no_as(7, stock));
+
+        assert_eq!(fmt_num(1), "1");
     }
 
     #[test]

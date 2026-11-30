@@ -9,7 +9,7 @@ use rox_core::settings::Settings;
 
 use rox_dock::{NextTab, OpenPanelSettings, PrevTab, ToggleZoom};
 use rox_panel_api::actions::{
-    SeekBackward, SeekForward, TogglePlayback, TypeAheadNext, TypeAheadPrev,
+    JumpToPlaying, SeekBackward, SeekForward, TogglePlayback, TypeAheadNext, TypeAheadPrev,
 };
 use rox_panels::lyrics::StampLine;
 
@@ -19,14 +19,14 @@ use crate::panels::canvas::{
 };
 
 use crate::workspace::{
-    AbClear, AbRepeat, AbortScan, AddBookmark, AddNamedBookmark, AnalyzeTempo, BuildAcoustic,
-    ClearQueue, ClosePanelAction, CloseWindow, ConvertLayoutToCanvas, Cue, CueClear, CueNext,
-    CuePrev, CycleLoop, CycleReplayGainMode, CycleShuffleMode, DecreaseFontSize, FillSortNames,
-    FindDuplicates, FlattenEq, FocusSearch, ImportWorkspace, IncreaseFontSize, MeasureReplayGain,
-    NewEmptyWindow, NewWindow, NextBookmark, NextTrack, OpenAbout, OpenCatalog, OpenChat,
-    OpenComposition, OpenConsole, OpenDiscussions, OpenEqualizer, OpenGoTo, OpenHealth,
+    AbClear, AbRepeat, AbortScan, AddBookmark, AddNamedBookmark, AddToQueue, AnalyzeTempo,
+    BuildAcoustic, ClearQueue, ClosePanelAction, CloseWindow, ConvertLayoutToCanvas, Cue, CueClear,
+    CueNext, CuePrev, CycleLoop, CycleReplayGainMode, CycleShuffleMode, DecreaseFontSize, EditTags,
+    FillSortNames, FindDuplicates, FlattenEq, FocusSearch, ImportWorkspace, IncreaseFontSize,
+    MeasureReplayGain, NewEmptyWindow, NewWindow, NextBookmark, NextTrack, OpenAbout, OpenCatalog,
+    OpenChat, OpenComposition, OpenConsole, OpenDiscussions, OpenEqualizer, OpenGoTo, OpenHealth,
     OpenPowerSearch, OpenPresetPicker, OpenQuickPlay, OpenSettings, OpenSignals, OpenStats,
-    OpenTasks, OpenWelcome, PlayRandom, PlaySimilar, PrevBookmark, PreviousTrack, Quit,
+    OpenTasks, OpenWelcome, PlayNext, PlayRandom, PlaySimilar, PrevBookmark, PreviousTrack, Quit,
     RandomMilkdropPreset, RenameTrack, ReportIssue, RescanLibrary, ResetFontSize, RomanizeLibrary,
     SaveLayout, SaveWorkspace, SleepOff, StepBackward, StepForward, StopPlayback, TagGenres,
     ToggleArtTheming, ToggleBackdropAllWindows, ToggleBackdropShader, ToggleBroadcast,
@@ -692,6 +692,33 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             "keymap-trash-selection.description"
         ),
         command!(
+            "edit_tags",
+            "keymap-edit-tags",
+            Group::Library,
+            PLAYBACK,
+            &["alt-enter"],
+            EditTags,
+            "keymap-edit-tags.description"
+        ),
+        command!(
+            "play_next",
+            "keymap-play-next",
+            Group::Library,
+            PLAYBACK,
+            &[],
+            PlayNext,
+            "keymap-play-next.description"
+        ),
+        command!(
+            "add_to_queue",
+            "keymap-add-to-queue",
+            Group::Library,
+            PLAYBACK,
+            &[],
+            AddToQueue,
+            "keymap-add-to-queue.description"
+        ),
+        command!(
             "rescan_library",
             "keymap-rescan-library",
             Group::Library,
@@ -848,6 +875,15 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             ClosePanelAction,
             "keymap-close-panel.description",
             Reach::Panel
+        ),
+        command!(
+            "jump_to_playing",
+            "keymap-jump-to-playing",
+            Group::Browsing,
+            PLAYBACK,
+            &[],
+            JumpToPlaying,
+            "keymap-jump-to-playing.description"
         ),
         command!(
             "new_window",
@@ -1816,6 +1852,24 @@ mod tests {
 
         rox_i18n::pin_thread_locale("de");
         assert_eq!(rescan.label().as_ref(), "Bibliothek neu einlesen");
+    }
+
+    #[test]
+    fn every_command_has_its_strings() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+
+        for command in COMMANDS.iter() {
+            assert!(
+                !command.label().starts_with('⟦'),
+                "{} has no label",
+                command.id
+            );
+            assert!(
+                !command.description().starts_with('⟦'),
+                "{} has no description",
+                command.id
+            );
+        }
     }
 
     #[test]

@@ -30,6 +30,10 @@ const SPIN_RPM_MIN: f32 = 1.0;
 const SPIN_RPM_MAX: f32 = 60.0;
 const SPIN_RPM_DEFAULT: f32 = 10.0;
 
+/// At 1800 rpm a 60 Hz frame turns the disc half a revolution. Past that the spin reads as
+/// still or backwards.
+const SPIN_RPM_TYPED_MAX: f32 = 1800.0;
+
 const SPIN_RAMP_MAX: f32 = 10.0;
 const SPIN_RAMP_DEFAULT: f32 = 2.0;
 
@@ -127,6 +131,10 @@ pub struct CoverConfig {
 
 fn default_spin_rpm() -> f32 {
     SPIN_RPM_DEFAULT
+}
+
+fn spin_rpm_fraction(rpm: f32) -> f32 {
+    (rpm - SPIN_RPM_MIN) / (SPIN_RPM_MAX - SPIN_RPM_MIN)
 }
 
 fn default_spin_ramp() -> f32 {
@@ -734,13 +742,12 @@ impl PanelSettings for CoverArtPanel {
             );
 
             rows.when(spin, |rows| {
-                let rpm = ((self.config.spin_rpm - SPIN_RPM_MIN) / (SPIN_RPM_MAX - SPIN_RPM_MIN))
-                    .clamp(0., 1.);
+                let rpm = spin_rpm_fraction(self.config.spin_rpm).clamp(0., 1.);
                 let ramp = (self.config.spin_ramp / SPIN_RAMP_MAX).clamp(0., 1.);
                 rows.keyed(
                     "cover-spin-speed",
                     &["rpm", "speed"],
-                    panel::value_slider_edit(
+                    panel::value_slider_edit_over(
                         &self.rpm_scrub,
                         &self.value_edit,
                         rpm,
@@ -749,7 +756,8 @@ impl PanelSettings for CoverArtPanel {
                             rox_i18n::format::format_int(self.config.spin_rpm.round() as i64)
                         ),
                         format!("{}", self.config.spin_rpm.round() as u32),
-                        |v| (v - SPIN_RPM_MIN) / (SPIN_RPM_MAX - SPIN_RPM_MIN),
+                        spin_rpm_fraction(SPIN_RPM_TYPED_MAX),
+                        spin_rpm_fraction,
                         |this: &mut Self, fraction, cx| {
                             this.config.spin_rpm =
                                 (SPIN_RPM_MIN + fraction * (SPIN_RPM_MAX - SPIN_RPM_MIN)).round();
@@ -1193,6 +1201,24 @@ mod tests {
         assert_eq!(
             load(serde_json::to_value(&crop).unwrap()).fit,
             CoverFit::Crop
+        );
+    }
+
+    #[test]
+    fn a_typed_spin_speed_past_the_slider_survives_a_reload() {
+        let fast = CoverConfig {
+            spin_rpm: 600.0,
+            ..CoverConfig::default()
+        };
+        let info = rox_dock::PanelInfo::panel(serde_json::to_value(&fast).unwrap());
+        let back: CoverConfig = panel::config_from_info(&info);
+        assert_eq!(back.spin_rpm, 600.0);
+
+        let fraction = spin_rpm_fraction(600.0);
+        assert!(fraction > 1.0 && fraction <= spin_rpm_fraction(SPIN_RPM_TYPED_MAX));
+        assert_eq!(
+            (SPIN_RPM_MIN + fraction * (SPIN_RPM_MAX - SPIN_RPM_MIN)).round(),
+            600.0
         );
     }
 }

@@ -26,6 +26,40 @@ pub struct ArrangeVariant<V: 'static> {
     pub value: V,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GapLength {
+    #[default]
+    Stretch,
+    Small,
+    Medium,
+    Large,
+}
+
+impl GapLength {
+    /// A row already puts a gap between its pieces, so Small starts at the ladder's top and
+    /// each step doubles.
+    pub fn fixed(self) -> Option<Pixels> {
+        match self {
+            GapLength::Stretch => None,
+
+            GapLength::Small => Some(tokens::SPACE_MD),
+
+            GapLength::Medium => Some(tokens::SPACE_MD * 2.0),
+
+            GapLength::Large => Some(tokens::SPACE_MD * 4.0),
+        }
+    }
+
+    pub fn apply(self, piece: Div) -> Div {
+        match self.fixed() {
+            Some(run) => piece.flex_none().w(run),
+
+            None => piece.flex_1(),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct ArrangeEntry<V> {
     /// Stable across locales and registry rebuilds, or a drag loses its state mid-gesture. Derive

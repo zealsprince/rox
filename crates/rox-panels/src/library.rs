@@ -10,16 +10,17 @@ use gpui::{
     SharedString, Stateful, Subscription, WeakEntity, Window, WindowHandle, div, prelude::*, px,
     rems, svg,
 };
+use gpui_component::button::Button;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_component::spinner::Spinner;
 use gpui_component::table::{Column, ColumnSort, Table, TableDelegate, TableEvent, TableState};
 use gpui_component::{Icon, IconName, Root, Side, Sizable, Size};
 use rox_dock::{Panel, PanelEvent, PanelInfo, PanelState, TabPanel};
-use rox_panel_api::actions::{TypeAheadNext, TypeAheadPrev};
+use rox_panel_api::actions::{JumpToPlaying, TypeAheadNext, TypeAheadPrev};
 use rox_panel_api::toast::Toast;
 
-use rox_core::fmt::{fmt_ago, fmt_ms, fmt_num};
+use rox_core::fmt::{fmt_ago, fmt_ms, fmt_num, fmt_track_no};
 use rox_core::{QUEUE_CAP, SHUFFLE_SEED};
 use rox_library::cue::{Origin, TrackKey};
 use rox_library::projection::{Projection, QUERY_FIELDS, QueryField};
@@ -1686,7 +1687,7 @@ impl TableDelegate for TrackTable {
         let cell = match key.as_ref() {
             "track" => cell
                 .text_color(palette::text_muted())
-                .child(fmt_num(v.track_no)),
+                .child(fmt_track_no(v.track_no)),
 
             "title" => cell
                 .when(playing, |d| d.text_color(palette::accent()))
@@ -1930,6 +1931,7 @@ pub struct LibraryPanel {
     _search_events: Subscription,
     _query_changed: Subscription,
     _selection_changed: Subscription,
+    _jumps: Subscription,
     _player_changed: Subscription,
     _thumbs_changed: Subscription,
     _portraits_changed: Subscription,
@@ -2070,6 +2072,7 @@ impl LibraryPanel {
         );
 
         let selection_ids = state.selection.read(cx).tracks().to_vec();
+        let _jumps = panel::follow_jumps(&state, Self::jump_to_playing, cx);
         let _selection_changed = cx.subscribe(
             &state.selection,
             |this: &mut Self, _, event: &SelectionEvent, cx| {
@@ -2168,6 +2171,7 @@ impl LibraryPanel {
             _search_events,
             _query_changed,
             _selection_changed,
+            _jumps,
             _player_changed,
             _thumbs_changed,
             _portraits_changed,
@@ -3881,7 +3885,7 @@ impl panel::PanelSettings for LibraryPanel {
             |rows| {
                 rows.keyed(
                     "library-line-height",
-                    &["header", "size", "tall"],
+                    &["header", "size", "tall", "art", "cover", "tile", "bigger"],
                     settings_ui::scalar(
                         &self.head_scrub,
                         &self.value_edit,
@@ -4203,6 +4207,18 @@ impl Panel for LibraryPanel {
         self._tabs_changed = None;
     }
 
+    fn toolbar_buttons(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<Button>> {
+        Some(vec![panel::jump_button(
+            rox_i18n::t!("library-jump-to-playing"),
+            Self::jump_to_playing,
+            cx,
+        )])
+    }
+
     fn dropdown_menu(
         &mut self,
         menu: PopupMenu,
@@ -4492,6 +4508,7 @@ impl LibraryPanel {
             }))
             .on_action(cx.listener(|this, _: &TypeAheadNext, _, cx| this.type_step(false, cx)))
             .on_action(cx.listener(|this, _: &TypeAheadPrev, _, cx| this.type_step(true, cx)))
+            .on_action(cx.listener(|this, _: &JumpToPlaying, _, cx| this.jump_to_playing(cx)))
             .on_key_down(
                 cx.listener(|this, event, window, cx| this.on_panel_key(event, window, cx)),
             )

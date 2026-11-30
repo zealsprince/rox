@@ -39,6 +39,10 @@ pub struct Loaded {
 }
 
 impl Loaded {
+    pub fn is(&self, kind: Kind, id: &str) -> bool {
+        self.kind == kind && self.id == id
+    }
+
     pub fn runs(&self) -> bool {
         self.manifest.is_some() && self.error.is_none()
     }
@@ -87,7 +91,7 @@ pub fn scan(roots: &[(Kind, &Path)], cache: &Path) -> Vec<Loaded> {
                 folders.push(Loaded::failed(name, path, Origin::Folder, *root, error));
             } else if file_type.is_dir() {
                 let loaded = load(name, path, Origin::Folder, *root);
-                match folders.iter().find(|held| held.id == loaded.id) {
+                match folders.iter().find(|held| held.is(loaded.kind, &loaded.id)) {
                     Some(holder) => {
                         let error = held(holder, &loaded.id);
                         refused.push(Loaded::failed(
@@ -109,7 +113,7 @@ pub fn scan(roots: &[(Kind, &Path)], cache: &Path) -> Vec<Loaded> {
     archives.sort_by(|a, b| a.1.cmp(&b.1));
 
     let mut claimed: Vec<Loaded> = Vec::new();
-    let mut kept: Vec<(String, String)> = Vec::new();
+    let mut kept: Vec<(Kind, String, String)> = Vec::new();
     let unpacking = UNPACKING.lock().unwrap_or_else(|e| e.into_inner());
 
     for (root, archive) in archives {
@@ -130,13 +134,13 @@ pub fn scan(roots: &[(Kind, &Path)], cache: &Path) -> Vec<Loaded> {
             continue;
         }
 
-        if let Some(holder) = folders.iter().chain(&claimed).find(|l| l.id == id) {
+        if let Some(holder) = folders.iter().chain(&claimed).find(|l| l.is(kind, &id)) {
             let error = held(holder, &id);
             refused.push(Loaded::failed(id, archive, origin, kind, error));
             continue;
         }
 
-        kept.push((id.clone(), peek.hash[..16].to_string()));
+        kept.push((kind, id.clone(), peek.hash[..16].to_string()));
         claimed.push(match package::unpack(&archive, cache) {
             Ok(copy) => load(id, copy, origin, kind),
             Err(e) => Loaded::failed(id, archive, origin, kind, e),
@@ -149,7 +153,7 @@ pub fn scan(roots: &[(Kind, &Path)], cache: &Path) -> Vec<Loaded> {
     let mut found = folders;
     found.extend(claimed);
     found.extend(refused);
-    found.sort_by(|a, b| a.id.cmp(&b.id));
+    found.sort_by(|a, b| (&a.id, a.kind).cmp(&(&b.id, b.kind)));
     found
 }
 
@@ -186,19 +190,34 @@ fn holder_name(holder: &Loaded) -> String {
     }
 }
 
-fn sweep(cache: &Path, kept: &[(String, String)]) {
+fn sweep(cache: &Path, kept: &[(Kind, String, String)]) {
     let discard = |path: &Path| {
         if let Err(e) = package::clear(path) {
             log::debug!("plugins: leaving {} for the next scan: {e}", path.display());
         }
     };
 
-    for home in std::fs::read_dir(cache).into_iter().flatten().flatten() {
+    for shelf in std::fs::read_dir(cache).into_iter().flatten().flatten() {
+        let kind = Kind::ALL
+            .into_iter()
+            .find(|kind| shelf.file_name() == kind.folder());
+        let is_dir = shelf.file_type().is_ok_and(|kind| kind.is_dir());
+        let Some(kind) = kind.filter(|_| is_dir) else {
+            discard(&shelf.path());
+            continue;
+        };
+
+        sweep_shelf(&shelf.path(), kind, kept, &discard);
+    }
+}
+
+fn sweep_shelf(shelf: &Path, kind: Kind, kept: &[(Kind, String, String)], discard: &dyn Fn(&Path)) {
+    for home in std::fs::read_dir(shelf).into_iter().flatten().flatten() {
         let name = home.file_name();
         let wanted: Vec<&str> = kept
             .iter()
-            .filter(|(id, _)| name == id.as_str())
-            .map(|(_, short)| short.as_str())
+            .filter(|(held, id, _)| *held == kind && name == id.as_str())
+            .map(|(_, _, short)| short.as_str())
             .collect();
 
         let is_dir = home.file_type().is_ok_and(|kind| kind.is_dir());

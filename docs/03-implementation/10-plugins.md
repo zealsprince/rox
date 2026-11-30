@@ -65,7 +65,7 @@ The Plugins page links to that guide at the running build's release tag
     plugin.json
     <entry and anything else it ships>
 <data>/renderers/                   the renderers, as .roxr files and folders
-<data>/plugin-cache/<id>/<hash16>/  a package unpacked, rebuilt from both folders
+<data>/plugin-cache/<kind folder>/<id>/<hash16>/  a package unpacked, rebuilt from both folders
 <data>/plugin-data/<id>/            where the plugin writes, created on its first start
 ```
 
@@ -94,7 +94,8 @@ folder's, and the archive's hash. A `.roxp` holding a renderer, or a `.roxr` hol
 plugin, is refused before its manifest is checked. The peek is remembered per path, length and modified time, so a rescan
 rehashes only the packages that moved. A zip whose only manifest is one folder down is
 refused with an error naming that folder, the shape a file manager's "compress folder"
-gives. Then it's unpacked into `plugin-cache/<id>/<first 16 hex of the hash>/` and
+gives. Then it's unpacked into `plugin-cache/<plugins or renderers>/<id>/<first 16 hex of the
+hash>/` (`copies_of`) and
 loaded from there like a folder (`unpack`, `package.rs`). A copy that already
 hashes to the archive's hash is reused. Anything else in its place is removed and the
 archive unpacked again. The fresh copy is hashed once more and refused on a mismatch,
@@ -103,15 +104,15 @@ under any other hash and ids with no package behind them are swept (`sweep`,
 `loader.rs`). A copy that won't delete, as on Windows while a native plugin runs
 from it, is left for the next scan.
 
-One id lists one package across both folders, since one record holds its approval. A
-folder holds its id ahead of any package, a plugin's folder ahead of a renderer's, and
-among packages the file that sorts first holds it. A package refused for an id already held still
+An id is unique within its kind, so a plugin and a renderer may share one, each with its
+own record and approval. Within a kind, one id lists one package: a folder holds its id
+ahead of any package, and among packages the file that sorts first holds it. A package refused for an id already held still
 lists, failed, with an error naming the file or folder that holds it
-(`scan`, `loader.rs`). The scan sorts by id with the holder first. The page keys a
-refused row on the id and its place among that id's rows, so the two draw as separate
+(`scan`, `loader.rs`). The scan sorts by id, then kind, with the holder first. The page keys a
+refused row on the kind, the id and its place among that id's rows, so the two draw as separate
 rows (`plugin_row`, `rox/src/settings/window/plugins_page.rs`). A `.roxp` that's a
 symlink lists as failed (`scan`, `loader.rs`). Install refuses a package whose id a
-folder or another package already holds in either folder, and copies through a
+folder or another package of its kind already holds, and copies through a
 temporary name with no package's extension, so a scan mid-copy passes over it (`install_into`,
 `rox-services/src/plugins.rs`). It leaves the record and the approval alone, so
 an update to a switched-on plugin shows as Changed through `apply`.
@@ -1261,10 +1262,12 @@ so a plugin stopped since the menu opened picks as a no-op. The macOS bar is a s
 so `plugins::after_apply` rebuilds it after every apply.
 
 `owner` lives on `PanelChrome`, flattened into every config, so it survives a dump and a
-restore. `WorkspaceBundle::from_settings` fills `requires` with the plugin ids found in
-`owner` fields across the layouts and panel presets (`required_plugins`,
-`rox-core/src/settings.rs`), and the apply card names the ones not running
-(`requires_line`, `rox/src/workspaces.rs`). A plugin panel is a core kind, so it restores
+restore. It reads `plugin:<id>` for a renderer too, so where it sits says the kind: a
+canvas target's and the Renderer panel's name a renderer, any other names a plugin.
+`WorkspaceBundle::from_settings` fills `requires` with each as `<kind>/<id>` across the
+layouts, panel presets and backdrop (`required_plugins`, `rox-core/src/settings.rs`),
+and the apply card reads them from the layouts again and names the ones not running
+(`required`, `rox/src/workspaces.rs`). A plugin panel is a core kind, so it restores
 without its plugin; only a kind the binary doesn't have comes back as the dock's
 `InvalidPanel` stand-in (`PanelRegistry::build_panel`, `rox-dock/src/panel.rs`).
 
@@ -1275,11 +1278,12 @@ Declarative panels with plugin-defined readouts and verbs are out of scope here.
 The switch is the approving act, following the shader gate's rule that only a direct
 user action approves code to run. There's one gate and no second dialog behind it.
 
-Approved hashes are stored in `session.json` as `approved_plugins`, id to hash, next to
+Approved hashes are stored in `session.json` as `approved_plugins`, `<kind>/<id>` to hash, next to
 the shader approvals (`plugin_approved` and `approve_plugin`,
 `rox-core/src/settings.rs`). They're machine-local, so a copied settings file
-doesn't carry someone else's trust decision. What rox remembers about a plugin is its
-`PluginRecord` in `accounts.json` (`settings.rs`): the switch, the label, the
+doesn't carry someone else's trust decision, and a renderer's approval never counts for a
+plugin with its id. What rox remembers about a plugin is its
+`PluginRecord` in `accounts.json` (`settings.rs`), keyed by its `kind` and `id`: the switch, the label, the
 hash and manifest at the last approval, the scrobble, lyrics, tag lookup and artist info
 choices, the kept collections and the config.
 

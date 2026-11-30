@@ -116,15 +116,22 @@ fn no_manifest(entries: &[rox_package::Entry], file: &str) -> String {
     }
 }
 
+/// Where a package's unpacked copies sit under the cache, apart from the other kind's with its id.
+pub fn copies_of(cache: &Path, kind: Kind, id: &str) -> PathBuf {
+    cache.join(kind.folder()).join(id)
+}
+
 pub fn unpack(archive: &Path, cache: &Path) -> Result<PathBuf, String> {
     let peek = peek(archive)?;
 
-    let home = cache.join(&peek.manifest.id);
+    let home = copies_of(cache, peek.manifest.kind(), &peek.manifest.id);
     let target = home.join(&peek.hash[..16]);
 
     // A link here would run the plugin from wherever it points.
-    if home.symlink_metadata().is_ok_and(|meta| !meta.is_dir()) {
-        clear(&home).map_err(|e| format!("{}: {e}", home.display()))?;
+    for held in [home.parent().unwrap_or(&home), home.as_path()] {
+        if held.symlink_metadata().is_ok_and(|meta| !meta.is_dir()) {
+            clear(held).map_err(|e| format!("{}: {e}", held.display()))?;
+        }
     }
 
     let real_dir = target.symlink_metadata().is_ok_and(|meta| meta.is_dir());

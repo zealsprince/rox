@@ -109,34 +109,43 @@ pub(crate) fn origin_moved(cx: &mut App) {
     });
 }
 
-pub(crate) fn open_package(id: &str, cx: &mut App) {
-    if is_slug(id) {
-        open_on(Some(id.to_string()), false, cx);
+pub(crate) fn open_package(name: &str, cx: &mut App) {
+    if let Some((kind, id)) = wire::parse_name(name) {
+        open_on(Some(wire::name(kind, id)), false, cx);
     }
 }
 
 /// Any web page can make one of these, so a link only selects a package and installs nothing.
 pub(crate) fn open_link(link: &str, cx: &mut App) {
-    let Some(id) = install_id(link) else {
+    let Some(name) = install_name(link) else {
+        let why = match install_rest(link).is_some_and(is_slug) {
+            true => "names no kind, so it's the old form",
+            false => "isn't one",
+        };
         log::info!(
-            "catalog: dropped a link that isn't rox://install/<id>: {:?}",
+            "catalog: dropped a link that {why} of rox://install/<kind>/<id>: {:?}",
             link.chars().take(80).collect::<String>()
         );
         return;
     };
 
-    open_on(Some(id.to_string()), false, cx);
+    open_on(Some(name), false, cx);
 }
 
-fn install_id(link: &str) -> Option<&str> {
+fn install_rest(link: &str) -> Option<&str> {
     let scheme = link.get(..6)?;
     if !scheme.eq_ignore_ascii_case("rox://") {
         return None;
     }
 
     let rest = link[6..].strip_prefix("install/")?;
-    let id = rest.strip_suffix('/').unwrap_or(rest);
-    is_slug(id).then_some(id)
+    Some(rest.strip_suffix('/').unwrap_or(rest))
+}
+
+fn install_name(link: &str) -> Option<String> {
+    let (kind, id) = wire::parse_name(install_rest(link)?)?;
+
+    Some(wire::name(kind, id))
 }
 
 /// Deferred: reading the front workspace for the tint mid-update would panic.
@@ -223,6 +232,7 @@ fn tabs(updates: usize) -> Vec<Tab> {
 struct Entry {
     id: String,
     kind: Kind,
+    key: String,
     name: String,
     author: String,
     summary: String,
@@ -266,6 +276,7 @@ fn entry(summary: &Summary) -> Entry {
     Entry {
         id: summary.id.clone(),
         kind: summary.kind,
+        key: summary.key(),
         name,
         author,
         summary: text,
@@ -329,14 +340,14 @@ fn matches(entry: &Entry, query: &str) -> bool {
 
 fn in_tab(entry: &Entry, tab: Tab, updates: &HashSet<String>) -> bool {
     match tab {
-        Tab::Updates => updates.contains(&entry.id),
+        Tab::Updates => updates.contains(&entry.key),
         tab => Tab::of(entry.kind) == Some(tab),
     }
 }
 
 fn selection_in_tab(listing: &Listing, selected: Option<&str>, tab: Tab) -> bool {
     selected
-        .and_then(|id| listing.entries.iter().find(|entry| entry.id == id))
+        .and_then(|key| listing.entries.iter().find(|entry| entry.key == key))
         .is_some_and(|entry| in_tab(entry, tab, &listing.updates))
 }
 
@@ -357,10 +368,8 @@ struct Listing {
 fn from_a_file(entry: &Entry) -> bool {
     use sha2::{Digest, Sha256};
 
-    let kind = match entry.kind {
-        Kind::Plugin => rox_plugins::Kind::Plugin,
-        Kind::Renderer => rox_plugins::Kind::Renderer,
-        _ => return false,
+    let Some(kind) = entry.kind.package() else {
+        return false;
     };
 
     let path = rox_core::settings::package_dir(kind).join(format!("{}.{}", entry.id, kind.ext()));
@@ -392,7 +401,7 @@ fn listing(index: Index) -> Listing {
     for summary in &index.packages {
         let entry = entry(summary);
         if catalog::runs_here(&summary.latest.min_rox, CURRENT).is_err() {
-            listing.too_new.insert(entry.id, entry.name);
+            listing.too_new.insert(entry.key, entry.name);
             continue;
         }
 
@@ -402,22 +411,25 @@ fn listing(index: Index) -> Listing {
     listing.installed = catalog::installed()
         .into_iter()
         .filter(|record| catalog::from_here(record) && catalog::on_disk(record))
-        .map(|installed| installed.id)
+        .map(|installed| installed.key())
         .collect();
     listing.from_file = listing
         .entries
         .iter()
-        .filter(|entry| !listing.installed.contains(&entry.id) && from_a_file(entry))
-        .map(|entry| entry.id.clone())
+        .filter(|entry| !listing.installed.contains(&entry.key) && from_a_file(entry))
+        .map(|entry| entry.key.clone())
         .collect();
     let updates = catalog::updates();
     listing.asking = catalog::asking(&updates);
     listing.was = updates
         .iter()
         .filter(|summary| summary.tier.is_some())
-        .map(|summary| (summary.id.clone(), catalog::installed_tier(&summary.id)))
+        .map(|summary| {
+            let tier = catalog::installed_tier(summary.kind, &summary.id);
+            (summary.key(), tier)
+        })
         .collect();
-    listing.updates = updates.into_iter().map(|summary| summary.id).collect();
+    listing.updates = updates.iter().map(Summary::key).collect();
 
     listing.unavailable = match rox_plugins::sandbox::support() {
         Support::Sandbox { .. } => None,
@@ -467,7 +479,7 @@ fn view(
             continue;
         }
 
-        let asked = selected == Some(entry.id.as_str());
+        let asked = selected == Some(entry.key.as_str());
         if loose && !show_loose && !asked {
             view.held += 1;
             continue;
@@ -863,31 +875,36 @@ impl CatalogWindow {
         )
     }
 
-    fn follow_link(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.link = Some(id);
+    fn follow_link(&mut self, key: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.link = Some(key);
         self.settle_link(false, window, cx);
         self.refresh(window, cx);
     }
 
     fn settle_link(&mut self, settled: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.link.clone() else {
+        let Some(key) = self.link.clone() else {
             return;
         };
         let Some(listing) = &self.listing else {
             return;
         };
 
-        if let Some(kind) = listing.entries.iter().find(|e| e.id == id).map(|e| e.kind) {
+        if let Some(kind) = listing
+            .entries
+            .iter()
+            .find(|e| e.key == key)
+            .map(|e| e.kind)
+        {
             self.link = None;
             if let Some(tab) = Tab::of(kind) {
                 self.tab = tab;
             }
 
-            self.selected = Some(id.clone());
+            self.selected = Some(key.clone());
             self.find
                 .update(cx, |find, cx| find.set_value("", window, cx));
             self.refilter(cx);
-            self.select(id, cx);
+            self.select(key, cx);
             return;
         }
 
@@ -896,9 +913,9 @@ impl CatalogWindow {
         }
 
         self.link = None;
-        let message = match listing.too_new.get(&id) {
+        let message = match listing.too_new.get(&key) {
             Some(name) => rox_i18n::t!("catalog-link-too-new", name = name.clone()),
-            None => rox_i18n::t!("catalog-link-unknown", id = id),
+            None => rox_i18n::t!("catalog-link-unknown", id = key),
         };
         Toast::new(panel::Tone::Info, message).show(window, cx);
     }
@@ -970,12 +987,12 @@ impl CatalogWindow {
         }
     }
 
-    fn entry(&self, id: &str) -> Option<&Entry> {
+    fn entry(&self, key: &str) -> Option<&Entry> {
         self.listing
             .as_ref()?
             .entries
             .iter()
-            .find(|entry| entry.id == id)
+            .find(|entry| entry.key == key)
     }
 
     fn select(&mut self, id: String, cx: &mut Context<Self>) {
@@ -988,12 +1005,15 @@ impl CatalogWindow {
         ) {
             return;
         }
-        let Some(sha256) = self.entry(&id).map(|entry| entry.sha256.clone()) else {
+        let Some((sha256, kind, package)) = self
+            .entry(&id)
+            .map(|entry| (entry.sha256.clone(), entry.kind, entry.id.clone()))
+        else {
             return;
         };
 
         self.cards.insert(id.clone(), Card::Loading);
-        let fetching = catalog::fetch_record(&id, cx);
+        let fetching = catalog::fetch_record(kind, &package, cx);
 
         cx.spawn(async move |this, cx| {
             let fetched = fetching.await;
@@ -1107,8 +1127,8 @@ impl CatalogWindow {
                 match outcome {
                     Ok(installed) => {
                         if let Some(listing) = &mut this.listing {
-                            listing.updates.remove(&installed.id);
-                            listing.installed.insert(installed.id);
+                            listing.updates.remove(&installed.key());
+                            listing.installed.insert(installed.key());
                         }
                         this.keep_tab(cx);
 
@@ -1442,8 +1462,8 @@ impl CatalogWindow {
         listing: &Listing,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let selected = self.selected.as_deref() == Some(entry.id.as_str());
-        let id = entry.id.clone();
+        let selected = self.selected.as_deref() == Some(entry.key.as_str());
+        let id = entry.key.clone();
 
         div()
             .id(("catalog-row", ix))
@@ -1490,9 +1510,9 @@ impl CatalogWindow {
                                     .child(SharedString::from(entry.name.clone())),
                             )
                             .map(|d| {
-                                if listing.updates.contains(&entry.id) {
+                                if listing.updates.contains(&entry.key) {
                                     d.child(update_mark())
-                                } else if listing.installed.contains(&entry.id) {
+                                } else if listing.installed.contains(&entry.key) {
                                     d.child(installed_mark())
                                 } else {
                                     d
@@ -1549,7 +1569,7 @@ impl CatalogWindow {
                 .child(Self::centered(rox_i18n::t!("catalog-pick")))
                 .into_any_element();
         };
-        let card = self.cards.get(&entry.id);
+        let card = self.cards.get(&entry.key);
         let detail = match card {
             Some(Card::Ready(detail)) => Some(detail),
             _ => None,
@@ -1731,13 +1751,13 @@ impl CatalogWindow {
     fn action(&self, entry: &Entry, cx: &mut Context<Self>) -> Div {
         let mut column = div().flex().flex_col().gap(tokens::SPACE_XS);
         let listing = self.listing.as_ref();
-        let installed = listing.is_some_and(|listing| listing.installed.contains(&entry.id));
-        let update = listing.is_some_and(|listing| listing.updates.contains(&entry.id));
-        let asking = listing.is_some_and(|listing| listing.asking.contains(&entry.id));
+        let installed = listing.is_some_and(|listing| listing.installed.contains(&entry.key));
+        let update = listing.is_some_and(|listing| listing.updates.contains(&entry.key));
+        let asking = listing.is_some_and(|listing| listing.asking.contains(&entry.key));
         let running = catalog::running(cx);
 
         match &running {
-            Some((id, progress)) if *id == entry.id => {
+            Some((key, progress)) if *key == entry.key => {
                 let stopping = progress.stopping();
                 column = column.child(
                     div()
@@ -1788,7 +1808,7 @@ impl CatalogWindow {
             _ if update && asking => {
                 let busy = running.is_some();
                 let button = |id: &'static str, icon: &'static str, label, choice| {
-                    let package = entry.id.clone();
+                    let package = entry.key.clone();
 
                     Button::new(id)
                         .icon(Icon::default().path(icon))
@@ -1840,7 +1860,7 @@ impl CatalogWindow {
                 } else {
                     rox_i18n::t!("catalog-install")
                 };
-                let id = entry.id.clone();
+                let id = entry.key.clone();
                 let unbuilt = listing.filter(|listing| !builds_here(entry, &listing.platform));
 
                 column = column.child(
@@ -1885,7 +1905,7 @@ impl CatalogWindow {
                 }
 
                 let from_file =
-                    listing.is_some_and(|listing| listing.from_file.contains(&entry.id));
+                    listing.is_some_and(|listing| listing.from_file.contains(&entry.key));
                 if from_file && !update {
                     column = column.child(
                         div()
@@ -1898,19 +1918,19 @@ impl CatalogWindow {
         }
 
         match &self.outcome {
-            Some((id, Outcome::Failed(line))) if *id == entry.id => column.child(
+            Some((key, Outcome::Failed(line))) if *key == entry.key => column.child(
                 div()
                     .text_xs()
                     .text_color(palette::tone_bad())
                     .child(line.clone()),
             ),
-            Some((id, Outcome::Quiet)) if *id == entry.id => column.child(
+            Some((key, Outcome::Quiet)) if *key == entry.key => column.child(
                 div()
                     .text_xs()
                     .text_color(palette::text_muted())
                     .child(rox_i18n::t!("catalog-installed-quiet")),
             ),
-            Some((id, Outcome::ObjectUpdated)) if *id == entry.id => column.child(
+            Some((key, Outcome::ObjectUpdated)) if *key == entry.key => column.child(
                 div()
                     .text_xs()
                     .text_color(palette::text_muted())
@@ -1934,7 +1954,7 @@ impl CatalogWindow {
 
     fn needed(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
         let listed = self.entry(id).cloned();
-        let need = crate::needs::for_catalog(id, listed.as_ref().map(|entry| entry.kind));
+        let need = crate::needs::for_catalog(id);
 
         let Some(need) = need else {
             let name = match &listed {
@@ -1950,7 +1970,7 @@ impl CatalogWindow {
 
         let button = match (&need.act, &listed) {
             (Some(crate::needs::Act::Catalog(_)), Some(listed)) => {
-                let package = listed.id.clone();
+                let package = listed.key.clone();
                 let unbuilt = self
                     .listing
                     .as_ref()
@@ -2232,12 +2252,12 @@ enum Moved {
 }
 
 fn moved(entry: &Entry, listing: &Listing) -> Option<Moved> {
-    if !listing.updates.contains(&entry.id) {
+    if !listing.updates.contains(&entry.key) {
         return None;
     }
     let now = entry.tier.as_ref()?;
 
-    let Some(Some(was)) = listing.was.get(&entry.id) else {
+    let Some(Some(was)) = listing.was.get(&entry.key) else {
         return Some(Moved::Unknown);
     };
     match wire::wider(was, now) {
@@ -2680,88 +2700,125 @@ mod tests {
         assert_eq!(tabs(2).last(), Some(&Tab::Updates));
 
         let lamp = entry(&summary("lamp", "object", serde_json::json!({})));
-        let updates: HashSet<String> = ["lamp".to_string()].into();
+        let updates: HashSet<String> = ["object/lamp".to_string()].into();
         assert!(in_tab(&lamp, Tab::Updates, &updates));
         assert!(in_tab(&lamp, Tab::Objects, &updates));
         assert!(!in_tab(&lamp, Tab::Updates, &HashSet::new()));
     }
 
-    #[test]
-    fn a_link_opens_on_its_id() {
-        assert_eq!(install_id("rox://install/aurora"), Some("aurora"));
-        assert_eq!(install_id("ROX://install/tones-2"), Some("tones-2"));
+    fn named(link: &str) -> Option<String> {
+        install_name(link)
     }
 
     #[test]
-    fn a_link_with_one_trailing_slash_opens_on_its_id() {
-        assert_eq!(install_id("rox://install/aurora/"), Some("aurora"));
-        assert_eq!(install_id("ROX://install/tones-2/"), Some("tones-2"));
+    fn a_link_opens_on_its_kind_and_id() {
+        assert_eq!(
+            named("rox://install/workspace/aurora").as_deref(),
+            Some("workspace/aurora")
+        );
+        assert_eq!(
+            named("ROX://install/plugin/tones-2").as_deref(),
+            Some("plugin/tones-2")
+        );
+        assert_eq!(
+            named("rox://install/renderer/zealsprince-aero").as_deref(),
+            Some("renderer/zealsprince-aero")
+        );
+        assert_eq!(
+            named("rox://install/object/lamp").as_deref(),
+            Some("object/lamp")
+        );
+    }
+
+    #[test]
+    fn a_link_with_one_trailing_slash_opens_on_its_kind_and_id() {
+        assert_eq!(
+            named("rox://install/workspace/aurora/").as_deref(),
+            Some("workspace/aurora")
+        );
+        assert_eq!(
+            named("ROX://install/plugin/tones-2/").as_deref(),
+            Some("plugin/tones-2")
+        );
+    }
+
+    #[test]
+    fn a_link_in_the_old_form_opens_nothing() {
+        for link in ["rox://install/aurora", "rox://install/zealsprince-aero/"] {
+            assert_eq!(named(link), None, "{link}");
+            assert!(install_rest(link).is_some_and(is_slug), "{link}");
+        }
     }
 
     #[test]
     fn a_link_with_more_after_the_slash_is_dropped() {
         for link in [
-            "rox://install/aurora//",
-            "rox://install/aurora/x",
-            "rox://install/aurora/?",
-            "rox://install/aurora/#now",
-            "rox://install//",
+            "rox://install/workspace/aurora//",
+            "rox://install/workspace/aurora/x",
+            "rox://install/workspace/aurora/?",
+            "rox://install/workspace/aurora/#now",
+            "rox://install/workspace//",
             "rox://install//aurora",
+            "rox://install//workspace/aurora",
         ] {
-            assert_eq!(install_id(link), None, "{link}");
+            assert_eq!(named(link), None, "{link}");
         }
     }
 
     #[test]
     fn a_link_with_a_query_is_dropped() {
         for link in [
-            "rox://install/aurora?file=https://elsewhere.example/a.roxw",
-            "rox://install/aurora?",
-            "rox://install/aurora?/",
-            "rox://install/aurora#now",
-            "rox://install/aurora#/",
-            "rox://install/aurora/files/x.roxw",
+            "rox://install/workspace/aurora?file=https://elsewhere.example/a.roxw",
+            "rox://install/workspace/aurora?",
+            "rox://install/workspace/aurora?/",
+            "rox://install/workspace/aurora#now",
+            "rox://install/workspace/aurora#/",
+            "rox://install/workspace/aurora/files/x.roxw",
         ] {
-            assert_eq!(install_id(link), None, "{link}");
+            assert_eq!(named(link), None, "{link}");
         }
     }
 
     #[test]
-    fn a_link_with_a_bad_id_is_dropped() {
+    fn a_link_with_a_bad_kind_or_id_is_dropped() {
         for link in [
             "rox://install/",
-            "rox://install/Aurora",
-            "rox://install/-flag",
-            "rox://install/../index",
-            "rox://install/aur%6Fra",
-            "rox://install/a b",
-            "rox://install/aurora\n",
-            "rox://install/über",
-            &format!("rox://install/{}", "a".repeat(65)),
+            "rox://install/renderer/",
+            "rox://install/renderer/Aurora",
+            "rox://install/renderer/-flag",
+            "rox://install/renderer/../index",
+            "rox://install/renderer/aur%6Fra",
+            "rox://install/renderer/a b",
+            "rox://install/renderer/aurora\n",
+            "rox://install/renderer/über",
+            "rox://install/theme/aurora",
+            "rox://install/unknown/aurora",
+            "rox://install/Renderer/aurora",
+            &format!("rox://install/renderer/{}", "a".repeat(65)),
         ] {
-            assert_eq!(install_id(link), None, "{link:?}");
+            assert_eq!(named(link), None, "{link:?}");
         }
 
         assert_eq!(
-            install_id(&format!("rox://install/{}", "a".repeat(64))).map(str::len),
-            Some(64)
+            named(&format!("rox://install/plugin/{}", "a".repeat(64))).map(|name| name.len()),
+            Some("plugin/".len() + 64)
         );
     }
 
     #[test]
     fn a_link_to_another_action_is_dropped() {
         for link in [
-            "rox://open/aurora",
-            "rox://INSTALL/aurora",
-            "rox://install-now/aurora",
-            "rox:install/aurora",
-            "rox:///install/aurora",
-            "https://install/aurora",
+            "rox://open/workspace/aurora",
+            "rox://INSTALL/workspace/aurora",
+            "rox://install-now/workspace/aurora",
+            "rox:install/workspace/aurora",
+            "rox:///install/workspace/aurora",
+            "https://install/workspace/aurora",
             "rox://",
             "rox",
             "",
         ] {
-            assert_eq!(install_id(link), None, "{link}");
+            assert_eq!(named(link), None, "{link}");
         }
     }
 
@@ -2798,16 +2855,36 @@ mod tests {
                 entry(&summary("aero", "workspace", serde_json::json!({}))),
                 entry(&summary("roxr-aero", "plugin", serde_json::json!({}))),
             ],
-            updates: ["aero".to_string()].into(),
+            updates: ["workspace/aero".to_string()].into(),
             ..Listing::default()
         };
 
-        assert!(selection_in_tab(&listing, Some("aero"), Tab::Workspaces));
-        assert!(!selection_in_tab(&listing, Some("aero"), Tab::Plugins));
-        assert!(selection_in_tab(&listing, Some("roxr-aero"), Tab::Plugins));
+        assert!(selection_in_tab(
+            &listing,
+            Some("workspace/aero"),
+            Tab::Workspaces
+        ));
+        assert!(!selection_in_tab(
+            &listing,
+            Some("workspace/aero"),
+            Tab::Plugins
+        ));
+        assert!(selection_in_tab(
+            &listing,
+            Some("plugin/roxr-aero"),
+            Tab::Plugins
+        ));
 
-        assert!(selection_in_tab(&listing, Some("aero"), Tab::Updates));
-        assert!(!selection_in_tab(&listing, Some("roxr-aero"), Tab::Updates));
+        assert!(selection_in_tab(
+            &listing,
+            Some("workspace/aero"),
+            Tab::Updates
+        ));
+        assert!(!selection_in_tab(
+            &listing,
+            Some("plugin/roxr-aero"),
+            Tab::Updates
+        ));
 
         assert!(!selection_in_tab(&listing, None, Tab::Workspaces));
         assert!(!selection_in_tab(&listing, Some("gone"), Tab::Workspaces));
@@ -2960,7 +3037,7 @@ mod tests {
     fn an_entry_asked_for_by_name_lists_whatever_the_filter_says() {
         let listing = mixed();
 
-        let linked = view(&listing, Tab::Plugins, "", false, Some("loose"));
+        let linked = view(&listing, Tab::Plugins, "", false, Some("plugin/loose"));
         assert_eq!(
             ids(&listing, &linked),
             vec!["tones", "radio", "loose", "far"]
@@ -2971,7 +3048,7 @@ mod tests {
     #[test]
     fn updates_hold_nothing_back() {
         let mut listing = mixed();
-        listing.updates = ["loose".to_string(), "bars".to_string()].into();
+        listing.updates = ["plugin/loose".to_string(), "renderer/bars".to_string()].into();
 
         let updates = view(&listing, Tab::Updates, "", false, None);
         assert_eq!(ids(&listing, &updates), vec!["loose", "bars"]);
@@ -2995,14 +3072,18 @@ mod tests {
     fn an_update_says_what_it_reaches_that_the_installed_one_doesnt() {
         let mut listing = mixed();
         listing.updates = [
-            "radio".to_string(),
-            "tones".to_string(),
-            "loose".to_string(),
+            "plugin/radio".to_string(),
+            "plugin/tones".to_string(),
+            "plugin/loose".to_string(),
         ]
         .into();
-        listing.was.insert("radio".into(), Some(Tier::Sandboxed));
-        listing.was.insert("tones".into(), Some(Tier::Sandboxed));
-        listing.was.insert("loose".into(), None);
+        listing
+            .was
+            .insert("plugin/radio".into(), Some(Tier::Sandboxed));
+        listing
+            .was
+            .insert("plugin/tones".into(), Some(Tier::Sandboxed));
+        listing.was.insert("plugin/loose".into(), None);
 
         let by_id = |id: &str| listing.entries.iter().find(|e| e.id == id).unwrap();
         assert!(matches!(
@@ -3015,6 +3096,39 @@ mod tests {
             Some(Moved::Unknown)
         ));
         assert!(moved(by_id("far"), &listing).is_none());
+    }
+
+    #[test]
+    fn a_plugin_and_a_renderer_sharing_an_id_list_and_select_apart() {
+        use serde_json::json;
+
+        let mut listing = listed(&[
+            ("aero", "plugin", json!({ "sandbox": "sandboxed" })),
+            ("aero", "renderer", json!({ "sandbox": "sandboxed" })),
+        ]);
+        listing.installed = ["renderer/aero".to_string()].into();
+
+        let plugins = view(&listing, Tab::Plugins, "", false, Some("renderer/aero"));
+        let renderers = view(&listing, Tab::Renderers, "", false, None);
+        assert_eq!(plugins.hits, [0]);
+        assert_eq!(renderers.hits, [1]);
+        assert!(!selection_in_tab(
+            &listing,
+            Some("renderer/aero"),
+            Tab::Plugins
+        ));
+        assert!(selection_in_tab(
+            &listing,
+            Some("renderer/aero"),
+            Tab::Renderers
+        ));
+
+        let installed: Vec<bool> = listing
+            .entries
+            .iter()
+            .map(|entry| listing.installed.contains(&entry.key))
+            .collect();
+        assert_eq!(installed, [false, true]);
     }
 
     #[test]

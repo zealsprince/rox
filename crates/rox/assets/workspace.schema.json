@@ -164,7 +164,7 @@
       }
     },
     "requires": {
-      "description": "The ids of the plugins whose panels the layouts and panel presets\nhold, worked out on save. Applying names the ones not running; the\npanels still restore without them.",
+      "description": "The plugins and renderers the layouts, panel presets and backdrop\nuse, each as `<kind>/<id>`, worked out on save. Applying names the\nones not running; the panels still restore without them.",
       "type": "array",
       "items": {
         "type": "string"

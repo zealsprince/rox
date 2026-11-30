@@ -34,7 +34,7 @@ pub(super) struct PluginsPage {
     collections: HashMap<String, Vec<(String, usize)>>,
     in_library: HashMap<String, InLibrary>,
     library_gen: Option<u64>,
-    inputs: HashMap<(String, String), ConfigInput>,
+    inputs: HashMap<(Kind, String, String), ConfigInput>,
     syncing: HashSet<String>,
     errors: HashMap<String, String>,
     config_dirty: bool,
@@ -475,10 +475,6 @@ pub(super) fn is_renderer(folder: &Loaded) -> bool {
     folder.kind == Kind::Renderer
 }
 
-pub(super) fn was_renderer(record: &PluginRecord) -> bool {
-    record.approved_manifest["capabilities"]["renderer"].is_object()
-}
-
 fn read_collections(library: &Entity<Library>, id: &str, cx: &App) -> Vec<(String, usize)> {
     let db = library.read(cx).db_path();
     if !db.exists() {
@@ -584,7 +580,12 @@ impl SettingsWindow {
         let library = self.library.read(cx);
         self.plugin_page.library_gen = Some(library.projection_gen());
 
-        let ids: Vec<String> = self.plugins.iter().map(|(r, _)| r.id.clone()).collect();
+        let ids: Vec<String> = self
+            .plugins
+            .iter()
+            .filter(|(r, _)| r.kind == Kind::Plugin)
+            .map(|(r, _)| r.id.clone())
+            .collect();
         self.plugin_page.collections = ids
             .iter()
             .map(|id| (id.clone(), read_collections(&self.library, id, cx)))
@@ -598,22 +599,22 @@ impl SettingsWindow {
             .collect();
     }
 
-    fn record(&self, id: &str) -> Option<&PluginRecord> {
+    fn record(&self, kind: Kind, id: &str) -> Option<&PluginRecord> {
         self.plugins
             .iter()
             .map(|(record, _)| record)
-            .find(|record| record.id == id)
+            .find(|record| record.is(kind, id))
     }
 
     fn ensure_config_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut wanted = Vec::new();
         for folder in &self.plugin_page.folders {
-            let Some(record) = self.record(&folder.id).filter(|r| r.enabled) else {
+            let Some(record) = self.record(folder.kind, &folder.id).filter(|r| r.enabled) else {
                 continue;
             };
 
             for (key, schema) in properties(folder) {
-                let id = (folder.id.clone(), key.clone());
+                let id = (folder.kind, folder.id.clone(), key.clone());
                 if self.plugin_page.inputs.contains_key(&id) {
                     continue;
                 }
@@ -625,7 +626,7 @@ impl SettingsWindow {
             }
         }
 
-        for ((id, key), kind, value) in wanted {
+        for ((package, id, key), kind, value) in wanted {
             let secret = matches!(kind, Field::Text { secret: true });
             let input = cx.new(|cx| {
                 InputState::new(window, cx)
@@ -644,7 +645,7 @@ impl SettingsWindow {
                                 return;
                             };
 
-                            host::set_config(&plugin, &name, value);
+                            host::set_config(package, &plugin, &name, value);
                             this.plugin_page.config_dirty = true;
                         }
 
@@ -658,7 +659,7 @@ impl SettingsWindow {
 
             self.plugin_page
                 .inputs
-                .insert((id, key), ConfigInput { input, _changes });
+                .insert((package, id, key), ConfigInput { input, _changes });
         }
     }
 
@@ -674,9 +675,9 @@ impl SettingsWindow {
         }
     }
 
-    pub(super) fn switch_plugin(&mut self, id: &str, on: bool, cx: &mut Context<Self>) {
+    pub(super) fn switch_plugin(&mut self, kind: Kind, id: &str, on: bool, cx: &mut Context<Self>) {
         if !on {
-            host::set_enabled(id, false, cx);
+            host::set_enabled(kind, id, false, cx);
             self.refresh_plugins(cx);
             cx.notify();
             return;
@@ -686,20 +687,23 @@ impl SettingsWindow {
             .plugin_page
             .folders
             .iter()
-            .find(|folder| folder.id == id && folder.runs())
+            .find(|folder| folder.is(kind, id) && folder.runs())
             .cloned()
         else {
             return;
         };
 
-        let approved = settings::plugin_approved(id, &folder.hash)
-            && rox_services::renderers::sandbox_approved(&folder, self.record(id));
+        // Switching back on without a card only for the very folder this kind approved.
+        let approved = settings::plugin_approved(kind, id, &folder.hash)
+            && rox_services::renderers::sandbox_approved(&folder, self.record(kind, id));
         if approved {
             host::approve(&folder, cx);
-            self.plugin_page.open.insert(id.to_string());
+            self.plugin_page.open.insert(kind.name(id));
             self.refresh_plugins(cx);
-            self.offer_renderer_signals(id);
-        } else if let Some(card) = EnableCard::of(folder, self.record(id)) {
+            if kind == Kind::Renderer {
+                self.offer_renderer_signals(id);
+            }
+        } else if let Some(card) = EnableCard::of(folder, self.record(kind, id)) {
             self.pending = Some(Pending::EnablePlugin(Box::new(card)));
         }
 
@@ -708,11 +712,13 @@ impl SettingsWindow {
 
     /// Writes an approval: only the enable card's Switch On may call this.
     pub(super) fn confirm_enable_plugin(&mut self, card: Box<EnableCard>, cx: &mut Context<Self>) {
-        let id = card.folder().id.clone();
+        let (kind, id) = (card.folder().kind, card.folder().id.clone());
         card.accept(cx);
-        self.plugin_page.open.insert(id.clone());
+        self.plugin_page.open.insert(kind.name(&id));
         self.refresh_plugins(cx);
-        self.offer_renderer_signals(&id);
+        if kind == Kind::Renderer {
+            self.offer_renderer_signals(&id);
+        }
         cx.notify();
     }
 
@@ -762,22 +768,21 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    pub(super) fn remove_plugin(&mut self, id: String, cx: &mut Context<Self>) {
-        let kind = self.plugin_kind(&id);
+    pub(super) fn remove_plugin(&mut self, kind: Kind, id: String, cx: &mut Context<Self>) {
         let stored = settings::package_dir(kind).join(format!("{id}.{}", kind.ext()));
 
-        let removing = host::remove(&id, cx);
+        let removing = host::remove(kind, &id, cx);
         crate::catalog::forget(&stored, cx);
 
         self.plugin_page
             .inputs
-            .retain(|(plugin, _), _| *plugin != id);
-        self.plugin_page.open.remove(&id);
+            .retain(|(held, plugin, _), _| !(*held == kind && *plugin == id));
+        self.plugin_page.open.remove(&kind.name(&id));
         self.refresh_plugins(cx);
 
         cx.spawn(async move |this, cx| {
             if let Err(e) = removing.await {
-                log::warn!("plugin:{id}: removing its rows failed: {e}");
+                log::warn!("{}: removing its rows failed: {e}", kind.name(&id));
             }
 
             this.update(cx, |this, cx| {
@@ -791,43 +796,24 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    pub(super) fn plugin_folder_present(&self, id: &str) -> bool {
+    pub(super) fn plugin_folder_present(&self, kind: Kind, id: &str) -> bool {
         self.plugin_page
             .folders
             .iter()
-            .any(|folder| folder.id == id)
+            .any(|folder| folder.is(kind, id))
     }
 
-    pub(super) fn plugin_is_renderer(&self, id: &str) -> bool {
-        self.plugin_kind(id) == Kind::Renderer
-    }
-
-    fn plugin_kind(&self, id: &str) -> Kind {
-        let found = self
-            .plugin_page
-            .folders
-            .iter()
-            .find(|folder| folder.id == id)
-            .map(|folder| folder.kind);
-        let was = self.record(id).map(|record| match was_renderer(record) {
-            true => Kind::Renderer,
-            false => Kind::Plugin,
-        });
-
-        found.or(was).unwrap_or(Kind::Plugin)
-    }
-
-    pub(super) fn plugin_is_package(&self, id: &str) -> bool {
+    pub(super) fn plugin_is_package(&self, kind: Kind, id: &str) -> bool {
         self.plugin_page
             .folders
             .iter()
-            .find(|folder| folder.id == id)
+            .find(|folder| folder.is(kind, id))
             .is_some_and(|folder| matches!(folder.origin, Origin::Package(_)))
     }
 
-    fn pack_plugin(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn pack_plugin(&mut self, kind: Kind, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let home = dirs::home_dir().unwrap_or_default();
-        let file = format!("{id}.{}", self.plugin_kind(id).ext());
+        let file = format!("{id}.{}", kind.ext());
         let rx = rox_core::desktop::prompt_for_new_path(
             cx,
             "settings plugins: pack",
@@ -836,7 +822,7 @@ impl SettingsWindow {
         );
 
         let origin = window.window_handle();
-        let name = self.plugin_name(id);
+        let name = self.plugin_name(kind, id);
         let id = id.to_string();
 
         cx.spawn(async move |_, cx| {
@@ -847,7 +833,7 @@ impl SettingsWindow {
             let out = path.clone();
             let packed = cx
                 .background_executor()
-                .spawn(async move { host::pack(&id, &out) })
+                .spawn(async move { host::pack(kind, &id, &out) })
                 .await;
 
             let toast = match packed {
@@ -863,27 +849,27 @@ impl SettingsWindow {
         .detach();
     }
 
-    pub(super) fn plugin_name(&self, id: &str) -> String {
+    pub(super) fn plugin_name(&self, kind: Kind, id: &str) -> String {
         let manifest_name = self
             .plugin_page
             .folders
             .iter()
-            .find(|folder| folder.id == id)
+            .find(|folder| folder.is(kind, id))
             .and_then(|folder| folder.manifest.as_ref())
             .map(|manifest| manifest.name.clone());
 
         manifest_name
             .or_else(|| {
-                self.record(id)
+                self.record(kind, id)
                     .map(|record| shown::plain(&record.label, shown::NAME_MAX, false))
                     .filter(|label| !label.is_empty())
             })
             .unwrap_or_else(|| id.to_string())
     }
 
-    fn toggle_plugin_open(&mut self, id: &str, cx: &mut Context<Self>) {
-        if !self.plugin_page.open.remove(id) {
-            self.plugin_page.open.insert(id.to_string());
+    fn toggle_plugin_open(&mut self, kind: Kind, id: &str, cx: &mut Context<Self>) {
+        if !self.plugin_page.open.remove(&kind.name(id)) {
+            self.plugin_page.open.insert(kind.name(id));
         }
         cx.notify();
     }
@@ -997,15 +983,23 @@ impl SettingsWindow {
         renderers: bool,
         cx: &mut Context<Self>,
     ) -> (Vec<AnyElement>, Vec<&str>) {
-        let mut seen: HashMap<&str, usize> = HashMap::new();
+        let kind = match renderers {
+            true => Kind::Renderer,
+            false => Kind::Plugin,
+        };
+
+        let mut seen: HashMap<(Kind, &str), usize> = HashMap::new();
         let mut rows: Vec<AnyElement> = Vec::new();
         for folder in &self.plugin_page.folders {
-            let before = seen.entry(folder.id.as_str()).or_default();
+            let before = seen.entry((folder.kind, folder.id.as_str())).or_default();
             let refused = (*before > 0).then_some((folder, *before));
             *before += 1;
 
-            if is_renderer(folder) == renderers {
-                rows.push(self.plugin_row(&folder.id, refused, cx).into_any_element());
+            if folder.kind == kind {
+                rows.push(
+                    self.plugin_row(kind, &folder.id, refused, cx)
+                        .into_any_element(),
+                );
             }
         }
 
@@ -1013,12 +1007,18 @@ impl SettingsWindow {
             .plugins
             .iter()
             .map(|(record, _)| record)
-            .filter(|record| !self.plugin_page.folders.iter().any(|f| f.id == record.id))
-            .filter(|record| was_renderer(record) == renderers)
+            .filter(|record| record.kind == kind)
+            .filter(|record| {
+                !self
+                    .plugin_page
+                    .folders
+                    .iter()
+                    .any(|f| f.is(kind, &record.id))
+            })
             .map(|record| record.id.as_str())
             .collect();
         for id in &missing {
-            rows.push(self.plugin_row(id, None, cx).into_any_element());
+            rows.push(self.plugin_row(kind, id, None, cx).into_any_element());
         }
 
         (rows, missing)
@@ -1026,6 +1026,7 @@ impl SettingsWindow {
 
     fn plugin_row(
         &self,
+        kind: Kind,
         id: &str,
         refused: Option<(&Loaded, usize)>,
         cx: &mut Context<Self>,
@@ -1033,19 +1034,22 @@ impl SettingsWindow {
         let (folder, record, key) = match refused {
             Some((folder, before)) => (Some(folder), None, format!("{id}:refused-{before}")),
             None => (
-                self.plugin_page.folders.iter().find(|f| f.id == id),
-                self.record(id),
+                self.plugin_page.folders.iter().find(|f| f.is(kind, id)),
+                self.record(kind, id),
                 id.to_string(),
             ),
         };
-        let files_approved = folder.is_some_and(|f| settings::plugin_approved(id, &f.hash));
+        let files_approved = folder.is_some_and(|f| settings::plugin_approved(kind, id, &f.hash));
         let sandbox_holds =
             folder.is_none_or(|f| rox_services::renderers::sandbox_approved(f, record));
         let standing = match standing(
             folder,
             record,
             files_approved && sandbox_holds,
-            host::status(id),
+            match kind {
+                Kind::Plugin => host::status(id),
+                Kind::Renderer => None,
+            },
         ) {
             Standing::Changed if files_approved => Standing::SandboxChanged,
             standing => standing,
@@ -1058,7 +1062,7 @@ impl SettingsWindow {
 
         let renderer = folder.is_some_and(is_renderer);
         let foldable = on && !renderer;
-        let open = foldable && self.plugin_page.open.contains(id);
+        let open = foldable && self.plugin_page.open.contains(&kind.name(id));
 
         let version = folder
             .and_then(|f| f.manifest.as_ref())
@@ -1081,7 +1085,7 @@ impl SettingsWindow {
                         false => icons::CHEVRON_RIGHT,
                     },
                     false,
-                    cx.listener(move |this, _, _, cx| this.toggle_plugin_open(&plugin, cx)),
+                    cx.listener(move |this, _, _, cx| this.toggle_plugin_open(kind, &plugin, cx)),
                 )
                 .keyed(SharedString::from(format!("plugin-fold-{id}")))
                 .into_any_element()
@@ -1117,7 +1121,7 @@ impl SettingsWindow {
             ))
             .child(div().min_w_0().truncate().child(match refused {
                 Some((folder, _)) => file_name(&folder.dir),
-                None => self.plugin_name(id),
+                None => self.plugin_name(kind, id),
             }))
             .when(!version.is_empty(), |d| {
                 d.child(
@@ -1152,7 +1156,7 @@ impl SettingsWindow {
                 icons::CLOSE,
                 false,
                 cx.listener(move |this, _, _, cx| {
-                    this.pending = Some(Pending::RemovePlugin(id.clone()));
+                    this.pending = Some(Pending::RemovePlugin(kind, id.clone()));
                     cx.notify();
                 }),
             )
@@ -1160,7 +1164,7 @@ impl SettingsWindow {
         });
 
         let is_folder = folder.is_some_and(|f| f.origin == Origin::Folder);
-        let developing = host::developing(id);
+        let developing = host::developing(kind, id);
 
         let pack = (on && is_folder && developing).then(|| {
             let plugin = id.to_string();
@@ -1171,7 +1175,7 @@ impl SettingsWindow {
                         icons::UPLOAD,
                         false,
                         cx.listener(move |this, _, window, cx| {
-                            this.pack_plugin(&plugin, window, cx)
+                            this.pack_plugin(kind, &plugin, window, cx)
                         }),
                     )
                     .keyed(SharedString::from(format!("plugin-pack-button-{id}"))),
@@ -1194,7 +1198,7 @@ impl SettingsWindow {
                         icons::SQUARE_TERMINAL,
                         false,
                         cx.listener(move |this, _, _, cx| {
-                            host::set_developing(&plugin, !developing);
+                            host::set_developing(kind, &plugin, !developing);
                             this.refresh_plugins(cx);
                             cx.notify();
                         }),
@@ -1217,7 +1221,7 @@ impl SettingsWindow {
                 Some(
                     panel::toggle(
                         on,
-                        move |this: &mut Self, on, cx| this.switch_plugin(&id, on, cx),
+                        move |this: &mut Self, on, cx| this.switch_plugin(kind, &id, on, cx),
                         cx,
                     )
                     .into_any_element(),
@@ -1260,15 +1264,15 @@ impl SettingsWindow {
         };
 
         let said = match &standing {
-            Standing::Quit | Standing::Restarting => {
+            Standing::Quit | Standing::Restarting if kind == Kind::Renderer => {
                 Some(rox_services::renderers::last_words(id)).filter(|said| !said.is_empty())
             }
             _ => None,
         };
 
-        let sync_error = match refused {
-            Some(_) => None,
-            None => self.plugin_page.errors.get(id).cloned(),
+        let sync_error = match (refused, kind) {
+            (None, Kind::Plugin) => self.plugin_page.errors.get(id).cloned(),
+            _ => None,
         };
 
         let upgraded = (on && refused.is_none())
@@ -1302,7 +1306,7 @@ impl SettingsWindow {
                         icons::CLOSE,
                         false,
                         move |_, _, cx| {
-                            host::hide_sandbox_note(&plugin);
+                            host::hide_sandbox_note(kind, &plugin);
                             page.update(cx, |page, cx| {
                                 page.refresh_plugins(cx);
                                 cx.notify();
@@ -1316,9 +1320,9 @@ impl SettingsWindow {
                 Some(banner.children(hide))
             });
 
-        let turned_away = match refused {
-            Some(_) => Vec::new(),
-            None => host::refused(id),
+        let turned_away = match (refused, kind) {
+            (None, Kind::Plugin) => host::refused(id),
+            _ => Vec::new(),
         };
         let turned_away = (!turned_away.is_empty()).then(|| {
             panel::banner(
@@ -1374,8 +1378,8 @@ impl SettingsWindow {
     }
 
     fn plugin_details(&self, folder: &Loaded, cx: &mut Context<Self>) -> Div {
-        let id = folder.id.clone();
-        let record = self.record(&id);
+        let (kind, id) = (folder.kind, folder.id.clone());
+        let record = self.record(kind, &id);
         let config = record.map(|r| r.config.clone()).unwrap_or(Value::Null);
 
         let manifest = folder.manifest.as_ref();
@@ -1466,7 +1470,7 @@ impl SettingsWindow {
                 false => description,
             };
 
-            let control = self.config_control(&id, &key, &schema, current, cx);
+            let control = self.config_control(kind, &id, &key, &schema, current, cx);
             body = body.child(row(&format!("config-{key}")).child(panel::setting_row(
                 title,
                 description,
@@ -1567,6 +1571,7 @@ impl SettingsWindow {
 
     fn config_control(
         &self,
+        kind: Kind,
         id: &str,
         key: &str,
         schema: &Value,
@@ -1578,7 +1583,7 @@ impl SettingsWindow {
                 match self
                     .plugin_page
                     .inputs
-                    .get(&(id.to_string(), key.to_string()))
+                    .get(&(kind, id.to_string(), key.to_string()))
                 {
                     Some(field) => Input::new(&field.input).w(px(240.)).into_any_element(),
                     None => div().into_any_element(),
@@ -1590,7 +1595,7 @@ impl SettingsWindow {
                 panel::toggle(
                     current.as_bool().unwrap_or(false),
                     move |this: &mut Self, on, cx| {
-                        host::set_config(&plugin, &name, Value::Bool(on));
+                        host::set_config(kind, &plugin, &name, Value::Bool(on));
                         this.refresh_plugins(cx);
                         host::apply(cx);
                         cx.notify();
@@ -1622,7 +1627,7 @@ impl SettingsWindow {
                             PopupMenuItem::new(plain(option))
                                 .checked(*option == picked)
                                 .on_click(move |_, _, cx| {
-                                    host::set_config(&plugin, &name, value.clone());
+                                    host::set_config(kind, &plugin, &name, value.clone());
                                     host::apply(cx);
                                     if let Some(this) = this.upgrade() {
                                         this.update(cx, |this, cx| {

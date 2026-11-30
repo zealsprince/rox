@@ -5,6 +5,7 @@ use rox_core::settings::{Settings, SyncedCollection};
 use rox_library::cue::PLUGIN_PREFIX;
 use rox_library::members::{self, InLibrary};
 use rox_library::store;
+use rox_plugins::Kind;
 
 use crate::catalog::Library;
 use crate::plugins;
@@ -61,6 +62,7 @@ pub fn removable(library: &Library, ids: &[i64]) -> Removable {
         .map(|(source, id)| {
             let title = records
                 .iter()
+                .filter(|record| record.kind == Kind::Plugin)
                 .filter(|record| source.strip_prefix(PLUGIN_PREFIX) == Some(record.id.as_str()))
                 .flat_map(|record| record.synced.iter())
                 .find(|collection| collection.id == id)

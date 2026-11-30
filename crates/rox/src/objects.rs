@@ -298,6 +298,18 @@ pub(crate) fn lift(
     Ok(Lifted { bundle, files })
 }
 
+/// Read from the item again, so a saved list naming no kind can't hide what it uses.
+pub(crate) fn required(bundle: &ObjectBundle) -> Vec<String> {
+    let mut requires = roxo::requires(&bundle.item);
+    for name in &bundle.requires {
+        if rox_plugins::kind::parse_name(name).is_some() && !requires.contains(name) {
+            requires.push(name.clone());
+        }
+    }
+
+    requires
+}
+
 fn walk(item: &CanvasItem, f: &mut impl FnMut(&CanvasItem)) {
     f(item);
     if let Content::Group { items } = &item.content {
@@ -594,11 +606,8 @@ impl PlaceCard {
             );
         }
 
-        let mut renderers = BTreeSet::new();
-        crate::canvas::target::named_renderers(&bundle.item, &mut renderers);
-
         let unpacked = bundle.unpacked();
-        let needs = crate::needs::needs(&bundle.requires, &renderers);
+        let needs = crate::needs::needs(&required(bundle));
 
         PlaceCard {
             name: name.to_string(),
@@ -1451,11 +1460,8 @@ mod tests {
     #[test]
     fn export_names_the_renderer_a_target_needs() {
         let out = lifted(&target_stage(), &[], &[], "show");
-        assert_eq!(out.bundle.requires, ["bars", "tones"]);
-
-        let mut renderers = BTreeSet::new();
-        crate::canvas::target::named_renderers(&out.bundle.item, &mut renderers);
-        assert_eq!(renderers.into_iter().collect::<Vec<_>>(), ["bars"]);
+        assert_eq!(out.bundle.requires, ["plugin/tones", "renderer/bars"]);
+        assert_eq!(required(&out.bundle), out.bundle.requires);
     }
 
     #[test]

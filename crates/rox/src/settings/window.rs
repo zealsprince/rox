@@ -218,7 +218,7 @@ enum Pending {
         name: String,
         words: Vec<String>,
     },
-    RemovePlugin(String),
+    RemovePlugin(rox_plugins::Kind, String),
     RemoveFolder(PathBuf),
     RemoveStation {
         url: String,
@@ -253,7 +253,7 @@ impl Pending {
             | Pending::ClearMeasuredBpm
             | Pending::ClearListens
             | Pending::RemoveSubsonic(_)
-            | Pending::RemovePlugin(_)
+            | Pending::RemovePlugin(..)
             | Pending::RemoveFolder(_)
             | Pending::RemoveStation { .. }
             | Pending::DeleteWorkspace(_)
@@ -1245,7 +1245,7 @@ impl SettingsWindow {
         self.open_page(page, window, cx);
 
         let card = crate::needs::requested_card(cx)
-            .and_then(|id| plugins_page::EnableCard::for_package(&id));
+            .and_then(|(kind, id)| plugins_page::EnableCard::for_package(kind, &id));
         if let Some(card) = card {
             self.pending = Some(Pending::EnablePlugin(Box::new(card)));
             cx.notify();
@@ -1715,7 +1715,7 @@ mod tests {
             Pending::ClearMeasuredBpm,
             Pending::ClearListens,
             Pending::RemoveSubsonic(1),
-            Pending::RemovePlugin("p".into()),
+            Pending::RemovePlugin(rox_plugins::Kind::Plugin, "p".into()),
             Pending::RemoveFolder("/music".into()),
             Pending::RemoveStation {
                 url: "http://a".into(),

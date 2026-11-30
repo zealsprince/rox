@@ -21,6 +21,7 @@ use rox_viz::signal::{Route, Signal};
 
 use rox_design::palette::{self, Palette, Sides};
 use rox_design::tokens::SliderLook;
+use rox_package::kind::Kind;
 
 use crate::acoustic;
 use crate::continuation;
@@ -187,7 +188,7 @@ pub fn milkdrop_dir() -> PathBuf {
     data_dir().join("milkdrop")
 }
 
-pub fn package_dir(kind: rox_package::kind::Kind) -> PathBuf {
+pub fn package_dir(kind: Kind) -> PathBuf {
     data_dir().join(kind.folder())
 }
 
@@ -1466,36 +1467,37 @@ static APPROVED_PLUGINS: LazyLock<RwLock<BTreeMap<String, String>>> =
     LazyLock::new(|| RwLock::new(Settings::load().session.approved_plugins));
 
 /// Any other hash, an empty one included, is a plugin nobody agreed to run.
-pub fn plugin_approved(id: &str, hash: &str) -> bool {
+/// Keyed by `<kind>/<id>`, so a renderer's approval never counts for a plugin with its id.
+pub fn plugin_approved(kind: Kind, id: &str, hash: &str) -> bool {
     !hash.is_empty()
         && APPROVED_PLUGINS
             .read()
             .unwrap()
-            .get(id)
+            .get(&kind.name(id))
             .is_some_and(|approved| approved == hash)
 }
 
 /// Only a direct user action calls this: switching the plugin on is the approving act.
-pub fn approve_plugin(id: &str, hash: &str) {
+pub fn approve_plugin(kind: Kind, id: &str, hash: &str) {
+    let (name, hash) = (kind.name(id), hash.to_string());
     APPROVED_PLUGINS
         .write()
         .unwrap()
-        .insert(id.to_string(), hash.to_string());
+        .insert(name.clone(), hash.clone());
 
-    let (id, hash) = (id.to_string(), hash.to_string());
     Settings::update(move |s| {
-        s.session.approved_plugins.insert(id, hash);
+        s.session.approved_plugins.insert(name, hash);
     });
 }
 
-pub fn revoke_plugin(id: &str) {
-    if APPROVED_PLUGINS.write().unwrap().remove(id).is_none() {
+pub fn revoke_plugin(kind: Kind, id: &str) {
+    let name = kind.name(id);
+    if APPROVED_PLUGINS.write().unwrap().remove(&name).is_none() {
         return;
     }
 
-    let id = id.to_string();
     Settings::update(move |s| {
-        s.session.approved_plugins.remove(&id);
+        s.session.approved_plugins.remove(&name);
     });
 }
 
@@ -1986,6 +1988,7 @@ impl SubsonicAccount {
 #[serde(default)]
 pub struct PluginRecord {
     pub id: String,
+    pub kind: Kind,
     pub enabled: bool,
     pub label: String,
     pub hash: String,
@@ -1998,6 +2001,12 @@ pub struct PluginRecord {
     pub synced: Vec<SyncedCollection>,
     pub config: serde_json::Value,
     pub sandbox_note_hidden: bool,
+}
+
+impl PluginRecord {
+    pub fn is(&self, kind: Kind, id: &str) -> bool {
+        self.kind == kind && self.id == id
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -2421,9 +2430,9 @@ pub struct WorkspaceBundle {
     pub backdrop_renderer: Option<BackdropRendererConfig>,
     /// The appearance knobs.
     pub appearance: AppearanceBundle,
-    /// The ids of the plugins whose panels the layouts and panel presets
-    /// hold, worked out on save. Applying names the ones not running; the
-    /// panels still restore without them.
+    /// The plugins and renderers the layouts, panel presets and backdrop
+    /// use, each as `<kind>/<id>`, worked out on save. Applying names the
+    /// ones not running; the panels still restore without them.
     #[serde(
         skip_serializing_if = "Vec::is_empty",
         deserialize_with = "lenient::vec"
@@ -2457,18 +2466,42 @@ impl Default for WorkspaceBundle {
 
 const PLUGIN_OWNER: &str = "plugin:";
 
+/// The Renderer panel's `panel_name`: its owner names a renderer, as a canvas target's does.
+pub const RENDERER_PANEL: &str = "renderer";
+
+fn owner_id(owner: Option<&serde_json::Value>) -> Option<&str> {
+    owner?
+        .as_str()?
+        .strip_prefix(PLUGIN_OWNER)
+        .filter(|id| !id.is_empty())
+}
+
+/// Every owner reads `plugin:<id>` whatever its kind, so where it sits decides which kind it names.
 fn collect_owners(value: &serde_json::Value, out: &mut BTreeSet<String>) {
     match value {
         serde_json::Value::Object(map) => {
-            if let Some(id) = map
-                .get("owner")
-                .and_then(|owner| owner.as_str())
-                .and_then(|owner| owner.strip_prefix(PLUGIN_OWNER))
-                .filter(|id| !id.is_empty())
-            {
-                out.insert(id.to_string());
+            let target = map.get("kind").and_then(|kind| kind.as_str()) == Some("target");
+            let renderer_panel =
+                map.get("panel_name").and_then(|name| name.as_str()) == Some(RENDERER_PANEL);
+
+            if let Some(id) = owner_id(map.get("owner")) {
+                let kind = match target {
+                    true => Kind::Renderer,
+                    false => Kind::Plugin,
+                };
+                out.insert(kind.name(id));
             }
-            map.values().for_each(|v| collect_owners(v, out));
+
+            let info = map.get("info");
+            if renderer_panel
+                && let Some(id) = owner_id(info.and_then(|info| info.pointer("/panel/owner")))
+            {
+                out.insert(Kind::Renderer.name(id));
+            }
+
+            map.iter()
+                .filter(|(key, _)| !(renderer_panel && *key == "info"))
+                .for_each(|(_, child)| collect_owners(child, out));
         }
 
         serde_json::Value::Array(items) => items.iter().for_each(|v| collect_owners(v, out)),
@@ -2978,7 +3011,7 @@ impl WorkspaceBundle {
             collect_owners(&preset.panel, &mut ids);
         }
         if let Some(id) = self.backdrop_renderer_id() {
-            ids.insert(id.to_string());
+            ids.insert(Kind::Renderer.name(id));
         }
 
         ids.into_iter().collect()
@@ -4007,6 +4040,7 @@ mod tests {
         let mut accounts = AccountsState::default();
         accounts.plugins.push(PluginRecord {
             id: "demo".into(),
+            kind: Kind::Renderer,
             enabled: true,
             label: "Demo".into(),
             hash: "ab12".into(),
@@ -4417,7 +4451,10 @@ mod tests {
         });
 
         let bundle = WorkspaceBundle::from_settings("mine".into(), &settings);
-        assert_eq!(bundle.requires, vec!["radio", "streamer", "tones"]);
+        assert_eq!(
+            bundle.requires,
+            vec!["plugin/radio", "plugin/streamer", "plugin/tones"]
+        );
 
         let empty = WorkspaceBundle::from_settings("bare".into(), &Settings::default());
         assert!(empty.requires.is_empty());
@@ -4664,7 +4701,7 @@ mod tests {
             ..WorkspaceBundle::default()
         };
 
-        assert_eq!(bundle.required_plugins(), ["tones"]);
+        assert_eq!(bundle.required_plugins(), ["plugin/tones"]);
     }
 
     #[test]
@@ -4694,7 +4731,42 @@ mod tests {
             ..WorkspaceBundle::default()
         };
 
-        assert_eq!(bundle.required_plugins(), ["bars", "waves"]);
+        assert_eq!(
+            bundle.required_plugins(),
+            ["renderer/bars", "renderer/waves"]
+        );
+    }
+
+    #[test]
+    fn a_plugin_and_a_renderer_sharing_an_id_are_both_required() {
+        let bundle = WorkspaceBundle {
+            layouts: vec![NamedLayout {
+                name: "staged".to_string(),
+                size: None,
+                dump: in_a_canvas(
+                    serde_json::json!([
+                        {
+                            "panel_name": "source browser",
+                            "info": { "panel": { "owner": "plugin:aero" }},
+                        },
+                        {
+                            "panel_name": RENDERER_PANEL,
+                            "info": { "panel": { "owner": "plugin:glow" }},
+                        },
+                    ]),
+                    serde_json::json!([{
+                        "id": "t",
+                        "content": { "kind": "target", "owner": "plugin:aero" },
+                    }]),
+                ),
+            }],
+            ..WorkspaceBundle::default()
+        };
+
+        assert_eq!(
+            bundle.required_plugins(),
+            ["plugin/aero", "renderer/aero", "renderer/glow"]
+        );
     }
 
     #[test]
@@ -4707,7 +4779,7 @@ mod tests {
             }),
             ..WorkspaceBundle::default()
         };
-        assert_eq!(bundle.required_plugins(), ["ember"]);
+        assert_eq!(bundle.required_plugins(), ["renderer/ember"]);
         assert_eq!(bundle.backdrop_renderer_id(), Some("ember"));
 
         if let Some(config) = bundle.backdrop_renderer.as_mut() {
@@ -5731,14 +5803,34 @@ mod tests {
         APPROVED_PLUGINS
             .write()
             .unwrap()
-            .insert("rox-test-plugin".to_string(), "beef".to_string());
+            .insert("plugin/rox-test-plugin".to_string(), "beef".to_string());
 
-        assert!(plugin_approved("rox-test-plugin", "beef"));
-        assert!(!plugin_approved("rox-test-plugin", "cafe"));
-        assert!(!plugin_approved("rox-test-plugin", ""));
-        assert!(!plugin_approved("rox-other-plugin", "beef"));
+        assert!(plugin_approved(Kind::Plugin, "rox-test-plugin", "beef"));
+        assert!(!plugin_approved(Kind::Plugin, "rox-test-plugin", "cafe"));
+        assert!(!plugin_approved(Kind::Plugin, "rox-test-plugin", ""));
+        assert!(!plugin_approved(Kind::Plugin, "rox-other-plugin", "beef"));
 
-        APPROVED_PLUGINS.write().unwrap().remove("rox-test-plugin");
+        APPROVED_PLUGINS
+            .write()
+            .unwrap()
+            .remove("plugin/rox-test-plugin");
+    }
+
+    #[test]
+    fn an_approval_counts_only_for_the_kind_it_was_given_to() {
+        APPROVED_PLUGINS
+            .write()
+            .unwrap()
+            .insert("renderer/rox-test-shared".to_string(), "beef".to_string());
+
+        assert!(plugin_approved(Kind::Renderer, "rox-test-shared", "beef"));
+        assert!(!plugin_approved(Kind::Plugin, "rox-test-shared", "beef"));
+
+        APPROVED_PLUGINS
+            .write()
+            .unwrap()
+            .remove("renderer/rox-test-shared");
+        assert!(!plugin_approved(Kind::Renderer, "rox-test-shared", "beef"));
     }
 
     #[test]

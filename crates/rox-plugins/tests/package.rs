@@ -48,6 +48,10 @@ impl Scratch {
         self.0.join("plugin-cache")
     }
 
+    fn copies(&self, kind: Kind, id: &str) -> PathBuf {
+        package::copies_of(&self.cache(), kind, id)
+    }
+
     fn pack(&self, example: &str, archive: &str, extra: &[(&str, &str)]) -> PathBuf {
         let mut files = files_of(&examples().join(example), "");
         for (name, text) in extra {
@@ -159,7 +163,10 @@ fn unpack_reuses_a_copy_that_still_matches() {
 
     let copy = package::unpack(&archive, &scratch.cache()).unwrap();
     let peek = package::peek(&archive).unwrap();
-    assert_eq!(copy, scratch.cache().join("tones").join(&peek.hash[..16]));
+    assert_eq!(
+        copy,
+        scratch.cache().join("plugins/tones").join(&peek.hash[..16])
+    );
 
     let marked = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
     let file = std::fs::File::options()
@@ -241,7 +248,7 @@ fn a_packed_tones_runs_from_its_unpacked_copy() {
         tones.origin,
         Origin::Package(scratch.plugins().join("tones.roxp"))
     );
-    assert!(tones.dir.starts_with(scratch.cache().join("tones")));
+    assert!(tones.dir.starts_with(scratch.copies(Kind::Plugin, "tones")));
     assert_eq!(tones.hash, hash::folder_hash(&folder).unwrap());
 
     let host = Host::new(HostConfig::new(
@@ -282,7 +289,7 @@ fn the_scan_lists_a_package_and_a_folder_shadows_it() {
     assert_eq!(found.len(), 1);
     assert!(matches!(found[0].origin, Origin::Package(_)));
     assert!(found[0].manifest.is_some(), "{:?}", found[0].error);
-    assert!(scratch.cache().join("tones").is_dir());
+    assert!(scratch.copies(Kind::Plugin, "tones").is_dir());
 
     for (rel, source) in files_of(&examples().join("tones"), "") {
         let target = scratch.plugins().join("tones").join(rel);
@@ -299,7 +306,10 @@ fn the_scan_lists_a_package_and_a_folder_shadows_it() {
 
     let shadowed = found[1].error.as_deref().unwrap_or_default();
     assert!(shadowed.contains("the folder plugins/tones"), "{shadowed}");
-    assert!(!scratch.cache().join("tones").exists(), "its copy is swept");
+    assert!(
+        !scratch.copies(Kind::Plugin, "tones").exists(),
+        "its copy is swept"
+    );
 }
 
 #[test]
@@ -327,7 +337,7 @@ fn two_packages_with_one_id_fail_the_second() {
         "{error}"
     );
 
-    let copies: Vec<_> = std::fs::read_dir(scratch.cache().join("tones"))
+    let copies: Vec<_> = std::fs::read_dir(scratch.copies(Kind::Plugin, "tones"))
         .unwrap()
         .collect();
     assert_eq!(copies.len(), 1, "only the first one unpacks");
@@ -522,23 +532,87 @@ fn a_folder_under_the_other_kinds_names_says_where_it_goes() {
     }
 }
 
+fn renderer_named(id: &str, into: &Path) -> PathBuf {
+    let source = renderers().join("bars");
+    let folder = into.join(format!("src-{id}"));
+    for (rel, from) in files_of(&source, "") {
+        let target = folder.join(&rel);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::copy(from, &target).unwrap();
+    }
+
+    let manifest = folder.join("renderer.json");
+    let mut document: Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+    document["id"] = id.into();
+    std::fs::write(&manifest, document.to_string()).unwrap();
+
+    folder
+}
+
 #[test]
-fn an_id_is_one_packages_across_both_folders() {
+fn a_plugin_and_a_renderer_share_an_id() {
     let scratch = Scratch::new("one-id");
-    for root in [scratch.plugins(), scratch.renderers()] {
-        for (rel, from) in files_of(&examples().join("tones"), "") {
-            let target = root.join("tones").join(rel);
-            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-            std::fs::copy(from, target).unwrap();
-        }
+    for (rel, from) in files_of(&examples().join("tones"), "") {
+        let target = scratch.plugins().join("tones").join(rel);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::copy(from, target).unwrap();
+    }
+    let renderer = renderer_named("tones", &scratch.0);
+    for (rel, from) in files_of(&renderer, "") {
+        let target = scratch.renderers().join("tones").join(rel);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::copy(from, target).unwrap();
     }
 
     let found = scratch.scan();
-    assert_eq!(found.len(), 2);
-    let second = found[1].error.as_deref().unwrap_or_default();
+    let kinds: Vec<(&str, Kind, bool)> = found
+        .iter()
+        .map(|l| (l.id.as_str(), l.kind, l.manifest.is_some()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("tones", Kind::Plugin, true),
+            ("tones", Kind::Renderer, true)
+        ]
+    );
     assert!(
-        second.contains("the folder plugins/tones already holds plugin tones"),
-        "{second}"
+        found.iter().all(|l| !l
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("already holds")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_plugin_package_and_a_renderer_package_share_an_id_and_unpack_apart() {
+    let scratch = Scratch::new("one-id-packed");
+    scratch.pack("tones", "tones.roxp", &[]);
+    let renderer = renderer_named("tones", &scratch.0);
+    std::fs::create_dir_all(scratch.renderers()).unwrap();
+    rox_package::pack(
+        &scratch.renderers().join("tones.roxr"),
+        &files_of(&renderer, ""),
+    )
+    .unwrap();
+
+    let found = scratch.scan();
+    assert_eq!(found.len(), 2);
+    for kind in Kind::ALL {
+        let loaded = found.iter().find(|l| l.is(kind, "tones")).unwrap();
+        assert!(loaded.manifest.is_some(), "{:?}", loaded.error);
+        assert!(loaded.dir.starts_with(scratch.copies(kind, "tones")));
+    }
+
+    std::fs::remove_file(scratch.renderers().join("tones.roxr")).unwrap();
+    scratch.scan();
+    assert!(scratch.copies(Kind::Plugin, "tones").is_dir());
+    assert!(
+        !scratch.copies(Kind::Renderer, "tones").exists(),
+        "only the removed kind's copy is swept"
     );
 }
 

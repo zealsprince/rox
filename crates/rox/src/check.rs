@@ -505,7 +505,7 @@ fn check_workspace(scratch: &Scratch, file: &Path) -> Result<Value, String> {
         "description": bundle.meta.description,
         "previews": pictures.0,
         "previews_skipped": pictures.1,
-        "requires": bundle.requires,
+        "requires": crate::workspaces::required(&bundle),
         "shaders": shaders_json(&shaders),
         "wears_shaders": crate::workspaces::wears_shaders(&bundle),
         "assets": bundle.assets.len(),
@@ -542,7 +542,7 @@ fn check_object(scratch: &Scratch, file: &Path) -> Result<Value, String> {
         "description": bundle.meta.description,
         "previews": pictures.0,
         "previews_skipped": pictures.1,
-        "requires": bundle.requires,
+        "requires": crate::objects::required(&bundle),
         "shaders": shaders,
         "assets": bundle.assets.len(),
     }))
@@ -730,7 +730,7 @@ fn check_catalog(site: &Path) -> Value {
     let newest = format!("{}.0.0", u64::MAX);
 
     for summary in &index.packages {
-        let id = &summary.id;
+        let id = &summary.key();
 
         if let Some(path) = &summary.preview
             && let Err(why) = check_picture(&root, path)
@@ -738,8 +738,10 @@ fn check_catalog(site: &Path) -> Value {
             problems.push(format!("{id}: {why}"));
         }
 
-        let record = match read_capped(&root.join(format!("packages/{id}.json")), wire::RECORD_MAX)
-            .and_then(|text| wire::parse_record(id, &text))
+        // parse_index kept only known kinds and slug ids, so the path stays under packages/.
+        let path = wire::record_path(summary.kind.key().unwrap_or_default(), &summary.id);
+        let record = match read_capped(&root.join(path), wire::RECORD_MAX)
+            .and_then(|text| wire::parse_record(&summary.id, &text))
         {
             Ok(record) => record,
             Err(why) => {
@@ -1057,6 +1059,37 @@ mod tests {
     }
 
     #[test]
+    fn a_workspace_reports_what_it_needs_by_kind_and_id() {
+        let scratch = Scratch::new("test-requires");
+        let bundle = WorkspaceBundle {
+            name: "Aero".into(),
+            layouts: vec![rox_core::settings::NamedLayout {
+                name: "Main".into(),
+                size: None,
+                dump: json!({
+                    "panel_name": "source browser",
+                    "children": [],
+                    "info": { "panel": { "source": "plugin:aero", "owner": "plugin:aero" } },
+                }),
+            }],
+            backdrop_renderer: Some(rox_core::settings::BackdropRendererConfig {
+                enabled: true,
+                owner: "plugin:aero".into(),
+                ..Default::default()
+            }),
+            requires: vec!["aero".into()],
+            ..WorkspaceBundle::default()
+        };
+        let look = scratch.join("aero.roxw");
+        std::fs::create_dir_all(scratch.join("empty")).unwrap();
+        roxw::write(&look, &bundle, &scratch.join("empty")).unwrap();
+
+        let report = check_file(&scratch, &look, None, None);
+        assert_eq!(report["ok"], json!(true), "{report}");
+        assert_eq!(report["requires"], json!(["plugin/aero", "renderer/aero"]));
+    }
+
+    #[test]
     fn a_catalog_is_held_to_the_clients_rules() {
         let scratch = Scratch::new("test-catalog");
         let site = scratch.join("site");
@@ -1087,6 +1120,24 @@ mod tests {
             record.to_string().as_bytes(),
         );
 
+        let report = check_catalog(&site);
+        assert_eq!(
+            report["ok"],
+            json!(false),
+            "a record has to sit under its kind"
+        );
+        assert!(
+            report["problems"][0]
+                .as_str()
+                .unwrap()
+                .starts_with("renderer/glow: "),
+            "{report}"
+        );
+
+        write(
+            &site.join("v1/packages/renderer/glow.json"),
+            record.to_string().as_bytes(),
+        );
         let report = check_catalog(&site);
         assert_eq!(report["ok"], json!(true), "{report}");
 

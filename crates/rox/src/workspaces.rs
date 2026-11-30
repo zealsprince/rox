@@ -372,25 +372,19 @@ fn heavy_line(bundle: &WorkspaceBundle) -> Option<SharedString> {
 }
 
 fn needs_of(bundle: &WorkspaceBundle) -> Vec<crate::needs::Need> {
-    let (requires, renderers) = required(bundle);
-
-    crate::needs::needs(&requires, &renderers)
+    crate::needs::needs(&required(bundle))
 }
 
-fn required(bundle: &WorkspaceBundle) -> (Vec<String>, BTreeSet<String>) {
-    let mut renderers = BTreeSet::new();
-    for layout in &bundle.layouts {
-        crate::canvas::target::named_renderers(&layout.dump, &mut renderers);
-    }
-
-    let mut requires = bundle.requires.clone();
-    if let Some(id) = bundle.backdrop_renderer_id() {
-        renderers.insert(id.to_string());
-        if !requires.iter().any(|named| named == id) {
-            requires.push(id.to_string());
+/// Read from the layouts again, so a saved list naming no kind can't hide what the look uses.
+pub(crate) fn required(bundle: &WorkspaceBundle) -> Vec<String> {
+    let mut requires = bundle.required_plugins();
+    for name in &bundle.requires {
+        if rox_plugins::kind::parse_name(name).is_some() && !requires.contains(name) {
+            requires.push(name.clone());
         }
     }
-    (requires, renderers)
+
+    requires
 }
 
 impl ApplyCard {
@@ -1792,10 +1786,7 @@ mod tests {
             crate::canvas::cost::counts(&weight)
         );
         assert!(bundle.requires.is_empty());
-
-        let mut renderers = BTreeSet::new();
-        crate::canvas::target::named_renderers(&bundle.layouts[0].dump, &mut renderers);
-        assert!(renderers.is_empty(), "{renderers:?}");
+        assert!(required(&bundle).is_empty(), "{:?}", required(&bundle));
         assert_eq!(weight.cost.targets, 1);
     }
 
@@ -1811,15 +1802,20 @@ mod tests {
         }))
         .unwrap();
 
-        let (requires, renderers) = required(&bundle);
-        assert_eq!(requires, ["ember"]);
-        assert!(renderers.contains("ember"));
+        assert_eq!(required(&bundle), ["renderer/ember"]);
 
         let mut off = bundle.clone();
         if let Some(config) = off.backdrop_renderer.as_mut() {
             config.enabled = false;
         }
-        assert!(required(&off).0.is_empty());
+        assert!(required(&off).is_empty());
+
+        off.requires = vec!["ember".into(), "plugin/tones".into()];
+        assert_eq!(
+            required(&off),
+            ["plugin/tones"],
+            "a plain id names no kind, so it names nothing"
+        );
     }
 
     #[test]

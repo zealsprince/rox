@@ -16,9 +16,9 @@ use gpui_component::spinner::Spinner;
 use gpui_component::{Icon, Sizable, VirtualListScrollHandle, v_virtual_list};
 use rox_core::QUEUE_CAP;
 use rox_core::fmt::fmt_track_no;
-use rox_core::settings::{Settings, SyncedCollection};
+use rox_core::settings::SyncedCollection;
 use rox_dock::{Panel, PanelEvent, PanelView, TabPanel};
-use rox_library::cue::{PLUGIN_PREFIX, TrackKey, source_id};
+use rox_library::cue::{TrackKey, source_id};
 use rox_library::members::{self, PluginTrack};
 use rox_panel_api::actions::JumpToPlaying;
 use rox_panel_api::plugin_actions;
@@ -762,13 +762,7 @@ impl SourceBrowserPanel {
     }
 
     fn read_record(&mut self, cx: &App) {
-        let record = self.source().strip_prefix(PLUGIN_PREFIX).and_then(|id| {
-            Settings::load()
-                .accounts
-                .plugins
-                .into_iter()
-                .find(|record| record.id == id)
-        });
+        let record = plugins::record_for(self.source());
 
         let live = plugins::live_sources()
             .into_iter()

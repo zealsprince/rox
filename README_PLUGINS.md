@@ -330,10 +330,11 @@ rox hashes that copy again on every scan and unpacks it afresh when it no longer
 matches. Old copies are swept, and the whole cache is rebuilt from the plugins folder
 if it's deleted.
 
-Each id lists one plugin or renderer. A folder holds its id ahead of any package, and of two
+Each id lists one plugin, and a renderer may have the same id, since each kind keeps its
+ids apart. A folder holds its id ahead of any package, and of two
 packages with one id, the file whose name sorts first holds it. The other one stays on
 the page as a failed row that names what holds the id. Install refuses a package whose id a folder or
-another package already holds.
+another package of its kind already holds.
 
 ### Making a package
 

@@ -177,6 +177,26 @@ pub enum Kind {
 }
 
 impl Kind {
+    const KNOWN: [Kind; 4] = [Kind::Workspace, Kind::Renderer, Kind::Plugin, Kind::Object];
+
+    pub fn key(self) -> Option<&'static str> {
+        match self {
+            Kind::Workspace => Some("workspace"),
+            Kind::Renderer => Some("renderer"),
+            Kind::Plugin => Some("plugin"),
+            Kind::Object => Some("object"),
+            Kind::Unknown => None,
+        }
+    }
+
+    pub fn package(self) -> Option<rox_package::kind::Kind> {
+        match self {
+            Kind::Plugin => Some(rox_package::kind::Kind::Plugin),
+            Kind::Renderer => Some(rox_package::kind::Kind::Renderer),
+            Kind::Workspace | Kind::Object | Kind::Unknown => None,
+        }
+    }
+
     pub fn ext(self) -> Option<&'static str> {
         use rox_core::settings::{roxo, roxw};
         use rox_package::kind::Kind as Package;
@@ -200,9 +220,31 @@ pub struct Index {
     pub dropped: Vec<String>,
 }
 
+pub fn name(kind: Kind, id: &str) -> String {
+    format!("{}/{id}", kind.key().unwrap_or("unknown"))
+}
+
+/// A `<kind>/<id>` of a kind this build knows, with a plain slug for the id.
+pub fn parse_name(name: &str) -> Option<(Kind, &str)> {
+    let (key, id) = name.split_once('/')?;
+    let kind = Kind::KNOWN
+        .into_iter()
+        .find(|kind| kind.key() == Some(key))?;
+
+    is_slug(id).then_some((kind, id))
+}
+
 impl Index {
-    pub fn get(&self, id: &str) -> Option<&Summary> {
-        self.packages.iter().find(|summary| summary.id == id)
+    pub fn get(&self, kind: Kind, id: &str) -> Option<&Summary> {
+        self.packages
+            .iter()
+            .find(|summary| summary.kind == kind && summary.id == id)
+    }
+}
+
+impl Summary {
+    pub fn key(&self) -> String {
+        name(self.kind, &self.id)
     }
 }
 
@@ -408,10 +450,10 @@ pub fn parse_index(text: &str) -> Result<Index, String> {
             continue;
         }
 
-        if index.get(&summary.id).is_some() {
+        if index.get(summary.kind, &summary.id).is_some() {
             index
                 .dropped
-                .push(format!("entry {n}: {} is listed twice", summary.id));
+                .push(format!("entry {n}: {} is listed twice", summary.key()));
             continue;
         }
 
@@ -420,7 +462,7 @@ pub fn parse_index(text: &str) -> Result<Index, String> {
         index.dropped.extend(
             notes
                 .into_iter()
-                .map(|note| format!("entry {n}: {}'s {note}", summary.id)),
+                .map(|note| format!("entry {n}: {}'s {note}", summary.key())),
         );
 
         index.packages.push(summary);
@@ -434,10 +476,10 @@ fn check_summary(summary: &Summary) -> Result<(), String> {
         return Err("its id isn't a plain slug".into());
     }
 
-    let id = &summary.id;
     if summary.kind == Kind::Unknown {
-        return Err(format!("{id} is a kind this build doesn't know"));
+        return Err(format!("{} is a kind this build doesn't know", summary.id));
     }
+    let id = &summary.key();
 
     if summary
         .preview
@@ -447,8 +489,13 @@ fn check_summary(summary: &Summary) -> Result<(), String> {
         return Err(format!("{id}'s preview isn't a plain relative path"));
     }
 
-    if summary.latest.requires.iter().any(|id| !is_slug(id)) {
-        return Err(format!("{id} requires something that isn't a plain id"));
+    if summary
+        .latest
+        .requires
+        .iter()
+        .any(|need| parse_name(need).is_none())
+    {
+        return Err(format!("{id} requires something that isn't a <kind>/<id>"));
     }
 
     check_file(
@@ -766,17 +813,21 @@ pub fn fetch_index(origin: &Origin) -> Result<Index, Failure> {
     parse_index(&fetch_index_text(origin)?).map_err(Failure::Unreadable)
 }
 
-pub fn fetch_record(origin: &Origin, id: &str) -> Result<Record, Failure> {
-    if !is_slug(id) {
+pub fn fetch_record(origin: &Origin, kind: Kind, id: &str) -> Result<Record, Failure> {
+    let Some(key) = kind.key().filter(|_| is_slug(id)) else {
         return Err(Failure::Other("that isn't a catalog id".into()));
-    }
+    };
 
-    let url = resolved(origin, &format!("packages/{id}.json"))?;
+    let url = resolved(origin, &record_path(key, id))?;
     parse_record(id, &text(get(&url, RECORD_MAX)?)?).map_err(Failure::Unreadable)
 }
 
 pub fn fetch_preview(origin: &Origin, path: &str) -> Result<Vec<u8>, Failure> {
     image(get(&resolved(origin, path)?, PREVIEW_MAX)?)
+}
+
+pub fn record_path(kind: &str, id: &str) -> String {
+    format!("packages/{kind}/{id}.json")
 }
 
 fn image((content_type, bytes): (String, Vec<u8>)) -> Result<Vec<u8>, Failure> {
@@ -833,7 +884,7 @@ mod tests {
         full["tags"] = serde_json::json!(["dark", "minimal"]);
         full["license"] = "CC-BY-4.0".into();
         full["preview"] = "previews/aurora.webp".into();
-        full["latest"]["requires"] = serde_json::json!(["some-plugin-id"]);
+        full["latest"]["requires"] = serde_json::json!(["plugin/some-plugin-id"]);
 
         let read = parse_index(&index(vec![
             full,
@@ -844,16 +895,17 @@ mod tests {
         .unwrap();
 
         assert_eq!(ids(&read), vec!["aurora", "tones", "bars", "lamp"]);
-        assert_eq!(read.get("bars").unwrap().kind, Kind::Renderer);
+        assert_eq!(read.get(Kind::Renderer, "bars").unwrap().id, "bars");
+        assert!(read.get(Kind::Plugin, "bars").is_none());
         assert!(read.dropped.is_empty(), "{:?}", read.dropped);
 
-        let aurora = read.get("aurora").unwrap();
+        let aurora = read.get(Kind::Workspace, "aurora").unwrap();
         assert_eq!(aurora.kind, Kind::Workspace);
         assert_eq!(aurora.tags, vec!["dark", "minimal"]);
         assert_eq!(aurora.preview.as_deref(), Some("previews/aurora.webp"));
-        assert_eq!(aurora.latest.requires, vec!["some-plugin-id"]);
+        assert_eq!(aurora.latest.requires, vec!["plugin/some-plugin-id"]);
 
-        let tones = read.get("tones").unwrap();
+        let tones = read.get(Kind::Plugin, "tones").unwrap();
         assert!(tones.tags.is_empty() && tones.license.is_empty() && tones.preview.is_none());
     }
 
@@ -873,7 +925,77 @@ mod tests {
 
         assert_eq!(ids(&read), vec!["aurora", "lamp"]);
         assert_eq!(read.dropped.len(), 3, "{:?}", read.dropped);
-        assert_eq!(read.get("lamp").unwrap().latest.file, "files/lamp.roxo");
+        assert_eq!(
+            read.get(Kind::Object, "lamp").unwrap().latest.file,
+            "files/lamp.roxo"
+        );
+    }
+
+    #[test]
+    fn two_kinds_may_share_an_id_and_the_pair_is_the_key() {
+        let mut look = entry(
+            "zealsprince-aero",
+            "workspace",
+            "files/zealsprince-aero.roxw",
+        );
+        look["latest"]["requires"] = serde_json::json!(["renderer/zealsprince-aero"]);
+
+        let read = parse_index(&index(vec![
+            look,
+            entry(
+                "zealsprince-aero",
+                "renderer",
+                "files/zealsprince-aero.roxr",
+            ),
+            entry("zealsprince-aero", "renderer", "files/again.roxr"),
+        ]))
+        .unwrap();
+
+        assert_eq!(ids(&read), vec!["zealsprince-aero", "zealsprince-aero"]);
+        assert_eq!(
+            read.get(Kind::Renderer, "zealsprince-aero")
+                .unwrap()
+                .latest
+                .file,
+            "files/zealsprince-aero.roxr"
+        );
+        assert_eq!(
+            read.dropped,
+            ["entry 2: renderer/zealsprince-aero is listed twice"]
+        );
+        assert_eq!(read.packages[1].key(), "renderer/zealsprince-aero");
+    }
+
+    #[test]
+    fn a_requirement_names_its_kind_and_id() {
+        assert_eq!(
+            parse_name("renderer/zealsprince-aero"),
+            Some((Kind::Renderer, "zealsprince-aero"))
+        );
+        assert_eq!(
+            parse_name("workspace/aero"),
+            Some((Kind::Workspace, "aero"))
+        );
+
+        for bad in [
+            "aero",
+            "theme/aero",
+            "unknown/aero",
+            "renderer/",
+            "renderer/Aero",
+            "renderer/a/b",
+        ] {
+            assert_eq!(parse_name(bad), None, "{bad}");
+        }
+
+        let mut plain = entry("look", "workspace", "files/look.roxw");
+        plain["latest"]["requires"] = serde_json::json!(["zealsprince-aero"]);
+        let read = parse_index(&index(vec![plain])).unwrap();
+        assert!(read.packages.is_empty());
+        assert_eq!(
+            read.dropped,
+            ["entry 0: workspace/look requires something that isn't a <kind>/<id>"]
+        );
     }
 
     #[test]
@@ -890,9 +1012,9 @@ mod tests {
         assert_eq!(
             read.dropped,
             [
-                "entry 0: bars's file isn't a .roxr, which its kind ships as",
-                "entry 1: tones's file isn't a .roxp, which its kind ships as",
-                "entry 2: aurora's file isn't a .roxw, which its kind ships as",
+                "entry 0: renderer/bars's file isn't a .roxr, which its kind ships as",
+                "entry 1: plugin/tones's file isn't a .roxp, which its kind ships as",
+                "entry 2: workspace/aurora's file isn't a .roxw, which its kind ships as",
             ]
         );
     }
@@ -993,7 +1115,8 @@ mod tests {
         assert!(!read.dropped[0].contains("fake log"), "{:?}", read.dropped);
 
         let origin = Origin::new("https://catalog.example").unwrap();
-        assert!(fetch_record(&origin, "../index").is_err());
+        assert!(fetch_record(&origin, Kind::Plugin, "../index").is_err());
+        assert!(fetch_record(&origin, Kind::Unknown, "x").is_err());
     }
 
     #[test]
@@ -1230,7 +1353,10 @@ mod tests {
             let (read, dropped) = one(with(renderer(), fields.clone()));
             assert_eq!(read.tier, Some(Tier::Unknown), "{fields}");
             assert_eq!(dropped.len(), 1, "{fields}: {dropped:?}");
-            assert!(dropped[0].starts_with("entry 0: bars's "), "{dropped:?}");
+            assert!(
+                dropped[0].starts_with("entry 0: renderer/bars's "),
+                "{dropped:?}"
+            );
         }
     }
 

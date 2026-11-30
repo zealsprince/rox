@@ -35,7 +35,9 @@ with a line in the log (`parse_index`).
 ```
 
 `kind` is `workspace`, `renderer`, `plugin` or `object`, and an entry of any other kind
-is dropped. The kind decides the tab an entry lists under and the extension its file has
+is dropped. An id is unique within its kind, so two entries may share an `id` when their
+`kind` differs: the pair is the key, written `<kind>/<id>` (`name` and `parse_name`), and
+a second entry with the same pair is dropped. The kind decides the tab an entry lists under and the extension its file has
 to carry, and the download is stored under that extension (`Kind::ext`,
 `rox-net/src/sources/catalog.rs`):
 
@@ -54,8 +56,9 @@ in the user's language (`store`, `rox/src/catalog.rs`; `why`,
 `rox/src/catalog_window.rs`). A renderer and a plugin both have to hold a manifest whose
 `id` is the entry's.
 
-`requires` lists the ids a workspace or an object uses: each a plain id, and an entry
-naming one that isn't is dropped.
+`requires` lists what a workspace or an object uses, each as `<kind>/<id>`, and an entry
+naming anything else is dropped. A package's record is `packages/<kind>/<id>.json`
+(`record_path`), and holds the `id` alone.
 
 The fields that say where a package comes from, how it runs and where it has builds are
 read after the rest, each on its own (`extras`). One that doesn't read is left out with a
@@ -100,10 +103,11 @@ Under the data folder's `catalog/`:
 | `incoming/` | A download in flight, removed whatever the install answers |
 
 A record in `installed.json` has the package's `id`, `kind`, `sha256` and `file`, and
-`origin` when it came from a catalog other than rox's own. A record without `origin` is
-rox's own catalog's. An update is offered only by the origin a package came from: the
-index's `latest.sha256` for the id differs from the record's, and the record's origin is
-the one in use (`updates_in`).
+`origin` when it came from a catalog other than rox's own, and it's found by its kind and
+id together. A record without `origin` is rox's own catalog's. An update is offered only
+by the origin a package came from: the index's `latest.sha256` for the kind and id
+differs from the record's, and the record's origin is the one in use (`updates_in`). A
+dismissed update is kept by its kind, id and sha256.
 
 The index read last is also kept in memory with the origin it came from (`keep` and
 `listed`), read at startup off the main thread (`prime`) and on every refresh. The lines
@@ -151,15 +155,17 @@ checks it.
 ## What a look needs
 
 A workspace's apply confirm, an object's place confirm, a stopped render target, the
-Renderer panel and the Catalog's Needs row all word a required id the same way
-(`need`, `rox/src/needs.rs`). An installed package is named from its manifest, and one
-that isn't from the index in memory. Nothing else is asked.
+Renderer panel and the Catalog's Needs row all word a required `<kind>/<id>` the same way,
+and look the package up by both (`need`, `rox/src/needs.rs`). An installed package is named from its manifest, and one
+that isn't from the index in memory. Nothing else is asked. A workspace's or an object's
+own layouts are read again for what they use, so a plain id its file lists names nothing
+(`required`, `rox/src/workspaces.rs` and `rox/src/objects.rs`).
 
 | Here | Line | Offers |
 |---|---|---|
 | Not installed, listed | Bars (Renderer) isn't installed | Find in Catalog, which opens the Catalog on it. In the Catalog's own Needs row, Install |
-| Not installed, not listed | roxr-old isn't installed, and the catalog doesn't list it | Nothing on a confirm. A stopped target offers Open Renderers Settings |
-| Not installed, no index read | roxr-old isn't installed | Find in Catalog |
+| Not installed, not listed | renderer/old isn't installed, and the catalog doesn't list it | Nothing on a confirm. A stopped target offers Open Renderers Settings |
+| Not installed, no index read | renderer/old isn't installed | Find in Catalog |
 | Installed and off, or changed since its approval | Bars (Renderer) is switched off | Switch On..., which opens its settings page with its enable card up |
 | A renderer whose declared programs aren't found | Bars (Renderer) needs a program that isn't found | Open Renderers Settings |
 | A plugin switched on that isn't running | Tones (Plugin) isn't running | Open Plugins Settings |
@@ -197,8 +203,10 @@ catalog.example.org, set in Settings" under its search box, and an install's pro
 its failure line name the host. The enable card doesn't: it's about what a package gets,
 and the same card shows for a file installed by hand.
 
-Only the field writes the address (`set_address`). An install link carries an id and is
-resolved against whatever catalog is set. A workspace, an object and a package carry no
+Only the field writes the address (`set_address`). An install link is
+`rox://install/<kind>/<id>` and is resolved against whatever catalog is set
+(`install_name`, `rox/src/catalog_window.rs`). A link without the kind, the old form,
+selects nothing and leaves a line in the log, as any other link rox can't read does. A workspace, an object and a package carry no
 settings. Plugins can't write settings, and the control socket's `settings.set` reaches
 only the keys it lists, which this isn't.
 
@@ -224,8 +232,8 @@ from disk takes:
 
 | File | What runs |
 |---|---|
-| `.roxw` | The workspace import into the scratch folder (`import_file_in`), then the card's previews through `roxw::read_preview`. Its shaders are the ones the apply confirm would ask about (`unapproved_shaders`) |
-| `.roxo` | The object install into the scratch folder (`install_in`), every file in its table read against its hash as a place does (`roxo::read_asset`), then its previews |
+| `.roxw` | The workspace import into the scratch folder (`import_file_in`), then the card's previews through `roxw::read_preview`. Its shaders are the ones the apply confirm would ask about (`unapproved_shaders`), and its `requires` the `<kind>/<id>`s the apply confirm would name (`required`) |
+| `.roxo` | The object install into the scratch folder (`install_in`), every file in its table read against its hash as a place does (`roxo::read_asset`), then its previews. Its `requires` are the `<kind>/<id>`s the place confirm would name (`required`) |
 | `.roxp`, `.roxr` | `package::peek`, a copy into a scratch folder of its kind under the name install gives it, and a scan of that folder (`loader::scan`). It passes only when the scan loads it, as Pack requires. One under the other kind's names is refused with the line install gives. `"format"` is the extension, `roxp` or `roxr` |
 
 For a plugin or a renderer the report carries the enable card's `Model`, both as data
@@ -237,7 +245,7 @@ so the change list is the one someone updating sees. Building the card approves
 nothing: approval is still only `EnableCard::accept`.
 
 `--check-catalog` reads `<site folder>/v1/` the way the client does: the index and every
-record through `parse_index` and `parse_record` under their caps, nothing dropped, each
+record, at `packages/<kind>/<id>.json`, through `parse_index` and `parse_record` under their caps, nothing dropped, each
 record's newest version equal to the index's `latest`, every `min_rox` readable by
 `runs_here`, and every file and preview present at its stated size and hash, each
 preview a picture rox decodes under the preview cap.

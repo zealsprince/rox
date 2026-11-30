@@ -1,7 +1,8 @@
 //! Only a package's own enable card approves; nothing here chains one consent to another.
 
 use gpui::{App, Global, SharedString, Window};
-use rox_net::sources::catalog::Kind;
+use rox_net::sources::catalog::{self as wire, Kind as Listing};
+use rox_plugins::Kind;
 use rox_services::plugins as host;
 use rox_services::renderers::{self, Refused};
 
@@ -10,13 +11,13 @@ use crate::catalog::{self, Listed};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Act {
     Catalog(String),
-    SwitchOn(String),
+    SwitchOn(Kind, String),
     Page(&'static str),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Need {
-    pub(crate) id: String,
+    pub(crate) name: String,
     pub(crate) words: SharedString,
     pub(crate) act: Option<Act>,
 }
@@ -33,31 +34,39 @@ enum Here {
 
 const PLUGINS_PAGE: &str = "settings-page-plugins";
 
-fn switched_on(id: &str) -> bool {
+fn switched_on(kind: Kind, id: &str) -> bool {
     rox_core::settings::Settings::load()
         .accounts
         .plugins
         .iter()
-        .any(|record| record.id == id && record.enabled)
+        .any(|record| record.is(kind, id) && record.enabled)
 }
 
-pub(crate) fn need(id: &str, renderer: bool) -> Option<Need> {
-    let installed = host::loaded().into_iter().find(|folder| folder.id == id);
-    let renderer = installed.as_ref().map_or(renderer, host::is_renderer);
+fn listing(kind: Kind) -> Listing {
+    match kind {
+        Kind::Plugin => Listing::Plugin,
+        Kind::Renderer => Listing::Renderer,
+    }
+}
 
-    let here = match renderer {
-        true => match renderers::refusal(id) {
+pub(crate) fn need(kind: Kind, id: &str) -> Option<Need> {
+    let installed = host::loaded()
+        .into_iter()
+        .find(|folder| folder.is(kind, id));
+
+    let here = match kind {
+        Kind::Renderer => match renderers::refusal(id) {
             None | Some(Refused::Stopped | Refused::Start(_) | Refused::Size) => Here::Ready,
             Some(Refused::Missing) => Here::Missing,
             Some(Refused::Off | Refused::NotApproved | Refused::Tier) => Here::Off,
             Some(Refused::Broken(_) | Refused::NotRenderer) => Here::Broken,
             Some(Refused::NoProgram(_)) => Here::NoProgram,
         },
-        false => match &installed {
+        Kind::Plugin => match &installed {
             _ if host::is_running(id) => Here::Ready,
             None => Here::Missing,
             Some(folder) if !folder.runs() => Here::Broken,
-            Some(_) if switched_on(id) => Here::NotRunning,
+            Some(_) if switched_on(kind, id) => Here::NotRunning,
             Some(_) => Here::Off,
         },
     };
@@ -67,25 +76,20 @@ pub(crate) fn need(id: &str, renderer: bool) -> Option<Need> {
         .and_then(|folder| folder.manifest.as_ref())
         .map(|manifest| manifest.name.clone());
     let listed = match here {
-        Here::Missing => catalog::listed(id),
+        Here::Missing => catalog::listed(listing(kind), id),
         _ => Listed::NoIndex,
     };
 
-    worded(id, renderer, here, name.as_deref(), listed)
+    worded(kind, id, here, name.as_deref(), listed)
 }
 
-fn worded(
-    id: &str,
-    renderer: bool,
-    here: Here,
-    name: Option<&str>,
-    listed: Listed,
-) -> Option<Need> {
-    let (page, kind) = match renderer {
-        true => (crate::panels::canvas::RENDERERS_PAGE, Kind::Renderer),
-        false => (PLUGINS_PAGE, Kind::Plugin),
+fn worded(kind: Kind, id: &str, here: Here, name: Option<&str>, listed: Listed) -> Option<Need> {
+    let written = kind.name(id);
+    let page = match kind {
+        Kind::Renderer => crate::panels::canvas::RENDERERS_PAGE,
+        Kind::Plugin => PLUGINS_PAGE,
     };
-    let named = |key: &str, name: &str, kind: Kind| {
+    let named = |key: &str, name: &str, kind: Listing| {
         let name = rox_package::text::plain(name, NAME_MAX, false);
         let name = match name.is_empty() {
             true => id.to_string(),
@@ -97,53 +101,53 @@ fn worded(
             kind = crate::catalog_window::kind_label(kind).to_string()
         )
     };
-    let local = |key: &str| named(key, name.unwrap_or(id), kind);
+    let local = |key: &str| named(key, name.unwrap_or(id), listing(kind));
 
     let (words, act) = match here {
         Here::Ready => return None,
         Here::Missing => match listed {
             Listed::Entry(summary) => (
                 named("need-missing", &summary.name, summary.kind),
-                Some(Act::Catalog(id.to_string())),
+                Some(Act::Catalog(summary.key())),
             ),
-            Listed::Unlisted => (rox_i18n::t!("need-unlisted", id = id), None),
+            Listed::Unlisted => (rox_i18n::t!("need-unlisted", id = written.clone()), None),
             Listed::NoIndex => (
-                rox_i18n::t!("need-unknown", id = id),
-                Some(Act::Catalog(id.to_string())),
+                rox_i18n::t!("need-unknown", id = written.clone()),
+                Some(Act::Catalog(written.clone())),
             ),
         },
-        Here::Off => (local("need-off"), Some(Act::SwitchOn(id.to_string()))),
+        Here::Off => (local("need-off"), Some(Act::SwitchOn(kind, id.to_string()))),
         Here::NotRunning => (local("need-not-running"), Some(Act::Page(page))),
         Here::Broken => (local("need-broken"), Some(Act::Page(page))),
         Here::NoProgram => (local("need-no-program"), Some(Act::Page(page))),
     };
 
     Some(Need {
-        id: id.to_string(),
+        name: written,
         words,
         act,
     })
 }
 
 pub(crate) fn missing(id: &str) -> Need {
-    let need = worded(id, true, Here::Missing, None, catalog::listed(id));
+    let listed = catalog::listed(Listing::Renderer, id);
+    let need = worded(Kind::Renderer, id, Here::Missing, None, listed);
 
     need.unwrap_or_else(|| Need {
-        id: id.to_string(),
-        words: rox_i18n::t!("need-unknown", id = id),
+        name: Kind::Renderer.name(id),
+        words: rox_i18n::t!("need-unknown", id = Kind::Renderer.name(id)),
         act: None,
     })
 }
 
 const NAME_MAX: usize = 80;
 
-pub(crate) fn needs(
-    requires: &[String],
-    renderers: &std::collections::BTreeSet<String>,
-) -> Vec<Need> {
+pub(crate) fn needs(requires: &[String]) -> Vec<Need> {
     requires
         .iter()
-        .filter_map(|id| need(id, renderers.contains(id)))
+        .filter_map(|name| rox_plugins::kind::parse_name(name))
+        .filter(|(_, id)| wire::is_slug(id))
+        .filter_map(|(kind, id)| need(kind, id))
         .collect()
 }
 
@@ -153,7 +157,7 @@ impl Act {
 
         match self {
             Act::Catalog(_) => (rox_i18n::t!("need-find"), icons::DOWNLOAD),
-            Act::SwitchOn(_) => (rox_i18n::t!("canvas-target-switch-on"), icons::POWER),
+            Act::SwitchOn(..) => (rox_i18n::t!("canvas-target-switch-on"), icons::POWER),
             Act::Page(page) if *page == PLUGINS_PAGE => {
                 (rox_i18n::t!("need-open-plugins"), icons::SETTINGS)
             }
@@ -163,38 +167,36 @@ impl Act {
 
     pub(crate) fn run(&self, window: &mut Window, cx: &mut App) {
         match self {
-            Act::Catalog(id) => crate::catalog_window::open_package(id, cx),
-            Act::SwitchOn(id) => switch_on(id, window, cx),
+            Act::Catalog(name) => crate::catalog_window::open_package(name, cx),
+            Act::SwitchOn(kind, id) => switch_on(*kind, id, window, cx),
             Act::Page(page) => rox_panel_api::panel_settings::open_app_page(page, window, cx),
         }
     }
 }
 
 #[derive(Default)]
-struct RequestedCard(Option<String>);
+struct RequestedCard(Option<(Kind, String)>);
 
 impl Global for RequestedCard {}
 
-pub(crate) fn switch_on(id: &str, window: &mut Window, cx: &mut App) {
-    let renderer = host::loaded()
-        .iter()
-        .find(|folder| folder.id == id)
-        .is_some_and(host::is_renderer);
-    let page = match renderer {
-        true => crate::panels::canvas::RENDERERS_PAGE,
-        false => PLUGINS_PAGE,
+pub(crate) fn switch_on(kind: Kind, id: &str, window: &mut Window, cx: &mut App) {
+    let page = match kind {
+        Kind::Renderer => crate::panels::canvas::RENDERERS_PAGE,
+        Kind::Plugin => PLUGINS_PAGE,
     };
 
-    cx.set_global(RequestedCard(Some(id.to_string())));
+    cx.set_global(RequestedCard(Some((kind, id.to_string()))));
     rox_panel_api::panel_settings::open_app_page(page, window, cx);
 }
 
-pub(crate) fn requested_card(cx: &mut App) -> Option<String> {
+pub(crate) fn requested_card(cx: &mut App) -> Option<(Kind, String)> {
     cx.default_global::<RequestedCard>().0.take()
 }
 
-pub(crate) fn for_catalog(id: &str, listed_kind: Option<Kind>) -> Option<Need> {
-    need(id, listed_kind == Some(Kind::Renderer))
+pub(crate) fn for_catalog(name: &str) -> Option<Need> {
+    let (kind, id) = wire::parse_name(name)?;
+
+    need(kind.package()?, id)
 }
 
 pub(crate) fn row(need: &Need) -> gpui::AnyElement {
@@ -213,7 +215,7 @@ pub(crate) fn row(need: &Need) -> gpui::AnyElement {
                 .text_color(palette::text_muted())
                 .child(need.words.clone()),
         )
-        .children(need.act.as_ref().map(|act| button(act, &need.id)))
+        .children(need.act.as_ref().map(|act| button(act, &need.name)))
         .into_any_element()
 }
 
@@ -259,7 +261,7 @@ mod tests {
     #[test]
     fn a_ready_package_needs_nothing() {
         assert_eq!(
-            worded("bars", true, Here::Ready, None, Listed::NoIndex),
+            worded(Kind::Renderer, "bars", Here::Ready, None, Listed::NoIndex),
             None
         );
     }
@@ -269,8 +271,8 @@ mod tests {
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
 
         let need = worded(
+            Kind::Renderer,
             "roxr-bars",
-            true,
             Here::Missing,
             None,
             listed("roxr-bars", "Bars", "renderer"),
@@ -285,11 +287,11 @@ mod tests {
             )
         );
         assert!(!need.words.contains("roxr-bars"), "{}", need.words);
-        assert_eq!(need.act, Some(Act::Catalog("roxr-bars".into())));
+        assert_eq!(need.act, Some(Act::Catalog("renderer/roxr-bars".into())));
 
         let need = worded(
+            Kind::Plugin,
             "tones",
-            true,
             Here::Missing,
             None,
             listed("tones", "Tones", "plugin"),
@@ -305,31 +307,57 @@ mod tests {
     fn an_id_the_catalog_doesnt_list_says_so_and_offers_nothing() {
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
 
-        let need = worded("gone", true, Here::Missing, None, Listed::Unlisted).unwrap();
-        assert_eq!(need.words, rox_i18n::t!("need-unlisted", id = "gone"));
+        let need = worded(
+            Kind::Renderer,
+            "gone",
+            Here::Missing,
+            None,
+            Listed::Unlisted,
+        )
+        .unwrap();
+        assert_eq!(
+            need.words,
+            rox_i18n::t!("need-unlisted", id = "renderer/gone")
+        );
         assert_eq!(need.act, None);
 
-        let need = worded("gone", true, Here::Missing, None, Listed::NoIndex).unwrap();
-        assert_eq!(need.words, rox_i18n::t!("need-unknown", id = "gone"));
-        assert_eq!(need.act, Some(Act::Catalog("gone".into())));
+        let need = worded(Kind::Renderer, "gone", Here::Missing, None, Listed::NoIndex).unwrap();
+        assert_eq!(
+            need.words,
+            rox_i18n::t!("need-unknown", id = "renderer/gone")
+        );
+        assert_eq!(need.act, Some(Act::Catalog("renderer/gone".into())));
     }
 
     #[test]
     fn an_installed_package_thats_off_raises_its_own_card() {
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
 
-        let need = worded("bars", true, Here::Off, Some("Bars"), Listed::NoIndex).unwrap();
+        let need = worded(
+            Kind::Renderer,
+            "bars",
+            Here::Off,
+            Some("Bars"),
+            Listed::NoIndex,
+        )
+        .unwrap();
         assert!(need.words.contains("Bars"), "{}", need.words);
-        assert_eq!(need.act, Some(Act::SwitchOn("bars".into())));
+        assert_eq!(need.act, Some(Act::SwitchOn(Kind::Renderer, "bars".into())));
 
-        let renderer = worded("bars", true, Here::NoProgram, Some("Bars"), Listed::NoIndex);
+        let renderer = worded(
+            Kind::Renderer,
+            "bars",
+            Here::NoProgram,
+            Some("Bars"),
+            Listed::NoIndex,
+        );
         assert_eq!(
             renderer.unwrap().act,
             Some(Act::Page(crate::panels::canvas::RENDERERS_PAGE))
         );
         let plugin = worded(
+            Kind::Plugin,
             "tones",
-            false,
             Here::NotRunning,
             Some("Tones"),
             Listed::NoIndex,
@@ -338,12 +366,51 @@ mod tests {
     }
 
     #[test]
+    fn a_plugin_and_a_renderer_sharing_an_id_are_two_needs() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+
+        let plugin = worded(Kind::Plugin, "aero", Here::Off, None, Listed::NoIndex).unwrap();
+        let renderer = worded(Kind::Renderer, "aero", Here::Off, None, Listed::NoIndex).unwrap();
+        assert_eq!(plugin.name, "plugin/aero");
+        assert_eq!(renderer.name, "renderer/aero");
+        assert_eq!(plugin.act, Some(Act::SwitchOn(Kind::Plugin, "aero".into())));
+        assert_eq!(
+            renderer.act,
+            Some(Act::SwitchOn(Kind::Renderer, "aero".into()))
+        );
+
+        let found = worded(
+            Kind::Renderer,
+            "aero",
+            Here::Missing,
+            None,
+            listed("aero", "Aero", "renderer"),
+        )
+        .unwrap();
+        assert_eq!(found.act, Some(Act::Catalog("renderer/aero".into())));
+    }
+
+    #[test]
+    fn only_a_plugin_or_a_renderer_named_by_kind_is_needed() {
+        assert!(
+            needs(&[
+                "aero".into(),
+                "workspace/aero".into(),
+                "renderer/Bad Id".into()
+            ])
+            .is_empty()
+        );
+        assert_eq!(for_catalog("workspace/aero"), None);
+        assert_eq!(for_catalog("aero"), None);
+    }
+
+    #[test]
     fn a_name_from_the_catalog_is_plain_text() {
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
 
         let need = worded(
+            Kind::Renderer,
             "bars",
-            true,
             Here::Missing,
             None,
             listed("bars", "Bars\u{202E}\nfake line", "renderer"),

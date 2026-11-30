@@ -1,7 +1,7 @@
 //! Everything a renderer sends is a stranger's: announces are checked, frames are
 //! copied out of a read-only mapping, and the UI thread never waits on one.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufReader, Read};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -2644,42 +2644,6 @@ pub(crate) fn renderer_id(owner: &str) -> Option<&str> {
 
 pub(crate) fn owner_of(id: &str) -> String {
     format!("{OWNER_PREFIX}{id}")
-}
-
-pub(crate) fn named_renderers(value: &serde_json::Value, out: &mut BTreeSet<String>) {
-    match value {
-        serde_json::Value::Object(map) => {
-            let target = map.get("kind").and_then(serde_json::Value::as_str) == Some("target");
-            if target
-                && let Some(id) = map
-                    .get("owner")
-                    .and_then(serde_json::Value::as_str)
-                    .and_then(renderer_id)
-            {
-                out.insert(id.to_string());
-            }
-
-            let panel = map.get("panel_name").and_then(serde_json::Value::as_str)
-                == Some(crate::panels::renderer::PANEL_NAME);
-            if panel
-                && let Some(id) = map
-                    .get("info")
-                    .and_then(|info| info.pointer("/panel/owner"))
-                    .and_then(serde_json::Value::as_str)
-                    .and_then(renderer_id)
-            {
-                out.insert(id.to_string());
-            }
-
-            map.values().for_each(|child| named_renderers(child, out));
-        }
-
-        serde_json::Value::Array(items) => {
-            items.iter().for_each(|child| named_renderers(child, out));
-        }
-
-        _ => {}
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -5771,11 +5735,15 @@ mod tests {
             ],
         });
 
-        let mut named = BTreeSet::new();
-        named_renderers(&dump, &mut named);
         assert_eq!(
-            named.into_iter().collect::<Vec<_>>(),
-            ["bars", "ember", "waves"],
+            rox_core::settings::roxo::requires(&dump),
+            [
+                "plugin/radio",
+                "plugin/tones",
+                "renderer/bars",
+                "renderer/ember",
+                "renderer/waves"
+            ],
             "a Renderer panel names its renderer; a plugin panel's owner is a plugin"
         );
     }

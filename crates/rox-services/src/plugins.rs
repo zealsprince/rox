@@ -259,7 +259,7 @@ pub fn present(id: &str) -> bool {
     FOLDERS.read().is_ok_and(|folders| {
         folders
             .iter()
-            .any(|folder| folder.id == id && folder.manifest.is_some())
+            .any(|folder| folder.is(Kind::Plugin, id) && folder.manifest.is_some())
     })
 }
 
@@ -386,7 +386,7 @@ pub fn apply(cx: &mut App) {
         let _ = watch(cx);
     }
 
-    let folder = |id: &str| folders.iter().find(|folder| folder.id == id);
+    let folder = |record: &PluginRecord| folders.iter().find(|f| f.is(record.kind, &record.id));
 
     let mut records = Settings::load().accounts.plugins;
     if redevelop(&records, &folders) {
@@ -399,13 +399,13 @@ pub fn apply(cx: &mut App) {
         .iter()
         .filter(|record| record.enabled)
         .filter(|record| {
-            folder(&record.id).is_some_and(|folder| {
-                let moved = !settings::plugin_approved(&record.id, &folder.hash)
-                    && !(developing(&record.id) && !folder.runs());
+            folder(record).is_some_and(|folder| {
+                let moved = !settings::plugin_approved(record.kind, &record.id, &folder.hash)
+                    && !(developing(record.kind, &record.id) && !folder.runs());
                 moved || !crate::renderers::sandbox_approved(folder, Some(record))
             })
         })
-        .map(|record| record.id.clone())
+        .map(|record| record.kind.name(&record.id))
         .collect();
 
     if !changed.is_empty() {
@@ -413,7 +413,7 @@ pub fn apply(cx: &mut App) {
         let off = changed.clone();
         Settings::update(move |s| {
             for record in &mut s.accounts.plugins {
-                if off.contains(&record.id) {
+                if off.contains(&record.kind.name(&record.id)) {
                     record.enabled = false;
                 }
             }
@@ -467,9 +467,10 @@ fn hosted(
     records
         .into_iter()
         .filter(|_| on)
-        .filter(|record| record.enabled && !changed.contains(&record.id))
+        .filter(|record| record.enabled && !changed.contains(&record.kind.name(&record.id)))
+        .filter(|record| record.kind == Kind::Plugin)
         .filter_map(|record| {
-            let folder = folders.iter().find(|folder| folder.id == record.id)?;
+            let folder = folders.iter().find(|f| f.is(record.kind, &record.id))?;
 
             hosts(folder).then(|| (source_of(&record.id), (folder.clone(), record)))
         })
@@ -668,19 +669,17 @@ fn install_into(archive: &Path, data: &Path) -> Result<String, String> {
     let kind = peek.manifest.kind();
     let into = data.join(kind.folder());
 
-    for held in Kind::ALL {
-        let folder = data.join(held.folder()).join(&id);
-        if folder.symlink_metadata().is_ok_and(|meta| !meta.is_file()) {
-            return Err(format!(
-                "the folder {}/{id} already holds {} {id}",
-                held.folder(),
-                held.noun()
-            ));
-        }
+    let folder = into.join(&id);
+    if folder.symlink_metadata().is_ok_and(|meta| !meta.is_file()) {
+        return Err(format!(
+            "the folder {}/{id} already holds {} {id}",
+            kind.folder(),
+            kind.noun()
+        ));
     }
 
     let target = into.join(format!("{id}.{}", kind.ext()));
-    if let Some(other) = other_package(data, &target, &id) {
+    if let Some(other) = other_package(data, &target, kind, &id) {
         return Err(other);
     }
 
@@ -702,7 +701,7 @@ fn install_into(archive: &Path, data: &Path) -> Result<String, String> {
     copied.map(|()| id)
 }
 
-fn other_package(data: &Path, target: &Path, id: &str) -> Option<String> {
+fn other_package(data: &Path, target: &Path, kind: Kind, id: &str) -> Option<String> {
     Kind::ALL
         .into_iter()
         .flat_map(|kind| {
@@ -716,7 +715,7 @@ fn other_package(data: &Path, target: &Path, id: &str) -> Option<String> {
         .find_map(|path| {
             let peek = package::peek(&path)
                 .ok()
-                .filter(|peek| peek.manifest.id == id)?;
+                .filter(|peek| peek.manifest.kind() == kind && peek.manifest.id == id)?;
             let name = path.file_name()?.to_string_lossy().into_owned();
 
             Some(format!(
@@ -726,28 +725,17 @@ fn other_package(data: &Path, target: &Path, id: &str) -> Option<String> {
         })
 }
 
-pub fn pack(id: &str, out: &Path) -> Result<Vec<rox_package::preview::Packed>, String> {
-    pack_as(id, None, out)
-}
-
-pub fn pack_as(
-    id: &str,
-    only: Option<Kind>,
-    out: &Path,
-) -> Result<Vec<rox_package::preview::Packed>, String> {
+pub fn pack(kind: Kind, id: &str, out: &Path) -> Result<Vec<rox_package::preview::Packed>, String> {
     let mut folders = loaded();
-    if !folders.iter().any(|folder| folder.id == id) {
+    if !folders.iter().any(|folder| folder.is(kind, id)) {
         folders = scan();
     }
 
     let folder = folders
         .iter()
-        .find(|folder| folder.id == id)
-        .ok_or_else(|| format!("no plugin or renderer {id}"))?;
+        .find(|folder| folder.is(kind, id))
+        .ok_or_else(|| format!("no {} {id}", kind.noun()))?;
 
-    if only.is_some_and(|kind| kind != folder.kind) {
-        return Err(not_this_verb(folder.kind));
-    }
     if folder.origin != Origin::Folder {
         return Err(format!("{id} is already a package"));
     }
@@ -815,9 +803,9 @@ fn record_approval(folder: &Loaded, sandbox: Option<String>) {
             .unwrap_or_default(),
     };
 
-    settings::approve_plugin(&folder.id, &folder.hash);
+    settings::approve_plugin(folder.kind, &folder.id, &folder.hash);
 
-    let id = folder.id.clone();
+    let (kind, id) = (folder.kind, folder.id.clone());
     let hash = folder.hash.clone();
     let document = folder.document.clone();
     let caps = &manifest.capabilities;
@@ -828,11 +816,12 @@ fn record_approval(folder: &Loaded, sandbox: Option<String>) {
     };
     Settings::update(move |s| {
         let records = &mut s.accounts.plugins;
-        let at = match records.iter().position(|record| record.id == id) {
+        let at = match records.iter().position(|record| record.is(kind, &id)) {
             Some(at) => at,
             None => {
                 records.push(PluginRecord {
                     id: id.clone(),
+                    kind,
                     ..Default::default()
                 });
                 records.len() - 1
@@ -854,14 +843,17 @@ fn record_approval(folder: &Loaded, sandbox: Option<String>) {
 
 fn redevelop(records: &[PluginRecord], folders: &[Loaded]) -> bool {
     let mut approved = false;
-    for record in records.iter().filter(|r| r.enabled && developing(&r.id)) {
+    for record in records
+        .iter()
+        .filter(|r| r.enabled && developing(r.kind, &r.id))
+    {
         let Some(folder) = folders
             .iter()
-            .find(|f| f.id == record.id && f.origin == Origin::Folder)
+            .find(|f| f.is(record.kind, &record.id) && f.origin == Origin::Folder)
         else {
             continue;
         };
-        if !folder.runs() || settings::plugin_approved(&record.id, &folder.hash) {
+        if !folder.runs() || settings::plugin_approved(record.kind, &record.id, &folder.hash) {
             continue;
         }
 
@@ -879,8 +871,8 @@ fn redevelop(records: &[PluginRecord], folders: &[Loaded]) -> bool {
         }
 
         log::info!(
-            "plugin:{}: developer mode approved {}",
-            record.id,
+            "{}: developer mode approved {}",
+            record.kind.name(&record.id),
             folder.hash
         );
         record_approval(folder, None);
@@ -896,20 +888,20 @@ fn redevelops(since: &Since) -> bool {
     matches!(since, Since::Files)
 }
 
-/// Plugins in Developer mode. Never saved, so it ends with the session.
+/// Plugins in Developer mode, by `<kind>/<id>`. Never saved, so it ends with the session.
 static DEVELOPING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 
-pub fn developing(id: &str) -> bool {
+pub fn developing(kind: Kind, id: &str) -> bool {
     DEVELOPING
         .lock()
-        .is_ok_and(|developing| developing.contains(id))
+        .is_ok_and(|developing| developing.contains(&kind.name(id)))
 }
 
-pub fn set_developing(id: &str, on: bool) {
+pub fn set_developing(kind: Kind, id: &str, on: bool) {
     if let Ok(mut developing) = DEVELOPING.lock() {
         match on {
-            true => developing.insert(id.to_string()),
-            false => developing.remove(id),
+            true => developing.insert(kind.name(id)),
+            false => developing.remove(&kind.name(id)),
         };
     }
 
@@ -924,38 +916,38 @@ fn declares_scrobble_in(document: &Value) -> bool {
 
 /// Switching one on here approves nothing: a folder that isn't the approved
 /// one goes straight back off in [`apply`].
-pub fn set_enabled(id: &str, on: bool, cx: &mut App) {
+pub fn set_enabled(kind: Kind, id: &str, on: bool, cx: &mut App) {
     if !on {
-        set_developing(id, false);
+        set_developing(kind, id, false);
     }
 
-    edit(id, move |record| record.enabled = on);
+    edit(kind, id, move |record| record.enabled = on);
     apply(cx);
 }
 
 pub fn set_scrobble(id: &str, on: bool) {
-    edit(id, move |record| record.scrobble = on);
+    edit(Kind::Plugin, id, move |record| record.scrobble = on);
 }
 
 pub fn set_lyrics(id: &str, on: bool) {
-    edit(id, move |record| record.lyrics = on);
+    edit(Kind::Plugin, id, move |record| record.lyrics = on);
 }
 
 pub fn set_metadata(id: &str, on: bool) {
-    edit(id, move |record| record.metadata = on);
+    edit(Kind::Plugin, id, move |record| record.metadata = on);
 }
 
 pub fn set_artist(id: &str, on: bool) {
-    edit(id, move |record| record.artist = on);
+    edit(Kind::Plugin, id, move |record| record.artist = on);
 }
 
-pub fn hide_sandbox_note(id: &str) {
-    edit(id, |record| record.sandbox_note_hidden = true);
+pub fn hide_sandbox_note(kind: Kind, id: &str) {
+    edit(kind, id, |record| record.sandbox_note_hidden = true);
 }
 
-pub fn set_config(id: &str, key: &str, value: Value) {
+pub fn set_config(kind: Kind, id: &str, key: &str, value: Value) {
     let key = key.to_string();
-    edit(id, move |record| {
+    edit(kind, id, move |record| {
         if !record.config.is_object() {
             record.config = json!({});
         }
@@ -965,50 +957,54 @@ pub fn set_config(id: &str, key: &str, value: Value) {
     });
 }
 
-fn edit(id: &str, change: impl FnOnce(&mut PluginRecord) + Send + 'static) {
+fn edit(kind: Kind, id: &str, change: impl FnOnce(&mut PluginRecord) + Send + 'static) {
     let id = id.to_string();
     Settings::update(move |s| {
-        if let Some(record) = s.accounts.plugins.iter_mut().find(|r| r.id == id) {
+        if let Some(record) = s.accounts.plugins.iter_mut().find(|r| r.is(kind, &id)) {
             change(record);
         }
     });
 }
 
-pub fn remove(id: &str, cx: &mut App) -> Task<Result<usize, String>> {
+pub fn remove(kind: Kind, id: &str, cx: &mut App) -> Task<Result<usize, String>> {
     let Some(library) = cx.try_global::<Wiring>().map(|w| w.library.clone()) else {
         return Task::ready(Err(NO_HOST.to_string()));
     };
 
     let package = loaded()
         .into_iter()
-        .find(|folder| folder.id == id)
+        .find(|folder| folder.is(kind, id))
         .and_then(|folder| match folder.origin {
             Origin::Package(archive) => Some(archive),
             Origin::Folder => None,
         })
         .filter(|_| rox_plugins::manifest::valid_id(id))
-        .map(|archive| (archive, settings::plugin_cache_dir().join(id)));
+        .map(|archive| {
+            let copies = package::copies_of(&settings::plugin_cache_dir(), kind, id);
+            (archive, copies)
+        });
     let rescans = package.is_some();
 
-    // The plain-name check keeps each delete inside its own folder.
-    let caches: Vec<PathBuf> = match rox_plugins::manifest::valid_id(id) {
-        true => vec![
-            settings::renderer_cache_dir(id),
-            settings::plugin_home_dir(id),
-        ],
-        false => Vec::new(),
+    // The plain-name check keeps each delete in its own folder, the kind off the other kind's.
+    let caches: Vec<PathBuf> = match (rox_plugins::manifest::valid_id(id), kind) {
+        (false, _) => Vec::new(),
+        (true, Kind::Renderer) => vec![settings::renderer_cache_dir(id)],
+        (true, Kind::Plugin) => vec![settings::plugin_home_dir(id)],
     };
 
     let source = source_of(id);
-    let stopping = HOSTS
-        .write()
-        .ok()
-        .and_then(|mut table| table.remove(&source));
+    let stopping = match kind {
+        Kind::Plugin => HOSTS
+            .write()
+            .ok()
+            .and_then(|mut table| table.remove(&source)),
+        Kind::Renderer => None,
+    };
 
-    settings::revoke_plugin(id);
-    set_developing(id, false);
+    settings::revoke_plugin(kind, id);
+    set_developing(kind, id, false);
     let gone = id.to_string();
-    Settings::update(move |s| s.accounts.plugins.retain(|record| record.id != gone));
+    Settings::update(move |s| s.accounts.plugins.retain(|record| !record.is(kind, &gone)));
 
     live_moved();
     bump();
@@ -1025,6 +1021,10 @@ pub fn remove(id: &str, cx: &mut App) -> Task<Result<usize, String>> {
         }
         for cache in &caches {
             remove_cache(cache);
+        }
+
+        if kind == Kind::Renderer {
+            return Ok(0);
         }
 
         let mut conn = store::open(&db_path).map_err(|e| e.to_string())?;
@@ -2040,7 +2040,7 @@ pub fn lyrics_from(source: &str) -> Option<String> {
         .accounts
         .plugins
         .iter()
-        .any(|record| record.id == id && record.lyrics);
+        .any(|record| record.is(Kind::Plugin, id) && record.lyrics);
     if !on {
         return None;
     }
@@ -2063,6 +2063,7 @@ pub fn providers_on(domain: ProviderDomain) -> Vec<PluginProvider> {
         .accounts
         .plugins
         .iter()
+        .filter(|record| record.kind == Kind::Plugin)
         .filter(|record| match domain {
             ProviderDomain::Lyrics => record.lyrics,
             ProviderDomain::Metadata => record.metadata,
@@ -2532,7 +2533,7 @@ pub fn action_icon(source: &str, action: &str) -> Option<gpui::SharedString> {
     let folders = FOLDERS.read().ok()?;
     let folder = folders
         .iter()
-        .find(|folder| folder.id == id && folder.runs())?;
+        .find(|folder| folder.is(Kind::Plugin, id) && folder.runs())?;
     let (_, bytes) = folder
         .action_icons
         .iter()
@@ -2550,7 +2551,7 @@ pub fn icon(source: &str) -> Option<gpui::SharedString> {
     let folders = FOLDERS.read().ok()?;
     let folder = folders
         .iter()
-        .find(|folder| folder.id == id && folder.runs())?;
+        .find(|folder| folder.is(Kind::Plugin, id) && folder.runs())?;
     let bytes = folder.icon.as_deref()?;
 
     Some(rox_design::assets::plugin_icon(id, &folder.hash, bytes))
@@ -2665,7 +2666,7 @@ fn sync_collection(
             .accounts
             .plugins
             .iter_mut()
-            .find(|record| record.id == id)
+            .find(|record| record.is(Kind::Plugin, &id))
             .and_then(|record| record.synced.iter_mut().find(|c| c.id == collection));
         if let Some(stored) = found {
             stored.token = token;
@@ -2676,16 +2677,18 @@ fn sync_collection(
     Ok(Some(tracks.len()))
 }
 
-fn synced_of(source: &str) -> Vec<SyncedCollection> {
-    let Some(id) = record_id(source) else {
-        return Vec::new();
-    };
+pub fn record_for(source: &str) -> Option<PluginRecord> {
+    let id = record_id(source)?;
 
     Settings::load()
         .accounts
         .plugins
         .into_iter()
-        .find(|record| record.id == id)
+        .find(|record| record.is(Kind::Plugin, id))
+}
+
+fn synced_of(source: &str) -> Vec<SyncedCollection> {
+    record_for(source)
         .map(|record| record.synced)
         .unwrap_or_default()
 }
@@ -2746,7 +2749,12 @@ pub fn set_synced(
     };
     let stored = collection.clone();
     Settings::update(move |s| {
-        let Some(record) = s.accounts.plugins.iter_mut().find(|r| r.id == id) else {
+        let Some(record) = s
+            .accounts
+            .plugins
+            .iter_mut()
+            .find(|r| r.is(Kind::Plugin, &id))
+        else {
             return;
         };
 
@@ -2780,7 +2788,12 @@ pub fn restyle_synced(source: &str, seen: Vec<SyncedCollection>) {
     };
 
     Settings::update(move |s| {
-        let Some(record) = s.accounts.plugins.iter_mut().find(|r| r.id == id) else {
+        let Some(record) = s
+            .accounts
+            .plugins
+            .iter_mut()
+            .find(|r| r.is(Kind::Plugin, &id))
+        else {
             return;
         };
 
@@ -2953,7 +2966,7 @@ pub fn unavailable(source: &str) -> Option<Unavailable> {
 
     let id = record_id(source)?;
     let folders = loaded();
-    let Some(folder) = folders.iter().find(|folder| folder.id == id) else {
+    let Some(folder) = folders.iter().find(|folder| folder.is(Kind::Plugin, id)) else {
         return Some(Unavailable::Missing);
     };
     if !folder.runs() {
@@ -2964,9 +2977,9 @@ pub fn unavailable(source: &str) -> Option<Unavailable> {
         .accounts
         .plugins
         .into_iter()
-        .find(|record| record.id == id);
+        .find(|record| record.is(Kind::Plugin, id));
     let approved_before = record.as_ref().is_some_and(|r| !r.hash.is_empty());
-    if approved_before && !settings::plugin_approved(id, &folder.hash) {
+    if approved_before && !settings::plugin_approved(Kind::Plugin, id, &folder.hash) {
         return Some(Unavailable::Changed);
     }
 
@@ -3266,12 +3279,13 @@ mod tests {
             folder_of("bars", json!({ "renderer": { "label": "Bars" } })),
             folder_of("tones", json!({ "source": { "label": "Tones" } })),
         ];
-        let on = |id: &str| PluginRecord {
+        let on = |kind: Kind, id: &str| PluginRecord {
             id: id.into(),
+            kind,
             enabled: true,
             ..Default::default()
         };
-        let records = || vec![on("bars"), on("tones")];
+        let records = || vec![on(Kind::Renderer, "bars"), on(Kind::Plugin, "tones")];
 
         let with_plugins: Vec<String> =
             hosted(records(), &folders, &[], true).into_keys().collect();
@@ -3282,7 +3296,7 @@ mod tests {
             "a plugin switched on gets no host while plugins are off"
         );
         assert!(
-            hosted(records(), &folders, &["tones".into()], true).is_empty(),
+            hosted(records(), &folders, &["plugin/tones".into()], true).is_empty(),
             "nor one changed since its approval"
         );
     }
@@ -3863,12 +3877,31 @@ mod tests {
     }
 
     #[test]
-    fn an_id_a_renderer_holds_isnt_a_plugins() {
+    fn a_plugin_and_a_renderer_with_one_id_both_install() {
         let scratch = Installing::new("one-id");
         std::fs::create_dir_all(scratch.0.join("renderers/tones")).unwrap();
+        assert_eq!(
+            install_into(&scratch.archive(), &scratch.0).unwrap(),
+            "tones"
+        );
 
-        let err = install_into(&scratch.archive(), &scratch.0).unwrap_err();
-        assert!(err.contains("the folder renderers/tones"), "{err}");
+        let folder = scratch.0.join("src/glow");
+        let renderer = scratch.renderer();
+        let manifest = std::fs::read_to_string(folder.join("renderer.json"))
+            .unwrap()
+            .replace(r#""id": "glow""#, r#""id": "tones""#);
+        std::fs::write(folder.join("renderer.json"), manifest).unwrap();
+        std::fs::remove_file(&renderer).unwrap();
+        std::fs::remove_dir_all(scratch.0.join("renderers/tones")).unwrap();
+        let renamed = scratch.0.join("src/renderer/tones");
+        std::fs::create_dir_all(renamed.parent().unwrap()).unwrap();
+        std::fs::rename(&folder, &renamed).unwrap();
+        let named = scratch.0.join("tones.roxr");
+        package::pack(&renamed, Kind::Renderer, &named).unwrap();
+
+        assert_eq!(install_into(&named, &scratch.0).unwrap(), "tones");
+        assert!(scratch.plugins().join("tones.roxp").is_file());
+        assert!(scratch.0.join("renderers/tones.roxr").is_file());
     }
 
     #[test]

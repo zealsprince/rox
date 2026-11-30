@@ -1300,16 +1300,21 @@ impl SettingsWindow {
                 rox_i18n::t!("previews-export-plain"),
                 Some(rox_i18n::t!("previews-export-capture")),
             ),
-            Pending::RemovePlugin(id) => (
-                rox_i18n::t!("settings-plugins-remove-title", name = self.plugin_name(id)),
-                match self.plugin_folder_present(id) {
-                    true if self.plugin_is_renderer(id) && self.plugin_is_package(id) => {
+            Pending::RemovePlugin(kind, id) => (
+                rox_i18n::t!(
+                    "settings-plugins-remove-title",
+                    name = self.plugin_name(*kind, id)
+                ),
+                match self.plugin_folder_present(*kind, id) {
+                    true if *kind == rox_plugins::Kind::Renderer
+                        && self.plugin_is_package(*kind, id) =>
+                    {
                         rox_i18n::t!("settings-plugins-remove-renderer-package-body")
                     }
-                    true if self.plugin_is_renderer(id) => {
+                    true if *kind == rox_plugins::Kind::Renderer => {
                         rox_i18n::t!("settings-plugins-remove-renderer-body")
                     }
-                    true if self.plugin_is_package(id) => {
+                    true if self.plugin_is_package(*kind, id) => {
                         rox_i18n::t!("settings-plugins-remove-package-body")
                     }
                     true => rox_i18n::t!("settings-plugins-remove-body"),
@@ -1523,7 +1528,7 @@ impl SettingsWindow {
             Some(Pending::RemoveSubsonic(id)) => self.remove_subsonic(id, cx),
             Some(Pending::EnablePlugin(card)) => self.confirm_enable_plugin(card, cx),
             Some(Pending::AddSignals { id, .. }) => self.add_renderer_signals(&id, cx),
-            Some(Pending::RemovePlugin(id)) => self.remove_plugin(id, cx),
+            Some(Pending::RemovePlugin(kind, id)) => self.remove_plugin(kind, id, cx),
             Some(Pending::RemoveFolder(folder)) => {
                 self.library
                     .update(cx, |library, cx| library.remove_root(&folder, cx));

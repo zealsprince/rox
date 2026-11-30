@@ -80,9 +80,10 @@ on Windows (see [Platforms](#platforms)). Plasma is a Cargo project. Its README 
 A renderer is a folder holding `renderer.json`, or a `.roxr` packed from one, in the
 data folder's `renderers/`, beside `plugins/`. A `.roxr` is a `.roxp` in every rule but
 its names: the same zip under the same archive checks, the same folder hash, the same
-unpack into `plugin-cache` (`package.rs`, `rox-plugins/src`). One definition holds each
+unpack into `plugin-cache`, under its kind's folder (`package.rs`, `rox-plugins/src`). One definition holds each
 kind's extension, manifest name and folder (`Kind`, `rox-package/src/kind.rs`), and
-nothing else names them.
+nothing else names them. An id is unique within its kind, so a renderer and a plugin may
+share one, and each is installed, approved, switched on and removed on its own.
 
 The names have to agree with what the manifest declares. A `.roxr` must hold a
 `renderer.json` that declares `capabilities.renderer`, and a `.roxp` a `plugin.json` that
@@ -413,7 +414,8 @@ sandbox. Both examples carry one: `examples/renderers/bars/previews/bars.png` an
 A renderer runs one process per render target. Two targets naming the same renderer are
 two processes, and so are a target and a backdrop that name it, each with its own
 settings. A target's `owner` is `plugin:<id>` (`renderer_id`,
-`rox/src/canvas/target.rs`), and the canvas starts its renderer the first time it
+`rox/src/canvas/target.rs`), which the gate looks up among renderers only, so a plugin with
+that id is never what it finds. The canvas starts its renderer the first time it
 draws the item. The start goes through the gate on a thread of the target's own: the
 package approved for its current hash, switched on, and not stopped by exits (`check`
 and `start`, `rox-services/src/renderers.rs`). Enable Plugins isn't part of it, and a
@@ -586,8 +588,9 @@ palette, the cover and the pointer. `hello`'s `host` says which of the two it is
 Its menu and its settings pick the renderer from every installed one, marked when it
 isn't switched on or doesn't load, and picking one that isn't switched on raises its
 enable card over the panel's window. The panel saves the renderer as `plugin:<id>` in its
-`owner`, the key a plugin's panel uses, so a workspace holding it lists the renderer in
-`requires` and its apply card names it when it won't run (`named_renderers`). With no
+`owner`, the key a plugin's panel uses. Its place says it's a renderer, so a workspace holding it lists
+`renderer/<id>` in `requires` and its apply card names it when it won't run
+(`required_plugins`, `rox-core/src/settings.rs`). With no
 renderer picked the panel says so and offers Pick a Renderer. With none installed it
 offers Open Renderers Settings. A stopped session shows its status with the same button
 the canvas inspector has: Switch On... for one switched off or not approved, Find in
@@ -1569,9 +1572,10 @@ New (`Change::Grant`). Asking for other signals than before counts the same way,
 Changed. A grant the manifest no longer asks for is listed there too, marked Removed
 (`plugins::dropped`), though asking for less never needs a yes on its own.
 
-A workspace or an object with a render target lists the renderer in `requires`, the way
-it lists a plugin, and never includes it (`named_renderers`, `target.rs`). So does a
-workspace whose backdrop is a renderer (`required_plugins`, `rox-core/src/settings.rs`). An
+A workspace or an object with a render target lists the renderer in `requires` as
+`renderer/<id>`, the way it lists a plugin as `plugin/<id>`, and never includes it
+(`collect_owners`, `rox-core/src/settings.rs`). So does a
+workspace whose backdrop is a renderer (`required_plugins`). An
 exported object carries the pool signals its routes read, and the ones those totals
 follow, but not the pool a render target's renderer reads (`lift`, `rox/src/objects.rs`).
 Placed in another rox, the renderer reads that rox's pool.

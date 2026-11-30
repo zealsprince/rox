@@ -8,6 +8,7 @@ use rox_library::store::TrackMeta;
 use rox_playback::IcyTitle;
 
 use rox_core::settings::{Lastfm, LastfmSession, PluginRecord, Settings, clamp_threshold};
+use rox_plugins::Kind;
 
 use crate::catalog::{Library, LibraryEvent};
 use crate::player::Player;
@@ -128,7 +129,7 @@ fn plugin_scrobbles(records: &[PluginRecord], source: &str) -> bool {
 
     records
         .iter()
-        .any(|record| record.id == id && record.scrobble)
+        .any(|record| record.is(Kind::Plugin, id) && record.scrobble)
 }
 
 fn unix_now() -> u64 {

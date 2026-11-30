@@ -153,14 +153,14 @@ pub(crate) enum Listed {
     NoIndex,
 }
 
-pub(crate) fn listed(id: &str) -> Listed {
+pub(crate) fn listed(kind: Kind, id: &str) -> Listed {
     let Ok(origin) = origin() else {
         return Listed::NoIndex;
     };
     let saved = SAVED.read().unwrap_or_else(PoisonError::into_inner);
 
     match saved.as_ref() {
-        Some((from, index)) if *from == origin.as_str() => match index.get(id) {
+        Some((from, index)) if *from == origin.as_str() => match index.get(kind, id) {
             Some(summary) => Listed::Entry(Box::new(summary.clone())),
             None => Listed::Unlisted,
         },
@@ -264,15 +264,15 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 // ── Records and previews ──
 
-pub(crate) fn fetch_record(id: &str, cx: &App) -> Task<Result<Record, Problem>> {
+pub(crate) fn fetch_record(kind: Kind, id: &str, cx: &App) -> Task<Result<Record, Problem>> {
     let id = id.to_string();
 
     cx.background_executor().spawn(async move {
-        let record = wire::fetch_record(&origin()?, &id)?;
+        let record = wire::fetch_record(&origin()?, kind, &id)?;
 
         // Only reached once the wire has checked the id is a slug.
         for reason in &record.dropped {
-            log::warn!("catalog: record {id}: {reason}");
+            log::warn!("catalog: record {}: {reason}", wire::name(kind, &id));
         }
 
         Ok(record)
@@ -388,6 +388,7 @@ struct Installs {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Offered {
     pub id: String,
+    pub kind: Kind,
     pub sha256: String,
 }
 
@@ -426,13 +427,25 @@ pub(crate) fn on_disk(record: &Installed) -> bool {
     settings::data_dir().join(&record.file).is_file()
 }
 
+impl Installed {
+    pub(crate) fn is(&self, kind: Kind, id: &str) -> bool {
+        self.kind == kind && self.id == id
+    }
+
+    pub(crate) fn key(&self) -> String {
+        wire::name(self.kind, &self.id)
+    }
+}
+
 fn record(installed: Installed) {
-    edit_installs(move |installs| {
-        installs
-            .installed
-            .retain(|record| record.id != installed.id);
-        installs.installed.push(installed);
-    });
+    edit_installs(move |installs| recorded(installs, installed));
+}
+
+fn recorded(installs: &mut Installs, installed: Installed) {
+    installs
+        .installed
+        .retain(|record| !record.is(installed.kind, &installed.id));
+    installs.installed.push(installed);
 }
 
 pub(crate) fn updates() -> Vec<Summary> {
@@ -484,8 +497,11 @@ fn forget_in(installs: &mut Installs, file: &str) {
 
 // ── How an installed package runs ──
 
-pub(crate) fn installed_tier(id: &str) -> Option<wire::Tier> {
-    let loaded = host::loaded().into_iter().find(|folder| folder.id == id);
+pub(crate) fn installed_tier(kind: Kind, id: &str) -> Option<wire::Tier> {
+    let kind = kind.package()?;
+    let loaded = host::loaded()
+        .into_iter()
+        .find(|folder| folder.is(kind, id));
     if let Some(manifest) = loaded.and_then(|folder| folder.manifest) {
         return Some(declared(&manifest.capabilities));
     }
@@ -494,7 +510,7 @@ pub(crate) fn installed_tier(id: &str) -> Option<wire::Tier> {
         .accounts
         .plugins
         .iter()
-        .find(|record| record.id == id && !record.sandbox.is_empty())
+        .find(|record| record.is(kind, id) && !record.sandbox.is_empty())
         .map(|record| from_key(&record.sandbox))
 }
 
@@ -602,13 +618,13 @@ fn marks_in(
         .map(|index| updates_in(index, installed, current, from))
         .unwrap_or_default()
         .into_iter()
-        .map(|summary| summary.id)
+        .map(|summary| summary.key())
         .collect();
 
     installed
         .iter()
         .filter(|record| record.kind == Kind::Workspace)
-        .map(|record| (record.file.clone(), pending.contains(&record.id)))
+        .map(|record| (record.file.clone(), pending.contains(&record.key())))
         .collect()
 }
 
@@ -624,6 +640,7 @@ fn chip_in(
         .into_iter()
         .map(|summary| Offered {
             id: summary.id,
+            kind: summary.kind,
             sha256: summary.latest.sha256,
         })
         .collect();
@@ -659,7 +676,7 @@ fn updates_in(index: &Index, installed: &[Installed], current: &str, from: &str)
         .iter()
         .filter(|record| record.origin == from)
         .filter_map(|record| {
-            let summary = index.get(&record.id)?;
+            let summary = index.get(record.kind, &record.id)?;
             let moved = summary.latest.sha256 != record.sha256;
 
             (moved && runs_here(&summary.latest.min_rox, current).is_ok()).then(|| summary.clone())
@@ -720,8 +737,12 @@ pub(crate) enum Choice {
     Replace,
 }
 
-pub(crate) fn install(id: &str, choice: Choice, cx: &mut App) -> Task<Result<Installed, Problem>> {
-    match start(id, choice, cx) {
+pub(crate) fn install(
+    name: &str,
+    choice: Choice,
+    cx: &mut App,
+) -> Task<Result<Installed, Problem>> {
+    match start(name, choice, cx) {
         Ok(answer) => cx.background_executor().spawn(async move {
             answer
                 .recv()
@@ -733,21 +754,22 @@ pub(crate) fn install(id: &str, choice: Choice, cx: &mut App) -> Task<Result<Ins
 }
 
 fn start(
-    id: &str,
+    name: &str,
     choice: Choice,
     cx: &mut App,
 ) -> Result<async_channel::Receiver<Result<Installed, Problem>>, Problem> {
-    // The id may come from a link or a script: checked before it's looked up, logged or pathed.
-    if !wire::is_slug(id) {
+    // The name may come from a link or a script: checked before it's looked up, logged or pathed.
+    let Some((kind, id)) = wire::parse_name(name) else {
         return Err(Problem::Other("that isn't a catalog id".into()));
-    }
+    };
+    let name = wire::name(kind, id);
 
     if let Some((other, _)) = running(cx) {
         return Err(Problem::Busy(other));
     }
 
     let progress = Arc::new(Progress::new());
-    cx.set_global(Running(Some((id.to_string(), progress.clone()))));
+    cx.set_global(Running(Some((name.clone(), progress.clone()))));
 
     cx.on_app_quit({
         let progress = progress.clone();
@@ -766,7 +788,7 @@ fn start(
             .background_executor()
             .spawn({
                 let id = id.clone();
-                async move { fetch_and_store(&id, choice, &progress) }
+                async move { fetch_and_store(kind, &id, choice, &progress) }
             })
             .await;
 
@@ -776,14 +798,14 @@ fn start(
 
                 match fetched {
                     Ok((installed, stored)) => {
-                        log::info!("catalog: installed {}", installed.id);
+                        log::info!("catalog: installed {}", installed.key());
                         offer(stored, cx);
 
                         landed(cx);
                         Ok(installed)
                     }
                     Err(e) => {
-                        log::warn!("catalog: installing {id}: {e}");
+                        log::warn!("catalog: installing {name}: {e}");
                         Err(e)
                     }
                 }
@@ -804,14 +826,15 @@ fn incoming_dir() -> PathBuf {
 }
 
 fn fetch_and_store(
+    kind: Kind,
     id: &str,
     choice: Choice,
     progress: &Progress,
 ) -> Result<(Installed, Stored), Problem> {
     let index = load().ok_or(Problem::NoIndex)?;
     let summary = index
-        .get(id)
-        .ok_or_else(|| Problem::NoSuchPackage(id.to_string()))?;
+        .get(kind, id)
+        .ok_or_else(|| Problem::NoSuchPackage(wire::name(kind, id)))?;
     runs_here(&summary.latest.min_rox, CURRENT)?;
 
     let origin = origin()?;
@@ -842,13 +865,14 @@ fn fetch_and_store(
 
     let earlier = installed()
         .into_iter()
-        .find(|record| record.id == summary.id && from_here(record));
+        .find(|record| record.is(summary.kind, &summary.id) && from_here(record));
     let into = match (goes_over(choice, summary.kind), &earlier) {
         (true, Some(record)) => match replaceable(record, summary.kind) {
             Ok(path) => Some(path),
             Err(why) => {
                 log::warn!(
-                    "catalog: {id}: not replacing {:?}, keeping both: {why}",
+                    "catalog: {}: not replacing {:?}, keeping both: {why}",
+                    summary.key(),
                     record.file
                 );
                 None
@@ -889,7 +913,7 @@ fn update_of(summary: &Summary, into: &Path) -> Update {
 
     let notes = origin()
         .ok()
-        .and_then(|origin| wire::fetch_record(&origin, &summary.id).ok())
+        .and_then(|origin| wire::fetch_record(&origin, summary.kind, &summary.id).ok())
         .and_then(|record| record.versions.into_iter().next())
         .filter(|newest| newest.sha256 == summary.latest.sha256)
         .map(|newest| newest.notes)
@@ -1029,7 +1053,7 @@ fn asks_in(data: &Path, summary: &Summary, installed: &[Installed]) -> bool {
 
     installed
         .iter()
-        .find(|record| record.id == summary.id)
+        .find(|record| record.is(summary.kind, &summary.id))
         .is_some_and(|record| {
             record.sha256 != summary.latest.sha256
                 && replaceable_in(data, record, summary.kind).is_ok()
@@ -1043,7 +1067,7 @@ pub(crate) fn asking(updates: &[Summary]) -> HashSet<String> {
     updates
         .iter()
         .filter(|summary| asks_in(&data, summary, &installed))
-        .map(|summary| summary.id.clone())
+        .map(Summary::key)
         .collect()
 }
 
@@ -1293,6 +1317,7 @@ mod tests {
     fn offered(id: &str, sha256: &str) -> Offered {
         Offered {
             id: id.to_string(),
+            kind: Kind::Workspace,
             sha256: sha256.to_string(),
         }
     }
@@ -1448,6 +1473,84 @@ mod tests {
             file: file.to_string(),
             origin: String::new(),
         }
+    }
+
+    #[test]
+    fn a_workspace_and_a_renderer_sharing_an_id_keep_their_own_records() {
+        let index = Index {
+            packages: vec![
+                package("zealsprince-aero", "workspace", NEW),
+                package("zealsprince-aero", "renderer", OLD),
+            ],
+            ..Index::default()
+        };
+        let renderer = record(
+            "zealsprince-aero",
+            Kind::Renderer,
+            "renderers/zealsprince-aero.roxr",
+        );
+        let mut installs = Installs {
+            installed: vec![renderer.clone()],
+            ..Installs::default()
+        };
+
+        assert!(
+            updates_in(&index, &installs.installed, CURRENT, "").is_empty(),
+            "the renderer is current, and the workspace was never installed"
+        );
+
+        let look = Installed {
+            id: "zealsprince-aero".into(),
+            kind: Kind::Workspace,
+            sha256: OLD.into(),
+            file: "workspaces/Aero.roxw".into(),
+            origin: String::new(),
+        };
+        installs.installed.push(look.clone());
+        let updates = updates_in(&index, &installs.installed, CURRENT, "");
+        assert_eq!(
+            updates.iter().map(Summary::key).collect::<Vec<_>>(),
+            ["workspace/zealsprince-aero"]
+        );
+
+        let offer = Offered {
+            id: "zealsprince-aero".into(),
+            kind: Kind::Workspace,
+            sha256: NEW.into(),
+        };
+        assert_eq!(
+            chip_in(&mut installs, Some(&index), CURRENT, ""),
+            std::slice::from_ref(&offer)
+        );
+        installs.dismissed.push(Offered {
+            kind: Kind::Renderer,
+            ..offer.clone()
+        });
+        assert_eq!(
+            chip_in(&mut installs, Some(&index), CURRENT, ""),
+            [offer],
+            "dismissing the renderer's id doesn't dismiss the workspace's update"
+        );
+
+        let mut kept = Installs {
+            installed: vec![renderer.clone(), look],
+            ..Installs::default()
+        };
+        let again = Installed {
+            sha256: NEW.into(),
+            ..renderer
+        };
+        recorded(&mut kept, again);
+        assert_eq!(
+            kept.installed
+                .iter()
+                .map(|record| (record.key(), record.sha256.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("workspace/zealsprince-aero".to_string(), OLD),
+                ("renderer/zealsprince-aero".to_string(), NEW),
+            ]
+        );
     }
 
     #[test]

@@ -11,10 +11,10 @@ use rox_core::settings::{PluginRecord, Settings};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_kit::ui as settings_ui;
-use rox_plugins::Loaded;
 use rox_plugins::manifest::{Manifest, ProviderDomain};
 use rox_plugins::sandbox::{Folder, Tier, Unavailable};
 use rox_plugins::shown::{DESCRIPTION_MAX, NAME_MAX, VERSION_MAX, plain};
+use rox_plugins::{Kind, Loaded};
 use rox_services::plugins::{self as host, Change, Grant, Since};
 
 pub(crate) const WIDTH: f32 = 560.;
@@ -230,21 +230,16 @@ impl EnableCard {
     }
 
     pub(crate) fn for_renderer(id: &str) -> Option<EnableCard> {
-        let folder = host::loaded()
-            .into_iter()
-            .find(|folder| folder.id == id && folder.runs() && host::is_renderer(folder))?;
-        let records = Settings::load().accounts.plugins;
-        let record = records.iter().find(|record| record.id == id);
-
-        EnableCard::of(folder, record)
+        EnableCard::for_package(Kind::Renderer, id)
     }
 
-    pub(crate) fn for_package(id: &str) -> Option<EnableCard> {
+    /// The record must be the folder's kind, or another kind's approval would read as agreed to.
+    pub(crate) fn for_package(kind: Kind, id: &str) -> Option<EnableCard> {
         let folder = host::loaded()
             .into_iter()
-            .find(|folder| folder.id == id && folder.runs())?;
+            .find(|folder| folder.is(kind, id) && folder.runs())?;
         let records = Settings::load().accounts.plugins;
-        let record = records.iter().find(|record| record.id == id);
+        let record = records.iter().find(|record| record.is(kind, id));
 
         EnableCard::of(folder, record)
     }

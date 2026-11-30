@@ -31,7 +31,7 @@ use crate::canvas::target_settings::{self, fit_choices, scale_choices};
 use crate::enable_card::EnableCard;
 use crate::panels::canvas::{RENDERERS_PAGE, button_name, scroll_lines, suggests_rest};
 
-pub const PANEL_NAME: &str = "renderer";
+pub const PANEL_NAME: &str = rox_core::settings::RENDERER_PANEL;
 
 const DEFAULT_SIZE: [u32; 2] = [1280, 720];
 
@@ -1203,8 +1203,6 @@ mod tests {
             "children": [],
             "info": { "panel": saved },
         });
-        let mut named = std::collections::BTreeSet::new();
-        target::named_renderers(&dump, &mut named);
-        assert_eq!(named.into_iter().collect::<Vec<_>>(), ["bars"]);
+        assert_eq!(rox_core::settings::roxo::requires(&dump), ["renderer/bars"]);
     }
 }

@@ -273,7 +273,7 @@ pub fn pack_package(request: Request, kind: Kind, cx: &mut App) {
         let target = out.clone();
         let packed = cx
             .background_executor()
-            .spawn(async move { host::pack_as(&id, Some(kind), &target) })
+            .spawn(async move { host::pack(kind, &id, &target) })
             .await;
 
         responder.respond(

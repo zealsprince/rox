@@ -1,7 +1,13 @@
 use std::path::Path;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+use serde::{Deserialize, Serialize};
+
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
 pub enum Kind {
+    #[default]
     Plugin,
     Renderer,
 }
@@ -44,6 +50,11 @@ impl Kind {
         }
     }
 
+    /// `<kind>/<id>`, the one string that names a package: ids are unique only within a kind.
+    pub fn name(self, id: &str) -> String {
+        format!("{}/{id}", self.noun())
+    }
+
     pub const fn other(self) -> Kind {
         match self {
             Kind::Plugin => Kind::Renderer,
@@ -77,6 +88,14 @@ impl Kind {
             }
         }
     }
+}
+
+/// A `<kind>/<id>` that names a plugin or a renderer. The id comes back unchecked.
+pub fn parse_name(name: &str) -> Option<(Kind, &str)> {
+    let (noun, id) = name.split_once('/')?;
+    let kind = Kind::ALL.into_iter().find(|kind| kind.noun() == noun)?;
+
+    (!id.is_empty() && !id.contains('/')).then_some((kind, id))
 }
 
 pub fn refused(why: &str) -> Option<(Kind, Wrong)> {
@@ -121,6 +140,27 @@ mod tests {
         assert_eq!(Kind::of_path(Path::new("TONES.ROXP")), Some(Kind::Plugin));
         assert_eq!(Kind::of_path(Path::new("look.roxw")), None);
         assert_eq!(Kind::of_path(Path::new("roxr")), None);
+    }
+
+    #[test]
+    fn a_package_is_named_by_kind_and_id() {
+        assert_eq!(
+            Kind::Renderer.name("zealsprince-aero"),
+            "renderer/zealsprince-aero"
+        );
+        assert_eq!(parse_name("plugin/tones"), Some((Kind::Plugin, "tones")));
+        assert_eq!(parse_name("renderer/aero"), Some((Kind::Renderer, "aero")));
+
+        for bad in [
+            "tones",
+            "workspace/aero",
+            "plugin/",
+            "/tones",
+            "plugin/a/b",
+            "Plugin/tones",
+        ] {
+            assert_eq!(parse_name(bad), None, "{bad}");
+        }
     }
 
     #[test]

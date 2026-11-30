@@ -20,6 +20,7 @@ use rox_library::stations::{self, Station};
 use rox_library::store;
 use rox_net::sources::subsonic::{Server, ServerInfo};
 use rox_net::sources::{SourceStation, SourceTrack};
+use rox_plugins::Kind;
 
 use crate::catalog::Library;
 use crate::sources_registry;
@@ -82,6 +83,11 @@ fn accounts() -> Vec<SubsonicAccount> {
 
 fn accounts_state() -> AccountsState {
     Settings::load().accounts
+}
+
+/// A renderer's record shares the list and may share an id, but it's never a library source.
+fn plugin_records(records: &[PluginRecord]) -> impl Iterator<Item = &PluginRecord> {
+    records.iter().filter(|record| record.kind == Kind::Plugin)
 }
 
 pub fn plugin_source(record: &PluginRecord) -> String {
@@ -150,7 +156,7 @@ fn labels(accounts: &AccountsState) -> HashMap<String, String> {
         }
     }
 
-    for record in &accounts.plugins {
+    for record in plugin_records(&accounts.plugins) {
         if !record.label.is_empty() {
             labels.insert(plugin_source(record), record.label.clone());
         }
@@ -188,9 +194,7 @@ fn live_in_order(accounts: &AccountsState, present: &dyn Fn(&str) -> bool) -> Ve
         .filter(|account| account.enabled)
         .filter_map(source_of);
 
-    let plugins = accounts
-        .plugins
-        .iter()
+    let plugins = plugin_records(&accounts.plugins)
         .filter(|record| record.enabled && present(&record.id))
         .map(plugin_source);
 
@@ -238,11 +242,9 @@ fn kept_ids(accounts: &AccountsState) -> Kept {
 }
 
 fn kept_plugins(records: &[PluginRecord]) -> Option<HashSet<String>> {
-    if records.is_empty() {
-        return None;
-    }
+    plugin_records(records).next()?;
 
-    Some(records.iter().map(plugin_source).collect())
+    Some(plugin_records(records).map(plugin_source).collect())
 }
 
 fn drop_departed(conn: &mut Connection, kept: &Kept) -> usize {

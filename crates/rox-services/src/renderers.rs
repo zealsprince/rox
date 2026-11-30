@@ -17,7 +17,7 @@ use rox_plugins::manifest::{RendererCap, SignalKind, WantedSignal};
 use rox_plugins::process::{self, Extra, Lent, Process};
 use rox_plugins::renderer_settings::{self, RendererSetting};
 use rox_plugins::sandbox::{self, Support, Tier};
-use rox_plugins::{Loaded, manifest};
+use rox_plugins::{Kind, Loaded, manifest};
 use rox_viz::signal::{Signal, Source};
 
 pub const API: u32 = 1;
@@ -117,7 +117,7 @@ pub fn all() -> Vec<Renderer> {
 fn listed(
     folders: &[Loaded],
     records: &[PluginRecord],
-    approved: &dyn Fn(&str, &str) -> bool,
+    approved: &dyn Fn(Kind, &str, &str) -> bool,
 ) -> Vec<Renderer> {
     folders
         .iter()
@@ -129,8 +129,10 @@ fn listed(
                 id: folder.id.clone(),
                 name: manifest.name.clone(),
                 label: cap.label.clone(),
-                approved: approved(&folder.id, &folder.hash),
-                enabled: records.iter().any(|r| r.id == folder.id && r.enabled),
+                approved: approved(folder.kind, &folder.id, &folder.hash),
+                enabled: records
+                    .iter()
+                    .any(|r| r.is(folder.kind, &folder.id) && r.enabled),
                 signals: cap.signals.clone(),
                 rests: cap.rests,
                 resizes: cap.resizes,
@@ -310,12 +312,12 @@ fn check<'a>(
     id: &str,
     folders: &'a [Loaded],
     records: &[PluginRecord],
-    approved: &dyn Fn(&str, &str) -> bool,
+    approved: &dyn Fn(Kind, &str, &str) -> bool,
     support: &Support,
 ) -> Result<&'a Loaded, Refused> {
     let folder = folders
         .iter()
-        .find(|folder| folder.id == id)
+        .find(|folder| folder.is(Kind::Renderer, id))
         .ok_or(Refused::Missing)?;
 
     let Some(manifest) = folder.manifest.as_ref().filter(|_| folder.runs()) else {
@@ -325,10 +327,13 @@ fn check<'a>(
         return Err(Refused::NotRenderer);
     };
 
-    if !approved(&folder.id, &folder.hash) {
+    if !approved(Kind::Renderer, &folder.id, &folder.hash) {
         return Err(Refused::NotApproved);
     }
-    let Some(record) = records.iter().find(|r| r.id == id && r.enabled) else {
+    let Some(record) = records
+        .iter()
+        .find(|r| r.is(Kind::Renderer, id) && r.enabled)
+    else {
         return Err(Refused::Off);
     };
 
@@ -407,7 +412,7 @@ pub fn never_approved(id: &str) -> bool {
 fn never_approved_in(id: &str, records: &[PluginRecord]) -> bool {
     records
         .iter()
-        .find(|record| record.id == id)
+        .find(|record| record.is(Kind::Renderer, id))
         .is_none_or(|record| record.hash.is_empty() && record.approved_manifest.is_null())
 }
 
@@ -1265,17 +1270,18 @@ mod tests {
     fn record(id: &str, enabled: bool) -> PluginRecord {
         PluginRecord {
             id: id.into(),
+            kind: Kind::Renderer,
             enabled,
             hash: format!("{id}-hash"),
             ..Default::default()
         }
     }
 
-    fn all_approved(_: &str, _: &str) -> bool {
+    fn all_approved(_: Kind, _: &str, _: &str) -> bool {
         true
     }
 
-    fn none_approved(_: &str, _: &str) -> bool {
+    fn none_approved(_: Kind, _: &str, _: &str) -> bool {
         false
     }
 
@@ -1445,6 +1451,60 @@ mod tests {
     }
 
     #[test]
+    fn a_plugins_approval_and_switch_never_count_for_a_renderer_with_its_id() {
+        let folders = [
+            package("bars", json!({ "source": { "label": "Bars" } })),
+            renderer("bars"),
+        ];
+        let plugin_on = PluginRecord {
+            kind: Kind::Plugin,
+            ..record("bars", true)
+        };
+        let plugin_only = |kind: Kind, _: &str, _: &str| kind == Kind::Plugin;
+        let renderer_only = |kind: Kind, _: &str, _: &str| kind == Kind::Renderer;
+
+        assert_eq!(
+            check(
+                "bars",
+                &folders,
+                std::slice::from_ref(&plugin_on),
+                &plugin_only,
+                &full()
+            )
+            .map(|_| ()),
+            Err(Refused::NotApproved)
+        );
+        assert_eq!(
+            check(
+                "bars",
+                &folders,
+                std::slice::from_ref(&plugin_on),
+                &renderer_only,
+                &full()
+            )
+            .map(|_| ()),
+            Err(Refused::Off),
+            "the plugin's record doesn't switch the renderer on"
+        );
+        assert_eq!(
+            check(
+                "bars",
+                &folders,
+                &[record("bars", true)],
+                &renderer_only,
+                &full()
+            )
+            .map(|folder| folder.kind),
+            Ok(Kind::Renderer)
+        );
+
+        let listed = listed(&folders, std::slice::from_ref(&plugin_on), &plugin_only);
+        assert_eq!(listed.len(), 1);
+        assert!(!listed[0].approved && !listed[0].enabled);
+        assert!(never_approved_in("bars", &[plugin_on]));
+    }
+
+    #[test]
     fn a_renderer_switched_off_wont_start() {
         let folders = [
             renderer("bars"),
@@ -1453,7 +1513,7 @@ mod tests {
         let on = [record("bars", true), record("tones", true)];
         let off = [record("bars", false)];
 
-        let gate = |id, records: &[PluginRecord], approved: &dyn Fn(&str, &str) -> bool| {
+        let gate = |id, records: &[PluginRecord], approved: &dyn Fn(Kind, &str, &str) -> bool| {
             check(id, &folders, records, approved, &full()).map(|folder| folder.id.clone())
         };
 
@@ -1468,12 +1528,12 @@ mod tests {
 
         assert_eq!(
             gate("tones", &on, &all_approved),
-            Err(Refused::NotRenderer),
-            "a plugin switched on and approved still isn't a renderer"
+            Err(Refused::Missing),
+            "a plugin switched on and approved is no renderer"
         );
         assert_eq!(gate("gone", &on, &all_approved), Err(Refused::Missing));
 
-        let other_hash = |_: &str, hash: &str| hash == "an-older-hash";
+        let other_hash = |_: Kind, _: &str, hash: &str| hash == "an-older-hash";
         assert_eq!(gate("bars", &on, &other_hash), Err(Refused::NotApproved));
 
         let mut broken = renderer("bars");

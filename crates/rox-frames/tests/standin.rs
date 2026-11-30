@@ -296,6 +296,8 @@ fn the_bars_example_runs_against_the_stand_in() {
             "160x90",
             "--spectrum",
             "--palette",
+            "--tempo",
+            "128",
         ])
         .arg("--cover")
         .arg(examples().join("bars"))
@@ -490,4 +492,69 @@ fn the_stand_in_says_where_the_picture_is_shown() {
         .expect("the stand-in starts");
     assert!(!refused.status.success());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("invalid choice"));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_stand_in_tells_the_tempo_with_the_spectrum() {
+    let Some(python) = python3() else {
+        eprintln!("skipped: no python3 on PATH to run the stand-in");
+        return;
+    };
+
+    let told = |tempo: &str| -> Vec<String> {
+        let at =
+            PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("standin-tempo-{tempo}.txt"));
+        let _ = std::fs::remove_file(&at);
+
+        Command::new(python)
+            .arg(examples().join("standin.py"))
+            .args([
+                "--seconds",
+                "2",
+                "--size",
+                "16x16",
+                "--spectrum",
+                "--tempo",
+                tempo,
+            ])
+            .arg("--")
+            .args([python, "-c", LISTENER])
+            .arg(&at)
+            .output()
+            .expect("the stand-in starts");
+
+        std::fs::read_to_string(&at)
+            .expect("the listener wrote what it heard")
+            .lines()
+            .filter(|line| line.starts_with(r#"{"tempo":"#))
+            .map(str::to_string)
+            .collect()
+    };
+
+    assert_eq!(
+        told("128"),
+        [
+            r#"{"tempo":null}"#,
+            r#"{"tempo":128.0}"#,
+            r#"{"tempo":null}"#
+        ],
+        "none before the music, the track's while it plays, none once it stops"
+    );
+    assert_eq!(
+        told("none"),
+        [
+            r#"{"tempo":null}"#,
+            r#"{"tempo":null}"#,
+            r#"{"tempo":null}"#
+        ]
+    );
+
+    let alone = Command::new(python)
+        .arg(examples().join("standin.py"))
+        .args(["--tempo", "128", "--", "true"])
+        .output()
+        .expect("the stand-in starts");
+    assert!(!alone.status.success());
+    assert!(String::from_utf8_lossy(&alone.stderr).contains("needs --spectrum"));
 }

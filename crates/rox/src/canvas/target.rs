@@ -19,6 +19,8 @@ use rox_design::palette::{self, Palette, Seed};
 use rox_design::tokens;
 use rox_frames::cover::{self, Cover};
 use rox_frames::{ANNOUNCE_MAX, Mapping, Refusal, Spec};
+use rox_library::cue::TrackKey;
+use rox_panel_api::panel::AppState;
 use rox_plugins::process::{self, Line};
 use rox_plugins::renderer_settings::{self, RendererSetting};
 use rox_services::renderers::{self, HostKind, Refused, Session, Sizes};
@@ -103,6 +105,7 @@ struct Settled {
 struct Wants {
     palette: bool,
     cover: bool,
+    tempo: bool,
     texture: bool,
     resizes: bool,
 }
@@ -193,6 +196,8 @@ impl Host for Renderer {
         let wants = Wants {
             palette: session.asks().palette,
             cover: session.asks().cover,
+            // The spectrum grant carries the tempo, and its card row says so.
+            tempo: session.asks().spectrum,
             texture: session.asks().gpu,
             resizes: session.asks().resizes,
         };
@@ -713,6 +718,9 @@ impl Source {
             if let Some(ask) = &feed.cover {
                 out.ask_cover(ask);
             }
+            if let Some(tempo) = &feed.tempo {
+                out.name_tempo(tempo);
+            }
             if let Some(line) = &feed.signals {
                 out.signals = Some(line.clone());
                 out.last_words = !feed.playing;
@@ -722,6 +730,10 @@ impl Source {
 
     fn cover(&self, ask: &CoverAsk) {
         self.send(|out| out.ask_cover(ask));
+    }
+
+    fn tempo(&self, tempo: &Tempo) {
+        self.send(|out| out.name_tempo(tempo));
     }
 
     fn point(&self, pointer: Pointer) {
@@ -1656,6 +1668,7 @@ pub(crate) struct Feed {
     playing: bool,
     palette: Option<String>,
     cover: Option<CoverAsk>,
+    tempo: Option<Tempo>,
 }
 
 /// The path never leaves rox: the renderer gets pixels.
@@ -1675,6 +1688,51 @@ impl CoverAsk {
     fn same(&self, other: &CoverAsk) -> bool {
         self.track == other.track
     }
+}
+
+/// The track goes no further than rox: it only makes a new track send the line again.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Tempo {
+    track: Option<TrackKey>,
+    bpm: Option<f32>,
+}
+
+impl Tempo {
+    fn line(&self) -> String {
+        let bpm = self.bpm.map(|bpm| rounded(f64::from(bpm), 2));
+        format!("{}\n", serde_json::json!({ "tempo": bpm }))
+    }
+}
+
+static TEMPO_MEMO: Mutex<Option<(TrackKey, u64, Option<f32>)>> = Mutex::new(None);
+
+/// None between two tracks of one queue, so the last tempo holds through the gap.
+pub(crate) fn playing_tempo(state: &AppState, cx: &App) -> Option<Tempo> {
+    let player = state.player.read(cx);
+    let now = player.now_playing();
+    if now.is_none() && player.is_active() && !player.queue_ended() {
+        return None;
+    }
+    let Some(track) = now.map(|now| now.key) else {
+        return Some(Tempo::default());
+    };
+
+    let library = state.library.read(cx);
+    let revision = library.revision();
+    let mut memo = TEMPO_MEMO.lock().unwrap_or_else(|e| e.into_inner());
+    let bpm = match memo.as_ref() {
+        Some((held, at, bpm)) if *held == track && *at == revision => *bpm,
+        _ => {
+            let bpm = library.tempo_for_key(&track);
+            *memo = Some((track.clone(), revision, bpm));
+            bpm
+        }
+    };
+
+    Some(Tempo {
+        track: Some(track),
+        bpm,
+    })
 }
 
 pub(crate) fn palette_line(colours: &Palette, art: Option<&Seed>, stage: Option<Rgba>) -> String {
@@ -1908,6 +1966,8 @@ struct Outbox {
     palette_due: bool,
     cover: Option<CoverAsk>,
     cover_due: bool,
+    tempo: Option<Tempo>,
+    tempo_due: bool,
     signals: Option<String>,
     last_words: bool,
     pointer: VecDeque<Pointer>,
@@ -1933,6 +1993,13 @@ impl Outbox {
         if !self.cover.as_ref().is_some_and(|held| held.same(ask)) {
             self.cover = Some(ask.clone());
             self.cover_due = self.wants.cover;
+        }
+    }
+
+    fn name_tempo(&mut self, tempo: &Tempo) {
+        if self.tempo.as_ref() != Some(tempo) {
+            self.tempo = Some(tempo.clone());
+            self.tempo_due = self.wants.tempo;
         }
     }
 
@@ -1967,6 +2034,7 @@ impl Outbox {
         self.pool_due = self.pool.is_some();
         self.palette_due = wants.palette && self.palette.is_some();
         self.cover_due = wants.cover && self.cover.is_some();
+        self.tempo_due = wants.tempo && self.tempo.is_some();
         self.signals = None;
         self.last_words = false;
         self.pointer.clear();
@@ -2010,6 +2078,14 @@ impl Outbox {
         {
             self.palette_due = false;
             return Ok(palette.clone());
+        }
+
+        if self.tempo_due
+            && self.wants.tempo
+            && let Some(tempo) = &self.tempo
+        {
+            self.tempo_due = false;
+            return Ok(tempo.line());
         }
 
         let mut held = None;
@@ -2249,6 +2325,10 @@ impl Target {
 
     pub(crate) fn cover(&self, ask: &CoverAsk) {
         self.source.cover(ask);
+    }
+
+    pub(crate) fn tempo(&self, tempo: &Tempo) {
+        self.source.tempo(tempo);
     }
 
     pub(crate) fn name(&self) -> Option<String> {
@@ -3171,6 +3251,7 @@ pub(crate) struct Reading {
     feed: Option<Feed>,
     tail: bool,
     cover: CoverAsk,
+    tempo: Option<Tempo>,
     playing: bool,
 }
 
@@ -3200,6 +3281,7 @@ impl Reading {
             playing: running,
             palette: Some(palette),
             cover: Some(self.cover.clone()),
+            tempo: self.tempo.clone(),
         });
     }
 
@@ -3217,6 +3299,15 @@ impl Reading {
         }
 
         self.cover = ask.clone();
+        true
+    }
+
+    pub(crate) fn follow_tempo(&mut self, tempo: &Tempo) -> bool {
+        if self.tempo.as_ref() == Some(tempo) {
+            return false;
+        }
+
+        self.tempo = Some(tempo.clone());
         true
     }
 }
@@ -3269,6 +3360,20 @@ impl Targets {
             .filter_map(|shown| shown.target.as_ref())
         {
             target.cover(&ask);
+        }
+    }
+
+    pub(crate) fn follow_tempo(&mut self, tempo: Tempo) {
+        if !self.reading.follow_tempo(&tempo) {
+            return;
+        }
+
+        for target in self
+            .shown
+            .values()
+            .filter_map(|shown| shown.target.as_ref())
+        {
+            target.tempo(&tempo);
         }
     }
 
@@ -4770,6 +4875,7 @@ mod tests {
             playing: true,
             palette: None,
             cover: None,
+            tempo: None,
         }
     }
 
@@ -4780,6 +4886,7 @@ mod tests {
             playing: true,
             palette: Some(format!("{palette}\n")),
             cover: Some(cover),
+            tempo: None,
         }
     }
 
@@ -5554,6 +5661,145 @@ mod tests {
         assert!(fake.stdin.try_recv().is_err());
 
         rig.finish();
+    }
+
+    fn playing(path: &str, bpm: Option<f32>) -> Tempo {
+        Tempo {
+            track: Some(TrackKey::from(PathBuf::from(path))),
+            bpm,
+        }
+    }
+
+    fn tempo_feed(tempo: Tempo) -> Feed {
+        Feed {
+            tempo: Some(tempo),
+            ..full_feed("{}", CoverAsk::default())
+        }
+    }
+
+    #[test]
+    fn the_tempo_line_holds_the_number_and_nothing_else() {
+        let line: serde_json::Value =
+            serde_json::from_str(&playing("/m/secret title.flac", Some(127.456)).line()).unwrap();
+        assert_eq!(line, serde_json::json!({ "tempo": 127.46 }));
+
+        let none: serde_json::Value =
+            serde_json::from_str(&playing("/m/secret title.flac", None).line()).unwrap();
+        assert_eq!(none, serde_json::json!({ "tempo": null }));
+        assert_eq!(Tempo::default().line(), "{\"tempo\":null}\n");
+    }
+
+    #[test]
+    fn the_tempo_goes_with_the_spectrum_grant_alone() {
+        let rig = Rig::new(slow());
+        let fake = rig.session();
+        until("running", || rig.source.status() == Status::Running);
+
+        let tempo = playing("/m/a.flac", Some(128.0));
+        rig.source.feed(&tempo_feed(tempo.clone()));
+        rig.source.tempo(&playing("/m/b.flac", Some(90.0)));
+        assert_eq!(fake.told().as_deref(), Some(r#"{"pool":[]}"#));
+        assert_eq!(fake.told().as_deref(), Some(r#"{"signals":[],"time":0.0}"#));
+        settle();
+        assert!(fake.stdin.try_recv().is_err(), "no tempo without the grant");
+        rig.finish();
+
+        let granted = Wants {
+            tempo: true,
+            ..Wants::default()
+        };
+        let rig = Rig::granted(slow(), None, granted);
+        let fake = rig.session();
+        until("running", || rig.source.status() == Status::Running);
+
+        rig.source.feed(&tempo_feed(tempo));
+        assert_eq!(fake.told().as_deref(), Some(r#"{"pool":[]}"#));
+        assert_eq!(fake.told().as_deref(), Some(r#"{"tempo":128.0}"#));
+        assert_eq!(fake.told().as_deref(), Some(r#"{"signals":[],"time":0.0}"#));
+        rig.finish();
+    }
+
+    #[test]
+    fn the_tempo_comes_at_the_start_on_a_new_track_and_once_it_is_known() {
+        let wants = Wants {
+            tempo: true,
+            ..Wants::default()
+        };
+        let rig = Rig::granted(slow(), None, wants);
+        let fake = rig.session();
+        until("running", || rig.source.status() == Status::Running);
+        let signals = r#"{"signals":[],"time":0.0}"#;
+
+        rig.source.feed(&tempo_feed(Tempo::default()));
+        assert_eq!(fake.told().as_deref(), Some(r#"{"pool":[]}"#));
+        assert_eq!(
+            fake.told().as_deref(),
+            Some(r#"{"tempo":null}"#),
+            "nothing plays at the start"
+        );
+        assert_eq!(fake.told().as_deref(), Some(signals));
+
+        rig.source.tempo(&playing("/m/a.flac", None));
+        assert_eq!(
+            fake.told().as_deref(),
+            Some(r#"{"tempo":null}"#),
+            "a track rox has no tempo for says so"
+        );
+
+        rig.source.tempo(&playing("/m/a.flac", None));
+        rig.source.feed(&tempo_feed(playing("/m/a.flac", None)));
+        assert_eq!(
+            fake.told().as_deref(),
+            Some(signals),
+            "the same track and tempo aren't told twice"
+        );
+
+        rig.source
+            .feed(&tempo_feed(playing("/m/a.flac", Some(174.0))));
+        assert_eq!(
+            fake.told().as_deref(),
+            Some(r#"{"tempo":174.0}"#),
+            "its analysis finished"
+        );
+        assert_eq!(fake.told().as_deref(), Some(signals));
+
+        rig.source.tempo(&playing("/m/b.flac", Some(174.0)));
+        assert_eq!(
+            fake.told().as_deref(),
+            Some(r#"{"tempo":174.0}"#),
+            "a new track at the same tempo is told again"
+        );
+
+        rig.source.hold();
+        assert_eq!(fake.told().as_deref(), Some(r#"{"pause":true}"#));
+        rig.source.tempo(&playing("/m/c.flac", Some(100.0)));
+        settle();
+        assert!(fake.stdin.try_recv().is_err(), "nothing while paused");
+
+        rig.source.take();
+        assert_eq!(fake.told().as_deref(), Some(r#"{"pause":false}"#));
+        rig.source
+            .feed(&tempo_feed(playing("/m/c.flac", Some(100.0))));
+        assert_eq!(fake.told().as_deref(), Some(r#"{"tempo":100.0}"#));
+        assert_eq!(fake.told().as_deref(), Some(signals));
+
+        rig.finish();
+    }
+
+    #[test]
+    fn a_reading_follows_the_tempo_once_per_change() {
+        let mut reading = Reading::default();
+        assert!(reading.follow_tempo(&playing("/m/a.flac", Some(120.0))));
+        assert!(!reading.follow_tempo(&playing("/m/a.flac", Some(120.0))));
+        assert!(reading.follow_tempo(&playing("/m/a.flac", Some(121.0))));
+        assert!(reading.follow_tempo(&playing("/m/b.flac", Some(121.0))));
+
+        let hub = SignalHub::unfed(Vec::new());
+        reading.read(&hub, true, || 0.0, "{}".into());
+        assert_eq!(
+            reading.feed().and_then(|feed| feed.tempo.clone()),
+            Some(playing("/m/b.flac", Some(121.0)))
+        );
     }
 
     fn store_with(key: &str, width: u32, height: u32, rgba: [u8; 4]) -> Store {

@@ -87,7 +87,8 @@ line saying where a renderer draws. Then, in this order:
 - what it will have access to, a row each: the music's signals and the playing
   position, your pointer while it's over its picture, and each thing its manifest asks
   for on top: your theme's colours, the playing track's cover art, the music's spectrum
-  (how loud each frequency is, never the sound itself) and the signals it asks rox to
+  (how loud each frequency is, never the sound itself) along with the playing track's
+  tempo, and the signals it asks rox to
   make from the music. Outside the sandbox the same rows sit under "From rox, it also
   gets", since the banner already says it can reach everything else. Only the list of
   signals folds away, under a count. Every grant and every ask is always a row you can

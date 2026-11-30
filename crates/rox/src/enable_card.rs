@@ -628,7 +628,7 @@ impl EnableCard {
             Grant::Spectrum => (
                 icons::AUDIO_LINES,
                 rox_i18n::t!("settings-plugins-card-gets-spectrum"),
-                None,
+                t("settings-plugins-card-gets-spectrum-note"),
             ),
             Grant::Network => (
                 icons::GLOBE,
@@ -2390,8 +2390,19 @@ mod tests {
                 "Signals it asks rox to make from the music",
                 "The colours of your theme",
                 "The playing track's cover art",
-                "The music's spectrum: how loud each frequency is, never the sound itself",
+                "The music's spectrum and the playing track's tempo",
             ]
+        );
+        let spectrum = access(&model)
+            .iter()
+            .find(|row| row.grant == Some(Grant::Spectrum))
+            .unwrap();
+        assert_eq!(
+            text(&spectrum.note),
+            Some(
+                "How loud each frequency is, never the sound itself. The tempo comes from the \
+                 track's tags or rox's own analysis."
+            )
         );
 
         let named = with_document(
@@ -2673,7 +2684,8 @@ mod tests {
             Some(
                 "What it could send to any computer: what's in your library's folders; \
                  what's in your Pictures, Videos folders; the playing track's cover art; \
-                 the music's signals and playing position; the music's spectrum; \
+                 the music's signals and playing position; \
+                 the music's spectrum and the playing track's tempo; \
                  your theme's colours; your pointer over its picture; \
                  the paths of its own folders, which can show your user name."
             )

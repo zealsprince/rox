@@ -134,6 +134,12 @@ impl RendererPanel {
             {
                 target.cover(&ask);
             }
+            if let Some(tempo) = target::playing_tempo(&this.state, cx)
+                && this.reading.follow_tempo(&tempo)
+                && let Some(target) = this.shown.as_ref().and_then(Shown::target)
+            {
+                target.tempo(&tempo);
+            }
 
             let player = player.read(cx);
             let running =
@@ -356,6 +362,12 @@ impl RendererPanel {
             && let Some(target) = self.shown.as_ref().and_then(Shown::target)
         {
             target.cover(&ask);
+        }
+        if let Some(tempo) = target::playing_tempo(&self.state, cx)
+            && self.reading.follow_tempo(&tempo)
+            && let Some(target) = self.shown.as_ref().and_then(Shown::target)
+        {
+            target.tempo(&tempo);
         }
 
         let art = palette::art_theming()

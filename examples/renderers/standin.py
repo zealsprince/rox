@@ -17,8 +17,9 @@ and sends each --set on a `settings` line at its time. With --cover and
 the cover mapping (a generated test picture) and the spectrum mapping (a
 synthetic spectrum). It starts the renderer with those at fd 3 and up and the
 environment rox gives one, writes `hello`, a pool line, signals lines about 60
-a second from a scripted drive (a rest, a bass swell, then beats), palette and
-cover lines, a pause and a resume, pointer events, and the music stopping,
+a second from a scripted drive (a rest, a bass swell, then beats), palette,
+cover and, with --tempo, tempo lines, a pause and a resume, pointer events,
+and the music stopping,
 then closes stdin. It reads the renderer's announces and copies slots the way
 rox does, and reports what rox would have made of them.
 
@@ -148,6 +149,10 @@ REFUSED_RUN = 60  # LIMITS.refused_run refused frames in a row stop it
 MOVE_GAP_MS = 8  # MOVE_GAP: moves go at most this often
 
 STDERR_LINE = 4096  # a stderr line is cut here (STDERR_LINE, rox-plugins/src/process.rs)
+
+# crates/rox-library/src/tempo.rs, which a test there compares with these lines.
+TEMPO_SLOWEST = 40.0  # SLOWEST: the slowest tempo rox keeps
+TEMPO_FASTEST = 300.0  # FASTEST: the fastest
 
 # crates/rox-plugins/src/renderer_settings.rs, which a test there compares
 # with these lines and runs check_settings and settings_for against its own.
@@ -1061,6 +1066,10 @@ def run(args):
     if args.palette:
         stage = BACKDROP_STAGE if args.host == "backdrop" else PALETTE["stage"]
         send({"palette": {**PALETTE, "stage": stage}})
+    # The tempo rides the spectrum grant. Nothing plays yet, so rox has none.
+    tempo = args.tempo if args.spectrum else False
+    if tempo is not False:
+        send({"tempo": None})
     flush()
 
     # The drive's clock starts once the renderer prints `ready`, for a test
@@ -1072,6 +1081,7 @@ def run(args):
     started = time.monotonic()
     next_signals = next_frame = next_spectrum = started
     covered = False
+    tempo_told = False
     last_step = started
     running_time = 0.0
 
@@ -1108,6 +1118,12 @@ def run(args):
             covered = playing
             square = cover.write(test_cover() if playing else None)
             send({"cover": square if playing else None})
+
+        # The tempo follows the track the same way: told when it starts and
+        # when the music stops.
+        if tempo is not False and playing != tempo_told and not paused:
+            tempo_told = playing
+            send({"tempo": tempo if playing else None})
 
         # A target's pause doesn't stop it: rox writes for every session.
         if spectrum and not playing:
@@ -1273,6 +1289,18 @@ def timed_setting(text):
         raise argparse.ArgumentTypeError("SECONDS is a number") from None
 
 
+def tempo_arg(text):
+    if text == "none":
+        return None
+    try:
+        bpm = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("a number of beats a minute, or none") from None
+    if not math.isfinite(bpm) or not TEMPO_SLOWEST <= bpm <= TEMPO_FASTEST:
+        raise argparse.ArgumentTypeError(f"from {TEMPO_SLOWEST:g} to {TEMPO_FASTEST:g} beats a minute, or none")
+    return bpm
+
+
 def size(text):
     width, _, height = text.partition("x")
     width, height = int(width), int(height)
@@ -1302,6 +1330,7 @@ def main():
     parser.add_argument("--cover", action="store_true", help="lend the cover mapping with a test picture")
     parser.add_argument("--spectrum", action="store_true", help="lend the spectrum mapping")
     parser.add_argument("--palette", action="store_true", help="send palette lines")
+    parser.add_argument("--tempo", type=tempo_arg, default=False, help="send tempo lines with --spectrum, the playing track's beats a minute or `none` for a track rox has no tempo for")
     parser.add_argument("--host", choices=HOSTS, default="panel", help="where hello says the picture is shown: panel, target or backdrop (panel)")
     parser.add_argument("--empty-pool", action="store_true", help="send an empty pool")
     parser.add_argument("--program-folder", dest="program_folders", action="append", default=[], help="a Program Folder, searched after the package's bin")
@@ -1311,6 +1340,8 @@ def main():
     parser.add_argument("--ready", action="store_true", help=f"start the drive once the renderer prints a line `ready`, and wait for it to exit at the end, each up to {READY_WAIT} seconds")
     parser.add_argument("--json", action="store_true", help="print the report as one JSON line")
     args = parser.parse_args(argv)
+    if args.tempo is not False and not args.spectrum:
+        parser.error("--tempo rides the spectrum grant, so it needs --spectrum too")
     args.command = command
     if command:
         if not target:

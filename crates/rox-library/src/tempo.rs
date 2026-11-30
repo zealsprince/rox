@@ -57,6 +57,24 @@ mod tests {
     }
 
     #[test]
+    fn the_stand_in_holds_a_tempo_to_these_bounds() {
+        let source = include_str!("../../../examples/renderers/standin.py");
+        let constant = |name: &str| -> f32 {
+            let line = source
+                .lines()
+                .find(|line| line.starts_with(&format!("{name} = ")))
+                .unwrap_or_else(|| panic!("standin.py has no {name}"));
+            line[name.len() + 3..]
+                .split("  #")
+                .next()
+                .and_then(|value| value.trim().parse().ok())
+                .unwrap_or_else(|| panic!("{name} isn't a number"))
+        };
+        assert_eq!(constant("TEMPO_SLOWEST"), SLOWEST);
+        assert_eq!(constant("TEMPO_FASTEST"), FASTEST);
+    }
+
+    #[test]
     fn junk_and_impossible_tempos_read_as_untagged() {
         assert_eq!(parse(""), None);
         assert_eq!(parse("fast"), None);

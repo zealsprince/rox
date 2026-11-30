@@ -507,6 +507,9 @@ impl CanvasPanel {
             if let Some(ask) = this.playing_cover(cx) {
                 this.targets.follow_cover(ask);
             }
+            if let Some(tempo) = target::playing_tempo(&this.state, cx) {
+                this.targets.follow_tempo(tempo);
+            }
 
             let player = player.read(cx);
             let running = routes::playback_running(player.is_playing(), player.queue_ended());
@@ -1068,6 +1071,9 @@ impl CanvasPanel {
             self.targets.window(window);
             if let Some(ask) = self.playing_cover(cx) {
                 self.targets.follow_cover(ask);
+            }
+            if let Some(tempo) = target::playing_tempo(&self.state, cx) {
+                self.targets.follow_tempo(tempo);
             }
 
             let art = palette::art_theming()

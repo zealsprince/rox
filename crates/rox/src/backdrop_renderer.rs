@@ -276,6 +276,13 @@ impl BackdropRenderer {
                     target.cover(&ask);
                 }
             }
+            if let Some(tempo) = target::playing_tempo(&this.state, cx)
+                && this.reading.follow_tempo(&tempo)
+            {
+                for target in this.targets() {
+                    target.tempo(&tempo);
+                }
+            }
 
             let player = player.read(cx);
             let running =
@@ -317,6 +324,13 @@ impl BackdropRenderer {
         {
             for target in self.targets() {
                 target.cover(&ask);
+            }
+        }
+        if let Some(tempo) = target::playing_tempo(&self.state, cx)
+            && self.reading.follow_tempo(&tempo)
+        {
+            for target in self.targets() {
+                target.tempo(&tempo);
             }
         }
 

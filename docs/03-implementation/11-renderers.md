@@ -52,7 +52,8 @@ and the copy rox keeps of its frame across a resize through `Window::copy_user_t
    say Bars draws in a Renderer panel, a render target on a canvas, or the backdrop
    behind the panels, and gets the music's signals and the playing position, the pointer
    while it's over its picture, the colours of the current theme, since its manifest
-   asks for the palette, and the music's spectrum, since it asks for that too. Switch On
+   asks for the palette, and the music's spectrum and the playing track's tempo, since it
+   asks for the spectrum too. Switch On
    approves exactly the files in the
    package and switches it on, as the switch on the Renderers page does, and the panel
    starts it.
@@ -151,7 +152,7 @@ it.
 | `signals` | a list | rox offers to add these to the user's pool | Signals it asks rox to make from the music: Measures like the bass, the level or a kick. rox offers to add the ones you don't have and adds nothing until you say so. The signals themselves, as "Kick (Band 30-120 Hz)", fold under a count, "2 signals". |
 | `palette` | `true` or `false` | the theme's colours, on [`palette` lines](#rox-to-the-renderer) | The colours of your theme: They follow the cover while song theming is on. |
 | `cover` | `true` or `false` | the playing track's cover as pixels, through [the cover mapping](#the-cover-mapping) | The playing track's cover art |
-| `spectrum` | `true` or `false` | the music's frequency magnitudes, through [the spectrum mapping](#the-spectrum) | The music's spectrum: how loud each frequency is, never the sound itself |
+| `spectrum` | `true` or `false` | the music's frequency magnitudes, through [the spectrum mapping](#the-spectrum), and the playing track's tempo on [`tempo` lines](#rox-to-the-renderer) | The music's spectrum and the playing track's tempo: How loud each frequency is, never the sound itself. The tempo comes from the track's tags or rox's own analysis. |
 
 A fourth key, `gpu`, says the renderer can draw into a GPU texture rox lends it (see
 [A GPU texture](#a-gpu-texture)). It's `true` or `false`, off when left out, and refused
@@ -1125,7 +1126,7 @@ the contract, and a line or key a renderer doesn't know should be skipped.
 
 These are every line rox writes (`launch` in `rox-services/src/renderers.rs` for
 `hello`; `pause_line`, `pool_line`, `signals_line`, `Pointer::line`, `palette_line`,
-`cover_line`, `size_line` and `settings_line` in `target.rs`):
+`cover_line`, `Tempo::line`, `size_line` and `settings_line` in `target.rs`):
 
 ```json
 {"hello":1,"width":1280,"height":720,"handle":0,"host":"panel"}
@@ -1140,6 +1141,8 @@ These are every line rox writes (`launch` in `rox-services/src/renderers.rs` for
 {"palette":{"background":"#121212","surface":"#181818","text":"#c0c0c0","muted":"#808080","accent":"#ffb300","highlight":"#facc15","dark":true,"stage":"#121212"}}
 {"cover":2}
 {"cover":null}
+{"tempo":128.0}
+{"tempo":null}
 {"size":{"width":1600,"height":896}}
 {"settings":{"look":"ember","rate":60}}
 {"pause":true}
@@ -1285,6 +1288,27 @@ starts, then each time the playing track changes, between frames, without a redr
 gap between two tracks of one queue doesn't count: the last cover holds, as the
 backdrop's does.
 
+`tempo` goes only to a renderer granted the spectrum: the playing track's tempo in beats a
+minute, to 2 decimals, or `null` when rox has none for it (`Tempo::line` and
+`playing_tempo`, `target.rs`). The number is the one the library holds: the tempo in the
+track's tags, or the one rox's Tempo Analysis worked out, between 40 and 300 (`SLOWEST`
+and `FASTEST`, `rox-library/src/tempo.rs`). It's `null` with nothing playing, for a track
+that isn't in the library, a stream, a plugin's track, one the analysis hasn't reached or
+found no beat in, and a cue subsong that starts partway into its image when the number was
+worked out, since the analysis reads an image from its top (`tempo_for_key`,
+`rox-library/src/store.rs`). Nothing else about the track goes with it: no title, id, path,
+length or position, and not whether the number came from a tag or the analysis.
+
+It comes when the session starts, once the canvas draws, then when the playing track
+changes, between frames as the cover does, even to a track with the same tempo. It comes
+again when the library's tempo for the playing track changes, as when a run of Tempo
+Analysis finishes or its tags are rewritten, with the next paint. The gap between two
+tracks of one queue doesn't count, as for the cover. A tag can be wrong, or half or double
+the tempo a listener would tap, so a renderer that also listens to the music can weigh the
+number against what it hears. One that works the tempo out itself goes on doing that when
+the line says `null`, and when it never comes: an older rox doesn't send it, and a renderer
+that doesn't know the line skips it, so `hello` stays at 1.
+
 `size` goes only to a renderer whose manifest says `resizes`, when the box it follows
 settles at another size ([The size](#the-size)): draw at this width and height from the
 next frame on. It's never more than `frames`. A frame already drawn at the size before
@@ -1300,18 +1324,19 @@ instead, with the new value in `hello`. Paused, it waits for the resume.
 
 `pause` is `true` when nothing shows the target, or while it rests with the music, and
 `false` once it's shown and not resting again.
-While paused, the palette and the cover wait too: rox writes nothing into the cover
-mapping.
+While paused, the palette, the cover and the tempo wait too: rox writes nothing into the
+cover mapping.
 
 The resume sends `{"pause":false}`, then a `size` line if the box settled at another
 size and a `settings` line if a setting changed meanwhile, and nothing else of its own.
 What follows comes with the canvas's next paint of the target, as it would have without
 the pause: the `pool`
 line if the pool changed while it was paused, ahead of anything else, then the
-`palette` line if a colour changed, the cover written again with its `cover` line if the
-track changed, and `signals` lines again once music plays (`Outbox` and `Source::feed`,
-`target.rs`). A pool, palette or cover that didn't change isn't sent again, and neither
-is `hello`. Pointer events and a `signals` line from playing music that were waiting when
+`palette` line if a colour changed, the `tempo` line if the tempo or the track changed,
+the cover written again with its `cover` line if the track changed, and `signals` lines
+again once music plays (`Outbox` and `Source::feed`,
+`target.rs`). A pool, palette, tempo or cover that didn't change isn't sent again, and
+neither is `hello`. Pointer events and a `signals` line from playing music that were waiting when
 the pause came are dropped, since they're stale by the resume. A target that rests with the music wakes
 as playback goes on, and its next paint names the pool as it is then, so a renderer never
 goes on with a pool edited during the pause.
@@ -1535,8 +1560,9 @@ part of what the playing position says, so `playing` comes under the first. A re
 that asks
 for the palette also gets `palette` lines, and one that asks for the cover gets the cover
 mapping, fd 4 and `ROX_COVER_FD`, `cover` in `hello`, and `cover` lines. One that asks
-for the spectrum gets the spectrum mapping, its fd and `ROX_SPECTRUM_FD`, and `spectrum`
-in `hello`. Each has its own card line. The grants are read from the manifest the gate approved when the session
+for the spectrum gets the spectrum mapping, its fd and `ROX_SPECTRUM_FD`, `spectrum`
+in `hello`, and `tempo` lines. Each has its own card line, and the spectrum's names the
+tempo. The grants are read from the manifest the gate approved when the session
 starts (`Session::asks`, `rox-services/src/renderers.rs`), so a renderer whose files
 change can't widen them without the card. A renderer that asks for nothing gets exactly
 what it got before these grants existed.
@@ -1548,12 +1574,17 @@ and a setting's value is one the user picked for it from the choices it declared
 renderer gets `host` in `hello`, and that isn't a grant either: where its own picture is
 shown tells it nothing about the music, the user or the theme.
 
-A renderer isn't told the track, a path, a key press, or anything about another item,
-and its wire has no way to call into rox. The cover is pixels with a counter.
+A renderer isn't told which track plays, a path, a key press, or anything about another
+item, and its wire has no way to call into rox. The cover is pixels with a counter, and the
+tempo is a number.
 
 The spectrum says how loud each frequency was, about 61 times a second, and nothing else
-about the audio. From it a renderer can tell the tempo, the loudness and the timbre, and
-could match it against fingerprints of known recordings to guess the track. It can't get
+about the audio. From it a renderer can work out the tempo, the loudness and the timbre,
+and could match it against fingerprints of known recordings to guess the track. That's
+why the tempo goes with the spectrum's grant and asks for nothing of its own: rox's number
+gives a renderer sooner and steadier what the spectrum already let it work out. What the
+line adds is small. It comes again at every new track, so it tells a renderer the track
+changed, though not which, and a tag's number is one more hint beside a fingerprint. It can't get
 the recording back. There's no phase, nothing above 11 kHz in the linear row, nothing
 outside the 54 dB window, and the windows come at the pump's uneven pace. What a hostile
 renderer could synthesize from it is a rough sketch of the music, the way a vocoder
@@ -2348,6 +2379,7 @@ python3 examples/renderers/standin.py --size 640x360 -- ./my-renderer --verbose
 python3 examples/renderers/standin.py --size 320x180 --frames 1280x720 --resize 640x360,1280x720 path/to/renderer
 python3 examples/renderers/standin.py --settings '{"look":"ember"}' --set look=ice@3 --set rate=30@5 path/to/renderer
 python3 examples/renderers/standin.py --host backdrop --palette path/to/renderer
+python3 examples/renderers/standin.py --spectrum --tempo 128 path/to/renderer
 ```
 
 Given a folder, it starts the renderer from its `renderer.json` as rox would, the
@@ -2363,7 +2395,11 @@ writes `hello`, with `--host` as its `host`, `panel` unless it names `target` or
 at 120 a minute, then the music stopping. With `--palette` it sends a `palette` line.
 With `--cover` it writes the transparent square and sends `{"cover":null}` ahead of the
 pool, as rox does with nothing playing, then the test picture and its counter once the
-music starts, and the transparent square and `null` again when it stops. With
+music starts, and the transparent square and `null` again when it stops. With `--spectrum`
+and `--tempo BPM` it sends `{"tempo":null}` after the pool, the tempo once the music
+starts and `null` again when it stops, and `--tempo none` sends `null` each time, as for a
+track rox has no tempo for. `--tempo` without `--spectrum` is refused, since rox never
+sends one without the other. With
 `--spectrum` it writes the block as rox does: zeros once when it makes it, rows with the
 playing bit 62.5 times a second while the music plays, then zeros once when it stops, and
 nothing between, so the counter stands still at rest. Each write builds the whole page
@@ -2600,7 +2636,9 @@ external texture's registration, copy and paint). The texture itself is
 over blade's `export_texture` (`patches/blade-graphics/a0-shared-textures.patch`), and
 its copy is `Window::copy_user_texture` (`patches/gpui/e9-user-texture-copies.patch`). `crates/rox/src/panels/canvas.rs` places it, reads
 the signals, the palette and the stage for it each frame, follows the playing track for its cover,
-sends it the pointer (`hit`, `point_at`, `button_name`, `scroll_lines`), adds it from the
+sends it the pointer (`hit`, `point_at`, `button_name`, `scroll_lines`), follows the playing
+track's tempo (`playing_tempo` in `target.rs`, over `tempo_for_key` in
+`crates/rox-library/src/store.rs`), adds it from the
 Add menu, and offers its wanted signals (`offer_signals`). The prompt and the inspector's
 Signals row are in `crates/rox/src/canvas/overlay.rs`, the Size, Render Scale, Fit and
 settings rows in `crates/rox/src/canvas/overlay/target_rows.rs`, and the settings'

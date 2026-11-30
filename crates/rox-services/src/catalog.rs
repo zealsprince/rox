@@ -194,6 +194,7 @@ pub struct Library {
     conn: Option<Connection>,
     projection: Option<Arc<Projection>>,
     projection_gen: u64,
+    revision: u64,
     order: Arc<Vec<u32>>,
     row_by_id: HashMap<i64, u32>,
     scan_roots: Vec<PathBuf>,
@@ -289,6 +290,7 @@ impl Library {
             conn,
             projection: None,
             projection_gen: 0,
+            revision: 0,
             order: Arc::new(Vec::new()),
             row_by_id: HashMap::new(),
             scan_roots,
@@ -340,6 +342,11 @@ impl Library {
         self.projection_gen
     }
 
+    /// Moves on a patch too, where `projection_gen` moves only on a swap.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     fn swap_projection(
         &mut self,
         projection: Projection,
@@ -350,6 +357,7 @@ impl Library {
         self.projection = Some(Arc::new(projection));
         self.order = Arc::new(order);
         self.projection_gen = self.projection_gen.wrapping_add(1);
+        self.revision = self.revision.wrapping_add(1);
     }
 
     fn apply_patch(
@@ -401,6 +409,7 @@ impl Library {
             }
         }
         self.projection = Some(Arc::new(projection));
+        self.revision = self.revision.wrapping_add(1);
     }
 
     pub fn busy(&self) -> Option<SharedString> {
@@ -1042,6 +1051,13 @@ impl Library {
         };
 
         projection.is_saved(row)
+    }
+
+    pub fn tempo_for_key(&self, key: &TrackKey) -> Option<f32> {
+        let conn = self.conn.as_ref()?;
+        store::tempo_for_key(conn, &key.source, key.path.to_str()?, key.sub)
+            .ok()
+            .flatten()
     }
 
     pub fn id_for_key(&self, key: &TrackKey) -> Option<i64> {

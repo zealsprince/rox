@@ -1072,6 +1072,47 @@ pub fn measured_bpm(conn: &Connection) -> rusqlite::Result<Vec<(String, u16, f32
     rows.collect()
 }
 
+/// Not a measured tempo for a subsong past its image's start: `tempo::estimate` reads the image's top.
+pub fn tempo_for_key(
+    conn: &Connection,
+    source: &str,
+    path: &str,
+    sub: u16,
+) -> rusqlite::Result<Option<f32>> {
+    use rusqlite::OptionalExtension as _;
+
+    let found = conn
+        .prepare_cached(
+            "SELECT t.bpm, t.bpm_source, c.start_ms
+             FROM tracks t LEFT JOIN cue_tracks c ON c.track_id = t.id
+             WHERE t.source = ?1 AND t.path = ?2 AND t.sub = ?3",
+        )?
+        .query_row(rusqlite::params![source, path, sub], |r| {
+            Ok((
+                r.get::<_, Option<f64>>(0)?,
+                crate::tempo::Source::from_code(r.get(1)?),
+                r.get::<_, Option<i64>>(2)?,
+            ))
+        })
+        .optional()?;
+    let Some((Some(bpm), from, start_ms)) = found else {
+        return Ok(None);
+    };
+
+    let inside_an_image = start_ms.is_some_and(|start| start > 0);
+    let trusted = match from {
+        crate::tempo::Source::Tags => true,
+        crate::tempo::Source::Measured => !inside_an_image,
+        crate::tempo::Source::Refused => false,
+    };
+    let bpm = bpm as f32;
+
+    Ok((trusted
+        && bpm.is_finite()
+        && (crate::tempo::SLOWEST..=crate::tempo::FASTEST).contains(&bpm))
+    .then_some(bpm))
+}
+
 pub fn remove_under(conn: &Connection, root: &Path) -> rusqlite::Result<usize> {
     let (lo, hi) = path_range(root);
     let removed = conn.execute(
@@ -2907,6 +2948,70 @@ mod tests {
         );
 
         assert_eq!(clear_measured_bpm(&conn).unwrap(), 0);
+    }
+
+    fn tempo(conn: &Connection, path: &str, sub: u16) -> Option<f32> {
+        tempo_for_key(conn, "local", path, sub).unwrap()
+    }
+
+    #[test]
+    fn the_playing_tempo_is_a_tag_or_a_measure_rox_can_stand_behind() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let mut tagged = row("/m/a/tagged.mp3", "X", "Album", 100);
+        tagged.bpm = Some(128.0);
+        let mut first = cue_row("/m/a/disc.flac", 1, 0, Some(180_000));
+        first.duration_ms = 180_000;
+        let mut second = cue_row("/m/a/disc.flac", 2, 180_000, None);
+        second.duration_ms = 200_000;
+        insert_batch(
+            &mut conn,
+            &[
+                tagged,
+                row("/m/a/plain.mp3", "X", "Album", 100),
+                row("/m/a/beatless.mp3", "X", "Album", 100),
+                first,
+                second,
+            ],
+        )
+        .unwrap();
+
+        assert_eq!(tempo(&conn, "/m/a/tagged.mp3", 0), Some(128.0));
+        assert_eq!(tempo(&conn, "/m/a/plain.mp3", 0), None, "nothing known yet");
+        assert_eq!(
+            tempo(&conn, "/m/a/nowhere.mp3", 0),
+            None,
+            "not in the library"
+        );
+        assert_eq!(
+            tempo_for_key(&conn, "a-plugin", "/m/a/tagged.mp3", 0).unwrap(),
+            None,
+            "a row of another source never answers for a file"
+        );
+
+        set_measured_bpm(
+            &mut conn,
+            &[
+                ("/m/a/plain.mp3", 0, 92.5),
+                ("/m/a/disc.flac", 1, 140.0),
+                ("/m/a/disc.flac", 2, 174.0),
+            ],
+        )
+        .unwrap();
+        set_refused_bpm(&mut conn, &[("/m/a/beatless.mp3", 0)]).unwrap();
+
+        assert_eq!(tempo(&conn, "/m/a/plain.mp3", 0), Some(92.5));
+        assert_eq!(tempo(&conn, "/m/a/beatless.mp3", 0), None);
+        assert_eq!(
+            tempo(&conn, "/m/a/disc.flac", 1),
+            Some(140.0),
+            "the first subsong starts where the measure was taken"
+        );
+        assert_eq!(
+            tempo(&conn, "/m/a/disc.flac", 2),
+            None,
+            "a later one was measured from the image's top"
+        );
     }
 
     #[test]

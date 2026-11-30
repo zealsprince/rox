@@ -1,20 +1,4 @@
-//! `rox --check` and `rox --check-catalog`: rox's own checks on a package
-//! file or a built catalog, run without a window, a socket or a data dir,
-//! for a catalog's build and for authors. Each prints one JSON report on
-//! stdout and exits 0 when the file passes, 1 when rox refuses it and 2 on
-//! a usage error.
-//!
-//! Nothing here is a second reading of a format. A `.roxw` goes through the
-//! import a file from disk takes and a `.roxo` through the object install,
-//! each into a scratch folder that's removed afterwards. A `.roxp` or a
-//! `.roxr` is peeked, copied into a scratch folder of its kind and scanned as
-//! rox's own folder is, and it passes only when it loads. The consent card is
-//! the enable card's own [`Model`], with the tier worded for a system that
-//! holds the whole sandbox, so the report is the same on every machine that
-//! runs it. A catalog is read with the client's own parser and caps.
-//!
-//! It approves nothing and switches nothing on: no settings file is read or
-//! written, since the data dir is pinned to the scratch folder first.
+//! No settings file is read or written: the data dir is pinned to the scratch folder first.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -41,12 +25,8 @@ from the older file. --previews writes the pictures that passed into a new
 folder. --check-catalog reads <site dir>/v1/ with rox's catalog parser.
 Exit 0 passes, 1 is refused, 2 is a usage error.";
 
-/// The ABI past which this rox's sandbox has no gaps to word.
 const FULL_ABI: u32 = 6;
 
-/// `Some` when the launch asked for a check, with the exit code. Read
-/// before anything else in `main`, so a check never claims the single
-/// instance or opens a compositor connection.
 pub(crate) fn from_args() -> Option<i32> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let verb = args.first()?.as_str();
@@ -105,7 +85,6 @@ fn parse(args: &[String]) -> Result<Asked, String> {
 }
 
 fn run(asked: Asked) -> i32 {
-    // English, whatever the machine says, so two runs of one file agree.
     rox_i18n::set_locale(Some(rox_i18n::SOURCE_LOCALE));
 
     let report = match asked {
@@ -139,8 +118,6 @@ fn run(asked: Asked) -> i32 {
     if ok { 0 } else { 1 }
 }
 
-/// A folder of the check's own under the system's temp folder, gone when
-/// it drops.
 struct Scratch(PathBuf);
 
 impl Scratch {
@@ -204,7 +181,6 @@ fn check_file(scratch: &Scratch, file: &Path, since: Option<&Path>, out: Option<
         return refused(why);
     }
 
-    // What the file is first, then what it holds.
     let mut report = json!({
         "ok": true,
         "file": name,
@@ -241,8 +217,6 @@ fn measure(file: &Path) -> Result<(u64, String), String> {
     Ok((total, format!("{:x}", hasher.finalize())))
 }
 
-/// What the archive unpacks to and how many files it holds, listed under
-/// its own format's limits.
 fn unpacked(file: &Path, ext: &str) -> Result<(u64, usize), String> {
     let limits = match (Kind::of_ext(ext), ext) {
         (Some(_), _) => package::LIMITS,
@@ -256,8 +230,6 @@ fn unpacked(file: &Path, ext: &str) -> Result<(u64, usize), String> {
 
 // ── Plugins and renderers ──
 
-/// The package as a scan of its kind's folder holding only it loads it, or
-/// why it doesn't load.
 fn scan_package(scratch: &Scratch, file: &Path, slot: &str) -> Result<Loaded, String> {
     let peek = package::peek(file)?;
     let kind = peek.manifest.kind();
@@ -266,7 +238,6 @@ fn scan_package(scratch: &Scratch, file: &Path, slot: &str) -> Result<Loaded, St
     let cache = scratch.join(&format!("{slot}/cache"));
     rox_package::fresh::dir(&folder).map_err(|e| e.to_string())?;
 
-    // The name rox's own install gives it.
     let copy = folder.join(format!("{}.{}", peek.manifest.id, kind.ext()));
     rox_package::fresh::copy(file, &copy).map_err(|e| e.to_string())?;
 
@@ -282,11 +253,6 @@ fn scan_package(scratch: &Scratch, file: &Path, slot: &str) -> Result<Loaded, St
     }
 }
 
-/// What a renderer, or a plugin that asks for a tier (ADR 39), runs as on a
-/// system that holds the whole sandbox: its manifest's asks and nothing of
-/// the machine running the check. An interpreter outside a user's system
-/// folders is an ask only their own rox can see. None for a plugin that
-/// asks for neither.
 fn declared_tier(loaded: &Loaded) -> Option<Tier> {
     let caps = &loaded.manifest.as_ref()?.capabilities;
     let full = Support::Sandbox {
@@ -302,8 +268,6 @@ fn declared_tier(loaded: &Loaded) -> Option<Tier> {
     Some(Tier::of(unconfined, &access, &full, Vec::new))
 }
 
-/// The card's programs are worded as on a computer that has none of them,
-/// so the report doesn't depend on what the check's machine has installed.
 fn as_reviewed(mut loaded: Loaded) -> Loaded {
     for (_, found) in &mut loaded.programs {
         *found = false;
@@ -320,8 +284,6 @@ fn check_package(scratch: &Scratch, file: &Path, since: Option<&Path>) -> Result
         .ok_or("the package has no manifest")?;
     let tier = declared_tier(&loaded);
 
-    // An older file words the card as the update a user who approved it
-    // would see.
     let record = match since {
         Some(older) => {
             let was = as_reviewed(
@@ -367,8 +329,7 @@ fn check_package(scratch: &Scratch, file: &Path, since: Option<&Path>) -> Result
     let folders: Vec<&str> = access
         .map(|access| access.folders().into_iter().map(|f| f.key()).collect())
         .unwrap_or_default();
-    // The computers a plugin's host list reaches, as written, for the
-    // catalogue's review to read without the card's words.
+
     let hosts: Option<Vec<String>> = access.and_then(|access| access.hosts.clone());
     let picked: Vec<String> = access.map(|access| access.picked()).unwrap_or_default();
 
@@ -412,8 +373,6 @@ fn check_package(scratch: &Scratch, file: &Path, since: Option<&Path>) -> Result
         "update": record.is_some(),
     });
 
-    // Only a host list has hosts: a catalogue reads their absence as no
-    // list, whether the plugin reaches any host or none.
     if let Some(hosts) = hosts {
         report["hosts"] = json!(hosts);
     }
@@ -430,7 +389,6 @@ fn entry_json(entry: &rox_plugins::manifest::Entry) -> Value {
     }
 }
 
-/// The card's grants by a name that doesn't change with the language.
 fn grant_key(grant: Grant) -> &'static str {
     match grant {
         Grant::MusicSignals => "music-signals",
@@ -447,8 +405,6 @@ fn grant_key(grant: Grant) -> &'static str {
     }
 }
 
-/// Each picture a reader would show, read from the unpacked copy under the
-/// preview rules, and why any other was left out.
 fn plugin_previews(loaded: &Loaded, declared: &[Preview]) -> (Vec<Value>, Vec<String>) {
     pictures(declared, |preview| preview::read_file(&loaded.dir, preview))
 }
@@ -485,8 +441,6 @@ fn pictures(
     (out, skipped)
 }
 
-/// The pictures that passed, by their own names, into a folder made for
-/// them. The bytes are read again the way the report read them.
 fn write_previews(
     file: &Path,
     ext: &str,
@@ -499,8 +453,6 @@ fn write_previews(
     }
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
 
-    // A plugin's or a renderer's pictures are read from the copy its scan
-    // unpacked.
     let unpacked = match Kind::of_ext(ext) {
         Some(_) => Some(scan_package(scratch, file, "previews")?.dir),
         None => None,
@@ -536,9 +488,6 @@ fn check_workspace(scratch: &Scratch, file: &Path) -> Result<Value, String> {
     let dir = scratch.join("workspaces");
     let bundle = crate::workspaces::import_file_in(&dir, file)?;
 
-    // The import renames one whose name a shipped look has, and keeps only
-    // the pictures that pass, so the name and the pictures are read from the
-    // file as the Catalog and the apply confirm read them.
     let card = roxw::read_bundle(file)?;
     let pictures = pictures(&card.meta.previews, |preview| {
         roxw::read_preview(file, preview)
@@ -567,8 +516,6 @@ fn check_object(scratch: &Scratch, file: &Path) -> Result<Value, String> {
     let dir = scratch.join("objects");
     crate::objects::install_in(&dir, file)?;
 
-    // Placing one reads every file in its table against its hash. A file
-    // that fails there would fail every place, so it's refused here.
     let bundle = roxo::read_bundle(file)?;
     for asset in &bundle.assets {
         roxo::read_asset(file, asset)?;
@@ -608,7 +555,6 @@ fn shaders_json(shaders: &[crate::workspaces::PendingShader]) -> Vec<Value> {
         .collect()
 }
 
-/// A shader by the fingerprint rox approves it under.
 fn shader_json(label: &str, source: &str) -> Value {
     json!({
         "label": label,
@@ -693,8 +639,6 @@ fn rows_text(section: &Section, out: &mut Vec<String>) {
     }
 }
 
-/// The card's words in the order every host draws them, one block per part.
-/// A picture is named by its file and caption, where the card shows it.
 fn model_text(model: &Model, previews: &[Value]) -> String {
     let mut blocks: Vec<Vec<String>> = Vec::new();
 
@@ -771,11 +715,6 @@ fn model_text(model: &Model, previews: &[Value]) -> String {
 
 // ── A built catalog ──
 
-/// Every rule the client holds a catalog to, on the files under `site/v1/`:
-/// the index and each record through the client's parser with nothing
-/// dropped, each record's newest version matching the index, and each file
-/// and picture present at the size and hash the index states, under the
-/// client's caps.
 fn check_catalog(site: &Path) -> Value {
     let root = site.join("v1");
     let mut problems: Vec<String> = Vec::new();
@@ -788,7 +727,6 @@ fn check_catalog(site: &Path) -> Value {
     };
     problems.extend(index.dropped.iter().map(|why| format!("index: {why}")));
 
-    // Any version this or a later rox reads.
     let newest = format!("{}.0.0", u64::MAX);
 
     for summary in &index.packages {
@@ -884,8 +822,6 @@ fn check_published(root: &Path, file: &str, bytes: u64, sha256: &str) -> Result<
     Ok(())
 }
 
-/// A preview the client fetches: under its cap, and a picture rox decodes,
-/// named for the format a static host serves it as.
 fn check_picture(root: &Path, path: &str) -> Result<(), String> {
     let bytes = std::fs::read(root.join(path)).map_err(|e| format!("{path}: {e}"))?;
     if bytes.len() as u64 > wire::PREVIEW_MAX {
@@ -916,8 +852,6 @@ mod tests {
         std::fs::write(path, bytes).unwrap();
     }
 
-    /// A renderer folder named for its id, with a native entry for whatever
-    /// runs the test so nothing has to be on PATH, packed by rox's packer.
     fn renderer(scratch: &Scratch, id: &str, version: &str, renderer: Value) -> PathBuf {
         let folder = scratch.join(&format!("src/{version}/{id}"));
         let manifest = json!({
@@ -987,7 +921,6 @@ mod tests {
         assert_eq!(report["folders"], json!(["music"]));
         assert_eq!(report["sha256"].as_str().unwrap().len(), 64);
 
-        // The text is the card's own words, in the card's order.
         let text = report["card_text"].as_str().unwrap();
         assert!(
             text.starts_with("Switch on \"Glow\"?\nRenderer\n"),
@@ -1048,7 +981,6 @@ mod tests {
     fn a_package_that_doesnt_load_is_refused() {
         let scratch = Scratch::new("test-refused");
 
-        // Packed by hand: rox's packer won't pack a folder that doesn't load.
         let manifest = json!({
             "id": "broken",
             "name": "Broken",
@@ -1068,7 +1000,6 @@ mod tests {
             "{report}"
         );
 
-        // A package under the other kind's names says how it ships.
         let renderer = renderer(&scratch, "glow", "1.0", json!({ "label": "Glow" }));
         let as_plugin = scratch.join("glow-1.0.roxp");
         std::fs::copy(&renderer, &as_plugin).unwrap();
@@ -1079,7 +1010,6 @@ mod tests {
             "This is a renderer. A renderer ships as a .roxr file with a renderer.json manifest."
         );
 
-        // Nor is a file that isn't a package at all, whatever it's named.
         let fake = scratch.join("fake.roxw");
         write(&fake, b"<html></html>");
         assert_eq!(check_file(&scratch, &fake, None, None)["ok"], json!(false));
@@ -1103,7 +1033,7 @@ mod tests {
         assert_eq!(report["ok"], json!(true), "{report}");
         assert_eq!(report["kind"], "workspace");
         assert_eq!(report["name"], "Plain");
-        // The text filter ran: the override character is gone.
+
         assert_eq!(report["author"], "someone");
 
         let object = ObjectBundle {
@@ -1160,7 +1090,6 @@ mod tests {
         let report = check_catalog(&site);
         assert_eq!(report["ok"], json!(true), "{report}");
 
-        // A published file that changed no longer matches the index.
         write(&published, b"something else");
         let report = check_catalog(&site);
         assert_eq!(report["ok"], json!(false));

@@ -1,12 +1,3 @@
-//! The composition of a workspace window: its panels as they sit in splits and
-//! tab groups, and the way to turn that layout into a canvas. One view,
-//! [`CompositionView`], shown in a window of its own off the Panels menu and
-//! as the Workspace settings page's Composition section, so the two can't
-//! drift.
-//!
-//! The convert itself is the workspace's, behind its confirm: this view only
-//! says what it does and asks for it.
-
 use std::sync::Arc;
 
 use gpui::{
@@ -33,7 +24,6 @@ const MIN: gpui::Size<Pixels> = gpui::Size {
 
 const TREE_ROW_GROUP: &str = "tree-row";
 
-/// The one Composition window, and the workspace it shows.
 struct OpenComposition {
     handle: WindowHandle<Root>,
     workspace: WeakEntity<Workspace>,
@@ -41,9 +31,6 @@ struct OpenComposition {
 
 impl Global for OpenComposition {}
 
-/// Opened from the workspace's own update, so the dock comes in as a handle
-/// rather than read off the workspace. A window already showing another
-/// workspace closes for this one.
 pub fn open(
     state: AppState,
     workspace: WeakEntity<Workspace>,
@@ -97,7 +84,6 @@ fn open_now(
 }
 
 struct CompositionWindow {
-    /// For the tint: the workspace's player.
     player: gpui::EntityId,
     view: Entity<CompositionView>,
     scroll: ScrollHandle,
@@ -165,11 +151,8 @@ impl Render for CompositionWindow {
     }
 }
 
-/// The tree and the convert row, for one workspace window.
 pub(crate) struct CompositionView {
-    /// Weak, so this never keeps a closed workspace alive.
     workspace: WeakEntity<Workspace>,
-    /// For the `Window` a lift rebuilds the dock in.
     workspace_window: AnyWindowHandle,
     _dock_changes: Vec<Subscription>,
 }
@@ -206,8 +189,6 @@ impl CompositionView {
         div().flex().flex_col().children(rows)
     }
 
-    /// What converting does, and the button, unless the window is already a
-    /// canvas or has nothing in it yet, which the row says instead.
     fn convert_row(&self, workspace: &Entity<Workspace>, cx: &mut Context<Self>) -> Div {
         let (canvas, empty) = {
             let ws = workspace.read(cx);
@@ -267,9 +248,6 @@ impl CompositionView {
             )
     }
 
-    /// Walks the live stack and tab entities, not the dock's `DockItem` tree,
-    /// which goes stale once tabs move. `dock` is the area the tree belongs
-    /// to: the window's, or a canvas grid's.
     fn tree_rows(
         &self,
         node: Arc<dyn PanelView>,
@@ -285,9 +263,7 @@ impl CompositionView {
                 let stack = stack.read(cx);
                 (stack.axis(), stack.panels().to_vec(), stack.seams())
             };
-            // The split's own seams over the app-wide toggle. A flip back to
-            // the app's value clears the override. An overriding split shows
-            // its button at rest.
+
             let effective = seams_override.unwrap_or_else(settings::seams);
             let seams_stack = stack.clone();
             let seams_button = icon_button(
@@ -338,8 +314,7 @@ impl CompositionView {
         }
         if let Ok(tabs) = view.downcast::<TabPanel>() {
             let children = tabs.read(cx).panels().to_vec();
-            // A group of one reads as its panel, and inherits the group's slot
-            // so its arrows move the group.
+
             if let [only] = children.as_slice() {
                 self.panel_rows(only.clone(), depth, slot, rows, cx);
                 return;
@@ -375,8 +350,7 @@ impl CompositionView {
         let children = crate::composite::hosted_children(&panel, cx);
         let grids = crate::composite::hosted_docks(&panel, cx);
         rows.push(self.panel_row(rows.len(), panel, depth, slot, cx));
-        // A canvas's grids are docks of their own, and their rows keep the
-        // move and lock controls, since they are real tab groups.
+
         for (name, grid) in grids.into_iter().flatten() {
             rows.push(chrome_row(
                 rows.len(),
@@ -390,7 +364,6 @@ impl CompositionView {
         if let Some(children) = children {
             for child in children {
                 match child {
-                    // A host can hold another host.
                     Some(child) => self.panel_rows(child, depth + 1, TreeSlot::Hosted, rows, cx),
                     None => rows.push(chrome_row(
                         rows.len(),
@@ -420,8 +393,6 @@ impl CompositionView {
         let locked = panel.locked(cx);
         let lock_panel = panel.clone();
         div()
-            // Named after its place in the tree: same-kind panels carry the
-            // same controls.
             .id(ElementId::NamedInteger("tree-row".into(), ix as u64))
             .flex()
             .flex_row()
@@ -450,7 +421,7 @@ impl CompositionView {
                                 cx.notify();
                             }),
                         );
-                        // A closed lock shows at rest.
+
                         d.child(if locked { button } else { reveal(button) })
                     })
                     .child(reveal(icon_button(
@@ -484,8 +455,6 @@ impl CompositionView {
         )
     }
 
-    /// A tab leaves its group for a group of its own; a split's child moves
-    /// into the enclosing split. The root split's children stay put.
     fn lift_button(&self, slot: &TreeSlot, cx: &mut Context<Self>) -> AnyElement {
         match slot {
             TreeSlot::Stack {
@@ -535,8 +504,6 @@ impl CompositionView {
         }
     }
 
-    /// The ends render inert even though the move APIs ignore out-of-range
-    /// indices, so the tree shows where a row can go.
     fn move_button(
         &self,
         slot: &TreeSlot,
@@ -585,7 +552,6 @@ impl Render for CompositionView {
             .child(rox_i18n::t!("settings-workspace-composition-hint"));
         let body = div().flex().flex_col().gap(tokens::SPACE_XS);
 
-        // The convert row leads: a long tree would push it out of sight.
         match self.workspace.upgrade() {
             Some(workspace) => body
                 .child(self.convert_row(&workspace, cx))
@@ -600,8 +566,6 @@ impl Render for CompositionView {
     }
 }
 
-/// The closed lock skips this in `panel_row`: it shows state worth seeing at
-/// rest.
 fn reveal<E: Styled + InteractiveElement>(control: E) -> E {
     control
         .opacity(0.)
@@ -612,14 +576,11 @@ fn indent(depth: usize) -> Pixels {
     px(14. * depth as f32)
 }
 
-/// The dock root and hosted children aren't movable here; the composite orders
-/// its own.
 #[derive(Clone)]
 enum TreeSlot {
     Root,
     Stack {
         stack: Entity<StackPanel>,
-        /// The area the stack is in, which a lift hands the moved panel.
         dock: WeakEntity<DockArea>,
         ix: usize,
         len: usize,
@@ -639,8 +600,6 @@ fn chrome_row(
     controls: Option<AnyElement>,
 ) -> AnyElement {
     div()
-        // Named after its place in the tree, since every row carries the same
-        // arrows.
         .id(ElementId::NamedInteger("tree-row".into(), ix as u64))
         .flex()
         .flex_row()

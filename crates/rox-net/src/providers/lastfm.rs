@@ -1,8 +1,3 @@
-//! Last.fm (ws.audioscrobbler.com): the unsigned artist and track reads
-//! behind the biography, metadata and track info panels, with just an api
-//! key (the settings override or the build's own). Wiki HTML is stripped to
-//! plain paragraphs here.
-
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
@@ -13,25 +8,17 @@ use super::{ArtCandidate, ArtProvider, SessionCache, TrackQuery, agent, net_reas
 
 const API: &str = "https://ws.audioscrobbler.com/2.0/";
 
-/// The artist store's cache file format; missing fields default so old
-/// entries still load.
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ArtistInfo {
-    /// As Last.fm capitalizes it, not as the tag spelled it.
     pub name: String,
     pub url: String,
-    /// Plain paragraphs separated by blank lines.
     pub bio: String,
-    /// Byte ranges into `bio`. None on an old entry, which the store treats as
-    /// stale so links fill in without waiting out the TTL.
     pub links: Option<Vec<BioLink>>,
     pub listeners: u64,
     pub playcount: u64,
     pub tags: Vec<String>,
     pub similar: Vec<String>,
-    /// From a second call. None until it ran (an old entry refetches before
-    /// the TTL); an empty list is a settled answer.
     pub top_tracks: Option<Vec<TopTrack>>,
 }
 
@@ -52,32 +39,22 @@ pub struct TopTrack {
     pub url: String,
 }
 
-/// The track stats store's cache file format; missing fields default so old
-/// entries still load.
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TrackStats {
     pub name: String,
     pub url: String,
-    /// For the tag fallback when the tag names no album.
     pub album: String,
     pub listeners: u64,
     pub playcount: u64,
-    /// Many tracks have no tags of their own, so the store falls back to the
-    /// album's, then the artist's; `tags_scope` says which.
     pub tags: Vec<String>,
-    /// "track", "album", or "artist". Empty on an old entry, which reads as
-    /// the track's own.
     pub tags_scope: String,
-    /// Only when the lookup named a user.
     pub user_plays: Option<u64>,
     pub loved: bool,
 }
 
-/// Matches the length of a track's own tag list.
 const FALLBACK_TAGS: usize = 5;
 
-/// The settings override, else the build's key. Empty means unavailable.
 fn api_key() -> String {
     let key = Settings::load().accounts.lastfm.api_key;
     if key.is_empty() {
@@ -87,20 +64,17 @@ fn api_key() -> String {
     }
 }
 
-/// Ok(None) for an unknown name or no api key.
 pub fn artist_info(name: &str, lang: &str) -> Result<Option<ArtistInfo>, String> {
     let key = api_key();
     if key.is_empty() || name.trim().is_empty() {
         return Ok(None);
     }
-    // A status failure still carries a JSON error body.
+
     let request = agent()
         .get(API)
         .query("method", "artist.getinfo")
         .query("artist", name.trim())
         .query("autocorrect", "1")
-        // Serves English when the language has no text; the caller records
-        // which language came back.
         .query("lang", lang)
         .query("api_key", &key)
         .query("format", "json");
@@ -113,7 +87,6 @@ pub fn artist_info(name: &str, lang: &str) -> Result<Option<ArtistInfo>, String>
     };
     let body: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     if let Some(code) = body.get("error").and_then(|e| e.as_i64()) {
-        // 6: not found, a clean miss.
         if code == 6 {
             return Ok(None);
         }
@@ -146,7 +119,6 @@ pub fn artist_info(name: &str, lang: &str) -> Result<Option<ArtistInfo>, String>
     }))
 }
 
-/// Ok(None) for an unknown track or no api key.
 pub fn track_info(
     artist: &str,
     title: &str,
@@ -164,7 +136,7 @@ pub fn track_info(
         .query("autocorrect", "1")
         .query("api_key", &key)
         .query("format", "json");
-    // Naming the user adds their count and loved flag, still unsigned.
+
     if let Some(user) = username.map(str::trim).filter(|u| !u.is_empty()) {
         request = request.query("username", user);
     }
@@ -177,7 +149,6 @@ pub fn track_info(
     };
     let body: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     if let Some(code) = body.get("error").and_then(|e| e.as_i64()) {
-        // 6: not found, a clean miss.
         if code == 6 {
             return Ok(None);
         }
@@ -214,10 +185,6 @@ pub fn track_info(
     }))
 }
 
-/// The named account's own scrobbles of an artist, or of one track when
-/// `title` is given. Cached for the session, so a run of one artist's
-/// tracks asks once. Ok(None) for an unknown name, no api key, no user, or
-/// the biography's lookups switched off.
 pub fn user_plays(
     artist: &str,
     title: Option<&str>,
@@ -282,12 +249,9 @@ fn fetch_user_plays(
     parse_user_plays(&text)
 }
 
-/// `artist.getinfo` files the count under `stats`, `track.getinfo` on the
-/// track itself. Absent means Last.fm didn't take the username.
 fn parse_user_plays(text: &str) -> Result<Option<u64>, String> {
     let body: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     if let Some(code) = body.get("error").and_then(|e| e.as_i64()) {
-        // 6: not found, a clean miss.
         if code == 6 {
             return Ok(None);
         }
@@ -306,8 +270,6 @@ fn parse_user_plays(text: &str) -> Result<Option<u64>, String> {
     Ok(plays.map(|plays| count(Some(plays))))
 }
 
-/// The first tag fallback. Fails quietly to empty: a fallback that errors
-/// would fail a lookup that already succeeded.
 pub fn album_tags(artist: &str, album: &str) -> Vec<String> {
     let key = api_key();
     if key.is_empty() || artist.trim().is_empty() || album.trim().is_empty() {
@@ -333,7 +295,6 @@ pub fn album_tags(artist: &str, album: &str) -> Vec<String> {
     tags
 }
 
-/// The second tag fallback, same quiet failure.
 pub fn artist_tags(artist: &str) -> Vec<String> {
     let key = api_key();
     if key.is_empty() || artist.trim().is_empty() {
@@ -355,8 +316,6 @@ pub fn artist_tags(artist: &str) -> Vec<String> {
     tags
 }
 
-/// An unknown name is an empty list, not an error: the info lookup already
-/// settled whether the artist exists.
 pub fn top_tracks(name: &str, limit: usize) -> Result<Vec<TopTrack>, String> {
     let key = api_key();
     if key.is_empty() || name.trim().is_empty() || limit == 0 {
@@ -429,9 +388,6 @@ fn names(wrapper: Option<&serde_json::Value>, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Wiki HTML to plain paragraphs, inline links kept as ranges. Cuts at the
-/// "Read more on Last.fm" anchor, not the first link: bios have inline links
-/// whose text should stay.
 fn parse_wiki(html: &str) -> (String, Vec<BioLink>) {
     let cut = html
         .find(">Read more on Last.fm</a>")

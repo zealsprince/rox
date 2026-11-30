@@ -1,45 +1,22 @@
-//! The AppImage's menu entry. Packages register with the desktop when they
-//! install; an AppImage is one self-mounting file, so nothing tells the app
-//! menu it exists. This module writes the launcher entry, the logo and the
-//! document types into the user's XDG data folder and nowhere else, and
-//! removes the same three files.
-//!
-//! The entry names the .AppImage by absolute path, and people move that
-//! file, so [`heal`] compares the entry's `Exec=` against `$APPIMAGE` at each
-//! launch and rewrites it when they differ. It also refreshes the version
-//! after an in-place update.
-//!
-//! The offer is made once, on the welcome window, and the answer lives in
-//! the session file. Outside an AppImage everything here reports
-//! [`Status::Unavailable`], so callers need no platform checks.
-
 use std::path::{Path, PathBuf};
 
 use rox_core::install;
 use rox_core::settings::Settings;
 
-/// The shipped entry; only its `Exec=` and `Icon=` lines are rewritten.
 const TEMPLATE: &str = include_str!("../../assets/app/rox.desktop");
 
-/// The shared-mime-info types the entry's `MimeType=` names, installed as is.
 const MIME_TYPES: &str = include_str!("../../assets/app/com.zealsprince.rox.xml");
 
 const ENTRY_STEM: &str = install::APP_ID_RDNS;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
-    /// Not an AppImage, or no data folder to write into.
     Unavailable,
-    /// No entry and no answer yet: the welcome window asks.
     NotOffered,
-    /// Turned down; only the settings row offers it again.
     Declined,
-    /// The entry exists and names this executable.
     Integrated { exec: PathBuf },
 }
 
-/// Resolved once per call and handed down, so tests can point both paths
-/// at a temp dir.
 struct Layout {
     data_home: PathBuf,
     appimage: PathBuf,
@@ -54,7 +31,6 @@ impl Layout {
         self.applications().join(format!("{ENTRY_STEM}.desktop"))
     }
 
-    /// The scalable hicolor slot, which every icon theme falls back to.
     fn icon(&self) -> PathBuf {
         self.data_home
             .join("icons/hicolor/scalable/apps")
@@ -65,8 +41,6 @@ impl Layout {
         self.data_home.join("mime")
     }
 
-    /// shared-mime-info's source folder, which `update-mime-database`
-    /// compiles into the cache beside it.
     fn mime_types(&self) -> PathBuf {
         self.mime()
             .join("packages")
@@ -102,7 +76,6 @@ pub fn remove() -> Result<(), String> {
     remove_in(&layout)
 }
 
-/// Rewrite an entry whose path or version is stale. Called once at launch.
 pub fn heal() {
     let Some(layout) = layout() else {
         return;
@@ -131,7 +104,6 @@ fn status_in(layout: &Layout, declined: bool) -> Status {
 }
 
 fn install_in(layout: &Layout) -> Result<(), String> {
-    // Icon first, so the entry never shows a blank tile between the writes.
     let icon = rox_design::assets::Assets::get("app/rox-music.svg")
         .ok_or_else(|| "the logo is missing from the build".to_string())?;
     write_atomic(&layout.icon(), &icon.data)?;
@@ -151,7 +123,6 @@ fn remove_in(layout: &Layout) -> Result<(), String> {
     Ok(())
 }
 
-/// `Some(previous)` when the entry was rewritten.
 fn heal_in(layout: &Layout) -> Result<Option<String>, String> {
     let Ok(text) = std::fs::read_to_string(layout.entry()) else {
         return Ok(None);
@@ -176,7 +147,6 @@ fn heal_in(layout: &Layout) -> Result<Option<String>, String> {
     Ok(Some(was))
 }
 
-/// `TryExec=` makes a menu hide the entry while the file is gone.
 fn entry_text(appimage: &Path) -> String {
     let exec = exec_arg(appimage);
     let mut out = String::new();
@@ -191,8 +161,6 @@ fn entry_text(appimage: &Path) -> String {
             out.push('\n');
         }
 
-        // `Type=` only appears in the main group, so the extras never land in the
-        // action group.
         if line == "Type=Application" {
             out.push_str(&format!("TryExec={}\n", appimage.display()));
             out.push_str(concat!(
@@ -206,8 +174,8 @@ fn entry_text(appimage: &Path) -> String {
     out
 }
 
-/// The desktop entry spec reserves backslash, double quote, dollar and
-/// backtick inside a quoted argument, and `%` everywhere as a field code.
+/// The desktop entry spec reserves backslash, double quote, dollar and backtick inside a
+/// quoted argument, and `%` everywhere as a field code.
 fn exec_arg(path: &Path) -> String {
     let mut out = String::from("\"");
 
@@ -226,8 +194,6 @@ fn exec_arg(path: &Path) -> String {
     out
 }
 
-/// [`exec_arg`] run backwards. An unquoted hand-edited line reads up to its
-/// first space.
 fn installed_exec(text: &str) -> Option<PathBuf> {
     let value = text.lines().find_map(|line| line.strip_prefix("Exec="))?;
 
@@ -254,7 +220,6 @@ fn installed_version(text: &str) -> Option<&str> {
         .find_map(|line| line.strip_prefix("X-AppImage-Version="))
 }
 
-/// Temp file and rename, so the menu never reads a half-written entry.
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let dir = path
         .parent()
@@ -280,8 +245,6 @@ fn remove_if_present(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Rebuild the handler cache "Open With" reads and the type cache that maps
-/// a file to its type. Best effort, both of them.
 fn refresh_databases(layout: &Layout) {
     use std::process::{Command, Stdio};
 
@@ -302,7 +265,6 @@ fn refresh_databases(layout: &Layout) {
 mod tests {
     use super::*;
 
-    /// The AppImage path carries a space on purpose.
     fn scratch(name: &str) -> Layout {
         let root =
             std::env::temp_dir().join(format!("rox-desktop-test-{}-{name}", std::process::id()));
@@ -370,7 +332,7 @@ mod tests {
             exec: layout.appimage.clone(),
         };
         assert_eq!(status_in(&layout, false), integrated);
-        // An entry on disk outranks the declined flag.
+
         assert_eq!(status_in(&layout, true), integrated);
 
         cleanup(&layout);
@@ -445,7 +407,6 @@ mod tests {
             );
         }
 
-        // The entry claims the same types and the link scheme.
         let entry = std::fs::read_to_string(layout.entry()).unwrap();
         let claimed = entry
             .lines()

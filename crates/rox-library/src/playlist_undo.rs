@@ -1,15 +1,5 @@
-//! Undo for playlist edits: what each edit changed in the member rows and
-//! names, and how to take it back. A step holds only the rows an edit
-//! touched, never a copy of the whole list.
-//!
-//! Rows come back whole, member ids included, so a step never holds an id
-//! that a re-add renumbered. A step applies only to the rows it expects: an
-//! edit made outside the stack (a heart toggle, a sync, a deleted playlist)
-//! leaves it stale, and [`apply`] refuses it and changes nothing.
-
 use rusqlite::{Connection, OptionalExtension, Transaction};
 
-/// A member row whole, as an undo puts it back.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemberRow {
     pub id: i64,
@@ -23,7 +13,6 @@ pub struct MemberRow {
     pub source: String,
 }
 
-/// Where a member stands: its playlist and position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Placement {
     pub member: i64,
@@ -33,16 +22,10 @@ pub struct Placement {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
-    /// Put these rows back exactly. Refused when an id is taken.
     Insert(Vec<MemberRow>),
-    /// Refused when a member is gone.
     Delete(Vec<i64>),
-    /// Refused when a member is gone.
     Place(Vec<Placement>),
-    Rename {
-        playlist_id: i64,
-        name: String,
-    },
+    Rename { playlist_id: i64, name: String },
 }
 
 impl Change {
@@ -56,7 +39,6 @@ impl Change {
     }
 }
 
-/// One undo step: changes applied in order.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Step {
     changes: Vec<Change>,
@@ -71,15 +53,11 @@ impl Step {
         self.changes.is_empty()
     }
 
-    /// One step that applies `self`, then `older`.
     pub fn then(mut self, older: Step) -> Step {
         self.changes.extend(older.changes);
         self
     }
 
-    /// Whether the step names `playlist_id`, for dropping a deleted
-    /// playlist's steps. A Delete names rows, not playlists, and goes stale
-    /// on its own.
     pub fn touches(&self, playlist_id: i64) -> bool {
         self.changes
             .iter()
@@ -87,7 +65,6 @@ impl Step {
     }
 }
 
-/// The rows of `members` that exist, in the order asked.
 pub fn rows(conn: &Connection, members: &[i64]) -> rusqlite::Result<Vec<MemberRow>> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, playlist_id, track_id, position, title, artist, album, path, source
@@ -115,7 +92,6 @@ pub fn rows(conn: &Connection, members: &[i64]) -> rusqlite::Result<Vec<MemberRo
     Ok(found)
 }
 
-/// Where every member of `playlist_id` stands.
 pub fn placements(conn: &Connection, playlist_id: i64) -> rusqlite::Result<Vec<Placement>> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, position FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY position, id",
@@ -139,9 +115,6 @@ pub fn name(conn: &Connection, playlist_id: i64) -> rusqlite::Result<Option<Stri
     .optional()
 }
 
-/// Applies `step` in one transaction and returns the step that takes it
-/// back, or None with nothing changed when the rows aren't the ones it was
-/// made against.
 pub fn apply(conn: &mut Connection, step: &Step, now: i64) -> rusqlite::Result<Option<Step>> {
     let tx = conn.transaction()?;
     let mut undo = Vec::with_capacity(step.changes.len());
@@ -149,7 +122,6 @@ pub fn apply(conn: &mut Connection, step: &Step, now: i64) -> rusqlite::Result<O
 
     for change in &step.changes {
         let Some(back) = apply_change(&tx, change)? else {
-            // Dropping the transaction rolls back whatever already ran.
             return Ok(None);
         };
 
@@ -333,7 +305,6 @@ mod tests {
         (conn, ids)
     }
 
-    /// Member ids and titles in play order: what the panel shows.
     fn listed(conn: &Connection, playlist: i64) -> Vec<(i64, String)> {
         playlists::tracks(conn, playlist)
             .unwrap()
@@ -342,7 +313,6 @@ mod tests {
             .collect()
     }
 
-    /// Undo, then redo, checking the list before and after each.
     fn round_trip(conn: &mut Connection, playlist: i64, undo: Step, before: &[(i64, String)]) {
         let after = listed(conn, playlist);
 
@@ -376,7 +346,6 @@ mod tests {
         let list = playlists::create(&conn, "Mix", 0).unwrap();
         let members = playlists::add(&mut conn, list, &tracks[..2], 0).unwrap();
 
-        // Dropped in before the second member.
         let before = listed(&conn, list);
         let placed = placements(&conn, list).unwrap();
         let added = playlists::add(&mut conn, list, &tracks[2..], 0).unwrap();
@@ -384,7 +353,6 @@ mod tests {
         let undo = Step::new(vec![Change::Delete(added), Change::Place(placed)]);
         round_trip(&mut conn, list, undo, &before);
 
-        // A drag of the first member to the end.
         let before = listed(&conn, list);
         let undo = Step::new(vec![Change::Place(placements(&conn, list).unwrap())]);
         playlists::place_members(&mut conn, list, &members[..1], None, 0).unwrap();
@@ -414,7 +382,6 @@ mod tests {
         let list = playlists::create(&conn, "Mix", 0).unwrap();
         let members = playlists::add(&mut conn, list, &tracks, 0).unwrap();
 
-        // The undo of an add, but something else already took one member.
         let undo = Step::new(vec![
             Change::Delete(vec![members[0]]),
             Change::Delete(vec![members[3]]),
@@ -425,7 +392,6 @@ mod tests {
         assert_eq!(apply(&mut conn, &undo, 1).unwrap(), None);
         assert_eq!(listed(&conn, list), before, "the first delete rolled back");
 
-        // A removal's undo whose member id was handed out again since.
         let gone = rows(&conn, &[members[2]]).unwrap();
         playlists::remove_members(&mut conn, &[members[2]], 0).unwrap();
         conn.execute(

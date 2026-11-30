@@ -1,9 +1,3 @@
-//! `.roxp` and `.roxr` packages against the examples rox publishes: a package
-//! hashes like the folder it came from, unpacks into the cache under that
-//! hash, runs from the copy, and is refused under the other kind's names. The tests that pack through `package::pack` or start a
-//! plugin are skipped with a note when no interpreter resolves, like the
-//! tones tests.
-
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -54,9 +48,6 @@ impl Scratch {
         self.0.join("plugin-cache")
     }
 
-    /// The example's files under the names they'd have in its package, plus
-    /// `extra` written beside it, packed straight through rox-package so no
-    /// interpreter has to resolve.
     fn pack(&self, example: &str, archive: &str, extra: &[(&str, &str)]) -> PathBuf {
         let mut files = files_of(&examples().join(example), "");
         for (name, text) in extra {
@@ -170,8 +161,6 @@ fn unpack_reuses_a_copy_that_still_matches() {
     let peek = package::peek(&archive).unwrap();
     assert_eq!(copy, scratch.cache().join("tones").join(&peek.hash[..16]));
 
-    // A modified time isn't part of the hash, so it marks the files as the
-    // ones the first unpack wrote.
     let marked = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
     let file = std::fs::File::options()
         .write(true)
@@ -295,7 +284,6 @@ fn the_scan_lists_a_package_and_a_folder_shadows_it() {
     assert!(found[0].manifest.is_some(), "{:?}", found[0].error);
     assert!(scratch.cache().join("tones").is_dir());
 
-    // An author's working copy beside the release they installed.
     for (rel, source) in files_of(&examples().join("tones"), "") {
         let target = scratch.plugins().join("tones").join(rel);
         std::fs::create_dir_all(target.parent().unwrap()).unwrap();
@@ -345,8 +333,6 @@ fn two_packages_with_one_id_fail_the_second() {
     assert_eq!(copies.len(), 1, "only the first one unpacks");
 }
 
-/// An example's files packed straight through rox-package as `archive` in
-/// `dir`, with any file named in `renamed` stored under its new name.
 fn packed_as(source: &Path, dir: &Path, archive: &str, renamed: &[(&str, &str)]) -> PathBuf {
     let files: Vec<(String, PathBuf)> = files_of(source, "")
         .into_iter()
@@ -505,8 +491,6 @@ fn a_folder_under_the_other_kinds_names_says_where_it_goes() {
         }
     };
 
-    // In the plugins folder as it ships, and as a plugin's manifest would
-    // name it. Then a plugin among the renderers.
     copy(
         &renderers().join("bars"),
         scratch.plugins().join("bars"),
@@ -563,8 +547,6 @@ fn a_renderer_in_the_plugins_folder_moves_with_its_manifest_renamed() {
     let scratch = Scratch::new("relocate");
     let bars = renderers().join("bars");
 
-    // As an older rox installed them: a folder and a package, each with a
-    // plugin.json declaring a renderer. A plugin beside them stays.
     for (rel, from) in files_of(&bars, "") {
         let rel = if rel == "renderer.json" {
             "plugin.json".to_string()
@@ -601,8 +583,6 @@ fn a_renderer_in_the_plugins_folder_moves_with_its_manifest_renamed() {
     assert!(tones.exists(), "a plugin stays where it is");
     assert!(scratch.renderers().join("bars/renderer.json").is_file());
 
-    // The name is hashed with the bytes, so neither keeps its old hash, and
-    // an approval of the old one doesn't carry.
     let found = scratch.scan();
     let by_id = |id: &str| found.iter().find(|l| l.id == id).unwrap();
     for (id, old) in [("bars", &old_folder_hash), ("plasma", &old_package_hash)] {
@@ -617,7 +597,6 @@ fn a_renderer_in_the_plugins_folder_moves_with_its_manifest_renamed() {
         hash::folder_hash(&renderers().join("plasma")).unwrap()
     );
 
-    // A second start finds nothing left to move.
     assert!(
         relocate::renderers(&scratch.plugins(), &scratch.renderers(), &scratch.cache()).is_empty()
     );

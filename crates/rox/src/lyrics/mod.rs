@@ -1,6 +1,3 @@
-//! Lyrics windows: the sheet editor and the online matcher, plus the save
-//! signal both ring.
-
 pub mod edit;
 pub mod matcher;
 
@@ -9,8 +6,6 @@ use gpui::{App, Global, WeakEntity};
 use rox_library::lyrics::Subject;
 use rox_panels::lyrics::LyricsPanel;
 
-/// Every live lyrics panel. Lyrics aren't in the projection, so this
-/// registry is the only way a save reaches the panels.
 #[derive(Default)]
 struct Watchers(Vec<WeakEntity<LyricsPanel>>);
 
@@ -33,8 +28,6 @@ pub fn saved(subject: &Subject, cx: &mut App) {
     poke(cx, |panel, cx| panel.reload(subject, cx));
 }
 
-/// Show the editor's unsaved draft for `subject` in every panel, or drop it
-/// with None.
 pub fn preview(subject: &Subject, text: Option<&str>, cx: &mut App) {
     poke(cx, |panel, cx| panel.set_preview(subject, text, cx));
 }
@@ -47,7 +40,7 @@ fn poke(cx: &mut App, mut f: impl FnMut(&mut LyricsPanel, &mut gpui::Context<Lyr
             alive.push(panel);
         }
     }
-    // A panel that registered while the pokes ran keeps its spot.
+
     let watchers = cx.default_global::<Watchers>();
     alive.append(&mut watchers.0);
     watchers.0 = alive;

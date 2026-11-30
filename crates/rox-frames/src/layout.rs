@@ -1,31 +1,25 @@
-//! The mapping's byte layout, and the one place its sizes are computed.
-//! Every offset rox uses inside the mapping comes from a [`Spec`], which
-//! is built from the size rox asked for and nothing the renderer wrote.
+//! Every offset rox uses comes from a [`Spec`], built from the size rox asked for and nothing the renderer wrote.
 
 use std::ptr;
 
 use crate::Error;
 
-/// The header's first four bytes.
 pub const MAGIC: [u8; 4] = *b"RXF1";
-/// The layout version in the header.
+
 pub const VERSION: u32 = 1;
-/// The header's size. The first slot starts here.
+
 pub const HEADER_BYTES: usize = 4096;
-/// How many slots follow the header.
+
 pub const SLOTS: u32 = 2;
-/// A slot's size is rounded up to this. It's the layout's page, fixed on
-/// every platform, not the OS page size.
+/// The layout's page, fixed on every platform, not the OS page size.
 pub const PAGE: u64 = 4096;
-/// Bytes per pixel: RGBA8.
+
 pub const PIXEL: u32 = 4;
 
-/// The narrowest and widest a target draws.
 pub const WIDTH: std::ops::RangeInclusive<u32> = 16..=3840;
-/// The shortest and tallest a target draws.
+
 pub const HEIGHT: std::ops::RangeInclusive<u32> = 16..=2160;
 
-/// Header field offsets.
 pub mod header {
     pub const MAGIC: usize = 0;
     pub const VERSION: usize = 4;
@@ -36,7 +30,6 @@ pub mod header {
     pub const SLOT_BYTES: usize = 24;
 }
 
-/// Field offsets inside a slot.
 pub mod slot {
     pub const SEQ: usize = 0;
     pub const STAMP_NS: usize = 8;
@@ -45,7 +38,6 @@ pub mod slot {
     pub const PIXELS: usize = 64;
 }
 
-/// The size of one session's mapping, and every size derived from it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Spec {
     width: u32,
@@ -58,8 +50,6 @@ pub struct Spec {
 }
 
 impl Spec {
-    /// A spec for a target of this size, clamped to [`WIDTH`] by
-    /// [`HEIGHT`].
     pub fn new(width: u32, height: u32) -> Result<Spec, Error> {
         Spec::exact(
             width.clamp(*WIDTH.start(), *WIDTH.end()),
@@ -67,7 +57,6 @@ impl Spec {
         )
     }
 
-    /// The same arithmetic with no clamp, so overflow stays testable.
     pub(crate) fn exact(width: u32, height: u32) -> Result<Spec, Error> {
         let stride = width.checked_mul(PIXEL).ok_or(Error::Overflow)?;
         let pixels = u64::from(stride)
@@ -101,48 +90,38 @@ impl Spec {
         })
     }
 
-    /// Pixels across.
     pub fn width(&self) -> u32 {
         self.width
     }
 
-    /// Pixels down.
     pub fn height(&self) -> u32 {
         self.height
     }
 
-    /// Bytes per row, `width * 4`.
     pub fn stride(&self) -> u32 {
         self.stride
     }
 
-    /// Bytes in one frame, `stride * height`.
     pub fn pixel_bytes(&self) -> usize {
         self.pixel_bytes
     }
 
-    /// Bytes in one slot, its header included, rounded up to [`PAGE`].
     pub fn slot_bytes(&self) -> usize {
         self.slot_bytes
     }
 
-    /// Bytes in the whole mapping.
     pub fn bytes(&self) -> usize {
         self.bytes
     }
 
-    /// Where a slot starts in the mapping, or None past the last one.
     pub fn slot_offset(&self, slot: u32) -> Option<usize> {
         self.slot_at.get(usize::try_from(slot).ok()?).copied()
     }
 }
 
-/// Fills in the header of a fresh mapping.
-///
 /// # Safety
 ///
-/// `base` points at [`HEADER_BYTES`] writable bytes, page-aligned, that no
-/// other process can reach yet.
+/// `base` points at [`HEADER_BYTES`] writable, page-aligned bytes no other process can reach yet.
 pub(crate) unsafe fn write_header(base: *mut u8, spec: &Spec) {
     // SAFETY: every offset is inside the header page and aligned to its
     // field's size, by the caller's contract and the constants above.
@@ -157,17 +136,13 @@ pub(crate) unsafe fn write_header(base: *mut u8, spec: &Spec) {
     }
 }
 
-/// Whether a mapping's header describes exactly this spec.
-///
 /// # Safety
 ///
-/// `base` points at a live mapping of at least [`HEADER_BYTES`], page
-/// aligned.
+/// `base` points at a live mapping of at least [`HEADER_BYTES`], page aligned.
 #[cfg(any(test, feature = "writer"))]
 pub(crate) unsafe fn header_matches(base: *const u8, spec: &Spec) -> bool {
-    // SAFETY: as `write_header`. Another process may write the header as
-    // this reads it, so the reads are volatile and the worst a race does
-    // is a wrong answer here.
+    // SAFETY: as `write_header`. Another process may write the header as this reads it,
+    // so the reads are volatile and the worst a race does is a wrong answer here.
     unsafe {
         let magic = ptr::read_volatile(base.add(header::MAGIC).cast::<[u8; 4]>());
 
@@ -181,9 +156,8 @@ pub(crate) unsafe fn header_matches(base: *const u8, spec: &Spec) -> bool {
     }
 }
 
-// The mapping is shared with another process, so these go through raw
-// pointers and volatile access. A `&u32` into it would tell the compiler
-// the value can't change, and the renderer changes it whenever it likes.
+// Shared with another process, so raw pointers and volatile access: a `&u32` into it
+// would tell the compiler the value can't change.
 
 /// # Safety
 ///
@@ -223,19 +197,14 @@ mod tests {
 
     #[test]
     fn a_size_that_overflows_is_an_error() {
-        // The stride is a u32 in the header, so a width past a quarter of
-        // u32 overflows there first.
         assert!(matches!(Spec::exact(u32::MAX, 16), Err(Error::Overflow)));
         assert!(matches!(Spec::exact(1 << 30, 16), Err(Error::Overflow)));
 
-        // A stride that fits and a frame that fits a u64, with two slots of
-        // it that don't.
         assert!(matches!(
             Spec::exact((1 << 30) - 1, u32::MAX),
             Err(Error::Overflow)
         ));
 
-        // Fits a u64 and passes the 4 GiB a 32-bit build can address.
         let past_32_bits = Spec::exact(65536, 65536);
         assert_eq!(past_32_bits.is_err(), usize::BITS < 64);
     }

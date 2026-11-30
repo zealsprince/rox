@@ -1,32 +1,5 @@
-//! The self-updater, the download half of the update story
-//! ([`updates`](crate::startup::updates) is the check half). It resolves this
-//! platform's artifact, verifies it against the release's SHA256SUMS.txt,
-//! stages it beside the running build, and swaps it in: rename-over on Linux,
-//! rename-aside on Windows where a running exe can't be replaced, a bundle
-//! swap on macOS. The running process keeps its old build until a restart.
-//!
-//! ## What can update
-//!
-//! Only an install that owns its folder: the write probe in [`can_update`]
-//! is the gate, so a distro package, a nix store path, or any other
-//! read-only home stays notify-only, as does a platform the release workflow
-//! doesn't build for.
-//!
-//! ## The AppImage
-//!
-//! `current_exe()` is the read-only squashfs mount, so the target is the
-//! file `$APPIMAGE` names, never the mount. The restart can't go through
-//! gpui's, which would re-run the replaced mount; [`relaunch`] waits for
-//! this pid and execs the .AppImage instead.
-//!
-//! ## Why a failed download can't hurt
-//!
-//! Everything before the swap happens in rox's own data dir, never the shared
-//! temp dir, where another local user could make the folder first and swap
-//! the archive after its checksum passes. The swap only runs after the
-//! checksum matches. The only writes in the install folder are renames, and
-//! the Windows dance rolls back if its second rename fails.
-//! [`clean_leftovers`] sweeps the remains at the next launch.
+//! Everything before the swap stays in rox's data dir, never the shared temp dir, where
+//! another local user could swap the archive after its checksum passes.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -37,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 use crate::startup::updates::{self, Release};
 
-/// Matches release.yml's matrix. None leaves the check notify-only.
+/// Matches release.yml's matrix.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const PLATFORM: Option<&str> = Some("linux-x86_64.tar.gz");
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -55,7 +28,6 @@ fn platform() -> Option<&'static str> {
     platform_for(rox_core::install::appimage())
 }
 
-/// Takes the AppImage answer as an argument so tests can hand one in.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn platform_for(appimage: Option<&Path>) -> Option<&'static str> {
     if appimage.is_some() {
@@ -76,29 +48,20 @@ fn work_dir() -> PathBuf {
     work_dir_in(&rox_core::settings::data_dir())
 }
 
-/// Only the download lands here. Each build is staged beside its install
-/// target, so no rename ever crosses from this folder to the install.
 fn work_dir_in(data_dir: &Path) -> PathBuf {
     data_dir.join("update")
 }
 
-/// Where 1.x staged its download.
 fn legacy_work_dir(temp_dir: &Path) -> PathBuf {
     temp_dir.join("rox-update")
 }
 
-/// One global slot: at most one download per run.
 #[derive(Clone)]
 pub enum Status {
     Idle,
     Downloading(Arc<Progress>),
-    /// The new build is on disk; a restart runs it.
-    Applied {
-        version: String,
-    },
-    Failed {
-        error: String,
-    },
+    Applied { version: String },
+    Failed { error: String },
 }
 
 static STATE: Mutex<Status> = Mutex::new(Status::Idle);
@@ -107,8 +70,6 @@ pub fn status() -> Status {
     STATE.lock().unwrap().clone()
 }
 
-/// No cancel, unlike the model downloader's: an unwanted download costs
-/// nothing and quitting kills it anyway.
 #[derive(Default)]
 pub struct Progress {
     done: AtomicU64,
@@ -125,15 +86,12 @@ impl Progress {
     }
 }
 
-/// Probed once per run: the executable's location doesn't move mid-run.
 pub fn can_update() -> bool {
     static CAN: OnceLock<bool> = OnceLock::new();
     *CAN.get_or_init(|| platform().is_some() && install_writable())
 }
 
-/// Under an AppImage, gpui's restart would run the replaced mount and paste
-/// the path into bash unquoted, which breaks on a space. So spawn our own
-/// wait-then-exec and quit.
+/// gpui's restart would run the replaced AppImage mount and paste the path into bash unquoted.
 pub fn relaunch(cx: &mut gpui::App) {
     #[cfg(target_os = "linux")]
     {
@@ -149,8 +107,7 @@ pub fn relaunch(cx: &mut gpui::App) {
     cx.restart();
 }
 
-/// Both values arrive as positional arguments, so the shell never parses
-/// the path.
+/// Both values arrive as positional arguments, so the shell never parses the path.
 #[cfg(target_os = "linux")]
 fn spawn_relauncher(pid: u32, appimage: &Path) -> std::io::Result<()> {
     use std::os::unix::process::CommandExt as _;
@@ -162,7 +119,6 @@ fn spawn_relauncher(pid: u32, appimage: &Path) -> std::io::Result<()> {
         .arg("sh")
         .arg(pid.to_string())
         .arg(appimage)
-        // Its own group and no inherited stdio, so it outlives this process.
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -171,8 +127,6 @@ fn spawn_relauncher(pid: u32, appimage: &Path) -> std::io::Result<()> {
         .map(drop)
 }
 
-/// The claim happens on the caller's thread, so the UI sees Downloading
-/// at once.
 pub fn begin(release: &Release) -> Option<impl FnOnce() + Send + 'static + use<>> {
     let progress = Arc::new(Progress::default());
     {
@@ -199,8 +153,6 @@ pub fn begin(release: &Release) -> Option<impl FnOnce() + Send + 'static + use<>
     })
 }
 
-/// Sweep the work dir, the one 1.x left in the temp dir, and the `.old`/`.new`
-/// rename-aside remains. Called at launch.
 pub fn clean_leftovers() {
     remove_any(&work_dir());
     sweep_legacy(&legacy_work_dir(&std::env::temp_dir()));
@@ -217,7 +169,6 @@ pub fn clean_leftovers() {
 }
 
 fn download_and_apply(release: &Release, progress: &Progress) -> Result<String, String> {
-    // A release rebuilt from the settings cache has no asset list.
     let release = if release.assets.is_empty() {
         updates::fetch_latest()?
     } else {
@@ -263,8 +214,6 @@ fn fetch_verified(release: &Release, progress: &Progress) -> Result<PathBuf, Str
     Ok(archive)
 }
 
-/// Not `rox_net::providers::agent`: its ten-second total cap is fatal for
-/// a large download. Bound the connect and each read instead.
 fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
@@ -289,7 +238,6 @@ fn fetch_sums(url: &str) -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
-/// `sha256sum` writes `<hex>  <name>`, with `*` on the name in binary mode.
 fn expected_sum(manifest: &str, name: &str) -> Option<String> {
     manifest.lines().find_map(|line| {
         let mut tokens = line.split_whitespace();
@@ -300,8 +248,6 @@ fn expected_sum(manifest: &str, name: &str) -> Option<String> {
     })
 }
 
-/// Rename to `path` only once size and checksum match; the part file is
-/// removed on any failure.
 fn download(
     url: &str,
     bytes: u64,
@@ -314,7 +260,7 @@ fn download(
         .get(url)
         .call()
         .map_err(|e| rox_net::providers::net_reason(&e))?;
-    // A redirect to an error page shows up here as a wildly different size.
+
     if let Some(claimed) = response
         .header("Content-Length")
         .and_then(|v| v.parse::<u64>().ok())
@@ -384,10 +330,8 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// On macOS the whole bundle, since a build is the whole bundle.
 #[cfg(not(target_os = "macos"))]
 fn install_target() -> Result<PathBuf, String> {
-    // The .AppImage file, never its read-only mount.
     if let Some(appimage) = rox_core::install::appimage() {
         return Ok(appimage.to_path_buf());
     }
@@ -400,7 +344,6 @@ fn install_target() -> Result<PathBuf, String> {
     bundle_root().ok_or_else(|| "not running from an app bundle".into())
 }
 
-/// None for a bare binary, which stays notify-only.
 #[cfg(target_os = "macos")]
 fn bundle_root() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
@@ -409,14 +352,12 @@ fn bundle_root() -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// `rox.exe` to `rox.exe.new`: the suffix goes after the extension.
 fn sibling(target: &Path, suffix: &str) -> PathBuf {
     let name = target.file_name().unwrap_or_default().to_string_lossy();
     target.with_file_name(format!("{name}.{suffix}"))
 }
 
-/// A link goes as a link. On Linux the temp dir is shared, so a folder
-/// another user owns there is theirs and stays.
+/// The temp dir is shared on Linux: a folder another user owns there stays. A link goes as a link.
 fn sweep_legacy(path: &Path) {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return;
@@ -449,13 +390,11 @@ fn remove_any(path: &Path) {
     };
 }
 
-/// Probed with a real file: permission bits aren't reliable across platforms.
 #[cfg(not(target_os = "macos"))]
 fn install_writable() -> bool {
     rox_core::settings::portable_available()
 }
 
-/// The swap renames the bundle, so probe the folder holding it.
 #[cfg(target_os = "macos")]
 fn install_writable() -> bool {
     let Some(dir) = bundle_root().and_then(|app| app.parent().map(Path::to_path_buf)) else {
@@ -471,7 +410,6 @@ fn install_writable() -> bool {
     }
 }
 
-/// The bundle contains rox-mcp, so one swap covers both.
 #[cfg(target_os = "macos")]
 fn apply(archive: &Path) -> Result<(), String> {
     let target = install_target()?;
@@ -481,8 +419,6 @@ fn apply(archive: &Path) -> Result<(), String> {
     swap(&staged, &target)
 }
 
-/// The app and the rox-mcp proxy beside it. Both stage before anything
-/// moves, and the helper swaps first so a failure leaves the app untouched.
 #[cfg(not(target_os = "macos"))]
 fn apply(archive: &Path) -> Result<(), String> {
     let target = install_target()?;
@@ -503,7 +439,7 @@ fn apply(archive: &Path) -> Result<(), String> {
     if !stage(archive, &binary, &staged)? {
         return Err(format!("the archive holds no {binary}"));
     }
-    // Absent only in archives from before the proxy shipped.
+
     if stage(archive, &helper_name(), &helper_staged)? {
         swap(&helper_staged, &helper_target)?;
     }
@@ -520,8 +456,7 @@ fn apply_appimage(archive: &Path, target: &Path) -> Result<(), String> {
     std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))
         .map_err(|e| format!("{}: {e}", staged.display()))?;
 
-    // Synced before the rename, so a power cut can't leave the name on a file
-    // whose bytes never reached the disk.
+    // Synced before the rename, so a power cut can't leave the name on unwritten bytes.
     std::fs::File::open(&staged)
         .and_then(|file| file.sync_all())
         .map_err(|e| format!("{}: {e}", staged.display()))?;
@@ -529,13 +464,11 @@ fn apply_appimage(archive: &Path, target: &Path) -> Result<(), String> {
     swap(&staged, target)
 }
 
-/// Same shape the MCP settings page hands out.
 #[cfg(not(target_os = "macos"))]
 fn helper_name() -> String {
     format!("rox-mcp{}", std::env::consts::EXE_SUFFIX)
 }
 
-/// False when the archive doesn't contain it.
 #[cfg(target_os = "linux")]
 fn stage(archive: &Path, name: &str, staged: &Path) -> Result<bool, String> {
     use std::os::unix::fs::PermissionsExt;
@@ -576,7 +509,6 @@ fn stage(archive: &Path, name: &str, staged: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
-/// ditto keeps the code signature intact. Unmount whatever happened.
 #[cfg(target_os = "macos")]
 fn stage(archive: &Path, staged: &Path) -> Result<(), String> {
     use std::process::Command;
@@ -611,14 +543,12 @@ fn run_tool(command: &mut std::process::Command) -> Result<(), String> {
     }
 }
 
-/// The running process keeps its inode.
 #[cfg(target_os = "linux")]
 fn swap(staged: &Path, target: &Path) -> Result<(), String> {
     std::fs::rename(staged, target).map_err(|e| format!("{}: {e}", target.display()))
 }
 
-/// A running exe can't be replaced but can be renamed. If the second rename
-/// fails the first rolls back, so the install never loses its rox.exe.
+/// A running exe can't be replaced but can be renamed. A failed second rename rolls back.
 #[cfg(windows)]
 fn swap(staged: &Path, target: &Path) -> Result<(), String> {
     let old = sibling(target, "old");
@@ -628,12 +558,10 @@ fn swap(staged: &Path, target: &Path) -> Result<(), String> {
         let _ = std::fs::rename(&old, target);
         return Err(format!("{}: {e}", target.display()));
     }
-    // Windows won't delete the running exe; clean_leftovers gets it next launch.
+
     Ok(())
 }
 
-/// A directory can't rename over another, so the old bundle steps aside,
-/// and unlike Windows it can be deleted at once.
 #[cfg(target_os = "macos")]
 fn swap(staged: &Path, target: &Path) -> Result<(), String> {
     let old = sibling(target, "old");
@@ -734,7 +662,6 @@ mod tests {
         assert!(stream(&b"abc"[..], &part, 3, sum, &progress).is_ok());
         assert_eq!(progress.done.load(Ordering::Relaxed), 3);
 
-        // Compare against the resolved message: the locale comes from the OS.
         let short = stream(&b"ab"[..], &part, 3, sum, &progress).unwrap_err();
         assert_eq!(
             short,
@@ -742,7 +669,6 @@ mod tests {
             "{short}"
         );
 
-        // The digest is in the message, so check it's neither of the other two.
         let wrong = stream(&b"abd"[..], &part, 3, sum, &progress).unwrap_err();
         assert_ne!(wrong, short, "{wrong}");
         assert_ne!(
@@ -761,9 +687,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// End to end against the latest published release. Ignored, since it hits
-    /// the network; run it by hand after a release workflow change. It never
-    /// applies anything.
     #[test]
     #[ignore = "hits the network and downloads a whole release artifact"]
     fn downloads_and_verifies_the_latest_release() {

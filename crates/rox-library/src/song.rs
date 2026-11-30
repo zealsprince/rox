@@ -1,15 +1,7 @@
-//! Song identity: what two recordings of the same song share, so a radio
-//! draw doesn't walk every version of "Barracuda" in a row.
-//!
-//! Deliberately looser than [`crate::duplicates`]: nothing here deletes, so
-//! folding a live take onto the studio cut costs at most one skipped track.
-
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use rusqlite::Connection;
 
-/// Words that mark a bracketed tail as a version, matched as whole tokens.
-/// "part" is out: "(Part 2)" may be a different piece.
 const VERSION_WORDS: &[&str] = &[
     "acoustic",
     "alternate",
@@ -50,7 +42,6 @@ const VERSION_WORDS: &[&str] = &[
     "versions",
 ];
 
-/// Where the primary artist ends. Bare "and" is out: too many band names.
 const ARTIST_SPLITS: &[&str] = &[
     " feat.",
     " feat ",
@@ -64,8 +55,6 @@ const ARTIST_SPLITS: &[&str] = &[
     ",",
 ];
 
-/// None when either tag is empty. Folding is aggressive on punctuation
-/// because rips really do disagree ("Don't Stop" vs "Dont Stop").
 pub fn key(artist: &str, title: &str) -> Option<String> {
     let artist = fold_artist(artist);
     let title = fold_title(title);
@@ -85,7 +74,6 @@ fn fold_artist(artist: &str) -> String {
 fn fold_title(title: &str) -> String {
     let mut work = title.trim().to_lowercase();
     while let Some(rest) = strip_tail(&work) {
-        // An annotation-only title gets no identity, not a shared one.
         if rest.is_empty() {
             return String::new();
         }
@@ -94,8 +82,6 @@ fn fold_title(title: &str) -> String {
     squash(&work)
 }
 
-/// All trailing groups come off together if any names a version: "(Live
-/// from BBC) (Previously unreleased)" hides the version behind the note.
 fn strip_tail(title: &str) -> Option<&str> {
     let mut head = title.trim_end();
     let mut version = false;
@@ -108,7 +94,7 @@ fn strip_tail(title: &str) -> Option<&str> {
     if stripped && version {
         return Some(head);
     }
-    // Only with the spaces: "Re-Recorded" has no tail.
+
     let at = title.rfind(" - ")?;
     is_version(&title[at + 3..]).then(|| title[..at].trim_end())
 }
@@ -155,9 +141,6 @@ pub fn keys_of(keys: &HashMap<i64, String>, ids: impl IntoIterator<Item = i64>) 
         .collect()
 }
 
-/// Keep candidates that bring a new song: not in `blocked`, one per
-/// identity, unidentified rows always kept. Empty means everything was
-/// blocked, and the caller falls back.
 pub fn distinct(
     candidates: &[i64],
     keys: &HashMap<i64, String>,
@@ -179,9 +162,6 @@ pub fn distinct(
     out
 }
 
-/// Reorder so no two entries sharing an identity land within `gap`, without
-/// dropping any. `playing` seeds the window. Greedy and stable: an all-one-song
-/// tail keeps its order.
 pub fn space<'a, T>(
     items: &mut Vec<T>,
     gap: usize,

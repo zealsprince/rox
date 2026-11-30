@@ -1,8 +1,3 @@
-//! The Milkdrop preset picker: the preset browser over whatever opened it,
-//! the backdrop or a Milkdrop panel. A click puts the preset up on the host
-//! at once, so the preview is the real thing. One window at a time: opening
-//! for another host retargets it.
-
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -30,19 +25,15 @@ struct OpenPicker {
 
 impl Global for OpenPicker {}
 
-/// The widest the empty state's text runs, so it reads as a paragraph in a
-/// picker dragged wide.
 const EMPTY_W: gpui::Pixels = gpui::px(420.);
 
-/// The picker's window while it's open.
 pub(crate) fn window(cx: &App) -> Option<gpui::AnyWindowHandle> {
     cx.try_global::<OpenPicker>()
         .filter(|open| open.view.upgrade().is_some())
         .map(|open| open.handle.into())
 }
 
-/// Deferred: a panel's menu action runs inside the workspace's update, and
-/// reading the front workspace for the tint mid-update would panic.
+/// Deferred: reading the front workspace for the tint mid-update would panic.
 pub fn open(host: Box<dyn PresetHost>, cx: &mut App) {
     cx.defer(move |cx| open_now(host, cx));
 }
@@ -96,19 +87,11 @@ fn open_fresh_with(host: Box<dyn PresetHost>, cx: &mut App) {
 struct PickerWindow {
     host: Box<dyn PresetHost>,
     browser: Entity<PresetBrowser>,
-    /// None themes to the base palette.
     player: Option<EntityId>,
-    /// The lists edit and the host's scan the presets were last handed in
-    /// at, so it happens on change.
     seen: Option<(u64, u64)>,
-    /// Where the host's walk stood at the last render.
     scan: Scan,
-    /// The folders the last walk was asked for over. An edit to them from any
-    /// window asks for another.
     roots: Vec<PathBuf>,
-    /// The host is asked for another walk on the next render.
     stale: bool,
-    /// The host went away; the next render closes the window.
     orphaned: bool,
     _browser_events: Subscription,
     _activation: Subscription,
@@ -124,7 +107,6 @@ impl PickerWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         // The OS close button never runs remove_window, so the size persists here.
-        // The switches write as they flip, so this edits the entry in place.
         window.on_window_should_close(cx, |window, _| {
             let frame = window.window_bounds().get_bounds();
             Settings::update(move |s| {
@@ -165,8 +147,7 @@ impl PickerWindow {
                     });
                 }
             });
-        // Presets get dropped into the folder from a file manager while this
-        // window sits open, so coming back to it is when to look again.
+
         let _activation = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.stale = true;
@@ -207,7 +188,6 @@ impl PickerWindow {
         )
     }
 
-    /// The browser keeps its filter and folds across a retarget.
     fn retarget(&mut self, host: Box<dyn PresetHost>, cx: &mut Context<Self>) {
         self._host_events = Self::watch(&*host, cx);
         self.host = host;
@@ -228,7 +208,6 @@ impl PickerWindow {
             self.host.rescan(cx);
         }
 
-        // The walk comes back on a later frame and moves the generation.
         self.scan = self.host.scan(cx);
         let seen = (core_settings::milkdrop_gen(), self.scan.generation);
         if self.seen != Some(seen) {
@@ -252,7 +231,7 @@ impl PickerWindow {
             .map(gpui::SharedString::from)
             .unwrap_or_else(|| rox_i18n::t!("milkdrop-no-preset"));
         let reveal = current.clone();
-        // What the preset that's up runs without, said once it has loaded.
+
         let notes = current
             .as_deref()
             .map(rox_panels::milkdrop::notes)
@@ -359,7 +338,6 @@ impl PickerWindow {
                                 .text_color(palette::text_muted())
                                 .children(noted),
                         )
-                        // The one note a file in a folder fixes.
                         .when(misses_texture(&notes), |row| {
                             row.child(settings_ui::small_button(
                                 rox_i18n::t!("milkdrop-open-textures"),
@@ -372,7 +350,6 @@ impl PickerWindow {
             })
     }
 
-    /// What the last walk passed over, and what to do about an archive.
     fn skipped(&self) -> Vec<gpui::SharedString> {
         let mut lines: Vec<gpui::SharedString> =
             skipped_line(&self.scan.skipped).into_iter().collect();
@@ -382,9 +359,6 @@ impl PickerWindow {
         lines
     }
 
-    /// The two ways presets get in: the folder rox always looks in, and a
-    /// folder of the user's own. The whole list, with its counts and Remove,
-    /// is one place only: Manage Folders opens Settings on it.
     fn folder_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         div()
             .flex()
@@ -429,7 +403,6 @@ impl PickerWindow {
             .gap(tokens::SPACE_SM)
             .p(tokens::SPACE_MD);
 
-        // Until the first walk is back, an empty list isn't an answer.
         if self.scan.pending {
             return body.child(
                 div()
@@ -453,9 +426,6 @@ impl PickerWindow {
             .child(self.folder_buttons(cx))
     }
 
-    /// Under the list: what the walk left out of it, and the way to more.
-    /// The note gets the window's width to itself, since beside the buttons
-    /// German runs to five lines.
     fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         div()
             .flex()

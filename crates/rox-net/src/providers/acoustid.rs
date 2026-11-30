@@ -1,9 +1,3 @@
-//! AcoustID (acoustid.org): identify a track from its Chromaprint
-//! fingerprint, the one lookup that doesn't trust the tags. The application
-//! key is baked in from `ACOUSTID_CLIENT_KEY` or entered by the user; rox
-//! only reads, so no user key is involved. Runs only on a panel action, per
-//! ADR 14.
-
 use std::collections::HashSet;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -14,8 +8,8 @@ use super::{agent, net_reason, string};
 
 const API: &str = "https://api.acoustid.org/v2/lookup";
 
-/// AcoustID's published limit is three requests a second. Enforced here
-/// rather than trusted to callers, since a pass over a selection would blow it.
+/// AcoustID's published limit is three requests a second, enforced here
+/// rather than trusted to callers.
 const MIN_INTERVAL: Duration = Duration::from_millis(350);
 
 pub const CLIENT_KEY: &str = match option_env!("ACOUSTID_CLIENT_KEY") {
@@ -23,8 +17,6 @@ pub const CLIENT_KEY: &str = match option_env!("ACOUSTID_CLIENT_KEY") {
     None => "",
 };
 
-/// The settings override, else the build's key. Empty means the identify is
-/// unavailable, not an error.
 pub fn client_key() -> String {
     let key = Settings::load().accounts.providers.acoustid_key;
     if key.is_empty() {
@@ -37,13 +29,11 @@ pub fn client_key() -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hit {
     pub recording_id: String,
-    /// 0 to 1, scoring the audio, so it replaces the text scorer's confidence.
     pub score: f32,
     pub title: String,
     pub artist: String,
 }
 
-/// Hits best first; an empty vec is the ordinary no-match.
 pub fn lookup(fingerprint: &str, duration_secs: u32) -> Result<Vec<Hit>, String> {
     let key = client_key();
     if key.is_empty() {
@@ -55,17 +45,15 @@ pub fn lookup(fingerprint: &str, duration_secs: u32) -> Result<Vec<Hit>, String>
     }
     let duration = duration_secs.to_string();
     throttle();
-    // POST, not a query string: two minutes of audio is over a kilobyte of
-    // base64, and it keeps the key out of the URL.
+
     let sent = agent().post(API).send_form(&[
         ("client", key.as_str()),
         ("duration", duration.as_str()),
         ("fingerprint", fingerprint),
-        // Recordings carry title and artist, so a picker can name each hit early.
         ("meta", "recordings"),
         ("format", "json"),
     ]);
-    // An API error is a 400 with the message in its body, so read the body.
+
     let text = match sent {
         Ok(response) => response.into_string().map_err(|e| e.to_string())?,
         Err(ureq::Error::Status(_, response)) => {
@@ -95,7 +83,7 @@ fn parse(text: &str) -> Result<Vec<Hit>, String> {
     let mut hits = Vec::new();
     for result in results {
         let score = result.get("score").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
-        // A cluster nobody has tagged carries no recordings: skip it.
+
         let Some(recordings) = result.get("recordings").and_then(|v| v.as_array()) else {
             continue;
         };
@@ -108,7 +96,6 @@ fn parse(text: &str) -> Result<Vec<Hit>, String> {
                 recording_id,
                 score,
                 title: string(recording.get("title")),
-                // Same joiner as MusicBrainz, so the two read alike in a compare.
                 artist: super::musicbrainz::artist_credit(recording.get("artists")),
             });
         }
@@ -118,8 +105,7 @@ fn parse(text: &str) -> Result<Vec<Hit>, String> {
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    // Two clusters can name one recording. The sort is stable, so the copy
-    // kept is the highest-scoring one.
+
     let mut seen = HashSet::new();
     hits.retain(|hit| seen.insert(hit.recording_id.clone()));
     Ok(hits)
@@ -209,7 +195,6 @@ mod tests {
         .is_empty());
     }
 
-    /// The real envelope for a bad key, captured live. It arrives with a 400.
     #[test]
     fn an_error_envelope_carries_the_api_message() {
         assert_eq!(

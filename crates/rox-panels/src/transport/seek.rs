@@ -1,13 +1,3 @@
-//! The seek strip panel: a track line with the played side in the accent
-//! and a playhead, click or drag to seek, the elapsed and remaining clocks
-//! at its ends.
-//!
-//! A station draws on the same line once the engine holds a timeshift tape
-//! for it. The strip spans the whole buffer the setting allows, the live
-//! edge is its right end, and the untaped part is an unreachable dashed
-//! lead-in. Anything keyed to a track position (bookmarks, the scrobble
-//! threshold, A-B) stays off there.
-
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Instant;
@@ -48,21 +38,14 @@ pub enum SeekItem {
     Elapsed,
     Strip,
     Ending,
-    /// Pairs with the elapsed clock for "elapsed, total" without giving up
-    /// the countdown.
     Duration,
-    /// A flexible gap; a row holds as many as the layout needs.
     Spacer,
-    /// A spacer with a hairline across its gap.
     Divider,
-    /// Everything after it drops to a second row: the stacked layouts.
     Break,
 }
 
-/// What the quick Show Timings toggle moves as a pair.
 const CLOCKS: [SeekItem; 2] = [SeekItem::Elapsed, SeekItem::Ending];
 
-/// Stock order: where a menu toggle slots a re-shown piece back in.
 const ITEMS: &[panel::ArrangeSpec<SeekItem>] = &[
     panel::ArrangeSpec {
         key: "seek-item-elapsed",
@@ -108,49 +91,33 @@ const ITEMS: &[panel::ArrangeSpec<SeekItem>] = &[
     },
 ];
 
-/// The untaped part of a station's buffer, left of the tape.
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum LeadIn {
-    /// The default: it says the bar is filling, not growing.
     #[default]
     Dashed,
-    /// For a thin strip where dashes read as noise.
     Faint,
-    /// The bar is only ever as long as the tape: a strip that grows.
     Hidden,
 }
 
-/// Reads through [`SeekConfigDump`] so layouts from before the ordered
-/// list still load.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(from = "SeekConfigDump")]
 pub struct SeekConfig {
     #[serde(flatten)]
     pub chrome: PanelChrome,
-    /// The Ending clock shows the full duration instead of the time left.
     pub show_total: bool,
-    /// Milliseconds on the clocks, for timing lyrics by hand.
     pub precise: bool,
-    /// The Last.fm scrobble threshold. Only draws while scrobbling is on.
     pub scrobble_marker: bool,
-    /// Chevrons under the line, each a seek and a right-click menu.
     pub bookmarks: bool,
     pub thickness: f32,
     pub rounding: f32,
-    /// Off, the fill's edge alone marks the position.
     pub playhead: bool,
     pub playhead_width: f32,
-    /// The playhead spans the strip's full height; off, it hugs the line.
     pub playhead_full: bool,
-    /// Centered on the line; 0 lets it fill the panel.
     pub playhead_max: f32,
     pub live_lead_in: LeadIn,
-    /// The gap after each dash matches it.
     pub live_dash_len: f32,
-    /// Off by stock: a strip that moves on its own should be asked for.
     pub live_sweep: bool,
-    /// Display order; one not listed is hidden.
     pub items: Vec<SeekItem>,
 }
 
@@ -176,8 +143,6 @@ impl Default for SeekConfig {
     }
 }
 
-/// The presets every Seek panel can take, keyed by their i18n name. Chrome
-/// stays default: a built-in carries no title, theme or shader.
 pub fn builtin_presets() -> Vec<(&'static str, SeekConfig)> {
     vec![
         (
@@ -208,7 +173,6 @@ pub fn builtin_presets() -> Vec<(&'static str, SeekConfig)> {
             },
         ),
         (
-            // Rounding at half the thickness closes the ends into a pill.
             "seek-preset-pill",
             SeekConfig {
                 thickness: 12.0,
@@ -221,8 +185,6 @@ pub fn builtin_presets() -> Vec<(&'static str, SeekConfig)> {
     ]
 }
 
-/// Newer layouts write the ordered list. Older ones had a `timings`
-/// toggle for both clocks.
 #[derive(Deserialize)]
 struct SeekConfigDump {
     #[serde(flatten)]
@@ -267,8 +229,6 @@ fn default_playhead_width() -> f32 {
     tokens::PLAYHEAD_W
 }
 
-/// Four is a dash at the usual thickness. Past the top it reads as a
-/// measure, and at one pixel it turns into a comb.
 const DASH_LEN_DEFAULT: f32 = 4.0;
 const DASH_LEN_MIN: f32 = 1.0;
 const DASH_LEN_MAX: f32 = 24.0;
@@ -280,8 +240,6 @@ fn default_dash_len() -> f32 {
 impl From<SeekConfigDump> for SeekConfig {
     fn from(dump: SeekConfigDump) -> Self {
         let items = match dump.items {
-            // Deduped per row: the catalog has no break (it's the editor's row
-            // boundary), and each row may hold its own copy of a piece.
             Some(items) => items
                 .split(|i| matches!(i, SeekItem::Break))
                 .map(|row| panel::dedup(ITEMS, row.to_vec()))
@@ -323,35 +281,23 @@ pub struct SeekStripPanel {
     value_edit: ValueEdit,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
-    /// The row before Show Timings hid the clocks, so turning them back on
-    /// restores their place. Panel state, not config.
     timings_stash: Option<Vec<SeekItem>>,
-    /// Re-read on a track change or a bookmark edit, not every pump tick.
     marks: Vec<Bookmark>,
     marks_key: Option<TrackKey>,
     hover_mark: Option<i64>,
-    /// Cached like the bookmarks.
     cues: Vec<Cue>,
     cues_key: Option<TrackKey>,
     hovered_cue: Option<u64>,
-    /// Kept apart from the cue hover: both outlive a render, and sharing
-    /// would leave a stale id on a switch from a file to a stream.
     hovered_song: Option<u64>,
-    /// Only the song chevrons write it: they're the only marks that move.
     pointer_at: Option<f32>,
     dash_scrub: ScrubState,
-    /// The insert menu builds a frame after the press and never sees the
-    /// event, so the position is parked here.
     insert_at_ms: Arc<AtomicU32>,
-    /// Time zero for the LIVE pulse. The strip redraws off the pump, and a
-    /// stream that hasn't opened isn't moving it.
     epoch: Instant,
     _player_changed: Subscription,
     _library_changed: Subscription,
     _cues_changed: Subscription,
 }
 
-/// What the strip draws off the player, compared per pump tick.
 #[derive(PartialEq)]
 struct StripKey {
     view: PlayerView,
@@ -362,9 +308,6 @@ struct StripKey {
 
 impl SeekStripPanel {
     pub fn new(state: AppState, config: SeekConfig, cx: &mut Context<Self>) -> Self {
-        // The clock ticks every pump tick, but on a track the strip only changes
-        // with a clock second or a playhead step. A station's marks walk with
-        // the broadcast, so it takes every tick.
         let mut shown = None;
         let _player_changed =
             crate::player::observe_clock(&state.player, cx, move |this: &mut Self, player, cx| {
@@ -374,7 +317,7 @@ impl SeekStripPanel {
                     cx.notify();
                 }
             });
-        // A bookmark edit anywhere drops the cached marks.
+
         let _library_changed = cx.subscribe(
             &state.library,
             |this: &mut Self, _, event: &LibraryEvent, cx| {
@@ -387,7 +330,7 @@ impl SeekStripPanel {
                 }
             },
         );
-        // The event names its track, so a strip on another song keeps its set.
+
         let _cues_changed = cx.subscribe(
             &state.cues,
             |this: &mut Self, _, event: &CuesChanged, cx| {
@@ -426,8 +369,6 @@ impl SeekStripPanel {
         }
     }
 
-    /// What a track's strip shows off the player. None on a station, which
-    /// redraws every tick.
     fn strip_key(&self, player: &Player) -> Option<StripKey> {
         let now = player.now_playing();
         if now.as_ref().is_some_and(|now| now.live) {
@@ -443,12 +384,11 @@ impl SeekStripPanel {
                     0.0
                 };
                 let width = f64::from(self.scrub.width().unwrap_or(0.0));
-                // Precise clocks change every tick, so they key in milliseconds.
+
                 let unit = if self.config.precise { 1000.0 } else { 1.0 };
                 (
                     (now.position_secs * unit).floor() as i64,
                     ((duration - now.position_secs).max(0.0) * unit).floor() as i64,
-                    // Half-pixel steps, so the head still glides at 2x scale.
                     (progress * width * 2.0).round() as i64,
                 )
             }
@@ -463,8 +403,6 @@ impl SeekStripPanel {
         })
     }
 
-    /// Once per track and after an edit, so the per-tick repaint never
-    /// touches the database.
     fn marks_for(&mut self, key: &TrackKey, cx: &App) -> &[Bookmark] {
         if self.marks_key.as_ref() != Some(key) {
             self.marks = self.state.library.read(cx).bookmarks_for(key);
@@ -484,9 +422,6 @@ impl SeekStripPanel {
         &self.cues
     }
 
-    /// On a station the fraction is a point in the tape, measured back from
-    /// the live edge. Read fresh off the player: a drag outlives the paint
-    /// that started it.
     fn seek_at(&self, fraction: f32, cx: &App) {
         let player = self.state.player.read(cx);
         match player.now_playing().and_then(|now| now.shift) {
@@ -496,16 +431,11 @@ impl SeekStripPanel {
         }
     }
 
-    /// A station's marks walk left under a still pointer and fire no event,
-    /// so the hover is checked against the pointer on every paint instead of
-    /// waiting for a hover-out.
     fn settle_song_hover(&mut self, marks: &[cue_ui::CueMark]) {
         let Some(id) = self.hovered_song else {
             return;
         };
 
-        // In fractions, like the pointer and the mark; only the slot's half
-        // width crosses over.
         let still_on = match (self.pointer_at, self.scrub.width()) {
             (Some(at), Some(width)) if width > 0.0 => marks
                 .iter()
@@ -527,13 +457,11 @@ impl SeekStripPanel {
             .any(|i| matches!(i, SeekItem::Elapsed | SeekItem::Ending))
     }
 
-    /// The row they were in survives the round trip.
     fn toggle_timings(&mut self) {
         self.config.items =
             panel::toggled_stashed(ITEMS, &self.config.items, &mut self.timings_stash, &CLOCKS);
     }
 
-    /// Timings means both clocks at once; the arrange editor splits them.
     fn config_menu(
         &self,
         menu: PopupMenu,
@@ -669,8 +597,6 @@ impl PanelSettings for SeekStripPanel {
                 let rows = rows.keyed(
                     "seek-playhead",
                     &["cursor", "position", "marker"],
-                    // Off keeps the full-or-line pick, so turning it back on
-                    // brings the old head back.
                     panel::choices_shared(
                         &[
                             (rox_i18n::t!("seek-playhead-full"), Some(true)),
@@ -783,8 +709,6 @@ impl PanelSettings for SeekStripPanel {
                     ),
                 )
             }))
-            // The station rows draw nothing off a stream, so they get their own
-            // section.
             .section(Section::new(
                 q,
                 icons::RADIO_TOWER,
@@ -856,11 +780,7 @@ struct StripLook {
     playhead_max: f32,
     lead_in: LeadIn,
     dash_len: f32,
-    /// The panel's own clock sets it at the call; it isn't copied off the
-    /// config.
     sweep: Option<Sweep>,
-    /// A paused station's line. Not a config knob, but part of how the line
-    /// looks.
     dim: bool,
 }
 
@@ -881,15 +801,6 @@ impl From<&SeekConfig> for StripLook {
     }
 }
 
-/// `look` holds the line and playhead knobs, the radius capped at a pill.
-/// `marker` draws the scrobble threshold, `ab` the repeat section,
-/// `marks` the bookmark ribbons along the bottom and `cues` the chevrons
-/// along the top.
-///
-/// A dimmed look halves every alpha for a paused station. Nothing drops
-/// out: the tape behind the playhead can still be scrubbed while the
-/// station is hung up. `buffered` is what of a plugin track is downloaded,
-/// as fractions.
 #[allow(clippy::too_many_arguments)]
 fn paint_strip(
     progress: f32,
@@ -924,8 +835,7 @@ fn paint_strip(
         )
         .corner_radii(px(radius)),
     );
-    // Downloaded ahead of the playhead, the way a streaming player shows it:
-    // between the bare line and the played side.
+
     for (start, end) in buffered {
         let from = start.clamp(0.0, 1.0) * w;
         let width = end.clamp(0.0, 1.0) * w - from;
@@ -956,8 +866,7 @@ fn paint_strip(
                 palette::accent()
             },
         )
-        // gpui doesn't clamp radii to the quad, so the played side's
-        // shrink with it near the start.
+        // gpui doesn't clamp radii to the quad.
         .corner_radii(px(radius.min(head_x / 2.0))),
     );
     if let Some(marker) = marker {
@@ -979,8 +888,6 @@ fn paint_strip(
     paint_playhead(head_x, look, bounds, window);
 }
 
-/// The audible track's download as fractions of its length. A file's bytes
-/// map to its time only roughly, which is how any player shows it.
 fn buffered_fractions(player: &Player) -> Vec<(f32, f32)> {
     let Some(download) = player.buffered() else {
         return Vec::new();
@@ -994,8 +901,6 @@ fn buffered_fractions(player: &Player) -> Vec<(f32, f32)> {
         .collect()
 }
 
-/// Full height, capped when configured, or the line's height when it
-/// hugs; centered either way. The station strip draws the same head.
 fn paint_playhead(head_x: f32, look: StripLook, bounds: Bounds<Pixels>, window: &mut Window) {
     if !look.playhead {
         return;
@@ -1023,14 +928,10 @@ fn paint_playhead(head_x: f32, look: StripLook, bounds: Bounds<Pixels>, window: 
             ),
             palette::alpha(palette::highlight(), if look.dim { 0x66 } else { 0xd9 }),
         )
-        // The playhead reads the config's rounding raw, capped at its own
-        // pill: through the line's cap a head fatter than the line could
-        // never close into a circle.
         .corner_radii(px(look.rounding.clamp(0.0, head_w.min(head_h) / 2.0))),
     );
 }
 
-/// No break is a single row, and an empty side drops its row.
 fn split_rows(items: &[SeekItem]) -> Vec<Vec<SeekItem>> {
     items
         .split(|i| matches!(i, SeekItem::Break))
@@ -1039,8 +940,6 @@ fn split_rows(items: &[SeekItem]) -> Vec<Vec<SeekItem>> {
         .collect()
 }
 
-/// [`split_rows`] with empty rows kept: an added row's well shows until a
-/// piece lands or its x drops it.
 fn editor_rows(items: &[SeekItem]) -> Vec<Vec<SeekItem>> {
     items
         .split(|i| matches!(i, SeekItem::Break))
@@ -1048,11 +947,9 @@ fn editor_rows(items: &[SeekItem]) -> Vec<Vec<SeekItem>> {
         .collect()
 }
 
-/// Built once: [`clock`] runs twice per pump tick while playing.
 static TNUM: LazyLock<FontFeatures> =
     LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
 
-/// Tabular digits so a tick never changes the text width.
 fn clock(text: String) -> Div {
     let mut clock = div().flex_none().text_color(palette::text_muted());
     clock
@@ -1062,35 +959,25 @@ fn clock(text: String) -> Div {
     clock.child(text)
 }
 
-/// Slow enough to read as waiting: a fast blink is an alarm.
 const PULSE_SECS: f32 = 1.6;
 
-/// A sine eased between a dim floor and full, so the mark breathes.
 fn pulse(t: f32) -> f32 {
     let phase = t / PULSE_SECS * std::f32::consts::TAU;
     0.45 + 0.55 * (phase.sin() * 0.5 + 0.5)
 }
 
-/// Slow enough to read as one band walking across, not a flicker.
 const SWEEP_SECS: f32 = 2.2;
 
-/// As a share of the lead-in's length.
 const SWEEP_BAND: f32 = 0.25;
 
-/// As a multiple of the lead-in's resting weight.
 const SWEEP_GAIN: f32 = 1.6;
 
-/// A quad shades only between its ends, so a wider one would flatten the
-/// crest inside it.
 const SWEEP_STEP: f32 = 8.0;
 
-/// 0 at the left end of the unfilled stretch, 1 where the tape starts.
 #[derive(Clone, Copy)]
 struct Sweep(f32);
 
 impl Sweep {
-    /// It sets off a band's reach short of the left end and finishes as far
-    /// past the right, so the band walks on and off.
     fn at(phase: f32) -> Self {
         let trip = (phase / SWEEP_SECS).rem_euclid(1.0);
         Sweep(-SWEEP_BAND + trip * (1.0 + 2.0 * SWEEP_BAND))
@@ -1098,18 +985,14 @@ impl Sweep {
 
     fn alpha(self, base: u8, along: f32) -> u8 {
         let reach = ((along - self.0).abs() / SWEEP_BAND).min(1.0);
-        // A cosine so the band's edges taper instead of ending on a visible line.
+
         let weight = 0.5 * (1.0 + (reach * std::f32::consts::PI).cos());
         (f32::from(base) * (1.0 + SWEEP_GAIN * weight)).min(255.0) as u8
     }
 }
 
-/// Steady rather than breathing: nothing is being waited for.
 const PAUSED_OPACITY: f32 = 0.4;
 
-/// Shared with the waveform's corner mark so both read the same. Paused
-/// wins: a hung-up station has nothing to wait for, and the accent would
-/// say "on air" about a silent strip.
 pub(crate) fn live_tint(stream: Option<StreamState>, paused: bool, t: f32) -> (gpui::Rgba, f32) {
     if paused {
         return (palette::text_muted(), PAUSED_OPACITY);
@@ -1122,39 +1005,29 @@ pub(crate) fn live_tint(stream: Option<StreamState>, paused: bool, t: f32) -> (g
 
         Some(StreamState::Dropped) => (palette::tone_bad(), 1.0),
 
-        // Live, and the moment before the first report lands.
         Some(StreamState::Live) | None => (palette::accent(), 1.0),
     }
 }
 
-/// An exact compare: the engine snaps the distance to zero at the edge,
-/// and rounding here too would add a second boundary for the clock to
-/// flicker across.
+/// An exact compare: the engine snaps the distance to zero at the edge.
 fn at_live_edge(behind_secs: f64) -> bool {
     behind_secs <= 0.0
 }
 
-/// Shared with the waveform's corner mark.
 pub(crate) fn behind_live(shift: Option<&Shift>) -> bool {
     shift.is_some_and(|shift| !at_live_edge(shift.behind_secs))
 }
 
-/// The strip spans the whole buffer the setting allows, so the bar keeps
-/// its meaning while the tape fills.
 fn shift_progress(shift: &Shift) -> f32 {
     if shift.cap_secs <= 0.0 {
         return 1.0;
     }
 
-    // Held to the tape, so a report a hair past the oldest byte can't put
-    // the head in the lead-in.
     let behind = shift.behind_secs.clamp(0.0, shift.window_secs);
 
     (1.0 - behind / shift.cap_secs).clamp(0.0, 1.0) as f32
 }
 
-/// The seconds held against the cap, sitting against the right end; the
-/// rest is the lead-in.
 fn shift_held(shift: &Shift) -> f32 {
     if shift.cap_secs <= 0.0 {
         return 1.0;
@@ -1163,34 +1036,21 @@ fn shift_held(shift: &Shift) -> f32 {
     (shift.window_secs / shift.cap_secs).clamp(0.0, 1.0) as f32
 }
 
-/// Held to what the tape has, so a grab at the lead-in lands on the
-/// oldest thing there is to play.
 fn shift_behind(fraction: f32, shift: &Shift) -> f64 {
     let behind = (1.0 - fraction.clamp(0.0, 1.0) as f64) * shift.cap_secs.max(0.0);
 
     behind.min(shift.window_secs.max(0.0))
 }
 
-/// Its own function because it's the whole contract between a press and
-/// the mark the insert menu drops.
 pub(crate) fn insert_position_ms(fraction: f32, duration_secs: f64) -> u32 {
     let secs = fraction.clamp(0.0, 1.0) as f64 * duration_secs.max(0.0);
 
-    // A track long enough to overflow this is 49 days, so the clamp is
-    // for a garbage duration rather than for real music.
     (secs * 1000.0).round().clamp(0.0, u32::MAX as f64) as u32
 }
 
-/// Both strips host it. Three orderings hold it together, all of them
-/// registration order during paint. The menu builds a frame after the
-/// press and never sees the event, so the press stores the position. The
-/// press stops, or the dock's body handler opens the panel dropdown over
-/// the menu. And the layer goes in before the mark overlays, so a right
-/// click on a chevron reaches that mark's own menu instead.
-///
-/// Stopping the press is why the panel's dropdown is appended here:
-/// otherwise a right click on the strip would put the panel's settings
-/// out of reach.
+/// Registration order matters: the press stores the position for a menu built a frame later, stops
+/// so the dock doesn't open its dropdown, and goes in before the mark overlays so a chevron gets
+/// its own menu.
 pub(crate) fn insert_layer<V: Panel>(
     state: &AppState,
     key: &TrackKey,
@@ -1241,9 +1101,6 @@ pub(crate) fn insert_layer<V: Panel>(
         })
 }
 
-/// Everything that arrives is drawn: the tape already clips the list to
-/// what it holds, and a second check here would only be a second place
-/// to disagree. The id is the index.
 fn tape_marks(songs: &[LiveMark], shift: &Shift) -> Vec<cue_ui::CueMark> {
     if shift.cap_secs <= 0.0 {
         return Vec::new();
@@ -1255,15 +1112,11 @@ fn tape_marks(songs: &[LiveMark], shift: &Shift) -> Vec<cue_ui::CueMark> {
         .map(|(i, song)| cue_ui::CueMark {
             id: i as u64,
             fraction: (1.0 - song.behind_secs / shift.cap_secs).clamp(0.0, 1.0) as f32,
-            // No time of its own: the readout is the song's name, and the click
-            // seeks by the mark's distance.
             position_ms: 0,
         })
         .collect()
 }
 
-/// A fraction only: a break is the one place a seek won't go, so it just
-/// has to be visible.
 fn tape_gaps(gaps: &[LiveGap], shift: &Shift) -> Vec<f32> {
     if shift.cap_secs <= 0.0 {
         return Vec::new();
@@ -1274,8 +1127,6 @@ fn tape_gaps(gaps: &[LiveGap], shift: &Shift) -> Vec<f32> {
         .collect()
 }
 
-/// None at the edge, where the LIVE mark stands. Floored, so it ticks
-/// once a second like a countdown.
 fn behind_clock(shift: Option<&Shift>, digits: usize) -> Option<String> {
     let shift = shift.filter(|shift| !at_live_edge(shift.behind_secs))?;
 
@@ -1285,8 +1136,6 @@ fn behind_clock(shift: Option<&Shift>, digits: usize) -> Option<String> {
     ))
 }
 
-/// Back in the tape the mark drops the accent and becomes the way
-/// forward. A reconnect or a drop still wins.
 pub(crate) fn live_mark_tint(
     stream: Option<StreamState>,
     paused: bool,
@@ -1301,15 +1150,6 @@ pub(crate) fn live_mark_tint(
     live_tint(stream, paused, t)
 }
 
-/// The clock's shape, so row widths don't jump between a file and a
-/// stream. The accent while audio arrives, muted and breathing while
-/// waiting, the bad tone once reconnects run out; the non-playing states
-/// carry a tooltip.
-///
-/// Also the button back to the live edge. It stays a button at the edge,
-/// where the click does nothing: one that only appears once it works is
-/// one nobody knows about. Two slots can draw it, so each passes its own
-/// id.
 fn live_mark(
     id: &'static str,
     stream: Option<StreamState>,
@@ -1344,9 +1184,6 @@ fn live_mark(
     }
 }
 
-/// On the stock row this slot is the only live control, so the distance
-/// is also the way back: the minus sign says where you are and the click
-/// undoes it.
 fn behind_mark(text: String, player: &Entity<Player>) -> AnyElement {
     let tip = rox_i18n::t!("transport-live-jump");
     let player = player.clone();
@@ -1361,20 +1198,14 @@ fn behind_mark(text: String, player: &Entity<Player>) -> AnyElement {
         .into_any_element()
 }
 
-/// A track's own chevrons, fainter than the cues the user drops on the
-/// same edge so the two read apart.
 const CHAPTER_WEIGHT: f32 = 0.45;
 
-/// Where a chevron off the top edge seeks: a song back in a station's tape,
-/// or a chapter of the track.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum TopSeek {
     Behind(f64),
     At(f64),
 }
 
-/// A plugin track's chapters along a strip of `duration` seconds. The id is
-/// the index.
 fn chapter_marks(chapters: &[Chapter], duration: f64) -> Vec<cue_ui::CueMark> {
     if duration <= 0.0 {
         return Vec::new();
@@ -1392,9 +1223,7 @@ fn chapter_marks(chapters: &[Chapter], duration: f64) -> Vec<cue_ui::CueMark> {
         .collect()
 }
 
-/// A station sending one unsplittable field leaves the artist empty. The
-/// stations panel spells this the same way; neither module owns the
-/// other.
+/// The stations panel spells this the same way.
 fn song_text(artist: &str, title: &str) -> String {
     if artist.is_empty() {
         return title.to_string();
@@ -1403,9 +1232,6 @@ fn song_text(artist: &str, title: &str) -> String {
     format!("{artist} - {title}")
 }
 
-/// [`cue_ui::overlay`]'s shape, with the song's or chapter's name in the
-/// readout and none of the editing: these marks are the station's or the
-/// track's. `labels` is by mark id.
 fn top_overlay(
     labels: &[(String, TopSeek)],
     marks: &[cue_ui::CueMark],
@@ -1428,8 +1254,6 @@ fn top_overlay(
             .id(("song-mark", id))
             .size_full()
             .cursor_pointer()
-            // Clears the strip's own preview so the song readout is the only one.
-            // The pointer's place is kept for `settle_song_hover`.
             .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
                 hover_scrub.set_hover(None);
                 this.pointer_at = hover_scrub.fraction(event.position.x);
@@ -1439,8 +1263,6 @@ fn top_overlay(
                 this.hovered_song = hovered.then_some(id);
                 cx.notify();
             }))
-            // Seeks to the mark's own place, not the pixel, and the strip's seek
-            // stays out of it.
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |_, _: &gpui::MouseDownEvent, _, cx| {
@@ -1452,7 +1274,6 @@ fn top_overlay(
                 }),
             );
 
-        // The top half only, matching where the chevrons hang.
         layer = layer.child(
             div()
                 .id(("song-slot", id))
@@ -1478,11 +1299,8 @@ fn top_overlay(
     layer
 }
 
-/// Wider than the drawing so a pointer finds it; the cue layer's width,
-/// since both draw the same chevron.
 const SONG_HIT_W: f32 = 16.0;
 
-/// Under the chevron, which already sits on the top edge.
 fn song_readout(fraction: f32, text: String) -> Div {
     div()
         .absolute()
@@ -1508,9 +1326,6 @@ fn song_readout(fraction: f32, text: String) -> Div {
         )
 }
 
-/// Held to what the tape has, so the pill over the lead-in stops at the
-/// oldest second. [`panel::seek_hover`]'s shape with the tape's clock,
-/// since a broadcast has no absolute time.
 fn shift_hover(
     scrub: &ScrubState,
     shift: Shift,
@@ -1529,7 +1344,6 @@ fn shift_hover(
                 cx.notify();
             }
         }))
-        // The leave stops the moves, so it has to clear the readout itself.
         .on_hover(cx.listener(move |_, hovered: &bool, _, cx| {
             if !hovered && left.set_hover(None) {
                 cx.notify();
@@ -1540,7 +1354,6 @@ fn shift_hover(
         })
 }
 
-/// The right end says LIVE rather than -0:00.
 fn shift_pill(scrub: &ScrubState, fraction: f32, behind_secs: f64) -> AnyElement {
     let text = if at_live_edge(behind_secs) {
         rox_i18n::t!("transport-live").to_string()
@@ -1551,11 +1364,8 @@ fn shift_pill(scrub: &ScrubState, fraction: f32, behind_secs: f64) -> AnyElement
     panel::hover_pill(scrub, fraction, text)
 }
 
-/// The sweep measures against the whole span, so every dash shades off
-/// the same band.
 #[derive(Clone, Copy)]
 struct LeadLine {
-    /// The strip's left edge and the line's top, in window space.
     left: Pixels,
     top: Pixels,
     height: f32,
@@ -1565,8 +1375,6 @@ struct LeadLine {
 }
 
 impl LeadLine {
-    /// `x` and `width` are px from the strip's left edge; `alpha` is the
-    /// resting weight with no band on it.
     fn piece(self, x: f32, width: f32, alpha: u8, window: &mut Window) {
         let radius = self.radius.min(width / 2.0);
         let quad = |x: f32,
@@ -1592,9 +1400,6 @@ impl LeadLine {
             return;
         };
 
-        // A quad shades only between its ends, so a wide stretch is cut up for
-        // the crest to sit inside it. The cuts keep the outer corners rounded
-        // and the seams square, so a dash still reads as one.
         let cuts = (width / SWEEP_STEP).ceil().max(1.0);
         let step = width / cuts;
         let cuts = cuts as usize;
@@ -1624,23 +1429,13 @@ impl LeadLine {
     }
 }
 
-/// Narrow on purpose: it marks a splice the listener can't cross, not a
-/// stretch of silence.
 const GAP_BREAK_W: f32 = 5.0;
 const GAP_LINE_W: f32 = 1.5;
-/// Enough to catch the eye on a three-pixel bar. The height is
-/// crate-public because the waveform leaves the notch room above its
-/// strip.
+
 const GAP_NOTCH_W: f32 = 5.0;
 pub(crate) const GAP_NOTCH_H: f32 = 3.0;
 const GAP_ALPHA: u8 = 0xcc;
 
-/// A gap goes through the middle, touching neither edge: cues own the
-/// top and bookmarks the bottom. Muted rather than the accent, since
-/// nobody put it there.
-///
-/// `band` is the cut's top and height in strip-local px; `weight` scales
-/// the alpha for a dimmed strip.
 pub(crate) fn paint_gaps(
     gaps: &[f32],
     band: (f32, f32),
@@ -1660,7 +1455,7 @@ pub(crate) fn paint_gaps(
     }
 
     let color = palette::alpha(palette::text_muted(), alpha);
-    // A strip too short for the full notch gets a shorter one.
+
     let notch_h = GAP_NOTCH_H.min(top);
     let quad = |x: f32, w: f32, y: f32, h: f32, color, window: &mut Window| {
         window.paint_quad(fill(
@@ -1675,8 +1470,6 @@ pub(crate) fn paint_gaps(
     for gap in gaps {
         let x = gap.clamp(0.0, 1.0) * w;
 
-        // The hole first, in the panel's background, so the bar reads as
-        // stopping rather than carrying on under a mark.
         quad(
             x - GAP_BREAK_W / 2.0,
             GAP_BREAK_W,
@@ -1700,9 +1493,6 @@ pub(crate) fn paint_gaps(
     }
 }
 
-/// The dashes on the left are buffer the setting allows and the
-/// connection hasn't filled. A fresh station fills in leftwards, so the
-/// bar reads the same from the first second. Nothing there is reachable.
 fn paint_shift_strip(
     shift: &Shift,
     songs: &[cue_ui::CueMark],
@@ -1725,7 +1515,6 @@ fn paint_shift_strip(
     let tape_x = (1.0 - shift_held(shift)) * w;
     let head_x = (shift_progress(shift) * w).max(tape_x);
 
-    // The dash's gap matches its length, so one number sets the texture.
     let line = LeadLine {
         left: bounds.origin.x,
         top: line_y,
@@ -1749,7 +1538,6 @@ fn paint_shift_strip(
             window,
         ),
 
-        // Half the tape's weight so the two still read apart.
         LeadIn::Faint => lead(tape_x, if look.dim { 0x0d } else { 0x1a }, window),
 
         LeadIn::Hidden => {}
@@ -1778,13 +1566,10 @@ fn paint_shift_strip(
                 palette::accent()
             },
         )
-        // gpui doesn't clamp radii to the quad, so the heard side's shrink
-        // with it near the tape's start.
+        // gpui doesn't clamp radii to the quad.
         .corner_radii(px(radius.min(heard / 2.0))),
     );
 
-    // After both fills, since a break cuts whichever covers it, and before
-    // the playhead, which crosses it.
     paint_gaps(
         gaps,
         (f32::from(line_y - bounds.origin.y), line_h),
@@ -1793,13 +1578,10 @@ fn paint_shift_strip(
         window,
     );
 
-    // Off the top edge, the same chevrons a track's cues get.
     cue_ui::paint_marks(songs, 1.0, bounds, window);
     paint_playhead(head_x, look, bounds, window);
 }
 
-/// The line at full width with nothing moving along it, so the row keeps
-/// its shape through a stream's first seconds.
 fn paint_live_strip(look: StripLook, bounds: Bounds<Pixels>, window: &mut Window) {
     let w = f32::from(bounds.size.width);
     let h = f32::from(bounds.size.height);
@@ -1807,7 +1589,6 @@ fn paint_live_strip(look: StripLook, bounds: Bounds<Pixels>, window: &mut Window
         return;
     }
 
-    // Dims with the marks on a paused station.
     let alpha = if look.dim { 0x2a } else { 0x66 };
     let line_h = look.thickness.clamp(1.0, h);
     let radius = look.rounding.clamp(0.0, line_h / 2.0);
@@ -1837,10 +1618,6 @@ impl SeekStripPanel {
         let now = player.now_playing();
         let ab = player.ab_state();
 
-        // No frame polling: the observe in `new` re-renders when the clock or
-        // the playhead moves. A per-frame request would keep the window
-        // repainting through a paused session.
-
         let root = div()
             .size_full()
             .bg(palette::bg_root())
@@ -1849,20 +1626,15 @@ impl SeekStripPanel {
             .justify_center();
 
         let Some(now) = now else {
-            // Idle until a session brings a track.
             return root;
         };
 
-        // A station has no timeline, so everything drawn against a track's
-        // length drops out rather than drawing against a zero.
         let live = now.live;
-        // None off a station, and for its first seconds before the tape holds
-        // a byte.
+
         let shift = now.shift;
-        // A stream waiting to open moves nothing else, so the pulse asks for
-        // its own frames.
+
         let stream = now.stream;
-        // A paused station is hung up: the marks dim and nothing breathes.
+
         let paused = live && !player.is_playing();
         let waiting = live
             && !paused
@@ -1870,16 +1642,13 @@ impl SeekStripPanel {
                 stream,
                 Some(StreamState::Opening) | Some(StreamState::Reconnecting)
             );
-        // The lead-in band moves on the clock, so it asks for frames. Not while
-        // paused, and not without a lead-in (a full or unstarted tape): a
-        // station left on overnight shouldn't hold the window at refresh rate.
+
         let sweeping = live
             && !paused
             && self.config.live_sweep
             && self.config.live_lead_in != LeadIn::Hidden
             && shift.as_ref().is_some_and(|shift| shift_held(shift) < 1.0);
-        // What of a plugin track is downloaded. Frames while it fills, so the
-        // bar grows through a pause too.
+
         let buffered = match live {
             true => Vec::new(),
             false => buffered_fractions(self.state.player.read(cx)),
@@ -1895,17 +1664,15 @@ impl SeekStripPanel {
             .filter(|d| *d > 0.0)
             .map(|d| (now.position_secs / d) as f32)
             .unwrap_or(0.0);
-        // Only where a scrobble could happen: the toggle on and a destination
-        // armed.
+
         let marker = (!live && self.config.scrobble_marker)
             .then(|| self.state.scrobble_marker(cx))
             .flatten();
-        // The A-B section, or the lone A while the cycle waits for B.
+
         let ab = (!live)
             .then(|| panel::ab_fractions(ab, now.duration_secs))
             .flatten();
-        // Everything keyed to a track position drops out together on a station:
-        // the marks, the insert layer, and their menus.
+
         let positional = !live && position_bound::allowed(&self.state, cx);
         let marks = if self.config.bookmarks && positional {
             bookmark_ui::marks(self.marks_for(&now.key, cx), now.duration_secs)
@@ -1919,8 +1686,7 @@ impl SeekStripPanel {
             Vec::new()
         };
         let hovered_cue = self.hovered_cue;
-        // Read every paint, not cached on the title revision: each mark's
-        // distance from the live edge grows with the broadcast.
+
         let songs = if shift.is_some() {
             self.state.player.read(cx).live_marks()
         } else {
@@ -1941,8 +1707,7 @@ impl SeekStripPanel {
             .as_ref()
             .map(|shift| tape_marks(&songs, shift))
             .unwrap_or_default();
-        // A station's songs or a track's chapters: the strip is one or the
-        // other, so they share the hover and the readout.
+
         let (top_marks, top_labels): (Vec<cue_ui::CueMark>, Vec<(String, TopSeek)>) =
             match shift.is_some() {
                 true => (
@@ -1968,17 +1733,16 @@ impl SeekStripPanel {
             };
         self.settle_song_hover(&top_marks);
         let hovered_song = self.hovered_song;
-        // Mapped on the same tick as the songs, or the two would drift apart.
+
         let gap_marks = shift
             .as_ref()
             .map(|shift| tape_gaps(&self.state.player.read(cx).live_gaps(), shift))
             .unwrap_or_default();
-        // The seek click is on the track alone, so the clocks stay inert. The
-        // preview waits for the duration.
+
         let hover_duration = now.duration_secs.filter(|d| *d > 0.0 && !live);
-        // A station maps once it has a tape: the strip is the buffer then.
+
         let seekable = !live || shift.is_some();
-        // Waits for the duration, like the seek preview.
+
         let insert = now
             .duration_secs
             .filter(|_| positional)
@@ -2017,8 +1781,8 @@ impl SeekStripPanel {
                     }),
                 )
             })
-            // Before the canvas and both overlays, which is what puts this
-            // last in line for a right click. See `insert_layer`.
+            // Before the canvas and both overlays: last in line for a right click. See
+            // `insert_layer`.
             .children(insert)
             .child(
                 canvas(
@@ -2034,15 +1798,12 @@ impl SeekStripPanel {
                         let chapters = chapter_marks.clone();
                         let buffered = buffered.clone();
                         move |bounds, _, window, _| {
-                            // Nothing held yet: the flat bar, and no drag to arm.
                             if live && shift.is_none() {
                                 paint_live_strip(look, bounds, window);
                                 return;
                             }
 
                             match &shift {
-                                // The buffer, with the station's songs and breaks on it. No track
-                                // marks: nothing has a position on a broadcast.
                                 Some(shift) => {
                                     paint_shift_strip(shift, &songs, &gaps, look, bounds, window)
                                 }
@@ -2071,12 +1832,9 @@ impl SeekStripPanel {
             .when_some(hover_duration, |d, duration| {
                 d.child(panel::seek_hover(&self.scrub, duration, cx))
             })
-            // Reads back from the live edge rather than forward from a track's
-            // start.
             .when_some(shift, |d, shift| {
                 d.child(shift_hover(&self.scrub, shift, cx))
             })
-            // Over the seek readout's layer, so a pointer on a mark reads the mark.
             .when(!marks.is_empty(), |d| {
                 d.child(bookmark_ui::overlay(
                     &self.state,
@@ -2099,8 +1857,6 @@ impl SeekStripPanel {
                     cx,
                 ))
             })
-            // On the cues' edge, which a station never uses. Last, so a
-            // chapter under a cue still gives the cue the click.
             .when(!top_marks.is_empty(), |d| {
                 d.child(top_overlay(
                     &top_labels,
@@ -2112,14 +1868,11 @@ impl SeekStripPanel {
                 ))
             });
 
-        // Minutes pad to the duration's digits so neither clock changes width
-        // mid-track.
         let digits = now
             .duration_secs
             .map(|d| (d as u64 / 60).to_string().len())
             .unwrap_or(1);
-        // A station's clock shows the song, going back to zero when the stream
-        // says the next one started.
+
         let elapsed = song_clock(now.position_secs, now.song_start_secs);
         let fmt_clock = if self.config.precise {
             fmt_time_precise
@@ -2131,20 +1884,14 @@ impl SeekStripPanel {
             Some(d) => format!("-{}", fmt_clock((d - now.position_secs).max(0.0), digits)),
             None => "-:--".into(),
         };
-        // Counts back to the live edge. None at the edge, where the LIVE mark
-        // has the slot.
+
         let behind = behind_clock(shift.as_ref(), digits);
 
-        // The strip's row takes whatever height the others leave, so a stacked
-        // layout keeps the strip broad.
         let mut track = Some(track);
         let mut piece = |item: &SeekItem| -> Option<AnyElement> {
             match item {
                 SeekItem::Elapsed => Some(clock(fmt_clock(elapsed, digits)).into_any_element()),
                 SeekItem::Strip => track.take().map(|t| t.into_any_element()),
-                // LIVE at the edge, since a countdown to an end that never comes is
-                // worse than none, then the distance back. Either face is the button
-                // back to live.
                 SeekItem::Ending if live => Some(match &behind {
                     Some(behind) => behind_mark(behind.clone(), &self.state.player),
 
@@ -2157,8 +1904,6 @@ impl SeekStripPanel {
                         &self.state.player,
                     ),
                 }),
-                // The duration slot keeps the mark regardless, so a row with both has
-                // the way back beside the distance.
                 SeekItem::Duration if live => Some(live_mark(
                     "transport-live-duration",
                     stream,
@@ -2189,8 +1934,6 @@ impl SeekStripPanel {
         let rows: Vec<Div> = split_rows(&self.config.items)
             .into_iter()
             .map(|items| {
-                // Any clock brings its row's padding in; a strip-only row runs edge to
-                // edge.
                 let has_clock = items.iter().any(|i| {
                     matches!(i, SeekItem::Elapsed | SeekItem::Ending | SeekItem::Duration)
                 });
@@ -2214,7 +1957,6 @@ impl SeekStripPanel {
     }
 }
 
-// The width is the seek strip's clocks around a usable track.
 transport_panel!(
     SeekStripPanel,
     "seek",
@@ -2247,7 +1989,6 @@ mod tests {
         assert_eq!(insert_position_ms(0.5, 120.0), 60_000);
         assert_eq!(insert_position_ms(1.0, 120.0), 120_000);
 
-        // Rounds rather than truncating, so the mark sits where the pointer was.
         assert_eq!(insert_position_ms(0.5, 0.001), 1);
 
         assert_eq!(insert_position_ms(-0.5, 120.0), 0);
@@ -2264,8 +2005,6 @@ mod tests {
         assert!(shift_progress(&tape(150.0, 600.0, 600.0)) == 0.75);
         assert!(shift_progress(&tape(600.0, 600.0, 600.0)) == 0.0);
 
-        // Half a buffer taped: the head stops at the middle, the oldest second
-        // held.
         assert!(shift_progress(&tape(0.0, 300.0, 600.0)) == 1.0);
         assert!(shift_progress(&tape(300.0, 300.0, 600.0)) == 0.5);
         assert!(shift_progress(&tape(400.0, 300.0, 600.0)) == 0.5);
@@ -2303,7 +2042,7 @@ mod tests {
         assert!(behind_clock(Some(&tape(0.0, 600.0, 600.0)), 1).is_none());
 
         assert!(behind_clock(Some(&tape(0.4, 600.0, 600.0)), 1).as_deref() == Some("-0:00"));
-        // Floored, so a value on a half second can't tick between two readings.
+
         assert!(behind_clock(Some(&tape(65.9, 600.0, 600.0)), 1).as_deref() == Some("-1:05"));
         assert!(behind_clock(Some(&tape(65.0, 600.0, 600.0)), 2).as_deref() == Some("-01:05"));
     }
@@ -2341,7 +2080,7 @@ mod tests {
         assert!(marks[0].fraction == 1.0);
         assert!(marks[1].fraction == 0.75);
         assert!(marks[2].fraction == 0.5);
-        // The ids are list indexes, not engine ids.
+
         assert!(marks[2].id == 2);
 
         assert!(tape_marks(&[song(0.0)], &tape(0.0, 0.0, 0.0)).is_empty());
@@ -2398,7 +2137,6 @@ mod tests {
             serde_json::from_str(r#"{"items": ["strip", "elapsed", "strip"]}"#).unwrap();
         assert!(config.items == vec![SeekItem::Strip, SeekItem::Elapsed]);
 
-        // Uniqueness is per row: a copy across a break survives the load.
         let config: SeekConfig =
             serde_json::from_str(r#"{"items": ["elapsed", "break", "elapsed"]}"#).unwrap();
         assert!(config.items == vec![SeekItem::Elapsed, SeekItem::Break, SeekItem::Elapsed]);

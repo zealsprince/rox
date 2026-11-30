@@ -1,6 +1,3 @@
-//! Discord Rich Presence: the now-playing card over Discord IPC. The socket
-//! and its reconnects run on a background task, off the UI thread.
-
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use discord_rich_presence::activity::{
@@ -19,12 +16,8 @@ use rox_core::settings::{
 use crate::catalog::Library;
 use crate::player::Player;
 
-/// Clears a reissue suffix or a lightly renamed artist, not a different
-/// album by the same artist.
 const ART_MATCH_BAR: f32 = 0.5;
 
-/// Every placeholder in the app-wide vocabulary parses; what the track
-/// can't answer renders as nothing.
 #[derive(Clone, PartialEq)]
 pub enum PresenceField {
     Artist,
@@ -37,8 +30,6 @@ pub enum PresenceField {
     Station,
     Source,
     Format,
-    /// A placeholder the card can't fill: it renders nothing rather than
-    /// refusing a pattern the rename dialog would accept.
     Unfilled,
 }
 
@@ -60,8 +51,6 @@ impl PatternField for PresenceField {
         })
     }
 
-    /// Every field may vanish, unlike the renamer's: "Unknown Album" on every
-    /// untagged track is worse than no line.
     fn fallback(&self) -> &'static str {
         ""
     }
@@ -73,7 +62,6 @@ pub struct PresenceSample {
     pub album: String,
     pub album_artist: String,
     pub genre: String,
-    /// Empty when the track carries none, so the pattern closes its hole.
     pub year: String,
     pub track: String,
     pub station: String,
@@ -82,7 +70,6 @@ pub struct PresenceSample {
     pub bitrate_kbps: u16,
 }
 
-/// The fully tagged stand-in the settings rows preview against.
 impl Default for PresenceSample {
     fn default() -> Self {
         PresenceSample {
@@ -104,7 +91,7 @@ impl Default for PresenceSample {
 impl PresenceSample {
     pub fn playing(player: &Player, library: &Library) -> Option<Self> {
         let now = player.now_playing()?;
-        // Through the player, so a station shows the song it announced.
+
         let meta = player.live_over(library.meta_for_key(&now.key));
 
         let file_name = || {
@@ -183,14 +170,10 @@ impl PresenceSample {
     }
 }
 
-/// Runs the same parse and render an update takes, so the settings preview
-/// can't drift from the card.
 pub fn preview(text: &str, sample: &PresenceSample) -> Result<String, String> {
     Ok(pattern::parse_line::<PresenceField>(text)?.render_line(&sample.values()))
 }
 
-/// A pattern that no longer parses falls back to the default rather than
-/// blanking the card. Blank text parses fine and turns the line off.
 fn line(text: &str, default: &str) -> Pattern<PresenceField> {
     match pattern::parse_line(text) {
         Ok(parsed) => parsed,
@@ -206,7 +189,6 @@ pub enum DiscordCommand {
     ClearPresence,
 }
 
-/// The card lines arrive rendered: the worker only publishes text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiscordTrackState {
     pub first_line: String,
@@ -226,7 +208,6 @@ pub struct DiscordTrackState {
 }
 
 impl DiscordTrackState {
-    /// Everything but `position_secs`, which moves continuously.
     pub fn same_metadata(&self, other: &Self) -> bool {
         self.first_line == other.first_line
             && self.second_line == other.second_line
@@ -251,8 +232,6 @@ pub struct DiscordPresence {
     first_line: Pattern<PresenceField>,
     second_line: Pattern<PresenceField>,
     hover_line: Pattern<PresenceField>,
-    /// Kept for the settings preview, so it needs no library lookup in a
-    /// render pass.
     last_sample: Option<PresenceSample>,
     sender: async_channel::Sender<DiscordCommand>,
     last_sent_track: Option<DiscordTrackState>,
@@ -320,7 +299,6 @@ impl DiscordPresence {
         self.tick(&player, cx);
     }
 
-    /// Against the playing track, or the stand-in with nothing on.
     pub fn preview_line(&self, text: &str) -> Result<String, String> {
         match self.last_sample.as_ref() {
             Some(sample) => preview(text, sample),
@@ -352,8 +330,6 @@ impl DiscordPresence {
                     first_line: self.first_line.render_line(&values),
                     second_line: self.second_line.render_line(&values),
                     hover_line: self.hover_line.render_line(&values),
-                    // Raw tags beside the rendered lines: the art search
-                    // and the buttons want them unformatted.
                     title: sample.title.clone(),
                     artist: sample.artist.clone(),
                     album: sample.album.clone(),
@@ -381,7 +357,6 @@ impl DiscordPresence {
                 if !prev.same_metadata(curr) {
                     true
                 } else if curr.is_playing {
-                    // A manual seek shows as more than 3s drift from the clock.
                     let elapsed_real = self
                         .last_sent_time
                         .and_then(|t| now_time.duration_since(t).ok())
@@ -428,7 +403,6 @@ impl DiscordPresence {
         while let Ok(cmd) = rx.recv().await {
             match cmd {
                 DiscordCommand::UpdatePresence(Some(state)) => {
-                    // At most one connect attempt every 5 seconds.
                     if client.is_none() {
                         let now = SystemTime::now();
                         let time_since_last = now
@@ -461,8 +435,6 @@ impl DiscordPresence {
                             .activity_type(ActivityType::Listening)
                             .status_display_type(status_display);
 
-                        // Leave an empty line off: an empty string is a
-                        // blank row on the card.
                         if !state.first_line.is_empty() {
                             activity = activity.details(&state.first_line);
                         }
@@ -470,10 +442,6 @@ impl DiscordPresence {
                             activity = activity.state(&state.second_line);
                         }
 
-                        // Timestamps only while playing: Discord counts on
-                        // from the start stamp client-side, so a paused track
-                        // would keep counting. Resume re-anchors, since
-                        // same_metadata counts is_playing.
                         if state.is_playing {
                             let now_millis = SystemTime::now()
                                 .duration_since(UNIX_EPOCH)
@@ -499,9 +467,6 @@ impl DiscordPresence {
                             };
                             match rox_net::providers::search_art(&query) {
                                 Ok(candidates) => {
-                                    // Provider order can put a different album's cover
-                                    // first (issue #79), so score every candidate and
-                                    // take the closest; provider rank only breaks ties.
                                     let rank = |provider: &str| match provider {
                                         "deezer" => 0,
                                         "lastfm" => 1,
@@ -556,8 +521,6 @@ impl DiscordPresence {
                             .small_image(small_key)
                             .small_text(small_text);
 
-                        // No hover text rather than an empty one, which
-                        // Discord draws as a blank tooltip.
                         if !state.hover_line.is_empty() {
                             assets = assets.large_text(&state.hover_line);
                         }
@@ -666,8 +629,6 @@ mod tests {
         );
     }
 
-    /// Stations often send a title and nothing else, and " - " under the
-    /// name is worse than one line.
     #[test]
     fn a_missing_tag_closes_its_own_hole() {
         let bare = PresenceSample {

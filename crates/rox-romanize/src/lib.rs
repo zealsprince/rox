@@ -1,27 +1,3 @@
-//! Latin spellings for text that has none.
-//!
-//! CJK titles rarely carry sort tags, and MusicBrainz only has sort names for
-//! artists, so a track called レモン can't be found from a Latin keyboard.
-//! This reads the characters and writes down what they say. It reopens the
-//! sort-names contract's "no romanization library" line, because the
-//! alternative left a fifth of a library unfindable.
-//!
-//! [`romanize`] returns None rather than guess when the text is already Latin,
-//! carries a script it doesn't read (or mixes two it can't route), or needs
-//! kanji readings with no dictionary installed: a Chinese reading of Japanese
-//! is not a near miss.
-//!
-//! - **Hangul** is arithmetic ([`hangul`]). No data, never absent.
-//! - **Han with no kana** reads as Mandarin from the `pinyin` table ([`han`]).
-//! - **Anything with kana**, or Han the caller says is Japanese, goes through
-//!   Lindera and IPADIC ([`japanese`]); kana alone works without it.
-//! - **Latin and punctuation are kept**, fullwidth and CJK forms folded to
-//!   ASCII.
-//!
-//! Every choice favours what someone would type into a search box over a
-//! style guide: wapuro romaji, no apostrophe after n, no Revised Romanization
-//! sound changes, no tone marks.
-
 use std::sync::Mutex;
 
 pub mod dictionary;
@@ -34,11 +10,8 @@ pub use japanese::Japanese;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Reading {
-    /// Han with no kana reads as Mandarin, right far more often than not.
     #[default]
     Auto,
-    /// Kanji and hanzi are the same characters; the caller knows from the rest
-    /// of the row.
     Japanese,
 }
 
@@ -62,16 +35,14 @@ enum Class {
 fn is_pass_through(c: char) -> bool {
     c.is_ascii()
         || matches!(c,
-            '\u{00A0}'..='\u{02AF}'   // Latin-1 supplement through IPA extensions
-            | '\u{0300}'..='\u{036F}' // combining marks, an accent's other half
-            | '\u{1E00}'..='\u{1EFF}' // Latin extended additional
-            | '\u{2000}'..='\u{2BFF}' // punctuation, currency, symbols, arrows
+            '\u{00A0}'..='\u{02AF}'
+            | '\u{0300}'..='\u{036F}'
+            | '\u{1E00}'..='\u{1EFF}'
+            | '\u{2000}'..='\u{2BFF}'
         )
 }
 
-/// Only marks with an unambiguous ASCII counterpart.
 fn fold_punctuation(c: char) -> Option<&'static str> {
-    // Fullwidth ASCII folds by arithmetic, in the caller.
     Some(match c {
         '\u{3000}' | '・' => " ",
         '、' => ",",
@@ -86,7 +57,6 @@ fn fold_punctuation(c: char) -> Option<&'static str> {
     })
 }
 
-/// The block at U+FF01 is U+0021 shifted up by 0xFEE0.
 fn fold_fullwidth(c: char) -> Option<char> {
     matches!(c, '\u{FF01}'..='\u{FF5E}')
         .then(|| char::from_u32(c as u32 - 0xFEE0))
@@ -107,14 +77,10 @@ fn class(c: char) -> Class {
     }
 }
 
-/// Kana is the one unambiguous sign a row is Japanese; the pass checks a
-/// row's other fields with it to place a bare-kanji title.
 pub fn has_kana(text: &str) -> bool {
     text.chars().any(kana::is_kana)
 }
 
-/// For the fonts check behind the Appearance page: each script falls back to
-/// its own font family.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct CjkScripts {
     pub kana: bool,
@@ -129,7 +95,6 @@ impl CjkScripts {
         scripts
     }
 
-    /// Plain ASCII, most of any library, skips the char walk.
     pub fn add(&mut self, text: &str) {
         if text.is_ascii() {
             return;
@@ -154,23 +119,14 @@ impl CjkScripts {
     }
 }
 
-/// Whether the text has Han routed to the Japanese reader. The pass asks up
-/// front so it can refuse with a reason.
 pub fn needs_dictionary(text: &str, reading: Reading) -> bool {
     let japanese = reading == Reading::Japanese || has_kana(text);
     japanese && text.chars().any(han::is_han)
 }
 
-/// None until asked, then the load's verdict, so a library with no dictionary
-/// doesn't stat the models directory per row.
 static LOADED: Mutex<Option<Option<&'static Japanese>>> = Mutex::new(None);
 
-/// The process's one loaded dictionary. IPADIC is forty megabytes of mapped
-/// tables and both the library pass and the metadata panel want it, so it's
-/// loaded once and handed out by reference. [`reload`] picks up an install
-/// or delete mid-session.
 pub fn japanese() -> Option<&'static Japanese> {
-    // A poisoned lock still holds a valid answer.
     let mut slot = LOADED.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(loaded) = *slot {
         return loaded;
@@ -180,14 +136,11 @@ pub fn japanese() -> Option<&'static Japanese> {
     loaded
 }
 
-/// Called by the settings page when a download finishes or a dictionary is
-/// deleted. Dictionaries already handed out are leaked, not dropped: callers
-/// hold `&'static` references, and one mapping per install is bounded.
+/// Dictionaries already handed out are leaked, not dropped: callers hold `&'static` references.
 pub fn reload() {
     *LOADED.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-/// Leaked so the reference outlives every caller.
 fn open_installed() -> Option<&'static Japanese> {
     if !dictionary::IPADIC.installed() {
         return None;
@@ -201,13 +154,10 @@ fn open_installed() -> Option<&'static Japanese> {
     }
 }
 
-/// A Latin spelling of `text`, or None when there isn't one worth having.
-/// Without `ja`, kana, hangul and Chinese still answer; kanji doesn't.
 pub fn romanize(text: &str, ja: Option<&Japanese>) -> Option<String> {
     romanize_as(text, ja, Reading::Auto)
 }
 
-/// [`romanize`], told what language the Han in the text is.
 pub fn romanize_as(text: &str, ja: Option<&Japanese>, reading: Reading) -> Option<String> {
     let chars: Vec<char> = text.chars().collect();
     let mut kana_seen = false;
@@ -222,11 +172,11 @@ pub fn romanize_as(text: &str, ja: Option<&Japanese>, reading: Reading) -> Optio
             Class::Keep => {}
         }
     }
-    // Nothing but Latin: a sort name identical to the name carries nothing.
+
     if !kana_seen && !hangul_seen && !han_seen {
         return None;
     }
-    // Hanja beside hangul: nothing here reads Han as Korean.
+
     if hangul_seen && (han_seen || kana_seen) {
         return None;
     }
@@ -250,7 +200,7 @@ pub fn romanize_as(text: &str, ja: Option<&Japanese>, reading: Reading) -> Optio
             i += 1;
             continue;
         }
-        // Kana and kanji share a run: 君の名は only segments correctly whole.
+
         let start = i;
         while i < chars.len() && route(chars[i]) == here {
             i += 1;
@@ -274,13 +224,10 @@ pub fn romanize_as(text: &str, ja: Option<&Japanese>, reading: Reading) -> Optio
     (!out.is_empty()).then_some(out)
 }
 
-/// Bumped whenever the shape of a reading changes. The pass stores it per
-/// row, so a new build redoes its own old answers and never a person's or a
-/// service's.
+/// Bumped whenever the shape of a reading changes. The pass stores it per row, so a new build
+/// redoes its own old answers and never a person's or a service's.
 pub const VERSION: u32 = 3;
 
-/// Capitalise the first letter only ("Aki no kaze"): particles stay
-/// lowercase. A leading digit or bracket leaves the next letter alone.
 fn sentence_case(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
@@ -382,8 +329,6 @@ mod tests {
         assert!(library.all());
     }
 
-    /// This half has to pass on a machine with no download, which is every CI
-    /// runner.
     #[test]
     fn the_shared_dictionary_is_stable_across_calls() {
         if dictionary::IPADIC.installed() {
@@ -398,9 +343,6 @@ mod tests {
         assert_eq!(japanese().is_some(), first.is_some());
     }
 
-    /// Ignored unless IPADIC is installed: `cargo test` never needs the
-    /// network. Install from the Library settings page (or `--ignored fetches`),
-    /// then run `cargo test -p rox-romanize -- --ignored reads_kanji`.
     #[test]
     #[ignore = "needs the IPADIC download installed in the models directory"]
     fn reads_kanji_through_the_installed_dictionary() {
@@ -422,8 +364,7 @@ mod tests {
             romanize_as("打上花火", ja, Reading::Japanese).unwrap(),
             "Uchiagehanabi"
         );
-        // Known failure: IPADIC lacks this name, so it reads the pieces
-        // commonly (right is "Yonezu Kenshi"). Why MusicBrainz leads for artists.
+
         assert_eq!(
             romanize_as("米津玄師", ja, Reading::Japanese).unwrap(),
             "Yonetsu gen shi"

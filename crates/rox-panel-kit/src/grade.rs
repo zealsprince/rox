@@ -1,25 +1,7 @@
-//! The colour grade a Milkdrop frame passes through on its way to the screen.
-//! Presets assume black, which on the light theme is a dark hole in a pale
-//! window, so the frame gets one of three remaps before it's composited. The
-//! Milkdrop panel and the backdrop share the same WGSL and slots.
-//!
-//! - `Theme` inverts Oklab lightness on the light theme, keeping chroma and hue.
-//! - `Palette` maps lightness onto a background-to-accent ramp in Oklab.
-//! - `Cover` runs a three-stop ramp through the cover's colour at full chroma,
-//!   since a two-stop ramp from grey reads as a tint. The cover lends hue and
-//!   chroma only; its lightness would kill the contrast on a dark cover. A
-//!   pixel keeps its own chroma where that beats the ramp's, and its hue folds
-//!   near the cover's, so the result isn't a duotone. With no colour to lend,
-//!   `Cover` degrades to `Palette`.
-//!
-//! Everything runs in linear light: the frame texture decodes sRGB on read and
-//! Oklab is defined from linear sRGB.
-
 use gpui::Rgba;
 use rox_design::palette;
 
-/// The slot layout every Milkdrop pass shares. The fade, hue and tint are
-/// the panel's; the backdrop leaves the tint at zero.
+/// The slot layout every Milkdrop pass shares.
 pub const SLOT_FADE: usize = 0;
 pub const SLOT_HUE: usize = 1;
 pub const SLOT_TINT: usize = 2;
@@ -27,8 +9,7 @@ pub const SLOT_MODE: usize = 3;
 pub const SLOT_BG: usize = 4;
 pub const SLOT_LIGHT: usize = 7;
 pub const SLOT_ACCENT: usize = 8;
-/// Two slots: the cover's Oklab hue in radians, then its chroma. Slot 13 is
-/// free.
+
 pub const SLOT_COVER: usize = 11;
 
 /// Mirrors rox-core's on-disk `MilkdropColor` one for one.
@@ -41,20 +22,16 @@ pub enum GradeMode {
     Cover,
 }
 
-/// Colours are in linear light.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Grade {
     pub mode: GradeMode,
     pub light: bool,
     pub bg: [f32; 3],
     pub accent: [f32; 3],
-    /// Oklab hue in radians and chroma; zero chroma means no hue to lend.
     pub cover: (f32, f32),
 }
 
 impl Grade {
-    /// `bg` and `accent` arrive sRGB and go into the slots linear. `cover` is
-    /// None while nothing plays or the cover is grey.
     pub fn new(mode: GradeMode, light: bool, bg: Rgba, accent: Rgba, cover: Option<Rgba>) -> Grade {
         Grade {
             mode,
@@ -65,20 +42,15 @@ impl Grade {
         }
     }
 
-    /// Light is read off the scope's root background rather than the theme
-    /// pick, so a light panel in a dark app grades as light.
     pub fn from_scope(mode: GradeMode, cover: Option<Rgba>) -> Grade {
         let bg = palette::bg_root_opaque();
         Grade::new(mode, is_light(bg), bg, palette::accent(), cover)
     }
 
-    /// The palette and cover ramps already chose their colours, so the album
-    /// tint doesn't turn them.
     pub fn tints(&self) -> bool {
         !matches!(self.mode, GradeMode::Palette | GradeMode::Cover)
     }
 
-    /// The fade, hue and tint slots are the caller's.
     pub fn write(&self, signals: &mut [f32; 16]) {
         signals[SLOT_MODE] = match self.mode {
             GradeMode::Preset => 0.0,
@@ -94,15 +66,11 @@ impl Grade {
     }
 }
 
-/// So a muted tan still reads as a colour rather than a warm grey.
 const COVER_CHROMA_FLOOR: f32 = 0.1;
 
-/// Below this a hue is rounding error: an amber accent stripped to grey comes
-/// back at exactly 180 degrees and would paint the frame teal.
+/// Below this a hue is rounding error: amber stripped to grey comes back at exactly 180 degrees.
 const COVER_CHROMA_MIN: f32 = 0.01;
 
-/// Lightness is dropped: the palette already set the accent's distance from
-/// the background. Zero chroma tells the shader to run the two-stop ramp.
 pub fn cover_stop(cover: Rgba) -> (f32, f32) {
     let (_, chroma, hue) = palette::rgba_to_oklch(cover);
     if chroma < COVER_CHROMA_MIN {
@@ -131,9 +99,6 @@ pub fn wgsl(body: &str) -> String {
     format!("{WGSL}\n{body}")
 }
 
-/// The helpers every Milkdrop pass gets in scope; `grade` reads the slots
-/// [`Grade::write`] fills. The gamut fit trades chroma away by bisection, and
-/// only pixels out of gamut pay for the loop.
 pub const WGSL: &str = "
 fn linear_to_oklab(rgb: vec3<f32>) -> vec3<f32> {
     let l = dot(rgb, vec3<f32>(0.4122214708, 0.5363325363, 0.0514459929));
@@ -317,7 +282,6 @@ mod tests {
         assert_eq!(got_c, COVER_CHROMA_FLOOR, "chroma floored");
     }
 
-    /// The shipped amber stripped to grey points at exactly 180 degrees.
     #[test]
     fn a_neutralised_accent_lends_no_hue() {
         let (lightness, _, hue) = palette::rgba_to_oklch(gpui::rgb(0xffb300));

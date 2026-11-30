@@ -1,20 +1,10 @@
-//! A package's words as rox shows them. A manifest can be 256 KiB of the
-//! package's own text, and none of it may hide, reorder or crowd out the
-//! words rox puts around it. The scan passes every name, label and line a
-//! manifest gives the user through [`plain`] once, so whatever rox draws
-//! from a [`Loaded`](crate::Loaded) is already clean. Text that reaches rox
-//! by another way, a raw manifest document or a record from an older
-//! approval, goes through [`plain`] where it's shown.
-
 use serde_json::Value;
 
 pub use rox_package::text::{DESCRIPTION_MAX, NAME_MAX, VERSION_MAX, plain};
 
 use crate::manifest::Manifest;
 
-/// The manifest with everything it shows the user made [`plain`]. Ids,
-/// paths, keys and program names are left as written, since rox looks
-/// them up.
+/// Ids, paths, keys and program names are left as written, since rox looks them up.
 pub fn manifest(mut manifest: Manifest) -> Manifest {
     let name = |text: &mut String| *text = plain(text, NAME_MAX, false);
 
@@ -50,8 +40,6 @@ pub fn manifest(mut manifest: Manifest) -> Manifest {
     manifest
 }
 
-/// A settings schema's titles and descriptions, at any depth. Values,
-/// defaults and choices are data, and stay as written.
 fn schema(value: &mut Value) {
     match value {
         Value::Object(map) => {

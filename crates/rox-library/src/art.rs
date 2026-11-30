@@ -1,12 +1,3 @@
-//! Cover art resolution: the embedded picture read through lofty (ADR 4),
-//! with a cover file beside the track as the fallback. Returns encoded bytes
-//! and mime; decoding is the caller's. Blocking.
-//!
-//! One carve-out: ID3v2.4 tags whose header and APIC frame both flag
-//! unsynchronisation get their picture read raw, because lofty (through
-//! 0.24) de-syncs that shape twice and mangles the image. At least one
-//! download store writes exactly this. Drop the workaround once lofty reads it clean.
-
 use std::io::Read;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -14,24 +5,19 @@ use std::path::Path;
 use lofty::picture::{MimeType, PictureType};
 use lofty::prelude::*;
 
-/// Best first.
 const FOLDER_ART: &[&str] = &["cover", "folder", "front", "album"];
 const ART_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp"];
 
-/// Every pick falls back through the front cover, any embedded picture, and
-/// folder art.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum ArtKind {
     #[default]
     Front,
     Back,
-    /// ID3's "media" picture, the disc scan.
     Media,
     Artist,
 }
 
 impl ArtKind {
-    /// Best first; APIC has two artist types.
     fn types(self) -> &'static [PictureType] {
         match self {
             ArtKind::Front => &[PictureType::CoverFront],
@@ -41,7 +27,6 @@ impl ArtKind {
         }
     }
 
-    /// The unsync path's copy of [`ArtKind::types`].
     fn apic_bytes(self) -> &'static [u8] {
         match self {
             ArtKind::Front => &[3],
@@ -51,7 +36,6 @@ impl ArtKind {
         }
     }
 
-    /// Slot-specific stems rank ahead of the generic cover names.
     fn stems(self) -> &'static [&'static str] {
         match self {
             ArtKind::Front => FOLDER_ART,
@@ -62,8 +46,6 @@ impl ArtKind {
     }
 }
 
-/// The front cover from the tags (any picture failing that), else a cover
-/// file in the folder.
 pub fn cover_art(path: &Path) -> Option<(Vec<u8>, String)> {
     cover_art_source(path).art()
 }
@@ -75,12 +57,9 @@ pub fn cover_art_of(path: &Path, kind: ArtKind) -> Option<(Vec<u8>, String)> {
     folder_art(path, kind).art()
 }
 
-/// Lets a cache tell an embedded picture (covered by the audio file's
-/// identity) from a folder cover that changes on its own.
 pub enum ArtSource {
     Embedded,
-    /// Stamped with the identity the file had just before its bytes were read.
-    /// Statting after would pin half a download to the finished identity.
+    /// Statted before the read: statting after would pin half a download to the finished identity.
     Folder {
         file: std::path::PathBuf,
         mtime: i64,
@@ -88,16 +67,13 @@ pub enum ArtSource {
     },
 }
 
-/// Keeps "no art" apart from "art still landing": a downloader bumps the
-/// folder's mtime once, on create, so caching the half-written state would
-/// stick forever.
+/// A downloader bumps the folder mtime once, on create, so a cached half-written cover sticks.
 pub enum Cover {
     Found {
         bytes: Vec<u8>,
         mime: String,
         source: ArtSource,
     },
-    /// A cover file the pick would take whose bytes aren't an image yet.
     Settling,
     None,
 }
@@ -111,8 +87,6 @@ impl Cover {
     }
 }
 
-/// [`cover_art`] plus its source, which the thumbnail cache keys a folder
-/// cover's identity on.
 pub fn cover_art_source(path: &Path) -> Cover {
     if let Some((bytes, mime)) = embedded(path, ArtKind::Front) {
         return Cover::Found {
@@ -124,7 +98,6 @@ pub fn cover_art_source(path: &Path) -> Cover {
     folder_art(path, ArtKind::Front)
 }
 
-/// (mtime, size), both zero when the path won't stat.
 pub fn identity(path: &Path) -> (i64, i64) {
     match std::fs::metadata(path) {
         Ok(meta) => (
@@ -139,17 +112,13 @@ pub fn identity(path: &Path) -> (i64, i64) {
     }
 }
 
-/// Whether an image's bytes include their end marker, so a half-downloaded
-/// file reads as one. Formats without an unambiguous end pass.
 pub fn complete(bytes: &[u8]) -> bool {
     const TAIL: usize = 32;
     let tail = &bytes[bytes.len().saturating_sub(TAIL)..];
     let ends_with = |marker: &[u8]| tail.windows(marker.len()).any(|w| w == marker);
     match sniff(bytes) {
-        // FF D9 can't occur inside stuffed scan data, so it's the real end.
         Some("image/jpeg") => ends_with(&[0xFF, 0xD9]),
         Some("image/png") => ends_with(b"IEND\xAEB\x60\x82"),
-        // GIF's trailer is one byte, so take the last 0x3B and require zeros after.
         Some("image/gif") => tail
             .iter()
             .rposition(|b| *b == 0x3B)
@@ -162,8 +131,6 @@ pub fn complete(bytes: &[u8]) -> bool {
     }
 }
 
-/// A file that errors or panics lofty just has no art. The pick runs the
-/// slot's types, then the front cover, then any picture.
 fn embedded(path: &Path, kind: ArtKind) -> Option<(Vec<u8>, String)> {
     if let Some(art) = unsync_apic(path, kind) {
         return Some(art);
@@ -184,8 +151,7 @@ fn embedded(path: &Path, kind: ArtKind) -> Option<(Vec<u8>, String)> {
                 .find(|p| p.pic_type() == PictureType::CoverFront)
         })
         .or_else(|| pictures.first())?;
-    // Magic bytes beat a lying tag; the tag stands when the magic says nothing.
-    // A PNG declared image/jpeg fails gpui's decode outright.
+    // Magic bytes beat the tag's mime: gpui's decode fails outright on a PNG declared image/jpeg.
     let mime = match (sniff(picture.data()), picture.mime_type()) {
         (Some(sniffed), _) => sniffed.to_string(),
         (None, Some(MimeType::Unknown(_)) | None) => return None,
@@ -194,8 +160,6 @@ fn embedded(path: &Path, kind: ArtKind) -> Option<(Vec<u8>, String)> {
     Some((picture.data().to_vec(), mime))
 }
 
-/// The track's own-name image first, then the slot's stems. Unsniffable bytes
-/// answer [`Cover::Settling`], not None.
 fn folder_art(path: &Path, kind: ArtKind) -> Cover {
     let stems = kind.stems();
     let Some(dir) = path.parent() else {
@@ -205,8 +169,6 @@ fn folder_art(path: &Path, kind: ArtKind) -> Cover {
         return Cover::None;
     };
 
-    // A picture named after the track outranks shared stems: a radio capture
-    // writes one per song into a shared folder. Front slot only.
     let own = (kind == ArtKind::Front)
         .then(|| path.file_stem().and_then(|s| s.to_str()))
         .flatten();
@@ -224,7 +186,7 @@ fn folder_art(path: &Path, kind: ArtKind) -> Cover {
         let Some(stem) = candidate.file_stem().and_then(|s| s.to_str()) else {
             continue;
         };
-        // Rank 0 is the track's own name. Case-blind, like the stems.
+
         let rank = if own.is_some_and(|own| own.eq_ignore_ascii_case(stem)) {
             0
         } else {
@@ -254,10 +216,8 @@ fn folder_art(path: &Path, kind: ArtKind) -> Cover {
     }
 }
 
-/// The picture read raw out of an ID3v2.4 tag with the header unsync flag,
-/// which lofty de-syncs twice. Only frames with their own unsync flag
-/// qualify; their sizes count the stuffing, so the walk stays aligned. The
-/// writer uses this too, so a commit doesn't write the mangled bytes back.
+/// lofty (through 0.24) de-syncs an ID3v2.4 picture twice when header and frame both flag unsync,
+/// so this reads it raw. The writer uses it too, so a commit can't write mangled bytes back.
 pub(crate) fn unsync_apic(path: &Path, kind: ArtKind) -> Option<(Vec<u8>, String)> {
     let mut file = std::fs::File::open(path).ok()?;
     let mut header = [0u8; 10];
@@ -268,7 +228,7 @@ pub(crate) fn unsync_apic(path: &Path, kind: ArtKind) -> Option<(Vec<u8>, String
     let mut tag = vec![0u8; synchsafe(&header[6..10])? as usize];
     file.read_exact(&mut tag).ok()?;
     let mut pos = 0;
-    // The extended header counts itself in its own size.
+
     if header[5] & 0x40 != 0 {
         pos = synchsafe(tag.get(..4)?)? as usize;
     }
@@ -280,7 +240,7 @@ pub(crate) fn unsync_apic(path: &Path, kind: ArtKind) -> Option<(Vec<u8>, String
             .iter()
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
         {
-            break; // padding or junk: the frames are over
+            break;
         }
         let size = synchsafe(&tag[pos + 4..pos + 8])? as usize;
         let flags = tag[pos + 9];
@@ -289,7 +249,7 @@ pub(crate) fn unsync_apic(path: &Path, kind: ArtKind) -> Option<(Vec<u8>, String
         if id != b"APIC" || flags & 0x02 == 0 {
             continue;
         }
-        // A flagged data length indicator prefixes the content.
+
         let body = if flags & 0x01 != 0 {
             body.get(4..)?
         } else {
@@ -298,7 +258,7 @@ pub(crate) fn unsync_apic(path: &Path, kind: ArtKind) -> Option<(Vec<u8>, String
         let Some((pic_type, art)) = parse_apic(&resync(body)) else {
             continue;
         };
-        // Same pick order as the lofty path.
+
         let rank = preferred
             .iter()
             .position(|b| *b == pic_type)
@@ -322,7 +282,7 @@ fn parse_apic(body: &[u8]) -> Option<(u8, (Vec<u8>, String))> {
     let mime_end = 1 + body.get(1..)?.iter().position(|b| *b == 0)?;
     let declared = String::from_utf8_lossy(&body[1..mime_end]).into_owned();
     let pic_type = *body.get(mime_end + 1)?;
-    // One nul ends latin1/utf8, a nul pair ends utf16.
+
     let desc_start = mime_end + 2;
     let data_start = match encoding {
         1 | 2 => {
@@ -338,7 +298,7 @@ fn parse_apic(body: &[u8]) -> Option<(u8, (Vec<u8>, String))> {
     if data.is_empty() {
         return None;
     }
-    // Magic bytes beat a lying tag; the tag stands when the magic says nothing.
+
     let mime = sniff(&data).map_or(declared, str::to_string);
     if mime.is_empty() {
         return None;
@@ -352,14 +312,13 @@ fn resync(data: &[u8]) -> Vec<u8> {
     while i < data.len() {
         out.push(data[i]);
         if data[i] == 0xFF && data.get(i + 1) == Some(&0x00) {
-            i += 1; // skip the stuffed zero
+            i += 1;
         }
         i += 1;
     }
     out
 }
 
-/// None when a byte has its high bit set.
 pub(crate) fn synchsafe(bytes: &[u8]) -> Option<u32> {
     let quad: [u8; 4] = bytes.try_into().ok()?;
     if quad.iter().any(|b| b & 0x80 != 0) {
@@ -368,7 +327,6 @@ pub(crate) fn synchsafe(bytes: &[u8]) -> Option<u32> {
     Some(quad.iter().fold(0u32, |acc, b| acc << 7 | u32::from(*b)))
 }
 
-/// The value must fit 28 bits.
 pub(crate) fn synchsafe_encode(n: u32) -> [u8; 4] {
     [
         (n >> 21) as u8 & 0x7F,
@@ -394,8 +352,6 @@ pub(crate) fn sniff(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// The extension for a picture's bytes, only ones [`folder_art`] reads back.
-/// GIF and BMP answer None.
 pub fn image_extension(bytes: &[u8]) -> Option<&'static str> {
     match sniff(bytes)? {
         "image/jpeg" => Some("jpg"),
@@ -466,20 +422,19 @@ mod tests {
         ];
         let mut body = vec![0x01];
         body.extend(b"image/jpeg\0");
-        body.push(3); // front cover
-        body.extend([0xFF, 0xFE, b'c', 0x00, 0x00, 0x00]); // BOM'd "c", nul pair
+        body.push(3);
+        body.extend([0xFF, 0xFE, b'c', 0x00, 0x00, 0x00]);
         body.extend(image);
         let stored = stuff(&body);
         let mut frame = b"APIC".to_vec();
-        frame.extend(synch(stored.len() as u32 + 4)); // content plus the indicator
-        frame.extend([0x00, 0x03]); // unsynchronised, data length indicator
+        frame.extend(synch(stored.len() as u32 + 4));
+        frame.extend([0x00, 0x03]);
         frame.extend(synch(body.len() as u32));
         frame.extend(&stored);
         let mut tag = b"ID3\x04\x00\x80".to_vec();
         tag.extend(synch(frame.len() as u32));
         tag.extend(&frame);
 
-        // An empty dir, so folder art can't mask a broken raw path.
         let dir = std::env::temp_dir().join("rox-art-unsync-test");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("track.mp3");

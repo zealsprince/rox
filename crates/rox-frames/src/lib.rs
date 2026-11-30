@@ -1,26 +1,5 @@
-//! The shared memory a render target's frames arrive through (ADR 37 and
-//! its 2026-11-23 amendment). rox makes one mapping per renderer session,
-//! seals it where the platform can, keeps only a read-only view of it and
-//! hands the renderer a handle. The renderer writes frames into one of two
-//! slots and announces each with a short line on its stdout. rox copies a
-//! slot out and checks its counter didn't move under the copy.
-//!
-//! This crate is the trust boundary in that exchange. Under ADR 35 a frame
-//! is a stranger's bytes: every length and offset here comes from the
-//! [`Spec`] rox chose, nothing read from the mapping is used as one, and no
-//! lock is shared with the renderer. There's no way to map a file the
-//! renderer made, and nothing is mapped executable. Spawning the renderer,
-//! its wire and its pacing live with the renderer host, not here.
-//!
-//! [`cover`] is the second mapping a renderer can be lent, with the trust
-//! direction reversed: rox writes the playing track's cover and the
-//! renderer only reads it. A renderer that was also lent a GPU texture
-//! announces a frame drawn there with `t` ([`parse_texture_announce`]); the
-//! texture itself is the render target's, not this crate's.
-//!
-//! [`spectrum`] is the third, with the cover's trust direction: rox writes
-//! the music's frequency magnitudes and every renderer granted them reads
-//! the one mapping.
+//! The trust boundary: every length and offset comes from rox's [`Spec`], nothing read from the
+//! mapping is used as one, no lock is shared with the renderer, and nothing is mapped executable.
 
 pub mod cover;
 mod layout;
@@ -42,20 +21,15 @@ pub use read::{Read, Refusal};
 #[cfg(any(test, feature = "writer"))]
 pub use write::Writer;
 
-/// The longest announce line, newline included.
 pub const ANNOUNCE_MAX: usize = 64;
 
-/// What can go wrong making or opening a mapping.
 #[derive(Debug)]
 pub enum Error {
-    /// The spec's sizes don't fit the arithmetic, or the address space.
     Overflow,
-    /// An OS call failed.
     Os {
         call: &'static str,
         error: io::Error,
     },
-    /// The mapping's size or header isn't the one the spec describes.
     Mismatch,
 }
 
@@ -87,9 +61,6 @@ impl std::error::Error for Error {
     }
 }
 
-/// Reads a renderer's `f <frame> <slot>` line, with or without its newline.
-/// None for anything longer than [`ANNOUNCE_MAX`], a slot past the last, or
-/// any other shape.
 pub fn parse_announce(line: &[u8]) -> Option<(u64, u32)> {
     if line.len() > ANNOUNCE_MAX {
         return None;
@@ -110,11 +81,7 @@ pub fn parse_announce(line: &[u8]) -> Option<(u64, u32)> {
     Some((frame, slot))
 }
 
-/// Reads a renderer's `t <frame>` line, which says frame `n` is in the GPU
-/// texture rox lent it, with or without its newline. None for anything
-/// longer than [`ANNOUNCE_MAX`] or any other shape. The line names no slot
-/// and carries nothing rox reads but the word: the frame number is the
-/// renderer's, and rox shows the texture on the line alone.
+/// rox reads nothing from it but the word: the frame number is the renderer's.
 pub fn parse_texture_announce(line: &[u8]) -> Option<u64> {
     if line.len() > ANNOUNCE_MAX {
         return None;
@@ -124,12 +91,6 @@ pub fn parse_texture_announce(line: &[u8]) -> Option<u64> {
     frame_number(line.strip_prefix(b"t ")?)
 }
 
-/// Reads a renderer's `t <frame> <width> <height>` line, which says frame
-/// `n` is in the top-left `width` by `height` of the GPU texture rox lent
-/// it, with or without its newline. A renderer told sizes on the wire names
-/// the size each texture frame was drawn at, since rox can't read one off
-/// GPU memory. None for anything longer than [`ANNOUNCE_MAX`] or any other
-/// shape, a bare `t <frame>` included.
 pub fn parse_sized_texture_announce(line: &[u8]) -> Option<(u64, u32, u32)> {
     if line.len() > ANNOUNCE_MAX {
         return None;
@@ -147,7 +108,6 @@ pub fn parse_sized_texture_announce(line: &[u8]) -> Option<(u64, u32, u32)> {
     Some((frame, width, height))
 }
 
-/// Decimal digits and nothing else, as a u64.
 fn frame_number(digits: &[u8]) -> Option<u64> {
     // `u64::from_str` takes a leading `+`, which isn't part of the line.
     if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
@@ -157,26 +117,19 @@ fn frame_number(digits: &[u8]) -> Option<u64> {
     std::str::from_utf8(digits).ok()?.parse::<u64>().ok()
 }
 
-/// The line a renderer writes to announce frame `n` in `slot`, newline
-/// included.
 pub fn announce(n: u64, slot: u32) -> String {
     format!("f {n} {slot}\n")
 }
 
-/// The line a renderer writes to announce frame `n` in the texture rox lent
-/// it, newline included.
 pub fn texture_announce(n: u64) -> String {
     format!("t {n}\n")
 }
 
-/// The line a renderer writes to announce frame `n` drawn at `width` by
-/// `height` in the texture rox lent it, newline included.
 pub fn sized_texture_announce(n: u64, width: u32, height: u32) -> String {
     format!("t {n} {width} {height}\n")
 }
 
-/// The clock a slot's `stamp_ns` is read against: `CLOCK_MONOTONIC` on
-/// Unix, the system clock since the Unix epoch on Windows.
+/// `CLOCK_MONOTONIC` on Unix, the system clock since the Unix epoch on Windows.
 pub fn clock_ns() -> u64 {
     #[cfg(unix)]
     {
@@ -249,7 +202,6 @@ mod tests {
             Some(u64::MAX)
         );
 
-        // The same cap, newline counted.
         let longest = format!("t {}\n", "0".repeat(ANNOUNCE_MAX - 3));
         assert_eq!(longest.len(), ANNOUNCE_MAX);
         assert_eq!(parse_texture_announce(longest.as_bytes()), Some(0));
@@ -278,7 +230,6 @@ mod tests {
             );
         }
 
-        // The two words never read as each other, so a reader can try both.
         for line in [&b"t 12\n"[..], b"t 12 0\n"] {
             assert_eq!(parse_announce(line), None);
         }
@@ -315,7 +266,6 @@ mod tests {
             );
         }
 
-        // None of the three words reads as another.
         let sized = b"t 12 1600 896\n";
         assert_eq!(parse_texture_announce(sized), None);
         assert_eq!(parse_announce(sized), None);

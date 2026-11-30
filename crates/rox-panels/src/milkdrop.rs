@@ -1,16 +1,3 @@
-//! The Milkdrop panel: MilkDrop presets rendered by libprojectM on a thread
-//! of its own and handed to gpui a frame at a time. [`rox_milkdrop::Engine`]
-//! owns a private OpenGL context and publishes an rgba8 buffer; this file
-//! puts that buffer on screen and exposes the knobs projectM takes.
-//!
-//! Each frame goes up as a user texture drawn through a one-pass shader
-//! chain. An `img()` with a fresh `RenderImage` per frame would allocate
-//! and drop through the sprite atlas every frame, and the chain lets a
-//! surface shader sit over the frame like any other panel. The texture and
-//! chain live in one window's renderer, so a pop-out registers a fresh pair.
-//!
-//! ADR 28, including the readback cost it takes on purpose.
-
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -39,8 +26,6 @@ use rox_panel_kit::grade::{self, Grade, GradeMode};
 
 use crate::assets::icons;
 use crate::design::{palette, tokens};
-// Aliased the way `panels::shader` does: `panel::shader` is one letter
-// from this crate's own `shader`.
 use crate::panel::shader as surface;
 use crate::panel::{
     self, AppState, PageBody, PanelChrome, PanelSettings, Query, ScrubState, Section, ValueEdit,
@@ -48,56 +33,35 @@ use crate::panel::{
 };
 use crate::panel_settings;
 
-/// The floor keeps a sliver of a panel from asking for a 4x1 framebuffer;
-/// the ceiling keeps a maximised 5K panel from a 30 MB-per-frame readback.
+/// The ceiling keeps a maximised 5K panel from a 30 MB-per-frame readback.
 const MIN_SIDE: u32 = 128;
 const MAX_SIDE: u32 = 4096;
 
 const BANNER_HOLD: Duration = Duration::from_secs(2);
 
-/// A pick that didn't load keeps its reason up long enough to read.
 const FAILED_HOLD: Duration = Duration::from_secs(6);
 
-/// A pick that loaded without something keeps the name up this long, with
-/// what's missing under it.
 const NOTE_HOLD: Duration = Duration::from_secs(6);
 
-/// The least time between two walks that the window taking focus asks for,
-/// so stepping between rox's own windows doesn't walk the folders per click.
 const RESCAN_GAP: Duration = Duration::from_secs(5);
 
-/// A cold driver can take a second to hand over a context, and the first
-/// frame is two readbacks behind that.
 const STALL_GRACE: Duration = Duration::from_secs(5);
 
-/// Past a few seconds the fade reads as broken rather than calm.
 const FADE_MAX: f32 = 5.0;
 
-/// Enough for a red cover to read red across the frame, short of every
-/// preset coming out the same colour.
 const TINT_DEFAULT: f32 = 0.35;
 
-/// A full ramp in or out, or half a turn of hue; a nearer cover takes
-/// less. Slower than the fade on purpose: a hue that snaps on a track
-/// change reads as a glitch.
 const TINT_EASE: Duration = Duration::from_millis(1200);
 
-/// Each root's mtime, checked by the Presets page before it trusts the
-/// last scan. A pack dropped in moves it; a file added deep inside one
-/// doesn't, which the walk on focus and Rescan are for. A full walk is a
-/// stat per preset, 150,000 for the big pack, so it can't run on a timer.
+/// A full walk is a stat per preset, 150,000 for the big pack, so it can't run on a timer.
 type RootsStamp = Vec<(PathBuf, Option<std::time::SystemTime>)>;
 
-/// Below the floor it stops reading as motion; above the ceiling the
-/// readback is the bottleneck.
 const FPS_MIN: u32 = 10;
 const FPS_MAX: u32 = 240;
 
-/// Below a quarter the upscale looks like a mistake.
 const SCALE_MIN: f32 = 0.25;
 const SCALE_MAX: f32 = 1.0;
 
-/// Not translated: they're repository names.
 const PACKS: [(&str, &str); 3] = [
     (
         "presets-cream-of-the-crop",
@@ -113,23 +77,8 @@ const PACKS: [(&str, &str); 3] = [
     ),
 ];
 
-/// The one pass that puts a frame on screen: sample, aspect-fit, letterbox,
-/// fade. The fit only matters during the one-frame resize debounce, when
-/// the texture and the panel disagree.
-///
-/// The fade rides `signals[0].x` as premultiplied alpha, the contract every
-/// user shader writes under. The region blends `src + dst * (1 - src.a)`, so
-/// a fade of `f` lands `f` of the way from the body's own `bg_root()` to the
-/// frame and zero is the identity. That's why there's no background colour
-/// to pass in.
-///
-/// `signals[0].y` and `.z` are the tint hue and amount from
-/// [`MilkdropPanel::step_tint`]; the grade's slots follow, filled by
-/// [`Grade::write`], with the maths in [`rox_panel_kit::grade`]. The tint
-/// rotates hue in Oklab rather than mixing toward the cover colour, so each
-/// pixel keeps its lightness and chroma and the preset keeps its palette's
-/// shape. The sampler returns linear light (the texture is
-/// `Rgba8UnormSrgb`), the space Oklab is defined from.
+/// The fade rides `signals[0].x` as premultiplied alpha, the contract every user shader writes
+/// under. The `Rgba8UnormSrgb` texture samples as the linear light the Oklab tint expects.
 const FRAME_WGSL: &str = "
 fn fs_user(uv: vec2<f32>) -> vec4<f32> {
     let fade = clamp(params.signals[0].x, 0.0, 1.0);
@@ -159,48 +108,27 @@ fn fs_user(uv: vec2<f32>) -> vec4<f32> {
 pub struct MilkdropConfig {
     #[serde(flatten)]
     pub chrome: PanelChrome,
-    /// By file name only, so a workspace carries the pick to another machine.
-    /// Older layouts hold the whole path; the name is taken off it on load.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preset: Option<String>,
     pub flip_horizontal: bool,
     pub flip_vertical: bool,
-    /// Stay on the current preset. Renamed on the wire: the flattened
-    /// [`PanelChrome`] already writes `locked` for the dock pin.
+    /// Renamed on the wire: the flattened [`PanelChrome`] already writes `locked` for the dock pin.
     #[serde(rename = "preset_locked")]
     pub locked: bool,
     pub duration_secs: f64,
     pub beat_sensitivity: f32,
-    /// A loud enough beat cuts to the next preset without waiting out the
-    /// duration.
     pub hard_cuts: bool,
     pub fps: u32,
-    /// Fraction of the panel's device pixels; below 1.0 the frame is upscaled.
     pub scale: f32,
     pub show_preset_name: bool,
-    /// Only means anything with `show_preset_name` on.
     pub name_always: bool,
     pub show_controls: bool,
-    /// Off holds the last frame on pause or stop; on fades to the panel
-    /// background over `fade_secs`. Kept apart from the duration so switching
-    /// the fade back on returns the picked one.
     pub fade: bool,
-    /// Zero cuts straight to the background. Only read with `fade` on.
     pub fade_secs: f32,
-    /// Keep the worker running while the panel has focus. Only offered with
-    /// `fade` off, and off by default because focus is sticky; see
-    /// `park_or_resume`.
     pub run_focused: bool,
-    /// 0 for none, 1 for every hue landing on the cover's.
     pub tint_strength: f32,
-    /// Bounds the rotation to one folder, as a forward-slash path under the
-    /// scan root: `cream/Fractal`. Next, Previous and the timed switch stay
-    /// inside it; an explicit pick doesn't. Resolved by path and then by
-    /// name, so a workspace finds the pack wherever it sits.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rotation_folder: Option<String>,
-    /// The folder pick stays underneath so switching this off returns to it.
-    /// With nothing starred the worker walks the whole library.
     pub favorites_only: bool,
     pub color: MilkdropColor,
 }
@@ -232,9 +160,6 @@ impl Default for MilkdropConfig {
     }
 }
 
-/// The presets every Milkdrop panel can take, keyed by their i18n name.
-/// Chrome stays default: a built-in carries no title, theme or shader. None
-/// picks a preset or a rotation folder, since those may not exist here.
 pub fn builtin_presets() -> Vec<(&'static str, MilkdropConfig)> {
     vec![
         (
@@ -287,8 +212,6 @@ pub fn builtin_presets() -> Vec<(&'static str, MilkdropConfig)> {
     ]
 }
 
-/// The rotation picker's one value. The config keeps two fields so a pick
-/// survives a round trip through the other.
 #[derive(Clone, Debug, PartialEq)]
 enum RotationChoice {
     All,
@@ -305,41 +228,27 @@ fn grade_mode(color: MilkdropColor) -> GradeMode {
     }
 }
 
-/// Device pixels times the config's scale, each side clamped on its own,
-/// so a very wide, very short panel gets a squarer frame that the shader
-/// letterboxes.
 fn render_size(width: f32, height: f32, scale_factor: f32, scale: f32) -> (u32, u32) {
     let side = |logical: f32| {
         let device = logical * scale_factor * scale;
-        // NaN and negatives land on the floor: f32 `max` takes the other operand
-        // when one is NaN, and the cast saturates.
+        // f32 `max` takes the other operand when one is NaN, and the cast saturates.
         (device.round().max(0.0) as u32).clamp(MIN_SIDE, MAX_SIDE)
     };
     (side(width), side(height))
 }
 
-/// State rather than a straight read of the seed, so a track change swings
-/// the hue across and a stop lets the amount down instead of jumping.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct TintAim {
-    /// Oklab hue in radians, meaningless while `amount` is zero.
     hue: f32,
     amount: f32,
 }
 
-/// Turns `from` toward `to` by a fraction of the shortest arc. The fold
-/// picks the short way: the long way round walks the colour through every
-/// hue in between.
 fn turned_hue(from: f32, to: f32, amount: f32) -> f32 {
     let apart = to - from;
     let delta = apart - std::f32::consts::TAU * (apart / std::f32::consts::TAU).round();
     from + delta * amount.clamp(0.0, 1.0)
 }
 
-/// `step` is the fraction of the ease this frame covers, so the result
-/// doesn't depend on frame rate. A tint that isn't showing takes a new hue
-/// whole: easing it at zero amount walks through colours the cover never
-/// had.
 fn ease_tint(current: TintAim, goal: Option<f32>, step: f32) -> TintAim {
     let step = step.clamp(0.0, 1.0);
     match goal {
@@ -349,8 +258,6 @@ fn ease_tint(current: TintAim, goal: Option<f32>, step: f32) -> TintAim {
         },
         Some(hue) if current.amount <= 0.0 => TintAim { hue, amount: step },
         Some(hue) => {
-            // A constant angular rate. Chipping at the remainder never lands, and
-            // the panel keeps asking for frames over a colour that stopped moving.
             let arc = turned_hue(current.hue, hue, 1.0) - current.hue;
             let travel = (step * std::f32::consts::PI).min(arc.abs());
             TintAim {
@@ -361,7 +268,6 @@ fn ease_tint(current: TintAim, goal: Option<f32>, step: f32) -> TintAim {
     }
 }
 
-/// Older layouts stored the path, whose last component is the same name.
 fn preset_name(stored: &str) -> String {
     Path::new(stored)
         .file_name()
@@ -369,8 +275,6 @@ fn preset_name(stored: &str) -> String {
         .unwrap_or_else(|| stored.to_string())
 }
 
-/// Every pack writes the author into the file name, so the first match
-/// is the preset.
 fn find_by_name(presets: &[PathBuf], name: &str) -> Option<PathBuf> {
     presets
         .iter()
@@ -383,34 +287,20 @@ fn find_by_name(presets: &[PathBuf], name: &str) -> Option<PathBuf> {
 }
 
 struct Target {
-    /// A pop-out moves the panel to another window, and neither the texture
-    /// nor the chain travels.
     window: u64,
     texture: UserTextureId,
     width: u32,
     height: u32,
-    /// Registered on the first paint after the texture, dropped with it on a
-    /// resize.
     chain: Option<UserShaderId>,
-    /// The engine hands back only frames past this, so a UI frame with no new
-    /// render costs one atomic load.
     last_seq: u64,
 }
 
-/// Behind a mutex because the paint closure has a `&mut App` and no
-/// handle on the panel.
 #[derive(Default)]
 struct Draw {
-    /// `None` until the first paint with a real size, which is why the engine
-    /// isn't started in the constructor.
     size: Option<(u32, u32)>,
-    /// A second frame at the same size commits it, so an edge drag doesn't
-    /// reallocate the framebuffer per pixel.
     pending: Option<(u32, u32)>,
     target: Option<Target>,
     error: Option<String>,
-    /// Zero after the grace is a worker running with nothing to show, which
-    /// the body reports.
     frames: u64,
 }
 
@@ -418,16 +308,10 @@ struct Draw {
 pub struct Snapshot {
     pub preset: Option<PathBuf>,
     pub locked: bool,
-    /// How many presets the last scan found.
     pub presets: usize,
-    /// `all`, `favorites`, or the rotation folder's path.
     pub rotation: String,
-    /// projectM's message for the last refused preset, until another lands.
     pub failed: Option<String>,
-    /// The worker's or the window's failure, when there's no frame coming.
     pub error: Option<String>,
-    /// `idle` before the first paint spawns the worker, then `starting`,
-    /// `running`, or `failed`.
     pub engine: &'static str,
     pub renderer: Option<String>,
     pub projectm_version: Option<String>,
@@ -437,66 +321,31 @@ pub struct Snapshot {
 pub struct MilkdropPanel {
     state: AppState,
     config: MilkdropConfig,
-    /// `None` until the first paint reports a size.
     engine: Option<Engine>,
-    /// None until the first walk comes back. It's asked for on the first
-    /// render: restoring a layout builds every panel, and a pack is a few
-    /// thousand `stat` calls.
     library: Option<PresetLibrary>,
-    /// A walk is out on a background thread.
     scanning: bool,
-    /// Asked for during a walk, which may have passed the change already.
     scan_again: bool,
-    /// Moves when a walk changed the library, which is when the picker
-    /// reads the list again.
     scan_gen: u64,
     scanned_at: Option<Instant>,
     scanned_stamp: Option<RootsStamp>,
-    /// Whether the window had focus at the last render. Taking it back is
-    /// when the folders get another walk.
     active: bool,
-    /// Worked out with the scan: a walk of the whole library per keystroke is
-    /// lag.
     folders: Vec<PathBuf>,
     folder_options: Vec<(RotationChoice, SharedString)>,
-    /// The generation of the app-wide favorites and folders this panel last
-    /// acted on. A move means another panel or the settings window edited them.
     lists_gen: u64,
-    /// Runtime only: the config keeps the name.
     current: Option<PathBuf>,
     draw: Arc<Mutex<Draw>>,
     banner: Option<(String, Instant)>,
-    /// A preset that didn't load: its headline, the reason, and until when
-    /// the two stay up.
     notice: Option<(SharedString, String, Instant)>,
-    /// A preset somebody picked that the worker hasn't answered for yet.
     asked: Option<PathBuf>,
-    /// A preset picked by hand this run, until the worker answers. Unlike
-    /// `asked` it leaves out the one restored at startup, which nobody is
-    /// watching come up.
     picked: Option<PathBuf>,
-    /// Next, Previous or Random was pressed, so the next preset up is the
-    /// user's doing. A cell because the menu and the picker press through a
-    /// shared borrow.
     stepped: std::cell::Cell<bool>,
-    /// The preset the user brought up, and until when the banner says what
-    /// it runs without. The rotation's own switches never set it: nobody
-    /// watching a rotation asked.
     noting: Option<(PathBuf, Instant)>,
     failed: Option<String>,
-    /// Set at the bottom of a fade-out or on the first frame of a hold,
-    /// cleared on play.
     parked: bool,
     hovered: bool,
-    /// When the panel last asked for frames. Stall notices count from here,
-    /// so a panel parked for an hour isn't called stuck the moment it wakes.
     since: Option<Instant>,
-    /// Whether the worker has run yet. Until it has, a hold reads as a cut:
-    /// holding nothing pins an empty texture at full opacity.
     held: bool,
-    /// Driven by the play state, and the clock the park waits on.
     fade: Fade,
-    /// Stepped by wall time, so a panel at 30 fps eases as fast as one at 60.
     tint: TintAim,
     tint_at: Instant,
     fps_scrub: ScrubState,
@@ -508,15 +357,9 @@ pub struct MilkdropPanel {
     value_edit: ValueEdit,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
-    /// Wakes the panel on every pump tick, which carries the play-state change
-    /// that parks the worker.
     _player_changed: Subscription,
-    /// Built on the first render: it needs a window. A parked panel renders
-    /// nothing that asks for a frame, so without this a click wouldn't wake it.
     _focus_wake: Option<Subscription>,
-    /// Takes the engine down on quit; see [`MilkdropPanel::new`].
     _quit: Subscription,
-    /// Latched by the quit hook so a late render doesn't start another worker.
     quitting: bool,
 }
 
@@ -524,11 +367,8 @@ impl MilkdropPanel {
     pub fn new(state: AppState, mut config: MilkdropConfig, cx: &mut Context<Self>) -> Self {
         let _player_changed =
             crate::player::observe_clock(&state.player, cx, |_, _, cx| cx.notify());
-        // gpui doesn't unwind its entities when the app loop returns, so without
-        // this the worker is still rendering while glibc runs Mesa's exit
-        // handlers: a segfault inside the driver. The hang-up happens here and
-        // the wait in the future, so several engines going down overlap rather
-        // than stack. `rox_milkdrop`'s exit guard is the backstop.
+        // gpui doesn't drop its entities when the app loop returns, so without this the worker
+        // still renders while glibc runs Mesa's exit handlers and segfaults in the driver.
         let _quit = cx.on_app_quit(|panel: &mut Self, _| {
             panel.quitting = true;
             let engine = panel.engine.take();
@@ -550,7 +390,7 @@ impl MilkdropPanel {
                 }
             }
         });
-        // Older layouts hold a path here.
+
         config.preset = config.preset.as_deref().map(preset_name);
         MilkdropPanel {
             state,
@@ -579,9 +419,7 @@ impl MilkdropPanel {
             hovered: false,
             since: None,
             held: false,
-            // Fully visible: the first render with nothing playing takes it down.
             fade: Fade::default(),
-            // Untinted, so the first cover eases in.
             tint: TintAim::default(),
             tint_at: Instant::now(),
             fps_scrub: ScrubState::default(),
@@ -604,7 +442,6 @@ impl MilkdropPanel {
         core_settings::milkdrop_scan_roots()
     }
 
-    /// The held scan, or an empty one until the first walk comes back.
     fn library(&self) -> &PresetLibrary {
         static NONE: LazyLock<PresetLibrary> = LazyLock::new(PresetLibrary::default);
 
@@ -617,10 +454,6 @@ impl MilkdropPanel {
         }
     }
 
-    /// Walks the folders on a background thread and hands the library to
-    /// [`MilkdropPanel::scan_landed`]. A big pack on a slow disk takes
-    /// seconds to walk, which the UI thread can't spend. One walk at a
-    /// time: asking during one runs another after it.
     fn request_scan(&mut self, cx: &mut Context<Self>) {
         if self.scanning {
             self.scan_again = true;
@@ -628,8 +461,7 @@ impl MilkdropPanel {
         }
         self.scanning = true;
         self.scanned_at = Some(Instant::now());
-        // Stamped at the ask, so a pack dropped in during the walk reads as
-        // newer than it.
+
         self.scanned_stamp = Some(self.roots_stamp());
 
         let roots = self.roots();
@@ -641,8 +473,7 @@ impl MilkdropPanel {
                 .background_executor()
                 .spawn(async move {
                     let mut library = PresetLibrary::scan(&roots, textures);
-                    // A favorite starred from a panel with other roots joins the
-                    // list rather than falling out of the favorites rotation.
+
                     library.extend(&favorites);
                     library
                 })
@@ -653,8 +484,6 @@ impl MilkdropPanel {
         .detach();
     }
 
-    /// The worker took its library by value, so a changed scan has to go
-    /// out or the panel keeps rotating the old one.
     fn scan_landed(&mut self, library: PresetLibrary, cx: &mut Context<Self>) {
         self.scanning = false;
 
@@ -705,15 +534,12 @@ impl MilkdropPanel {
             .collect()
     }
 
-    /// What the Presets page calls, so a pack dropped in shows up on the next
-    /// visit without walking the library per draw.
     fn rescan_if_stale(&mut self, cx: &mut Context<Self>) {
         if self.scanned_stamp.as_ref() != Some(&self.roots_stamp()) {
             self.request_scan(cx);
         }
     }
 
-    /// Favorites win over the folder while the switch is on.
     fn rotation(&self) -> Rotation {
         if self.config.favorites_only {
             return Rotation::Set(core_settings::milkdrop_favorites());
@@ -724,8 +550,6 @@ impl MilkdropPanel {
         }
     }
 
-    /// Found by path under a root, then by name. None rotates everything, as
-    /// a deleted folder always did.
     fn rotation_dir(&self) -> Option<PathBuf> {
         let relative = self.config.rotation_folder.as_deref()?;
         let library = self.library.as_ref()?;
@@ -751,8 +575,7 @@ impl MilkdropPanel {
             RotationChoice::Favorites => self.config.favorites_only = true,
             RotationChoice::Folder(folder) => {
                 self.config.favorites_only = false;
-                // A favorite from outside every root has no path under one; its name is
-                // all there is.
+
                 self.config.rotation_folder =
                     relative_to_roots(&folder, &self.roots()).or_else(|| {
                         folder
@@ -780,8 +603,6 @@ impl MilkdropPanel {
             .is_some_and(|path| core_settings::is_milkdrop_favorite(&path))
     }
 
-    /// The write goes to the app-wide list. The next render sees the
-    /// generation move, the same path another panel's change takes.
     fn toggle_favorite(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let on = !core_settings::is_milkdrop_favorite(&path);
         core_settings::set_milkdrop_favorite(&path, on);
@@ -794,17 +615,13 @@ impl MilkdropPanel {
         }
     }
 
-    /// Folds the favorites into the held library, which stats the favorites
-    /// alone: a full rescan per star is a click that hangs. The rotation is
-    /// re-sent either way, since a favorites rotation is the list.
     fn follow_lists(&mut self, cx: &mut Context<Self>) {
         let generation = core_settings::milkdrop_gen();
         if generation == self.lists_gen {
             return;
         }
         self.lists_gen = generation;
-        // A folder edit is the one thing that earns a walk, and the walk
-        // sends its library and the rotation on when it lands.
+
         let roots = self.roots();
         if self
             .library
@@ -833,34 +650,26 @@ impl MilkdropPanel {
         }
     }
 
-    /// Nothing else creates the folder, and the platform refuses a missing
-    /// path.
     fn open_presets_folder(cx: &mut App) {
         let folder = rox_core::settings::milkdrop_dir().join("presets");
         std::fs::create_dir_all(&folder).ok();
         rox_core::desktop::open_with_system(cx, "milkdrop: open presets folder", &folder);
     }
 
-    /// A panel whose engine hasn't started drops commands rather than
-    /// queueing them against a size nobody has measured.
     fn send(&self, command: Command) {
         if let Some(engine) = self.engine.as_ref() {
             engine.send(command);
         }
     }
 
-    /// A preset change the user pressed for, as opposed to the rotation's.
     fn step(&self, command: Command) {
         self.stepped.set(true);
         self.send(command);
     }
 
-    /// The library goes in by value, a snapshot rather than a lock on the
-    /// render loop. A rescan sends a new one with `Command::SetLibrary`.
     fn start(&mut self, size: (u32, u32), cx: &mut Context<Self>) {
         let library = self.library().clone();
-        // The saved preset goes in with the spawn so the worker doesn't shuffle
-        // one and switch a frame later.
+
         let preset = self.restore_path();
         self.asked = preset.clone();
         let engine = Engine::spawn(EngineOptions {
@@ -871,20 +680,17 @@ impl MilkdropPanel {
             width: size.0,
             height: size.1,
         });
-        // Pushed at startup so a restored panel comes up as it was left.
+
         engine.send(Command::SetPresetDuration(self.config.duration_secs));
         engine.send(Command::SetBeatSensitivity(self.config.beat_sensitivity));
         engine.send(Command::SetHardCut(self.config.hard_cuts));
         engine.send(Command::SetLocked(self.config.locked));
-        // Without it a restored folder pick shows on the page while the worker
-        // walks the whole library.
+
         engine.send(Command::SetRotation(self.rotation()));
         self.engine = Some(engine);
         self.since = Some(Instant::now());
     }
 
-    /// Found in the scan by name, so a workspace lands on the same preset
-    /// wherever the pack lives.
     fn restore_path(&self) -> Option<PathBuf> {
         let name = self.config.preset.clone()?;
         find_by_name(self.library().presets(), &name)
@@ -895,7 +701,6 @@ impl MilkdropPanel {
         self.current = Some(path.to_path_buf());
     }
 
-    /// Zero with the switch off.
     fn fade_duration(&self) -> Duration {
         if !self.config.fade {
             return Duration::ZERO;
@@ -903,44 +708,26 @@ impl MilkdropPanel {
         Duration::from_secs_f32(self.config.fade_secs.clamp(0.0, FADE_MAX))
     }
 
-    /// 1.0 fully drawn, 0.0 fully gone.
     fn opacity(&self) -> f32 {
         self.fade.opacity(self.fade_duration())
     }
 
-    /// Keeps the panel asking for frames after the event that started the
-    /// fade.
     fn fading(&self) -> bool {
         self.fade.running(self.fade_duration())
     }
 
-    /// Starts from wherever the current fade got to, so a stop mid fade-in
-    /// turns around there.
     fn fade_to(&mut self, to: f32) {
         let duration = self.fade_duration();
         self.fade.retarget(to, duration);
     }
 
-    /// Playing runs the worker. A pause or a stop holds the last frame or
-    /// fades out, per the config, and parks the worker under it.
-    ///
-    /// A held frame costs nothing: the texture keeps the last render, so
-    /// later frames sample it with no render, readback or upload. On the fade
-    /// path the pause goes out at the bottom of the fade, since a parked
-    /// worker publishes nothing and would freeze the picture mid-fade.
-    ///
-    /// `run_focused` keeps a held, focused panel running. It's a switch
-    /// because focus is sticky: the dock focuses the active tab, so a panel
-    /// stays focused long after use, and a visual cycling under a paused
-    /// track reads as the pause not having taken.
     fn park_or_resume(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.engine.is_none() {
             return;
         }
         let playing = self.state.player.read(cx).is_playing();
         let hold = !self.config.fade;
-        // Focus only stands in for the audio on a held frame; a fading panel
-        // follows the audio alone.
+
         let focused = hold && self.config.run_focused && self.focus.is_focused(window);
         if playing || focused {
             self.held = true;
@@ -952,8 +739,7 @@ impl MilkdropPanel {
             }
             return;
         }
-        // Never having run is the hold that isn't: an empty texture at full
-        // opacity is a black panel.
+
         if hold && self.held {
             self.fade_to(1.0);
             if !self.parked {
@@ -969,23 +755,16 @@ impl MilkdropPanel {
         }
     }
 
-    /// Returns whether the tint still has somewhere to go. The seed is the
-    /// palette's per-player store, written on every track change, so the
-    /// frame follows the cover whatever the theme mode, and a colourless
-    /// cover eases off like a stop.
     fn step_tint(&mut self) -> bool {
         let goal = palette::seed(self.state.player.entity_id())
             .and_then(|seed| seed.primary)
             .map(|primary| palette::rgba_to_oklch(primary).2)
-            // Strength zero lets go of the hue the same way a stop does.
             .filter(|_| self.config.tint_strength > 0.0);
         let elapsed = self.tint_at.elapsed();
         self.tint_at = Instant::now();
         let step = elapsed.as_secs_f32() / TINT_EASE.as_secs_f32();
         self.tint = ease_tint(self.tint, goal, step);
         match goal {
-            // Folded the way the step folds it, so a hue wrapped past a full turn
-            // is no further from its goal.
             Some(hue) => {
                 self.tint.amount < 1.0
                     || (turned_hue(self.tint.hue, hue, 1.0) - self.tint.hue).abs() > 1e-3
@@ -1005,8 +784,7 @@ impl MilkdropPanel {
                     self.note_preset(&path);
                     self.asked = None;
                     self.failed = None;
-                    // A preset that runs here has earned another thumbnail
-                    // attempt, and this load's notes stand in for the last's.
+
                     thumbnails().loaded(&path);
                     if self.config.show_preset_name {
                         self.banner = Some((preset_label(&path), Instant::now()));
@@ -1020,9 +798,6 @@ impl MilkdropPanel {
                 Event::PresetFailed { path, message } => {
                     log::warn!("milkdrop preset {} failed: {message}", path.display());
 
-                    // A pick is noted as the preset that's up before the worker
-                    // answers. This one never went up, so the note goes back to
-                    // what the worker is still drawing.
                     match engine.preset() {
                         Some(showing) => self.note_preset(&showing),
                         None => {
@@ -1031,8 +806,6 @@ impl MilkdropPanel {
                         }
                     }
 
-                    // A pick keeps its reason up long enough to read. The
-                    // rotation passing a broken file gets the banner's blink.
                     let asked = self.asked.take_if(|asked| *asked == path).is_some();
                     self.picked.take_if(|picked| *picked == path);
                     let hold = if asked { FAILED_HOLD } else { BANNER_HOLD };
@@ -1043,7 +816,6 @@ impl MilkdropPanel {
                     ));
                     self.failed = Some(message);
 
-                    // A file that's gone is a list that's out of date.
                     gone |= !path.is_file();
                 }
             }
@@ -1064,9 +836,6 @@ impl MilkdropPanel {
         }
     }
 
-    /// A start still waiting on the driver past the grace, or a running
-    /// engine that never delivered a frame. Unannounced, either is a black
-    /// panel that looks like the feature working with the lights off.
     fn stall(&self) -> Option<(SharedString, SharedString)> {
         let engine = self.engine.as_ref()?;
         if self.parked || self.since?.elapsed() < STALL_GRACE {
@@ -1107,13 +876,11 @@ impl MilkdropPanel {
         cx.notify();
     }
 
-    /// Asks for a walk. The list and the worker follow when it lands.
     pub fn rescan_presets(&mut self, cx: &mut Context<Self>) {
         self.request_scan(cx);
         cx.notify();
     }
 
-    /// A hard cut, the same command the context menu's Random sends.
     pub fn next_preset(&self) {
         self.step(Command::NextPreset { smooth: false });
     }
@@ -1122,14 +889,10 @@ impl MilkdropPanel {
         self.step(Command::PreviousPreset { smooth: false });
     }
 
-    /// As projectM drew it, before the tint, the grade, and the flips.
     pub fn latest_frame(&self) -> Option<rox_milkdrop::Frame> {
         self.engine.as_ref()?.frame_after(0)
     }
 
-    /// For the control socket's debug scope (ADR 22). It reflects the events
-    /// the last paint drained, so a load reads back once a frame has drawn
-    /// after it.
     pub fn snapshot(&mut self) -> Snapshot {
         let presets = self.library().presets().len();
         let error = self.error();
@@ -1162,7 +925,6 @@ impl MilkdropPanel {
         }
     }
 
-    /// Where the panel's walk stands, for the picker and the folder list.
     fn scan(&self) -> Scan {
         Scan {
             generation: self.scan_gen,
@@ -1173,8 +935,6 @@ impl MilkdropPanel {
     }
 }
 
-/// One for the app: one tiny engine is plenty, and two would race for
-/// the same files.
 pub fn thumbnails() -> Arc<dyn Thumbnails> {
     thumb_service().clone()
 }
@@ -1192,15 +952,10 @@ fn thumb_service() -> &'static Arc<ThumbService> {
     })
 }
 
-/// A panel's or the backdrop's engine put a preset up without something.
-/// Kept for the run beside the thumbnails, where the picker marks the tile.
-/// The load that follows clears it through [`Thumbnails::loaded`], so a
-/// texture dropped in since is gone from the tile on the next load.
 pub fn noted(preset: &Path, kind: NoteKind, detail: String) {
     thumb_service().0.noted(preset, kind, detail);
 }
 
-/// What a preset ran without the last time an engine loaded it this run.
 pub fn notes(preset: &Path) -> Vec<PresetNote> {
     thumb_service().notes(preset)
 }
@@ -1243,7 +998,6 @@ impl Thumbnails for ThumbService {
     }
 }
 
-/// Weak, so a picker left open over a closed panel doesn't keep it alive.
 struct PanelHost(WeakEntity<MilkdropPanel>);
 
 impl PresetHost for PanelHost {
@@ -1310,15 +1064,10 @@ impl PresetHost for PanelHost {
 
 #[derive(Clone, Copy)]
 struct Look {
-    /// Slot 0: the fade, already shaped.
     fade: f32,
-    /// Slot 1: the hue the frame turns toward, in radians.
     hue: f32,
-    /// Slot 2: how far it turns, the ease and the strength multiplied out.
     tint: f32,
-    /// Slots 3 to 13: the theme grade.
     grade: Grade,
-    /// Slots 14 and 15: the mirrors.
     flip_horizontal: bool,
     flip_vertical: bool,
 }
@@ -1326,7 +1075,6 @@ struct Look {
 const SLOT_FLIP_H: usize = 14;
 const SLOT_FLIP_V: usize = 15;
 
-/// Sizes the texture, uploads the newest render, and records the pass.
 #[allow(clippy::too_many_arguments)]
 fn paint(
     bounds: gpui::Bounds<gpui::Pixels>,
@@ -1350,8 +1098,6 @@ fn paint(
     );
     let mut draw = draw.lock().unwrap();
 
-    // The first real size starts the worker, and only the panel can do
-    // that: this closure has no handle on it.
     if draw.size != Some(want) {
         draw.size = Some(want);
         cx.notify(panel);
@@ -1366,24 +1112,18 @@ fn paint(
         .as_ref()
         .is_some_and(|target| target.window == window_id && (target.width, target.height) == want);
     if fits {
-        // A drag back to the start leaves a `pending` size nothing will commit,
-        // and a later resize to it would skip its debounce.
         draw.pending = None;
     } else {
-        // A target in another window is a pop-out: nothing is on screen until a
-        // new one exists. Only a real size change waits out the debounce.
         let moved = draw
             .target
             .as_ref()
             .is_none_or(|target| target.window != window_id);
         if moved || draw.pending == Some(want) {
             draw.pending = None;
-            if let Some(old) = draw.target.take() {
-                // Only this window's registry can free it. A texture left in the window
-                // the panel popped out of dies with that window.
-                if old.window == window_id {
-                    window.release_user_texture(old.texture);
-                }
+            if let Some(old) = draw.target.take()
+                && old.window == window_id
+            {
+                window.release_user_texture(old.texture);
             }
             match window.register_dynamic_texture(want.0, want.1) {
                 Ok(texture) => {
@@ -1409,16 +1149,11 @@ fn paint(
                 }
             }
         } else {
-            // First sighting of this size. Ask for another frame so the second
-            // arrives with nothing else moving, and keep drawing the old target:
-            // a blanked frame reads as a flicker.
             draw.pending = Some(want);
             window.request_animation_frame();
         }
     }
 
-    // A frame from before a resize is dropped rather than stretched. Its seq
-    // still moves on, so it isn't re-fetched every frame.
     let uploaded = {
         let Some(target) = draw.target.as_mut() else {
             return;
@@ -1473,12 +1208,8 @@ fn paint(
         return;
     };
 
-    // A chain that binds an asset only runs as a screen pass, so this is
-    // always the region branch. The entity id keys the region's scratch
-    // texture.
     let meta = surface::meta_slots(window, cx);
-    // Element opacity doesn't reach a shader region, so the fade goes
-    // through the pass.
+    // Element opacity doesn't reach a shader region, so the fade goes through the pass.
     let mut signals = [0.0f32; 16];
     signals[grade::SLOT_FADE] = look.fade;
     signals[grade::SLOT_HUE] = look.hue;
@@ -1489,9 +1220,8 @@ fn paint(
     window.paint_screen_shader(bounds, shader, panel.as_u64(), signals, meta);
 
     if animate {
-        // A docked panel renders cached and replays a recorded pass with its old
-        // values, so animating needs the view dirtied every frame. This notifies
-        // the view without rebuilding the window.
+        // A docked panel replays a cached pass with its old values, so animating needs the view
+        // dirtied every frame.
         window.request_animation_frame();
     }
 }
@@ -1501,8 +1231,6 @@ impl PanelSettings for MilkdropPanel {
         self.state.clone()
     }
 
-    /// On, unlike the shader panel's: a surface shader over the frame is half
-    /// the reason it goes through a chain.
     fn surface_shader(&self) -> bool {
         true
     }
@@ -1546,12 +1274,8 @@ impl MilkdropPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PageBody {
-        // Opening the page picks up a pack dropped in since the last look. See
-        // [`RootsStamp`].
         self.rescan_if_stale(cx);
 
-        // The app-wide list, the same one the Appearance page draws for the
-        // backdrop.
         let folders = preset_folders(
             &self.scan(),
             |this: &mut Self, cx| this.rescan_presets(cx),
@@ -1586,8 +1310,7 @@ impl MilkdropPanel {
             |this: &mut Self, choice, cx| this.set_rotation(choice, cx),
             cx,
         );
-        // Favorites with nothing starred is the one pick that doesn't do what
-        // it says, so the page says so.
+
         let no_favorites = (self.config.favorites_only && favorites.is_empty())
             .then(|| rox_i18n::t!("milkdrop-no-favorites"));
 
@@ -1629,7 +1352,6 @@ impl MilkdropPanel {
                 !has_current,
                 cx.listener(|this, _, _, cx| this.reveal_preset(cx)),
             ))
-            // A settings page is no place for a hundred thousand rows.
             .child(crate::settings::ui::small_button(
                 rox_i18n::t!("milkdrop-choose"),
                 icons::SEARCH,
@@ -1642,8 +1364,6 @@ impl MilkdropPanel {
                 }),
             ));
 
-        // 1 to 120 seconds, linear: a log strip would spend most of its travel
-        // on the part nobody scrubs through.
         let seconds = self.config.duration_secs;
         let duration = panel::value_slider_edit(
             &self.duration_scrub,
@@ -1686,7 +1406,6 @@ impl MilkdropPanel {
                 rox_i18n::t!("milkdrop-presets"),
                 None,
                 |rows| {
-                    // Until the first walk is back, an empty list isn't an answer.
                     if !scanned {
                         return rows.custom(&["empty", "none"], || {
                             div()
@@ -1702,7 +1421,6 @@ impl MilkdropPanel {
                         });
                     }
 
-                    // A block: the name runs long and the buttons need the width.
                     rows.labelled(
                         &rox_i18n::t!("milkdrop-current"),
                         &["preset", "now playing", "current"],
@@ -1744,7 +1462,6 @@ impl MilkdropPanel {
             ))
     }
 
-    /// Rescan and what the walk passed over are with the folders above this.
     fn empty_presets(&self) -> Div {
         let mut packs = div().flex().flex_col().gap(px(2.));
         for (name, url) in PACKS {
@@ -1793,8 +1510,6 @@ impl MilkdropPanel {
     ) -> PageBody {
         let config = self.config.clone();
 
-        // The Appearance page's backdrop rate strip, so the two visuals tune
-        // alike.
         let fps = crate::settings::ui::scalar(
             &self.fps_scrub,
             &self.value_edit,
@@ -1827,9 +1542,6 @@ impl MilkdropPanel {
             cx,
         );
 
-        // The paint closure commits a new scale only after measuring the size
-        // twice running, so a drag across the strip reallocates once, when it
-        // stops.
         let percent = (config.scale * 100.0).round();
         let scale = panel::value_slider_edit(
             &self.scale_scrub,
@@ -1841,8 +1553,6 @@ impl MilkdropPanel {
                 ((percent / 100.0 - SCALE_MIN) / (SCALE_MAX - SCALE_MIN)).clamp(0.0, 1.0)
             },
             |this: &mut Self, fraction, cx| {
-                // Snapped to whole percent so the readout holds still under a drag and
-                // a typed value comes back unchanged.
                 let percent = (SCALE_MIN + fraction * (SCALE_MAX - SCALE_MIN)) * 100.0;
                 this.config.scale = percent.round() / 100.0;
                 cx.notify();
@@ -1896,7 +1606,6 @@ impl MilkdropPanel {
             cx,
         );
 
-        // Snapped to a tenth of a second, for the same reason as the scale.
         let fade = panel::value_slider_edit(
             &self.fade_scrub,
             &self.value_edit,
@@ -1938,15 +1647,11 @@ impl MilkdropPanel {
                 .keyed("milkdrop-fps", &["frame rate", "speed"], fps)
                 .keyed("milkdrop-scale", &["zoom", "size"], scale)
                 .keyed("milkdrop-color", &["palette", "tint", "hue"], color)
-                // Palette and Cover replace the preset's hues, so the tint slider only
-                // shows where it does something.
                 .when(
                     matches!(config.color, MilkdropColor::Preset | MilkdropColor::Theme),
                     |rows| rows.keyed("milkdrop-tint", &["strength", "blend"], tint),
                 )
                 .keyed("milkdrop-idle", &["hold", "fade"], idle)
-                // Each shows only where it does something: the duration with a fade,
-                // focus on a held frame. Dimmed in place, either would still move.
                 .when(config.fade, |rows| {
                     rows.keyed("milkdrop-fade-duration", &["seconds", "transition"], fade)
                 })
@@ -1987,7 +1692,7 @@ impl MilkdropPanel {
                             config.name_always,
                             |this: &mut Self, on, cx| {
                                 this.config.name_always = on;
-                                // Switched on between changes, the name has to come up now.
+
                                 if on
                                     && this.banner.is_none()
                                     && let Some(path) = this.current_path()
@@ -2232,8 +1937,6 @@ impl Panel for MilkdropPanel {
                 PopupMenuItem::new(rox_i18n::t!("milkdrop-open-folder"))
                     .icon(Icon::default().path(icons::FOLDER))
                     .on_click(move |_, _, cx| {
-                        // Nothing else creates the folder, and the platform refuses a missing
-                        // path.
                         std::fs::create_dir_all(&folder).ok();
                         rox_core::desktop::open_with_system(
                             cx,
@@ -2284,8 +1987,7 @@ impl MilkdropPanel {
                 cx.notify(panel);
             }));
         }
-        // Nothing watches the folders. The window taking focus back is the
-        // moment after a preset was dropped in from a file manager.
+
         let active = window.is_window_active();
         let due = self.scanned_at.is_none_or(|at| at.elapsed() >= RESCAN_GAP);
         if active && !self.active && due && self.library.is_some() {
@@ -2294,8 +1996,6 @@ impl MilkdropPanel {
         self.active = active;
         self.first_scan(cx);
 
-        // `Some` means a paint has run with a real size: the cue to start the
-        // worker, which comes up on a library and so waits for the first walk.
         let size = self.draw.lock().unwrap().size;
         if let (Some(size), None) = (size, self.engine.as_ref())
             && !self.quitting
@@ -2308,9 +2008,6 @@ impl MilkdropPanel {
         self.park_or_resume(window, cx);
         let tinting = self.step_tint();
 
-        // Starting counts: the first render lands a few frames after the worker
-        // goes up. A fade counts too: its own frames carry the opacity to zero
-        // and park the worker.
         let fading = self.fading();
         let animate = fading
             || tinting
@@ -2320,13 +2017,9 @@ impl MilkdropPanel {
                     Some(Status::Starting) | Some(Status::Running { .. })
                 ));
 
-        // The fade happens in the pass, blending toward what the body painted,
-        // so dropping the canvas at zero changes nothing on screen. See
-        // [`FRAME_WGSL`].
         let opacity = self.opacity();
         let show = opacity > 0.0 || fading;
-        // Read inside the themed body, so a panel with its own theme grades
-        // against that theme's background.
+
         let cover = palette::seed(self.state.player.entity_id()).and_then(|seed| seed.primary);
         let grade = Grade::from_scope(grade_mode(self.config.color), cover);
         let look = Look {
@@ -2342,7 +2035,6 @@ impl MilkdropPanel {
             flip_vertical: self.config.flip_vertical,
         };
 
-        // What the user's own pick runs without, under its name for a while.
         let noted: Vec<SharedString> = self
             .noting
             .as_ref()
@@ -2361,16 +2053,14 @@ impl MilkdropPanel {
             .as_ref()
             .filter(|(_, _, until)| Instant::now() < *until)
             .map(|(headline, reason, _)| (headline.clone(), reason.clone()));
-        // The idle preset is a picture like any other, so a library with
-        // nothing in it has to say so itself.
+
         let no_presets = self.library.as_ref().is_some_and(PresetLibrary::is_empty);
         let banner = banner.filter(|_| notice.is_none() && !no_presets);
         let no_presets = no_presets && notice.is_none();
         let choose = cx.entity().downgrade();
         let error = self.error();
         let controls = self.config.show_controls && error.is_none();
-        // The controls stay up under a stall: pressing Next and seeing a name
-        // land tells a live worker from a dead one.
+
         let overlay = match error {
             Some(message) => Some((rox_i18n::t!("milkdrop-no-gl"), SharedString::from(message))),
             None => self.stall(),
@@ -2382,117 +2072,106 @@ impl MilkdropPanel {
         let draw = self.draw.clone();
         let panel = cx.entity().entity_id();
 
-        div()
-            .size_full()
-            .relative()
-            .bg(palette::bg_root())
-            // The frame helper wants a plain div at the root, so the body
-            // that needs an id sits one level in.
-            .child(
-                div()
-                    .id("milkdrop-body")
-                    .size_full()
-                    .relative()
-                    // Hover is tracked here rather than through a group: the strip is
-                    // deferred, and a group's hitbox only registers while its own subtree
-                    // paints.
-                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                        if this.hovered != *hovered {
-                            this.hovered = *hovered;
-                            cx.notify();
-                        }
-                    }))
-                    .when(show, |body| {
-                        body.child(
-                            canvas(
-                                |_, _, _| {},
-                                move |bounds, _, window, cx| {
-                                    paint(
-                                        bounds,
-                                        window,
-                                        cx,
-                                        scale,
-                                        look,
-                                        animate,
-                                        engine.as_ref(),
-                                        &draw,
-                                        panel,
-                                    );
-                                },
-                            )
-                            .size_full(),
+        div().size_full().relative().bg(palette::bg_root()).child(
+            div()
+                .id("milkdrop-body")
+                .size_full()
+                .relative()
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    if this.hovered != *hovered {
+                        this.hovered = *hovered;
+                        cx.notify();
+                    }
+                }))
+                .when(show, |body| {
+                    body.child(
+                        canvas(
+                            |_, _, _| {},
+                            move |bounds, _, window, cx| {
+                                paint(
+                                    bounds,
+                                    window,
+                                    cx,
+                                    scale,
+                                    look,
+                                    animate,
+                                    engine.as_ref(),
+                                    &draw,
+                                    panel,
+                                );
+                            },
                         )
-                    })
-                    // Everything over the visual is deferred. DirectX runs shader regions
-                    // once, at the deferred-draw boundary, after every ordinary primitive,
-                    // so anything painted in tree order sits under the opaque frame. Blade
-                    // runs regions in paint order.
-                    .children(banner.map(|text| {
-                        let pill = Self::pill().child(text);
-                        if noted.is_empty() {
-                            return deferred(pill);
-                        }
+                        .size_full(),
+                    )
+                })
+                // Everything over the visual is deferred: DirectX runs shader regions after
+                // every ordinary primitive, so anything painted in tree order sits under the
+                // frame. Blade runs them in paint order.
+                .children(banner.map(|text| {
+                    let pill = Self::pill().child(text);
+                    if noted.is_empty() {
+                        return deferred(pill);
+                    }
 
-                        deferred(
-                            pill.max_w(px(420.)).flex().flex_col().children(
-                                noted.into_iter().map(|line| {
-                                    div().text_color(palette::text_muted()).child(line)
-                                }),
-                            ),
-                        )
-                    }))
-                    .children(notice.map(|(headline, reason)| {
-                        deferred(
-                            Self::pill()
-                                .max_w(px(420.))
-                                .flex()
-                                .flex_col()
-                                .child(headline)
-                                .child(div().text_color(palette::text_muted()).child(reason)),
-                        )
-                    }))
-                    .when(no_presets, |body| {
-                        body.child(deferred(
-                            Self::pill()
-                                .id("milkdrop-no-presets")
-                                .cursor_pointer()
-                                .hover(|pill| pill.bg(palette::bg_menu_hover()))
-                                .child(rox_i18n::t!("milkdrop-empty-panel"))
-                                .on_click(move |_, _, cx| {
-                                    rox_panel_api::openers::milkdrop_picker(
-                                        Box::new(PanelHost(choose.clone())),
-                                        cx,
-                                    );
-                                }),
-                        ))
-                    })
-                    .when(controls, |body| {
-                        body.child(deferred(self.controls(starred, cx)))
-                    })
-                    .children(overlay.map(|(headline, detail)| {
-                        deferred(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .p(tokens::SPACE_MD)
-                                .flex()
-                                .flex_col()
-                                .gap(tokens::SPACE_SM)
-                                .items_center()
-                                .justify_center()
-                                .text_center()
-                                .text_xs()
-                                .text_color(palette::text_muted())
-                                .child(headline)
-                                .child(detail),
-                        )
-                    })),
-            )
+                    deferred(
+                        pill.max_w(px(420.)).flex().flex_col().children(
+                            noted
+                                .into_iter()
+                                .map(|line| div().text_color(palette::text_muted()).child(line)),
+                        ),
+                    )
+                }))
+                .children(notice.map(|(headline, reason)| {
+                    deferred(
+                        Self::pill()
+                            .max_w(px(420.))
+                            .flex()
+                            .flex_col()
+                            .child(headline)
+                            .child(div().text_color(palette::text_muted()).child(reason)),
+                    )
+                }))
+                .when(no_presets, |body| {
+                    body.child(deferred(
+                        Self::pill()
+                            .id("milkdrop-no-presets")
+                            .cursor_pointer()
+                            .hover(|pill| pill.bg(palette::bg_menu_hover()))
+                            .child(rox_i18n::t!("milkdrop-empty-panel"))
+                            .on_click(move |_, _, cx| {
+                                rox_panel_api::openers::milkdrop_picker(
+                                    Box::new(PanelHost(choose.clone())),
+                                    cx,
+                                );
+                            }),
+                    ))
+                })
+                .when(controls, |body| {
+                    body.child(deferred(self.controls(starred, cx)))
+                })
+                .children(overlay.map(|(headline, detail)| {
+                    deferred(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .p(tokens::SPACE_MD)
+                            .flex()
+                            .flex_col()
+                            .gap(tokens::SPACE_SM)
+                            .items_center()
+                            .justify_center()
+                            .text_center()
+                            .text_xs()
+                            .text_color(palette::text_muted())
+                            .child(headline)
+                            .child(detail),
+                    )
+                })),
+        )
     }
 }
 
 impl MilkdropPanel {
-    /// The name banner's pill, for the other lines that take its corner.
     fn pill() -> Div {
         div()
             .absolute()
@@ -2506,8 +2185,6 @@ impl MilkdropPanel {
             .text_color(palette::text())
     }
 
-    /// Invisible until the pointer is over the panel; the buttons are still
-    /// there under the zero opacity.
     fn controls(&self, starred: bool, cx: &mut Context<Self>) -> Div {
         use crate::settings::ui::icon_button;
         div()
@@ -2626,7 +2303,7 @@ mod tests {
         let dumped = serde_json::to_value(config.clone()).expect("dump");
         assert_eq!(dumped["locked"], true, "the dock pin keeps the shared key");
         assert_eq!(dumped["preset_locked"], true, "the preset lock is its own");
-        // The colour mode is a word on the wire, so a hand edit reads.
+
         assert_eq!(dumped["color"], "palette");
         let read: MilkdropConfig = serde_json::from_value(dumped).expect("read back");
 
@@ -2635,7 +2312,7 @@ mod tests {
         assert_eq!(read.preset, config.preset);
         assert!(read.flip_horizontal);
         assert!(!read.flip_vertical);
-        // The rename keeps the preset lock off the dock pin's `locked` key.
+
         assert!(read.locked);
         assert_eq!(read.duration_secs, 12.0);
         assert_eq!(read.beat_sensitivity, 2.5);
@@ -2674,8 +2351,6 @@ mod tests {
         assert!((turned_hue(1.0, 2.5, 1.0) - 2.5).abs() < 1e-5);
         assert!((turned_hue(1.0, 2.0, 0.5) - 1.5).abs() < 1e-5);
 
-        // Across the wrap the turn goes forward by a hair, not back through
-        // every hue.
         let turned = turned_hue(TAU - 0.1, 0.1, 1.0);
         assert!(turned > TAU - 0.1, "went the long way: {turned}");
         assert!((turned - (TAU + 0.1)).abs() < 1e-5);
@@ -2683,8 +2358,6 @@ mod tests {
         let back = turned_hue(0.1, TAU - 0.1, 1.0);
         assert!(back < 0.1, "went the long way: {back}");
 
-        // An exact half turn has no short way: either arc will do, as long as
-        // it moves half a turn and stays finite.
         let opposite = turned_hue(0.0, PI, 1.0);
         assert!((opposite.abs() - PI).abs() < 1e-5, "moved {opposite}");
 
@@ -2696,7 +2369,6 @@ mod tests {
     fn the_tint_eases_in_across_and_out() {
         use std::f32::consts::PI;
 
-        // From nothing, the first step takes the hue whole and ramps the amount.
         let first = ease_tint(TintAim::default(), Some(2.0), 0.25);
         assert_eq!(first.hue, 2.0);
         assert_eq!(first.amount, 0.25);
@@ -2716,7 +2388,6 @@ mod tests {
         let landed = ease_tint(showing, Some(1.0), 1.0);
         assert_eq!(landed.hue, 1.0);
 
-        // Letting go holds the hue, so the last of the tint stays its colour.
         let letting_go = ease_tint(showing, None, 0.25);
         assert_eq!(letting_go.hue, 0.0);
         assert_eq!(letting_go.amount, 0.75);
@@ -2778,8 +2449,6 @@ mod tests {
         assert!(dumped.get("rotation_folder").is_none());
     }
 
-    /// Relative to the root: the absolute path is mostly the part every
-    /// option shares.
     #[test]
     fn a_rotation_folder_is_named_under_its_root() {
         let roots = vec![
@@ -2797,12 +2466,12 @@ mod tests {
             folder_label(Path::new("/mnt/packs/Dancer"), &roots),
             "Dancer"
         );
-        // Under no root, the whole path is the only honest answer.
+
         assert_eq!(
             folder_label(Path::new("/elsewhere/Fractal"), &roots),
             "/elsewhere/Fractal"
         );
-        // A root itself would strip to a blank row.
+
         assert_eq!(folder_label(Path::new("/mnt/packs"), &roots), "/mnt/packs");
     }
 
@@ -2834,8 +2503,6 @@ mod tests {
         assert!(config.locked);
     }
 
-    /// The pass is a string constant, so nothing but a running window would
-    /// compile it otherwise.
     #[test]
     fn the_frame_pass_compiles_with_the_grade_in_scope() {
         crate::panel::shader::validate_frame_pass(&grade::wgsl(FRAME_WGSL), &["frame"])
@@ -2851,7 +2518,6 @@ mod tests {
         assert_eq!(render_size(0.0, -10.0, 1.0, 1.0), (MIN_SIDE, MIN_SIDE));
     }
 
-    /// Forward slashes, and the shortest form when roots overlap.
     #[test]
     fn a_preset_is_carried_as_its_path_under_the_root() {
         let roots = vec![

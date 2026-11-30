@@ -1,10 +1,3 @@
-//! The convert dialog: a selection, a format, a destination folder, and a
-//! naming pattern, with every output name previewed before the run. The
-//! rename dialog's twin, on the same [`crate::tags::guess::Pattern`].
-//!
-//! Nothing here touches the library; outputs under a library root arrive
-//! through the watcher. The run belongs to [`crate::convert`].
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -47,13 +40,10 @@ actions!(convert_dialog, [Convert]);
 
 const CONTEXT: &str = "ConvertDialog";
 
-/// On the window root. Single-line inputs see Enter first and propagate it,
-/// so Enter in a custom field runs the ffmpeg check and the next converts.
 pub fn bindings() -> Vec<KeyBinding> {
     vec![KeyBinding::new("enter", Convert, Some(CONTEXT))]
 }
 
-/// No ffmpeg opens nothing: the backstop behind the menus' own gate.
 pub fn open(state: AppState, ids: Vec<i64>, cx: &mut App) {
     if ids.is_empty() || !convert::available() {
         return;
@@ -82,7 +72,6 @@ pub fn open(state: AppState, ids: Vec<i64>, cx: &mut App) {
     );
 }
 
-/// Read off the projection, never the file, so the preview keeps up with typing.
 struct Track {
     row: Row,
     name: SharedString,
@@ -90,14 +79,11 @@ struct Track {
 
 const CHECK_SETTLE: Duration = Duration::from_millis(600);
 
-/// Convert is inert for anything but [`Check::Passed`], or a missing encoder
-/// shows up one failed file at a time.
 #[derive(Clone, PartialEq)]
 enum Check {
     Waiting,
     Checking,
     Passed,
-    /// The tokenizer's reason, or ffmpeg's own words.
     Failed(SharedString),
 }
 
@@ -117,11 +103,9 @@ pub struct ConvertDialog {
     custom_ext: Entity<InputState>,
     custom_args: Entity<InputState>,
     check: Check,
-    /// Replacing it drops the timer and spawn, so a burst of typing costs one process.
     check_task: Option<Task<()>>,
     dest: Option<PathBuf>,
     pattern: Entity<InputState>,
-    /// Rebuilt on input changes, never per frame: it stats every output.
     plan: Vec<Entry>,
     parse_error: Option<SharedString>,
     scroll: ScrollHandle,
@@ -169,7 +153,7 @@ impl ConvertDialog {
                             (Field::Album, v.album.to_owned()),
                             (Field::Genre, v.genre.to_owned()),
                         ];
-                        // Zero means no number: render it missing, not "00" or year 0.
+
                         for (field, number) in [
                             (Field::Year, v.year),
                             (Field::TrackNo, v.track_no),
@@ -179,7 +163,7 @@ impl ConvertDialog {
                                 values.push((field, number.to_string()));
                             }
                         }
-                        // A span makes this a trim of the image rather than a whole file.
+
                         let span = projection.span(row).map(|span| Span {
                             start_ms: span.start_ms,
                             end_ms: span.end_ms,
@@ -213,8 +197,7 @@ impl ConvertDialog {
         } else {
             saved.pattern.clone()
         };
-        // A vanished destination is worse than none: every output would read as
-        // free and the run would fail on the first file.
+
         let dest = saved.destination.filter(|dir| dir.is_dir());
         let pattern = cx.new(|cx| {
             InputState::new(window, cx)
@@ -246,7 +229,6 @@ impl ConvertDialog {
                 input,
                 window,
                 |this: &mut Self, _, event: &InputEvent, _window, cx| match event {
-                    // Enter checks now; the root binding converts on the next press.
                     InputEvent::PressEnter { .. } => this.check_soon(false, cx),
                     InputEvent::Change => {
                         this.replan(cx);
@@ -323,7 +305,6 @@ impl ConvertDialog {
     fn ext(&self, cx: &App) -> String {
         match self.format(cx) {
             Some(format) => format.ext().to_owned(),
-            // A custom that doesn't parse yet still names a container for the preview.
             None => self.typed_ext(cx),
         }
     }
@@ -357,8 +338,6 @@ impl ConvertDialog {
         !self.custom || self.check == Check::Passed
     }
 
-    /// Nothing spawns for a pair the tokenizer rejects or one already checked
-    /// this session.
     fn check_soon(&mut self, debounce: bool, cx: &mut Context<Self>) {
         let custom = match self.pair(cx) {
             Ok(custom) => custom,
@@ -398,7 +377,6 @@ impl ConvertDialog {
                 })
                 .await;
             this.update(cx, |this, cx| {
-                // A stale answer: the pair changed while ffmpeg ran.
                 if this.pair(cx).as_ref() == Ok(&custom) {
                     this.check = Check::from(answer);
                     cx.notify();
@@ -419,7 +397,6 @@ impl ConvertDialog {
             .count()
     }
 
-    /// Read off the pattern so a hand-edited one can't leave the tick lying.
     fn mirroring(&self, cx: &App) -> bool {
         self.pattern.read(cx).value().contains('/')
     }
@@ -477,7 +454,7 @@ impl ConvertDialog {
         let Some(dest) = self.dest.clone() else {
             return;
         };
-        // The same lock the inert button has, for the Enter key.
+
         if !self.format_ready() {
             return;
         }
@@ -502,7 +479,7 @@ impl ConvertDialog {
 
     fn remember(&self, format: &Format, dest: PathBuf, cx: &App) {
         let preset = format.key().to_owned();
-        // Saved whichever format ran, so a round trip through a preset keeps the typing.
+
         let ext = self.typed_ext(cx);
         let args = self.custom_args.read(cx).value().trim().to_owned();
         let pattern = self.pattern.read(cx).value().trim().to_owned();
@@ -758,7 +735,6 @@ impl ConvertDialog {
             )
     }
 
-    /// None once a press would convert, when the footer shows the shortcut instead.
     fn status(&self) -> Option<(SharedString, gpui::Rgba)> {
         if let Some(e) = &self.parse_error {
             return Some((e.clone(), palette::tone_bad()));

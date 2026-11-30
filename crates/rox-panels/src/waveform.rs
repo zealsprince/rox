@@ -1,23 +1,3 @@
-//! The waveform panel: the whole track's amplitude as mirrored bars around
-//! a center line in the accent, a wash behind the played side, and a
-//! playhead on the position clock. Click or drag to seek. Options add an
-//! RMS loudness band inside the envelope, a color source (the ramp the
-//! spectrum and VU share) or a bar color per side of the playhead, and one
-//! row per channel. Peaks come from the
-//! disk cache ([`crate::peaks`]) or a background decode that fills it,
-//! with a gray pulsing stand-in meanwhile. A track with no file shows the
-//! stand-in until its waveform is built from the downloaded stream. Every change of what the strip
-//! shows is a short morph, never a pop; with no track up the panel is
-//! blank and still.
-//!
-//! A station has no file or length, so the strip draws one of three live
-//! modes: Off (the corner mark alone, no frames), Trace (the audio tap's
-//! last few seconds rolling right to left in the same bars), or Motion (a
-//! shape from an expression in `x` and `t`, slow waves by default). The
-//! corner mark matches the seek strip's. The trace draws amplitude over
-//! time where the spectrogram draws frequency, and its window length is
-//! also its scroll speed.
-
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -60,33 +40,19 @@ use crate::settings::ui as settings_ui;
 use crate::spectrum::{CURVE_DEFAULT, Gradient, gradient_choices, ramp_color};
 use crate::transport::seek::{self, live_tint};
 
-/// The paint resamples these down to the bars that fit.
 const PEAK_BINS: usize = 2048;
 
-/// Eight seconds is a couple of phrases: the shape reads as the
-/// broadcast, and the left end is still what you just heard. Below the
-/// floor it's an oscilloscope with a long memory; past the ceiling a
-/// single hit stops showing in its bar.
 const LIVE_SECS_DEFAULT: f32 = 8.0;
 const LIVE_SECS_MIN: f32 = 2.0;
 const LIVE_SECS_MAX: f32 = 30.0;
 
-/// Until the first paint says how many bars it draws. After that the
-/// trace is cut to that count exactly: folding a fixed column count into
-/// the bars would move the bucket edges every step, and bars would change
-/// shape as they slid.
 const LIVE_COLS: usize = 256;
 
-/// Two sines at different rates drifting against each other. Slow enough
-/// to read as motion, and 0.75 peak so it never touches the edge.
 const LIVE_MOTION_DEFAULT: &str = "0.5 * sin(6.28 * x - 1.2 * t) + 0.25 * sin(12.6 * x + 0.7 * t)";
 
-/// A stream has no shape to decode, so the panel is told which of three
-/// things to draw instead.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LiveMode {
-    /// Nothing but the corner mark. No trace, no shape, no frames.
     Off,
     Trace,
     #[default]
@@ -94,8 +60,6 @@ pub enum LiveMode {
 }
 
 impl<'de> Deserialize<'de> for LiveMode {
-    /// Unknown names take the default, so one typo in a hand-edited layout
-    /// doesn't reset every other knob on the panel.
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct Name;
 
@@ -127,7 +91,6 @@ fn live_mode_choices() -> [(SharedString, LiveMode); 3] {
     ]
 }
 
-/// Values snap to whole pixels so the bars stay crisp.
 const BAR_W_MIN: f32 = 1.0;
 const BAR_W_MAX: f32 = 12.0;
 const BAR_GAP_MAX: f32 = 8.0;
@@ -137,40 +100,22 @@ const BAR_GAP_MAX: f32 = 8.0;
 pub struct WaveformConfig {
     #[serde(flatten)]
     pub chrome: PanelChrome,
-    /// The sampling step follows it, so thicker bars mean fewer of them.
     pub bar_width: f32,
-    /// Zero merges the bars into a solid shape.
     pub bar_gap: f32,
-    /// With the gap at zero the strip reads as one outlined shape.
     pub outline: bool,
-    /// The bin's RMS as a flatter band inside the peak envelope, so a quiet
-    /// but spiky passage reads differently from a loud one.
     pub loudness: bool,
-    /// A wash in the bar color behind the played side.
     pub shade_played: bool,
-    /// The two colors below stand in for the color source, one each side
-    /// of the playhead.
     pub split_bars: bool,
-    /// A palette role name follows the theme live, the way an Appearance
-    /// link does; a hex holds still.
     pub played_bars: String,
     pub unplayed_bars: String,
-    /// The envelope sits at the bottom of the ramp, the band at the top.
     pub gradient: Gradient,
     pub gradient_lo: String,
     pub gradient_hi: String,
-    /// Left above right; mono tracks stay one row.
     pub split_channels: bool,
-    /// The Last.fm scrobble threshold. Only draws while scrobbling is on.
     pub scrobble_marker: bool,
-    /// The seek strip's chevrons, each a seek and a right-click menu.
     pub bookmarks: bool,
-    /// The columns always fill the strip, so this is the scroll speed too.
     pub live_secs: f32,
     pub live: LiveMode,
-    /// Evaluated per bar with `x` across the strip and `t` off the panel's
-    /// clock. Stored as typed, so a layout round-trips the field and the
-    /// settings row can complain in place.
     pub live_motion: String,
 }
 
@@ -199,8 +144,6 @@ impl Default for WaveformConfig {
     }
 }
 
-/// The waveform's built-in presets as (i18n key, config) pairs. Each one is
-/// a look you'd recognize, set through several knobs together.
 pub fn builtin_presets() -> Vec<(&'static str, WaveformConfig)> {
     vec![
         (
@@ -259,7 +202,6 @@ pub fn builtin_presets() -> Vec<(&'static str, WaveformConfig)> {
 }
 
 impl WaveformConfig {
-    /// Clamped so a hand-edited file can't collapse the step to nothing.
     fn bars(&self) -> (f32, f32) {
         (
             self.bar_width
@@ -269,8 +211,6 @@ impl WaveformConfig {
         )
     }
 
-    /// Junk from a hand-edited layout falls back to the default. A NaN casts
-    /// to zero frames a column, and every sample would finish one.
     fn live_secs(&self) -> f32 {
         if self.live_secs.is_nan() {
             LIVE_SECS_DEFAULT
@@ -279,8 +219,6 @@ impl WaveformConfig {
         }
     }
 
-    /// An empty field reads as never set, so clearing the box puts the
-    /// default back.
     fn live_motion(&self) -> &str {
         let typed = self.live_motion.trim();
         if typed.is_empty() {
@@ -290,7 +228,6 @@ impl WaveformConfig {
         }
     }
 
-    /// A bad hex falls back to the theme ramp's end, as the spectrum does.
     fn custom_ramp(&self) -> (Rgba, Rgba) {
         (
             palette::parse_hex(&self.gradient_lo)
@@ -299,7 +236,6 @@ impl WaveformConfig {
         )
     }
 
-    /// Played then unplayed.
     fn side_values(&self) -> [&str; 2] {
         [&self.played_bars, &self.unplayed_bars]
     }
@@ -313,8 +249,6 @@ impl WaveformConfig {
     }
 }
 
-/// The split bar colors out of the box, played then unplayed: links, so
-/// they move with the theme and song theming.
 const SIDE_DEFAULTS: [&str; 2] = ["accent", "text_faint"];
 
 fn linked_role(value: &str) -> Option<&'static palette::Role> {
@@ -322,7 +256,6 @@ fn linked_role(value: &str) -> Option<&'static palette::Role> {
     palette::ROLES.iter().find(|role| role.name == value)
 }
 
-/// Junk from a hand edit takes the side's default link.
 fn bar_color(value: &str, default: &str) -> Rgba {
     let role = |value| linked_role(value).map(|role| (role.get)(&palette::eased()));
     palette::parse_hex(value)
@@ -331,13 +264,9 @@ fn bar_color(value: &str, default: &str) -> Rgba {
         .unwrap_or_else(palette::accent)
 }
 
-/// Kept beside its source text so an edit is caught by a string compare.
-/// Paint reads the parse and never makes one.
 struct Motion {
     source: String,
     expr: Arc<Expr>,
-    /// The parse above is the default shape then, so the strip keeps drawing
-    /// and the settings row carries the complaint.
     error: Option<String>,
 }
 
@@ -358,7 +287,6 @@ impl Motion {
         }
     }
 
-    /// An edit in the field, or a whole config swapped in by a preset.
     fn sync(&mut self, source: &str) {
         if self.source != source {
             *self = Motion::compile(source);
@@ -366,7 +294,6 @@ impl Motion {
     }
 }
 
-/// So quiet passages stay visible.
 const MIN_BAR: f32 = 2.0;
 
 enum Peaks {
@@ -374,27 +301,18 @@ enum Peaks {
     Decoding,
     Ready(Arc<PeakLanes>),
     Failed,
-    /// A track with no file and nothing stored: its waveform is decoded
-    /// from the download that plays it, once that's all in.
     Waiting,
-    /// The same, drawn as it comes in while the track has a length.
     Building(Building),
 }
 
-/// Bars filling in over a remote track's length, the rest the stand-in.
 struct Building {
     shown: Option<(Arc<PeakLanes>, Arc<Arrivals>)>,
     growth: Growth,
-    /// The whole download is in and its exact decode is running, so this
-    /// only holds the picture until that lands.
     finishing: bool,
 }
 
 enum Growth {
-    /// A decode right behind the download, off the UI thread.
     Trailing(Trailing),
-    /// Past the download cap nothing is kept to read ahead, so the audio
-    /// tap is binned at the playhead as it plays.
     Tap {
         growing: Growing,
         cursor: u64,
@@ -402,15 +320,10 @@ enum Growth {
     },
 }
 
-/// Lanes, and which of their bins came in.
 type Grown = (PeakLanes, Vec<bool>);
 
-/// When each bin first came in, on the epoch clock. A bar fades in from
-/// the stand-in off these instead of flipping the frame its bins land.
 type Arrivals = Vec<Option<f32>>;
 
-/// Dropping it stops the decode, so a track change never leaves one waiting
-/// on a download nobody plays.
 struct Trailing {
     latest: Arc<Mutex<Option<Grown>>>,
     stop: Arc<AtomicBool>,
@@ -430,8 +343,6 @@ impl Building {
         };
         let (latest, stop) = (Arc::clone(&trailing.latest), Arc::clone(&trailing.stop));
 
-        // Its own thread: it spends most of its life waiting on the network,
-        // which would hold an executor thread the whole time.
         let spawned = std::thread::Builder::new()
             .name("waveform-trail".into())
             .spawn(move || {
@@ -471,8 +382,6 @@ impl Building {
         }
     }
 
-    /// Takes up what came in since the last paint. `position` is where the
-    /// newest audible frame sits; `now` stamps the bins that are new.
     fn advance(&mut self, feed: &AudioFeed, position: f64, now: f32) {
         let grown = match &mut self.growth {
             Growth::Trailing(trailing) => trailing.latest.lock().unwrap().take(),
@@ -499,8 +408,6 @@ impl Building {
             return;
         };
 
-        // A bin keeps the time it first came in, so a later snapshot never
-        // restarts its fade.
         let before = self
             .shown
             .as_ref()
@@ -518,7 +425,6 @@ impl Building {
         matches!(self.growth, Growth::Trailing(_))
     }
 
-    /// The exact decode took over: hold the picture, stop filling it.
     fn finish(&mut self) {
         self.finishing = true;
         if let Growth::Trailing(trailing) = &self.growth {
@@ -535,83 +441,49 @@ fn display_lanes(set: &[Vec<PeakBin>], split: bool) -> &[Vec<PeakBin>] {
     }
 }
 
-/// The morph runs between two of these, sampled per display bar at paint
-/// time.
 #[derive(Clone)]
 enum Shape {
-    /// What everything fades in from and out to.
     Blank,
-    /// The epoch time its track's stand-in started, None while opening.
     Placeholder(Option<f32>),
-    /// The playhead is live while this is the target, frozen once retired.
     Peaks(Arc<PeakLanes>, bool, f32),
-    /// Peaks with bins still to come, which draw as the stand-in.
     Building(Arc<PeakLanes>, Arc<Arrivals>, Option<f32>, bool, f32),
-    /// Oldest at the left. Every column is played, so no unplayed half and
-    /// no playhead.
     Live(Arc<Vec<PeakBin>>),
-    /// Nothing sampled or stored, so it's the same picture at every width.
-    /// The clock rides along like the playhead, so a paused station holds its
-    /// frame.
     Motion(Arc<Expr>, f32),
 }
 
 impl Shape {
-    /// The playhead moving or the stand-in animating doesn't count; a
-    /// different peaks buffer or a flipped split does.
     fn same(&self, other: &Shape) -> bool {
         match (self, other) {
             (Shape::Blank, Shape::Blank) | (Shape::Placeholder(_), Shape::Placeholder(_)) => true,
             (Shape::Peaks(a, sa, _), Shape::Peaks(b, sb, _)) => Arc::ptr_eq(a, b) && sa == sb,
-            // Filling in happens in place, bin by bin, never as a morph.
             (Shape::Building(.., sa, _), Shape::Building(.., sb, _)) => sa == sb,
-            // The trace and the drawn shape move in place like the playhead:
-            // morphing into their own next frame would fight the scroll.
             (Shape::Live(_), Shape::Live(_)) | (Shape::Motion(..), Shape::Motion(..)) => true,
             _ => false,
         }
     }
 
-    /// None where it adapts to the other shape's layout (blank and the
-    /// stand-in).
     fn lanes(&self) -> Option<usize> {
         match self {
             Shape::Peaks(set, split, _) | Shape::Building(set, _, _, split, _) => {
                 Some(display_lanes(set, *split).len().max(1))
             }
-            // One row: the tap is mixed to mono on the way in, and the drawn shape
-            // has no channels.
+
             Shape::Live(_) | Shape::Motion(..) => Some(1),
             _ => None,
         }
     }
 }
 
-/// The window cut into as many slices as there are bars. Never zero, or a
-/// column would finish on every sample.
 fn frames_per_col(rate: f32, secs: f32, cols: usize) -> usize {
     ((rate * secs) as usize / cols.max(1)).max(1)
 }
 
-/// Shared by the paint and the live trace, so the trace is cut to exactly
-/// the bars that show it.
 fn bar_count(w: f32, config: &WaveformConfig) -> usize {
     let (bar_w, gap) = config.bars();
 
     ((w / (bar_w + gap)) as usize).max(1)
 }
 
-/// Pure, because the answer is the difference between an idle panel
-/// costing nothing and one repainting at refresh rate.
-///
-/// While something plays, the direct observe re-renders on every pump
-/// tick, the rate the playhead moves, so polling on top redraws identical
-/// pixels. Frames are for what `settling` gathers, which the pump doesn't
-/// notify through: a morph, the stand-in, and the between-tracks blink. A
-/// paused, settled strip parks; the pump's play-state notify wakes it.
-///
-/// A playing station really does move every frame, so the trace and the
-/// drawn shape ask. Off moves nothing and costs no frames.
 fn wants_frames(mode: LiveMode, streaming: bool, playing: bool, settling: bool) -> bool {
     if streaming {
         return mode != LiveMode::Off;
@@ -620,25 +492,17 @@ fn wants_frames(mode: LiveMode, streaming: bool, playing: bool, settling: bool) 
     !playing && settling
 }
 
-/// The feed only holds a fraction of a second and the strip wants
-/// seconds, so columns accumulate here.
 struct LiveTrace {
-    /// Kept so the next tick notices either one moving under it.
     secs: f32,
     width: usize,
     cursor: u64,
     pull: Vec<f32>,
-    /// The column being filled.
     lo: f32,
     hi: f32,
     square: f32,
     frames: usize,
-    /// Always `width` long: a fresh trace starts silent, so a station's first
-    /// seconds scroll in from the right.
     cols: VecDeque<PeakBin>,
-    /// Rebuilt when a column lands, not per frame.
     shape: Arc<Vec<PeakBin>>,
-    /// So the reset costs nothing on the strip's ordinary path.
     armed: bool,
 }
 
@@ -661,30 +525,19 @@ impl LiveTrace {
         }
     }
 
-    /// True when a column finished, the only time the snapshot is rebuilt.
-    ///
-    /// A `secs` or `width` the held columns weren't cut at starts over:
-    /// nothing can re-cut a column, and stretching old ones would draw seconds
-    /// that never sounded that way.
-    ///
-    /// The cursor is the feed's own write count, so audio that fell off the
-    /// ring while the panel was hidden is skipped rather than replayed.
     fn step(&mut self, feed: &AudioFeed, secs: f32, width: usize) -> bool {
-        // Both sides come out of the same clamped accessor, so an exact
-        // compare is the whole test.
         if secs != self.secs || width.max(1) != self.width {
             self.restart(secs, width, feed);
         }
 
         self.armed = true;
-        // The clamp is the oscilloscope's: an absurd device rate would put
-        // absurdly many frames in a column.
+
         let rate = feed.sample_rate().clamp(8_000, 384_000) as f32;
         let per_col = frames_per_col(rate, self.secs, self.width);
         self.cursor = feed.since(self.cursor, &mut self.pull);
 
         let mut landed = false;
-        // Stereo in, mono out: the strip draws one row.
+
         for frame in self.pull.as_chunks::<2>().0 {
             let sample = (frame[0] + frame[1]) * 0.5;
             self.lo = self.lo.min(sample);
@@ -714,9 +567,6 @@ impl LiveTrace {
         landed
     }
 
-    /// The next station scrolls in clean instead of inheriting a tail. A
-    /// no-op unless something ran through it, since every local file's tick
-    /// asks.
     fn reset(&mut self, feed: &AudioFeed) {
         if !self.armed {
             return;
@@ -725,8 +575,6 @@ impl LiveTrace {
         self.restart(self.secs, self.width, feed);
     }
 
-    /// The feed counts whether or not a station plays, so the cursor jump
-    /// stops the new trace replaying what came before.
     fn restart(&mut self, secs: f32, width: usize, feed: &AudioFeed) {
         *self = LiveTrace::new(secs, width);
         self.cursor = feed.written();
@@ -736,55 +584,38 @@ impl LiveTrace {
 pub struct WaveformPanel {
     state: AppState,
     config: WaveformConfig,
-    /// The track the peaks, or the running decode, belong to.
     track: Option<PathBuf>,
-    /// The same for a track with no file.
     remote: Option<TrackKey>,
     peaks: Peaks,
-    /// Discards stale decode results when the track changes mid-decode.
     generation: u64,
     from: Shape,
     to: Shape,
     morph_at: Instant,
     scrub: ScrubState,
-    /// One per knob so a drag on one never moves the other.
     bar_w_scrub: ScrubState,
     gap_scrub: ScrubState,
     live_scrub: ScrubState,
-    /// Built the first time the settings page shows them.
     ramp_pickers: Option<[Entity<ColorPickerState>; 2]>,
     side_pickers: Option<[Entity<ColorPickerState>; 2]>,
     _picker_changes: Vec<Subscription>,
     value_edit: panel::ValueEdit,
-    /// Time zero for the generating animation's phase.
     epoch: Instant,
-    /// When this track's stand-in started, on the epoch clock.
     stand_in_since: f32,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
-    /// The PCM tap behind a station's rolling trace.
     feed: Arc<AudioFeed>,
     live: LiveTrace,
     motion: Motion,
-    /// Its own clock, not the epoch: the strip repaints while a station is
-    /// paused (the pump notifies as the buffer falls behind live), and a
-    /// shape off wall time would keep moving.
     motion_secs: f32,
     motion_tick: Instant,
-    /// Built the first time the settings page shows it.
     motion_input: Option<(Entity<InputState>, Subscription)>,
-    /// Re-read on a track change or a bookmark edit, not every tick.
     marks: Vec<Bookmark>,
     marks_key: Option<TrackKey>,
     hover_mark: Option<i64>,
-    /// Cached like the bookmarks.
     cues: Vec<Cue>,
     cues_key: Option<TrackKey>,
     hovered_cue: Option<u64>,
-    /// The insert menu builds a frame after the press and never sees the
-    /// event, so the position is parked here.
     insert_at_ms: Arc<AtomicU32>,
-    /// Wakes an idle window when a session starts.
     _player_changed: Subscription,
     _library_changed: Subscription,
     _cues_changed: Subscription,
@@ -806,7 +637,7 @@ impl WaveformPanel {
                 }
             },
         );
-        // The event names its track, so a strip on another song keeps its set.
+
         let _cues_changed = cx.subscribe(
             &state.cues,
             |this: &mut Self, _, event: &CuesChanged, cx| {
@@ -857,8 +688,6 @@ impl WaveformPanel {
         }
     }
 
-    /// Once per track and after an edit, so the per-tick repaint never
-    /// touches the database.
     fn marks_for(&mut self, key: &TrackKey, cx: &App) -> &[Bookmark] {
         if self.marks_key.as_ref() != Some(key) {
             self.marks = self.state.library.read(cx).bookmarks_for(key);
@@ -878,8 +707,6 @@ impl WaveformPanel {
         &self.cues
     }
 
-    /// Off the UI thread: the disk cache when it holds the track, otherwise a
-    /// full decode that fills it.
     fn start_decode(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.track = Some(path.clone());
         self.remote = None;
@@ -894,8 +721,7 @@ impl WaveformPanel {
                     if let Some(peaks) = peaks::load(&path) {
                         return Ok::<_, String>(peaks);
                     }
-                    // Stamp before the decode reads it, so a track still being written keys
-                    // the entry it had.
+
                     let stamp = peaks::identity(&path);
                     let decoded = engine::decode_peaks(&path, PEAK_BINS)?;
                     peaks::store(&path, stamp, &decoded);
@@ -920,8 +746,6 @@ impl WaveformPanel {
         .detach();
     }
 
-    /// A track with no file: the stored waveform from an earlier play, or
-    /// the stand-in until the one built from this play's download lands.
     fn start_remote(&mut self, key: TrackKey, cx: &mut Context<Self>) {
         self.track = None;
         self.remote = Some(key.clone());
@@ -956,8 +780,6 @@ impl WaveformPanel {
         .detach();
     }
 
-    /// The whole download is in: decode those bytes off the UI thread, keep
-    /// the result for the next play, and draw it.
     fn decode_download(
         &mut self,
         key: TrackKey,
@@ -999,10 +821,6 @@ impl WaveformPanel {
         .detach();
     }
 
-    /// A remote track's waveform, moved along every paint: the exact decode
-    /// once the whole download is in, and the bars that came in until then.
-    /// A track with no length has no timeline to lay them on, so it keeps
-    /// the stand-in.
     fn grow(
         &mut self,
         position: f64,
@@ -1018,7 +836,6 @@ impl WaveformPanel {
             _ => return,
         }
 
-        // Two short locks, no disk.
         let download = self.state.player.read(cx).buffered();
         if let Some(download) = &download
             && let Some(bytes) = download.bytes()
@@ -1032,8 +849,6 @@ impl WaveformPanel {
             return;
         };
 
-        // A download that shows up after the tap started, on a slow open,
-        // takes over from it.
         let fresh = match &self.peaks {
             Peaks::Building(building) => download.is_some() && !building.trails(),
             _ => true,
@@ -1051,10 +866,6 @@ impl WaveformPanel {
         }
     }
 
-    /// The same shape refreshes in place; a different one starts a morph. An
-    /// interrupted morph keeps its original source, so a barely painted
-    /// intermediate (the stand-in when a cache hit lands a frame late) never
-    /// flashes.
     fn retarget(&mut self, shape: Shape) {
         if self.to.same(&shape) {
             self.to = shape;
@@ -1067,7 +878,6 @@ impl WaveformPanel {
         self.morph_at = Instant::now();
     }
 
-    /// None is a cleared hex field.
     fn hex_picker(
         &mut self,
         seed: Rgba,
@@ -1097,8 +907,6 @@ impl WaveformPanel {
         }
     }
 
-    /// A typed hex is already on the swatch. Clearing the field goes back to
-    /// the default link, as the Appearance grid's reset does.
     fn side_edited(
         &mut self,
         side: usize,
@@ -1112,7 +920,6 @@ impl WaveformPanel {
         }
     }
 
-    /// A link or a reset, so the swatch takes the color it resolves to.
     fn set_side(&mut self, side: usize, value: &str, window: &mut Window, cx: &mut Context<Self>) {
         *self.side_value(side) = value.into();
         let color = self.config.side_colors()[side];
@@ -1122,7 +929,6 @@ impl WaveformPanel {
         cx.notify();
     }
 
-    /// The swatch, its palette link, and a reset once it's off the default.
     fn side_control(
         &self,
         side: usize,
@@ -1169,24 +975,17 @@ impl WaveformPanel {
         cx.notify();
     }
 
-    /// The trace restarts at the new window on its next tick, so a drag
-    /// redraws from the tap's present instead of stretching what it held.
     fn set_live_secs(&mut self, secs: f32, cx: &mut Context<Self>) {
         self.config.live_secs = secs;
         cx.notify();
     }
 
-    /// Parsing happens here, not in paint; an unchanged frame costs one
-    /// string compare.
     fn motion(&mut self) -> &Motion {
         self.motion.sync(self.config.live_motion());
 
         &self.motion
     }
 
-    /// Every keystroke writes straight back, undebounced: a panel config goes
-    /// to disk with the layout dump, so a keystroke costs a reparse and no
-    /// I/O.
     fn motion_input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
         if let Some((input, _)) = &self.motion_input {
             return input.clone();
@@ -1207,8 +1006,6 @@ impl WaveformPanel {
         input
     }
 
-    /// In the config and the field both, so the box shows what the strip
-    /// draws.
     fn reset_live_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.config.live_motion = LIVE_MOTION_DEFAULT.into();
         let input = self.motion_input.as_ref().map(|(input, _)| input.clone());
@@ -1265,21 +1062,13 @@ impl WaveformPanel {
     }
 }
 
-/// A broken line reads as "nothing yet"; a solid one would read as
-/// silence the stream is sending.
 const SCAN_DASHES: usize = 32;
 const SCAN_DUTY: f32 = 0.45;
 
-/// The corner mark in the seek strip's colors, plus a dashed line while
-/// the stream opens or reconnects, standing in for the silent trace.
-///
-/// With `behind`, the trace is the past rather than what's on air, so the
-/// mark takes the seek strip's behind-live face. The dashes keep the
-/// stream's color: that wait belongs to the connection.
 fn live_overlay(stream: Option<StreamState>, paused: bool, behind: bool, t: f32) -> AnyElement {
     let (color, opacity) = live_tint(stream, paused, t);
     let (mark_color, mark_opacity) = seek::live_mark_tint(stream, paused, behind, t);
-    // A paused station scans nothing: it's hung up, not waiting.
+
     let waiting = !paused
         && matches!(
             stream,
@@ -1332,22 +1121,14 @@ fn live_overlay(stream: Option<StreamState>, paused: bool, behind: bool, t: f32)
         .into_any_element()
 }
 
-/// Kept away from the accent so it can't pass for real peaks.
 fn placeholder_tint() -> Rgba {
     palette::alpha(palette::text_muted(), 0x33)
 }
 
-/// How long a track's stand-in pulses before it slows to a stop. A track
-/// over the download cap fills in only as it plays, so without this its
-/// unplayed stretch pulses for the whole episode.
 const STAND_IN_PULSE_SECS: f32 = 60.0;
 
-/// The slowdown's time constant. Five of them in, it's still.
 const STAND_IN_SETTLE_SECS: f32 = 1.5;
 
-/// The stand-in's phase clock: the epoch clock while it pulses, so the
-/// opening stand-in hands over to the track's without a jump, then easing
-/// to a halt with no step in speed.
 fn stand_in_clock(t: f32, since: Option<f32>) -> f32 {
     let Some(since) = since else {
         return t;
@@ -1368,10 +1149,7 @@ fn stand_in_still(t: f32, since: Option<f32>) -> bool {
     since.is_some_and(|since| t - since >= STAND_IN_PULSE_SECS + STAND_IN_SETTLE_SECS * 5.0)
 }
 
-/// A stable pseudo-random profile per slot and lane, swelling under two
-/// pulse crests that travel left to right in step across the lanes.
 fn placeholder_bar(i: usize, lane: usize, count: usize, t: f32, max_bar: f32) -> f32 {
-    // The classic one-liner hash: a fixed jagged profile per slot.
     let seed = (((i + lane * count) as f32 * 12.9898).sin() * 43758.547)
         .fract()
         .abs();
@@ -1380,9 +1158,6 @@ fn placeholder_bar(i: usize, lane: usize, count: usize, t: f32, max_bar: f32) ->
     ((0.2 + 0.8 * seed) * (0.25 + 0.75 * pulse) * max_bar).max(MIN_BAR / 2.0)
 }
 
-/// Transients survive the downsample: the extremes reach as far as any
-/// bin did, and the RMS is the quadratic mean, what the frames would give
-/// measured in one go.
 fn bucket(lane: &[PeakBin], i: usize, count: usize) -> Option<PeakBin> {
     if lane.is_empty() {
         return None;
@@ -1391,7 +1166,6 @@ fn bucket(lane: &[PeakBin], i: usize, count: usize) -> Option<PeakBin> {
     Some(fold_bins(&lane[bin_range(lane.len(), i, count)], |_| 1.0))
 }
 
-/// The bins display bar `i` of `count` covers. Never empty while `len` isn't.
 fn bin_range(len: usize, i: usize, count: usize) -> std::ops::Range<usize> {
     let per = len as f32 / count as f32;
     let from = (i as f32 * per) as usize;
@@ -1400,7 +1174,6 @@ fn bin_range(len: usize, i: usize, count: usize) -> std::ops::Range<usize> {
     from..to
 }
 
-/// `scale` shrinks a bin toward flat by its index in `bins`.
 fn fold_bins(bins: &[PeakBin], scale: impl Fn(usize) -> f32) -> PeakBin {
     let folded = bins
         .iter()
@@ -1420,8 +1193,6 @@ fn fold_bins(bins: &[PeakBin], scale: impl Fn(usize) -> f32) -> PeakBin {
     }
 }
 
-/// Both layers' extents in strip-local y and their colors; the morph
-/// blends two field by field.
 #[derive(Clone, Copy)]
 struct Bar {
     top: f32,
@@ -1445,7 +1216,6 @@ impl Bar {
         }
     }
 
-    /// What an empty lane contributes, and what a morph fades in from.
     fn flat(center: f32, color: Rgba) -> Bar {
         Bar {
             top: center,
@@ -1458,10 +1228,6 @@ impl Bar {
     }
 }
 
-/// Every shape with bins goes through here, so the decoded strip, the
-/// trace, and the drawn shape share a scale. The band gets no minimum of
-/// its own, so silence doesn't lay a second stub over the envelope's.
-/// It's clamped into the envelope, which the bar floors can undercut.
 fn envelope_bar(bin: PeakBin, center: f32, max_bar: f32, envelope: Rgba, band: Rgba) -> Bar {
     let top = center - (bin.hi * max_bar).max(MIN_BAR / 2.0);
     let bottom = center - (bin.lo * max_bar).min(-MIN_BAR / 2.0);
@@ -1477,9 +1243,6 @@ fn envelope_bar(bin: PeakBin, center: f32, max_bar: f32, envelope: Rgba, band: R
     }
 }
 
-/// A typed expression can divide by zero or root a negative, so the
-/// result is squared away here. An infinity clamps to the edge; a NaN
-/// draws flat, which at least shows something is wrong.
 fn motion_bin(expr: &Expr, x: f32, t: f32) -> PeakBin {
     let value = expr.eval(x, t);
     let reach = if value.is_nan() {
@@ -1495,10 +1258,6 @@ fn motion_bin(expr: &Expr, x: f32, t: f32) -> PeakBin {
     }
 }
 
-/// The strip holds the last `secs` of audio out of the speakers and a gap
-/// says how long ago it passed, so they line up directly. A break not yet
-/// reached or already scrolled off is dropped rather than pinned to an
-/// edge.
 fn trace_gaps(gaps: &[LiveGap], secs: f32) -> Vec<f32> {
     if secs <= 0.0 {
         return Vec::new();
@@ -1511,7 +1270,6 @@ fn trace_gaps(gaps: &[LiveGap], secs: f32) -> Vec<f32> {
         .collect()
 }
 
-/// A half-lit envelope under a full-strength band.
 fn flat_layers(color: Rgba) -> (Rgba, Rgba) {
     (palette::alpha(color, 0x80), color)
 }
@@ -1529,8 +1287,6 @@ fn layer_colors(config: &WaveformConfig) -> (Rgba, Rgba) {
     }
 }
 
-/// Each side's (envelope, band). The split colors take the place of the
-/// color source.
 #[derive(Clone, Copy)]
 struct Layers {
     played: (Rgba, Rgba),
@@ -1538,7 +1294,6 @@ struct Layers {
 }
 
 impl Layers {
-    /// With the band off, the envelope takes the band's full-strength color.
     fn for_config(config: &WaveformConfig) -> Layers {
         let (played, unplayed) = if config.split_bars {
             let [played, unplayed] = config.side_colors();
@@ -1566,12 +1321,8 @@ impl Layers {
     }
 }
 
-/// Light enough that the bars read over it at full strength.
 const PLAYED_WASH: u8 = 0x4d;
 
-/// A shape whose lane layout differs maps into the display's: a single
-/// lane fills every row, a wider set folds together. `x_mid` and `w`
-/// place the bar against the playhead.
 #[allow(clippy::too_many_arguments)]
 fn sample(
     shape: &Shape,
@@ -1591,9 +1342,7 @@ fn sample(
         Shape::Placeholder(since) => {
             placeholder_sample(i, lane, count, stand_in_clock(t, *since), center, max_bar)
         }
-        // Every column already played. The trace is cut to this
-        // bar count, so the fold only runs on the frame between a resize and the
-        // restart.
+
         Shape::Live(cols) => {
             let bin = if cols.len() == count {
                 cols.get(i).copied()
@@ -1606,7 +1355,7 @@ fn sample(
 
             envelope_bar(bin, center, max_bar, layers.played.0, layers.played.1)
         }
-        // Played colors like the trace: a stream has no unplayed half.
+
         Shape::Motion(expr, clock) => envelope_bar(
             motion_bin(expr, x_mid / w, *clock),
             center,
@@ -1639,9 +1388,6 @@ fn sample(
     }
 }
 
-/// A bar none of whose bins came in yet is the stand-in. From its first
-/// bin on it eases into the peaks, and bins that land later grow in from
-/// flat, so a bar a publish splits doesn't step.
 #[allow(clippy::too_many_arguments)]
 fn building_sample(
     set: &[Vec<PeakBin>],
@@ -1675,8 +1421,6 @@ fn building_sample(
         return stand_in;
     };
 
-    // Relative to the bar's own fade: bins that landed with the first come
-    // in whole, so the common case is a plain crossfade with no dip.
     let scale = |k: usize| {
         arrived[range.start + k].map_or(0.0, |at| (fade(at) / u.max(f32::EPSILON)).min(1.0))
     };
@@ -1701,8 +1445,7 @@ fn placeholder_sample(
     max_bar: f32,
 ) -> Bar {
     let bar = placeholder_bar(i, lane, count, t, max_bar);
-    // A fixed share: two layers without pretending to a loudness it has no
-    // track for.
+
     let band = bar * 0.45;
     Bar {
         top: center - bar,
@@ -1728,8 +1471,7 @@ fn peaks_sample(
         0 => None,
         1 => fold(&data[0]),
         n if n == lanes => fold(&data[lane]),
-        // A morph across a split flip or a channel-count change: fold the lanes
-        // into one silhouette for every row.
+
         _ => data
             .iter()
             .filter_map(|lane| fold(lane))
@@ -1746,9 +1488,6 @@ fn peaks_sample(
     envelope_bar(bin, center, max_bar, envelope, band)
 }
 
-/// Split shapes repeat the blend per row, the lane layout following the
-/// incoming shape. The retiring playhead fades out as the incoming one
-/// fades in; the scrobble marker and the A-B section use the same fade.
 #[allow(clippy::too_many_arguments)]
 fn paint_morph(
     from: &Shape,
@@ -1773,21 +1512,17 @@ fn paint_morph(
     let (_, gap) = config.bars();
     let count = bar_count(w, config);
     let step = w / count as f32;
-    // A zero gap tiles the bars with no seams.
+
     let draw_w = (step - gap).max(1.0);
 
-    // The incoming shape's layout, else the retiring one's through a fade
-    // to blank, else one row.
     let lanes = to.lanes().or(from.lanes()).unwrap_or(1);
     let lane_h = h / lanes as f32;
 
-    // Smoothstepped so the morph eases out.
     let u = u.clamp(0.0, 1.0);
     let u = u * u * (3.0 - 2.0 * u);
 
     let layers = Layers::for_config(config);
 
-    // Under the bars, fading across a morph like the playhead.
     if config.shade_played {
         for (shape, weight) in [(from, 1.0 - u), (to, u)] {
             let (Shape::Peaks(_, _, progress) | Shape::Building(.., progress)) = shape else {
@@ -1808,7 +1543,7 @@ fn paint_morph(
     for lane in 0..lanes {
         let center = lane_h * lane as f32 + lane_h / 2.0;
         let max_bar = lane_h * 0.46;
-        // Neighbor edges for the merged-outline risers.
+
         let mut prev = (center, center);
         for i in 0..count {
             let x = i as f32 * step;
@@ -1836,12 +1571,8 @@ fn paint_morph(
             if !config.outline {
                 window.paint_quad(fill(bar, color));
             } else if gap > 0.0 {
-                // Separate bars: each its own hollow frame, the spectrum's
-                // outline look.
                 window.paint_quad(gpui::outline(bar, color, BorderStyle::default()));
             } else {
-                // Merged bars: trace the silhouette with top and bottom edges and
-                // risers to each neighbor.
                 for y in [top, bottom - 1.0] {
                     window.paint_quad(fill(
                         Bounds::new(
@@ -1864,8 +1595,7 @@ fn paint_morph(
                     }
                 }
             }
-            // Stays filled in outline mode: an outlined band inside an outlined
-            // envelope reads as noise.
+
             if config.loudness {
                 let band_h = sampled.band_bottom - sampled.band_top;
                 if band_h > 0.0 {
@@ -1882,9 +1612,6 @@ fn paint_morph(
         }
     }
 
-    // The stall around a reconnect is silent, so the notch is often what
-    // tells a seam from a quiet passage. The shape lives in seek.rs, the
-    // strip that can't be clicked across.
     seek::paint_gaps(
         gaps,
         (seek::GAP_NOTCH_H, h - seek::GAP_NOTCH_H),
@@ -1963,7 +1690,6 @@ impl PanelSettings for WaveformPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PageBody {
-        // Built on first need.
         if self.config.gradient == Gradient::Custom && self.ramp_pickers.is_none() {
             let (lo, hi) = self.config.custom_ramp();
             let lo = self.hex_picker(
@@ -2004,8 +1730,7 @@ impl PanelSettings for WaveformPanel {
             );
             self.side_pickers = Some([played, unplayed]);
         }
-        // A linked swatch follows the palette under it, theme switches and
-        // song theming included.
+
         if let Some(pickers) = self.side_pickers.clone() {
             let colors = self.config.side_colors();
             for (side, value) in self.config.side_values().into_iter().enumerate() {
@@ -2020,8 +1745,7 @@ impl PanelSettings for WaveformPanel {
         let split = self.config.split_bars;
         let (bar_w, gap) = self.config.bars();
         let live_secs = self.config.live_secs();
-        // Shown whatever is playing, so the heading and rows have to explain
-        // themselves to somebody who never played a station.
+
         let mode = self.config.live;
         let motion_error = self.motion().error.clone();
         let motion_input = self.motion_input(window, cx);
@@ -2115,7 +1839,6 @@ impl PanelSettings for WaveformPanel {
                         )
                     },
                 )
-                // The split colors replace the source, so its rows step aside.
                 .when(!split, |rows| {
                     rows.keyed(
                         "waveform-gradient-mode",
@@ -2219,8 +1942,6 @@ impl PanelSettings for WaveformPanel {
                         )
                     })
                     .when(mode == LiveMode::Motion, |rows| {
-                        // The complaint goes under the field: the default shape keeps
-                        // drawing while the expression is half-typed.
                         let field = div()
                             .flex()
                             .flex_col()
@@ -2408,21 +2129,15 @@ impl Render for WaveformPanel {
 impl WaveformPanel {
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let player = self.state.player.read(cx);
-        // A played-out queue counts as nothing playing, so the strip clears.
+
         let now = player.now_playing().filter(|_| !player.queue_ended());
         let playing = player.is_playing();
         let ab_state = player.ab_state();
-        // The position clock blinks off between tracks and while a queue opens,
-        // with the session alive. Snapping blank here would drop the shape
-        // mid-switch.
+
         let between_tracks = now.is_none() && player.is_active() && !player.queue_ended();
 
-        // A station has no file or length, so the last file's waveform doesn't
-        // stay up over it.
         let live = now.as_ref().is_some_and(|now| now.live);
 
-        // The drawn shape's clock runs only while a station plays. The tick
-        // moves regardless, so a resume doesn't jump.
         let tick = Instant::now();
         if live && playing {
             self.motion_secs += tick.duration_since(self.motion_tick).as_secs_f32();
@@ -2430,16 +2145,13 @@ impl WaveformPanel {
         self.motion_tick = tick;
 
         if let Some(now) = &now {
-            // Keyed on the file: a cue rip's tracks share one image. A remote track
-            // has nothing to decode, so the strip keeps what it drew.
+            // Keyed on the file: a cue rip's tracks share one image.
             if let Some(path) = now.path()
                 && self.track.as_deref() != Some(path)
             {
                 self.start_decode(path.to_path_buf(), cx);
             }
 
-            // No file to decode: a stored waveform, or one built from the
-            // download. A live stream keeps its live modes instead.
             if now.path().is_none() && !live && self.remote.as_ref() != Some(&now.key) {
                 self.start_remote(now.key.clone(), cx);
             }
@@ -2449,19 +2161,16 @@ impl WaveformPanel {
             }
         }
 
-        // Only where a scrobble could happen: the toggle on and a destination
-        // armed.
         let marker = (self.config.scrobble_marker)
             .then(|| self.state.scrobble_marker(cx))
             .flatten();
-        // The A-B section, or the lone A while the cycle waits for B.
+
         let ab = now
             .as_ref()
             .and_then(|now| panel::ab_fractions(ab_state, now.duration_secs));
-        // Everything keyed to a track position drops out together on a station:
-        // the marks, the insert layer, and their menus.
+
         let positional = position_bound::allowed(&self.state, cx);
-        // Kept through the between-tracks blink so the marks don't flash off.
+
         let marks = match (&now, self.config.bookmarks && positional) {
             (Some(now), true) => {
                 let key = now.key.clone();
@@ -2480,8 +2189,7 @@ impl WaveformPanel {
             _ => Vec::new(),
         };
         let hovered_cue = self.hovered_cue;
-        // Only the trace gets reconnects: Off draws nothing, and the motion
-        // shape isn't anything that was heard.
+
         let gaps = match live && self.config.live == LiveMode::Trace {
             true => trace_gaps(
                 &self.state.player.read(cx).live_gaps(),
@@ -2491,16 +2199,11 @@ impl WaveformPanel {
             false => Vec::new(),
         };
 
-        // Real peaks only: the placeholder and the error have no track shape.
         let mut hover_duration: Option<f64> = None;
-        // A skip to a track that takes a while to open shows the stand-in, not
-        // the shape of the track being left.
+
         let opening = self.state.player.read(cx).opening().is_some();
         let body = match (&now, &self.peaks) {
-            // The decoded shape morphs into whatever the live mode draws.
             (Some(_), _) if live => match self.config.live {
-                // Snaps blank rather than easing out, as an ended queue does, so
-                // turning the trace back on fades in.
                 LiveMode::Off => {
                     self.from = Shape::Blank;
                     self.to = Shape::Blank;
@@ -2508,8 +2211,6 @@ impl WaveformPanel {
                 }
 
                 LiveMode::Trace => {
-                    // Cut to last frame's bar count so each column is one bar. Before the
-                    // first paint the width is a guess and the first real one restarts it.
                     let width = self
                         .scrub
                         .width()
@@ -2533,19 +2234,16 @@ impl WaveformPanel {
                 self.strip(None, None, Vec::new(), Vec::new(), Vec::new())
                     .into_any_element()
             }
-            // Held through the blink so the next track morphs from it.
+
             (None, _) if between_tracks => self
                 .strip(marker, ab, marks.clone(), cues.clone(), Vec::new())
                 .into_any_element(),
             (None, _) | (Some(_), Peaks::None) => {
-                // Snap empty so the next track fades in from blank.
                 self.from = Shape::Blank;
                 self.to = Shape::Blank;
                 div().into_any_element()
             }
             (Some(_), Peaks::Failed) => {
-                // A lingering Placeholder keeps `generating` true and spins frames at
-                // refresh rate while paused on a failed decode.
                 self.from = Shape::Blank;
                 self.to = Shape::Blank;
                 self.message(rox_i18n::t!("waveform-unavailable"))
@@ -2597,17 +2295,12 @@ impl WaveformPanel {
             }
         };
 
-        // The columns belong to the station that was playing. Any mode other
-        // than the trace counts too, or switching back would scroll in seconds
-        // of a broadcast that has ended.
         if !live || self.config.live != LiveMode::Trace {
             self.live.reset(&self.feed);
         }
 
         let morphing = self.morph_at.elapsed().as_secs_f32() < tokens::EASE_SECS;
-        // A building strip animates its stand-in bars and polls for the next.
-        // One built from the tap only grows while it plays, which repaints
-        // anyway, so once its stand-in is still a pause parks it.
+
         let still = match &self.to {
             Shape::Placeholder(since) | Shape::Building(_, _, since, ..) => {
                 stand_in_still(self.epoch.elapsed().as_secs_f32(), *since)
@@ -2622,8 +2315,6 @@ impl WaveformPanel {
             window.request_animation_frame();
         }
 
-        // Same rule as the seek readout: a real shape with a length, since the
-        // placeholder has no position to name.
         let insert =
             now.as_ref()
                 .zip(hover_duration.filter(|_| positional))
@@ -2654,14 +2345,13 @@ impl WaveformPanel {
                     }),
                 )
             })
-            // Ahead of the shape and both overlays, which is what puts it
-            // last in line for a right click. See `seek::insert_layer`.
+            // Ahead of the shape and both overlays: last in line for a right click. See
+            // `seek::insert_layer`.
             .children(insert)
             .child(body)
             .when(live, |d| {
                 let stream = now.as_ref().and_then(|now| now.stream);
-                // The corner mark reads the tape position; the trace is whatever comes
-                // out of the speakers.
+
                 let behind = now
                     .as_ref()
                     .is_some_and(|now| seek::behind_live(now.shift.as_ref()));
@@ -2675,8 +2365,6 @@ impl WaveformPanel {
             .when_some(hover_duration, |d, duration| {
                 d.child(panel::seek_hover(&self.scrub, duration, cx))
             })
-            // Over the seek readout's layer so a pointer on a mark reads the mark.
-            // Real peaks only: the placeholder has no length.
             .when_some(
                 now.as_ref()
                     .filter(|_| hover_duration.is_some() && !marks.is_empty()),
@@ -2714,8 +2402,6 @@ impl WaveformPanel {
 mod tests {
     use super::*;
 
-    /// Loud at the start and quiet after, so the extremes and the RMS all
-    /// differ.
     fn feed_with(frames: usize, level: f32) -> AudioFeed {
         let feed = AudioFeed::new();
         feed.set_sample_rate(48_000);
@@ -2801,7 +2487,6 @@ mod tests {
 
     #[test]
     fn a_bar_eases_in_from_the_stand_in() {
-        // One bar over two bins: a quiet one, then a loud one.
         let bin = |reach: f32| PeakBin {
             lo: -reach,
             hi: reach,
@@ -2829,8 +2514,6 @@ mod tests {
         let (lo, hi) = (stand_in(mid).min(full), stand_in(mid).max(full));
         assert!(lo < half && half < hi, "halfway, between the two: {half}");
 
-        // The loud bin landing after the quiet one has filled in starts flat
-        // and grows, so the bar doesn't jump the frame it lands.
         let quiet = shape(vec![Some(0.0), None]);
         let late = shape(vec![Some(0.0), Some(1.0)]);
         assert_eq!(
@@ -2910,8 +2593,6 @@ mod tests {
         );
     }
 
-    /// Samples wait on the accumulator, which keeps the scroll even rather
-    /// than stepping with the pump.
     #[test]
     fn a_partial_column_waits() {
         let per_col = frames_per_col(48_000.0, LIVE_SECS_DEFAULT, LIVE_COLS);
@@ -3080,7 +2761,6 @@ mod tests {
             assert_eq!(config.live_secs(), want, "{set} landed wrong");
         }
 
-        // An empty expression reads as never set.
         for set in ["", "   ", "\n\t"] {
             let config = WaveformConfig {
                 live_motion: set.into(),
@@ -3162,7 +2842,6 @@ mod tests {
 
     #[test]
     fn the_strip_off_over_a_station_asks_for_no_frames() {
-        // A station, playing, nothing settling.
         assert!(!wants_frames(LiveMode::Off, true, true, false));
         assert!(wants_frames(LiveMode::Trace, true, true, false));
         assert!(wants_frames(LiveMode::Motion, true, true, false));
@@ -3176,7 +2855,7 @@ mod tests {
                 !wants_frames(mode, false, false, false),
                 "and a settled paused strip parks"
             );
-            // The unnotified windows happen with a file up as much as a station.
+
             assert!(wants_frames(mode, false, false, true));
         }
     }

@@ -1,10 +1,3 @@
-//! The signals window: the shared pool of audio signals the panels bind their
-//! knobs to. A top-level window because the pool is app-wide; the routes stay
-//! in each panel's settings, through [`signal_ui::bindable_row`].
-//!
-//! It carries a spectrum and a transport so a band is picked by eye against
-//! what's playing.
-
 use std::sync::Arc;
 
 use gpui::{
@@ -29,15 +22,13 @@ const MIN: gpui::Size<gpui::Pixels> = gpui::Size {
     height: px(420.),
 };
 
-/// A fixed strip: context for the sliders, not the subject.
 const SPECTRUM_H: f32 = 132.;
 
 struct OpenSignals(WindowHandle<Root>);
 
 impl Global for OpenSignals {}
 
-/// Deferred: the menu action runs inside the workspace's own update, and
-/// reading the front workspace mid-update panics.
+/// Deferred: reading the front workspace mid-update panics.
 pub fn open(cx: &mut App) {
     cx.defer(open_now);
 }
@@ -52,8 +43,7 @@ fn open_now(cx: &mut App) {
             return;
         }
     }
-    // With no workspace up, build a hub over the saved pool: the signals still
-    // edit and persist, with no audio to read.
+
     let state = rox_panel_api::windows::front_workspace(cx).map(|(_, state)| state);
     let saved = Settings::load().windows.signals;
     let (width, height) = saved
@@ -77,18 +67,11 @@ struct SignalsWindow {
     hub: Arc<SignalHub>,
     signal_ui: SignalUi,
     value_edit: ValueEdit,
-    /// The real panel, so a band is picked against the same analysis a spectrum
-    /// panel shows.
     spectrum: Option<Entity<SpectrumPanel>>,
     spectrum_config: SpectrumConfig,
-    /// Persisted, so a reader who folded it once doesn't fold it every open.
     about: bool,
     scroll: ScrollHandle,
-    /// Restarts the meters after a pause: the frame loop only sustains itself
-    /// while playing.
     _player_changed: Option<Subscription>,
-    /// The pool changes from elsewhere too: a canvas adding what a renderer
-    /// follows, an object placed with its signals, a workspace applied.
     _pool_changed: Subscription,
 }
 
@@ -99,8 +82,7 @@ impl SignalsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // The OS close button never runs remove_window. Edits the entry in
-        // place, since the pool and the fold write as they change.
+        // The OS close button never runs remove_window.
         window.on_window_should_close(cx, |window, _| {
             let frame = window.window_bounds().get_bounds();
             Settings::update(move |s| {
@@ -120,8 +102,7 @@ impl SignalsWindow {
             .as_ref()
             .map(|state| state.signals.clone())
             .unwrap_or_else(|| Arc::new(SignalHub::unfed(Settings::load().look.bundle.signals)));
-        // Frequency labels on, since every bound below is in Hz; freeze on, so
-        // a band can be held still long enough to drag a bound onto it.
+
         let spectrum_config = SpectrumConfig {
             labels: Labels::Freq,
             freeze: true,
@@ -165,8 +146,6 @@ impl SignalsWindow {
             .flex_none()
             .gap(tokens::SPACE_SM)
             .child(
-                // Hand-built: [`rox_panel_kit::ui::section`] has no click hook,
-                // and one on its result would fold on any body click.
                 div()
                     .flex()
                     .flex_row()
@@ -218,10 +197,6 @@ impl SignalsWindow {
         )
     }
 
-    /// Reading the values advances the hub, which throttles itself. While audio
-    /// plays the clock observe re-renders per pump tick, so frames are only
-    /// requested for the decay after playback stops, which outlives
-    /// [`SignalHub::live`].
     fn step(&self, cx: &mut Context<Self>) -> bool {
         let Some(state) = self.state.as_ref() else {
             return false;
@@ -237,7 +212,6 @@ impl SignalsWindow {
     }
 }
 
-/// Owns no routes, so [`SignalHost::routes`] keeps its default.
 impl SignalHost for SignalsWindow {
     fn hub(&self) -> &Arc<SignalHub> {
         &self.hub
@@ -258,8 +232,6 @@ impl SignalHost for SignalsWindow {
 
 impl Render for SignalsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // With no workspace player, tint to this window's own id, which reads
-        // the base palette.
         let player = self
             .state
             .as_ref()
@@ -271,8 +243,7 @@ impl Render for SignalsWindow {
         }
         signal_ui::sync(self);
         let orphaned = self.state.is_none();
-        // Everything builds inside the closure, or it reads the palette before
-        // the tint is in place.
+        // Everything builds inside the closure, or it reads the palette before the tint.
         panel::window_body(player, || {
             let page = signal_ui::signals_page(self, cx);
             let about = self.about_section(cx);
@@ -343,8 +314,6 @@ impl Render for SignalsWindow {
                                 .child(Scrollbar::vertical(&self.scroll)),
                         ),
                 )
-                // Pinned under the pool, since a scrolled page is where the
-                // dead meters are.
                 .when(orphaned, |d| {
                     d.child(
                         div()
@@ -371,8 +340,7 @@ fn blurb() -> Div {
             .text_color(palette::text_muted())
             .child(text)
     };
-    // The glyph leads the line: a flex row wraps by child, so an icon
-    // mid-sentence would break the text onto lines of its own.
+
     let marked = div()
         .flex()
         .flex_row()

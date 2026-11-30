@@ -1,12 +1,3 @@
-//! The lyrics match window: an online search verified before it writes.
-//! The artist and title boxes start from the track and search again as
-//! they're edited, for a song the providers know under another name. Apply
-//! saves the picked sheet through the editor's save path to the
-//! Providers page's destination, or the store for a track with no file.
-//!
-//! Keyed by subject rather than path: a station's words belong to the song
-//! it announced, not the stream URL.
-
 use gpui::{
     App, Bounds, Context, Div, Entity, Global, ScrollHandle, SharedString, Subscription, Task,
     Window, WindowHandle, div, prelude::*, px, size,
@@ -67,15 +58,11 @@ pub fn open(state: AppState, target: LyricsTarget, cx: &mut App) {
 struct LyricsMatch {
     subject: Subject,
     duration_ms: u32,
-    /// The track's own query, for the album and duration the boxes don't show.
     base: TrackQuery,
     artist_input: Entity<InputState>,
     title_input: Entity<InputState>,
     plugin: Option<PluginLyrics>,
-    /// The plugin's sheet once it answered. It's keyed by the track, not the
-    /// words in the boxes, so it's asked once and leads every search after.
     mine: Option<Option<LyricsCandidate>>,
-    /// Replacing it cancels the last timer and any request in flight.
     search_task: Option<Task<()>>,
     phase: Phase<LyricsCandidate>,
     selected: Option<usize>,
@@ -167,8 +154,6 @@ impl LyricsMatch {
         self.selected = None;
         self.preview_scroll.set_offset(Default::default());
 
-        // Nothing to match on: say so rather than search for an empty result.
-        // A plugin answers by the track itself, so it still gets asked.
         if self.plugin.is_none() && (query.artist.is_empty() || query.title.is_empty()) {
             self.search_task = None;
             self.phase = Phase::Failed(rox_i18n::t!("lyrics-matcher-no-query"));
@@ -252,19 +237,15 @@ impl LyricsMatch {
                     }
                 })
                 .await;
-            this.update_in(cx, |this, window, cx| {
-                match saved {
-                    Ok(()) => {
-                        // Lyrics aren't in the projection, so every panel
-                        // needs a poke to re-read.
-                        crate::lyrics::saved(&subject, cx);
-                        window.remove_window();
-                    }
-                    Err(e) => {
-                        this.saving = false;
-                        this.error = Some(e.into());
-                        cx.notify();
-                    }
+            this.update_in(cx, |this, window, cx| match saved {
+                Ok(()) => {
+                    crate::lyrics::saved(&subject, cx);
+                    window.remove_window();
+                }
+                Err(e) => {
+                    this.saving = false;
+                    this.error = Some(e.into());
+                    cx.notify();
                 }
             })
             .ok();
@@ -378,7 +359,6 @@ impl LyricsMatch {
         body
     }
 
-    /// Raw text, timing tags and all: exactly what a save would write.
     fn preview(&self, found: &[LyricsCandidate]) -> Div {
         let text = self
             .selected
@@ -420,7 +400,6 @@ impl LyricsMatch {
             .child(body)
     }
 
-    /// Ordered the way a search clears them, so the footer names the next step.
     fn blocker(&self) -> Option<SharedString> {
         if !matches!(self.phase, Phase::Ready(ref f) if !f.is_empty()) {
             return Some(match self.phase {
@@ -437,8 +416,6 @@ impl LyricsMatch {
         None
     }
 
-    /// No Enter binding: the query boxes use Enter to search now, and a window
-    /// binding would apply off results that search is about to replace.
     fn footer(&self, can_apply: bool, cx: &mut Context<Self>) -> Div {
         let hint = match self.blocker() {
             Some(reason) => div()
@@ -498,7 +475,6 @@ impl Render for LyricsMatch {
             _ => None,
         };
 
-        // The track's own length, to hold each match's against.
         let duration = (self.duration_ms > 0).then(|| {
             div()
                 .text_xs()
@@ -569,8 +545,6 @@ impl Render for LyricsMatch {
     }
 }
 
-/// A plugin that fails only costs its row: the providers still answer.
-/// Blocking.
 fn ask_plugin(plugin: &PluginLyrics, query: &TrackQuery) -> Option<LyricsCandidate> {
     plugin.ask(query).unwrap_or_else(|e| {
         log::warn!("lyrics from {}: {e}", plugin.source);
@@ -578,7 +552,6 @@ fn ask_plugin(plugin: &PluginLyrics, query: &TrackQuery) -> Option<LyricsCandida
     })
 }
 
-/// Blocking.
 fn search_online(query: &TrackQuery) -> Result<Vec<LyricsCandidate>, String> {
     match query.artist.is_empty() || query.title.is_empty() {
         true => Ok(Vec::new()),
@@ -586,7 +559,6 @@ fn search_online(query: &TrackQuery) -> Result<Vec<LyricsCandidate>, String> {
     }
 }
 
-/// The plugin's own sheet leads, since it's for this very track.
 fn merge(
     mine: Option<LyricsCandidate>,
     online: Result<Vec<LyricsCandidate>, String>,

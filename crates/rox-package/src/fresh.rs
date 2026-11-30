@@ -1,21 +1,10 @@
-//! Temp and staging paths that are created new, never written through. rox
-//! stages a write at a predictable name beside the file it replaces, and a
-//! plain create follows whatever already stands at that name: a symlink
-//! planted there would carry the write to its target. Every staged write
-//! goes through here instead.
-//!
-//! This is a trust boundary for anyone who can write to the folder. Exploiting
-//! it needs that access already, so it's hardening rather than a wall, and the
-//! names stay predictable so cleanup stays simple.
+//! A plain create follows a symlink planted at a staged name. Every staged write goes through here.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
 
-/// A new file at `path`, open for writing. A leftover at that name is
-/// removed first: `remove_file` takes a symlink itself, never its target.
-/// `create_new` then refuses anything that took its place in between, so
-/// an entry still standing there is an error rather than a write through it.
+/// `remove_file` takes a symlink itself, never its target; `create_new` refuses anything put back.
 pub fn file(path: &Path) -> io::Result<File> {
     match std::fs::remove_file(path) {
         Ok(()) => {}
@@ -26,13 +15,10 @@ pub fn file(path: &Path) -> io::Result<File> {
     OpenOptions::new().write(true).create_new(true).open(path)
 }
 
-/// [`file`], with `bytes` written into it.
 pub fn write(path: &Path, bytes: impl AsRef<[u8]>) -> io::Result<()> {
     file(path)?.write_all(bytes.as_ref())
 }
 
-/// `from` copied into a [`file`] at `to`, permissions included, the way
-/// `std::fs::copy` would. Returns the bytes copied.
 pub fn copy(from: &Path, to: &Path) -> io::Result<u64> {
     let mut input = File::open(from)?;
     let permissions = input.metadata()?.permissions();
@@ -44,11 +30,7 @@ pub fn copy(from: &Path, to: &Path) -> io::Result<u64> {
     Ok(copied)
 }
 
-/// A new, empty folder at `path`, its parents made as needed. A leftover is
-/// removed first without following a link: a folder with everything in it,
-/// anything else as a file. `create_dir` then refuses a name that's taken
-/// again, where `create_dir_all` would accept a link to a folder and the
-/// writes inside would land in its target.
+/// `create_dir_all` would accept a link to a folder and the writes would land in its target.
 pub fn dir(path: &Path) -> io::Result<()> {
     match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path)?,

@@ -1,6 +1,3 @@
-//! Which service identities a build bakes in, and from where. Its own file
-//! so build.rs and `cargo test` both compile it.
-
 use std::path::Path;
 
 /// Keep in sync with the release workflow's secrets and `.env.template`.
@@ -11,9 +8,8 @@ pub const IDENTITY_KEYS: [&str; 4] = [
     "ACOUSTID_CLIENT_KEY",
 ];
 
-/// The identities to compile with out of `env_file`. Whatever `exported`
-/// answers wins (dotenv's rule), so a stray local `.env` never shadows the
-/// secrets CI passes in.
+/// Whatever `exported` answers wins, so a stray local `.env` never shadows
+/// the secrets CI passes in.
 pub fn resolve(
     env_file: &Path,
     exported: impl Fn(&str) -> Option<String>,

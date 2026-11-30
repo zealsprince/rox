@@ -1,7 +1,3 @@
-//! The AutoEq profile browser, opened from the Equalizer window: search the
-//! cached AutoEq index locally, then fetch a profile's 10-band curve from
-//! GitHub to apply or save as a preset.
-
 use std::sync::Arc;
 
 use gpui::{
@@ -38,8 +34,6 @@ enum Wanted {
     Save,
 }
 
-/// Model plus measurement source: the index holds several rigs per model, and
-/// a preset named after the model alone would overwrite the others.
 fn preset_name(entry: &AutoEqEntry) -> String {
     format!("{} ({})", entry.name, entry.source)
 }
@@ -48,8 +42,7 @@ struct OpenAutoEq(WindowHandle<Root>);
 
 impl Global for OpenAutoEq {}
 
-/// Deferred: the opening action runs inside another window's update, and
-/// reading the front workspace for the tint mid-update would panic.
+/// Deferred: reading the front workspace for the tint mid-update would panic.
 pub fn open(cx: &mut App) {
     cx.defer(open_now);
 }
@@ -90,8 +83,6 @@ struct AutoEqWindow {
     saving: Option<usize>,
     applied_path: Option<String>,
     applied_info: Option<SharedString>,
-    /// The preset folder's stems, read on open and after each save, so rows
-    /// don't each read the directory.
     saved: Vec<String>,
     searched_query: String,
     focus: FocusHandle,
@@ -259,8 +250,7 @@ impl AutoEqWindow {
                         player::set_eq_enabled(true, cx);
 
                         this.applied_path = Some(path);
-                        // Two whole messages: where the preamp sits in the sentence is the
-                        // translator's call.
+
                         this.applied_info = Some(match profile.preamp_db {
                             Some(db) => rox_i18n::t!(
                                 "autoeq-applied-info-preamp",
@@ -282,8 +272,6 @@ impl AutoEqWindow {
         .detach();
     }
 
-    /// Written as applying would leave the window: each gain on its ISO octave,
-    /// one octave wide. The preamp rides along for other readers of the file.
     fn store_profile(
         &mut self,
         entry: &AutoEqEntry,
@@ -627,7 +615,6 @@ impl AutoEqWindow {
 
 impl gpui::Render for AutoEqWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // No workspace player: this window's own id reads the base palette.
         let player = self.player.unwrap_or_else(|| cx.entity().entity_id());
         palette::note_focus(player, window.is_window_active(), cx);
         // Build inside the closure: anything built outside paints untinted.

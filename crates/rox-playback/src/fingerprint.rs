@@ -1,21 +1,5 @@
-//! AcoustID fingerprints (ADR 14): the first two minutes of a file as the
-//! string acoustid.org's lookup takes. Chromaprint folds to 11025 Hz mono and
-//! quantizes chroma bands, so encodes of one recording land close together:
-//! it identifies a file when its tags say nothing. `rusty-chromaprint` is a
-//! pure Rust port, so no C (ADR 2).
-//!
-//! It decodes for itself like [`crate::analysis`]: chromaprint does its own
-//! resample and downmix, and feeding it playback's converted output would
-//! drift from what fpcalc computes from the file.
-//!
-//! [`WINDOW_SECS`] is fpcalc's default `-length` (120, `src/cmd/fpcalc.cpp`),
-//! the span AcoustID's index was built over. The algorithm is TEST2,
-//! `CHROMAPRINT_ALGORITHM_DEFAULT`. Chromaprint's base64 table ends `-_` with
-//! no padding, so `URL_SAFE_NO_PAD` is the exact wire form.
-//!
-//! Refused as `Err`, never a partial string: under ~3 s of audio (the
-//! fingerprint comes back empty), a format change before [`MIN_SECS`], and
-//! anything that won't open.
+//! Decodes for itself: playback's converted output would drift from what fpcalc computes.
+//! [`WINDOW_SECS`] is fpcalc's default `-length`, the span AcoustID's index was built over.
 
 use std::path::Path;
 
@@ -33,25 +17,17 @@ use crate::engine::guard_decode;
 
 pub const WINDOW_SECS: u32 = 120;
 
-/// A mid-file format change after this much audio ends the window at the seam
-/// instead of failing; well past the ~3 s the algorithm needs.
 pub const MIN_SECS: u32 = 15;
 
-/// Between cancel checks, matching [`crate::analysis`].
 const TICK_SECS: f64 = 0.25;
 
 #[derive(Debug, Clone)]
 pub struct Fingerprint {
-    /// URL-safe base64, no padding: what AcoustID takes verbatim.
+    /// Chromaprint's base64 table ends `-_` with no padding: AcoustID takes it verbatim.
     pub encoded: String,
-    /// Whole-file length. None when the container doesn't say; the caller then
-    /// substitutes the library's duration, since AcoustID needs one.
     pub duration_secs: Option<u32>,
 }
 
-/// Fingerprint the head of `path`. Blocking. A cancel returns
-/// `Err("cancelled")`: a half-read window isn't a fingerprint anyone can look
-/// up. A decode that fails partway keeps what it already fed in.
 pub fn compute(path: &Path, should_continue: impl Fn() -> bool) -> Result<Fingerprint, String> {
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
@@ -63,8 +39,6 @@ pub fn compute(path: &Path, should_continue: impl Fn() -> bool) -> Result<Finger
         hint.with_extension(ext);
     }
 
-    // Guarded like [`crate::analysis::measure`]: a panic here is a file this
-    // can't fingerprint, not a dead worker.
     let mut format = guard_decode("probe", &origin, || {
         symphonia::default::get_probe().probe(
             &hint,
@@ -89,8 +63,6 @@ pub fn compute(path: &Path, should_continue: impl Fn() -> bool) -> Result<Finger
     let rate = params.sample_rate.ok_or("unknown sample rate")?;
     let channels = params.channels.as_ref().map(|c| c.count()).unwrap_or(2) as u32;
 
-    // The whole file's length, which AcoustID matches against: frame count,
-    // then declared duration, then a fragmented MP4's movie header.
     let duration_secs = track
         .num_frames
         .filter(|n| *n > 0)
@@ -131,7 +103,6 @@ pub fn compute(path: &Path, should_continue: impl Fn() -> bool) -> Result<Finger
     let mut since_tick: u64 = 0;
 
     while frames < want {
-        // A panic ends the fingerprint for good; the decoder is never re-entered.
         let packet = match guard_decode("packet read", &origin, || format.next_packet())? {
             Ok(Some(p)) => p,
             Ok(None) => break,
@@ -147,7 +118,6 @@ pub fn compute(path: &Path, should_continue: impl Fn() -> bool) -> Result<Finger
             continue;
         }
 
-        // The copy is inside the guard: the decoded audio is borrowed from the codec.
         let decoded = guard_decode("decode", &origin, || {
             decoder.decode(&packet).map(|decoded| {
                 let frames = decoded.frames();
@@ -165,7 +135,6 @@ pub fn compute(path: &Path, should_continue: impl Fn() -> bool) -> Result<Finger
         let (packet_frames, packet_rate, packet_channels) = match decoded {
             Ok(Some(got)) => got,
             Ok(None) => continue,
-            // Skip a corrupt packet, as playback does.
             Err(Error::DecodeError(e)) => {
                 log::warn!("decode error, skipping packet: {e}");
                 continue;
@@ -180,8 +149,6 @@ pub fn compute(path: &Path, should_continue: impl Fn() -> bool) -> Result<Finger
             }
         };
 
-        // Restarting the fingerprinter would discard everything so far, so a format
-        // change ends the window if there's enough behind it and refuses if not.
         if (packet_rate, packet_channels) != (rate, channels) {
             if frames < least {
                 return Err(format!(
@@ -225,8 +192,6 @@ pub fn compute(path: &Path, should_continue: impl Fn() -> bool) -> Result<Finger
     printer.finish();
     let raw = printer.fingerprint();
     if raw.is_empty() {
-        // Under ~3 s there's nothing to compress, and encoding it anyway gives a
-        // header every short file shares.
         return Err(format!(
             "{:.1}s of audio is too short to fingerprint",
             frames as f64 / rate as f64
@@ -248,7 +213,6 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    /// Unique per call, so parallel tests never share one.
     struct Fixtures(PathBuf);
 
     impl Drop for Fixtures {
@@ -275,7 +239,7 @@ mod tests {
             out.extend_from_slice(&(36 + data_len).to_le_bytes());
             out.extend_from_slice(b"WAVEfmt ");
             out.extend_from_slice(&16u32.to_le_bytes());
-            out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+            out.extend_from_slice(&1u16.to_le_bytes());
             out.extend_from_slice(&channels.to_le_bytes());
             out.extend_from_slice(&rate.to_le_bytes());
             out.extend_from_slice(&(rate * block_align as u32).to_le_bytes());
@@ -307,8 +271,6 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
     }
 
-    /// Detuned per channel so they don't collapse to mid; a chord puts several
-    /// chroma bands in play.
     fn chord(rate: u32, secs: f64, partials: &[f64]) -> Vec<f32> {
         let frames = (secs * rate as f64) as usize;
         let amp = 0.5 / partials.len() as f64;
@@ -327,7 +289,6 @@ mod tests {
         out
     }
 
-    /// Determinism is the point: AcoustID's index needs the same string every time.
     #[test]
     fn a_tone_fingerprints_to_a_stable_string() {
         let fx = Fixtures::new("stable");
@@ -364,7 +325,6 @@ mod tests {
         );
     }
 
-    /// Guards against an encode that returns a constant.
     #[test]
     fn different_audio_fingerprints_differently() {
         let fx = Fixtures::new("distinct");
@@ -386,7 +346,6 @@ mod tests {
         assert_ne!(a.encoded, b.encoded, "two chords are two fingerprints");
     }
 
-    /// Audio past the window never reaches the fingerprinter.
     #[test]
     fn the_window_caps_what_goes_in() {
         let fx = Fixtures::new("window");
@@ -417,7 +376,6 @@ mod tests {
         );
     }
 
-    /// A fingerprint of whatever got read first would quietly match the wrong thing.
     #[test]
     fn a_cancelled_decode_is_an_error() {
         let fx = Fixtures::new("cancel");
@@ -446,8 +404,6 @@ mod tests {
         assert!(compute(&fx.wav("empty.wav", 48_000, 2, &[]), || true).is_err());
     }
 
-    /// Both fixtures are under ~3 s, the algorithm's floor: refused for length,
-    /// not as a decode failure.
     #[test]
     fn a_file_shorter_than_the_algorithm_needs_is_refused() {
         for (name, secs) in [("tone-440.opus", 1.0), ("dense-transients.opus", 2.0)] {

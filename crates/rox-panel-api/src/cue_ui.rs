@@ -1,9 +1,3 @@
-//! Session cues on a strip: the chevrons hanging off the top edge, the hit
-//! layer over them, and the strip's right-click menu. The counterpart to
-//! [`crate::bookmark_ui`], which draws the persisted marks along the bottom.
-//! Top means this listen only, bottom means kept, and the two never share an
-//! edge or a shape.
-
 use gpui::{
     App, Bounds, Context, Div, MouseButton, MouseDownEvent, MouseMoveEvent, Path, Pixels, Window,
     div, prelude::*, px, relative,
@@ -23,7 +17,6 @@ use crate::position_bound;
 #[derive(Clone, Copy)]
 pub struct CueMark {
     pub id: u64,
-    /// Where along the track, 0 to 1.
     pub fraction: f32,
     pub position_ms: u32,
 }
@@ -42,15 +35,12 @@ pub fn marks(cues: &[Cue], duration_secs: Option<f64>) -> Vec<CueMark> {
         .collect()
 }
 
-/// Same footprint as the bookmark ribbon opposite, so both ends of a strip read
-/// as one row of tabs.
 pub const MARK_W: f32 = 10.0;
 pub const MARK_H: f32 = 6.0;
 const MARK_STROKE: f32 = 2.5;
 const HIT_W: f32 = 16.0;
 const MARK_ALPHA: u8 = 0xe6;
 
-/// `weight` scales the alpha, for a strip fading its shape in or out.
 pub fn paint_marks(marks: &[CueMark], weight: f32, bounds: Bounds<Pixels>, window: &mut Window) {
     let w = f32::from(bounds.size.width);
     let h = f32::from(bounds.size.height);
@@ -75,12 +65,12 @@ pub fn paint_marks(marks: &[CueMark], weight: f32, bounds: Bounds<Pixels>, windo
     let top = 1.0;
     let apex_y = top + MARK_H;
     let half = MARK_W / 2.0;
-    // Inset along the base that keeps the stroke constant across the slope.
+
     let inset = MARK_STROKE * (half * half + MARK_H * MARK_H).sqrt() / MARK_H;
 
     for mark in marks {
         let x = mark.fraction.clamp(0.0, 1.0) * w;
-        // The outer triangle minus the inner one, as four triangles.
+
         let apex = at(x, apex_y);
         let tl = at(x - half, top);
         let tr = at(x + half, top);
@@ -97,7 +87,6 @@ pub fn paint_marks(marks: &[CueMark], weight: f32, bounds: Bounds<Pixels>, windo
     }
 }
 
-/// Seek the playing track to its next cue, or the one before the playhead.
 pub fn step(state: &AppState, forward: bool, cx: &mut App) {
     if !position_bound::allowed(state, cx) {
         return;
@@ -122,8 +111,6 @@ pub fn step(state: &AppState, forward: bool, cx: &mut App) {
     }
 }
 
-/// Take every session mark off the playing track. No position-bound gate:
-/// a station can't hold marks, so there's never anything to refuse.
 pub fn clear(state: &AppState, cx: &mut App) {
     let Some(now) = state.player.read(cx).now_playing() else {
         return;
@@ -132,9 +119,6 @@ pub fn clear(state: &AppState, cx: &mut App) {
     state.cues.update(cx, |cues, cx| cues.clear(&now.key, cx));
 }
 
-/// The hit layer over a strip's cues, laid over the strip's own hover layer
-/// so a pointer on a chevron reads the cue and not the time under it.
-/// `hovered` lives on the panel because it outlives one render.
 #[allow(clippy::too_many_arguments)]
 pub fn overlay<V: 'static>(
     state: &AppState,
@@ -159,7 +143,6 @@ pub fn overlay<V: 'static>(
             .id(("cue-mark", id))
             .size_full()
             .cursor_pointer()
-            // Clear the strip's readout and stop the move so only the cue's shows.
             .on_mouse_move(cx.listener(move |_, _: &MouseMoveEvent, _, cx| {
                 hover_scrub.set_hover(None);
                 cx.stop_propagation();
@@ -168,7 +151,6 @@ pub fn overlay<V: 'static>(
                 on_hover(this, hovered.then_some(id), cx);
                 cx.notify();
             }))
-            // Seek exactly to the cue and keep the strip's own seek out of it.
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |_, _: &MouseDownEvent, _, cx| {
@@ -176,9 +158,6 @@ pub fn overlay<V: 'static>(
                     cx.stop_propagation();
                 }),
             )
-            // Stop the press so the strip's insert menu doesn't drop a second
-            // cue on this one. The cue's menu opens off a window-level handler
-            // that runs first.
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|_, _: &MouseDownEvent, _, cx| cx.stop_propagation()),
@@ -195,9 +174,6 @@ pub fn overlay<V: 'static>(
                 )
             });
 
-        // Each slot gets its own id so the context menus inside get their own
-        // element state. Top half only: the bookmark ribbons own the bottom,
-        // so a close cue and bookmark each keep a column a pointer can hit.
         layer = layer.child(
             div()
                 .id(("cue-slot", id))
@@ -217,7 +193,6 @@ pub fn overlay<V: 'static>(
     layer
 }
 
-/// Sits under the chevron, since the chevron already sits on the top edge.
 fn readout(mark: &CueMark) -> Div {
     div()
         .absolute()
@@ -243,8 +218,6 @@ fn readout(mark: &CueMark) -> Div {
         )
 }
 
-/// The strip's right click over bare track: drop a cue or open the bookmark
-/// prompt at the pointer. Both grey out while a station plays.
 pub fn insert_menu(
     menu: PopupMenu,
     state: AppState,
@@ -302,8 +275,6 @@ mod tests {
         assert!(marks(&set, Some(0.0)).is_empty());
     }
 
-    /// The hover record keys off the id, so a renumbered mark would lose its
-    /// hover when a cue ahead of it was removed.
     #[test]
     fn a_mark_keeps_its_cues_id() {
         let placed = marks(&[cue(7, 10_000)], Some(100.0));

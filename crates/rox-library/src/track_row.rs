@@ -1,12 +1,3 @@
-//! One track's stored row: every tracks column a client can use, with its
-//! listen count and cue span, read by key or by id. The control socket's
-//! per-track answers come from here. The projection carries only what
-//! browsing needs, and widening it for socket-only columns would cost every
-//! browse the memory.
-//!
-//! The enrichment side tables (artist, album, and genre meta) read here too,
-//! one name at a time, for the same answers.
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -15,8 +6,6 @@ use rusqlite::{Connection, OptionalExtension, Row};
 use crate::cue::{self, TrackKey};
 use crate::replaygain::{self, ReplayGain};
 
-/// Raw columns: the zeros and empty strings the table defaults to are left
-/// for the caller to read as absent.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StoredTrack {
     pub id: i64,
@@ -29,7 +18,6 @@ pub struct StoredTrack {
     pub album: String,
     pub genre: String,
     pub year: u16,
-    /// The date tag past the year, 0 where it stops there.
     pub month: u8,
     pub day: u8,
     pub disc_no: u16,
@@ -55,8 +43,6 @@ pub struct StoredTrack {
     pub rg_source: replaygain::Source,
     pub bpm: Option<f32>,
     pub bpm_source: crate::tempo::Source,
-    /// Start and end inside the image, for a cue subsong. An open end runs to
-    /// the end of the file.
     pub span: Option<(u32, Option<u32>)>,
 }
 
@@ -128,7 +114,6 @@ fn stored(row: &Row) -> rusqlite::Result<StoredTrack> {
     })
 }
 
-/// None when no row has that key.
 pub fn by_key(conn: &Connection, key: &TrackKey) -> rusqlite::Result<Option<StoredTrack>> {
     let Some(path) = key.path.to_str() else {
         return Ok(None);
@@ -145,7 +130,6 @@ pub fn by_key(conn: &Connection, key: &TrackKey) -> rusqlite::Result<Option<Stor
     .optional()
 }
 
-/// The rows that still exist, by id. A gone id is just missing from the map.
 pub fn by_ids(conn: &Connection, ids: &[i64]) -> rusqlite::Result<HashMap<i64, StoredTrack>> {
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT {COLUMNS} FROM tracks t LEFT JOIN cue_tracks c ON c.track_id = t.id
@@ -164,8 +148,6 @@ pub fn by_ids(conn: &Connection, ids: &[i64]) -> rusqlite::Result<HashMap<i64, S
     Ok(out)
 }
 
-/// An artist or album meta row: the sort name a lookup or the user gave the
-/// name, who gave it, and when.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NameMeta {
     pub sort_name: String,
@@ -201,7 +183,6 @@ fn name_meta(conn: &Connection, table: &str, name: &str) -> rusqlite::Result<Opt
     .optional()
 }
 
-/// A genre meta row. Empty strings are columns nothing has filled.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GenreMeta {
     pub fold_into: String,
@@ -209,7 +190,6 @@ pub struct GenreMeta {
     pub art: String,
 }
 
-/// Keyed by the lowercased name, the way [`crate::genre_meta`] writes it.
 pub fn genre_meta(conn: &Connection, name: &str) -> rusqlite::Result<Option<GenreMeta>> {
     let key = name.trim().to_lowercase();
     if key.is_empty() {

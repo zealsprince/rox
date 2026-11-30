@@ -1,25 +1,14 @@
-//! The folder hash, a plugin's identity for trust (ADR 30). SHA-256 over
-//! every file under the folder, each fed as `<relative path>\0<length as u64
-//! LE><bytes>` in byte order of the relative paths, `/` as the separator on
-//! every OS so a folder hashes the same wherever it's copied.
-//!
-//! A symlink refuses the plugin instead of being followed: following one
-//! would let the approved hash stand for bytes outside the folder.
-//!
-//! A folder and the package packed from it hash the same, so packing never
-//! asks for approval again (ADR 32). The path is hashed with the bytes, so a
-//! file renamed, the manifest included, is a new hash.
+//! A symlink refuses the plugin: following one would let the approved hash stand for bytes outside
+//! the folder.
 
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-/// Written by the OS, never executed. `__pycache__` isn't here: Python runs a
-/// planted `.pyc`, so it counts.
+/// `__pycache__` isn't here: Python runs a planted `.pyc`.
 const SKIPPED: [&str; 3] = [".DS_Store", "Thumbs.db", "desktop.ini"];
 
-/// Kept for signatures in every rox archive. Matched without case, since a
-/// case-folding volume would open `_ROX/` as the same folder.
+/// Matched without case, since a case-folding volume would open `_ROX/` as the same folder.
 pub(crate) const RESERVED: &str = "_rox";
 
 pub fn folder_hash(dir: &Path) -> Result<String, String> {
@@ -37,8 +26,7 @@ pub fn folder_hash(dir: &Path) -> Result<String, String> {
     Ok(hex(hasher))
 }
 
-/// The digest `folder_hash` gives the same files unpacked: same framing,
-/// same order, same skipped names.
+/// The same framing, order and skipped names as `folder_hash`.
 pub fn archive_hash(archive: &Path) -> Result<String, String> {
     let mut entries: Vec<rox_package::Entry> = rox_package::list(archive, &crate::package::LIMITS)?
         .into_iter()
@@ -56,16 +44,13 @@ pub fn archive_hash(archive: &Path) -> Result<String, String> {
     Ok(hex(hasher))
 }
 
-/// Whether an archive entry is part of the plugin: what an unpack extracts
-/// and what `archive_hash` feeds. Anything this drops never reaches the
-/// folder plugin code runs from.
+/// Anything this drops never reaches the folder plugin code runs from.
 pub(crate) fn hashed(name: &str) -> bool {
     let last = name.rsplit('/').next().unwrap_or(name);
 
     !SKIPPED.contains(&last) && !reserved(name)
 }
 
-/// A name under `_rox/`.
 fn reserved(name: &str) -> bool {
     name.split_once('/')
         .is_some_and(|(first, _)| first.eq_ignore_ascii_case(RESERVED))
@@ -86,7 +71,6 @@ fn hex(hasher: Sha256) -> String {
         .collect()
 }
 
-/// Every file `folder_hash` feeds, as `(relative path, path)`, unsorted.
 pub(crate) fn walk(
     dir: &Path,
     prefix: &str,
@@ -175,7 +159,6 @@ mod tests {
     fn the_hash_matches_the_contract_layout() {
         let scratch = Scratch::new("layout");
 
-        // Byte order: "lib/tones.py" sorts before "plugin.json".
         let mut hasher = Sha256::new();
         for (rel, text) in [("lib/tones.py", "print('hi')"), ("plugin.json", "{}")] {
             hasher.update(rel.as_bytes());
@@ -192,8 +175,6 @@ mod tests {
         assert_eq!(scratch.hash(), expected);
     }
 
-    /// What a renderer moved out of the plugins folder goes through: an
-    /// approval of the old name doesn't stand for the new one.
     #[test]
     fn a_renamed_manifest_changes_the_hash() {
         let scratch = Scratch::new("manifest-renamed");
@@ -254,8 +235,6 @@ mod tests {
         let scratch = Scratch::new("archive");
         let before = scratch.hash();
 
-        // Litter and a signature slot beside the plugin's own files. The
-        // sources sit outside the folder, which hashes only what it holds.
         let mut files = Vec::new();
         for (name, text) in [
             ("plugin.json", "{}"),

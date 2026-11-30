@@ -1,6 +1,3 @@
-//! Holds the committed workspace schema to the bundle types (ADR 22) and
-//! checks the write shape validates against it.
-
 use rox_core::settings::{Asset, AssetKind, NamedLayout, WorkspaceBundle, workspace_schema};
 
 const COMMITTED: &str = include_str!("../../rox/assets/workspace.schema.json");
@@ -23,7 +20,6 @@ fn committed_schema_matches_the_types() {
 fn saved_shape_validates_and_required_fields_bite() {
     let validator = jsonschema::validator_for(&workspace_schema()).expect("schema compiles");
 
-    // Enough optional shape filled in to reach the referenced types.
     let mut bundle = WorkspaceBundle {
         name: "Test".into(),
         ..WorkspaceBundle::default()
@@ -58,8 +54,6 @@ fn saved_shape_validates_and_required_fields_bite() {
     );
 }
 
-/// A shipped look written by a generator rather than exported from the app
-/// still has to be a file the schema accepts.
 #[test]
 fn every_shipped_workspace_validates() {
     let validator = jsonschema::validator_for(&workspace_schema()).expect("schema compiles");
@@ -85,8 +79,6 @@ fn every_shipped_workspace_validates() {
     assert!(checked > 0);
 }
 
-/// Not a test: rewrites the committed schema after a bundle shape change.
-/// `cargo test -p rox-core --test workspace_schema -- --ignored regenerate`
 #[test]
 #[ignore]
 fn regenerate() {

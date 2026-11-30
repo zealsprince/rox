@@ -1,7 +1,3 @@
-//! Which acoustic model is live: the resolution from a stored id to
-//! something that can run, held in a process-global so every reader agrees.
-//! The extractors and the catalog are in [`rox_acoustic`].
-
 use std::sync::{Arc, RwLock};
 
 use gpui::App;
@@ -9,16 +5,10 @@ use gpui::App;
 use rox_acoustic::{Local, Source, models};
 use rox_core::settings::{LocalModel, Settings, file_stamp};
 
-/// A query against a different model from the one the pass filled would rank
-/// against an empty corpus, so every reader goes through this.
 static ACOUSTIC_MODEL: RwLock<Option<Source>> = RwLock::new(None);
 
-/// None for a name from a newer build, a deleted download, or a moved local
-/// file.
-///
-/// A local file is stamped, not just looked for: a checkpoint retrained in
-/// place is a different vector space under the same path, and its vectors
-/// must never be written under the old id.
+/// A local file is stamped: a checkpoint retrained in place is a different
+/// vector space under the same path.
 pub fn resolve_acoustic(id: &str) -> Option<Source> {
     if let Some(model) = models::find(id).filter(|model| model.installed()) {
         return Some(Source::Catalog(model));
@@ -36,8 +26,6 @@ pub fn resolve_acoustic(id: &str) -> Option<Source> {
     })))
 }
 
-/// A stale stamp costs one re-hash. A file that hashes to something else is a
-/// different checkpoint and drops the pick to the built-in extractor.
 fn rehashes_to_its_id(local: &LocalModel, stamp: (u64, i64)) -> bool {
     let Ok(digest) = models::hash_file(&local.path) else {
         return false;
@@ -62,8 +50,6 @@ fn rehashes_to_its_id(local: &LocalModel, stamp: (u64, i64)) -> bool {
     true
 }
 
-/// Falls back to the built-in extractor here, not as an empty ranking
-/// downstream.
 pub fn acoustic_source() -> Source {
     ACOUSTIC_MODEL
         .read()
@@ -72,8 +58,6 @@ pub fn acoustic_source() -> Source {
         .unwrap_or_else(|| Source::Catalog(models::fallback()))
 }
 
-/// The model the ML Models page offers, never the built-in one. Read from
-/// the file, not the static: this is the pick the switch would turn on.
 pub fn acoustic_ml_source() -> Source {
     let id = Settings::load().acoustic_ml_model;
     resolve_acoustic(&id)
@@ -87,8 +71,6 @@ pub fn acoustic_ml_source() -> Source {
         .unwrap_or_else(|| Source::Catalog(models::fallback()))
 }
 
-/// An unknown id isn't rewritten in the settings file: that would discard a
-/// pick made by a newer build. Persisting is the caller's.
 pub fn set_acoustic_model(id: &str, cx: &mut App) {
     *ACOUSTIC_MODEL.write().unwrap() = resolve_acoustic(id);
     cx.refresh_windows();

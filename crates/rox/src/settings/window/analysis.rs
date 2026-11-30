@@ -1,6 +1,3 @@
-//! The acoustic and tempo passes on the Library page, and the pass prompt's
-//! host side, which every long pass reports back through.
-
 use super::*;
 
 impl SettingsWindow {
@@ -8,16 +5,13 @@ impl SettingsWindow {
         self.acoustic_analysis = on;
         Settings::update(move |s| s.acoustic_analysis = on);
         settings::set_acoustic_analysis(on, cx);
-        // Switching it off stops a running pass: it's what sanctioned the
-        // decoding.
+
         if !on {
             embeddings::stop(cx);
         }
         cx.notify();
     }
 
-    /// On the way on, the prompt prices the backlog; declining turns the switch
-    /// back off through `pass_refused`.
     fn set_acoustic_auto(&mut self, on: bool, cx: &mut Context<Self>) {
         self.acoustic_auto = on;
         Settings::update(move |s| s.acoustic_auto = on);
@@ -28,8 +22,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Straight to the file: the pass reads it once at start, so a running pass
-    /// keeps its destination.
     fn set_acoustic_save(&mut self, save: AcousticSave, cx: &mut Context<Self>) {
         self.acoustic_save = save;
         Settings::update(move |s| s.acoustic_save = save);
@@ -46,8 +38,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Two options, built-in or the model, because the shelf lives on the ML
-    /// Models page.
     pub(super) fn acoustic_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
         let on = self.acoustic_analysis;
         let auto = self.acoustic_auto;
@@ -81,9 +71,6 @@ impl SettingsWindow {
                             model = ml_label.to_string()
                         ),
                     }),
-                    // Dimmed rather than refused: with nothing installed the
-                    // pick falls back to Built-in, which reads as a broken
-                    // button.
                     panel::choices_gated(
                         &[
                             (rox_i18n::t!("settings-common-built-in"), false),
@@ -180,7 +167,7 @@ impl SettingsWindow {
         if coverage.total == 0 {
             return rox_i18n::t!("settings-analyze-nothing-scanned").to_string();
         }
-        // Named, because the count is per model.
+
         let label = self.acoustic_source.label();
         if coverage.missing() == 0 {
             return rox_i18n::t!(
@@ -197,8 +184,7 @@ impl SettingsWindow {
             total = coverage.total as u64
         )
         .to_string();
-        // Quiet until a pass has measured this machine: a number from constants
-        // would be wrong everywhere.
+
         if let Some(estimate) = self.acoustic_estimate(coverage.missing()) {
             line.push_str(&format!(
                 " {}",
@@ -232,8 +218,7 @@ impl SettingsWindow {
             )
             .into_any_element();
         }
-        // Also inert while a model downloads: the pass would load the
-        // half-written file.
+        // Inert while a model downloads: the pass would load the half-written file.
         let idle = self.acoustic_coverage.missing() == 0
             || self.library.read(cx).busy().is_some()
             || self.model_job.is_some();
@@ -249,8 +234,6 @@ impl SettingsWindow {
         .into_any_element()
     }
 
-    /// Also covers the model download: the two never run together, so one loop
-    /// decides when the section stops moving.
     pub(super) fn poll_analyzing(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -260,8 +243,7 @@ impl SettingsWindow {
                     this.acoustic_job = embeddings::progress(cx);
                     let was_downloading = this.model_job.is_some();
                     this.model_job = embeddings::models::progress(cx);
-                    // The count is a walk of the tracks table, so only re-read
-                    // when the pass ends.
+
                     if was_analyzing && this.acoustic_job.is_none() {
                         this.acoustic_coverage = this
                             .library
@@ -283,8 +265,6 @@ impl SettingsWindow {
         .detach();
     }
 
-    /// One switch and one line: no model, and nowhere but the database for the
-    /// numbers.
     pub(super) fn tempo_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
         let on = self.tempo_analysis;
         let auto = self.tempo_auto;
@@ -318,8 +298,6 @@ impl SettingsWindow {
         )
     }
 
-    /// The feature as well as the permission: off, nothing measures and the BPM
-    /// column isn't offered.
     fn set_tempo_analysis(&mut self, on: bool, cx: &mut Context<Self>) {
         self.tempo_analysis = on;
         Settings::update(move |s| s.tempo_analysis = on);
@@ -386,14 +364,12 @@ impl SettingsWindow {
         if total == 0 {
             return rox_i18n::t!("settings-analyze-nothing-scanned").to_string();
         }
-        // Refused gets its own sentence: it's neither missing nor covered.
+
         let refused = match split.refused {
             0 => String::new(),
-            // Carries its own sentence break; where it goes is the translator's
-            // call.
             count => rox_i18n::t!("settings-library-tempo-refused", count = count).to_string(),
         };
-        // A library where every track was refused has no work to offer.
+
         if split.covered() == 0 && split.missing > 0 {
             return format!(
                 "{}{}{refused}",
@@ -414,8 +390,7 @@ impl SettingsWindow {
                 self.tempo_estimate_suffix(split.missing)
             );
         }
-        // A refused pile means the library isn't fully timed, so the "all of
-        // them" wording is out.
+
         if split.refused > 0 {
             let line = if split.measured > 0 {
                 rox_i18n::t!(
@@ -474,8 +449,7 @@ impl SettingsWindow {
             .into_any_element();
         }
         let busy = self.library.read(cx).busy().is_some();
-        // Retry Refused stands beside Analyze Missing: they work different
-        // piles, and both stay put when empty.
+
         div()
             .flex()
             .flex_row()
@@ -513,8 +487,6 @@ impl SettingsWindow {
                     );
                 }),
             ))
-            // The embed dialog on tempo alone: its survey and Embed button are the
-            // confirm step, so a measured tempo never reaches a file unasked.
             .child(small_button(
                 rox_i18n::t!("settings-library-tempo-embed"),
                 icons::UPLOAD,
@@ -604,8 +576,6 @@ impl pass_prompt::Host for SettingsWindow {
         cx.notify();
     }
 
-    /// A declined backlog turns its switch back off, or the switch would start
-    /// the refused pass at the next watch sync.
     fn pass_refused(&mut self, pass: pass_prompt::Pass, cx: &mut Context<Self>) {
         match pass {
             pass_prompt::Pass::Acoustic => {

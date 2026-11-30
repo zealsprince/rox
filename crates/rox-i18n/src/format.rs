@@ -1,7 +1,3 @@
-//! Numbers and dates through ICU4X for the active locale. One formatter set
-//! behind a lock, rebuilt on locale switch; the data is compiled in, so a
-//! shipped locale can't fail to load.
-
 use std::cell::RefCell;
 use std::sync::{OnceLock, RwLock};
 
@@ -24,7 +20,6 @@ struct Formatters {
 static FORMATTERS: OnceLock<RwLock<Formatters>> = OnceLock::new();
 
 thread_local! {
-    /// The formatters for a test's pinned locale, beside its message chain.
     static PINNED: RefCell<Option<Formatters>> = const { RefCell::new(None) };
 }
 
@@ -53,8 +48,6 @@ fn with<T>(f: impl FnOnce(&Formatters) -> T) -> T {
     })
 }
 
-/// Called by the setter before it swaps the chain, so a repaint never mixes
-/// languages and formats.
 pub(crate) fn retarget(id: &str) {
     let lock = FORMATTERS.get_or_init(|| RwLock::new(build(id)));
     *lock.write().unwrap() = build(id);
@@ -75,7 +68,6 @@ pub fn format_float(value: f64, max_frac: u8) -> String {
     with(|f| f.number.format(&decimal).to_string())
 }
 
-/// Medium form: Aug 25, 2026 in en-CA, 25.08.2026 in de.
 pub fn format_date(year: i32, month: u8, day: u8) -> String {
     let Ok(date) = Date::try_new_iso(year, month, day) else {
         return format!("{year}-{month:02}-{day:02}");
@@ -93,35 +85,22 @@ pub fn format_datetime(year: i32, month: u8, day: u8, hour: u8, minute: u8) -> S
     with(|f| f.datetime.format(&DateTime { date, time }).to_string())
 }
 
-/// Only the number is localized: SI symbols (dB, kbps) read the same
-/// everywhere. Hertz is the exception, see [`format_hz`]. The separator is a
-/// plain space, though French and German typography want a non-breaking one;
-/// this is the one place to change it.
 pub fn format_unit(value: f64, max_frac: u8, symbol: &str) -> String {
     format!("{} {symbol}", format_float(value, max_frac))
 }
 
-/// A frequency in Hz, with the locale's own symbol: Russian and Ukrainian
-/// write Гц.
 pub fn format_hz(value: f64, max_frac: u8) -> String {
     format_unit(value, max_frac, &crate::t!("unit-hz"))
 }
 
-/// A frequency in kHz, with the locale's own symbol: кГц in Russian and
-/// Ukrainian.
 pub fn format_khz(value: f64, max_frac: u8) -> String {
     format_unit(value, max_frac, &crate::t!("unit-khz"))
 }
 
-/// Sign placement is a locale question (French and German set it off with a
-/// space), so the whole string comes from the locale. Pass 50.0 for half.
 pub fn format_percent(value: f64) -> String {
     crate::t!("unit-percent", value = value).to_string()
 }
 
-/// Stored dates stay ISO; this is the one-way trip to display. Anything that
-/// isn't an ISO date passes through: workspace card dates are hand-typed text
-/// like "spring 2019".
 pub fn format_iso_date(text: &str) -> String {
     let parts: Vec<&str> = text.trim().split('-').collect();
     let [year, month, day] = parts[..] else {
@@ -135,9 +114,6 @@ pub fn format_iso_date(text: &str) -> String {
     format_date(year, month, day)
 }
 
-/// Installed on every Fluent bundle, so `{ $count }` gets locale grouping
-/// without call sites pre-formatting. Follows the active locale even when the
-/// message fell back to English.
 pub(crate) fn fluent_number(
     value: &FluentValue<'_>,
     _memoizer: &IntlLangMemoizer,

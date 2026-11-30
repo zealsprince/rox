@@ -1,16 +1,3 @@
-//! The shader panel: a WGSL fragment stage that owns a panel's whole body,
-//! driven by the app's shared signal pool. The author writes
-//! `fs_user(uv)`; rox fills the sixteen signal slots from routes and the
-//! eight `user_meta` floats from the player.
-//!
-//! A shader reading only its uniforms draws as an in-scene quad; one that
-//! reads `screen`, `prev`, an image, or runs several passes needs the region
-//! pass, keyed by this panel's entity id. Getting the path wrong paints
-//! nothing.
-//!
-//! Distinct from [`crate::panel::shader`], the surface shader any panel can
-//! wear, which owns the pieces both share.
-
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -27,7 +14,6 @@ use rox_viz::signal::Route;
 
 use crate::assets::icons;
 use crate::design::{palette, tokens};
-// Aliased: this file is `panels::shader` and that one `panel::shader`.
 use crate::panel::shader::{self as surface, SlotTargets, SourceWatch};
 use crate::panel::{
     self, AppState, PageBody, PanelChrome, PanelSettings, Query, ScrubState, Section, ValueEdit,
@@ -37,12 +23,9 @@ use crate::panel_settings;
 use crate::settings::ui as settings_ui;
 use crate::signal_ui::{self, routes::RouteEditState};
 
-/// Defined beside the approval gate, which has to know them: what ships
-/// with the binary runs without a second agreement.
+/// What ships with the binary runs without a second agreement.
 use surface::{PLASMA, PRESETS};
 
-/// naga's caret line is the useful part; the rest would fill a small
-/// panel.
 const ERROR_LINES: usize = 8;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -50,24 +33,15 @@ const ERROR_LINES: usize = 8;
 pub struct ShaderConfig {
     #[serde(flatten)]
     pub chrome: PanelChrome,
-    /// Off keeps the source, bindings, and bookmark and paints nothing: how
-    /// saying no to an unread shader parks it without throwing it away.
     pub enabled: bool,
-    /// Stored inline so a shader travels inside a workspace bundle.
     pub source: String,
-    /// A name in the workspace's shader pool; set, the pool's copy runs. A
-    /// name the pool doesn't hold runs nothing, never the inline text.
+    /// A name the pool doesn't hold runs nothing, never the inline text.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// A bookmark for Reload and the file watch, never the thing that runs.
     pub path: Option<PathBuf>,
-    /// A route whose signal is gone leaves its slot at zero.
     pub routes: Vec<Route>,
-    /// What a slot reads with no route driving it. A route on the same slot
-    /// wins while it's there.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub manual: Vec<(u8, f32)>,
-    /// Off, the shader parks while the audio is silent.
     pub run_when_idle: bool,
 }
 
@@ -86,20 +60,15 @@ impl Default for ShaderConfig {
     }
 }
 
-/// Every state that paints nothing goes through here, so the panel reads
-/// as waiting on a decision rather than a black rectangle.
 struct BodyNote {
     lines: Vec<String>,
     actions: Vec<NoteAction>,
-    /// A compiler message: left aligned at the top, where its carets line up.
     raw: bool,
 }
 
 #[derive(Clone, Copy)]
 enum NoteAction {
-    /// The Source settings page, with the full source, its origin, and hash.
     Inspect,
-    /// The approval an imported source waits on, the switch, or both.
     Enable,
     Pick,
 }
@@ -122,24 +91,14 @@ impl NoteAction {
     }
 }
 
-/// Shared with the paint closure, where registration happens: it needs
-/// the window.
 #[derive(Default)]
 struct Compiled {
-    /// Re-register only when this moves. See [`program_hash`]: images can
-    /// change under unchanged text.
     key: u64,
-    /// Tells a fresh panel from one whose shader hashes to zero.
     ran: bool,
-    /// The last good registration stays up while a fresh edit is broken; an
-    /// authoring loop saves half-written files constantly.
     shader: Option<UserShaderId>,
     error: Option<String>,
 }
 
-/// Cached because resolving takes a lock and copies a page of WGSL on a
-/// panel that re-renders every audio frame; the generation is one atomic
-/// load.
 #[derive(Default)]
 struct Resolved {
     name: String,
@@ -148,9 +107,6 @@ struct Resolved {
     ran: bool,
 }
 
-/// Includes the pool and asset store generations: replacing an image
-/// changes no source text, and the pool watch bumps one or the other.
-/// [`surface`]'s driver keys the same way.
 fn program_hash(source: &str, ctx: &surface::ProgramCtx, cover: u64) -> u64 {
     use std::hash::{Hash as _, Hasher as _};
 
@@ -168,12 +124,8 @@ pub struct ShaderPanel {
     state: AppState,
     config: ShaderConfig,
     compiled: Arc<Mutex<Compiled>>,
-    /// A cell because every reader of the running source is a `&self` render
-    /// path.
     resolved: RefCell<Resolved>,
-    /// The same watch a panel's surface shader uses.
     watch: SourceWatch,
-    /// Not config: which rows stand open is where you are in the page.
     routes_ui: RouteEditState,
     slot_scrubs: Vec<ScrubState>,
     shader_name: panel_settings::ShaderNameField,
@@ -203,18 +155,13 @@ impl ShaderPanel {
         }
     }
 
-    /// Runs off the render, so a parked panel reloads on the button instead.
-    /// Never reload a source still waiting on approval: the path came with it,
-    /// and reading a file a bundle chose trusts the bundle by the back door.
+    /// Never reload a source awaiting approval: reading a file a bundle chose trusts the bundle.
     fn poll_reload(&mut self, cx: &mut Context<Self>) {
-        // The pool's watch is throttled and app-wide, so several panels cost one
-        // sweep.
         surface::poll_pool();
         let Some(path) = self.config.path.clone() else {
             return;
         };
-        // A named panel doesn't watch a file: the bookmark points at the old
-        // inline text and would pull it over the pool's source.
+
         if self.config.name.is_some() {
             return;
         }
@@ -228,14 +175,10 @@ impl ShaderPanel {
         }
     }
 
-    /// Every caller is the user choosing the source, so this is where a
-    /// source earns its approval. The last registration stays up until the
-    /// new source compiles. Choosing a source also takes the panel off a pool
-    /// name.
     fn set_source(&mut self, source: String, path: Option<PathBuf>, cx: &mut Context<Self>) {
         surface::approve(&source);
         let cleared = source.trim().is_empty();
-        // Picking a source is asking to see it, even after an earlier Turn Off.
+
         self.config.enabled = true;
         self.config.source = source;
         self.config.name = None;
@@ -243,7 +186,7 @@ impl ShaderPanel {
         self.watch = SourceWatch::seeded(path.as_deref());
         {
             let mut compiled = self.compiled.lock().unwrap();
-            // A cleared source leaves nothing to keep on screen.
+
             let keep = if cleared { None } else { compiled.shader };
             *compiled = Compiled {
                 shader: keep,
@@ -253,15 +196,10 @@ impl ShaderPanel {
         cx.notify();
     }
 
-    /// The pool's copy when the config names one, its inline source
-    /// otherwise. The settings pages keep editing `config.source`, which a
-    /// named panel holds for when the name comes off.
     fn running(&self) -> String {
         self.resolved().unwrap_or_default()
     }
 
-    /// None when the config names a shader the pool doesn't hold, which the
-    /// body reports separately from an empty source.
     fn resolved(&self) -> Option<String> {
         let Some(name) = self.config.name.as_deref() else {
             return Some(self.config.source.clone());
@@ -283,16 +221,13 @@ impl ShaderPanel {
         self.resolved().is_none()
     }
 
-    /// Asked of what runs rather than of the config, so a pool shader goes
-    /// through the same gate as an inline one.
+    /// Asked of what runs, so a pool shader goes through the same gate as an inline one.
     fn pending(&self) -> bool {
         !surface::approved(&self.running())
     }
 
-    /// The one path that approves without a file or preset. The path goes:
-    /// it named a file on the bundle author's machine, and a file at that path
-    /// here would get pulled over the approved text. Approving also turns the
-    /// panel on.
+    /// The path goes: it named a file on the bundle author's machine, and a file there would be
+    /// pulled over the approved text.
     fn approve(&mut self, cx: &mut Context<Self>) {
         // Approve the text the pool holds, not the inline copy.
         surface::approve(&self.running());
@@ -303,8 +238,6 @@ impl ShaderPanel {
         cx.notify();
     }
 
-    /// An approved local file keeps hot reloading through the switch; only
-    /// the approval drops a bundle's path.
     fn enable(&mut self, cx: &mut Context<Self>) {
         if self.pending() {
             self.approve(cx);
@@ -314,14 +247,11 @@ impl ShaderPanel {
         }
     }
 
-    /// Parks the pending source rather than deleting it.
     fn turn_off(&mut self, cx: &mut Context<Self>) {
         self.config.enabled = false;
         cx.notify();
     }
 
-    /// rox has no editor of its own, so this plus the file watch is the
-    /// authoring loop. A named shader ejects through its pool entry.
     fn eject(&mut self, cx: &mut Context<Self>) {
         let ejected = match self.config.name.as_deref() {
             Some(name) => surface::eject_pool_entry(name),
@@ -337,7 +267,7 @@ impl ShaderPanel {
             Ok(path) => {
                 if self.config.name.is_none() {
                     self.config.path = Some(path.clone());
-                    // Seeded, so only the next edit wakes the watch.
+
                     self.watch = SourceWatch::seeded(Some(path.as_path()));
                 }
                 rox_core::desktop::open_with_system(cx, "shader panel: open ejected shader", &path);
@@ -355,8 +285,6 @@ impl ShaderPanel {
         }
     }
 
-    /// A named panel edits the pool entry, so every panel on the name
-    /// follows.
     fn open_editor(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         use surface::edit::{EditKey, ShaderEditTarget};
 
@@ -389,8 +317,6 @@ impl ShaderPanel {
         }
     }
 
-    /// Unlike [`set_source`](Self::set_source) the bookmark stays: the editor
-    /// wrote the file from this same text. The approval already happened.
     fn apply_edit(&mut self, source: String, cx: &mut Context<Self>) {
         self.config.enabled = true;
         self.config.source = source;
@@ -398,8 +324,6 @@ impl ShaderPanel {
         cx.notify();
     }
 
-    /// The running text keeps its approval. No bookmark comes across: the
-    /// pool entry's file belongs to the pool.
     fn detach(&mut self, cx: &mut Context<Self>) {
         let Some(entry) = self
             .config
@@ -412,9 +336,7 @@ impl ShaderPanel {
         self.set_source(entry.source, None, cx);
     }
 
-    /// Clears the inline source and bookmark, since the pool holds what runs.
-    /// Nothing is approved on the way: a bundle's pool shader still has to be
-    /// read first.
+    /// Nothing is approved on the way: a bundle's pool shader still has to be read first.
     fn use_pool_name(&mut self, name: String, cx: &mut Context<Self>) {
         self.config.enabled = true;
         self.config.name = Some(name);
@@ -425,24 +347,21 @@ impl ShaderPanel {
         cx.notify();
     }
 
-    /// The inline copy goes, since the pool holds the source now.
     fn save_to_pool(&mut self, name: String, cx: &mut Context<Self>) {
         let name = name.trim().to_string();
         if name.is_empty() || self.config.source.trim().is_empty() {
             return;
         }
-        // The bookmark goes with it, so a file being edited keeps hot reloading
-        // through the pool's watch.
+
         surface::save_to_pool(&name, &self.config.source, self.config.path.clone());
         self.config.name = Some(name);
         self.config.source = String::new();
         self.config.path = None;
         self.watch = SourceWatch::default();
-        // The registration stands: the pool holds the same text.
+
         cx.notify();
     }
 
-    /// A file that won't read shows in the compile readout.
     fn load_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         match std::fs::read_to_string(&path) {
             Ok(source) => self.set_source(source, Some(path), cx),
@@ -485,8 +404,6 @@ impl ShaderPanel {
         }
     }
 
-    /// The path goes: an example has no file, and the old one would be
-    /// reloaded over it.
     fn use_preset(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(preset) = PRESETS.get(index) {
             self.set_source(preset.source.to_string(), None, cx);
@@ -501,8 +418,7 @@ impl ShaderPanel {
                 raw: false,
             })
         };
-        // Nothing else in the app would say why a missing pool name paints
-        // nothing.
+
         if let Some(name) = self.config.name.as_deref().filter(|_| self.pool_missing()) {
             return note(
                 vec![
@@ -541,8 +457,7 @@ impl ShaderPanel {
             );
         }
         let error = self.compiled.lock().unwrap().error.clone()?;
-        // A backend with no shader pipeline gets the plain note, not a compiler
-        // readout.
+
         if surface::unsupported(&error) {
             return note(
                 vec![
@@ -552,8 +467,7 @@ impl ShaderPanel {
                 vec![NoteAction::Inspect],
             );
         }
-        // Keep naga's lines left aligned: centred, the carets point at the wrong
-        // columns.
+
         Some(BodyNote {
             lines: std::iter::once(rox_i18n::t!("shader-panel-compile-error").to_string())
                 .chain(error.lines().take(ERROR_LINES).map(str::to_string))
@@ -569,7 +483,6 @@ impl PanelSettings for ShaderPanel {
         self.state.clone()
     }
 
-    // The body already is a shader.
     fn surface_shader(&self) -> bool {
         false
     }
@@ -589,8 +502,6 @@ impl PanelSettings for ShaderPanel {
     }
 
     fn pages(&self) -> &'static [(&'static str, &'static str)] {
-        // No Signals page: the pool is app-global and edits in the Signals
-        // window.
         &[("Source", icons::BLEND), ("Bindings", icons::SLIDERS)]
     }
 
@@ -612,7 +523,7 @@ impl ShaderPanel {
     fn source_page(&mut self, q: &Query, window: &mut Window, cx: &mut Context<Self>) -> PageBody {
         let path = self.config.path.clone();
         let named = self.config.name.clone();
-        // What runs, so a bundle's pool shader gets read before it runs.
+
         let resolved = self.resolved();
         let running = resolved.clone().unwrap_or_default();
         let error = self.compiled.lock().unwrap().error.clone();
@@ -628,7 +539,6 @@ impl ShaderPanel {
             )
         });
 
-        // Read before the field goes out on loan to the picker block.
         let fallback = {
             let label = self.config.chrome.title.clone().unwrap_or_default();
             surface::eject_name(&label, &self.config.source)
@@ -638,7 +548,6 @@ impl ShaderPanel {
             name: named.as_deref(),
             path: path.as_deref(),
             resolved: resolved.as_deref(),
-            // No None entry: this panel's whole body is the shader.
             clear: None,
             overlays_only: false,
             use_example: |this: &mut Self, index, cx| this.use_preset(index, cx),
@@ -654,7 +563,6 @@ impl ShaderPanel {
         }
         .render(window, cx);
 
-        // A callout, since the switch below reads as on while nothing runs.
         let error_banner = error.map(|error| match surface::unsupported(&error) {
             true => panel::banner(
                 panel::Tone::Bad,
@@ -697,7 +605,6 @@ impl ShaderPanel {
                 rows.keyed(
                     "shader-panel-run-shader",
                     &["shader", "wgsl", "effect", "run"],
-                    // Just the switch; an unread source still has the approval block above.
                     toggle(
                         enabled,
                         |this: &mut Self, on, cx| {
@@ -725,9 +632,6 @@ impl ShaderPanel {
                         banner.into_any_element()
                     })
                 })
-                // The description drifts from `panel-run-when-idle.description`
-                // (predates that shared key), so this matches by keyword rather
-                // than claiming the key's own text.
                 .row_dyn(
                     &["shader", "idle", "pause", "freeze", "silent"],
                     rox_i18n::t!("panel-run-when-idle"),
@@ -746,7 +650,6 @@ impl ShaderPanel {
     }
 
     fn bindings_page(&mut self, q: &Query, cx: &mut Context<Self>) -> PageBody {
-        // Off what runs, so a pool shader's slot names show.
         let running = self.running();
         let labels = surface::slot_labels(&running);
         self.routes_ui.sync(&self.config.routes);
@@ -932,13 +835,12 @@ impl ShaderPanel {
         self.poll_reload(cx);
         let note = self.body_note().map(|note| self.note_overlay(note, cx));
 
-        // Off or unread never registers; the note says why.
         let source = if self.pending() || !self.config.enabled {
             String::new()
         } else {
             self.running()
         };
-        // A named panel holds no path; the pool entry keeps its own.
+
         let ctx = surface::ProgramCtx::of(
             self.config.name.as_deref(),
             match self.config.name {
@@ -981,10 +883,6 @@ impl ShaderPanel {
             .children(note)
     }
 
-    /// The note over the panel's own body: what it's waiting on, centred,
-    /// with the buttons that act on it. A compiler message keeps its lines
-    /// left aligned, since its carets only line up that way, but the block
-    /// is still centred in the panel like every other note.
     fn note_overlay(&self, note: BodyNote, cx: &Context<Self>) -> Div {
         let raw = note.raw;
         let mut buttons = div()
@@ -996,8 +894,6 @@ impl ShaderPanel {
             .gap(tokens::SPACE_SM);
         for action in note.actions {
             let click = cx.listener(move |this: &mut Self, _, _, cx| match action {
-                // Deferred: opening reads the panel, and this handler runs inside the
-                // panel's own update.
                 NoteAction::Inspect | NoteAction::Pick => {
                     let panel = cx.entity();
                     cx.defer(move |cx| panel_settings::open_page(panel, "Source", cx));
@@ -1016,7 +912,6 @@ impl ShaderPanel {
             .flex()
             .flex_col()
             .gap(px(2.))
-            // Wraps rather than clipping, since the block is centred.
             .max_w_full()
             .when(!raw, |lines| lines.items_center().text_center())
             .children(note.lines);
@@ -1055,8 +950,7 @@ fn paint(
     if bounds.size.width <= px(0.) || bounds.size.height <= px(0.) || source.trim().is_empty() {
         return;
     }
-    // A program using the cover re-registers when the poll moves the cover
-    // feed.
+
     let cover = if surface::uses_cover(source) {
         surface::poll_cover(window, cx)
     } else {
@@ -1066,13 +960,10 @@ fn paint(
     let shader = {
         let mut compiled = compiled.lock().unwrap();
         if !compiled.ran || compiled.key != hash {
-            // Registration only caches what compiled, and this runs every frame, so
-            // a broken program is tried once and kept until something moves.
             let previous = compiled.error.take();
-            // The last good shader stays on screen through a failed compile.
+
             let good = compiled.shader;
-            // Images are read here too, so a bad plate reads out like a bad line of
-            // WGSL.
+
             *compiled = match surface::register_program(window, source, ctx) {
                 Ok(shader) => Compiled {
                     key: hash,
@@ -1088,8 +979,6 @@ fn paint(
                 },
             };
             if previous != compiled.error {
-                // The body was built before this ran; without the nudge a broken shader
-                // asks for no frames and the message never shows.
                 cx.notify(panel);
             }
         }
@@ -1101,32 +990,26 @@ fn paint(
 
     let mut targets = SlotTargets::default();
     surface::seed_manual(&mut targets, manual);
-    // Reading advances the hub, deduped to once per frame.
+
     signal_ui::apply_routes(routes, hub, &mut targets);
     let meta = surface::meta_slots(window, cx);
-    // A pointer-reading shader keeps asking for frames while presence eases
-    // off, and the watch wakes it when the hand comes back.
+
     let cursor = surface::reads_cursor(source);
     if cursor {
         surface::watch_cursor(window);
     }
 
-    // A program that reads the screen, its last frame, an image, or has
-    // several passes needs the region pass. Backwards paints nothing.
+    // Reading the screen, its last frame, an image, or several passes needs the region pass.
+    // Backwards paints nothing.
     let screen = window
         .user_shader_caps(shader)
         .is_some_and(|caps| caps.screen_pass_only());
     if screen {
-        // The entity id keys the feedback texture, so two panels on one source
-        // each keep their own.
         window.paint_screen_shader(bounds, shader, panel.as_u64(), targets.slots, meta);
     } else {
         window.paint_user_shader(bounds, shader, targets.slots, meta);
     }
 
-    // A docked panel renders cached, so an animating shader needs this view
-    // dirtied every frame; `request_animation_frame` is the cheap wake.
-    // Settling counts too, or the release's fade would stop halfway.
     if hub.live() || hub.settling() || run_when_idle || (cursor && meta[6] > 0.0) {
         window.request_animation_frame();
     }
@@ -1139,8 +1022,6 @@ mod tests {
 
     const ENTRY: &str = "fn fs_user(uv: vec2<f32>) -> vec4<f32>";
 
-    /// The pool is app-global and these tests swap it, so anything touching
-    /// it takes this first.
     static POOL_GUARD: Mutex<()> = Mutex::new(());
 
     fn config_with_routes() -> ShaderConfig {
@@ -1187,7 +1068,7 @@ mod tests {
 
         assert_eq!(read.chrome.title.as_deref(), Some("Wall"));
         assert!(read.chrome.locked);
-        // Stored in the config, so a shader travels inside a bundle.
+
         assert_eq!(read.source, config.source);
         assert_eq!(read.path, config.path);
         assert!(read.run_when_idle);
@@ -1220,13 +1101,12 @@ mod tests {
         let mut manual = Vec::new();
         surface::set_manual_value(&mut manual, 3, 0.5);
         surface::set_manual_value(&mut manual, 0, 2.0);
-        // A second write replaces, and typed values clamp to 0..1.
+
         surface::set_manual_value(&mut manual, 3, 0.75);
         assert_eq!(surface::manual_value(&manual, 3), Some(0.75));
         assert_eq!(surface::manual_value(&manual, 0), Some(1.0));
         assert_eq!(surface::manual_value(&manual, 5), None);
 
-        // Seeded under the routes: a live route writes over its slot.
         let hub =
             rox_viz::signal::SignalHub::with_feed(Vec::new(), Arc::new(rox_viz::AudioFeed::new()));
         let routes = vec![Route {
@@ -1240,7 +1120,7 @@ mod tests {
         let mut targets = SlotTargets::default();
         surface::seed_manual(&mut targets, &manual);
         signal_ui::apply_routes(&routes, &hub, &mut targets);
-        // The route's signal is gone, so the seed stays.
+
         assert_eq!(targets.slots[0], 1.0);
         assert_eq!(targets.slots[3], 0.75);
         assert_eq!(targets.slots[5], 0.0);
@@ -1264,8 +1144,6 @@ mod tests {
         );
     }
 
-    /// The gate reads the resolved text, so a bundle's shader can't slip
-    /// past it behind an empty `source`.
     #[test]
     fn a_named_panel_runs_the_pools_copy() {
         let _pool = POOL_GUARD.lock().unwrap_or_else(|held| held.into_inner());
@@ -1286,12 +1164,10 @@ mod tests {
             "a shader out of a bundle waits for this machine to agree"
         );
 
-        // Nothing under that name runs nothing, whatever is inline.
         rox_core::settings::note_shader_pool(Vec::new());
         assert_eq!(surface::resolve_source(Some("Grain"), &pool_source), None);
     }
 
-    /// Images can be replaced without a character of source changing.
     #[test]
     fn the_program_key_moves_with_the_origin_and_the_pool() {
         let _pool = POOL_GUARD.lock().unwrap_or_else(|held| held.into_inner());
@@ -1314,7 +1190,6 @@ mod tests {
             "a moved cover feed is a different program, or the art never follows the track"
         );
 
-        // A new plate bumps the pool and edits no source.
         rox_core::settings::note_shader_pool(vec![rox_core::settings::NamedShader {
             name: "Grain".to_string(),
             source: source.clone(),
@@ -1327,7 +1202,6 @@ mod tests {
             "a pool bump has to re-register, or a source hot reload never lands"
         );
 
-        // An edited file in the asset store bumps the store and edits nothing else.
         let key = program_hash(&source, &named, 0);
         rox_core::settings::assets::note_changed();
         assert_ne!(
@@ -1338,8 +1212,6 @@ mod tests {
         rox_core::settings::note_shader_pool(Vec::new());
     }
 
-    /// Checked against a real dump, since the scrub walks raw JSON far from
-    /// the types.
     #[test]
     fn the_export_scrub_finds_both_bookmarks_in_a_real_dump() {
         use rox_core::settings::{NamedLayout, WorkspaceBundle};
@@ -1379,7 +1251,7 @@ mod tests {
             info: PanelInfo::stack(Vec::new(), gpui::Axis::Vertical),
         })
         .expect("dump the dock state");
-        // Guard that the fixture really holds the bookmarks.
+
         assert!(dump.to_string().contains("/home/someone/panel.wgsl"));
         assert!(dump.to_string().contains("/home/someone/surface.wgsl"));
 
@@ -1426,7 +1298,6 @@ mod tests {
 
     #[test]
     fn an_empty_dump_falls_back_to_the_preset() {
-        // A panel added from the catalog dumps nothing until edited.
         let read: ShaderConfig = serde_json::from_value(serde_json::json!({})).expect("read");
         assert_eq!(read.source, PLASMA);
         assert!(read.path.is_none());
@@ -1437,15 +1308,11 @@ mod tests {
 
     #[test]
     fn an_emptied_source_is_respected() {
-        // The key present and empty is a cleared panel; `serde(default)` fills
-        // only what's missing.
         let read: ShaderConfig =
             serde_json::from_value(serde_json::json!({ "source": "" })).expect("read");
         assert!(read.source.is_empty());
     }
 
-    /// The compose-and-validate path lives in the vendored crate, so only the
-    /// shape is checkable here.
     #[test]
     fn presets_are_shaped_like_the_contract() {
         for surface::Preset { label, source, .. } in PRESETS {
@@ -1453,13 +1320,12 @@ mod tests {
                 source.contains(ENTRY),
                 "{label} has to define the entry point the template calls"
             );
-            // `meta` is a reserved word in naga 25, hence `user_meta` in WGSL.
+
             assert!(
                 !source.contains("params.meta"),
                 "{label} reads params.meta; the WGSL field is user_meta"
             );
             for line in source.lines() {
-                // Module scope is column zero: the presets declare only functions.
                 let declaration = !line.starts_with(char::is_whitespace);
                 let binding = line.starts_with("var")
                     || line.starts_with("@group")
@@ -1472,9 +1338,6 @@ mod tests {
         }
     }
 
-    /// Each group needs something, or a heading sits over an empty run. The
-    /// split is also the guard against a preset hiding a whole window, so
-    /// the overlay shapes are pinned by name.
     #[test]
     fn the_examples_offer_scenes_and_overlays() {
         let named = |label: &str| {
@@ -1506,7 +1369,6 @@ mod tests {
         assert!(!surface::overlay(""));
     }
 
-    /// The pure one exercises the in-scene quad, the other the region pass.
     #[test]
     fn the_presets_cover_both_paint_paths() {
         assert!(
@@ -1538,8 +1400,6 @@ mod tests {
         );
     }
 
-    /// A chain that reads neither the screen nor its last frame still needs
-    /// the region pass: intermediate targets and images only exist there.
     #[test]
     fn a_multi_pass_program_takes_the_screen_path() {
         let source = format!("// @pass half: 0.5\n{PLASMA}\n// @pass out\n{PLASMA}");
@@ -1573,7 +1433,6 @@ mod tests {
         );
     }
 
-    /// A preset without slot names leaves the Bindings page unreadable.
     #[test]
     fn presets_name_their_slots() {
         for surface::Preset { label, source, .. } in PRESETS {

@@ -1,38 +1,20 @@
-//! What presets the engine has to choose from: a plain walk for `.milk`
-//! files over user-dropped packs under `milkdrop_dir()/presets`. No parsing
-//! or validation; libprojectM's parser reports a broken preset at load time.
-//!
-//! The one structure read back is the directory layout, since packs organise
-//! themselves in category folders (Cream of the Crop's ~9800 presets sit in
-//! `Fractal`, `Dancer`, ...). [`PresetLibrary::folders`] offers those as
-//! [`Rotation`]s.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use walkdir::WalkDir;
 
-/// What Next, Previous and the timed switch walk. An explicit pick from the
-/// full list still loads.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Rotation {
     #[default]
     All,
-    /// At any depth below it.
     Folder(PathBuf),
-    /// The user's favorites. Paths the library doesn't hold are skipped, so a
-    /// deleted favorite drops out rather than breaking the rotation.
     Set(Vec<PathBuf>),
 }
 
-/// Presets under a set of roots, plus the texture directories projectM
-/// searches. `PartialEq` so a rescan can skip pushing an unchanged list.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PresetLibrary {
     roots: Vec<PathBuf>,
-    /// One per root, in order: the presets the walk found under it, or None
-    /// for a root that wasn't a folder.
     counts: Vec<Option<usize>>,
     presets: Vec<PathBuf>,
     textures: Vec<PathBuf>,
@@ -40,17 +22,8 @@ pub struct PresetLibrary {
 }
 
 impl PresetLibrary {
-    /// Walk `roots` for `*.milk` (case-insensitive), sorted by path. Missing
-    /// roots are skipped: the default directory doesn't exist until the user
-    /// fills it. Symlinks aren't followed, so a loop can't hang the scan.
-    ///
-    /// Every `textures/` directory found joins the search list after
-    /// `textures`: projectM only looks where it's told, and big packs ship
-    /// their images inside the pack.
-    ///
-    /// Files that aren't presets are counted by extension for
-    /// [`PresetLibrary::skipped`], so a `.milk2` or a zip dropped in can be
-    /// accounted for where the presets are listed.
+    /// Symlinks aren't followed, so a loop can't hang the scan.
+    /// Every `textures/` directory joins the search list: projectM only looks where it's told.
     pub fn scan(roots: &[PathBuf], textures: Option<PathBuf>) -> PresetLibrary {
         let mut presets = Vec::new();
         let mut found_textures = Vec::new();
@@ -71,18 +44,15 @@ impl PresetLibrary {
                 }
             }
 
-            // Counted before the dedup, so each of two overlapping roots
-            // says what's under it.
             counts.push(root.is_dir().then(|| presets.len() - before));
         }
         presets.sort();
-        // Overlapping roots would repeat a preset in the shuffle.
+
         presets.dedup();
         found_textures.sort();
         found_textures.dedup();
 
-        // The app's own folder goes first: projectM keeps the first file it
-        // finds under a name.
+        // The app's own folder goes first: projectM keeps the first file it finds under a name.
         let mut textures: Vec<PathBuf> = textures.into_iter().collect();
         for found in found_textures {
             if !textures.contains(&found) {
@@ -90,7 +60,6 @@ impl PresetLibrary {
             }
         }
 
-        // Most first, then by name, so the list reads the same every scan.
         let mut skipped: Vec<(String, usize)> = skipped.into_iter().collect();
         skipped.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
@@ -107,16 +76,10 @@ impl PresetLibrary {
         &self.presets
     }
 
-    /// Files under the roots that aren't presets, as a lowercase extension
-    /// and how many, most first. Textures, images, text files and files
-    /// with no extension aren't counted: packs ship those beside their
-    /// presets.
     pub fn skipped(&self) -> &[(String, usize)] {
         &self.skipped
     }
 
-    /// Fold favorites into the scan: the list is app-wide, but each panel and
-    /// the backdrop scan their own roots. Non-`.milk` and missing paths drop.
     pub fn extend(&mut self, extra: &[PathBuf]) {
         let missing: Vec<PathBuf> = extra
             .iter()
@@ -139,9 +102,6 @@ impl PresetLibrary {
         &self.roots
     }
 
-    /// Each root with the presets the walk found under it. None for a root
-    /// that wasn't a folder when it was walked: unplugged, renamed, or not
-    /// made yet.
     pub fn counted_roots(&self) -> Vec<(PathBuf, Option<usize>)> {
         self.roots
             .iter()
@@ -150,7 +110,6 @@ impl PresetLibrary {
             .collect()
     }
 
-    /// In search order.
     pub fn textures(&self) -> &[PathBuf] {
         &self.textures
     }
@@ -161,8 +120,6 @@ impl PresetLibrary {
             .ok()
     }
 
-    /// Directories that directly hold a preset. A pack root holding only
-    /// category folders would just be All under another name.
     pub fn folders(&self) -> Vec<PathBuf> {
         let mut folders: Vec<PathBuf> = self
             .presets
@@ -170,14 +127,12 @@ impl PresetLibrary {
             .filter_map(|preset| preset.parent())
             .map(Path::to_path_buf)
             .collect();
-        // Sorting by full path doesn't group parents in order: `a/b/x` sorts before `a/x`.
+
         folders.sort();
         folders.dedup();
         folders
     }
 
-    /// Empty means nothing matched, which the worker treats as All. Matches by
-    /// path component, so `Fractal` leaves `Fractal Extras` alone.
     pub fn rotation_indices(&self, rotation: &Rotation) -> Vec<usize> {
         match rotation {
             Rotation::All => (0..self.presets.len()).collect(),
@@ -193,7 +148,7 @@ impl PresetLibrary {
                     .iter()
                     .filter_map(|path| self.index_of(path))
                     .collect();
-                // Once each, in library order.
+
                 indices.sort_unstable();
                 indices.dedup();
                 indices
@@ -210,10 +165,7 @@ fn is_preset(path: &Path) -> bool {
             .is_some_and(|ext| ext.eq_ignore_ascii_case("milk"))
 }
 
-/// Finder's .DS_Store and macOS's AppleDouble `._name` sidecars, which keep
-/// the `.milk` extension and would fill the rotation with unparseable files.
-/// Same rule as `rox_library::scanner::is_junk`, duplicated because this crate
-/// reaches no higher than rox-viz (ADR 28).
+/// Same rule as `rox_library::scanner::is_junk`, duplicated because this crate reaches no higher than rox-viz.
 fn is_junk(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
         return false;
@@ -222,22 +174,17 @@ fn is_junk(path: &Path) -> bool {
     name == ".DS_Store" || name.starts_with("._")
 }
 
-/// Extensions a pack keeps beside its presets, which nobody expects to see
-/// listed: its textures, its readme, a Windows thumbnail cache.
 const COMPANIONS: &[&str] = &[
     "bmp", "db", "dds", "diz", "gif", "htm", "html", "ini", "jpeg", "jpg", "log", "md", "nfo",
     "pdf", "png", "rtf", "tga", "tif", "tiff", "txt", "url", "webp",
 ];
 
-/// The extension a non-preset file is counted under, or None for a file
-/// that belongs beside presets.
 fn skipped_kind(path: &Path, root: &Path) -> Option<String> {
     let name = path.file_name()?.to_str()?;
     if name.starts_with('.') || is_junk(path) {
         return None;
     }
 
-    // Anything under a textures folder is a texture, whatever it's called.
     let below = path.strip_prefix(root).unwrap_or(path);
     if below.parent().is_some_and(|parent| {
         parent
@@ -257,8 +204,6 @@ fn is_textures_dir(path: &Path) -> bool {
         .is_some_and(|name| name.eq_ignore_ascii_case("textures"))
 }
 
-/// xorshift64* off the clock: the tree carries `rand` only transitively, in
-/// three major versions, and preset picks don't need quality randomness.
 pub struct Shuffle {
     state: u64,
 }
@@ -273,7 +218,6 @@ impl Shuffle {
     }
 
     pub fn from_seed(seed: u64) -> Shuffle {
-        // Zero is xorshift's fixed point.
         Shuffle { state: seed | 1 }
     }
 
@@ -286,7 +230,6 @@ impl Shuffle {
         x.wrapping_mul(0x2545_F491_4F6C_DD1D)
     }
 
-    /// Avoids `except` with one retry, not a loop.
     pub fn pick(&mut self, len: usize, except: Option<usize>) -> Option<usize> {
         if len == 0 {
             return None;
@@ -334,7 +277,6 @@ mod tests {
         assert!(!library.is_empty());
     }
 
-    /// A pack unzipped off a stick or SMB share on macOS.
     #[test]
     fn scan_skips_the_junk_macos_leaves_beside_presets() {
         let dir = tempfile::tempdir().unwrap();
@@ -347,7 +289,6 @@ mod tests {
         let library = PresetLibrary::scan(&[root.to_path_buf()], None);
         assert_eq!(library.presets(), &[root.join("a.milk")]);
 
-        // Favorites take the same filter.
         let mut library = library;
         library.extend(&[root.join("._a.milk")]);
         assert_eq!(library.presets(), &[root.join("a.milk")]);
@@ -363,7 +304,6 @@ mod tests {
         touch(&root.join("Pack.zip"));
         touch(&root.join("Pack/bloom.fx"));
 
-        // What a pack ships beside its presets isn't worth a line.
         touch(&root.join("Pack/README.txt"));
         touch(&root.join("Pack/LICENSE"));
         touch(&root.join("Pack/cover.jpg"));
@@ -383,7 +323,6 @@ mod tests {
             ]
         );
 
-        // A scan that only differs in what it passed over is a new scan.
         touch(&root.join("more.zip"));
         assert_ne!(PresetLibrary::scan(&[root.to_path_buf()], None), library);
     }
@@ -453,13 +392,11 @@ mod tests {
                 (root.join("pack"), Some(2)),
                 (root.join("empty"), Some(0)),
                 (root.join("unplugged"), None),
-                // Inside another root, and still counted as its own.
                 (root.join("pack/deep"), Some(1)),
             ]
         );
         assert_eq!(library.presets().len(), 3);
 
-        // A favorite from outside every root is under none of them.
         let mut library = library;
         touch(&root.join("elsewhere/z.milk"));
         library.extend(&[root.join("elsewhere/z.milk")]);

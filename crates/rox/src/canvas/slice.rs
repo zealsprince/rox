@@ -1,29 +1,12 @@
-//! Nine-slice geometry: an image cut by four insets into corners, edges
-//! and a middle, laid on a face of any size. A corner keeps its size, an
-//! edge stretches along its side, and the middle stretches both ways. An
-//! inset is image pixels and draws as that many of the item's units, so a
-//! corner follows the item's scale and the stage's, never the stretch.
-//!
-//! When the face is smaller than two corners side by side, every inset
-//! shrinks by the same factor, so the corners keep their shape and meet.
-//! Pure, so the patches test without a window.
-
-/// Left, top, right, bottom.
 pub(crate) type Insets = [u32; 4];
 
-/// One of the nine pieces.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Patch {
-    /// The column and row, 0 to 2: which of the face's grid lines bound it.
     pub cell: [usize; 2],
-    /// The texels it samples: left, top, width, height.
     pub texels: [u32; 4],
-    /// The sides (left, top, right, bottom) another patch meets.
     pub inner: [bool; 4],
 }
 
-/// The cut: the face's grid lines in its units from its top-left, and the
-/// patches between them. Patches with no texels or no area are left out.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Slices {
     pub xs: [f32; 4],
@@ -31,8 +14,6 @@ pub(crate) struct Slices {
     pub patches: Vec<Patch>,
 }
 
-/// Insets that fit the image: the two on a side leave at least one texel
-/// between them, given back in proportion when they don't.
 pub(crate) fn held(insets: Insets, image: [u32; 2]) -> Insets {
     let side = |near: u32, far: u32, length: u32| {
         let room = length.saturating_sub(1);
@@ -50,11 +31,9 @@ pub(crate) fn held(insets: Insets, image: [u32; 2]) -> Insets {
     [left, top, right, bottom]
 }
 
-/// The cut of an `image` (pixels) by `insets` on a face of `face` units.
 pub(crate) fn cut(insets: Insets, image: [u32; 2], face: [f32; 2]) -> Slices {
     let [left, top, right, bottom] = held(insets, image);
 
-    // One factor for both axes keeps a corner's shape when it shrinks.
     let fits = |near: u32, far: u32, length: f32| match near + far {
         0 => 1.,
         sum => (length / sum as f32).clamp(0., 1.),
@@ -103,10 +82,7 @@ pub(crate) fn cut(insets: Insets, image: [u32; 2], face: [f32; 2]) -> Slices {
     Slices { xs, ys, patches }
 }
 
-/// A texel count as the 0 to 1 fraction `paint_image_quad` takes for its
-/// source. It multiplies back by the image's side and truncates to whole
-/// texels, so the quarter texel keeps an exact count from rounding one
-/// down.
+/// Truncated back to whole texels, so the quarter texel keeps a count from rounding down.
 pub(crate) fn fraction(texels: u32, side: u32) -> f32 {
     if side == 0 {
         return 0.;
@@ -182,8 +158,6 @@ mod tests {
 
     #[test]
     fn a_face_smaller_than_its_corners_shrinks_them_together() {
-        // 20 wide holds half the 40 the corners ask for, so every inset
-        // halves, the tall axis's included, and the middle column is gone.
         let slices = cut([20, 10, 20, 10], [64, 64], [20., 300.]);
 
         assert_eq!(widths(slices.xs), [10., 0., 10.]);
@@ -191,7 +165,6 @@ mod tests {
         assert_eq!(slices.patches.len(), 6);
         assert!(slices.patches.iter().all(|p| p.cell[0] != 1));
 
-        // The two columns still meet, and their seam is still inner.
         let left = slices.patches.iter().find(|p| p.cell == [0, 1]).unwrap();
         assert_eq!(left.inner, [false, true, true, true]);
     }
@@ -214,7 +187,6 @@ mod tests {
         assert_eq!(held([5, 5, 5, 5], [40, 10]), [5, 4, 5, 5]);
         assert_eq!(held([5, 5, 5, 5], [1, 1]), [0; 4]);
 
-        // A middle texel is always left to stretch.
         let slices = cut([30, 0, 30, 0], [40, 10], [500., 10.]);
         assert_eq!(slices.patches.len(), 3);
     }

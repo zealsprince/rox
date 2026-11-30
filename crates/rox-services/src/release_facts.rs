@@ -1,8 +1,3 @@
-//! The metadata panel's MusicBrainz release facts, cached as one JSON per
-//! track under the artists folder's `releases/`, so the artist cache's clear
-//! takes them too. A failed fetch serves the stale copy. Blocking, and the
-//! provider's one-a-second throttle applies: a lookup is two calls.
-
 use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -15,7 +10,6 @@ use rox_net::providers::{self, TrackQuery};
 
 const TTL_SECS: u64 = 30 * 24 * 60 * 60;
 
-/// `facts: None` records a miss, so it doesn't re-query on every open.
 #[derive(Serialize, Deserialize)]
 struct Entry {
     fetched: u64,
@@ -42,8 +36,6 @@ fn now() -> u64 {
         .unwrap_or(0)
 }
 
-/// The cached facts and when they were fetched, at any age, without asking
-/// anyone. None for a track never looked up or a settled miss. Blocking.
 pub fn stored(query: &TrackQuery) -> Option<(ReleaseFacts, u64)> {
     if query.artist.trim().is_empty() || query.title.trim().is_empty() {
         return None;
@@ -53,7 +45,6 @@ pub fn stored(query: &TrackQuery) -> Option<(ReleaseFacts, u64)> {
     entry.facts.map(|facts| (facts, entry.fetched))
 }
 
-/// With the metadata provider off, the cache serves at any age. Blocking.
 pub fn get(query: &TrackQuery) -> Result<Option<ReleaseFacts>, String> {
     if query.artist.trim().is_empty() || query.title.trim().is_empty() {
         return Ok(None);

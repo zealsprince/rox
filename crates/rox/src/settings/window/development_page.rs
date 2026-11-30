@@ -1,5 +1,3 @@
-//! The Development settings page: the experimental switch.
-
 use super::*;
 
 impl SettingsWindow {

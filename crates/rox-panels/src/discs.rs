@@ -1,7 +1,3 @@
-//! Disc dress-up shared by the cover panel and the art shelf: a pure pixel
-//! bake (crop the art square, composite the CD or vinyl overlay, cut the
-//! hole), plus the LRU cache the shelf needs.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -10,24 +6,18 @@ use gpui::RenderImage;
 use image::{Frame, RgbaImage};
 use serde::{Deserialize, Serialize};
 
-/// The largest square side a bake takes. A ceiling, never a target: art
-/// that arrives smaller bakes at its own size, since upsampling adds no
-/// detail and the resample is the costliest step.
 pub const DISC_SIZE: u32 = 512;
 
-/// The CD's hole cut as a fraction of the disc radius, matched to the
-/// transparent hole in `assets/disc/cd.png`.
+/// Matched to the transparent hole in `assets/disc/cd.png`.
 const CD_HOLE: f32 = 0.132;
 
-/// The vinyl's label window and spindle hole as fractions of the record
-/// radius: an LP's 100 mm label and 7.24 mm hole on the 300 mm record.
-/// The window matches the transparent center of `assets/disc/vinyl.png`.
+/// An LP's 100 mm label and 7.24 mm hole on a 300 mm record. The label matches the
+/// transparent center of `assets/disc/vinyl.png`.
 const VINYL_LABEL: f32 = 0.33;
 const VINYL_HOLE: f32 = 0.024;
 
 const DISC_AA: f32 = 1.5;
 
-/// How the artwork is drawn: flat, or baked into a CD face or a vinyl label.
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DiscStyle {
@@ -37,8 +27,6 @@ pub enum DiscStyle {
     Vinyl,
 }
 
-/// The bake shapes: the styles, plus the bare circular crop for a disc scan,
-/// which already has its own hole and label.
 #[derive(Clone, Copy, PartialEq)]
 pub enum DiscShape {
     Crop,
@@ -46,22 +34,17 @@ pub enum DiscShape {
     Vinyl,
 }
 
-/// The first element of each pair is an i18n key, not display text.
 pub const DISC_STYLES: [(&str, DiscStyle); 3] = [
     ("cover-disc-off", DiscStyle::Off),
     ("cover-disc-cd", DiscStyle::Cd),
     ("cover-disc-vinyl", DiscStyle::Vinyl),
 ];
 
-/// Bake artwork into a disc of `shape`. With an overlay missing or
-/// unreadable, the styles fall back to the bare crop.
 pub fn bake_disc(bytes: &[u8], shape: DiscShape) -> Option<RgbaImage> {
     let art = image::load_from_memory(bytes).ok()?;
     bake_from(art, shape)
 }
 
-/// The stand-in a cover shows until its own bake lands: the style's shape
-/// over a neutral square. Built once per style.
 pub fn blank_disc(style: DiscStyle) -> Option<Arc<RenderImage>> {
     static CD: OnceLock<Option<Arc<RenderImage>>> = OnceLock::new();
     static VINYL: OnceLock<Option<Arc<RenderImage>>> = OnceLock::new();
@@ -100,8 +83,6 @@ fn bake_from(art: image::DynamicImage, shape: DiscShape) -> Option<RgbaImage> {
             disc
         }
         (DiscShape::Vinyl, Some(overlay)) => {
-            // The art's square corners stay under the opaque record, so the
-            // window's own edge does the masking.
             let label = (VINYL_LABEL * size as f32) as u32;
             let label_art = art.thumbnail_exact(label, label).into_rgba8();
             let offset = (size - label) / 2;
@@ -127,7 +108,6 @@ fn bake_from(art: image::DynamicImage, shape: DiscShape) -> Option<RgbaImage> {
     Some(disc)
 }
 
-/// Skips the resample, the bake's costliest step, when the art is already square at `size`.
 fn square(art: image::DynamicImage, size: u32) -> RgbaImage {
     if art.width() == size && art.height() == size {
         art.into_rgba8()
@@ -136,8 +116,6 @@ fn square(art: image::DynamicImage, size: u32) -> RgbaImage {
     }
 }
 
-/// Built once per shape and size and shared by every bake: the resized
-/// overlay and the geometry mask.
 struct Plate {
     overlay: Option<Arc<RgbaImage>>,
     mask: Arc<Vec<u8>>,
@@ -157,8 +135,7 @@ fn plate(shape: DiscShape, size: u32) -> Arc<Plate> {
     if let Some(plate) = plates.lock().unwrap().get(&key) {
         return plate.clone();
     }
-    // Built outside the lock: two racing bakes both doing the work beats
-    // every bake queueing behind one resample.
+
     let plate = Arc::new(Plate {
         overlay: style.and_then(|style| disc_overlay(style, size)),
         mask: Arc::new(circle_mask(size, hole)),
@@ -183,7 +160,6 @@ fn disc_overlay(style: DiscStyle, size: u32) -> Option<Arc<RgbaImage>> {
     Some(Arc::new(source.thumbnail_exact(size, size).into_rgba8()))
 }
 
-/// Straight-alpha "over": `top` composited onto `base`.
 fn over(top: [u8; 4], base: [u8; 4]) -> [u8; 4] {
     let top_a = top[3] as f32 / 255.0;
     let base_a = base[3] as f32 / 255.0 * (1.0 - top_a);
@@ -227,13 +203,10 @@ fn apply_mask(disc: &mut RgbaImage, mask: &[u8]) {
     }
 }
 
-/// Several visible windows' worth, so a scrub that doubles back doesn't re-bake.
 const CACHE_CAP: usize = 128;
 
-/// Bakes in flight at once. gpui's background executor runs one worker per
-/// core, and a pool that reaches the worker count starves the main thread:
-/// audio clocks, waveforms, and every panel stall until the queue drains. A
-/// quarter of the machine keeps the shelf filling without making a frame late.
+/// A pool reaching gpui's per-core worker count starves the main thread. A quarter of the
+/// machine keeps the shelf filling without making a frame late.
 fn bake_pool() -> usize {
     static POOL: OnceLock<usize> = OnceLock::new();
     *POOL.get_or_init(|| {
@@ -244,8 +217,6 @@ fn bake_pool() -> usize {
     })
 }
 
-/// A shelf's baked faces by art path, behind a small LRU. The style isn't
-/// in the key: flipping it clears the cache.
 #[derive(Default)]
 pub struct DiscCache {
     entries: HashMap<PathBuf, Entry>,
@@ -265,7 +236,6 @@ enum Slot {
 }
 
 impl DiscCache {
-    /// Touches the entry for the LRU.
     pub fn ready(&mut self, path: &Path) -> Option<Arc<RenderImage>> {
         self.clock += 1;
         let entry = self.entries.get_mut(path)?;
@@ -276,9 +246,6 @@ impl DiscCache {
         }
     }
 
-    /// Claim a bake. False when the path is claimed or settled, or the pool
-    /// is full; a refusal leaves no trace, so asking again next paint is the
-    /// retry.
     pub fn begin(&mut self, path: &Path) -> bool {
         if self.entries.contains_key(path) || self.in_flight >= bake_pool() {
             return false;
@@ -296,8 +263,6 @@ impl DiscCache {
         true
     }
 
-    /// A failure sticks so bad art doesn't re-bake every frame. The slot frees
-    /// even when a style flip already dropped the entry.
     pub fn finish(&mut self, path: &Path, disc: Option<Arc<RenderImage>>) {
         self.in_flight = self.in_flight.saturating_sub(1);
         if let Some(entry) = self.entries.get_mut(path) {
@@ -308,13 +273,10 @@ impl DiscCache {
         }
     }
 
-    /// Running bakes can't be cancelled; their slots stay held until they
-    /// land.
     pub fn clear(&mut self) {
         self.entries.clear();
     }
 
-    /// Pending entries stay: `finish` needs an entry to write into.
     fn evict(&mut self) {
         while self.entries.len() >= CACHE_CAP {
             let oldest = self
@@ -368,7 +330,6 @@ mod tests {
             "red should land in the BGRA red slot"
         );
 
-        // Small art bakes at its own size, so sample the real dimensions.
         let center = 64 / 2;
         let at = |fraction: f32| center + (fraction * center as f32) as u32;
         let cd = bake_disc(&bytes, DiscShape::Cd).unwrap();
@@ -391,7 +352,6 @@ mod tests {
         assert!(groove[2] < 60, "the record stays dark");
     }
 
-    /// Not a test: dumps the bakes to /tmp for eyeballing. Run with --ignored.
     #[test]
     #[ignore]
     fn dump_bakes() {
@@ -430,7 +390,7 @@ mod tests {
             let bytes = disc.as_bytes(0).unwrap();
             let stride = size.width.0 as usize * 4;
             let corner_alpha = bytes[3];
-            // Past either style's spindle hole, short of the outer edge.
+
             let ring_x = size.width.0 as usize / 2 + size.width.0 as usize / 4;
             let ring_y = size.height.0 as usize / 2;
             let ring_alpha = bytes[ring_y * stride + ring_x * 4 + 3];
@@ -447,9 +407,6 @@ mod tests {
         }
     }
 
-    /// Timing harness for the bake, not a check: run with
-    /// `cargo test --release -p rox-panels bake_cost -- --ignored --nocapture`.
-    /// Release matters: the dev profile runs this about seven times slower.
     #[test]
     #[ignore]
     fn bake_cost() {
@@ -458,7 +415,6 @@ mod tests {
         });
         let bytes = png_of(art);
         for (name, shape) in [("cd", DiscShape::Cd), ("vinyl", DiscShape::Vinyl)] {
-            // Warm the plate so its one-time build isn't in the average.
             bake_disc(&bytes, shape).unwrap();
             let n = 40;
             let t = std::time::Instant::now();
@@ -504,7 +460,7 @@ mod tests {
             assert!(cache.begin(&path));
             cache.finish(&path, Some(face()));
         }
-        // Touch the first so the second is the oldest.
+
         assert!(cache.ready(Path::new("0.png")).is_some());
         let over = PathBuf::from("over.png");
         assert!(cache.begin(&over));

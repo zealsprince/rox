@@ -1,11 +1,3 @@
-//! App-wide localization: Fluent messages resolved against the active
-//! locale, ICU4X for numbers and dates. Shaped like the theme system: one
-//! process-global the setter swaps, read through accessors.
-//!
-//! en-CA is the source locale with every key, and every chain ends there so a
-//! translation hole shows English, not a bare key. Adding a locale is one row
-//! in [`LOCALES`] plus one ftl file; the parity test keeps them honest.
-
 pub mod format;
 
 use std::cell::RefCell;
@@ -18,27 +10,18 @@ use fluent_langneg::{NegotiationStrategy, negotiate_languages};
 use gpui::SharedString;
 use unic_langid::LanguageIdentifier;
 
-/// Concurrent because translate runs on any thread that renders or logs.
 type Bundle = fluent_bundle::concurrent::FluentBundle<FluentResource>;
 
-/// Unconstructable outside the crate, so the registry is the one list
-/// everything derives from.
 pub struct LocaleInfo {
     pub id: &'static str,
     pub flag: &'static str,
     pub native: &'static str,
-    /// Lowercase search terms besides the native name: the language and country
-    /// as every shipped locale says them, ASCII spellings, and the id. Someone
-    /// stranded in the wrong language types in their own, so each new locale
-    /// adds a row to everyone else's aliases.
     pub aliases: &'static [&'static str],
     ftl: &'static str,
 }
 
 pub const SOURCE_LOCALE: &str = "en-CA";
 
-/// Registry order is picker order. Native names stay in their own language:
-/// a German speaker scans for "Deutsch".
 pub const LOCALES: &[LocaleInfo] = &[
     LocaleInfo {
         id: "en-CA",
@@ -353,8 +336,6 @@ pub const LOCALES: &[LocaleInfo] = &[
 
 static BUNDLES: OnceLock<Vec<(LanguageIdentifier, Bundle)>> = OnceLock::new();
 
-/// Indices into [`BUNDLES`], source last. Seeded lazily from the OS locale so
-/// translate works before init (tests, early logging).
 static ACTIVE: OnceLock<RwLock<Vec<usize>>> = OnceLock::new();
 
 fn bundles() -> &'static [(LanguageIdentifier, Bundle)] {
@@ -374,10 +355,10 @@ fn bundles() -> &'static [(LanguageIdentifier, Bundle)] {
                     }
                 };
                 let mut bundle = Bundle::new_concurrent(vec![lang.clone()]);
-                // Bidi isolate marks render as tofu in width measuring and no
-                // shipped locale is RTL.
+                // Bidi isolate marks render as tofu in width measuring, and no shipped locale is
+                // RTL.
                 bundle.set_use_isolating(false);
-                // Plural selection still sees the raw value.
+
                 bundle.set_formatter(Some(format::fluent_number));
                 if let Err(errors) = bundle.add_resource(resource) {
                     for error in errors {
@@ -395,13 +376,9 @@ fn active() -> &'static RwLock<Vec<usize>> {
 }
 
 thread_local! {
-    /// A test's locale, seen by its own thread only. libtest runs every test
-    /// on a thread of its own, so one test's German never reaches another
-    /// test's English assertion.
     static PINNED: RefCell<Option<Vec<usize>>> = const { RefCell::new(None) };
 }
 
-/// The chain this thread resolves against: its pin if it has one.
 fn chain() -> Vec<usize> {
     PINNED
         .with_borrow(Clone::clone)
@@ -414,7 +391,6 @@ fn primary() -> usize {
         .unwrap_or_else(|| active().read().unwrap()[0])
 }
 
-/// None asks the OS. The source locale always caps the chain.
 fn negotiate(pref: Option<&str>) -> Vec<usize> {
     let requested: Vec<LanguageIdentifier> = match pref {
         Some(id) => id.parse().ok().into_iter().collect(),
@@ -439,8 +415,6 @@ fn negotiate(pref: Option<&str>) -> Vec<usize> {
     chain
 }
 
-/// None follows the OS. Repainting is the caller's: the statics are outside
-/// gpui's reactivity.
 pub fn set_locale(pref: Option<&str>) {
     let chain = negotiate(pref);
     let primary = LOCALES[chain[0]].id;
@@ -448,8 +422,6 @@ pub fn set_locale(pref: Option<&str>) {
     *active().write().unwrap() = chain;
 }
 
-/// Tests switch locale through this instead of [`set_locale`], which every
-/// test in the binary shares. Negotiates exactly as [`set_locale`] does.
 #[doc(hidden)]
 pub fn pin_thread_locale(pref: &str) {
     let chain = negotiate(Some(pref));
@@ -457,13 +429,10 @@ pub fn pin_thread_locale(pref: &str) {
     PINNED.with_borrow_mut(|pinned| *pinned = Some(chain));
 }
 
-/// Resolved: while set to System, what System negotiated to.
 pub fn locale() -> &'static str {
     LOCALES[primary()].id
 }
 
-/// Walks the chain until a locale has the key. A `.` reaches into an
-/// attribute: `"settings-theme.description"`.
 pub fn translate(key: &str, args: Option<&FluentArgs>) -> SharedString {
     let (id, attr) = match key.split_once('.') {
         Some((id, attr)) => (id, Some(attr)),
@@ -491,8 +460,6 @@ pub fn translate(key: &str, args: Option<&FluentArgs>) -> SharedString {
     format!("⟦{key}⟧").into()
 }
 
-/// None when no locale has the key, for optional messages where the missing
-/// marker [`translate`] shows would be wrong.
 pub fn try_translate(key: &str) -> Option<SharedString> {
     let (id, attr) = match key.split_once('.') {
         Some((id, attr)) => (id, Some(attr)),
@@ -531,9 +498,6 @@ macro_rules! t {
     }};
 }
 
-/// For APIs that demand `&'static str`. Leaks once per locale and key, which
-/// is kilobytes. Each call site marks an API still to widen to SharedString,
-/// after which it moves to [`t!`].
 pub fn t_static(key: &str) -> &'static str {
     static INTERNED: Mutex<BTreeMap<(usize, String), &'static str>> = Mutex::new(BTreeMap::new());
     let primary = primary();
@@ -546,9 +510,6 @@ pub fn t_static(key: &str) -> &'static str {
     text
 }
 
-/// A value built once per language: a list too long to translate on every
-/// render, which a language switch still has to reach. Keyed by the locale
-/// [`locale`] answers, so a test's pinned locale gets its own build.
 pub struct LocaleCache<T>(Mutex<Option<(&'static str, T)>>);
 
 impl<T: Clone> LocaleCache<T> {
@@ -577,8 +538,6 @@ impl<T: Clone> Default for LocaleCache<T> {
     }
 }
 
-/// With ROX_PSEUDOLOCALE set, every string gains brackets and a third of
-/// padding, exposing hardcoded literals and layouts that can't take German.
 fn decorate(text: String) -> String {
     // Never under test: a var inherited from the dev shell would break assertions.
     if cfg!(test) {
@@ -592,7 +551,6 @@ fn decorate(text: String) -> String {
     format!("⟦{text}{pad}⟧")
 }
 
-/// Logged once, since a render loop would repeat it every frame.
 fn missing(key: &str) {
     static SEEN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
     if SEEN.lock().unwrap().insert(key.to_string()) {
@@ -604,7 +562,6 @@ fn missing(key: &str) {
 mod tests {
     use super::*;
 
-    /// A hole falls back silently at runtime, so the test is where it surfaces.
     #[test]
     fn locales_carry_every_source_key() {
         fn inventory(ftl: &str) -> BTreeSet<String> {
@@ -638,10 +595,6 @@ mod tests {
         }
     }
 
-    /// Every translation names the same variables the source does. A dropped
-    /// or misspelled variable renders as ordinary text, in a language the call
-    /// site's author likely can't read. Compared as a set across the whole
-    /// message, since the source doesn't use every variable in every branch.
     #[test]
     fn translations_name_the_same_variables_as_the_source() {
         use fluent_syntax::ast;
@@ -680,7 +633,7 @@ mod tests {
                         in_inline(&named.value, out);
                     }
                 }
-                // A message reference inherits the outer call's arguments.
+
                 _ => {}
             }
         }
@@ -716,7 +669,6 @@ mod tests {
                 continue;
             }
             for (key, got) in inventory(loc.ftl) {
-                // Unknown keys are the parity test's complaint.
                 let Some(want) = want.get(&key) else { continue };
                 let dropped: Vec<_> = want.difference(&got).collect();
                 let invented: Vec<_> = got.difference(want).collect();
@@ -730,9 +682,6 @@ mod tests {
         }
     }
 
-    /// Every plural selector declares each category its language uses, per
-    /// CLDR: a Russian message with English's two branches passes parity but
-    /// renders "2 секунда". Non-counting selectors are skipped.
     #[test]
     fn plural_selectors_cover_their_locales_categories() {
         use fluent_syntax::ast;
@@ -740,9 +689,7 @@ mod tests {
 
         const CATEGORIES: [&str; 6] = ["zero", "one", "two", "few", "many", "other"];
 
-        /// Enumerated from the rules, the same question the formatter asks.
         fn needed(lang: &LanguageIdentifier) -> BTreeSet<String> {
-            // The rules table is keyed by bare language: en-CA counts like en.
             let bare: LanguageIdentifier = lang
                 .language
                 .as_str()
@@ -770,8 +717,7 @@ mod tests {
                     }
                     declared(&variant.value, out);
                 }
-                // Two or more category branches means the message inflects,
-                // and must do so completely. One branch is an opt-out.
+
                 if keys.len() >= 2 && keys.iter().all(|k| CATEGORIES.contains(&k.as_str())) {
                     out.push(keys);
                 }
@@ -813,7 +759,6 @@ mod tests {
         }
     }
 
-    /// The picker matches case-sensitively, so aliases must be lowercase.
     #[test]
     fn aliases_are_lowercase_and_present() {
         for loc in LOCALES {
@@ -835,8 +780,6 @@ mod tests {
         assert_eq!(locale(), SOURCE_LOCALE);
     }
 
-    /// The OS reports zh-CN or pt-BR, not the registry's spelling;
-    /// negotiation has to bridge that.
     #[test]
     fn os_spellings_reach_their_locale() {
         for (reported, want) in [
@@ -863,7 +806,6 @@ mod tests {
         assert!(!label.contains('⟦'), "label resolved: {label}");
     }
 
-    /// Each locale adds its own synonyms, or translated labels are unsearchable.
     #[test]
     fn keyword_lists_are_per_locale() {
         pin_thread_locale("en-CA");
@@ -876,15 +818,12 @@ mod tests {
         assert!(german.split_whitespace().any(|term| term == "uebergang"));
     }
 
-    /// No synonyms reads as absent, not as the missing marker.
     #[test]
     fn a_row_without_keywords_answers_none() {
         pin_thread_locale("en-CA");
         assert!(try_translate("settings-audio-crossfade.nonesuch").is_none());
     }
 
-    /// A message reference gets the outer call's arguments; a failed one would
-    /// render the literal message name.
     #[test]
     fn a_message_reference_carries_the_callers_args() {
         pin_thread_locale("en-CA");
@@ -895,8 +834,6 @@ mod tests {
         assert_eq!(wrapped, "(about 2 hours at 4 workers)");
     }
 
-    /// A mangled reference still passes parity, so every locale is checked
-    /// here.
     #[test]
     fn every_locale_resolves_the_wrapped_estimate() {
         for loc in LOCALES {
@@ -948,8 +885,6 @@ mod tests {
     }
 }
 
-/// Case and accent folded, so "prereglages" finds "Préréglages". NFD with
-/// combining marks dropped; the sharp s is spelled out first ("ss").
 pub fn fold(text: &str) -> String {
     static NFD: OnceLock<icu_normalizer::DecomposingNormalizerBorrowed<'static>> = OnceLock::new();
     let nfd = NFD.get_or_init(icu_normalizer::DecomposingNormalizerBorrowed::new_nfd);

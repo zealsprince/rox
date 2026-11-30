@@ -1,8 +1,4 @@
-//! Making the mapping. rox creates it, writes the header through a view
-//! that's gone before [`Mapping::create`] returns, and keeps a read-only
-//! view for the life of the session. There is deliberately no constructor
-//! from an existing handle: a renderer that made the file could shrink it
-//! under rox's reads.
+//! Deliberately no constructor from an existing handle: a renderer that made the file could shrink it under rox's reads.
 
 #[cfg(unix)]
 pub(crate) mod unix;
@@ -19,23 +15,16 @@ compile_error!("rox-frames makes its mapping on Linux, macOS and Windows only");
 
 use crate::{Error, Spec};
 
-/// What the renderer is handed: the file descriptor on Unix, the section
-/// handle on Windows.
 #[cfg(unix)]
 pub type Handle<'a> = std::os::fd::BorrowedFd<'a>;
-/// What the renderer is handed: the file descriptor on Unix, the section
-/// handle on Windows.
+
 #[cfg(windows)]
 pub type Handle<'a> = std::os::windows::io::BorrowedHandle<'a>;
 
-/// The rights the renderer's copy of the section gets on Windows: map read
-/// and map write, so no right to change the section's security or query
-/// it.
+/// Map read and map write only: no right to change the section's security or query it.
 #[cfg(windows)]
 pub const CHILD_ACCESS: u32 = os::CHILD_ACCESS;
 
-/// One session's frame mapping, as rox holds it: the handle the renderer
-/// gets, and a read-only view of the whole block.
 pub struct Mapping {
     // Field order is drop order: the view unmaps before the handle closes.
     view: os::View,
@@ -43,13 +32,10 @@ pub struct Mapping {
     spec: Spec,
 }
 
-// SAFETY: the view is only read, through raw pointers, and the handle is a
-// kernel object reference usable from any thread.
+// SAFETY: the view is only read through raw pointers, and the handle is usable from any thread.
 unsafe impl Send for Mapping {}
 
 impl Mapping {
-    /// Makes a mapping sized for `spec`, header written and, on Linux,
-    /// sealed against resizing.
     pub fn create(spec: Spec) -> Result<Mapping, Error> {
         let (section, view) = os::create(&spec)?;
 
@@ -60,20 +46,16 @@ impl Mapping {
         })
     }
 
-    /// The handle to pass to the renderer. On Unix it's close-on-exec, so
-    /// the spawn has to put it in place for the child on purpose. On
-    /// Windows it's not inheritable, and the spawn duplicates it into the
-    /// child with [`CHILD_ACCESS`] and nothing more.
+    /// Close-on-exec on Unix and not inheritable on Windows, so a child only gets it when the
+    /// spawn hands it over, on Windows with [`CHILD_ACCESS`] and nothing more.
     pub fn child_handle(&self) -> Handle<'_> {
         self.section.borrow()
     }
 
-    /// The size this mapping was made for.
     pub fn spec(&self) -> &Spec {
         &self.spec
     }
 
-    /// The start of rox's read-only view, `spec().bytes()` long.
     pub(crate) fn base(&self) -> *const u8 {
         self.view.base()
     }
@@ -118,12 +100,10 @@ mod tests {
 
         assert!(os::read_only(mapping.base(), spec.bytes()));
 
-        // The header went in through a writable view. Nothing of it is left.
         #[cfg(target_os = "linux")]
         {
             assert_eq!(os::writable_views(mapping.child_handle()), 0);
 
-            // And the count does see one when there is one.
             // SAFETY: the only writer for this mapping.
             let writer = unsafe { crate::Writer::open(mapping.child_handle(), spec) }.unwrap();
             assert_eq!(os::writable_views(mapping.child_handle()), 1);

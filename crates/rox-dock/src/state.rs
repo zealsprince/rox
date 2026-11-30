@@ -4,12 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{Dock, DockArea, DockItem, DockPlacement, Panel, PanelRegistry};
 
-/// Used to serialize and deserialize the DockArea
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DockAreaState {
-    /// The version is used to mark this persisted state is compatible with the current version
-    /// For example, some times we many totally changed the structure of the Panel,
-    /// then we can compare the version to decide whether we can use the state or ignore.
     #[serde(default)]
     pub version: Option<usize>,
     pub center: PanelState,
@@ -21,7 +17,6 @@ pub struct DockAreaState {
     pub bottom_dock: Option<DockState>,
 }
 
-/// Used to serialize and deserialize the Dock
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DockState {
     panel: PanelState,
@@ -42,7 +37,6 @@ impl DockState {
         }
     }
 
-    /// Convert the DockState to Dock
     pub fn to_dock(
         &self,
         dock_area: WeakEntity<DockArea>,
@@ -64,7 +58,6 @@ impl DockState {
     }
 }
 
-/// Used to serialize and deserialize the DockerItem
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PanelState {
     pub panel_name: String,
@@ -102,8 +95,6 @@ pub enum PanelInfo {
     Stack {
         sizes: Vec<Pixels>,
         axis: usize, // 0 for horizontal, 1 for vertical
-        /// rox addition: the split's seam override; None (absent in older
-        /// dumps) follows the app-wide flag.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seams: Option<bool>,
     },
@@ -120,8 +111,6 @@ impl PanelInfo {
         Self::stack_with_seams(sizes, axis, None)
     }
 
-    /// rox addition: the stack info with the split's seam override
-    /// included.
     pub fn stack_with_seams(sizes: Vec<Pixels>, axis: Axis, seams: Option<bool>) -> Self {
         Self::Stack {
             sizes,
@@ -213,8 +202,7 @@ impl PanelState {
                 };
                 let sizes = sizes.iter().map(|s| Some(*s)).collect_vec();
                 let item = DockItem::split_with_sizes(axis, items, sizes, &dock_area, window, cx);
-                // The seam override is part of the dump; hand it back to the
-                // rebuilt split.
+
                 if let (Some(seams), DockItem::Split { view, .. }) = (seams, &item) {
                     view.update(cx, |stack, cx| stack.set_seams(Some(seams), cx));
                 }
@@ -230,7 +218,6 @@ impl PanelState {
                     .flat_map(|item| match item {
                         DockItem::Tabs { items, .. } => items.clone(),
                         _ => {
-                            // ignore invalid panels in tabs
                             vec![]
                         }
                     })
@@ -238,12 +225,8 @@ impl PanelState {
 
                 DockItem::tabs(items, &dock_area, window, cx).active_index(active_index, cx)
             }
-            // An empty container that an older build dumped with the default
-            // `Panel(Null)` info instead of its own tabs/stack info (the bug
-            // only hit empty containers, so there are no children to restore).
-            // Rebuild it as the empty container it was, rather than routing the
-            // container name through the registry and coming back as an
-            // InvalidPanel.
+            // Older builds dumped an empty container with `Panel(Null)` info. Rebuild it empty
+            // rather than route the name through the registry into an InvalidPanel.
             PanelInfo::Panel(_) if self.panel_name == "TabPanel" => {
                 DockItem::tabs(Vec::new(), &dock_area, window, cx)
             }
@@ -315,10 +298,6 @@ mod tests {
         assert_eq!(right_dock.panel.children[0].panel_name, "StoryContainer");
     }
 
-    // Build a nested layout in code, serialize it, read it back, and require
-    // it to match byte-for-byte. This guards settings.json layout persistence:
-    // if a field stops round-tripping, a saved dock layout silently changes on
-    // the next load.
     #[test]
     fn dock_area_state_round_trips() {
         let leaf = PanelState {
@@ -355,10 +334,6 @@ mod tests {
         assert_eq!(state, back);
     }
 
-    // The empty-container repair path: an older build dumped an empty TabPanel
-    // with the default Panel(Null) info instead of its own tabs info. That must
-    // still deserialize as the same PanelState so to_item can rebuild it as an
-    // empty tabs container rather than routing "TabPanel" through the registry.
     #[test]
     fn empty_tab_container_default_info_round_trips() {
         let empty = PanelState {
@@ -369,7 +344,7 @@ mod tests {
         let json = serde_json::to_string(&empty).unwrap();
         let back: PanelState = serde_json::from_str(&json).unwrap();
         assert_eq!(empty, back);
-        // The name/info combo the repair path keys on is preserved.
+
         assert_eq!(back.panel_name, "TabPanel");
         assert!(matches!(
             back.info,
@@ -377,8 +352,6 @@ mod tests {
         ));
     }
 
-    // Tiles have per-tile bounds and z-index; those must persist across a save/load
-    // so a tiled layout doesn't reflow on restart.
     #[test]
     fn tiles_info_round_trips() {
         let metas = vec![
@@ -417,15 +390,12 @@ mod tests {
         assert_eq!(tabs.axis(), None);
         assert_eq!(tabs.sizes(), None);
 
-        // Horizontal maps to axis 0, vertical to 1; the accessor inverts it.
         assert_eq!(
             PanelInfo::stack(vec![], Axis::Horizontal).axis(),
             Some(Axis::Horizontal)
         );
     }
 
-    // PanelState::default is the seed for a freshly-dumped panel, and its
-    // Panel(Null) info is exactly what the empty-container repair path keys on.
     #[test]
     fn panel_state_default_is_empty_null_panel() {
         let d = PanelState::default();

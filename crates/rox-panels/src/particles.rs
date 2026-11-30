@@ -1,9 +1,3 @@
-//! The particles panel: a field of emitters, made musical by routing the
-//! app's shared signals onto its knobs. An emitter is pure geometry and
-//! throw; unbound it fountains at its sliders. Reactivity is all routes,
-//! evaluated once per frame in the app-wide [`SignalHub`]. The panel stops
-//! asking for frames once the last particle dies.
-
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -30,21 +24,14 @@ use crate::panel_settings;
 use crate::settings::ui::{self as settings_ui, SECTION_GAP, section};
 use crate::signal_ui::{self, RouteHost, RouteTargets, SignalHost, SignalUi};
 
-/// Hysteresis between fire and re-arm, so one swell can't stutter-fire.
 const BURST_FIRE: f32 = 0.6;
 const BURST_REARM: f32 = 0.3;
 
-/// Past this, spawns drop until older particles age out; a pinned
-/// emitter would run away otherwise.
 const MAX_PARTICLES: usize = 4000;
 
-/// Past the edge by a fraction of the larger side, with a px floor, so a
-/// thrown particle can arc back under gravity.
 const CULL_MARGIN: f32 = 0.25;
 const CULL_MARGIN_MIN: f32 = 64.0;
 
-/// The floor is zero because emitters have no threshold of their own: a
-/// route resting at its Quiet end has to be able to stop one.
 const RATE_MIN: f32 = 0.0;
 const RATE_MAX: f32 = 300.0;
 
@@ -56,7 +43,6 @@ const BURST_MAX: f32 = 120.0;
 
 const GRAVITY_MAX: f32 = 900.0;
 
-/// Per second; zero is a vacuum.
 const DRAG_MAX: f32 = 4.0;
 
 const TURB_MAX: f32 = 600.0;
@@ -122,13 +108,9 @@ fn trigger_choices() -> [(SharedString, Trigger); 2] {
     ]
 }
 
-/// The factor scales the knob's own setting, so the slider stays the
-/// reference a route works against. The ids only ever grow. To make a
-/// value bindable, add an entry here and wrap its row in
-/// [`crate::signal_ui::bindable_row`].
+/// The ids are persisted in routes and only ever grow.
 struct BindTarget {
     id: &'static str,
-    /// An i18n key: a `const` array can't hold the `SharedString` `t!` returns.
     label_key: &'static str,
     apply: fn(&mut Scene, &mut Forces, f32),
 }
@@ -200,39 +182,26 @@ const EMITTER_BIND_TARGETS: &[EmitterBindTarget] = &[
     },
 ];
 
-/// No audio of its own: reactivity arrives through routes onto its knobs.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Emitter {
-    /// Stable and persisted, so a route survives removals shifting the list.
-    /// 0 is unassigned; the panel assigns on load and on add.
     pub id: u64,
     pub enabled: bool,
     pub rate: f32,
-    /// Burst with no route on the burst knob stays silent: the route is the
-    /// trigger.
     pub mode: Trigger,
     pub burst: f32,
-    /// Size in px, life in seconds, both varied a little per particle.
     pub size: f32,
     pub life: f32,
     pub shape: Shape,
-    /// Fractions of the panel, so a resize keeps the arrangement.
     pub x: f32,
     pub y: f32,
-    /// Fractions of the panel. A line uses `width` as its length, a box both,
-    /// a ring `width` as its radius, a point neither.
     pub width: f32,
     pub height: f32,
-    /// Degrees clockwise; a line at 0 runs horizontally.
     pub rotation: f32,
     pub aim: Aim,
-    /// Degrees clockwise from up.
     pub direction: f32,
-    /// Degrees around the launch angle: 0 is a beam, 360 throws every way.
     pub cone: f32,
     pub speed: f32,
-    /// `#rrggbb`; None follows the theme accent.
     pub color: Option<String>,
 }
 
@@ -320,7 +289,6 @@ impl Emitter {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Scene {
-    /// Px per second squared, and the angle in degrees clockwise from up.
     pub gravity: f32,
     pub gravity_angle: f32,
     pub drag: f32,
@@ -352,7 +320,6 @@ impl Scene {
     }
 }
 
-/// Drift that varies across the panel rather than pulling one way.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Forces {
@@ -391,7 +358,6 @@ pub struct ParticlesConfig {
     #[serde(flatten)]
     pub chrome: PanelChrome,
     pub emitters: Vec<Emitter>,
-    /// A route whose signal is gone from the pool goes quiet.
     pub routes: Vec<Route>,
     pub scene: Scene,
     pub forces: Forces,
@@ -409,9 +375,6 @@ impl Default for ParticlesConfig {
     }
 }
 
-/// The presets every Particles panel can take, keyed by their i18n name.
-/// Chrome stays default: a built-in carries no title, theme or shader. No
-/// routes either, since the signal pool they'd read from is the user's own.
 pub fn builtin_presets() -> Vec<(&'static str, ParticlesConfig)> {
     vec![
         (
@@ -553,8 +516,6 @@ pub fn builtin_presets() -> Vec<(&'static str, ParticlesConfig)> {
     ]
 }
 
-/// Zeroes and hand-edited duplicates get fresh ids, so a stale binding
-/// goes quiet instead of firing at the wrong emitter.
 fn assign_emitter_ids(emitters: &mut [Emitter]) {
     let mut next = emitters.iter().map(|e| e.id).max().unwrap_or(0) + 1;
     for i in 0..emitters.len() {
@@ -571,8 +532,6 @@ fn emitter_route(target: &str) -> Option<(u64, &str)> {
     Some((id.parse().ok()?, knob))
 }
 
-/// Dispatches plain ids through the scene and force table and
-/// `e<id>.<knob>` through the emitter table. Unknown ids fall through.
 struct Modulated {
     emitters: Vec<Emitter>,
     scene: Scene,
@@ -601,9 +560,6 @@ impl RouteTargets for Modulated {
         targets
     }
 
-    /// Every knob takes a share of its setting, and two routes on one knob
-    /// multiply. A share under zero would turn a knob inside out, so it
-    /// holds at zero.
     fn apply(&mut self, id: &str, value: f32) {
         let value = value.max(0.0);
         if let Some((eid, knob)) = emitter_route(id) {
@@ -631,8 +587,6 @@ fn modulated(config: &ParticlesConfig, hub: &SignalHub) -> (Vec<Emitter>, Scene,
     (targets.emitters, targets.scene, targets.forces)
 }
 
-/// The last enabled route onto the burst knob, matching the order
-/// [`modulated`] applies.
 fn burst_signal(config: &ParticlesConfig, emitter_id: u64) -> Option<u64> {
     let target = format!("e{emitter_id}.burst");
     config
@@ -648,8 +602,6 @@ fn heading(degrees: f32) -> (f32, f32) {
     (r.sin(), -r.cos())
 }
 
-/// xorshift32: the field needs scatter, not statistics, and this keeps a
-/// dependency out.
 fn rand01(state: &mut u32) -> f32 {
     *state ^= *state << 13;
     *state ^= *state >> 17;
@@ -667,8 +619,6 @@ fn hash2(x: i32, y: i32, seed: u32) -> f32 {
     (h >> 8) as f32 / (1u32 << 24) as f32
 }
 
-/// Smoothed, so neighbours read nearly the same value and the drift looks
-/// like wind rather than jitter.
 fn noise2(x: f32, y: f32, seed: u32) -> f32 {
     let (x0, y0) = (x.floor(), y.floor());
     let (fx, fy) = (x - x0, y - y0);
@@ -695,14 +645,9 @@ struct Particle {
     color: Rgba,
 }
 
-/// The audio analysis lives in the shared [`SignalHub`]; the sim only
-/// reads values.
 struct Sim {
     last_tick: Option<Instant>,
-    /// Fractional spawns carried between ticks, so a slow rate doesn't round
-    /// to zero.
     carry: Vec<f32>,
-    /// Re-armed once the routed signal falls back, so one rise throws one pop.
     armed: Vec<bool>,
     particles: Vec<Particle>,
     clock: f32,
@@ -723,7 +668,6 @@ impl Sim {
         }
     }
 
-    /// Reading the routes advances the shared hub. `hold` parks the field.
     fn step(&mut self, hub: &SignalHub, w: f32, h: f32, config: &ParticlesConfig, hold: bool) {
         let now = Instant::now();
         let dt = self
@@ -755,7 +699,7 @@ impl Sim {
                     self.carry[i] -= due;
                     due as usize
                 }
-                // Fires on the rising edge, with hysteresis.
+
                 Trigger::Burst => {
                     let value = burst_signal(config, emitter.id)
                         .and_then(|id| hub.value(id))
@@ -786,7 +730,7 @@ impl Sim {
         let (fx, fy) = emitter.center();
         let (cx, cy) = (fx * w, fy * h);
         let rot = emitter.rotation.to_radians();
-        // The offset from the center is also the direction Outward aims along.
+
         let (ox, oy) = match emitter.shape {
             Shape::Point => (0.0, 0.0),
             Shape::Line => {
@@ -808,8 +752,6 @@ impl Sim {
             }
         };
 
-        // A particle exactly on the center has no outward, so it takes a random
-        // heading.
         let base = match emitter.aim {
             Aim::Outward if ox.abs() > 1e-4 || oy.abs() > 1e-4 => ox.atan2(-oy).to_degrees(),
             Aim::Outward => rand01(&mut self.rng) * 360.0,
@@ -845,7 +787,6 @@ impl Sim {
         self.particles.retain_mut(|p| {
             let (mut ax, mut ay) = (gx, gy);
             if turbulence > 0.0 {
-                // Offset lookups so the x and y pushes don't march in lockstep.
                 let nx = noise2(p.x * inv_scale, p.y * inv_scale + drift, 0x51ed_2701) - 0.5;
                 let ny = noise2(p.x * inv_scale + 37.5, p.y * inv_scale + drift, 0x9e17_84b5) - 0.5;
                 ax += nx * 2.0 * turbulence;
@@ -864,10 +805,9 @@ impl Sim {
     fn paint(&self, bounds: Bounds<gpui::Pixels>, window: &mut Window, scene: &Scene) {
         let origin = bounds.origin;
         for p in &self.particles {
-            // Fade over the back half of the life instead of blinking off.
             let t = (p.age / p.life).clamp(0.0, 1.0);
             let fade = ((1.0 - t) * 2.0).min(1.0);
-            // The halo shares the core's fade.
+
             if scene.glow {
                 let halo = p.size * 2.5;
                 let color = palette::alpha(p.color, (fade * 70.0) as u8);
@@ -910,8 +850,6 @@ impl Sim {
 
 const GRAB_RADIUS: f32 = 24.0;
 
-/// Dots are the one outline every shape can draw with axis-aligned quads,
-/// rotation included.
 fn paint_markers(
     config: &ParticlesConfig,
     drag: Option<usize>,
@@ -955,7 +893,6 @@ fn paint_markers(
                 let bh = emitter.height() * h;
                 let n = (((bw + bh) / 14.0) as usize).clamp(8, 64);
                 for k in 0..n {
-                    // The perimeter as one 0..4 loop, a side per unit.
                     let t = k as f32 / n as f32 * 4.0;
                     let (lx, ly) = match t as usize {
                         0 => ((t - 0.5) * bw, -bh / 2.0),
@@ -1020,11 +957,8 @@ pub struct ParticlesPanel {
     config: ParticlesConfig,
     sim: Arc<Mutex<Sim>>,
     emitter_scrubs: Vec<EmitterScrubs>,
-    /// Built on the first settings render (the picker state needs a window)
-    /// and rebuilt on a count change, since a removal shifts every index.
     emitter_pickers: Vec<Entity<ColorPickerState>>,
     _emitter_changes: Vec<Subscription>,
-    /// Kept in step with the lists by [`signal_ui::sync`].
     signal_ui: SignalUi,
     gravity_scrub: ScrubState,
     gravity_angle_scrub: ScrubState,
@@ -1034,13 +968,10 @@ pub struct ParticlesPanel {
     turb_speed_scrub: ScrubState,
     focus: FocusHandle,
     value_edit: ValueEdit,
-    /// Session state, not persisted.
     edit: bool,
     drag: Option<usize>,
-    /// For mapping editor presses into emitter fractions.
     canvas_bounds: Arc<Mutex<Bounds<Pixels>>>,
     tab_panel: Option<WeakEntity<TabPanel>>,
-    /// Wakes an idle window when a session starts.
     _player_changed: Subscription,
 }
 
@@ -1168,8 +1099,6 @@ impl ParticlesPanel {
     }
 }
 
-/// The value edit is the panel-wide one, so a route slider and an emitter
-/// slider never type at once.
 impl SignalHost for ParticlesPanel {
     fn hub(&self) -> &Arc<SignalHub> {
         &self.state.signals
@@ -1218,7 +1147,6 @@ impl PanelSettings for ParticlesPanel {
     }
 
     fn pages(&self) -> &'static [(&'static str, &'static str)] {
-        // No Signals page: the pool is app-wide and has its own window.
         &[
             ("Emitters", icons::AUDIO_LINES),
             ("Forces", icons::MOVE),
@@ -1233,22 +1161,17 @@ impl PanelSettings for ParticlesPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PageBody {
-        // Synced here because any page can host a route's rows: a route made
-        // from a Forces row needs its scrubs on the next render.
         signal_ui::sync(self);
         match page {
             "Forces" => self.forces_page(q, cx),
             "Scene" => self.scene_page(q, cx),
-            // The emitter list is a dynamic, reorderable editor rather than
-            // fixed settings, so it stays one opaque block under its page label.
+
             _ => PageBody::new().section(Section::bare(q, |rows| {
                 rows.custom(&[], || self.emitters_page(window, cx).into_any_element())
             })),
         }
     }
 
-    /// Hold on Pause lives on the shared Behavior page with every other
-    /// panel's behavior switches.
     fn behavior_section(
         &mut self,
         q: &Query,
@@ -1307,8 +1230,6 @@ impl ParticlesPanel {
         ))
     }
 
-    /// The pickers rebuild whole on a count change: their subscriptions write
-    /// back by index.
     fn sync_emitter_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let count = self.config.emitters.len();
         if self.emitter_scrubs.len() != count {
@@ -1386,7 +1307,6 @@ impl ParticlesPanel {
                 )),
         );
 
-        // The first pick forks off the accent; the reset follows it again.
         let mut color_row = div()
             .flex()
             .flex_row()
@@ -2018,8 +1938,7 @@ impl Panel for ParticlesPanel {
         cx: &mut Context<Self>,
     ) -> PopupMenu {
         let menu = self.config_menu(menu, window, cx);
-        // With an icon, so it lines up with Rename and the tick sits right. The
-        // icon-less form is for flyouts.
+
         let menu = menu.item(panel::check_row(
             rox_i18n::t!("particles-edit-emitters"),
             Some(icons::MOVE),
@@ -2065,12 +1984,10 @@ impl Render for ParticlesPanel {
 
 impl ParticlesPanel {
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        // The observe re-renders on every pump tick while audio moves. Frame
-        // polling only runs the particles still in the air, then the panel parks.
         let player = self.state.player.read(cx);
         let session = player.now_playing().is_some();
         let playing = player.is_playing();
-        // Paused mid-session, not a played-out queue.
+
         let hold = self.config.scene.freeze && session && !playing && !player.queue_ended();
         if !playing && self.sim.lock().unwrap().alive {
             window.request_animation_frame();
@@ -2103,8 +2020,7 @@ impl ParticlesPanel {
             )
             .size_full(),
         );
-        // Press near a center to grab, drag to place. The markers paint in the
-        // same canvas, against the live field.
+
         if edit {
             root = root
                 .cursor_grab()

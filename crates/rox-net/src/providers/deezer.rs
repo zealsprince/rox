@@ -1,5 +1,3 @@
-//! Deezer (api.deezer.com): keyless album search with fixed-size cover URLs.
-
 use super::{ArtCandidate, ArtProvider, TrackQuery, agent, net_reason, string};
 
 const API: &str = "https://api.deezer.com/search/album";
@@ -61,8 +59,6 @@ impl ArtProvider for Deezer {
 
 const ARTIST_API: &str = "https://api.deezer.com/search/artist";
 
-/// The xl portrait of an exact (folded) name match. Unknown acts return
-/// lookalikes, and a wrong face is worse than none.
 pub fn artist_picture(name: &str) -> Result<Option<String>, String> {
     if name.trim().is_empty() {
         return Ok(None);
@@ -92,8 +88,7 @@ pub fn artist_picture(name: &str) -> Result<Option<String>, String> {
                 xl
             }
         };
-        // A photoless artist still gets a URL, to the placeholder star; its
-        // empty id shows as a doubled slash.
+
         if full.is_empty() || full.contains("/artist//") {
             continue;
         }

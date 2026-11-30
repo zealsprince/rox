@@ -1,10 +1,3 @@
-//! The inspector with several items selected: how many, the aligns and the
-//! distributes among them, the order tools, the few rows every item has in
-//! the same sense (anchor, opacity, visibility), then group and delete. A
-//! shared row whose values differ says so, and an edit on it goes to every
-//! item as one undo step. Position and size rows stay hidden: each item
-//! keeps its own units or fractions, so one number can't stand for all.
-
 use std::rc::Rc;
 
 use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, Styled, div};
@@ -56,9 +49,6 @@ pub(super) fn rows(panel: &CanvasPanel, cx: &mut Context<CanvasPanel>) -> AnyEle
         .into_any_element()
 }
 
-/// The aligns to the set's bounds, and with three or more, the
-/// distributes. Locked items stay where they are. In a stack the ones that
-/// would move along its axis are off.
 fn arrange(count: usize, stack: Option<Stack>, cx: &mut Context<CanvasPanel>) -> AnyElement {
     let along = |axis: usize| stack.is_some_and(|stack| stack.axis.along() == axis);
     let tip = |name: &str, off: bool| {
@@ -121,7 +111,6 @@ fn arrange(count: usize, stack: Option<Stack>, cx: &mut Context<CanvasPanel>) ->
     .into_any_element()
 }
 
-/// A muted word beside a control whose items disagree.
 fn mixed(differ: bool) -> Option<AnyElement> {
     differ.then(|| {
         div()
@@ -158,7 +147,6 @@ fn shared_rows(
         .flatten();
     let anchors = anchor_picker(ids, anchor, cx);
 
-    // A mixed opacity sits at the average, and a drag sets them all.
     let same_opacity = all(&|a, b| (a.opacity - b.opacity).abs() < 0.005);
     let mean = items.iter().map(|item| item.opacity).sum::<f32>() / items.len().max(1) as f32;
     let readout = match same_opacity {
@@ -181,8 +169,6 @@ fn shared_rows(
         cx,
     );
 
-    // The slider takes what the label leaves, so a long label and the mixed
-    // word both fit at the inspector's width.
     let opacity = div()
         .flex()
         .flex_row()
@@ -218,7 +204,6 @@ fn shared_rows(
         .into_any_element()
 }
 
-/// Group, Ungroup while a group is among them, and Delete.
 fn actions(items: &[CanvasItem], cx: &mut Context<CanvasPanel>) -> AnyElement {
     let me = cx.entity().downgrade();
     let button =

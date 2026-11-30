@@ -1,9 +1,5 @@
-//! A panicking background task must not take the worker thread with it.
-//!
-//! The vendored gpui spawns with `propagate_panic(true)`
-//! (patches/gpui/c7-executor-propagate-panic.patch). Without it the worker
-//! dies for good and the awaiter gets "Task polled after completion".
-//! The dispatcher here is a stripped-down copy of the linux one.
+//! Guards patches/gpui/c7-executor-propagate-panic.patch: a panicking task must not kill its
+//! worker.
 
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
@@ -16,7 +12,6 @@ use gpui::{BackgroundExecutor, PlatformDispatcher, TaskLabel};
 
 struct OneWorkerDispatcher {
     tx: Sender<Runnable>,
-    /// Bumped after `run()` returns, so it stops climbing if a panic unwinds.
     finished: Arc<AtomicUsize>,
 }
 
@@ -60,8 +55,6 @@ impl PlatformDispatcher for OneWorkerDispatcher {
     }
 }
 
-/// The tasks signal from inside `run()`, so sampling the counter right after
-/// a receive races the worker's bump.
 fn wait_for_finished(finished: &AtomicUsize, want: usize) {
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while finished.load(Ordering::SeqCst) < want {
@@ -121,8 +114,6 @@ fn panicking_task_keeps_the_worker_alive_and_reaches_its_awaiter() {
 
 #[test]
 fn detached_panicking_task_is_swallowed_but_the_worker_survives() {
-    // async-task 4.7.1's `Task::detach` drops the payload, so a detached
-    // panic becomes a log line. Pinned so a change to that is deliberate.
     let dispatcher = OneWorkerDispatcher::new();
     let finished = dispatcher.finished.clone();
     let executor = BackgroundExecutor::new(Arc::new(dispatcher));

@@ -1,13 +1,3 @@
-//! The control socket's track answers (ADR 22): the one stored-row shape
-//! every track payload carries, `library.track` with its opt-in sections, and
-//! the paged `library.history`.
-//!
-//! Rows come from SQLite through [`rox_library::track_row`], not the
-//! projection, which holds only what browsing needs. Anything that reads more
-//! than one row, a tag, or a file runs on the background executor over its
-//! own connection; the UI thread only gathers what the player alone knows.
-//! Nothing here fetches: every section is what rox already has stored.
-
 use std::path::{Path, PathBuf};
 
 use gpui::App;
@@ -31,8 +21,6 @@ const HISTORY_LIMIT_MAX: usize = 500;
 const NEIGHBOURS_DEFAULT: usize = 10;
 const NEIGHBOURS_MAX: usize = 50;
 
-/// Hundredths for gains and tempo, six places for peaks: the precision the
-/// tags carry, without the f32 noise a straight widen prints.
 fn rounded(value: f32, places: i32) -> f64 {
     let scale = 10f64.powi(places);
     (f64::from(value) * scale).round() / scale
@@ -46,10 +34,6 @@ fn nonzero<T: Default + PartialEq + Copy>(n: T) -> Option<T> {
     (n != T::default()).then_some(n)
 }
 
-/// The stored row as every track payload carries it. Every key is always
-/// present: null where the row has no value, and every column null but the
-/// key's own when the track isn't in the library. The title falls back to
-/// the file name, as a player shows an untagged file.
 pub fn row_json(key: &TrackKey, row: Option<&StoredTrack>) -> Value {
     let fallback_title = || {
         key.path
@@ -68,7 +52,6 @@ pub fn row_json(key: &TrackKey, row: Option<&StoredTrack>) -> Value {
     let (bpm, bpm_source) = match row.and_then(|r| r.bpm.map(|bpm| (bpm, r.bpm_source))) {
         Some((bpm, tempo::Source::Tags)) => (Some(rounded(bpm, 2)), Some("tag")),
         Some((bpm, tempo::Source::Measured)) => (Some(rounded(bpm, 2)), Some("analyzed")),
-        // A refused row holds no tempo, so there's nothing to attribute.
         Some((_, tempo::Source::Refused)) | None => (None, None),
     };
     let radio = key.source.as_ref() == rox_library::stations::SOURCE;
@@ -100,9 +83,7 @@ pub fn row_json(key: &TrackKey, row: Option<&StoredTrack>) -> Value {
         "bitrate_kbps": row.and_then(|r| nonzero(r.bitrate_kbps)),
         "sample_rate_hz": row.and_then(|r| nonzero(r.sample_rate_hz)),
         "bit_depth": row.and_then(|r| nonzero(r.bit_depth)),
-        // Zero is unrated, not a rating.
         "rating": row.and_then(|r| nonzero(r.rating)),
-        // Zero plays is a real count, so only a missing row is null.
         "plays": row.map(|r| r.plays),
         "added": row.and_then(|r| nonzero(r.added)),
         "size": row.and_then(|r| nonzero(r.size)),
@@ -125,9 +106,6 @@ pub fn row_json(key: &TrackKey, row: Option<&StoredTrack>) -> Value {
     })
 }
 
-/// A station names the song it's playing in its stream, not its row: the
-/// song's artist and title over the row, the station's name as the album,
-/// and no length. The same rule as [`rox_services::radio::live_tags`].
 pub fn overlay_live(track: &mut Value, title: &IcyTitle) {
     let station = track["title"].take();
     track["album"] = station;
@@ -136,7 +114,6 @@ pub fn overlay_live(track: &mut Value, title: &IcyTitle) {
     track["duration_ms"] = Value::Null;
 }
 
-/// Its own connection, so a long read never holds the catalog's.
 fn open(db_path: &Path) -> Result<Connection, RpcError> {
     store::open(db_path).map_err(|e| RpcError::app(format!("the library couldn't be read: {e}")))
 }
@@ -151,7 +128,6 @@ fn unknown_key(fragment: &str) -> RpcError {
     ))
 }
 
-/// The opt-in sections of `library.track`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Include {
     Tags,
@@ -181,8 +157,6 @@ impl Include {
     }
 }
 
-/// The `include` param: absent is none, anything else must be an array of
-/// known names. Repeats collapse.
 pub fn includes(params: &Value) -> Result<Vec<Include>, String> {
     let valid = || {
         Include::ALL
@@ -218,9 +192,6 @@ pub fn includes(params: &Value) -> Result<Vec<Include>, String> {
     Ok(out)
 }
 
-/// What `library.track` needs from the UI thread before it goes to the
-/// background: the player's view of a playing station, the live model, and
-/// where things are kept.
 struct TrackAsk {
     key: TrackKey,
     fragment: String,
@@ -250,7 +221,7 @@ pub fn track(state: &AppState, request: Request, cx: &mut App) {
 
     let key = super::ipc::key_for(fragment);
     let player = state.player.read(cx);
-    // The playing station's song, so its sheet is the song's, not the stream's.
+
     let live = player
         .now_playing()
         .filter(|now| now.key == key)
@@ -276,8 +247,6 @@ pub fn track(state: &AppState, request: Request, cx: &mut App) {
         .detach();
 }
 
-/// A section that can't be answered is null, with the reason under
-/// `reasons`.
 fn answer_track(ask: &TrackAsk) -> Result<Value, RpcError> {
     let conn = open(&ask.db_path)?;
     let row =
@@ -333,14 +302,10 @@ fn field_name(field: &writer::Field) -> Option<&'static str> {
         Field::AlbumSort => "album_sort",
         Field::Lyrics => "lyrics",
         Field::Rating => "rating",
-        // Customs come through the unknown read, under their own keys.
         Field::ReplayGain(_) | Field::Tempo | Field::Custom(_) | Field::Unknown(_) => return None,
     })
 }
 
-/// Every tag in the file: the fields the editor has names for, then
-/// everything else under the key the format writes it with. ReplayGain is in
-/// the row, not here. Both reads run under the writer's panic isolation.
 fn tags_section(row: &StoredTrack) -> Result<Value, String> {
     if row.source != rox_library::cue::LOCAL {
         return Err("a remote track has no file to read".into());
@@ -371,9 +336,6 @@ fn tags_section(row: &StoredTrack) -> Result<Value, String> {
     Ok(Value::Array(tags))
 }
 
-/// The sheet the Lyrics panel would show, resolved the same way: sidecar,
-/// then the store, then the file's tag. A sheet a plugin or provider found
-/// reads from wherever it was saved.
 fn lyrics_section(subject: Option<&Subject>, dir: &Path) -> Result<Value, String> {
     let Some(subject) = subject else {
         return Err("the station hasn't named a song, so there's no sheet to look for".into());
@@ -422,8 +384,6 @@ fn lyrics_section(subject: Option<&Subject>, dir: &Path) -> Result<Value, String
     }))
 }
 
-/// Raw cosine against the live model, the number the Similar column prints;
-/// distance is one minus it, so 0 is identical.
 fn acoustic_section(
     conn: &Connection,
     row: &StoredTrack,
@@ -453,9 +413,6 @@ fn acoustic_section(
     Ok(json!({ "model": model, "embedded": true, "neighbours": neighbours }))
 }
 
-/// Stored data only: the meta tables' sort names, the biography store's
-/// cached artist sheet, the cached release facts, and the genre table. A
-/// plugin's sheet laid over the biography is flagged with `plugin_text`.
 fn enrichment_section(conn: &Connection, row: &StoredTrack) -> Value {
     let album_artist = (!row.album_artist.is_empty() && row.album_artist != row.artist)
         .then(|| artist_json(conn, &row.album_artist))
@@ -521,7 +478,7 @@ fn album_json(conn: &Connection, row: &StoredTrack) -> Option<Value> {
     }
 
     let meta = track_row::album_meta(conn, &row.album).ok().flatten();
-    // Keyed the way the metadata panel caches them, by the track's own tags.
+
     let release = release_facts::stored(&TrackQuery {
         artist: row.artist.clone(),
         title: row.title.clone(),
@@ -538,14 +495,10 @@ fn album_json(conn: &Connection, row: &StoredTrack) -> Option<Value> {
     }))
 }
 
-/// Out over the wire as `played_at:id`, so two listens inside one second
-/// still page apart.
 pub fn cursor_text(cursor: Cursor) -> String {
     format!("{}:{}", cursor.played_at(), cursor.id())
 }
 
-/// `before` takes a cursor a page handed out, or a bare unix timestamp for
-/// everything strictly earlier than that second. Absent starts at the newest.
 pub fn parse_cursor(before: Option<&Value>) -> Result<Cursor, String> {
     let bad = || "before is a next cursor from library.history or a unix timestamp".to_string();
 
@@ -595,8 +548,6 @@ pub fn history(state: &AppState, request: Request, cx: &mut App) {
         .detach();
 }
 
-/// A listen whose track is gone keeps its snapshot key and tags, with a null
-/// track.
 fn answer_history(
     db_path: &Path,
     filter: Option<&(TrackKey, String)>,
@@ -619,8 +570,6 @@ fn answer_history(
     let entries: Vec<Value> = heard
         .iter()
         .map(|h| {
-            // Track ids can be reused after a delete, so a row only answers
-            // for a listen whose snapshot path it still matches.
             let row = rows.get(&h.track_id).filter(|r| {
                 h.path.is_empty() || h.path == r.path || h.path == r.key().to_fragment()
             });
@@ -640,8 +589,6 @@ fn answer_history(
     Ok(json!({ "entries": entries, "next": next.map(cursor_text) }))
 }
 
-/// One keyed read per entry, off the UI thread. `id` stays the queue's
-/// handle, so the row goes under `track`.
 pub fn queue_list(state: &AppState, request: Request, cx: &mut App) {
     let player = state.player.read(cx);
     let queue_rev = player.queue_rev();
@@ -660,7 +607,6 @@ pub fn queue_list(state: &AppState, request: Request, cx: &mut App) {
 
     cx.background_executor()
         .spawn(async move {
-            // An unreadable library still lists the queue, just without rows.
             let conn = open(&db_path).ok();
             let entries: Vec<Value> = entries
                 .iter()
@@ -688,8 +634,6 @@ pub fn queue_list(state: &AppState, request: Request, cx: &mut App) {
         .detach();
 }
 
-/// The search hits' rows by projection id, read off the UI thread. A hit
-/// whose row went away between the scan and the read is dropped.
 pub fn search_rows(db_path: &Path, ids: &[i64]) -> Result<Vec<Value>, RpcError> {
     let conn = open(db_path)?;
     let rows = read(track_row::by_ids(&conn, ids))?;
@@ -704,7 +648,6 @@ pub fn search_rows(db_path: &Path, ids: &[i64]) -> Result<Vec<Value>, RpcError> 
 mod tests {
     use super::*;
 
-    /// Every key the shared row carries, in one place for the shape tests.
     const ROW_KEYS: &[&str] = &[
         "id",
         "path",
@@ -989,8 +932,6 @@ mod tests {
         assert!(tags_section(&cue).unwrap_err().contains("cue"));
     }
 
-    /// A library file on disk with two tracks and some listens, for the
-    /// answers that open their own connection.
     fn fixture(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("rox-ipc-track-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1056,7 +997,7 @@ mod tests {
     fn a_reused_track_id_doesnt_answer_for_an_older_listen() {
         let db = fixture("history-reused-id");
         let conn = store::open(&db).unwrap();
-        // A listen of a file since deleted, whose id a newer row took over.
+
         conn.execute(
             "INSERT INTO listens (track_id, played_at, title, artist, album, genre, path)
              VALUES (2, 500, 'Old', 'A', 'Al', 'rock', '/m/deleted.flac')",
@@ -1099,7 +1040,7 @@ mod tests {
         assert_eq!(answer["track"]["plays"], json!(3));
         assert_eq!(answer["stats"], json!({ "plays": 3, "last_played": 400 }));
         assert_eq!(answer["acoustic"]["embedded"], json!(false));
-        // No sheet and no file on disk: both null, each with its reason.
+
         assert!(answer["lyrics"].is_null() && answer["reasons"]["lyrics"].is_string());
         assert!(answer["tags"].is_null() && answer["reasons"]["tags"].is_string());
         assert!(

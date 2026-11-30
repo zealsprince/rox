@@ -1,36 +1,24 @@
-//! The folder hierarchy behind the tree panel, rebuilt from the projection's
-//! interned folder strings.
-
 use std::collections::{BTreeMap, HashMap};
 use std::path::MAIN_SEPARATOR;
 
 use crate::sort::natural_cmp;
 
-/// `path` is the exact interned folder string the subtree pick matches by
-/// prefix.
 pub struct Node {
     pub label: String,
     pub path: String,
-    /// Every song in the subtree, unaffected by the query.
     pub total: u32,
-    /// How many pass the active query; zero dims or hides the subtree.
     pub matched: u32,
     pub children: Vec<Node>,
 }
 
-/// Thread the folder strings into a trie and collapse the shared prefix above
-/// the first branch or track-holding folder, so the tree starts where the
-/// library does. Top nodes whose names clash fall back to full paths.
 pub fn build_roots(folders: &[String]) -> Vec<Node> {
     #[derive(Default)]
     struct Trie {
         children: BTreeMap<String, Trie>,
         path: String,
-        /// A folder holding tracks itself, not just an ancestor of one.
         has_tracks: bool,
     }
 
-    // Bare filenames intern to the empty string.
     let mut root = Trie::default();
     for path in folders.iter().filter(|s| !s.is_empty()) {
         let mut node = &mut root;
@@ -55,8 +43,7 @@ pub fn build_roots(folders: &[String]) -> Vec<Node> {
             .next()
             .unwrap_or(trie.path.as_str())
             .to_string();
-        // Lowercase key built once per node for natural_cmp; the raw label breaks
-        // ties so case-only differences keep a stable order.
+
         let mut keyed: Vec<(String, Node)> = trie
             .children
             .into_values()
@@ -80,7 +67,6 @@ pub fn build_roots(folders: &[String]) -> Vec<Node> {
         .children
         .into_values()
         .map(|mut trie| {
-            // Collapse lone, trackless ancestors: /mnt/Zeal/Music tops out at Music.
             while !trie.has_tracks && trie.children.len() == 1 {
                 trie = trie.children.into_values().next().unwrap();
             }
@@ -108,7 +94,6 @@ pub fn build_roots(folders: &[String]) -> Vec<Node> {
     tops
 }
 
-/// Descends only the branch prefixing the target, so O(depth).
 pub fn node_at<'a>(nodes: &'a [Node], path: &str) -> Option<&'a Node> {
     for node in nodes {
         if node.path == path {

@@ -1,7 +1,3 @@
-//! The panels that stay in the binary because they call into it: the custom
-//! controls through [`crate::keymap`], the rest through
-//! [`crate::workspace::Workspace`].
-
 pub mod canvas;
 pub mod controls;
 pub mod drawer;

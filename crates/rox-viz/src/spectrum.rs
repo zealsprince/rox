@@ -1,43 +1,26 @@
-//! The spectrum a renderer can be granted (ADR 37): two rows of normalised
-//! magnitudes worked out from the hub's own FFT, for the spectrum mapping
-//! rox writes. One row is log-spaced across 20 Hz to 20 kHz, the shape bars
-//! and particles want. The other is linear, laid out the way ShaderToy-style
-//! audio shaders read theirs: 512 bins of 44,100 / 2048 Hz each from 0 Hz.
-//!
-//! Magnitudes only, never samples and never phase. A full-rate waveform is
-//! the audio itself, and a renderer could record what the user plays. Rows
-//! with no phase can't give the recording back. Values sit in the hub's dB window ([`FLOOR_DB`] to [`MAX_DB`]), so
-//! they line up with what the pool's bands read before their Response.
+//! Magnitudes only, never samples or phase: a waveform is the audio itself, and a renderer could record it.
+//! Values sit in the hub's dB window, so they line up with what the pool's bands read.
 
 use crate::analysis::band_bins;
 use crate::signal::{FLOOR_DB, MAX_DB};
 
-/// Bins in the log row.
 pub const LOG_BINS: usize = 128;
-/// The log row's lowest edge and highest edge, in Hz.
+
 pub const LOG_LOW_HZ: f32 = 20.0;
 pub const LOG_HIGH_HZ: f32 = 20_000.0;
 
-/// Bins in the linear row.
 pub const LINEAR_BINS: usize = 512;
-/// The linear row's spacing in Hz: bin `j` is the magnitude at
-/// `j * LINEAR_BIN_HZ`, the bins a 2048-point FFT gives at 44.1 kHz,
-/// whatever rate the audio is at.
+/// The bins a 2048-point FFT gives at 44.1 kHz, whatever rate the audio is at, as ShaderToy-style shaders read them.
 pub const LINEAR_BIN_HZ: f32 = 44_100.0 / 2048.0;
 
-/// Log bin `i`'s lower edge in Hz, for `i` from 0 to [`LOG_BINS`]: bin `i`
-/// runs from `log_edge(i)` to `log_edge(i + 1)`.
 pub fn log_edge(i: usize) -> f32 {
     LOG_LOW_HZ * libm::powf(LOG_HIGH_HZ / LOG_LOW_HZ, i as f32 / LOG_BINS as f32)
 }
 
-/// Log bin `i`'s centre in Hz, the geometric middle of its edges.
 pub fn log_centre(i: usize) -> f32 {
     LOG_LOW_HZ * libm::powf(LOG_HIGH_HZ / LOG_LOW_HZ, (i as f32 + 0.5) / LOG_BINS as f32)
 }
 
-/// A magnitude in the hub's dB window, 0 at [`FLOOR_DB`] and below, 1 at
-/// [`MAX_DB`] and above: the same mapping a pool band reads.
 pub fn normalise(magnitude: f32) -> f32 {
     db_to_unit(db(magnitude))
 }
@@ -50,30 +33,20 @@ fn db_to_unit(db: f32) -> f32 {
     ((db - FLOOR_DB) / (MAX_DB - FLOOR_DB)).clamp(0.0, 1.0)
 }
 
-/// How one log bin reads the FFT.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum LogPlan {
-    /// The loudest of the FFT bins whose centres fall inside it, the
-    /// peak a pool band reads.
     Peak { lo: usize, hi: usize },
-    /// Narrower than an FFT bin: a parabola in dB through FFT bins `k - 1`,
-    /// `k` and `k + 1`, read `x` bins from `k`.
     Between { k: usize, x: f32 },
-    /// Above the audio's Nyquist frequency.
     Silent,
 }
 
-/// How one linear bin reads the FFT: between bins `k` and `k + 1`, `t` of
-/// the way.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct LinearPlan {
     k: usize,
     t: f32,
 }
 
-/// The two rows, and the plan that maps an FFT onto them. The plan is
-/// worked out again only when the audio's rate or the FFT's size changes,
-/// so filling the rows allocates nothing.
+/// Worked out again only when the rate or FFT size changes, so filling the rows allocates nothing.
 pub struct Rows {
     log: [f32; LOG_BINS],
     linear: [f32; LINEAR_BINS],
@@ -103,8 +76,6 @@ impl Rows {
         &self.linear
     }
 
-    /// Both rows from `mags`, the lower half-spectrum of an FFT of the
-    /// audio at `sample_rate`, as [`crate::AudioFeed::magnitudes`] gives it.
     pub fn fill(&mut self, mags: &[f32], sample_rate: u32) {
         let half = mags.len();
         if half < 2 || sample_rate == 0 {
@@ -136,7 +107,6 @@ impl Rows {
         }
     }
 
-    /// Both rows to 0, for silence.
     pub fn clear(&mut self) {
         self.log = [0.0; LOG_BINS];
         self.linear = [0.0; LINEAR_BINS];
@@ -149,9 +119,6 @@ impl Rows {
         for (i, plan) in self.log_plan.iter_mut().enumerate() {
             let (f0, f1) = (log_edge(i), log_edge(i + 1));
 
-            // A bin at least as wide as an FFT bin holds the centre of one or
-            // more, and takes the loudest. One narrower would read the same
-            // FFT bin as its neighbours and step every 23 Hz.
             *plan = if f0 >= nyquist {
                 LogPlan::Silent
             } else if f1 - f0 >= bin_hz {
@@ -206,7 +173,6 @@ mod tests {
             .0
     }
 
-    /// The log bin a frequency falls in, by the documented formula.
     fn log_bin_of(hz: f32) -> usize {
         let at = (hz / LOG_LOW_HZ).ln() / (LOG_HIGH_HZ / LOG_LOW_HZ).ln() * LOG_BINS as f32;
         at.floor() as usize
@@ -229,7 +195,7 @@ mod tests {
         for rate in [44_100, 48_000] {
             for hz in [60.0, 100.0, 250.0, 1000.0, 3150.0, 10_000.0, 16_000.0] {
                 let mut rows = Rows::default();
-                // -30 dB, inside the window, so the peak isn't clipped flat.
+
                 rows.fill(&spectrum_of(&tone(hz, rate, 0.03)), rate);
 
                 let want = log_bin_of(hz) as i64;
@@ -239,7 +205,6 @@ mod tests {
                     "{hz} Hz at {rate}: bin {got}, the formula says {want}"
                 );
 
-                // The linear row's own bin for it, where the row reaches.
                 if hz < LINEAR_BIN_HZ * LINEAR_BINS as f32 {
                     let want = (hz / LINEAR_BIN_HZ).round() as i64;
                     let got = loudest(rows.linear()) as i64;
@@ -251,12 +216,10 @@ mod tests {
 
     #[test]
     fn a_tone_reads_what_the_pool_reads() {
-        // A full-scale sine is 0 dB, past the window's top.
         let mut rows = Rows::default();
         rows.fill(&spectrum_of(&tone(1000.0, 48_000, 1.0)), 48_000);
         assert_eq!(rows.log()[log_bin_of(1000.0)], 1.0);
 
-        // -39 dB is the middle of the -66 to -12 window.
         let quiet = 10f32.powf(-39.0 / 20.0);
         rows.fill(&spectrum_of(&tone(1000.0, 48_000, quiet)), 48_000);
         let read = rows.log()[log_bin_of(1000.0)];
@@ -265,7 +228,6 @@ mod tests {
 
     #[test]
     fn a_flat_spectrum_is_a_flat_row() {
-        // -39 dB in every FFT bin.
         let mags = vec![10f32.powf(-39.0 / 20.0); FFT / 2];
 
         for rate in [44_100, 48_000] {
@@ -283,7 +245,6 @@ mod tests {
 
     #[test]
     fn white_noise_is_flat_within_what_a_peak_reads() {
-        // A fixed LCG, so the test never flakes.
         let mut state = 0x2545_f491_u32;
         let noise: Vec<f32> = (0..FFT)
             .map(|_| {
@@ -295,10 +256,6 @@ mod tests {
         let mut rows = Rows::default();
         rows.fill(&spectrum_of(&noise), 48_000);
 
-        // No slope across the row: the top third reads no lower than the
-        // bottom third. A wide bin's peak of many noisy FFT bins sits higher
-        // than one bin's value, so the top can read higher, by a bounded
-        // amount.
         let third = LOG_BINS / 3;
         let mean = |row: &[f32]| row.iter().sum::<f32>() / row.len() as f32;
         let (low, high) = (mean(&rows.log()[..third]), mean(&rows.log()[2 * third..]));
@@ -309,9 +266,6 @@ mod tests {
         );
     }
 
-    /// Noise from a fixed LCG, so the tests never flake: white, or pink
-    /// through Paul Kellet's refined filter, which holds -3 dB an octave to
-    /// within 0.05 dB above about 10 Hz.
     fn noise(samples: usize, pink: bool) -> Vec<f32> {
         let mut state = 0x9e37_79b9_u32;
         let mut b = [0.0f32; 7];
@@ -333,15 +287,11 @@ mod tests {
                 let pink = b.iter().sum::<f32>() + white * 0.5362;
                 b[6] = white * 0.115_926;
 
-                // Keeps the whole row inside the window, about 0.57 at the
-                // bottom and 0.16 at the top.
                 pink * 0.02
             })
             .collect()
     }
 
-    /// The log row and the FFT's power, each averaged over `windows`
-    /// back-to-back windows of noise at `rate`.
     fn averaged(pink: bool, rate: u32, windows: usize) -> (Vec<f32>, Vec<f64>) {
         let samples = noise(FFT * (windows + 1), pink);
         let mut analyzer = Analyzer::new(FFT);
@@ -349,7 +299,6 @@ mod tests {
         let mut log = vec![0.0f32; LOG_BINS];
         let mut power = vec![0.0f64; FFT / 2];
 
-        // The first window lets the filter settle.
         for window in samples.as_chunks::<FFT>().0.iter().skip(1) {
             let mags = analyzer.magnitudes(window);
             for (p, &m) in power.iter_mut().zip(mags) {
@@ -367,7 +316,6 @@ mod tests {
         (log, power)
     }
 
-    /// The least-squares slope of `row` per octave over the log bins `bins`.
     fn slope_per_octave(row: &[f32], bins: std::ops::Range<usize>) -> f32 {
         let points: Vec<(f32, f32)> = bins.map(|i| (log_centre(i).log2(), row[i])).collect();
         let n = points.len() as f32;
@@ -381,8 +329,6 @@ mod tests {
         sxy / sxx
     }
 
-    /// The first log bin at least an FFT bin wide: below it the row
-    /// interpolates one FFT bin, from it up it takes a peak over several.
     fn crossover(rate: u32) -> usize {
         let bin_hz = rate as f32 / FFT as f32;
         (0..LOG_BINS)
@@ -394,11 +340,9 @@ mod tests {
         values.iter().sum::<f32>() / values.len() as f32
     }
 
-    /// The guide's numbers for pink noise, measured. Under 40 Hz the window
-    /// holds less than two cycles, so the fits start there.
+    /// The guide's numbers for pink noise. Under 40 Hz the window holds less than two cycles, so the fits start there.
     #[test]
     fn pink_noise_falls_3_db_an_octave_below_the_crossover_and_half_that_above() {
-        // 3 dB in the 54 dB window.
         const THREE_DB: f32 = 3.0 / 54.0;
 
         assert_eq!((crossover(44_100), crossover(48_000)), (55, 57));
@@ -409,7 +353,6 @@ mod tests {
             let cross = crossover(rate);
             let start = log_bin_of(40.0);
 
-            // The input is pink: every octave from 62.5 Hz holds the same power.
             let bin_hz = rate as f32 / FFT as f32;
             let octaves: Vec<f64> = (0..8)
                 .map(|n| {
@@ -426,21 +369,15 @@ mod tests {
                 .fold((f64::MAX, f64::MIN), |(lo, hi), &e| (lo.min(e), hi.max(e)));
             assert!(loud - quiet < 1.0, "{rate}: octaves {octaves:?}");
 
-            // One FFT bin's level, interpolated, falls as pink noise's power
-            // per bin does.
             let below = slope_per_octave(&log, start..cross);
             assert!((below + THREE_DB).abs() < 0.005, "{rate}: {below} below");
 
-            // A peak over more FFT bins as the log bins widen makes up about
-            // half of it.
             let above = slope_per_octave(&log, cross..LOG_BINS);
             assert!(
                 (above + THREE_DB / 2.0).abs() < 0.005,
                 "{rate}: {above} above"
             );
 
-            // The two slopes, measured from the crossover's edge, flatten it
-            // to within about 1.6 dB.
             let at = log_edge(cross);
             let flattened: Vec<f32> = (start..LOG_BINS)
                 .map(|i| {
@@ -456,7 +393,6 @@ mod tests {
                 );
             }
 
-            // One 3 dB slope across the whole row tips it up instead.
             let tipped: Vec<f32> = (start..LOG_BINS)
                 .map(|i| log[i] + THREE_DB * (log_centre(i) / 1000.0).log2())
                 .collect();
@@ -471,12 +407,10 @@ mod tests {
         for rate in [44_100, 48_000] {
             let (log, _) = averaged(false, rate, 500);
 
-            // Flat while a log bin reads one FFT bin.
             let cross = crossover(rate);
             let below = slope_per_octave(&log, log_bin_of(40.0)..cross);
             assert!(below.abs() < 0.005, "{rate}: {below}");
 
-            // The top third reads about 7 dB over the bottom third.
             let third = LOG_BINS / 3;
             let rise = (mean(&log[2 * third..]) - mean(&log[..third])) * 54.0;
             assert!((6.0..8.0).contains(&rise), "{rate}: {rise} dB");
@@ -508,7 +442,6 @@ mod tests {
 
     #[test]
     fn nothing_past_nyquist_reads() {
-        // At 32 kHz the audio stops at 16 kHz.
         let mags = vec![1.0; FFT / 2];
         let mut rows = Rows::default();
         rows.fill(&mags, 32_000);
@@ -517,9 +450,6 @@ mod tests {
         assert!(rows.log()[..last].iter().all(|&v| v == 1.0));
         assert!(rows.log()[last + 1..].iter().all(|&v| v == 0.0));
 
-        // A 22.05 kHz file on a device opened at its rate: bin 116 straddles
-        // 11,025 Hz and reads what's under it, and the linear row, which
-        // stops at 11,003.5 Hz, reads all of its bins.
         rows.fill(&mags, 22_050);
         assert_eq!(log_bin_of(11_025.0), 116);
         assert!(rows.log()[..117].iter().all(|&v| v == 1.0));

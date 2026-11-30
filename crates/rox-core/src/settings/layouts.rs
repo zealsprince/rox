@@ -1,7 +1,3 @@
-//! Named dock layouts saved into the live look. The mini-player button
-//! toggles between the two picked as primary and mini. Presets belong to
-//! their workspace, so they live in `workspace.json` and travel in a bundle.
-
 use serde_json::Value;
 
 use crate::settings::{LayoutSize, Settings};
@@ -80,7 +76,7 @@ mod tests {
         let hit = resolve(&s, "Compact").expect("Compact resolves");
         assert_eq!(hit.dump, serde_json::json!({ "dock": "compact" }));
         assert_eq!(hit.size.map(|z| z.height), Some(600.0));
-        // A preset with no stored size resolves with None, not a default.
+
         assert!(resolve(&s, "Wide").unwrap().size.is_none());
         assert!(resolve(&s, "Nope").is_none());
     }

@@ -1,18 +1,3 @@
-//! Eased case changes (ADR 33). When the state an item follows moves to
-//! another case, the item eases from the look it had to the new one over
-//! [`EASE`], or its own `ease` in milliseconds, where 0 keeps the cut. An
-//! item following the theme with no `ease` of its own takes the look's theme
-//! ease, the length the palette fades over.
-//! Opacity blends, a text color blends, and two images crossfade, each drawn
-//! with its own fit and nine-slice cut. A case that hides its item fades it
-//! out and lets go of the pointer as the fade starts; one that shows it takes
-//! the pointer at once and fades it in.
-//!
-//! A theme switch moves every themed item in the same render, so their fades
-//! share one start and one burst of frames. Frames are asked for only while
-//! a fade runs. Design mode, Reduce Motion, and a shader item, whose quad
-//! takes no opacity, all cut as before.
-
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -21,19 +6,12 @@ use rox_design::palette;
 
 use crate::canvas::states::Applied;
 
-/// How long a case change takes when the item doesn't say. A little longer
-/// than a hover, since nothing under the pointer is waiting on it.
 pub(crate) const EASE: Duration = Duration::from_millis(180);
 
-/// The longest an item's own `ease` runs, whatever a file says.
 pub(crate) const MAX_EASE_MS: u32 = 5000;
 
-/// The state a theme switch moves.
 const THEME: &str = "app.theme";
 
-/// How long `item`'s case changes take. Zero cuts. An item following the
-/// theme takes the look's theme ease when it doesn't say, so it lands with
-/// the panels and the role-coloured text, which ease with the palette.
 pub(crate) fn length(item: &CanvasItem, still: bool) -> Duration {
     if still || matches!(item.content, Content::Shader { .. }) {
         return Duration::ZERO;
@@ -46,12 +24,6 @@ pub(crate) fn length(item: &CanvasItem, still: bool) -> Duration {
     }
 }
 
-/// Weighted names: the images an item draws this frame, or the colors its
-/// text blends. None names the item's own. Rarely more than two.
-///
-/// Each part's weight is its share of a true mix, the shares summing to one.
-/// A color blends by them; a picture's draw opacities are worked out from
-/// them ([`mix_draws`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Mix<'a> {
     parts: [(Option<&'a str>, f32); 4],
@@ -66,7 +38,6 @@ impl<'a> Mix<'a> {
         }
     }
 
-    /// A mix a fade held on to. Past four parts the rest go.
     fn of(held: &'a [(Option<String>, f32)]) -> Mix<'a> {
         let mut mix = Mix::one(None);
         for (ix, (name, share)) in held.iter().take(mix.parts.len()).enumerate() {
@@ -80,14 +51,11 @@ impl<'a> Mix<'a> {
         &self.parts[..self.len]
     }
 
-    /// The name drawn on top, the one a settled ease lands on.
     #[cfg(test)]
     pub(crate) fn top(&self) -> Option<&'a str> {
         self.parts[self.len - 1].0
     }
 
-    /// Moves toward `name` at `weight`, 0 to 1: the parts already there
-    /// keep `1 - weight` of their shares and the new one takes `weight`.
     pub(crate) fn blend(&mut self, name: Option<&'a str>, weight: f32) {
         if weight <= 0. || (self.len == 1 && self.parts[0].0 == name) {
             return;
@@ -102,7 +70,6 @@ impl<'a> Mix<'a> {
             part.1 *= 1. - weight;
         }
 
-        // Full, the faintest part goes to make room.
         if self.len == self.parts.len() {
             let faintest = (0..self.len)
                 .min_by(|a, b| self.parts[*a].1.total_cmp(&self.parts[*b].1))
@@ -116,18 +83,12 @@ impl<'a> Mix<'a> {
     }
 }
 
-/// Cells a side in a picture's [`Coverage`].
 const COVER_CELLS: usize = 32;
 
-/// A picture's mean alpha over a coarse grid laid across its own extent,
-/// gathered once as it decodes. Two pictures of one item fill one box, so
-/// the grids laid cell on cell say how much of one the other covers.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Coverage(Box<[f32]>);
 
 impl Coverage {
-    /// From four-byte pixels, alpha last, row by row. A picture smaller
-    /// than the grid spreads each pixel over the cells it spans.
     pub(crate) fn of(width: usize, height: usize, pixels: &[u8]) -> Coverage {
         if width == 0 || height == 0 || pixels.len() < width * height * 4 {
             return Coverage(vec![0.; COVER_CELLS * COVER_CELLS].into());
@@ -155,9 +116,6 @@ impl Coverage {
         Coverage(cells.into())
     }
 
-    /// How opaque `over` is, on average, where this picture shows: 1 where
-    /// it covers this one whole, 0 where they share nothing. 1 for a picture
-    /// with nothing in it, whose draw doesn't matter.
     fn under(&self, over: &Coverage) -> f32 {
         let (mut shared, mut mine) = (0., 0.);
         for (a, b) in self.0.iter().zip(over.0.iter()) {
@@ -169,26 +127,9 @@ impl Coverage {
     }
 }
 
-/// The opacity each picture of `mix` draws at, back to front, given each
-/// one's coverage (None for one not decoded yet).
-///
-/// With the upper picture drawn at its share `t`, the lower one comes out as
-/// its share `1 - t` of the true mix where it's drawn at `(1 - t) / (1 - t * b)`,
-/// `b` the upper picture's alpha at that pixel. Two opaque pictures of one
-/// shape have `b` 1, so the lower one draws whole under the upper at `t`,
-/// which is the exact mix over the whole ease. Where they share nothing `b`
-/// is 0 and each draws at its share, also exact. One opacity per draw can't
-/// follow `b` pixel by pixel, so the upper picture's alpha averaged over the
-/// lower one's coverage ([`Coverage::under`]) stands in: exact for a pair of
-/// one shape, a full-frame picture over anything, glass of an even alpha or
-/// pictures that share nothing, and close between. Neither dips at the middle
-/// nor holds a picture whole until it cuts at the end, the way drawing the
-/// outgoing one whole under every pair would where their shapes differ.
 pub(crate) fn mix_draws(mix: &Mix, covers: &[Option<&Coverage>]) -> Vec<f32> {
     let parts = mix.parts();
 
-    // Unknown coverage stands in as whole: an upper picture still decoding
-    // draws nothing, so the one under it draws whole.
     let under = |lower: usize, upper: usize| match (
         covers.get(lower).copied().flatten(),
         covers.get(upper).copied().flatten(),
@@ -197,15 +138,12 @@ pub(crate) fn mix_draws(mix: &Mix, covers: &[Option<&Coverage>]) -> Vec<f32> {
         _ => 1.,
     };
 
-    // From the top down, each part drawn so that what reaches the screen of
-    // it, under the parts above, is its share.
     let mut draws = vec![0.; parts.len()];
     for ix in (0..parts.len()).rev() {
         let through: f32 = (ix + 1..parts.len())
             .map(|above| 1. - draws[above] * under(ix, above))
             .product();
 
-        // Under an opaque part drawn whole nothing shows, so nothing draws.
         draws[ix] = if through > 0. {
             (parts[ix].1 / through).min(1.)
         } else {
@@ -216,7 +154,6 @@ pub(crate) fn mix_draws(mix: &Mix, covers: &[Option<&Coverage>]) -> Vec<f32> {
     draws
 }
 
-/// A case's look as a fade holds it.
 #[derive(Clone, Debug, PartialEq)]
 struct Pose {
     visible: bool,
@@ -235,7 +172,6 @@ impl Pose {
         }
     }
 
-    /// Compared without building a pose, since every item asks every render.
     fn is(&self, applied: &Applied) -> bool {
         self.visible == applied.visible
             && self.opacity == applied.opacity
@@ -243,13 +179,11 @@ impl Pose {
             && self.color.as_deref() == applied.color
     }
 
-    /// How much of the item shows: its opacity, or none while hidden.
     fn weight(&self) -> f32 {
         if self.visible { self.opacity } else { 0. }
     }
 }
 
-/// A mix's parts, owned, for a fade to carry on from.
 type Held = Vec<(Option<String>, f32)>;
 
 fn held(mix: &Mix) -> Held {
@@ -261,12 +195,8 @@ fn held(mix: &Mix) -> Held {
 
 struct Fade {
     to: Pose,
-    /// The images and the colors it showed when the change came: a mix of
-    /// its own when the change landed mid-fade, so it eases on from there.
     from_pictures: Held,
     from_colors: Held,
-    /// The opacity it showed when the change came, which a change that
-    /// lands mid-fade eases on from.
     from_weight: f32,
     at: Option<Instant>,
     length: Duration,
@@ -274,7 +204,6 @@ struct Fade {
 }
 
 impl Fade {
-    /// 0 to 1 along the fade, smoothstepped. 1 once it has landed.
     fn progress(&self, now: Instant) -> f32 {
         let Some(at) = self.at else {
             return 1.;
@@ -288,7 +217,6 @@ impl Fade {
         t * t * (3. - 2. * t)
     }
 
-    /// The images and the colors it draws at `t` along.
     fn mixes(&self, t: f32) -> (Mix<'_>, Mix<'_>) {
         let mut pictures = Mix::of(&self.from_pictures);
         pictures.blend(self.to.asset.as_deref(), t);
@@ -298,22 +226,16 @@ impl Fade {
     }
 }
 
-/// What a case does to an item this frame, eased.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Faded<'a> {
-    /// Multiplies the item's opacity: the case's, and none once hidden.
     pub opacity: f32,
-    /// Whether anything of it draws, which a hidden case keeps true until
-    /// its fade is done.
     pub shown: bool,
-    /// Whether it takes the pointer: only while its case shows it.
     pub pointer: bool,
     pub pictures: Mix<'a>,
     pub colors: Mix<'a>,
 }
 
 impl<'a> Faded<'a> {
-    /// The case as it is, with no ease.
     #[cfg(test)]
     pub(crate) fn at_once(applied: &Applied<'a>) -> Faded<'a> {
         Faded {
@@ -326,16 +248,12 @@ impl<'a> Faded<'a> {
     }
 }
 
-/// Every item's last case and any fade still running, for one canvas.
 #[derive(Default)]
 pub(crate) struct Fades {
     items: HashMap<String, Fade>,
 }
 
 impl Fades {
-    /// Item `id`'s case this frame, eased from the one it last showed over
-    /// `length`. The first sight of an item cuts, so a canvas opens on its
-    /// cases as they are.
     pub(crate) fn step(
         &mut self,
         id: &str,
@@ -343,8 +261,6 @@ impl Fades {
         length: Duration,
         now: Instant,
     ) -> Faded<'_> {
-        // Looked up before it's keyed, so a render allocates only for an
-        // item it hasn't seen.
         if !self.items.contains_key(id) {
             let fade = Fade {
                 to: Pose::of(applied),
@@ -364,8 +280,6 @@ impl Fades {
             let t = fade.progress(now);
             let showing = fade.from_weight + (fade.to.weight() - fade.from_weight) * t;
 
-            // A change mid-fade eases on from the mix and the opacity it
-            // had reached, so nothing steps.
             let (pictures, colors) = fade.mixes(t);
             let (pictures, colors) = (held(&pictures), held(&colors));
             fade.from_pictures = pictures;
@@ -395,8 +309,6 @@ impl Fades {
         }
     }
 
-    /// After a render has placed every item: drops what it didn't see, and
-    /// answers whether a fade still runs, which is when to ask for a frame.
     pub(crate) fn settle(&mut self) -> bool {
         self.items.retain(|_, fade| std::mem::take(&mut fade.seen));
         self.items.values().any(|fade| fade.at.is_some())
@@ -473,7 +385,6 @@ mod tests {
         assert!(!gone.shown && !gone.pointer);
         assert_eq!(gone.opacity, 0.);
 
-        // Shown again, it takes the pointer before it has faded in.
         let back = fades.step("a", &case(true, 1., None), EASE, start + EASE * 3);
         assert!(back.shown && back.pointer);
         assert_eq!(back.opacity, 0.);
@@ -513,8 +424,6 @@ mod tests {
         fades.step("a", &case(true, 1., Some("day")), EASE, start);
         fades.step("a", &case(true, 1., Some("night")), EASE, start);
 
-        // Past the middle, turned back: the mix it showed is where the
-        // new fade starts, not either picture whole.
         let late = start + EASE * 3 / 4;
         let night = case(true, 1., Some("night"));
         let stood = held(&fades.step("a", &night, EASE, late).pictures);
@@ -523,7 +432,6 @@ mod tests {
         assert_eq!(stood, turned);
         assert_eq!(turned.len(), 2);
 
-        // Midway back, three parts sum to one, and it lands on day alone.
         let back = fades.step("a", &day, EASE, late + EASE / 2).pictures;
         let sum: f32 = back.parts().iter().map(|(_, share)| share).sum();
         assert!((sum - 1.).abs() < 1e-6, "{back:?}");
@@ -602,7 +510,6 @@ mod tests {
         assert_eq!(length(&item, false), EASE);
     }
 
-    /// A 32 square picture, `alpha` at each cell.
     fn cover(alpha: impl Fn(usize, usize) -> u8) -> Coverage {
         let side = COVER_CELLS;
         let pixels: Vec<u8> = (0..side * side)
@@ -611,9 +518,6 @@ mod tests {
         Coverage::of(side, side, &pixels)
     }
 
-    /// One pixel of pictures drawn back to front over `backdrop`, each as
-    /// (color, alpha) at its draw opacity, against the true mix of the same
-    /// pictures by their shares, each composited alone.
     fn composite(layers: &[(f32, f32)], draws: &[f32], shares: &[f32], backdrop: f32) -> [f32; 2] {
         let drawn = layers
             .iter()
@@ -635,7 +539,6 @@ mod tests {
 
     #[test]
     fn two_opaque_pictures_of_one_shape_mix_exactly_the_whole_way() {
-        // A gel button's day and night: one disc, clear round it.
         let disc = |x: usize, y: usize| {
             let off = (x as f32 - 15.5).hypot(y as f32 - 15.5);
             if off < 12. { 255 } else { 0 }
@@ -656,7 +559,6 @@ mod tests {
             let [drawn, truth] = composite(&[(0.9, 1.), (0.1, 1.)], &draws, &shares, 0.5);
             assert!((drawn - truth).abs() < 1e-5, "{t}: {drawn} against {truth}");
 
-            // A full-frame picture coming in covers whatever was there.
             let draws = mix_draws(&pictures, &[Some(&day), Some(&sky)]);
             assert!((draws[0] - 1.).abs() < 1e-5, "{t}: {draws:?}");
         }
@@ -673,8 +575,6 @@ mod tests {
             let draws = mix_draws(&pictures, &[Some(&left), Some(&right)]);
             assert!((draws[0] - (1. - t)).abs() < 1e-5, "{t}: {draws:?}");
 
-            // Where only the outgoing one lies it fades on the true mix,
-            // with no hold to cut at the end.
             let shares = shares(&pictures);
             let [drawn, truth] = composite(&[(0.9, 1.), (0.1, 0.)], &draws, &shares, 0.5);
             assert!((drawn - truth).abs() < 1e-5, "{t}: {drawn} against {truth}");
@@ -683,7 +583,6 @@ mod tests {
 
     #[test]
     fn a_partial_overlap_neither_cuts_nor_dips_far() {
-        // The outgoing picture's left half is under the incoming one.
         let wide = cover(|_, _| 255);
         let half = cover(|x, _| if x < 16 { 255 } else { 0 });
 
@@ -698,12 +597,9 @@ mod tests {
                 break;
             }
 
-            // The outgoing draw only ever falls, and it's already small at
-            // the end, so it never holds whole and cuts.
             assert!(draws[0] <= last + 1e-6, "{t}: {draws:?}");
             last = draws[0];
 
-            // Where both lie, the density stays within a fifth of whole.
             let shared = draws[1] + (1. - draws[1]) * draws[0];
             assert!(shared > 0.8, "{t}: {shared}");
         }
@@ -718,7 +614,6 @@ mod tests {
             let mut pictures = Mix::one(Some("day"));
             pictures.blend(Some("night"), t);
 
-            // Two panes of one alpha mix to that alpha all the way through.
             let draws = mix_draws(&pictures, &[Some(&glass), Some(&glass)]);
             let shares = shares(&pictures);
             let [drawn, truth] = composite(&[(1., alpha), (1., alpha)], &draws, &shares, 0.);
@@ -742,8 +637,6 @@ mod tests {
         let [drawn, truth] = composite(&[(1., alpha); 3], &draws, &shares, 0.);
         assert!((drawn - truth).abs() < 1e-5, "{drawn} against {truth}");
 
-        // A settled picture draws whole, and one still decoding counts as
-        // covering, so the picture under it holds.
         assert_eq!(mix_draws(&Mix::one(Some("a")), &[Some(&glass)]), [1.]);
         let mut pending = Mix::one(Some("a"));
         pending.blend(Some("b"), 0.5);

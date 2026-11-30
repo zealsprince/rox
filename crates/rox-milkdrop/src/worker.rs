@@ -1,13 +1,5 @@
-//! The render thread: everything that touches OpenGL or libprojectM.
-//!
-//! One thread owns the GL context for its whole life. A context is current on
-//! exactly one thread and projectM keeps state in it, so nothing else ever
-//! gets in: the panel talks through a channel and reads what's published, and
-//! no code outside this file holds a projectM handle.
-//!
-//! projectM's preset callbacks fire from inside its render call. They only
-//! record; the load happens back in the loop, a frame later, rather than
-//! reentering state the render call is walking.
+//! A GL context is current on one thread and projectM keeps state in it, so no code outside this file holds a projectM handle.
+//! projectM's preset callbacks fire inside its render call; they only record, and the load happens back in the loop.
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::PathBuf;
@@ -24,46 +16,26 @@ use crate::library::Shuffle;
 use crate::notes::{Ledger, NoteKind};
 use crate::{Command, EngineOptions, Event, Frame, PresetLibrary, Rotation, Shared, Status};
 
-/// The floor stops a mid-drag sliver producing a degenerate FBO; the ceiling
-/// is where a readback stops being affordable.
 const MIN_SIZE: u32 = 128;
 const MAX_SIZE: u32 = 4096;
 
-/// Matching `MilkdropConfig`, until the panel sends its real values.
 const DEFAULT_PRESET_DURATION: f64 = 30.0;
 const DEFAULT_BEAT_SENSITIVITY: f32 = 1.0;
 
-/// Thirty refused maps in a row (half a second) is a driver that never will;
-/// without a limit the panel sits black with a warning per frame.
 const MAP_MISS_LIMIT: u32 = 30;
 
-/// Refused loads in a row before the timed switch is left waiting. Past it
-/// a rotation of nothing but broken presets goes quiet instead of failing a
-/// load, and logging it, every frame.
 const REFUSED_RUN_LIMIT: u32 = 16;
 
-/// Picks one advance makes before giving up, so Next or the first preset at
-/// startup landing on a broken file is still a preset on screen.
 const ADVANCE_TRIES: u32 = 4;
 
-/// Added to projectM's soft cut time before a frame's log lines count for
-/// the incoming preset alone. The blend ends on projectM's clock, read a
-/// frame before the load. Half a second covers that frame at any rate the
-/// worker runs at.
 const BLEND_SLACK: Duration = Duration::from_millis(500);
 
-/// projectM's own default, for a soft cut time it reports as nonsense.
 const BLEND_DEFAULT: Duration = Duration::from_secs(3);
 
 thread_local! {
-    /// This thread's reading of projectM's log, on a worker's thread only.
-    /// The log callback is one per process and runs on the thread that
-    /// called into projectM, so each worker reads its own engine's lines
-    /// and no other's: not the backdrop's, a panel's or a thumbnailer's.
     static LEDGER: std::cell::RefCell<Option<Ledger>> = const { std::cell::RefCell::new(None) };
 }
 
-/// None off a worker's thread.
 fn with_ledger<R>(read: impl FnOnce(&mut Ledger) -> R) -> Option<R> {
     LEDGER.with(|ledger| ledger.try_borrow_mut().ok()?.as_mut().map(read))
 }
@@ -76,12 +48,9 @@ struct Callbacks {
 }
 
 pub(crate) fn run(options: EngineOptions, commands: Receiver<Command>, shared: Arc<Shared>) {
-    // Counted in before the context exists and out after it's gone, so every
-    // GL call sits inside the count. See `exit_guard`.
     exit_guard::enter();
     LEDGER.with(|ledger| *ledger.borrow_mut() = Some(Ledger::default()));
     match Worker::start(options, shared.clone()) {
-        // The worker's drop is the GL teardown, so `leave` comes after the match.
         Ok(mut worker) => worker.run(&commands),
         Err(message) => {
             log::warn!("milkdrop engine did not start: {message}");
@@ -96,11 +65,8 @@ struct Worker {
     feed: Arc<rox_viz::AudioFeed>,
     library: PresetLibrary,
     shuffle: Shuffle,
-    /// Indices into `library.presets()`; the whole library when the panel's
-    /// rotation matched nothing.
     rotation: Vec<usize>,
 
-    /// Dropping it releases the GL context, on this thread.
     _headless: Box<HeadlessGl>,
     gl: Gl,
     instance: pm::projectm_handle,
@@ -111,21 +77,15 @@ struct Worker {
     map_misses: u32,
 
     targets: Targets,
-    /// Buffers come back here once consumers let go.
     scratch: Vec<u8>,
-    /// A published buffer still being read when the next frame landed, kept
-    /// one more publish so a consumer holding the newest frame doesn't force an
-    /// allocation per frame.
     waiting: Option<Arc<Vec<u8>>>,
     pcm: Vec<f32>,
     cursor: u64,
 
     current: Option<usize>,
-    /// So Previous and Next mean back and forward, like a browser.
     trail: Trail,
     preset: Option<PathBuf>,
     refused_run: u32,
-    /// How long a smooth load draws two presets for, slack included.
     blend: Duration,
     readback_micros: u64,
     locked: bool,
@@ -155,7 +115,6 @@ impl Worker {
             pm::projectm_create_with_opengl_load_proc(Some(load_proc), std::ptr::null_mut())
         };
         if instance.is_null() {
-            // projectM's own reason already went to the log.
             return Err(format!(
                 "libprojectM needs OpenGL 3.3 and this context is {gl_version} on {renderer}"
             ));
@@ -195,8 +154,6 @@ impl Worker {
             return Err(message);
         }
 
-        // Start at what the feed already holds, so a panel opened mid-track
-        // doesn't feed a second of stale audio to the beat detector.
         let cursor = options.feed.written();
 
         let rotation = (0..options.library.presets().len()).collect();
@@ -232,8 +189,6 @@ impl Worker {
             seq: 0,
         };
 
-        // With nothing to load, projectM renders its built-in idle preset. A
-        // saved preset it refuses is no reason to sit on that one.
         let restored = options.preset.is_some_and(|path| worker.load(path, false));
         if !restored && !worker.library.is_empty() {
             worker.advance(false);
@@ -245,13 +200,10 @@ impl Worker {
     fn run(&mut self, commands: &Receiver<Command>) {
         let mut deadline = Instant::now();
         loop {
-            // The process is exiting under us; the handler waits out the one
-            // frame this check can lag. See `exit_guard`.
             if exit_guard::exiting() {
                 exit_guard::park();
             }
 
-            // Sleep out the frame in the channel, so commands act at once.
             loop {
                 match commands.recv_deadline(deadline) {
                     Ok(command) => self.handle(command),
@@ -264,7 +216,6 @@ impl Worker {
             deadline += interval;
             let now = Instant::now();
             if deadline < now {
-                // Behind schedule: restart the clock rather than burst to catch up.
                 deadline = now + interval;
             }
 
@@ -272,13 +223,11 @@ impl Worker {
             if !self.paused
                 && let Err(message) = self.render()
             {
-                // The status is what the panel shows over the last frame.
                 log::warn!("milkdrop engine stopped: {message}");
                 self.shared.set_status(Status::Failed(message));
                 return;
             }
-            // Before the callbacks: a switch they start opens the next
-            // preset's window, and this frame was the last one's.
+
             self.drain_notes();
             self.drain_callbacks();
         }
@@ -303,11 +252,7 @@ impl Worker {
             Command::LoadPreset { path, smooth } => {
                 self.load(path, smooth);
             }
-            // Explicit Next and Previous ignore the lock, which is about the
-            // visual not changing on its own; refusing them looks broken. The
-            // automatic paths check it (`drain_callbacks`, and
-            // `projectm_set_preset_locked`). Forward retraces a step taken
-            // back before picking anything new.
+
             Command::NextPreset { smooth } => match self.trail.forward() {
                 Some(path) => self.replay(path, smooth),
                 None => self.advance(smooth),
@@ -365,11 +310,7 @@ impl Worker {
         }
     }
 
-    /// `Err` is a readback the driver refuses to map; see [`MAP_MISS_LIMIT`].
     fn render(&mut self) -> Result<(), String> {
-        // A refused resize leaves no targets but the old size: going on would
-        // read back into a null pointer. The failed resize already published
-        // its status; idle under it.
         if self.targets.fbo == 0 {
             return Ok(());
         }
@@ -382,8 +323,6 @@ impl Worker {
             (self.gl.Viewport)(0, 0, width as i32, height as i32);
             pm::projectm_opengl_render_frame_fbo(self.instance, self.targets.fbo);
 
-            // Read this frame into one buffer and map the one the last frame
-            // filled: the GPU gets a whole frame, so the map doesn't stall.
             let write = self.targets.index;
             let read = 1 - write;
             (self.gl.BindFramebuffer)(gl::FRAMEBUFFER, self.targets.fbo);
@@ -402,7 +341,6 @@ impl Worker {
             self.targets.index = read;
 
             if !self.targets.filled[read] {
-                // First frame after a resize: nothing to publish yet.
                 (self.gl.BindBuffer)(gl::PIXEL_PACK_BUFFER, 0);
                 (self.gl.BindFramebuffer)(gl::FRAMEBUFFER, 0);
                 return Ok(());
@@ -416,8 +354,7 @@ impl Worker {
                 bytes as isize,
                 gl::MAP_READ_BIT,
             );
-            // The map is where Mesa first names a pixel format, so its exit
-            // handlers are registered by now and ours can go after them.
+            // The map is where Mesa first names a pixel format, so its exit handlers are registered by now and ours can go after.
             exit_guard::arm();
             if mapped.is_null() {
                 (self.gl.BindBuffer)(gl::PIXEL_PACK_BUFFER, 0);
@@ -442,7 +379,7 @@ impl Worker {
 
             self.scratch.resize(bytes, 0);
             let source = std::slice::from_raw_parts(mapped as *const u8, bytes);
-            // glReadPixels returns bottom-up, so the copy out is also the flip.
+
             for row in 0..height as usize {
                 let from = row * stride;
                 let to = (height as usize - 1 - row) * stride;
@@ -473,7 +410,7 @@ impl Worker {
         self.shared
             .readback_micros
             .store(self.readback_micros, Ordering::Relaxed);
-        // Oldest first: it's had the longest to come free.
+
         if let Some(waiting) = self.waiting.take() {
             self.reclaim(waiting);
         }
@@ -482,8 +419,6 @@ impl Worker {
         }
     }
 
-    /// One spare is the whole pool: the readback writes one buffer and a
-    /// consumer holds at most one.
     fn reclaim(&mut self, buffer: Arc<Vec<u8>>) {
         match Arc::try_unwrap(buffer) {
             Ok(rgba8) if self.scratch.is_empty() => self.scratch = rgba8,
@@ -501,7 +436,6 @@ impl Worker {
         }
     }
 
-    /// What the frame just rendered logged, for the preset on screen.
     fn drain_notes(&mut self) {
         let logged = with_ledger(|ledger| ledger.rendered(Instant::now())).flatten();
         let Some((path, notes)) = logged else {
@@ -520,18 +454,14 @@ impl Worker {
             let refused = self.refused_run;
             self.advance(!hard_cut);
 
-            // projectM asks for a timed switch once and waits for a load to
-            // start before it asks again. A load it refused never starts, so
-            // a rotation that lands on broken files would stop for good.
-            // Setting the lock again is the one call that clears that wait.
+            // projectM asks for a timed switch once and waits for a load to start before asking again, so a refused
+            // load stops the rotation for good. Setting the lock again is the one call that clears that wait.
             if self.refused_run > refused && self.refused_run < REFUSED_RUN_LIMIT {
                 unsafe { pm::projectm_set_preset_locked(self.instance, self.locked) };
             }
         }
     }
 
-    /// The one path Next and the timed switch share, so they walk the same
-    /// set. A pick projectM refuses is passed over for another.
     fn advance(&mut self, smooth: bool) {
         for _ in 0..ADVANCE_TRIES {
             let Some(slot) = self.shuffle.pick(self.rotation.len(), self.current_slot()) else {
@@ -544,19 +474,16 @@ impl Worker {
         }
     }
 
-    /// `None` after an explicit pick outside the rotation.
     fn current_slot(&self) -> Option<usize> {
         let current = self.current?;
         self.rotation.iter().position(|index| *index == current)
     }
 
-    /// The preset on screen is looked up by path in the new list. A worker
-    /// that had nothing starts playing at once, or the rescan looks broken.
     fn set_library(&mut self, library: PresetLibrary, rotation: &Rotation) {
         let was_empty = self.library.is_empty();
         self.library = library;
         self.rotation = resolve_rotation(&self.library, rotation);
-        // Texture search paths are per instance.
+
         set_texture_paths(self.instance, &self.library);
         self.current = self
             .preset
@@ -568,7 +495,6 @@ impl Worker {
         self.publish_status();
     }
 
-    /// A preset outside the scanned roots still loads (the panel restores one this way).
     fn load(&mut self, path: PathBuf, smooth: bool) -> bool {
         match self.library.index_of(&path) {
             Some(index) => self.load_index(index, smooth),
@@ -584,7 +510,6 @@ impl Worker {
         self.load_path(path, smooth)
     }
 
-    /// A refused preset stays off the trail, so Previous never steps onto it.
     fn load_path(&mut self, path: PathBuf, smooth: bool) -> bool {
         let loaded = self.play(path.clone(), smooth);
         if loaded {
@@ -593,15 +518,11 @@ impl Worker {
         loaded
     }
 
-    /// Load without recording. The index lookup keeps the next timed switch
-    /// off what's on screen.
     fn replay(&mut self, path: PathBuf, smooth: bool) {
         self.current = self.library.index_of(&path);
         self.play(path, smooth);
     }
 
-    /// False when projectM refused the file. Its failure callback runs inside
-    /// the load call, so the answer is in by the time the call returns.
     fn play(&mut self, path: PathBuf, smooth: bool) -> bool {
         let Ok(c_path) = CString::new(path.as_os_str().as_encoded_bytes()) else {
             log::warn!(
@@ -616,8 +537,6 @@ impl Worker {
         unsafe { pm::projectm_load_preset_file(self.instance, c_path.as_ptr(), smooth) };
         let up = self.callbacks.failures.borrow().len() == failures;
 
-        // The load compiled the shaders and looked the textures up before it
-        // returned, so what projectM logged inside the call is this preset's.
         let blend = if smooth { self.blend } else { Duration::ZERO };
         let notes =
             with_ledger(|ledger| ledger.loaded(up, blend, Instant::now())).unwrap_or_default();
@@ -636,7 +555,6 @@ impl Worker {
         true
     }
 
-    /// The preset that was up stays up, and stays the current one.
     fn refused(&mut self) {
         self.drain_failures();
         self.current = self
@@ -658,8 +576,8 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        // Order matters: projectM's GL objects go first while the context is
-        // current, then ours, then the context when `headless` drops.
+        // Order matters: projectM's GL objects go first while the context is current, then ours,
+        // then the context when `headless` drops.
         unsafe { pm::projectm_destroy(self.instance) };
         self.targets.release(&self.gl);
     }
@@ -702,7 +620,6 @@ impl Targets {
             (gl_fns.TexParameteri)(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, gl::CLAMP_TO_EDGE);
             (gl_fns.BindTexture)(gl::TEXTURE_2D, 0);
 
-            // projectM's composite needs a stencil buffer for its border shapes.
             (gl_fns.GenRenderbuffers)(1, &mut self.depth);
             (gl_fns.BindRenderbuffer)(gl::RENDERBUFFER, self.depth);
             (gl_fns.RenderbufferStorage)(
@@ -730,7 +647,6 @@ impl Targets {
             );
             let status = (gl_fns.CheckFramebufferStatus)(gl::FRAMEBUFFER);
 
-            // Start black, so an early frame isn't driver noise.
             (gl_fns.ClearColor)(0.0, 0.0, 0.0, 1.0);
             (gl_fns.Clear)(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT);
             (gl_fns.BindFramebuffer)(gl::FRAMEBUFFER, 0);
@@ -799,7 +715,6 @@ fn note_events(
         })
 }
 
-/// projectM's own lines don't say which preset they're about.
 fn log_notes(path: &std::path::Path, notes: &[(NoteKind, String)]) {
     for (kind, _) in notes {
         log::info!("milkdrop preset {} is up, but {kind}", path.display());
@@ -818,8 +733,6 @@ fn version_string() -> String {
     }
 }
 
-/// A rotation that matches nothing (a renamed or deleted folder) falls back
-/// to the whole library, so Next keeps working. Warns once, here.
 fn resolve_rotation(library: &PresetLibrary, rotation: &Rotation) -> Vec<usize> {
     let indices = library.rotation_indices(rotation);
     if !indices.is_empty() || library.is_empty() {
@@ -839,8 +752,6 @@ fn resolve_rotation(library: &PresetLibrary, rotation: &Rotation) -> Vec<usize> 
     library.rotation_indices(&Rotation::All)
 }
 
-/// Loaded presets in order and the cursor into them. A new load drops what
-/// was ahead of the cursor, like a browser's forward pages.
 #[derive(Default)]
 struct Trail {
     paths: Vec<PathBuf>,
@@ -894,9 +805,7 @@ fn set_texture_paths(instance: pm::projectm_handle, library: &PresetLibrary) {
     unsafe { pm::projectm_set_texture_search_paths(instance, paths.as_ptr(), paths.len()) };
 }
 
-/// Without a callback every `LOG_*` in libprojectM is a no-op, shader errors
-/// included, and a Windows release build has no stderr. Process-wide, so set
-/// once.
+/// Without a callback every `LOG_*` in libprojectM is a no-op, and a Windows release build has no stderr.
 fn forward_projectm_log() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| unsafe {
@@ -904,10 +813,6 @@ fn forward_projectm_log() {
     });
 }
 
-/// Fatal and error both map to `error`: they're what a black panel's log
-/// needs. On a worker's thread the line goes through its ledger first, and
-/// one projectM repeats on every frame (a shape's missing image) is logged
-/// once per load instead of sixty times a second.
 unsafe extern "C" fn on_log(
     message: *const c_char,
     level: pm::projectm_log_level,
@@ -933,9 +838,8 @@ unsafe extern "C" fn on_log(
     log::log!(level, "projectm: {message}");
 }
 
-/// Never use `user_data`: projectM's resolver keeps the first pointer for the
-/// whole process, so anything one engine owns would dangle once it's gone.
-/// [`context::resolve`] reads a display that outlives them all.
+/// Never use `user_data`: projectM's resolver keeps the first pointer for the whole process, so anything
+/// one engine owns would dangle once it's gone.
 unsafe extern "C" fn load_proc(name: *const c_char, _user_data: *mut c_void) -> *mut c_void {
     if name.is_null() {
         return std::ptr::null_mut();
@@ -986,35 +890,19 @@ unsafe extern "C" fn on_switch_failed(
     }
 }
 
-/// Getting the render thread off GL before the process finishes exiting.
-///
-/// `exit()` runs C exit handlers on the calling thread while others keep
-/// running. Mesa's handlers join its queue threads and free the table
-/// `glReadPixels` looks pixel layouts up in, so a worker still rendering dies
-/// in Mesa's hash table. Nothing drops the engines on the way out: the
-/// backdrop holds one in a static, the panel in an entity, and gpui unwinds
-/// neither. So the handler sets a latch and waits for every live worker to
-/// stand down; each worker checks it once a frame.
-///
-/// Handlers run in reverse registration order, so ours must register after
-/// Mesa's, which register lazily (the queue handler when the screen comes up,
-/// the format table on the first readback). Hence arming from the first
-/// readback, not `Engine::spawn`. A handler Mesa registers later still slips
-/// underneath.
+/// `exit()` runs C exit handlers while other threads keep running, and Mesa's free what `glReadPixels` reads,
+/// so ours waits for every live worker. It must register after Mesa's, hence arming from the first readback.
 mod exit_guard {
     use std::sync::Once;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
-    /// Many frames of slack; past it the quit goes ahead rather than hang on a
-    /// worker wedged in the driver.
     const STAND_DOWN: Duration = Duration::from_millis(500);
 
     static EXITING: AtomicBool = AtomicBool::new(false);
     static LIVE: AtomicUsize = AtomicUsize::new(0);
     static ARMED: Once = Once::new();
 
-    // Declared rather than pulling in libc for one C89 function.
     unsafe extern "C" {
         fn atexit(handler: extern "C" fn()) -> i32;
     }
@@ -1028,10 +916,8 @@ mod exit_guard {
         }
     }
 
-    /// Once per process; the timing of the first call matters (see the module note).
     pub(super) fn arm() {
         ARMED.call_once(|| {
-            // A refusal means we're already inside `exit()`; nothing left to do.
             unsafe { atexit(on_exit) };
         });
     }
@@ -1048,8 +934,7 @@ mod exit_guard {
         EXITING.load(Ordering::Acquire)
     }
 
-    /// Returning would drop the `Worker`, whose drop is more GL than an exiting
-    /// process has left.
+    /// Returning would drop the `Worker`, whose drop is more GL than an exiting process has left.
     pub(super) fn park() -> ! {
         leave();
         loop {
@@ -1075,7 +960,6 @@ mod tests {
         std::fs::write(path, b"").unwrap();
     }
 
-    /// The least projectM takes for a preset. An empty file it refuses.
     fn preset(path: &std::path::Path) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, "[preset00]\nfDecay=0.96\n").unwrap();
@@ -1143,7 +1027,6 @@ mod tests {
         assert_eq!(trail.back(), Some(a.clone()));
         assert_eq!(trail.forward(), Some(d.clone()));
 
-        // Loading what's already up records nothing.
         trail.record(d.clone());
         assert_eq!(trail.back(), Some(a));
     }
@@ -1162,8 +1045,6 @@ mod tests {
         );
     }
 
-    /// End to end: context, projectM, one frame. llvmpipe is enough; with no
-    /// driver at all the engine reports `Status::Failed` and the test stops.
     #[test]
     #[cfg_attr(not(target_os = "linux"), ignore = "needs a GL driver")]
     fn the_engine_renders_a_frame() {
@@ -1209,10 +1090,6 @@ mod tests {
         assert_eq!(frame.rgba8.len(), (frame.width * frame.height * 4) as usize);
         assert!(frame.seq > 0);
 
-        // A consumer that lets go of each frame once it holds the next (what
-        // the panel does) must cycle a fixed set of buffers. Three is the floor:
-        // one written, one published, one held. A run of frames, since
-        // addresses can repeat by luck.
         let mut seen = std::collections::HashSet::new();
         let mut held = frame;
         let deadline = Instant::now() + Duration::from_secs(8);
@@ -1235,10 +1112,6 @@ mod tests {
         );
     }
 
-    /// Close a Milkdrop panel, open another: the sequence that crashes if
-    /// projectM resolves through the dropped engine (see `context::RESOLVER`).
-    /// It won't reliably catch the use-after-free itself; the deterministic
-    /// check is `projectm_latches_the_first_load_proc_user_data`.
     #[test]
     #[cfg_attr(not(target_os = "linux"), ignore = "needs a GL driver")]
     fn a_second_engine_starts_after_the_first_is_dropped() {
@@ -1286,17 +1159,11 @@ mod tests {
         }
     }
 
-    /// projectM's GL resolver latches the first load proc and user pointer
-    /// (`GLResolver::Initialize`'s `if (m_loaded) return true;`) and ignores
-    /// later ones. The reason [`load_proc`] never uses `user_data`; if a bump
-    /// changes this, the test goes red. Latches the resolver itself first, so
-    /// test order doesn't matter.
     #[test]
     #[cfg_attr(not(target_os = "linux"), ignore = "needs a GL driver")]
     fn projectm_latches_the_first_load_proc_user_data() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        /// What the second instance handed our trampoline, or zero if it never called.
         static SEEN: AtomicUsize = AtomicUsize::new(0);
         const SECOND: usize = 0x2222;
 
@@ -1312,7 +1179,6 @@ mod tests {
             context::resolve(unsafe { CStr::from_ptr(name) }) as *mut c_void
         }
 
-        // The context has to be current and outlive both instances.
         let Ok(headless) = context::create() else {
             eprintln!("no usable OpenGL here, skipping");
             return;
@@ -1344,7 +1210,6 @@ mod tests {
         );
     }
 
-    /// Every switch lands inside the narrowed folder.
     #[test]
     #[cfg_attr(not(target_os = "linux"), ignore = "needs a GL driver")]
     fn a_rotation_keeps_every_switch_inside_the_folder() {
@@ -1384,13 +1249,10 @@ mod tests {
             }
         }
 
-        // Push the timed switch out of the way, then flush the startup pick.
         engine.send(Command::SetPresetDuration(3600.0));
         std::thread::sleep(Duration::from_millis(100));
         engine.take_events();
 
-        // Only Next: Previous retraces a trail that starts before the rotation
-        // narrowed.
         engine.send(Command::SetRotation(Rotation::Folder(root.join("Fractal"))));
         for _ in 0..10 {
             engine.send(Command::NextPreset { smooth: false });
@@ -1431,8 +1293,6 @@ mod tests {
         );
     }
 
-    /// Presets unpacked after the panel opened get played after a rescan, not
-    /// just counted.
     #[test]
     #[cfg_attr(not(target_os = "linux"), ignore = "needs a GL driver")]
     fn a_rescanned_library_reaches_a_worker_that_started_empty() {
@@ -1496,8 +1356,6 @@ mod tests {
         );
     }
 
-    /// The lock stops the visual changing on its own; explicit Next, Previous
-    /// and Random still work.
     #[test]
     #[cfg_attr(not(target_os = "linux"), ignore = "needs a GL driver")]
     fn a_locked_engine_still_takes_an_explicit_preset_change() {
@@ -1559,8 +1417,6 @@ mod tests {
         }
     }
 
-    /// A restored preset is the first and only thing the worker loads, with
-    /// no shuffle before it. `EngineOptions::preset` says why.
     #[test]
     #[cfg_attr(not(target_os = "linux"), ignore = "needs a GL driver")]
     fn a_worker_spawned_with_a_preset_comes_up_on_it_without_a_shuffle_first() {
@@ -1611,10 +1467,6 @@ mod tests {
         );
     }
 
-    /// A refused file is reported and nothing else: no change event, the
-    /// preset that was up still up. A timed switch that lands on it asks
-    /// again, where projectM alone would wait forever for a load that never
-    /// started.
     #[test]
     #[cfg_attr(not(target_os = "linux"), ignore = "needs a GL driver")]
     fn a_refused_preset_leaves_the_last_one_up_and_the_rotation_asking() {
@@ -1663,9 +1515,6 @@ mod tests {
         );
         assert_eq!(engine.preset(), Some(good.clone()));
 
-        // A duration is drawn when a preset starts, so the good one goes up
-        // again under a short one. The only other preset in the rotation is
-        // the broken one, so every timed switch from here is refused.
         engine.send(Command::SetPresetDuration(1.0));
         engine.send(Command::LoadPreset {
             path: good.clone(),
@@ -1690,7 +1539,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
 
-        // A rotation with nothing else to offer goes quiet.
         std::thread::sleep(Duration::from_millis(600));
         let later = engine
             .take_events()
@@ -1705,9 +1553,6 @@ mod tests {
         assert_eq!(engine.preset(), Some(good));
     }
 
-    /// Through the real engine: projectM compiles and looks textures up
-    /// inside the load call, so a preset's notes arrive with its change and a
-    /// healthy preset loaded straight after gets none of them.
     #[test]
     #[cfg_attr(not(target_os = "linux"), ignore = "needs a GL driver")]
     fn a_presets_notes_come_with_its_change_and_stay_off_the_next_preset() {
@@ -1783,8 +1628,6 @@ mod tests {
         );
     }
 
-    /// A saved preset that no longer loads doesn't leave the idle preset up
-    /// over a library with something in it.
     #[test]
     #[cfg_attr(not(target_os = "linux"), ignore = "needs a GL driver")]
     fn a_refused_saved_preset_falls_back_to_the_rotation() {

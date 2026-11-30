@@ -1,17 +1,3 @@
-//! The play-history import: an account's Last.fm listening pulled into the
-//! library as listens.
-//!
-//! `user.getRecentTracks` gives every scrobble with its second and is read
-//! first. A scrobble no library track matches lands on an Unknown row
-//! ([`rox_library::unknown`]), so the history keeps it until a copy turns up.
-//! `user.getTopTracks` gives undated totals and fills what the history
-//! missed, as an even ladder down the account's lifetime marked
-//! [`rox_library::listens::ORIGIN_ESTIMATE`] rather than passed off as
-//! history.
-//!
-//! Idempotent: a scrobble is its track plus its second, a rerun only asks for
-//! what arrived since, and the count half only fills gaps it can still see.
-
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -30,7 +16,6 @@ use rox_services::names::{self, Index};
 
 use super::import::{api_key, username};
 
-/// The API's own ceiling for both calls.
 const PAGE: usize = 200;
 
 const PAGE_PAUSE: Duration = Duration::from_millis(250);
@@ -52,7 +37,6 @@ impl Progress {
         self.done.load(Ordering::Relaxed)
     }
 
-    /// Zero until the first page returns.
     pub fn total(&self) -> usize {
         self.total.load(Ordering::Relaxed)
     }
@@ -84,14 +68,11 @@ impl Progress {
 
 #[derive(Clone, Copy, Default)]
 pub struct Summary {
-    /// Zero on a run stopped inside the history, which never reached the counts.
     pub fetched: usize,
     pub scrobbles: usize,
     pub matched: usize,
     pub updated: usize,
-    /// Rows carrying Last.fm's own second; the rest were placed to make a count add up.
     pub dated: usize,
-    /// The part of `dated` filed on Unknown rows, songs the library doesn't hold.
     pub unknown: usize,
     pub unmatched: usize,
     pub stopped: bool,
@@ -237,13 +218,12 @@ fn run(
     progress: &Progress,
 ) -> Result<Summary, String> {
     let mut conn = store::open(db_path).map_err(|e| e.to_string())?;
-    // Per account: the listens table records that a row came from Last.fm, not
-    // who scrobbled it, so one shared bound would hide a second account's history.
+
     let since = Settings::load().accounts.lastfm.imported_through(user);
 
     progress.pace.begin();
     progress.say(rox_i18n::t!("lastfm-import-history"));
-    // An unreadable history isn't fatal: the counts below still carry it.
+
     let history = match fetch_history(key, user, since, progress) {
         Ok(history) => history,
         Err(e) => {
@@ -251,8 +231,7 @@ fn run(
             Vec::new()
         }
     };
-    // Stopped mid-history: the counts would invent rows for scrobbles the next
-    // run imports for real, so write what was read and stop there.
+
     let cut_short = progress.stopping();
 
     let tracks = if cut_short {
@@ -263,7 +242,6 @@ fn run(
         progress.total.store(0, Ordering::Relaxed);
         match fetch_counts(key, user, progress) {
             Ok(tracks) => tracks,
-            // Only fatal with nothing else to write; don't throw away a history in hand.
             Err(e) if history.is_empty() => return Err(e),
             Err(e) => {
                 log::warn!("lastfm: reading play counts: {e}");
@@ -274,22 +252,18 @@ fn run(
 
     progress.say(rox_i18n::t!("lastfm-import-matching"));
     let index = Index::build(store::name_index(&conn).map_err(|e| e.to_string())?);
-    // Read before writing: ties between copies of a song go to the one already
-    // being played here.
+
     let current_counts = listens::counts(&conn).unwrap_or_default();
     let mut resolved: HashMap<(String, String), Option<i64>> = HashMap::new();
 
-    // Names repeat thousands of times, so the matcher answers once per name.
     let mut plays: Vec<(i64, i64)> = Vec::new();
     let mut unknown_plays: Vec<(i64, i64)> = Vec::new();
     let mut unknown_rows: HashMap<(String, String), i64> = HashMap::new();
     for scrobble in &history {
-        // No date is the now-playing row; the count half covers it next run.
         let Some(played_at) = scrobble.played_at else {
             continue;
         };
 
-        // A play rox recorded and scrobbled itself, coming back.
         if echoes::is_echo(&conn, &scrobble.artist, &scrobble.title, played_at)
             .map_err(|e| e.to_string())?
         {
@@ -333,8 +307,6 @@ fn run(
     }
     progress.unmatched.store(unmatched, Ordering::Relaxed);
 
-    // Real plays first, so the ladder only fills what they leave missing.
-    // Written apart only so the summary can say how many found no track.
     progress.say(rox_i18n::t!("lastfm-import-plays-writing"));
     let writes = plays.len() + unknown_plays.len();
     progress.done.store(0, Ordering::Relaxed);
@@ -347,12 +319,10 @@ fn run(
     })
     .map_err(|e| e.to_string())?;
     let dated = known + unknown;
-    // Echoes an import before the check above already wrote.
+
     echoes::prune(&mut conn).map_err(|e| e.to_string())?;
 
-    // The next run's bound: the whole history seen, not just rows that landed.
-    // Only after the writes succeed, so a failed write leaves no bound over
-    // lost scrobbles.
+    // Only after the writes succeed, so a failed write leaves no bound over lost scrobbles.
     if let Some(through) = history.iter().filter_map(|s| s.played_at).max() {
         let user = user.to_string();
         Settings::update(move |s| s.accounts.lastfm.note_import(&user, through));
@@ -392,8 +362,6 @@ fn run(
     })
 }
 
-/// Publishes every fifty rows. Always true: Stop ends the paging, but the
-/// plays already read still get written.
 fn report(progress: &Progress, done: usize, total: usize) -> bool {
     if done.is_multiple_of(50) || done == total {
         progress.done.store(done, Ordering::Relaxed);
@@ -402,7 +370,6 @@ fn report(progress: &Progress, done: usize, total: usize) -> bool {
     true
 }
 
-/// Memoized: both halves ask about the same names.
 fn target_for(
     index: &Index,
     current_counts: &HashMap<i64, u32>,
@@ -419,8 +386,6 @@ fn target_for(
     found
 }
 
-/// The Unknown row for a scrobble no track matched. Memoized like
-/// [`target_for`]; the row itself folds case and accents.
 fn unknown_for(
     conn: &rox_library::rusqlite::Connection,
     rows: &mut HashMap<(String, String), i64>,
@@ -436,10 +401,6 @@ fn unknown_for(
     Ok(id)
 }
 
-/// Read oldest page first, so a stopped run's rows sit contiguously above
-/// its starting bound and the next bound never steps over a hole. A scrobble
-/// arriving mid-run can shift pages by one; the second-based identity and the
-/// next run absorb that.
 fn fetch_history(
     key: &str,
     user: &str,

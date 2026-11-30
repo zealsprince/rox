@@ -1,7 +1,3 @@
-//! The overlay panel: a main panel with a second layered over it as a card,
-//! revealed by a corner button or Tab with a short fade. The main stays visible
-//! under a scrim. Hosted through [`crate::composite`].
-
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -50,7 +46,6 @@ pub struct OverlayPanel {
     state: AppState,
     workspace: WeakEntity<Workspace>,
     config: OverlayConfig,
-    /// Main at 0, overlay at 1.
     slots: [Slot; 2],
     active: bool,
     fade_at: Instant,
@@ -107,8 +102,7 @@ impl OverlayPanel {
 
     fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.config.revealed = !self.config.revealed;
-        // The main never leaves view, so it stays active; the overlay only
-        // while up.
+
         if let Some(overlay) = &self.slots[1] {
             overlay.set_active(self.active && self.config.revealed, window, cx);
         }
@@ -151,8 +145,6 @@ impl OverlayPanel {
     }
 
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        // The dock never sees a hosted panel, so the children offer this host
-        // from their own menus.
         let overlay_title = rox_i18n::t!("overlay-title");
         composite::report_hosted(
             self.slots.iter().flatten(),
@@ -176,8 +168,6 @@ impl OverlayPanel {
             .relative()
             .bg(palette::bg_root())
             .track_focus(&self.focus)
-            // Capture phase, so Tab flips the overlay ahead of the focused
-            // child.
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
                 if key.key != "tab"
@@ -193,8 +183,7 @@ impl OverlayPanel {
                 cx.stop_propagation();
                 this.toggle(window, cx);
             }))
-            // Keys only dispatch along the focus path, so a click landing
-            // nowhere focusable pulls focus to the panel for Tab to work.
+            // Keys dispatch along the focus path only, so a stray click pulls focus here for Tab.
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
@@ -222,8 +211,6 @@ impl OverlayPanel {
                         (self.config.dim.clamp(0.0, 1.0) * 255.0).round() as u8,
                     )))
                     // Occluded so clicks never fall through to the dimmed main.
-                    // The card only fills while the slot is empty; a hosted
-                    // panel's own surface is the background.
                     .child(
                         div().absolute().inset_0().p(OVERLAY_INSET).child(
                             div()
@@ -243,8 +230,6 @@ impl OverlayPanel {
             root
         };
 
-        // Finished layouts hide the builder's buttons; the Workspace page's
-        // tree still swaps slots.
         if self.config.chrome.controls_hidden() {
             return root;
         }

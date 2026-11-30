@@ -1,7 +1,5 @@
-//! Builds the vendored libprojectM with cmake and links it statically. GL
-//! isn't linked on Linux or macOS: projectM resolves every entry point
-//! through its vendored glad with the load proc we hand it. Windows still
-//! needs opengl32 for the loader itself.
+//! GL isn't linked on Linux or macOS: projectM resolves it through its vendored glad.
+//! Windows still needs opengl32 for the loader itself.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -16,8 +14,6 @@ fn main() {
         );
     }
 
-    // The stamp covers the pinned commits and patches; watching the tree
-    // would walk thousands of files on every cargo invocation.
     println!(
         "cargo:rerun-if-changed={}",
         source.join(".rox-stamp").display()
@@ -28,12 +24,11 @@ fn main() {
         .define("ENABLE_PLAYLIST", "OFF")
         .define("ENABLE_SDL_UI", "OFF")
         .define("BUILD_TESTING", "OFF")
-        // No system copy on any of our platforms; vendoring keeps vcpkg out.
         .define("ENABLE_SYSTEM_GLM", "OFF")
         .define("ENABLE_SYSTEM_PROJECTM_EVAL", "OFF")
         .define("ENABLE_GLES", "OFF")
-        // Release regardless of profile: a debug projectM misses frames at
-        // 60fps, and it keeps ENABLE_DEBUG_POSTFIX from renaming libs to *d.
+        // Release regardless of profile: a debug projectM misses frames at 60fps,
+        // and ENABLE_DEBUG_POSTFIX would rename the libs to *d.
         .profile("Release")
         .build();
 
@@ -41,9 +36,7 @@ fn main() {
     println!("cargo:rustc-link-search=native={}/lib", dst.display());
     println!("cargo:rustc-link-search=native={}/lib64", dst.display());
 
-    // One archive: the static build folds projectm-eval in through
-    // TARGET_OBJECTS. It's libprojectM-4.a, or libprojectM-4.lib on Windows
-    // (CMake forces the "lib" prefix), and rustc's `static=projectM-4` only
+    // CMake forces the "lib" prefix on Windows too, and `static=projectM-4` only
     // finds projectM-4.lib on MSVC, so the file is named verbatim.
     let mut archive = None;
     for dir in ["lib", "lib64"] {
@@ -63,9 +56,7 @@ fn main() {
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
 
-    // Apple's ld has no `-l:file` form, so rustc hands it the verbatim name as
-    // `-llibprojectM-4.a` and the crate's own test binary fails to link. The
-    // plain name finds the same archive there.
+    // Apple's ld has no `-l:file` form, so the verbatim name fails to link there. The plain name finds the same archive.
     if matches!(target_os.as_str(), "macos" | "ios") && archive == "libprojectM-4.a" {
         println!("cargo:rustc-link-lib=static=projectM-4");
     } else {
@@ -76,7 +67,6 @@ fn main() {
         // projectM is C++, and rustc links neither standard library for us.
         "macos" | "ios" => println!("cargo:rustc-link-lib=dylib=c++"),
         "windows" if target_env == "msvc" => {
-            // MSVC's runtime comes in through the linker defaults.
             println!("cargo:rustc-link-lib=dylib=opengl32");
         }
         _ => println!("cargo:rustc-link-lib=dylib=stdc++"),

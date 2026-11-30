@@ -1,8 +1,3 @@
-//! Listening history per ADR 11: each [`Listened`] from the scrobbler becomes
-//! an append-only event row. Listening to the scrobbler rather than the
-//! player keeps one listen rule. Appends run on the background executor over
-//! their own connection.
-
 use std::path::PathBuf;
 
 use gpui::{Context, Entity, EventEmitter, Subscription};
@@ -12,8 +7,6 @@ use rox_library::{listens, store};
 use crate::lastfm::{Listened, Scrobbler};
 
 pub enum HistoryEvent {
-    /// `claimed` when the listen's plugin track took over a hearted Unknown
-    /// row ([`crate::unknown::claim`]), so its listens and heart moved too.
     Recorded { track_id: i64, claimed: bool },
 }
 
@@ -58,8 +51,6 @@ impl History {
                     let mut conn = store::open(&db_path).map_err(|e| e.to_string())?;
                     listens::append(&conn, &listen).map_err(|e| e.to_string())?;
 
-                    // The listen is in either way; a failed claim waits for the
-                    // next play or load.
                     let claimed =
                         crate::unknown::claim(&mut conn, listen.track_id).unwrap_or_else(|e| {
                             log::warn!("history: moving unknown hearts onto a plugin track: {e}");

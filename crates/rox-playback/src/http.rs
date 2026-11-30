@@ -1,26 +1,5 @@
-//! A [`MediaSource`] over HTTP, so the decoder doesn't care whether bytes come
-//! off a disk or a socket. A seek is a fresh ranged GET; a window of recent
-//! bytes makes the probe's small backward seeks free.
-//!
-//! A station isn't [`HttpSource`]: it has no length, ignores ranges, and drops
-//! or throttles a client that stops reading. A live open puts a feed thread on
-//! the socket and a tape behind it ([`crate::tape`]), and the decoder reads a
-//! [`LiveSource`] at its own cursor. The feed drains whether or not anything
-//! decodes, which makes a pause resumable and the last minutes seekable.
-//!
-//! The feed thread owns reconnects. A clean `Ok(0)` is a drop too, since a
-//! broadcast never ends. Retries honour the session's interrupt flag, and a
-//! reconnect records a gap in the tape, since two connections' bytes don't
-//! decode as one stream.
-//!
-//! No `close`: dropping the reader drops the tape, and the feed thread holds
-//! only a [`Weak`] to it.
-//!
-//! Opens on the decode thread, never the audio callback. The feed thread never
-//! touches the ring or the callback's atomics.
-//!
-//! Layering: wire calls belong in `rox-net`, but this is a byte transport the
-//! decode loop pulls synchronously. ADR 29 records the exception.
+//! Opens on the decode thread, never the audio callback; the feed thread never touches the ring or the callback's atomics.
+//! A reconnect records a gap in the tape, since two connections' bytes don't decode as one stream.
 
 use std::io;
 use std::io::Read;
@@ -48,13 +27,8 @@ use crate::tape::Snap;
 use crate::tape::Tape;
 use crate::tape::TapeReader;
 
-/// A megabyte, sized off symphonia's probe depth: a big ID3v2 tag pushes the
-/// container header that far, and the probe walks back over it.
 const WINDOW: usize = 1 << 20;
 
-/// Waits before each reconnect. The first is free (servers cycle connections),
-/// then doubling, so rate limiters aren't hammered. Seven seconds total rides
-/// out a mount restart without holding the queue long.
 pub(crate) const BACKOFF: [Duration; 4] = [
     Duration::from_secs(0),
     Duration::from_secs(1),
@@ -62,12 +36,8 @@ pub(crate) const BACKOFF: [Duration; 4] = [
     Duration::from_secs(4),
 ];
 
-/// How long the feed can keep retrying after a press.
 pub(crate) const NAP_STEP: Duration = Duration::from_millis(250);
 
-/// Wait out a backoff in steps, true if a command arrived. Relaxed: the flag
-/// only hints at the channel, which synchronises itself. Tests record the
-/// steps instead of sleeping.
 pub(crate) fn nap(wait: Duration, interrupt: &AtomicBool) -> bool {
     let mut left = wait;
     while !left.is_zero() {
@@ -88,33 +58,23 @@ pub(crate) fn nap(wait: Duration, interrupt: &AtomicBool) -> bool {
     interrupt.load(Ordering::Relaxed)
 }
 
-/// Icecast operators read their logs; give them something to name.
 const USER_AGENT: &str = concat!(
     "rox/",
     env!("CARGO_PKG_VERSION"),
     " (https://github.com/zealsprince/rox)"
 );
 
-/// What a station says about itself in its `icy-` headers: the only
-/// description outside a directory. All-empty rather than absent when a
-/// station sends none, since "connected, told us nothing" differs from "not
-/// connected".
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StationInfo {
     pub name: String,
-    /// `icy-genre`: usually one word, sometimes a comma list.
     pub genre: String,
-    /// `icy-br`, kbps. Zero when unstated.
     pub bitrate_kbps: u32,
-    /// `icy-url`: the station's homepage.
     pub homepage: String,
     pub description: String,
-    /// Also kept here: it's what says which codec the row records.
     pub content_type: String,
 }
 
 impl StationInfo {
-    /// A plain file server and a bare Icecast mount answer none of these.
     pub fn is_empty(&self) -> bool {
         self.name.is_empty()
             && self.genre.is_empty()
@@ -126,21 +86,15 @@ impl StationInfo {
 
 pub struct Resp {
     pub status: u16,
-    /// Hints the probe when the locator has no container hint.
     pub content_type: Option<String>,
-    /// From `Content-Range`: the server honours ranges, and this is the length.
     pub content_range_total: Option<u64>,
     pub content_length: Option<u64>,
-    /// Audio bytes between metadata blocks, when the station agreed to send them.
     pub metaint: Option<usize>,
-    /// All-empty for anything that isn't a station.
     pub station: StationInfo,
     pub body: Box<dyn Read + Send + Sync>,
 }
 
-/// One method, so tests can drive the seek arithmetic against a byte array.
 pub trait Http: Send + Sync {
-    /// `range` of None fetches from the top.
     fn get(
         &self,
         url: &str,
@@ -149,12 +103,9 @@ pub trait Http: Send + Sync {
     ) -> Result<Resp, String>;
 }
 
-/// One pooled agent, the app User-Agent, and the ICY opt-in on every request.
 pub struct Ureq;
 
-/// Shared so tracks off one server reuse the connection and TLS session.
-/// Connect and read timeouts only, never an overall `timeout`: it caps the
-/// body too, and a station's body never ends.
+/// Connect and read timeouts only, never an overall `timeout`: it caps the body too, and a station's body never ends.
 fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
@@ -173,7 +124,6 @@ impl Http for Ureq {
         headers: &[(String, String)],
         range: Option<u64>,
     ) -> Result<Resp, String> {
-        // A plain file server ignores it; a station starts interleaving.
         let mut req = agent().get(url).set("Icy-MetaData", "1");
         for (name, value) in headers {
             req = req.set(name, value);
@@ -185,8 +135,7 @@ impl Http for Ureq {
         let resp = match req.call() {
             Ok(resp) => resp,
 
-            // ureq's Display prints the URL, which can carry a token. Build the error
-            // from safe parts.
+            // ureq's Display prints the URL, which can carry a token. Build the error from safe parts.
             Err(ureq::Error::Status(code, _)) => return Err(format!("server returned {code}")),
 
             Err(ureq::Error::Transport(t)) => {
@@ -208,7 +157,6 @@ impl Http for Ureq {
             .and_then(|v| v.trim().parse::<usize>().ok())
             .filter(|n| *n > 0);
 
-        // The headers go past once, so read the description now.
         let station = StationInfo {
             name: header(&resp, "icy-name"),
             genre: header(&resp, "icy-genre"),
@@ -230,23 +178,16 @@ impl Http for Ureq {
     }
 }
 
-/// Trimmed: stations pad these with spaces.
 fn header(resp: &ureq::Response, name: &str) -> String {
     resp.header(name).unwrap_or_default().trim().to_string()
 }
 
-/// `*` for an unknown length reads as None, not zero.
 fn range_total(value: &str) -> Option<u64> {
     value.rsplit_once('/')?.1.trim().parse().ok()
 }
 
-/// Cap on the body read for a refusal reason, so a mislabelled stream isn't
-/// pulled in whole.
 const REFUSAL_PEEK: u64 = 4096;
 
-/// The server's reason for answering something other than audio. Only JSON
-/// or XML counts: vague types like `application/octet-stream` are left to
-/// the probe.
 fn refused(resp: &mut Resp) -> Option<String> {
     let mime = resp
         .content_type
@@ -273,13 +214,11 @@ fn refused(resp: &mut Resp) -> Option<String> {
     Some(match api_message(&body) {
         Some(reason) => format!("the server refused the stream: {reason}"),
 
-        // Naming the type beats the probe calling it a bad codec.
         None => format!("the server answered {mime} rather than audio"),
     })
 }
 
-/// A Subsonic error in JSON or XML. Without `f=json` the server picks, and
-/// Navidrome and gonic pick XML.
+/// Without `f=json` the server picks, and Navidrome and gonic pick XML.
 fn api_message(body: &str) -> Option<String> {
     if let Ok(value) = serde_json::from_str::<serde_json::Value>(body) {
         return value
@@ -294,7 +233,6 @@ fn api_message(body: &str) -> Option<String> {
     Some(message.to_string())
 }
 
-/// None lets symphonia sniff; a wrong hint is worse than none.
 pub fn extension_for(content_type: &str) -> Option<&'static str> {
     let mime = content_type
         .split(';')
@@ -320,24 +258,13 @@ pub fn extension_for(content_type: &str) -> Option<&'static str> {
     }
 }
 
-/// The decoder's source, and for a station its tape: once symphonia owns the
-/// source nothing can reach down for the tape, and the engine needs it to
-/// re-sync a decoder.
 pub struct Opened {
     pub source: Box<dyn MediaSource>,
     pub tape: Option<Arc<Tape>>,
-    /// Set for a file downloaded whole ([`crate::download`]).
     pub buffered: Option<Arc<dyn Buffered>>,
 }
 
-/// Open `remote`. Blocking: one request, whose headers say whether ranges
-/// work, how long it is, and whether it's a broadcast. The station
-/// description comes back in the return, since headers go past once.
-///
-/// For a station, `on_title` fires from the decode thread as the cursor
-/// reaches each title's place in the tape, so a listener behind the broadcast
-/// sees the song they're hearing; `on_stream` fires on the feed thread. Both
-/// must be short. `window_secs` only matters for a station.
+/// `on_title` fires on the decode thread and `on_stream` on the feed thread; both must be short.
 pub fn open(
     remote: &Remote,
     on_title: TitleSink,
@@ -345,7 +272,6 @@ pub fn open(
     interrupt: Arc<AtomicBool>,
     window_secs: u32,
 ) -> Result<(Opened, StationInfo), String> {
-    // Tests put a byte array here instead of a server.
     #[cfg(test)]
     if let Some(http) = testing::current() {
         return open_with(http, remote, on_title, on_stream, interrupt, window_secs);
@@ -371,21 +297,17 @@ fn open_with(
 ) -> Result<(Opened, StationInfo), String> {
     let opened_at = Instant::now();
 
-    // `bytes=0-` gets the top either way: a 206 with `Content-Range` is seekable,
-    // a 200 isn't.
     let resp = http.get(&remote.url, &remote.headers, Some(0))?;
 
-    // First of three open-latency timings: DNS, connect, TLS, server time. No
-    // URL in these lines; it can carry a token.
+    // No URL in these lines; it can carry a token.
     log::debug!("stream open: response headers in {:?}", opened_at.elapsed());
 
     if resp.status >= 300 {
         return Err(format!("server returned {}", resp.status));
     }
 
-    // Subsonic answers 200 with an error document for a bad token, an expired
-    // share, or a missing song. Catch it here, or the probe reports a missing
-    // container.
+    // Subsonic answers 200 with an error document for a bad token, an expired share, or a missing song.
+    // Catch it here, or the probe reports a missing container.
     let mut resp = resp;
     if let Some(refusal) = refused(&mut resp) {
         return Err(refusal);
@@ -418,8 +340,6 @@ fn open_with(
         ));
     }
 
-    // A file the server serves by range, with a length and no interleaved
-    // metadata, is downloaded whole, the way a plugin's stream is.
     let whole = crate::download::whole(
         resp.content_range_total,
         resp.status == 206 && resp.metaint.is_none(),
@@ -461,14 +381,10 @@ fn open_with(
     ))
 }
 
-/// A file's bytes by offset for its download: one ranged response read front
-/// to back, reopened only when a read asks for somewhere else. A dropped
-/// connection gets one reopen before the error goes up.
 struct Ranged {
     http: Arc<dyn Http>,
     url: String,
     headers: Vec<(String, String)>,
-    /// Where the open body is, and the body.
     body: std::sync::Mutex<Option<(u64, Box<dyn Read + Send + Sync>)>>,
 }
 
@@ -479,8 +395,7 @@ impl Ranged {
             return Err(format!("server returned {}", resp.status));
         }
 
-        // Asked for an offset and got a 200: the server ignored the range, and
-        // reading on would hand over the head of the file.
+        // Asked for an offset and got a 200: the server ignored the range, and reading on would hand over the head of the file.
         if at > 0 && resp.status != 206 {
             return Err(format!("server ignored the range request at byte {at}"));
         }
@@ -517,7 +432,6 @@ impl ReadAt for Ranged {
 
             *at += n as u64;
             match failed {
-                // What came before the drop still counts.
                 Some(_) if n > 0 => {}
                 Some(e) if attempt == 0 => {
                     log::debug!("file download: connection dropped ({e}), reopening");
@@ -536,8 +450,6 @@ impl ReadAt for Ranged {
     }
 }
 
-/// A file or fixed-length stream, read on demand with a window for the
-/// probe's rewinds.
 fn open_file(
     http: Arc<dyn Http>,
     remote: &Remote,
@@ -547,8 +459,6 @@ fn open_file(
 ) -> HttpSource {
     let ranged = resp.status == 206 && resp.content_range_total.is_some();
 
-    // Interleaved metadata makes the server's byte count and ours differ, so a
-    // `Range` would land wrong. Nothing with `icy-metaint` is seekable anyway.
     let banded = resp.metaint.is_some();
 
     let len = if banded {
@@ -574,7 +484,6 @@ fn open_file(
     }
 }
 
-/// Ogg has no in-stream sync word, so its seeks scan to a page boundary.
 fn snap_for(remote: &Remote, station: &StationInfo) -> Snap {
     let ogg = |ext: Option<&str>| ext == Some("ogg");
 
@@ -584,12 +493,8 @@ fn snap_for(remote: &Remote, station: &StationInfo) -> Snap {
     }
 }
 
-/// A few appends a second rather than hundreds.
 const FEED_CHUNK: usize = 16 * 1024;
 
-/// Put a thread on the socket, taping, and return the tape. Nothing joins
-/// it: it holds a [`Weak`] and returns once the last reader drops, closing
-/// the socket within a read.
 #[allow(clippy::too_many_arguments)]
 fn spawn_feed(
     http: Arc<dyn Http>,
@@ -621,14 +526,9 @@ fn spawn_feed(
     feed_tape(tape, Box::new(upstream), "station", on_stream, interrupt)
 }
 
-/// What a live feed pulls from: a station's socket or a plugin's stream.
-/// Both are read strictly in order and rejoined at the live edge.
 pub(crate) trait Upstream: Send {
-    /// A clean zero is a drop, not an end: a broadcast never ends.
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize>;
 
-    /// A fresh connection at the live edge. A failure goes round the
-    /// feed's loop like a dead read.
     fn reconnect(&mut self) -> Result<(), String>;
 }
 
@@ -637,7 +537,6 @@ struct Station {
     url: String,
     headers: Vec<(String, String)>,
     body: Box<dyn Read + Send + Sync>,
-    /// For the ICY reader to mark titles on.
     tape: Weak<Tape>,
 }
 
@@ -646,7 +545,6 @@ impl Upstream for Station {
         self.body.read(buf)
     }
 
-    // No range: a broadcast has no offset to name, so the tape marks the join.
     fn reconnect(&mut self) -> Result<(), String> {
         let resp = self.http.get(&self.url, &self.headers, None)?;
         if resp.status >= 300 {
@@ -659,8 +557,6 @@ impl Upstream for Station {
     }
 }
 
-/// Put a thread on `upstream`, taping into `tape`, and hand the tape back.
-/// `what` names the upstream in the log.
 pub(crate) fn feed_tape(
     tape: Arc<Tape>,
     upstream: Box<dyn Upstream>,
@@ -670,7 +566,6 @@ pub(crate) fn feed_tape(
 ) -> Result<Arc<Tape>, String> {
     let weak = Arc::downgrade(&tape);
 
-    // Carry the test's retry bookkeeping onto the feed thread.
     #[cfg(test)]
     let probe = testing::probe();
 
@@ -687,10 +582,6 @@ pub(crate) fn feed_tape(
     Ok(tape)
 }
 
-/// Pull the upstream into the tape until the tape goes away. `Ok(0)` is a
-/// drop, never an end. Reconnects are bounded by [`BACKOFF`], then the tape
-/// is marked done and the engine skips the entry; endless would be a stall
-/// the UI can't escape. A waiting command abandons them too.
 fn feed(
     mut upstream: Box<dyn Upstream>,
     what: &str,
@@ -707,7 +598,6 @@ fn feed(
             Ok(0) => io::Error::other(format!("the {what} closed the connection")),
 
             Ok(n) => {
-                // Every reader is gone: skipped, hung up, or the session ended.
                 let Some(tape) = tape.upgrade() else {
                     return;
                 };
@@ -719,7 +609,6 @@ fn feed(
                     log::debug!("stream open: first byte off the {what}");
                 }
 
-                // Only worth saying if we'd said it dropped.
                 if attempts > 0 {
                     log::info!("{what} recovered after {attempts} attempt(s)");
                     tape.set_feed(Feed::Live);
@@ -756,8 +645,6 @@ fn feed(
         );
         drop(live);
 
-        // A command already waiting interrupts even a zero wait. Giving up publishes
-        // the same state as running out of attempts.
         if nap(wait, &interrupt) {
             log::info!("{what} retry abandoned: a command is waiting");
             if let Some(live) = tape.upgrade() {
@@ -782,8 +669,6 @@ fn feed(
     }
 }
 
-/// Titles are marked at their byte; the reader fires them as its cursor
-/// reaches them.
 fn wrap_live(resp: Resp, tape: &Weak<Tape>) -> Box<dyn Read + Send + Sync> {
     match resp.metaint {
         Some(metaint) => {
@@ -800,9 +685,7 @@ fn wrap_live(resp: Resp, tape: &Weak<Tape>) -> Box<dyn Read + Send + Sync> {
     }
 }
 
-/// A station as the decoder sees it: a cursor into the tape. `is_seekable` is
-/// false so symphonia never hunts for an index; timeshift seeks rebuild the
-/// decoder instead. [`Seek`] still serves the probe's rewinds within the window.
+/// `is_seekable` is false so symphonia never hunts for an index; timeshift seeks rebuild the decoder instead.
 pub struct LiveSource {
     reader: TapeReader,
 }
@@ -829,14 +712,12 @@ impl MediaSource for LiveSource {
     }
 }
 
-/// A reader for a decoder re-synced mid-tape. The tape and connection carry on.
 pub fn live_source(tape: &Arc<Tape>, at: u64) -> LiveSource {
     LiveSource {
         reader: tape.reader(at),
     }
 }
 
-/// Seekable when the server honours ranges. Files and fixed-length streams only.
 pub struct HttpSource {
     http: Arc<dyn Http>,
     url: String,
@@ -844,22 +725,16 @@ pub struct HttpSource {
     seekable: bool,
     len: Option<u64>,
     body: Box<dyn Read + Send + Sync>,
-    /// Kept so a reconnect's fresh body gets the same sink.
     on_title: TitleSink,
-    /// The only place a backward seek can be answered without a request.
     buf: Vec<u8>,
-    /// Stream offset of `buf[0]`; the cursor never leaves the window.
     buf_start: u64,
     pos: u64,
-    /// One reconnect, then the error goes up.
     attempts: usize,
-    /// Where the open-latency timings measure from.
     opened_at: Instant,
     read_any: bool,
 }
 
 impl HttpSource {
-    /// Where the body delivers its next byte.
     fn head(&self) -> u64 {
         self.buf_start + self.buf.len() as u64
     }
@@ -870,8 +745,6 @@ impl HttpSource {
             return Err(format!("server returned {}", resp.status));
         }
 
-        // Asked for an offset and got a 200: the server ignored the range, and
-        // reading on would feed the decoder the head of the file.
         if at > 0 && resp.status != 206 {
             return Err(format!("server ignored the range request at byte {at}"));
         }
@@ -884,7 +757,6 @@ impl HttpSource {
         Ok(())
     }
 
-    /// One reconnect between an error and giving up. A file's empty read is its end.
     fn pull(&mut self, out: &mut [u8]) -> io::Result<usize> {
         match self.body.read(out) {
             Ok(n) => {
@@ -906,7 +778,6 @@ impl HttpSource {
         }
     }
 
-    /// Once per source; a reconnect logs itself.
     fn first_byte(&mut self, n: usize) {
         if n == 0 || self.read_any {
             return;
@@ -919,7 +790,6 @@ impl HttpSource {
         );
     }
 
-    /// Drops the oldest half on overflow, so the move happens once per half window.
     fn trim(&mut self) {
         if self.buf.len() <= WINDOW {
             return;
@@ -931,7 +801,6 @@ impl HttpSource {
     }
 }
 
-/// Metadata stripped before anything reads a byte; titles go to the opener's sink.
 fn wrap_body(resp: Resp, on_title: &TitleSink) -> Box<dyn Read + Send + Sync> {
     match resp.metaint {
         Some(metaint) => {
@@ -950,7 +819,6 @@ impl Read for HttpSource {
             return Ok(0);
         }
 
-        // Behind the head after a backward seek: serve from memory.
         if self.pos < self.head() {
             let off = (self.pos - self.buf_start) as usize;
             let n = out.len().min(self.buf.len() - off);
@@ -978,9 +846,7 @@ impl Seek for HttpSource {
 
             SeekFrom::Current(delta) => self.pos.checked_add_signed(delta),
 
-            // Nothing to count back from on a stream. An error rather than a
-            // panic: symphonia asks this of sources it hasn't checked
-            // `is_seekable` on, and the answer is "no", not a crash.
+            // An error rather than a panic: symphonia asks this of sources it hasn't checked `is_seekable` on.
             SeekFrom::End(delta) => match self.len {
                 Some(len) => len.checked_add_signed(delta),
                 None => return Err(io::Error::other("no length to seek from the end of")),
@@ -988,8 +854,6 @@ impl Seek for HttpSource {
         }
         .ok_or_else(|| io::Error::other("seek out of range"))?;
 
-        // Inside the window, cursor move and nothing else. The head counts as
-        // inside: it's exactly where the next read would go anyway.
         if target >= self.buf_start && target <= self.head() {
             self.pos = target;
             return Ok(target);
@@ -1015,8 +879,6 @@ impl MediaSource for HttpSource {
     }
 }
 
-/// A byte-array transport and the thread-local slot that puts it in front of
-/// ureq. Here rather than in `tests` because the engine's tests need it too.
 #[cfg(test)]
 pub(crate) mod testing {
     use super::*;
@@ -1030,8 +892,6 @@ pub(crate) mod testing {
         static PROBE: RefCell<Option<Arc<Probe>>> = const { RefCell::new(None) };
     }
 
-    /// One test's view of the retry schedule. Shared, not thread-local, because
-    /// the feed thread does the retrying; it adopts the spawning test's probe.
     #[derive(Default)]
     pub(crate) struct Probe {
         naps: Mutex<Vec<Duration>>,
@@ -1042,13 +902,10 @@ pub(crate) mod testing {
         PROBE.with(|slot| Arc::clone(slot.borrow_mut().get_or_insert_with(Default::default)))
     }
 
-    /// A feed thread's first act.
     pub(crate) fn adopt(probe: Arc<Probe>) {
         PROBE.with(|slot| *slot.borrow_mut() = Some(probe));
     }
 
-    /// Stands in for one backoff step. A registered interrupt flips here, between
-    /// two steps, where a real one would land.
     pub(crate) fn record_nap(wait: Duration) {
         let probe = probe();
         probe.naps.lock().unwrap().push(wait);
@@ -1088,7 +945,6 @@ pub(crate) mod testing {
         TRANSPORT.with(|slot| slot.borrow().clone())
     }
 
-    /// Thread local, so parallel tests never see each other's.
     pub(crate) fn with_transport<T>(http: Arc<dyn Http>, f: impl FnOnce() -> T) -> T {
         TRANSPORT.with(|slot| *slot.borrow_mut() = Some(http));
         let out = f();
@@ -1102,23 +958,18 @@ pub(crate) mod testing {
         pub range: Option<u64>,
     }
 
-    /// Honours ranges when `ranged`, answers like a station when `live`.
     pub(crate) struct Fake {
         pub bytes: Vec<u8>,
         pub ranged: bool,
         pub live: bool,
         pub content_type: String,
-        /// Bytes per connection before it drops; `usize::MAX` holds.
         pub fail_after: usize,
-        /// Upcoming connections that answer a clean `Ok(0)` on first read, counted down.
         pub empty_bodies: AtomicUsize,
-        /// Delay and chunk per read. A paced body never ends: it wraps like a station.
         pub pace: Option<(Duration, usize)>,
         pub metaint: Option<usize>,
         pub station: StationInfo,
         pub asks: Mutex<Vec<Ask>>,
         pub reads: Arc<AtomicUsize>,
-        /// Bodies dropped: the socket really went away.
         pub closed: Arc<AtomicUsize>,
     }
 
@@ -1152,7 +1003,6 @@ pub(crate) mod testing {
             self.closed.load(Ordering::Relaxed)
         }
 
-        /// Carries the served `Content-Type`, as a real response does.
         fn described(&self) -> StationInfo {
             StationInfo {
                 content_type: self.content_type.clone(),
@@ -1161,14 +1011,11 @@ pub(crate) mod testing {
         }
     }
 
-    /// `data` in `metaint` runs, each followed by a block carrying `titles[k]`;
-    /// the last title repeats past the end of the list.
     pub(crate) fn interleave(data: &[u8], metaint: usize, titles: &[&str]) -> Vec<u8> {
         let mut out = Vec::new();
         for (k, run) in data.chunks(metaint).enumerate() {
             out.extend_from_slice(run);
 
-            // No block after a short final run.
             if run.len() < metaint {
                 break;
             }
@@ -1195,7 +1042,6 @@ pub(crate) mod testing {
         closed: Arc<AtomicUsize>,
     }
 
-    /// Dropping a real body is the hang-up, so count it here.
     impl Drop for Body {
         fn drop(&mut self) {
             self.closed.fetch_add(1, Ordering::Relaxed);
@@ -1254,7 +1100,6 @@ pub(crate) mod testing {
             };
             let total = self.bytes.len() as u64;
 
-            // No length: nothing to seek in.
             if self.live {
                 return Ok(Resp {
                     status: 200,
@@ -1348,7 +1193,6 @@ mod tests {
         open_with(fake, &remote(true), no_titles(), on_stream, interrupt, 600).unwrap()
     }
 
-    /// Waits on the feed thread's real work rather than a fixed sleep.
     fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
@@ -1389,8 +1233,6 @@ mod tests {
         assert_eq!(fake.asks.lock().unwrap().len(), 1);
     }
 
-    /// Without the check, the probe reports Subsonic's error document as "no
-    /// suitable format reader found".
     #[test]
     fn a_server_that_answers_an_error_document_says_so() {
         let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
@@ -1416,7 +1258,6 @@ mod tests {
         );
     }
 
-    /// JSON, and a structured body rox can't read.
     #[test]
     fn a_json_refusal_reads_the_same_and_an_unknown_one_names_the_type() {
         let json = br#"{"subsonic-response":{"status":"failed","version":"1.16.1",
@@ -1444,7 +1285,6 @@ mod tests {
         );
     }
 
-    /// Stations serve `application/octet-stream` constantly; it must still open.
     #[test]
     fn an_unlabelled_stream_is_left_to_the_probe() {
         let fake = Fake::serving(bytes(4096), "application/octet-stream");
@@ -1566,7 +1406,6 @@ mod tests {
         assert_eq!(read_n(&mut src, 16), &bytes(4096)[4080..]);
     }
 
-    /// The socket drains whether or not anything decodes.
     #[test]
     fn the_tape_fills_while_nothing_reads_it() {
         let mut fake = Fake::new(bytes(8192));
@@ -1583,16 +1422,13 @@ mod tests {
         assert_eq!(tape.cursor(), 0, "the decoder never asked for anything");
     }
 
-    /// Keeping up with the station reads as a flat zero. The edge moves a chunk
-    /// at a time, so the raw distance saws; the snap stops the playhead
-    /// twitching.
     #[test]
     fn a_reader_keeping_up_stands_at_the_live_edge() {
         let mut fake = Fake::new(bytes(256 * 1024));
         {
             let f = Arc::get_mut(&mut fake).unwrap();
             f.live = true;
-            // 16 kB every half second is 256 kbps in real time.
+
             f.station.bitrate_kbps = 256;
             f.pace = Some((Duration::from_millis(500), 16_000));
         }
@@ -1601,7 +1437,6 @@ mod tests {
         let tape = opened.tape.clone().unwrap();
         assert_eq!(tape.shift().cap_secs, 600.0, "the buffer's set length");
 
-        // Either side of a chunk arriving, where the saw would show.
         for _ in 0..2 {
             assert_eq!(read_n(&mut opened.source, 16_000).len(), 16_000);
             assert_eq!(tape.shift().behind_secs, 0.0, "at the edge");
@@ -1611,8 +1446,6 @@ mod tests {
         }
     }
 
-    /// One reconnect is invisible from above, and asks for no range: an offset
-    /// means nothing to a live server.
     #[test]
     fn a_live_stream_reconnects_through_a_dropped_connection() {
         let mut fake = Fake::new(bytes(4096));
@@ -1634,8 +1467,6 @@ mod tests {
         assert_eq!(asks[1], Ask { range: None }, "and asked for no range");
     }
 
-    /// `Ok(0)` on a station is a drop, not an end, or the queue would move on
-    /// while it's still broadcasting.
     #[test]
     fn a_live_stream_treats_a_clean_close_as_a_drop() {
         crate::http::testing::clear_naps();
@@ -1644,9 +1475,9 @@ mod tests {
         {
             let f = Arc::get_mut(&mut fake).unwrap();
             f.live = true;
-            // The open and first reconnect return nothing; the second works.
+
             f.empty_bodies = AtomicUsize::new(2);
-            // And holds, so the schedule stops there.
+
             f.pace = Some((Duration::from_millis(1), 512));
         }
         let (watch, seen) = watched();
@@ -1664,14 +1495,12 @@ mod tests {
         assert_eq!(asks[2], Ask { range: None });
         drop(asks);
 
-        // The first attempt is free, the second waits a second.
         assert_eq!(
             crate::http::testing::napped(),
             Duration::from_secs(1),
             "the backoff is paid once, before the second attempt"
         );
 
-        // The recovery publishes just after its bytes, so wait for it.
         wait_for("the recovery to publish", || {
             seen.lock().unwrap().last() == Some(&StreamState::Live)
         });
@@ -1686,8 +1515,6 @@ mod tests {
         );
     }
 
-    /// Bounded attempts: the tape closes and the read errors, so the engine
-    /// skips the entry instead of stalling.
     #[test]
     fn a_live_stream_gives_up_after_the_last_attempt() {
         crate::http::testing::clear_naps();
@@ -1707,7 +1534,6 @@ mod tests {
             "the failure reaches the caller"
         );
 
-        // The read errors a beat before the feed publishes why.
         wait_for("the feed to say it gave up", || {
             seen.lock().unwrap().last() == Some(&StreamState::Dropped)
         });
@@ -1729,7 +1555,6 @@ mod tests {
         );
     }
 
-    /// A command mid-backoff ends the retries within one step.
     #[test]
     fn a_waiting_command_ends_the_retries() {
         crate::http::testing::clear_naps();
@@ -1741,7 +1566,6 @@ mod tests {
             f.fail_after = 0;
         }
 
-        // One step into the first real wait; the first attempt has none.
         let interrupt = Arc::new(AtomicBool::new(false));
         crate::http::testing::interrupt_after(1, Arc::clone(&interrupt));
 
@@ -1815,7 +1639,6 @@ mod tests {
 
     #[test]
     fn a_seek_past_the_download_asks_for_a_range_there() {
-        // Unpaced, the whole file can land before the seek and no range goes out.
         let mut fake = Fake::serving(bytes(3_000_000), "audio/mp4");
         Arc::get_mut(&mut fake).unwrap().pace = Some((Duration::from_millis(1), 16 * 1024));
         let mut opened = whole_open(fake.clone());
@@ -1863,7 +1686,6 @@ mod tests {
         assert_eq!(read_n(&mut opened.source, 10_000), bytes(10_000));
     }
 
-    /// A file's zero stays an end.
     #[test]
     fn a_read_past_the_end_of_a_file_is_still_the_end() {
         crate::http::testing::clear_naps();
@@ -1879,7 +1701,6 @@ mod tests {
         assert!(crate::http::testing::naps().is_empty());
     }
 
-    /// No close call: the last reader dropping ends the feed thread and its body.
     #[test]
     fn dropping_the_last_reader_closes_the_connection() {
         let mut fake = Fake::new(bytes(8192));
@@ -1932,7 +1753,6 @@ mod tests {
         assert_eq!(range_total("bytes 0-4095/*"), None);
     }
 
-    /// Ogg can't be entered anywhere, so the content type picks the snap.
     #[test]
     fn an_ogg_station_seeks_to_page_boundaries() {
         let ogg = StationInfo {

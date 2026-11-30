@@ -1,23 +1,7 @@
-//! Unknown rows: songs the play history knows by name that the library
-//! doesn't hold. A Last.fm scrobble matching no track lands on one, so its
-//! listen keeps a row to point at. One row per song in `tracks` under
-//! [`SOURCE`], keyed by the folded artist and title, so case and accent
-//! variants share it (ADR 11, amended 2026-10-04).
-//!
-//! A love the loved-tracks import can't match lands on one too, as a
-//! favourite.
-//!
-//! An Unknown row has nothing to play and never browses or searches. Only
-//! the history and the favourites read it, and a play started there queues
-//! it as a placeholder for a plugin search to fill. When a copy turns up,
-//! [`adopt`] hands its listens and its heart over and drops it.
-
 use rusqlite::{Connection, OptionalExtension, params};
 
 pub const SOURCE: &str = "unknown";
 
-/// The row's path: folded artist and title around a unit separator, which no
-/// tag value carries.
 pub fn key(artist: &str, title: &str) -> String {
     format!(
         "{}\u{1f}{}",
@@ -26,8 +10,6 @@ pub fn key(artist: &str, title: &str) -> String {
     )
 }
 
-/// Upserts the Unknown row for this song and answers its track id. Idempotent
-/// per song: the first call's names stay the display names.
 pub fn row(conn: &Connection, artist: &str, title: &str, album: &str) -> rusqlite::Result<i64> {
     let path = key(artist, title);
 
@@ -51,8 +33,6 @@ pub fn row(conn: &Connection, artist: &str, title: &str, album: &str) -> rusqlit
         .query_row(params![SOURCE, path], |row| row.get(0))
 }
 
-/// Whether the library holds any Unknown row. Rides the (source, path, sub)
-/// index, so it's the cheap gate in front of a relink.
 pub fn any(conn: &Connection) -> rusqlite::Result<bool> {
     conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM tracks WHERE source = ?1)",
@@ -61,15 +41,12 @@ pub fn any(conn: &Connection) -> rusqlite::Result<bool> {
     )
 }
 
-/// Every Unknown row as (id, artist, title).
 pub fn all(conn: &Connection) -> rusqlite::Result<Vec<(i64, String, String)>> {
     let mut stmt = conn.prepare("SELECT id, artist, title FROM tracks WHERE source = ?1")?;
     let rows = stmt.query_map([SOURCE], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
     rows.collect()
 }
 
-/// Every hearted Unknown row as (id, artist, title). Driven from the
-/// favourites' members, which are far fewer than the Unknown rows.
 pub fn hearted(conn: &Connection) -> rusqlite::Result<Vec<(i64, String, String)>> {
     let mut stmt = conn.prepare(
         "SELECT DISTINCT t.id, t.artist, t.title FROM playlist_tracks m
@@ -80,8 +57,6 @@ pub fn hearted(conn: &Connection) -> rusqlite::Result<Vec<(i64, String, String)>
     rows.collect()
 }
 
-/// Deletes the Unknown rows that no listen names and no favourite holds.
-/// Answers how many went.
 pub fn prune(conn: &Connection) -> rusqlite::Result<usize> {
     conn.execute(
         "DELETE FROM tracks WHERE source = ?1
@@ -91,19 +66,6 @@ pub fn prune(conn: &Connection) -> rusqlite::Result<usize> {
     )
 }
 
-/// Moves everything that references the Unknown row onto `track_id`, then
-/// deletes the row, in one transaction. Answers the listens moved.
-///
-/// Listens take the target's source and path snapshot the way
-/// [`crate::listens::reattach`] refreshes it; their tag snapshot stays, since
-/// that's what was heard. A listen the target already holds at the same
-/// second is the same play arriving twice (rox recorded it and Last.fm
-/// handed it back unmatched), so it goes. A heart follows, deduped against
-/// one the target already has. Bookmarks follow too, though nothing should
-/// have filed one against an Unknown row.
-///
-/// Zero, touching nothing, when `unknown_id` isn't an Unknown row (a second
-/// adopt of the same song) or `track_id` isn't a real one.
 pub fn adopt(conn: &mut Connection, unknown_id: i64, track_id: i64) -> rusqlite::Result<usize> {
     let tx = conn.transaction()?;
 
@@ -306,7 +268,7 @@ mod tests {
 
         store::insert_batch(&mut conn, &[file("/m/air.flac", "Air", "Sexy Boy")]).unwrap();
         let local = local_id(&conn, "/m/air.flac");
-        // rox heard the second play itself; Last.fm handed it back unmatched.
+
         listens::append(
             &conn,
             &Listen {
@@ -455,7 +417,6 @@ mod tests {
             [local]
         );
 
-        // A copy hearted on its own already: the two hearts become one.
         let again = row(&conn, "Air", "Sexy Boy", "").unwrap();
         crate::playlists::set_favourite(&mut conn, again, true, 0).unwrap();
         adopt(&mut conn, again, local).unwrap();
@@ -483,7 +444,6 @@ mod tests {
         let id = row(&conn, "A", "One", "").unwrap();
         listens::import_scrobbles(&mut conn, &[(id, 100)], |_, _| true).unwrap();
 
-        // An empty walk of the root the folded key would sort under.
         store::prune_missing(&mut conn, std::path::Path::new("a"), &[]).unwrap();
         store::remove_under(&conn, std::path::Path::new("a")).unwrap();
         listens::reattach(&conn).unwrap();

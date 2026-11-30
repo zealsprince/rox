@@ -1,14 +1,9 @@
-//! The wire shape: one JSON-RPC 2.0 object per line. Every request gets
-//! exactly one response echoing its id; pushed events are id-less frames, so
-//! the missing `id` is the whole discriminator.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Bumped only for breaking changes; additions don't move it.
 pub const PROTOCOL_VERSION: u32 = 1;
 
-/// `jsonrpc` is ignored: the handshake carries the version that matters.
 #[derive(Deserialize)]
 pub(crate) struct RequestFrame {
     #[serde(default)]
@@ -55,7 +50,6 @@ pub(crate) struct EventFrame<'a> {
     pub params: &'a Value,
 }
 
-/// Reserved JSON-RPC codes keep their meanings; the -32000 range is ours.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RpcError {
     pub code: i64,
@@ -112,7 +106,6 @@ impl RpcError {
         }
     }
 
-    /// The player is fine; the caller should retry rather than assume it landed.
     pub fn timeout() -> Self {
         RpcError {
             code: -32003,
@@ -120,8 +113,6 @@ impl RpcError {
         }
     }
 
-    /// Client-side only: the connection failed under a call, worth
-    /// reconnecting.
     pub fn transport(detail: impl std::fmt::Display) -> Self {
         RpcError {
             code: -32004,

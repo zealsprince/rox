@@ -1,22 +1,13 @@
-//! Rough time arithmetic for the long library passes: how fast a pass is
-//! going, how long the rest should take, and how to say so like a person.
-//!
-//! Estimates only ever come from a pass measured on this machine. Never
-//! estimate from baked-in constants: a laptop, a dev build, or a network
-//! mount makes them wrong. No rate measured means no estimate shown.
+//! Estimates come only from a pass measured on this machine, never from baked-in constants.
 
 use std::sync::Mutex;
 use std::time::Instant;
 
-/// Below either floor, the rate is one outlier: the first files carry the
-/// model load and a cold page cache.
 const MIN_DONE: usize = 3;
 const MIN_SECS: f64 = 5.0;
 
 #[derive(Default)]
 pub struct Pace {
-    /// Starts once the work list is ready, so DB scans and model loads don't
-    /// bill the first track.
     started: Mutex<Option<Instant>>,
 }
 
@@ -43,11 +34,8 @@ impl Pace {
     }
 }
 
-/// Enough that one long file doesn't set the number alone.
 pub const PROBE_TRACKS: usize = 3;
 
-/// Spread across the list, never off the front: a library's first tracks
-/// are one album and often the shortest thing in the run.
 pub fn sample_indices(len: usize, count: usize) -> Vec<usize> {
     if len == 0 || count == 0 {
         return Vec::new();
@@ -56,8 +44,6 @@ pub fn sample_indices(len: usize, count: usize) -> Vec<usize> {
     (0..count).map(|i| i * len / count).collect()
 }
 
-/// None when nothing is missing or nothing has been measured. The passes
-/// are near linear in workers, so dividing by them is a fair answer.
 pub fn estimate(pace: f32, missing: u64, workers: usize) -> Option<String> {
     if missing == 0 || pace <= 0.0 {
         return None;
@@ -69,8 +55,6 @@ pub fn workers_phrase(workers: usize) -> String {
     rox_i18n::t!("pace-workers", count = workers as u64).to_string()
 }
 
-/// Precision shrinks as the number grows: "about 20 minutes", "about 2.5
-/// hours", "about 3 days".
 pub fn human(secs: f64) -> String {
     let minutes = secs / 60.0;
     if minutes < 1.0 {
@@ -81,8 +65,6 @@ pub fn human(secs: f64) -> String {
     }
     let hours = minutes / 60.0;
     if hours < 10.0 {
-        // Halves under ten hours. 2.5 isn't a plural category any locale
-        // names, so the half-hour case gets its own message.
         let halves = (hours * 2.0).round() / 2.0;
         return if halves.fract() == 0.0 {
             rox_i18n::t!("pace-hours", count = halves as u64).to_string()
@@ -120,12 +102,10 @@ mod tests {
         assert!(estimate(2.0, 0, 4).is_none(), "nothing missing");
     }
 
-    /// Pinned in English under the shared lock, or it fails on a machine
-    /// whose OS locale isn't English.
     #[test]
     fn workers_divide_the_wait() {
         rox_i18n::pin_thread_locale("en-CA");
-        // 8 worker-seconds a track over 1,800 tracks: 4 hours on one worker.
+
         assert_eq!(estimate(8.0, 1_800, 1).unwrap(), "about 4 hours");
         assert_eq!(estimate(8.0, 1_800, 2).unwrap(), "about 2 hours");
         assert_eq!(estimate(8.0, 1_800, 4).unwrap(), "about an hour");
@@ -151,8 +131,6 @@ mod tests {
         }
     }
 
-    /// Locked: `workers_phrase` and `t!` read the global locale separately,
-    /// and a sibling test can flip it between them.
     #[test]
     fn one_worker_is_singular() {
         rox_i18n::pin_thread_locale("en-CA");

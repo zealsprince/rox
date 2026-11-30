@@ -1,26 +1,15 @@
-//! The multi-genre convention: the genre column is one string holding a
-//! "; " list. Native multiples (repeated Vorbis GENRE, null-separated TCON)
-//! fold into it on read and unfold on write. Matching splits; display and
-//! grouping keep the string whole.
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
-/// Whether `,` and `/` split alongside `;`. Seeded from the library setting;
-/// off for taggers whose slashes name single genres.
 static SPLIT_COMPOUNDS: AtomicBool = AtomicBool::new(true);
 
 pub fn set_split_compounds(on: bool) {
     SPLIT_COMPOUNDS.store(on, Ordering::Relaxed);
 }
 
-/// The live alias map, folded name -> canonical display. Module state
-/// because every genre consumer already routes through here. The app
-/// reseeds it after each alias edit, then reloads the projection.
 static ALIASES: RwLock<Option<Arc<HashMap<String, String>>>> = RwLock::new(None);
 
-/// An empty map clears it.
 pub fn set_aliases(map: HashMap<String, String>) {
     let map = if map.is_empty() {
         None
@@ -40,8 +29,6 @@ pub fn resolve(value: &str) -> String {
     }
 }
 
-/// The raw values in one genre string, no alias applied. `&` and `+` never
-/// split.
 pub fn split(s: &str) -> impl Iterator<Item = &str> {
     let compounds = SPLIT_COMPOUNDS.load(Ordering::Relaxed);
     s.split(move |c: char| c == ';' || (compounds && (c == ',' || c == '/')))
@@ -49,7 +36,6 @@ pub fn split(s: &str) -> impl Iterator<Item = &str> {
         .filter(|part| !part.is_empty())
 }
 
-/// The inverse of [`split`].
 pub fn join<'a>(values: impl Iterator<Item = &'a str>) -> String {
     let mut out = String::new();
     for value in values.flat_map(split) {
@@ -65,8 +51,6 @@ pub fn canonical(s: &str) -> String {
     join(std::iter::once(s))
 }
 
-/// Raise the first letter of all-lowercase words; a word with any capital
-/// ("IDM", "nu-Disco") stays as typed.
 pub fn capitalize(s: &str) -> String {
     join_owned(split(s).map(capitalize_value))
 }
@@ -96,8 +80,6 @@ fn join_owned(values: impl Iterator<Item = String>) -> String {
     join(values.iter().map(String::as_str))
 }
 
-/// Whether `value` is one of the string's values, both sides through the
-/// alias map. An empty `value` matches only an empty list.
 pub fn has(s: &str, value: &str, fold: bool) -> bool {
     if value.is_empty() {
         return split(s).next().is_none();
@@ -130,7 +112,6 @@ mod tests {
         assert_eq!(split(" ; ").count(), 0);
     }
 
-    /// The flag is process-global, so the test restores the default.
     #[test]
     fn compound_separators_follow_the_setting() {
         let parts: Vec<&str> = split("Dubstep, Trap, Grime").collect();
@@ -163,7 +144,6 @@ mod tests {
         assert_eq!(canonical(""), "");
     }
 
-    /// The map is process-global, so the test clears it on its way out.
     #[test]
     fn aliases_route_matching_and_resolution() {
         set_aliases(HashMap::from([(

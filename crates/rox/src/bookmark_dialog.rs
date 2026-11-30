@@ -1,6 +1,3 @@
-//! The bookmark modal: a name and a color, for a mark about to drop (Shift+M)
-//! or one being edited. A blank name is fine: the mark shows its time.
-
 use gpui::{
     App, Bounds, Context, Div, Entity, FocusHandle, Focusable, KeyBinding, Rgba, Stateful,
     Subscription, Window, actions, div, prelude::*, px, size,
@@ -23,8 +20,6 @@ actions!(bookmark_dialog, [Save, Cancel]);
 
 const CONTEXT: &str = "BookmarkName";
 
-/// Bound on the window root so Enter and Escape work wherever focus is. The
-/// name field and color picker pass an idle Escape through.
 pub fn bindings() -> Vec<KeyBinding> {
     vec![
         KeyBinding::new("enter", Save, Some(CONTEXT)),
@@ -49,7 +44,6 @@ pub fn open_new(state: AppState, key: TrackKey, secs: f64, cx: &mut App) {
     );
 }
 
-/// A mark removed in the meantime opens nothing.
 pub fn open_edit(state: AppState, id: i64, cx: &mut App) {
     let Some(mark) = state.library.read(cx).bookmark(id) else {
         return;
@@ -88,7 +82,6 @@ struct BookmarkWindow {
     state: AppState,
     action: Action,
     input: Entity<InputState>,
-    /// `#rrggbb`, None for the theme accent.
     color: Option<String>,
     picker: Entity<ColorPickerState>,
     backdrop: WindowBackdrop,
@@ -197,7 +190,6 @@ impl BookmarkWindow {
         )
     }
 
-    /// `pick` is the hex it sets, None for the accent.
     fn swatch(
         &self,
         ix: u64,
@@ -329,8 +321,6 @@ impl Render for BookmarkWindow {
     }
 }
 
-/// Drop a mark at the playing position: silently, or through the modal when
-/// `named`. A track outside the library gets nothing.
 pub fn drop_here(state: AppState, named: bool, cx: &mut App) {
     let Some(now) = state.player.read(cx).now_playing() else {
         return;

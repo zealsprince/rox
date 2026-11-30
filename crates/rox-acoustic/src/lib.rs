@@ -1,19 +1,4 @@
-//! The acoustic analysis pass: a vector per track describing how it sounds,
-//! so the library can answer "more like this" offline.
-//!
-//! Two extractors. [`MODEL`] is a built-in timbre and rhythm sketch (log-band
-//! statistics, centroid, rolloff, flux, onset rate) on DSP already in the
-//! tree: no download, no native dependency. [`panns`] runs PANNs CNN10 through
-//! candle on downloaded weights ([`models`]). Vectors are stored per model
-//! name, so both can coexist and switching costs nothing already analyzed. A
-//! third extractor is a [`models::CATALOG`] entry and an [`Extractor`] arm;
-//! a user's own weights file is a [`Source`] named by its hash.
-//!
-//! Blocking compute only: extractors, catalog, download, and [`run`]. The
-//! app-global progress and spawning live in rox's `embeddings` module.
-
-// Don't trim mel's config enums to the arms in use: they're how the module
-// states which convention each recipe picked.
+// Don't trim mel's config enums to the arms in use: they're how the module states which convention each recipe picked.
 pub mod mel;
 pub mod models;
 pub mod panns;
@@ -33,62 +18,45 @@ use rox_viz::analysis::{self, Analyzer};
 
 use crate::models::Model;
 
-/// Defined in rox-core, where the settings default names it.
 pub use rox_core::acoustic::MODEL;
 
-/// Each band gives a mean and a spread, most of the vector.
 const BANDS: usize = 28;
 
-/// The bands twice over, then centroid, rolloff, flux and energy statistics,
-/// and the onset rate.
 pub const DIM: usize = BANDS * 2 + 8;
 
-/// So files at different rates produce comparable numbers.
 const RATE: u32 = 44_100;
 const WINDOW_SECS: f64 = 10.0;
-/// Across the range a window can start in. Three, since one window of a
-/// quiet intro only describes the intro.
+
 const PROBES: [f64; 3] = [0.25, 0.5, 0.75];
 
 const FFT: usize = 2048;
 const HOP: usize = FFT / 2;
 const LO_HZ: f32 = 40.0;
 const HI_HZ: f32 = 16_000.0;
-/// The frequency under which this share of the frame's energy falls.
+
 const ROLLOFF: f32 = 0.85;
 
-// The onset trigger, shaped like rox-viz's onset signal.
 const ONSET_RATIO: f32 = 1.6;
 const ONSET_REARM: f32 = 1.15;
 const ONSET_FLOOR: f32 = 1e-5;
 const ONSET_ATTACK: f32 = 0.4;
 const ONSET_RELEASE: f32 = 0.1;
 
-/// Big enough that commits aren't the cost, small enough that a cancel
-/// loses little.
 const BATCH: usize = 32;
-/// Tracks needed before a pass's rate counts as this machine's pace.
+
 pub const PACE_FLOOR: usize = 16;
 
-/// Where a pass's weights come from: the catalog, or a file the user picked.
-/// A local file has no catalog checksum, so its name comes from its hash:
-/// another checkpoint is another vector space, and sharing a name would mix
-/// them in one table.
 #[derive(Clone)]
 pub enum Source {
     Catalog(&'static Model),
-    /// An `Arc` so settings, the settings page, and a running pass share it.
     Local(Arc<Local>),
 }
 
 pub struct Local {
     pub path: PathBuf,
-    /// From [`local_id`]: checkpoints never collide, and the same file keeps its vectors.
     pub id: String,
 }
 
-/// A prefix and 16 hex digits (64 bits) of the SHA-256: collision-free in
-/// practice and short enough for a log line.
 pub fn local_id(sha256: &str) -> String {
     format!("local-{}", &sha256[..sha256.len().min(16)])
 }
@@ -104,7 +72,6 @@ impl Source {
     pub fn label(&self) -> String {
         match self {
             Source::Catalog(model) => model.label.to_string(),
-            // The id is a hash; show the file name.
             Source::Local(local) => local
                 .path
                 .file_name()
@@ -117,8 +84,6 @@ impl Source {
         matches!(self, Source::Catalog(model) if model.id == MODEL)
     }
 
-    /// Cheap enough for a settings render. Whether it's the right file is checked
-    /// in [`Extractor::load`].
     pub fn installed(&self) -> bool {
         match self {
             Source::Catalog(model) => model.installed(),
@@ -127,15 +92,12 @@ impl Source {
     }
 }
 
-/// The model arm holds the loaded network (24 MB of weights), built once per pass.
 pub enum Extractor {
     Dsp,
-    // Boxed so every `Extractor` doesn't carry the larger arm.
     Panns(Box<panns::Cnn10>),
 }
 
 impl Extractor {
-    /// Missing, corrupt, or wrong-network weights fail here, before the pass starts.
     pub fn load(source: &Source) -> Result<Self, String> {
         let net = match source {
             Source::Catalog(model) => match model.id {
@@ -143,8 +105,6 @@ impl Extractor {
                 models::PANNS_CNN10 => panns::Cnn10::load(model)?,
                 other => return Err(format!("no extractor is built for {other}")),
             },
-            // No checksum, so the load validates: named tensors at fixed shapes, and the
-            // stored mel filterbank against the computed one.
             Source::Local(local) => panns::Cnn10::load_from(&local.path)?,
         };
         log::info!(
@@ -155,8 +115,6 @@ impl Extractor {
         Ok(Extractor::Panns(Box::new(net)))
     }
 
-    /// What the tag read-back checks: another width means the model changed
-    /// under the same name.
     fn dim(&self) -> usize {
         match self {
             Extractor::Dsp => DIM,
@@ -176,20 +134,14 @@ impl Extractor {
     }
 }
 
-/// Written per file by the workers, polled by the UI. Zero total means the
-/// work list is still being built.
 #[derive(Default)]
 pub struct Progress {
-    /// Named so a readout survives the selection changing.
     model: Mutex<String>,
     done: AtomicUsize,
     total: AtomicUsize,
     failed: AtomicUsize,
-    /// Whichever worker wrote last: a sample, not a position.
     current: Mutex<String>,
-    /// Raised by [`Progress::cancel`] and app quit.
     cancel: AtomicBool,
-    /// Started after the work list is built, so setup doesn't bill the first track.
     pace: Pace,
 }
 
@@ -200,7 +152,6 @@ impl Progress {
         progress
     }
 
-    /// What it already wrote stays.
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
@@ -213,7 +164,6 @@ impl Progress {
         self.done.load(Ordering::Relaxed)
     }
 
-    /// Zero while the work list is still being built.
     pub fn total(&self) -> usize {
         self.total.load(Ordering::Relaxed)
     }
@@ -230,7 +180,6 @@ impl Progress {
         self.cancel.load(Ordering::Relaxed)
     }
 
-    /// None until enough tracks finish.
     pub fn secs_per_track(&self) -> Option<f64> {
         self.pace.secs_per_track(self.done())
     }
@@ -244,10 +193,7 @@ impl Progress {
     }
 }
 
-/// Time a few tracks to price a first pass, in worker-seconds per track (the
-/// unit [`rox_core::pace::estimate`] divides). Sequential, so it needs no pool
-/// correction. The vectors are kept, in the database only: never rewrite
-/// someone's files from a button called Estimate. Blocking.
+/// The vectors are kept in the database only: never rewrite someone's files from a button called Estimate.
 pub fn measure_pace(source: &Source, db_path: &Path) -> Result<f32, String> {
     let extractor = Extractor::load(source)?;
     let mut conn = store::open(db_path).map_err(|e| e.to_string())?;
@@ -270,7 +216,7 @@ pub fn measure_pace(source: &Source, db_path: &Path) -> Result<f32, String> {
             }
         }
     }
-    // Timed over what described, so a broken file doesn't read as a slow machine.
+
     if vectors.is_empty() {
         return Err(if last_err.is_empty() {
             "nothing decodable".into()
@@ -283,17 +229,13 @@ pub fn measure_pace(source: &Source, db_path: &Path) -> Result<f32, String> {
     Ok(per as f32)
 }
 
-/// Tracks described, and files rewritten. rox watches its own folders, so the
-/// app claims these writes before the watcher reports them.
+/// rox watches its own folders, so the app claims these writes before the watcher reports them.
 #[derive(Debug, Default)]
 pub struct Analyzed {
     pub described: usize,
     pub tagged: Vec<PathBuf>,
 }
 
-/// The pass: analyze what's missing in batches, one transaction each, so it
-/// resumes by construction. Every vector goes in the database; `save` adds a
-/// copy in the file's tags (see [`AcousticSave`]). Blocking and long.
 pub fn run(
     source: &Source,
     db_path: &Path,
@@ -301,7 +243,6 @@ pub fn run(
     save: AcousticSave,
     progress: &Progress,
 ) -> Result<Analyzed, String> {
-    // Before the work list, so missing weights fail fast.
     let extractor = Extractor::load(source)?;
     let mut conn = store::open(db_path).map_err(|e| e.to_string())?;
     let pending = embeddings::missing(&conn, source.id()).map_err(|e| e.to_string())?;
@@ -322,18 +263,13 @@ pub fn run(
     Ok(out)
 }
 
-/// Tags only when asked, for MP3 or FLAC ([`embed_tag::writable`]), and for a
-/// whole file. Never a cue subsong: its image is shared, and the last track
-/// to finish would stamp the whole disc.
+/// Never a cue subsong: its image is shared, and the last track to finish would stamp the whole disc.
 fn tags_this_track(save: AcousticSave, item: &Pending) -> bool {
     save == AcousticSave::Tags
         && writer::writes_to_file(item.sub)
         && embed_tag::writable(Path::new(&item.path))
 }
 
-/// A vector already in the file's tags, tried before any decode whatever
-/// `save` says: a wiped database or a copied folder recovers without
-/// decoding. Rejected unless model and width match.
 fn recover(extractor: &Extractor, model: &str, item: &Pending) -> Option<Vec<f32>> {
     if !writer::writes_to_file(item.sub) || !embed_tag::writable(Path::new(&item.path)) {
         return None;
@@ -341,9 +277,6 @@ fn recover(extractor: &Extractor, model: &str, item: &Pending) -> Option<Vec<f32
     embed_tag::read(Path::new(&item.path), model, extractor.dim())
 }
 
-/// One batch through a bounded pool racing a cursor; results are keyed by id.
-/// `workers` bounds the network extractor too: its forward pass shares
-/// rayon's pool, and decode, resample, and mel dominate a track's time.
 fn analyze_batch(
     extractor: &Extractor,
     model: &str,
@@ -371,7 +304,7 @@ fn analyze_batch(
                         break;
                     };
                     *progress.current.lock().unwrap() = item.path.clone();
-                    // The file's own tag first: a hit skips the decode, and needs no write-back.
+
                     if let Some(vector) = recover(extractor, model, item) {
                         out.lock().unwrap().push((item.id, vector));
                         progress.done.fetch_add(1, Ordering::Relaxed);
@@ -383,8 +316,6 @@ fn analyze_batch(
                                 let path = PathBuf::from(&item.path);
                                 match writer::commit_embedding(&path, model, &vector) {
                                     Ok(()) => tagged.lock().unwrap().push(path),
-                                    // A failed tag write costs only the tag; the row still lands, and it isn't
-                                    // counted as a failure.
                                     Err(e) => log::warn!("acoustic: tagging {}: {e}", item.path),
                                 }
                             }
@@ -403,14 +334,11 @@ fn analyze_batch(
     (out.into_inner().unwrap(), tagged.into_inner().unwrap())
 }
 
-/// Three windows, described and averaged: one vector per window would make
-/// the same song look different depending on where the probes fell.
 pub fn extract(path: &Path, duration_ms: u32) -> Result<Vec<f32>, String> {
     let duration = duration_ms as f64 / 1000.0;
     let frames = (WINDOW_SECS * RATE as f64) as usize;
     let locator = rox_library::locator::Locator::Local(path.to_path_buf());
-    // A short track gets one window from the top; longer ones spread the probes
-    // where a window fits.
+
     let single = duration <= WINDOW_SECS;
     let span = (duration - WINDOW_SECS).max(0.0);
 
@@ -455,9 +383,6 @@ pub fn extract(path: &Path, duration_ms: u32) -> Result<Vec<f32>, String> {
     Ok(sum.iter().map(|v| (v / taken as f64) as f32).collect())
 }
 
-/// One mono window as [`DIM`] raw statistics. The query standardizes them
-/// (see [`rox_library::embeddings::nearest`]), so weights can change without
-/// re-analysis.
 fn features(mono: &[f32]) -> Option<Vec<f32>> {
     if mono.len() < FFT + HOP * 3 {
         return None;
@@ -482,7 +407,7 @@ fn features(mono: &[f32]) -> Option<Vec<f32>> {
 
         for (values, &(lo, hi)) in per_band.iter_mut().zip(&bands) {
             let sum: f32 = mags[lo..hi].iter().sum();
-            // Log energy, so a quiet band isn't a rounding error beside a loud one.
+
             values.push(libm::logf(sum / (hi - lo) as f32 + 1e-9));
         }
 
@@ -515,7 +440,7 @@ fn features(mono: &[f32]) -> Option<Vec<f32>> {
 
     let secs = mono.len() as f32 / RATE as f32;
     let mut out = Vec::with_capacity(DIM);
-    // Means, then spreads, so a slice of the vector is one statistic.
+
     let band_stats: Vec<(f32, f32)> = per_band.iter().map(|v| mean_std(v)).collect();
     out.extend(band_stats.iter().map(|(mean, _)| *mean));
     out.extend(band_stats.iter().map(|(_, std)| *std));
@@ -525,25 +450,19 @@ fn features(mono: &[f32]) -> Option<Vec<f32>> {
         out.push(std);
     }
     out.push(onset_rate(&flux, secs));
-    // The one dynamics number: a compressed master barely moves.
+
     out.push(mean_std(&energy).1);
     debug_assert_eq!(out.len(), DIM);
     Some(out)
 }
 
-/// The novelty curve, fed a frame's magnitudes at a time so [`features`]
-/// doesn't pay for a second transform. [`novelty_split`] is the standalone pass.
 #[derive(Default)]
 struct Flux {
-    /// One value per hop after the first: magnitude that appeared, averaged over bins.
     curve: Vec<f32>,
-    /// None until the second frame, or the window's opening edge would score as
-    /// the loudest onset.
     previous: Option<Vec<f32>>,
 }
 
 impl Flux {
-    /// Half-wave rectified: a note starting is an onset, a note ending isn't.
     fn push(&mut self, mags: &[f32]) {
         if let Some(previous) = &self.previous {
             let rise: f32 = mags
@@ -563,14 +482,8 @@ impl Flux {
     }
 }
 
-/// Kick and snare body sit under here; hats and strums above. Loose on purpose.
 const DRUMS_HZ: f32 = 350.0;
 
-/// One window's novelty twice, in one pass: full-band [`Flux`] (one value per
-/// [`HOP`]) and the same over bins under [`DRUMS_HZ`]. The full curve is the
-/// rhythm signal [`features`] and [`tempo`] read. The low curve is for the
-/// tempo octave: a hat between kicks makes as much full-band flux as a third
-/// kick, but only a kick lands down here.
 fn novelty_split(mono: &[f32]) -> (Vec<f32>, Vec<f32>) {
     let bins = (DRUMS_HZ / (RATE as f32 / FFT as f32)) as usize;
     let mut analyzer = Analyzer::new(FFT);
@@ -586,9 +499,8 @@ fn novelty_split(mono: &[f32]) -> (Vec<f32>, Vec<f32>) {
     (full.curve, low.curve)
 }
 
-/// A single NaN poisons the whole library's similarity: standardization turns
-/// it into NaN everywhere, and every score ties. NaN samples in a float file
-/// are enough. Checked here, where there's still a filename to log.
+/// A single NaN poisons the whole library's similarity: standardization spreads it and every score ties.
+/// Checked here, where there's still a filename to log.
 fn usable(vector: &[f32]) -> bool {
     vector.iter().all(|v| v.is_finite())
 }
@@ -603,7 +515,6 @@ fn mean_std(values: &[f32]) -> (f32, f32) {
     (mean, var.sqrt())
 }
 
-/// Spectral jumps per second: what tells a beat from a drone.
 fn onset_rate(flux: &[f32], secs: f32) -> f32 {
     if flux.is_empty() || secs <= 0.0 {
         return 0.0;
@@ -641,7 +552,6 @@ mod tests {
         }
     }
 
-    /// Only whole MP3/FLAC files in tags mode get a tag.
     #[test]
     fn only_whole_files_in_a_writable_format_are_offered_a_tag() {
         use AcousticSave::{Database, Tags};
@@ -651,7 +561,7 @@ mod tests {
         assert!(!tags_this_track(Database, &pending("/m/a.mp3", 0)));
         assert!(!tags_this_track(Tags, &pending("/m/a.ogg", 0)));
         assert!(!tags_this_track(Tags, &pending("/m/a.wav", 0)));
-        // A cue subsong shares its image, so nowhere on disk is only its own.
+
         assert!(!tags_this_track(Tags, &pending("/m/disc.flac", 4)));
     }
 
@@ -683,7 +593,6 @@ mod tests {
             .sqrt()
     }
 
-    /// A local model's name comes from its bytes, never a catalog name.
     #[test]
     fn a_local_model_is_named_after_its_own_bytes() {
         let one = local_id("0f1ccbde4f8c3cdf29d2fa4006cd3bcd5583c9afe4ebeb76eea334e75f0a08e3");
@@ -695,7 +604,6 @@ mod tests {
         assert_ne!(one, models::PANNS_CNN10);
     }
 
-    /// Deterministic, or re-analysis would reshuffle a library's neighbours.
     #[test]
     fn the_same_window_always_describes_the_same() {
         let audio = tone(440.0, 2.0);
@@ -705,7 +613,6 @@ mod tests {
         assert_eq!(first, second);
     }
 
-    /// A NaN sample describes as NaN, which the pass must refuse to store.
     #[test]
     fn a_description_carrying_a_nan_is_not_usable() {
         assert!(usable(&features(&tone(440.0, 2.0)).unwrap()));
@@ -724,7 +631,6 @@ mod tests {
         assert!(features(&tone(440.0, 0.01)).is_none());
     }
 
-    /// Neighbours close, something different far: the gap is the point.
     #[test]
     fn a_tone_and_noise_are_measurably_apart() {
         let a = features(&tone(440.0, 2.0)).unwrap();
@@ -738,7 +644,6 @@ mod tests {
         );
     }
 
-    /// Bursts decaying over a few milliseconds, so the FFT sees a jump.
     fn pulses(per_sec: f32, secs: f32) -> Vec<f32> {
         let n = (secs * RATE as f32) as usize;
         let period = (RATE as f32 / per_sec) as usize;
@@ -755,9 +660,6 @@ mod tests {
             .collect()
     }
 
-    /// [`features`] over [`pulses`] at eight a second, pinned: vectors are only
-    /// comparable to each other, so a tiny drift would quietly skew everything
-    /// analyzed after it.
     const BEFORE_THE_FLUX_MOVED: [f32; DIM] = [
         -15.965477,
         -15.965542,
@@ -830,8 +732,6 @@ mod tests {
         assert_eq!(features(&pulses(8.0, 2.0)).unwrap(), BEFORE_THE_FLUX_MOVED);
     }
 
-    /// [`novelty_split`]'s curve is the one [`features`] reduces: its three
-    /// statistics match exactly.
     #[test]
     fn the_curve_the_tempo_estimator_reads_is_the_one_the_vector_came_from() {
         let audio = pulses(8.0, 2.0);
@@ -843,7 +743,6 @@ mod tests {
         assert_eq!(onset_rate(&curve, secs), vector[DIM - 2]);
     }
 
-    /// Pulses read busy; a held tone and steady noise read still.
     #[test]
     fn onsets_separate_a_drone_from_a_beat() {
         let rate = DIM - 2;

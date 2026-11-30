@@ -10,45 +10,30 @@ mod panel;
 mod resize_handle;
 pub use panel::*;
 pub(crate) use resize_handle::*;
-// rox addition: the seam visibility flag, the one piece of the handle the
-// host app drives.
+
 pub use resize_handle::{seams, set_seams};
 
-// Small enough that a panel can shrink to a tab bar plus one line of
-// controls; upstream ships 100, far too coarse for compact strips. Panels
-// that need more room say so through `Panel::min_size`.
+// Upstream ships 100. This lets a panel shrink to a tab bar plus one line of controls.
 pub const PANEL_MIN_SIZE: Pixels = px(40.);
 
-/// Create a [`ResizablePanelGroup`] with horizontal resizing
 pub fn h_resizable(id: impl Into<ElementId>) -> ResizablePanelGroup {
     ResizablePanelGroup::new(id).axis(Axis::Horizontal)
 }
 
-/// Create a [`ResizablePanelGroup`] with vertical resizing
 pub fn v_resizable(id: impl Into<ElementId>) -> ResizablePanelGroup {
     ResizablePanelGroup::new(id).axis(Axis::Vertical)
 }
 
-/// Create a [`ResizablePanel`].
 pub fn resizable_panel() -> ResizablePanel {
     ResizablePanel::new()
 }
 
-/// State for a [`ResizablePanel`]
 #[derive(Debug, Clone)]
 pub struct ResizableState {
-    /// The `axis` will sync to actual axis of the ResizablePanelGroup in use.
     axis: Axis,
     panels: Vec<ResizablePanelState>,
-    /// The authoritative shares: what each panel is owed, set when a panel is
-    /// inserted with an explicit size, captured from the first paint when it
-    /// wasn't (`None` until then), and rewritten by a drag. Container fits
-    /// solve display sizes *from* these and never write back, so squeezing a
-    /// layout through a small window and restoring it is lossless.
+    /// Never written by a container fit, so squeezing a layout and restoring it is lossless.
     weights: Vec<Option<Pixels>>,
-    /// The solved display sizes for the current container: the weights scaled
-    /// to fit, with each panel's min/max honored. The flex layout renders
-    /// from these.
     sizes: Vec<Pixels>,
     pub(crate) resizing_panel_ix: Option<usize>,
     bounds: Bounds<Pixels>,
@@ -68,15 +53,11 @@ impl Default for ResizableState {
 }
 
 impl ResizableState {
-    /// Get the size of the panels.
     pub fn sizes(&self) -> &Vec<Pixels> {
         &self.sizes
     }
 
-    /// The panel shares to persist: the weights, with panels that never got
-    /// one (not painted yet) falling back to their solved size. Dumps read
-    /// this rather than [`sizes`](Self::sizes) so a layout saved while the
-    /// window is squeezed still records the real proportions.
+    /// Dumps read this, not `sizes`, so a layout saved while squeezed keeps its real proportions.
     pub fn weights(&self) -> Vec<Pixels> {
         self.weights
             .iter()
@@ -99,8 +80,6 @@ impl ResizableState {
         let weight = size;
         let size = size.unwrap_or(PANEL_MIN_SIZE);
 
-        // We make sure that the size always sums up to the container size
-        // by reducing the size of all other panels first.
         let container_size = self.container_size().max(px(1.));
         let total_leftover_size = (container_size - size).max(px(1.));
 
@@ -110,11 +89,6 @@ impl ResizableState {
             panel.size = Some(self.sizes[i]);
         }
 
-        // A structural change re-shares the split at the live container, so
-        // the solved sizes become the new weights. During a layout rebuild the
-        // container has no bounds yet and the loop above was a no-op, so this
-        // keeps the dump's sizes as the weights verbatim. Uncaptured panels
-        // stay `None` and get their weight from their first paint.
         for (w, s) in self.weights.iter_mut().zip(&self.sizes) {
             if w.is_some() {
                 *w = Some(*s);
@@ -147,7 +121,7 @@ impl ResizableState {
             let diff = panels_count - self.panels.len();
             self.panels
                 .extend(vec![ResizablePanelState::default(); diff]);
-            // No weight yet: the first paint captures the rendered size.
+
             self.weights.extend(vec![None; diff]);
             self.sizes.extend(vec![PANEL_MIN_SIZE; diff]);
             changed = true;
@@ -161,7 +135,6 @@ impl ResizableState {
         }
 
         if changed {
-            // We need to make sure the total size is in line with the container size.
             self.adjust_to_container_size(cx);
         }
     }
@@ -174,11 +147,8 @@ impl ResizableState {
         cx: &mut Context<Self>,
     ) {
         let size = bounds.size.along(self.axis);
-        // A panel created without an explicit size gets its weight from its
-        // first paint: whatever the flex layout gave it becomes its share
-        // from here on. Upstream keyed this off the size still being exactly
-        // PANEL_MIN_SIZE, which misfired on panels whose real share happens
-        // to equal it; the explicit `None` weight is the reliable marker.
+        // Upstream keyed this off size == PANEL_MIN_SIZE, which misfires when a real share equals
+        // it.
         let mut changed = false;
         if self.weights[panel_ix].is_none() {
             self.weights[panel_ix] = Some(size);
@@ -186,8 +156,7 @@ impl ResizableState {
             self.panels[panel_ix].size = Some(size);
             changed = true;
         }
-        // rox addition: every panel's paint lands here every frame, so only a
-        // real change notifies.
+
         let panel = &mut self.panels[panel_ix];
         if panel.bounds != bounds || panel.size_range != size_range {
             panel.bounds = bounds;
@@ -199,9 +168,6 @@ impl ResizableState {
         }
     }
 
-    /// Move a panel's state to another index, its size moving with it, so
-    /// an app-level reorder of a stack's children keeps every split width
-    /// with its panel.
     pub(crate) fn move_panel(&mut self, from_ix: usize, to_ix: usize, cx: &mut Context<Self>) {
         if from_ix == to_ix || from_ix >= self.panels.len() || to_ix >= self.panels.len() {
             return;
@@ -270,18 +236,6 @@ impl ResizableState {
         }
     }
 
-    /// The `ix`` is the index of the panel to resize,
-    /// and the `size` is the new size for the panel.
-    ///
-    /// A drag moves the boundary between panel `ix` and `ix + 1`. The side it
-    /// moves into grows and the other side shrinks by the same amount, each
-    /// cascading outward from the handle: the panel nearest the handle takes
-    /// the change first, then the next, and so on. Growth respects every
-    /// panel's max and shrink respects every panel's min, so a pinned panel
-    /// (min == max) can't change size but is pushed along while the resizable
-    /// panels beyond it absorb the drag. The move is capped at whatever the
-    /// growing side can take and the shrinking side can give, so nothing ever
-    /// crosses a bound and the total stays put.
     fn resize_panel(&mut self, ix: usize, size: Pixels, _: &mut Window, cx: &mut Context<Self>) {
         if ix >= self.sizes.len().saturating_sub(1) {
             return;
@@ -300,11 +254,6 @@ impl ResizableState {
         let grow_room = |i: usize| (max_of(i) - old[i]).max(px(0.));
         let shrink_room = |i: usize| (old[i] - min_of(i)).max(px(0.));
 
-        // The two clusters either side of the boundary, and which one grows.
-        // Positive delta drags the boundary toward the end: the left cluster
-        // (through `ix`) grows, the right cluster shrinks. Negative is the
-        // reverse. `grow` is ordered from the handle outward so the nearest
-        // panel moves first.
         let (grow, shrink, want) = if delta > px(0.) {
             let grow: Vec<usize> = (0..=ix).rev().collect();
             let shrink: Vec<usize> = (ix + 1..n).collect();
@@ -345,32 +294,14 @@ impl ResizableState {
         for (i, s) in new.iter().enumerate() {
             self.panels[i].size = Some(*s);
         }
-        // A drag re-shares the whole split at the live container: what you
-        // see when you let go becomes every panel's share from now on.
+
         self.weights = new.iter().map(|s| Some(*s)).collect();
         self.sizes = new;
         cx.notify();
     }
 
-    /// Solve the display sizes for the current container size.
-    ///
-    /// When the container size changes, the panels keep the same share of the
-    /// space, except that each panel's [`size_range`](ResizablePanelState::size_range)
-    /// is honored: a panel already at its cap doesn't grow when the window
-    /// grows, and the space it would have taken is handed to the panels that
-    /// can still use it. That's what pins a toolbar or footer to its size
-    /// while the content panels stretch. Panels that hit a bound drop out of
-    /// the split and the rest are redistributed, repeating until nothing new
-    /// clamps.
-    ///
-    /// The solve reads the weights and writes only the display sizes, never
-    /// back into the weights. Clamping is lossy: a squeezed panel pinned at
-    /// its min has given its share to its siblings, and feeding that result
-    /// back in (as upstream does, one `sizes` vec doing both jobs) rewrote
-    /// the split for good on every pass through a small window. The mini
-    /// player toggle was the worst case: restore the main layout while the
-    /// window is still mini-sized and the splits came back wherever the
-    /// clamps left them.
+    /// Writes only the display sizes. Clamping is lossy, and feeding it back into the weights (as
+    /// upstream does) rewrites the split for good after any pass through a small window.
     fn adjust_to_container_size(&mut self, cx: &mut Context<Self>) {
         if self.container_size().is_zero() {
             return;
@@ -382,9 +313,6 @@ impl ResizableState {
             return;
         }
 
-        // The weights are the proportional shares; the ranges are the bounds
-        // each panel gets clamped to. A panel with no weight yet (first paint
-        // pending) weighs in at its current solved size.
         let weights: Vec<f32> = self
             .weights
             .iter()
@@ -393,8 +321,6 @@ impl ResizableState {
             .collect();
         let ranges: Vec<Range<Pixels>> = (0..n).map(|i| self.panel_size_range(i)).collect();
 
-        // None means "still flexible"; Some means the panel clamped to a
-        // bound and is fixed for the rest of the passes.
         let mut fixed: Vec<Option<f32>> = vec![None; n];
         loop {
             let fixed_total: f32 = fixed.iter().flatten().sum();
@@ -425,7 +351,6 @@ impl ResizableState {
             }
 
             if !clamped_any {
-                // Nothing else clamps: hand the flexible panels their share.
                 for &i in &flex {
                     let ratio = if flex_weight > 0. {
                         weights[i] / flex_weight
@@ -460,10 +385,8 @@ impl Default for ResizablePanelState {
     fn default() -> Self {
         Self {
             size: None,
-            // The derived Default's px(0.)..px(0.) range made
-            // adjust_to_container_size clamp a fresh entry to 0 before its
-            // first paint filled the real range in; start unbounded like
-            // ResizablePanel::new() instead.
+            // Unbounded, not the derived Default's 0..0, which clamps a fresh entry to 0 before its
+            // paint.
             size_range: PANEL_MIN_SIZE..Pixels::MAX,
             bounds: Bounds::default(),
         }
@@ -475,14 +398,10 @@ mod tests {
     use super::*;
     use gpui::{AppContext as _, TestAppContext, point, size};
 
-    // Sum of the solved sizes, in raw pixels.
     fn total(state: &ResizableState) -> f32 {
         state.sizes.iter().map(|s| s.as_f32()).sum()
     }
 
-    // Build a state with the given per-panel sizes and ranges, at a container
-    // size along the horizontal axis. Bounds and panels are set directly since
-    // the test is inside the module.
     fn make_state(sizes: &[f32], ranges: &[Range<Pixels>], container: f32) -> ResizableState {
         let panels = sizes
             .iter()
@@ -506,8 +425,6 @@ mod tests {
         }
     }
 
-    // Point the state at a new container size, as the group's bounds canvas
-    // does when the window resizes.
     fn set_container(state: &mut ResizableState, container: f32) {
         state.bounds.size.width = px(container);
     }
@@ -521,8 +438,7 @@ mod tests {
         let entity = cx.new(|_| make_state(&[100., 300.], &[open(), open()], 1000.));
         entity.update(cx, |state, cx| {
             state.adjust_to_container_size(cx);
-            // Everything is flexible, so the split fills the container exactly
-            // and keeps the 1:3 proportion.
+
             assert!((total(state) - 1000.).abs() < 0.5);
             assert!((state.sizes[0].as_f32() - 250.).abs() < 0.5);
             assert!((state.sizes[1].as_f32() - 750.).abs() < 0.5);
@@ -531,9 +447,6 @@ mod tests {
 
     #[gpui::test]
     fn adjust_pins_a_fixed_range_panel(cx: &mut TestAppContext) {
-        // A pinned toolbar (min == max) holds its size while the container
-        // grows; the flexible panel absorbs the rest. This is the pinned-panel
-        // path the recent fix cared about.
         let entity = cx.new(|_| make_state(&[80., 200.], &[px(80.)..px(80.), open()], 1000.));
         entity.update(cx, |state, cx| {
             state.adjust_to_container_size(cx);
@@ -545,7 +458,6 @@ mod tests {
 
     #[gpui::test]
     fn adjust_respects_max_and_hands_slack_to_others(cx: &mut TestAppContext) {
-        // First panel caps at 150; the second takes everything else.
         let entity = cx.new(|_| make_state(&[100., 100.], &[px(40.)..px(150.), open()], 1000.));
         entity.update(cx, |state, cx| {
             state.adjust_to_container_size(cx);
@@ -556,12 +468,6 @@ mod tests {
 
     #[gpui::test]
     fn adjust_round_trip_restores_shares(cx: &mut TestAppContext) {
-        // The mini toggle bug: a 934/320 main split restored while the window
-        // is still mini-sized. At 320 wide the right panel's share falls
-        // below its 120px min, clamps, and the left panel absorbs the rest.
-        // When the window comes back to full size the split must return to
-        // exactly 934/320; the solver used to feed the clamped result back
-        // into its weights, so it came back wherever the squeeze left it.
         let entity = cx.new(|_| {
             make_state(
                 &[934., 320.],
@@ -572,7 +478,7 @@ mod tests {
         entity.update(cx, |state, cx| {
             set_container(state, 320.);
             state.adjust_to_container_size(cx);
-            // The right panel pinned at its min, the left took the leftover.
+
             assert!((state.sizes[1].as_f32() - 120.).abs() < 0.5);
             assert!((state.sizes[0].as_f32() - 200.).abs() < 0.5);
 
@@ -585,9 +491,6 @@ mod tests {
 
     #[gpui::test]
     fn drag_reanchors_weights(cx: &mut TestAppContext) {
-        // A drag is a deliberate re-share: afterwards the weights are the
-        // dragged sizes, so a dump records them and a later container change
-        // scales from them.
         let entity = cx.new(|_| {
             let mut s = make_state(&[300., 700.], &[open(), open()], 1000.);
             for (i, p) in s.panels.iter_mut().enumerate() {
@@ -616,7 +519,6 @@ mod tests {
 
     #[gpui::test]
     fn adjust_on_zero_container_is_a_noop(cx: &mut TestAppContext) {
-        // No bounds yet: nothing should be touched, and no divide-by-zero.
         let entity = cx.new(|_| {
             let mut s = make_state(&[100., 200.], &[open(), open()], 0.);
             s.bounds = Bounds::default();
@@ -631,8 +533,6 @@ mod tests {
 
     #[gpui::test]
     fn adjust_with_all_pinned_does_not_divide_by_zero(cx: &mut TestAppContext) {
-        // Every panel is pinned, so the flex set empties on the first pass.
-        // The solver must terminate and honor the pins, container be damned.
         let entity =
             cx.new(|_| make_state(&[80., 120.], &[px(80.)..px(80.), px(120.)..px(120.)], 1000.));
         entity.update(cx, |state, cx| {
@@ -649,8 +549,7 @@ mod tests {
             state.insert_panel(Some(px(200.)), Some(1), cx);
             assert_eq!(state.panels.len(), 3);
             assert_eq!(state.sizes.len(), 3);
-            // The inserted panel gets its requested size, the rest shrink
-            // proportionally so the total still fills the container.
+
             assert!((state.sizes[1].as_f32() - 200.).abs() < 1.0);
             assert!((total(state) - 1000.).abs() < 1.0);
         });
@@ -663,7 +562,7 @@ mod tests {
             state.sync_panels_count(Axis::Horizontal, 4, cx);
             assert_eq!(state.panels.len(), 4);
             assert_eq!(state.sizes.len(), 4);
-            // Growing re-solves against the container.
+
             assert!((total(state) - 1000.).abs() < 1.0);
 
             state.sync_panels_count(Axis::Horizontal, 1, cx);
@@ -676,12 +575,11 @@ mod tests {
     fn remove_panel_reindexes_resizing_ix(cx: &mut TestAppContext) {
         let entity = cx.new(|_| {
             let mut s = make_state(&[300., 300., 400.], &[open(), open(), open()], 1000.);
-            // Pretend the third handle is mid-drag.
+
             s.resizing_panel_ix = Some(2);
             s
         });
         entity.update(cx, |state, cx| {
-            // Removing a panel before the dragged one shifts its index down.
             state.remove_panel(0, cx);
             assert_eq!(state.panels.len(), 2);
             assert_eq!(state.resizing_panel_ix, Some(1));
@@ -693,7 +591,7 @@ mod tests {
         let entity = cx.new(|_| make_state(&[100., 200., 300.], &[open(), open(), open()], 600.));
         entity.update(cx, |state, cx| {
             state.move_panel(0, 2, cx);
-            // The 100px panel moved to the end with its size intact.
+
             assert_eq!(state.sizes[2].as_f32(), 100.);
             assert_eq!(state.sizes[0].as_f32(), 200.);
             assert_eq!(state.sizes[1].as_f32(), 300.);
@@ -713,10 +611,7 @@ mod tests {
 
     #[gpui::test]
     fn resize_moves_the_boundary_and_conserves_total(cx: &mut TestAppContext) {
-        // resize_panel takes a &mut Window (it never reads it), so run the
-        // drag from inside a headless test window that hands one over.
         let entity = cx.new(|_| {
-            // Give panels real bounds so sync_real_panel_sizes reads them back.
             let mut s = make_state(&[300., 300., 400.], &[open(), open(), open()], 1000.);
             for (i, p) in s.panels.iter_mut().enumerate() {
                 let x = [0., 300., 600.][i];
@@ -733,13 +628,12 @@ mod tests {
         window
             .update(cx, |_, window, cx| {
                 entity.update(cx, |state, cx| {
-                    // Grow panel 0 by dragging its boundary out to 400.
                     state.resize_panel(0, px(400.), window, cx);
                     assert!(
                         (total(state) - before).abs() < 1.0,
                         "resize changed the total"
                     );
-                    // Panel 0 grew, a panel on the shrink side gave the room back.
+
                     assert!(state.sizes[0].as_f32() > 300.);
                 });
             })
@@ -751,8 +645,6 @@ mod tests {
         let entity = cx.new(|_| {
             let mut s = make_state(
                 &[300., 200., 500.],
-                // Middle panel is pinned; a drag must push past it to the
-                // flexible panel beyond.
                 &[open(), px(200.)..px(200.), open()],
                 1000.,
             );
@@ -771,7 +663,7 @@ mod tests {
             .update(cx, |_, window, cx| {
                 entity.update(cx, |state, cx| {
                     state.resize_panel(0, px(400.), window, cx);
-                    // The pinned middle panel never changed size.
+
                     assert_eq!(state.sizes[1].as_f32(), 200.);
                     assert!((total(state) - 1000.).abs() < 1.0);
                 });

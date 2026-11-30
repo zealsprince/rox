@@ -1,16 +1,3 @@
-//! The genre grid panel: the catalog's genres as a wall of square tiles, the
-//! artist grid's shape over the "; " genre lists. Tiles show a mosaic of album
-//! covers from the genre, four when it has them, the first alone when it
-//! doesn't.
-//!
-//! One tile per genre value, the lists split apart: a "Rock; Shoegaze" track
-//! belongs to both tiles. That makes this the one grid whose cells are row
-//! sets rather than contiguous runs over the view.
-//!
-//! Clicking a tile writes the genre onto the shared filter, the field the
-//! filter panel's Genre column writes. The wall leaves that field out of its
-//! own mask, so picking never collapses the wall you picked from.
-
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -53,20 +40,15 @@ use crate::selection::SelectionEvent;
 use crate::settings::ui as settings_ui;
 use crate::thumbs::Thumb;
 
-/// The tile size knob's range, in px, the artist grid's scale.
 const TILE_MIN: f32 = 96.;
 const TILE_MAX: f32 = 256.;
 
-/// The tile rounding knob's ceiling, in percent of circular.
 const TILE_ROUNDING_MAX: f32 = 100.;
 
-/// The tile gap knob's ceiling, the panel frame sliders' scale.
 const TILE_GAP_MAX: f32 = 24.;
 
-/// Columns to assume before the first paint has measured a width.
 const FALLBACK_COLS: usize = 5;
 
-/// Rows of tiles asked for past each viewport edge, so a scroll reveals loaded art.
 const PREFETCH_ROWS: usize = 2;
 
 fn default_tile() -> f32 {
@@ -83,7 +65,7 @@ pub struct GenreGridConfig {
     pub chrome: PanelChrome,
     #[serde(default)]
     pub query: String,
-    /// Show the search box; the query only applies while it shows.
+
     #[serde(default)]
     pub search: bool,
     #[serde(default)]
@@ -92,55 +74,54 @@ pub struct GenreGridConfig {
     pub vertical: bool,
     #[serde(default)]
     pub letters: bool,
-    /// Keep the rail to one scrolling line instead of wrapping.
+
     #[serde(default)]
     pub letters_compact: bool,
     #[serde(default)]
     pub letters_side: LetterSide,
-    /// The preferred tile edge in px.
+
     #[serde(default = "default_tile")]
     pub tile: f32,
-    /// Picking a genre writes it onto the shared filter.
+
     #[serde(default = "default_true")]
     pub pick_filters: bool,
     #[serde(default)]
     pub follow_playing: bool,
-    /// Slide back to the playing genre once the wall sits idle.
+
     #[serde(default)]
     pub resume_playing: bool,
-    /// Glide there instead of jumping.
+
     #[serde(default)]
     pub smooth_follow: bool,
-    /// Fade every tile but the playing genre's while a track plays.
+
     #[serde(default)]
     pub dim_playing: bool,
-    /// Drain every tile but the playing genre's to grayscale.
+
     #[serde(default)]
     pub desaturate_playing: bool,
-    /// Keep the dim and desaturate effects on even when nothing plays.
+
     #[serde(default)]
     pub dim_always: bool,
-    /// How far the dimmed tiles fade, in percent of fully hidden.
+
     #[serde(default = "default_dim")]
     pub dim: f32,
     #[serde(default)]
     pub face: TileFace,
-    /// Each tile's corner rounding, in percent of circular.
+
     #[serde(default = "default_rounding")]
     pub rounding: f32,
-    /// The space between tiles, in px.
+
     #[serde(default = "default_gap")]
     pub gap: f32,
-    /// Print the genre's name under its tile.
+
     #[serde(default = "default_true")]
     pub labels: bool,
     #[serde(default)]
     pub label_align: TitleAlign,
-    /// The album and track tally under the name.
+
     #[serde(default = "default_true")]
     pub counts: bool,
-    /// The top-left genre at save time. A cell index, so it survives a tile
-    /// size or width change.
+
     #[serde(default, skip_serializing_if = "is_zero")]
     pub scroll: usize,
 }
@@ -176,8 +157,6 @@ impl Default for GenreGridConfig {
     }
 }
 
-/// The presets every Genre Grid panel can take, keyed by their i18n name.
-/// Chrome stays default: a built-in carries no title, theme or shader.
 pub fn builtin_presets() -> Vec<(&'static str, GenreGridConfig)> {
     vec![
         (
@@ -235,7 +214,6 @@ pub fn builtin_presets() -> Vec<(&'static str, GenreGridConfig)> {
                 ..GenreGridConfig::default()
             },
         ),
-        // The color card sets the name on the tile itself, so the caption goes.
         (
             "genre-grid-preset-cards",
             GenreGridConfig {
@@ -252,53 +230,34 @@ pub fn builtin_presets() -> Vec<(&'static str, GenreGridConfig)> {
 }
 
 struct Cell {
-    /// The caption and the filter pick both. Empty is the untagged bucket.
     name: String,
     lower: String,
-    /// In view (canonical) order.
     rows: Vec<u32>,
     albums: u32,
-    /// The mosaic's cover paths once a paint resolved them; empty for a genre
-    /// with nothing to show.
     art: Option<Vec<PathBuf>>,
-    /// The eased opacity under the dim mode. None until first paint, which
-    /// starts at the target.
     dim: Option<f32>,
 }
 
 pub struct GenreGridPanel {
     state: AppState,
     config: GenreGridConfig,
-    /// Alphabetical by folded name.
     cells: Vec<Cell>,
-    /// Each distinct initial and the cell its group starts at.
     letters: Vec<(SharedString, usize)>,
-    /// The just-clicked rail letter, held until a scroll or another jump.
     letter_hold: Option<usize>,
     search: Entity<SearchBox>,
-    /// While `pick_filters` is on this mirrors the filter, so a chip cleared in
-    /// the search bar lifts the outline here too.
     selected: HashSet<usize>,
-    /// Where a shift-extend grows from: the last plain or toggle click.
     anchor: Option<usize>,
-    /// The tile the arrow keys move and a shift-extend runs to. A click sets it too.
     cursor: Option<usize>,
     hovered: Option<usize>,
-    /// The cross extent last laid out for; the list closure notifies on drift.
     cross: Pixels,
-    /// The font scale the captions last laid out at, caught in `body` where the
-    /// panel's own scale is in scope, so the event paths share its pitch.
     caption_scale: f32,
     scroll: VirtualListScrollHandle,
     flick: FlickState,
     glide_to: Option<usize>,
-    /// The saved top-left genre, pending restore. A user drag clears it.
     restore: Option<usize>,
     last_tick: Instant,
     resume_idle: ResumeIdle,
     playing_key: Option<TrackKey>,
-    /// The playing track's first cell. A multi-genre track belongs to several;
-    /// the follow and the dim mode use the first.
     playing_ix: Option<usize>,
     playing: bool,
     dim_fading: bool,
@@ -308,7 +267,6 @@ pub struct GenreGridPanel {
     dim_scrub: ScrubState,
     value_edit: panel::ValueEdit,
     error: Option<SharedString>,
-    /// A pending box reset, applied on the next render where a window exists.
     resync_box: bool,
     selection_ids: Vec<i64>,
     type_ahead: String,
@@ -321,7 +279,6 @@ pub struct GenreGridPanel {
     _query_changed: Subscription,
     _selection_changed: Subscription,
     _player_changed: Subscription,
-    /// Drops the phrase on blur, so tab goes back to walking panels.
     _type_ahead_blur: Subscription,
 }
 
@@ -340,9 +297,7 @@ impl GenreGridPanel {
                 }
                 let was = this.playing_ix;
                 this.rebuild(cx);
-                // The catalog loads after a restored track starts, so the launch's
-                // follow waits for this first rebuild. One that leaves the playing
-                // tile in place doesn't re-follow, so an add can't yank the view.
+
                 if this.config.follow_playing && this.playing_ix != was {
                     this.follow_playing(cx);
                 }
@@ -451,7 +406,6 @@ impl GenreGridPanel {
         cx.notify();
     }
 
-    /// The membership scan is per cell, but only runs on a track change.
     fn playing_cell(&self, cx: &App) -> Option<usize> {
         let key = self.playing_key.as_ref()?;
         let library = self.state.library.read(cx);
@@ -515,16 +469,12 @@ impl GenreGridPanel {
         cx.notify();
     }
 
-    /// The shared picks minus the genre field, the filter panel's column rule.
     fn browse_filter(&self, cx: &App) -> FilterSet {
         let mut filter = self.effective_filter(cx);
         filter.clear(FilterField::Genre);
         filter
     }
 
-    /// Each genre symbol's list splits once, then every view row goes into each
-    /// of its values' cells. Cells sort by folded name, the untagged bucket
-    /// first.
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.cells.clear();
         self.selected.clear();
@@ -559,8 +509,7 @@ impl GenreGridPanel {
                     )
                 }
             };
-            // Each genre symbol resolves to its cells once, so the row loop only
-            // pushes. A cell keeps the first casing seen in view order.
+
             let mut cell_of: HashMap<String, usize> = HashMap::new();
             let mut cells: Vec<Cell> = Vec::new();
             let mut last_album: Vec<Option<u32>> = Vec::new();
@@ -570,8 +519,7 @@ impl GenreGridPanel {
                 let sym = projection.genre[row as usize] as usize;
                 if sym_cells[sym].is_none() {
                     let value = &projection.genres.strings[sym];
-                    // Aliases first, then dedup, so a list naming both a
-                    // merged value and its target tiles once.
+
                     let mut parts: Vec<String> = rox_library::genre::split(value)
                         .map(rox_library::genre::resolve)
                         .collect();
@@ -613,8 +561,7 @@ impl GenreGridPanel {
                 for &ix in sym_cells[sym].as_ref().expect("filled above") {
                     let cell = &mut cells[ix];
                     cell.rows.push(row);
-                    // The view is canonically ordered, so an album's rows stay
-                    // together within a cell and an album change is a new record.
+
                     if last_album[ix] != Some(album) {
                         cell.albums += 1;
                         last_album[ix] = Some(album);
@@ -627,7 +574,7 @@ impl GenreGridPanel {
         self.anchor = self.anchor.filter(|&ix| ix < self.cells.len());
         self.cursor = self.cursor.filter(|&ix| ix < self.cells.len());
         self.hovered = self.hovered.filter(|&ix| ix < self.cells.len());
-        // The cells already sort by folded name, so the initials arrive grouped.
+
         self.letters.clear();
         for (ix, cell) in self.cells.iter().enumerate() {
             let letter = panel::letter_initial(&cell.lower);
@@ -640,7 +587,6 @@ impl GenreGridPanel {
         cx.notify();
     }
 
-    /// A strip beside the wall rather than an overlay, so letters never cover art.
     fn letter_rail(&self, cx: &mut Context<Self>) -> Option<Div> {
         if !self.config.letters {
             return None;
@@ -695,8 +641,6 @@ impl GenreGridPanel {
         })
     }
 
-    /// Re-derive the outlines from the shared filter's genre picks, so clearing
-    /// a pick elsewhere lifts the outline here.
     fn sync_picks(&mut self, cx: &App) {
         if !self.config.pick_filters {
             return;
@@ -717,8 +661,7 @@ impl GenreGridPanel {
             .read(cx)
             .projection()
             .is_some_and(|p| p.fold);
-        // Picks read through the alias map, so a pick made before a merge
-        // still outlines the tile it now belongs to.
+
         self.selected = self
             .cells
             .iter()
@@ -775,8 +718,6 @@ impl GenreGridPanel {
             .collect()
     }
 
-    /// Covers off the first [`MOSAIC`] distinct tagged albums, resolved once on
-    /// the tile's first paint.
     fn art_paths(&mut self, ix: usize, cx: &Context<Self>) -> Vec<PathBuf> {
         if let Some(paths) = self.cells.get(ix).and_then(|cell| cell.art.clone()) {
             return paths;
@@ -812,7 +753,6 @@ impl GenreGridPanel {
         paths
     }
 
-    /// The library's click rules, per tile.
     fn select(&mut self, ix: usize, modifiers: Modifiers, cx: &mut Context<Self>) {
         self.cursor = Some(ix);
         if modifiers.shift {
@@ -832,8 +772,6 @@ impl GenreGridPanel {
             }
             self.anchor = Some(ix);
         } else {
-            // A second plain click on the only picked genre drops the
-            // pick, so the wall is its own way back to the whole catalog.
             if self.selected.len() == 1 && self.selected.contains(&ix) {
                 self.selected.clear();
             } else {
@@ -863,7 +801,6 @@ impl GenreGridPanel {
         self.scroll_to_cell(ix, cx);
     }
 
-    /// With no cursor, the first press lands on the edge the step heads toward.
     fn move_cursor(&mut self, delta: isize, extend: bool, cx: &mut Context<Self>) {
         let len = self.cells.len();
         if len == 0 {
@@ -925,8 +862,6 @@ impl GenreGridPanel {
         cx.notify();
     }
 
-    /// Unconditional, unlike [`Self::publish_picks`]: turning picking off has to
-    /// lift a filter the wall can no longer reach.
     fn drop_genre_filter(&mut self, cx: &mut Context<Self>) {
         self.state.query.clone().update(cx, |query, cx| {
             let mut filter = query.filter().clone();
@@ -948,7 +883,6 @@ impl GenreGridPanel {
             return;
         }
         match key {
-            // A phrase drops first, since it's holding tab, then the selection.
             "escape" => {
                 if !self.clear_type_ahead(cx) {
                     self.deselect(cx);
@@ -969,8 +903,7 @@ impl GenreGridPanel {
                 if text == " " && !panel::type_ahead_live(self.type_ahead_at) {
                     return;
                 }
-                // Stop here so the text doesn't also fire the workspace's
-                // space-bound TogglePlayback, which the wall inherits unscoped.
+                // Stop here so the text doesn't also fire the workspace's space-bound TogglePlayback.
                 cx.stop_propagation();
                 self.type_to(text.clone(), cx);
             }
@@ -1000,7 +933,7 @@ impl GenreGridPanel {
 
     fn type_to(&mut self, text: String, cx: &mut Context<Self>) {
         let grown = panel::type_ahead_grow(&mut self.type_ahead, &mut self.type_ahead_at, text);
-        // A miss still updated the badge, so repaint either way.
+
         panel::type_ahead_fade(cx);
         cx.notify();
         let len = self.cells.len();
@@ -1028,7 +961,6 @@ impl GenreGridPanel {
         }
     }
 
-    /// True when there was a phrase, for the escape ladder.
     fn clear_type_ahead(&mut self, cx: &mut Context<Self>) -> bool {
         if self.type_ahead.is_empty() {
             return false;
@@ -1039,8 +971,6 @@ impl GenreGridPanel {
         true
     }
 
-    /// Tab's cycle. Leaves the window stamp alone so a run of tabs doesn't
-    /// revive the badge.
     fn type_step(&mut self, back: bool, cx: &mut Context<Self>) {
         if self.type_ahead.is_empty() {
             return;
@@ -1088,8 +1018,6 @@ impl GenreGridPanel {
         self.play_many(vec![ix], cx);
     }
 
-    /// Plays as context like every other track list, so the queue keeps what
-    /// was hand-picked (ADR 16).
     fn play_many(&mut self, ixs: Vec<usize>, cx: &mut Context<Self>) {
         let ids: Vec<i64> = ixs
             .iter()
@@ -1162,8 +1090,6 @@ impl GenreGridPanel {
         self.wall().desaturated(ix)
     }
 
-    /// The genre color is deterministic off the name, so every surface that
-    /// adopts it matches this wall.
     fn tile(&mut self, ix: usize, side: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let dim = match self.cells.get(ix).and_then(|cell| cell.dim) {
             Some(dim) => dim,
@@ -1182,8 +1108,7 @@ impl GenreGridPanel {
             .map(|cell| cell.name.clone())
             .unwrap_or_default();
         let desaturated = self.desaturated(ix);
-        // Grayed when the tile recedes, so the card faces keep pace with the
-        // covers' desaturate mode.
+
         let gray = |color: gpui::Rgba| {
             let v = 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
             gpui::Rgba {
@@ -1220,11 +1145,10 @@ impl GenreGridPanel {
             })
             .collect();
         // Round the images themselves: gpui content masks stay rectangular.
-        // Mosaic quadrants round only their outer corner.
         let radius = side * (self.config.rounding / 200.);
         let tinted = matches!(face, TileFace::Tinted);
         let grayed = desaturated || tinted;
-        // Quadrants by corner: 0 top-left through 3 bottom-right.
+
         let quarter = |image: Option<Arc<gpui::Image>>, corner: usize| {
             let round = |element: gpui::Img| match corner {
                 0 => element.rounded_tl(radius),
@@ -1247,8 +1171,7 @@ impl GenreGridPanel {
                     .into_any_element(),
             }
         };
-        // The card faces' body, and the tinted face's stand-in for a genre with
-        // no covers. `base` is the stop the text and ink read contrast off.
+
         let seed = palette::genre_seed(&name);
         let card = |background: gpui::Background, base: gpui::Rgba| {
             let title = if name.is_empty() {
@@ -1359,7 +1282,7 @@ impl GenreGridPanel {
         };
         let content: AnyElement = match (face, covers) {
             (TileFace::Color, _) => card(color.into(), color),
-            // Angle off the seed, so neighbors sharing a hue family still tilt apart.
+
             (TileFace::Gradient, _) => card(
                 linear_gradient(
                     ((seed >> 45) % 360) as f32,
@@ -1432,8 +1355,6 @@ impl GenreGridPanel {
                     cx.notify();
                 }
             }))
-            // Actions run on release, not press: a press might be the
-            // start of a drag-scroll, and one that traveled isn't a click.
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseUpEvent, window, cx| {
@@ -1457,8 +1378,7 @@ impl GenreGridPanel {
         let Some(cell) = self.cells.get(ix) else {
             return Default::default();
         };
-        // Untagged reads as Unknown, while the pick it writes stays the real
-        // empty string.
+
         let name = if cell.name.is_empty() {
             rox_i18n::t!("filter-unknown").to_string()
         } else {
@@ -1506,7 +1426,6 @@ impl GenreGridPanel {
             })
     }
 
-    /// A fixed-height block, so tile height stays predictable for the virtual list.
     fn caption(&self, ix: usize, side: Pixels, picked: bool) -> Div {
         let (name, tally) = self.cell_labels(ix);
         let base = div()
@@ -1543,8 +1462,6 @@ impl GenreGridPanel {
         })
     }
 
-    /// Solo or popped out there's no title bar to host the search, so it gets
-    /// a toolbar row.
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         div()
             .flex_none()
@@ -1563,7 +1480,6 @@ impl GenreGridPanel {
             )
     }
 
-    /// Also where the painted extent reconciles with `cross`.
     fn lines(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
         let axis = self.axis();
         let measured = self.scroll.base_handle().bounds().size.along(axis.invert());
@@ -1589,7 +1505,7 @@ impl GenreGridPanel {
                 lane
             })
             .collect();
-        // Prefetch the covers just past both edges.
+
         if !self.config.face.is_card() {
             let above =
                 (range.start * lanes).saturating_sub(PREFETCH_ROWS * lanes)..range.start * lanes;
@@ -2081,7 +1997,6 @@ impl Panel for GenreGridPanel {
         false
     }
 
-    /// The wall serves its own context menus over the whole body.
     fn content_context_menu(&self, _cx: &App) -> bool {
         true
     }
@@ -2281,7 +2196,6 @@ impl GenreGridPanel {
             self.sync_query_box(window, cx);
         }
 
-        // The caption text is rem sized, so its px block has to grow with it.
         self.caption_scale = palette::row_scale();
         let axis = self.axis();
         let lanes = self.lanes();
@@ -2320,7 +2234,7 @@ impl GenreGridPanel {
             self.scroll.scroll_to_item(line, ScrollStrategy::Top);
             self.restore = None;
         }
-        // Gated so a settled wall skips the scan on idle renders.
+
         if self.dim_fading {
             let step = 1.0 - (0.08_f32).powf(dt * 10.0);
             let mut dimming = false;
@@ -2353,16 +2267,10 @@ impl GenreGridPanel {
             .size_full()
             .bg(palette::bg_root())
             .track_focus(&self.focus)
-            // Bindings win over key listeners, so a workspace-bound key never
-            // reaches on_panel_key unless a context scopes it out. PanelNav takes
-            // back left and right from seek; the type-ahead pair takes back space
-            // while the phrase absorbs keystrokes, and tab while there's a phrase.
             .key_context(panel::panel_nav_context(
                 &self.type_ahead,
                 self.type_ahead_at,
             ))
-            // Any press ends the phrase. Capture phase, so rows and tiles that
-            // stop the press can't hide it.
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
                 this.clear_type_ahead(cx);
             }))
@@ -2471,7 +2379,6 @@ impl GenreGridPanel {
                     this.letter_hold = None;
                     this.touch_resume(cx);
                 }))
-                // A plain wheel only sends y; map it onto the horizontal scroll.
                 .when(axis == Axis::Horizontal, |d| {
                     d.on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| {
                         let delta = event.delta.pixel_delta(window.line_height());
@@ -2514,8 +2421,6 @@ impl GenreGridPanel {
                     &self.type_ahead,
                     self.type_ahead_at,
                 ))
-                // Keyed off the hovered tile since the builder gets no position.
-                // A click outside the picks repicks that tile first.
                 .context_menu({
                     let weak = cx.entity().downgrade();
                     move |menu, window, cx| {
@@ -2551,8 +2456,7 @@ impl GenreGridPanel {
                         });
                         let panel = weak.clone();
                         let state = this.read(cx).state.clone();
-                        // The maintenance rows' facts, gathered before the
-                        // play closure takes the pick list.
+
                         let hovered_name = this
                             .read(cx)
                             .cells
@@ -2592,9 +2496,7 @@ impl GenreGridPanel {
                                 }
                             },
                         );
-                        // Merge the other picks into the right-clicked genre, or
-                        // take a merge apart. Library opinions only; the files
-                        // keep their tags.
+                        // Library opinions only; the files keep their tags.
                         let can_merge = !hovered_name.is_empty() && !sources.is_empty();
                         let mut menu = if can_merge || !folded.is_empty() {
                             menu.separator()

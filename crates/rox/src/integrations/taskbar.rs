@@ -1,45 +1,30 @@
-//! Taskbar progress: the OS launcher button showing how far the background
-//! jobs have got, with or without the tasks window open.
-//!
-//! Windows paints into the taskbar button through ITaskbarList3, which needs
-//! the window handle and gpui's COM apartment, so it stays on the foreground
-//! executor. Linux uses Unity's LauncherEntry signal, a session-bus broadcast
-//! keyed by desktop file. macOS isn't wired.
-//!
-//! One sampler runs while any job does; writes are gated on the whole
-//! percent moving.
-
 use std::time::Duration;
 
 use gpui::{App, Entity, Global};
 
 use rox_services::catalog::{Library, LibraryJob};
 
-/// The tasks window's own tick.
 const TICK: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
 struct Taskbar {
     watching: bool,
-    /// `None` for nothing running, so an idle app never writes.
     pushed: Option<u8>,
     #[cfg(target_os = "linux")]
     unity: Option<async_channel::Sender<Push>>,
-    /// `Some(None)`: creation failed and we stopped asking.
+
     #[cfg(target_os = "windows")]
     list: Option<Option<windows::Win32::UI::Shell::ITaskbarList3>>,
 }
 
 impl Global for Taskbar {}
 
-/// Start the sampler if it isn't up. It ends itself after clearing the button.
 pub(crate) fn watch(cx: &mut App) {
     if cx.default_global::<Taskbar>().watching {
         return;
     }
     cx.default_global::<Taskbar>().watching = true;
     cx.spawn(async move |cx| {
-        // A tick in: the caller is mid-start and its counts aren't built yet.
         loop {
             cx.background_executor().timer(TICK).await;
             if !matches!(cx.update(sync), Ok(true)) {
@@ -52,9 +37,6 @@ pub(crate) fn watch(cx: &mut App) {
     .detach();
 }
 
-/// Scans never touch the tasks window's ticker, so the catalog's event starts
-/// the sampler. The launch scan starts inside `Library::new`, before anything
-/// can subscribe, hence the check up front.
 pub(crate) fn follow(library: &Entity<Library>, cx: &mut App) {
     if library.read(cx).scanning() {
         watch(cx);
@@ -67,11 +49,8 @@ pub(crate) fn follow(library: &Entity<Library>, cx: &mut App) {
     .detach();
 }
 
-/// Returns whether anything is still running. Runs off the sampler's own
-/// update, so the Windows arm can take a window out of its slot.
 fn sync(cx: &mut App) -> bool {
     let percent = crate::tasks_window::aggregate(cx).map(|(done, total)| match total {
-        // Busy but no total yet: zero rather than nothing.
         0 => 0,
         total => (done * 100 / total).min(100) as u8,
     });
@@ -84,14 +63,12 @@ fn sync(cx: &mut App) -> bool {
     percent.is_some()
 }
 
-/// The clear carries an ack: the one at quit has to land before the process exits.
 #[cfg(target_os = "linux")]
 enum Push {
     Set(Option<u8>),
     Clear(async_channel::Sender<()>),
 }
 
-/// Consumers match the interface and member, not the path; it only has to be stable.
 #[cfg(target_os = "linux")]
 const PATH: &str = "/com/canonical/unity/launcherentry/rox";
 
@@ -106,7 +83,7 @@ fn publish(percent: Option<u8>, cx: &mut App) {
             let (tx, rx) = async_channel::unbounded();
             cx.background_executor().spawn(serve(rx)).detach();
             cx.default_global::<Taskbar>().unity = Some(tx.clone());
-            // The launcher keeps the last value, so clear the bar on quit.
+
             cx.on_app_quit(|cx| {
                 let tx = cx.default_global::<Taskbar>().unity.clone();
                 async move {
@@ -140,14 +117,13 @@ async fn serve(rx: async_channel::Receiver<Push>) {
         if let Ok(conn) = &conn {
             emit(conn, percent).await;
         }
-        // The quit path waits on this, even when the bus never came up.
+
         if let Some(ack) = ack {
             let _ = ack.send(()).await;
         }
     }
 }
 
-/// Plasma, Unity, and Dash to Dock draw these; stock GNOME ignores them.
 #[cfg(target_os = "linux")]
 async fn emit(conn: &zbus::Connection, percent: Option<u8>) {
     use zbus::zvariant::Value;
@@ -172,14 +148,10 @@ async fn emit(conn: &zbus::Connection, percent: Option<u8>) {
     }
 }
 
-/// Known limitation: an Explorer restart broadcasts TaskbarButtonCreated,
-/// which nothing listens for, so the bar returns on the next percent.
 #[cfg(target_os = "windows")]
 fn publish(percent: Option<u8>, cx: &mut App) {
     use windows::Win32::UI::Shell::{TBPF_NOPROGRESS, TBPF_NORMAL};
 
-    // The front workspace's button. Checked before the COM object so a
-    // windowless run never creates one.
     let Some((handle, _)) = rox_panel_api::windows::front_workspace(cx) else {
         return;
     };
@@ -211,7 +183,6 @@ fn publish(percent: Option<u8>, cx: &mut App) {
     }
 }
 
-/// `None` leaves the app without a bar rather than retrying forever.
 #[cfg(target_os = "windows")]
 fn create_list() -> Option<windows::Win32::UI::Shell::ITaskbarList3> {
     use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
@@ -230,8 +201,7 @@ fn create_list() -> Option<windows::Win32::UI::Shell::ITaskbarList3> {
 #[cfg(target_os = "windows")]
 fn window_hwnd(window: &gpui::Window) -> Option<windows::Win32::Foundation::HWND> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    // gpui's inherent window_handle() shadows the trait method, so call it
-    // through the trait.
+    // gpui's inherent window_handle() shadows the trait method.
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         RawWindowHandle::Win32(handle) => Some(windows::Win32::Foundation::HWND(
             handle.hwnd.get() as *mut std::ffi::c_void

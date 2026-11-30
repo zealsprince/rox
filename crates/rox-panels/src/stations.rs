@@ -1,13 +1,3 @@
-//! The stations panel: web radio, listed and played. A station is an
-//! ordinary track row under the radio source (see
-//! [`rox_library::stations`]), so there's no special play verb and no
-//! second queue; everything downstream treats it as the track it is.
-//!
-//! Listing and playing is the whole of it. The directory window finds
-//! stations and the Radio page in settings keeps the list. Rows pick the
-//! way the library's do and publish on the app-wide selection, so the
-//! status bar never shows another panel's pick over this list.
-
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -34,12 +24,8 @@ use crate::player::fmt_time;
 use crate::selection::SelectionEvent;
 use crate::thumbs::Thumb;
 
-/// Travels as the settings window's nav key, since the panels are a
-/// crate below that window.
 const RADIO_PAGE: &str = "settings-page-radio";
 
-/// One size for every row, so the pictures stay a column around the
-/// playing station.
 const ART: Pixels = px(40.);
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -53,25 +39,14 @@ pub struct StationsPanel {
     state: AppState,
     config: StationsConfig,
     stations: Vec<(Station, Heard)>,
-    /// The listed station playing, None for anything else.
     playing: Option<TrackKey>,
-    /// The playing row's clock in whole seconds, 0 off a listed station.
     clock_secs: u64,
-    /// A station moving to the next song changes a row and nothing else.
     seen_rev: u64,
-    /// A playlist of local files imports as nothing; say so rather than fail
-    /// silently.
     notice: Option<SharedString>,
-    /// None means the press missed the rows, and the menu is the panel's own.
     menu_row: Option<usize>,
-    /// By URL: the list is re-read whole on every catalog change, so an index
-    /// would drift.
     selected: HashSet<String>,
     anchor: Option<String>,
-    /// The arrows step from here. A shift-click moves it and not the anchor,
-    /// or shift plus down would re-pick the same two rows forever.
     cursor: Option<String>,
-    /// Resolved when the list is read, so a click never queries per row.
     ids: HashMap<String, i64>,
     scroll: ScrollHandle,
     focus: FocusHandle,
@@ -106,8 +81,6 @@ impl StationsPanel {
 
         let _thumbs_changed = cx.observe(&state.thumbs, |_: &mut Self, _, cx| cx.notify());
 
-        // Another panel's pick clears the marks here. The clear is local:
-        // republishing would fight whoever just published.
         let _selection_changed = cx.subscribe(
             &state.selection,
             |this: &mut Self, _, event: &SelectionEvent, cx| {
@@ -153,7 +126,6 @@ impl StationsPanel {
             .and_then(|conn| stations::detailed(&conn).ok())
             .unwrap_or_default();
 
-        // Resolved at the list's cadence, not per click.
         let library = self.state.library.read(cx);
         self.ids = self
             .stations
@@ -165,7 +137,6 @@ impl StationsPanel {
             })
             .collect();
 
-        // A removed station takes its mark with it.
         self.selected.retain(|url| self.ids.contains_key(url));
         self.anchor = self.anchor.take().filter(|url| self.ids.contains_key(url));
         self.cursor = self.cursor.take().filter(|url| self.ids.contains_key(url));
@@ -174,9 +145,6 @@ impl StationsPanel {
         cx.notify();
     }
 
-    /// Re-reads what the playing row shows, true when that moved. The clock and
-    /// the song only draw on a listed station's row, so anything else playing
-    /// reads as nothing playing and its clock never repaints the list.
     fn read_on_air(&mut self, cx: &App) -> bool {
         let player = self.state.player.read(cx);
         let now = player.now_playing().map(|now| (now.key, now.position_secs));
@@ -222,7 +190,6 @@ impl StationsPanel {
             .collect()
     }
 
-    /// Keyed on the URL, so a re-read of the list keeps the marks.
     fn select(&mut self, ix: usize, modifiers: Modifiers, cx: &mut Context<Self>) {
         let Some(url) = self.url_at(ix) else {
             return;
@@ -238,7 +205,7 @@ impl StationsPanel {
             let range = self.stations[lo..=hi]
                 .iter()
                 .map(|(station, _)| station.url.clone());
-            // Ctrl+shift stacks the range onto the set.
+
             if modifiers.secondary() {
                 self.selected.extend(range);
             } else {
@@ -290,8 +257,6 @@ impl StationsPanel {
         cx.notify();
     }
 
-    /// Every call publishes, an empty set included: that's how a pick here
-    /// replaces one made in the library and how Escape hands the scope back.
     fn publish_selection(&self, cx: &mut Context<Self>) {
         let ids: Vec<i64> = self
             .selected_urls()
@@ -337,8 +302,6 @@ impl StationsPanel {
         }
     }
 
-    /// Opened per call, not held: edits here are human-paced, and a held
-    /// connection would sit through every scan.
     fn open_db(&self, cx: &App) -> Option<rox_library::rusqlite::Connection> {
         let path = self.state.library.read(cx).db_path();
 
@@ -370,7 +333,6 @@ impl StationsPanel {
 
             let found = stations::import(&text);
             this.update(cx, |this, cx| {
-                // A playlist of local files imports as nothing. Say so.
                 if found.is_empty() {
                     this.notice = Some(rox_i18n::t!("stations-import-empty"));
                     cx.notify();
@@ -402,8 +364,6 @@ impl StationsPanel {
         true
     }
 
-    /// Asks first, the way the Radio page does. One station is named by its
-    /// name, or its URL when it has none.
     fn ask_remove(&self, urls: Vec<String>, cx: &mut Context<Self>) {
         let title = match urls.as_slice() {
             [] => return,
@@ -443,7 +403,7 @@ impl StationsPanel {
         let Some(mut conn) = self.open_db(cx) else {
             return;
         };
-        // One failed row doesn't hold up the rest.
+
         for url in urls {
             if let Err(e) = stations::remove(&mut conn, url) {
                 log::warn!("stations: removing a station failed: {e}");
@@ -453,8 +413,7 @@ impl StationsPanel {
         self.state
             .library
             .update(cx, |library, cx| library.reload_projection(cx));
-        // The refresh drops the removed rows' marks, so this publish narrows the
-        // shared scope.
+
         self.refresh(cx);
         self.publish_selection(cx);
     }
@@ -489,8 +448,7 @@ impl StationsPanel {
                     .text_color(palette::tone_warn())
                     .child(notice)
             }))
-            // One menu over the whole list. A menu per row shares one element state
-            // across the rows and never opens.
+            // A menu per row shares one element state across the rows and never opens.
             .child(self.list(window, cx).context_menu({
                 let weak = cx.entity().downgrade();
                 move |menu, window, cx| {
@@ -525,8 +483,6 @@ impl StationsPanel {
             )
         };
 
-        // A right press clears the target on the way down; a row's handler runs
-        // after and sets it back.
         list.capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, _| {
             if event.button == MouseButton::Right {
                 this.menu_row = None;
@@ -592,8 +548,7 @@ impl StationsPanel {
             .iter()
             .filter_map(|url| self.ids.get(url).copied())
             .collect();
-        // The homepage is only known for the playing station: it's read at
-        // connect and never stored.
+
         let homepage = (urls.len() == 1).then(|| self.homepage(&url, cx)).flatten();
         let play_urls = urls.clone();
         let remove_urls = urls;
@@ -620,8 +575,7 @@ impl StationsPanel {
                         .ok();
                 }),
         );
-        // A station can join a static list; the rest of the track menu has
-        // nothing to act on.
+
         let menu = panel::playlist_item(menu, self.state.clone(), ids, window, cx);
         let menu = menu.item(
             PopupMenuItem::new(remove_label)
@@ -679,7 +633,6 @@ impl StationsPanel {
             .when(selected, |row| {
                 row.bg(palette::alpha(palette::accent(), 0x26))
             })
-            // The pick outranks the playing highlight, the library's order.
             .when(on_air && !selected, |row| {
                 row.bg(palette::alpha(palette::highlight(), 0x12))
             })
@@ -713,8 +666,6 @@ impl StationsPanel {
                             )
                             .children(on_air.then(|| self.clocks(cx)).flatten()),
                     )
-                    // The playing row's second line is the song; every other row's is the
-                    // stream's facts.
                     .children(match on_air {
                         true => Some(self.song_line(cx)),
 
@@ -728,8 +679,6 @@ impl StationsPanel {
                     }),
             )
             .tooltip(move |window, cx| Tooltip::new(url.clone()).build(window, cx))
-            // The press picks, not the click, so the highlight is already right when
-            // a right press opens the menu.
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -744,8 +693,6 @@ impl StationsPanel {
                     this.play_urls(std::slice::from_ref(&play_url), cx);
                 }
             }))
-            // The press keeps going so the list's handler sees it. A press outside
-            // the set picks just that row, so the menu never acts on unseen picks.
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
@@ -777,8 +724,6 @@ impl StationsPanel {
                 .rounded(tokens::RADIUS)
                 .into_any_element(),
 
-            // Pending and Missing draw the same mark, so a station without a logo
-            // still reads as a station.
             _ => div()
                 .flex_none()
                 .size(ART)
@@ -813,8 +758,6 @@ impl StationsPanel {
             .child(SharedString::from(song))
     }
 
-    /// The song's clock only reads once the stream has named one. None before
-    /// the position clock resolves.
     fn clocks(&self, cx: &App) -> Option<Stateful<Div>> {
         let player = self.state.player.read(cx);
         let station_secs = player.now_playing().map(|now| now.position_secs)?;
@@ -837,8 +780,6 @@ impl StationsPanel {
         )
     }
 
-    /// None except for the playing station: the header is read at connect
-    /// and never stored.
     fn homepage(&self, url: &str, cx: &App) -> Option<String> {
         if self.playing.as_ref()?.path.to_string_lossy() != url {
             return None;
@@ -858,11 +799,7 @@ fn manage(window: &mut Window, cx: &mut App) {
     panel_settings::open_app_page(RADIO_PAGE, window, cx);
 }
 
-/// The shape [`rox_library::stations`] writes its rows with, which is
-/// what makes the resolve find them.
-/// The playing row's key, its clock in whole seconds and its song's revision,
-/// or None when what plays isn't one of the rows. Whole seconds, so the 16ms
-/// pump doesn't repaint the list sixty times a second.
+/// The shape [`rox_library::stations`] writes its rows with, so the resolve finds them.
 fn on_air_reading(
     now: Option<(TrackKey, f64)>,
     rev: u64,
@@ -881,8 +818,6 @@ fn key_for(url: &str) -> TrackKey {
     }
 }
 
-/// None when the row holds none of the three; a line of separators is
-/// worse than no line.
 fn facts(heard: &Heard) -> Option<String> {
     let bitrate = match heard.bitrate_kbps {
         0 => String::new(),
@@ -1010,7 +945,6 @@ impl Panel for StationsPanel {
         self.tab_panel = None;
     }
 
-    /// Find sits on the tab bar: an empty panel is waiting on the directory.
     fn toolbar_buttons(
         &mut self,
         _window: &mut Window,
@@ -1030,8 +964,6 @@ impl Panel for StationsPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PopupMenu {
-        // A `.pls` imports from here, where somebody looking at their stations
-        // already is.
         let menu = menu
             .item(
                 PopupMenuItem::new(rox_i18n::t!("stations-manage"))

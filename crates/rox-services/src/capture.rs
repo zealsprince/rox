@@ -1,18 +1,3 @@
-//! Saving songs off the air, byte for byte: a station's own frames from
-//! one in-band title change to the next, with no decoder or encoder.
-//!
-//! A capture counts only when it began at a boundary, ended at the next,
-//! ran long enough to be a song, and had no reconnect in the middle. The
-//! first capture of a connection is always thrown away: the song under the
-//! first title was joined halfway. Stations flip titles a few seconds off
-//! the audio, so captures carry slivers of the neighbouring songs; trimming
-//! would need a silence detector capture doesn't have.
-//!
-//! Names come from the renamer's pattern language ([`rox_core::pattern`]).
-//! A cover is written beside the file only if it clears the art matcher's
-//! bar. Nothing here touches the decode thread: [`rox_playback::icy`] only
-//! copies bytes into a channel.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -28,18 +13,12 @@ use rox_playback::icy::{CaptureEvent, CaptureSink, IcyTitle};
 use crate::catalog::Library;
 use crate::player::Player;
 
-/// The scrobbler's own floor (`MIN_TRACK_SECS`): under thirty seconds is an
-/// ident, a trailer, or a bad boundary.
 const MIN_SECS: f64 = 30.0;
 
-/// Low on purpose, so the length guess errs towards keeping a song.
 const ASSUMED_KBPS: u32 = 128;
 
-/// Whatever the settings say: around half an hour at 320 kbps.
 const CAP_BYTES: usize = 64 * 1024 * 1024;
 
-/// The live buffer length: a song that never ends inside it (a podcast, a
-/// mix) isn't a song to save. `apply` keeps it current.
 static CEILING_SECS: AtomicU32 = AtomicU32::new(settings::DEFAULT_LIVE_BUFFER_SECS);
 
 const MAX_COPIES: u32 = 999;
@@ -54,15 +33,10 @@ struct InFlight {
     bytes: Vec<u8>,
 }
 
-/// The start-to-finish rule with no app and no disk: events in, songs out.
 pub struct Tape {
     current: Option<InFlight>,
-    /// The next boundary is a tune-in announcement, not a song start. True
-    /// at the start and again after every drop.
     joined: bool,
     min_bytes: usize,
-    /// Kept rather than a byte ceiling: the ceiling follows the live buffer
-    /// setting, which can move while a station plays.
     kbps: u32,
 }
 
@@ -78,8 +52,6 @@ impl Default for Tape {
 }
 
 impl Tape {
-    /// With no decoder behind a capture, byte count at the advertised rate is
-    /// the only duration it can know.
     fn follow_bitrate(&mut self, kbps: u32) {
         self.min_bytes = min_bytes_at(kbps);
         self.kbps = kbps;
@@ -88,7 +60,6 @@ impl Tape {
     fn feed(&mut self, event: CaptureEvent) -> Option<Take> {
         match event {
             CaptureEvent::Boundary(title) => {
-                // The first title on a connection opens nothing.
                 if self.joined {
                     self.joined = false;
                     self.current = None;
@@ -112,12 +83,8 @@ impl Tape {
             }
 
             CaptureEvent::Bytes(mut bytes) => {
-                // No song open: before the first boundary, or abandoned.
                 let current = self.current.as_mut()?;
 
-                // Past the ceiling this is a broadcast that never announced
-                // its end. Log it, or a short buffer looks like capture doing
-                // nothing.
                 if current.bytes.len() + bytes.len() > max_bytes_at(self.kbps) {
                     log::info!(
                         "capture: dropping {} - {}: longer than the live buffer allows",
@@ -133,7 +100,6 @@ impl Tape {
             }
 
             CaptureEvent::End => {
-                // The connection dropped: the song in flight lost its middle.
                 self.current = None;
                 self.joined = true;
                 None
@@ -144,7 +110,6 @@ impl Tape {
 
 #[derive(Clone, PartialEq)]
 struct Station {
-    /// Both the station row's path and the comment the capture carries.
     url: String,
     name: String,
     genre: String,
@@ -152,8 +117,6 @@ struct Station {
     ext: &'static str,
 }
 
-/// The source id's kind with its first letter up, so `subsonic:<server>`
-/// files as "Subsonic" and a future source names its own folder.
 pub fn source_label(source: &str) -> String {
     let kind = source.split(':').next().unwrap_or(source).trim();
     let mut chars = kind.chars();
@@ -164,22 +127,16 @@ pub fn source_label(source: &str) -> String {
     }
 }
 
-/// Every placeholder in the app-wide vocabulary parses; what the air
-/// doesn't give renders as nothing.
 #[derive(Clone, PartialEq)]
 pub enum CaptureField {
     Artist,
     Title,
-    /// Also `%album%`: a station is the only release a song off the air has.
     Station,
     Source,
     Genre,
-    /// The container, "MP3". The header bitrate is station-wide, not this
-    /// song's, so it isn't used.
     Format,
     Year,
     Date,
-    /// Renders nothing rather than refusing a pattern the renamer accepts.
     Unfilled,
 }
 
@@ -193,8 +150,6 @@ impl PatternField for CaptureField {
             Name::Genre => CaptureField::Genre,
             Name::Format => CaptureField::Format,
             Name::Year => CaptureField::Year,
-            // The renamer reads %date% as the release year; here it's the
-            // day the song was heard.
             Name::Date => CaptureField::Date,
             Name::AlbumArtist | Name::Track | Name::Disc | Name::Comment => CaptureField::Unfilled,
             Name::Skip => return None,
@@ -203,8 +158,6 @@ impl PatternField for CaptureField {
 
     fn fallback(&self) -> &'static str {
         match self {
-            // Plenty of stations send one unsplittable title, and "Song"
-            // beats "Unknown Artist - Song".
             CaptureField::Artist | CaptureField::Unfilled => "",
 
             CaptureField::Title => "Capture",
@@ -214,7 +167,6 @@ impl PatternField for CaptureField {
             CaptureField::Genre => "Unknown Genre",
             CaptureField::Format => "Unknown Format",
 
-            // Unreachable from a real capture; kept total rather than panicking.
             CaptureField::Year => "Unknown Year",
             CaptureField::Date => "Unknown Date",
         }
@@ -226,8 +178,6 @@ struct Stamp {
     year: String,
 }
 
-/// Local rather than UTC: the day a listener files a song under is the day
-/// they heard it.
 fn now() -> Stamp {
     let now = chrono::Local::now();
 
@@ -240,8 +190,6 @@ fn now() -> Stamp {
 pub struct Capture {
     events: Receiver<CaptureEvent>,
     tape: Tape,
-    /// Read as it plays, so a song is tagged with the station that played it
-    /// rather than whatever is on when the write lands.
     station: Option<Station>,
     library: Entity<Library>,
     _player_changed: Subscription,
@@ -249,7 +197,7 @@ pub struct Capture {
 
 impl Capture {
     pub fn new(player: &Entity<Player>, library: &Entity<Library>, cx: &mut Context<Self>) -> Self {
-        // Unbounded on purpose: the pump drains it every 16 ms, and a bounded
+        // Unbounded: the pump drains it every 16 ms, and a bounded
         // channel would drop a batch and leave a hole in a capture.
         let (tx, events) = std::sync::mpsc::channel();
         rox_playback::icy::tee_to(sink(tx));
@@ -270,8 +218,6 @@ impl Capture {
     }
 
     fn tick(&mut self, player: &Entity<Player>, cx: &mut Context<Self>) {
-        // Before the drain: a song finishing now belongs to the station that
-        // was on when its bytes arrived.
         self.follow(player, cx);
 
         let mut done = Vec::new();
@@ -288,8 +234,6 @@ impl Capture {
         }
     }
 
-    /// A local file leaves the last station in place: the tape only fills
-    /// from a stream.
     fn follow(&mut self, player: &Entity<Player>, cx: &mut Context<Self>) {
         let player = player.read(cx);
 
@@ -330,8 +274,6 @@ impl Capture {
                 .spawn(async move {
                     let path = write(&folder, &take, &station, &pattern, &album, &stamp)?;
 
-                    // Before the reindex, or a thumbnail asked for on the
-                    // repaint caches a definitive no-art answer.
                     save_cover(&path, &take.title);
 
                     Ok(path)
@@ -339,9 +281,6 @@ impl Capture {
                 .await;
 
             match written {
-                // Only under a library folder. A row outside every root has no
-                // scan or watcher to drop it once the file is deleted. Indexed
-                // here rather than left to the watcher, which may be off.
                 Ok(path) => {
                     log::info!("capture: saved {}", path.display());
                     library
@@ -360,22 +299,18 @@ impl Capture {
     }
 }
 
-/// Startup calls this once; the settings row calls it to make a change live.
 pub fn apply() {
     let settings = Settings::load();
     rox_playback::icy::set_capturing(settings.capture.enabled);
     follow_live_buffer(settings.live_buffer_secs);
 }
 
-/// Called from the player's setter, so a slider change reaches a station
-/// already playing.
 pub fn follow_live_buffer(secs: u32) {
     CEILING_SECS.store(settings::clamp_live_buffer_secs(secs), Ordering::Relaxed);
 }
 
 /// Runs inside the decode thread's read, so a channel send and nothing else.
 fn sink(tx: Sender<CaptureEvent>) -> CaptureSink {
-    // A disconnected send means the app is going down.
     Arc::new(move |event| {
         let _ = tx.send(event);
     })
@@ -424,9 +359,6 @@ fn free_path(
         .find(|path| !taken(path))
 }
 
-/// The comment carries the station and its URL, the only provenance a song
-/// off the air has. No album unless the setting asks: station names in the
-/// album field pollute every album view.
 fn tags_for(take: &Take, station: &Station, album: &str) -> Vec<Change> {
     let mut changes = vec![Change {
         field: Field::Title,
@@ -459,8 +391,6 @@ fn provenance(station: &Station) -> String {
     }
 }
 
-/// Text that isn't a pattern (a stray `%`) is written as typed: "Singles"
-/// must never fail to be "Singles".
 fn album_for(setting: &str, fields: &[(CaptureField, String)]) -> String {
     let setting = setting.trim();
     if setting.is_empty() {
@@ -487,8 +417,6 @@ fn fields_for(title: &IcyTitle, station: &Station, stamp: &Stamp) -> Vec<(Captur
     ]
 }
 
-/// Falls back to the flat [`stem_for`] name when the pattern renders
-/// nothing.
 fn relative_for(
     pattern: &Pattern<CaptureField>,
     fields: &[(CaptureField, String)],
@@ -504,7 +432,6 @@ fn relative_for(
     }
 }
 
-/// Values were sanitized on the way in; the pattern's own literals weren't.
 fn fold_segments(path: &Path) -> PathBuf {
     path.iter()
         .map(|segment| safe_file_stem(&segment.to_string_lossy(), "Capture"))
@@ -550,7 +477,6 @@ impl Sample {
     }
 }
 
-/// Runs the same render a saved song takes, so the preview can't drift.
 pub fn preview(pattern: &str, sample: &Sample) -> Result<String, String> {
     let parsed = rox_core::pattern::parse::<CaptureField>(pattern)?;
     let station = Station {
@@ -558,7 +484,6 @@ pub fn preview(pattern: &str, sample: &Sample) -> Result<String, String> {
         name: sample.station.clone(),
         genre: sample.genre.clone(),
         source: sample.source.clone(),
-        // The container is appended below; a pattern never names it.
         ext: "",
     };
 
@@ -568,7 +493,6 @@ pub fn preview(pattern: &str, sample: &Sample) -> Result<String, String> {
     Ok(format!("{}.{}", rendered.display(), sample.ext))
 }
 
-/// Tags go through the writer's atomic layer (ADR 4). Blocking.
 fn write(
     folder: &Path,
     take: &Take,
@@ -581,7 +505,6 @@ fn write(
     let relative = relative_for(pattern, &fields, &take.title);
     let album = album_for(album, &fields);
 
-    // Only the file name counts up through a collision; folders are shared.
     let dir = match relative.parent() {
         Some(parent) => folder.join(parent),
         None => folder.to_path_buf(),
@@ -593,15 +516,11 @@ fn write(
     let path = free_path(&dir, &stem, station.ext, &|path| path.exists())
         .ok_or_else(|| format!("no free name left for {stem}"))?;
 
-    // Through a sibling temp file and a rename, so a watcher never indexes a
-    // half-written capture as a truncated track.
     let part = path.with_extension(format!("{}.part", station.ext));
     rox_package::fresh::write(&part, &take.bytes)
         .map_err(|e| format!("writing {}: {e}", part.display()))?;
     std::fs::rename(&part, &path).map_err(|e| format!("naming {}: {e}", path.display()))?;
 
-    // A mid-stream Ogg capture has no header pages for lofty to open, but it
-    // still plays. Keep the file.
     if let Err(e) = writer::commit(&path, &tags_for(take, station, &album)) {
         log::warn!("capture: {} saved untagged: {e}", path.display());
     }
@@ -609,10 +528,6 @@ fn write(
     Ok(path)
 }
 
-/// Named after the file, since a shared cover.jpg would be wrong for every
-/// song but one; that's also what [`rox_library::art`] ranks first. The
-/// backdrop already searched these names, so this hits the provider session
-/// cache. Silent on failure: the cover never fails a capture.
 fn save_cover(path: &Path, title: &IcyTitle) {
     let Some(query) = crate::radio_art::query(title) else {
         return;
@@ -624,7 +539,6 @@ fn save_cover(path: &Path, title: &IcyTitle) {
         return;
     };
 
-    // Temp file and rename, so a reader never caches a half-written picture.
     let cover = path.with_extension(ext);
     let part = cover.with_extension(format!("{ext}.part"));
     let written =
@@ -642,7 +556,6 @@ mod tests {
 
     use rox_core::settings::CaptureSettings;
 
-    /// The ceiling is one global, so the tests that move it take turns.
     static CEILING_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn title(artist: &str, song: &str) -> IcyTitle {
@@ -725,8 +638,6 @@ mod tests {
         assert!(tape.feed(CaptureEvent::Boundary(title("C", "3"))).is_none());
     }
 
-    /// A song already taping is judged against the buffer as it is now, not
-    /// as it was at connect.
     #[test]
     fn a_longer_buffer_reaches_a_song_in_flight() {
         let _guard = CEILING_LOCK.lock().unwrap();
@@ -760,7 +671,6 @@ mod tests {
 
     #[test]
     fn the_length_rule_follows_the_stations_bitrate() {
-        // Thirty seconds at 128 kbps is 480 kB; at 320 it is 1.2 MB.
         assert_eq!(min_bytes_at(128), 480_000);
         assert_eq!(min_bytes_at(320), 1_200_000);
         assert_eq!(min_bytes_at(0), min_bytes_at(ASSUMED_KBPS));

@@ -1,8 +1,3 @@
-//! Subsonic and OpenSubsonic: a catalog on a server the user runs. Every
-//! request carries a token `md5(password + salt)` with a fresh salt, the auth
-//! every server implements. Responses drift between Subsonic, Navidrome,
-//! Airsonic and gonic, so parsing goes through `serde_json::Value`.
-//!
 //! Streaming asks for `format=raw`: a server transcode would put gapless and
 //! ReplayGain to work on something other than the user's file.
 
@@ -15,18 +10,13 @@ use serde_json::Value;
 use super::{SourcePlaylist, SourceStation, SourceTrack, number, text, text_of};
 use crate::providers::{agent, net_reason};
 
-/// The last Subsonic release. `getArtists` and `search3` need 1.8.0, so
-/// nothing older works anyway.
 const API_VERSION: &str = "1.16.1";
 
-/// Servers show this in their session lists.
 const CLIENT: &str = "rox";
 
-/// The OpenSubsonic fields are absent on a plain Subsonic server.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ServerInfo {
     pub version: String,
-    /// "Navidrome", "gonic"; empty on plain Subsonic.
     pub server_type: String,
     pub server_version: String,
     pub open_subsonic: bool,
@@ -36,7 +26,6 @@ pub struct ServerInfo {
 /// request. It lives in `accounts.json`, not the shareable settings file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Server {
-    /// No trailing `/rest` or slash.
     pub url: String,
     pub user: String,
     pub password: String,
@@ -51,7 +40,6 @@ impl Server {
         }
     }
 
-    /// A fresh salt per request, so a captured URL can't replay another call.
     fn auth(&self) -> Vec<(String, String)> {
         let salt = salt();
         let token = token(&self.password, &salt);
@@ -97,9 +85,7 @@ impl Server {
         Ok(server_info(&body))
     }
 
-    /// `progress` is called per album.
     pub fn catalog(&self, progress: impl Fn(usize, usize)) -> Result<Vec<SourceTrack>, String> {
-        // Only the album call returns songs, so progress counts albums.
         let artists = artist_ids(&self.get("getArtists", &[])?);
 
         let mut album_ids = Vec::new();
@@ -137,23 +123,18 @@ impl Server {
         Ok(out)
     }
 
-    /// `getInternetRadioStations` (since 1.9.0). These go to the radio source,
-    /// not this server's rows.
     pub fn radio_stations(&self) -> Result<Vec<SourceStation>, String> {
         let body = self.get("getInternetRadioStations", &[])?;
 
         Ok(radio_stations_of(&body))
     }
 
-    /// The spec doesn't promise a song's id works as its art id, so the song is
-    /// asked. Empty when it has no cover.
     pub fn cover_id(&self, song_id: &str) -> Result<String, String> {
         let body = self.get("getSong", &[("id", song_id.to_string())])?;
 
         Ok(song_cover_id(&body))
     }
 
-    /// The server scales, so a list row never pulls a full-resolution scan.
     pub fn cover(&self, art_id: &str, size: u32) -> Result<Vec<u8>, String> {
         let mut request = agent().get(&self.endpoint("getCoverArt"));
 
@@ -167,7 +148,6 @@ impl Server {
             .call()
             .map_err(|e| net_reason(&e))?;
 
-        // A failed request answers 200 with a JSON error body.
         if response.content_type().contains("json") {
             let text = response.into_string().map_err(|e| e.to_string())?;
             parse_response(&text)?;
@@ -184,14 +164,12 @@ impl Server {
         Ok(bytes)
     }
 
-    /// Empty: Subsonic authorizes in the query string. The registry contract
-    /// takes headers for servers behind a proxy.
     pub fn stream_headers(&self) -> Vec<(String, String)> {
         Vec::new()
     }
 
-    /// Everything but token and salt, which go on at resolve time: a stored
-    /// token would be a replayable credential in SQLite.
+    /// Token and salt go on at resolve time: a stored token would be a replayable
+    /// credential in SQLite.
     pub fn stream_url(&self, song_id: &str) -> String {
         format!(
             "{}?id={}&format=raw&v={}&c={}&u={}",
@@ -203,7 +181,6 @@ impl Server {
         )
     }
 
-    /// The stored URL with a fresh salt and token, for the resolve step.
     pub fn sign(&self, stream_url: &str) -> String {
         let salt = salt();
         let token = token(&self.password, &salt);
@@ -211,8 +188,7 @@ impl Server {
         format!("{stream_url}&t={token}&s={salt}")
     }
 
-    /// "subsonic:" plus a digest of URL and username. Never include the
-    /// password: changing it would orphan the whole library.
+    /// Never include the password: changing it would orphan the whole library.
     pub fn source_id(&self) -> String {
         let digest = format!("{:x}", md5::compute(format!("{}\n{}", self.url, self.user)));
 
@@ -235,7 +211,7 @@ impl Server {
                 let artist = text(song, "artist");
                 let album_artist = {
                     let credited = text(song, "albumArtist");
-                    // Same fallback the scanner uses on an untagged file.
+
                     if credited.is_empty() {
                         artist.clone()
                     } else {
@@ -269,8 +245,6 @@ pub fn token(password: &str, salt: &str) -> String {
     format!("{:x}", md5::compute(format!("{password}{salt}").as_bytes()))
 }
 
-/// The spec wants six or more characters that differ per call, not
-/// cryptographic strength. Clock plus counter, no RNG crate.
 fn salt() -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -285,7 +259,6 @@ fn salt() -> String {
     digest[..12].to_string()
 }
 
-/// Escapes only what breaks a query string, so ids stay readable in logs.
 fn urlencode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
 
@@ -320,8 +293,6 @@ fn parse_response(text: &str) -> Result<Value, String> {
     Err(error_reason(code.unwrap_or(0), &message))
 }
 
-/// The four credential codes collapse into one line: to the user they're all
-/// "the login didn't take".
 fn error_reason(code: i64, message: &str) -> String {
     match code {
         40 | 41 | 44 | 50 => "check the username and password".to_string(),
@@ -435,7 +406,6 @@ fn song_cover_id(body: &Value) -> String {
         .unwrap_or_default()
 }
 
-/// Servers report a file suffix, a MIME type, or both.
 fn codec_of(song: &Value) -> String {
     let suffix = text(song, "suffix");
     if !suffix.is_empty() {
@@ -459,7 +429,6 @@ mod tests {
 
     #[test]
     fn token_matches_the_documented_example() {
-        // The OpenSubsonic docs' own example.
         assert_eq!(
             token("sesame", "c19b2d"),
             "26719a1196d2a940705a59634eb18eab"
@@ -730,8 +699,6 @@ mod tests {
         assert!(signed.contains("&t="));
         assert!(signed.contains("&s="));
 
-        // Never the legacy `p=` password parameter, even though most servers
-        // accept it.
         assert!(!signed.contains("p="));
         assert!(!signed.contains("sesame"));
 

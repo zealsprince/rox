@@ -1,6 +1,3 @@
-//! The playlist name modal: one name field. Enter creates a playlist, adding
-//! any tracks the caller passed, or renames an existing one.
-
 use gpui::{
     App, Bounds, Context, Div, Entity, FocusHandle, Focusable, KeyBinding, Subscription, Window,
     actions, div, prelude::*, px, size,
@@ -18,8 +15,6 @@ actions!(playlist_create, [Save]);
 
 const CONTEXT: &str = "PlaylistName";
 
-/// Bound on the window root so Enter commits wherever focus is; the single-line
-/// input propagates it up.
 pub fn bindings() -> Vec<KeyBinding> {
     vec![KeyBinding::new("enter", Save, Some(CONTEXT))]
 }
@@ -49,7 +44,6 @@ pub fn open_rename(state: AppState, id: i64, current: String, cx: &mut App) {
     );
 }
 
-/// `verb` is a message key, so the title follows a language switch.
 fn open_modal(state: AppState, action: Action, verb: &'static str, current: String, cx: &mut App) {
     let title = move || {
         rox_i18n::t!(

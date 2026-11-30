@@ -1,7 +1,3 @@
-//! The settings window lives in rox-panel-api, generic over [`PanelSettings`].
-//! This module holds the part that can't be generic: the downcast table naming
-//! every settings-capable panel type, used by the layout tree's gear and lock.
-
 use std::sync::Arc;
 
 use gpui::App;
@@ -51,9 +47,6 @@ use rox_panels::transport::{SeekStripPanel, TrackInfoPanel, TransportPanel, Volu
 use rox_panels::vu::VuPanel;
 use rox_panels::waveform::WaveformPanel;
 
-/// Downcast a type-erased panel to its concrete settings-capable type and run
-/// the body with it bound. A type missing from this list no-ops on the layout
-/// tree's gear and lock.
 macro_rules! with_settings_panel {
     ($view:expr, |$panel:ident| $body:expr) => {
         with_settings_panel!(

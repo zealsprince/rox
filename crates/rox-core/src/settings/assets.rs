@@ -1,10 +1,4 @@
-//! The live workspace's files: `<data>/assets/`, one flat file per entry in
-//! the bundle's asset table. The table is cached the way the shader pool is,
-//! so a render reads it without touching the disk, and every write goes
-//! through [`Settings::update`] after the cache.
-//!
-//! Nothing here draws or decodes. Assets are data and never gate (ADR 23):
-//! approval is over code.
+//! Assets are data and never gate: approval is over code.
 
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -15,20 +9,15 @@ use sha2::{Digest, Sha256};
 
 use crate::settings::{Asset, AssetKind, Settings, data_dir};
 
-/// The most a name is slid to (`frame-99.png`) before an import gives up.
 const VARIANTS: u32 = 99;
 
-/// Leaves room for `-99` inside the 64 characters an id may hold.
 const STEM_MAX: usize = 60;
 
 static TABLE: LazyLock<RwLock<Vec<Asset>>> =
     LazyLock::new(|| RwLock::new(Settings::load().look.bundle.assets));
 
-/// Bumped on every table change and on a file move the watch sees, so a
-/// cached image checks staleness with one load.
 static REV: AtomicU64 = AtomicU64::new(0);
 
-/// Not created here: a look without assets never makes the folder.
 pub fn dir() -> PathBuf {
     data_dir().join("assets")
 }
@@ -37,8 +26,6 @@ pub fn kind_for(file: &str) -> Option<AssetKind> {
     let (_, ext) = file.rsplit_once('.')?;
 
     match ext.to_ascii_lowercase().as_str() {
-        // What the image crate decodes with its default features, so no
-        // image a 1.x shader carried is dropped on the way to a file.
         "png" | "apng" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tga" | "tif" | "tiff"
         | "ico" | "qoi" | "dds" | "hdr" | "exr" | "pnm" | "pbm" | "pgm" | "ppm" | "pam" | "ff" => {
             Some(AssetKind::Image)
@@ -48,7 +35,6 @@ pub fn kind_for(file: &str) -> Option<AssetKind> {
     }
 }
 
-/// Cloned out so a render never holds the lock and blocks an import.
 pub fn all() -> Vec<Asset> {
     TABLE.read().unwrap().clone()
 }
@@ -73,8 +59,6 @@ pub fn read(id: &str) -> Result<Vec<u8>, String> {
     std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Copy a file in, hash it, add it to the live table. The same bytes
-/// already in the table return that entry.
 pub fn import(src: &Path) -> Result<Asset, String> {
     let file = src
         .file_name()
@@ -97,8 +81,6 @@ pub fn import_bytes(file: &str, bytes: &[u8]) -> Result<Asset, String> {
     Ok(asset)
 }
 
-/// An import copied into the staging folder and hashed, waiting on
-/// [`commit_staged`]. Dropping it deletes the copy.
 pub struct Staged {
     file: String,
     tmp: PathBuf,
@@ -112,18 +94,10 @@ impl Drop for Staged {
     }
 }
 
-/// An import's slow half, for a background thread. It streams `src` into a
-/// staging folder beside the store while hashing it, so a large file is
-/// never held in memory, and it touches neither the table nor the live
-/// folder, so an apply or a sweep can run meanwhile. Past `max_bytes` it
-/// refuses.
 pub fn stage(src: &Path, max_bytes: u64) -> Result<Staged, String> {
     stage_in(&data_dir().join("assets.import"), src, max_bytes)
 }
 
-/// An import's quick half: a rename and the table write. Call it on the UI
-/// thread, where apply swaps the table, so the two never interleave. The
-/// same bytes already in the table return that entry.
 pub fn commit_staged(staged: Staged) -> Result<Asset, String> {
     let mut table = all();
     let asset = commit_staged_in(&dir(), &table, &staged)?;
@@ -155,13 +129,10 @@ pub fn remove(id: &str) -> bool {
     true
 }
 
-/// Apply's half: `staged` holds the incoming workspace's files. The live
-/// dir is swapped for it whole, then the table is set.
 pub fn swap_in(staged: &Path, assets: Vec<Asset>) -> Result<(), String> {
     swap_in_at(&dir(), staged, assets, commit)
 }
 
-/// Bumps on any table change and when the watch sees a file move.
 pub fn rev() -> u64 {
     REV.load(Ordering::Relaxed)
 }
@@ -170,10 +141,6 @@ pub fn note_changed() {
     REV.fetch_add(1, Ordering::Relaxed);
 }
 
-/// A file edited in place stops matching its table entry, and a save checks
-/// every file against the table. This rehashes the named files and takes
-/// what's on disk, so the edit is what gets saved. A file that's gone keeps
-/// its entry. Returns whether an entry changed.
 pub fn refresh(files: &[String]) -> bool {
     let mut table = all();
     if !refresh_in(&dir(), &mut table, files) {
@@ -185,11 +152,8 @@ pub fn refresh(files: &[String]) -> bool {
     true
 }
 
-/// Delete files the table doesn't name. It doesn't take the import's lock,
-/// since there is none: run it on the thread that imports and applies, at a
-/// moment neither is under way, or it can delete a file a moment before the
-/// table names it. Skipped when the live look didn't come from its file as
-/// written, since the table would then be the defaults' and name nothing.
+/// Takes no lock: run it on the importing thread while nothing's under way, or it can delete a
+/// fresh import.
 pub fn sweep() {
     if !super::live_look::loaded_from_file() {
         log::info!("assets: the live look didn't load from its file, not sweeping");
@@ -199,7 +163,6 @@ pub fn sweep() {
     sweep_in(&dir(), &all());
 }
 
-/// Cache only, for tests and for an apply that already wrote the bundle.
 pub fn note(assets: Vec<Asset>) {
     *TABLE.write().unwrap() = assets;
     note_changed();
@@ -212,8 +175,8 @@ fn commit(assets: Vec<Asset>) {
     });
 }
 
-/// Whether `file` is one plain name. A bundle's JSON is untrusted, and this
-/// is what keeps a workspace from naming a path outside the asset folder.
+/// A bundle's JSON is untrusted: this keeps a workspace from naming a path outside the asset
+/// folder.
 pub fn flat_name(file: &str) -> bool {
     !file.is_empty()
         && file != "."
@@ -230,7 +193,6 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex(Sha256::digest(bytes).as_slice())
 }
 
-/// Size and hash of a file on disk, streamed so a large file isn't read whole.
 pub fn sha256_file(path: &Path) -> Result<(u64, String), String> {
     let fail = |e: std::io::Error| format!("{}: {e}", path.display());
 
@@ -245,9 +207,6 @@ fn hex(digest: &[u8]) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// A name as the store keeps it: lowercase ASCII, so two names never differ
-/// only by case, and never one Windows reserves, so it packs on every
-/// platform. None for an extension no kind claims.
 pub(crate) fn store_name(file: &str) -> Option<String> {
     kind_for(file)?;
     let (stem, ext) = file.rsplit_once('.')?;
@@ -260,8 +219,6 @@ pub(crate) fn store_name(file: &str) -> Option<String> {
         })
         .collect();
 
-    // An id has to start on a letter or digit, and a trailing dot is one of
-    // the names Windows refuses.
     stem = stem
         .trim_start_matches(|c: char| !c.is_ascii_alphanumeric())
         .trim_end_matches(['.', '-'])
@@ -280,8 +237,7 @@ pub(crate) fn store_name(file: &str) -> Option<String> {
     Some(format!("{stem}.{}", ext.to_ascii_lowercase()))
 }
 
-/// The device names Windows keeps whatever the extension, the same set
-/// rox-package refuses.
+/// The same set rox-package refuses.
 fn reserved(head: &str) -> bool {
     match head.to_ascii_uppercase().as_bytes() {
         b"CON" | b"PRN" | b"AUX" | b"NUL" => true,
@@ -290,8 +246,6 @@ fn reserved(head: &str) -> bool {
     }
 }
 
-/// The first of `frame.png`, `frame-2.png` and on that `taken` passes over,
-/// with its id. `name` is already a [`store_name`].
 pub(crate) fn free_name(
     name: &str,
     taken: impl Fn(&str, &str) -> bool,
@@ -310,8 +264,6 @@ pub(crate) fn free_name(
     })
 }
 
-/// Through a temp name in the same folder, so a crash never leaves half a
-/// file under a name the table holds.
 pub(crate) fn write_file_in(dir: &Path, file: &str, bytes: &[u8]) -> Result<(), String> {
     if !flat_name(file) {
         return Err(format!("{file:?} isn't a plain file name"));
@@ -340,8 +292,6 @@ pub(crate) fn write_file_in(dir: &Path, file: &str, bytes: &[u8]) -> Result<(), 
     result
 }
 
-/// [`import_bytes`] against a given folder and table, leaving both the
-/// cache and the settings alone.
 fn import_in(dir: &Path, table: &[Asset], file: &str, bytes: &[u8]) -> Result<Asset, String> {
     let sha256 = sha256_hex(bytes);
     if let Some(existing) = table.iter().find(|asset| asset.sha256 == sha256) {
@@ -361,7 +311,6 @@ fn import_in(dir: &Path, table: &[Asset], file: &str, bytes: &[u8]) -> Result<As
     })
 }
 
-/// A free id and file name for `file` against `dir` and `table`, with its kind.
 fn claim_in(
     dir: &Path,
     table: &[Asset],
@@ -370,8 +319,6 @@ fn claim_in(
     let name = store_name(file).ok_or_else(|| format!("{file} isn't a kind of file rox reads"))?;
     let kind = kind_for(&name).unwrap_or_default();
 
-    // A file on disk the table doesn't name could be another import part
-    // way through, so it's taken too.
     let taken = |id: &str, candidate: &str| {
         table
             .iter()
@@ -384,8 +331,7 @@ fn claim_in(
     Ok((id, claimed, kind))
 }
 
-/// Refuses past `max_bytes` on what was actually read, whatever the file's
-/// size said when it was opened.
+/// Counts what was actually read, whatever the file's size said when it was opened.
 fn stage_in(staging: &Path, src: &Path, max_bytes: u64) -> Result<Staged, String> {
     let fail = |e: std::io::Error| format!("{}: {e}", src.display());
 
@@ -416,7 +362,6 @@ fn stage_in(staging: &Path, src: &Path, max_bytes: u64) -> Result<Staged, String
         bytes: 0,
     };
 
-    // From here a failure drops `staged`, which deletes the partial copy.
     let mut out = rox_package::fresh::file(&staged.tmp).map_err(fail)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0; 256 * 1024];
@@ -461,8 +406,6 @@ fn commit_staged_in(dir: &Path, table: &[Asset], staged: &Staged) -> Result<Asse
     })
 }
 
-/// `set` runs between the second rename and the delete, so the folder and
-/// the table change together.
 fn swap_in_at(
     live: &Path,
     staged: &Path,
@@ -535,8 +478,7 @@ fn sweep_in(dir: &Path, table: &[Asset]) {
             continue;
         }
 
-        // `file_type` doesn't follow a link, so a symlink goes as a file and
-        // its target stays.
+        // `file_type` doesn't follow a link, so a symlink goes as a file and its target stays.
         let path = entry.path();
         let removed = match entry.file_type() {
             Ok(kind) if kind.is_dir() => std::fs::remove_dir_all(&path),
@@ -606,7 +548,6 @@ mod tests {
         );
         assert_eq!(std::fs::read(dir.join("frame-2.png")).unwrap(), b"second");
 
-        // A file the table doesn't name yet still holds its name.
         std::fs::write(dir.join("frame-3.png"), b"in flight").unwrap();
         let third = import_in(&dir, &table, "frame.png", b"third").unwrap();
         assert_eq!(third.file, "frame-4.png");
@@ -636,7 +577,6 @@ mod tests {
         assert_eq!(first.bytes, 7);
         assert_eq!(std::fs::read(dir.join("plate.png")).unwrap(), b"a plate");
 
-        // The same bytes again return the entry, and the second copy goes.
         let staged = stage_in(&staging, &src, u64::MAX).unwrap();
         let second = commit_staged_in(&dir, &table, &staged).unwrap();
         drop(staged);
@@ -738,7 +678,6 @@ mod tests {
         assert!(!staged.exists());
         assert!(!root.join("assets.old").exists());
 
-        // A missing stage leaves the live folder as it was.
         assert!(swap_in_at(&live, &staged, Vec::new(), |_| panic!("set")).is_err());
         assert!(live.join("new.png").exists());
 
@@ -765,7 +704,6 @@ mod tests {
         assert_eq!(table[0].sha256, sha256_hex(b"one and two"));
         assert_eq!(table[1], frame, "only the named files are rehashed");
 
-        // A file that's gone keeps the entry it had.
         std::fs::remove_file(dir.join("plate.png")).unwrap();
         let before = table.clone();
         assert!(!refresh_in(&dir, &mut table, &named));

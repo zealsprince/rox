@@ -1,7 +1,3 @@
-//! The Providers settings page (ADR 14): a toggle per online enrichment
-//! service. Nothing fetches on its own; the toggles gate the actions the panels
-//! offer.
-
 use super::*;
 
 impl SettingsWindow {
@@ -132,8 +128,6 @@ impl SettingsWindow {
                     .row_dyn(
                         &["lookup", "online", "fingerprint", "identify", "key"],
                         rox_i18n::t!("settings-providers-acoustid-key"),
-                        // The hint only shows on a build that ships its own key,
-                        // where the row is optional.
                         (!providers::acoustid::CLIENT_KEY.is_empty())
                             .then(|| rox_i18n::t!("settings-providers-acoustid-key-hint")),
                         Input::new(&self.acoustid_key).w(px(240.)),

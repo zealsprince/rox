@@ -1,7 +1,3 @@
-//! The window buttons for surfaces that draw their own chrome: the window
-//! controls panel, the menubar, and the fallback titlebar. Two styles, each
-//! in its platform's order: flat icons (Windows) and traffic lights (macOS).
-
 use gpui::{App, Div, MouseButton, MouseDownEvent, Stateful, Window, div, prelude::*, px, rgb};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
@@ -12,8 +8,6 @@ const TRAFFIC_CLOSE: u32 = 0xff5f57;
 const TRAFFIC_MIN: u32 = 0xfebc2e;
 const TRAFFIC_ZOOM: u32 = 0x28c840;
 
-/// On macOS this matches the native green button: fullscreen by default,
-/// zoom on Option-click. Everywhere else it maximizes.
 pub fn maximize(event: &MouseDownEvent, window: &mut Window, _: &mut App) {
     if cfg!(target_os = "macos") && !event.modifiers.alt {
         window.toggle_fullscreen();
@@ -22,9 +16,7 @@ pub fn maximize(event: &MouseDownEvent, window: &mut Window, _: &mut App) {
     }
 }
 
-/// A press on the empty part of a self-drawn titlebar: a double press
-/// maximizes, any other starts the window move. The click count is read
-/// first because a move grab on the first press would swallow the second.
+/// The click count is read first because a move grab on the first press would swallow the second.
 pub fn titlebar_press(event: &MouseDownEvent, window: &mut Window, _: &mut App) {
     if event.click_count >= 2 {
         window.zoom_window();
@@ -43,8 +35,6 @@ pub fn maximize_tip(window: &Window) -> &'static str {
     }
 }
 
-/// Brackets rather than shrink arrows inside fullscreen: the mini toggle,
-/// which can sit right beside this button, uses the arrows.
 pub fn maximize_icon(window: &Window) -> &'static str {
     if cfg!(target_os = "macos") && window.is_fullscreen() {
         icons::FULLSCREEN_EXIT
@@ -53,8 +43,6 @@ pub fn maximize_icon(window: &Window) -> &'static str {
     }
 }
 
-/// Handed back as children rather than a row so each caller keeps its own
-/// spacing.
 pub fn traffic_lights(
     window: &Window,
     close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,

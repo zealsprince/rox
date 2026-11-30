@@ -1,18 +1,9 @@
-//! The Application settings page: the AI and plugin gates, launch and
-//! updates, layout, window residency and the mini pin, the data folder and the
-//! control socket.
-
 use rox_net::sources::catalog::Origin;
 
 use super::*;
 
-/// The Catalog's address field (ADR 36, amended). The one place the
-/// address is set: an edit is checked as it's typed and saved when it ends,
-/// and only an address [`Origin::user`] reads, or an empty one for rox's
-/// own, is ever saved.
 pub(super) struct CatalogAddress {
     pub(super) input: Entity<InputState>,
-    /// The text as typed doesn't read as an address.
     refused: bool,
     _change: Subscription,
 }
@@ -56,14 +47,11 @@ impl CatalogAddress {
     }
 }
 
-/// Empty is rox's own catalog.
 fn address_reads(text: &str) -> bool {
     text.trim().is_empty() || Origin::user(text).is_ok()
 }
 
 impl SettingsWindow {
-    /// Saves an address that reads, normalized, and moves the catalog to it.
-    /// Nothing installed is touched: the record keeps where each came from.
     pub(super) fn commit_catalog_address(&mut self, cx: &mut App) {
         let text = self
             .catalog_address
@@ -109,8 +97,6 @@ impl SettingsWindow {
             .gap(tokens::SPACE_XS)
             .child(Input::new(&self.catalog_address.input).w(px(280.)))
             .when(self.catalog_address.refused, |d| {
-                // Wider than the field, so the example address in it stays
-                // on one line.
                 d.child(
                     div()
                         .max_w(px(440.))
@@ -122,7 +108,6 @@ impl SettingsWindow {
             .into_any_element()
     }
 
-    /// Reads the static, so it matches the Window menu toggle.
     fn set_quit_to_tray(&mut self, on: bool, cx: &mut Context<Self>) {
         settings::set_quit_to_tray(on, cx);
         Settings::update(move |s| s.quit_to_tray = on);
@@ -138,10 +123,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// On creates rox-data beside the executable, seeded from the current data
-    /// folder when new, and drops the marker launch checks for. Off removes the
-    /// marker and leaves rox-data alone. The running app stays on the folder it
-    /// started with.
     fn set_portable(&mut self, on: bool, cx: &mut Context<Self>) {
         let (Some(marker), Some(portable_dir)) =
             (settings::portable_marker(), settings::portable_data_dir())
@@ -155,15 +136,12 @@ impl SettingsWindow {
             return;
         }
         if portable_dir.exists() {
-            // An earlier portable stint's rox-data is reused, not overwritten.
             let _ = std::fs::write(&marker, b"");
             self.portable = marker.exists();
             cx.notify();
             return;
         }
-        // Drop the marker only after the copy finishes, so a restart mid-copy
-        // never boots on a half folder. The copy is best-effort over live
-        // databases.
+        // Drop the marker only after the copy, so a restart mid-copy never boots on a half folder.
         self.portable = true;
         self.portable_busy = true;
         let source = settings::data_dir();
@@ -193,8 +171,6 @@ impl SettingsWindow {
     }
 
     pub(super) fn application_page(&self, q: &Query, cx: &mut Context<Self>) -> PageBody {
-        // Needs a mini layout to pin and a platform that can keep a window
-        // above the rest.
         let mini_pin = self
             .mini_layout
             .as_deref()
@@ -221,8 +197,7 @@ impl SettingsWindow {
                     )),
                     portable_control,
                 ));
-        // Keys on the marker not matching this run, so the note survives window
-        // reopens until a launch applies it.
+
         if self.portable != settings::portable() && !self.portable_busy {
             portable_row = portable_row.child(
                 div()
@@ -232,7 +207,6 @@ impl SettingsWindow {
             );
         }
         PageBody::new()
-            // At the head of the page: it gates two whole pages.
             .section(Section::new(
                 q,
                 icons::LINK,
@@ -274,7 +248,6 @@ impl SettingsWindow {
                                 cx,
                             ),
                         )
-                        // Only where the install can replace itself.
                         .when(updater::can_update(), |rows| {
                             rows.keyed(
                                 "settings-application-download-updates",
@@ -328,8 +301,6 @@ impl SettingsWindow {
                 rox_i18n::t!("settings-application-section-window"),
                 None,
                 |rows| {
-                    // Only where something can bring a window back: a resident
-                    // process with no way in is worse than quitting.
                     rows.when(tray::supported(), |rows| {
                         rows.keyed(
                             "settings-application-remain-in-tray",
@@ -357,8 +328,6 @@ impl SettingsWindow {
                     })
                 },
             ))
-            // Here rather than on the MCP page: rox-mcp is just one caller of
-            // the socket.
             .section(Section::new(
                 q,
                 icons::LINK,
@@ -405,15 +374,11 @@ impl SettingsWindow {
                                     })
                                     .into_any_element(),
                             ))
-                            // On its own line: runtime dirs run long, and a truncated
-                            // path is wrong.
                             .child(readout(text))
                             .into_any_element()
                     })
                 },
             ))
-            // AppImage only: every other channel registers its own desktop
-            // entry.
             .when(rox_core::install::appimage().is_some(), |page| {
                 page.section(Section::new(
                     q,
@@ -445,8 +410,6 @@ impl SettingsWindow {
             })
     }
 
-    /// Turning it off counts as declining, so the welcome window stops offering
-    /// it.
     fn set_menu_entry(&mut self, on: bool, cx: &mut Context<Self>) {
         use crate::startup::desktop_integration;
 
@@ -471,8 +434,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Recompute the menubar chip now, so a cached candidate shows or hides at
-    /// once.
     fn set_prerelease_updates(&mut self, on: bool, cx: &mut Context<Self>) {
         self.prerelease_updates = on;
         Settings::update(move |s| s.prerelease_updates = on);
@@ -490,7 +451,7 @@ impl SettingsWindow {
     fn set_ai_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
         self.ai_enabled = on;
         Settings::update(move |s| s.ai_enabled = on);
-        // Leave a page the toggle just hid.
+
         if !on && matches!(self.page, Page::Mcp | Page::MlModels) {
             self.page = Page::Application;
         }
@@ -498,7 +459,6 @@ impl SettingsWindow {
     }
 }
 
-/// Stops on the first error, so a half copy reports as one.
 fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dst)?;
     for entry in std::fs::read_dir(src)? {

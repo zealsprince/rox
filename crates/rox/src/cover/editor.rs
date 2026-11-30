@@ -1,8 +1,3 @@
-//! The cover art editor: the picture slots (front, back, media, artist)
-//! across every selected file. A slot shows the shared image or a "multiple"
-//! note. A save diffs each slot per file against that file's own pictures and
-//! commits only what changed, through the tag editor's atomic layer.
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -44,14 +39,12 @@ fn slot_label(kind: PicKind) -> SharedString {
 
 const DEFAULT_SIZE: (f32, f32) = (560., 680.);
 
-/// One name for every card: group bounds resolve innermost-first.
 const SLOT_GROUP: &str = "cover-slot";
 
 actions!(cover_editor, [Save]);
 
 const CONTEXT: &str = "CoverEditor";
 
-/// Nothing here takes typing, so the root holds focus and Enter saves.
 pub fn bindings() -> Vec<KeyBinding> {
     vec![KeyBinding::new("enter", Save, Some(CONTEXT))]
 }
@@ -92,7 +85,6 @@ pub fn open(state: AppState, ids: Vec<i64>, cx: &mut App) {
 
 type FilePictures = Vec<(PicKind, Vec<u8>, String)>;
 
-/// `sub` says which row of a cue image the tags belong to.
 struct CoverTrack {
     path: PathBuf,
     sub: u16,
@@ -102,7 +94,6 @@ struct CoverTrack {
 
 enum Current {
     None,
-    /// Only some files have one, or they hold different bytes.
     Mixed,
     Image(Arc<Image>),
 }
@@ -125,15 +116,12 @@ struct Slot {
 pub struct CoverEditor {
     library: Entity<Library>,
     tracks: Vec<CoverTrack>,
-    /// Parallel to `tracks`. None until every read lands; save stays inert without it.
     baselines: Option<Vec<FilePictures>>,
-    /// One per [`SLOTS`].
     slots: Vec<Slot>,
     error: Option<SharedString>,
     saving: bool,
     save_done: usize,
     save_total: usize,
-    /// No field takes typing, so this gives the Enter binding a dispatch path.
     focus: FocusHandle,
     now_art: Entity<NowPlayingArt>,
     backdrop: WindowBackdrop,
@@ -224,7 +212,6 @@ impl CoverEditor {
         this
     }
 
-    /// One unreadable file blocks the save: there's nothing safe to diff against.
     fn read_baselines(&self, window: &mut Window, cx: &mut Context<Self>) {
         let paths: Vec<PathBuf> = self.tracks.iter().map(|track| track.path.clone()).collect();
         cx.spawn_in(window, async move |this, cx| {
@@ -284,7 +271,6 @@ impl CoverEditor {
         cx.notify();
     }
 
-    /// A file that won't decode shows an error rather than arming the slot.
     fn pick(&mut self, slot: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.saving {
             return;
@@ -339,8 +325,6 @@ impl CoverEditor {
         .detach();
     }
 
-    /// The matcher calls back into [`Self::set_front`] rather than writing, so
-    /// this editor stays the one writer.
     fn search_online(&mut self, cx: &mut Context<Self>) {
         let Some(track) = self.tracks.first() else {
             return;
@@ -365,7 +349,6 @@ impl CoverEditor {
         );
     }
 
-    /// Arms the front slot as the user's pick; the normal save embeds it.
     pub fn set_front(&mut self, bytes: Vec<u8>, mime: String, cx: &mut Context<Self>) {
         let Some(front) = SLOTS.iter().position(|kind| *kind == PicKind::Front) else {
             return;
@@ -441,14 +424,11 @@ impl CoverEditor {
         cx.notify();
         let library = self.library.clone();
         cx.spawn_in(window, async move |this, cx| {
-            // One file per background hop: the count moves, a slow file shows, and a
-            // closed window ends the loop.
             let mut committed: Vec<Edit> = Vec::new();
             let mut failures = 0usize;
             let mut first_error: Option<String> = None;
             for edit in edits {
-                // Note the write first so its watch batch is suppressed. apply_edits notes
-                // too, but too late for all but the last files of a big batch.
+                // Noted first so its watch batch is suppressed: apply_edits notes too late.
                 if library
                     .update(cx, |library, _| {
                         library.note_self_write([edit.path.clone()])
@@ -489,7 +469,6 @@ impl CoverEditor {
                 }
             }
             this.update_in(cx, move |this, window, cx| {
-                // Baselines follow the writes, so a retry doesn't re-commit what succeeded.
                 for edit in &committed {
                     let Some(ix) = this.tracks.iter().position(|t| t.path == edit.path) else {
                         continue;
@@ -515,7 +494,6 @@ impl CoverEditor {
                     }
                 }
                 if !committed.is_empty() {
-                    // No subs: a cover edit names no columns; the reindex picks the picture up.
                     library.update(cx, |library, cx| library.apply_edits(&committed, &[], cx));
                 }
                 match first_error {
@@ -600,7 +578,6 @@ impl CoverEditor {
         section(
             rox_i18n::t!("cover-editor-section"),
             search,
-            // Lock the cards during a commit. Cancel stays reachable in the footer.
             div().relative().child(cards).when(self.saving, |d| {
                 d.child(div().absolute().inset_0().occlude())
             }),
@@ -608,7 +585,6 @@ impl CoverEditor {
     }
 
     fn footer(&self, cx: &mut Context<Self>) -> Div {
-        // Only an error is a warning; saving and reading are progress.
         let reason: Option<(SharedString, gpui::Rgba)> = if let Some(error) = self.error.clone() {
             Some((error, palette::tone_warn()))
         } else if self.saving {
@@ -664,8 +640,6 @@ impl CoverEditor {
                         self.saving || self.baselines.is_none(),
                         cx.listener(|this, _, window, cx| this.save(window, cx)),
                     ))
-                    // Cancel stays live through a save: the atomic writer leaves every original
-                    // intact whether the batch finished or not.
                     .child(settings_ui::small_button(
                         rox_i18n::t!("settings-common-cancel"),
                         icons::CLOSE,
@@ -733,8 +707,7 @@ impl CoverEditor {
                         .child(div().text_xs().child(rox_i18n::t!("cover-editor-replace"))),
                 )
         });
-        // Each of these goes away once clicked, and the focus it took with
-        // it, so the window takes the keys back for its Enter.
+
         let actions = div()
             .flex()
             .flex_row()
@@ -803,13 +776,11 @@ fn placeholder(icon: &'static str, note: impl Into<SharedString>) -> Div {
         .child(div().text_xs().child(note.into()))
 }
 
-/// None when gpui can't decode the mime.
 pub(crate) fn decode(bytes: &[u8], mime: &str) -> Option<Arc<Image>> {
     let format = ImageFormat::from_mime_type(mime)?;
     Some(Arc::new(Image::from_bytes(format, bytes.to_vec())))
 }
 
-/// The formats gpui can embed and decode, the same sniff the art module runs.
 pub(crate) fn sniff_mime(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
         Some("image/png")
@@ -827,8 +798,6 @@ pub(crate) fn sniff_mime(bytes: &[u8]) -> Option<&'static str> {
 }
 
 impl CoverEditor {
-    /// A frame later: the click that got here focuses its button after the
-    /// handler returns.
     fn refocus_soon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.on_next_frame(window, |this, window, cx| {
             window.focus(&this.focus);

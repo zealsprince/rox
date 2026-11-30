@@ -1,8 +1,3 @@
-//! Small chart elements over gpui's paint primitives: a bar chart over counts
-//! with a hover pick (the stats window), and a ring showing one share of a
-//! whole (the health window). The caller passes colors so theming applies,
-//! and draws any text itself, since the paint closure has no text system.
-
 use std::sync::{Arc, Mutex};
 
 use gpui::{
@@ -12,8 +7,6 @@ use gpui::{
 
 use rox_design::palette;
 
-/// Shared between paint, which has the chart's bounds, and the mouse
-/// handlers, which have the pointer.
 #[derive(Clone, Default)]
 pub struct BarHover {
     bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
@@ -25,15 +18,11 @@ impl BarHover {
         *self.index.lock().unwrap()
     }
 
-    /// For a chart whose buckets are about to change under a still pointer.
     pub fn clear(&self) {
         *self.index.lock().unwrap() = None;
     }
 }
 
-/// One bar per bucket, heights against the busiest, colored along `lo` to
-/// `hi` by height. A click hands the hovered bucket to `on_pick`; pass None
-/// for a chart with nothing to open.
 pub fn bars<V: 'static>(
     values: Vec<u64>,
     hover: &BarHover,
@@ -91,7 +80,6 @@ pub fn bars<V: 'static>(
         )
 }
 
-/// The hovered bucket gets a full-height wash so even an empty one shows.
 fn paint_bars(
     values: &[u64],
     picked: Option<usize>,
@@ -125,7 +113,7 @@ fn paint_bars(
             continue;
         }
         let t = count as f32 / peak as f32;
-        // Even one listen gets a visible sliver.
+
         let height = (t * h).max(2.0);
         let color = if picked == Some(i) {
             pick
@@ -142,15 +130,10 @@ fn paint_bars(
     }
 }
 
-/// Ninety degrees keeps every arc short, so the large-arc flag is always false.
 const ARC_STEP: f32 = 90.;
 
-/// Twelve o'clock.
 const RING_START: f32 = -90.;
 
-/// A full `track` ring with `fraction` of it drawn over in `value`. One share,
-/// not a slice per category: the health checks overlap, so slices would add
-/// up to more than the library.
 pub fn ring(fraction: f32, diameter: Pixels, thickness: Pixels, track: Rgba, value: Rgba) -> Div {
     div().w(diameter).h(diameter).flex_none().child(
         canvas(
@@ -206,10 +189,6 @@ fn paint_ring(
     }
 }
 
-/// One closed contour: the outer arcs clockwise, a step inward, the inner arcs
-/// back. A full ring's step inward is a hairline slit, the standard way to cut
-/// a hole with a single contour. None when there's nothing to draw or the
-/// builder refuses the path.
 fn annulus(
     centre: Point<Pixels>,
     outer: f32,
@@ -242,7 +221,6 @@ fn annulus(
     builder.build().ok()
 }
 
-/// Degrees from three o'clock, growing clockwise in screen coordinates.
 fn on_circle(centre: Point<Pixels>, radius: f32, degrees: f32) -> Point<Pixels> {
     let radians = degrees.to_radians();
     point(
@@ -272,8 +250,6 @@ mod tests {
         assert_eq!(ring_spans(2.).len(), 4);
     }
 
-    /// `build` swallows a tessellation failure into an Err, and on screen that
-    /// is a ring that silently isn't there.
     #[test]
     fn every_share_builds_a_path() {
         let centre = point(px(60.), px(60.));
@@ -283,7 +259,7 @@ mod tests {
                 "{share} tessellates"
             );
         }
-        // A band thicker than the radius collapses the hole and still builds.
+
         assert!(annulus(centre, 50., 0., &ring_spans(1.)).is_some());
         assert!(annulus(centre, 50., 38., &ring_spans(0.)).is_none());
     }

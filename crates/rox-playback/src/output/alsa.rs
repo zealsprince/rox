@@ -1,11 +1,3 @@
-//! Exclusive output on Linux: the card claimed as `hw:CARD=x,DEV=n`, the one
-//! ALSA name with no dmix, plug, or sound server in the path, and the only
-//! route that refuses to silently resample (ADR 19).
-//!
-//! We own the writer thread and block on `writei` per period, handing the
-//! same [`fill`] the same buffer as cpal does, so the bypass rule holds in
-//! both modes.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
@@ -20,17 +12,14 @@ use rtrb::{Consumer, Producer};
 use super::{Device, Mode, Negotiated, OpenOutput, OutputStream, Request, fill, rings};
 use crate::shared::Shared;
 
-/// Short enough that a pause or a device drop is noticed promptly.
 const PERIOD_SECS: f64 = 0.01;
-/// The usual floor against xruns; the 500 ms ring absorbs anything longer.
+
 const PERIODS: Frames = 4;
-/// Caps a hand-edited period: [`PERIODS`] of them has to stay under what the
-/// 500 ms ring can keep stocked. Same ceiling as WASAPI.
+/// [`PERIODS`] of them has to stay under what the 500 ms ring can keep stocked. Same ceiling as WASAPI.
 const MAX_PERIOD_SECS: f64 = 0.1;
-/// Before a file is decoded; the pump reopens at the file's rate.
+
 const DEFAULT_RATE: u32 = 48000;
 
-/// Best first. No packed 24-bit: cards that offer `S24_3LE` offer `S32_LE` too.
 const FORMATS: &[(Sample, Format, &str)] = &[
     (Sample::F32, Format::float(), "f32"),
     (Sample::I32, Format::s32(), "s32"),
@@ -44,7 +33,6 @@ enum Sample {
     I16,
 }
 
-/// Dropping it stops audio and hands the card back.
 struct Claim {
     stop: Arc<AtomicBool>,
     writer: Option<JoinHandle<()>>,
@@ -55,16 +43,13 @@ impl OutputStream for Claim {}
 impl Drop for Claim {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
-        // Waits a period at worst. Join, don't detach: the thread owns the PCM, and
-        // a detached one would still hold the card while the next session claims it.
+        // Join, don't detach: a detached thread would still hold the card while the next session claims it.
         if let Some(writer) = self.writer.take() {
             let _ = writer.join();
         }
     }
 }
 
-/// As `aplay -l` lists them, from card and pcm info. ALSA's name hints are
-/// aliases, not claims on hardware.
 pub fn devices() -> Vec<Device> {
     let mut out = Vec::new();
     for card in card::Iter::new().flatten() {
@@ -94,10 +79,9 @@ pub fn devices() -> Vec<Device> {
     out
 }
 
-/// Errors here become a fallback to shared, so they say what failed.
 pub fn open(request: &Request, shared: &Arc<Shared>) -> Result<OpenOutput, String> {
     let list = devices();
-    // A named card that's gone takes the first card, like the shared backend.
+
     let picked = request
         .device
         .as_deref()
@@ -151,8 +135,6 @@ pub fn open(request: &Request, shared: &Arc<Shared>) -> Result<OpenOutput, Strin
     })
 }
 
-/// The rate goes through `set_rate_near`, and whatever comes back is what's
-/// reported.
 fn negotiate(
     pcm: &PCM,
     want_rate: u32,
@@ -162,12 +144,10 @@ fn negotiate(
     let hwp = HwParams::any(pcm).map_err(|e| format!("hw params: {e}"))?;
     hwp.set_access(Access::RWInterleaved)
         .map_err(|e| format!("interleaved access: {e}"))?;
-    // The line that makes this mode mean anything: with resampling off, an
-    // unsupported rate fails here instead of being converted.
+
     hwp.set_rate_resample(false)
         .map_err(|e| format!("disabling alsa resampling: {e}"))?;
 
-    // A named format the card takes wins; otherwise the widest it has.
     let (sample, format, name) = want_format
         .and_then(|want| FORMATS.iter().find(|(_, _, name)| *name == want))
         .filter(|(_, format, _)| hwp.test_format(*format).is_ok())
@@ -181,7 +161,6 @@ fn negotiate(
     hwp.set_format(format)
         .map_err(|e| format!("format {name}: {e}"))?;
 
-    // Stereo where available; `fill` folds onto whatever comes back.
     let channels = hwp
         .set_channels_near(2)
         .map_err(|e| format!("channels: {e}"))?;
@@ -201,7 +180,7 @@ fn negotiate(
     let swp = pcm
         .sw_params_current()
         .map_err(|e| format!("sw params: {e}"))?;
-    // Start on a full buffer, not one period from an xrun.
+
     swp.set_start_threshold(buffer)
         .map_err(|e| format!("start threshold: {e}"))?;
     swp.set_avail_min(period)
@@ -212,7 +191,6 @@ fn negotiate(
     Ok((sample, rate, channels as u16, name))
 }
 
-/// Read back, not remembered: it's the writer's buffer length.
 fn period_frames(pcm: &PCM) -> Result<usize, String> {
     let hwp = pcm
         .hw_params_current()
@@ -246,8 +224,7 @@ fn spawn(
         .map_err(|e| format!("spawn alsa writer: {e}"))
 }
 
-/// cpal's callback, inverted. The buffer is allocated once here, so the loop
-/// allocates nothing, locks nothing, and does no I/O beyond the write.
+/// The buffer is allocated once here, so the loop allocates nothing and locks nothing.
 #[allow(clippy::too_many_arguments)]
 fn run<T>(
     pcm: PCM,
@@ -278,8 +255,7 @@ fn run<T>(
         let mut recoveries = 0;
         while written < period {
             match io.writei(&buf[written * channels..]) {
-                // Undocumented, but dropping the rest of the period would put the clock
-                // ahead of the card by frames `fill` already counted, so retry.
+                // Undocumented, but dropping the rest of the period would put the clock ahead of the card, so retry.
                 Ok(0) => {
                     recoveries += 1;
                     if recoveries > 4 {
@@ -288,8 +264,6 @@ fn run<T>(
                 }
                 Ok(n) => written += n,
                 Err(e) => {
-                    // Xrun or suspend. Retry the same frames so the clock doesn't run ahead of
-                    // the card; a device that won't recover is gone and the app reopens.
                     recoveries += 1;
                     if recoveries > 4 || pcm.try_recover(e, true).is_err() {
                         return lost(&shared, format!("alsa write: {e}"));
@@ -298,11 +272,8 @@ fn run<T>(
             }
         }
     }
-    // Dropping the PCM releases the card. No drain: every path here is a
-    // teardown with the caller blocked in join.
 }
 
-/// Picked up by the app's reopen path. Logging is fine: the thread is ending.
 fn lost(shared: &Shared, message: String) {
     log::error!("exclusive output: {message}");
     shared.device_lost.store(true, Ordering::Release);

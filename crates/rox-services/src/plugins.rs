@@ -1,27 +1,5 @@
-//! The plugin host's services face: browsing, searching, syncing and picking
-//! through a `plugin:<id>` source, the covers its rows show, and the stream
-//! opener the engine plays them through (ADR 30). Plugins run as subprocesses
-//! behind `rox-plugins`; every call into one runs on the background executor,
-//! never the UI thread.
-//!
-//! The plugins folder is scanned and watched, and [`apply`] keeps one host
-//! per plugin that's switched on, loaded, and approved for the exact folder
-//! hash it has now. A folder that changed since its approval is switched off
-//! until the user switches it on again, which is the approving act. Developer
-//! mode, which the user turns on per plugin for one session, approves such a
-//! change instead when the manifest declares nothing new. A record whose
-//! folder is gone is Missing: nothing starts and nothing is swept.
-//!
-//! A `.roxp` installs by landing in the plugins folder, and runs from the
-//! copy the scan unpacks (ADR 32). Installing only lists it: the switch is
-//! still the one approval.
-//!
-//! A renderer (ADR 37) is a `.roxr` in the renderers folder, scanned with the
-//! plugins, and approved and switched here like any package. It never gets a
-//! host: [`crate::renderers`] runs it, and only while a render target shows
-//! it. The Plugins switch is the plugins' alone. With it off both folders are
-//! still scanned, a renderer still lists and runs on its own switch, and no
-//! plugin gets a host.
+//! A plugin gets a host only when switched on and approved for its folder's
+//! exact hash. Switching a changed folder back on is the approving act.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -56,60 +34,41 @@ use crate::plugin_criteria::Criteria;
 
 const NO_HOST: &str = "no plugin host";
 
-/// A pre-opened stream nobody takes in this long is closed.
 const PREOPEN_KEEP: Duration = Duration::from_secs(60);
 
-/// How far ahead of the audible track streams are opened.
 const PREOPEN_AHEAD: usize = 2;
 
-/// How long a track has to hold before the ones after it are opened.
 const PREOPEN_SETTLE: Duration = Duration::from_secs(2);
 
-/// How far ahead of the crossfade the next track opens. Cold opens measured
-/// up to 3.8 s, and with the longest fade it still lands well inside
-/// [`PREOPEN_KEEP`].
+/// Cold opens measured up to 3.8 s; with the longest fade it still lands
+/// well inside [`PREOPEN_KEEP`].
 const PREOPEN_LEAD: Duration = Duration::from_secs(20);
 
-/// A sync past this many pages is a plugin looping on its own cursor.
 const MAX_SYNC_PAGES: usize = 2000;
 
-/// Pages one criteria search walks for a row before it stops and hands back
-/// the cursor. Each is a listing call with its own timeout.
 const CRITERIA_PAGES: usize = 4;
 
-/// How long an open or a cover waits for the first [`apply`] before refusing.
 const FIRST_APPLY_WAIT: Duration = Duration::from_secs(10);
 
-/// One page of a browse or search. A `None` cursor is the last page.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Page {
     pub entries: Vec<Entry>,
     pub cursor: Option<String>,
     pub notice: Option<Notice>,
-    /// Other ways the plugin can list this place, and which one this is.
     pub views: Vec<View>,
     pub view: Option<String>,
-    /// Columns the plugin fills beside the tags, and each entry's values,
-    /// lined up with `entries`. Shorter than `entries` when rows have none.
     pub fields: Vec<Field>,
     pub values: Vec<Values>,
-    /// Where each track's album and artists open, by track key. Keyed rather
-    /// than lined up, so it needs no care when rows sort or drop out.
     pub go_to: HashMap<String, GoTo>,
-    /// Each row's flags, by track key or node id, for the rows whose plugin
-    /// knows them. A row missing here can take every action.
     pub flags: HashMap<String, Vec<String>>,
 }
 
-/// The nodes Go to opens for one track. Serialized, it's what the library
-/// keeps beside a plugin row.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GoTo {
     pub album: Option<Target>,
     pub artists: Vec<Target>,
 }
 
-/// A node Go to opens, with what a place needs to show it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Target {
     pub id: String,
@@ -129,7 +88,6 @@ impl From<wire::Node> for Target {
     }
 }
 
-/// A column the plugin's service knows, like a popularity.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Field {
     pub id: String,
@@ -145,7 +103,6 @@ pub enum FieldValue {
     Text(String),
 }
 
-/// One entry's values by field id.
 pub type Values = Vec<(String, FieldValue)>;
 
 fn values_of(wire: wire::Values) -> Values {
@@ -158,15 +115,12 @@ fn values_of(wire: wire::Values) -> Values {
         .collect()
 }
 
-/// A filter or an order the plugin's service applies to a place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct View {
     pub id: String,
     pub label: String,
 }
 
-/// What the plugin wants said over a page. `setup` means it needs a setting
-/// from the user first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notice {
     pub text: String,
@@ -181,41 +135,28 @@ pub struct NoticeLink {
     pub label: String,
 }
 
-/// Why a plugin source has nothing to answer with, in terms the user can act
-/// on from the Plugins page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unavailable {
-    /// The Plugins switch is off.
     PluginsOff,
-    /// Its own switch is off.
     SwitchedOff,
-    /// Its folder changed since the last approval.
     Changed,
-    /// Its folder is gone from the plugins folder.
     Missing,
-    /// Its folder is there but doesn't load.
     Failed,
-    /// It crashed too often and was stopped.
     Stopped,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Entry {
-    /// A folder-like node; `collection` marks one that can be synced.
     Node {
         id: String,
         title: String,
         subtitle: String,
         collection: bool,
         kind: Option<NodeKind>,
-        /// A key the plugin answers a cover for. Empty for none.
         art: String,
-        /// The service's home, whose page can follow the roots.
         home: bool,
     },
     Track(PluginTrack),
-    /// A heading over the entries after it. `tiles` shows them as a shelf of
-    /// covers rather than rows.
     Section {
         title: String,
         tiles: bool,
@@ -224,8 +165,6 @@ pub enum Entry {
 
 pub use rox_plugins::wire::NodeKind;
 
-/// A plugin with a host, and what the host was built from: a new hash or new
-/// config means a new host.
 pub(crate) struct Running {
     pub(crate) host: Host,
     pub(crate) label: String,
@@ -233,32 +172,21 @@ pub(crate) struct Running {
     config: Value,
 }
 
-/// Source id to its host. [`apply`] is the only writer.
 static HOSTS: LazyLock<RwLock<HashMap<String, Arc<Running>>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
-/// The plugins and renderers folders as the last scan found them. The first
-/// read scans, which is the projection's first load at startup, so its rows
-/// hide right away.
 static FOLDERS: LazyLock<RwLock<Vec<Loaded>>> = LazyLock::new(|| RwLock::new(scan()));
 
-/// Run at the end of every [`apply`]. See [`after_apply`].
 static AFTER_APPLY: OnceLock<fn(&mut App)> = OnceLock::new();
 
-/// The live ids [`apply`] last reloaded the projection for.
 static LIVE: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
-/// Moves whenever the folders or the records might have, so the Plugins
-/// page re-reads on a change rather than every frame.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
-/// Opens once the first [`apply`] has built the hosts, plugins on or off. A
-/// launch restore opens its start entry before that.
 static FIRST_APPLY: Gate = Gate::new();
 
 static STARTED: AtomicBool = AtomicBool::new(false);
 
-/// A latch that stays open once opened.
 struct Gate {
     open: Mutex<bool>,
     opened: Condvar,
@@ -296,8 +224,6 @@ impl Gate {
     }
 }
 
-/// What `start` hands the rest of the module: the library to reload, and the
-/// watch, which stops when this drops.
 struct Wiring {
     library: Entity<Library>,
     watch: Option<Arc<loader::Watch>>,
@@ -323,7 +249,6 @@ fn source_of(id: &str) -> String {
     format!("{PLUGIN_PREFIX}{id}")
 }
 
-/// Every folder the last scan found, loadable or not, sorted by id.
 pub fn loaded() -> Vec<Loaded> {
     FOLDERS
         .read()
@@ -331,8 +256,6 @@ pub fn loaded() -> Vec<Loaded> {
         .unwrap_or_default()
 }
 
-/// Whether the plugin's folder is there with a manifest that parses. A
-/// record without one is Missing, and its rows hide.
 pub fn present(id: &str) -> bool {
     FOLDERS.read().is_ok_and(|folders| {
         folders
@@ -341,8 +264,6 @@ pub fn present(id: &str) -> bool {
     })
 }
 
-/// Moves when anything a plugin row shows moves, a refusal by a plugin's
-/// proxy included.
 pub fn generation() -> u64 {
     GENERATION.load(Ordering::Relaxed) + rox_plugins::hosts::refusals_generation()
 }
@@ -351,24 +272,16 @@ fn bump() {
     GENERATION.fetch_add(1, Ordering::Relaxed);
 }
 
-/// The running host's status, None while the plugin has no host.
 pub fn status(id: &str) -> Option<Status> {
     running(&source_of(id)).map(|running| running.host.status())
 }
 
-/// What the plugin's proxy refused since its host started, newest last:
-/// hosts its manifest doesn't list, or listed names that resolve to the
-/// user's own network.
 pub fn refused(id: &str) -> Vec<rox_plugins::hosts::Refusal> {
     running(&source_of(id))
         .map(|running| running.host.refused())
         .unwrap_or_default()
 }
 
-/// Installs the stream opener, follows `player` to open upcoming plugin
-/// tracks early and to fill its Unknown rows, expires old picks, and starts
-/// every plugin that's switched on and approved.
-/// Once per app; a later window's call is a no-op.
 pub fn start(library: Entity<Library>, player: Entity<Player>, cx: &mut App) {
     if STARTED.swap(true, Ordering::Relaxed) {
         return;
@@ -383,9 +296,8 @@ pub fn start(library: Entity<Library>, player: Entity<Player>, cx: &mut App) {
     crate::openers::install(Arc::new(open));
     follow(player, cx);
 
-    // The first scan hashes every plugin folder, which stays off the UI
-    // thread. Not on the pool either: cover fetches there wait for the apply
-    // after it, and on a fixed-size pool they could hold every thread.
+    // Not on the pool either: cover fetches there wait for the apply after it,
+    // and on a fixed-size pool they could hold every thread.
     let (scanned, scan) = async_channel::bounded::<()>(1);
     let spawned = std::thread::Builder::new()
         .name("plugin-scan".into())
@@ -420,14 +332,10 @@ pub fn start(library: Entity<Library>, player: Entity<Player>, cx: &mut App) {
     .detach();
 }
 
-/// Plugins run only with the Plugins switch on. Renderers don't ask it.
 pub fn allowed() -> bool {
     settings::plugins_enabled()
 }
 
-/// Played-but-never-added tracks nobody came back to go (ADR 29). At launch
-/// only, so a queue in use is never touched; the saved queue and the last
-/// track are kept, since they restore by row id.
 fn expire_picks(library: &Entity<Library>, cx: &mut App) {
     let db_path = library.read(cx).db_path();
     let expired = cx.background_executor().spawn(async move {
@@ -468,13 +376,6 @@ fn expire_picks(library: &Entity<Library>, cx: &mut App) {
     .detach();
 }
 
-/// Brings the hosts in line with the records, the folders and the approvals,
-/// then reloads the projection if that changed which rows browse. Run after
-/// anything that moves one of them.
-///
-/// Plugins run only with the Plugins switch on. A switched-on record whose
-/// folder isn't the approved one is switched off here, whatever the gate,
-/// unless Developer mode approves it first.
 pub fn apply(cx: &mut App) {
     let Some(library) = cx.try_global::<Wiring>().map(|w| w.library.clone()) else {
         return;
@@ -482,9 +383,6 @@ pub fn apply(cx: &mut App) {
     let on = allowed();
     let folders = loaded();
 
-    // The watch only rescans, which runs nothing. It follows the folder for
-    // the plugins while they're on, and for any renderer installed whether
-    // they are or not, so a save in a renderer's folder is seen either way.
     if on || folders.iter().any(is_renderer) {
         let _ = watch(cx);
     }
@@ -496,12 +394,8 @@ pub fn apply(cx: &mut App) {
         records = Settings::load().accounts.plugins;
     }
 
-    // Changed on disk. A Missing record keeps its switch: deleting the old
-    // folder is how many people update a plugin. So does a Developer mode
-    // folder that can't load, since it can't run and a save mid-edit is how
-    // that happens. A renderer approved as another tier than it runs as now
-    // goes off too, since the sandbox it was approved for isn't there or
-    // its manifest asks for more.
+    // A renderer approved as another tier than it runs as now goes off too: the
+    // sandbox it was approved for isn't there or its manifest asks for more.
     let changed: Vec<String> = records
         .iter()
         .filter(|record| record.enabled)
@@ -541,7 +435,6 @@ pub fn apply(cx: &mut App) {
             .detach();
     }
 
-    // A fresh host syncs what it has switched on, which also starts it.
     for source in fresh {
         let sync = sync_now(library.clone(), &source, cx);
         cx.spawn(async move |_| {
@@ -566,10 +459,6 @@ pub fn apply(cx: &mut App) {
     }
 }
 
-/// The plugins that get a host: switched on, not changed since approval, a
-/// folder that hosts, and the Plugins switch on. The one place that switch
-/// gates anything that runs, and a renderer never passes [`hosts`], so this
-/// never starts one.
 fn hosted(
     records: Vec<PluginRecord>,
     folders: &[Loaded],
@@ -588,19 +477,12 @@ fn hosted(
         .collect()
 }
 
-/// Follows the plugins and renderers folders from now on, for the Renderers
-/// page while it's open: a renderer copied in shows without a Rescan even
-/// before one is installed and with plugins off. What landed before the watch began is
-/// found by one rescan. Both only scan, so they start nothing.
 pub fn watch_folder(cx: &mut App) {
     if watch(cx) {
         rescan(cx);
     }
 }
 
-/// Whether a folder gets a plugin host once it's switched on and approved:
-/// it loads and answers the plugin wire as a source or a provider. A
-/// renderer never does. It runs only while a render target shows it.
 fn hosts(folder: &Loaded) -> bool {
     folder.runs()
         && folder.manifest.as_ref().is_some_and(|m| {
@@ -608,21 +490,14 @@ fn hosts(folder: &Loaded) -> bool {
         })
 }
 
-/// Whether the folder is a renderer that loads, which the watch follows
-/// whatever the Plugins switch says.
 pub fn is_renderer(folder: &Loaded) -> bool {
     folder.manifest.as_ref().is_some_and(|m| m.is_renderer())
 }
 
-/// The app's hook for state that follows which plugins run, since apply
-/// also runs off the folder watch where no caller is around to follow up.
-/// Set once; a second call is ignored.
 pub fn after_apply(hook: fn(&mut App)) {
     let _ = AFTER_APPLY.set(hook);
 }
 
-/// Swaps the host table to `wanted`, keeping a host whose folder and config
-/// haven't moved. Answers the hosts to stop and the sources that got one.
 fn reconcile(wanted: HashMap<String, (Loaded, PluginRecord)>) -> (Vec<Host>, Vec<String>) {
     let Ok(mut table) = HOSTS.write() else {
         return (Vec::new(), Vec::new());
@@ -650,7 +525,6 @@ fn reconcile(wanted: HashMap<String, (Loaded, PluginRecord)>) -> (Vec<Host>, Vec
             continue;
         };
         let label = match (record.label.is_empty(), &manifest.capabilities.source) {
-            // A record from before the scan made labels plain may not be.
             (false, _) => {
                 rox_plugins::shown::plain(&record.label, rox_plugins::shown::NAME_MAX, false)
             }
@@ -658,7 +532,6 @@ fn reconcile(wanted: HashMap<String, (Loaded, PluginRecord)>) -> (Vec<Host>, Vec
             (true, None) => manifest.name.clone(),
         };
 
-        // The tier the gate just held its approval to (ADR 39).
         let tier = crate::renderers::plugin_tier(&folder);
         #[cfg(target_os = "linux")]
         let confine =
@@ -685,8 +558,7 @@ fn reconcile(wanted: HashMap<String, (Loaded, PluginRecord)>) -> (Vec<Host>, Vec
             record.config.clone(),
             settings::plugin_data_dir(&record.id),
         );
-        // Taken at start: a language switch reaches a running plugin the next
-        // time it starts, rather than cutting off what it's playing.
+
         config.locale = rox_i18n::locale().to_string();
         #[cfg(target_os = "linux")]
         {
@@ -707,8 +579,6 @@ fn reconcile(wanted: HashMap<String, (Loaded, PluginRecord)>) -> (Vec<Host>, Vec
     (stopping, fresh)
 }
 
-/// Whether the ids whose rows browse moved since the last call. The first
-/// call only records them: the projection's first load read the same.
 fn live_moved() -> bool {
     let live = crate::sources::live_ids(&Settings::load().accounts);
     let Ok(mut last) = LIVE.lock() else {
@@ -721,9 +591,6 @@ fn live_moved() -> bool {
     moved
 }
 
-/// Scans both folders off the UI thread, then applies whatever moved. It
-/// probes interpreters afresh, so only the page's Rescan and a Program
-/// Folders edit call it, never the folder watch.
 pub fn rescan(cx: &mut App) {
     cx.spawn(async move |cx| {
         let found = cx
@@ -753,7 +620,6 @@ pub fn rescan(cx: &mut App) {
     .detach();
 }
 
-/// Each kind's folder, the order the scan reads them in.
 fn roots() -> [(Kind, PathBuf); 2] {
     Kind::ALL.map(|kind| (kind, settings::package_dir(kind)))
 }
@@ -768,10 +634,6 @@ fn scan() -> Vec<Loaded> {
     loader::scan(&roots, &settings::plugin_cache_dir())
 }
 
-/// Moves every renderer an older rox left in the plugins folder into the
-/// renderers folder, its manifest renamed. Its approval doesn't carry, since
-/// the rename is a new hash, so it comes up switched off and changed on disk.
-/// Run once at startup, before the first scan. Blocking. Answers what moved.
 pub fn move_renderers() -> Vec<relocate::Moved> {
     relocate::renderers(
         &settings::package_dir(Kind::Plugin),
@@ -780,9 +642,6 @@ pub fn move_renderers() -> Vec<relocate::Moved> {
     )
 }
 
-/// Peek, copy to `plugins/<id>.roxp` or `renderers/<id>.roxr` by what the
-/// package is (temp then rename), rescan. Never switches anything on.
-/// Returns the id.
 pub fn install(archive: &Path, cx: &mut App) -> Result<String, String> {
     let id = install_file(archive)?;
     rescan(cx);
@@ -790,14 +649,10 @@ pub fn install(archive: &Path, cx: &mut App) -> Result<String, String> {
     Ok(id)
 }
 
-/// [`install`] without the rescan. It hashes the archive and copies it, so
-/// a window calls this off its own thread and [`rescan`]s after.
 pub fn install_file(archive: &Path) -> Result<String, String> {
     install_into(archive, &settings::data_dir())
 }
 
-/// [`install_file`] for a verb that takes only one kind. The package is read
-/// first, so one under the wrong names gets the line saying how it ships.
 pub fn install_file_as(archive: &Path, kind: Kind) -> Result<String, String> {
     let peek = package::peek(archive)?;
     if peek.manifest.kind() != kind {
@@ -807,7 +662,6 @@ pub fn install_file_as(archive: &Path, kind: Kind) -> Result<String, String> {
     install_file(archive)
 }
 
-/// What a socket verb for one kind answers about a package of the other.
 fn not_this_verb(kind: Kind) -> String {
     format!(
         "this is a {}: {}.install and {}.pack take it",
@@ -817,17 +671,12 @@ fn not_this_verb(kind: Kind) -> String {
     )
 }
 
-/// [`install`]'s file work, into the kind's folder under `data`. It leaves
-/// the record and the approval alone, so an update to a package that's
-/// switched on lands as Changed in [`apply`].
 fn install_into(archive: &Path, data: &Path) -> Result<String, String> {
     let peek = package::peek(archive)?;
     let id = peek.manifest.id.clone();
     let kind = peek.manifest.kind();
     let into = data.join(kind.folder());
 
-    // A folder shadows a package, so installing under one would look like
-    // nothing happened. An id is one package's in both folders.
     for held in Kind::ALL {
         let folder = data.join(held.folder()).join(&id);
         if folder.symlink_metadata().is_ok_and(|meta| !meta.is_file()) {
@@ -851,7 +700,6 @@ fn install_into(archive: &Path, data: &Path) -> Result<String, String> {
 
     std::fs::create_dir_all(&into).map_err(|e| format!("{}: {e}", into.display()))?;
 
-    // Not a package's extension, so a scan mid-copy passes over it.
     let tmp = into.join(format!("{id}.{}.tmp", kind.ext()));
     let copied = rox_package::fresh::copy(archive, &tmp)
         .and_then(|_| std::fs::rename(&tmp, &target))
@@ -863,9 +711,6 @@ fn install_into(archive: &Path, data: &Path) -> Result<String, String> {
     copied.map(|()| id)
 }
 
-/// Another package in either folder under `data` holding `id`, as the line
-/// that says which file holds it. The scan would refuse whichever sorts
-/// second.
 fn other_package(data: &Path, target: &Path, id: &str) -> Option<String> {
     Kind::ALL
         .into_iter()
@@ -890,16 +735,10 @@ fn other_package(data: &Path, target: &Path, id: &str) -> Option<String> {
         })
 }
 
-/// A folder plugin, packed for its author. Blocking.
-///
-/// A folder copied in since the last scan is looked for afresh: the watch may
-/// not be running, and a socket client has no Rescan button.
-/// Packing runs nothing, so the fresh read leaves the listed set alone.
 pub fn pack(id: &str, out: &Path) -> Result<Vec<rox_package::preview::Packed>, String> {
     pack_as(id, None, out)
 }
 
-/// [`pack`] for a verb that takes only one kind.
 pub fn pack_as(
     id: &str,
     only: Option<Kind>,
@@ -925,8 +764,6 @@ pub fn pack_as(
     package::pack(&folder.dir, folder.kind, out)
 }
 
-/// Starts following the plugins and renderers folders, once. A folder that
-/// appears later is picked up through its parent. Answers whether it started now.
 fn watch(cx: &mut App) -> bool {
     let Some(wiring) = cx.try_global::<Wiring>() else {
         return false;
@@ -962,30 +799,26 @@ fn watch(cx: &mut App) -> bool {
     true
 }
 
-/// Switching on is the approving act: the folder's hash goes in the
-/// machine's approvals, and the record keeps the manifest for the next
-/// diff. Creates the record the first time.
+/// Switching on is the approving act: the folder's hash goes in the machine's
+/// approvals.
 pub fn approve(folder: &Loaded, cx: &mut App) {
     record_approval(folder, None);
     apply(cx);
 }
 
-/// [`approve`] from an enable card, recording the renderer's tier as the
-/// card read it out (ADR 38), so the yes stands for exactly what it said.
+/// Records the renderer's tier as the card read it out, so the yes stands for
+/// exactly what it said.
 pub fn approve_as(folder: &Loaded, sandbox: Option<String>, cx: &mut App) {
     record_approval(folder, sandbox);
     apply(cx);
 }
 
-/// The approval's writes, without the [`apply`] that follows them. A
-/// renderer's tier is `sandbox`, or what it runs as now.
 fn record_approval(folder: &Loaded, sandbox: Option<String>) {
     let Some(manifest) = folder.manifest.as_ref() else {
         return;
     };
     let sandbox = match &manifest.capabilities.renderer {
         Some(cap) => sandbox.unwrap_or_else(|| crate::renderers::tier(folder, cap).key()),
-        // A plugin with no tier records none, as before it could ask.
         None => sandbox
             .or_else(|| crate::renderers::plugin_tier(folder).map(|tier| tier.key()))
             .unwrap_or_default(),
@@ -1016,8 +849,7 @@ fn record_approval(folder: &Loaded, sandbox: Option<String>) {
         };
 
         let record = &mut records[at];
-        // Scrobbling newly declared starts on: the card just showed it. A
-        // user who turned it off under the same declaration keeps it off.
+
         if declares_scrobble_in(&document) && !declares_scrobble_in(&record.approved_manifest) {
             record.scrobble = true;
         }
@@ -1029,14 +861,9 @@ fn record_approval(folder: &Loaded, sandbox: Option<String>) {
     });
 }
 
-/// Developer mode's half of [`apply`]: approves every switched-on folder in
-/// it that changed, loads, and declares nothing its last approval didn't.
-/// Answers whether it approved any.
 fn redevelop(records: &[PluginRecord], folders: &[Loaded]) -> bool {
     let mut approved = false;
     for record in records.iter().filter(|r| r.enabled && developing(&r.id)) {
-        // A package isn't edited in place, so it has no author's save to
-        // approve.
         let Some(folder) = folders
             .iter()
             .find(|f| f.id == record.id && f.origin == Origin::Folder)
@@ -1046,13 +873,11 @@ fn redevelop(records: &[PluginRecord], folders: &[Loaded]) -> bool {
         if !folder.runs() || settings::plugin_approved(&record.id, &folder.hash) {
             continue;
         }
-        // A renderer whose tier moved goes to the card, which says how.
+
         if !crate::renderers::sandbox_approved(folder, Some(record)) {
             continue;
         }
 
-        // Any change to the manifest goes to the card, so only its other
-        // files are approved here.
         if !redevelops(&since(
             &record.approved_manifest,
             &record.hash,
@@ -1074,10 +899,8 @@ fn redevelop(records: &[PluginRecord], folders: &[Loaded]) -> bool {
     approved
 }
 
-/// Developer mode approves a change on its own only when the manifest is the
-/// one last approved, exactly, and other files moved. A folder whose hash
-/// is the approved one and still isn't approved on this machine, as with a
-/// settings file copied from another, goes to the card like any other.
+/// Developer mode approves a change on its own only when the manifest is
+/// exactly the one last approved.
 fn redevelops(since: &Since) -> bool {
     matches!(since, Since::Files)
 }
@@ -1091,9 +914,6 @@ pub fn developing(id: &str) -> bool {
         .is_ok_and(|developing| developing.contains(id))
 }
 
-/// Developer mode approves the plugin's folder on its own whenever it
-/// changes, for the rest of the session, so a save restarts the plugin
-/// instead of switching it off. Switching the plugin off ends it.
 pub fn set_developing(id: &str, on: bool) {
     if let Ok(mut developing) = DEVELOPING.lock() {
         match on {
@@ -1111,9 +931,8 @@ fn declares_scrobble_in(document: &Value) -> bool {
         .unwrap_or(false)
 }
 
-/// Switches a plugin that has a record. Switching one on here doesn't
-/// approve anything: a folder that isn't the approved one goes straight back
-/// off in [`apply`].
+/// Switching one on here approves nothing: a folder that isn't the approved
+/// one goes straight back off in [`apply`].
 pub fn set_enabled(id: &str, on: bool, cx: &mut App) {
     if !on {
         set_developing(id, false);
@@ -1123,8 +942,6 @@ pub fn set_enabled(id: &str, on: bool, cx: &mut App) {
     apply(cx);
 }
 
-/// The record's half of the scrobble gate; the manifest's is
-/// [`declares_scrobble`].
 pub fn set_scrobble(id: &str, on: bool) {
     edit(id, move |record| record.scrobble = on);
 }
@@ -1141,14 +958,10 @@ pub fn set_artist(id: &str, on: bool) {
     edit(id, move |record| record.artist = on);
 }
 
-/// Hides the row's note that a plugin approved before the sandbox default
-/// runs in it now (ADR 39).
 pub fn hide_sandbox_note(id: &str) {
     edit(id, |record| record.sandbox_note_hidden = true);
 }
 
-/// One config value. The host picks it up when [`apply`] next runs, which
-/// restarts it with the new config.
 pub fn set_config(id: &str, key: &str, value: Value) {
     let key = key.to_string();
     edit(id, move |record| {
@@ -1170,16 +983,11 @@ fn edit(id: &str, change: impl FnOnce(&mut PluginRecord) + Send + 'static) {
     });
 }
 
-/// Stops the plugin, drops its rows with their membership, forgets its
-/// record and its approval, and leaves its folder where it is. A package's
-/// file goes, with its unpacked copies. Answers the rows removed.
 pub fn remove(id: &str, cx: &mut App) -> Task<Result<usize, String>> {
     let Some(library) = cx.try_global::<Wiring>().map(|w| w.library.clone()) else {
         return Task::ready(Err(NO_HOST.to_string()));
     };
 
-    // The first row for an id is the one that holds it. A valid id is one
-    // plain name, so the copies to delete stay inside the cache.
     let package = loaded()
         .into_iter()
         .find(|folder| folder.id == id)
@@ -1191,9 +999,7 @@ pub fn remove(id: &str, cx: &mut App) -> Task<Result<usize, String>> {
         .map(|archive| (archive, settings::plugin_cache_dir().join(id)));
     let rescans = package.is_some();
 
-    // A renderer's own folder of caches, or a sandboxed plugin's home, which
-    // nothing else reads. The same plain-name check keeps each delete inside
-    // its own folder.
+    // The plain-name check keeps each delete inside its own folder.
     let caches: Vec<PathBuf> = match rox_plugins::manifest::valid_id(id) {
         true => vec![
             settings::renderer_cache_dir(id),
@@ -1212,14 +1018,12 @@ pub fn remove(id: &str, cx: &mut App) -> Task<Result<usize, String>> {
     set_developing(id, false);
     let gone = id.to_string();
     Settings::update(move |s| s.accounts.plugins.retain(|record| record.id != gone));
-    // The write below reloads the projection, so apply needn't.
+
     live_moved();
     bump();
     crate::renderers::enforce(cx);
 
     let removed = write(library, cx, move |db_path| {
-        // Stopped before the delete, so a sync in flight can't land rows
-        // behind it.
         if let Some(running) = stopping {
             running.host.stop("removed");
         }
@@ -1239,8 +1043,6 @@ pub fn remove(id: &str, cx: &mut App) -> Task<Result<usize, String>> {
         return removed;
     }
 
-    // The watch may not be running, and the package's row has to go either
-    // way.
     cx.spawn(async move |cx| {
         let result = removed.await;
         cx.update(rescan).ok();
@@ -1248,8 +1050,6 @@ pub fn remove(id: &str, cx: &mut App) -> Task<Result<usize, String>> {
     })
 }
 
-/// A removed renderer's cache folder. One a renderer still holds open on
-/// Windows stays, with a log line, until it's removed by hand.
 fn remove_cache(cache: &Path) {
     match std::fs::remove_dir_all(cache) {
         Ok(()) => log::info!("plugins: removed {}", cache.display()),
@@ -1258,7 +1058,6 @@ fn remove_cache(cache: &Path) {
     }
 }
 
-/// A copy that won't delete now goes at the next scan's sweep.
 fn remove_package(archive: &Path, copies: &Path) {
     if let Err(e) = std::fs::remove_file(archive) {
         log::warn!("plugins: couldn't remove {}: {e}", archive.display());
@@ -1274,35 +1073,19 @@ fn remove_package(archive: &Path, copies: &Path) {
     }
 }
 
-/// What a package is handed while it runs, beyond what every plugin gets,
-/// for the enable card to list. The card words each one, and the render
-/// target sends or offers each only where its manifest asks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Grant {
-    /// A renderer gets the signal pool's values every route reads.
     MusicSignals,
-    /// A renderer gets the pointer while it's over its surface.
     Pointer,
-    /// rox offers to add the signals it asks for to the pool.
     WantedSignals,
-    /// It gets the theme's colours.
     Palette,
-    /// It gets the playing track's cover as pixels.
     Cover,
-    /// It gets the music's frequency magnitudes, never the audio.
     Spectrum,
-    /// A sandboxed package reaches the network: TCP and UDP, never a unix
-    /// socket.
+    /// TCP and UDP, never a unix socket.
     Network,
-    /// A sandboxed plugin reaches the hosts its manifest lists and nothing
-    /// else, through rox's proxy.
     Hosts,
-    /// It reads the folders in rox's library.
     ReadLibrary,
-    /// It reads the user's folders its manifest names.
     ReadFolders,
-    /// It reads the folder the user sets in a config field its manifest
-    /// names.
     PickedFolder,
 }
 
@@ -1337,8 +1120,6 @@ fn renderer_grants(cap: &RendererCap) -> Vec<Grant> {
     .collect()
 }
 
-/// A plugin's asks past the sandbox (ADR 39): none when it runs outside it.
-/// Everything else a plugin gets is what its capabilities say it adds.
 fn plugin_grants(caps: &Capabilities) -> Vec<Grant> {
     let Some((false, access)) = rox_plugins::sandbox::plugin_asks(caps) else {
         return Vec::new();
@@ -1361,37 +1142,27 @@ fn plugin_grants(caps: &Capabilities) -> Vec<Grant> {
     .collect()
 }
 
-/// A plugin's capabilities as written, None for a renderer.
 fn plugin_caps(doc: &Value) -> Option<Capabilities> {
     serde_json::from_value::<Capabilities>(doc["capabilities"].clone())
         .ok()
         .filter(|caps| caps.renderer.is_none())
 }
 
-/// Whether a plugin's capabilities leave it outside the sandbox.
 fn runs_outside(caps: &Capabilities) -> bool {
     !matches!(rox_plugins::sandbox::plugin_asks(caps), Some((false, _)))
 }
 
-/// What changed in a manifest since it was approved, for the enable card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
     CapabilityAdded(String),
     CapabilityRemoved(String),
     ProgramAdded(String),
-    /// The scrobble declaration, on or off.
     Scrobble(bool),
-    /// The entry, which is how the plugin runs.
     Entry,
-    /// An action by its label: new, or declared differently.
     ActionAdded(String),
     ActionChanged(String),
-    /// A `provider.*` domain declared that the approved manifest didn't.
     ProviderAdded(ProviderDomain),
-    /// A renderer asks for something the approved manifest didn't: a grant
-    /// it didn't have, or other signals or folders than it asked for before.
     Grant(Grant),
-    /// A renderer asks to run outside the sandbox, or no longer does.
     Unconfined(bool),
 }
 
@@ -1399,7 +1170,6 @@ pub enum Change {
 /// know yet still shows.
 pub fn changes(approved: &Value, now: &Value) -> Vec<Change> {
     let keys = |doc: &Value| -> Vec<String> {
-        // A plugin's sandbox asks aren't capabilities: they're compared below.
         doc["capabilities"]
             .as_object()
             .map(|caps| {
@@ -1433,10 +1203,6 @@ pub fn changes(approved: &Value, now: &Value) -> Vec<Change> {
             .map(|key| Change::CapabilityRemoved(key.clone())),
     );
 
-    // Inside a source that was already approved, a feature switched on asks
-    // for something new too, like links the user can open, or one declared
-    // as an object, like favourites. A new source is already the capability
-    // line above.
     let features = |doc: &Value| -> Vec<String> {
         doc["capabilities"]["source"]
             .as_object()
@@ -1461,8 +1227,6 @@ pub fn changes(approved: &Value, now: &Value) -> Vec<Change> {
         );
     }
 
-    // Each domain reaches the library on its own switch, so one declared
-    // inside a block that was already approved still asks.
     let offers = |doc: &Value, domain: ProviderDomain| {
         doc["capabilities"]["providers"][domain.key()].as_bool() == Some(true)
     };
@@ -1516,8 +1280,6 @@ pub fn changes(approved: &Value, now: &Value) -> Vec<Change> {
         found.push(Change::Entry);
     }
 
-    // Inside a renderer that was already approved, each new grant asks too.
-    // A new renderer is already the capability line above.
     let renderer = |doc: &Value| {
         serde_json::from_value::<RendererCap>(doc["capabilities"]["renderer"].clone()).ok()
     };
@@ -1541,8 +1303,6 @@ pub fn changes(approved: &Value, now: &Value) -> Vec<Change> {
         }
     }
 
-    // A plugin's sandbox asks (ADR 39), held as a renderer's are, and
-    // leaving the sandbox or coming into it.
     if let (Some(was), Some(is)) = (plugin_caps(approved), plugin_caps(now)) {
         let had = plugin_grants(&was);
         let folders = |caps: &Capabilities| caps.sandbox.as_ref().map(Access::folders);
@@ -1553,7 +1313,6 @@ pub fn changes(approved: &Value, now: &Value) -> Vec<Change> {
                 .into_iter()
                 .filter(|grant| match grant {
                     Grant::ReadFolders => !had.contains(grant) || folders(&was) != folders(&is),
-                    // Another list is another set of computers.
                     Grant::Hosts => !had.contains(grant) || hosts(&was) != hosts(&is),
                     Grant::PickedFolder => !had.contains(grant) || picked(&was) != picked(&is),
                     _ => !had.contains(grant),
@@ -1569,9 +1328,6 @@ pub fn changes(approved: &Value, now: &Value) -> Vec<Change> {
     found
 }
 
-/// The grants a package's approved manifest had that the current one no
-/// longer asks for. Asking for less never needs a yes, so these aren't
-/// [`changes`]: the card lists them beside the changes, as removed.
 pub fn dropped(approved: &Value, now: &Value) -> Vec<Grant> {
     let has = grants_in(now);
     grants_in(approved)
@@ -1580,8 +1336,6 @@ pub fn dropped(approved: &Value, now: &Value) -> Vec<Grant> {
         .collect()
 }
 
-/// [`grants`] read from a manifest as written, as the record keeps the
-/// approved one. Empty for a plugin outside the sandbox.
 pub fn grants_in(doc: &Value) -> Vec<Grant> {
     if let Some(caps) = plugin_caps(doc) {
         return plugin_grants(&caps);
@@ -1592,20 +1346,11 @@ pub fn grants_in(doc: &Value) -> Vec<Grant> {
         .unwrap_or_default()
 }
 
-/// What a re-approval's card can truthfully say moved since the last one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Since {
-    /// What it declares moved, as [`changes`] lists it.
     Declared(Vec<Change>),
-    /// The manifest says something else, in a part [`changes`] doesn't
-    /// compare, like its description or version.
     Manifest,
-    /// The manifest says the same and the folder hashes differently. The
-    /// hash is one digest over every file, so it can't tell another file
-    /// from a change to the manifest's spacing.
     Files,
-    /// The folder is the one last approved, as with a settings file copied
-    /// from a machine that approved it.
     Nothing,
 }
 
@@ -1622,9 +1367,6 @@ pub fn since(approved: &Value, approved_hash: &str, now: &Value, hash: &str) -> 
     }
 }
 
-/// What the engine reads a plugin track through. Reading a track to its end
-/// can change what its row is, like a copy the plugin kept as it played, so
-/// rox asks for the row's flags then, and once more after it closes.
 struct Reader {
     stream: Option<Stream>,
     host: Host,
@@ -1633,8 +1375,6 @@ struct Reader {
     asked: AtomicBool,
 }
 
-/// How long after a close rox asks again, for a copy the plugin finishes
-/// after the stream is gone.
 const FLAGS_AFTER_CLOSE: Duration = Duration::from_secs(10);
 
 impl Reader {
@@ -1698,13 +1438,11 @@ impl ReadAt for Reader {
 
 impl Drop for Reader {
     fn drop(&mut self) {
-        // The close goes out first, so the plugin knows the track ended.
         drop(self.stream.take());
         self.ask_flags(FLAGS_AFTER_CLOSE);
     }
 }
 
-/// Whether the plugin gates any action on a flag, the only reason to ask.
 fn asks_flags(host: &Host) -> bool {
     host.manifest()
         .capabilities
@@ -1713,19 +1451,14 @@ fn asks_flags(host: &Host) -> bool {
         .is_some_and(|cap| cap.actions.iter().any(|action| !action.when.is_empty()))
 }
 
-/// How the engine's opens were answered this run, for the prototype's
-/// measurements.
 static OPENED_WARM: AtomicU64 = AtomicU64::new(0);
 static OPENED_JOINED: AtomicU64 = AtomicU64::new(0);
 static OPENED_COLD: AtomicU64 = AtomicU64::new(0);
 
-/// Whether the first [`apply`] has built the hosts, or nothing ever will.
 pub(crate) fn applied() -> bool {
     FIRST_APPLY.is_open() || !STARTED.load(Ordering::Relaxed)
 }
 
-/// For the blocking paths that can run before the first [`apply`]. Answers
-/// at once when [`start`] never ran, since then nothing opens the gate.
 pub(crate) fn await_first_apply(source: &str) {
     if applied() {
         return;
@@ -1740,21 +1473,16 @@ pub(crate) fn await_first_apply(source: &str) {
     );
 }
 
-/// Where a part of a plugin track starts, for the seek strip's marks.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chapter {
     pub start_secs: f64,
     pub title: String,
 }
 
-/// The chapters of the last few tracks opened, newest last. Only the
-/// playing track's are ever asked for, so a handful covers a skip back.
 static CHAPTERS: Mutex<Vec<(SourceKey, Arc<[Chapter]>)>> = Mutex::new(Vec::new());
 type SourceKey = (String, String);
 const CHAPTERS_KEPT: usize = 8;
 
-/// The wire refuses only the shape, so a list out of order or with blank
-/// titles still plays: it's sorted, and what can't be drawn drops here.
 fn tidy_chapters(sent: &[wire::Chapter]) -> Vec<Chapter> {
     let mut chapters: Vec<Chapter> = sent
         .iter()
@@ -1786,8 +1514,6 @@ fn note_chapters(source: &str, key: &str, sent: &[wire::Chapter]) {
     }
 }
 
-/// What the last open of this track said its chapters are. Empty before
-/// it opens, and for a plugin that sends none.
 pub fn chapters(source: &str, key: &str) -> Arc<[Chapter]> {
     CHAPTERS
         .lock()
@@ -1798,7 +1524,6 @@ pub fn chapters(source: &str, key: &str) -> Arc<[Chapter]> {
         .unwrap_or_else(|| Arc::from([]))
 }
 
-/// What the engine calls, on its decode thread, for every plugin entry.
 fn open(stream: &PluginStream) -> Result<Opened, String> {
     await_first_apply(&stream.source);
 
@@ -1856,8 +1581,6 @@ fn open(stream: &PluginStream) -> Result<Opened, String> {
     })
 }
 
-/// A pre-open's result, filled once, waited on by an engine open that
-/// arrives while it's still under way.
 type Slot = Arc<(Mutex<Option<Result<Stream, String>>>, Condvar)>;
 
 struct Preopen {
@@ -1868,7 +1591,6 @@ struct Preopen {
 static PREOPENED: LazyLock<Mutex<HashMap<(String, String), Preopen>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// The stream, and whether it was still opening when asked for.
 fn take_preopened(source: &str, key: &str, wait: Duration) -> Option<(Stream, bool)> {
     let pending = PREOPENED
         .lock()
@@ -1883,7 +1605,6 @@ fn take_preopened(source: &str, key: &str, wait: Duration) -> Option<(Stream, bo
         .ok()?;
 
     match guard.take()? {
-        // Opened on a process that has since exited: open it fresh.
         Ok(stream) if stream.alive() => Some((stream, joined)),
         Ok(_) => None,
         Err(e) => {
@@ -1936,28 +1657,17 @@ fn preopen(stream: PluginStream, cx: &App) {
         .detach();
 }
 
-/// Drops pre-opens nobody took. One still opening goes when it finishes and
-/// its last handle drops.
 fn sweep() {
     if let Ok(mut table) = PREOPENED.lock() {
         table.retain(|_, preopen| preopen.since.elapsed() < PREOPEN_KEEP);
     }
 }
 
-/// Open the next plugin tracks before the engine asks for them, once the
-/// audible track has held for [`PREOPEN_SETTLE`] and is within
-/// [`PREOPEN_LEAD`] of its crossfade. Skipping through faster than that opens
-/// nothing: every open is the plugin's work and a request to its service.
-/// Opening at the start of a long track would see the sweep close the stream
-/// before the boundary, and the engine open it cold mid-fade. Live streams
-/// aren't opened early either, since that would start a broadcast nobody
-/// hears yet.
 fn follow(player: Entity<Player>, cx: &mut App) {
     let mut audible: Option<usize> = None;
     let mut since = Instant::now();
     let mut opened = false;
 
-    // The clock ticks every pump tick while playing, so this sees the window open.
     crate::player::observe_clock_app(&player, cx, move |player, cx| {
         let player = player.read(cx);
         let now = player.now_playing();
@@ -1978,7 +1688,6 @@ fn follow(player: Entity<Player>, cx: &mut App) {
             .duration_secs
             .map(|total| (total - now.position_secs).max(0.0));
 
-        // A seek back out of the window opens again when it comes round.
         if !preopen_due(since.elapsed(), left, player.crossfade_secs()) {
             opened = false;
             return;
@@ -1994,7 +1703,6 @@ fn follow(player: Entity<Player>, cx: &mut App) {
         }
     });
 
-    // A paused player notifies nothing, so the sweep has its own clock.
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(PREOPEN_KEEP / 2).await;
@@ -2004,8 +1712,6 @@ fn follow(player: Entity<Player>, cx: &mut App) {
     .detach();
 }
 
-/// Held long enough, and near enough the end. A track of unknown length
-/// has no end to count back from, so it opens what's next once it holds.
 fn preopen_due(held: Duration, left: Option<f64>, fade_secs: f32) -> bool {
     if held < PREOPEN_SETTLE {
         return false;
@@ -2015,8 +1721,6 @@ fn preopen_due(held: Duration, left: Option<f64>, fade_secs: f32) -> bool {
     left.is_none_or(|left| left <= lead)
 }
 
-/// The next entry, and past it only what starts before the sweep would
-/// close it. A long track ahead leaves the one behind it to its own window.
 fn worth_preopening(upcoming: Vec<Locator>, left: Option<f64>) -> Vec<PluginStream> {
     let keep = PREOPEN_KEEP.as_secs_f64();
     let mut starts_in = left;
@@ -2027,7 +1731,6 @@ fn worth_preopening(upcoming: Vec<Locator>, left: Option<f64>) -> Vec<PluginStre
             break;
         }
 
-        // A file or a remote row has no length here to count past.
         let Locator::Plugin(stream) = locator else {
             break;
         };
@@ -2155,8 +1858,6 @@ fn go_to_json(go_to: &GoTo) -> String {
     serde_json::to_string(go_to).unwrap_or_default()
 }
 
-/// Stores Go to a listing showed for rows already in the library, so rows
-/// that became rows before Go to was kept get it too. Blocking.
 pub fn keep_go_to(db_path: &Path, source: &str, listed: &HashMap<String, GoTo>) {
     let found: Vec<(String, String)> = listed
         .iter()
@@ -2173,7 +1874,6 @@ pub fn keep_go_to(db_path: &Path, source: &str, listed: &HashMap<String, GoTo>) 
     }
 }
 
-/// The Go to the library keeps for one plugin row, or None.
 pub fn stored_go_to(db_path: &Path, source: &str, key: &str) -> Option<GoTo> {
     let conn = store::open(db_path).ok()?;
     let mut stored = members::go_to(&conn, source, &[key.to_string()]).ok()?;
@@ -2181,7 +1881,6 @@ pub fn stored_go_to(db_path: &Path, source: &str, key: &str) -> Option<GoTo> {
     go_to_from(&stored.remove(key)?)
 }
 
-/// Go to as the library keeps it, or None for what doesn't parse.
 pub fn go_to_from(stored: &str) -> Option<GoTo> {
     serde_json::from_str(stored).ok()
 }
@@ -2202,8 +1901,6 @@ fn listing(
     let source = source.to_string();
 
     cx.background_executor().spawn(async move {
-        // A panel restored at launch lists before the first apply has built
-        // the hosts, and would otherwise read that as no host at all.
         await_first_apply(&source);
         let host = host_for(&source)?;
 
@@ -2218,8 +1915,6 @@ fn listing(
     })
 }
 
-/// `node: None` asks for the roots. `view` is one the place's first page
-/// offered, or None for the plugin's default.
 pub fn browse(
     source: &str,
     node: Option<String>,
@@ -2233,7 +1928,6 @@ pub fn browse(
     listing(source, "source.browse", params, cx)
 }
 
-/// A search as a person typed it, criteria and all ([`Criteria`]).
 pub fn search(
     source: &str,
     typed: String,
@@ -2260,9 +1954,6 @@ pub fn search(
                 .and_then(wire::decode::<wire::Page>)
         };
 
-        // A page the criteria empty out reads as the end of the results,
-        // so walk on a few pages for one that has any. The first page's
-        // views and columns stand for the walk.
         let mut first = ask(cursor)?;
         first.entries = criteria.keep(first.entries);
         let mut walked = 1;
@@ -2282,29 +1973,22 @@ pub fn search(
     })
 }
 
-/// The service's own words, untouched: a song's title can hold quotes and
-/// colons that mean nothing as criteria.
 fn search_text(source: &str, query: String, cx: &App) -> Task<Result<Page, String>> {
     let params = json!({ "query": query, "cursor": null });
 
     listing(source, "source.search", params, cx)
 }
 
-/// Only sent once the plugin offered views, so a plugin that never heard of
-/// them never sees the key.
 fn with_view(params: &mut Value, view: Option<String>) {
     if let (Some(view), Some(params)) = (view, params.as_object_mut()) {
         params.insert("view".into(), Value::String(view));
     }
 }
 
-/// Whether a running plugin's manifest offers a radio.
 pub fn has_radio(source: &str) -> bool {
     offers(source, |cap| cap.radio)
 }
 
-/// Whether any running plugin offers a radio, which is enough for Similar
-/// shuffle to have something to draw from without acoustic analysis.
 pub fn any_radio() -> bool {
     if !allowed() {
         return false;
@@ -2323,7 +2007,6 @@ pub fn any_radio() -> bool {
     })
 }
 
-/// Whether a running plugin's manifest offers links to its tracks and nodes.
 pub fn has_links(source: &str) -> bool {
     offers(source, |cap| cap.links)
 }
@@ -2340,8 +2023,6 @@ fn offers(source: &str, what: impl Fn(&SourceCap) -> bool) -> bool {
     })
 }
 
-/// The web page of a track's key or a node's id, asked when the user picks
-/// Open in Browser or Copy Link. None when the plugin has no page for it.
 pub fn link(source: &str, item: String, cx: &App) -> Task<Result<Option<String>, String>> {
     let source = source.to_string();
 
@@ -2362,8 +2043,6 @@ pub fn link(source: &str, item: String, cx: &App) -> Task<Result<Option<String>,
     })
 }
 
-/// The label of a running plugin whose lyrics the user switched on, or
-/// None. Reads the settings file, so ask once per track, not per frame.
 pub fn lyrics_from(source: &str) -> Option<String> {
     let id = source.strip_prefix(PLUGIN_PREFIX)?;
     let on = Settings::load()
@@ -2381,17 +2060,13 @@ pub fn lyrics_from(source: &str) -> Option<String> {
     cap.lyrics.then(|| cap.label.clone())
 }
 
-/// A running plugin that declares `domain` and whose record switches it on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PluginProvider {
-    /// `plugin:<id>`.
     pub source: String,
-    /// The manifest's name, shown as the provider.
     pub label: String,
 }
 
-/// Reads the settings file once, so ask per search, not per frame. Sorted,
-/// since rox-net keys its session cache on the order.
+/// Sorted, since rox-net keys its session cache on the order.
 pub fn providers_on(domain: ProviderDomain) -> Vec<PluginProvider> {
     let mut on: Vec<PluginProvider> = Settings::load()
         .accounts
@@ -2422,8 +2097,6 @@ pub fn providers_on(domain: ProviderDomain) -> Vec<PluginProvider> {
     on
 }
 
-/// A track's sheet from its plugin: the text, and whether it's LRC. None
-/// when the plugin has none. Blocking.
 pub fn lyrics(source: &str, key: &str) -> Result<Option<(String, bool)>, String> {
     await_first_apply(source);
     let host = host_for(source)?;
@@ -2440,9 +2113,6 @@ pub fn lyrics(source: &str, key: &str) -> Result<Option<(String, bool)>, String>
     wire::decode::<wire::LyricsAnswer>(answer).map(|sheet| Some((sheet.text, sheet.synced)))
 }
 
-/// Sheets the plugin found for any track by its tags. Unscored: the
-/// aggregate fills `confidence`, and the plugin's own view rides as `hint`.
-/// Blocking.
 pub fn provider_lyrics(source: &str, query: &TrackQuery) -> Result<Vec<LyricsCandidate>, String> {
     let Some((label, answer)) = ask_provider(source, ProviderDomain::Lyrics, track_params(query))?
     else {
@@ -2467,8 +2137,6 @@ pub fn provider_lyrics(source: &str, query: &TrackQuery) -> Result<Vec<LyricsCan
         .collect())
 }
 
-/// Tag candidates the plugin found for a track, unscored like
-/// [`provider_lyrics`]. Blocking.
 pub fn provider_metadata(
     source: &str,
     query: &TrackQuery,
@@ -2501,8 +2169,6 @@ pub fn provider_metadata(
         .collect())
 }
 
-/// The plugin's sheet on an artist, by the name as tagged and the primary
-/// language subtag. Blocking.
 pub fn provider_artist(
     source: &str,
     name: &str,
@@ -2516,8 +2182,7 @@ pub fn provider_artist(
     wire::decode::<wire::ArtistSheet>(answer).map(Some)
 }
 
-/// One `provider.*` call: the plugin's name and its answer, or None when it
-/// answered null. A plugin is never sent a domain its manifest doesn't declare.
+/// A plugin is never sent a domain its manifest doesn't declare.
 fn ask_provider(
     source: &str,
     domain: ProviderDomain,
@@ -2550,7 +2215,6 @@ fn track_params(query: &TrackQuery) -> Value {
     })
 }
 
-/// One batch of a station, and where the next starts. Blocking.
 fn radio_page(
     source: &str,
     seed: &str,
@@ -2567,20 +2231,13 @@ fn radio_page(
     Ok((page.tracks.into_iter().map(track).collect(), page.cursor))
 }
 
-/// A plugin's station, drawn from while the context it started plays (ADR
-/// 17). Its tracks become picks as they're drawn: played, never kept.
 struct Station {
     source: String,
     db_path: PathBuf,
-    /// The seed the station plays from, and where its next batch starts. An
-    /// empty seed is a station that follows a play: it seeds from the last of
-    /// the source's tracks heard when the queue first runs low.
     at: Mutex<(String, Option<String>)>,
-    /// The track Play Similar started from, which never plays as part of it.
     skip: Option<String>,
 }
 
-/// The saved form of a station: which plugin, and where it had got to.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SavedStation {
     source: String,
@@ -2594,8 +2251,6 @@ fn station_db(cx: &App) -> Option<PathBuf> {
     Some(cx.try_global::<Wiring>()?.library.read(cx).db_path())
 }
 
-/// What a play from a plugin's panel continues with when the queue runs low:
-/// the plugin's radio, where it has one, rather than the local library.
 pub fn follow_on(source: &str, cx: &App) -> Option<continuation::Scope> {
     if !has_radio(source) {
         return None;
@@ -2611,8 +2266,6 @@ pub fn follow_on(source: &str, cx: &App) -> Option<continuation::Scope> {
     Some(continuation::Scope::Provided(Arc::new(station)))
 }
 
-/// A station saved with the queue, brought back at launch. The plugin may
-/// not be running yet; its first draw waits for the hosts like any call.
 pub fn station_from(saved: &str, cx: &App) -> Option<continuation::Scope> {
     let saved: SavedStation = serde_json::from_str(saved).ok()?;
     if !saved.source.starts_with(PLUGIN_PREFIX) {
@@ -2629,8 +2282,6 @@ pub fn station_from(saved: &str, cx: &App) -> Option<continuation::Scope> {
     Some(continuation::Scope::Provided(Arc::new(station)))
 }
 
-/// A station that only hands back what already played gets this many more
-/// asks before the queue ends.
 const STATION_TRIES: usize = 3;
 
 impl continuation::Provider for Station {
@@ -2655,7 +2306,6 @@ impl continuation::Provider for Station {
             };
             let (station, cursor) = at.clone();
 
-            // A station that follows a play seeds now, from where it got to.
             let station = match station.is_empty() {
                 true => match self.last_heard(conn, seed) {
                     Some(heard) => heard,
@@ -2672,8 +2322,6 @@ impl continuation::Provider for Station {
                 }
             };
 
-            // A station that ran out carries on from the last of its tracks
-            // heard, the way a service's own radio drifts.
             *at = match next {
                 Some(next) => (station, Some(next)),
                 None => (self.last_heard(conn, seed).unwrap_or(station), None),
@@ -2698,8 +2346,6 @@ impl Station {
         })
     }
 
-    /// Writes the tracks as picks and answers their ids, less what played
-    /// and the track Play Similar started from.
     fn pick(&self, tracks: &[PluginTrack], seen: &HashSet<i64>, count: usize) -> Vec<Pick> {
         let tracks: Vec<PluginTrack> = tracks
             .iter()
@@ -2740,16 +2386,10 @@ impl Station {
     }
 }
 
-/// Most of a node's tracks rox reads to play it: an album or a playlist,
-/// not a whole catalogue.
 const NODE_TRACKS: usize = 1000;
 
-/// Pages a node gets to reach [`NODE_TRACKS`], so a plugin paging empty
-/// pages can't keep a play waiting.
 const NODE_PAGES: usize = 50;
 
-/// Every track a node lists, across its pages, in the plugin's default view.
-/// Blocking.
 fn list_node(source: &str, node: &str) -> Result<Vec<PluginTrack>, String> {
     await_first_apply(source);
     let host = host_for(source)?;
@@ -2779,24 +2419,17 @@ fn list_node(source: &str, node: &str) -> Result<Vec<PluginTrack>, String> {
     Ok(tracks)
 }
 
-/// A node's tracks, for playing or queueing it whole.
 pub fn node_tracks(source: &str, node: &str, cx: &App) -> Task<Result<Vec<PluginTrack>, String>> {
     let (source, node) = (source.to_string(), node.to_string());
     cx.background_executor()
         .spawn(async move { list_node(&source, &node) })
 }
 
-/// What a radio starts from, which plays before the station does.
 pub enum RadioSeed {
     Track(PluginTrack),
-    /// A node's id: its own tracks play first, like an album before its
-    /// artist's radio.
     Node(String),
 }
 
-/// Play Similar: a node's own tracks now, then the station's first batch,
-/// and the rest as continuation draws it under Similar shuffle, which this
-/// turns on. A track seeds the station without playing itself.
 pub fn play_similar(
     library: Entity<Library>,
     player: Entity<Player>,
@@ -2825,8 +2458,6 @@ pub fn play_similar(
             })
             .await?;
 
-        // The station often opens on its seed, which already led or is the
-        // track asked to be skipped.
         let mut tracks = lead;
         let mut listed: HashSet<String> = tracks.iter().map(|t| t.key.clone()).collect();
         listed.extend(skip.clone());
@@ -2851,7 +2482,7 @@ pub fn play_similar(
         player
             .update(cx, |player, cx| {
                 player.play_at(keys, 0, cx);
-                // After the play: starting a session clears the scope.
+
                 player.set_scope(continuation::Scope::Provided(Arc::new(station)));
                 player.shuffle_in_mode(ShuffleMode::Similar, cx);
             })
@@ -2859,8 +2490,6 @@ pub fn play_similar(
     })
 }
 
-/// Play Similar from the playing track, when it's a plugin's and the plugin
-/// has a radio. None otherwise, so the library's own Similar can answer.
 pub fn play_similar_to_playing(
     library: Entity<Library>,
     player: Entity<Player>,
@@ -2870,8 +2499,6 @@ pub fn play_similar_to_playing(
     play_similar_to_key(library, player, &key, cx)
 }
 
-/// Play Similar from a library row, when it's a plugin's and the plugin has
-/// a radio. None otherwise.
 pub fn play_similar_to_key(
     library: Entity<Library>,
     player: Entity<Player>,
@@ -2887,7 +2514,6 @@ pub fn play_similar_to_key(
         return None;
     }
 
-    // The row as the plugin gave it, so the pick that leads rewrites nothing.
     let conn = store::open(&library.read(cx).db_path()).ok()?;
     let item = key.path.to_string_lossy();
     let track = members::track(&conn, &source, &item).ok().flatten()?;
@@ -2901,8 +2527,6 @@ pub fn play_similar_to_key(
     ))
 }
 
-/// Rows written outside a panel's own write, like a radio's, reach the
-/// views on the next projection.
 pub fn reload_library(cx: &mut App) {
     let Some(wiring) = cx.try_global::<Wiring>() else {
         return;
@@ -2912,7 +2536,6 @@ pub fn reload_library(cx: &mut App) {
     library.update(cx, |library, cx| library.reload_projection(cx));
 }
 
-/// The asset path of an action's icon, when its plugin ships one.
 pub fn action_icon(source: &str, action: &str) -> Option<gpui::SharedString> {
     let id = source.strip_prefix(PLUGIN_PREFIX)?;
     let folders = FOLDERS.read().ok()?;
@@ -2924,7 +2547,6 @@ pub fn action_icon(source: &str, action: &str) -> Option<gpui::SharedString> {
         .iter()
         .find(|(name, _)| name == action)?;
 
-    // Keyed apart from the source icon and every other action's.
     Some(rox_design::assets::plugin_icon(
         &format!("{id}.action.{action}"),
         &folder.hash,
@@ -2932,7 +2554,6 @@ pub fn action_icon(source: &str, action: &str) -> Option<gpui::SharedString> {
     ))
 }
 
-/// The asset path of a loaded plugin's icon, when it ships one.
 pub fn icon(source: &str) -> Option<gpui::SharedString> {
     let id = source.strip_prefix(PLUGIN_PREFIX)?;
     let folders = FOLDERS.read().ok()?;
@@ -2944,10 +2565,6 @@ pub fn icon(source: &str) -> Option<gpui::SharedString> {
     Some(rox_design::assets::plugin_icon(id, &folder.hash, bytes))
 }
 
-/// Asks the plugin what each of its library rows is right now, so their
-/// menus offer only the actions that apply (ADR 30, amended 2026-10-02).
-/// Only a plugin with a `when` on some action is asked. One that doesn't
-/// answer `source.flags` leaves its rows unknown, which offers every action.
 fn refresh_flags(host: &Host, db_path: &Path, source: &str) {
     if !asks_flags(host) {
         return;
@@ -2977,8 +2594,6 @@ fn refresh_flags(host: &Host, db_path: &Path, source: &str) {
     }
 }
 
-/// Every page of one collection. None when the plugin says nothing changed
-/// since `token`; the stored token then stands, whatever the answer carried.
 fn fetch_collection(
     host: &Host,
     collection: &str,
@@ -2995,7 +2610,6 @@ fn fetch_collection(
             false => timeouts.listing,
         };
 
-        // Only the first page carries the stored token; the rest carry the cursor.
         let sent = (first && !token.is_empty()).then_some(token);
         let params = json!({ "collection": collection, "token": sent, "cursor": cursor });
         let answer: wire::SyncPage = wire::decode(host.call("source.sync", params, timeout)?)?;
@@ -3020,8 +2634,6 @@ fn fetch_collection(
     .to_string())
 }
 
-/// Sync one collection into the library: the whole membership in one write,
-/// only after the last page. Answers the rows written, None when unchanged.
 fn sync_collection(
     host: &Host,
     db_path: &Path,
@@ -3087,8 +2699,6 @@ fn synced_of(source: &str) -> Vec<SyncedCollection> {
         .unwrap_or_default()
 }
 
-/// Runs `work` on the background executor with the library's database path,
-/// then reloads the projection whatever it answered.
 fn write<T: Send + 'static>(
     library: Entity<Library>,
     cx: &mut App,
@@ -3097,9 +2707,6 @@ fn write<T: Send + 'static>(
     write_if(library, cx, move |db_path| (work(db_path), true))
 }
 
-/// [`write`] for work that can find nothing to change, which answers whether
-/// it wrote. A reload swaps the projection under every panel, so one that
-/// changed nothing shows as a flicker.
 fn write_if<T: Send + 'static>(
     library: Entity<Library>,
     cx: &mut App,
@@ -3123,8 +2730,6 @@ fn write_if<T: Send + 'static>(
     })
 }
 
-/// Turns a collection's sync on or off. Answers the rows it now holds.
-/// `collection` carries the node as listed; its token is ignored.
 pub fn set_synced(
     library: Entity<Library>,
     source: &str,
@@ -3136,8 +2741,6 @@ pub fn set_synced(
         return Task::ready(Err(NO_HOST.to_string()));
     };
 
-    // Only a sync needs the plugin. Stopping is a settings change and a
-    // delete, so it works with the plugin stopped or crashed.
     let host = match on {
         true => match host_for(source) {
             Ok(host) => Some(host),
@@ -3180,10 +2783,6 @@ pub fn set_synced(
     })
 }
 
-/// Brings kept collections' names, lines, kinds and art up to date with how
-/// a listing just showed them, so the library draws them the same way with
-/// the plugin stopped. Every call writes settings, so `seen` holds only the
-/// collections whose look changed.
 pub fn restyle_synced(source: &str, seen: Vec<SyncedCollection>) {
     let Some(id) = record_id(source).map(str::to_string) else {
         return;
@@ -3205,8 +2804,6 @@ pub fn restyle_synced(source: &str, seen: Vec<SyncedCollection>) {
     });
 }
 
-/// Syncs every collection the source has switched on. Answers the rows
-/// written.
 pub fn sync_now(
     library: Entity<Library>,
     source: &str,
@@ -3220,11 +2817,7 @@ pub fn sync_now(
     let source = source.to_string();
     let collections = synced_of(&source);
 
-    // Every launch runs this once per plugin, mostly against unchanged
-    // collections, so only a sync that wrote reloads.
     write_if(library, cx, move |db_path| {
-        // Starting the plugin is part of the first sync, and the one
-        // failure worth stopping on.
         if let Err(e) = host.ensure() {
             return (Err(e), false);
         }
@@ -3243,8 +2836,6 @@ pub fn sync_now(
     })
 }
 
-/// Adds single tracks to the library and answers their keys, for a caller
-/// that wants to queue them straight away.
 pub fn pick(
     library: Entity<Library>,
     source: &str,
@@ -3262,8 +2853,6 @@ pub fn pick(
     })
 }
 
-/// Add to Library: the tracks show in the library from now on, rather
-/// than only playing (ADR 29).
 pub fn save(
     library: Entity<Library>,
     source: &str,
@@ -3277,8 +2866,6 @@ pub fn save(
     })
 }
 
-/// Remove from Library: tracks added one at a time go back to being only
-/// played, or go altogether if nothing else holds them.
 pub fn unsave(
     library: Entity<Library>,
     source: &str,
@@ -3292,8 +2879,6 @@ pub fn unsave(
     })
 }
 
-/// Blocking; called from `fetch_cover`'s thread. A miss there is held for
-/// minutes, so one asked before the first apply waits for it.
 pub fn cover(source: &str, key: &str) -> Option<Vec<u8>> {
     await_first_apply(source);
 
@@ -3311,8 +2896,6 @@ pub fn cover(source: &str, key: &str) -> Option<Vec<u8>> {
     cover.bytes().ok().filter(|bytes| !bytes.is_empty())
 }
 
-/// The manifest's half of the scrobble gate: false for a plugin that isn't
-/// loaded, so nothing can scrobble on a record alone.
 pub fn declares_scrobble(source: &str) -> bool {
     running(source).is_some_and(|running| {
         running
@@ -3325,19 +2908,13 @@ pub fn declares_scrobble(source: &str) -> bool {
     })
 }
 
-/// A running plugin as the Add Panel pickers list it.
 #[derive(Clone, Debug)]
 pub struct RunningPlugin {
     pub id: String,
-    /// The manifest's display name.
     pub name: String,
-    /// Its declared panels, past the External Sources panel every one gets.
     pub panels: Vec<rox_plugins::manifest::DeclaredPanel>,
 }
 
-/// Every running plugin, by display name. Running is switched on and
-/// approved, so nothing lists for code nobody agreed to. Empty while
-/// plugins are off.
 pub fn running_plugins() -> Vec<RunningPlugin> {
     if !allowed() {
         return Vec::new();
@@ -3350,7 +2927,7 @@ pub fn running_plugins() -> Vec<RunningPlugin> {
         .iter()
         .filter_map(|(source, running)| {
             let manifest = running.host.manifest();
-            // A provider-only plugin has no rows to browse.
+
             manifest.capabilities.source.as_ref()?;
 
             Some(RunningPlugin {
@@ -3365,16 +2942,12 @@ pub fn running_plugins() -> Vec<RunningPlugin> {
     plugins
 }
 
-/// Whether `source` has a host that isn't stopped. Cheap enough to ask
-/// while drawing.
 pub fn answers(source: &str) -> bool {
     allowed()
         && running(source)
             .is_some_and(|running| !matches!(running.host.status(), Status::Stopped(_)))
 }
 
-/// Why `source` can't answer, or None when it has a host that's running.
-/// Reads the settings file, so it's for after a call failed, not per frame.
 pub fn unavailable(source: &str) -> Option<Unavailable> {
     if !allowed() {
         return Some(Unavailable::PluginsOff);
@@ -3409,13 +2982,10 @@ pub fn unavailable(source: &str) -> Option<Unavailable> {
     Some(Unavailable::SwitchedOff)
 }
 
-/// Whether the plugin has a host right now: switched on, approved, loaded.
 pub fn is_running(id: &str) -> bool {
     running(&source_of(id)).is_some()
 }
 
-/// `(source id, label)` for every plugin with a source capability that's
-/// loaded and not stopped. A provider-only plugin has a host and no rows.
 pub fn live_sources() -> Vec<(String, String)> {
     let Ok(table) = HOSTS.read() else {
         return Vec::new();
@@ -3432,9 +3002,6 @@ pub fn live_sources() -> Vec<(String, String)> {
     live
 }
 
-/// `(source id, label)` for every running, not-stopped plugin with a source
-/// capability, sorted like `live_sources`. The History panel lists these to
-/// play an Unknown row from. Every source answers `source.search`.
 pub fn searchable_sources() -> Vec<(String, String)> {
     if !allowed() {
         return Vec::new();
@@ -3443,10 +3010,6 @@ pub fn searchable_sources() -> Vec<(String, String)> {
     live_sources()
 }
 
-/// Searches `source` for the song and answers the key of the result that's
-/// the same song, picked into the library (as a played row, not a saved one)
-/// so it can be played at once. Ok(None) when nothing on the first page is
-/// that song. Err on a plugin failure.
 pub fn find_track(
     library: Entity<Library>,
     source: &str,
@@ -3481,12 +3044,7 @@ pub fn find_track(
     })
 }
 
-/// The position of the first result that's the song named, by the same rules
-/// the Last.fm import matches with. No fallback to the top result: a cover or
-/// a karaoke take played as the user's song is worse than nothing found.
 fn same_song(tracks: &[PluginTrack], artist: &str, title: &str) -> Option<usize> {
-    // The album artist is a second name, the way local tracks are filed: a
-    // plugin can send the lead there when its artist is the whole credit list.
     let rows = tracks
         .iter()
         .enumerate()
@@ -3499,7 +3057,6 @@ fn same_song(tracks: &[PluginTrack], artist: &str, title: &str) -> Option<usize>
         })
         .collect();
 
-    // The service ranked its results, so the earliest match wins a tie.
     let found = crate::names::Index::build(rows).resolve(artist, title);
     found.into_iter().min().map(|at| at as usize)
 }
@@ -3703,7 +3260,6 @@ mod tests {
         assert_eq!(grants(manifest), [Grant::MusicSignals, Grant::Pointer]);
         assert!(grants(source.manifest.as_ref().unwrap()).is_empty());
 
-        // A plugin that turns into a renderer shows as both on the card.
         assert_eq!(
             changes(&source.document, &renderer.document),
             [
@@ -3713,8 +3269,6 @@ mod tests {
         );
     }
 
-    /// Turning plugins off ends every plugin's host and leaves the renderers'
-    /// sessions, which [`crate::renderers`] gates on their own switches.
     #[test]
     fn plugins_off_stops_plugins_and_never_hosts_a_renderer() {
         let folders = [
@@ -3777,7 +3331,6 @@ mod tests {
                 json!({ "label": "B", "signals": [{ "kind": "sparkle" }] }),
                 vec![MusicSignals, Pointer],
             ),
-            // A texture to draw into reaches only the target's own pixels.
             (
                 json!({ "label": "B", "gpu": true }),
                 vec![MusicSignals, Pointer],
@@ -3829,8 +3382,6 @@ mod tests {
             [Change::Grant(Grant::ReadFolders)]
         );
 
-        // Another folder than before asks again; a name this rox doesn't
-        // know grants nothing, so it doesn't.
         let more = doc(json!({ "label": "B", "access": { "read": ["pictures", "videos"] } }));
         assert_eq!(
             changes(&pictures, &more),
@@ -3857,8 +3408,6 @@ mod tests {
         let closed = doc(json!({ "sandbox": {} }));
         let open = doc(json!({ "sandbox": { "network": true, "read": ["library"] } }));
 
-        // No capability line for the declaration itself, and asking for
-        // nothing is the sandbox written out or not (ADR 39).
         assert!(changes(&plain, &closed).is_empty());
         assert!(changes(&closed, &plain).is_empty());
         assert_eq!(
@@ -3899,7 +3448,6 @@ mod tests {
         assert!(changes(&one, &one).is_empty());
         assert_eq!(dropped(&two, &doc(json!({}))), [Grant::Hosts]);
 
-        // From any host to a list is a new ask, and the old one dropped.
         let any = doc(json!({ "network": true }));
         assert_eq!(changes(&any, &one), [Change::Grant(Grant::Hosts)]);
         assert_eq!(dropped(&any, &one), [Grant::Network]);
@@ -3934,7 +3482,6 @@ mod tests {
             [Change::Grant(Grant::WantedSignals)]
         );
 
-        // Other signals than before ask again; asking for less doesn't.
         let two = json!([
             { "kind": "band", "low": 30, "high": 120 },
             { "kind": "level" },
@@ -3950,7 +3497,6 @@ mod tests {
         assert!(changes(&with_band, &bare).is_empty());
         assert!(changes(&with_band, &with_band).is_empty());
 
-        // The spectrum is a grant of its own, beside whatever it had.
         let with_spectrum =
             doc(json!({ "label": "B", "signals": band, "cover": true, "spectrum": true }));
         assert_eq!(
@@ -3966,13 +3512,10 @@ mod tests {
             "asking for less"
         );
 
-        // Asking for the GPU path is no grant, and still a changed manifest.
         let gpu = doc(json!({ "label": "B", "gpu": true }));
         assert!(changes(&bare, &gpu).is_empty());
         assert_eq!(since(&bare, "a", &gpu, "b"), Since::Manifest);
 
-        // Still a changed manifest, which the card says when nothing it
-        // declares moved.
         assert_eq!(
             since(&with_band, "a", &bare, "b"),
             Since::Manifest,
@@ -3995,10 +3538,8 @@ mod tests {
         let mut asking = approved.clone();
         asking["capabilities"]["renderer"]["palette"] = json!(true);
 
-        // Another file in the folder changed and the manifest is the same.
         assert!(redevelops(&since(&approved, "old", &approved, "new")));
 
-        // Anything in the manifest changed, declared or not.
         for now in [&relabelled, &redescribed, &asking] {
             assert!(!redevelops(&since(&approved, "old", now, "new")), "{now}");
         }
@@ -4008,7 +3549,6 @@ mod tests {
         ));
         assert_eq!(since(&approved, "old", &relabelled, "new"), Since::Manifest);
 
-        // The approved folder, unapproved here.
         assert!(!redevelops(&since(&approved, "same", &approved, "same")));
     }
 
@@ -4146,15 +3686,12 @@ mod tests {
         approved["version"] = json!("1.0.0");
         approved["meta"] = json!({ "description": "Tones." });
 
-        // Only the description, with the code as it was.
         let mut meta = approved.clone();
         meta["meta"]["description"] = json!("Tones, louder.");
         assert_eq!(since(&approved, "old", &meta, "new"), Since::Manifest);
 
-        // Only the code.
         assert_eq!(since(&approved, "old", &approved, "new"), Since::Files);
 
-        // A capability, with or without the description beside it.
         let mut caps = approved.clone();
         caps["capabilities"]["panels"] = json!([]);
         let declared = Since::Declared(vec![Change::CapabilityAdded("panels".into())]);
@@ -4164,7 +3701,6 @@ mod tests {
         both["meta"]["description"] = json!("Tones, louder.");
         assert_eq!(since(&approved, "old", &both, "new"), declared);
 
-        // The files last approved, with no approval for them on this machine.
         assert_eq!(since(&approved, "old", &approved, "old"), Since::Nothing);
     }
 
@@ -4239,8 +3775,6 @@ mod tests {
         assert_eq!(same_song(&[], "Air", "Sexy Boy"), None);
     }
 
-    /// A plugins folder and a package of a native plugin built outside it,
-    /// so nothing has to resolve on PATH.
     struct Installing(PathBuf);
 
     impl Installing {
@@ -4271,7 +3805,6 @@ mod tests {
             self.0.join("plugins")
         }
 
-        /// The same files as a renderer, packed as one.
         fn renderer(&self) -> PathBuf {
             let folder = self.0.join("src/glow");
             std::fs::create_dir_all(folder.join("bin")).unwrap();
@@ -4314,7 +3847,6 @@ mod tests {
             std::fs::read(scratch.archive()).unwrap()
         );
 
-        // Installing the same package again only replaces the file.
         assert_eq!(
             install_into(&scratch.archive(), &scratch.0).unwrap(),
             "tones"
@@ -4333,7 +3865,6 @@ mod tests {
             "nothing lands among the plugins"
         );
 
-        // A verb for plugins hands it on to the renderers' verb.
         assert_eq!(
             install_file_as(&archive, Kind::Plugin).unwrap_err(),
             "this is a renderer: renderers.install and renderers.pack take it"

@@ -1,10 +1,3 @@
-//! The biography panel's artist store: Last.fm's info and top tracks, a
-//! deezer portrait, and theaudiodb's record and images, kept as plain files
-//! under the artists folder so a bio reads offline. One JSON per artist
-//! under a hash of the folded name, images beside it. A failed fetch serves
-//! the stale copy. A switched-on plugin's sheet lays its text over theirs
-//! and leaves the pictures to them (ADR 30). Blocking.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,13 +16,10 @@ use crate::plugins::{self, PluginProvider};
 
 const TTL_SECS: u64 = 30 * 24 * 60 * 60;
 
-/// The fetch asks for the most any view shows, once per artist.
 pub const TOP_TRACKS: usize = 10;
 
-/// theaudiodb holds up to four fanarts; the first is the background.
 const EXTRA_FANARTS: usize = 3;
 
-/// The same 256 the cover thumbnails use.
 const THUMB_SIZE: u32 = 256;
 
 const THUMB_QUALITY: u8 = 85;
@@ -38,8 +28,6 @@ const THUMB_QUALITY: u8 = 85;
 pub struct SizedImage {
     pub image: Arc<Image>,
     pub ratio: f32,
-    /// A tiny blurred copy the renderer's upscale turns into a soft wash
-    /// behind a letterboxed header. gpui has no runtime blur.
     pub soft: Option<Arc<Image>>,
 }
 
@@ -53,11 +41,8 @@ pub struct Artist {
     pub profile: ArtistProfile,
     pub portrait: Option<SizedImage>,
     pub banner: Option<SizedImage>,
-    /// A slot whose picture is the banner's is left out, so the header's
-    /// cycle never shows one picture twice.
     pub fanarts: Vec<SizedImage>,
     pub background: Option<Arc<Image>>,
-    /// The plugin's label when the link is its sheet's.
     pub from_plugin: Option<String>,
 }
 
@@ -80,32 +65,22 @@ impl Artist {
     }
 }
 
-/// `info: None` records a miss, so it doesn't re-query on every open.
 #[derive(Default, Serialize, Deserialize)]
 struct Entry {
     fetched: u64,
-    /// An entry in another language is stale however young. Absent on older
-    /// entries, which read as English.
     #[serde(default)]
     lang: String,
     info: Option<ArtistInfo>,
-    /// Some(empty) is a settled miss; None is never asked, so an older entry
-    /// fills in on the next look without waiting out the TTL.
     #[serde(default)]
     profile: Option<ArtistProfile>,
-    /// The plugin providers switched on when this was fetched, by source. A
-    /// different set makes the entry stale however young, which is how an
-    /// entry from before plugins reads once one is on.
     #[serde(default)]
     providers: Vec<String>,
-    /// The leading plugin's sheet, laid over the built-ins at read time.
     #[serde(default)]
     overlay: Option<Overlay>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Overlay {
-    /// The plugin's label, for the byline where Last.fm's would go.
     from: String,
     sheet: wire::ArtistSheet,
 }
@@ -113,14 +88,12 @@ struct Overlay {
 fn is_fresh(entry: &Entry, lang: &str, providers: &[String], at: u64) -> bool {
     let young = at.saturating_sub(entry.fetched) < TTL_SECS;
     let same_lang = entry.lang.as_str() == lang || (entry.lang.is_empty() && lang == "en");
-    // An entry without the wiki's links predates them: stale however young.
+
     let has_links = entry.info.as_ref().is_none_or(|info| info.links.is_some());
 
     young && same_lang && has_links && entry.providers == providers
 }
 
-/// The first sheet any switched-on plugin has, in order. One that fails is
-/// skipped, like a built-in's gap.
 fn ask_plugins(on: &[PluginProvider], name: &str, lang: &str) -> Option<Overlay> {
     on.iter().find_map(
         |provider| match plugins::provider_artist(&provider.source, name, lang) {
@@ -136,7 +109,6 @@ fn ask_plugins(on: &[PluginProvider], name: &str, lang: &str) -> Option<Overlay>
     )
 }
 
-/// The primary subtag, so en-CA asks for English.
 fn bio_lang() -> String {
     rox_i18n::locale()
         .split('-')
@@ -154,14 +126,13 @@ struct Files {
     thumb: PathBuf,
 }
 
-/// Removes the whole folder; every write here recreates it. Blocking.
 pub fn clear() {
     let _ = fs::remove_dir_all(artists_dir());
 }
 
 fn files_for(name: &str) -> Files {
     let folded = providers::normalize(name);
-    // Punctuation-only names ("!!!") fold to nothing, so key those raw.
+
     let key = if folded.is_empty() {
         name.trim()
     } else {
@@ -189,10 +160,6 @@ fn now() -> u64 {
         .unwrap_or(0)
 }
 
-/// With the artist provider off, the cache serves at any age. `force`
-/// refetches past the TTL. Whatever the entry lacks past the Last.fm info
-/// fills in on any online look, so a transient failure never pins a gap
-/// for the whole TTL. Blocking.
 pub fn get(name: &str, force: bool) -> Result<Option<Artist>, String> {
     let name = name.trim();
     if name.is_empty() {
@@ -210,8 +177,6 @@ pub fn get(name: &str, force: bool) -> Result<Option<Artist>, String> {
         .is_some_and(|entry| is_fresh(entry, &lang, &sources, now()));
     let stale = !fresh || force;
 
-    // Asked on every stale look, plugins on or off, so one switched off
-    // takes its sheet with it.
     let overlay = stale.then(|| ask_plugins(&on, name, &lang)).flatten();
 
     let online = providers::artist_online();
@@ -239,8 +204,6 @@ pub fn get(name: &str, force: bool) -> Result<Option<Artist>, String> {
 
     if stale {
         if entry.is_none() && overlay.is_some() {
-            // Fetched 0: the built-ins never answered, so they're asked again
-            // on the next look rather than waiting out the TTL.
             entry = Some(Entry {
                 lang: lang.clone(),
                 ..Entry::default()
@@ -266,7 +229,7 @@ pub fn get(name: &str, force: bool) -> Result<Option<Artist>, String> {
         }
     }
     let profile = entry.profile.unwrap_or_default();
-    // A plugin's sheet stands on its own when the built-ins found nothing.
+
     let info = match (entry.info, &entry.overlay) {
         (Some(info), _) => info,
         (None, Some(_)) => ArtistInfo {
@@ -279,8 +242,6 @@ pub fn get(name: &str, force: bool) -> Result<Option<Artist>, String> {
     Ok(Some(assemble(info, profile, entry.overlay, &files)))
 }
 
-/// Each part runs only when missing or forced, and a failure is left for
-/// the next look: none of it fails the bio. True when the entry changed.
 fn complete(
     info: &mut ArtistInfo,
     profile: &mut Option<ArtistProfile>,
@@ -288,7 +249,7 @@ fn complete(
     force: bool,
 ) -> bool {
     let mut dirty = false;
-    // Under Last.fm's spelling of the name, so the services agree on the artist.
+
     let name = info.name.clone();
     if force || info.top_tracks.is_none() {
         match providers::lastfm::top_tracks(&name, TOP_TRACKS) {
@@ -323,10 +284,6 @@ fn complete(
     dirty
 }
 
-/// The artist wall's tile: the portrait downscaled once and kept beside
-/// the full one. `Ok(None)` is a settled miss, stuck with an empty marker so
-/// the wall asks once per artist ever. A network failure is an `Err` and
-/// leaves the slots alone. Blocking.
 pub fn portrait_thumb(name: &str) -> Result<Option<Vec<u8>>, String> {
     let name = name.trim();
     if name.is_empty() {
@@ -347,7 +304,6 @@ pub fn portrait_thumb(name: &str) -> Result<Option<Vec<u8>>, String> {
                 return Ok(None);
             }
             let Some(url) = providers::deezer::artist_picture(name)? else {
-                // Settle both slots: the full fetch would get the same nothing.
                 mark_miss(&files.portrait);
                 mark_miss(&files.thumb);
                 return Ok(None);
@@ -358,7 +314,7 @@ pub fn portrait_thumb(name: &str) -> Result<Option<Vec<u8>>, String> {
             bytes
         }
     };
-    // Settle an undecodable portrait, or every paint retries the decode.
+
     let Some(small) = downscale(&full) else {
         mark_miss(&files.thumb);
         return Ok(None);
@@ -368,7 +324,6 @@ pub fn portrait_thumb(name: &str) -> Result<Option<Vec<u8>>, String> {
     Ok(Some(small))
 }
 
-/// An empty file, which every reader here treats as nothing to show.
 fn mark_miss(file: &Path) {
     let _ = fs::create_dir_all(artists_dir());
     let _ = fs::write(file, []);
@@ -389,7 +344,6 @@ fn downscale(bytes: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Skips a slot that already stands unless forced.
 fn download(file: &Path, force: bool, resolve: impl FnOnce() -> Result<Option<String>, String>) {
     if file.exists() && !force {
         return;
@@ -402,17 +356,11 @@ fn download(file: &Path, force: bool, resolve: impl FnOnce() -> Result<Option<St
     }
 }
 
-/// What the store holds for an artist, read without asking anyone, for the
-/// control socket. The text is laid over the way [`get`] lays it, and the
-/// pictures are only counted, never decoded.
 pub struct StoredArtist {
     pub info: ArtistInfo,
     pub profile: ArtistProfile,
     pub from_plugin: Option<String>,
-    /// A plugin's sheet supplied the text. Set even when the plugin gave no
-    /// link, which `from_plugin` alone wouldn't say.
     pub plugin_text: bool,
-    /// Unix seconds; zero when only a plugin's sheet ever answered.
     pub fetched: u64,
     pub portrait: bool,
     pub banner: bool,
@@ -420,8 +368,6 @@ pub struct StoredArtist {
     pub fanarts: usize,
 }
 
-/// None when nothing was ever stored for the name, or the stored look was a
-/// miss. Blocking, file reads only.
 pub fn stored(name: &str) -> Option<StoredArtist> {
     let name = name.trim();
     if name.is_empty() {
@@ -455,15 +401,12 @@ pub fn stored(name: &str) -> Option<StoredArtist> {
     })
 }
 
-/// The byline describes the link, so it names the plugin only when the
-/// plugin supplied the link.
 fn lay_over(
     info: &mut ArtistInfo,
     profile: &mut ArtistProfile,
     overlay: Option<Overlay>,
 ) -> Option<String> {
     overlay.and_then(|Overlay { from, sheet }| {
-        // The wiki's links are byte ranges into the bio they came with.
         info.bio = sheet.bio;
         info.links = Some(Vec::new());
         let linked = !sheet.url.is_empty();
@@ -486,8 +429,6 @@ fn lay_over(
     })
 }
 
-/// The overlay's text replaces the built-ins' wherever it has any; the
-/// numbers and every picture stay theirs.
 fn assemble(
     mut info: ArtistInfo,
     mut profile: ArtistProfile,
@@ -498,8 +439,7 @@ fn assemble(
 
     let banner = decode(&files.banner);
     let background = decode(&files.background);
-    // Pair each slot with its URL so a picture the banner already holds
-    // stays out. An older entry has no URLs and keeps every slot.
+
     let mut slots: Vec<(Option<&str>, Option<SizedImage>)> =
         vec![(profile.fanart.as_deref(), background.clone())];
     for (file, url) in files.fanarts.iter().zip(profile.fanarts.iter().skip(1)) {
@@ -529,7 +469,6 @@ fn assemble(
     }
 }
 
-/// The ratio comes off the header alone, without a full decode.
 fn decode(file: &Path) -> Option<SizedImage> {
     let bytes = fs::read(file).ok().filter(|bytes| !bytes.is_empty())?;
     let ratio = image::ImageReader::new(std::io::Cursor::new(&bytes))
@@ -545,8 +484,6 @@ fn decode(file: &Path) -> Option<SizedImage> {
     })
 }
 
-/// Read from the `.soft` file beside the slot, or made once from a full
-/// decode and written there.
 fn soft_for(file: &Path, bytes: &[u8]) -> Option<Arc<Image>> {
     let mut soft_file = file.as_os_str().to_owned();
     soft_file.push(".soft");
@@ -566,7 +503,6 @@ fn soft_for(file: &Path, bytes: &[u8]) -> Option<Arc<Image>> {
     Some(Arc::new(Image::from_bytes(ImageFormat::Png, png)))
 }
 
-/// Sniffed from the bytes, so a service changing formats can't paint garbage.
 fn sniff(bytes: &[u8]) -> ImageFormat {
     match image::guess_format(bytes) {
         Ok(image::ImageFormat::Png) => ImageFormat::Png,

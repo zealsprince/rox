@@ -1,25 +1,12 @@
-//! Named single panels: one panel's dump, rebuilt already configured. The
-//! workspace tier lives in the live bundle because a panel can name a shader
-//! from that workspace's pool. The global tier lives in `presets.json` and
-//! follows the user across workspaces, so its shaders are inlined at save
-//! and never name a pool. Built-in and other-workspace presets are assembled
-//! up in rox; this module only stores the two writable tiers.
-
 use serde_json::{Map, Value};
 
 use crate::settings::{NamedShader, PanelPreset, SHADER_PANEL, Settings, shader_pool};
 
-/// Where a listed preset came from. Built-in and other-workspace entries are
-/// read-only.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PresetScope {
-    /// Shipped in code. Its `name` is an i18n key, not display text.
     Builtin,
-    /// From `presets.json`.
     Global,
-    /// From the live workspace's bundle.
     Workspace,
-    /// A saved workspace that isn't the live one, by its name.
     Other(String),
 }
 
@@ -29,14 +16,12 @@ pub struct PresetEntry {
     pub preset: PanelPreset,
 }
 
-/// Where a save or delete goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SaveScope {
     Workspace,
     Global,
 }
 
-/// The workspace tier.
 pub fn all(settings: &Settings) -> Vec<PanelPreset> {
     settings.look.bundle.panel_presets.clone()
 }
@@ -45,7 +30,6 @@ pub fn global(settings: &Settings) -> Vec<PanelPreset> {
     settings.presets.panel_presets.clone()
 }
 
-/// Global first, then workspace: the order every flat menu lists them in.
 pub fn listed(settings: &Settings) -> Vec<PresetEntry> {
     let entries_of = |scope: PresetScope, presets: &[PanelPreset]| {
         presets
@@ -65,7 +49,6 @@ pub fn listed(settings: &Settings) -> Vec<PresetEntry> {
     entries
 }
 
-/// In the workspace tier.
 pub fn resolve(settings: &Settings, name: &str) -> Option<PanelPreset> {
     resolve_in(settings, SaveScope::Workspace, name)
 }
@@ -77,14 +60,10 @@ pub fn resolve_in(settings: &Settings, scope: SaveScope, name: &str) -> Option<P
         .cloned()
 }
 
-/// Save `panel` under `name` in the workspace tier, replacing any preset
-/// with that name.
 pub fn save(name: String, panel: Value) {
     save_to(SaveScope::Workspace, name, panel);
 }
 
-/// Save `panel` under `name` in `scope`, replacing any preset with that name
-/// there. Global saves go through [`detach`] against the live pool first.
 pub fn save_to(scope: SaveScope, name: String, mut panel: Value) {
     if scope == SaveScope::Global {
         detach_dump(&mut panel, &shader_pool());
@@ -114,7 +93,6 @@ fn put(presets: &mut Vec<PanelPreset>, name: String, panel: Value) {
     }
 }
 
-/// In the workspace tier.
 pub fn remove(name: &str) {
     remove_from(SaveScope::Workspace, name);
 }
@@ -126,9 +104,8 @@ pub fn remove_from(scope: SaveScope, name: &str) {
     });
 }
 
-/// A copy whose shader references no longer need `pool`: every `name` the
-/// pool holds becomes that entry's `source`, and a name it doesn't hold
-/// empties the shader rather than letting stale inline text run under it.
+/// A name the pool doesn't hold empties the shader rather than letting stale inline text run under
+/// it.
 pub fn detach(preset: &PanelPreset, pool: &[NamedShader]) -> PanelPreset {
     let mut detached = preset.clone();
     detach_dump(&mut detached.panel, pool);
@@ -139,12 +116,10 @@ pub fn detach(preset: &PanelPreset, pool: &[NamedShader]) -> PanelPreset {
 fn detach_dump(value: &mut Value, pool: &[NamedShader]) {
     match value {
         Value::Object(map) => {
-            // Any panel's surface shader, flattened onto its config.
             if let Some(Value::Object(shader)) = map.get_mut("shader") {
                 inline_named(shader, pool);
             }
 
-            // The Shader panel, whose config is the shader.
             if map.get("panel_name").and_then(Value::as_str) == Some(SHADER_PANEL)
                 && let Some(Value::Object(config)) =
                     map.get_mut("info").and_then(|info| info.get_mut("panel"))
@@ -166,7 +141,6 @@ fn inline_named(shader: &mut Map<String, Value>, pool: &[NamedShader]) {
         return;
     };
 
-    // First match, the same entry `shader_pool_get` runs.
     let source = pool
         .iter()
         .find(|entry| entry.name == name)
@@ -174,8 +148,7 @@ fn inline_named(shader: &mut Map<String, Value>, pool: &[NamedShader]) {
         .unwrap_or_default();
 
     shader.remove("name");
-    // The bookmark points at pre-name inline text. Left on an unnamed
-    // shader, the surface would watch it and pull that text back in.
+
     shader.remove("path");
     shader.insert("source".into(), Value::String(source));
 }

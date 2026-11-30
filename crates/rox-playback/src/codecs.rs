@@ -1,8 +1,3 @@
-//! The one codec registry every decode goes through: symphonia's enabled
-//! codecs plus the Opus decoder in [`crate::opus`]. Playback, ReplayGain
-//! measurement, and the acoustic extractor all share it so they can never
-//! disagree about what decodes.
-
 use std::sync::OnceLock;
 
 use symphonia::core::codecs::registry::CodecRegistry;

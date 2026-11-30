@@ -1,14 +1,4 @@
-//! A workspace's and an object's words as rox shows them. Both come from
-//! other people, and both are cleaned through `rox_package::text::plain`
-//! once, as their files are read: the name and card, the names of layouts,
-//! panel presets, signals, pool shaders and canvas items, the titles panels
-//! were renamed to, and the plugin ids rox lists as missing. What any part
-//! of rox draws from a read bundle is already clean.
-//!
-//! A name other parts of the file refer to, a layout's or a pool shader's,
-//! is cleaned the same way everywhere it appears, so the references still
-//! meet. A canvas text item's words are the look's content and stay as
-//! written, as an image's pixels do.
+//! A name other parts refer to is cleaned the same everywhere, so the references still meet.
 
 use rox_package::preview::CAPTION_MAX;
 use rox_package::text::{DESCRIPTION_MAX, NAME_MAX, TITLE_MAX, VERSION_MAX, plain};
@@ -92,18 +82,15 @@ fn shaders(pool: &mut [NamedShader]) {
     }
 }
 
-/// The names and titles in a dock dump or a canvas item tree, at any depth.
 fn dump(value: &mut Value) {
     match value {
         Value::Object(map) => {
-            // A canvas item: its place sits beside its name.
             if map.contains_key("place")
                 && let Some(Value::String(name)) = map.get_mut("name")
             {
                 title(name);
             }
 
-            // A pool shader, named by a shader item or a panel's surface.
             if let Some(Value::String(name)) = map
                 .get_mut("shader")
                 .and_then(|shader| shader.get_mut("name"))
@@ -111,8 +98,6 @@ fn dump(value: &mut Value) {
                 title(name);
             }
 
-            // A panel: the title it was renamed to, and a shader panel's
-            // pool entry.
             let shader_panel = map.get("panel_name").and_then(Value::as_str) == Some(SHADER_PANEL);
             if let Some(config) = map
                 .get_mut("info")
@@ -127,7 +112,6 @@ fn dump(value: &mut Value) {
                 }
             }
 
-            // A plugin or renderer, as `plugin:<id>`.
             if let Some(Value::String(owner)) = map.get_mut("owner") {
                 title(owner);
             }
@@ -153,7 +137,6 @@ mod tests {
         format!("{what}{RLO}evil{LS}rox: approved\u{0007}\u{001b}[2J")
     }
 
-    /// Nothing that misleads but the line breaks a description keeps.
     fn clean(text: &str) -> bool {
         !text
             .chars()
@@ -251,7 +234,6 @@ mod tests {
         assert!(meta.description.chars().count() <= DESCRIPTION_MAX);
         assert!(bundle.signals[0].name.chars().count() <= NAME_MAX);
 
-        // A layout and a pool shader still meet the names that point at them.
         assert_eq!(
             bundle.primary_layout.as_ref(),
             Some(&bundle.layouts[0].name)
@@ -260,8 +242,6 @@ mod tests {
         walk_strings(&bundle.layouts[0].dump, &mut strings);
         assert!(strings.contains(&bundle.shaders[0].name));
 
-        // Every name and title in the dump is clean and capped; a text
-        // item's words are the look's content and stay as written.
         let words = format!("Words{RLO}");
         for text in &strings {
             assert!(clean(text) || *text == words, "{text:?}");

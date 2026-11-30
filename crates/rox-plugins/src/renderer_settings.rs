@@ -1,14 +1,3 @@
-//! A renderer's own settings (ADR 37, amended 2026-11-26): what its manifest
-//! declares under `capabilities.renderer.settings`, and the values a render
-//! target holds for them. The declaration is a stranger's, so its text is
-//! held to what the inspector can show plainly, and a value is checked
-//! against it before it reaches the renderer: a declared key, one of its
-//! choices, inside its range. Nothing here is a grant. A setting tells the
-//! renderer only what the user picked for it.
-//!
-//! Titles and labels are the package's own words, shown as written, the
-//! way a plugin's `config_schema` titles are.
-
 use rox_package::kind::Kind;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
@@ -17,69 +6,47 @@ use crate::manifest::misleads;
 
 const FILE: &str = Kind::Renderer.manifest();
 
-/// The most settings one renderer can declare.
 pub const MAX_SETTINGS: usize = 32;
 
-/// The most choices one enum setting can offer.
 pub const MAX_CHOICES: usize = 32;
 
-/// The longest key, in bytes.
 pub const KEY_MAX: usize = 32;
 
-/// The longest title or choice label, in characters.
 pub const TEXT_MAX: usize = 48;
 
-/// The longest choice value, in bytes.
 pub const VALUE_MAX: usize = 64;
 
-/// One declared setting.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct RendererSetting {
-    /// The name its value goes under on the wire.
     pub key: String,
-    /// `enum`, `bool` or `number`. A type this rox doesn't know is skipped,
-    /// so a renderer written for a later rox still loads.
     #[serde(rename = "type")]
     pub kind: String,
-    /// What the inspector calls it. Untrusted text.
     pub title: String,
-    /// An enum's choices, in the order they're offered.
     #[serde(default)]
     pub choices: Vec<SettingChoice>,
-    /// A number's range, both required for a number.
     #[serde(default)]
     pub min: Option<f64>,
     #[serde(default)]
     pub max: Option<f64>,
-    /// A number's step from `min`. Left out, any number in the range.
     #[serde(default)]
     pub step: Option<f64>,
-    /// Left out: an enum's first choice, false, or a number's `min`.
     #[serde(default)]
     pub default: Option<Value>,
     #[serde(default)]
     pub apply: Apply,
 }
 
-/// One choice of an enum setting.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct SettingChoice {
-    /// What the renderer is sent.
     pub value: String,
-    /// What the user is shown. Untrusted text.
     pub label: String,
 }
 
-/// How a change reaches a running renderer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Apply {
-    /// A `settings` line, and the renderer goes on.
     #[default]
     Line,
-    /// The session starts again with the new value in `hello`.
     Restart,
-    /// Anything else, which [`check`] refuses with a reason of its own
-    /// rather than leaving serde to word a parser error.
     Unknown,
 }
 
@@ -101,7 +68,6 @@ pub enum SettingKind {
 }
 
 impl RendererSetting {
-    /// None for a type this rox doesn't know.
     pub fn kind(&self) -> Option<SettingKind> {
         match self.kind.as_str() {
             "enum" => Some(SettingKind::Enum),
@@ -111,7 +77,6 @@ impl RendererSetting {
         }
     }
 
-    /// The value a target holds until the user picks one.
     pub fn default_value(&self) -> Value {
         if let Some(value) = self.default.as_ref().and_then(|d| self.accept(d)) {
             return value;
@@ -131,22 +96,16 @@ impl RendererSetting {
         }
     }
 
-    /// Whether a number goes out as an integer: one with a step, whose min,
-    /// max and step are all whole, never takes anything else.
     pub fn whole(&self) -> bool {
         let whole = |n: Option<f64>| n.is_some_and(|n| n.fract() == 0.0 && n.abs() < 2f64.powi(53));
         whole(self.min) && whole(self.max) && whole(self.step)
     }
 
-    /// How many decimals a stepped number's values have: as many as its min
-    /// or its step is written with, whichever has more. None without a step.
     pub fn decimals(&self) -> Option<i32> {
         let step = self.step?;
         Some(decimals_of(self.min.unwrap_or(0.0)).max(decimals_of(step)))
     }
 
-    /// `value` as the renderer is sent it, or None when it isn't one this
-    /// setting takes. A number off its step lands on the nearest one.
     pub fn accept(&self, value: &Value) -> Option<Value> {
         match self.kind()? {
             SettingKind::Enum => {
@@ -170,8 +129,7 @@ impl RendererSetting {
                     return Some(Value::from(number));
                 };
 
-                // Rounded to the step's decimals after the snap, so a tenth
-                // step never leaves as 0.6000000000000001.
+                // Rounded after the snap, so a tenth step never leaves as 0.6000000000000001.
                 let snapped = min + ((number - min) / step).round() * step;
                 let scale = 10f64.powi(places);
                 let snapped = ((snapped * scale).round() / scale).clamp(min, max);
@@ -185,7 +143,6 @@ impl RendererSetting {
     }
 }
 
-/// The fewest decimals that write `n`, up to [`DECIMALS_MAX`].
 fn decimals_of(n: f64) -> i32 {
     (0..DECIMALS_MAX)
         .find(|&places| {
@@ -195,13 +152,8 @@ fn decimals_of(n: f64) -> i32 {
         .unwrap_or(DECIMALS_MAX)
 }
 
-/// The most decimals a stepped number is rounded to.
 const DECIMALS_MAX: i32 = 6;
 
-/// The settings a session is sent: every declared key this rox knows, with
-/// the stored value where it's one the declaration takes, the default
-/// where it isn't. The second list names each stored key that was set
-/// aside, undeclared or out of range, for the log.
 pub fn values(settings: &[RendererSetting], stored: &Value) -> (Map<String, Value>, Vec<String>) {
     let held = stored.as_object();
     let mut out = Map::new();
@@ -228,8 +180,6 @@ pub fn values(settings: &[RendererSetting], stored: &Value) -> (Map<String, Valu
     (out, dropped)
 }
 
-/// Whether going from `old` to `new` moves a setting the renderer reads
-/// only when it starts.
 pub fn restarts(
     settings: &[RendererSetting],
     old: &Map<String, Value>,
@@ -241,8 +191,6 @@ pub fn restarts(
         .any(|s| old.get(&s.key) != new.get(&s.key))
 }
 
-/// A declaration rox can show and hold values for. One reason refuses the
-/// manifest, on the Renderers page.
 pub(crate) fn check(settings: &[RendererSetting]) -> Result<(), String> {
     if settings.len() > MAX_SETTINGS {
         return Err(format!(
@@ -340,8 +288,7 @@ pub(crate) fn check(settings: &[RendererSetting]) -> Result<(), String> {
     Ok(())
 }
 
-/// Text the inspector shows as a row's name: something, of a size it can
-/// show, with no character that could hide or reorder what's around it.
+/// No character that could hide or reorder what's around it.
 fn plain(text: &str) -> Result<(), String> {
     if text.trim().is_empty() {
         return Err("is empty".into());
@@ -485,8 +432,6 @@ mod tests {
             .collect();
         assert!(refused(Value::from(many)).contains("more than"));
 
-        // An apply this rox doesn't know is refused in words, as a value of
-        // any other type is.
         for apply in [json!("soon"), json!(3), json!(null)] {
             assert_eq!(
                 refused(json!([{ "key": "a", "type": "bool", "title": "A", "apply": apply }])),
@@ -509,15 +454,13 @@ mod tests {
             &settings,
             &json!({ "rate": 50.0, "mix": 0.6000000000000001 }),
         );
-        // As written on the wire, key by key, since key order follows
-        // serde_json's features.
+
         let written = |key: &str| sent[key].to_string();
         assert_eq!(written("rate"), "50");
         assert_eq!(written("mix"), "0.6");
         assert_eq!(written("gain"), "0.05");
         assert_eq!(written("free"), "0.0");
 
-        // Every value a tenth step can land on reads as it's written.
         for tenth in 0..=10 {
             let picked = settings[1].accept(&json!(f64::from(tenth) * 0.1)).unwrap();
             assert_eq!(picked.as_f64(), Some(f64::from(tenth) / 10.0), "{picked}");
@@ -536,10 +479,8 @@ mod tests {
         assert_eq!(settings[0].default_value(), json!(false));
     }
 
-    /// The stand-in host checks a manifest's settings as rox does, so an
-    /// author meets rox's refusal before rox. Its limits are these, and run
-    /// against the same declarations it refuses what this refuses, in the
-    /// same words, and sends the same values.
+    /// The stand-in host must refuse what this refuses, in the same words, and send the same
+    /// values.
     #[test]
     fn the_stand_in_holds_settings_to_these_rules() {
         let source = include_str!("../../../examples/renderers/standin.py");

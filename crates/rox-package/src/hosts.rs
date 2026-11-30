@@ -1,65 +1,35 @@
-//! The computers a sandboxed plugin may reach when its manifest lists them
-//! (ADR 39 as amended 2026-11-28): `"sandbox": {"network": ["api.example.org"]}`.
-//! This is the grammar, read at load, and the address classes the proxy
-//! holds every connection to. What enforces the list is the proxy and the
-//! plugin's own network namespace, both in `rox-plugins`. It lives here so
-//! the catalog's client reads a listed host with the same grammar.
-//!
-//! An entry is a host, never a URL: a lowercase name of two labels or more,
-//! a name under `*.` that stands for exactly one label more, or an IP
-//! literal (IPv6 in brackets), with an optional `:port`, 443 unless written.
-//! `http://` in front says the plugin speaks plain HTTP there, port 80
-//! unless written, and the card says it's unencrypted. A literal in a
-//! private range is allowed and worded as a computer on the user's own
-//! network. Loopback, link-local, the cloud metadata address and every other
-//! special range are refused, written or resolved.
+//! Loopback, link-local, the cloud metadata address and every other special range are refused,
+//! written or resolved.
 
 use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// The most entries a manifest lists. More than this is a plugin that wants
-/// the network and should say so.
 pub const MAX_HOSTS: usize = 32;
 
-/// The refusals a plugin's row shows, newest last.
 pub const REFUSALS_KEPT: usize = 8;
 
-/// What a host name stands for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Name {
-    /// This name and no other.
     Exact(String),
-    /// Any one label under this name: `*.cdn.example.org` holds
-    /// `a.cdn.example.org` and neither `cdn.example.org` nor
-    /// `a.b.cdn.example.org`.
     Wildcard(String),
-    /// This address, as written.
     Ip(IpAddr),
 }
 
-/// One entry of a manifest's host list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
-    /// The entry as the manifest wrote it, which the card shows.
     pub written: String,
     pub name: Name,
     pub port: u16,
-    /// Written with `http://`: plain HTTP, forwarded as well as tunnelled.
     pub plain: bool,
 }
 
-/// Where an address leads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {
     Public,
-    /// The user's own network: the RFC 1918 ranges, carrier-grade NAT and
-    /// IPv6 unique-local and site-local addresses.
     Private,
-    /// This machine, link-local (the cloud metadata address among them),
-    /// multicast, broadcast, documentation, benchmarking and reserved
-    /// ranges. Never reached through the proxy.
+    /// Never reached through the proxy.
     Special,
 }
 
@@ -124,8 +94,6 @@ impl Target {
         })
     }
 
-    /// An IP literal on the user's own network, which the card words as
-    /// that.
     pub fn private(&self) -> bool {
         matches!(self.name, Name::Ip(ip) if class(ip) == Class::Private)
     }
@@ -134,8 +102,6 @@ impl Target {
         matches!(self.name, Name::Wildcard(_))
     }
 
-    /// Whether a connection to `host`, as a client writes it in CONNECT or
-    /// an absolute URL, and `port` is this entry's.
     pub fn matches(&self, host: &str, port: u16) -> bool {
         if port != self.port {
             return false;
@@ -153,7 +119,6 @@ impl Target {
     }
 }
 
-/// A manifest's whole list, refused as a whole when one entry is.
 pub fn parse_all(list: &[String]) -> Result<Vec<Target>, String> {
     if list.is_empty() {
         return Err("lists no host: name one, or leave network out".into());
@@ -177,8 +142,6 @@ pub fn parse_all(list: &[String]) -> Result<Vec<Target>, String> {
     Ok(targets)
 }
 
-/// `host` and the port after it. A bare IPv6 address has colons of its own,
-/// so it has to be in brackets.
 fn split_port(text: &str) -> Result<(&str, Option<u16>), &'static str> {
     let (host, port) = match text.strip_prefix('[') {
         Some(inner) => {
@@ -216,7 +179,6 @@ fn split_port(text: &str) -> Result<(&str, Option<u16>), &'static str> {
     Ok((host, port))
 }
 
-/// An IPv4 literal, or an IPv6 one in brackets.
 fn host_literal(host: &str) -> Option<IpAddr> {
     match host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
         Some(inner) => inner.parse::<Ipv6Addr>().ok().map(IpAddr::V6),
@@ -224,9 +186,7 @@ fn host_literal(host: &str) -> Option<IpAddr> {
     }
 }
 
-/// A name the card can show as written and a resolver reads one way: ASCII
-/// lowercase labels (an international name in its `xn--` form), two at
-/// least, the last not all digits, never this machine's own.
+/// A name the card shows as written and a resolver reads one way.
 fn check_name(name: &str) -> Result<(), String> {
     if name.len() > 253 {
         return Err("is longer than a host name can be".into());
@@ -270,8 +230,7 @@ fn check_label(label: &str) -> Result<(), String> {
     }
 }
 
-/// Where `ip` leads. An IPv6 address that holds an IPv4 one (mapped, NAT64,
-/// 6to4) leads where that one does.
+/// An IPv6 address that holds an IPv4 one (mapped, NAT64, 6to4) leads where that one does.
 pub fn class(ip: IpAddr) -> Class {
     match ip {
         IpAddr::V4(ip) => class_v4(ip),
@@ -315,32 +274,23 @@ fn class_v6(ip: Ipv6Addr) -> Class {
     let embedded = |hi: u16, lo: u16| class_v4(Ipv4Addr::from(((hi as u32) << 16) | lo as u32));
 
     match s {
-        // NAT64's well-known prefix holds the IPv4 address it reaches.
         [0x64, 0xff9b, 0, 0, 0, 0, hi, lo] => embedded(hi, lo),
-        // 6to4 holds its relay's IPv4 address.
         [0x2002, hi, lo, ..] => embedded(hi, lo),
         // Teredo, documentation and ORCHID tunnel or name nothing to reach.
         [0x2001, 0, ..] | [0x2001, 0xdb8, ..] => Class::Special,
         [0x2001, second, ..] if (0x10..0x30).contains(&second) => Class::Special,
         [first, ..] if (first & 0xfe00) == 0xfc00 => Class::Private,
         [first, ..] if (first & 0xffc0) == 0xfec0 => Class::Private,
-        // Global unicast is 2000::/3; the rest is this machine, link-local,
-        // multicast, the old compatible form or unassigned.
         [first, ..] if (first & 0xe000) == 0x2000 => Class::Public,
         _ => Class::Special,
     }
 }
 
-/// Why a connection was turned away.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Why {
-    /// No entry in the manifest names this host and port.
     Undeclared,
-    /// Plain HTTP to an entry written without `http://`.
     NotPlain,
-    /// The name resolves to the user's own network or this machine only.
     Resolves(Class),
-    /// The name doesn't resolve.
     Unresolved(String),
 }
 
@@ -358,22 +308,17 @@ impl std::fmt::Display for Why {
     }
 }
 
-/// One refusal, for the plugin's row and its author.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refusal {
-    /// `host:port` as the plugin asked for it.
     pub target: String,
     pub why: Why,
 }
 
-/// What a plugin tried and was refused, kept across its restarts so the
-/// row still says it after a crash.
 #[derive(Default)]
 pub struct Refusals {
     seen: Mutex<VecDeque<Refusal>>,
 }
 
-/// Bumped on every new refusal, so a page that reads plugin state redraws.
 static REFUSED: AtomicU64 = AtomicU64::new(0);
 
 pub fn refusals_generation() -> u64 {
@@ -381,7 +326,6 @@ pub fn refusals_generation() -> u64 {
 }
 
 impl Refusals {
-    /// Newest last, one per target.
     pub fn list(&self) -> Vec<Refusal> {
         self.seen
             .lock()
@@ -596,7 +540,6 @@ mod tests {
             assert_eq!(of(special), Class::Special, "{special}");
         }
 
-        // Next to a range, not in it.
         assert_eq!(of("172.32.0.1"), Class::Public);
         assert_eq!(of("100.128.0.1"), Class::Public);
         assert_eq!(

@@ -1,16 +1,3 @@
-//! A shader item (ADR 33, ADR 23): a `PanelShader` on a canvas item, run
-//! through the same [`PanelSurface`] a panel's surface shader runs through.
-//! The pick, the slots, the routes and the approval check are the panel's
-//! own, so a shader in a canvas never runs unapproved and is reviewed by
-//! the same dump walks.
-//!
-//! A program that can run as the in-scene primitive paints on the item's
-//! projected corners. Any other one (it samples the screen, an image or its
-//! last frame, or runs more than one pass) paints flat in the item's box,
-//! and only its paint can tell which, so the canvas asks the item's view
-//! every frame. The edits behind the inspector's shader rows are here too;
-//! the rows themselves are in [`crate::canvas::overlay`].
-
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -33,9 +20,6 @@ use crate::canvas::texture::on_box;
 use crate::canvas::{bbox, edit, routes};
 use crate::panels::canvas::CanvasPanel;
 
-/// Whether an item sits square to the screen. A shader item does when the
-/// program its last paint ran could only run as a screen pass; before its
-/// first paint it takes perspective.
 pub(crate) fn sits_flat(content: &Content, painted_flat: Option<bool>) -> bool {
     match content {
         Content::Shader { .. } => painted_flat == Some(true),
@@ -43,8 +27,6 @@ pub(crate) fn sits_flat(content: &Content, painted_flat: Option<bool>) -> bool {
     }
 }
 
-/// An item's shader as its panel would read it. A body that doesn't parse
-/// reads as an empty pick.
 pub(crate) fn of(item: &CanvasItem) -> Option<PanelShader> {
     match &item.content {
         Content::Shader { shader } => {
@@ -54,7 +36,6 @@ pub(crate) fn of(item: &CanvasItem) -> Option<PanelShader> {
     }
 }
 
-/// What a shader that isn't running shows in design mode.
 enum Idle {
     Waiting,
     Off,
@@ -85,9 +66,6 @@ impl Idle {
     }
 }
 
-/// The live view per shader item, by item id. Each item paints under a view
-/// of its own, since the surface keys its program, its compile message and
-/// its file watch by the view that paints it.
 #[derive(Default)]
 pub(crate) struct Shaders {
     views: HashMap<String, Entity<ShaderView>>,
@@ -114,12 +92,10 @@ impl Shaders {
         self.views.get(id)
     }
 
-    /// What the item's last paint found, None before one.
     pub(crate) fn painted_flat(&self, id: &str, cx: &App) -> Option<bool> {
         self.views.get(id)?.read(cx).flat.get()
     }
 
-    /// Drops the views of items that are gone or no longer shaders.
     pub(crate) fn keep(&mut self, canvas: &CanvasState) {
         self.views.retain(|id, _| {
             canvas
@@ -153,17 +129,13 @@ impl Render for ShaderView {
                 origin: point(px(origin[0]), px(origin[1])),
                 size: size(px(extent[0]), px(extent[1])),
             };
-            // A held canvas clock holds the shader's time with it. Unheld,
-            // the shader runs on the renderer's own clock as a panel's does.
+
             let held = routes::held_clock().map(|seconds| seconds as f32);
             window.hold_user_shader_time(held);
             let painted = surface.paint_face(corners, bounds, window, cx);
             window.hold_user_shader_time(None);
 
-            // The canvas lays the item out by what this paint found, and the
-            // inspector shows the compile message. gpui drops a notify made
-            // while the window draws, so the canvas hears about either once
-            // the draw is done.
+            // gpui drops a notify made while the window draws, so the canvas hears after the draw.
             let moved = painted.is_some() && painted != flat.get();
             if moved || erred != surface::error(me).is_some() {
                 if moved {
@@ -175,9 +147,6 @@ impl Render for ShaderView {
     }
 }
 
-/// The item's element, or None while nothing should show. A shader that
-/// isn't approved, is switched off or names nothing renders as off, as it
-/// does on a panel; design mode marks where it sits.
 pub(crate) fn element(
     item: &CanvasItem,
     projected: Projected,
@@ -188,8 +157,6 @@ pub(crate) fn element(
     let shader = of(item)?;
     let view = shaders.view(&item.id, cx);
 
-    // Built every render, as a panel's surface is, so an approval or a pool
-    // edit shows on the next frame.
     let chrome = PanelChrome {
         shader: Some(shader.clone()),
         ..PanelChrome::default()
@@ -232,11 +199,9 @@ fn placeholder(corners: &[[f32; 2]; 4], label: SharedString) -> AnyElement {
 
 // ── The inspector's edits ──
 
-/// The shader rows' own state, kept on the inspector.
 pub(crate) struct RowState {
     pub name: RefCell<ShaderNameField>,
     pub routes: RefCell<RouteEditState>,
-    /// One per slot, sized at the uniform block's width.
     pub slots: Vec<ScrubState>,
 }
 
@@ -250,8 +215,6 @@ impl Default for RowState {
     }
 }
 
-/// Edits item `id`'s shader through the canvas's one edit path, so it lands
-/// in undo and saves.
 pub(crate) fn edit_item(
     this: &mut CanvasPanel,
     id: &str,
@@ -281,7 +244,6 @@ pub(crate) fn edit_item(
     );
 }
 
-/// The rows only show for the selected item, so their edits land there.
 pub(crate) fn edit_selected(
     this: &mut CanvasPanel,
     key: &'static str,
@@ -293,8 +255,6 @@ pub(crate) fn edit_selected(
     }
 }
 
-/// For edits that move the source: the old compile message was about text
-/// that just left.
 fn edit_source(
     this: &mut CanvasPanel,
     key: &'static str,
@@ -320,8 +280,7 @@ fn note(this: &CanvasPanel, id: &str, message: String, cx: &mut Context<CanvasPa
     cx.notify();
 }
 
-/// The approval gate's yes, as a panel's page gives it. The bookmark goes:
-/// it named a file on the machine that wrote the bundle.
+/// The bookmark goes: it named a file on the machine that wrote the bundle.
 pub(crate) fn approve(this: &mut CanvasPanel, cx: &mut Context<CanvasPanel>) {
     let Some((_, shader)) = selected_shader(this) else {
         return;
@@ -383,8 +342,7 @@ pub(crate) fn use_example(this: &mut CanvasPanel, index: usize, cx: &mut Context
     );
 }
 
-/// Nothing is approved on the way: a workspace shader that came in with a
-/// bundle still has to be read before it runs.
+/// Nothing is approved on the way: a bundled workspace shader still has to be read first.
 pub(crate) fn use_named(this: &mut CanvasPanel, name: String, cx: &mut Context<CanvasPanel>) {
     edit_source(
         this,
@@ -480,7 +438,6 @@ fn load_file(this: &mut CanvasPanel, id: &str, path: PathBuf, cx: &mut Context<C
     }
 }
 
-/// What the eject and save rows call the shader with nothing typed.
 pub(crate) fn label(item: &CanvasItem) -> String {
     if item.name.is_empty() {
         item.id.clone()
@@ -489,9 +446,6 @@ pub(crate) fn label(item: &CanvasItem) -> String {
     }
 }
 
-/// Writes the shader out for an outside editor and opens it. A named one
-/// ejects through its pool entry, since its edits belong to every surface
-/// on the name.
 pub(crate) fn eject(this: &mut CanvasPanel, cx: &mut Context<CanvasPanel>) {
     let Some((id, shader)) = selected_shader(this) else {
         return;
@@ -524,8 +478,6 @@ pub(crate) fn eject(this: &mut CanvasPanel, cx: &mut Context<CanvasPanel>) {
     }
 }
 
-/// Copies the pool's text in and stops using it by name. The same text, so
-/// its approval still holds.
 pub(crate) fn detach(this: &mut CanvasPanel, cx: &mut Context<CanvasPanel>) {
     let Some(entry) = selected_shader(this)
         .and_then(|(_, shader)| shader.name)
@@ -568,8 +520,6 @@ pub(crate) fn save(this: &mut CanvasPanel, name: String, cx: &mut Context<Canvas
     );
 }
 
-/// The in-app editor over what runs: a named shader edits its pool entry,
-/// an inline one this item's text.
 pub(crate) fn open_editor(
     this: &mut CanvasPanel,
     _window: &mut Window,
@@ -606,7 +556,7 @@ pub(crate) fn open_editor(
                             "shader.source",
                             |shader| {
                                 shader.source = source;
-                                // Applying an edit is asking to see it.
+
                                 shader.enabled = true;
                             },
                             cx,
@@ -623,9 +573,6 @@ pub(crate) fn open_editor(
     }
 }
 
-/// Folds a hot reload from the bookmarked file back into the selected
-/// item, so the saved canvas holds the text on screen. The surface only has
-/// the view's id and can't write back itself.
 pub(crate) fn absorb_hot(this: &mut CanvasPanel, cx: &mut Context<CanvasPanel>) {
     let Some((id, shader)) = selected_shader(this) else {
         return;
@@ -694,7 +641,6 @@ mod tests {
             assert!(sits_flat(&shader, painted(chain)), "{chain:?}");
         }
 
-        // Whatever a paint said, the other kinds keep their own rule.
         let grid = Content::Grid { dock: Value::Null };
         assert!(sits_flat(&grid, Some(false)));
         let image = Content::Image {

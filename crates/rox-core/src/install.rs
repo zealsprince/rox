@@ -1,14 +1,7 @@
-//! How this process was installed: bare, a Flatpak, or an AppImage. The
-//! last two are where the executable's own folder can't be trusted: a
-//! Flatpak's `/app/bin` is unreachable from the host, and an AppImage runs
-//! from a read-only squashfs mount that's gone after exit. Decided once per
-//! process, so the stores can't split mid-run.
-
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// Bare covers a distro package, the tarball, nix, and dev builds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Bare,
@@ -24,8 +17,7 @@ pub fn kind() -> Kind {
     *KIND.get_or_init(|| {
         let exe = std::env::current_exe().unwrap_or_default();
         let flatpak_info = Path::new("/.flatpak-info").exists();
-        // A closure: the fn item `var_os` doesn't satisfy `Fn(&str)` for
-        // every lifetime.
+        // A closure: the fn item `var_os` doesn't satisfy `Fn(&str)` for every lifetime.
         detect(|name: &str| std::env::var_os(name), flatpak_info, &exe)
     })
 }
@@ -35,8 +27,8 @@ fn detect(env: impl Fn(&str) -> Option<OsString>, flatpak_info: bool, exe: &Path
         return Kind::Flatpak;
     }
 
-    // A shell opened from an AppImage inherits both variables, so the
-    // executable has to be inside the mount too.
+    // A shell opened from an AppImage inherits both variables, so the executable has to be inside
+    // the mount too.
     let (Some(_), Some(appdir)) = (env("APPIMAGE"), env("APPDIR")) else {
         return Kind::Bare;
     };
@@ -47,8 +39,6 @@ fn detect(env: impl Fn(&str) -> Option<OsString>, flatpak_info: bool, exe: &Path
     Kind::Bare
 }
 
-/// Stable across launches, unlike `current_exe()`, whose mount path changes
-/// every run.
 pub fn appimage() -> Option<&'static Path> {
     static APPIMAGE: OnceLock<Option<PathBuf>> = OnceLock::new();
 
@@ -62,7 +52,6 @@ pub fn appimage() -> Option<&'static Path> {
         .as_deref()
 }
 
-/// Only ever true inside a Flatpak that lacks access to the picked folder.
 pub fn is_portal_path(path: &Path) -> bool {
     dirs::runtime_dir().is_some_and(|dir| path.starts_with(dir.join("doc")))
 }
@@ -145,7 +134,6 @@ mod tests {
         );
     }
 
-    /// A sibling mount whose name merely extends APPDIR's doesn't match.
     #[test]
     fn appdir_prefix_is_by_component() {
         let e = env(&[

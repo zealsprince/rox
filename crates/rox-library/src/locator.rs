@@ -1,14 +1,3 @@
-//! Where a track's bytes come from: a file on disk, or an HTTP stream with
-//! the headers its source needs and a container hint (a URL has no
-//! extension). Lives here so `rox-playback` and the store share one type.
-//! A plugin locator names a stream the plugin serves by source and key, with
-//! no URL: the plugin works out where the bytes live (ADR 29, ADR 30). A
-//! placeholder holds a queue slot with nothing behind it yet.
-//!
-//! `path()` returns `Option` on purpose. Every path-only operation (tag
-//! writer, rename, convert, ReplayGain, fingerprinting) has to decide what a
-//! remote track means before it can reach one.
-
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -17,32 +6,22 @@ pub enum Locator {
     Local(PathBuf),
     Remote(Remote),
     Plugin(PluginStream),
-    /// Nothing to open. The engine steps past it quietly, and whoever queued
-    /// it swaps in a playable entry before it comes round (ADR 16).
     Placeholder,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Remote {
     pub url: String,
-    /// Sent on every request for this track, range retries included.
     pub headers: Vec<(String, String)>,
-    /// Container extension for the probe; empty means read Content-Type.
     pub hint: String,
-    /// Internet radio: no end, no seek, no duration.
     pub live: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PluginStream {
-    /// `plugin:<id>`.
     pub source: String,
-    /// The row's path, opaque to rox.
     pub key: String,
-    /// No end, no seek, no duration.
     pub live: bool,
-    /// The row's length, the last word on it when neither the container nor
-    /// the plugin's open states one.
     pub duration_ms: Option<u32>,
 }
 
@@ -55,7 +34,6 @@ impl Locator {
         }
     }
 
-    /// A stream with no end: no seek, no duration, no position to restore.
     pub fn live(&self) -> bool {
         match self {
             Locator::Local(_) => false,
@@ -68,8 +46,6 @@ impl Locator {
         }
     }
 
-    /// Display fallback when tags are missing: the file name, the last URL
-    /// segment (the host when none survives), or a plugin's key.
     pub fn label(&self) -> String {
         match self {
             Locator::Local(path) => path

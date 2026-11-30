@@ -1,8 +1,4 @@
-//! The track metadata table: sort names for track titles, keyed by track id
-//! because titles aren't interned. Ranking rules are [`crate::artist_meta`]'s.
-//!
-//! A moved file's old id leaves an orphan row here. Nothing prunes them on
-//! purpose: an apparent orphan is often a file about to come back.
+//! Nothing prunes orphan rows: an apparent orphan is often a file about to come back.
 
 use std::collections::{HashMap, HashSet};
 
@@ -19,8 +15,6 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-/// Record a track's sort title, landing only over a source that ranks no
-/// higher. An empty sort title writes nothing.
 pub fn set(
     conn: &Connection,
     track_id: i64,
@@ -55,7 +49,6 @@ pub fn clear(conn: &Connection, track_id: i64) -> rusqlite::Result<usize> {
     conn.execute("DELETE FROM track_meta WHERE track_id = ?1", [track_id])
 }
 
-/// See [`crate::artist_meta::stale_romanized`].
 pub fn stale_romanized(conn: &Connection, current: &str) -> rusqlite::Result<HashSet<i64>> {
     let mut stmt = conn.prepare_cached(
         "SELECT track_id FROM track_meta

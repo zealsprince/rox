@@ -1,11 +1,3 @@
-//! The health widget: the library's tag coverage as one percentage for a
-//! transport row, broken out per tag on hover, and the health window's front
-//! door. The number is [`rox_library::health::completeness`]'s, the same walk
-//! the health window reads, recomputed when the catalog changes.
-//!
-//! Never measures anything that costs a file read. Art, duplicates, and album
-//! gaps belong to the health window's background pass.
-
 use std::time::Duration;
 
 use gpui::{
@@ -24,14 +16,8 @@ use crate::design::{palette, tokens};
 use crate::panel::{self, AppState, PanelChrome, PanelSettings, Query, Section, toggle};
 use crate::panel_settings;
 
-/// How long the widget waits before re-walking. A reload raises
-/// `LibraryEvent::Updated` twice and a scan once per batch, so one edit
-/// arrives as a burst.
 const SCAN_DEBOUNCE: Duration = Duration::from_millis(200);
 
-/// Which of the five core tags count toward the readout. Per-check rather
-/// than one dial: a bootleg library has no years and a classical one files
-/// by composer.
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CountedChecks {
@@ -108,8 +94,6 @@ pub struct HealthWidgetPanel {
     health: Completeness,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
-    /// Held rather than detached, so a burst of events replaces the pending
-    /// walk and a closed panel takes its walk with it.
     scan: Option<Task<()>>,
     scan_generation: u64,
     _library_changed: Subscription,
@@ -139,15 +123,10 @@ impl HealthWidgetPanel {
         this
     }
 
-    /// Re-walk the projection on the background executor, repainting only
-    /// when a number moved. A result overtaken by another edit is dropped by
-    /// generation. No drill-down ids are kept (cap zero): those are the
-    /// health window's.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.scan_generation += 1;
         let generation = self.scan_generation;
-        // The first walk skips the wait, or the panel shows a hundred percent
-        // for a fifth of a second.
+
         let settle = (generation > 1).then_some(SCAN_DEBOUNCE);
         self.scan = Some(cx.spawn(async move |this, cx| {
             if let Some(settle) = settle {
@@ -204,8 +183,7 @@ impl HealthWidgetPanel {
         let menu = menu
             .separator()
             .label(rox_i18n::t!("health-readout-section"));
-        // Live ticks through follow_panel + check_row: the flyout stays open on
-        // a pick, so a tick baked in at build time would go stale.
+
         let panel = cx.entity();
         let submenu = PopupMenu::build(window, cx, move |mut submenu, _, cx| {
             panel::follow_panel(&panel, cx);
@@ -287,7 +265,6 @@ struct TooltipRow {
     counted: bool,
 }
 
-/// Opaque like the popup menus: it floats over panel content with no backdrop.
 struct HealthTooltip {
     rows: Vec<TooltipRow>,
 }
@@ -458,8 +435,6 @@ impl Panel for HealthWidgetPanel {
     }
 
     fn min_size(&self, _cx: &App) -> gpui::Size<gpui::Pixels> {
-        // "100%" is the widest the readout gets; the bare icon keeps the
-        // strip's own minimum.
         let mut width = rox_dock::resizable::PANEL_MIN_SIZE;
         if self.config.show_percent {
             width += px(30.);
@@ -543,8 +518,7 @@ impl Render for HealthWidgetPanel {
         let chrome = self.config.chrome.clone();
         let percent = self.percent();
         let show_percent = self.config.show_percent;
-        // An empty library has no coverage to report, so the readout steps
-        // back rather than claiming a hundred.
+
         let measured = self.health.tracks > 0;
         let open_on_click = self.config.open_on_click;
         let weak = cx.entity().downgrade();
@@ -588,8 +562,6 @@ impl Render for HealthWidgetPanel {
                         .when(show_percent, |d| {
                             d.child(
                                 div()
-                                    // The strip is short, and "100%" would
-                                    // otherwise wrap.
                                     .whitespace_nowrap()
                                     .text_xs()
                                     .text_color(if measured {
@@ -632,7 +604,7 @@ mod tests {
     #[test]
     fn dropping_a_check_stops_it_counting_against_the_number() {
         let mut config = HealthWidgetConfig::default();
-        // Four of five tracks complete, the fifth missing only its year.
+
         let coverage = health(4, &[Check::Year.bit()]);
         assert_eq!(
             (coverage.share_within(&config.checks.picked()) * 100.).round(),

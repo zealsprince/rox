@@ -1,14 +1,5 @@
-//! The control socket's settings verbs: `settings.list`, `settings.get` and
-//! `settings.set` (ADR 22). Only the keys in [`KEYS`] are reachable, each by
-//! a stable snake_case name, and a set writes the file and then runs what the
-//! setting's own switch on the Settings window or the menu runs, so the app
-//! follows at once.
-//!
-//! Deliberately absent: account credentials and the broadcast password,
-//! anything that moves where data lives or what programs rox runs (library
-//! folders have their own verbs), the audio device and exclusive mode, the
-//! update channel and staged downloads, and every approval gate: the plugin
-//! and AI switches, a plugin's enable, a shader's approval.
+//! Only the keys in [`KEYS`] are reachable. Credentials, data locations, programs rox runs,
+//! the audio device, updates and every approval gate stay out.
 
 use gpui::App;
 use serde_json::{Value, json};
@@ -56,12 +47,8 @@ impl Val {
 
 enum Kind {
     Bool,
-    /// The saved names, as the settings file spells them.
     Choice(fn() -> Vec<&'static str>),
-    Number {
-        min: f64,
-        max: f64,
-    },
+    Number { min: f64, max: f64 },
 }
 
 impl Kind {
@@ -101,11 +88,8 @@ impl Kind {
 struct Key {
     name: &'static str,
     kind: Kind,
-    /// The value as saved.
     read: fn(&Settings) -> Val,
-    /// The file write, given a value [`Kind::parse`] accepted.
     write: fn(&mut Settings, &Val),
-    /// The live half: what the setting's switch runs after its write.
     apply: fn(&Val, &mut App),
 }
 
@@ -155,8 +139,6 @@ fn reduce_motion_name(choice: ReduceMotion) -> &'static str {
     }
 }
 
-/// A saved id that isn't shipped reads as what it negotiates to: the
-/// language the UI is really in.
 fn language_name(saved: Option<&str>) -> &'static str {
     match saved {
         None => "system",
@@ -167,8 +149,6 @@ fn language_name(saved: Option<&str>) -> &'static str {
     }
 }
 
-/// For a setting whose setter can't reach the menu: song theming's lives in
-/// rox-design, below the `MenuStates` the rest bump.
 fn rebuild_menu(cx: &mut App) {
     crate::workspace::native_menu::rebuild(cx);
 }
@@ -384,8 +364,7 @@ static KEYS: &[Key] = &[
         write: |s, v| s.app_font_size = v.number() as f32,
         apply: |v, cx| {
             palette::set_app_font_size(v.number() as f32, cx);
-            // The palette repaints through each window's handle, which misses
-            // a window mid-update, as the zoom chords note.
+            // The palette repaints through each window's handle, which misses a window mid-update.
             cx.refresh_windows();
         },
     },
@@ -405,7 +384,6 @@ static KEYS: &[Key] = &[
         kind: Kind::Bool,
         read: |s| Val::Bool(s.check_updates),
         write: |s, v| s.check_updates = v.on(),
-        // Read at the next launch's check; nothing on screen follows it.
         apply: |_, _| {},
     },
     Key {
@@ -457,8 +435,6 @@ pub fn get(params: &Value) -> Result<Value, RpcError> {
     Ok(json!({ "key": key.name, "value": (key.read)(&Settings::load()).json() }))
 }
 
-/// The write lands first, the way the settings switches order it, so a
-/// live setter that rereads the file sees the new value.
 pub fn set(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     let key = key_param(params)?;
     let given = params

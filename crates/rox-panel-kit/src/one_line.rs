@@ -1,11 +1,7 @@
-//! Text shaped as one raw line outside an input, such as canvas text. gpui
-//! shapes such a line in one call that asserts there's no line break in it,
-//! so a newline there is a panic in a debug build. Single-line inputs strip
-//! their own, in the vendored widget.
+//! gpui shapes a raw line in one call that asserts it has no line break: a debug-build panic.
 
 use std::borrow::Cow;
 
-/// `text` without its line breaks.
 pub fn one_line(text: &str) -> Cow<'_, str> {
     if text.contains(['\n', '\r']) {
         Cow::Owned(text.replace(['\n', '\r'], ""))

@@ -1,11 +1,3 @@
-//! The quick-play modal: Ctrl/Cmd+P or Ctrl/Cmd+F drops a search box over the
-//! workspace to jump to a track. Enter or a click queues from the picked track
-//! in result order.
-//!
-//! The Power Search window hosts the same view (see
-//! [`set_hosted`](QuickPlay::set_hosted)) as a place to work rather than a
-//! jump.
-
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -34,7 +26,6 @@ use rox_panel_api::track_ui::track_columns;
 use rox_services::catalog::LibraryEvent;
 use rox_services::thumbs::Thumb;
 
-/// Row heights for the `uniform_list`, which needs every row to agree.
 const ROW_H: f32 = 30.;
 const ROW_H_COMFORTABLE: f32 = 40.;
 
@@ -42,13 +33,11 @@ const SUBTITLE_H: f32 = 14.;
 
 const VISIBLE_ROWS: usize = 14;
 
-/// Caps on the heads a search surfaces, so a broad query can't bury the tracks.
 const MAX_ARTIST_HITS: usize = 6;
 const MAX_ALBUM_HITS: usize = 8;
 
 const PAGE_ROWS: isize = 10;
 
-/// The fields that can be absent; the rest always carry a value.
 const ABSENCE_FIELDS: &[&str] = &[
     "year",
     "genre",
@@ -69,8 +58,6 @@ const SYNTAX_KEYS: &[&str] = &[
     "quick-play-syntax-exclude",
 ];
 
-/// A whole artist or album the search surfaces above the track hits. Playing
-/// one queues every track it holds.
 #[derive(Clone, Copy)]
 enum Head {
     Artist {
@@ -87,8 +74,6 @@ enum Head {
 struct RowInfo {
     ix: usize,
     title: SharedString,
-    /// Drawn after the title as a reading. The subtitle gets none: it's a
-    /// composed line.
     title_reading: SharedString,
     sub: SharedString,
     trailing: SharedString,
@@ -123,15 +108,12 @@ pub struct Seed {
     pub label: SharedString,
 }
 
-/// Also the groups the seed's rows cover, so a head tests with a hash lookup.
 struct SeedRows {
     mask: Vec<bool>,
     artists: HashSet<u32>,
     albums: HashSet<(u32, u32)>,
 }
 
-/// Heads are kept on any of their tracks being in the seed, not their
-/// representative row alone, or an album the seed mostly holds would drop out.
 fn seed_rows(projection: &Projection, ids: &[i64]) -> SeedRows {
     let mask = projection
         .filter_mask(&FilterSet::with_ids(ids.to_vec()))
@@ -169,8 +151,6 @@ impl SeedRows {
     }
 }
 
-/// Shift takes the run from the anchor, ctrl or cmd toggles, both stack the run
-/// onto what's lit. Returns the new set and anchor.
 fn click_selection(
     selected: &HashSet<usize>,
     anchor: Option<usize>,
@@ -206,7 +186,6 @@ fn nearest_selected(selected: &HashSet<usize>, from: usize) -> Option<usize> {
         .min_by_key(|&ix| (ix.abs_diff(from), ix))
 }
 
-/// The same radio glyph the queue and the track info strip use for a station.
 fn station_cell() -> Div {
     let side = palette::scaled_px(track_columns::ROW_HEIGHT_STOCK - 6.);
     div()
@@ -229,14 +208,10 @@ pub struct QuickPlay {
     query: String,
     heads: Vec<Head>,
     hits: Arc<Vec<u32>>,
-    /// Indexes into the combined list, heads first. Always holds the cursor.
     selected: HashSet<usize>,
     cursor: usize,
     anchor: Option<usize>,
-    /// Read when the context menu builds a frame later.
     menu_row: Option<usize>,
-    /// Filled on a row's first paint, so a scroll doesn't run a store query per
-    /// row per frame. Cleared when the hits rebuild.
     cover_paths: HashMap<i64, Option<PathBuf>>,
     scroll: UniformListScrollHandle,
     error: Option<SharedString>,
@@ -263,7 +238,7 @@ impl QuickPlay {
     pub fn new(state: AppState, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| SearchBox::new("quick-play-search-placeholder", "", window, cx));
         let _input_events = cx.subscribe_in(&search, window, Self::on_search_event);
-        // A scan swaps the projection, so recompute over the new one.
+
         let _library_changed = cx.subscribe(
             &state.library,
             |this: &mut QuickPlay, _, event: &LibraryEvent, cx| {
@@ -303,9 +278,6 @@ impl QuickPlay {
         this
     }
 
-    /// Turn the view into the Power Search window's content: it fills the
-    /// frame, a click selects and a double click or Enter plays, a right click
-    /// opens the track actions, and playing doesn't dismiss.
     pub fn set_hosted(&mut self, hosted: bool) {
         self.hosted = hosted;
     }
@@ -328,8 +300,6 @@ impl QuickPlay {
         self.refresh(cx);
     }
 
-    /// Scaled by the app font, so the list height derived from this stays in
-    /// step with the text.
     fn row_h(&self) -> f32 {
         let base = if self.config.comfortable {
             ROW_H_COMFORTABLE
@@ -370,8 +340,6 @@ impl QuickPlay {
         self.heads.len() + self.hits.len()
     }
 
-    /// Browsing with nothing typed is a random draw, so the modal isn't the
-    /// same rows every open. A seed lists its own rows in browse order.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let (heads, hits, seed_rows) = {
             let library = self.state.library.read(cx);
@@ -404,7 +372,7 @@ impl QuickPlay {
                                 row: hit.row,
                             });
                         }
-                        // Stations are results here, sorted behind the tracks.
+
                         let mut hits = projection.search_all(&self.query);
                         if let Some(rows) = &seed {
                             heads.retain(|head| rows.keeps_head(*head));
@@ -412,7 +380,6 @@ impl QuickPlay {
                         }
                         (heads, Arc::new(hits), seed)
                     } else if let Some(rows) = &seed {
-                        // A seed with nothing typed lists in browse order.
                         let ordered: Vec<u32> = library
                             .order()
                             .iter()
@@ -421,8 +388,6 @@ impl QuickPlay {
                             .collect();
                         (Vec::new(), Arc::new(ordered), seed)
                     } else {
-                        // Shuffled whole rather than sampled, so enter still
-                        // queues a full run.
                         let mut rows = library.order().as_ref().clone();
                         shuffle_slice(&mut rows);
                         (Vec::new(), Arc::new(rows), seed)
@@ -456,8 +421,7 @@ impl QuickPlay {
                 self.query = search.read(cx).query().to_string();
                 self.refresh(cx);
             }
-            // A ctrl click can empty the selection, and then enter plays
-            // nothing.
+
             SearchEvent::Submitted => {
                 if !self.selected.is_empty() {
                     self.play(self.cursor, cx);
@@ -468,7 +432,6 @@ impl QuickPlay {
         }
     }
 
-    /// Collapses the selection onto the cursor.
     fn move_selected(&mut self, delta: isize, cx: &mut Context<Self>) {
         let len = self.len();
         if len == 0 {
@@ -495,7 +458,6 @@ impl QuickPlay {
         cx.notify();
     }
 
-    /// Focus goes back to the search box: pick a row, keep typing.
     fn select(
         &mut self,
         ix: usize,
@@ -513,8 +475,7 @@ impl QuickPlay {
             modifiers.shift,
             modifiers.secondary(),
         );
-        // The cursor must stay lit, or enter would play an unlit row. It steps
-        // to the nearest lit row, or stays put when the selection is empty.
+
         self.cursor = if selected.contains(&ix) {
             ix
         } else {
@@ -588,7 +549,6 @@ impl QuickPlay {
         ids
     }
 
-    /// As an overlay this dismisses too; hosted, the window stays up.
     fn queue_ids(&mut self, ids: Vec<i64>, cx: &mut Context<Self>) {
         if ids.is_empty() {
             return;
@@ -684,8 +644,7 @@ impl QuickPlay {
                     }
                     let row = *hits.get(ix - head_count)?;
                     let v = projection.resolve(row);
-                    // A station has no artist, album or length, so the subtitle
-                    // names it.
+
                     let is_station = Origin::of(v.source) == Origin::Radio;
                     let sub = match (is_station, v.artist.is_empty(), v.album.is_empty()) {
                         (true, _, _) => rox_i18n::t!("metadata-source-radio").to_string(),
@@ -694,7 +653,7 @@ impl QuickPlay {
                         (_, true, false) => v.album.to_string(),
                         (_, true, true) => String::new(),
                     };
-                    // Zero means unknown, not 0:00.
+
                     let time = if v.duration_ms == 0 {
                         SharedString::default()
                     } else {
@@ -706,7 +665,6 @@ impl QuickPlay {
                         title_reading: SharedString::from(v.title_sort.to_string()),
                         sub: SharedString::from(sub),
                         trailing: time,
-                        // No file behind a stream to read a cover off.
                         path: match is_station {
                             true => None,
                             false => cover_path(row),
@@ -776,9 +734,6 @@ impl QuickPlay {
                             }),
                         )
                     })
-                    // Shown whether or not covers are, or with covers and
-                    // subtitles off a station only differs by its missing
-                    // duration.
                     .when(is_station, |d| d.child(station_cell()))
                     .when(show_cover && !is_station, |d| {
                         d.child(track_columns::cover_cell(
@@ -863,11 +818,11 @@ impl QuickPlay {
                     .iter()
                     .map(|(name, _)| self.hint_chip(SharedString::from(format!("{name}:")), cx)),
             )
-            .children(ABSENCE_FIELDS.iter().map(|name| {
-                // The trailing space ends the term, so the next word isn't read
-                // as its value.
-                self.hint_chip(SharedString::from(format!("-{name} ")), cx)
-            }))
+            .children(
+                ABSENCE_FIELDS
+                    .iter()
+                    .map(|name| self.hint_chip(SharedString::from(format!("-{name} ")), cx)),
+            )
     }
 
     fn syntax_button(&self, cx: &mut Context<Self>) -> Div {
@@ -1054,8 +1009,7 @@ impl QuickPlay {
 impl Render for QuickPlay {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let len = self.len();
-        // The overlay sizes to its rows up to the cap; hosted, the list fills
-        // the frame.
+
         let list_h: gpui::Length = if self.hosted {
             relative(1.).into()
         } else {
@@ -1086,16 +1040,13 @@ impl Render for QuickPlay {
             .w_full()
             .into_any_element()
         };
-        // The context menu is hosted only: over the workspace it would fight
-        // the click-outside dismiss.
+
         let list = if self.hosted {
             let weak = cx.entity().downgrade();
             div()
                 .flex_1()
                 .min_h_0()
                 .child(list)
-                // Capture phase runs before any row records itself, so a press
-                // off the rows leaves no stale target.
                 .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, _| {
                     if event.button == MouseButton::Right {
                         this.menu_row = None;
@@ -1153,8 +1104,6 @@ impl Render for QuickPlay {
             .flex()
             .flex_col()
             .bg(palette::bg_menu_opaque())
-            // Card chrome and click-outside dismiss are overlay only; a window
-            // has its own frame.
             .when(!self.hosted, |d| {
                 d.rounded(tokens::RADIUS)
                     .border_1()
@@ -1163,12 +1112,8 @@ impl Render for QuickPlay {
                     .occlude()
                     .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
             })
-            // Scopes the workspace's playback bindings out while the modal is
-            // up.
             .key_context("SearchInput")
-            // The single-line input swallows up, down and the page keys, so the
-            // list takes them in the capture phase, after the suggestion menu
-            // gets its turn.
+            // The single-line input swallows up, down and the page keys, so the list goes first.
             .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
                 if !this.menu_action(Box::new(MoveUp), window, cx) {
                     this.move_selected(-1, cx);
@@ -1185,8 +1130,6 @@ impl Render for QuickPlay {
             .capture_action(
                 cx.listener(|this, _: &MovePageDown, _, cx| this.move_selected(PAGE_ROWS, cx)),
             )
-            // The input binds select-all to its text; hosted, the chord takes
-            // every row instead.
             .capture_action(cx.listener(|this, _: &SelectAll, _, cx| {
                 if this.hosted {
                     this.select_all(cx);
@@ -1363,7 +1306,6 @@ mod tests {
         assert_eq!(nearest_selected(&HashSet::new(), 3), None);
     }
 
-    /// An empty seed narrows to nothing, not to "no seed".
     #[test]
     fn an_empty_seed_keeps_nothing() {
         let p = projection(&[track("/m/a/1.mp3", "In", "First")]);

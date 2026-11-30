@@ -1,8 +1,3 @@
-//! The renderer sandbox against a real process (ADR 38): the probe fixture,
-//! a Python renderer that tries every way out it can and says what stopped
-//! it. Skipped with a note when the machine can't sandbox or has no Python,
-//! so the gate still runs there.
-
 #![cfg(target_os = "linux")]
 
 use std::collections::HashMap;
@@ -17,9 +12,6 @@ use rox_plugins::sandbox::{self, Profile, Support};
 use rox_plugins::{Kind, manifest};
 use serde_json::json;
 
-/// A scratch tree standing in for the user's: a home with a secret, rox's
-/// data dir, another package, a library folder and one beside it, and
-/// listeners standing in for the session bus and the network.
 struct Scene {
     root: PathBuf,
     package: PathBuf,
@@ -74,7 +66,6 @@ impl Scene {
         let addr = std::os::unix::net::SocketAddr::from_abstract_name(name.as_bytes()).unwrap();
         let abstract_ = std::os::unix::net::UnixListener::bind_addr(&addr).unwrap();
 
-        // The display: the real one when there is one, or the bus again.
         let wayland = std::env::var_os("XDG_RUNTIME_DIR")
             .zip(std::env::var_os("WAYLAND_DISPLAY"))
             .map(|(run, display)| Path::new(&run).join(display))
@@ -111,7 +102,6 @@ impl Scene {
         }
     }
 
-    /// Runs the probe confined, answering each try's word by name.
     fn probe(&self, reads: &[PathBuf], network: bool) -> HashMap<String, String> {
         let manifest = manifest::load(&self.package, Kind::Renderer).unwrap();
         let command = manifest::entry_for(&manifest, &self.package).unwrap();
@@ -120,15 +110,12 @@ impl Scene {
         self.probe_with(command, &interpreter, reads, network)
     }
 
-    /// What `program`'s install is granted, with this scene's home and data
-    /// folder standing in for the user's.
     fn install(&self, program: &Path) -> Vec<PathBuf> {
         let home = self.root.join("home").canonicalize().unwrap();
         let data = self.root.join("data").canonicalize().unwrap();
         sandbox::interpreter_install(program, &self.package, Some(&home), Some(&data))
     }
 
-    /// Runs `command` confined, with `interpreter` as its tier's grant.
     fn probe_with(
         &self,
         mut command: Command,
@@ -165,7 +152,6 @@ impl Scene {
         drop(pipes.stdin);
         process.wait_for(Duration::from_secs(10));
 
-        // Shown with --nocapture, and on a failure.
         eprintln!("{out}");
         assert!(
             out.contains("probe done"),
@@ -188,7 +174,6 @@ impl Drop for Scene {
     }
 }
 
-/// Whether this machine can run the probe, with a line saying why not.
 fn runnable() -> bool {
     if !matches!(sandbox::support(), Support::Sandbox { .. }) {
         eprintln!("skipping the sandbox probe: {:?}", sandbox::support());
@@ -251,12 +236,10 @@ fn a_renderer_reaches_its_own_things_and_nothing_else() {
     assert_words(&seen, "reached", ALWAYS_REACHED);
     assert_words(&seen, "blocked", &["library-file", "beside-library"]);
 
-    // Landlock from ABI 6 scopes signals; before it a renderer can signal.
     if !sandbox::Gaps::of_abi(abi()).signals {
         assert_words(&seen, "blocked", &["signal-rox-0", "signal-rox-cont"]);
     }
 
-    // What the sandbox doesn't stop: learning that a path exists.
     assert_words(&seen, "reached", &["home-stat"]);
 }
 
@@ -295,9 +278,6 @@ fn abi() -> u32 {
     }
 }
 
-/// A Python installed under home, pyenv's way, is granted its install and
-/// runs confined. It still can't read a file beside the install, or the
-/// home around it.
 #[test]
 fn an_interpreter_under_home_reaches_its_install_and_nothing_beside_it() {
     if !runnable() {
@@ -338,7 +318,6 @@ fn an_interpreter_under_home_reaches_its_install_and_nothing_beside_it() {
     assert_words(&seen, "blocked", ALWAYS_BLOCKED);
     assert_words(&seen, "reached", ALWAYS_REACHED);
 
-    // Without the grant the same program doesn't start at all.
     let mut command = Command::new(&copied);
     command.arg(scene.package.join("probe.py"));
     let profile = Profile::renderer(&scene.package, &[], &scene.cache, &[], false);
@@ -354,10 +333,6 @@ fn an_interpreter_under_home_reaches_its_install_and_nothing_beside_it() {
     assert!(refused.is_err(), "it ran without its install granted");
 }
 
-/// A program a renderer's manifest declares in `programs`, installed under
-/// home where no system folder holds it, gets the grant an interpreter
-/// there gets, and runs from the renderer's own script. The same program
-/// undeclared gets nothing and doesn't run.
 #[test]
 fn a_declared_program_under_home_runs_and_an_undeclared_one_doesnt() {
     if !runnable() {
@@ -385,8 +360,6 @@ fn a_declared_program_under_home_runs_and_an_undeclared_one_doesnt() {
         "its own file alone"
     );
 
-    // The renderer's script runs the program by path, as one run from PATH
-    // would be found.
     let run = |grants: &[PathBuf]| -> String {
         let mut command = Command::new("sh");
         command.arg("-c").arg(format!(
@@ -424,7 +397,6 @@ fn a_declared_program_under_home_runs_and_an_undeclared_one_doesnt() {
     assert!(!refused.contains("tool ran"), "{refused}");
 }
 
-/// The shell a renderer's script starts with, confined, still runs.
 #[test]
 fn a_shell_runs_confined() {
     if !matches!(sandbox::support(), Support::Sandbox { .. }) {
@@ -457,10 +429,6 @@ fn a_shell_runs_confined() {
     assert_eq!(out, "ran\n");
 }
 
-/// What confining costs at start: spawn to exit of a program that does
-/// nothing, confined and not, as a median of 30 runs each. Ignored in the
-/// gate; `cargo test -p rox-plugins --test sandbox -- --ignored --nocapture`
-/// prints the numbers.
 #[test]
 #[ignore]
 fn what_starting_confined_costs() {
@@ -512,7 +480,6 @@ fn what_starting_confined_costs() {
                     }
                     .unwrap();
 
-                    // stdout closes when it exits, with no polling in the way.
                     let mut out = Vec::new();
                     let mut stdout = pipes.stdout;
                     stdout.read_to_end(&mut out).unwrap();
@@ -534,7 +501,6 @@ fn what_starting_confined_costs() {
 // ── Plugins (ADR 39) ──
 
 impl Scene {
-    /// A plugin's two folders, as rox names them beside its others.
     fn plugin_folders(&self) -> (PathBuf, PathBuf) {
         let home = self.root.join("data/plugin-home/sandbox-probe");
         let data = self.root.join("data/plugin-data/sandbox-probe");
@@ -543,8 +509,6 @@ impl Scene {
         (home, data)
     }
 
-    /// Runs the probe as a sandboxed plugin is run: no lent handles, its
-    /// data folder and its home writable, the network only when asked.
     fn plugin_probe(&self, network: bool) -> HashMap<String, String> {
         let (home, data) = self.plugin_folders();
 
@@ -594,8 +558,6 @@ impl Scene {
     }
 }
 
-/// What a plugin reaches whatever it asks for: its own folder, its home and
-/// its data folder. A plugin is lent no handles, so `lent-fds` isn't here.
 const PLUGIN_REACHED: &[&str] = &["own-folder", "own-list", "cache-write", "plugin-data"];
 
 #[test]
@@ -631,9 +593,6 @@ fn a_plugin_that_asks_for_the_network_reaches_it_and_nothing_else_more() {
     assert_words(&seen, "blocked", ALWAYS_BLOCKED);
 }
 
-/// A helper program a plugin runs from outside the system's folders, which
-/// its manifest doesn't declare, isn't granted and doesn't run. Declared,
-/// it runs, as a renderer's does.
 #[test]
 fn a_plugins_undeclared_helper_outside_the_system_folders_is_refused() {
     if !runnable() {
@@ -685,9 +644,6 @@ fn a_plugins_undeclared_helper_outside_the_system_folders_is_refused() {
     assert!(run(&declared).contains("helper ran"));
 }
 
-/// The tones example as rox's host runs a sandboxed plugin: `hello`, a
-/// browse, a stream read and an export into its data folder all work
-/// confined, and it can't see a file in the home around it.
 #[test]
 fn a_sandboxed_host_runs_the_tones_example() {
     use rox_plugins::{Host, HostConfig};
@@ -747,9 +703,6 @@ fn a_sandboxed_host_runs_the_tones_example() {
 
 // ── A plugin's host list (ADR 39, amended 2026-11-28) ──
 
-/// The internet as a test stands it in: names to addresses that look
-/// public, every one of them dialled to a server on this machine, so
-/// nothing leaves it.
 struct Stand {
     names: HashMap<String, Vec<std::net::IpAddr>>,
     server: std::net::SocketAddr,
@@ -772,8 +725,6 @@ impl rox_plugins::proxy::Net for Stand {
     }
 }
 
-/// A server that answers every request "served", standing in for each
-/// public address.
 fn served() -> std::net::SocketAddr {
     use std::io::Write;
 
@@ -827,9 +778,6 @@ fn listed() -> Vec<rox_plugins::hosts::Target> {
     rox_plugins::hosts::parse_all(&list).unwrap()
 }
 
-/// The probe confined with a host list, its proxy served on the socket its
-/// namespace listens on. Each try comes back by name, with the refusals,
-/// and the probe's network namespace as read while it waited.
 fn host_list_probe(scene: &Scene) -> (HashMap<String, String>, Vec<String>, PathBuf) {
     use std::io::{BufRead, BufReader};
     use std::sync::Arc;
@@ -915,11 +863,6 @@ fn host_list_probe(scene: &Scene) -> (HashMap<String, String>, Vec<String>, Path
     (seen, refused, namespace)
 }
 
-/// A plugin with a host list reaches those hosts through rox's proxy, with
-/// the standard library's own clients, and nothing else: an unlisted host,
-/// another port and a listed name that resolves to the user's own network
-/// are refused there, and a socket of its own reaches nothing, in the
-/// kernel.
 #[test]
 fn a_host_list_reaches_its_hosts_through_the_proxy_and_nothing_else() {
     if !runnable() {
@@ -959,8 +902,6 @@ fn a_host_list_reaches_its_hosts_through_the_proxy_and_nothing_else() {
     );
     assert_words(&seen, "reached", PLUGIN_REACHED);
 
-    // A datagram is let out of its socket into the plugin's own loopback,
-    // where nothing listens. None reaches this machine's.
     scene._udp.set_nonblocking(true).unwrap();
     let mut buf = [0u8; 16];
     assert!(
@@ -978,8 +919,6 @@ fn a_host_list_reaches_its_hosts_through_the_proxy_and_nothing_else() {
         ]
     );
 
-    // Its namespace is its own, so the proxy's port is nothing out here:
-    // another process can't use the plugin's allowance.
     let ours = std::fs::read_link("/proc/self/ns/net").unwrap();
     assert_ne!(
         namespace, ours,
@@ -992,8 +931,6 @@ fn a_host_list_reaches_its_hosts_through_the_proxy_and_nothing_else() {
     );
 }
 
-/// The host's proxy goes with the plugin: once the process is killed, no
-/// thread of its proxy is left.
 #[test]
 fn a_plugins_proxy_goes_when_the_plugin_does() {
     use rox_plugins::{Host, HostConfig};
@@ -1071,7 +1008,6 @@ unsafe extern "C" {
     fn kill(pid: i32, sig: i32) -> i32;
 }
 
-/// SIGKILL, without the libc crate the test target doesn't depend on.
 unsafe fn libc_kill(pid: i32) {
     // SAFETY: the caller's.
     unsafe {

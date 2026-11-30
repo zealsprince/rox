@@ -1,17 +1,4 @@
-//! An ordered schema-migration ladder over SQLite's PRAGMA user_version. Each
-//! database owns a static slice of [`Migration`] steps; [`run`] applies every
-//! step past the stamped version, each in its own transaction.
-//!
-//! Steps are forward-only and additive: an older binary pointed at a newer
-//! file runs no steps and works with the columns it knows. A dropped or
-//! renamed column is a version-gated decision, never a routine ALTER.
-//!
-//! The scanner skips files whose size and mtime match their row, so a step
-//! adding a tag-filled column has to set [`Migration::rescan`] or old rows
-//! never fill.
-//!
-//! Step 1 is the old idempotent init, converging every pre-ladder file
-//! (user_version 0) to one shape.
+//! Steps are forward-only and additive: an older binary on a newer file uses the columns it knows.
 
 use rusqlite::Connection;
 
@@ -20,15 +7,11 @@ pub struct Migration {
     pub name: &'static str,
     pub up: fn(&Connection) -> rusqlite::Result<()>,
 
-    /// Set on any step adding a column the scanner fills from tags. The ladder's
-    /// rescan hook then resets every stored mtime. Leave it off otherwise: a
-    /// needless rescan reopens every file in the library.
+    /// Set on any step adding a column the scanner fills from tags, or old rows never fill: the
+    /// scanner skips files whose size and mtime match.
     pub rescan: bool,
 }
 
-/// For a ladder with no rescan hook. A step that sets
-/// [`Migration::rescan`] here panics, whole ladder checked, so a fresh-db
-/// test catches it.
 pub fn run(conn: &Connection, ladder: &[Migration]) -> rusqlite::Result<()> {
     if let Some(step) = ladder.iter().find(|m| m.rescan) {
         panic!(
@@ -40,12 +23,8 @@ pub fn run(conn: &Connection, ladder: &[Migration]) -> rusqlite::Result<()> {
     run_with_rescan(conn, ladder, |_| Ok(()))
 }
 
-/// A step's slice position is its version, so only ever append. Each step
-/// commits with its user_version stamp.
-///
-/// The rescan runs once per call, inside the first flagged step's
-/// transaction. Deferring it to the end would lose it if a later step
-/// failed: the flagged step would be stamped done and never owe it again.
+/// A step's slice position is its version, so only ever append. The rescan runs in the first
+/// flagged step's transaction so a later failure can't lose it.
 pub fn run_with_rescan(
     conn: &Connection,
     ladder: &[Migration],
@@ -60,12 +39,9 @@ pub fn run_with_rescan(
             continue;
         }
 
-        // Unchecked because init holds only a shared &Connection; nothing else
-        // touches it during open.
         let tx = conn.unchecked_transaction()?;
         (migration.up)(&tx)?;
 
-        // After `up`, so a fresh database's baseline has created the table.
         if migration.rescan && !rescanned {
             rescan(&tx)?;
             rescanned = true;

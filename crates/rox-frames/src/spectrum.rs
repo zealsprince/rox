@@ -1,19 +1,5 @@
-//! The spectrum mapping: the music's frequency magnitudes, for a renderer
-//! whose approved manifest asks for them (ADR 37). The trust direction is
-//! the cover's. rox makes it, rox writes it, and the renderer only reads:
-//! on Linux the memfd carries the future-write seal once rox's own view is
-//! mapped. rox never reads the mapping back, and keeps its counter on its
-//! own side.
-//!
-//! Magnitudes only, never samples and never phase. A full-rate waveform is
-//! the audio itself, and a renderer could record what the user plays. Two
-//! rows of normalised magnitudes with no phase can't give the recording
-//! back, only a rough, vocoder-like sketch of it.
-//!
-//! One mapping serves every renderer granted the spectrum, since they all
-//! want the same numbers and none can write them. Rows are only ever added
-//! after the ones here, with a higher [`VERSION`]: the bin counts, edges,
-//! spacing, dB window and every offset below hold in a later layout.
+//! Magnitudes only, never samples or phase: a waveform is the audio itself, and a renderer could record it.
+//! Rows are only ever added after these, with a higher [`VERSION`]; every field here holds in a later layout.
 
 use std::ptr;
 use std::sync::atomic::{Ordering, fence};
@@ -22,39 +8,32 @@ use crate::Error;
 use crate::layout::{store_u32, store_u64};
 use crate::map::{Handle, os};
 
-/// The header's first four bytes.
 pub const MAGIC: [u8; 4] = *b"RXS1";
-/// The layout version in the header.
+
 pub const VERSION: u32 = 1;
 
-/// Bins in the log row, log-spaced from [`LOG_LOW_HZ`] to [`LOG_HIGH_HZ`].
 pub const LOG_BINS: usize = 128;
 pub const LOG_LOW_HZ: f32 = 20.0;
 pub const LOG_HIGH_HZ: f32 = 20_000.0;
-/// Bins in the linear row, [`LINEAR_BIN_HZ`] apart from 0 Hz.
+
 pub const LINEAR_BINS: usize = 512;
 pub const LINEAR_BIN_HZ: f32 = 44_100.0 / 2048.0;
-/// The dB window the values are normalised into: 0 at the floor, 1 at the
-/// top.
+
 pub const FLOOR_DB: f32 = -66.0;
 pub const MAX_DB: f32 = -12.0;
-/// The most writes a second: one per pass of the player's 16 ms pump.
+
 pub const RATE: f32 = 62.5;
 
-/// The header's size. The rows start here.
 pub const HEADER_BYTES: usize = 128;
-/// The whole mapping, a page.
+
 pub const BYTES: usize = 4096;
 
-/// Header field offsets.
 pub mod header {
     pub const MAGIC: usize = 0;
     pub const VERSION: usize = 4;
     /// u64: 0 never written, odd while rox writes, even once whole.
     pub const SEQ: usize = 8;
-    /// u64: [`crate::clock_ns`] when the write finished, the clock a frame
-    /// slot's stamp uses: `CLOCK_MONOTONIC` on Unix, the system clock since
-    /// the Unix epoch on Windows.
+    /// u64: [`crate::clock_ns`] when the write finished, the clock a frame slot's stamp uses.
     pub const STAMP_NS: usize = 16;
     /// u32: bit 0 set while music plays.
     pub const FLAGS: usize = 24;
@@ -84,37 +63,30 @@ pub mod rows {
     pub const LINEAR: usize = LOG + LOG_BINS * 4;
     pub const LOG_BYTES: usize = LINEAR + LINEAR_BINS * 4;
     pub const LINEAR_BYTES: usize = LOG_BYTES + LOG_BINS;
-    /// Where the rows end.
+
     pub const END: usize = LINEAR_BYTES + LINEAR_BINS;
 }
 
-// The rows fit the page, and the header's fields fit before them.
 const _: () = assert!(rows::END <= BYTES);
 const _: () = assert!(header::LINEAR_BYTES_AT + 4 <= HEADER_BYTES);
 
-/// The bit in the flags word set while music plays.
 pub const PLAYING: u32 = 1;
 
-/// The rights the renderer's copy of the section gets on Windows: map read,
-/// and nothing else.
+/// Map read, and nothing else.
 #[cfg(windows)]
 pub const CHILD_ACCESS: u32 = os::COVER_CHILD_ACCESS;
 
-/// One write's rows: values from 0 to 1, as the hub's dB window maps them.
 pub struct Rows<'a> {
     pub log: &'a [f32; LOG_BINS],
     pub linear: &'a [f32; LINEAR_BINS],
     pub sample_rate: u32,
 }
 
-/// rox's side of the spectrum mapping: the handle renderers get, and the
-/// one writable view.
 pub struct Spectrum {
     // Field order is drop order: the view unmaps before the handle closes.
     view: os::WritableView,
     section: os::Section,
-    /// The counter as rox last wrote it. Kept here and never read from the
-    /// mapping.
+    /// Kept here and never read from the mapping.
     seq: u64,
     read_only: bool,
 }
@@ -124,8 +96,6 @@ pub struct Spectrum {
 unsafe impl Send for Spectrum {}
 
 impl Spectrum {
-    /// Makes the mapping with its header written and its rows zero, counter
-    /// 0.
     pub fn create() -> Result<Spectrum, Error> {
         let (section, mut view, read_only) = os::create_readable(BYTES, "rox-spectrum")?;
         let base = view.base_mut();
@@ -158,27 +128,21 @@ impl Spectrum {
         })
     }
 
-    /// The handle to pass to a renderer. On Unix it's close-on-exec, so the
-    /// spawn puts it in place on purpose. On Windows it's not inheritable,
-    /// and the spawn duplicates it with [`CHILD_ACCESS`].
+    /// Close-on-exec on Unix and not inheritable on Windows, so a child only gets it when the
+    /// spawn hands it over, on Windows with [`CHILD_ACCESS`].
     pub fn child_handle(&self) -> Handle<'_> {
         self.section.borrow()
     }
 
-    /// Whether a renderer's handle can only read: false on a Linux before
-    /// 5.1, whose renderers could write numbers rox never reads back.
+    /// False on a Linux before 5.1, whose renderers could write numbers rox never reads back.
     pub fn read_only(&self) -> bool {
         self.read_only
     }
 
-    /// The counter of the last whole write, 0 before any.
     pub fn seq(&self) -> u64 {
         self.seq
     }
 
-    /// Writes the rows while music plays, or zeros with the playing bit
-    /// clear for None, between an odd and an even counter. Answers the even
-    /// counter.
     pub fn write(&mut self, rows: Option<Rows<'_>>) -> u64 {
         let writing = self.seq.wrapping_add(1) | 1;
         let whole = writing.wrapping_add(1);
@@ -200,10 +164,8 @@ impl Spectrum {
             None => (None, None),
         };
 
-        // SAFETY: every store is below rows::END, inside the BYTES the view
-        // maps, and aligned to its size. rox is the only writer: the
-        // renderer's handle is sealed or opened read-only where the platform
-        // can.
+        // SAFETY: every store is below rows::END, inside the view, and aligned. rox is the only writer:
+        // the renderer's handle is sealed or opened read-only where the platform can.
         unsafe {
             store_u32(base, header::FLAGS, flags);
             store_u32(base, header::SAMPLE_RATE, sample_rate);
@@ -233,7 +195,6 @@ impl Spectrum {
     }
 }
 
-/// A value from 0 to 1 as the byte a texture upload takes.
 fn byte(value: f32) -> u8 {
     (value * 255.0).round() as u8
 }
@@ -249,9 +210,7 @@ unsafe fn store_f32(base: *mut u8, at: usize, value: f32) {
 #[cfg(any(test, feature = "cover-reader"))]
 pub use reader::{Snapshot, SpectrumRead, SpectrumReader};
 
-/// The renderer's side, behind the `cover-reader` feature, which rox's own
-/// build never turns on. A reader trusts rox no more than rox trusts it: it
-/// checks the size and header before it reads.
+/// Behind the `cover-reader` feature rox's own build never turns on. It checks the size and header before it reads.
 #[cfg(any(test, feature = "cover-reader"))]
 mod reader {
     use std::sync::atomic::{Ordering, fence};
@@ -264,7 +223,6 @@ mod reader {
     use crate::layout::{load_u32, load_u64};
     use crate::map::{Handle, os};
 
-    /// A read-only view of the spectrum mapping.
     pub struct SpectrumReader {
         view: os::View,
     }
@@ -272,7 +230,6 @@ mod reader {
     // SAFETY: the view is only read, through raw pointers.
     unsafe impl Send for SpectrumReader {}
 
-    /// One whole write, as read.
     #[derive(Clone, Debug, PartialEq)]
     pub struct Snapshot {
         pub seq: u64,
@@ -300,28 +257,20 @@ mod reader {
         }
     }
 
-    /// What came of reading the spectrum.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum SpectrumRead {
-        /// The snapshot is one whole write, at this counter.
         Whole(u64),
-        /// rox wrote it during the copy, or was writing when it began.
         Torn,
-        /// Nothing written yet.
         Empty,
     }
 
     impl SpectrumReader {
-        /// Maps `handle` read-only and checks it's a spectrum mapping of
-        /// this version or a later one. Every version keeps version 1's
-        /// rows, offsets, edges and window, so a header that names others
-        /// isn't one rox wrote.
+        /// Every version keeps version 1's rows, offsets, edges and window, so a header that names others isn't one rox wrote.
         pub fn open(handle: Handle<'_>) -> Result<SpectrumReader, Error> {
             let view = os::map_readable_prefix(handle, BYTES)?;
             let base = view.base();
 
-            // SAFETY: the view is BYTES long, which holds the header. rox
-            // may write the counter meanwhile, never the fields checked here.
+            // SAFETY: the view is BYTES long, which holds the header. rox may write the counter meanwhile, never these fields.
             let matches = unsafe {
                 let u32_is = |at, want: usize| load_u32(base, at) == want as u32;
                 let f32_is = |at, want: f32| load_u32(base, at) == want.to_bits();
@@ -347,7 +296,6 @@ mod reader {
             Ok(SpectrumReader { view })
         }
 
-        /// The counter now, without copying.
         pub fn seq(&self) -> u64 {
             // SAFETY: inside the header and 8-aligned.
             unsafe { load_u64(self.view.base(), header::SEQ) }
@@ -358,13 +306,10 @@ mod reader {
             self.view.base()
         }
 
-        /// Copies one write into `into`. Its contents mean something only on
-        /// [`SpectrumRead::Whole`].
         pub fn read(&self, into: &mut Snapshot) -> SpectrumRead {
             self.read_between(into, || {})
         }
 
-        /// `read` with a hook between the copy and the second counter read.
         pub(crate) fn read_between(
             &self,
             into: &mut Snapshot,
@@ -383,9 +328,8 @@ mod reader {
             fence(Ordering::Acquire);
 
             let mut bytes = [0u8; rows::END];
-            // SAFETY: rows::END is inside the view, and `bytes` is that long.
-            // rox may write the source as this copies it; the counter check
-            // below throws such a copy away.
+            // SAFETY: rows::END is inside the view, and `bytes` is that long. rox may write the source as this
+            // copies it; the counter check throws such a copy away.
             unsafe { std::ptr::copy_nonoverlapping(base, bytes.as_mut_ptr(), rows::END) };
 
             between();
@@ -556,10 +500,7 @@ mod tests {
         assert_eq!(reader.read(&mut got), SpectrumRead::Whole(4));
     }
 
-    /// How long a reader can find the counter odd: the whole of a write,
-    /// from the odd store to the even one. The guide quotes this, so run it
-    /// in release: `cargo test --release -p rox-frames --lib -- --ignored
-    /// --nocapture write_window`.
+    /// The guide quotes this window, so run it in release: `--ignored --nocapture write_window`.
     #[test]
     #[ignore = "a timing, for the guide"]
     fn write_window() {
@@ -597,8 +538,7 @@ mod tests {
         assert!(spectrum.read_only(), "a kernel from 5.1 on seals it");
         let fd = spectrum.child_handle().as_raw_fd();
 
-        // SAFETY: mmap, pwrite, ftruncate and fcntl on an fd the mapping
-        // holds open. A mapping that succeeds is unmapped before the asserts.
+        // SAFETY: mmap, pwrite, ftruncate and fcntl on an fd the mapping holds open.
         let (shared_write, write, shrink, seals) = unsafe {
             let map = libc::mmap(
                 std::ptr::null_mut(),
@@ -628,7 +568,6 @@ mod tests {
             libc::F_SEAL_FUTURE_WRITE | libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_SEAL;
         assert_eq!(seals & want, want);
 
-        // And a read-only one works.
         assert!(SpectrumReader::open(spectrum.child_handle()).is_ok());
     }
 

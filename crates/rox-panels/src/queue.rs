@@ -1,9 +1,3 @@
-//! The play queue panel (ADR 16): the explicit up-next queue, what Play
-//! Next and Add to Queue put ahead of the playing track. The context you
-//! started from plays on and is not listed, so the queue stays what you
-//! hand-picked. A now-playing strip heads the rows. Its own panel, never a
-//! mode of the library.
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -41,7 +35,6 @@ use crate::track_ui::track_drag::PlayDrag;
 
 const ROW_H: f32 = 30.;
 
-/// Number here is the queue position.
 fn columns() -> Vec<Column> {
     vec![
         Column {
@@ -113,20 +106,16 @@ pub struct QueueConfig {
     pub search: bool,
     #[serde(default)]
     pub query_source: QuerySource,
-    /// Kept while following the shared query, for the switch back.
     #[serde(default)]
     pub query: String,
 }
 
-/// A docked panel's view lives in the layout dump. The modal and
-/// popped-out queue have no layout, so they keep their view in settings.
 #[derive(Clone, Copy, PartialEq)]
 enum Persist {
     Layout,
     Settings,
 }
 
-// Hand-written so the columns default to the registry set.
 impl Default for QueueConfig {
     fn default() -> Self {
         QueueConfig {
@@ -140,12 +129,9 @@ impl Default for QueueConfig {
     }
 }
 
-/// The presets every Queue panel can take, keyed by their i18n name. Chrome
-/// stays default: a built-in carries no title, theme or shader.
 pub fn builtin_presets() -> Vec<(&'static str, QueueConfig)> {
     vec![
         (
-            // The headings carry the artist and album, so the rows drop them.
             "queue-preset-albums",
             QueueConfig {
                 headers: Headers::Expanded,
@@ -177,13 +163,10 @@ struct TrackRow {
     entry_id: u64,
     track_id: Option<i64>,
     pos: u32,
-    /// Off the key, not the path: a remote track's path is the source's own
-    /// id and says nothing about the source.
     origin: Origin,
     title: String,
     artist: String,
     album: String,
-    /// Empty for a queued file the library doesn't know.
     title_reading: String,
     artist_reading: String,
     album_reading: String,
@@ -198,7 +181,6 @@ struct TrackRow {
     rating: u8,
     plays: u32,
     path: PathBuf,
-    /// The key's own, so a file dropped on the queue reads as local.
     source: SourceId,
 }
 
@@ -221,13 +203,10 @@ impl Filterable for TrackRow {
 
 fn origin_glyph(origin: Origin) -> Option<&'static str> {
     match origin {
-        // An Unknown row never reaches the queue.
         Origin::Local | Origin::Unknown => None,
 
         Origin::Radio => Some(icons::RADIO),
 
-        // The closest the icon set has to a server, the settings sidebar's
-        // library glyph.
         Origin::Subsonic => Some(icons::DATABASE),
 
         Origin::Plugin => Some(icons::PLUG),
@@ -244,8 +223,6 @@ fn mark_slot(path: &'static str, color: gpui::Rgba) -> Div {
         .child(svg().path(path).size(px(12.)).text_color(color))
 }
 
-/// Track id 0 stands in for a file the library doesn't know, so it never
-/// matches a real album's art.
 fn group_track(t: &TrackRow) -> GroupTrack<'_> {
     GroupTrack {
         album: &t.album,
@@ -262,8 +239,6 @@ fn group_track(t: &TrackRow) -> GroupTrack<'_> {
     }
 }
 
-/// The playing song isn't a queue entry, so it resolves apart from the
-/// rows, but through the same columns so the strip lines up.
 struct Playing {
     track_id: Option<i64>,
     title: String,
@@ -280,8 +255,6 @@ struct Playing {
     path: PathBuf,
 }
 
-/// Inside a multi-selection a drag takes the whole set; outside it, just
-/// that row.
 #[derive(Clone)]
 struct QueueDrag {
     ids: Arc<[u64]>,
@@ -313,40 +286,25 @@ impl Render for QueueDragPreview {
 pub struct QueuePanel {
     state: AppState,
     config: QueueConfig,
-    /// The layout dump for a docked panel, settings for the widget's windowed
-    /// queue.
     persist: Persist,
     tracks: Vec<TrackRow>,
     search: Entity<SearchBox>,
-    /// Applied on the next render, where a window exists to set the input.
     resync_box: bool,
-    /// Runtime only: a restore re-pins from whatever is picked then.
     selection_ids: Vec<i64>,
-    /// Snapshotted on query change, so `rebuild_rows` filters without a `cx`.
     applied_query: String,
     applied_filter: FilterSet,
     rows: Vec<QRow>,
     albums: Vec<track_columns::AlbumGroup>,
     favourites: HashSet<i64>,
-    /// Read with `read_one` at most once per path. None marks a file that
-    /// couldn't be stat'd, so it isn't retried.
     loose_tags: HashMap<PathBuf, Option<rox_library::TrackRow>>,
-    /// Follows whatever plays, queued or context.
     playing: Option<Playing>,
-    /// With the playing key, the change detector: the per-pump observe only
-    /// re-reads the queue on an edit or a track advance.
     rev: Option<u64>,
     playing_key: Option<TrackKey>,
-    /// A stream turns its song over without the key or the queue moving.
     live_rev: Option<u64>,
-    /// By entry id, so a rebuild or a regroup keeps the highlight.
     selected: HashSet<u64>,
-    /// Bumped on a selection or row-order change, keying the drag-set cache
-    /// so every visible selected row shares one Arc.
     drag_gen: u64,
     drag_set: Option<(u64, Arc<[u64]>)>,
     anchor: Option<u64>,
-    /// The entry the arrows move from and a shift-extend runs to.
     cursor: Option<u64>,
     menu_row: Option<u64>,
     scroll: UniformListScrollHandle,
@@ -369,8 +327,7 @@ impl QueuePanel {
     ) -> Self {
         let _player_changed = cx.observe(&state.player, |this: &mut Self, _, cx| this.sync(cx));
         let _thumbs_changed = cx.observe(&state.thumbs, |_: &mut Self, _, cx| cx.notify());
-        // A rating click patches in place; a full sync would rebuild every row
-        // per star.
+
         let _library_changed = cx.subscribe(
             &state.library,
             |this: &mut Self, _, event: &LibraryEvent, cx| {
@@ -378,7 +335,7 @@ impl QueuePanel {
                     this.patch_ratings(cx);
                     return;
                 }
-                // A play-count import only moves the plays column.
+
                 if matches!(event, LibraryEvent::PlaysReloaded) {
                     this.patch_plays(cx);
                     return;
@@ -447,8 +404,6 @@ impl QueuePanel {
         this
     }
 
-    /// The widget's modal and popped-out queue: no dock layout, so the view
-    /// reads from and writes to settings.
     pub fn windowed(state: AppState, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let config = Settings::load()
             .windows
@@ -460,9 +415,7 @@ impl QueuePanel {
         this
     }
 
-    /// A docked panel emits LayoutChanged through its host tab panel, since
-    /// the panel's own events never reach the dock. Without this an edit only
-    /// lands on a clean close.
+    /// The panel's own events never reach the dock, and a repaint doesn't arm the debounced save.
     fn save_config(&self, cx: &mut Context<Self>) {
         match self.persist {
             Persist::Layout => {
@@ -477,8 +430,6 @@ impl QueuePanel {
         }
     }
 
-    /// Bails on the revision and playing-key compare, so a steady queue costs
-    /// two reads a tick.
     fn sync(&mut self, cx: &mut Context<Self>) {
         let rev = self.state.player.read(cx).queue_rev();
         let live_rev = self.state.player.read(cx).title_rev();
@@ -490,24 +441,23 @@ impl QueuePanel {
         self.live_rev = live_rev;
         self.playing_key = playing_key;
         let queued = self.state.player.read(cx).queued();
-        // Through the pool mirror: the engine's entries hold a bare path, so two
-        // cue tracks of one image would resolve to the same row.
+        // Through the pool mirror: the engine's entries hold a bare path, so two cue tracks of one
+        // image would resolve to the same row.
         let keys: Vec<TrackKey> = {
             let player = self.state.player.read(cx);
             queued.iter().map(|e| player.key_for(e)).collect()
         };
         let library = self.state.library.read(cx);
-        // One resolve per key, shared by the passes below.
+
         let resolved: Vec<Option<(i64, TrackMeta)>> =
             keys.iter().map(|key| library.resolve_key(key)).collect();
-        // The station's current song over the strip's tags; it only arrives in
-        // band.
+
         let playing_resolved: Option<(i64, TrackMeta)> = self
             .playing_key
             .as_ref()
             .and_then(|key| library.resolve_key(key))
             .and_then(|(id, meta)| Some((id, self.state.player.read(cx).live_over(Some(meta))?)));
-        // One projection pass for the plays column.
+
         let plays = {
             let mut ids: Vec<i64> = resolved
                 .iter()
@@ -518,8 +468,7 @@ impl QueuePanel {
             }
             library.plays_for(&ids)
         };
-        // `read_one` hits the disk, so it only runs on a rev-change rebuild and is
-        // cached per path.
+
         for (path, meta) in keys.iter().map(|key| &key.path).zip(resolved.iter()).chain(
             self.playing_key
                 .as_ref()
@@ -680,8 +629,7 @@ impl QueuePanel {
                 }
             })
             .collect();
-        // Keyed by entry id, so a reordered set stays lit; prune only what left
-        // the queue.
+
         let live: HashSet<u64> = self.tracks.iter().map(|t| t.entry_id).collect();
         self.selected.retain(|id| live.contains(id));
         if self.anchor.is_some_and(|id| !live.contains(&id)) {
@@ -693,8 +641,6 @@ impl QueuePanel {
         cx.notify();
     }
 
-    /// In place: the rows index `tracks` by position, so nothing rebuilds. The
-    /// playing strip caches its rating too.
     fn patch_ratings(&mut self, cx: &mut Context<Self>) {
         let mut ids: Vec<i64> = self.tracks.iter().filter_map(|t| t.track_id).collect();
         if let Some(id) = self.playing.as_ref().and_then(|p| p.track_id) {
@@ -714,7 +660,6 @@ impl QueuePanel {
         cx.notify();
     }
 
-    /// In place: a full sync would rebuild every row and drop the selection.
     fn patch_plays(&mut self, cx: &mut Context<Self>) {
         let mut ids: Vec<i64> = self.tracks.iter().filter_map(|t| t.track_id).collect();
         if let Some(id) = self.playing.as_ref().and_then(|p| p.track_id) {
@@ -743,9 +688,7 @@ impl QueuePanel {
         t.passes(terms, &self.applied_filter, crate::settings::fold_case())
     }
 
-    /// A headings, column, or query flip calls this, not `sync`.
     fn rebuild_rows(&mut self) {
-        // Row order drives drag order, so a rebuild invalidates the drag set.
         self.drag_gen += 1;
         let terms = parse_query(&self.applied_query);
         let visible: Vec<u32> = (0..self.tracks.len() as u32)
@@ -867,7 +810,7 @@ impl QueuePanel {
                     _ => None,
                 })
                 .collect();
-            // Ctrl+Shift stacks the range; plain shift replaces.
+
             if modifiers.secondary() {
                 self.selected.extend(range);
             } else {
@@ -891,7 +834,6 @@ impl QueuePanel {
         cx.notify();
     }
 
-    /// The visible rows only, so the selection matches what Delete removes.
     fn select_all(&mut self, cx: &mut Context<Self>) {
         let entries = self
             .rows
@@ -928,8 +870,6 @@ impl QueuePanel {
             .update(cx, |selection, cx| selection.set(ids, source, cx));
     }
 
-    /// Through the player's move-then-jump, so the entries above stay queued
-    /// instead of becoming history.
     fn jump(&self, ix: usize, cx: &mut Context<Self>) {
         let Some(id) = self.entry_at(ix) else {
             return;
@@ -942,8 +882,6 @@ impl QueuePanel {
         self.remove_ids(&ids, cx);
     }
 
-    /// Drops from our own rows right away too, since the pump is quiet while
-    /// paused and the sync won't run. The lowest removed spot keeps the mark.
     fn remove_ids(&mut self, ids: &[u64], cx: &mut Context<Self>) {
         if ids.is_empty() {
             return;
@@ -952,7 +890,7 @@ impl QueuePanel {
             .player
             .read(cx)
             .remove_many_from_queue(ids.to_vec());
-        // A set, not a slice: a full clear runs this over every row.
+
         let drop: HashSet<u64> = ids.iter().copied().collect();
         let landing = self.tracks.iter().position(|t| drop.contains(&t.entry_id));
         self.tracks.retain(|t| !drop.contains(&t.entry_id));
@@ -988,7 +926,6 @@ impl QueuePanel {
         let modifiers = &event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
 
-        // Headings can't hold the cursor, so the arrows step over them.
         let cursor = self.cursor.and_then(|entry| self.index_of(entry));
         let nav = panel::list_nav(&event.keystroke, cursor, self.rows.len(), |ix| {
             self.entry_at(ix).is_some()
@@ -1032,14 +969,11 @@ impl QueuePanel {
         cx.notify();
     }
 
-    /// Moves the rows to just after the nearest undragged entry above
-    /// `target`, or after the playing track at the top. Each entry chains
-    /// after the last, so the group stays one run in queue order.
     fn reorder(&mut self, dragged: &[u64], target: usize, cx: &mut Context<Self>) {
         if dragged.is_empty() {
             return;
         }
-        // Heading rows have no entry, so they're skipped.
+
         let above = self.rows[..target.min(self.rows.len())]
             .iter()
             .rev()
@@ -1053,13 +987,12 @@ impl QueuePanel {
             None => self.state.player.read(cx).playing_entry(),
         };
         self.state.player.read(cx).move_run_in_queue(dragged, after);
-        // Keep the moved group lit across the rebuild.
+
         self.selected = dragged.iter().copied().collect();
         self.anchor = dragged.first().copied();
         self.drag_gen += 1;
     }
 
-    /// Enqueue, not Play Next, so a drop goes to the back.
     fn enqueue_dropped(&mut self, drag: &PlayDrag, cx: &mut Context<Self>) {
         if drag.is_empty() {
             return;
@@ -1070,10 +1003,7 @@ impl QueuePanel {
             .update(cx, |player, cx| player.enqueue(keys, cx));
     }
 
-    /// The window body plays drops, so the queue stays the one surface that
-    /// adds without interrupting.
     fn enqueue_external(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
-        // Whole files: nothing off the desktop names a subsong.
         let keys: Vec<TrackKey> =
             rox_library::open_files::resolve_audio_paths(paths.paths().to_vec())
                 .into_iter()
@@ -1092,7 +1022,6 @@ impl QueuePanel {
         range: std::ops::Range<usize>,
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
-        // Resolved once per frame and cached until the selection or rows move.
         let multi_drag = (self.selected.len() > 1).then(|| self.drag_ids());
         range
             .filter_map(|ix| {
@@ -1149,7 +1078,7 @@ impl QueuePanel {
             .map(|id| self.favourites.contains(&id))
             .unwrap_or(false);
         let selected = self.selected.contains(&entry);
-        // The shared Arc from `list_rows` when inside the selection.
+
         let ids: Arc<[u64]> = match multi_drag {
             Some(set) if selected => set.clone(),
             _ => Arc::from([entry]),
@@ -1186,8 +1115,6 @@ impl QueuePanel {
             .on_drop(cx.listener(move |this, drag: &QueueDrag, _, cx| {
                 this.reorder(&drag.ids, ix, cx);
             }))
-            // gpui dispatches on_drop by payload type, so this sits beside the
-            // reorder drop.
             .on_drop(cx.listener(move |this, drag: &PlayDrag, _, cx| {
                 this.enqueue_dropped(drag, cx);
             }))
@@ -1200,14 +1127,12 @@ impl QueuePanel {
                     } else if event.modifiers.shift || event.modifiers.secondary() {
                         this.select(ix, event.modifiers, cx);
                     } else if !this.selected.contains(&entry) {
-                        // A press on an unselected row picks it now so a drag takes it; on a lit
-                        // row it keeps the set for a group drag.
+                        // A selected row keeps the set, so a group drag still has it.
                         this.select(ix, event.modifiers, cx);
                     }
                 }),
             )
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                // A click that never became a drag collapses the selection to this row.
                 let mods = event.modifiers();
                 if event.click_count() == 1
                     && !mods.shift
@@ -1222,7 +1147,7 @@ impl QueuePanel {
                 MouseButton::Right,
                 cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                     this.menu_row = Some(entry);
-                    // A right click outside the set reselects just that row.
+
                     if !this.selected.contains(&entry) {
                         this.select(ix, Modifiers::default(), cx);
                     }
@@ -1252,7 +1177,7 @@ impl QueuePanel {
             plays: t.plays,
             cover,
         };
-        // The source mark replaces the number on a row that didn't come off disk.
+
         let mark = origin_glyph(t.origin);
         for col in columns() {
             if !self.column_shown(col.key) {
@@ -1295,7 +1220,6 @@ impl HeadingHost for QueuePanel {
         self.config.headers
     }
 
-    /// The queue is unchanged, so only the row plan rebuilds.
     fn set_headers(&mut self, headers: Headers, cx: &mut Context<Self>) {
         if self.config.headers == headers {
             return;
@@ -1385,7 +1309,6 @@ impl PanelSettings for QueuePanel {
         cx: &mut Context<Self>,
     ) -> PageBody {
         PageBody::new().section(Section::bare(q, |rows| {
-            // Its description is a shared key, not `library-columns.description`.
             let rows = rows.labelled(
                 &rox_i18n::t!("library-columns"),
                 &["columns", "fields"],
@@ -1400,7 +1323,6 @@ impl PanelSettings for QueuePanel {
                 },
             );
 
-            // Its description is the queue-specific text, not `panel-headings.description`.
             rows.row(
                 rox_i18n::t!("panel-headings"),
                 Some(rox_i18n::t!("queue-headings")),
@@ -1637,7 +1559,7 @@ impl QueuePanel {
                     .update(cx, |player, cx| player.redo_queue(cx));
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.on_key(event, cx)));
-        // The now-playing strip, drawn through the same columns as the rows.
+
         let root = if let Some(p) = self.playing.as_ref() {
             let has_track = p.track_id.is_some();
             let favourite = p
@@ -1686,7 +1608,6 @@ impl QueuePanel {
                     continue;
                 }
                 let c = if col.key == "number" {
-                    // Right-aligned in the number's width, so the titles line up.
                     mark_slot(icons::PLAY, palette::accent())
                 } else {
                     match track_columns::cell(col.key, &cell, &self.state, ROW_H, false) {
@@ -1739,8 +1660,7 @@ impl QueuePanel {
                         .child(Scrollbar::vertical(&self.scroll)),
                 )
         };
-        // A drop anywhere on the body enqueues; a row's own handler catches its
-        // drop first.
+
         let content = content
             .drag_over::<PlayDrag>(|style, _, _, _| {
                 style.bg(palette::alpha(palette::accent(), 0x0f))
@@ -1765,7 +1685,7 @@ impl QueuePanel {
             let Some(this) = weak.upgrade() else {
                 return menu;
             };
-            // The right press already pulled the entry into the set.
+
             let target = {
                 let panel = this.read(cx);
                 let entry = panel

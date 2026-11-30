@@ -1,16 +1,3 @@
-//! The texture body (ADR 33): a caller-owned texture on a canvas item's
-//! quad, through `paint_texture_quad`. It's the seam for frames drawn
-//! outside the canvas: whatever produces them hands them over here as
-//! [`Frame`]s, the way Milkdrop hands its frames to the renderer.
-//!
-//! The texture belongs to one window's registry, so it's registered, fed and
-//! released from paint, and moves when the canvas pops out. Render targets
-//! feed it ([`crate::canvas::target`]), with frames copied out of a slot or,
-//! on the GPU path, with a texture another process draws into that this
-//! body registers and paints and never uploads to. A debug build also proves
-//! it with a gradient item (`{"kind": "debug_texture"}`), which a release
-//! build keeps as saved like any kind it doesn't know.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -24,9 +11,6 @@ use rox_canvas::{Content, ImageFit, Projected};
 use crate::canvas::bbox;
 use crate::canvas::target::fit_box;
 
-/// One frame for the texture: `width * height * 4` bytes of straight-alpha
-/// RGBA. `seq` moves on with each new frame, so a repaint of the same one
-/// costs no upload.
 #[derive(Clone)]
 pub(crate) struct Frame {
     pub width: u32,
@@ -35,13 +19,9 @@ pub(crate) struct Frame {
     pub seq: u64,
 }
 
-/// What an item shows now.
 #[derive(Clone)]
 pub(crate) enum Picture {
-    /// Pixels to upload.
     Frame(Frame),
-    /// The newest frame is in the external texture already, drawn in its
-    /// top-left `width` by `height` of `extent`.
     External {
         width: u32,
         height: u32,
@@ -50,7 +30,6 @@ pub(crate) enum Picture {
 }
 
 impl Picture {
-    /// The size the picture was drawn at.
     pub(crate) fn size(&self) -> [u32; 2] {
         match self {
             Picture::Frame(frame) => [frame.width, frame.height],
@@ -58,8 +37,6 @@ impl Picture {
         }
     }
 
-    /// `crop` of the picture as a part of the texture it's in: a texture drawn
-    /// smaller than it is shows only its drawn corner.
     pub(crate) fn source(&self, crop: Bounds<f32>) -> Bounds<f32> {
         let Picture::External {
             width,
@@ -81,35 +58,22 @@ impl Picture {
     }
 }
 
-/// A picture fitted to the bounds the view is given at paint, rather than
-/// to a box worked out before layout: a host whose size moves this frame
-/// paints at its new size this frame.
 #[derive(Clone, Copy)]
 pub(crate) struct Fill {
     pub fit: ImageFit,
 }
 
-/// Where a copy of the external texture's drawn corner stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kept {
-    /// None asked for, or it's being made on the next paint.
     Waiting,
-    /// Made, and painted in place of the external texture, but the GPU may
-    /// not have run the copy yet.
     Copying,
-    /// The copy has run: what the external texture holds from now on can't
-    /// reach it.
     Landed,
-    /// The window couldn't make one.
     Failed,
 }
 
-/// Paints between a copy being recorded and the GPU having run it: a draw
-/// waits on the frame before it, so two paints on, the copy's frame is done
-/// (`patches/gpui/e9-user-texture-copies.patch`).
+/// The copy's frame is done two paints on (`patches/gpui/e9-user-texture-copies.patch`).
 const COPY_LANDS: u64 = 2;
 
-/// Where a copy made on the paint `at` stands on the paint `paints`.
 fn kept_at(failed: bool, at: Option<u64>, paints: u64) -> Kept {
     match at {
         _ if failed => Kept::Failed,
@@ -119,21 +83,13 @@ fn kept_at(failed: bool, at: Option<u64>, paints: u64) -> Kept {
     }
 }
 
-/// Where a view's external texture goes once it's registered: a render
-/// target's supervisor, which lends it to the renderer at spawn.
 pub(crate) trait Lender {
-    /// The size asked for, while one is.
     fn asked(&self) -> Option<(u32, u32)>;
 
-    /// The registration's outcome. Never blocks.
     fn lend(&self, made: Result<gpui::ExternalTexture, String>);
 
-    /// The texture stayed with the window it was made in, and the item now
-    /// paints in another. Never blocks.
     fn lost(&self);
 
-    /// Whether the texture was let go, so the view frees its own. Answers
-    /// true once per letting go.
     fn released(&self) -> bool;
 }
 
@@ -144,13 +100,11 @@ struct Held {
     seq: Option<u64>,
 }
 
-/// A texture another process draws into, registered in one window.
 struct External {
     window: AnyWindowHandle,
     id: UserTextureId,
 }
 
-/// A copy of the external texture's drawn corner, made on the paint `at`.
 struct FrameCopy {
     window: AnyWindowHandle,
     id: UserTextureId,
@@ -158,22 +112,16 @@ struct FrameCopy {
     at: u64,
 }
 
-/// The textures one item draws from. The dynamic one is reallocated when
-/// the frame size moves; all are released when the item goes.
 #[derive(Default)]
 pub(crate) struct Texture {
     held: Option<Held>,
     external: Option<External>,
     copy: Option<FrameCopy>,
     copy_failed: bool,
-    /// Paints of this item, for when a copy has landed.
     paints: u64,
 }
 
 impl Texture {
-    /// Uploads `frame` if it's new, then paints it on `corners`, clockwise
-    /// from the top-left in window coordinates. A flat item passes a
-    /// screen-aligned box.
     pub(crate) fn paint(
         &mut self,
         frame: &Frame,
@@ -191,8 +139,6 @@ impl Texture {
             .as_ref()
             .is_some_and(|held| held.window == here && held.size == want);
         if !fits {
-            // Only the uploaded one: an external texture lent to a renderer
-            // that draws its slots stays its own until the item goes.
             if let Some(held) = self.held.take() {
                 free(held.window, held.id, window, cx);
             }
@@ -228,10 +174,7 @@ impl Texture {
         quad(window, corners, source, held.id, opacity);
     }
 
-    /// Makes a texture another process draws into, in this window, in place
-    /// of any this item held, and answers what that process needs to import
-    /// it. Blocks this thread for the GPU's handover, once per registration:
-    /// GF-2 measured 0.7 to 4 ms at 1920x1080 on RADV.
+    /// Blocks this thread for the GPU's handover: 0.7 to 4 ms at 1920x1080 on RADV.
     pub(crate) fn register_external(
         &mut self,
         width: u32,
@@ -250,8 +193,6 @@ impl Texture {
         Ok(texture)
     }
 
-    /// Whether this item holds an external texture made in a window other
-    /// than `window`, which can't paint it.
     pub(crate) fn external_elsewhere(&self, window: &Window) -> bool {
         self.external
             .as_ref()
@@ -264,9 +205,7 @@ impl Texture {
         }
     }
 
-    /// Paints the external texture as the memory holds it now. Nothing is
-    /// ever uploaded to it, and nothing here waits on the process drawing
-    /// it: its pixels are a stranger's, and only ever pixels.
+    /// Its pixels are a stranger's: nothing is uploaded to it and nothing waits on its process.
     pub(crate) fn paint_external(
         &self,
         corners: [gpui::Point<gpui::Pixels>; 4],
@@ -284,9 +223,6 @@ impl Texture {
         quad(window, corners, source, external.id, opacity);
     }
 
-    /// Copies the external texture's top-left `size` into a texture of this
-    /// item's own, once: the frame on show while another process may be
-    /// about to draw over it.
     fn keep(&mut self, size: [u32; 2], window: &mut Window) {
         if self.copy.is_some() || self.copy_failed {
             return;
@@ -347,9 +283,7 @@ impl Texture {
         )
     }
 
-    /// Only the registry that made a texture can free it. From another
-    /// window's paint that one is updated in turn; if it's busy or gone the
-    /// texture lives until it closes, the way an unreleased one does.
+    /// Only the registry that made a texture can free it.
     pub(crate) fn release(&mut self, window: &mut Window, cx: &mut App) {
         if let Some(held) = self.held.take() {
             free(held.window, held.id, window, cx);
@@ -385,7 +319,6 @@ fn free(owner: AnyWindowHandle, id: UserTextureId, window: &mut Window, cx: &mut
     }
 }
 
-/// The whole texture, 0 to 1 across and down.
 pub(crate) const WHOLE: Bounds<f32> = Bounds {
     origin: gpui::Point { x: 0., y: 0. },
     size: gpui::Size {
@@ -394,7 +327,6 @@ pub(crate) const WHOLE: Bounds<f32> = Bounds {
     },
 };
 
-/// `source` of the texture, in 0 to 1 across and down, on `corners`.
 fn quad(
     window: &mut Window,
     corners: [gpui::Point<gpui::Pixels>; 4],
@@ -407,22 +339,13 @@ fn quad(
         .ok();
 }
 
-/// One texture item's view. A view of its own, so dropping it with its item
-/// frees the texture.
 pub(crate) struct TextureView {
     texture: Rc<RefCell<Texture>>,
     picture: Option<Picture>,
     face: Option<Projected>,
-    /// A render target on the GPU path, whose texture this view registers
-    /// when it's asked for one.
     lender: Option<Arc<dyn Lender>>,
-    /// The part of the picture it paints. None paints all of it.
     crop: Option<Bounds<f32>>,
-    /// Fitted to its bounds at paint, filling its parent, in place of the
-    /// face's own box.
     fill: Option<Fill>,
-    /// Keep a copy of the external texture's top-left this size, and paint
-    /// that in its place.
     keep: Option<[u32; 2]>,
 }
 
@@ -431,7 +354,6 @@ impl TextureView {
         TextureView::with(Some(Picture::Frame(frame)), None, cx)
     }
 
-    /// A render target's view, with nothing to show yet.
     pub(crate) fn lending(lender: Arc<dyn Lender>, cx: &mut Context<Self>) -> TextureView {
         TextureView::with(None, Some(lender), cx)
     }
@@ -458,33 +380,22 @@ impl TextureView {
         }
     }
 
-    /// What it paints from now on. A frame it already shows costs no
-    /// upload, and None paints nothing.
     pub(crate) fn show(&mut self, picture: Option<Picture>) {
         self.picture = picture;
     }
 
-    /// Where it paints this frame, panel-relative. None paints nothing.
     pub(crate) fn place(&mut self, face: Option<Projected>) {
         self.face = face;
     }
 
-    /// Which part of the picture it paints, 0 to 1 across and down. None
-    /// paints the whole of it.
     pub(crate) fn crop(&mut self, crop: Option<Bounds<f32>>) {
         self.crop = crop;
     }
 
-    /// Fits the picture to the bounds the view gets at paint, filling its
-    /// parent, rather than painting on the face's box. The face still gives
-    /// the opacity.
     pub(crate) fn fill(&mut self, fill: Option<Fill>) {
         self.fill = fill;
     }
 
-    /// Keeps a copy of the external texture's top-left `size` from the next
-    /// paint, and paints it in place of the external texture until this is
-    /// None again, which lets it go.
     pub(crate) fn keep(&mut self, size: Option<[u32; 2]>) {
         self.keep = size;
     }
@@ -493,15 +404,10 @@ impl TextureView {
         self.texture.borrow().kept()
     }
 
-    /// For the canvas's own cleanup, which has the window in hand.
     pub(crate) fn release(&mut self, window: &mut Window, cx: &mut App) {
         self.texture.borrow_mut().release(window, cx);
     }
 
-    /// The item moves to another window and keeps its session. What this
-    /// window holds is freed here, where it's in hand: the new window may
-    /// paint while this one is mid update, and couldn't free it from there.
-    /// A lender whose texture it was hears it's lost, as on a dock back.
     pub(crate) fn leave(&mut self, window: &mut Window, cx: &mut App) {
         let mut texture = self.texture.borrow_mut();
         let lent = texture.external.is_some();
@@ -531,10 +437,7 @@ impl Render for TextureView {
             let mut texture = texture.borrow_mut();
             texture.paints += 1;
 
-            // The one place with the window in hand, so a render target's
-            // texture is made here and handed to its supervisor. A dock back
-            // moves the item without a teardown, and a texture belongs to the
-            // window that made it, so a move asks for another.
+            // A texture belongs to the window that made it, so a dock back asks for another.
             if let Some(lender) = &lender
                 && texture.external_elsewhere(window)
             {
@@ -564,7 +467,6 @@ impl Render for TextureView {
             }
             let copy = texture.copy.as_ref().map(|copy| (copy.id, copy.size));
 
-            // The copy, while one is kept, has the shape it was drawn at.
             let shape = copy
                 .map(|(_, size)| size)
                 .or(picture.as_ref().map(Picture::size));
@@ -608,8 +510,6 @@ impl Render for TextureView {
     }
 }
 
-/// The corners of `rect`, fractions of `bounds` as left, top, width and
-/// height, clockwise from the top-left.
 fn corners_in(bounds: Bounds<gpui::Pixels>, rect: [f32; 4]) -> [gpui::Point<gpui::Pixels>; 4] {
     let [left, top, width, height] = rect;
     let at = |x: f32, y: f32| {
@@ -627,8 +527,6 @@ fn corners_in(bounds: Bounds<gpui::Pixels>, rect: [f32; 4]) -> [gpui::Point<gpui
     ]
 }
 
-/// A canvas over the box around `corners`, which are panel-relative. The
-/// paint gets them back in window coordinates.
 pub(crate) fn on_box(
     corners: [[f32; 2]; 4],
     paint: impl FnOnce([gpui::Point<gpui::Pixels>; 4], &mut Window, &mut App) + 'static,
@@ -652,7 +550,6 @@ pub(crate) fn on_box(
     .into_any_element()
 }
 
-/// The debug build's proof item.
 #[cfg(debug_assertions)]
 pub(crate) fn is_test(content: &Content) -> bool {
     matches!(content, Content::Unknown(value)
@@ -664,7 +561,6 @@ pub(crate) fn is_test(_content: &Content) -> bool {
     false
 }
 
-/// A still gradient, red across and blue down, for the test item.
 pub(crate) fn gradient(width: u32, height: u32) -> Frame {
     let ramp = |at: u32, of: u32| (at * 255 / (of.max(2) - 1)).min(255) as u8;
     let mut rgba8 = Vec::with_capacity(width as usize * height as usize * 4);

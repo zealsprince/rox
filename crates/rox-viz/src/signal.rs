@@ -1,12 +1,3 @@
-//! The shared modulation layer: named signals over the playback spectrum that
-//! any parameter can bind to. A [`Signal`] is one source (band energy, mix
-//! level, onset, beat, threshold trigger, or a running total of another
-//! signal) with its smoothing and gate; a [`Route`] attaches a signal to a
-//! host-defined parameter with an output span. A [`SignalHub`] evaluates the
-//! pool off the shared [`crate::AudioFeed`], once per frame, and reading it is
-//! what moves it. Target ids and units belong to the host. Missing signals and
-//! unrouted signals degrade quietly.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
@@ -16,24 +7,16 @@ use serde::{Deserialize, Serialize};
 use crate::AudioFeed;
 use crate::analysis::band_bins;
 
-/// dB window signals normalize into (full-scale sine = 0 dB), the same one the
-/// spectrum bars use.
 pub const FLOOR_DB: f32 = -66.0;
 pub const MAX_DB: f32 = -12.0;
 
 pub const BAND_MIN_HZ: f32 = 20.0;
 pub const BAND_MAX_HZ: f32 = 20_000.0;
 
-/// Signals pool whole bands, so a short reactive window beats a fine one.
 pub const HUB_FFT: usize = 2048;
 
-/// No fresh audio for longer than this reads as stopped audio rather than the
-/// gap between pump ticks, so signals don't strobe on high-refresh displays.
-/// Digital silence in a playing track is fresh audio.
 pub const SILENT_AFTER: f32 = 0.15;
 
-/// Advances closer than this are one frame asking twice: several panels read
-/// the hub from their paint, and only the first should move the clock.
 const TICK_MIN: f32 = 0.003;
 
 /// What a signal listens to.
@@ -58,11 +41,7 @@ pub enum Source {
 }
 
 impl Source {
-    /// The band it listens to in Hz, None for one that has no band. Clamped
-    /// so a hand-edited file can't invert the band or leave the spectrum.
-    /// The high edge takes `max` and `min`, not `clamp`, which panics once
-    /// its floor passes its ceiling: an imported workspace can put the low
-    /// edge anywhere.
+    /// `max` and `min`, not `clamp`: clamp panics once an imported band's floor passes its ceiling.
     pub fn band(&self) -> Option<(f32, f32)> {
         match *self {
             Source::Band { lo, hi }
@@ -77,14 +56,11 @@ impl Source {
     }
 
     fn bins(&self, sample_rate: u32, half: usize) -> (usize, usize) {
-        // Aggregates never ask for bins.
         let (lo, hi) = self.band().unwrap_or((BAND_MIN_HZ, BAND_MAX_HZ));
         band_bins(lo, hi, sample_rate, half)
     }
 }
 
-/// Wraps per second at full input, so a hand-edited file can't make a phase
-/// lap several times a frame.
 pub const AGGREGATE_RATE_MAX: f32 = 8.0;
 
 /// One shared signal in the pool.
@@ -137,10 +113,6 @@ impl Signal {
         self.threshold.clamp(0.0, 1.0)
     }
 
-    /// The gate's transfer. Ungated passes exactly; gated remaps the span above
-    /// the threshold through a smoothstep, so crossing it never jumps. Stateless.
-    /// Triggers and beats don't use it: their threshold is a level the band
-    /// must reach to fire.
     pub fn gated(&self, value: f32) -> f32 {
         let threshold = self.threshold();
         if threshold <= 0.0 {
@@ -152,9 +124,6 @@ impl Signal {
         x * x * (3.0 - 2.0 * x)
     }
 
-    /// The name the user gave it, trimmed, or None when the UI should word a
-    /// default from [`Signal::source`]. Saved empty either way, so a default
-    /// follows the language.
     pub fn given_name(&self) -> Option<&str> {
         let name = self.name.trim();
         (!name.is_empty()).then_some(name)
@@ -198,8 +167,6 @@ impl Default for Route {
     }
 }
 
-/// A field that doesn't parse reads as its default, so a hand-edited wave or
-/// curve costs only itself and not the route.
 fn lenient<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -218,8 +185,7 @@ where
     })
 }
 
-/// The shortest and longest a wave's period can be, in seconds. Shorter
-/// strobes; a hand-edited zero would divide by nothing.
+/// A hand-edited zero period would divide by zero.
 pub const PERIOD_MIN: f32 = 0.1;
 pub const PERIOD_MAX: f32 = 3600.0;
 
@@ -276,8 +242,6 @@ impl Wave {
         }
     }
 
-    /// The wave `seconds` into the host's clock, 0 to 1. The cycle is taken
-    /// in f64 so a clock that has run for days keeps its precision.
     pub fn at(&self, seconds: f64) -> f32 {
         let cycle = (seconds / f64::from(self.period()) + f64::from(self.phase())).rem_euclid(1.0);
         let x = cycle as f32;
@@ -290,7 +254,6 @@ impl Wave {
     }
 }
 
-/// The shortest and steepest an exponent curve can be.
 pub const POWER_MIN: f32 = 0.1;
 pub const POWER_MAX: f32 = 10.0;
 
@@ -316,8 +279,6 @@ impl Curve {
         *self == Curve::Linear
     }
 
-    /// The reading through the curve. Linear passes it exactly, overshoot
-    /// included; the others hold it between 0 and 1 first.
     pub fn bend(&self, x: f32) -> f32 {
         if self.is_linear() {
             return x;
@@ -345,14 +306,11 @@ impl Curve {
     }
 }
 
-/// Easing rates the smoothing knob spans, interpolated exponentially.
 const ATTACK_FAST: f32 = 50.0;
 const ATTACK_SLOW: f32 = 3.0;
 const RELEASE_FAST: f32 = 12.0;
 const RELEASE_SLOW: f32 = 1.0;
 
-/// Onset detector: pulse decay range (shared with the trigger), reference
-/// envelope rates, the jump that counts as a hit, and the noise floor.
 const ONSET_DECAY_FAST: f32 = 16.0;
 const ONSET_DECAY_SLOW: f32 = 1.5;
 const ONSET_REF_ATTACK: f32 = 2.5;
@@ -360,51 +318,33 @@ const ONSET_REF_RELEASE: f32 = 2.0;
 const ONSET_MARGIN: f32 = 0.12;
 const ONSET_FLOOR: f32 = 0.15;
 
-/// Trigger hysteresis: the band must fall under this share of the fire level
-/// before it can fire again, or a level rippling across the line machine-guns.
 const TRIGGER_REARM: f32 = 0.75;
 
-/// Beat detector. It reads the band without the top of the window, so a kick
-/// on a master past -12 dB still climbs. A climb is how far the reading sits
-/// above its running average, which follows at this rate (a tenth of a
-/// second). Slower and a kick is measured against the last one's tail, so a
-/// busy pattern loses beats.
+/// Reads the band without the window's top, so a kick on a master past -12 dB still climbs.
+/// About a tenth of a second. Slower and a busy pattern loses beats to the last kick's tail.
 const BEAT_AVERAGE: f32 = 10.0;
-/// The usual climb follows at this rate, about 2.5 s. Faster and a fill raises
-/// the bar for the beats after it; slower and it wakes late after a break.
+/// About 2.5 s. Faster and a fill raises the bar after it; slower and it wakes late after a break.
 const BEAT_USUAL: f32 = 0.4;
-/// A climb this many times the usual one fires. Higher and the kicks of a busy
-/// pattern go missing: at 4, a sixth of a dense track's.
+/// Higher and a busy pattern's kicks go missing: at 4, a sixth of a dense track's.
 const BEAT_JUMP: f32 = 2.0;
-/// The climb has to fall under this share of the fire level to re-arm, so a
-/// climb hovering at the bar fires once.
+
 const BEAT_REARM: f32 = 0.9;
-/// A beat also has to top the highest the band has read lately by this much,
-/// about 2.7 dB, so two bass notes beating against each other, whose crests
-/// repeat at one height, don't fire on every crest. Higher and the softer kicks
-/// of a busy pattern go missing; lower and a pad starts to tick.
+/// About 2.7 dB, so two beating bass notes don't fire on every crest.
+/// Higher and soft kicks go missing; lower and a pad starts to tick.
 const BEAT_OVER: f32 = 0.05;
-/// How fast that held peak falls, about 13.5 dB a second. Faster and a pad's
-/// wobble fires again; slower and kicks closer together than a beat stop
-/// clearing the last one's peak.
+/// About 13.5 dB a second. Faster and a pad's wobble refires; slower and close kicks stop clearing it.
 const BEAT_PEAK_RELEASE: f32 = 0.25;
-/// The usual climb never counts as less than this, or a held note's ripple
-/// after a quiet stretch reads as many times the usual.
+
 const BEAT_USUAL_FLOOR: f32 = 0.006;
-/// The shortest time between beats: eight a second, a sixteenth at 120 bpm.
-/// Shorter lets a flam fire twice; longer drops notes from fast patterns.
+/// Eight a second. Shorter lets a flam fire twice; longer drops notes from fast patterns.
 const BEAT_REFRACTORY: f32 = 0.125;
-/// No beat while the band reads under this, about -47 dB. Higher and quiet
-/// music goes still; lower and the noise floor of a fade starts to tick.
+/// About -47 dB. Higher and quiet music goes still; lower and a fade's noise floor ticks.
 const BEAT_FLOOR: f32 = 0.35;
-/// The longest gap between two readings taken whole, so a stall doesn't
-/// count as one huge step on the averages.
+
 const BEAT_GAP_MAX: f32 = 0.1;
 
-/// Where a release stops counting as motion; an exponential never reaches zero.
 const SETTLED: f32 = 0.004;
 
-/// Drain rate and end point for a flushed aggregate: fast, but no pop.
 const FLUSH_DRAIN: f32 = 8.0;
 const FLUSH_DONE: f32 = 0.002;
 
@@ -413,20 +353,12 @@ struct Slot {
     value: f32,
     reference: f32,
     armed: bool,
-    /// A flushed aggregate on its way to zero; accumulation pauses meanwhile.
     draining: bool,
-    /// What leaves the slot: the gated value, or a trigger's or beat's ringing pulse.
     output: f32,
-    /// A beat's usual climb.
     usual: f32,
-    /// A beat's held peak, and the reading before this one, which the peak
-    /// takes one reading late so a kick rising across two readings counts whole.
     peak: f32,
     last: f32,
-    /// Seconds since a beat fired.
     since: f32,
-    /// Seconds since a beat's last reading. The hub steps on every read, which
-    /// on a fast display is several times between two of the pump's readings.
     gap: f32,
 }
 
@@ -448,9 +380,6 @@ impl Default for Slot {
 }
 
 impl Slot {
-    /// One raw reading into a beat, `dt` seconds after the last. True when it
-    /// fires. Tested against the average, the usual climb and the held peak
-    /// before they move, so a rise counts whole.
     fn beat(&mut self, raw: f32, dt: f32, threshold: f32) -> bool {
         let climb = (raw - self.reference).max(0.0);
         let bar = BEAT_JUMP * self.usual.max(BEAT_USUAL_FLOOR);
@@ -475,7 +404,6 @@ impl Slot {
     }
 }
 
-/// One value per pool signal, keyed by id so edits never shuffle another's state.
 pub struct Signals {
     slots: HashMap<u64, Slot>,
 }
@@ -487,19 +415,14 @@ impl Signals {
         }
     }
 
-    /// The value before the gate, `None` for an id the pool doesn't have.
     pub fn value(&self, id: u64) -> Option<f32> {
         self.slots.get(&id).map(|slot| slot.value)
     }
 
-    /// The value through its gate. Everything reads this; [`Signals::value`] is
-    /// for the meter.
     pub fn output(&self, id: u64) -> Option<f32> {
         self.slots.get(&id).map(|slot| slot.output)
     }
 
-    /// Whether anything is still releasing. A parked aggregate only counts while
-    /// draining.
     pub fn settling(&self, pool: &[Signal]) -> bool {
         pool.iter().any(|signal| {
             let Some(slot) = self.slots.get(&signal.id) else {
@@ -512,8 +435,6 @@ impl Signals {
         })
     }
 
-    /// Fold one frame in. `mags` is `None` between windows, where values hold;
-    /// `stopped` releases everything once the feed has gone quiet.
     pub fn step(
         &mut self,
         mags: Option<&[f32]>,
@@ -576,8 +497,6 @@ impl Signals {
                     }
                 }
                 Source::Trigger { .. } => {
-                    // The pulse lives in the output; the value stays the band, for the meter.
-                    // No threshold, no trigger.
                     let decay =
                         ONSET_DECAY_FAST * (ONSET_DECAY_SLOW / ONSET_DECAY_FAST).powf(smooth);
                     slot.output -= slot.output * (decay * dt).min(1.0);
@@ -598,8 +517,6 @@ impl Signals {
                     }
                 }
                 Source::Beat { .. } => {
-                    // A trigger's shape: the pulse in the output, the band in the
-                    // value, so the meter shows where the threshold sits on it.
                     let decay =
                         ONSET_DECAY_FAST * (ONSET_DECAY_SLOW / ONSET_DECAY_FAST).powf(smooth);
                     slot.output -= slot.output * (decay * dt).min(1.0);
@@ -621,23 +538,22 @@ impl Signals {
                         slot.gap = 0.0;
                     }
                 }
-                // Second pass, below.
+
                 Source::Aggregate { .. } => {}
             }
         }
-        // Gates, ahead of the aggregates so a total integrates this frame's output.
+
         for signal in pool {
             let Some(slot) = self.slots.get_mut(&signal.id) else {
                 continue;
             };
-            // A trigger's or beat's threshold is a fire level, not a gate.
+
             if matches!(signal.source, Source::Trigger { .. } | Source::Beat { .. }) {
                 continue;
             }
             slot.output = signal.gated(slot.value);
         }
-        // Aggregates last. One pointed at another aggregate reads last frame's
-        // value, so chains and rings can't hang.
+        // Aggregates last. One pointed at another reads last frame's value, so chains and rings can't hang.
         for signal in pool {
             let Some((of, rate)) = signal.aggregate() else {
                 continue;
@@ -655,14 +571,12 @@ impl Signals {
                     slot.draining = false;
                 }
             } else {
-                // Wrapped, not grown, to keep precision.
                 slot.value = (slot.value + input * rate * dt).fract();
             }
             slot.output = signal.gated(slot.value);
         }
     }
 
-    /// Drain one aggregate to zero. A no-op for spectral sources.
     pub fn flush(&mut self, id: u64) {
         if let Some(slot) = self.slots.get_mut(&id) {
             slot.draining = slot.value > FLUSH_DONE;
@@ -679,11 +593,6 @@ impl Default for Signals {
     }
 }
 
-/// The app-wide pool and its engine behind one lock, shared by `Arc` so a tray
-/// adoption keeps it. Every read advances the engine off the feed, deduped to
-/// once per frame by [`TICK_MIN`], so there's no tick for a consumer to
-/// forget. [`SignalHub::unfed`] is the one hub without a feed, for a pool
-/// editor with no player; its reads come back empty.
 pub struct SignalHub {
     inner: Mutex<Hub>,
     feed: Option<Arc<AudioFeed>>,
@@ -695,14 +604,10 @@ struct Hub {
     last_written: u64,
     last_fresh: Option<Instant>,
     last_tick: Option<Instant>,
-    /// Only ever a real id: the gap between tracks isn't a change, or every
-    /// advance would flush twice.
     last_track: Option<u64>,
 }
 
 impl SignalHub {
-    /// Private so a hub that never moves only comes from [`SignalHub::unfed`].
-    /// Tests use it to step the engine by hand.
     fn new(pool: Vec<Signal>) -> Self {
         SignalHub {
             inner: Mutex::new(Hub {
@@ -717,7 +622,6 @@ impl SignalHub {
         }
     }
 
-    /// Every read advances it. The app builds one per player.
     pub fn with_feed(pool: Vec<Signal>, feed: Arc<AudioFeed>) -> Self {
         SignalHub {
             feed: Some(feed),
@@ -725,8 +629,6 @@ impl SignalHub {
         }
     }
 
-    /// For the signals window with no workspace up: the pool can be edited and
-    /// persisted, but nothing ever steps, so every read is `None`.
     pub fn unfed(pool: Vec<Signal>) -> Self {
         SignalHub::new(pool)
     }
@@ -741,9 +643,7 @@ impl SignalHub {
 }
 
 impl Hub {
-    /// Calls within the same frame window return at once.
     fn advance(&mut self, feed: &AudioFeed) {
-        // The song-change edge, ahead of the throttle so a change never waits.
         if let Some(track) = feed.track()
             && self.last_track.replace(track) != Some(track)
         {
@@ -780,7 +680,6 @@ impl Hub {
             .last_fresh
             .is_none_or(|t| (now - t).as_secs_f32() > SILENT_AFTER);
 
-        // The feed's shared spectrum: the hub and a spectrum panel pay for one FFT.
         let rate = feed.sample_rate();
         let mags = if fresh {
             feed.magnitudes(HUB_FFT)
@@ -793,23 +692,18 @@ impl Hub {
 }
 
 impl SignalHub {
-    /// Gated, `None` for an unknown id. Routes, meters and shaders all read this.
     pub fn value(&self, id: u64) -> Option<f32> {
         self.advanced().engine.output(id)
     }
 
-    /// Before the gate, for the meter that draws the threshold across it.
     pub fn raw_value(&self, id: u64) -> Option<f32> {
         self.advanced().engine.value(id)
     }
 
-    /// Drain an aggregate by hand. Drains rather than snaps so a shader doesn't tear.
     pub fn flush(&self, id: u64) {
         self.inner.lock().unwrap().engine.flush(id);
     }
 
-    /// Whether a tail is still falling after the feed went quiet. Keep drawing
-    /// on this, not `live`, or fades freeze partway down.
     pub fn settling(&self) -> bool {
         let hub = self.advanced();
         hub.engine.settling(&hub.pool)
@@ -825,7 +719,6 @@ impl SignalHub {
         self.inner.lock().unwrap().pool.clone()
     }
 
-    /// Engine state for ids still in the pool is kept.
     pub fn set_pool(&self, pool: Vec<Signal>) {
         self.inner.lock().unwrap().pool = pool;
     }
@@ -880,7 +773,7 @@ mod tests {
     #[test]
     fn loud_band_rises_quiet_band_stays_down() {
         let mut engine = Signals::new();
-        // Bin 100 is about 1.17 kHz.
+
         let mut mags = vec![0.0f32; 2048];
         mags[100] = 1.0;
         let pool = vec![band(1, 800.0, 2000.0), band(2, 8000.0, 16000.0)];
@@ -909,8 +802,6 @@ mod tests {
         assert!(engine.value(1).unwrap() < 0.05, "stop should release");
     }
 
-    /// A falling signal keeps a surface drawing until it lands, or the fade
-    /// freezes where the audio stopped.
     #[test]
     fn a_falling_signal_reads_as_settling_until_it_lands() {
         let mut engine = Signals::new();
@@ -939,7 +830,6 @@ mod tests {
         }
         assert!(!engine.settling(&pool), "a landed signal parks");
 
-        // A parked phase isn't motion, or the frames would never stop.
         let pool = vec![
             Signal {
                 smooth: 0.85,
@@ -1031,7 +921,6 @@ mod tests {
             "the value stays the band, for the meter the line is drawn on"
         );
 
-        // Pinned above the line: the pulse rings down and nothing refires.
         for _ in 0..60 {
             engine.step(Some(&loud), 48_000, false, 0.016, &pool);
         }
@@ -1090,7 +979,6 @@ mod tests {
 
     #[test]
     fn the_gate_silences_what_sits_under_it_and_leaves_the_engine_alone() {
-        // A level mid-window: readable, but under a gate set above it.
         let mut mags = vec![0.0f32; 2048];
         mags[100] = 0.02;
         let mut quiet = band(1, 800.0, 2000.0);
@@ -1110,7 +998,6 @@ mod tests {
         );
         assert_eq!(hub.value(1), Some(ungated), "no gate lets it all through");
 
-        // Gated above the value: nothing leaves, and the engine keeps its value.
         quiet.threshold = ungated + 0.1;
         hub.set_pool(vec![quiet.clone()]);
         run(1);
@@ -1148,7 +1035,7 @@ mod tests {
             low > 0.0 && low < 0.1,
             "just over the cross eases in rather than jumping, got {low}"
         );
-        // A pinned band still comes out wide open.
+
         let mut engine = Signals::new();
         let mut mags = vec![0.0f32; 2048];
         mags[100] = 1.0;
@@ -1176,7 +1063,7 @@ mod tests {
         let mut engine = Signals::new();
         let mut mags = vec![0.0f32; 2048];
         mags[100] = 1.0;
-        // Rate 2/s at full input: two laps a second, ending mid-ramp.
+
         let pool = vec![band(1, 800.0, 2000.0), aggregate(2, 1, 2.0)];
         for _ in 0..10 {
             engine.step(Some(&mags), 48_000, false, 0.016, &pool);
@@ -1233,7 +1120,7 @@ mod tests {
     fn an_aggregate_over_a_missing_or_circular_source_stays_put() {
         let mut engine = Signals::new();
         let mags = vec![0.0f32; 2048];
-        // A missing source and a two-aggregate ring: no hang, nothing climbs.
+
         let pool = vec![
             aggregate(1, 99, 1.0),
             aggregate(2, 3, 1.0),
@@ -1278,10 +1165,8 @@ mod tests {
         assert_eq!(serde_json::to_string(&source).unwrap(), saved);
     }
 
-    /// The pump's clock: the hub gets a fresh reading about this often.
     const PUMP: f32 = 0.016;
 
-    /// Magnitudes whose 800 Hz-2 kHz band reads `reading` on the signal scale.
     fn reading(reading: f32) -> Vec<f32> {
         let mut mags = vec![0.0f32; 2048];
         if reading > 0.0 {
@@ -1308,8 +1193,6 @@ mod tests {
         pulse(id, |lo, hi| Source::Onset { lo, hi })
     }
 
-    /// Steps each reading through `pool` and returns, per signal, the steps it
-    /// fired on. A pulse is 1 only on the step it fires.
     fn fires(readings: &[f32], pool: &[Signal]) -> Vec<Vec<usize>> {
         let mut engine = Signals::new();
         let mut fired = vec![Vec::new(); pool.len()];
@@ -1324,9 +1207,6 @@ mod tests {
         fired
     }
 
-    /// A kick at `bpm` that jumps near full scale and rings down only to
-    /// `floor` before the next, as on a loud master. Each reading averages the
-    /// last three, the smear of the hub's FFT window over the kick's rise.
     fn ringing_kicks(bpm: f32, floor: f32, secs: f32) -> Vec<f32> {
         let period = 60.0 / bpm;
         let envelope: Vec<f32> = (0..(secs / PUMP) as usize)
@@ -1345,8 +1225,6 @@ mod tests {
 
     #[test]
     fn a_beat_fires_on_each_ringing_kick_where_an_onset_goes_quiet() {
-        // 120 bpm, the band never under 0.85: the onset's average sits near
-        // 0.9 and no kick clears it by 0.12.
         let kicks = ringing_kicks(120.0, 0.85, 10.0);
         let fired = fires(&kicks, &[onset(1), beat(2)]);
 
@@ -1356,7 +1234,6 @@ mod tests {
             fired[0]
         );
 
-        // Past the first two seconds, while the usual climb settles.
         let settled: Vec<usize> = fired[1]
             .iter()
             .copied()
@@ -1372,9 +1249,6 @@ mod tests {
         }
     }
 
-    /// A loud master's bass peaks past -12 dB, where the meter and an onset
-    /// see a band pinned at 1. A beat reads past the top, so each kick still
-    /// climbs.
     #[test]
     fn a_beat_hears_kicks_past_the_top_of_the_window() {
         let period = 0.47;
@@ -1399,7 +1273,6 @@ mod tests {
 
     #[test]
     fn a_beat_never_fires_faster_than_its_refractory_time() {
-        // Twelve hits a second.
         let fast = ringing_kicks(720.0, 0.6, 5.0);
         let fired = &fires(&fast, &[beat(1)])[0];
 
@@ -1430,7 +1303,6 @@ mod tests {
         let mut engine = Signals::new();
         let pool = vec![beat(1)];
         for step in 0..600 {
-            // Silence as audio, then as a stopped feed.
             let mags = (step < 300).then(|| reading(0.0));
             engine.step(mags.as_deref(), 48_000, step >= 300, PUMP, &pool);
             assert_eq!(engine.output(1), Some(0.0), "step {step}");
@@ -1439,15 +1311,12 @@ mod tests {
 
     #[test]
     fn quiet_music_under_the_gate_stays_calm() {
-        // The same kick train, played quietly: under the floor, no beats.
         let quiet: Vec<f32> = ringing_kicks(120.0, 0.6, 10.0)
             .iter()
             .map(|r| r * 0.33)
             .collect();
         assert!(fires(&quiet, &[beat(1)])[0].is_empty());
 
-        // Louder, peaking near 0.6: the user's threshold over it keeps it calm,
-        // and with no threshold it beats.
         let middling: Vec<f32> = ringing_kicks(120.0, 0.3, 10.0)
             .iter()
             .map(|r| r * 0.62)
@@ -1489,7 +1358,6 @@ mod tests {
         let fired = fires(&kicks, &[snappy.clone(), ringing.clone()]);
         assert_eq!(fired[0], fired[1], "the same beats either way");
 
-        // Five readings after the first beat, the snappy one has fallen further.
         let mut engine = Signals::new();
         let pool = vec![snappy, ringing];
         for &r in &kicks[..=fired[0][0] + 5] {
@@ -1503,8 +1371,6 @@ mod tests {
         );
     }
 
-    /// A fast display steps the hub between the pump's readings. The averages
-    /// move by the time between readings, so the beats land the same.
     #[test]
     fn steps_between_readings_leave_the_beats_alone() {
         let kicks = ringing_kicks(120.0, 0.85, 6.0);
@@ -1526,7 +1392,6 @@ mod tests {
         assert_eq!(fired, once);
     }
 
-    /// Routes must round-trip byte for byte or saved layouts drift on load.
     #[test]
     fn route_json_round_trips_unchanged() {
         let old = r#"{"enabled":true,"signal":7,"target":"slot3","from":0.25,"to":1.5}"#;
@@ -1564,7 +1429,6 @@ mod tests {
         let eased: Route = serde_json::from_str(r#"{"curve":"ease_in_out"}"#).unwrap();
         assert_eq!(eased.curve, Curve::EaseInOut);
 
-        // A wave or curve that doesn't parse reads as none, and the rest stays.
         let odd: Route =
             serde_json::from_str(r#"{"signal":3,"time":"soon","curve":{"wobble":1}}"#).unwrap();
         assert_eq!(odd.signal, 3);
@@ -1601,7 +1465,6 @@ mod tests {
         assert!(close(sine.at(1.0), 1.0));
         assert!(close(sine.at(0.5), 0.5));
 
-        // A phase shifts the cycle, and a week-old clock keeps its precision.
         let late = Wave { phase: 0.5, ..saw };
         assert!(close(late.at(0.0), 0.5));
         let week = 7.0 * 24.0 * 3600.0;
@@ -1634,7 +1497,6 @@ mod tests {
     fn curves_bend_between_their_ends() {
         let close = |a: f32, b: f32| (a - b).abs() < 1e-5;
 
-        // Linear passes everything, overshoot included, as routes always have.
         assert_eq!(Curve::Linear.bend(1.4), 1.4);
 
         for curve in [
@@ -1680,20 +1542,15 @@ mod tests {
         assert_eq!(named[0].given_name(), Some("Mix swell"));
     }
 
-    /// The loudest FFT bin in `bins`, in dB against a full-scale sine.
     fn peak_db(mags: &[f32], (lo, hi): (usize, usize)) -> f32 {
         let peak = mags[lo..hi].iter().copied().fold(0.0f32, f32::max);
         20.0 * (peak + 1e-9).log10()
     }
 
-    /// The band's bins as the pool read them before it took the centre
-    /// rule: `floor(low / width)` up to `floor(high / width)`.
     fn floor_bins(lo: f32, hi: f32, rate: u32, half: usize) -> (usize, usize) {
         crate::analysis::log_bands(1, lo, hi, rate, half)[0]
     }
 
-    /// Paul Kellet's pink filter over a fixed LCG, so every run hears the
-    /// same noise.
     fn pink(samples: usize) -> Vec<f32> {
         let mut seed = 0x2545_f491_u32;
         let mut b = [0.0f32; 7];
@@ -1714,8 +1571,6 @@ mod tests {
             .collect()
     }
 
-    /// The four cases measured against the floor rule. Run with
-    /// `--nocapture` for the table.
     #[test]
     fn a_band_reads_the_bins_whose_centres_it_holds() {
         use crate::analysis::{Analyzer, band_bins};
@@ -1742,9 +1597,6 @@ mod tests {
                 let old = floor_bins(lo, hi, rate, half);
                 let new = band_bins(lo, hi, rate, half);
 
-                // A tone a quarter hertz under the top edge belongs to the band.
-                // When the nearest bin's centre is over the edge, it reads off
-                // the next one down, up to the Hann window's 6 dB a bin.
                 let edge = sine(hi - 0.25);
                 let (was, now) = (peak_db(&edge, old), peak_db(&edge, new));
                 eprintln!(
@@ -1762,7 +1614,6 @@ mod tests {
                 assert!((was - now).abs() < 0.5, "{lo}-{hi} at {rate}");
             }
 
-            // Pink noise, each band's peak averaged in dB over 200 windows.
             let noise = pink(HUB_FFT * 200);
             let mut sums = vec![(0.0f32, 0.0f32); bands.len()];
             for window in noise.as_chunks::<HUB_FFT>().0 {
@@ -1800,7 +1651,6 @@ mod tests {
             .collect()
     }
 
-    /// Waits out the frame window between reads so each one advances.
     fn play(feed: &AudioFeed, hub: &SignalHub, id: u64, frames: usize) -> Option<f32> {
         let mut value = None;
         for _ in 0..frames {
@@ -1828,7 +1678,6 @@ mod tests {
             "a full-scale tone should read loud, got {heard}"
         );
 
-        // No feed, no step, no slot.
         let bare = SignalHub::unfed(vec![level]);
         assert_eq!(play(&feed, &bare, 1, 3), None);
     }
@@ -1861,7 +1710,6 @@ mod tests {
         );
         assert!(!draining(&hub), "the first track is where it started");
 
-        // A new entry on the feed starts the drain on the next read.
         feed.set_track(Some(1));
         hub.raw_value(1);
         assert!(draining(&hub), "the song change should start the drain");

@@ -1,9 +1,3 @@
-//! The spectrum panel: live frequency bars over the player's PCM tap, the
-//! classic analyzer look: log-spaced bands, snappy attack, eased decay,
-//! peak-hold caps falling under gravity. One FFT per frame while audio
-//! flows, and the panel parks once the bars settle, so an idle app pays
-//! nothing.
-
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -31,13 +25,9 @@ use crate::panel::{
 use crate::panel_settings;
 use crate::settings::ui as settings_ui;
 
-// The count collapses on narrow panels instead of thinning the bars, so
-// a small dock split doesn't smear.
 const MIN_BARS: usize = 16;
 const MAX_BARS: usize = 512;
 
-/// Under the dock's 40px default, so a layout can run the bands as a thin
-/// strip. The width keeps the floor so the band count stays readable.
 const MIN_HEIGHT: gpui::Pixels = gpui::px(16.);
 
 const BAR_W_MIN: f32 = 1.0;
@@ -46,7 +36,6 @@ const BAR_W_MAX: f32 = 12.0;
 const BAR_GAP_MIN: f32 = 0.0;
 const BAR_GAP_MAX: f32 = 8.0;
 
-/// A stroke past half the bar width reads as a filled bar again.
 const OUTLINE_W_MIN: f32 = 1.0;
 const OUTLINE_W_MAX: f32 = 4.0;
 
@@ -57,7 +46,6 @@ const BLOCK_GAP_MAX: f32 = 4.0;
 
 const LINE_W: f32 = 1.5;
 
-/// Roughly the audible range up to a typical Nyquist ceiling.
 const SLIDER_MIN_HZ: f32 = 20.0;
 const SLIDER_MAX_HZ: f32 = 20_000.0;
 
@@ -65,23 +53,17 @@ const MIN_RATIO: f32 = 2.0;
 
 const C0_HZ: f32 = 16.352;
 
-/// A full-scale sine is 0 dB. The top leaves headroom so a busy mix pins
-/// near full height without every band clipping.
 const FLOOR_DB: f32 = -66.0;
 const MAX_DB: f32 = -12.0;
 
-/// Up fast, down slowly, so kicks read as kicks instead of flicker.
 const ATTACK: f32 = 40.0;
 const RELEASE: f32 = 10.0;
 
-/// Bar heights per second squared.
 const HOLD_GRAVITY: f32 = 0.05;
 
 const GRAVITY_MIN: f32 = 0.01;
 const GRAVITY_MAX: f32 = 1.0;
 
-/// The ramp's exponent on the level. Above 1 the mids stay muted and only
-/// the top lights up; below 1 the tip color arrives early.
 pub const CURVE_DEFAULT: f32 = 1.5;
 const CURVE_MIN: f32 = 0.25;
 const CURVE_MAX: f32 = 4.0;
@@ -99,13 +81,9 @@ const DB_MARKS: [f32; 3] = [-20.0, -40.0, -60.0];
 
 const EPSILON: f32 = 0.002;
 
-/// How long the feed may sit still before it reads as stopped rather than
-/// a gap between pump ticks (the tap drains on a ~16ms timer). Dipping
-/// between ticks reads as shimmer on high-refresh displays and a strobe
-/// under load.
+/// The tap drains on a ~16ms timer; dipping between ticks reads as shimmer.
 const SILENT_AFTER: f32 = 0.15;
 
-/// Blocks is the Winamp look, Line the Fruity EQ look.
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SpectrumStyle {
@@ -140,8 +118,6 @@ impl Orientation {
     }
 }
 
-/// The cover ramp uses the art's two extracted colors while song theming
-/// derives, and the plain palette otherwise.
 #[derive(Clone, Copy, Default, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Gradient {
@@ -153,8 +129,6 @@ pub enum Gradient {
 }
 
 impl<'de> Deserialize<'de> for Gradient {
-    /// By hand for layouts where `gradient` was a bool (true was the theme
-    /// ramp). An unknown name reads as flat rather than failing the config.
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,
@@ -178,7 +152,6 @@ impl<'de> Deserialize<'de> for Gradient {
     }
 }
 
-/// One choice rather than two overlays, since both rule the same dividers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Labels {
@@ -189,8 +162,6 @@ pub enum Labels {
 }
 
 impl<'de> Deserialize<'de> for Labels {
-    /// By hand for layouts where `labels` was a bool (true was the octave
-    /// marks). An unknown name reads as off.
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,
@@ -213,8 +184,6 @@ impl<'de> Deserialize<'de> for Labels {
     }
 }
 
-/// Forward puts the lows at the outer edges; reverse meets them at the
-/// middle.
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Symmetry {
@@ -242,7 +211,6 @@ fn style_choices() -> [(SharedString, SpectrumStyle); 3] {
     ]
 }
 
-/// Shared with the VU meter panel.
 pub fn orientation_choices() -> [(SharedString, Orientation); 4] {
     [
         (rox_i18n::t!("valign-bottom"), Orientation::Bottom),
@@ -268,7 +236,6 @@ fn symmetry_choices() -> [(SharedString, Symmetry); 3] {
     ]
 }
 
-/// Shared with the VU meter panel.
 pub fn gradient_choices() -> [(SharedString, Gradient); 4] {
     [
         (rox_i18n::t!("panel-size-off"), Gradient::Off),
@@ -278,7 +245,6 @@ pub fn gradient_choices() -> [(SharedString, Gradient); 4] {
     ]
 }
 
-/// Shared with the VU meter and oscilloscope panels.
 pub fn curve_rows<'a, P: 'static>(
     rows: Rows<'a>,
     scrub: &ScrubState,
@@ -310,22 +276,15 @@ pub struct SpectrumConfig {
     pub chrome: PanelChrome,
     pub style: SpectrumStyle,
     pub orientation: Orientation,
-    /// Forward runs the lows to the outer edges, reverse meets them at the
-    /// middle.
     pub symmetry: Symmetry,
     pub freq_lo: f32,
-    /// Hz. Capping below Nyquist drops the near-silent top octaves.
     pub freq_hi: f32,
     pub bar_width: f32,
-    /// Px; also sets the bar count, so a wider gap fits fewer bars.
     pub bar_gap: f32,
     pub block_height: f32,
     pub block_gap: f32,
-    /// With split zoning on, this covers the bands below `split_hz`.
     pub fft_size: usize,
-    /// Analyze each side of `split_hz` at its own window size.
     pub split: bool,
-    /// Hz, snapped to the nearest bar edge so the log spacing runs unbroken.
     pub split_hz: f32,
     pub fft_size_hi: usize,
     pub gradient: Gradient,
@@ -335,7 +294,6 @@ pub struct SpectrumConfig {
     pub outline: bool,
     pub outline_width: f32,
     pub caps: bool,
-    /// Freeze the bars while paused instead of letting them fall.
     pub freeze: bool,
     pub cap_gravity: f32,
     pub labels: Labels,
@@ -372,8 +330,6 @@ impl Default for SpectrumConfig {
     }
 }
 
-/// The presets every Spectrum panel can take, keyed by their i18n name.
-/// Chrome stays default: a built-in carries no title, theme or shader.
 pub fn builtin_presets() -> Vec<(&'static str, SpectrumConfig)> {
     vec![
         (
@@ -395,7 +351,6 @@ pub fn builtin_presets() -> Vec<(&'static str, SpectrumConfig)> {
             "spectrum-preset-smooth",
             SpectrumConfig {
                 style: SpectrumStyle::Line,
-                // The line takes a point per band, so thin gapless bands draw a finer curve.
                 bar_width: 2.0,
                 bar_gap: 0.0,
                 fft_size: 16384,
@@ -425,7 +380,6 @@ pub fn builtin_presets() -> Vec<(&'static str, SpectrumConfig)> {
                 bar_gap: 1.0,
                 freq_lo: 20.0,
                 freq_hi: 20_000.0,
-                // A long window resolves the bass, a short one keeps the highs quick.
                 fft_size: 16384,
                 split: true,
                 split_hz: 500.0,
@@ -450,8 +404,6 @@ impl SpectrumConfig {
         (lo.min(hi / MIN_RATIO), hi)
     }
 
-    /// The px knobs read back to the typed ceiling rather than the strip's
-    /// top, so a value typed past the top survives a reload.
     fn bar_w(&self) -> f32 {
         self.bar_width
             .clamp(BAR_W_MIN, settings_ui::ceiling(BAR_W_MIN, BAR_W_MAX))
@@ -493,9 +445,7 @@ impl SpectrumConfig {
         self.cap_gravity.clamp(GRAVITY_MIN, GRAVITY_MAX)
     }
 
-    /// Clamp before rounding: `next_power_of_two` overflows past the top
-    /// power of two (a panic in debug, zero in release), and a layout file can
-    /// hold any number.
+    /// Clamp before rounding: `next_power_of_two` overflows past the top power of two.
     fn fft_lo(&self) -> usize {
         self.fft_size
             .clamp(MIN_FFT_SIZE, MAX_FFT_SIZE)
@@ -517,8 +467,6 @@ fn hz_to_frac(hz: f32) -> f32 {
     (hz / SLIDER_MIN_HZ).ln() / (SLIDER_MAX_HZ / SLIDER_MIN_HZ).ln()
 }
 
-/// Unsplit runs one zone over everything, split runs two. The transform
-/// is the feed's, shared with every view at the same size.
 struct Zone {
     size: usize,
     bands: Vec<(usize, usize)>,
@@ -536,8 +484,6 @@ struct Mapping {
 }
 
 impl Mapping {
-    /// The split snaps to the bar edge nearest the split frequency; a split
-    /// outside the range leaves one zone.
     fn zones(&self) -> Vec<Zone> {
         let zone = |bars: usize, size: usize, lo: f32, hi: f32| Zone {
             size,
@@ -569,7 +515,6 @@ struct Bars {
     last_tick: Option<Instant>,
     mapping: Option<Mapping>,
     zones: Vec<Zone>,
-    /// Held between analyses, zeroed once the feed reads as stopped.
     targets: Vec<f32>,
     last_fresh: Option<Instant>,
     levels: Vec<f32>,
@@ -594,7 +539,6 @@ impl Bars {
         }
     }
 
-    /// `axis` is the length the bands lay along, halved when mirrored.
     fn step(&mut self, feed: &AudioFeed, axis: f32, config: &SpectrumConfig, hold: bool) {
         let (freq_lo, freq_hi) = config.range();
         let gravity = config.gravity();
@@ -634,15 +578,11 @@ impl Bars {
             self.hold_vel = vec![0.0; count];
         }
 
-        // Frozen: keep the frame. A remap still re-analyzes below, off the last
-        // window the feed keeps, so a settings edit shows while paused.
         if hold && !fresh && !remap {
             self.alive = false;
             return;
         }
 
-        // Nothing new: hold the targets across the pump-tick gap until the feed
-        // reads as stopped. A remap re-analyzes the buffered window right away.
         if fresh {
             self.last_fresh = Some(now);
         }
@@ -673,7 +613,6 @@ impl Bars {
                 }
                 let target = self.targets[i];
                 if hold {
-                    // Frozen: jump straight to the target, since the next tick parks again.
                     self.levels[i] = target;
                 } else {
                     let rate = if target > self.levels[i] {
@@ -684,8 +623,6 @@ impl Bars {
                     self.levels[i] += (target - self.levels[i]) * (rate * dt).min(1.0);
                 }
 
-                // Caps off: the holds track the bars so they don't keep the panel
-                // animating.
                 if !config.caps || self.levels[i] >= self.holds[i] {
                     self.holds[i] = self.levels[i];
                     self.hold_vel[i] = 0.0;
@@ -709,8 +646,6 @@ impl Bars {
             return;
         }
 
-        // Symmetric panels lay the bands into half the axis and paint each twice,
-        // the second half reflected.
         let orientation = config.orientation;
         let mirror = config.symmetry.mirrored();
         let reversed = config.symmetry.reversed();
@@ -761,15 +696,13 @@ impl Bars {
                 let base = bar_color(config, level);
                 for &a in slots {
                     if config.style == SpectrumStyle::Blocks {
-                        // Each cell colored by its own height, so only a tall stack's top runs
-                        // hot.
                         let lit = (level * cells as f32).round() as usize;
                         for c in 0..lit {
                             let color = bar_color(config, (c as f32 + 0.5) / cells as f32);
                             window
                                 .paint_quad(fill(rect(a, bar_w, c as f32 * cell, block_h), color));
                         }
-                        // A ghosted base cell keeps a silent band's footprint.
+
                         if lit == 0 {
                             window.paint_quad(fill(
                                 rect(a, bar_w, 0.0, block_h),
@@ -805,8 +738,7 @@ impl Bars {
         if !config.caps {
             return;
         }
-        // The highlight, like the playheads, so the caps stay legible over
-        // accent-colored bars.
+
         for (i, &hold) in self.holds.iter().enumerate().take(count) {
             let a0 = i as f32 * step;
             let a0 = if reversed { half - a0 - bar_w } else { a0 };
@@ -826,7 +758,6 @@ impl Bars {
         }
     }
 
-    /// One path is one fill, so the ramp runs base to tip rather than per band.
     #[allow(clippy::too_many_arguments)]
     fn paint_line(
         &self,
@@ -853,7 +784,6 @@ impl Bars {
             point(origin.x + px(x), origin.y + px(y))
         };
 
-        // Pinned to the half's edges, so mirrored halves meet without a seam.
         let mut tips = Vec::with_capacity(count + 2);
         tips.push((0.0, (self.levels[0] * max_d).max(2.0)));
         for (i, &level) in self.levels.iter().enumerate() {
@@ -932,9 +862,6 @@ fn bar_color(config: &SpectrumConfig, t: f32) -> Rgba {
     )
 }
 
-/// `curve` bends the level before the blend, see [`CURVE_DEFAULT`]. The
-/// cover ramp stops short of full highlight so the caps stay legible on a
-/// pinned band.
 pub fn ramp_color(gradient: Gradient, t: f32, custom: (Rgba, Rgba), curve: f32) -> Rgba {
     let t = t.clamp(0.0, 1.0).powf(curve.clamp(CURVE_MIN, CURVE_MAX));
     match gradient {
@@ -961,7 +888,6 @@ fn axis_rule(orientation: Orientation, frac: f32, color: Rgba) -> Div {
     }
 }
 
-/// Under symmetry, two spots: forward outside-in, reverse inside-out.
 fn axis_fracs(symmetry: Symmetry, frac: f32) -> Vec<f32> {
     if !symmetry.mirrored() {
         return vec![frac];
@@ -994,13 +920,11 @@ fn scale_marks(config: &SpectrumConfig) -> Vec<(f32, String)> {
     }
 }
 
-/// Symmetric panels label only the first half: the reflected one reads
-/// backwards.
 fn labels_overlay(config: &SpectrumConfig) -> Div {
     let mut overlay = div().absolute().inset_0();
     for (frac, label) in scale_marks(config) {
         let fracs = axis_fracs(config.symmetry, frac);
-        // A label at the far end would clip; keep only its divider.
+
         let labeled = fracs.len() > 1 || frac <= 0.97;
         overlay = overlay.child(axis_mark(
             config.orientation,
@@ -1043,13 +967,8 @@ fn axis_mark(orientation: Orientation, frac: f32, label: Option<String>) -> Div 
     }
 }
 
-/// Under this the two numbers would overlap, so only the low bound (with
-/// the name) prints.
 const BAND_LABEL_GAP: f32 = 0.08;
 
-/// Both labels hang inside the band and use the edge the scale's numbers
-/// leave alone. `strong` brightens the band whose bound is being dragged.
-/// A bound outside the analyzed range draws nothing.
 pub fn band_overlay(
     config: &SpectrumConfig,
     lo: f32,
@@ -1062,7 +981,7 @@ pub fn band_overlay(
     let color = palette::alpha(palette::highlight(), if strong { 0xe6 } else { 0x8c });
     let frac = |hz: f32| (hz / freq_lo).ln() / span;
     let (frac_lo, frac_hi) = (frac(lo), frac(hi));
-    // In the slider's wording, so the mark and its row read the same.
+
     let low = match &label {
         Some(name) => format!("{name}, {}", fmt_hz(lo)),
         None => fmt_hz(lo),
@@ -1080,7 +999,7 @@ pub fn band_overlay(
         if !(0.0..=1.0).contains(&frac) {
             continue;
         }
-        // Text only on the first of a mirrored pair.
+
         for (i, frac) in axis_fracs(config.symmetry, frac).into_iter().enumerate() {
             overlay = overlay.child(match text.clone().filter(|_| i == 0) {
                 Some(text) => band_mark(config.orientation, frac, &text, color, far),
@@ -1091,8 +1010,6 @@ pub fn band_overlay(
     overlay
 }
 
-/// `far` anchors from the other end of the axis, hanging the text on the
-/// other side of the line so the pair brackets the band.
 fn band_mark(orientation: Orientation, frac: f32, text: &str, color: Rgba, far: bool) -> Div {
     let label = div()
         .text_xs()
@@ -1110,9 +1027,7 @@ fn band_mark(orientation: Orientation, frac: f32, text: &str, color: Rgba, far: 
         } else {
             rule.top_0().bottom_0().left(relative(frac)).border_l_1()
         };
-        // Along the top edge, since the scale's numbers run along the base.
-        // The far bound hangs a line lower: the low one carries the name,
-        // which in a narrow window or a long language runs past it.
+
         rule.flex().flex_col().justify_start().child(if far {
             label.pr(px(3.)).pt(px(2.)).mt(rems(1.))
         } else {
@@ -1147,12 +1062,10 @@ pub struct SpectrumPanel {
     curve_scrub: ScrubState,
     split_scrub: ScrubState,
     value_edit: panel::ValueEdit,
-    /// Built on the first settings render: the picker state needs a window.
     ramp_pickers: Option<[Entity<ColorPickerState>; 2]>,
     _ramp_changes: Vec<Subscription>,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
-    /// Wakes an idle window when a session starts.
     _player_changed: Subscription,
 }
 
@@ -1185,8 +1098,6 @@ impl SpectrumPanel {
     }
 
     fn set_freq_lo(&mut self, fraction: f32, cx: &mut Context<Self>) {
-        // Stops a min-span short of the high bound so the range never inverts,
-        // floored at the slider minimum for a hand-edited tiny high bound.
         let hi = self.config.freq_hi.clamp(SLIDER_MIN_HZ, SLIDER_MAX_HZ);
         let ceil = (hi / MIN_RATIO).max(SLIDER_MIN_HZ);
         self.config.freq_lo = frac_to_hz(fraction).clamp(SLIDER_MIN_HZ, ceil);
@@ -1236,7 +1147,6 @@ impl SpectrumPanel {
         cx.notify();
     }
 
-    /// The readout switches to kHz, but the input is always plain Hz.
     fn freq_slider(
         &self,
         scrub: &ScrubState,
@@ -1561,8 +1471,6 @@ impl PanelSettings for SpectrumPanel {
                             )
                         },
                     )
-                    // The line fills its area in one two-stop sweep, so it has no
-                    // per-level color to bend.
                     .when(
                         gradient != Gradient::Off && style != SpectrumStyle::Line,
                         |rows| {
@@ -1777,8 +1685,6 @@ impl Render for SpectrumPanel {
 
 impl SpectrumPanel {
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        // The observe re-renders on every pump tick while audio moves. Frame
-        // polling only runs the fall after audio stops, then the panel parks.
         let player = self.state.player.read(cx);
         let session = player.now_playing().is_some();
         let playing = player.is_playing();
@@ -1811,7 +1717,7 @@ impl SpectrumPanel {
         if self.config.labels != Labels::Off {
             root = root.child(labels_overlay(&self.config));
         }
-        // While the split slider drags, mark where the zones meet.
+
         if self.config.split && self.split_scrub.is_dragging() {
             let split = self.config.split_hz.clamp(SLIDER_MIN_HZ, SLIDER_MAX_HZ);
             let frac = (split / freq_lo).ln() / (freq_hi / freq_lo).ln();
@@ -1849,7 +1755,6 @@ mod tests {
             assert_eq!(at(1.0, curve), ramp.1, "tip at {curve}");
         }
 
-        // A typed zero would light every band at the tip.
         assert_eq!(at(0.5, 0.0), at(0.5, CURVE_MIN), "clamped");
     }
 
@@ -1893,7 +1798,6 @@ mod tests {
 
     #[test]
     fn a_hand_edited_fft_size_lands_in_range_instead_of_overflowing() {
-        // Rounding before the clamp would run off the top of the type.
         let junk = SpectrumConfig {
             fft_size: usize::MAX,
             fft_size_hi: usize::MAX,
@@ -1933,7 +1837,7 @@ mod tests {
             .into_iter()
             .map(|(_, text)| text)
             .collect();
-        // C0 is under the default floor and C10 over the ceiling.
+
         assert_eq!(
             labels,
             vec!["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9"]

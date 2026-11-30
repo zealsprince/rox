@@ -1,13 +1,3 @@
-//! The parts of a canvas panel (ADR 33) below the panel itself: the live
-//! bodies kept beside a canvas's saved items, the nesting cap, and the grid,
-//! image, shader, text, texture and render target items. [`crate::panels::canvas`] owns them
-//! and draws the result.
-//!
-//! The saved items stay the source of truth. A body holds only what can't be
-//! saved, a grid's live dock area or a text item's parsed line, so an item
-//! with no body here (a kind this build doesn't know, or one that didn't
-//! build) is kept exactly as it was read and written back the same.
-
 pub(crate) mod align;
 pub(crate) mod cost;
 pub(crate) mod edit;
@@ -35,7 +25,6 @@ use std::collections::HashMap;
 use rox_canvas::{Camera, CanvasItem, Content, MAX_CANVAS_DEPTH, MAX_DEPTH, Viewport};
 use serde_json::Value;
 
-/// What one saved item holds live, at the same index as the item.
 pub(crate) enum Body<G> {
     Grid(G),
     Group(Vec<Body<G>>),
@@ -43,22 +32,16 @@ pub(crate) enum Body<G> {
     Shader,
     Target,
     Text(text::Line),
-    /// Built into nothing: a kind with no body yet, a grid whose dump
-    /// didn't restore, or a container past the nesting cap.
     Unknown,
 }
 
-/// What every item in one frame is projected with.
 pub(crate) struct Placing {
     pub camera: Camera,
     pub viewport: Viewport,
-    /// Panel-relative, and only while the camera has parallax.
     pub pointer: Option<[f32; 2]>,
     pub design: bool,
 }
 
-/// How deep something sits: `level` counts the canvases and groups around
-/// it, and `canvases` only the canvases.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Depth {
     pub level: usize,
@@ -82,13 +65,9 @@ impl Depth {
 }
 
 thread_local! {
-    /// The depth of the grid whose dock is restoring right now, if any.
     static RESTORING: Cell<Option<Depth>> = const { Cell::new(None) };
 }
 
-/// Held around a grid's restore, so a canvas the registry builds inside it
-/// knows how deep it sits. Restores the outer value on drop, a panic
-/// included.
 pub(crate) struct Nesting(Option<Depth>);
 
 impl Nesting {
@@ -103,16 +82,11 @@ impl Drop for Nesting {
     }
 }
 
-/// The depth a canvas built now starts at: none on its own, one canvas past
-/// the grid restoring it.
 pub(crate) fn depth_here() -> Depth {
     RESTORING.get().map_or(Depth::default(), Depth::in_canvas)
 }
 
-/// Every item's body. `depth` is how deep these items sit, and nothing past
-/// [`MAX_DEPTH`] levels or [`MAX_CANVAS_DEPTH`] canvases is built, so a
-/// hand-edited layout can't nest without end. `grid` builds one grid at the
-/// depth its item sits at; None keeps the item as saved.
+/// Capped by [`MAX_DEPTH`] and [`MAX_CANVAS_DEPTH`] so a hand-edited layout can't nest forever.
 pub(crate) fn build_bodies<G>(
     items: &[CanvasItem],
     depth: Depth,
@@ -122,8 +96,6 @@ pub(crate) fn build_bodies<G>(
         .iter()
         .map(|item| match &item.content {
             Content::Grid { dock } => {
-                // Only a canvas inside the grid opens a level, so a grid of
-                // plain panels still builds at the cap.
                 let past = depth.level >= MAX_DEPTH || depth.canvases >= MAX_CANVAS_DEPTH;
                 if past && holds_canvas(dock) {
                     log::warn!(
@@ -161,8 +133,6 @@ pub(crate) fn build_bodies<G>(
         .collect()
 }
 
-/// Whether a dock dump holds a canvas panel anywhere, a composite's slots
-/// included.
 pub(crate) fn holds_canvas(dump: &Value) -> bool {
     match dump {
         Value::Object(map) => {
@@ -174,8 +144,6 @@ pub(crate) fn holds_canvas(dump: &Value) -> bool {
     }
 }
 
-/// Write each live grid's dump over its saved one. An item with no live
-/// grid keeps what it was saved with.
 pub(crate) fn fold_dumps<G>(
     items: &mut [CanvasItem],
     bodies: &[Body<G>],
@@ -194,7 +162,6 @@ pub(crate) fn fold_dumps<G>(
     }
 }
 
-/// Every live grid with its item, groups descended, in item order.
 pub(crate) fn each_grid<'a, G>(
     items: &'a [CanvasItem],
     bodies: &'a [Body<G>],
@@ -209,8 +176,6 @@ pub(crate) fn each_grid<'a, G>(
     }
 }
 
-/// Pull the live grids out by item id, so a rebuild after an edit keeps
-/// them. The first of two items sharing an id keeps the grid.
 pub(crate) fn take_grids<G>(
     items: &[CanvasItem],
     bodies: Vec<Body<G>>,
@@ -227,7 +192,6 @@ pub(crate) fn take_grids<G>(
     }
 }
 
-/// The screen-aligned box around four corners, as its top-left and size.
 pub(crate) fn bbox(corners: &[[f32; 2]; 4]) -> ([f32; 2], [f32; 2]) {
     let (mut min, mut max) = (corners[0], corners[0]);
 
@@ -239,7 +203,6 @@ pub(crate) fn bbox(corners: &[[f32; 2]; 4]) -> ([f32; 2], [f32; 2]) {
     (min, [max[0] - min[0], max[1] - min[1]])
 }
 
-/// Whether any of the box around `corners` falls inside the viewport.
 pub(crate) fn on_stage(corners: &[[f32; 2]; 4], viewport: Viewport) -> bool {
     let (origin, extent) = bbox(corners);
 
@@ -278,7 +241,6 @@ mod tests {
         })
     }
 
-    /// Wraps `inner` in `levels` groups.
     fn grouped(levels: usize, inner: Value) -> Value {
         (0..levels).fold(inner, |inner, ix| {
             json!({ "id": format!("g{ix}"), "content": { "kind": "group", "items": [inner] } })
@@ -383,7 +345,6 @@ mod tests {
 
     #[test]
     fn groups_nest_past_the_canvas_cap() {
-        // A look's deck, card, buttons, a transport row and its play button.
         let leaf = json!({ "id": "leaf", "content": { "kind": "image", "asset": "a" } });
         let state = canvas(json!([grouped(MAX_CANVAS_DEPTH + 1, leaf)]));
         let bodies = build_bodies(&state.items, Depth::default(), &mut |_, _, _| Some(()));

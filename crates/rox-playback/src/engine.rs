@@ -1,22 +1,5 @@
-//! The decode thread: Symphonia decode, gapless track boundary, seek, and the
-//! producer side of the sample ring. Allowed to allocate, lock, and block; the
-//! RT line is the ring in output.rs.
-//!
-//! Gapless (ADR 3): one long-lived stream, with the decoder swapped at EOF so
-//! the next track's first frame follows the last. Symphonia 0.6 applies
-//! encoder delay and padding as packet trims ([`count_frames`] checks it),
-//! except Opus's pre-skip, which [`crate::opus`] drops itself.
-//!
-//! Pause is the same for files and stations: the callback stops consuming and
-//! the decode loop parks on a full ring. A station stays connected, taping
-//! into [`crate::tape`], so Play resumes where it stopped and
-//! [`Cmd::SeekLive`] moves the cursor through the tape by rebuilding the
-//! decoder over it. A seek never crosses a reconnect gap.
-//!
-//! A station still hangs up in two cases: a paused restore at launch never
-//! dials ([`Engine::open_start`]), and a pause past
-//! [`LIVE_IDLE_HANGUP_SECS`] lets the socket go. `hung_up` holding a value
-//! with no open source is the whole state between `hang_up` and `rejoin`.
+//! Allowed to allocate, lock and block; the RT line is the ring in output.rs. Symphonia 0.6 applies
+//! encoder delay and padding as packet trims ([`count_frames`] checks it), except Opus's pre-skip.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -55,67 +38,35 @@ use crate::tape::Tape;
 pub enum Cmd {
     TogglePause,
     Seek(f64),
-    /// Play a live stream this many seconds behind its live edge, zero being
-    /// live, by rebuilding the decoder over the tape: a flush and nothing over
-    /// the wire. Held to the tape and the live side of any gap. Ignored for
-    /// anything but the audible live entry.
     SeekLive(f64),
-    /// Play this many seconds through the pause, for a step taken while paused.
-    /// Sent right after the Seek, so the blip starts on the refill's first sample.
     Audition(f64),
     Next,
     Prev,
     Volume(f32),
     SetLoop(LoopMode),
     SetShuffle(bool),
-    /// Shuffle the upcoming portion by album group (ADR 17): groups in random
-    /// order, each in pool order, with the rest of the audible entry's own
-    /// group first. `SetShuffle(false)` undoes it like any other shuffle.
     ShuffleGroups,
-    /// Reorder the upcoming portion into this entry order, for Similar shuffle.
-    /// Unknown ids are ignored; unnamed entries keep their order behind the
-    /// named ones.
     OrderTail(Vec<u64>),
-    /// Stop-after-current. The ring drains so the last samples play, then the
-    /// session pauses with the next track cued. Sticky until cleared.
     SetStopAfter(bool),
-    /// Loop a section of the audible track (track-relative seconds), or clear it.
-    /// Setting one costs a seek's flush; every wrap after is a gapless splice.
     SetAbLoop(Option<(f64, f64)>),
-    /// Splice tracks in after entry `after`, or at the end. `explicit` marks them
-    /// user-queued rather than context.
     Insert {
         after: Option<u64>,
-        /// The engine never looks inside one; it hands it to [`Source::open`].
         locators: Vec<Locator>,
-        /// Parallel to `locators` (ADR 17); the engine only compares them. Short pads
-        /// with None.
         groups: Vec<Option<u64>>,
-        /// Parallel the same way. Short pads with untagged.
         gains: Vec<gain::ReplayGain>,
-        /// Parallel the same way. A cue track is a span of one image file; None plays
-        /// the whole file.
         spans: Vec<Option<Span>>,
         explicit: bool,
-        /// Jump to the first of the batch and play it now.
         and_play: bool,
-        /// With `and_play`, open the first track this far in. A separate Seek would
-        /// either cancel the jump (one flush per drain) or play the head first.
+        /// A separate Seek would either cancel the jump (one flush per drain) or play the head first.
         start_secs: Option<f64>,
-        /// An undo or redo putting entries back. It never wakes a played-out
-        /// queue, which a plain insert does, so the transport stays ended.
         restore: bool,
     },
-    /// Removing the playing entry is ignored.
     Remove {
         id: u64,
     },
-    /// One sweep and one publish, so a big clear is O(n). The playing entry is
-    /// kept even if named.
     RemoveMany {
         ids: Vec<u64>,
     },
-    /// To just after `after`, or the front.
     Move {
         id: u64,
         after: Option<u64>,
@@ -123,50 +74,29 @@ pub enum Cmd {
     Jump {
         id: u64,
     },
-    /// Append a chain node (ADR 19). Only structural edits come this way; knobs
-    /// are atomics. Reset to the live rate on arrival.
     ChainPush(Box<dyn Node>),
-    /// Crossfade length in seconds (zero disables) and whether same-album
-    /// boundaries fade.
     SetCrossfade {
         secs: f32,
-        /// Fade album-contiguous boundaries too. Off by default: an album that runs
-        /// track into track was mastered that way.
         albums: bool,
     },
-    /// Seconds of live stream to keep. Re-caps the station on air and applies to
-    /// later ones. Floored at [`LIVE_BUFFER_MIN_SECS`] like the start.
     SetLiveBuffer(u32),
-    /// How tagged loudness is levelled (ADR 19). Applied to every source in hand,
-    /// so a switch is heard on the playing track.
     SetGainRule(gain::GainRule),
-    /// A fresh sample ring after a device fault, at the same rate. Everything
-    /// upstream (decoder, socket, tape, idle clock) carries on. A different rate
-    /// can't come this way: the player rebuilds the session instead.
     SwapOutput(Producer<f32>),
     Quit,
 }
 
-/// Past this the overlap reads as both playing at once. The UI slider stops here.
 pub const CROSSFADE_MAX_SECS: f32 = 12.0;
 
-/// Pause length before a station's connection is let go: past half an hour
-/// the tape has rolled over and the resume is a rejoin anyway.
 pub const LIVE_IDLE_HANGUP_SECS: u64 = 1800;
 
-/// Refresh interval for the song marks' sliding distances: the pump's clock,
-/// so they don't step behind a smooth playhead.
 const MARKS_REFRESH: StdDuration = StdDuration::from_millis(16);
-/// Longest nap while nothing moves: paused, hung up, or played out. The idle
-/// hangup clock and a paused station's shift readout still tick at this rate.
+
 const IDLE_NAP: StdDuration = StdDuration::from_millis(250);
-/// Shortest nap while audio moves, so a ring a hair short never spins.
+
 const MIN_NAP: StdDuration = StdDuration::from_millis(1);
 
-/// Floor for sessions that never passed a length, like tests.
 const LIVE_BUFFER_MIN_SECS: u32 = 30;
 
-/// See [`Source::inside_track`].
 const SEEK_END_MARGIN_SECS: f64 = 0.1;
 
 /// Decode thread only.
@@ -175,74 +105,48 @@ pub enum LoopMode {
     #[default]
     Off,
     All,
-    /// Repeat the current track at EOF. Skips still move.
     One,
 }
 
 struct Source {
     format: Box<dyn FormatReader>,
     decoder: Box<dyn AudioDecoder>,
-    /// Path or URL for the panic guard's log line, formatted once.
     origin: String,
-    /// Kept so a station rebuilt over its tape keeps its name.
     name: String,
-    /// A read or decode panicked: reader and decoder are never touched again,
-    /// and the source reports end of stream.
     poisoned: bool,
     track_id: u32,
     time_base: Option<TimeBase>,
     device_rate: u32,
     resampler: Resampler,
-    /// Reused across packets.
     scratch: Vec<f32>,
-    /// Kept to recompute the gain when the rule changes.
     rg: gain::ReplayGain,
-    /// Per source (ADR 19), because a fade has two tracks live.
     gain: f32,
-    /// Track position in device-rate frames, reset to the landing on a seek. The
-    /// fade window counts off it.
     pos_frames: u64,
-    /// Device-rate length, the span's for a spanned source. None never opens a
-    /// fade window.
     total_frames: Option<u64>,
-    /// None plays the whole file.
     span: Option<SpanFrames>,
-    /// File-clock position, for cutting a span's end before resampling.
     src_frame: u64,
-    /// For the last open-latency line: when audio first exists. Streams only.
     opened_at: Option<Instant>,
-    /// The station's tape, the only handle back down once symphonia owns the reader.
     tape: Option<Arc<Tape>>,
-    /// A live plugin stream's container, for rebuilding its decoder over the
-    /// tape. A station's comes off its locator and headers instead.
     live_ext: String,
 }
 
-/// A span on the file's frame clock, where the boundary has to be honored.
 /// Integer math, so consecutive spans share a frame and splice exactly.
 #[derive(Clone, Copy)]
 struct SpanFrames {
     start: u64,
-    /// None runs to the file's end.
     end: Option<u64>,
 }
 
-/// Truncating, so every caller gets the same frame for a shared boundary.
 fn ms_frames(ms: u32, rate: u32) -> u64 {
     (ms as u64 * rate as u64) / 1000
 }
 
-/// A stable id and an index into the append-only pool, which stays valid
-/// however the order changes.
 struct OrderEntry {
     id: u64,
     idx: usize,
-    /// Play Next / Add to Queue. The queue widgets list only these.
     explicit: bool,
 }
 
-/// Ends on the source's device-rate clock, pinned to the pool index so a
-/// stale loop can't grab another track.
 #[derive(Clone, Copy)]
 struct AbLoop {
     track: usize,
@@ -250,99 +154,63 @@ struct AbLoop {
     b: u64,
 }
 
-/// Tighter than this the wrap lands inside the packet it just decoded. Public
-/// so the player refuses the same set before the round trip.
 pub const AB_MIN_SECS: f64 = 0.25;
 
 pub struct Engine {
-    /// Append-only: nothing is ever removed, so `Segment.track` stays valid.
     queue: Vec<Locator>,
-    /// Parallel to `queue` (ADR 17), supplied by the library, only compared here.
     groups: Vec<Option<u64>>,
     gains: Vec<gain::ReplayGain>,
-    /// Parallel the same way; None is the whole file.
     spans: Vec<Option<Span>>,
     idx: usize,
-    /// The play order: `order[pos]` is the decoding entry. Edited in place.
     order: Vec<OrderEntry>,
-    /// Kept in sync with `idx` on every open.
     pos: usize,
-    /// Where the first open goes, for starting partway into a context.
     start: usize,
     next_id: u64,
     shared: Arc<Shared>,
     producer: Producer<f32>,
     device_rate: u32,
     rx: Receiver<Cmd>,
-    /// A command that ended a nap, held for the next drain.
     woken: Option<Cmd>,
     loop_mode: LoopMode,
-    /// Sticky until cleared.
     stop_after: bool,
-    /// Set when an armed stop skipped the EOF open; consumed once the ring drains.
     stop_pending: bool,
-    /// A skip clears it.
     ab: Option<AbLoop>,
-    /// On the frames_consumed clock; resynced after each flush.
     pushed_playable: u64,
     pending: Vec<f32>,
     pending_pos: usize,
-    /// Runs just before the ring (ADR 19). Empty is the bypass rule.
     chain: Chain,
-    /// Off by default: unity everywhere.
     rule: gain::GainRule,
-    /// Zero is off: every boundary is the gapless splice.
     fade_secs: f32,
     fade_albums: bool,
-    /// The outgoing track, mixed under the open source until the window closes.
     fade: Option<Fade>,
-    /// Set once per track so a next file that won't open isn't retried every chunk.
     fade_armed: bool,
-    /// Set while a pause has hung up on a station: the elapsed clock at hang-up,
-    /// in device-rate frames. `Some` with no open source is the whole hung-up
-    /// state; the entry to rejoin comes off the output clock, so queue edits
-    /// during the pause just work.
     hung_up: Option<u64>,
-    /// The pool entry the last skip or jump opened, until another track is
-    /// adopted. A seek means this track: it isn't audible until its audio
-    /// reaches the speakers, and seeking what is would reopen the one left.
+    /// A seek means this track: it isn't audible until its audio reaches the speakers, and seeking
+    /// what is would reopen the one left.
     navigated: Option<usize>,
     live_buffer_secs: u32,
-    /// None refuses every plugin entry.
     opener: Option<Opener>,
-    /// See [`Engine::publish_marks`].
     marks_rev: u64,
     marks_at: Instant,
-    /// When a station's pause started, for the idle cap.
     paused_since: Option<Instant>,
 }
 
-/// A crossfade in flight (ADR 19): the old source, decoded alongside the new
-/// one and mixed under it, so the ring keeps one producer.
 struct Fade {
     src: Source,
-    /// Decoded ahead: the two sources' packet boundaries never line up.
     buf: Vec<f32>,
     read: usize,
-    /// Exactly the incoming chunk's worth, reused.
     take: Vec<f32>,
     done: u64,
     len: u64,
-    /// Past this the mix reads silence.
     ended: bool,
 }
 
-/// A skipped-from track wound back, held across the flush until it's installed.
 struct Wound {
     src: Source,
-    /// The output frame the wind-back aimed at.
     at: u64,
-    /// How far short of that the seek landed, in frames; negative if it overshot.
     short: i64,
 }
 
-/// The playing context for a new engine. The parallel vecs pad out with
-/// false, None, untagged, and None.
 #[derive(Default)]
 pub struct StartQueue {
     pub locators: Vec<Locator>,
@@ -350,12 +218,8 @@ pub struct StartQueue {
     pub explicit: Vec<bool>,
     pub groups: Vec<Option<u64>>,
     pub gains: Vec<gain::ReplayGain>,
-    /// None plays the whole file.
     pub spans: Vec<Option<Span>>,
-    /// Floored at [`LIVE_BUFFER_MIN_SECS`]. In the start rather than a command
-    /// because the first open happens before the channel is read.
     pub live_buffer_secs: u32,
-    /// Opens plugin locators. In the start for the live buffer's reason.
     pub opener: Option<Opener>,
 }
 
@@ -377,8 +241,7 @@ impl Engine {
             live_buffer_secs,
             opener,
         } = queue;
-        // A fresh context passes an empty `explicit`; a launch restore passes the
-        // saved flags. Short vecs pad.
+
         let order = (0..queue.len())
             .map(|idx| OrderEntry {
                 id: idx as u64,
@@ -430,58 +293,49 @@ impl Engine {
         }
     }
 
-    /// Every transport command calls this, so a blip never outlives its position.
     fn cancel_audition(&self) {
         self.shared.audition_left.store(0, Ordering::Relaxed);
     }
 
     pub fn run(mut self) {
-        // The chain learns the rate before any sample; it resets on flushes, never
-        // at the gapless boundary.
+        // The chain learns the rate before any sample; it resets on flushes, never at the gapless boundary.
         self.chain.reset(self.device_rate);
         self.publish_queue();
         let mut source = self.open_start();
 
         loop {
-            // Clear before the drain, not after: the sender stores before it sends, so a
-            // clear after could swallow a flag whose command is still queued.
+            // Clear before the drain, not after: the sender stores before it sends, so a clear after could
+            // swallow a flag whose command is still queued.
             self.shared.interrupt.store(false, Ordering::Relaxed);
 
-            // Commands first so pause and seek respond even with the ring full.
             let mut flush_to: Option<FlushAction> = None;
-            // Running target, so two Nexts in one drain advance twice. Held as an
-            // entry id: a queue edit later in the same drain shifts positions.
+            // Running target, so two Nexts in one drain advance twice. Held as an entry id: a queue edit later
+            // in the same drain shifts positions.
             let mut nav: Option<u64> = None;
-            // For the transport's fade sweep direction.
+
             let mut nav_back = false;
-            // Only an Insert that plays now sets this.
+
             let mut nav_at: Option<f64> = None;
-            // A queue edit displaced the pre-decoded next track. Reopened after the
-            // drain; the audible track is fully in the ring, so no flush.
+
             let mut reopen_runahead = false;
-            // Paid after the flush lands. See the store.
+
             let mut resume = false;
             while let Some(cmd) = self.next_cmd() {
                 match cmd {
                     Cmd::TogglePause => {
-                        // At the ended state the button means play again, through the nav path.
                         self.cancel_audition();
                         if source.is_none() && self.shared.ended.load(Ordering::Relaxed) {
                             self.shared.playing.store(true, Ordering::Relaxed);
                             nav = self.id_at(self.audible_pos());
                             flush_to = None;
                         } else if source.is_none() && self.hung_up.is_some() {
-                            // The rejoin sets playing itself.
                             source = self.rejoin();
                         } else {
-                            // Same for files and stations: a station keeps taping through the pause, so
-                            // the ring and pending hold exactly what the resume should play.
                             let now = self.shared.playing.load(Ordering::Relaxed);
                             self.shared.playing.store(!now, Ordering::Relaxed);
                         }
                     }
                     Cmd::Audition(secs) => {
-                        // Only while paused with something open.
                         if source.is_some() && !self.shared.playing.load(Ordering::Relaxed) {
                             let frames = (secs.max(0.0) * self.device_rate as f64).round() as u64;
                             self.shared
@@ -496,12 +350,9 @@ impl Engine {
                             .store(v.to_bits(), Ordering::Relaxed);
                     }
                     Cmd::Seek(secs) => {
-                        // A blip belongs to the position this seek leaves; a following Audition re-arms it.
                         self.cancel_audition();
-                        // Dropped for a station: its tape isn't seekable, and symphonia would scan
-                        // forward past the live edge. `SeekLive` is a station's seek. Dropped here,
-                        // not at the flush, since an empty flush still cuts the ring and ends the
-                        // hung-up state.
+                        // Dropped for a station: symphonia would scan forward past the live edge. Dropped here, not at the
+                        // flush, since an empty flush still cuts the ring and ends the hung-up state.
                         flush_to = (!self.live_at(self.audible_pos()))
                             .then_some(FlushAction::Seek(secs.max(0.0)));
                         nav = None;
@@ -515,8 +366,7 @@ impl Engine {
                     }
                     Cmd::Next => {
                         self.cancel_audition();
-                        // Off the audible track, not the decode cursor, which may already be a track
-                        // ahead: Next would skip two.
+                        // Off the audible track, not the decode cursor, which may already be a track ahead: Next would skip two.
                         let from = self.nav_from(nav);
                         if from + 1 < self.order.len() {
                             nav = self.id_at(from + 1);
@@ -542,7 +392,7 @@ impl Engine {
                     }
                     Cmd::SetLoop(mode) => {
                         self.loop_mode = mode;
-                        // From the ended state a wrapping mode reopens through the nav path.
+
                         if source.is_none() {
                             nav = match mode {
                                 LoopMode::One => self.id_at(self.pos),
@@ -556,16 +406,11 @@ impl Engine {
                     Cmd::OrderTail(ids) => reopen_runahead |= self.order_tail(&ids),
                     Cmd::SetStopAfter(on) => self.stop_after = on,
                     Cmd::SetAbLoop(marks) => {
-                        // Setting a loop must be heard now, and the ring holds up to half a second
-                        // past B, so it pays one seek: straight to `seek_to`, since
-                        // `FlushAction::Seek` is keyed on seconds.
                         self.ab = None;
                         match marks {
                             Some((a, b)) if b - a >= AB_MIN_SECS => {
                                 source = self.seek_to(source.take(), a.max(0.0));
-                                // A is where the seek actually landed (a packet early for an unindexed CBR
-                                // MP3). A failed seek leaves the decoder past B: no section beats one whose
-                                // ends are the wrong way round.
+
                                 let rate = self.device_rate as f64;
                                 let b = (b * rate).round() as u64;
                                 let floor = (AB_MIN_SECS * rate) as u64;
@@ -595,24 +440,19 @@ impl Engine {
                         restore,
                     } => {
                         let at = self.insert(after, locators, groups, gains, spans, explicit);
-                        // From the ended state, the first new entry opens through the nav path.
-                        // Play now jumps the same way; Play Next and Add to Queue don't. A
-                        // restore leaves a played-out queue ended, but a tail still draining
-                        // hasn't played out, so it runs on into what came back. A hung-up
-                        // station has no source either, but it's a paused track, not an end.
+
                         let ended = source.is_none() && self.hung_up.is_none();
                         let played_out = ended && self.ring_drained();
                         if and_play || (ended && !(restore && played_out)) {
                             nav = at.and_then(|p| self.id_at(p));
                             nav_at = start_secs.filter(|_| and_play);
                         }
-                        // Play now means play, even from a pause. Owed, and paid below.
+
                         resume |= and_play;
                     }
                     Cmd::Remove { id } => reopen_runahead |= self.remove(id),
                     Cmd::RemoveMany { ids } => reopen_runahead |= self.remove_many(&ids),
                     Cmd::Move { id, after } => self.move_entry(id, after),
-                    // Through the nav path, like a Next.
                     Cmd::Jump { id } => {
                         self.cancel_audition();
                         if self.find(id).is_some() {
@@ -629,14 +469,14 @@ impl Engine {
                     Cmd::SetLiveBuffer(secs) => {
                         let secs = secs.max(LIVE_BUFFER_MIN_SECS);
                         self.live_buffer_secs = secs;
-                        // Re-cap the station on air directly; its tape was sized at connect.
+
                         if let Some(tape) = source.as_ref().and_then(|src| src.tape.as_ref()) {
                             tape.set_cap_secs(secs);
                         }
                     }
                     Cmd::SetGainRule(rule) => {
                         self.rule = rule;
-                        // Relevel both sources in hand, each by its own tags.
+
                         if let Some(src) = source.as_mut() {
                             src.relevel(&rule);
                         }
@@ -658,19 +498,14 @@ impl Engine {
                 });
             }
 
-            // A flush is the audible hole, so everything possible happens before the
-            // cut and only arithmetic after.
+            // A flush is the audible hole, so everything possible happens before the cut and only arithmetic after.
             let flushed = flush_to.is_some();
             if let Some(action) = flush_to {
-                // Opening any track ends the hung-up state. A timeshift seek doesn't: it
-                // only moves inside an open station.
                 if !matches!(action, FlushAction::SeekLive(_)) {
                     self.hung_up = None;
                 }
                 match action {
                     FlushAction::Track { pos, back, at } => {
-                        // Any move through the queue ends the loop. The natural advance never gets
-                        // here while looping: the wrap takes EOF first.
                         self.clear_ab();
                         source = self.skip_to(source.take(), pos, back, at);
                     }
@@ -683,9 +518,8 @@ impl Engine {
                 }
             }
 
-            // Pay the owed resume after the flush, not at the command: on a station the
-            // open is a network round trip, and resuming early would play the paused
-            // ring's leftovers out of nowhere first.
+            // Pay the owed resume after the flush: on a station the open is a network round trip, and resuming
+            // early would play the paused ring's leftovers out of nowhere first.
             if resume {
                 self.shared.playing.store(true, Ordering::Relaxed);
             }
@@ -694,11 +528,7 @@ impl Engine {
                 continue;
             }
 
-            // The pre-decoded next track was removed or reordered away. Drop its source
-            // and pending samples and reopen what's next now; the audible track is in
-            // the ring, so no flush. Any of the stale track already in the ring still
-            // plays: cutting the audible track mid-note would be worse. Automatic
-            // reorders avoid this by never asking once the runahead has fed the ring.
+            // Stale runahead already in the ring still plays: cutting the audible track mid-note would be worse.
             // Never while hung up, which would reconnect under a pause.
             if reopen_runahead && self.hung_up.is_none() {
                 let next = self.audible_pos() + 1;
@@ -714,18 +544,13 @@ impl Engine {
                 continue;
             }
 
-            // Every pass, not per decoded chunk: a pause is when nothing decodes and
-            // the tape still moves.
             source = self.idle_hangup(source);
             source = self.follow_tape(source);
 
-            // Fill the ring; full means we're ahead, so sleep. Full is what the latency
-            // hold allows (ADR 19): with an EQ editor open the 500 ms ring only fills
-            // part way.
             let capacity = self.producer.buffer().capacity();
             let room = latency::push_room(capacity, self.producer.slots(), self.device_rate);
             let stop = self.pending.len().min(self.pending_pos + room);
-            // One chunk, not a push per sample: `room` never exceeds the free slots.
+
             if let Ok(chunk) = self.producer.write_chunk_uninit(stop - self.pending_pos) {
                 self.pending_pos +=
                     chunk.fill_from_iter(self.pending[self.pending_pos..stop].iter().copied());
@@ -740,8 +565,6 @@ impl Engine {
             self.pending.clear();
             self.pending_pos = 0;
 
-            // The boundary crossfade opens one fade length before the end (ADR 19).
-            // Album-internal boundaries take the plain splice.
             if self.fade_due(source.as_ref()) {
                 source = self.start_boundary_fade(source.take());
             }
@@ -750,30 +573,23 @@ impl Engine {
                 Some(src) => {
                     let device_rate = self.device_rate;
                     let mut more = src.next_chunk(device_rate, &mut self.pending);
-                    // The A-B wrap, before anything downstream: cut the overshoot past B and wind
-                    // back to A, so the ring runs B straight into A. `!more` carries EOF, for a
-                    // B at the very end.
+
                     if let Some(ab) = self.ab.filter(|ab| ab.track == self.idx)
                         && let Some(landed) = src.wrap_ab(ab.a, ab.b, !more, &mut self.pending)
                     {
-                        // The wrap is at the end of what survived, so the readout flips to A on the
-                        // frame the ear hears it.
                         let at = (self.pending.len() / 2) as u64;
                         self.register_segment_after(landed, at);
                         more = true;
                     }
-                    // Mix the outgoing track under before the chain, so the ring gets one stream.
+
                     self.mix_fade();
-                    // The chain is the last step before the ring (ADR 19), so its output rides
-                    // flushes and the gapless boundary like any sample.
+                    // The chain is the last step before the ring, so its output rides flushes and the gapless boundary like any sample.
                     self.chain.process(&mut self.pending);
-                    // The broadcast taps here (ADR 22), where each chunk passes once. Never blocks.
+
                     crate::broadcast::feed(&self.pending, device_rate);
                     if !more {
-                        // Track shorter than its fade: ramp the outgoing tail out now.
                         self.close_fade_fast();
-                        // EOF: swap the decoder under the live stream. No flush; this is the gapless
-                        // boundary. An armed stop-after skips the open so the tail drains first.
+                        // EOF: swap the decoder under the live stream. No flush; this is the gapless boundary.
                         source = if self.stop_after {
                             self.stop_pending = true;
                             None
@@ -782,20 +598,17 @@ impl Engine {
                         };
                     }
                 }
-                // Paused on a hung-up station. Without this arm the drained ring would read
-                // as a played-out queue.
+
                 None if self.hung_up.is_some() => {
                     self.nap(IDLE_NAP);
                 }
 
                 None => {
-                    // No incoming track, so the fade is done, and its publish with it.
                     self.drop_fade();
-                    // Queue exhausted or stopped: let the ring drain first.
+
                     if self.ring_drained() {
                         if self.stop_pending {
-                            // Pause, then cue what EOF would have opened. With nothing to cue, fall
-                            // through to ended, still paused.
+                            // With nothing to cue this falls through to ended, still paused.
                             if let Some(p) = self.land_stop() {
                                 source = self.open_at(p);
                                 if source.is_some() {
@@ -814,32 +627,24 @@ impl Engine {
         }
     }
 
-    /// The held wake-up first, then whatever is queued.
     fn next_cmd(&mut self) -> Option<Cmd> {
         self.woken.take().or_else(|| self.rx.try_recv().ok())
     }
 
-    /// Sleep on the command channel, so a command ends the nap at once instead
-    /// of waiting it out.
     fn nap(&mut self, for_: StdDuration) {
         match self.rx.recv_timeout(for_) {
             Ok(cmd) => self.woken = Some(cmd),
             Err(RecvTimeoutError::Timeout) => {}
-            // Nobody left to command us; keep the cadence rather than spin.
+
             Err(RecvTimeoutError::Disconnected) => std::thread::sleep(for_),
         }
     }
 
-    /// How long the ring can be left alone: see [`ring_nap`].
     fn ring_nap(&self, live: bool) -> StdDuration {
         let ringed = self.producer.buffer().capacity() - self.producer.slots();
         ring_nap(ringed, self.device_rate, latency::held(), live)
     }
 
-    /// The session's first open, the only one that can arrive already paused (a
-    /// launch restore). A paused start on a station parks in the hung-up state
-    /// instead of dialing, and the first Play rejoins. Everything else opens as
-    /// usual so the restore shows a duration and name.
     fn open_start(&mut self) -> Option<Source> {
         let paused = !self.shared.playing.load(Ordering::Relaxed);
         if !paused || !self.live_at(self.start) {
@@ -851,65 +656,50 @@ impl Engine {
             return source;
         }
 
-        // Move the cursor anyway: the rejoin resolves off it. Only the part of
-        // `adopt` that applies without a source.
         self.pos = self.start;
         self.idx = self.order[self.start].idx;
         self.hung_up = Some(0);
 
-        // A segment at zero with no source, so the restored station still shows up
-        // as loaded.
         self.register_segment(0.0);
 
         None
     }
 
-    /// Falls forward through unreadable files. Registers the segment.
     fn open_at(&mut self, p: usize) -> Option<Source> {
         self.open_at_from(p, 0)
     }
 
-    /// The segment is registered `after` frames late, and the track opens that
-    /// far in to match. Only a crossfade passes nonzero: the clock, track-change
-    /// notification and MPRIS flip at the fade's midpoint (ADR 19).
+    /// Only a crossfade passes nonzero: the clock, track-change notification and MPRIS flip at the fade's midpoint.
     fn open_at_from(&mut self, p: usize, after: u64) -> Option<Source> {
         let (src, at, info) = self.open_file_at(p)?;
         self.adopt(at, info, 0, after);
         Some(src)
     }
 
-    /// Open without adopting: no cursor move, segment, or publish. Split out so a
-    /// skip pays for the open while the old track still plays.
     fn open_file_at(&mut self, mut p: usize) -> Option<(Source, usize, TrackInfo)> {
         let mut unreadable = None;
 
         while p < self.order.len() {
             let i = self.order[p].idx;
 
-            // Nothing to open and nothing to say: no state, no refusal.
             if matches!(self.queue[i], Locator::Placeholder) {
                 p += 1;
                 continue;
             }
 
-            // Titles bind to this pool entry for the source's lifetime.
             let shared = Arc::clone(&self.shared);
             let on_title: TitleSink = Arc::new(move |title| shared.publish_title(i, title));
 
-            // The stream-state sink binds the same way.
             let shared = Arc::clone(&self.shared);
             let on_stream: StreamSink = Arc::new(move |state| shared.publish_stream(i, state));
 
-            // A plugin stream that gives up mid-track says why, like a failed open.
             let shared = Arc::clone(&self.shared);
             let on_refusal: RefusalSink = Arc::new(move |reason| shared.publish_refusal(reason));
 
-            // What a stream downloaded whole has, for the seekbar and the waveform.
             let shared = Arc::clone(&self.shared);
             let on_buffer: BufferSink =
                 Arc::new(move |download| shared.publish_buffered(i, download));
 
-            // Only a streamed open is slow enough to show.
             let streamed = !matches!(self.queue[i], Locator::Local(_));
             if streamed {
                 self.shared.publish_stream(i, StreamState::Opening);
@@ -932,21 +722,17 @@ impl Engine {
                         self.shared.publish_stream(i, StreamState::Live);
                     }
 
-                    // Published once per open; a reconnect has nothing new to say.
                     if let Some(station) = station.filter(|s| !s.is_empty()) {
                         self.shared.publish_station(i, station);
                     }
 
-                    // Set at the open (ADR 19), so it changes exactly where the source does.
                     src.level(self.gains[i], &self.rule);
                     return Some((src, p, info));
                 }
                 Err(e) => {
-                    // Skip to the next entry, and clear `Opening` so it doesn't stick.
                     if streamed {
                         self.shared.publish_stream(i, StreamState::Dropped);
-                        // Streams send the refusal up; a missing local file is obvious
-                        // enough while something after it plays.
+
                         self.shared.publish_refusal(e.clone());
                     } else {
                         unreadable = Some(format!("{}: {e}", self.queue[i].label()));
@@ -958,8 +744,6 @@ impl Engine {
             }
         }
 
-        // Nothing past it opened either (a moved or unmounted library), so the
-        // skip is no longer obvious.
         if let Some(reason) = unreadable {
             self.shared.publish_refusal(reason);
         }
@@ -967,14 +751,9 @@ impl Engine {
         None
     }
 
-    /// Take an opened source on: cursor, track info, and a segment `after` frames
-    /// out. The first sample still plays at `pushed_playable`, so the segment's
-    /// track frame is `start + after`; claiming `start` there would leave the
-    /// clock half a fade behind the audio. `start` is where the source opened,
-    /// nonzero for a play-from-bookmark.
     fn adopt(&mut self, p: usize, info: TrackInfo, start: u64, after: u64) {
         let i = self.order[p].idx;
-        // A skip sets it again right after; anything else moved on from it.
+
         self.navigated = None;
         self.pos = p;
         self.idx = i;
@@ -991,23 +770,16 @@ impl Engine {
         prune_segments(&mut segments, consumed);
     }
 
-    /// Asked of the locator: once symphonia owns the transport there's no way down.
     fn live_at(&self, p: usize) -> bool {
         self.order.get(p).is_some_and(|e| self.queue[e.idx].live())
     }
 
-    /// Move the audible station `behind` seconds back and re-sync there, zero
-    /// being live. Rebuilds the decoder over the same tape and cuts the ring;
-    /// nothing over the wire. The elapsed clock carries on (it counts the
-    /// listen); the title follows the tape. Refused unless the station is what's
-    /// audible, since the decode cursor can be a track ahead.
     fn seek_live_to(&mut self, source: Option<Source>, behind: f64) -> Option<Source> {
         let src = source?;
         let Some(tape) = src.tape.clone().filter(|_| self.pos == self.audible_pos()) else {
             return Some(src);
         };
 
-        // Rebuilt while the old source still plays, so only the cut is silent.
         let was = tape.cursor();
         let at = tape.seek_target(behind);
         let hint = match src.live_ext.is_empty() {
@@ -1017,7 +789,6 @@ impl Engine {
         let (mut fresh, info) = match src.reopen_live(at, &hint) {
             Ok(rebuilt) => rebuilt,
 
-            // A failed re-sync stays put and puts the cursor back.
             Err(e) => {
                 log::warn!("live seek to {behind:.1}s behind failed: {e}");
                 tape.restore_cursor(was);
@@ -1035,7 +806,6 @@ impl Engine {
         Some(fresh)
     }
 
-    /// The stored hint, else the `Content-Type`'s; empty lets the probe sniff.
     fn live_hint(&self, idx: usize) -> String {
         if let Locator::Remote(remote) = &self.queue[idx]
             && !remote.hint.is_empty()
@@ -1050,9 +820,6 @@ impl Engine {
             .to_string()
     }
 
-    /// Publish where the audible station plays from, and re-sync a tape that
-    /// rolled over the cursor. Rides the loop rather than decoded chunks, since
-    /// the numbers move through a pause.
     fn follow_tape(&mut self, source: Option<Source>) -> Option<Source> {
         let Some(tape) = source.as_ref().and_then(|src| src.tape.clone()) else {
             self.shared.clear_shift();
@@ -1060,7 +827,6 @@ impl Engine {
             return source;
         };
 
-        // Ring plus pending, taken off so the playhead follows the speakers.
         let ringed = self.producer.buffer().capacity() - self.producer.slots();
         let pending = self.pending.len() - self.pending_pos;
         tape.note_queued((ringed + pending) as f64 / 2.0 / self.device_rate as f64);
@@ -1078,9 +844,6 @@ impl Engine {
         source
     }
 
-    /// Publish song marks and gaps. Changes to the sets get a revision; the
-    /// sliding distances ride a timer fast enough for a 60 fps strip. Gaps go
-    /// with the marks so the two never draw out of step.
     fn publish_marks(&mut self, tape: &Arc<Tape>) {
         let rev = tape.marks_rev();
         let changed = rev != self.marks_rev;
@@ -1094,8 +857,6 @@ impl Engine {
             .publish_live_marks(tape.live_marks(), tape.live_gaps(), changed);
     }
 
-    /// Hang up on a station paused past [`LIVE_IDLE_HANGUP_SECS`]: the tape has
-    /// rolled over, so the resume rejoins live anyway.
     fn idle_hangup(&mut self, source: Option<Source>) -> Option<Source> {
         let holding = source.as_ref().is_some_and(|src| src.tape.is_some())
             && !self.shared.playing.load(Ordering::Relaxed);
@@ -1116,8 +877,6 @@ impl Engine {
         self.hang_up(source)
     }
 
-    /// The audible track's position in frames, or zero, so a station's elapsed
-    /// readout carries across a reopen.
     fn elapsed_frames(&self) -> u64 {
         self.shared
             .position(self.device_rate)
@@ -1126,49 +885,37 @@ impl Engine {
             .unwrap_or(0)
     }
 
-    /// Hang up on the audible live station, for the idle cap. Everything else is
-    /// handed straight back. Dropping the `Source` is the close: the transport is
-    /// buried under the decoder with no other handle.
     fn hang_up(&mut self, source: Option<Source>) -> Option<Source> {
-        // Only the audible station: the decode cursor may be a track ahead.
         let pos = self.audible_pos();
         if source.is_none() || pos != self.pos || !self.live_at(pos) {
             return source;
         }
 
-        // Freeze the elapsed clock at hang-up so the resume carries on from it:
-        // through a pause nothing more was heard.
         let elapsed = self.elapsed_frames();
 
         drop(source);
 
-        // Drop the ring and pending: the resume rejoins live.
         self.flush_ring();
         self.hung_up = Some(elapsed);
 
         None
     }
 
-    /// Rejoin at the live edge through [`open_file_at`](Self::open_file_at), the
-    /// tested first-open path. The title survives the pause; republishing the
-    /// same text is dropped as a repeat.
     fn rejoin(&mut self) -> Option<Source> {
         let elapsed = self.hung_up.take()?;
         let pos = self.audible_pos();
 
-        // Play means play even if the station fails and falls forward.
         self.shared.playing.store(true, Ordering::Relaxed);
         self.shared.ended.store(false, Ordering::Relaxed);
 
         let (src, at, info) = self.open_file_at(pos)?;
-        // Falling forward lands elsewhere, which starts at its top.
+
         let start = if at == pos { elapsed } else { 0 };
         self.adopt(at, info, start, 0);
 
         Some(src)
     }
 
-    /// None when the queue is played out.
     fn next_pos(&self) -> Option<usize> {
         if self.loop_mode == LoopMode::One {
             Some(self.pos)
@@ -1181,10 +928,6 @@ impl Engine {
         }
     }
 
-    /// Apply an armed stop-after once the ring drains, and return what to cue.
-    /// The pause is stored even with nothing to cue, or a later queue edit or
-    /// batch would start audio against the stop. Read here, not when armed, so
-    /// disarming during the drain rolls on.
     fn land_stop(&mut self) -> Option<usize> {
         self.stop_pending = false;
         if self.stop_after {
@@ -1193,18 +936,15 @@ impl Engine {
         self.next_pos()
     }
 
-    /// The ring is empty.
     fn ring_drained(&self) -> bool {
         self.producer.slots() == self.producer.buffer().capacity()
     }
 
-    /// Album groups decide (ADR 17, ADR 19): same album keeps its splice,
-    /// anything else fades, ungrouped included. `fade_albums` fades everything.
     fn fades_between(&self, from: usize, to: usize) -> bool {
         let (Some(a), Some(b)) = (self.order.get(from), self.order.get(to)) else {
             return false;
         };
-        // Repeat-one never fades into its own head.
+
         if a.idx == b.idx {
             return false;
         }
@@ -1217,7 +957,6 @@ impl Engine {
         }
     }
 
-    /// At most half the track.
     fn fade_window(&self, total: Option<u64>) -> u64 {
         let len = (self.fade_secs.max(0.0) as f64 * self.device_rate as f64) as u64;
         match total {
@@ -1226,8 +965,6 @@ impl Engine {
         }
     }
 
-    /// Re-asked every chunk so a late queue edit is honored; `fade_armed` stops
-    /// retries once acted on.
     fn fade_due(&self, src: Option<&Source>) -> bool {
         match src {
             Some(src) => self.window_open(src.total_frames, src.remaining()),
@@ -1236,7 +973,6 @@ impl Engine {
     }
 
     fn window_open(&self, total: Option<u64>, remaining: Option<u64>) -> bool {
-        // No fade into an armed stop, or out of a track looping a section.
         if self.fade_armed
             || self.fade.is_some()
             || self.stop_after
@@ -1248,8 +984,7 @@ impl Engine {
         if len == 0 {
             return false;
         }
-        // A track of unknown length never opens a window: there's no honest
-        // answer to how far from the end it is.
+
         if remaining.is_none_or(|left| left > len) {
             return false;
         }
@@ -1257,28 +992,23 @@ impl Engine {
             .is_some_and(|next| self.fades_between(self.pos, next))
     }
 
-    /// Open the next track early and put the current one into the fade. Returns
-    /// the old source untouched when nothing opens.
     fn start_boundary_fade(&mut self, old: Option<Source>) -> Option<Source> {
         let old = old?;
-        // One attempt per track.
+
         self.fade_armed = true;
         let Some(next) = self.next_pos() else {
             return Some(old);
         };
-        // No longer than what's left, which differs from the window after a seek into it.
+
         let len = self
             .fade_window(old.total_frames)
             .min(old.remaining().unwrap_or(u64::MAX));
-        // Nothing left to fade with (a seek at the end, or an under-claiming
-        // container): splice plainly. A one-frame window would zero the incoming
-        // track's first frame.
+
         if len == 0 {
             return Some(old);
         }
         match self.open_at_from(next, len / 2) {
             Some(new) => {
-                // Shown like a Next.
                 self.publish_fade(self.pushed_playable, len, false);
                 self.fade = Some(Fade::new(old, len));
                 Some(new)
@@ -1287,11 +1017,6 @@ impl Engine {
         }
     }
 
-    /// Jump to play-order position `p`: open it, wind the leaving track back to
-    /// what was heard, cut the ring, and fade the old under the new (ADR 19).
-    /// The open comes first so the flush has nothing to wait on. `at` opens the
-    /// new track that far in before any of it reaches the ring. An ending still
-    /// draining is left to finish, no cut.
     fn skip_to(
         &mut self,
         mut old: Option<Source>,
@@ -1299,29 +1024,20 @@ impl Engine {
         back: bool,
         at: Option<f64>,
     ) -> Option<Source> {
-        // For a station, claim the entry on the clock before the slow open, so the
-        // connect shows as the station opening rather than the old track playing.
-        // Only stations: a file opens instantly, and a bookmark skip would flash a
-        // false 0:00.
         let live = self.live_at(p);
-        // Prepare the fade before the claim moves the clock; both still precede the cut.
+
         let had_source = old.is_some();
         let wound = live.then(|| self.prepare_skip_fade(old.take())).flatten();
         if live {
-            // The part of `adopt` that applies without a source, as in `open_start`.
             self.pos = p;
             self.idx = self.order[p].idx;
             self.claim_segment();
         }
 
-        // What the transport and the row show as loading, for as long as the open
-        // takes.
         self.shared.publish_opening(Some(self.order[p].idx));
         let opened = self.open_file_at(p);
         self.shared.publish_opening(None);
-        // Nothing decoding or mixing but the ring still full: the gap between the
-        // last EOF and ended. Don't chop that ending; queue behind it like a
-        // gapless boundary.
+
         let draining = !had_source && self.fade.is_none() && !self.ring_drained();
         let leaving = wound.or_else(|| self.prepare_skip_fade(old));
         let cut = if draining {
@@ -1330,9 +1046,9 @@ impl Engine {
             self.flush_ring()
         };
         self.shared.ended.store(false, Ordering::Relaxed);
-        // Nothing opened, so no fade to install: nothing would ever clear it.
+
         let (mut src, pos, info) = opened?;
-        // A failed seek starts at the top, like any skip.
+
         let landed = at.and_then(|secs| src.seek(secs)).unwrap_or(0.0);
         let midpoint = self.install_skip_fade(leaving, cut, back);
         let start = (landed * self.device_rate as f64).round() as u64;
@@ -1341,10 +1057,6 @@ impl Engine {
         Some(src)
     }
 
-    /// Scrub the audible track to `secs` with a cut. Reopens the audible track
-    /// first, since the decode cursor may already be on the next one; with no
-    /// source (ended, or draining toward a stop) that same reopen revives the
-    /// finished track.
     fn seek_to(&mut self, mut source: Option<Source>, secs: f64) -> Option<Source> {
         let ap = self
             .navigated
@@ -1352,11 +1064,10 @@ impl Engine {
             .unwrap_or_else(|| self.audible_pos());
         let mut reopened = None;
         if ap != self.pos || source.is_none() {
-            // The open source is on the wrong track either way.
             reopened = self.open_file_at(ap);
             source = None;
         }
-        // Seek before the cut, while the ring still plays.
+
         let landed = match reopened.as_mut() {
             Some((src, _, _)) => src.seek(secs),
             None => source.as_mut().and_then(|src| src.seek(secs)),
@@ -1364,13 +1075,13 @@ impl Engine {
         self.flush_ring();
         if let Some((src, at, info)) = reopened {
             self.adopt(at, info, 0, 0);
-            // Revived from ended.
+
             self.shared.ended.store(false, Ordering::Relaxed);
             source = Some(src);
         }
         if let Some(landed) = landed {
             self.register_segment(landed);
-            // A seek outside the section ends it; one inside keeps it.
+
             let rate = self.device_rate as f64;
             let outside = self.ab.is_some_and(|ab| {
                 ab.track != self.idx || landed < ab.a as f64 / rate || landed > ab.b as f64 / rate
@@ -1382,10 +1093,6 @@ impl Engine {
         source
     }
 
-    /// Wind the skipped-from track back to what the listener actually heard, and
-    /// return the output frame that's at. Before the flush, so the seek doesn't
-    /// hold the silence open. None when nothing should fade: fade off, paused,
-    /// the open source isn't what's audible, or the seek failed.
     fn prepare_skip_fade(&mut self, old: Option<Source>) -> Option<Wound> {
         let mut old = old?;
         if self.fade_secs <= 0.0
@@ -1394,11 +1101,10 @@ impl Engine {
         {
             return None;
         }
-        // One clock reading for both.
+
         let at = self.shared.frames_consumed.load(Ordering::Relaxed);
         let (_, secs) = self.shared.position_at(at, self.device_rate)?;
-        // Keep how far short the seek landed (seconds for an unindexed CBR MP3), so
-        // the install can discard it.
+
         let landed = old.seek(secs)?;
         let short = ((secs - landed) * self.device_rate as f64).round() as i64;
         Some(Wound {
@@ -1408,15 +1114,13 @@ impl Engine {
         })
     }
 
-    /// Install the wound-back track as the fade and return the new segment's
-    /// offset: the window's middle, or zero for a cut.
     fn install_skip_fade(&mut self, leaving: Option<Wound>, cut: u64, back: bool) -> u64 {
         let Some(Wound { src, at, short }) = leaving else {
             return 0;
         };
-        // Discard what played during the flush, so the fade starts where the cut ended.
+
         let owed = cut.saturating_sub(at);
-        // Over a quarter second means the flush stalled; cut instead.
+
         if owed > self.device_rate as u64 / 4 {
             return 0;
         }
@@ -1427,7 +1131,7 @@ impl Engine {
         if discard > 0 {
             fade.pull(self.device_rate, discard as usize * 2);
         }
-        // No longer than what's left of the leaving track.
+
         let len = self
             .fade_window(fade.src.total_frames)
             .min(fade.src.remaining().unwrap_or(u64::MAX));
@@ -1440,17 +1144,12 @@ impl Engine {
         len / 2
     }
 
-    /// Drop a fade before it ever mixed, and its publish, which nothing else
-    /// would clear.
     fn drop_fade(&mut self) {
         if self.fade.take().is_some() {
             self.shared.fade_len.store(0, Ordering::Release);
         }
     }
 
-    /// Close the fade within a few milliseconds when the incoming track ended
-    /// first. The curve reads progress off `len`, so shrinking it ramps the tail
-    /// out; the publish stands.
     fn close_fade_fast(&mut self) {
         let ramp = (self.device_rate as u64 / 50).max(1);
         if let Some(fade) = self.fade.as_mut() {
@@ -1458,7 +1157,6 @@ impl Engine {
         }
     }
 
-    /// Sum the outgoing track under the chunk, so the chain and ring get one stream.
     fn mix_fade(&mut self) {
         let device_rate = self.device_rate;
         let closed = {
@@ -1471,12 +1169,10 @@ impl Engine {
             fade.done >= fade.len
         };
         if closed {
-            // Only the mix is done; the publish stands until the output clock passes it.
             self.fade = None;
         }
     }
 
-    /// On entry changes only; the playing entry comes off the position clock.
     fn publish_queue(&self) {
         let entries = self
             .order
@@ -1504,16 +1200,12 @@ impl Engine {
         self.order.get(p).map(|e| e.id)
     }
 
-    /// Where a drain's navigation stands: its target so far, or the audible
-    /// track when it has none or the target was removed since.
     fn nav_from(&self, nav: Option<u64>) -> usize {
         nav.and_then(|id| self.find(id))
             .unwrap_or_else(|| self.audible_pos())
     }
 
-    /// Order position of the track the speakers are playing, off the output
-    /// clock. Navigation anchors here, not `pos`, which leads near a boundary.
-    /// Falls back to `pos` before any frame plays.
+    /// Navigation anchors here, not `pos`, which leads near a boundary.
     fn audible_pos(&self) -> usize {
         let consumed = self.shared.frames_consumed.load(Ordering::Relaxed);
         let track = {
@@ -1534,9 +1226,6 @@ impl Engine {
         }
     }
 
-    /// Splice into the pool and order after `after`, or at the end. Never
-    /// flushes; the cursor shifts with a splice before it. Returns the first
-    /// new position, for reviving from ended.
     fn insert(
         &mut self,
         after: Option<u64>,
@@ -1584,9 +1273,7 @@ impl Engine {
         Some(at)
     }
 
-    /// Removing the audible entry is refused (checked against the audible
-    /// position, not the decode cursor). Returns true when it removed the
-    /// runahead, which the caller must then drop and reopen.
+    /// Removing the audible entry is refused. True when it removed the runahead, which the caller must then drop and reopen.
     fn remove(&mut self, id: u64) -> bool {
         let Some(p) = self.find(id) else {
             return false;
@@ -1595,11 +1282,10 @@ impl Engine {
         if p == audible {
             return false;
         }
-        // The cursor entry is the runahead when it leads the audible track.
+
         let removed_runahead = p == self.pos && self.pos != audible;
         self.order.remove(p);
-        // The cursor shifts down, onto the audible entry when the runahead went,
-        // so the open source's EOF handoff still lands right.
+
         if p <= self.pos {
             self.pos = self.pos.saturating_sub(1);
         }
@@ -1607,8 +1293,6 @@ impl Engine {
         removed_runahead
     }
 
-    /// One sweep, keeping the audible entry, then re-find the cursor and publish
-    /// once: O(n) and one wake. Returns true when the runahead went.
     fn remove_many(&mut self, ids: &[u64]) -> bool {
         if ids.is_empty() {
             return false;
@@ -1617,7 +1301,7 @@ impl Engine {
         let audible = self.audible_pos();
         let keep = self.order.get(audible).map(|e| e.id);
         let cursor = self.order.get(self.pos).map(|e| e.id);
-        // The runahead, if it leads and is being dropped.
+
         let removed_runahead =
             self.pos != audible && cursor.is_some_and(|id| drop.contains(&id) && Some(id) != keep);
         let before = self.order.len();
@@ -1626,7 +1310,7 @@ impl Engine {
         if self.order.len() == before {
             return false;
         }
-        // Re-find the cursor by id; if it went, fall back to the audible entry.
+
         self.pos = cursor
             .and_then(|id| self.find(id))
             .or_else(|| keep.and_then(|id| self.find(id)))
@@ -1635,7 +1319,6 @@ impl Engine {
         removed_runahead
     }
 
-    /// The cursor is re-found by id.
     fn move_entry(&mut self, id: u64, after: Option<u64>) {
         let Some(from) = self.find(id) else {
             return;
@@ -1654,10 +1337,6 @@ impl Engine {
         self.publish_queue();
     }
 
-    /// The last entry a tail reorder leaves alone: the audible one, not the
-    /// decode cursor, or Similar switched on near a boundary wouldn't reach the
-    /// next track. Except during a boundary fade, where the cursor's incoming
-    /// track is already audible in the mix.
     fn reorder_anchor(&self) -> usize {
         if self.fade.is_some() {
             self.pos
@@ -1666,8 +1345,6 @@ impl Engine {
         }
     }
 
-    /// Whether the runahead's samples are already in the ring. Its segment
-    /// exists from the open, so compare against `pushed_playable`.
     fn runahead_ringed(&self) -> bool {
         let Some(entry) = self.order.get(self.pos) else {
             return false;
@@ -1682,17 +1359,12 @@ impl Engine {
             .any(|s| s.track == idx && s.at_frame < self.pushed_playable)
     }
 
-    /// Reorder the upcoming portion past [`reorder_anchor`](Self::reorder_anchor).
-    /// Never flushes. Under Loop All on the last entry the span wraps to the front.
-    ///
-    /// Returns true when the runahead was displaced; the caller reopens, as for
-    /// [`remove`](Self::remove). A reopen can't pull back frames already in the
-    /// ring, so once the runahead has fed the ring the sort starts past it:
-    /// Similar reorders on every batch, and must never splice mid-note.
+    /// A reopen can't pull back frames already in the ring, so once the runahead has fed the ring the sort
+    /// starts past it: Similar reorders on every batch, and must never splice mid-note.
     fn reorder_tail(&mut self, sort: impl FnOnce(&mut [OrderEntry])) -> bool {
         let len = self.order.len();
         let anchor = self.reorder_anchor();
-        // Slots the sort may touch.
+
         let (mut start, mut end) = if anchor + 1 < len {
             (anchor + 1, len)
         } else if self.loop_mode == LoopMode::All && len > 1 && anchor == len - 1 {
@@ -1701,8 +1373,7 @@ impl Engine {
             self.publish_queue();
             return false;
         };
-        // During a boundary fade under Loop All the cursor may have wrapped while
-        // the last entry still plays: stop short of it.
+
         if end == len && anchor + 1 < len && self.audible_pos() == len - 1 {
             end = len - 1;
         }
@@ -1713,8 +1384,7 @@ impl Engine {
             self.publish_queue();
             return false;
         }
-        // The handoff depends on the slots up to the cursor. If the sort leaves
-        // them in order, the pre-roll stands.
+
         let leads = (start..end).contains(&self.pos);
         let watched = start..=if leads { self.pos } else { start };
         let before: Vec<u64> = self.order[watched.clone()].iter().map(|e| e.id).collect();
@@ -1725,15 +1395,12 @@ impl Engine {
                 .map(|e| e.id)
                 .ne(before.iter().copied());
         if changed {
-            // Re-anchor on the audible entry so the reopen takes the new next slot.
             self.pos = anchor;
         }
         self.publish_queue();
         changed
     }
 
-    /// Shuffle the upcoming portion, or restore pool order resuming after the
-    /// audible entry, with the tracks the shuffle skipped behind it.
     fn set_shuffle(&mut self, on: bool) -> bool {
         let cur = self.order.get(self.reorder_anchor()).map(|e| e.idx);
 
@@ -1746,10 +1413,6 @@ impl Engine {
         })
     }
 
-    /// Shuffle the upcoming portion album by album. An entry with no group
-    /// is an album of one. What's left of the audible entry's group goes
-    /// first, picking up after it the way shuffle-off does, so turning this
-    /// on mid-album finishes the album.
     fn shuffle_groups(&mut self) -> bool {
         #[derive(Clone, Copy, PartialEq, Eq, Hash)]
         enum Unit {
@@ -1759,7 +1422,7 @@ impl Engine {
 
         let audible = self.order.get(self.reorder_anchor()).map(|e| e.idx);
         let playing = audible.and_then(|idx| self.groups[idx]).map(Unit::Group);
-        // The sort runs with `self` borrowed, so it reads a copy.
+
         let groups = self.groups.clone();
         let unit = move |e: &OrderEntry| match groups[e.idx] {
             Some(group) => Unit::Group(group),
@@ -1792,8 +1455,6 @@ impl Engine {
         })
     }
 
-    /// Put the upcoming portion in `ids` order. Stable, with unnamed entries
-    /// last, so a partial list works.
     fn order_tail(&mut self, ids: &[u64]) -> bool {
         let rank = |id: u64| {
             ids.iter()
@@ -1803,19 +1464,16 @@ impl Engine {
         self.reorder_tail(|tail| tail.sort_by_key(|e| rank(e.id)))
     }
 
-    /// Have the backend discard the ring, wait for its ack, and resync the clock.
-    /// Returns the frame the cut ended at. The wait is the whole gap a skip
-    /// costs, so do everything possible before calling.
     fn flush_ring(&mut self) -> u64 {
         self.pending.clear();
         self.pending_pos = 0;
-        // A skip starts its own fade after this; a seek just cuts.
+
         self.fade = None;
         self.shared.fade_len.store(0, Ordering::Release);
-        // A discontinuity: nodes drop their history.
+
         self.chain.reset(self.device_rate);
         let seq = self.shared.flush_seq.fetch_add(1, Ordering::Release) + 1;
-        // Bounded, so a dead stream can't spin this forever.
+
         let deadline = Instant::now() + StdDuration::from_millis(500);
         while self.shared.flush_ack.load(Ordering::Acquire) < seq {
             if Instant::now() >= deadline {
@@ -1827,13 +1485,7 @@ impl Engine {
         self.pushed_playable
     }
 
-    /// Move onto a fresh output ring after a device fault. Everything upstream
-    /// stays. The dead ring's half second was never heard, so come back to where
-    /// the speakers were: a station re-syncs over its tape, anything else seeks
-    /// to the position clock. Nothing is opened: a hung-up station or played-out
-    /// queue just resyncs the clock.
     fn swap_output(&mut self, producer: Producer<f32>, source: Option<Source>) -> Option<Source> {
-        // Measured off the dead ring before it's dropped.
         let behind = source
             .as_ref()
             .and_then(|src| src.tape.as_ref())
@@ -1853,7 +1505,6 @@ impl Engine {
             return self.seek_live_to(source, behind);
         }
 
-        // A station off the tape path would redial on a seek, so it just resyncs.
         let at = self
             .shared
             .position(self.device_rate)
@@ -1868,7 +1519,6 @@ impl Engine {
         self.seek_to(source, secs)
     }
 
-    /// Read back through [`Shared::crossfade`].
     fn publish_fade(&self, at: u64, len: u64, back: bool) {
         self.shared.fade_at.store(at, Ordering::Relaxed);
         self.shared.fade_back.store(back, Ordering::Relaxed);
@@ -1879,8 +1529,6 @@ impl Engine {
         self.register_segment_after(track_secs, 0);
     }
 
-    /// Registered `after` frames past the next push: the A-B wrap's chunk runs up
-    /// to B first.
     fn register_segment_after(&self, track_secs: f64, after: u64) {
         let consumed = self.shared.frames_consumed.load(Ordering::Relaxed);
         let mut segments = self.shared.segments.lock().unwrap();
@@ -1892,10 +1540,6 @@ impl Engine {
         prune_segments(&mut segments, consumed);
     }
 
-    /// A segment at the cursor's top on the frame the speakers are at, for a
-    /// station's claim before its open. Everything else registers at
-    /// `pushed_playable`, but a claim has no audio to line up with, and a drain
-    /// the cut will cancel would leave it unreached.
     fn claim_segment(&self) {
         let consumed = self.shared.frames_consumed.load(Ordering::Relaxed);
         let mut segments = self.shared.segments.lock().unwrap();
@@ -1907,14 +1551,12 @@ impl Engine {
         prune_segments(&mut segments, consumed);
     }
 
-    /// Idempotent.
     fn clear_ab(&mut self) {
         if self.ab.take().is_some() {
             self.publish_ab();
         }
     }
 
-    /// Frames to seconds, `u64::MAX` in A for off. Called wherever `ab` changes.
     fn publish_ab(&self) {
         let rate = self.device_rate as f64;
         match self.ab {
@@ -1931,12 +1573,8 @@ impl Engine {
     }
 }
 
-/// A nap off the ring's fill: half of what's buffered, so the callback can't
-/// drain it dry before the next pass, and a quarter while a latency hold is
-/// out, which keeps the shallow ring's cushion above a 40 ms device period.
-/// A station is capped at the marks refresh, since its tape and shift
-/// readout are published per pass. Paused, the ring doesn't drain, and the
-/// nap sits at the idle cap.
+/// Half of what's buffered so the callback can't drain it dry before the next pass; a quarter under
+/// a latency hold, keeping the shallow ring's cushion above a 40 ms device period.
 fn ring_nap(ringed_samples: usize, device_rate: u32, held: bool, live: bool) -> StdDuration {
     let buffered = ringed_samples as f64 / 2.0 / device_rate.max(1) as f64;
     let share = if held { 4.0 } else { 2.0 };
@@ -1945,8 +1583,6 @@ fn ring_nap(ringed_samples: usize, device_rate: u32, held: bool, live: bool) -> 
     StdDuration::from_secs_f64(buffered / share).clamp(MIN_NAP, cap)
 }
 
-/// Keep the newest reached segment and every future one; earlier ones can
-/// never resolve again.
 fn prune_segments(segments: &mut Vec<Segment>, consumed: u64) {
     let cutoff = segments
         .iter()
@@ -1958,8 +1594,7 @@ fn prune_segments(segments: &mut Vec<Segment>, consumed: u64) {
     }
 }
 
-/// NaN passes a clamp and fails every comparison, reading as on but never
-/// fading. Normalized at the one place a length arrives.
+/// NaN passes a clamp and fails every comparison, reading as on but never fading.
 fn crossfade_secs(secs: f32) -> f32 {
     if secs.is_nan() {
         return 0.0;
@@ -1967,15 +1602,13 @@ fn crossfade_secs(secs: f32) -> f32 {
     secs.clamp(0.0, CROSSFADE_MAX_SECS)
 }
 
-/// Frames of the wound-back track to skip: flush drift plus a coarse seek's
-/// shortfall. None gives up the fade.
 fn skip_fade_discard(owed: u64, short: i64, device_rate: u32) -> Option<u64> {
     let total = owed as i64 + short;
-    // An overshoot can't be undone; start where it landed.
+
     if total <= 0 {
         return Some(0);
     }
-    // Over a second short would put decode work inside the cut: cut instead.
+
     if total > device_rate as i64 {
         return None;
     }
@@ -1987,9 +1620,7 @@ enum FlushAction {
     SeekLive(f64),
     Track {
         pos: usize,
-        /// From a Previous, for the transport's fade direction only.
         back: bool,
-        /// The play-from-bookmark landing, in track seconds.
         at: Option<f64>,
     },
 }
@@ -2002,13 +1633,11 @@ impl Fade {
             read: 0,
             take: Vec::new(),
             done: 0,
-            // Callers meaning "no fade" never build one.
             len: len.max(1),
             ended: false,
         }
     }
 
-    /// Short only at the track's end, which mixes as silence.
     fn pull(&mut self, device_rate: u32, samples: usize) {
         self.take.clear();
         while self.take.len() < samples {
@@ -2032,8 +1661,6 @@ impl Fade {
     }
 }
 
-/// Fisher-Yates, xorshift64 seeded off the std hasher's per-process keys, so
-/// no rand dependency. Public for the continuation providers (ADR 17).
 pub fn shuffle_slice<T>(slice: &mut [T]) {
     use std::hash::{BuildHasher, Hasher};
     let mut state = std::collections::hash_map::RandomState::new()
@@ -2049,8 +1676,6 @@ pub fn shuffle_slice<T>(slice: &mut [T]) {
     }
 }
 
-/// Reservoir sampling of `count` items in one pass, same seeding. For
-/// drawing a hundred out of a million-row pool. Unordered.
 pub fn reservoir<T>(items: impl IntoIterator<Item = T>, count: usize) -> Vec<T> {
     use std::hash::{BuildHasher, Hasher};
     let mut out = Vec::with_capacity(count);
@@ -2077,8 +1702,6 @@ pub fn reservoir<T>(items: impl IntoIterator<Item = T>, count: usize) -> Vec<T> 
     out
 }
 
-/// Shuffle only the first `width`, leaving the ranking behind them: the
-/// radio's band. Shared by the player's skip band and the radio provider (ADR 17).
 pub fn shuffle_head<T>(slice: &mut [T], width: usize) {
     use std::hash::{BuildHasher, Hasher};
     let width = width.min(slice.len());
@@ -2093,11 +1716,8 @@ pub fn shuffle_head<T>(slice: &mut [T], width: usize) {
     }
 }
 
-/// Run a call into symphonia or a codec so a panic comes back as an error on
-/// the file (`origin`) instead of taking the app down; malformed files have
-/// done that. `AssertUnwindSafe` holds because callers never touch the
-/// panicked reader or decoder again: `Source` owners drop it, and
-/// [`Source::decode_chunk`] sets `poisoned`.
+/// Malformed files have panicked symphonia. `AssertUnwindSafe` holds because callers never touch
+/// the panicked reader or decoder again: `Source` owners drop it, and [`Source::decode_chunk`] sets `poisoned`.
 pub(crate) fn guard_decode<T>(
     what: &str,
     origin: &str,
@@ -2110,7 +1730,6 @@ pub(crate) fn guard_decode<T>(
     })
 }
 
-/// `String` or `&'static str`; anything else came from `panic_any`.
 fn panic_detail(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(s) = payload.downcast_ref::<String>() {
         s.clone()
@@ -2121,10 +1740,7 @@ fn panic_detail(payload: &(dyn std::any::Any + Send)) -> String {
     }
 }
 
-/// Decode a whole file through the playback path and report (decoded frames,
-/// claimed frames). Equal means the gapless trim is exact.
 pub fn count_frames(path: &Path) -> Result<(u64, Option<u64>), String> {
-    // Probe for the rate, then open at it so the resampler is a passthrough.
     let (probe, info) = Source::open(&Locator::Local(path.to_path_buf()), 48000, None)?;
     drop(probe);
     let (mut src, info) =
@@ -2134,7 +1750,7 @@ pub fn count_frames(path: &Path) -> Result<(u64, Option<u64>), String> {
     let mut chunk = Vec::new();
     loop {
         chunk.clear();
-        // The EOF call returns the resampler's tail.
+
         let more = src.next_chunk(info.sample_rate, &mut chunk);
         decoded += (chunk.len() / 2) as u64;
         if !more {
@@ -2144,12 +1760,7 @@ pub fn count_frames(path: &Path) -> Result<(u64, Option<u64>), String> {
     Ok((decoded, info.num_frames))
 }
 
-/// Decode a whole file into waveform peak lanes of at most `bins`: extremes
-/// and RMS per bin. Lane 0 is the mono mix, then left and right for stereo.
-/// Normalized to the loudest extreme (channels together) with a perceptual
-/// curve. A full decode, so run it off the UI thread.
 pub fn decode_peaks(path: &Path, bins: usize) -> Result<PeakLanes, String> {
-    // Probe for the rate, then open at it so the resampler is a passthrough.
     let (probe, info) = Source::open(&Locator::Local(path.to_path_buf()), 48000, None)?;
     drop(probe);
     let (src, info) = Source::open(&Locator::Local(path.to_path_buf()), info.sample_rate, None)?;
@@ -2157,9 +1768,6 @@ pub fn decode_peaks(path: &Path, bins: usize) -> Result<PeakLanes, String> {
     peaks_of(src, info, bins)
 }
 
-/// [`decode_peaks`] over a stream already in memory, such as a plugin track
-/// downloaded whole, so its waveform costs no second fetch. `hint` is the
-/// container's extension, empty to let the probe sniff.
 pub fn decode_peaks_bytes(bytes: Arc<[u8]>, hint: &str, bins: usize) -> Result<PeakLanes, String> {
     let open = |rate: u32| {
         let mss = MediaSourceStream::new(
@@ -2193,13 +1801,8 @@ pub fn decode_peaks_bytes(bytes: Arc<[u8]>, hint: &str, bins: usize) -> Result<P
     peaks_of(src, info, bins)
 }
 
-/// How often a trailing decode hands over what it has.
 const TRAIL_PUBLISH: StdDuration = StdDuration::from_millis(250);
 
-/// [`decode_peaks_bytes`] for a download still coming in: decodes right
-/// behind it as the bytes land, binned over `secs`, and hands `publish` the
-/// lanes and which bins are known every [`TRAIL_PUBLISH`] and at the end.
-/// For drawing only: the stored waveform still comes from the whole bytes.
 pub fn decode_peaks_trailing(
     buffered: Arc<dyn crate::download::Buffered>,
     secs: f64,
@@ -2265,8 +1868,6 @@ pub fn decode_peaks_trailing(
 }
 
 fn peaks_of(mut src: Source, info: TrackInfo, bins: usize) -> Result<PeakLanes, String> {
-    // Fixed blocks first, so memory stays small whatever the length, then fold
-    // to `bins`.
     const BLOCK_FRAMES: usize = 2048;
     let mut coarse: [Vec<PeakBin>; 3] = Default::default();
     let mut lo = [f32::MAX; 3];
@@ -2276,7 +1877,7 @@ fn peaks_of(mut src: Source, info: TrackInfo, bins: usize) -> Result<PeakLanes, 
     let mut chunk = Vec::new();
     loop {
         chunk.clear();
-        // The EOF call returns the resampler's tail.
+
         let more = src.next_chunk(info.sample_rate, &mut chunk);
         for frame in chunk.as_chunks::<2>().0 {
             let s = [(frame[0] + frame[1]) * 0.5, frame[0], frame[1]];
@@ -2317,7 +1918,6 @@ fn peaks_of(mut src: Source, info: TrackInfo, bins: usize) -> Result<PeakLanes, 
         return Err("no decodable audio".into());
     }
 
-    // Mono has no channel lanes.
     let keep = if info.channels >= 2 { 3 } else { 1 };
     let mut lanes: PeakLanes = coarse
         .into_iter()
@@ -2330,8 +1930,6 @@ fn peaks_of(mut src: Source, info: TrackInfo, bins: usize) -> Result<PeakLanes, 
     Ok(lanes)
 }
 
-/// Keeps each bucket's extremes so transients survive. RMS folds as root mean
-/// square.
 fn fold_bins(coarse: Vec<PeakBin>, bins: usize) -> Vec<PeakBin> {
     if coarse.len() <= bins.max(1) {
         return coarse;
@@ -2363,8 +1961,6 @@ fn fold_bucket(run: &[PeakBin]) -> PeakBin {
     }
 }
 
-/// Lanes normalized together keep their relative loudness; RMS stays inside
-/// the envelope.
 pub(crate) fn normalize_peaks(lanes: &mut [Vec<PeakBin>]) {
     let loudest = lanes
         .iter()
@@ -2381,9 +1977,6 @@ pub(crate) fn normalize_peaks(lanes: &mut [Vec<PeakBin>]) {
     }
 }
 
-/// Decode one stereo window at `position_secs`, for the spectrum on a track
-/// loaded paused, which the tap never fed. Local only: a network round trip
-/// to decorate a paused load isn't worth it.
 pub fn decode_window(
     locator: &Locator,
     position_secs: f64,
@@ -2402,7 +1995,7 @@ pub fn decode_window(
     let mut chunk = Vec::new();
     while out.len() < frames * 2 {
         chunk.clear();
-        // The EOF call returns the resampler's tail.
+
         let more = src.next_chunk(device_rate, &mut chunk);
         out.extend_from_slice(&chunk);
         if !more {
@@ -2416,10 +2009,6 @@ pub fn decode_window(
 }
 
 impl Source {
-    /// Open `locator` for `span`, None meaning the whole file. A spanned source
-    /// behaves as if the span were the file. A remote locator only changes where
-    /// the bytes come from. Drops station titles: this is for analysis passes;
-    /// playback uses [`Source::open_titled`].
     fn open(
         locator: &Locator,
         device_rate: u32,
@@ -2433,19 +2022,14 @@ impl Source {
             crate::shared::no_stream(),
             crate::shared::no_refusal(),
             crate::shared::no_buffer(),
-            // Analysis passes have their own cancellation.
             Arc::new(AtomicBool::new(false)),
-            // Nothing pauses an analysis pass.
             LIVE_BUFFER_MIN_SECS,
-            // Analysis passes read files.
             None,
         )?;
 
         Ok((source, info))
     }
 
-    /// With a sink for station titles, fired from inside decode reads, and the
-    /// station description returned (headers exist only now). None for local files.
     #[allow(clippy::too_many_arguments)]
     fn open_titled(
         locator: &Locator,
@@ -2459,12 +2043,9 @@ impl Source {
         live_buffer_secs: u32,
         opener: Option<&Opener>,
     ) -> Result<(Source, TrackInfo, Option<StationInfo>), String> {
-        // Open-latency start; only streamed opens log.
         let began = Instant::now();
         let streamed = !matches!(locator, Locator::Local(_));
 
-        // A URL's hint comes from the locator or the `Content-Type`, else the probe sniffs.
-        // A length from outside the container: a plugin's open, or its row.
         let mut stated_secs = None;
 
         let (mss, hint, origin, station, tape, live_ext) = match locator {
@@ -2518,12 +2099,9 @@ impl Source {
                 let opener =
                     opener.ok_or_else(|| format!("{}: no plugin opener", stream.source))?;
 
-                // Named here so every refusal says which plugin it came from.
                 let opened = opener(stream).map_err(|e| format!("{}: {e}", stream.source))?;
                 let ext = opened.hint.clone();
 
-                // Commands drain at the top of the loop, so a command that came in
-                // during the open waited out the rest of it.
                 log::info!(
                     "{}: the opener held the decode thread {:?}{}",
                     stream.source,
@@ -2600,10 +2178,6 @@ impl Source {
         Ok((source, info, station))
     }
 
-    /// Re-sync a decoder at absolute offset `at` in this source's tape: a fresh
-    /// probe, reader, and decoder over a new cursor, while the tape and
-    /// connection carry on. MP3 and ADTS find their footing anywhere; Ogg's
-    /// cursor is already on a page. Errors leave the caller's source playing.
     fn reopen_live(&self, at: u64, hint_ext: &str) -> Result<(Source, TrackInfo), String> {
         let tape = self.tape.clone().ok_or("not a live stream")?;
         let mss = MediaSourceStream::new(
@@ -2634,9 +2208,6 @@ impl Source {
         Ok((source, info))
     }
 
-    /// Probe, build the decoder, work out the length, and position at the start.
-    /// Shared by locator opens and timeshift re-syncs, so both take the same path.
-    /// `path` exists only for a local fragmented MP4's duration.
     #[allow(clippy::too_many_arguments)]
     fn build(
         mss: MediaSourceStream<'static>,
@@ -2646,13 +2217,11 @@ impl Source {
         device_rate: u32,
         span: Option<Span>,
         path: Option<&Path>,
-        // Stands in for the container's length where it states none.
         outside_secs: Option<f64>,
         began: Instant,
         remote: bool,
         tape: Option<Arc<Tape>>,
     ) -> Result<(Source, TrackInfo), String> {
-        // The probe parses file bytes too; a panic leaves nothing half-built behind.
         let probe_began = Instant::now();
         let format = guard_decode("probe", &origin, || {
             symphonia::default::get_probe().probe(
@@ -2664,7 +2233,6 @@ impl Source {
         })?
         .map_err(|e| format!("probe: {e}"))?;
 
-        // Second open-latency timing. On a stream the probe reads at the station's bitrate.
         if remote {
             log::debug!(
                 "stream open: probe settled in {:?}, {:?} into the open",
@@ -2687,7 +2255,6 @@ impl Source {
         let sample_rate = params.sample_rate.ok_or("unknown sample rate")?;
         let channels = params.channels.as_ref().map(|c| c.count()).unwrap_or(2);
 
-        // Zero from either field means unknown, not empty.
         let stated_frames = track.num_frames.filter(|n| *n > 0);
         let stated_secs = track
             .duration
@@ -2697,35 +2264,29 @@ impl Source {
             .map(|t| t.as_secs_f64())
             .or_else(|| stated_frames.map(|n| n as f64 / sample_rate as f64));
 
-        // A fragmented MP4 states its length only in the movie header; without it
-        // the track reads as zero seconds. Local files only, since it rereads.
-        // A stream that says nothing falls back to what it was said to run.
+        // A fragmented MP4 states its length only in the movie header; without it the track reads as zero seconds.
+        // Local files only, since it rereads.
         let file_secs = stated_secs
             .or_else(|| path.and_then(rox_library::mp4::fragment_duration_secs))
             .or(outside_secs.filter(|secs| *secs > 0.0));
         let file_frames =
             stated_frames.or_else(|| file_secs.map(|s| (s * sample_rate as f64).round() as u64));
 
-        // Decoder setup parses header fields and can panic like a decode.
         let decoder = guard_decode("decoder setup", &origin, || {
             crate::codecs::registry().make_audio_decoder(params, &AudioDecoderOptions::default())
         })?
         .map_err(|e| format!("decoder: {e}"))?;
 
-        // The span on the file's frame clock: cut after resampling, the boundary
-        // would miss by a sample or two.
+        // The span on the file's frame clock: cut after resampling, the boundary would miss by a sample or two.
         let span_frames = span.map(|s| SpanFrames {
             start: ms_frames(s.start_ms, sample_rate),
             end: s.end_ms.map(|end| ms_frames(end, sample_rate)),
         });
 
-        // Length measured between the frames the span's ends resolve to, which is
-        // what the decode follows. An open-ended span runs to the file's end.
         let start_secs = span_frames.map_or(0.0, |sf| sf.start as f64 / sample_rate as f64);
         let (duration_secs, num_frames) = match span_frames {
             Some(sf) => {
                 let frames = match sf.end {
-                    // A sheet past the file's end gets the file's end.
                     Some(end) => Some(
                         end.min(file_frames.unwrap_or(u64::MAX))
                             .saturating_sub(sf.start),
@@ -2748,7 +2309,6 @@ impl Source {
             channels,
         };
 
-        // Device-rate length for the fade window: the container's frame count first.
         let total_frames = num_frames
             .map(|n| (n as f64 * device_rate as f64 / sample_rate as f64).round() as u64)
             .or_else(|| duration_secs.map(|secs| (secs * device_rate as f64).round() as u64));
@@ -2775,8 +2335,6 @@ impl Source {
             live_ext: String::new(),
         };
 
-        // Seek to the span's start before the first packet; the decode drops what
-        // the packet-granular landing left in front.
         if span_frames.is_some_and(|sf| sf.start > 0) && source.seek_file(start_secs).is_none() {
             return Err(format!("seek to span start {start_secs}s failed"));
         }
@@ -2784,7 +2342,6 @@ impl Source {
         Ok((source, info))
     }
 
-    /// Called at the open and again on a rule change, so a switch is heard at once.
     fn level(&mut self, rg: gain::ReplayGain, rule: &gain::GainRule) {
         self.rg = rg;
         self.relevel(rule);
@@ -2794,31 +2351,26 @@ impl Source {
         self.gain = rule.factor(self.rg);
     }
 
-    /// None when the container never said.
     fn remaining(&self) -> Option<u64> {
         self.total_frames
             .map(|total| total.saturating_sub(self.pos_frames))
     }
 
-    /// File frames left before the span's end. None when natural EOF bounds it.
     fn span_left(&self) -> Option<u64> {
         self.span?.end.map(|end| end.saturating_sub(self.src_frame))
     }
 
-    /// Decode until a packet yields samples, gain applied. False at end of stream.
     fn next_chunk(&mut self, device_rate: u32, out: &mut Vec<f32>) -> bool {
         let from = out.len();
         let more = self.decode_chunk(device_rate, out);
 
-        // Audio seconds against bytes read: the tape's exact rate measurement.
         if let Some(tape) = self.tape.as_ref() {
             tape.note_audio((out.len() - from) as f64 / 2.0 / device_rate as f64);
         }
-        // Source gain (ADR 19), before this source meets any other.
+
         gain::apply(&mut out[from..], self.gain);
         self.pos_frames += ((out.len() - from) / 2) as u64;
 
-        // Last open-latency timing: audio exists. Taken, so it logs once.
         if out.len() > from
             && let Some(began) = self.opened_at.take()
         {
@@ -2832,18 +2384,15 @@ impl Source {
     }
 
     fn decode_chunk(&mut self, device_rate: u32, out: &mut Vec<f32>) -> bool {
-        // A span at its end behaves like EOF: drain the tail and stop.
         if self.span_left() == Some(0) {
             self.resampler.flush(out);
             return false;
         }
-        // Poisoned: already flushed on the way in.
+
         if self.poisoned {
             return false;
         }
         loop {
-            // A panic in reader or decoder ends the track and poisons the source; see
-            // [`guard_decode`].
             let read = {
                 let (origin, format) = (&self.origin, &mut self.format);
                 guard_decode("packet read", origin, || format.next_packet())
@@ -2855,7 +2404,6 @@ impl Source {
             };
             let packet = match read {
                 Ok(Some(p)) => p,
-                // Flush the tail so the last samples aren't lost at the boundary.
                 Ok(None) => {
                     self.resampler.flush(out);
                     return false;
@@ -2870,7 +2418,6 @@ impl Source {
                 continue;
             }
 
-            // The copy is inside the guard: the decoded audio is borrowed from the codec.
             let decoded = {
                 let (origin, decoder, scratch) =
                     (&self.origin, &mut self.decoder, &mut self.scratch);
@@ -2912,12 +2459,10 @@ impl Source {
             };
 
             if rate != self.resampler.src_rate() {
-                // Mid-stream rate change: flush the old resampler's tail first.
                 self.resampler.flush(out);
                 self.resampler = Resampler::new(rate, device_rate);
             }
 
-            // Fold to stereo: mono duplicates, extra channels drop.
             let mut stereo: Vec<f32> = match ch {
                 2 => std::mem::take(&mut self.scratch),
                 1 => {
@@ -2938,8 +2483,6 @@ impl Source {
                 }
             };
 
-            // Drop frames before the span's start: a seek lands on a packet, and those
-            // frames belong to the previous track.
             if let Some(start) = self.span.map(|s| s.start)
                 && self.src_frame < start
             {
@@ -2954,8 +2497,6 @@ impl Source {
                 }
             }
 
-            // Cut the span's end inside the packet on the file's clock, before the
-            // resampler smears it, then end like EOF.
             let have = (stereo.len() / 2) as u64;
             let ends = match self.span_left() {
                 Some(left) if have >= left => {
@@ -2976,9 +2517,6 @@ impl Source {
         }
     }
 
-    /// Past B, or at EOF with a section set: trim the overshoot off the chunk
-    /// just decoded (the engine clears `out` per refill) and seek to A. Returns
-    /// the landing, or None; a failed seek just keeps playing.
     fn wrap_ab(&mut self, a: u64, b: u64, eof: bool, out: &mut Vec<f32>) -> Option<f64> {
         if self.pos_frames < b && !eof {
             return None;
@@ -2988,19 +2526,17 @@ impl Source {
         self.seek(a as f64 / self.device_rate as f64)
     }
 
-    /// Accurate, track-relative seek (a span's 0:00 is its own). Returns where
-    /// it landed, or None, so a failed seek never moves the clock.
     fn seek(&mut self, secs: f64) -> Option<f64> {
         let secs = self.inside_track(secs);
         let Some(span) = self.span else {
             let landed = self.seek_file(secs)?;
-            // The fade window's countdown follows the position.
+
             self.pos_frames = (landed * self.device_rate as f64).round() as u64;
             return Some(landed);
         };
         let rate = self.resampler.src_rate() as f64;
         let start = span.start as f64 / rate;
-        // Clamped to the span: past its end belongs on its last frame, not the next track.
+
         let target = match span.end {
             Some(end) => (start + secs.max(0.0)).clamp(start, end as f64 / rate),
             None => start + secs.max(0.0),
@@ -3011,9 +2547,7 @@ impl Source {
         Some(rel)
     }
 
-    /// Pull a seek target back inside the track. A seek to the last frame fails
-    /// and parks the reader at the end, so dragging the strip to its edge would
-    /// end the track, or the queue.
+    /// A seek to the last frame fails and parks the reader at the end, so dragging the strip to its edge would end the track.
     fn inside_track(&self, secs: f64) -> f64 {
         let Some(total) = self.total_frames else {
             return secs;
@@ -3022,11 +2556,9 @@ impl Source {
         secs.min(end.max(0.0))
     }
 
-    /// The seek on the file's own clock: move the reader, reset decoder and
-    /// resampler, report the landing. A spanned source seeks this way twice.
     fn seek_file(&mut self, secs: f64) -> Option<f64> {
         let time = Time::try_from_secs_f64(secs).unwrap_or(Time::ZERO);
-        // An accurate seek can decode, so it's guarded; a panic reads as a failed seek.
+
         let seeked = {
             let (origin, format, track_id) = (&self.origin, &mut self.format, self.track_id);
             guard_decode("seek", origin, || {
@@ -3050,21 +2582,20 @@ impl Source {
                     self.poisoned = true;
                     return None;
                 }
-                // Re-arm, don't rebuild: the sinc table costs 1.5 ms, and an A-B wrap pays
-                // this every pass.
+                // Re-arm, don't rebuild: the sinc table costs 1.5 ms, and an A-B wrap pays this every pass.
                 self.resampler.reset();
                 let landed = self
                     .time_base
                     .and_then(|tb| tb.calc_time(seeked.actual_ts))
                     .map(|t| t.as_secs_f64().max(0.0))
                     .unwrap_or(secs);
-                // The span's end is absolute, so count from where the reader really landed.
+
                 self.src_frame = (landed * self.resampler.src_rate() as f64).round() as u64;
                 Some(landed)
             }
             Err(e) => {
                 log::warn!("seek failed: {e}");
-                // The reader may have moved anyway, which is why targets are clamped first.
+
                 None
             }
         }
@@ -3086,8 +2617,6 @@ mod tests {
         Locator::Local(path.into())
     }
 
-    /// Synthetic paths, a throwaway ring, no device or thread: enough for the
-    /// queue-edit math.
     fn test_engine(n: usize) -> Engine {
         engine_over(
             (0..n)
@@ -3100,7 +2629,6 @@ mod tests {
         engine_with_ring(locators, 8).0
     }
 
-    /// Keeps the ring's read side.
     fn engine_with_ring(locators: Vec<Locator>, frames: usize) -> (Engine, rtrb::Consumer<f32>) {
         let shared = Arc::new(Shared::new(locators.len()));
         let (producer, consumer) = rtrb::RingBuffer::<f32>::new(frames * 2);
@@ -3119,8 +2647,6 @@ mod tests {
         (engine, consumer)
     }
 
-    /// Named entries lead; unranked ones keep their order behind, so a partly
-    /// analyzed library works.
     #[test]
     fn order_tail_ranks_what_it_knows_and_leaves_the_rest() {
         let mut engine = test_engine(6);
@@ -3133,7 +2659,7 @@ mod tests {
             vec![ids[0], ids[1], ids[5], ids[3], ids[2], ids[4]],
             "ranked entries lead in the given order, the rest keep theirs"
         );
-        // History and the playing entry never move.
+
         assert_eq!(&after[..2], &ids[..2]);
         assert_eq!(engine.pos, 1);
     }
@@ -3165,7 +2691,6 @@ mod tests {
         );
     }
 
-    /// Radio switched on in a track's last seconds must reach the pre-rolled next entry.
     #[test]
     fn order_tail_reaches_the_pre_rolled_next_track() {
         let mut e = test_engine(5);
@@ -3182,12 +2707,11 @@ mod tests {
             moved_runahead,
             "the open source is no longer the next track, so the caller reopens"
         );
-        // Re-anchored so the reopen at audible + 1 lands on the new track.
+
         assert_eq!(e.pos, 1);
         assert_eq!(e.order[e.pos + 1].id, 4);
     }
 
-    /// The pre-rolled track still next: keep the open source.
     #[test]
     fn order_tail_keeps_the_runahead_when_the_next_slot_holds() {
         let mut e = test_engine(5);
@@ -3224,7 +2748,7 @@ mod tests {
         let mut e = test_engine(5);
         set_audible(&e, 1);
         e.pos = 2;
-        // Scrambled so shuffle-off drags entry 4 into the pre-roll's slot.
+
         e.order.swap(2, 4);
         let moved_runahead = e.set_shuffle(false);
         assert_eq!(
@@ -3252,12 +2776,11 @@ mod tests {
         assert_eq!(e.order[e.pos + 1].idx, 4);
     }
 
-    /// Under Loop All on the last entry the upcoming portion wraps to the front.
     #[test]
     fn order_tail_wraps_to_the_front_under_loop_all() {
         let mut e = test_engine(4);
         e.loop_mode = LoopMode::All;
-        // Cursor wrapped onto entry 0, nothing pushed yet.
+
         set_audible(&e, 3);
         e.pos = 0;
         let moved_runahead = e.order_tail(&[2]);
@@ -3270,7 +2793,7 @@ mod tests {
             moved_runahead,
             "the pre-rolled entry 0 is no longer first, so the caller reopens"
         );
-        // audible + 1 is past the end and wraps to the new front.
+
         assert_eq!(e.pos, 3);
         assert_eq!(e.order[0].id, 2);
     }
@@ -3295,8 +2818,7 @@ mod tests {
     #[test]
     fn shuffle_groups_keeps_albums_whole_and_finishes_the_one_playing() {
         let mut e = test_engine(10);
-        // Three albums and two loose tracks, playing the second track of the
-        // first album.
+
         set_groups(
             &mut e,
             &[
@@ -3320,7 +2842,6 @@ mod tests {
         let order: Vec<usize> = e.order.iter().map(|en| en.idx).collect();
         assert_eq!(order[..3], [0, 1, 2], "the playing album finishes first");
 
-        // Each album is one unbroken run, in track order.
         for album in [vec![3, 4], vec![6, 7, 8]] {
             let at = order.iter().position(|idx| *idx == album[0]).unwrap();
             assert_eq!(order[at..at + album.len()], album[..], "{order:?}");
@@ -3334,7 +2855,7 @@ mod tests {
     fn shuffle_groups_plays_out_the_album_from_where_it_stands() {
         let mut e = test_engine(6);
         set_groups(&mut e, &[Some(1); 6]);
-        // A flat shuffle left the album scattered around the playing track 3.
+
         let scattered = [3, 5, 0, 4, 1, 2];
         e.order
             .sort_by_key(|en| scattered.iter().position(|&idx| idx == en.idx));
@@ -3350,7 +2871,6 @@ mod tests {
         );
     }
 
-    /// A runahead already in the ring keeps its slot; the ranking lands behind it.
     #[test]
     fn order_tail_leaves_a_runahead_that_already_reached_the_ring() {
         let mut e = test_engine(5);
@@ -3370,7 +2890,6 @@ mod tests {
         assert_eq!(e.pos, 2, "the cursor still points at its own entry");
     }
 
-    /// During a boundary fade the incoming track is audible, so it stays put.
     #[test]
     fn a_reorder_during_a_boundary_fade_leaves_the_incoming_track_alone() {
         let fx = Fixtures::new("fade-reorder");
@@ -3386,7 +2905,7 @@ mod tests {
             Vec::new(),
             false,
         );
-        // Track 1 is fading in: the cursor has adopted it, the clock still reads 0.
+
         let src = e.open_at(0).expect("the fixture opens");
         set_audible(&e, 0);
         e.pos = 1;
@@ -3404,8 +2923,6 @@ mod tests {
         assert_eq!(e.pos, 1);
     }
 
-    /// The wrap on a real decoder: a 0.5 s section of a 2 s file keeps going,
-    /// cuts exactly on B, and plays what A sounds like.
     #[test]
     fn an_ab_loop_wraps_on_b_and_comes_back_to_a() {
         let fx = Fixtures::new("ab-wrap");
@@ -3415,7 +2932,6 @@ mod tests {
         let a = (a_secs * rate as f64) as u64;
         let b = rate as u64;
 
-        // A sine, so matching windows is a real comparison.
         let (mut probe, _) = Source::open(&local(&path), rate, None).expect("the fixture opens");
         probe.seek(a_secs).expect("the probe lands on A");
         let mut want = Vec::new();
@@ -3432,7 +2948,7 @@ mod tests {
         let mut played: Vec<f32> = Vec::new();
         let mut wraps = 0;
         let mut cut = None;
-        // Without the loop the source ends halfway through.
+
         while played.len() / 2 < 4 * rate as usize {
             out.clear();
             let more = src.next_chunk(rate, &mut out);
@@ -3473,7 +2989,6 @@ mod tests {
         );
     }
 
-    /// B past the end, from an overstated length: the EOF flag still wraps.
     #[test]
     fn an_ab_loop_wraps_at_eof_instead_of_ending_the_track() {
         let fx = Fixtures::new("ab-eof");
@@ -3502,7 +3017,6 @@ mod tests {
         );
     }
 
-    /// The snapshot is the only outside copy (ADR 16).
     #[test]
     fn the_ab_snapshot_round_trips_and_clears() {
         let mut e = test_engine(2);
@@ -3524,7 +3038,6 @@ mod tests {
         assert_eq!(e.shared.ab(), None, "and clearing it is heard downstream");
     }
 
-    /// Scrubbing out of the section ends it; scrubbing inside keeps it.
     #[test]
     fn a_seek_out_of_the_section_clears_it_and_one_inside_keeps_it() {
         let fx = Fixtures::new("ab-seek");
@@ -3552,7 +3065,6 @@ mod tests {
         );
     }
 
-    /// Next, Prev, and Jump all reach this clear through the flush.
     #[test]
     fn a_skip_clears_the_section() {
         let mut e = test_engine(2);
@@ -3569,7 +3081,6 @@ mod tests {
         assert_eq!(e.shared.ab(), None, "and so does the published one");
     }
 
-    /// A section near the end must not open the boundary fade on every wrap.
     #[test]
     fn a_section_holds_the_boundary_fade_shut() {
         let mut e = test_engine(2);
@@ -3590,7 +3101,6 @@ mod tests {
         );
     }
 
-    /// Unique per call, so parallel tests never share one.
     struct Fixtures(PathBuf);
 
     impl Drop for Fixtures {
@@ -3609,7 +3119,6 @@ mod tests {
             Fixtures(dir)
         }
 
-        /// 16-bit stereo 48 kHz tone, with a stated length.
         fn wav(&self, name: &str, secs: f64) -> PathBuf {
             let rate = 48_000u32;
             let frames = (secs * rate as f64) as u32;
@@ -3619,12 +3128,12 @@ mod tests {
             out.extend_from_slice(&(36 + data_len).to_le_bytes());
             out.extend_from_slice(b"WAVEfmt ");
             out.extend_from_slice(&16u32.to_le_bytes());
-            out.extend_from_slice(&1u16.to_le_bytes()); // PCM
-            out.extend_from_slice(&2u16.to_le_bytes()); // stereo
+            out.extend_from_slice(&1u16.to_le_bytes());
+            out.extend_from_slice(&2u16.to_le_bytes());
             out.extend_from_slice(&rate.to_le_bytes());
-            out.extend_from_slice(&(rate * 4).to_le_bytes()); // byte rate
-            out.extend_from_slice(&4u16.to_le_bytes()); // block align
-            out.extend_from_slice(&16u16.to_le_bytes()); // bits
+            out.extend_from_slice(&(rate * 4).to_le_bytes());
+            out.extend_from_slice(&4u16.to_le_bytes());
+            out.extend_from_slice(&16u16.to_le_bytes());
             out.extend_from_slice(b"data");
             out.extend_from_slice(&data_len.to_le_bytes());
             for i in 0..frames {
@@ -3643,7 +3152,6 @@ mod tests {
         }
     }
 
-    /// `consumed` frames into the first track, playing, flush pre-acked.
     fn ready_to_skip(e: &mut Engine, consumed: u64) -> Option<Source> {
         let source = e.open_at(0);
         assert!(source.is_some(), "the fixture opens");
@@ -3653,7 +3161,6 @@ mod tests {
         source
     }
 
-    /// Points `audible_pos` at pool index `track`, so the cursor can lead it.
     fn set_audible(engine: &Engine, track: usize) {
         engine.shared.frames_consumed.store(10, Ordering::Relaxed);
         let mut segments = engine.shared.segments.lock().unwrap();
@@ -3665,7 +3172,6 @@ mod tests {
         });
     }
 
-    /// Puts the runahead's samples in the ring. `set_audible` alone leaves it only open.
     fn set_runahead_ringed(engine: &mut Engine, track: usize) {
         engine.pushed_playable = 30;
         engine.shared.segments.lock().unwrap().push(Segment {
@@ -3686,10 +3192,10 @@ mod tests {
             sample_rate: 48_000,
             channels: 2,
         };
-        // A four second window at 100_000; the clock flips two seconds in.
+
         engine.adopt(1, info, 0, 96_000);
         let flip = 100_000 + 96_000;
-        // At the flip the incoming track is already two seconds in.
+
         assert_eq!(engine.shared.position_at(flip, 48_000), Some((1, 2.0)));
         assert_eq!(
             engine.shared.position_at(flip + 48_000, 48_000),
@@ -3699,7 +3205,6 @@ mod tests {
 
     #[test]
     fn the_nap_is_half_the_ring_and_a_quarter_under_a_hold() {
-        // 500 ms of stereo at 48 kHz, the real ring.
         let full = 48_000;
         assert_eq!(
             ring_nap(full, 48_000, false, false),
@@ -3750,7 +3255,7 @@ mod tests {
                 track_frame: 0,
             },
         ];
-        // Keep segment 1, the newest reached, and the future ones.
+
         prune_segments(&mut segments, 150);
         let ats: Vec<u64> = segments.iter().map(|s| s.at_frame).collect();
         assert_eq!(ats, vec![100, 200, 300]);
@@ -3789,7 +3294,7 @@ mod tests {
     fn remove_audible_entry_is_refused() {
         let mut e = test_engine(5);
         set_audible(&e, 2);
-        e.pos = 3; // decode cursor ran ahead of the audible track
+        e.pos = 3;
         let removed_runahead = e.remove(2);
         assert!(!removed_runahead);
         assert_eq!(e.order.len(), 5, "audible entry stays");
@@ -3805,7 +3310,7 @@ mod tests {
             removed_runahead,
             "the pre-decoded next track is the runahead"
         );
-        // Re-anchored on the audible entry.
+
         assert_eq!(e.pos, 2);
         assert_eq!(e.order.len(), 4);
     }
@@ -3847,8 +3352,6 @@ mod tests {
         assert_eq!(groups, vec![None, Some(7), Some(7), None, None]);
     }
 
-    /// A continuation batch (ADR 17) appends behind everything; the cursor and
-    /// history stay put.
     #[test]
     fn a_continuation_batch_appends_behind_the_cursor() {
         let mut e = test_engine(4);
@@ -3867,7 +3370,7 @@ mod tests {
         let after: Vec<u64> = e.order.iter().map(|en| en.id).collect();
         assert_eq!(&after[..4], &before[..], "nothing already queued shifted");
         let snap = e.shared.queue_snapshot();
-        // Context, not queue.
+
         assert!(
             snap.entries[4..].iter().all(|en| !en.explicit),
             "an appended batch is context"
@@ -3877,8 +3380,6 @@ mod tests {
         assert_eq!(e.shared.tracks.lock().unwrap().len(), 6);
     }
 
-    /// An appended batch must be reachable by the Similar reorder the player
-    /// sends right after it.
     #[test]
     fn a_batch_landing_under_shuffle_joins_the_upcoming_order() {
         let mut e = test_engine(4);
@@ -3905,7 +3406,6 @@ mod tests {
         );
     }
 
-    /// Appending to a played-out queue names the position to wake into (#36).
     #[test]
     fn appending_to_a_played_out_queue_names_the_track_to_wake_into() {
         let mut e = test_engine(2);
@@ -3922,9 +3422,6 @@ mod tests {
         assert_eq!(e.order[at.unwrap()].idx, 2);
     }
 
-    /// The player names an inserted entry before the engine drains the
-    /// insert, off the pool's length, for the queue's undo. That holds only
-    /// while an entry's id is its pool index.
     #[test]
     fn an_entry_id_is_its_pool_index() {
         let mut e = test_engine(3);
@@ -4094,7 +3591,7 @@ mod tests {
         let after = e.skip_to(source, 1, false, None);
         assert!(after.is_some(), "the second fixture opens");
         assert!(e.fade.is_some(), "the track left is under the new one");
-        // Capped at half the four second track.
+
         assert_eq!(e.shared.fade_len.load(Ordering::Acquire), 96_000);
         let (progress, back) = e.shared.crossfade().expect("the transport shows it");
         assert_eq!(progress, 0.0, "the cut landed right on the window");
@@ -4148,7 +3645,6 @@ mod tests {
         fx.wav("b.wav", 1.0);
         let mut e = engine_over(vec![plugin("a.wav"), plugin("b.wav")]);
 
-        // The opener sees what the transport would while it runs.
         let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
         let (shared, noted, serves) = (
             Arc::clone(&e.shared),
@@ -4185,7 +3681,7 @@ mod tests {
         let after = e.skip_to(source, 1, false, None);
         assert!(after.is_none());
         assert!(e.fade.is_none());
-        // No source moves the frozen clock, so a published fade would never clear.
+
         assert_eq!(e.shared.fade_len.load(Ordering::Acquire), 0);
         assert!(e.shared.crossfade().is_none());
     }
@@ -4236,7 +3732,7 @@ mod tests {
         ]);
         e.fade_secs = 4.0;
         let mut src = e.open_at(0).expect("the fixture opens");
-        // The container says it's over while frames remain.
+
         src.pos_frames = src.total_frames.expect("wav states its length");
         assert_eq!(src.remaining(), Some(0));
 
@@ -4250,9 +3746,9 @@ mod tests {
     #[test]
     fn the_wind_back_discards_flush_drift_and_a_short_landing() {
         assert_eq!(skip_fade_discard(0, 0, 48_000), Some(0));
-        // 25 ms of flush drift plus a seek 100 ms short.
+
         assert_eq!(skip_fade_discard(1_200, 4_800, 48_000), Some(6_000));
-        // An overshoot can't be decoded back.
+
         assert_eq!(skip_fade_discard(100, -4_800, 48_000), Some(0));
         assert_eq!(skip_fade_discard(0, 96_000, 48_000), None);
     }
@@ -4263,14 +3759,14 @@ mod tests {
         let path = fx.wav("a.wav", 4.0);
         let mut e = engine_over(vec![local(&path)]);
         let (src, _) = Source::open(&local(&path), 48_000, None).expect("the fixture opens");
-        // A twelve second window, five seconds in.
+
         let mut fade = Fade::new(src, 12 * 48_000);
         fade.done = 5 * 48_000;
         e.fade = Some(fade);
 
         e.close_fade_fast();
         let fade = e.fade.as_ref().expect("still mixing, just not for long");
-        // 20 ms of ramp left, not seven more seconds under the next track.
+
         assert_eq!(fade.len, 5 * 48_000 + 960);
     }
 
@@ -4295,15 +3791,13 @@ mod tests {
         assert_eq!(crossfade_secs(-3.0), 0.0);
         assert_eq!(crossfade_secs(4.5), 4.5);
         assert_eq!(crossfade_secs(90.0), CROSSFADE_MAX_SECS);
-        // Off all the way down, so no skip pays for a wind-back.
+
         let mut e = test_engine(2);
         set_groups(&mut e, &[None, None]);
         e.fade_secs = crossfade_secs(f32::NAN);
         assert!(!e.window_open(Some(100), Some(0)));
     }
 
-    /// Nothing to cue, but the pause still lands, or the next queue edit or batch
-    /// would start audio against the stop.
     #[test]
     fn a_stop_with_nothing_to_cue_still_pauses() {
         let mut e = test_engine(2);
@@ -4325,7 +3819,6 @@ mod tests {
         assert!(!e.shared.playing.load(Ordering::Relaxed));
     }
 
-    /// Disarmed during the drain: rolls on.
     #[test]
     fn a_stop_disarmed_during_the_drain_rolls_on() {
         let mut e = test_engine(3);
@@ -4336,7 +3829,6 @@ mod tests {
         assert!(e.shared.playing.load(Ordering::Relaxed), "no pause landed");
     }
 
-    /// A batch (ADR 17) arriving while the last track drains must not cut the ending.
     #[test]
     fn a_skip_into_a_draining_ring_lets_the_ending_finish() {
         let fx = Fixtures::new("skip-draining");
@@ -4344,7 +3836,7 @@ mod tests {
             local(fx.wav("a.wav", 1.0)),
             local(fx.wav("b.wav", 1.0)),
         ]);
-        // Four frames still queued, nothing decoding.
+
         for _ in 0..8 {
             e.producer.push(0.25).expect("room in the test ring");
         }
@@ -4362,12 +3854,11 @@ mod tests {
             "no cut, so the backend keeps what it's holding"
         );
         assert_eq!(e.pushed_playable, 1_000, "the tail still counts as pushed");
-        // Behind the tail, where it's really heard.
+
         let segments = e.shared.segments.lock().unwrap();
         assert_eq!(segments.last().map(|s| s.at_frame), Some(1_000));
     }
 
-    /// An empty ring has nothing to protect, so the skip cuts.
     #[test]
     fn a_skip_out_of_a_drained_ring_still_cuts() {
         let fx = Fixtures::new("skip-drained");
@@ -4384,8 +3875,6 @@ mod tests {
         assert!(e.shared.flush_seq.load(Ordering::Acquire) > seq, "cut");
     }
 
-    /// A bookmark skip opens at the offset, and the segment says so from the
-    /// first frame.
     #[test]
     fn a_skip_with_a_landing_opens_the_track_there() {
         let fx = Fixtures::new("skip-landing");
@@ -4400,7 +3889,7 @@ mod tests {
         let src = e
             .skip_to(None, 1, false, Some(1.5))
             .expect("the second fixture opens");
-        // The landing is packet-coarse; the segment must match the source exactly.
+
         let landed = src.pos_frames;
         assert!(
             (landed as i64 - 72_000).abs() < 4_800,
@@ -4419,7 +3908,6 @@ mod tests {
         assert_eq!(segments.last().map(|s| s.track_frame), Some(0));
     }
 
-    /// A seek on a played-out queue reopens the finished track.
     #[test]
     fn a_seek_out_of_the_ended_state_reopens_the_finished_track() {
         let fx = Fixtures::new("seek-ended");
@@ -4441,7 +3929,7 @@ mod tests {
             "playing again, so nothing downstream still reads as finished"
         );
         assert_eq!(e.pos, 1, "the seek stays on the track that was showing");
-        // Packet-coarse, so check the neighbourhood.
+
         let segments = e.shared.segments.lock().unwrap();
         let landed = segments.last().map(|s| s.track_frame).expect("a segment");
         assert!(
@@ -4450,8 +3938,6 @@ mod tests {
         );
     }
 
-    /// A seek to exactly the duration must land inside the track, or the scrub
-    /// ends it.
     #[test]
     fn a_seek_to_the_very_end_lands_inside_the_track() {
         let fx = Fixtures::new("seek-edge");
@@ -4476,7 +3962,6 @@ mod tests {
         Span { start_ms, end_ms }
     }
 
-    /// 48 kHz fixtures at 48 kHz, so the samples come back bit for bit.
     fn decode_all(path: &PathBuf, span: Option<Span>) -> Vec<f32> {
         let (mut src, _) = Source::open(&local(path), 48_000, span).expect("the fixture opens");
 
@@ -4498,8 +3983,6 @@ mod tests {
         out
     }
 
-    /// The same bytes over the (fake) HTTP transport and off disk are the same
-    /// track, header and samples.
     #[test]
     fn a_remote_open_reads_the_same_track_as_the_file() {
         let fx = Fixtures::new("remote-transparency");
@@ -4510,7 +3993,6 @@ mod tests {
         let (mut local, local_info) =
             Source::open(&local(&path), 48_000, None).expect("the file opens");
 
-        // Empty hint: the probe goes off the `Content-Type`, as with a real server.
         let url = Locator::Remote(Remote {
             url: "http://example.invalid/tone.wav".into(),
             headers: Vec::new(),
@@ -4530,15 +4012,12 @@ mod tests {
         assert_eq!(drain_source(&mut remote), drain_source(&mut local));
     }
 
-    /// The revision counts songs, not metadata blocks, or scrobbles would fire
-    /// every few seconds.
     #[test]
     fn a_station_title_reaches_the_published_slot() {
         let fx = Fixtures::new("icy-title");
         let path = fx.wav("stream.wav", 1.0);
         let wav = std::fs::read(&path).expect("the fixture is readable");
 
-        // A title, a repeat, a change, then hold.
         const METAINT: usize = 8192;
         let fake = live_fake(
             &wav,
@@ -4557,11 +4036,9 @@ mod tests {
         let shared = Arc::clone(&e.shared);
         let opened = crate::http::testing::with_transport(fake.clone(), || {
             let mut src = e.open_at(0).expect("the stream opens");
-            // The open's own states move the revision too, so count from here.
+
             let opened = shared.title_rev();
 
-            // Titles fire as the cursor decodes past their marks, so this has to decode.
-            // The WAV states its length, so the decode ends.
             let mut chunk = Vec::new();
             for _ in 0..10_000 {
                 chunk.clear();
@@ -4588,7 +4065,6 @@ mod tests {
         );
     }
 
-    /// Read once at the open.
     #[test]
     fn a_station_description_reaches_the_published_slot() {
         let fx = Fixtures::new("icy-headers");
@@ -4629,7 +4105,7 @@ mod tests {
         assert_eq!(info.bitrate_kbps, 128);
         assert_eq!(info.homepage, "https://jazzforever.example");
         assert_eq!(info.content_type, "audio/wav", "the codec the row records");
-        // Open starting, open landing, and the description: three bumps.
+
         assert_eq!(shared.title_rev(), 3, "the description moves the revision");
         assert_eq!(shared.stream_state(0), Some(StreamState::Live));
     }
@@ -4643,7 +4119,6 @@ mod tests {
         })
     }
 
-    /// A seekable remote, like a Subsonic stream.
     fn hosted(url: &str) -> Locator {
         Locator::Remote(Remote {
             url: url.into(),
@@ -4653,10 +4128,7 @@ mod tests {
         })
     }
 
-    /// 200, no length, in-band `titles`.
     fn live_fake(wav: &[u8], metaint: usize, titles: &[&str]) -> Arc<crate::http::testing::Fake> {
-        // Padded so the stream outlasts the decode; an ending fake would reconnect
-        // behind every assertion.
         let mut served = wav.to_vec();
         served.resize(wav.len() * 2, 0);
 
@@ -4666,15 +4138,13 @@ mod tests {
             let f = Arc::get_mut(&mut fake).unwrap();
             f.live = true;
             f.metaint = Some(metaint);
-            // Paced so the window never rolls over the cursor mid-test.
+
             f.pace = Some((StdDuration::from_millis(1), 1024));
         }
 
         fake
     }
 
-    /// Decode until a title lands in entry 0's slot (the revision also moves on
-    /// stream states).
     fn decode_until_titled(e: &Engine, src: &mut Source, chunk: &mut Vec<f32>) {
         for _ in 0..500 {
             if e.shared.live_title(0).is_some() {
@@ -4692,7 +4162,6 @@ mod tests {
         );
     }
 
-    /// Pausing a station keeps the connection, the taping, and the ring.
     #[test]
     fn pausing_a_live_station_keeps_the_connection_and_the_ring() {
         const METAINT: usize = 4096;
@@ -4747,7 +4216,6 @@ mod tests {
         });
     }
 
-    /// Past the idle cap the socket goes.
     #[test]
     fn a_station_paused_past_the_idle_cap_hangs_up() {
         const METAINT: usize = 4096;
@@ -4765,7 +4233,6 @@ mod tests {
             let mut chunk = Vec::new();
             decode_until_titled(&e, source.as_mut().unwrap(), &mut chunk);
 
-            // The pause dated back past the cap.
             shared.frames_consumed.store(48_000, Ordering::Relaxed);
             shared.playing.store(false, Ordering::Relaxed);
             source = e.idle_hangup(source);
@@ -4785,9 +4252,6 @@ mod tests {
         });
     }
 
-    /// A timeshift seek costs a decoder, nothing over the wire. The WAV fixture
-    /// can only be probed from its header, so this lands at the top of the tape;
-    /// mid-stream MP3 or AAC re-sync is verified by ear.
     #[test]
     fn a_live_seek_moves_the_cursor_back_through_the_tape() {
         const METAINT: usize = 4096;
@@ -4818,7 +4282,6 @@ mod tests {
             let was = tape.cursor();
             assert!(was > 0, "something has been read");
 
-            // Further back than held: the oldest byte.
             source = e.seek_live_to(source, 3600.0);
 
             assert!(source.is_some(), "still playing");
@@ -4829,15 +4292,12 @@ mod tests {
             );
             assert_eq!(fake.ask_count(), 1, "and asked the station for nothing");
 
-            // Playing on proves the decoder was rebuilt.
             chunk.clear();
             assert!(source.as_mut().unwrap().next_chunk(48_000, &mut chunk));
             assert!(!chunk.is_empty(), "audio out of the new cursor");
         });
     }
 
-    /// A mid-stream seek may re-sync or be refused; either way the station keeps
-    /// playing. Which one isn't knowable from here.
     #[test]
     fn a_live_seek_into_the_middle_of_the_stream_keeps_playing() {
         const METAINT: usize = 4096;
@@ -4865,7 +4325,6 @@ mod tests {
                 .and_then(|src| src.tape.clone())
                 .expect("a station tapes");
 
-            // Measured off the cursor: the feed fills faster than the decode drains.
             let behind = tape.shift().behind_secs + 0.5;
             source = e.seek_live_to(source, behind);
 
@@ -4878,7 +4337,6 @@ mod tests {
         });
     }
 
-    /// A device fault under a station swaps only the ring.
     #[test]
     fn a_device_swap_keeps_the_station_on_its_own_tape() {
         const METAINT: usize = 4096;
@@ -4924,7 +4382,6 @@ mod tests {
             e.producer.push(0.5).expect("the new ring has room");
             assert_eq!(fresh.pop().ok(), Some(0.5));
 
-            // The same feed thread, which a re-dial would have restarted.
             wait_for("the tape to keep filling", || {
                 tape.shift().window_secs > window
             });
@@ -4935,7 +4392,6 @@ mod tests {
         });
     }
 
-    /// A swap while paused doesn't reset the idle clock.
     #[test]
     fn a_device_swap_leaves_the_idle_hangup_clock_alone() {
         const METAINT: usize = 4096;
@@ -4971,7 +4427,6 @@ mod tests {
         });
     }
 
-    /// A swap while hung up never redials.
     #[test]
     fn a_device_swap_while_hung_up_dials_nothing() {
         const METAINT: usize = 4096;
@@ -5007,8 +4462,6 @@ mod tests {
         });
     }
 
-    /// On a file the swap seeks back to the clock: the dead ring's half second
-    /// was never heard.
     #[test]
     fn a_device_swap_on_a_file_resumes_where_the_clock_stopped() {
         let fx = Fixtures::new("file-swap");
@@ -5020,7 +4473,6 @@ mod tests {
         let mut source = e.open_at(0);
         assert!(source.is_some(), "the file opens");
 
-        // The decoder well past what was heard, as when a device faults.
         let mut chunk = Vec::new();
         for _ in 0..40 {
             chunk.clear();
@@ -5037,7 +4489,7 @@ mod tests {
         source = e.swap_output(producer, source);
 
         assert!(source.is_some(), "the file is still playing");
-        // Packet-coarse; the clock follows the landing.
+
         let (_, now) = e.shared.position(48_000).expect("the clock still reads");
         assert!(
             (now - was).abs() < 0.05,
@@ -5054,7 +4506,6 @@ mod tests {
         assert!(!chunk.is_empty(), "audio carries on");
     }
 
-    /// Rejoin is one fresh open, and the elapsed clock resumes where it froze.
     #[test]
     fn resuming_a_hung_up_station_reopens_it_once() {
         const METAINT: usize = 4096;
@@ -5078,7 +4529,6 @@ mod tests {
             source = e.hang_up(source.take());
             assert!(source.is_none() && e.hung_up == Some(48_000));
 
-            // The reopen's own two states move the revision too.
             let paused_at = shared.title_rev();
             source = e.rejoin();
 
@@ -5086,13 +4536,12 @@ mod tests {
             assert!(e.hung_up.is_none(), "and the pause state is spent");
             assert!(shared.playing.load(Ordering::Relaxed), "playing again");
             assert_eq!(fake.ask_count(), 2, "exactly one new request");
-            // The same request a first open makes; no-range is only for reconnects.
+
             let range = fake.asks.lock().unwrap()[1].range;
             assert_eq!(range, Some(0));
 
             assert_eq!(shared.position(48_000), Some((0, 1.0)));
 
-            // Same song, so the revision moved only for the reopen.
             assert_eq!(shared.live_title(0), titled);
             assert_eq!(
                 shared.title_rev() - paused_at,
@@ -5102,8 +4551,6 @@ mod tests {
         });
     }
 
-    /// Records the session's state at each request and answers slowly, to see
-    /// into the gap between a play now and a station's first byte.
     struct Slow {
         inner: Arc<crate::http::testing::Fake>,
         shared: Arc<Shared>,
@@ -5114,7 +4561,6 @@ mod tests {
     struct AtGet {
         playing: bool,
         flushed: u64,
-        /// What the position clock named: what upstream calls "loaded".
         position: Option<(usize, f64)>,
     }
 
@@ -5136,8 +4582,6 @@ mod tests {
         }
     }
 
-    /// For tests driving the run loop from another thread. The deadline only
-    /// catches a broken build.
     fn wait_for(what: &str, mut cond: impl FnMut() -> bool) {
         let deadline = Instant::now() + StdDuration::from_secs(10);
         while Instant::now() < deadline {
@@ -5150,9 +4594,6 @@ mod tests {
         panic!("timed out waiting for {what}");
     }
 
-    /// Play now onto a station from a pause: the resume must wait for the flush,
-    /// or the paused local track plays through the station's slow open. Drives
-    /// the real run loop, since the ordering is the loop's.
     #[test]
     fn a_play_now_onto_a_station_stays_silent_until_the_ring_is_cut() {
         let fx = Fixtures::new("play-now-paused");
@@ -5161,7 +4602,7 @@ mod tests {
         let fake = live_fake(&wav, 4096, &["Boards of Canada - Roygbiv"]);
 
         let shared = Arc::new(Shared::new(1));
-        // No backend; an ack from the future clears the flush wait.
+
         shared.flush_ack.store(u64::MAX, Ordering::Release);
         let (producer, _consumer) = rtrb::RingBuffer::<f32>::new(8192);
         let (tx, rx) = mpsc::channel::<Cmd>();
@@ -5217,8 +4658,7 @@ mod tests {
             at.flushed, 0,
             "and the ring still held the paused track, which is exactly why"
         );
-        // The clock names the station before its request leaves, so upstream is
-        // already looking at the entry whose `Opening` gets published.
+
         assert_eq!(
             at.position,
             Some((1, 0.0)),
@@ -5231,7 +4671,6 @@ mod tests {
             "the ring was cut"
         );
 
-        // The inserted entry has a slot in everything published per pool entry.
         assert_eq!(
             shared.stream_state(1),
             Some(StreamState::Live),
@@ -5242,8 +4681,6 @@ mod tests {
         decode.join().expect("the decode thread ends cleanly");
     }
 
-    /// The buffer setting moved with a station on air reaches its tape, the
-    /// shift, and later stations, floored like the start.
     #[test]
     fn the_live_buffer_command_recaps_the_station_on_air() {
         let fx = Fixtures::new("live-buffer-cmd");
@@ -5293,7 +4730,6 @@ mod tests {
         decode.join().expect("the decode thread ends cleanly");
     }
 
-    /// A paused launch restore on a station dials nothing until Play.
     #[test]
     fn a_paused_start_on_a_station_waits_for_play_before_it_connects() {
         let fx = Fixtures::new("paused-start");
@@ -5303,7 +4739,7 @@ mod tests {
 
         let shared = Arc::new(Shared::new(1));
         shared.flush_ack.store(u64::MAX, Ordering::Release);
-        // Paused before the decode thread starts, as the player does it.
+
         shared.playing.store(false, Ordering::Relaxed);
         let (producer, _consumer) = rtrb::RingBuffer::<f32>::new(8192);
         let (tx, rx) = mpsc::channel::<Cmd>();
@@ -5323,14 +4759,13 @@ mod tests {
             crate::http::testing::with_transport(driver, || engine.run());
         });
 
-        // Publish comes first, the open second.
         wait_for("the session to come up", || shared.queue_rev() > 0);
         assert_eq!(
             fake.ask_count(),
             0,
             "a restore that came up paused asked the station for nothing"
         );
-        // Loaded at zero, so there's something to press Play on.
+
         assert_eq!(shared.position(48_000), Some((0, 0.0)));
         assert_eq!(
             shared.stream_state(0),
@@ -5339,7 +4774,7 @@ mod tests {
         );
 
         tx.send(Cmd::TogglePause).expect("the engine is listening");
-        // Wait on the open, not the flag: the rejoin sets playing before dialing.
+
         wait_for("the station to come on", || {
             shared.stream_state(0) == Some(StreamState::Live)
         });
@@ -5371,7 +4806,6 @@ mod tests {
         })
     }
 
-    /// Serves the fixture directory by key and notes every key it opens.
     fn fixture_opener(fx: &Fixtures, asked: Arc<std::sync::Mutex<Vec<String>>>) -> Opener {
         let dir = fx.0.clone();
 
@@ -5390,8 +4824,6 @@ mod tests {
         })
     }
 
-    /// A second of tone whose header states no length, the way a streaming
-    /// WAV marks it, served with what the plugin says it runs.
     fn unstated_opener(fx: &Fixtures, stated_ms: Option<u64>) -> Opener {
         let mut bytes = std::fs::read(fx.wav("tone.wav", 1.0)).expect("the fixture");
         bytes[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
@@ -5473,7 +4905,6 @@ mod tests {
         assert_eq!(e.shared.stream_state(0), Some(StreamState::Live));
     }
 
-    /// Hands its bytes over a little at a time, like a stream on a slow link.
     struct Trickle(Vec<u8>);
 
     impl crate::plugin::ReadAt for Trickle {
@@ -5555,8 +4986,6 @@ mod tests {
         );
     }
 
-    /// Fails the first read it sees at or past `at`, on whichever stream the
-    /// opener handed out.
     struct FailsOnce {
         bytes: Arc<Vec<u8>>,
         at: u64,
@@ -5613,7 +5042,6 @@ mod tests {
         assert_eq!(e.shared.take_refusal(), None);
     }
 
-    /// Drives the real run loop with a stand-in for the output callback.
     #[test]
     fn a_plugin_queue_plays_to_the_end_and_advances() {
         let fx = Fixtures::new("plugin-queue");
@@ -5638,9 +5066,6 @@ mod tests {
         );
         let decode = std::thread::spawn(move || engine.run());
 
-        // Take everything the ring holds and move the clock by it. Counted in
-        // samples: the engine pushes one at a time, so a drain can catch half a
-        // frame, and halving each drain on its own loses it.
         let mut samples = 0u64;
         let mut heard = 0u64;
         wait_for("the queue to play out", || {
@@ -5664,8 +5089,6 @@ mod tests {
         decode.join().expect("the decode thread ends cleanly");
     }
 
-    /// The real run loop over local files, with the test standing in for the
-    /// output callback.
     struct Running {
         shared: Arc<Shared>,
         tx: mpsc::Sender<Cmd>,
@@ -5679,8 +5102,6 @@ mod tests {
             Running::boot(locators, None)
         }
 
-        /// Started paused, as a launch restore is, with any station dialing
-        /// `fake`. A station at the head parks hung up and dials nothing.
         fn restored(locators: Vec<Locator>, fake: Arc<crate::http::testing::Fake>) -> Running {
             Running::boot(locators, Some(fake))
         }
@@ -5705,7 +5126,6 @@ mod tests {
                 rx,
             );
 
-            // The transport is per thread, so it's set on the decode thread itself.
             let decode = std::thread::spawn(move || match paused {
                 Some(fake) => crate::http::testing::with_transport(fake, || engine.run()),
                 None => engine.run(),
@@ -5720,8 +5140,6 @@ mod tests {
             }
         }
 
-        /// Play what the ring holds and move the clock by it, in samples, so a
-        /// drain catching half a frame loses nothing.
         fn pump(&mut self) {
             let n = self.consumer.slots();
             if let Ok(chunk) = self.consumer.read_chunk(n) {
@@ -5741,12 +5159,10 @@ mod tests {
             });
         }
 
-        /// The pool entry the clock says the speakers are on.
         fn audible(&self) -> Option<usize> {
             self.shared.position(48_000).map(|(track, _)| track)
         }
 
-        /// Every skip cuts the ring, a wake from the ended state included.
         fn cuts(&self) -> u64 {
             self.shared.flush_seq.load(Ordering::Relaxed)
         }
@@ -5756,8 +5172,6 @@ mod tests {
             snap.entries.iter().map(|e| e.id).collect()
         }
 
-        /// Sent while the insert that leads them is held inside the engine's
-        /// drain, so they all land in that one drain.
         fn send_in_one_drain(&self, cmds: Vec<Cmd>) {
             let held = self.shared.tracks.lock().unwrap();
             for cmd in cmds {
@@ -5786,8 +5200,6 @@ mod tests {
         }
     }
 
-    /// A paused station that hung up, as a launch restore leaves one: entry 0
-    /// a station on `fake`, entry 1 a local track. Waits until it's parked.
     fn hung_up_station(fx: &Fixtures) -> (Running, Arc<crate::http::testing::Fake>) {
         let wav = std::fs::read(fx.wav("stream.wav", 1.0)).expect("the fixture is readable");
         let fake = live_fake(&wav, 4096, &["Boards of Canada - Roygbiv"]);
@@ -5803,16 +5215,12 @@ mod tests {
         (run, fake)
     }
 
-    /// Play Next and Add to Queue over a hung-up station queue the tracks and
-    /// leave it current and paused, as over a paused file: nothing opens,
-    /// nothing is cut, nothing dials.
     #[test]
     fn an_insert_over_a_hung_up_station_queues_and_stays_paused() {
         let fx = Fixtures::new("hung-up-insert");
         let (mut run, fake) = hung_up_station(&fx);
         let cuts = run.cuts();
 
-        // Play Next lands after the station, Add to Queue at the end.
         run.tx
             .send(insert(Some(0), vec![local(fx.wav("b.wav", 0.05))], false))
             .expect("the engine is listening");
@@ -5821,7 +5229,6 @@ mod tests {
             .expect("the engine is listening");
         wait_for("the inserts", || run.ids() == [0, 2, 1, 3]);
 
-        // Longer than the idle nap, so a wake would have shown.
         let until = Instant::now() + IDLE_NAP * 2;
         wait_for("the idle passes", || {
             run.pump();
@@ -5834,7 +5241,6 @@ mod tests {
         assert!(!run.shared.playing.load(Ordering::Relaxed), "still paused");
         assert_eq!(fake.ask_count(), 0, "and nothing dialled it");
 
-        // Play rejoins the station, not what was queued after it.
         run.tx
             .send(Cmd::TogglePause)
             .expect("the engine is listening");
@@ -5848,8 +5254,6 @@ mod tests {
         run.quit();
     }
 
-    /// Play Now is a request to play: it opens the new track over a hung-up
-    /// station and plays it, as over any paused track.
     #[test]
     fn play_now_over_a_hung_up_station_plays_the_new_track() {
         let fx = Fixtures::new("hung-up-play-now");
@@ -5858,7 +5262,6 @@ mod tests {
         run.tx
             .send(Cmd::Insert {
                 after: Some(0),
-                // Long enough that the ring never holds its end and the next track's start.
                 locators: vec![local(fx.wav("b.wav", 1.0))],
                 groups: Vec::new(),
                 gains: Vec::new(),
@@ -5880,8 +5283,6 @@ mod tests {
         run.quit();
     }
 
-    /// An undo onto a played-out queue puts the entries back and nothing
-    /// starts: no open, no cut, no sample, and the queue still reads ended.
     #[test]
     fn a_restore_into_a_played_out_queue_opens_nothing() {
         let fx = Fixtures::new("restore-ended");
@@ -5895,9 +5296,6 @@ mod tests {
         let cuts = run.cuts();
         let heard = run.samples;
 
-        // A Remove of the middle entry and of the head, then their undos: the
-        // middle goes back after `a`, the head as an insert at the end and a
-        // move to the front.
         run.tx
             .send(Cmd::RemoveMany { ids: vec![0, 1] })
             .expect("the engine is listening");
@@ -5909,7 +5307,6 @@ mod tests {
         ]);
         wait_for("the restore", || run.ids() == [3, 4, 2]);
 
-        // Longer than the idle nap, so a wake would have shown.
         let shared = Arc::clone(&run.shared);
         let until = Instant::now() + IDLE_NAP * 2;
         wait_for("the idle passes", || {
@@ -5929,7 +5326,6 @@ mod tests {
         run.quit();
     }
 
-    /// Adding to a played-out queue still starts what was added, #36's rule.
     #[test]
     fn an_insert_into_a_played_out_queue_plays_it() {
         let fx = Fixtures::new("insert-ended");
@@ -5958,9 +5354,6 @@ mod tests {
         run.quit();
     }
 
-    /// A drain's navigation names an entry, not a position: an insert lands at
-    /// the end and a move in the same drain takes it to the front, and the
-    /// wake opens the inserted entry rather than whatever slid into its slot.
     #[test]
     fn a_wake_follows_its_entry_through_a_move_in_the_same_drain() {
         let fx = Fixtures::new("wake-move");
@@ -5983,8 +5376,6 @@ mod tests {
         run.quit();
     }
 
-    /// The same on a queue that's playing: a Jump, then a Move of its target in
-    /// the same drain, still opens the entry the Jump named.
     #[test]
     fn a_jump_follows_its_entry_through_a_move_in_the_same_drain() {
         let fx = Fixtures::new("jump-move");
@@ -5996,7 +5387,6 @@ mod tests {
         wait_for("the first track to open", || run.audible() == Some(0));
         let cuts = run.cuts();
 
-        // The insert after `c` only holds the drain open.
         run.send_in_one_drain(vec![
             insert(Some(2), vec![local(fx.wav("d.wav", 1.0))], false),
             Cmd::Jump { id: 2 },
@@ -6049,7 +5439,6 @@ mod tests {
         assert_eq!(e.shared.stream_state(0), Some(StreamState::Dropped));
     }
 
-    /// A seekable remote pauses like a file.
     #[test]
     fn a_seekable_remote_pauses_the_way_a_file_does() {
         let fx = Fixtures::new("seekable-pause");
@@ -6061,7 +5450,7 @@ mod tests {
         crate::http::testing::with_transport(fake.clone(), || {
             let source = e.open_at(0);
             assert!(source.is_some(), "the stream opens");
-            // The probe's rewinds can make requests, so measure the pause as a difference.
+
             let (asks, closed) = (fake.ask_count(), fake.closed_count());
 
             e.shared.playing.store(false, Ordering::Relaxed);
@@ -6096,8 +5485,6 @@ mod tests {
         assert_eq!(e.shared.flush_seq.load(Ordering::Relaxed), 0, "no flush");
     }
 
-    /// A spanned source reports the slice's length, starts at 0:00, and plays
-    /// the slice.
     #[test]
     fn a_span_opens_at_its_start_and_reports_its_own_length() {
         let fx = Fixtures::new("span-open");
@@ -6116,12 +5503,11 @@ mod tests {
         assert_eq!(spanned, whole[48_000 * 2..144_000 * 2]);
     }
 
-    /// Cut on the frame the sheet named, not the packet end.
     #[test]
     fn a_span_ends_on_its_boundary_frame() {
         let fx = Fixtures::new("span-boundary");
         let path = fx.wav("image.wav", 4.0);
-        // 1234 ms is 59_232 frames, mid-packet whatever the block size.
+
         let spanned = decode_all(&path, Some(span(0, Some(1_234))));
         assert_eq!(spanned.len() / 2, 59_232, "cut on the exact frame");
 
@@ -6129,7 +5515,6 @@ mod tests {
         assert_eq!(spanned, whole[..59_232 * 2]);
     }
 
-    /// Two cue tracks back to back are the image, nothing dropped or doubled.
     #[test]
     fn two_spans_of_one_image_cover_it_end_to_end() {
         let fx = Fixtures::new("span-adjacent");
@@ -6146,7 +5531,6 @@ mod tests {
         assert_eq!(spliced, whole);
     }
 
-    /// Seeks inside a span are track-relative and clamp to the span.
     #[test]
     fn seeking_inside_a_span_stays_inside_it_and_reads_track_relative() {
         let fx = Fixtures::new("span-seek");
@@ -6154,7 +5538,6 @@ mod tests {
         let (mut src, _) = Source::open(&local(&path), 48_000, Some(span(1_000, Some(3_000))))
             .expect("the image opens");
 
-        // Packet-coarse, but on the track's clock, not the image's.
         let landed = src.seek(0.5).expect("the wav seeks");
         assert!(
             (landed - 0.5).abs() < 0.05,
@@ -6163,7 +5546,6 @@ mod tests {
         assert_eq!(src.pos_frames, (landed * 48_000.0).round() as u64);
         assert!(src.pos_frames > 0 && src.pos_frames < 96_000);
 
-        // Clamped short of the span's end by the seek margin.
         let landed = src.seek(30.0).expect("the wav seeks");
         assert!(landed <= 2.0, "landed at {landed}, past the span's end");
         assert!(
@@ -6171,7 +5553,7 @@ mod tests {
             "landed at {landed}, well short of the span's end"
         );
         let left = src.remaining().expect("the span states its length");
-        // Exactly the span's tail is left: a coarse landing shortens the decode.
+
         let mut decoded = 0u64;
         let mut chunk = Vec::new();
         loop {
@@ -6185,7 +5567,6 @@ mod tests {
         assert_eq!(decoded, left);
     }
 
-    /// An open-ended span runs to the file's end.
     #[test]
     fn an_open_ended_span_runs_to_the_files_end() {
         let fx = Fixtures::new("span-open-end");
@@ -6203,7 +5584,6 @@ mod tests {
         assert_eq!(tail, whole[144_000 * 2..]);
     }
 
-    /// Each pool entry opens its own slice of one image.
     #[test]
     fn the_pool_opens_each_entry_at_its_own_span() {
         let fx = Fixtures::new("span-pool");
@@ -6245,8 +5625,6 @@ mod tests {
         );
     }
 
-    /// Panics like a real codec did: an arithmetic overflow inside, on both
-    /// entry points.
     struct PanickingDecoder;
 
     impl AudioDecoder for PanickingDecoder {
@@ -6279,8 +5657,6 @@ mod tests {
         }
     }
 
-    /// A codec panic ends the track, not the thread. The printed panic is the
-    /// caught one.
     #[test]
     fn a_decoder_panic_ends_the_track_rather_than_the_thread() {
         let fx = Fixtures::new("decoder-panic");
@@ -6296,19 +5672,17 @@ mod tests {
         assert!(out.is_empty(), "and it handed out no samples");
         assert!(src.poisoned, "the source is poisoned against a second try");
 
-        // A poisoned source never re-enters, or it would panic again.
         assert!(!src.next_chunk(48_000, &mut out));
         assert!(out.is_empty());
     }
 
-    /// A panic during seek reads as a failed seek.
     #[test]
     fn a_panic_on_seek_reads_as_a_seek_that_failed() {
         let fx = Fixtures::new("seek-panic");
         let path = fx.wav("tone.wav", 2.0);
         let (mut src, _) = Source::open(&local(&path), 48_000, None).expect("the fixture opens");
         src.decoder = Box::new(PanickingDecoder);
-        // The wav seek doesn't decode, so the reset is what panics.
+
         assert_eq!(src.seek_file(1.0), None, "no landing to report");
         assert!(src.poisoned);
     }

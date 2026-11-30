@@ -1,7 +1,3 @@
-//! The spacer panel: nothing but the space it holds, to push the panels
-//! around it apart or leave a deliberate gap. It draws no content, so
-//! whatever is behind it shows through.
-
 use gpui::{
     App, Context, Div, EventEmitter, FocusHandle, Focusable, Pixels, WeakEntity, Window, div,
     prelude::*,
@@ -37,7 +33,6 @@ impl SpacerPanel {
     }
 
     fn body(&self) -> Div {
-        // No background, so the window behind shows through.
         div().size_full()
     }
 }
@@ -108,8 +103,6 @@ impl Panel for SpacerPanel {
         false
     }
 
-    /// A zero floor, so a shrinking window squeezes the spacer away before
-    /// its neighbors.
     fn min_size(&self, _cx: &App) -> gpui::Size<Pixels> {
         crate::panel::chrome_min_size(&self.config.chrome, gpui::size(gpui::px(0.), gpui::px(0.)))
     }

@@ -1,13 +1,7 @@
-//! One door in front of the playlist formats (ADR 16): M3U/M3U8, PLS, XSPF.
-//!
-//! Reading sniffs the content, since a `.m3u` holding a PLS body exists in
-//! the wild. Writing takes the extension, the only signal on export.
-
 use std::path::Path;
 
 use crate::playlists::ExportTrack;
 
-/// ASX and WPL are left out: mostly dead formats, a parser each.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Format {
     M3u,
@@ -39,8 +33,6 @@ impl Format {
         }
     }
 
-    /// `[playlist]` is PLS, `<` is XSPF, and everything else is M3U, which
-    /// accepts a bare path list.
     pub fn sniff(text: &str) -> Format {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let first = text

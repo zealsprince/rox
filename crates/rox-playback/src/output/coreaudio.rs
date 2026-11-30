@@ -1,12 +1,5 @@
-//! Exclusive output on macOS: the device taken in hog mode, the one CoreAudio
-//! route where the nominal rate we set is the rate the converter runs at
-//! (ADR 19). A pull model: the HAL calls [`io_proc`] on its own real-time
-//! thread, which hands the same [`fill`] the same buffer.
-//!
-//! SDK constants are declared by hand rather than via `coreaudio-sys`, whose
-//! bindgen needs the macOS SDK, so this type-checks from a cross build. Each
-//! selector's four-char code is in its doc comment, one `grep` away from
-//! `AudioHardware.h`.
+//! SDK constants are declared by hand: `coreaudio-sys`'s bindgen needs the macOS SDK, so this type-checks from a cross build.
+//! Each selector's four-char code is in its doc comment, one `grep` away from `AudioHardware.h`.
 
 #![allow(non_snake_case)]
 
@@ -22,18 +15,14 @@ use rtrb::{Consumer, Producer};
 use super::{Device, Mode, Negotiated, OpenOutput, OutputStream, Request, fill, rings};
 use crate::shared::Shared;
 
-/// Before a file is decoded; the pump reopens at the file's rate.
 const DEFAULT_RATE: u32 = 48000;
 
-/// Setting the rate is asynchronous. 100 polls of 5 ms covers the half second
-/// USB interfaces take to relock, and a built-in output that settles at once
-/// costs one step.
+/// Setting the rate is asynchronous: 100 polls of 5 ms covers the half second USB interfaces take to relock.
 const RATE_SETTLE_POLLS: u32 = 100;
 const RATE_SETTLE_STEP: Duration = Duration::from_millis(5);
 
 const NOBODY: Pid = -1;
 
-/// Floor for the deinterleaved scratch when the device won't report its buffer.
 const SCRATCH_FLOOR: usize = 4096;
 
 // --- CoreAudio types ------------------------------------------------------
@@ -42,10 +31,8 @@ type OSStatus = i32;
 type AudioObjectID = u32;
 type Pid = i32;
 
-/// The HAL hands back a token, not our pointer; we only store and return it.
 type AudioDeviceIOProcID = *mut c_void;
 
-/// Never read, so the struct (and its SMPTETime ABI risk) stays out.
 type AudioTimeStampRef = *const c_void;
 
 type AudioDeviceIOProc = unsafe extern "C" fn(
@@ -68,82 +55,59 @@ type AudioObjectPropertyListenerProc = unsafe extern "C" fn(
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct AudioObjectPropertyAddress {
-    /// `mSelector`
     selector: u32,
-    /// `mScope`
     scope: u32,
-    /// `mElement`
     element: u32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct AudioBuffer {
-    /// `mNumberChannels`, the channels interleaved *within this one buffer*.
     number_channels: u32,
-    /// `mDataByteSize`
     data_byte_size: u32,
-    /// `mData`
     data: *mut c_void,
 }
 
-/// C's flexible array: declares one [`AudioBuffer`] but the HAL hands over
-/// `number_buffers`. Only ever read through the HAL's pointer.
+/// C's flexible array: declares one [`AudioBuffer`] but the HAL hands over `number_buffers`.
+/// Only ever read through the HAL's pointer.
 #[repr(C)]
 struct AudioBufferList {
-    /// `mNumberBuffers`
     number_buffers: u32,
-    /// `mBuffers`
     buffers: [AudioBuffer; 1],
 }
 
-/// Every field is declared because [`property`] checks the byte count the HAL
-/// wrote; only three are read.
+/// Every field is declared because [`property`] checks the byte count the HAL wrote.
 #[repr(C)]
 #[derive(Clone, Copy)]
 #[allow(dead_code)]
 struct StreamFormat {
-    /// `mSampleRate`
     sample_rate: f64,
-    /// `mFormatID`
     format_id: u32,
-    /// `mFormatFlags`
     format_flags: u32,
-    /// `mBytesPerPacket`
     bytes_per_packet: u32,
-    /// `mFramesPerPacket`
     frames_per_packet: u32,
-    /// `mBytesPerFrame`
     bytes_per_frame: u32,
-    /// `mChannelsPerFrame`
     channels_per_frame: u32,
-    /// `mBitsPerChannel`
     bits_per_channel: u32,
-    /// `mReserved`
     reserved: u32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct AudioValueRange {
-    /// `mMinimum`
     minimum: f64,
-    /// `mMaximum`
     maximum: f64,
 }
 
 // --- CoreAudio constants --------------------------------------------------
 
-/// `kAudioObjectSystemObject`, the one object that's always there and owns
-/// the device list.
 const SYSTEM_OBJECT: AudioObjectID = 1;
 
 /// `kAudioObjectPropertyScopeGlobal`, `'glob'`.
 const SCOPE_GLOBAL: u32 = 0x676C_6F62;
 /// `kAudioObjectPropertyScopeOutput`, `'outp'`.
 const SCOPE_OUTPUT: u32 = 0x6F75_7470;
-/// `kAudioObjectPropertyElementMain`, 0 (spelled `...ElementMaster` before
-/// macOS 12, same value).
+/// `kAudioObjectPropertyElementMain`, 0 (`...ElementMaster` before macOS 12, same value).
 const ELEMENT_MAIN: u32 = 0;
 
 /// `kAudioHardwarePropertyDevices`, `'dev#'`. An array of AudioObjectID.
@@ -151,33 +115,24 @@ const HARDWARE_DEVICES: u32 = 0x6465_7623;
 /// `kAudioHardwarePropertyDefaultOutputDevice`, `'dOut'`. One AudioObjectID.
 const HARDWARE_DEFAULT_OUTPUT: u32 = 0x644F_7574;
 
-/// `kAudioObjectPropertyName`, `'lnam'`. A CFStringRef the caller releases.
-/// This is the same selector as the deprecated
+/// `kAudioObjectPropertyName`, `'lnam'`. A CFStringRef the caller releases. Also the deprecated
 /// `kAudioDevicePropertyDeviceNameCFString`, which is why only one is here.
 const OBJECT_NAME: u32 = 0x6C6E_616D;
-/// `kAudioDevicePropertyDeviceUID`, `'uid '` (trailing space). A CFStringRef
-/// the caller releases.
+/// `kAudioDevicePropertyDeviceUID`, `'uid '` (trailing space). A CFStringRef the caller releases.
 const DEVICE_UID: u32 = 0x7569_6420;
-/// `kAudioDevicePropertyDeviceIsAlive`, `'livn'`. A UInt32, 0 once the device
-/// is gone.
+/// `kAudioDevicePropertyDeviceIsAlive`, `'livn'`. A UInt32, 0 once the device is gone.
 const DEVICE_IS_ALIVE: u32 = 0x6C69_766E;
 /// `kAudioDevicePropertyHogMode`, `'oink'`. A `pid_t`.
 const DEVICE_HOG_MODE: u32 = 0x6F69_6E6B;
 /// `kAudioDevicePropertyNominalSampleRate`, `'nsrt'`. A Float64.
 const DEVICE_NOMINAL_SAMPLE_RATE: u32 = 0x6E73_7274;
-/// `kAudioDevicePropertyAvailableNominalSampleRates`, `'nsr#'`. An array of
-/// AudioValueRange; a device with discrete rates reports each as a range
-/// whose ends are equal.
+/// `kAudioDevicePropertyAvailableNominalSampleRates`, `'nsr#'`. An array of AudioValueRange.
 const DEVICE_AVAILABLE_SAMPLE_RATES: u32 = 0x6E73_7223;
-/// `kAudioDevicePropertyStreamConfiguration`, `'slay'`. A variable-length
-/// AudioBufferList describing the buffers an IOProc will be handed.
+/// `kAudioDevicePropertyStreamConfiguration`, `'slay'`. A variable-length AudioBufferList.
 const DEVICE_STREAM_CONFIGURATION: u32 = 0x736C_6179;
-/// `kAudioDevicePropertyStreams`, `'stm#'`. An array of AudioObjectID, the
-/// stream objects a device is made of.
+/// `kAudioDevicePropertyStreams`, `'stm#'`. An array of AudioObjectID.
 const DEVICE_STREAMS: u32 = 0x7374_6D23;
-/// `kAudioStreamPropertyVirtualFormat`, `'sfmt'`. An
-/// AudioStreamBasicDescription: the format an IOProc is handed, as opposed to
-/// the physical one the HAL puts on the wire.
+/// `kAudioStreamPropertyVirtualFormat`, `'sfmt'`. The format an IOProc is handed, not the physical one.
 const STREAM_VIRTUAL_FORMAT: u32 = 0x7366_6D74;
 /// `kAudioFormatLinearPCM`, `'lpcm'`.
 const FORMAT_LINEAR_PCM: u32 = 0x6C70_636D;
@@ -185,8 +140,7 @@ const FORMAT_LINEAR_PCM: u32 = 0x6C70_636D;
 const FORMAT_FLAG_IS_FLOAT: u32 = 1;
 /// `kAudioDevicePropertyBufferFrameSize`, `'fsiz'`. A UInt32 of frames.
 const DEVICE_BUFFER_FRAME_SIZE: u32 = 0x6673_697A;
-/// `kAudioDevicePropertyBufferFrameSizeRange`, `'fsz#'`. One AudioValueRange
-/// in frames.
+/// `kAudioDevicePropertyBufferFrameSizeRange`, `'fsz#'`. One AudioValueRange in frames.
 const DEVICE_BUFFER_FRAME_SIZE_RANGE: u32 = 0x6673_7A23;
 
 /// `kCFStringEncodingUTF8`.
@@ -263,32 +217,25 @@ unsafe extern "C" {
 }
 
 unsafe extern "C" {
-    /// From libSystem, which every macOS binary links anyway.
     fn getpid() -> Pid;
 }
 
 // --- The claim ------------------------------------------------------------
 
-/// What the IOProc reads, boxed once at open behind the HAL's `void*`. The
-/// scratch is sized up front so rendering never allocates.
+/// The scratch is sized up front so rendering never allocates.
 struct State {
     shared: Arc<Shared>,
     ring: Consumer<f32>,
     tap: Producer<f32>,
-    /// Staging for devices that hand out one buffer per stream.
     scratch: Vec<f32>,
 }
 
-/// Dropping it stops the IOProc, unregisters it, frees what it read, and
-/// releases hog mode. Built up as `open` progresses, so a failure halfway
-/// unwinds through this same Drop; every field is checked before use.
 struct Claim {
     device: AudioObjectID,
     proc_id: AudioDeviceIOProcID,
     started: bool,
     state: *mut State,
-    /// Its own allocation, not a borrow of `state`: the listener runs on the
-    /// notification thread while the IOProc mutates the rings.
+    /// Its own allocation, not a borrow of `state`: the listener runs on the notification thread while the IOProc mutates the rings.
     listener: *mut Arc<Shared>,
     hogged: bool,
 }
@@ -301,8 +248,7 @@ impl Drop for Claim {
             if self.started {
                 AudioDeviceStop(self.device, self.proc_id);
             }
-            // Destroying the IOProc guarantees it won't run again. It must come before
-            // the box it reads is freed.
+            // Destroying the IOProc guarantees it won't run again. It must come before the box it reads is freed.
             if !self.proc_id.is_null() {
                 AudioDeviceDestroyIOProcID(self.device, self.proc_id);
             }
@@ -314,16 +260,14 @@ impl Drop for Claim {
                     alive_listener,
                     self.listener.cast(),
                 );
-                // Leaked on purpose. Remove doesn't promise an in-flight notification is
-                // done with the client data, so freeing would race the notification thread.
-                // One `Arc` per claim, and claims come from toggling a setting.
+                // Leaked: Remove doesn't promise an in-flight notification is done with the client
+                // data, so freeing would race the notification thread.
                 std::mem::forget(Box::from_raw(self.listener));
             }
             if !self.state.is_null() {
                 drop(Box::from_raw(self.state));
             }
-            // Hog mode goes back last, or another app could reconfigure the device while
-            // our IOProc is attached.
+            // Hog mode goes back last, or another app could reconfigure the device while our IOProc is attached.
             if self.hogged {
                 release_hog(self.device);
             }
@@ -333,15 +277,13 @@ impl Drop for Claim {
 
 // --- The seam -------------------------------------------------------------
 
-/// Devices with no output are filtered out here, not at claim time.
 pub fn devices() -> Vec<Device> {
     outputs().into_iter().map(|(_, device)| device).collect()
 }
 
-/// Errors here become a fallback to shared, so they say what failed.
 pub fn open(request: &Request, shared: &Arc<Shared>) -> Result<OpenOutput, String> {
     let list = outputs();
-    // A named device that's gone takes the system default, like the shared backend.
+
     let picked = request
         .device
         .as_deref()
@@ -374,8 +316,7 @@ unsafe fn claim(
     };
 
     // First: the step most likely to fail, before anything needs undoing.
-    // SAFETY: `device` is an id from the HAL's own device list (see `open`),
-    // the one thing every device helper in this function asks for.
+    // SAFETY: `device` is an id from the HAL's own device list.
     unsafe { take_hog(device) }?;
     held.hogged = true;
 
@@ -405,13 +346,10 @@ unsafe fn claim(
         return Err(format!("attaching to {}: {}", named.name, text(status)));
     }
 
-    // Best effort: without the listener it still plays, it just won't trip the
-    // reopen path on unplug.
     let listener = Box::into_raw(Box::new(shared.clone()));
     let alive = address(DEVICE_IS_ALIVE, SCOPE_GLOBAL);
-    // SAFETY: `alive_listener` reads `listener` as an `Arc<Shared>`, and once
-    // it's registered `Claim::drop` leaks it rather than freeing it. A failed
-    // registration never handed it over, so the box is still ours to free.
+    // SAFETY: `alive_listener` reads `listener` as an `Arc<Shared>`, and once registered `Claim::drop` leaks it.
+    // A failed registration never handed it over, so the box is still ours to free.
     if unsafe { AudioObjectAddPropertyListener(device, &alive, alive_listener, listener.cast()) }
         == 0
     {
@@ -434,9 +372,6 @@ unsafe fn claim(
             device: named.name,
             sample_rate: rate,
             channels: channels as u16,
-            // An IOProc gets the stream's virtual format, 32-bit float on every recent
-            // Mac (`check_float_format` confirms it). The HAL's virtual-to-physical step
-            // in hog mode doesn't mix or resample, so we report what we write.
             format: "f32".into(),
             fallback: None,
         },
@@ -447,8 +382,6 @@ unsafe fn claim(
     })
 }
 
-/// The id a [`Request`] names is the device UID: AudioObjectIDs are handed out
-/// per boot and reused, UIDs are stable for the same hardware.
 fn outputs() -> Vec<(AudioObjectID, Device)> {
     let address = address(HARDWARE_DEVICES, SCOPE_GLOBAL);
     let ids = unsafe { property_array::<AudioObjectID>(SYSTEM_OBJECT, &address, "device list") };
@@ -478,8 +411,6 @@ fn address(selector: u32, scope: u32) -> AudioObjectPropertyAddress {
     }
 }
 
-/// Read a fixed-size property. A short write is an error, not a half-filled value.
-///
 /// # Safety
 /// `T` has to be the type the SDK documents for `address` on this object.
 unsafe fn property<T: Copy>(
@@ -608,17 +539,12 @@ unsafe fn default_output() -> Option<AudioObjectID> {
     unsafe { property::<AudioObjectID>(SYSTEM_OBJECT, &address, "default output device") }.ok()
 }
 
-/// Total output channels across streams, from the IOProc's buffer layout.
-/// Zero means not an output device.
-///
 /// # Safety
 /// `device` has to be a live AudioObjectID.
 unsafe fn output_channels(device: AudioObjectID) -> u32 {
     let address = address(DEVICE_STREAM_CONFIGURATION, SCOPE_OUTPUT);
-    // Read as u64 for the 8-byte alignment the struct needs, which Vec<u8>
-    // doesn't promise.
-    // SAFETY: every bit pattern is a valid u64, so the list's bytes read as
-    // words whatever they hold.
+    // Read as u64 for the 8-byte alignment the struct needs, which Vec<u8> doesn't promise.
+    // SAFETY: every bit pattern is a valid u64.
     let words = unsafe { property_array::<u64>(device, &address, "stream configuration") };
     let Ok(words) = words else {
         return 0;
@@ -648,9 +574,7 @@ unsafe fn output_channels(device: AudioObjectID) -> u32 {
         .sum()
 }
 
-/// [`render`] writes `f32` into the virtual format unconverted, so a device
-/// that virtualizes as anything else fails the claim here and falls back to
-/// shared. A format that won't read keeps the assumption.
+/// [`render`] writes `f32` into the virtual format unconverted, so any other virtual format fails the claim.
 ///
 /// # Safety
 /// `device` has to be a live AudioObjectID.
@@ -685,11 +609,8 @@ unsafe fn check_float_format(device: AudioObjectID, name: &str) -> Result<(), St
 
 // --- Hog mode -------------------------------------------------------------
 
-/// Take hog mode, or report who has it.
-///
-/// `AudioHardware.h`: the value passed to a hog mode set is ignored and the
-/// set toggles. So never set it while we already own it, or it's released.
-/// The read-back decides whether we got it.
+/// `AudioHardware.h`: the value passed to a hog mode set is ignored and the set toggles, so never set it
+/// while we already own it. The read-back decides whether we got it.
 ///
 /// # Safety
 /// `device` has to be a live AudioObjectID.
@@ -700,8 +621,6 @@ unsafe fn take_hog(device: AudioObjectID) -> Result<(), String> {
     // SAFETY: the hog mode property is a pid_t, here and in both calls below.
     let owner = unsafe { property::<Pid>(device, &address, "hog mode") }?;
     if owner == me {
-        // Ours already, from a claim whose Drop hasn't run. rox takes hog mode in
-        // one place only.
         return Ok(());
     }
     if owner != NOBODY {
@@ -745,16 +664,12 @@ unsafe fn release_hog(device: AudioObjectID) {
         )
     };
     if status != 0 {
-        // A device stuck hogged reads as "no other app has sound", so leave a trace.
         log::error!("exclusive output: releasing hog mode: {}", text(status));
     }
 }
 
 // --- Rate and buffer ------------------------------------------------------
 
-/// Settle on the requested rate where the device has it, and report what it
-/// actually settled at; the engine resamples the difference.
-///
 /// # Safety
 /// `device` has to be a live AudioObjectID.
 unsafe fn set_rate(device: AudioObjectID, want: u32) -> Result<u32, String> {
@@ -782,8 +697,7 @@ unsafe fn set_rate(device: AudioObjectID, want: u32) -> Result<u32, String> {
         if status != 0 {
             return Err(format!("setting rate {target}: {}", text(status)));
         }
-        // The set returns before the driver relocks, so poll. This blocks `open`'s
-        // caller, so it stops the moment the rate settles.
+
         for _ in 0..RATE_SETTLE_POLLS {
             std::thread::sleep(RATE_SETTLE_STEP);
             match unsafe { property::<f64>(device, &nominal, "nominal sample rate") } {
@@ -801,9 +715,6 @@ unsafe fn set_rate(device: AudioObjectID, want: u32) -> Result<u32, String> {
     Ok(settled.round() as u32)
 }
 
-/// Set the requested period and report the buffer the device took. No
-/// period leaves the driver's tuned default alone.
-///
 /// # Safety
 /// `device` has to be a live AudioObjectID.
 unsafe fn set_buffer_frames(
@@ -823,8 +734,7 @@ unsafe fn set_buffer_frames(
         }
         .ok();
         let want = frames_for_period(rate, period_ms, range);
-        // Not fatal: some drivers refuse a fixed buffer, and the read-back reports
-        // what's running.
+        // Not fatal: some drivers refuse a fixed buffer, and the read-back reports what's running.
         // SAFETY: the frame size is a UInt32, here and in the read-back.
         let status = unsafe {
             AudioObjectSetPropertyData(
@@ -846,7 +756,6 @@ unsafe fn set_buffer_frames(
     unsafe { property::<u32>(device, &size, "buffer frame size") }
 }
 
-/// Discrete rates come back as zero-width ranges. No list passes the request through.
 fn pick_rate(ranges: &[AudioValueRange], want: f64) -> f64 {
     if ranges.is_empty() {
         return want;
@@ -878,19 +787,16 @@ fn frames_for_period(rate: u32, period_ms: f64, range: Option<AudioValueRange>) 
     frames.max(1.0) as u32
 }
 
-/// Drivers round, so a hertz of slack is one clock.
 fn same_rate(a: f64, b: f64) -> bool {
     (a - b).abs() < 1.0
 }
 
 // --- Render ---------------------------------------------------------------
 
-/// On the HAL's real-time thread: no allocation, no lock, no logging, no I/O (ADR 2).
+/// On the HAL's real-time thread: no allocation, no lock, no logging, no I/O.
 ///
 /// # Safety
-/// Called by CoreAudio with the client data we handed
-/// `AudioDeviceCreateIOProcID`, which stays alive until the IOProc is
-/// destroyed in [`Claim::drop`].
+/// Called by CoreAudio with the client data from `AudioDeviceCreateIOProcID`, alive until [`Claim::drop`].
 unsafe extern "C" fn io_proc(
     _device: AudioObjectID,
     _now: AudioTimeStampRef,
@@ -903,9 +809,8 @@ unsafe extern "C" fn io_proc(
     if output_data.is_null() || client_data.is_null() {
         return 0;
     }
-    // SAFETY: `client_data` is the `State` box from `claim`, alive until
-    // `Claim::drop` destroys this IOProc, and nothing else dereferences it
-    // while the IOProc is attached.
+    // SAFETY: `client_data` is the `State` box from `claim`, alive until `Claim::drop` destroys this IOProc,
+    // and nothing else dereferences it while the IOProc is attached.
     unsafe { render(&mut *client_data.cast::<State>(), output_data) };
     0
 }
@@ -926,7 +831,6 @@ unsafe fn render(state: &mut State, output: *mut AudioBufferList) {
         )
     };
 
-    // One interleaved buffer: every built-in output and nearly every USB DAC.
     if count == 1 {
         let buffer = &buffers[0];
         let channels = buffer.number_channels as usize;
@@ -951,8 +855,6 @@ unsafe fn render(state: &mut State, output: *mut AudioBufferList) {
         return;
     }
 
-    // Deinterleaved (pro interfaces, aggregates): fill the scratch sized at
-    // open, then scatter. Silence first so uncovered buffers aren't stale.
     let mut total = 0usize;
     let mut frames = usize::MAX;
     for buffer in buffers.iter() {
@@ -962,7 +864,7 @@ unsafe fn render(state: &mut State, output: *mut AudioBufferList) {
             frames = 0;
             continue;
         }
-        // Zero before judging, so a skipped buffer goes out silent.
+
         let samples = buffer.data_byte_size as usize / size_of::<f32>();
         // SAFETY: as above, a non-null buffer and its byte size rounded down.
         unsafe { std::slice::from_raw_parts_mut(buffer.data.cast::<f32>(), samples) }.fill(0.0);
@@ -1002,8 +904,7 @@ unsafe fn render(state: &mut State, output: *mut AudioBufferList) {
 /// On the notification thread, so logging is fine.
 ///
 /// # Safety
-/// Called by CoreAudio with the boxed `Arc<Shared>` from [`claim`], which
-/// outlives the listener registration.
+/// Called by CoreAudio with the boxed `Arc<Shared>` from [`claim`], which outlives the listener registration.
 unsafe extern "C" fn alive_listener(
     device: AudioObjectID,
     _number_addresses: u32,
@@ -1017,8 +918,7 @@ unsafe extern "C" fn alive_listener(
     // freed once registered.
     let shared = unsafe { &*client_data.cast::<Arc<Shared>>() };
     let address = address(DEVICE_IS_ALIVE, SCOPE_GLOBAL);
-    // A failed read counts as death.
-    // SAFETY: the alive property is a UInt32.
+    // SAFETY: the alive property is a UInt32. A failed read counts as death.
     let alive = unsafe { property::<u32>(device, &address, "device is alive") }.unwrap_or(0);
     if alive == 0 {
         log::error!("exclusive output: the device went away");
@@ -1029,8 +929,6 @@ unsafe extern "C" fn alive_listener(
 
 // --- Errors ---------------------------------------------------------------
 
-/// OSStatus as its four-char code (`'!obj'`, `'nope'`), since these end up on
-/// the settings page as the reason exclusive fell back.
 fn text(status: OSStatus) -> String {
     let bytes = (status as u32).to_be_bytes();
     if bytes.iter().all(|b| (0x20..=0x7e).contains(b)) {
@@ -1051,7 +949,6 @@ mod tests {
 
     #[test]
     fn four_char_statuses_read_as_their_code() {
-        // 'what', kAudioHardwareIllegalOperationError.
         assert_eq!(text(0x7768_6174), "OSStatus 2003329396 'what'");
         assert_eq!(text(-1), "OSStatus -1");
         assert_eq!(text(0), "OSStatus 0");

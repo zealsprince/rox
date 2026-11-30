@@ -1,30 +1,12 @@
-//! Synthesize an N-track library database, no audio files involved, for the
-//! scale numbers in `docs/0R-research/02-library-scale.md`. Rows go through
-//! [`store::insert_batch`], the scanner's path, so the benches load the shape
-//! the app produces.
-//!
-//! Cardinality is what has to be realistic: the pools scale at the research
-//! doc's 10M-track ratios (272k artists, 433k albums) with Zipf-ish picks.
-//! Every column is deterministic from `--seed`, `added` included, so two runs
-//! at the same N hold the same rows (not the same bytes: the `added` rewrite
-//! leaves page slack).
-//!
-//! ```sh
-//! cargo run --release -p rox-library --example genlib -- \
-//!     --tracks 1000000 --out /tmp/rox-bench-1m.db
-//! ```
-
 use std::path::PathBuf;
 use std::time::Instant;
 
 use rox_library::replaygain::ReplayGain;
 use rox_library::{TrackRow, store};
 
-/// The research doc's 10M row: 272k artists, 433k albums.
 const ARTIST_SHARE: f64 = 0.0272;
 const ALBUM_SHARE: f64 = 0.0433;
 
-/// SplitMix64, to keep `rand` out of the crate.
 struct Rng(u64);
 
 impl Rng {
@@ -48,8 +30,6 @@ impl Rng {
         (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
     }
 
-    /// `n^u` for uniform `u` has density proportional to 1/x, so low indices take
-    /// most draws.
     fn zipf(&mut self, n: u64) -> u64 {
         if n <= 1 {
             return 0;
@@ -59,9 +39,6 @@ impl Rng {
     }
 }
 
-/// 128 words give 16k two-word and 2.1M three-word names, enough past 10M
-/// tracks. "moon", "velvet" and "thunder" are the research doc's search
-/// needles.
 const WORDS: [&str; 128] = [
     "Moon", "Velvet", "Thunder", "Amber", "Hollow", "Silver", "Winter", "Ember", "Static", "Paper",
     "Glass", "Iron", "Neon", "Salt", "River", "Copper", "Marble", "Cinder", "Frost", "Harbor",
@@ -79,7 +56,6 @@ const WORDS: [&str; 128] = [
     "Saffron", "Tidal", "Vector", "Wharf", "Yield",
 ];
 
-/// Picked Zipf-ish in this order, so the bottom half stays rare.
 const GENRES: [&str; 40] = [
     "Rock",
     "Electronic",
@@ -123,7 +99,6 @@ const GENRES: [&str; 40] = [
     "Chiptune",
 ];
 
-/// Extension, bitrate kbps, sample rate, bit depth, bytes a second.
 const CODECS: [(&str, u16, u32, u8, u64); 4] = [
     ("flac", 900, 44100, 16, 112_000),
     ("mp3", 320, 44100, 0, 40_000),
@@ -131,8 +106,6 @@ const CODECS: [(&str, u16, u32, u8, u64); 4] = [
     ("ogg", 192, 48000, 0, 24_000),
 ];
 
-/// Two words below 16k, three above, so every pool index names a distinct
-/// value.
 fn name(index: u64) -> String {
     let n = WORDS.len() as u64;
     let (a, b) = ((index % n) as usize, ((index / n) % n) as usize);
@@ -144,8 +117,6 @@ fn name(index: u64) -> String {
     }
 }
 
-/// A non-repeating stride over `0..n`. Artists in index order would flatter the
-/// sharded load's symbol merge.
 fn stride(n: u64) -> u64 {
     fn gcd(a: u64, b: u64) -> u64 {
         if b == 0 { a } else { gcd(b, a % b) }
@@ -157,8 +128,6 @@ fn stride(n: u64) -> u64 {
     k
 }
 
-/// Every artist gets an album before reuse starts, pinning the distinct count
-/// to the pool size.
 fn credits(
     rng: &mut Rng,
     entity: u64,
@@ -183,8 +152,6 @@ struct Args {
     force: bool,
 }
 
-/// The only thing that makes an existing `--out` safe to delete: a synthetic
-/// library and a real one are the same shape.
 const MARKER: &str = "genlib";
 
 fn is_genlib_db(path: &std::path::Path) -> bool {
@@ -206,8 +173,6 @@ fn parse_args() -> Result<Args, String> {
         tracks: 100_000,
         out: PathBuf::from("/tmp/rox-bench.db"),
         seed: 0x5EED,
-        // Big on purpose: insert_batch scans the table once per batch for measured
-        // gains, with no index behind it.
         batch: 50_000,
         force: false,
     };
@@ -269,8 +234,6 @@ fn main() {
         }
     };
 
-    // Only delete genlib's own output. A mistyped --out is somebody's real
-    // library.
     if args.out.exists() && !args.force && !is_genlib_db(&args.out) {
         eprintln!(
             "genlib: {} already exists and genlib did not write it; \
@@ -299,7 +262,7 @@ fn main() {
 
     let artists = ((args.tracks as f64 * ARTIST_SHARE).round() as u64).max(1);
     let albums = ((args.tracks as f64 * ALBUM_SHARE).round() as u64).max(1);
-    // Lands the distinct album count on the pool size exactly.
+
     let per_album = (args.tracks as f64 / albums as f64).max(1.0);
     let len_span = ((2.0 * per_album).round() as u64).max(2) - 1;
     let strides = (stride(artists), stride(albums));
@@ -317,7 +280,7 @@ fn main() {
     let mut album_len: u64 = 1 + rng.below(len_span);
     let mut written: u64 = 0;
     let mut last_report = 0u64;
-    // Drawn per entity, not per track, so a directory has one artist.
+
     let (mut artist, mut album) = credits(&mut rng, entity, artists, albums, strides);
 
     for _ in 0..args.tracks {
@@ -330,7 +293,6 @@ fn main() {
         let title = name(rng.next_u64() % (WORDS.len() as u64).pow(3));
 
         let (codec, bitrate, sample_rate, bit_depth, bytes_per_sec) = {
-            // Weighted 40/35/15/10 across the table above.
             let roll = rng.below(100);
             CODECS[match roll {
                 0..=39 => 0,
@@ -340,7 +302,7 @@ fn main() {
             }]
         };
         let duration_ms = 90_000 + rng.below(360_000) as u32;
-        // A tenth carry a second genre, so the filter walks "; " lists.
+
         let genre = {
             let first = GENRES[rng.zipf(GENRES.len() as u64) as usize];
             if rng.below(10) == 0 {
@@ -370,8 +332,7 @@ fn main() {
         } else {
             0
         };
-        // Tagged gains only: a measured row sends insert_batch down its re-meter
-        // branch, a different write path than a scan takes.
+
         let replay_gain = if rng.below(100) < 40 {
             ReplayGain {
                 track_db: Some(-12.0 + rng.unit() as f32 * 10.0),
@@ -452,8 +413,6 @@ fn main() {
         store::insert_batch(&mut conn, &rows).expect("insert the last batch");
     }
 
-    // insert_batch stamps `added` with the clock. Rewrite it to a seed-derived
-    // five-year spread so runs are reproducible.
     let step = (Rng::new(args.seed ^ 0xADDED).next_u64() % 100_003) as i64 | 1;
     conn.execute(
         "UPDATE tracks SET added = 1500000000 + (id * ?1) % 157680000",
@@ -461,7 +420,6 @@ fn main() {
     )
     .expect("stamp the added column");
 
-    // Checkpoint first, or most of the database is still in the -wal file.
     conn.pragma_update(None, "wal_checkpoint", "TRUNCATE")
         .expect("checkpoint the WAL");
     drop(conn);

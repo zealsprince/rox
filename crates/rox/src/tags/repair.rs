@@ -1,14 +1,4 @@
-//! The tag repair window: find and rewrite files whose tags lofty (through
-//! 0.24) reads mangled or refuses to write: the ID3v2.4 double-unsync shape,
-//! a stray null on a UTF-16 frame, and junk padding past the declared tag.
-//! `tag_source` already tolerates these on read, but the bytes on disk stay
-//! broken for every other tool. A no-op commit through the writer repairs a
-//! file for good, behind its copy-verify-rename.
-//!
-//! A file whose tags fail to parse even sanitised is listed too, unchecked,
-//! with its error: the rewrite can't mend it, but a repair scan shouldn't
-//! pass it silently. Repaired files under a library root reindex so the next
-//! scan leaves them alone.
+//! Rewrites files whose tags lofty (through 0.24) reads mangled or refuses to write.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -30,8 +20,6 @@ use rox_panel_kit::ui::{MIN_SIZE, Seg, checkbox, kbd_line, section, small_button
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
 use rox_services::catalog::Library;
 
-/// Big enough not to wake the UI thread per file, small enough that the
-/// count still tracks a slow disk.
 const CHUNK: usize = 256;
 
 const ROW_H: f32 = 42.;
@@ -40,7 +28,6 @@ actions!(tag_repair, [Repair]);
 
 const CONTEXT: &str = "TagRepair";
 
-/// Nothing here takes typing, so the root holds focus and the binding.
 pub fn bindings() -> Vec<KeyBinding> {
     vec![KeyBinding::new("enter", Repair, Some(CONTEXT))]
 }
@@ -50,7 +37,6 @@ enum Scope {
     Folder(PathBuf),
 }
 
-/// `issue` holds the parse error of a file the rewrite can't repair.
 struct RepairRow {
     path: PathBuf,
     name: SharedString,
@@ -77,13 +63,11 @@ impl RepairRow {
         }
     }
 
-    /// An unparseable file starts unchecked, since its commit would only fail.
     fn repairable(&self) -> bool {
         self.issue.is_none()
     }
 }
 
-/// One at a time: a scan or repair in flight isn't worth losing to a second.
 #[derive(Default)]
 struct OpenTagRepair(Option<WindowHandle<Root>>);
 
@@ -123,11 +107,9 @@ pub struct TagRepair {
     result: Option<SharedString>,
     error: Option<SharedString>,
     scroll: UniformListScrollHandle,
-    /// No field takes typing, so the enter binding needs this to attach to.
     focus: FocusHandle,
     now_art: Entity<NowPlayingArt>,
     backdrop: WindowBackdrop,
-    /// This window pumps its own frames, so the backdrop needs its own wake.
     _backdrop_changed: Subscription,
 }
 
@@ -207,8 +189,7 @@ impl TagRepair {
         if self.scanning || self.repairing {
             return;
         }
-        // The library scope skips what the scan skips; a hand-picked folder walks
-        // whole.
+
         let (roots, exclude) = match &self.scope {
             Scope::Library => {
                 let library = self.library.read(cx);
@@ -267,7 +248,7 @@ impl TagRepair {
                             .collect::<Vec<_>>()
                     })
                     .await;
-                // A closed window drops the handle; stop reading.
+
                 if this
                     .update(cx, |this, cx| {
                         for (path, issue) in hits {
@@ -309,8 +290,6 @@ impl TagRepair {
         self.checked.iter().filter(|&&c| c).count()
     }
 
-    /// One file per background hop, so the count moves and a slow file shows.
-    /// Failed rows stay on the list.
     fn repair(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.repairing || self.scanning {
             return;
@@ -337,8 +316,6 @@ impl TagRepair {
             let mut failures = 0usize;
             let mut first_error: Option<String> = None;
             for path in targets {
-                // Note each write just before it happens: the apply_edits at the end is
-                // too late for the suppression window on all but the last few files.
                 if library
                     .update(cx, |library, _| library.note_self_write([path.clone()]))
                     .is_err()
@@ -376,8 +353,6 @@ impl TagRepair {
                 }
             }
             this.update(cx, |this, cx| {
-                // A file outside every root is repaired on disk but not pulled into the
-                // catalog.
                 let roots = library.read(cx).roots();
                 let edits: Vec<Edit> = repaired
                     .iter()
@@ -525,7 +500,6 @@ impl TagRepair {
                     .inset_0()
                     .child(Scrollbar::vertical(&self.scroll)),
             )
-            // Lock the list while the commits run.
             .when(self.repairing, |d| {
                 d.child(div().absolute().inset_0().occlude())
             });
@@ -614,9 +588,7 @@ impl TagRepair {
                         .child(label),
                 )
             })
-            // Keyed apart from its label, which turns to Rescan after a scan: a
-            // clicked button keyed by its label drops focus when it changes, and
-            // the window's Enter goes with it.
+            // Keyed apart from its label: a button keyed by a changing label drops focus.
             .child(
                 small_button(
                     if self.scanned {

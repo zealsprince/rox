@@ -1,15 +1,3 @@
-//! The tag editor window, opened on a selection. One shared form covers the
-//! selection: a field every file agrees on shows its value, a split one shows
-//! empty over a "multiple values" placeholder, and only fields the user moves
-//! write anything. Table mode swaps the form for a row of cells per track,
-//! where per-track fields stay editable.
-//!
-//! Baselines come off each file through the writer's read, so every save
-//! diffs per file against what that file has and commits through the atomic
-//! layer. A save then applies to the catalog in one batch and re-reads the
-//! written files so their rows converge with the disk. Last edit wins between
-//! the form and the cells (ADR 18).
-
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -46,9 +34,6 @@ use rox_panel_kit::ui::{
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
 use rox_services::catalog::Library;
 
-/// The bool marks per-track fields, which only edit with a single track
-/// selected; a batch would stamp one title over every file. Each sort field
-/// sits under the field it sorts and shares its bool.
 const FIELDS: &[(Field, &str, bool)] = &[
     (Field::Title, "title", true),
     (Field::TitleSort, "title sort", true),
@@ -63,27 +48,18 @@ const FIELDS: &[(Field, &str, bool)] = &[
     (Field::TrackNo, "track", true),
     (Field::DiscNo, "disc", true),
     (Field::Comment, "comment", false),
-    // The writer's 0-10 number, half points included.
     (Field::Rating, "rating", false),
 ];
 
-/// Commits are mostly disk, so past a handful in flight the drive is the
-/// limit; the convert and analysis pools cap at the same place.
+/// Disk-bound, so capped where the convert and analysis pools are.
 const SAVE_WORKERS: usize = 4;
 
-/// Columns ahead of [`FIELDS`] in the full order. Width slots are positional
-/// over the full order, hidden columns included, so a width survives a
-/// toggle.
 const LEAD: usize = 1;
 
-/// Without a prefix, a stray tag spelled "album" would answer to the album
-/// field's column and the writer would edit the album behind its row's back.
 const TAG_PREFIX: &str = "tag:";
 
 const TAG_WIDTH: f32 = 150.;
 
-/// Most files carry none of the sort names, and all fourteen columns would
-/// push the ones people came for off the right edge.
 const OPT_IN_COLUMNS: &[&str] = &[
     "title sort",
     "artist sort",
@@ -91,8 +67,6 @@ const OPT_IN_COLUMNS: &[&str] = &[
     "album sort",
 ];
 
-/// Every additional tag is opt-in too, or a selection with fifteen stray
-/// keys would open with fifteen surprise columns.
 fn opt_in_column(key: &str) -> bool {
     key.starts_with(TAG_PREFIX) || OPT_IN_COLUMNS.contains(&key)
 }
@@ -101,8 +75,6 @@ fn sort_field(label: &str) -> bool {
     OPT_IN_COLUMNS.contains(&label)
 }
 
-/// An index is the row's slot in [`FIELDS`], where its input, fill and
-/// mixed flag sit too.
 fn form_fields(sort_fields: bool) -> Vec<usize> {
     FIELDS
         .iter()
@@ -112,9 +84,6 @@ fn form_fields(sort_fields: bool) -> Vec<usize> {
         .collect()
 }
 
-/// The first row the form draws as an input. A batch shows its per-track
-/// fields as text, and focus sent to one of those lands on nothing, taking
-/// the window's Enter with it.
 fn first_form_input(sort_fields: bool, single: bool) -> usize {
     form_fields(sort_fields)
         .into_iter()
@@ -125,13 +94,10 @@ fn first_form_input(sort_fields: bool, single: bool) -> usize {
         .unwrap_or(0)
 }
 
-/// The labels are English literals, so a character count is the whole
-/// measurement; the real advance only exists inside a paint.
 const LABEL_CHAR_W: f32 = 7.5;
 
 const LABEL_MIN_W: f32 = 84.;
 
-/// Sized so "Album Artist Sort" holds one line.
 fn label_column_w(rows: &[usize]) -> f32 {
     rows.iter()
         .map(|i| field_title(FIELDS[*i].1).chars().count() as f32 * LABEL_CHAR_W)
@@ -139,7 +105,6 @@ fn label_column_w(rows: &[usize]) -> f32 {
         .ceil()
 }
 
-/// A fill lands whether the sort rows are folded or not, so it opens them.
 fn fills_sort_field(values: &[(Field, String)]) -> bool {
     values.iter().any(|(field, value)| {
         !value.trim().is_empty()
@@ -149,8 +114,6 @@ fn fills_sort_field(values: &[(Field, String)]) -> bool {
     })
 }
 
-/// The table's half of the same rule: turn on the sort columns a fill wrote
-/// to.
 fn sort_columns_to_show(values: &[(Field, String)], shown: &HashSet<String>) -> Vec<&'static str> {
     FIELDS
         .iter()
@@ -165,7 +128,6 @@ fn sort_columns_to_show(values: &[(Field, String)], shown: &HashSet<String>) -> 
         .collect()
 }
 
-/// An ordinary field shows unless hidden; an opt-in one only while shown.
 fn column_shown(key: &str, hidden: &HashSet<String>, shown: &HashSet<String>) -> bool {
     if opt_in_column(key) {
         shown.contains(key)
@@ -174,8 +136,6 @@ fn column_shown(key: &str, hidden: &HashSet<String>, shown: &HashSet<String>) ->
     }
 }
 
-/// A field's name on screen. The lowercase ids stay what the column sets and
-/// tests match on; the words come from the locale.
 pub(crate) fn field_title(key: &str) -> SharedString {
     rox_i18n::try_translate(&format!("tags-field-{}", key.replace(' ', "-")))
         .unwrap_or_else(|| title_case(key).into())
@@ -199,7 +159,6 @@ fn column_keys() -> impl Iterator<Item = &'static str> {
     std::iter::once("file").chain(FIELDS.iter().map(|(_, label, _)| *label))
 }
 
-/// Where its width is stored, whether the column shows or not.
 fn canonical_ix(key: &str) -> Option<usize> {
     column_keys().position(|k| k == key)
 }
@@ -214,10 +173,6 @@ fn default_widths() -> Vec<f32> {
         .collect()
 }
 
-/// Widths are positional, so a set from another column order can't be read
-/// straight. The layout from before the four sort columns is translated:
-/// skip the sort columns and walk both. Any other length falls back to the
-/// defaults whole.
 fn placed_widths(saved: &[f32]) -> Option<Vec<f32>> {
     let defaults = default_widths();
     if saved.len() == defaults.len() {
@@ -241,7 +196,6 @@ fn placed_widths(saved: &[f32]) -> Option<Vec<f32>> {
     )
 }
 
-/// A binary payload's column is read-only, like its row.
 #[derive(Clone)]
 struct TagColumn {
     key: String,
@@ -249,8 +203,6 @@ struct TagColumn {
     text: bool,
 }
 
-/// Resolved once per column, so a tag column can't fall through to the file
-/// column's branch and sort the grid by file name.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum ColumnKind {
     File,
@@ -258,7 +210,6 @@ enum ColumnKind {
     Tag(usize),
 }
 
-/// None only for a hand-edited settings key; its cells draw empty.
 fn column_kind(key: &str, tags: &[TagColumn]) -> Option<ColumnKind> {
     if let Some(tag) = key.strip_prefix(TAG_PREFIX) {
         return tags
@@ -275,8 +226,6 @@ fn column_kind(key: &str, tags: &[TagColumn]) -> Option<ColumnKind> {
         .map(ColumnKind::Field)
 }
 
-/// Tags after the fixed columns, so a column toggled back lands where it
-/// left.
 fn column_rank(key: &str, tags: &[TagColumn]) -> Option<usize> {
     if let Some(ix) = canonical_ix(key) {
         return Some(ix);
@@ -286,11 +235,6 @@ fn column_rank(key: &str, tags: &[TagColumn]) -> Option<usize> {
     Some(LEAD + FIELDS.len() + at)
 }
 
-/// The field a tag key would edit behind that field's back, if any. The
-/// writer maps keys like TITLE onto the field's own item, so the editor
-/// refuses them rather than let two surfaces write one tag. Matched on
-/// letters alone. The alias list is what people type, not lofty's full map;
-/// the writer stays correct either way.
 fn field_owning(key: &str) -> Option<&'static str> {
     const ALIASES: &[(&str, &str)] = &[
         ("tit2", "title"),
@@ -344,15 +288,12 @@ fn field_owning(key: &str) -> Option<&'static str> {
         })
 }
 
-/// None for a blank key, or one a field already owns.
 fn tag_key_of(raw: &str) -> Option<String> {
     let key = raw.trim();
     (!key.is_empty() && field_owning(key).is_none()).then(|| key.to_owned())
 }
 
-/// A key read off a file is kept byte for byte, with neither refusal: a
-/// file can carry a TXXX called ALBUMARTISTSORT, and trimming or refusing
-/// it would draw the row and silently skip it at save.
+/// Kept byte for byte: trimming a key like a TXXX ALBUMARTISTSORT would skip it silently at save.
 fn file_tag_key(key: &str) -> Option<String> {
     (!key.is_empty()).then(|| key.to_owned())
 }
@@ -364,8 +305,6 @@ enum TagIntent {
     Set(String),
 }
 
-/// The later row wins, as the writer's in-order apply would anyway. A row
-/// asking for nothing never erases one that asks for something.
 fn fold_tag_intents(intents: Vec<(String, TagIntent)>) -> Vec<(String, TagIntent)> {
     let mut out: Vec<(String, TagIntent)> = Vec::with_capacity(intents.len());
     for (key, intent) in intents {
@@ -381,8 +320,6 @@ fn fold_tag_intents(intents: Vec<(String, TagIntent)>) -> Vec<(String, TagIntent
     out
 }
 
-/// None when the file already spells it that way, the row asks nothing, or
-/// a removal names a key the file never had.
 fn tag_change_for(
     key: &str,
     intent: &TagIntent,
@@ -409,9 +346,6 @@ fn tag_change_for(
     })
 }
 
-/// ADR 18's last-edit-wins rule for one cell. `form` is the form's drifted
-/// value, `seed` what the cell last took from a fold, `base` the file's
-/// baseline. None leaves a cell the user moved alone.
 fn fold_cell(current: &str, seed: &str, base: &str, form: Option<&str>) -> Option<SharedString> {
     if current != seed {
         return None;
@@ -419,8 +353,6 @@ fn fold_cell(current: &str, seed: &str, base: &str, form: Option<&str>) -> Optio
     Some(SharedString::from(form.unwrap_or(base).to_owned()))
 }
 
-/// A tag the file never carried and one the user emptied both read as "",
-/// which is what makes an untouched empty row cost nothing.
 fn baseline_value<'a>(baseline: &'a [(Field, String)], field: &Field) -> &'a str {
     baseline
         .iter()
@@ -429,8 +361,6 @@ fn baseline_value<'a>(baseline: &'a [(Field, String)], field: &Field) -> &'a str
         .unwrap_or("")
 }
 
-/// Multi-value tags count their first item, the one the writer's verify
-/// reads back.
 fn shared_value(field: &Field, baselines: &[Vec<(Field, String)>]) -> (SharedString, bool) {
     let mut values = baselines.iter().map(|fields| baseline_value(fields, field));
     let first = values.next().unwrap_or_default();
@@ -453,7 +383,6 @@ fn change_for(field: &Field, value: String, baseline: &[(Field, String)]) -> Opt
     })
 }
 
-/// Empty too for a binary payload or a failed read.
 fn tag_baseline_value(baseline: Option<&Vec<(String, UnknownValue)>>, key: &str) -> String {
     baseline
         .into_iter()
@@ -465,8 +394,6 @@ fn tag_baseline_value(baseline: Option<&Vec<(String, UnknownValue)>>, key: &str)
         .unwrap_or_default()
 }
 
-/// [`fold_cell`] over one column. `reseed` is the grid's first build. Returns
-/// whether the form value had drifted.
 #[allow(clippy::too_many_arguments)]
 fn fold_column(
     form_value: &str,
@@ -479,8 +406,7 @@ fn fold_column(
     cx: &mut App,
 ) -> bool {
     let drifted = form_value != filled;
-    // Re-seeding a quiet column would push its cells back to the disk
-    // baseline, wiping values an earlier fold brought in.
+
     if !reseed && !drifted {
         return false;
     }
@@ -512,12 +438,10 @@ fn field_placeholder(field: &Field) -> &'static str {
     }
 }
 
-/// A click writes the display number into the input, so the diff and save
-/// paths see it like typing.
 fn rating_field(input: &Entity<InputState>, cx: &App) -> Div {
     let current = rating::parse_display(input.read(cx).value().trim()).unwrap_or(0);
     let input = input.clone();
-    // Keyed on the input's entity id, unique per editor row.
+
     let key = input.entity_id().as_u64();
     rox_panel_api::rating_ui::control(key, current, move |value, window, cx| {
         let text = if value == 0 {
@@ -579,12 +503,6 @@ actions!(tag_editor, [FieldTab, FieldTabPrev, Save]);
 
 const CONTEXT: &str = "TagEditor";
 
-/// The tab pair scopes to the field wrappers, deeper than the root's own
-/// tab bindings, so in a tag field tab takes the open suggestion before it
-/// moves.
-///
-/// Enter is bound on the root, so it saves from anywhere. An open suggestion
-/// menu swallows the first press.
 pub fn bindings() -> Vec<KeyBinding> {
     vec![
         KeyBinding::new("tab", FieldTab, Some("TagField")),
@@ -593,8 +511,7 @@ pub fn bindings() -> Vec<KeyBinding> {
     ]
 }
 
-/// Route enter to the completion menu, not the input's Enter action: with no
-/// menu open that emits PressEnter, which saves and closes the window.
+/// With no menu open, the input's Enter emits PressEnter, which saves and closes the window.
 fn take_suggestion(input: &Entity<InputState>, window: &mut Window, cx: &mut App) {
     input.update(cx, |state, cx| {
         state.handle_action_for_context_menu(Box::new(Enter { secondary: false }), window, cx);
@@ -609,13 +526,10 @@ fn accept_then_focus(
 ) {
     take_suggestion(input, window, cx);
     window.focus(target);
-    // Accepting propagates, which would let the root's tab binding move focus
-    // a second time.
+    // Accepting propagates, which would let the root's tab binding move focus a second time.
     cx.stop_propagation();
 }
 
-/// Keyed by the sorted ids, so an edit in progress is focused rather than
-/// twinned.
 #[derive(Default)]
 struct OpenTagEditors(Vec<(Vec<i64>, WindowHandle<Root>)>);
 
@@ -656,8 +570,6 @@ pub fn open(state: AppState, ids: Vec<i64>, cx: &mut App) {
     );
 }
 
-/// `sub` says which cue track of the file this is. The title only names the
-/// track in errors.
 struct TrackRow {
     path: PathBuf,
     sub: u16,
@@ -672,31 +584,22 @@ enum FileRead {
     },
 }
 
-/// "Additional" rather than "unknown": after the add button, the list holds
-/// rows nobody failed to recognize.
 struct AdditionalTags {
     rows: Vec<AdditionalRow>,
-    /// Rows off the files lead and get table columns; authored rows follow and
-    /// are batch-only until they're on disk.
     columns: usize,
-    /// Save leaves those files' additional tags alone: nothing safe to diff.
     failed: usize,
     files: usize,
 }
 
 struct AdditionalRow {
-    /// Empty on an authored row until its key input says otherwise.
     key: String,
     label: SharedString,
-    /// None on a row read off a file, whose key is fixed.
     key_input: Option<Entity<InputState>>,
-    /// An edit arms by drifting from this.
     initial: SharedString,
     input: Option<Entity<InputState>>,
     binary: Option<SharedString>,
     files: usize,
     removed: bool,
-    /// The replace panel is only offered where there's a split to resolve.
     mixed: bool,
 }
 
@@ -712,11 +615,9 @@ impl AdditionalRow {
 #[derive(Clone)]
 enum TagCell {
     Edit(Entity<InputState>),
-    /// Read-only: the size this file carries, blank where it has none.
     Fixed(SharedString),
 }
 
-/// Rows are only ever appended, so a place stays good while the panel is up.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReplaceTarget {
     Field(usize),
@@ -726,54 +627,35 @@ enum ReplaceTarget {
 pub struct TagEditor {
     library: Entity<Library>,
     tracks: Vec<TrackRow>,
-    /// None until every read is in, and save stays inert without it.
     baselines: Option<Vec<Vec<(Field, String)>>>,
-    /// A field arms by drifting from this.
     filled: Vec<SharedString>,
     mixed: Vec<bool>,
-    /// A mixed field is empty over its placeholder, so an empty input can't
-    /// mean "wipe this on every file". This flag does.
     cleared: Vec<bool>,
     inputs: Vec<Entity<InputState>>,
     table: bool,
-    /// Built on the first switch to table mode.
     cells: Option<Vec<Vec<Entity<InputState>>>>,
-    /// The delegate shares the cell entities, so save reads what the table shows.
     grid: Option<Entity<TableState<CellGrid>>>,
-    /// A hidden column keeps its cells, so nothing typed is lost to a toggle.
     hidden: HashSet<String>,
-    /// Tag columns are stored under their `tag:` key, so a key survives
-    /// selections that don't carry it.
     shown: HashSet<String>,
-    /// Per file like a field, so fixing one file's stray key doesn't stamp the
-    /// batch.
     tag_cells: Option<Vec<Vec<TagCell>>>,
-    /// A cell still on its seed follows re-seeds; one the user moved is theirs.
     seeds: Vec<Vec<SharedString>>,
     tag_seeds: Vec<Vec<SharedString>>,
     sort_fields: bool,
     guess: bool,
-    /// Remembered across editors: a library tends to one naming scheme.
     pattern: Entity<InputState>,
     replace: Option<ReplaceTarget>,
-    /// The switches are remembered across editors, the boxes aren't.
     find: Entity<InputState>,
     replacement: Entity<InputState>,
     replace_regex: bool,
     replace_ignore_case: bool,
     additional: Option<AdditionalTags>,
-    /// None where the read failed; save leaves that file's tags alone.
     additional_baselines: Vec<Option<Vec<(String, UnknownValue)>>>,
     additional_open: bool,
-    /// Those files say so instead of showing a parse error over a dead form.
     unsupported: usize,
     error: Option<SharedString>,
     saving: bool,
-    /// Cached off the paint: reading it can load the settings file.
     lookup: bool,
     lookup_online: bool,
-    /// One enter can reach [`Self::save`] twice (the input's binding and the
-    /// root's), and an empty save closes on the first without raising `saving`.
     saved: bool,
     save_done: usize,
     save_total: usize,
@@ -781,13 +663,11 @@ pub struct TagEditor {
     now_art: Entity<NowPlayingArt>,
     backdrop: WindowBackdrop,
     _input_events: Vec<Subscription>,
-    /// This window pumps its own frames, so the backdrop needs its own wake.
     _backdrop_changed: Subscription,
 }
 
 impl TagEditor {
     fn new(state: AppState, ids: Vec<i64>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // A file the projection misses still edits, its name standing in.
         let projection = state.library.read(cx).projection().cloned();
         let tracks = {
             let library = state.library.read(cx);
@@ -862,8 +742,7 @@ impl TagEditor {
                 )
             })
             .collect();
-        // Enter in the pattern applies the guesses, not a save that would close
-        // the window.
+
         let saved_pattern = Settings::load()
             .windows
             .tag_editor
@@ -895,7 +774,7 @@ impl TagEditor {
             true
         });
         let table = tracks.len() > 1;
-        // Prune keys that stopped being columns, and any key in the wrong set.
+
         let saved = Settings::load().windows.tag_editor;
         let hidden: HashSet<String> = saved
             .as_ref()
@@ -972,8 +851,6 @@ impl TagEditor {
         this
     }
 
-    /// One unreadable file blocks the whole save: nothing safe to diff it
-    /// against. The additional tags read on the same hop.
     fn read_baselines(&self, window: &mut Window, cx: &mut Context<Self>) {
         let paths: Vec<PathBuf> = self.tracks.iter().map(|track| track.path.clone()).collect();
         cx.spawn_in(window, async move |this, cx| {
@@ -1050,8 +927,6 @@ impl TagEditor {
         }
     }
 
-    /// An authored row is batch-only; it gets a column on the next open, once
-    /// it's on disk.
     fn add_tag_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.saving || self.additional.is_none() {
             return;
@@ -1129,7 +1004,6 @@ impl TagEditor {
         cx.notify();
     }
 
-    /// With several editors open, the last writer wins.
     fn persist_frame(&self, window: &Window, cx: &App) {
         let frame = window.window_bounds().get_bounds();
         let columns: Vec<(String, f32)> = self
@@ -1155,11 +1029,8 @@ impl TagEditor {
             let state = s.windows.tag_editor.get_or_insert_with(Default::default);
             state.width = frame.size.width.into();
             state.height = frame.size.height.into();
-            // A form-only session keeps the saved widths. Tag columns write by key,
-            // since the next selection carries a different set of tags.
+
             if !columns.is_empty() {
-                // Through the same migration the table opened with, so hidden columns keep
-                // their widths.
                 state.columns = placed_widths(&state.columns).unwrap_or_else(default_widths);
                 for (key, width) in &columns {
                     match canonical_ix(key) {
@@ -1188,8 +1059,6 @@ impl TagEditor {
             .unwrap_or(0)
     }
 
-    /// Never hides the last column: an empty table has no header to bring one
-    /// back from.
     fn toggle_column(&mut self, key: SharedString, cx: &mut Context<Self>) {
         let Some(grid) = &self.grid else { return };
         let key = key.to_string();
@@ -1237,7 +1106,7 @@ impl TagEditor {
                 let Some(ix) = delegate.columns.iter().position(|c| c.key.as_ref() == key) else {
                     return;
                 };
-                // A hidden sort column leaves no header to clear the sort, so reset it.
+
                 let sorted = matches!(
                     delegate.columns[ix].sort,
                     Some(ColumnSort::Ascending | ColumnSort::Descending)
@@ -1260,9 +1129,6 @@ impl TagEditor {
         cx.notify();
     }
 
-    /// The field to type into lands a frame later: the click that got here
-    /// focuses its button after this returns, and the button doesn't
-    /// survive the swap.
     fn toggle_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = if self.table {
             self.table = false;
@@ -1288,8 +1154,6 @@ impl TagEditor {
         cx.notify();
     }
 
-    /// Build the grid on first use, then fold any form edit in flight into the
-    /// untouched cells.
     fn seed_cells(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(baselines) = self.baselines.clone() else {
             return;
@@ -1301,7 +1165,6 @@ impl TagEditor {
             for _ in &self.tracks {
                 let mut row = Vec::with_capacity(FIELDS.len());
                 for (field, _, _) in FIELDS {
-                    // No PressEnter subscription: enter from a cell reaches the root's binding.
                     let input = cx.new(|cx| {
                         let mut input =
                             InputState::new(window, cx).placeholder(field_placeholder(field));
@@ -1321,7 +1184,7 @@ impl TagEditor {
                 }
                 cells.push(row);
             }
-            // Authored rows stay out until they're on disk.
+
             let mut tags: Vec<TagColumn> = Vec::new();
             let mut tag_cells: Vec<Vec<TagCell>> = vec![Vec::new(); self.tracks.len()];
             for ix in 0..self.additional.as_ref().map_or(0, |a| a.columns) {
@@ -1351,7 +1214,7 @@ impl TagEditor {
                 }
                 tags.push(TagColumn { key, name, text });
             }
-            // Bare disabled inputs, so the names select and copy.
+
             let names: Vec<Entity<InputState>> = self
                 .tracks
                 .iter()
@@ -1376,8 +1239,7 @@ impl TagEditor {
                 lookup: self.lookup,
             };
             let grid = cx.new(|cx| TableState::new(delegate, window, cx));
-            // The component owns the live widths; copy a resize into the delegate so
-            // a re-prepare and the close path keep it.
+
             self._input_events.push(cx.subscribe_in(
                 &grid,
                 window,
@@ -1425,8 +1287,7 @@ impl TagEditor {
             if drifted {
                 self.filled[i] = form_value.into();
             }
-            // The cells hold the truth now; a left-armed clear would wipe every file
-            // while the table showed the originals.
+
             self.cleared[i] = false;
         }
         for ix in 0..self.tag_seeds.len() {
@@ -1471,8 +1332,6 @@ impl TagEditor {
         }
     }
 
-    /// The form re-reads the cells and the fill snapshot follows, so only
-    /// typing from here counts as a bulk edit.
     fn refill_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let fills: Vec<(SharedString, bool)> = {
             let Some(cells) = &self.cells else {
@@ -1508,7 +1367,7 @@ impl TagEditor {
             self.mixed[i] = mixed;
             self.cleared[i] = false;
         }
-        // A tag the table split reads as mixed, not as whichever file came first.
+
         for ix in 0..self.tag_seeds.len() {
             let cells: Vec<Entity<InputState>> = self
                 .tag_cells
@@ -1554,7 +1413,6 @@ impl TagEditor {
         }
     }
 
-    /// Only the shared form's mixed fields get this.
     fn toggle_clear(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         let on = !self.cleared.get(i).copied().unwrap_or(false);
         self.cleared[i] = on;
@@ -1569,7 +1427,6 @@ impl TagEditor {
         cx.notify();
     }
 
-    /// Remembered: a library either carries romanizations or it doesn't.
     fn toggle_sort_fields(&mut self, cx: &mut Context<Self>) {
         self.sort_fields = !self.sort_fields;
         cx.notify();
@@ -1613,7 +1470,6 @@ impl TagEditor {
         cx.notify();
     }
 
-    /// The cell once the grid exists, the file's baseline before that.
     fn replace_values(&self, target: ReplaceTarget, cx: &App) -> Vec<String> {
         match target {
             ReplaceTarget::Field(i) => match &self.cells {
@@ -1664,9 +1520,6 @@ impl TagEditor {
         )
     }
 
-    /// Writes into the cells like the guesser: the values arm like typing, and
-    /// the seeds stay put so a replaced value never reseeds away. The form then
-    /// re-reads itself from the cells.
     fn apply_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.saving || self.baselines.is_none() {
             return;
@@ -1677,7 +1530,7 @@ impl TagEditor {
         let Ok(Some(rule)) = self.replace_rule(cx) else {
             return;
         };
-        // Fold any form drift into the cells first, so the rule reads it.
+
         self.seed_cells(window, cx);
         let changes: Vec<(usize, String)> = self
             .replace_values(target, cx)
@@ -1711,7 +1564,6 @@ impl TagEditor {
         cx.notify();
     }
 
-    /// Only the values that change list, before and after.
     fn replace_panel(&self, target: ReplaceTarget, cx: &mut Context<Self>) -> Div {
         let values = self.replace_values(target, cx);
         let rule = self.replace_rule(cx);
@@ -1784,8 +1636,7 @@ impl TagEditor {
                 .text_color(palette::text_muted())
                 .child(text)
         };
-        // Enter applies the rule and stops short of the root's save, which would
-        // close the window under the preview.
+
         let boxed = |input: &Entity<InputState>| {
             div()
                 .flex_1()
@@ -1877,8 +1728,6 @@ impl TagEditor {
             )
     }
 
-    /// Per-track values go into the table's cells, switching to table mode; a
-    /// single track on the form fills its fields.
     fn apply_guesses(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.saving || self.baselines.is_none() {
             return;
@@ -1912,7 +1761,7 @@ impl TagEditor {
             let Some(cells) = self.cells.clone() else {
                 return;
             };
-            // The seeds stay put, so a guessed value never reseeds away.
+
             for (t, matched) in matches.iter().enumerate() {
                 let Some(values) = matched else {
                     continue;
@@ -2040,7 +1889,6 @@ impl TagEditor {
                         div()
                             .flex_1()
                             .min_w_0()
-                            // Stops short of the root's save, which would close the window.
                             .on_action(|_: &Save, _, cx: &mut App| cx.stop_propagation())
                             .child(panel::pattern_input(
                                 "guess-pattern",
@@ -2071,9 +1919,6 @@ impl TagEditor {
             }))
     }
 
-    /// The compare calls back into [`Self::fill_fields`] rather than writing,
-    /// so this editor stays the one writer.
-    /// Re-reads the lookup only when the online flag moves.
     fn refresh_lookup(&mut self, cx: &mut Context<Self>) {
         let online = providers::metadata_online();
         if online == self.lookup_online {
@@ -2107,10 +1952,6 @@ impl TagEditor {
         crate::tags::matcher::open_fill(library, now_art, key, track, weak, handle, cx);
     }
 
-    /// Each set input arms as a pending edit; nothing reaches disk until save.
-    /// The values go to the named track's cells once the grid is up, and to the
-    /// shared form only for a single track, since a batch form would stamp one
-    /// release over every file.
     pub fn fill_fields(
         &mut self,
         track: usize,
@@ -2150,8 +1991,6 @@ impl TagEditor {
         cx.notify();
     }
 
-    /// Diffed per file against its own baseline, so unchanged fields never
-    /// rewrite. A failure keeps the form open, the failed files untouched.
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(baselines), false, false) = (&self.baselines, self.saving, self.saved) else {
             return;
@@ -2159,12 +1998,11 @@ impl TagEditor {
         let single = self.tracks.len() == 1;
         let mut armed: Vec<(usize, String)> = Vec::new();
         for (i, (_, _, per_track)) in FIELDS.iter().enumerate() {
-            // Skipped in a batch, so a stale fill never counts as an edit.
             if *per_track && !single {
                 continue;
             }
             let value = self.inputs[i].read(cx).value().to_string();
-            // An armed clear counts even when the input matches its fill.
+
             if value == self.filled[i].as_ref() && !self.cleared[i] {
                 continue;
             }
@@ -2174,8 +2012,6 @@ impl TagEditor {
         for (t, (track, baseline)) in self.tracks.iter().zip(baselines).enumerate() {
             let mut changes = Vec::new();
             for (i, (field, _, _)) in FIELDS.iter().enumerate() {
-                // A form edit is the newest typing and wins; otherwise the cell supplies
-                // the value.
                 let value = match armed.iter().find(|(armed_ix, _)| *armed_ix == i) {
                     Some((_, value)) => value.clone(),
                     None => match &self.cells {
@@ -2187,8 +2023,7 @@ impl TagEditor {
                     changes.push(change);
                 }
             }
-            // Same rule for the additional rows. A file whose read failed stays
-            // untouched.
+
             if let (Some(additional), Some(Some(rows))) =
                 (&self.additional, self.additional_baselines.get(t))
             {
@@ -2226,7 +2061,6 @@ impl TagEditor {
                 }
             }
             if !changes.is_empty() {
-                // A writer::Edit names a file, and one file can be a dozen cue tracks.
                 edits.push((
                     Edit {
                         path: track.path.clone(),
@@ -2250,9 +2084,6 @@ impl TagEditor {
         cx.notify();
         let library = self.library.clone();
         cx.spawn_in(window, async move |this, cx| {
-            // Note the whole batch up front: it lands well inside the suppression
-            // window, and a per-file note would put a main-thread round trip before
-            // every commit.
             if library
                 .update(cx, |library, _| {
                     library.note_self_write(edits.iter().map(|(edit, _)| edit.path.clone()))
@@ -2261,9 +2092,7 @@ impl TagEditor {
             {
                 return;
             }
-            // A small pool over a shared queue, so a batch doesn't cost the sum of its
-            // files and a slow one holds up only its own worker. Capped like the other
-            // pools, since this is one drive.
+
             let total = edits.len();
             let queue = Arc::new(Mutex::new(
                 edits
@@ -2302,7 +2131,7 @@ impl TagEditor {
             let mut committed: Vec<Edit> = Vec::new();
             let mut committed_subs: Vec<u16> = Vec::new();
             let mut failures = 0usize;
-            // Name the first file in list order, not the first worker to fail.
+
             let mut first_error: Option<(usize, String)> = None;
             while let Ok((ix, edit, sub, result)) = rx.recv().await {
                 match result {
@@ -2322,7 +2151,7 @@ impl TagEditor {
                         }
                     }
                 }
-                // A closed window drops the workers; commits already running finish.
+
                 if this
                     .update(cx, |this, cx| {
                         this.save_done += 1;
@@ -2336,13 +2165,11 @@ impl TagEditor {
             drop(workers);
             let first_error = first_error.map(|(_, e)| e);
             this.update_in(cx, move |this, window, cx| {
-                // A retry after a partial failure diffs against the new baselines.
                 for edit in &committed {
                     let Some(ix) = this.tracks.iter().position(|t| t.path == edit.path) else {
                         continue;
                     };
                     for change in &edit.changes {
-                        // A set replaced every carrier of the key.
                         if let Field::Unknown(key) = &change.field {
                             let Some(Some(rows)) = this.additional_baselines.get_mut(ix) else {
                                 continue;
@@ -2394,9 +2221,6 @@ impl TagEditor {
         .detach();
     }
 
-    /// The tags no field addresses, under their own fold. Hand-rolled header
-    /// rather than [`section`], whose label is static. Drawn even when empty,
-    /// since the add button lives in its header.
     fn additional_section(&self, cx: &mut Context<Self>) -> Option<Div> {
         let additional = self.additional.as_ref()?;
         let open = self.additional_open;
@@ -2449,8 +2273,6 @@ impl TagEditor {
                         .when(removed, |d| d.line_through())
                         .child(row.label.clone())
                         .into_any_element(),
-                    // A file tag whose name folds to a field's label is edited under its own
-                    // key; the note makes the collision visible.
                     field_owning(&row.key)
                         .map(|field| rox_i18n::t!("tags-editor-tag-field-conflict", field = field)),
                 ),
@@ -2466,8 +2288,6 @@ impl TagEditor {
                     .border_color(palette::border())
                     .child(div().w(px(180.)).flex_none().min_w_0().child(key))
                     .child(div().flex_1().min_w_0().child(value))
-                    // An authored key a field owns saves nothing; a row off a file still saves
-                    // under its own key.
                     .when_some(conflict, |d, note| {
                         d.child(
                             div()
@@ -2531,7 +2351,7 @@ impl TagEditor {
                 body = body.child(self.replace_panel(ReplaceTarget::Tag(i), cx));
             }
         }
-        // Under the table the page doesn't scroll, so the list scrolls itself.
+
         let body: gpui::AnyElement = if self.table {
             div()
                 .id("additional-rows")
@@ -2557,8 +2377,6 @@ impl TagEditor {
                         .pb(tokens::SPACE_XS)
                         .border_b_1()
                         .border_color(palette::border())
-                        // The fold's hit area stops at the label, so the add button doesn't close
-                        // the list.
                         .child(
                             div()
                                 .flex()
@@ -2601,8 +2419,6 @@ impl TagEditor {
     }
 
     fn tags_section(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        // Single track only: the compare matches one track's tags, and in the
-        // table each row has its own button.
         let single = self.tracks.len() == 1;
         let look_up = (!self.table && single && self.lookup).then(|| {
             settings_ui::small_button(
@@ -2677,7 +2493,7 @@ impl TagEditor {
         } else {
             self.form_body(cx).into_any_element()
         };
-        // Lock the fields while a commit is in flight. Cancel is outside it.
+
         let content = div()
             .relative()
             .flex()
@@ -2707,8 +2523,6 @@ impl TagEditor {
         !self.saving && self.baselines.is_some()
     }
 
-    /// On the root rather than either page, so the buttons hold still when the
-    /// form and table swap.
     fn footer(&self, cx: &mut Context<Self>) -> Div {
         let hint: gpui::AnyElement = if self.saving {
             let label = {
@@ -2730,7 +2544,6 @@ impl TagEditor {
                 .child(label)
                 .into_any_element()
         } else {
-            // An unsupported format isn't a broken file, so it gets its own line.
             let reason: Option<SharedString> = if self.unsupported > 0 {
                 Some(if self.unsupported == self.tracks.len() {
                     rox_i18n::t!("tags-editor-format-unsupported-all")
@@ -2783,8 +2596,6 @@ impl TagEditor {
                         !self.savable(),
                         cx.listener(|this, _, window, cx| this.save(window, cx)),
                     ))
-                    // Cancel stays live through a save: the atomic writer leaves every
-                    // original intact either way.
                     .child(settings_ui::small_button(
                         rox_i18n::t!("settings-common-cancel"),
                         icons::CLOSE,
@@ -2797,7 +2608,6 @@ impl TagEditor {
             )
     }
 
-    /// Per-track fields read as plain text in a batch; the table edits them.
     fn form_body(&self, cx: &mut Context<Self>) -> Div {
         let single = self.tracks.len() == 1;
         let shown = form_fields(self.sort_fields);
@@ -2806,12 +2616,10 @@ impl TagEditor {
             let (field_def, label, per_track) = &FIELDS[i];
             let target = ReplaceTarget::Field(i);
             let mixed = self.mixed.get(i).copied().unwrap_or(false);
-            // Typing can only add a value to a mixed field, never clear it
-            // everywhere. The toggle does that.
+
             let clearable = !single && !per_track && mixed;
             let cleared = self.cleared.get(i).copied().unwrap_or(false);
-            // Per-track fields too: a batch of titles with a junk suffix is the case
-            // the panel is for.
+
             let replaceable = !single && mixed;
             let replacing = self.replace == Some(target);
             let field: gpui::AnyElement = if *per_track && !single {
@@ -2840,7 +2648,6 @@ impl TagEditor {
             } else if *field_def == Field::Rating && rating_style() == RatingStyle::Stars {
                 rating_field(&self.inputs[i], cx).into_any_element()
             } else {
-                // Tab takes the open suggestion; the move itself is the stock next stop.
                 let input = self.inputs[i].clone();
                 div()
                     .key_context("TagField")
@@ -2849,7 +2656,7 @@ impl TagEditor {
                         move |_: &FieldTab, window, cx| {
                             take_suggestion(&input, window, cx);
                             window.focus_next();
-                            // Or the root's tab binding moves focus a second time.
+
                             cx.stop_propagation();
                         }
                     })
@@ -2872,8 +2679,6 @@ impl TagEditor {
                         .w(label_w)
                         .flex_none()
                         .text_color(palette::text_muted())
-                        // FIELDS keeps lowercase literals, which the column sets and tests match
-                        // on.
                         .child(field_title(label)),
                 )
                 .child(div().flex_1().min_w_0().child(field))
@@ -2941,12 +2746,9 @@ impl TagEditor {
     }
 }
 
-/// The cells are the editor's own inputs, so the table shows exactly what
-/// save reads. `order` maps display rows to track indices.
 struct CellGrid {
     columns: Vec<Column>,
     cells: Vec<Vec<Entity<InputState>>>,
-    /// A tag column's place here is also its index in `tag_cells`.
     tags: Vec<TagColumn>,
     tag_cells: Vec<Vec<TagCell>>,
     names: Vec<Entity<InputState>>,
@@ -2955,10 +2757,6 @@ struct CellGrid {
     lookup: bool,
 }
 
-/// `saved` widths are positional and go through [`placed_widths`];
-/// `tag_widths` is keyed, since the tag set changes with the selection.
-/// Hidden columns drop out after the widths resolve, and a set that would
-/// empty the table is ignored.
 fn grid_columns(
     saved: &[f32],
     tag_widths: &BTreeMap<String, f32>,
@@ -2998,7 +2796,6 @@ fn grid_columns(
         .cloned()
         .collect();
     if picked.is_empty() {
-        // Only the fixed columns, not a wall of every tag.
         columns.into_iter().take(LEAD + FIELDS.len()).collect()
     } else {
         picked
@@ -3006,13 +2803,10 @@ fn grid_columns(
 }
 
 impl CellGrid {
-    /// By key: hidden columns leave the display order sparse.
     fn kind(&self, col_ix: usize) -> Option<ColumnKind> {
         column_kind(self.columns[col_ix].key.as_ref(), &self.tags)
     }
 
-    /// Hidden columns keep their cells but aren't focused; the file column,
-    /// star ratings and binary tags hold no input.
     fn tab_stops(&self, stars: bool) -> Vec<ColumnKind> {
         (0..self.columns.len())
             .filter_map(|ix| self.kind(ix))
@@ -3035,8 +2829,6 @@ impl CellGrid {
         }
     }
 
-    /// A bare disabled input, which still selects and copies. The lookup lives
-    /// on the row since it matches one file.
     fn file_cell(&self, track: usize) -> Div {
         let reveal = self.editor.clone();
         let look_up = self.editor.clone();
@@ -3109,8 +2901,7 @@ impl TableDelegate for CellGrid {
                 )
             })
             .collect();
-        // Field headers are worded here rather than read off the column, so a
-        // language switch reaches an open grid.
+
         let column = self.column(col_ix, cx);
         let name = match column.key.strip_prefix(TAG_PREFIX) {
             Some(_) => column.name.clone(),
@@ -3155,8 +2946,6 @@ impl TableDelegate for CellGrid {
             })
     }
 
-    /// Numerics sort by leading digits, the scanner's read. Cells travel with
-    /// their track.
     fn perform_sort(
         &mut self,
         col_ix: usize,
@@ -3218,7 +3007,6 @@ impl TableDelegate for CellGrid {
         let stars = rating_style() == RatingStyle::Stars;
         let kind = self.kind(col_ix);
         match kind {
-            // A hand-edited settings key that names nothing draws empty.
             Some(ColumnKind::File) => return self.file_cell(track).into_any_element(),
             None => return div().into_any_element(),
             Some(ColumnKind::Field(i)) if stars && FIELDS[i].0 == Field::Rating => {
@@ -3247,7 +3035,7 @@ impl TableDelegate for CellGrid {
         let Some(cell) = self.cell(kind, track) else {
             return div().into_any_element();
         };
-        // Neighbors down and up the column, wrapping into the next column.
+
         let stops = self.tab_stops(stars);
         let total = rows * stops.len();
         let at = |pos: usize| {
@@ -3261,8 +3049,7 @@ impl TableDelegate for CellGrid {
         let pos = stops.iter().position(|stop| *stop == kind).unwrap_or(0) * rows + row_ix;
         let next = at(step(pos, 1));
         let prev = at(step(pos, -1));
-        // Tab moves down the column: this binding catches it deeper than the
-        // root's.
+
         div()
             .key_context("TagField")
             .on_action({
@@ -3278,8 +3065,6 @@ impl TableDelegate for CellGrid {
     }
 }
 
-/// Keys ordered by how many files have them, alphabetical in a tie, so the
-/// order holds across opens. The table's tag columns run in this order.
 fn build_additional(
     reads: &[FileRead],
     window: &mut Window,
@@ -3357,7 +3142,6 @@ fn build_additional(
         })
         .collect::<Vec<_>>();
     AdditionalTags {
-        // Authored rows land after these, past the count.
         columns: rows.len(),
         rows,
         failed,
@@ -3365,7 +3149,6 @@ fn build_additional(
     }
 }
 
-/// A lyric sheet or a json blob is a tag too and still has to fit a row.
 fn one_line(value: &str) -> String {
     const LIMIT: usize = 240;
     let flat: String = value
@@ -3527,8 +3310,6 @@ mod tests {
         assert!(!per_track(&Field::AlbumSort));
     }
 
-    /// One file carries an artist sort name and one doesn't: mixed, and arming
-    /// it writes both.
     #[test]
     fn a_half_tagged_batch_reads_mixed_and_arms_both_files() {
         let tagged = baseline(&[
@@ -3703,7 +3484,6 @@ mod tests {
         assert!(tag_key_of("   ").is_none());
     }
 
-    /// The refusals are the authored row's alone.
     #[test]
     fn a_file_spells_its_own_key() {
         for key in ["ALBUMARTISTSORT", "DATE", " MOOD "] {
@@ -3778,7 +3558,7 @@ mod tests {
         assert!(folded == Some("レモン".into()));
         assert!(fold_cell("Kenshi", "Lemon", "Lemon", Some("レモン")).is_none());
         assert!(fold_cell("", "", "Lemon", None) == Some("Lemon".into()));
-        // Why the column only re-seeds on the first build or under live drift.
+
         assert!(fold_cell("レモン", "レモン", "Lemon", None) == Some("Lemon".into()));
     }
 
@@ -3863,8 +3643,6 @@ mod tests {
         assert!(label_column_w(&[]) == LABEL_MIN_W);
     }
 
-    /// A batch draws Title as text, so the form's focus starts on Artist; one
-    /// file starts on Title.
     #[test]
     fn the_form_focuses_a_field_it_draws() {
         assert_eq!(FIELDS[first_form_input(false, false)].0, Field::Artist);

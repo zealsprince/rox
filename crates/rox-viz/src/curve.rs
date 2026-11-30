@@ -1,6 +1,3 @@
-//! Shaping curves the visual surfaces share.
-
-/// `dim` shaved off per step from the focus, compounding. Zero never fades.
 pub fn falloff(dim: f32, distance: u32) -> f32 {
     if dim <= 0.0 {
         return 1.0;

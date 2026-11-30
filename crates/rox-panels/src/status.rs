@@ -1,7 +1,3 @@
-//! The status strip: what the current scope holds, the classic status bar
-//! line. A standing selection scopes it; otherwise it covers the catalog.
-//! The readouts recompute only when the selection or the catalog moves.
-
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 
@@ -28,18 +24,14 @@ use crate::transport::transport_panel;
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StatusItem {
-    /// Names the selection where one name covers it: a title, or
-    /// "artist - album" for a whole album.
     Count,
     Time,
-    /// Keyed on album artist and album, the way the library groups.
     Albums,
     Artists,
     Plays,
     Spacer,
 }
 
-/// Stock order: where a menu toggle slots a re-shown readout back in.
 const ITEMS: &[panel::ArrangeSpec<StatusItem>] = &[
     panel::ArrangeSpec {
         key: "status-item-count",
@@ -133,10 +125,8 @@ struct Totals {
     total_ms: u64,
     albums: usize,
     artists: usize,
-    /// Only in the count tooltip, split like the genre grid.
     genres: usize,
     plays: u64,
-    /// Stations: no duration or album, so they only count toward the selection.
     live: usize,
     selection: bool,
     selection_label: Option<String>,
@@ -148,8 +138,6 @@ pub struct StatusPanel {
     totals: Option<Totals>,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
-    /// The row before a menu toggle hid a readout, so re-showing it restores
-    /// its place. Panel state, not config.
     items_stash: Option<Vec<StatusItem>>,
     _selection_changed: Subscription,
     _library_changed: Subscription,
@@ -164,7 +152,7 @@ impl StatusPanel {
                 cx.notify();
             },
         );
-        // A play-count import moves the plays sum.
+
         let _library_changed = cx.subscribe(
             &state.library,
             |this: &mut Self, _, event: &LibraryEvent, cx| {
@@ -222,9 +210,6 @@ impl StatusPanel {
         menu
     }
 
-    /// One pass over the projection, filtered to the selection while one
-    /// stands. Albums key on (album artist, album) and artists on album artist,
-    /// matching the grids.
     fn compute_totals(&mut self, cx: &App) {
         if self.totals.is_some() {
             return;
@@ -256,7 +241,7 @@ impl StatusPanel {
             if !selected.is_empty() && !selected.contains(id) {
                 continue;
             }
-            // A station's plays count, but the row isn't a library track.
+
             if !projection.is_browsable(ix as u32) {
                 live += 1;
                 plays += u64::from(projection.plays[ix].load(Ordering::Relaxed));
@@ -274,7 +259,7 @@ impl StatusPanel {
         }
         let genres = genre_count(genre_syms, &projection.genres.strings);
         let selection = !selected.is_empty();
-        // The album takes the label only when the selection holds all of it.
+
         let selection_label = first_ix.filter(|_| selection && live == 0).and_then(|ix| {
             let row = projection.resolve(ix);
             if tracks == 1 {
@@ -294,7 +279,7 @@ impl StatusPanel {
             if album_total != tracks || row.album.is_empty() {
                 return None;
             }
-            // An empty album artist falls back to the track's artist, the header rule.
+
             let artist = if row.album_artist.is_empty() {
                 row.artist
             } else {
@@ -376,7 +361,6 @@ fn totals_rows(
     .collect()
 }
 
-/// Split like the genre grid, so the counts agree across the app.
 fn genre_count(syms: HashSet<u32>, strings: &[String]) -> usize {
     let mut genres: HashSet<&str> = HashSet::new();
     for sym in syms {
@@ -386,8 +370,6 @@ fn genre_count(syms: HashSet<u32>, strings: &[String]) -> usize {
     genres.len()
 }
 
-/// One uncached pass over a scope, the whole catalog when `selected` is
-/// empty. For the menubar, which has nowhere to cache.
 fn scope_totals(
     library: &Entity<Library>,
     selected: &HashSet<i64>,
@@ -437,8 +419,6 @@ fn selected_ids(selection: &Entity<Selection>, cx: &App) -> HashSet<i64> {
     selection.read(cx).tracks().iter().copied().collect()
 }
 
-/// Computed on open: the menubar has nowhere to cache, and one scan per
-/// hover is fine.
 pub fn library_tooltip(library: &Entity<Library>, cx: &mut App) -> AnyView {
     let (_, _, _, rows) = scope_totals(library, &HashSet::new(), cx);
     cx.new(|_| TotalsTooltip {
@@ -461,8 +441,6 @@ pub fn selection_tooltip(
     .into()
 }
 
-/// Stations count toward the number but carry no time, so a station-only
-/// pick gets None for the duration.
 pub fn selection_summary(
     library: &Entity<Library>,
     selection: &Entity<Selection>,
@@ -478,7 +456,6 @@ pub fn selection_summary(
     (picked > 0).then_some((picked, (tracks > 0).then_some(total_ms)))
 }
 
-/// Opaque fill, since it floats over panel content with no backdrop.
 struct TotalsTooltip {
     scope: SharedString,
     rows: Vec<(SharedString, SharedString)>,
@@ -594,8 +571,7 @@ impl StatusPanel {
             .map(|d| justify(d, self.config.align))
             .gap(tokens::SPACE_SM)
             .px(tokens::SPACE_MD);
-        // Quiet on an empty catalog; a pick of stations alone still keeps the
-        // strip up.
+
         let Some(totals) = self
             .totals
             .as_ref()
@@ -603,7 +579,7 @@ impl StatusPanel {
         else {
             return root;
         };
-        // No clock for a station-only pick, which would read "2 selected / 0:00".
+
         let live_only = totals.selection && totals.tracks == 0;
         let stat = |text: SharedString| {
             div()
@@ -621,7 +597,6 @@ impl StatusPanel {
             .filter(|item| !(live_only && matches!(item, StatusItem::Time)))
             .map(|item| match item {
                 StatusItem::Count => {
-                    // Titles run long, so this one truncates instead of pinning.
                     let label = match (totals.selection, totals.tracks) {
                         (true, n) => totals.selection_label.clone().unwrap_or_else(|| {
                             let picked = (n + totals.live) as u64;
@@ -669,8 +644,6 @@ impl StatusPanel {
     }
 }
 
-// The height floor is one text line, so the strip squeezes to a true
-// status bar.
 transport_panel!(
     StatusPanel,
     "status",

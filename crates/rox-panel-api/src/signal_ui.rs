@@ -1,11 +1,3 @@
-//! The shared signal-pool and route-binding UI. The signals window tends
-//! the pool and implements [`SignalHost`] alone; a panel with bindable
-//! knobs implements [`RouteHost`] on top for its own route list. The pool
-//! is app-wide in [`SignalHub`] and edits write through to settings.
-//!
-//! Shader slots don't route through [`bindable_row`]: a slot has no knob to
-//! hang a route under. Their editor is [`routes`], with [`slots`] under it.
-
 pub mod routes;
 pub mod slots;
 
@@ -35,33 +27,19 @@ use rox_design::{palette, tokens};
 use rox_panel_kit::PlaceholderKey as _;
 use rox_panel_kit::ui::{self as settings_ui, SECTION_GAP, section};
 
-/// The tuning sliders' band, and the smallest ratio kept between a
-/// signal's bounds so the mapping never inverts.
 const SLIDER_MIN_HZ: f32 = 20.0;
 const SLIDER_MAX_HZ: f32 = 20_000.0;
 const MIN_RATIO: f32 = 1.2;
 
-/// How far past its own setting a route may push a knob before the knob's
-/// range clamps it.
 const SPAN_OVER: f32 = 4.0;
 
-/// The knobs a host exposes to routes. What a target id means stays with
-/// the host.
 pub trait RouteTargets {
-    /// Every bindable target as `(id, label)`, in display order.
     fn targets(&self) -> Vec<(String, String)>;
 
-    /// One route's contribution. Every route on a target counts, so a host
-    /// composes this with what earlier routes left there: a share of a
-    /// setting multiplies, an offset or a reading adds. Unknown ids must do
-    /// nothing, so a stale config goes quiet rather than misfiring.
+    /// Unknown ids must do nothing, so a stale config goes quiet rather than misfiring.
     fn apply(&mut self, id: &str, value: f32);
 }
 
-/// Resolve routes against the hub's live signals into the host's targets.
-/// Every route on a target contributes, in list order; routes whose signal
-/// is gone contribute nothing. Time routes are left out: only a host with a
-/// clock reads them, through [`apply_time_routes`].
 pub fn apply_routes(routes: &[Route], hub: &SignalHub, targets: &mut impl RouteTargets) {
     for route in routes {
         if !route.enabled || route.time.is_some() {
@@ -74,9 +52,6 @@ pub fn apply_routes(routes: &[Route], hub: &SignalHub, targets: &mut impl RouteT
     }
 }
 
-/// The time routes at `seconds` on the host's own clock, into its targets.
-/// Never the wall clock or the playing position: a look that drifts keeps
-/// drifting through a pause and a seek.
 pub fn apply_time_routes(routes: &[Route], seconds: f64, targets: &mut impl RouteTargets) {
     for route in routes {
         let Some(wave) = route.time.filter(|_| route.enabled) else {
@@ -86,31 +61,23 @@ pub fn apply_time_routes(routes: &[Route], seconds: f64, targets: &mut impl Rout
     }
 }
 
-/// The route's output for a reading: a share of the knob's own setting, or
-/// of a sway. Signed, so a sway can swing both ways round its home; a host
-/// whose knob has no meaning below zero holds it there itself. Overshoot
-/// past 100% is allowed; the knob's accessor clamps it.
 pub fn span(route: &Route, reading: f32) -> f32 {
     let x = route.curve.bend(reading);
     route.from + (route.to - route.from) * x
 }
 
-/// Whether any switched-on route follows time.
 pub fn timed(routes: &[Route]) -> bool {
     routes
         .iter()
         .any(|route| route.enabled && route.time.is_some())
 }
 
-/// What the shared widgets need from a host. The value edit is the host's
-/// one panel-wide readout edit, so a route slider and the host's own
-/// sliders never type at once.
 pub trait SignalHost: 'static + Sized {
     fn hub(&self) -> &Arc<SignalHub>;
     fn signal_ui(&self) -> &SignalUi;
     fn signal_ui_mut(&mut self) -> &mut SignalUi;
     fn value_edit(&self) -> &ValueEdit;
-    /// Defaults to none, the signals window's case.
+
     fn routes(&self) -> &[Route] {
         &[]
     }
@@ -119,29 +86,19 @@ pub trait SignalHost: 'static + Sized {
 pub trait RouteHost: SignalHost {
     fn routes_mut(&mut self) -> &mut Vec<Route>;
 
-    /// The Quiet and Loud lines for `target` where its span isn't a share
-    /// of the knob's own setting. None keeps the shared lines.
     fn span_lines(&self, _target: &str) -> Option<(SharedString, SharedString)> {
         None
     }
 
-    /// Whether the host reads time routes through [`apply_time_routes`].
-    /// Only then does a route row offer Time.
     fn has_clock(&self) -> bool {
         false
     }
 
-    /// Whether `target` is a signed offset, where a span below zero pushes
-    /// the other way. Its Quiet and Loud sliders then centre on zero.
     fn signed(&self, _target: &str) -> bool {
         false
     }
 }
 
-/// One state per row of a route list, kept with its route as rows above it
-/// come and go. Routes carry no id, so a list that changed length is matched
-/// against the one last seen, route by route: a drag in flight stays on its
-/// row whichever surface deleted, added or undid a row.
 pub(crate) struct RowStates<T> {
     seen: Vec<Route>,
     rows: Vec<T>,
@@ -157,8 +114,6 @@ impl<T> Default for RowStates<T> {
 }
 
 impl<T: Default> RowStates<T> {
-    /// Same length keeps every row where it is, since an edit to a route's
-    /// fields leaves its place alone.
     pub(crate) fn sync(&mut self, routes: &[Route]) {
         if self.seen == routes {
             return;
@@ -198,8 +153,6 @@ impl<T: Default> RowStates<T> {
     }
 }
 
-/// For each route of `new`, the index in `old` it is the same row as: the
-/// longest run of equal routes the two lists share in order.
 fn matched(old: &[Route], new: &[Route]) -> Vec<Option<usize>> {
     let (n, m) = (old.len(), new.len());
     let mut longest = vec![vec![0usize; m + 1]; n + 1];
@@ -247,22 +200,17 @@ struct SignalScrubs {
     rate: ScrubState,
 }
 
-/// The widget state a host embeds, kept in step by [`sync`].
 #[derive(Default)]
 pub struct SignalUi {
     route_scrubs: RowStates<RouteScrubs>,
     signal_scrubs: HashMap<u64, SignalScrubs>,
-    /// The bounds cell backs the click-outside cancel: nothing else in the
-    /// settings window takes focus, so blur alone never fires.
+    /// Nothing else in the settings window takes focus, so blur alone never fires.
     rename: Option<(u64, Entity<InputState>, Subscription)>,
     rename_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
     open_bind: Option<String>,
-    /// The signal blocks showing their tuning.
     open: HashSet<u64>,
 }
 
-/// Run at the top of every settings render, whatever the page: a route
-/// created from any page must find its scrubs on the next render.
 pub fn sync<P: SignalHost>(host: &mut P) {
     if !host.signal_ui().route_scrubs.is_synced(host.routes()) {
         let routes = host.routes().to_vec();
@@ -278,7 +226,6 @@ pub fn sync<P: SignalHost>(host: &mut P) {
     }
 }
 
-/// One open signal's band, for a spectrum to mark.
 pub struct BandMark {
     pub label: String,
     pub lo: f32,
@@ -286,8 +233,6 @@ pub struct BandMark {
     pub dragging: bool,
 }
 
-/// The bands of the open signal blocks, in pool order, for a spectrum to
-/// overlay. Only open ones, so the spectrum stays readable with a big pool.
 pub fn open_bands<P: SignalHost>(host: &P) -> Vec<BandMark> {
     let ui = host.signal_ui();
     host.hub()
@@ -313,7 +258,6 @@ pub fn open_bands<P: SignalHost>(host: &P) -> Vec<BandMark> {
         .collect()
 }
 
-/// Log-spaced, so an octave takes the same travel anywhere.
 fn frac_to_hz(fraction: f32) -> f32 {
     SLIDER_MIN_HZ * (SLIDER_MAX_HZ / SLIDER_MIN_HZ).powf(fraction.clamp(0.0, 1.0))
 }
@@ -327,8 +271,6 @@ fn fmt_hz(hz: f32) -> String {
     format!("{number} {unit}")
 }
 
-/// The number and unit apart, so a range can say its unit once. The unit
-/// is worded by the locale, which can write its own symbol.
 fn hz_parts(hz: f32) -> (String, SharedString) {
     if hz >= 1000.0 {
         (
@@ -343,8 +285,6 @@ fn hz_parts(hz: f32) -> (String, SharedString) {
     }
 }
 
-/// A band's span: the unit once when both ends share it ("30-120 Hz"), on
-/// each end when they don't ("30 Hz-1.5 kHz"). The range mark is the locale's.
 fn hz_range(lo: f32, hi: f32) -> String {
     let (lo_number, lo_unit) = hz_parts(lo);
     let (hi_number, hi_unit) = hz_parts(hi);
@@ -362,9 +302,6 @@ fn hz_range(lo: f32, hi: f32) -> String {
     .to_string()
 }
 
-/// What a signal reads as everywhere it's listed: the user's name as typed,
-/// or one worded from its source in the active language. The pool keeps a
-/// default name empty, so switching languages rewords it.
 pub fn signal_label(signal: &Signal) -> String {
     if let Some(name) = signal.given_name() {
         return name.to_owned();
@@ -386,7 +323,6 @@ pub fn signal_label(signal: &Signal) -> String {
     label.to_string()
 }
 
-/// The source picker's face for [`Source`], minus the band bounds.
 #[derive(Clone, Copy, PartialEq)]
 enum SourceKind {
     Band,
@@ -397,7 +333,6 @@ enum SourceKind {
     Aggregate,
 }
 
-/// Built per call so the labels follow the live locale.
 fn source_choices() -> Vec<(SharedString, SourceKind)> {
     vec![
         (rox_i18n::t!("signal-kind-band"), SourceKind::Band),
@@ -409,15 +344,12 @@ fn source_choices() -> Vec<(SharedString, SourceKind)> {
     ]
 }
 
-/// A trigger with no threshold never fires, so switching to one seeds this.
 const TRIGGER_SEED: f32 = 0.5;
 
 const AGGREGATE_RATE: f32 = 1.0;
 
-/// Write the shared pool to settings once the edit burst settles. The hub
-/// takes edits live; only the file write waits, since a settings write
-/// reserializes every shard and doing it per scrub tick stutters the app.
-/// The generation is global because the pool is.
+/// Only the file write waits: a settings write reserializes every shard, and per scrub tick it
+/// stutters the app.
 pub fn persist_pool_soon(hub: &Arc<SignalHub>, cx: &mut gpui::App) {
     pool_changed(cx);
 
@@ -437,21 +369,15 @@ pub fn persist_pool_soon(hub: &Arc<SignalHub>, cx: &mut gpui::App) {
     .detach();
 }
 
-/// Touched by every pool edit, wherever it's made, so a view listing the
-/// pool wakes on one. Holds nothing: observers read the hub back.
 #[derive(Default)]
 pub struct PoolChanged;
 
 impl Global for PoolChanged {}
 
-/// Taking the global mutably is the notification. For a pool replaced
-/// without [`persist_pool_soon`], as applying a workspace does.
 pub fn pool_changed(cx: &mut gpui::App) {
     let _ = cx.default_global::<PoolChanged>();
 }
 
-/// Wake `view` whenever the pool changes. The hub is behind a lock with no
-/// gpui entity, so this watches the edits' global.
 pub fn observe_pool<V: 'static>(cx: &mut Context<V>) -> Subscription {
     cx.observe_global::<PoolChanged>(|_, cx| cx.notify())
 }
@@ -465,20 +391,14 @@ fn edit_signal(hub: &Arc<SignalHub>, id: u64, edit: impl FnOnce(&mut Signal), cx
     persist_pool_soon(hub, cx);
 }
 
-/// A thin live meter, read off the hub at paint time. The host owns the
-/// frame cadence and re-renders on the pump's notify. Never request frames
-/// here: it would spin every host window at monitor refresh for values
-/// that only change at the pump's clock.
-///
-/// The bar is the value before the gate, dimmed while the gate eats it,
-/// since placing the threshold is what this meter is for.
+/// Never request frames here: it would spin every host window at monitor refresh.
 pub fn meter(hub: Arc<SignalHub>, id: u64, fill: Rgba, marker: Option<f32>) -> Div {
     div().h(px(6.)).w_full().child(
         canvas(
             move |_, _, _| {},
             move |bounds, _, window, _| {
                 let value = hub.raw_value(id).unwrap_or(0.0).clamp(0.0, 1.0);
-                // How far the gate is open: gated value over raw.
+
                 let open = if value > 1e-4 {
                     (hub.value(id).unwrap_or(0.0) / value).clamp(0.0, 1.0)
                 } else {
@@ -528,8 +448,6 @@ pub fn meter(hub: Arc<SignalHub>, id: u64, fill: Rgba, marker: Option<f32>) -> D
     )
 }
 
-/// The segmented control's look, built by hand because the options follow
-/// the live pool. Open to any view, not just a [`SignalHost`].
 pub fn scope_chip<P: 'static>(
     label: String,
     picked: bool,
@@ -559,9 +477,6 @@ pub fn scope_chip<P: 'static>(
         .child(label)
 }
 
-/// Adds a route from `signal` to the ones already on `target`, since routes
-/// on one target add up. One that already reads it is opened instead of
-/// stacking a copy; a route's own chips repoint it.
 fn attach_signal<P: RouteHost>(host: &mut P, target: String, signal: u64, cx: &mut Context<P>) {
     let known = host
         .routes()
@@ -578,8 +493,6 @@ fn attach_signal<P: RouteHost>(host: &mut P, target: String, signal: u64, cx: &m
     cx.notify();
 }
 
-/// A time route on `target`, added as [`attach_signal`] adds one. On a
-/// signed target it swings the whole sway both ways round home.
 fn attach_time<P: RouteHost>(host: &mut P, target: String, cx: &mut Context<P>) {
     let known = host
         .routes()
@@ -610,8 +523,6 @@ fn attach_new_signal<P: RouteHost>(host: &mut P, target: String, cx: &mut Contex
     attach_signal(host, target, id, cx);
 }
 
-/// Seeded with the given name, not the derived label, so clearing the
-/// field returns the name to following the source.
 fn begin_rename<P: SignalHost>(host: &mut P, id: u64, window: &mut Window, cx: &mut Context<P>) {
     let current = host
         .hub()
@@ -662,7 +573,6 @@ fn remove_route<P: RouteHost>(host: &mut P, index: usize, cx: &mut Context<P>) {
     }
 }
 
-/// Routes bound to it stay and go quiet, so repointing restores them.
 fn remove_signal<P: SignalHost>(host: &mut P, id: u64, cx: &mut Context<P>) {
     host.hub().edit(|pool| pool.retain(|s| s.id != id));
     persist_pool_soon(host.hub(), cx);
@@ -715,8 +625,7 @@ fn signal_block<P: SignalHost>(host: &P, id: u64, cx: &mut Context<P>) -> Div {
     let riders = host.routes().iter().filter(|r| r.signal == id).count();
     let open = host.signal_ui().open.contains(&id);
     let renaming = matches!(&host.signal_ui().rename, Some((rid, _, _)) if *rid == id);
-    // A one-frame window handler cancels the rename on any press outside
-    // the field.
+
     let name: AnyElement = match &host.signal_ui().rename {
         Some((rid, input, _)) if *rid == id => {
             let entity = cx.entity();
@@ -765,8 +674,7 @@ fn signal_block<P: SignalHost>(host: &P, id: u64, cx: &mut Context<P>) -> Div {
             .child(signal_label(signal))
             .into_any_element(),
     };
-    // Only the chevron and name take the fold's click, and not during a
-    // rename, or clicks on their way to the pencil or field fold the block.
+
     let name = div()
         .flex()
         .flex_row()
@@ -797,8 +705,6 @@ fn signal_block<P: SignalHost>(host: &P, id: u64, cx: &mut Context<P>) -> Div {
             .flex_row()
             .items_center()
             .gap(tokens::SPACE_XS)
-            // Hidden at zero: the signals window owns no routes, and a count
-            // there would read as the pool going nowhere.
             .when(riders > 0, |d| {
                 d.child(
                     div()
@@ -853,7 +759,7 @@ fn signal_tuning<P: SignalHost>(host: &P, id: u64, cx: &mut Context<P>) -> Div {
     };
     let smooth = signal.smooth.clamp(0.0, 1.0);
     let threshold = signal.threshold();
-    // A total's band, response and gate belong to the signal it follows.
+
     let spectral = kind != SourceKind::Aggregate;
     let pulse = matches!(
         kind,
@@ -870,8 +776,6 @@ fn signal_tuning<P: SignalHost>(host: &P, id: u64, cx: &mut Context<P>) -> Div {
                 &source_choices(),
                 kind,
                 move |this: &mut P, kind, cx| {
-                    // Switching kinds keeps the band. A fresh Total follows
-                    // another pool signal, or it would sit at zero.
                     let first_other = this
                         .hub()
                         .pool()
@@ -912,8 +816,6 @@ fn signal_tuning<P: SignalHost>(host: &P, id: u64, cx: &mut Context<P>) -> Div {
                 },
                 cx,
             )
-            // The kinds outrun a narrow host in the longer languages, so the
-            // chips wrap rather than run off the edge.
             .flex_shrink()
             .flex_wrap()
             .justify_end()
@@ -1044,8 +946,6 @@ fn signal_tuning<P: SignalHost>(host: &P, id: u64, cx: &mut Context<P>) -> Div {
         })
 }
 
-/// A total's own rows. No gate or response: those belong to the signal
-/// it follows.
 fn aggregate_rows<P: SignalHost>(col: Div, host: &P, id: u64, cx: &mut Context<P>) -> Div {
     let pool = host.hub().pool();
     let Some(signal) = pool.iter().find(|s| s.id == id) else {
@@ -1059,9 +959,6 @@ fn aggregate_rows<P: SignalHost>(col: Div, host: &P, id: u64, cx: &mut Context<P
     };
     let reset = signal.reset_on_track;
 
-    // A dropdown, since chips for an unbounded pool take over the block.
-    // Aggregates are offered too: a total over a total reads last frame's
-    // value, so a ring just sits still.
     let others: Vec<(u64, String)> = pool
         .iter()
         .filter(|s| s.id != id)
@@ -1202,9 +1099,6 @@ fn gate_mark(signal: &Signal) -> Option<f32> {
     (threshold > 0.0).then_some(threshold)
 }
 
-/// How a Quiet or Loud slider maps a span to its track. An unsigned one runs
-/// 0 to 100% with typing up to [`SPAN_OVER`]. A signed one runs -100% to
-/// 100% with zero in the middle, and typing reaches [`SPAN_OVER`] either way.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct SpanRange {
     signed: bool,
@@ -1219,7 +1113,6 @@ impl SpanRange {
         if self.signed { -SPAN_OVER } else { 0.0 }
     }
 
-    /// A span as the slider's fraction.
     fn fraction(self, value: f32) -> f32 {
         if self.signed {
             (value + 1.0) / 2.0
@@ -1228,7 +1121,6 @@ impl SpanRange {
         }
     }
 
-    /// The slider's fraction as a span, held to the range.
     fn value(self, fraction: f32) -> f32 {
         let value = if self.signed {
             fraction * 2.0 - 1.0
@@ -1239,8 +1131,6 @@ impl SpanRange {
     }
 }
 
-/// A route's Quiet or Loud end as a slider whose readout takes a typed
-/// percentage. `apply` gets the span itself, already held to the range.
 fn span_slider<P: 'static>(
     scrub: &ScrubState,
     edit: &ValueEdit,
@@ -1383,7 +1273,7 @@ fn route_tuning<P: RouteHost>(host: &P, index: usize, cx: &mut Context<P>) -> Di
                 .child(rox_i18n::t!("route-signal-gone")),
         );
     }
-    // The span is per route; everything above is the shared signal.
+
     col.child(
         div()
             .pt(tokens::SPACE_XS)
@@ -1439,8 +1329,6 @@ fn route_tuning<P: RouteHost>(host: &P, index: usize, cx: &mut Context<P>) -> Di
     ))
 }
 
-/// The period slider's range in seconds, read on a log scale. A typed
-/// value can go out to [`PERIOD_MAX`].
 const PERIOD_LOW: f32 = 0.25;
 const PERIOD_HIGH: f32 = 120.0;
 
@@ -1452,8 +1340,6 @@ fn frac_to_period(fraction: f32) -> f32 {
     (PERIOD_LOW * (PERIOD_HIGH / PERIOD_LOW).powf(fraction)).clamp(PERIOD_MIN, PERIOD_MAX)
 }
 
-/// A time route's own rows: its period, shape and phase, in place of the
-/// shared signal's tuning.
 fn time_rows<P: RouteHost>(host: &P, index: usize, wave: Wave, cx: &mut Context<P>) -> Div {
     let Some(scrubs) = host.signal_ui().route_scrubs.get(index) else {
         return div();
@@ -1545,7 +1431,6 @@ fn time_rows<P: RouteHost>(host: &P, index: usize, wave: Wave, cx: &mut Context<
         ))
 }
 
-/// The curve picker's face for [`Curve`], minus the exponent.
 #[derive(Clone, Copy, PartialEq)]
 enum CurveKind {
     Linear,
@@ -1555,11 +1440,8 @@ enum CurveKind {
     Power,
 }
 
-/// What a freshly picked exponent starts at: an ease in's bend.
 const POWER_SEED: f32 = 2.0;
 
-/// The exponent slider's range, read on a log scale. A typed value can go
-/// out to [`POWER_MIN`] and [`POWER_MAX`].
 const POWER_LOW: f32 = 0.25;
 const POWER_HIGH: f32 = 4.0;
 
@@ -1567,9 +1449,6 @@ fn power_to_frac(power: f32) -> f32 {
     (power / POWER_LOW).ln() / (POWER_HIGH / POWER_LOW).ln()
 }
 
-/// A route's curve: a picker, and the exponent's slider under it when the
-/// curve is one. Open to any host, so the shader route editor shows the
-/// same row.
 pub fn curve_row<P: 'static>(
     curve: Curve,
     scrub: &ScrubState,
@@ -1606,7 +1485,6 @@ pub fn curve_row<P: 'static>(
                 CurveKind::EaseIn => Curve::EaseIn,
                 CurveKind::EaseOut => Curve::EaseOut,
                 CurveKind::EaseInOut => Curve::EaseInOut,
-                // Picking it again keeps the exponent already set.
                 CurveKind::Power => match curve {
                     Curve::Power(power) => Curve::Power(power),
                     _ => Curve::Power(POWER_SEED),
@@ -1657,9 +1535,6 @@ pub fn curve_row<P: 'static>(
     rows
 }
 
-/// A settings row whose knob a route can drive. Right-click binds; the
-/// slider keeps working while bound, since the route's span is a share of
-/// its setting.
 pub fn bindable_row<P: RouteHost>(
     host: &P,
     label: impl Into<SharedString>,
@@ -1677,7 +1552,6 @@ pub fn bindable_row<P: RouteHost>(
         .flex_row()
         .items_center()
         .gap(tokens::SPACE_XS)
-        // Shows even over an empty pool, so the way in is never invisible.
         .context_menu(move |mut menu, _, cx| {
             let Some(this) = weak.upgrade() else {
                 return menu;
@@ -1723,8 +1597,6 @@ pub fn bindable_row<P: RouteHost>(
             )
         })
         .child(control)
-        // An unbound row keeps an empty slot the same size so the sliders
-        // stay in column.
         .map(|d| {
             if !bound.is_empty() {
                 d.child(settings_ui::icon_button(
@@ -1750,9 +1622,8 @@ pub fn bindable_row<P: RouteHost>(
                 )
             }
         });
-    // `context_menu` keys its state on the element id path and names every
-    // one the same, so without a unique id per row, rows share one menu
-    // entity and swallow its clicks.
+    // `context_menu` keys its state on the element id path, so rows need unique ids or they share
+    // one menu and swallow its clicks.
     let control = div()
         .id(SharedString::from(format!("bind-row-{target}")))
         .child(control);
@@ -1765,7 +1636,6 @@ pub fn bindable_row<P: RouteHost>(
         return row;
     }
 
-    // Each route on the knob gets its own block, since they add up.
     if bound.len() > 1 {
         row = row.child(
             div()
@@ -1774,7 +1644,7 @@ pub fn bindable_row<P: RouteHost>(
                 .child(rox_i18n::t!("canvas-route-stacked")),
         );
     }
-    // An id per block, or two blocks' pickers share one menu's state.
+
     let last = bound.len() == 1;
     for index in bound {
         row = row.child(
@@ -1786,7 +1656,6 @@ pub fn bindable_row<P: RouteHost>(
     row
 }
 
-/// The routes on `target`, in list order.
 fn bound_to(routes: &[Route], target: &str) -> Vec<usize> {
     routes
         .iter()
@@ -1796,8 +1665,6 @@ fn bound_to(routes: &[Route], target: &str) -> Vec<usize> {
         .collect()
 }
 
-/// One route under its knob: a header with its switch and its trash, then
-/// its tuning. Trashing the `last` one on the knob folds the knob shut.
 fn route_block<P: RouteHost>(host: &P, index: usize, last: bool, cx: &mut Context<P>) -> Div {
     let header = settings_ui::block_header(
         div()
@@ -1862,7 +1729,6 @@ mod label_tests {
         assert_eq!(signed.value(signed.fraction(-0.25)), -0.25);
         assert_eq!(signed.value(signed.fraction(-9.0)), -SPAN_OVER);
 
-        // Unsigned, a typed value under zero stops there, as it always did.
         let plain = SpanRange::of(false);
         assert_eq!(plain.fraction(0.75), 0.75);
         assert_eq!(plain.value(-0.5), 0.0);

@@ -27,7 +27,6 @@ impl Render for DragPanel {
     }
 }
 
-/// A group of resizable panels.
 #[derive(IntoElement)]
 pub struct ResizablePanelGroup {
     id: ElementId,
@@ -36,14 +35,10 @@ pub struct ResizablePanelGroup {
     size: Option<Pixels>,
     children: Vec<ResizablePanel>,
     on_resize: Rc<dyn Fn(&Entity<ResizableState>, &mut Window, &mut App)>,
-    /// rox addition: the group's say over its handles' resting seams,
-    /// over the app-wide flag; None follows it. See
-    /// [`ResizeHandle::seams_override`](super::resize_handle).
     seams_override: Option<bool>,
 }
 
 impl ResizablePanelGroup {
-    /// Create a new resizable panel group.
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
             id: id.into(),
@@ -56,31 +51,21 @@ impl ResizablePanelGroup {
         }
     }
 
-    /// Bind yourself to a resizable state entity.
-    ///
-    /// If not provided, it will handle its own state internally.
     pub fn with_state(mut self, state: &Entity<ResizableState>) -> Self {
         self.state = Some(state.clone());
         self
     }
 
-    /// Set the axis of the resizable panel group, default is horizontal.
     pub fn axis(mut self, axis: Axis) -> Self {
         self.axis = axis;
         self
     }
 
-    /// Add a panel to the group.
-    ///
-    /// - The `axis` will be set to the same axis as the group.
-    /// - The `initial_size` will be set to the average size of all panels if not provided.
-    /// - The `group` will be set to the group entity.
     pub fn child(mut self, panel: impl Into<ResizablePanel>) -> Self {
         self.children.push(panel.into());
         self
     }
 
-    /// Add multiple panels to the group.
     pub fn children<I>(mut self, panels: impl IntoIterator<Item = I>) -> Self
     where
         I: Into<ResizablePanel>,
@@ -89,20 +74,11 @@ impl ResizablePanelGroup {
         self
     }
 
-    /// Set size of the resizable panel group
-    ///
-    /// - When the axis is horizontal, the size is the height of the group.
-    /// - When the axis is vertical, the size is the width of the group.
     pub fn size(mut self, size: Pixels) -> Self {
         self.size = Some(size);
         self
     }
 
-    /// Set the callback to be called when the panels are resized.
-    ///
-    /// ## Callback arguments
-    ///
-    /// - Entity<ResizableState>: The state of the ResizablePanelGroup.
     pub fn on_resize(
         mut self,
         on_resize: impl Fn(&Entity<ResizableState>, &mut Window, &mut App) + 'static,
@@ -111,8 +87,6 @@ impl ResizablePanelGroup {
         self
     }
 
-    /// Override whether this group's handles paint their resting seams;
-    /// None follows the app-wide flag.
     pub fn seams_override(mut self, seams: Option<bool>) -> Self {
         self.seams_override = seams;
         self
@@ -147,7 +121,6 @@ impl RenderOnce for ResizablePanelGroup {
             v_flex()
         };
 
-        // Sync panels to the state
         let panels_count = self.children.len();
         state.update(cx, |state, cx| {
             state.sync_panels_count(self.axis, panels_count, cx);
@@ -185,10 +158,8 @@ impl RenderOnce for ResizablePanelGroup {
                                 size_changed
                             });
 
-                            // rox addition: the solve lands after this frame's
-                            // layout, which drew the old sizes with the new space
-                            // shared out equally. Without another frame a grown
-                            // window kept that until something else redrew.
+                            // rox: the solve lands after this frame's layout, so without another
+                            // frame a grown window keeps the old sizes.
                             if size_changed {
                                 window.request_animation_frame();
                             }
@@ -207,25 +178,19 @@ impl RenderOnce for ResizablePanelGroup {
     }
 }
 
-/// A resizable panel inside a [`ResizablePanelGroup`].
 #[derive(IntoElement)]
 pub struct ResizablePanel {
     axis: Axis,
     panel_ix: usize,
     state: Option<Entity<ResizableState>>,
-    /// Initial size is the size that the panel has when it is created.
     initial_size: Option<Pixels>,
-    /// size range limit of this panel.
     size_range: Range<Pixels>,
     children: Vec<AnyElement>,
     visible: bool,
-    /// rox addition: copied off the group for the handle this panel
-    /// hosts on its leading edge.
     seams_override: Option<bool>,
 }
 
 impl ResizablePanel {
-    /// Create a new resizable panel.
     pub(super) fn new() -> Self {
         Self {
             panel_ix: 0,
@@ -239,21 +204,16 @@ impl ResizablePanel {
         }
     }
 
-    /// Set the visibility of the panel, default is true.
     pub fn visible(mut self, visible: bool) -> Self {
         self.visible = visible;
         self
     }
 
-    /// Set the initial size of the panel.
     pub fn size(mut self, size: impl Into<Pixels>) -> Self {
         self.initial_size = Some(size.into());
         self
     }
 
-    /// Set the size range to limit panel resize.
-    ///
-    /// Default is [`PANEL_MIN_SIZE`] to [`Pixels::MAX`].
     pub fn size_range(mut self, range: impl Into<Range<Pixels>>) -> Self {
         self.size_range = range.into();
         self
@@ -294,13 +254,8 @@ impl RenderOnce for ResizablePanel {
             .when(self.axis.is_horizontal(), |this| {
                 this.min_w(size_range.start).max_w(size_range.end)
             })
-            // 1. initial_size is None, to use auto size.
-            // 2. initial_size is Some and size is none, to use the initial size of the panel for first time render.
-            // 3. initial_size is Some and size is Some, use `size`.
             .when(self.initial_size.is_none(), |this| this.flex_shrink())
             .when_some(self.initial_size, |this, initial_size| {
-                // The `self.size` is None, that mean the initial size for the panel,
-                // so we need set `flex_shrink_0` To let it keep the initial size.
                 this.when(
                     panel_state.size.is_none() && !initial_size.is_zero(),
                     |this| this.flex_none(),
@@ -334,7 +289,7 @@ impl RenderOnce for ResizablePanel {
                         .seams_override(self.seams_override)
                         .on_drag(DragPanel, move |drag_panel, _, _, cx| {
                             cx.stop_propagation();
-                            // Set current resizing panel ix
+
                             state.update(cx, |state, _| {
                                 state.resizing_panel_ix = Some(ix);
                             });
@@ -432,7 +387,6 @@ impl Element for ResizePanelGroupElement {
             }
         });
 
-        // When any mouse up, stop dragging
         window.on_mouse_event({
             let state = self.state.clone();
             let on_resize = self.on_resize.clone();

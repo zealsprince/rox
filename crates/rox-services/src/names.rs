@@ -1,9 +1,3 @@
-//! Matching a song named by artist and title, as an online service names it,
-//! to the rows that hold it: exact after folding, then with feature credits
-//! dropped, and a bracketed qualifier gets a last look. Anything ambiguous
-//! matches nothing, for a human to settle. A row credited to a comma list of
-//! artists also answers to the first of them.
-
 use std::collections::{HashMap, HashSet};
 
 use rox_net::providers::normalize;
@@ -11,14 +5,11 @@ use rox_net::providers::normalize;
 #[derive(Clone)]
 struct Entry {
     title: String,
-    /// `title` with feature credits dropped first.
     plain: String,
-    /// `title` with bracketed qualifiers dropped first.
     bare: String,
     id: i64,
 }
 
-/// Normalized artist to every track filed under it.
 pub struct Index(HashMap<String, Vec<Entry>>);
 
 impl Index {
@@ -48,13 +39,6 @@ impl Index {
         Index(index)
     }
 
-    /// Every library track the name could mean, empty when unsure. All of them:
-    /// a heart goes on every copy, while a play goes to [`pick_one`].
-    ///
-    /// A feature credit names who sings, not which take, so titles that
-    /// differ only by one are the same song. The bracket-stripped last look
-    /// only settles on a single title, so a studio and a live take that
-    /// differ by nothing else never match.
     pub fn resolve(&self, artist: &str, title: &str) -> Vec<i64> {
         let Some(entries) = self.0.get(&normalize(artist)) else {
             return Vec::new();
@@ -87,11 +71,6 @@ impl Index {
     }
 }
 
-/// The first of a comma list of artists, normalized, when it differs from
-/// the whole. Streaming services credit everyone on a track in one string
-/// ("Lemaitre, Sofiloud") where Last.fm names the lead. A band with a comma
-/// in its name gets a second key too, which only matters if another act
-/// called its first word has a song by the same title.
 fn lead_of(artist: &str, whole: &str) -> Option<String> {
     let (lead, _) = artist.split_once(", ")?;
     let lead = normalize(lead);
@@ -99,8 +78,6 @@ fn lead_of(artist: &str, whole: &str) -> Option<String> {
     (!lead.is_empty() && lead != whole).then_some(lead)
 }
 
-/// In index order, each once: a track filed under both its artist and its
-/// album artist can land in one artist's list twice.
 fn ids(entries: &[&Entry]) -> Vec<i64> {
     let mut seen = HashSet::new();
     entries
@@ -118,10 +95,6 @@ pub fn plain(title: &str) -> String {
     normalize(&strip_credits(title))
 }
 
-/// Drops a bracketed group that's only a credit ("(feat. Yizzy)", "[with
-/// Allison Ponthier]") and a "feat." tail. A group that says more ("(KOAN
-/// Sound remix - feat Geoffroy)") stays, since it names a different take,
-/// though a credit inside it is still cut.
 pub fn strip_credits(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
@@ -141,7 +114,6 @@ pub fn strip_credits(s: &str) -> String {
     }
     out.push_str(rest);
 
-    // ASCII lowering keeps byte offsets, so the cut lands on the same spot.
     let lower = out.to_ascii_lowercase();
     let tail = [" feat. ", " feat ", " ft. ", " ft ", " featuring "]
         .iter()
@@ -154,8 +126,6 @@ pub fn strip_credits(s: &str) -> String {
     out
 }
 
-/// The byte offset of the bracket closing the group `s` opens, nesting
-/// counted. None when it never closes.
 fn closing(s: &str) -> Option<usize> {
     let mut depth = 0usize;
     for (at, ch) in s.char_indices() {
@@ -173,7 +143,6 @@ fn closing(s: &str) -> Option<usize> {
     None
 }
 
-/// "feat. X", "ft X", "featuring X" or "with X", and nothing else first.
 fn is_credit(inner: &str) -> bool {
     let mut words = inner.split_whitespace();
     let Some(first) = words.next() else {
@@ -184,7 +153,6 @@ fn is_credit(inner: &str) -> bool {
     matches!(first.as_str(), "feat" | "ft" | "featuring" | "with") && words.next().is_some()
 }
 
-/// An unclosed group takes the rest of the line with it.
 pub fn strip_brackets(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut depth = 0usize;
@@ -199,15 +167,11 @@ pub fn strip_brackets(s: &str) -> String {
     out
 }
 
-/// Whether two artist and title pairs name one song, by [`Index::resolve`]'s
-/// rules.
 pub fn same_song(artist: &str, title: &str, other_artist: &str, other_title: &str) -> bool {
     let other = Index::build(vec![(0, other_artist.to_string(), other_title.to_string())]);
     !other.resolve(artist, title).is_empty()
 }
 
-/// Among copies of one song, the one with the most plays here wins, since
-/// that's the copy being listened to. Ties take the first.
 pub fn pick_one(found: &[i64], plays: &HashMap<i64, u32>) -> Option<i64> {
     let (&first, rest) = found.split_first()?;
 

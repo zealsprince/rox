@@ -1,11 +1,3 @@
-//! The Custom Controls panel: a strip of buttons the user builds. Each fires a
-//! global command, and its glyph, colour and tooltip follow a piece of live
-//! player state through a case table picked from lists, never expressions or
-//! scripts.
-//!
-//! It lives in the binary because it calls [`keymap::dispatch`], and
-//! `rox-panels` can't depend on the binary.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -43,16 +35,12 @@ const GLYPH: f32 = 16.0;
 pub struct ControlsConfig {
     #[serde(flatten)]
     pub chrome: PanelChrome,
-    /// Every defined button. Defining one is not placing it: see `items`.
     pub buttons: Vec<CustomButton>,
-    /// The strip in display order, buttons by id with furniture between. A
-    /// defined button missing here sits in the Layout page's tray.
     pub items: Vec<WellItem>,
     pub align: Align,
 }
 
 impl Default for ControlsConfig {
-    /// Centred: a few buttons hugging one edge reads as unfinished.
     fn default() -> Self {
         ControlsConfig {
             chrome: PanelChrome::default(),
@@ -63,7 +51,6 @@ impl Default for ControlsConfig {
     }
 }
 
-/// Untagged so a saved well reads as `[3, "spacer", 7]`.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum WellItem {
@@ -86,13 +73,8 @@ enum Placed<'a> {
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct CustomButton {
-    /// Stable and persisted, so per-button editor state survives a reorder. 0
-    /// is unassigned; the panel assigns on load and on add.
     pub id: u64,
-    /// A `keymap::COMMANDS` id. Empty means unconfigured.
     pub action: String,
-    /// A `buttons::STATES` id. Empty means stateless, and `cases` then
-    /// holds exactly one entry used for every draw.
     pub state: String,
     pub cases: Vec<ButtonCase>,
 }
@@ -100,17 +82,12 @@ pub struct CustomButton {
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ButtonCase {
-    /// The `StateCase` id this draws for. Empty for the stateless entry.
     pub when: String,
-    /// An `icons::CATALOG` path.
     pub icon: String,
-    /// A `palette::ROLES` name. Empty falls back to `text`.
     pub color: String,
-    /// User text, not translated.
     pub tip: String,
 }
 
-/// Give zero and duplicate ids fresh ones, keeping the rest.
 fn assign_button_ids(buttons: &mut [CustomButton]) {
     let mut next = buttons.iter().map(|def| def.id).max().unwrap_or(0) + 1;
     for i in 0..buttons.len() {
@@ -122,8 +99,6 @@ fn assign_button_ids(buttons: &mut [CustomButton]) {
     }
 }
 
-/// Drop ids no button carries and repeat mentions, so a hand-edited layout
-/// can't hold a place nothing draws.
 fn normalize_items(items: &[WellItem], buttons: &[CustomButton]) -> Vec<WellItem> {
     let mut out: Vec<WellItem> = Vec::with_capacity(items.len());
     for item in items {
@@ -161,7 +136,6 @@ fn remove_at(buttons: &mut Vec<CustomButton>, items: &mut Vec<WellItem>, index: 
     items.retain(|item| *item != gone);
 }
 
-/// Built per render: a button's command and icon change while the page is open.
 fn well_registry(buttons: &[CustomButton]) -> Vec<panel::ArrangeEntry<WellItem>> {
     let mut entries: Vec<_> = buttons
         .iter()
@@ -172,7 +146,6 @@ fn well_registry(buttons: &[CustomButton]) -> Vec<panel::ArrangeEntry<WellItem>>
                 command_label(&def.action)
             };
 
-            // Keyed by button id, not label: two buttons can fire one command.
             panel::ArrangeEntry {
                 id: SharedString::from(format!("b{}", def.id)),
                 label,
@@ -209,7 +182,6 @@ fn well_registry(buttons: &[CustomButton]) -> Vec<panel::ArrangeEntry<WellItem>>
     entries
 }
 
-/// A path missing from the catalog degrades to the placeholder.
 fn icon_for(path: &str) -> &'static str {
     icons::CATALOG
         .iter()
@@ -218,8 +190,6 @@ fn icon_for(path: &str) -> &'static str {
         .unwrap_or(icons::SQUARE_DASHED)
 }
 
-/// The palette as it paints this frame, so a theme switch fades a named
-/// role with the rest of the panel.
 fn color_for(role: &str) -> Rgba {
     let Some(entry) = palette::ROLES.iter().find(|entry| entry.name == role) else {
         return palette::text();
@@ -232,9 +202,7 @@ pub(crate) fn state_spec(id: &str) -> Option<&'static StateSpec> {
     buttons::STATES.iter().find(|spec| spec.id == id)
 }
 
-/// Commands that need a position in a track, so their buttons lock while a
-/// station plays. Held here rather than as a field on `keymap::COMMANDS`; the
-/// test below keeps the two in step.
+/// Kept off `keymap::COMMANDS`; the test below keeps the two in step.
 const POSITION_BOUND: &[&str] = &[
     "ab_repeat",
     "bookmark",
@@ -300,14 +268,10 @@ fn look(def: &CustomButton, case: Option<&str>) -> ButtonLook {
     }
 }
 
-/// Keeps the rows for cases the new state still has, so re-picking a state
-/// never discards icon work.
 fn seed_cases(spec: Option<&StateSpec>, held: &[ButtonCase]) -> Vec<ButtonCase> {
     let Some(spec) = spec else {
         let kept = held.iter().find(|row| row.when.is_empty()).cloned();
         return vec![kept.unwrap_or_else(|| ButtonCase {
-            // Named rather than empty: the colour picker labels an unknown role
-            // with its head option.
             color: "text".to_string(),
             ..ButtonCase::default()
         })];
@@ -329,7 +293,6 @@ fn seed_cases(spec: Option<&StateSpec>, held: &[ButtonCase]) -> Vec<ButtonCase> 
         .collect()
 }
 
-/// Never overwrites an action the user already chose.
 pub(crate) fn prefill_action(action: &mut String, spec: Option<&StateSpec>) {
     if !action.is_empty() {
         return;
@@ -340,8 +303,6 @@ pub(crate) fn prefill_action(action: &mut String, spec: Option<&StateSpec>) {
     }
 }
 
-/// Built once per language: a settings render shouldn't translate a hundred
-/// labels every frame, and a language switch has to reach them.
 pub(crate) fn command_rows() -> Arc<Vec<PickRow>> {
     static ROWS: rox_i18n::LocaleCache<Arc<Vec<PickRow>>> = rox_i18n::LocaleCache::new();
 
@@ -356,8 +317,6 @@ pub(crate) fn command_rows() -> Arc<Vec<PickRow>> {
     })
 }
 
-/// The id goes in the search terms so a command is findable by its settings
-/// key.
 pub(crate) fn command_row(command: &'static keymap::Command) -> PickRow {
     let label = command.label();
     let lowered = label.to_lowercase();
@@ -378,15 +337,12 @@ pub(crate) fn command_row(command: &'static keymap::Command) -> PickRow {
     }
 }
 
-/// An unconfigured button opens the panel's settings rather than swallowing the
-/// press.
 fn press(
     action: String,
 ) -> impl Fn(&mut ControlsPanel, &mut Window, &mut Context<ControlsPanel>) + 'static {
     move |_, window, cx| {
         if action.is_empty() {
-            // Deferred: `open` reads this entity back, and it's still leased
-            // here.
+            // Deferred: `open` reads this entity back while it's still leased here.
             let panel = cx.entity();
             cx.defer(move |cx| panel_settings::open(panel, cx));
             return;
@@ -396,14 +352,7 @@ fn press(
     }
 }
 
-/// One button as it draws, shared with the settings preview.
-///
-/// Rebuilt rather than calling `panel::icon_control`, which drops the window
-/// [`keymap::dispatch`] needs. `.id()` rather than `.track_focus()`, so a press
-/// doesn't pull focus out of a search box.
-///
-/// A `locked` button keeps its place and glyph, stops answering, and tips the
-/// reason, so the strip doesn't shift when a station starts.
+/// `.id()` not `.track_focus()`, so a press doesn't pull focus out of a search box.
 fn button_element(
     id: SharedString,
     look: &ButtonLook,
@@ -444,8 +393,6 @@ fn button_element(
     Tip::keyed(id, tip).apply(body)
 }
 
-/// The playing track's marks, when `wanted`. Unwanted drops the held ones,
-/// so a button placed later doesn't start from a stale track.
 pub(crate) fn playing_marks(
     cache: &mut MarkCache,
     state: &AppState,
@@ -469,9 +416,7 @@ pub struct ControlsPanel {
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
     tips: HashMap<(u64, String), (Entity<InputState>, Subscription)>,
-    /// Unfolded blocks on the settings page, never saved.
     open: HashSet<u64>,
-    /// Resolved only while a placed button shows a mark.
     marks: MarkCache,
     _player_changed: Subscription,
     _scrobbler_changed: Subscription,
@@ -482,8 +427,6 @@ pub struct ControlsPanel {
 
 impl ControlsPanel {
     pub fn new(state: AppState, mut config: ControlsConfig, cx: &mut Context<Self>) -> Self {
-        // Before the editor keys state on ids: a duplicate would share one
-        // tooltip field.
         assign_button_ids(&mut config.buttons);
 
         config.items = normalize_items(&config.items, &config.buttons);
@@ -491,7 +434,7 @@ impl ControlsPanel {
         let _player_changed = cx.observe(&state.player, |_, _, cx| cx.notify());
         let _scrobbler_changed = cx.observe(&state.scrobbler, |_, _, cx| cx.notify());
         let _discord_changed = cx.observe(&state.discord, |_, _, cx| cx.notify());
-        // The EQ state reads atomics, so nothing on the player moves with it.
+
         let _eq_changed = rox_services::player::observe_eq(cx);
         let _library_changed = cx.subscribe(
             &state.library,
@@ -562,7 +505,6 @@ impl ControlsPanel {
             .gap(tokens::SPACE_XS)
             .px(tokens::SPACE_SM);
 
-        // An empty well draws the placeholder, so a new panel is never blank.
         if placed.is_empty() {
             let blank = ButtonLook::placeholder();
             return strip.child(button_element(
@@ -637,8 +579,6 @@ impl ControlsPanel {
         ))
     }
 
-    /// The Layout page: alignment, then the well. Taking a button off the strip
-    /// is a drag to the tray; deleting lives on the Content page.
     fn layout_page(&mut self, q: &Query, cx: &mut Context<Self>) -> PageBody {
         PageBody::new().section(Section::bare(q, |rows| {
             panel::align_rows(
@@ -667,8 +607,6 @@ impl ControlsPanel {
         }))
     }
 
-    /// Keyed by button id and case, not position, so a reorder doesn't hand one
-    /// field's typing to its neighbour.
     fn sync_tips(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let wanted: Vec<(u64, String)> = self
             .config
@@ -770,8 +708,6 @@ impl ControlsPanel {
         }
     }
 
-    /// The block's own element id keeps two buttons' pickers from sharing one
-    /// popup, since the ids below it repeat per button.
     fn button_block(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let def = &self.config.buttons[index];
         let id = def.id;
@@ -926,16 +862,12 @@ impl ControlsPanel {
         .into_any_element()
     }
 
-    /// The button drawn once per case, so the whole state machine is on screen.
-    /// A preview press fires the command like the real one.
     fn preview_row(
         &self,
         def: &CustomButton,
         spec: Option<&'static StateSpec>,
         cx: &mut Context<Self>,
     ) -> Div {
-        // No wrap: the slot is measured at one line, and a wrapped row would
-        // paint over the block below.
         let mut row = div().flex().flex_row().items_start().gap(tokens::SPACE_MD);
 
         for (index, case) in def.cases.iter().enumerate() {
@@ -947,8 +879,6 @@ impl ControlsPanel {
                     .flex_col()
                     .items_center()
                     .gap(px(2.))
-                    // Never locks: the preview draws the case table, not the
-                    // session.
                     .child(button_element(
                         id,
                         &resolved,
@@ -1050,7 +980,6 @@ impl ControlsPanel {
     }
 }
 
-/// The state picker's rows: Nothing first, then the table in its own order.
 pub(crate) fn state_options() -> Vec<(String, SharedString)> {
     let mut options = vec![(String::new(), rox_i18n::t!("button-editor-state-none"))];
     options.extend(
@@ -1145,7 +1074,6 @@ impl Panel for ControlsPanel {
         self.config.chrome.locked
     }
 
-    /// Edge to edge: the body pads itself.
     fn inner_padding(&self, _cx: &App) -> bool {
         false
     }
@@ -1284,8 +1212,6 @@ mod tests {
         let json = serde_json::to_value(config.clone()).expect("the config serializes");
         let back: ControlsConfig = serde_json::from_value(json).expect("and reads back");
 
-        // `assert!` rather than `assert_eq!`: the config types don't derive
-        // `Debug`.
         assert!(
             back.buttons == config.buttons,
             "the buttons came back changed"
@@ -1480,8 +1406,6 @@ mod tests {
         assert!(stateless.is_empty());
     }
 
-    /// The one place the state catalog's prefills meet `keymap`: a bad id would
-    /// seed a button that does nothing.
     #[test]
     fn every_state_action_is_a_global_command() {
         for spec in buttons::STATES {
@@ -1501,7 +1425,6 @@ mod tests {
         }
     }
 
-    /// Clearing A-B and the transport work over a stream and must not lock.
     #[test]
     fn only_the_position_bound_commands_lock() {
         for action in [

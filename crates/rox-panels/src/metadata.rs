@@ -1,18 +1,3 @@
-//! The metadata panel: the current track's tags laid out as a sheet, title
-//! and artist up top, then the labeled fields. [`MetadataSource`] picks
-//! the playing track, the selected one, or the library as a whole, where
-//! the sheet zooms out to the catalog's counts. The cover art can sit
-//! behind the fields, faded so they keep reading.
-//!
-//! The pencil opens an edit face: inputs over a baseline read off the file,
-//! and a save commits only the fields that moved, through the writer's
-//! atomic layer, then updates the catalog so no rescan is needed.
-//!
-//! Tag values click through to the app-wide search: artist, album artist,
-//! album, genre, and year pin the shared filter, the title adds a
-//! `title:"value"` term. The hit areas only show while a search panel is
-//! up to display what a click writes.
-
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
@@ -62,17 +47,13 @@ pub struct MetadataConfig {
     pub chrome: PanelChrome,
     pub source: MetadataSource,
     pub align: Align,
-    /// For both faces; centered by default.
     pub valign: VAlign,
     pub cover: bool,
     pub cover_opacity: f32,
-    /// On by default: the bare sheet reads cleaner.
     pub hide_empty: bool,
     pub display: MetadataDisplay,
     pub stripes: bool,
-    /// Off by default, so the stripes alone carry the rhythm.
     pub row_borders: bool,
-    /// Title and artist head the sheet and aren't listed.
     pub fields: Vec<String>,
 }
 
@@ -94,13 +75,11 @@ impl Default for MetadataConfig {
     }
 }
 
-/// The built-in presets, keyed by their name's i18n key.
 pub fn builtin_presets() -> Vec<(&'static str, MetadataConfig)> {
     let keys = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect();
 
     vec![
         (
-            // Empty fields stay as n/a so the gaps to fill show.
             "metadata-preset-tagging",
             MetadataConfig {
                 source: MetadataSource::Selected,
@@ -200,8 +179,6 @@ pub enum MetadataDisplay {
     Table,
 }
 
-/// The track values spell the same as [`TrackSource`], so older layouts
-/// read unchanged.
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MetadataSource {
@@ -223,14 +200,12 @@ impl MetadataSource {
 
 const COVER_OPACITY_DEFAULT: f32 = 30.;
 
-/// The duplicates matcher's tolerance.
 const COPY_TOLERANCE_MS: u32 = 1500;
 
 const RECENT_WINDOW_SECS: i64 = 30 * 24 * 60 * 60;
 
 const SIMILAR_SHOWN: usize = 3;
 
-/// Pulled before folding same-song duplicates down to [`SIMILAR_SHOWN`].
 const SIMILAR_POOL: usize = 24;
 
 fn now_secs() -> i64 {
@@ -240,7 +215,6 @@ fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
-/// Read off the UI thread, since every part touches the disk.
 #[derive(Clone, Default)]
 struct Facts {
     size: u64,
@@ -249,9 +223,6 @@ struct Facts {
     similar: Vec<(String, String)>,
 }
 
-/// The library-column registry shape, so the shared checklist and Fields
-/// submenu drive it. The sort names are on by default and cost a
-/// Latin-only library nothing: an empty sort name skips its row.
 fn fields() -> Vec<Column> {
     vec![
         Column {
@@ -477,8 +448,6 @@ fn fields() -> Vec<Column> {
     ]
 }
 
-/// BPM is hidden while tempo analysis is off. Only discovery is gated: a
-/// layout already holding the field keeps showing tagged tempos.
 fn offered() -> Vec<Column> {
     let tempo = crate::settings::tempo_analysis();
     fields()
@@ -487,23 +456,18 @@ fn offered() -> Vec<Column> {
         .collect()
 }
 
-/// The locale formatter has no sign flag, so the sign is glued on.
 fn fmt_gain(db: f32) -> String {
     let sign = if db.is_sign_negative() { "-" } else { "+" };
     let magnitude = rox_i18n::format::format_float(f64::from(db.abs()), 2);
     format!("{sign}{magnitude} dB")
 }
 
-/// Adds to what's already narrowed, and clicking the same value again
-/// takes it back off.
 #[derive(Clone, Copy)]
 enum Search {
     Pick(FilterField),
     Term(&'static str),
 }
 
-/// The file facts (duration, codec, bitrate, plays, rating, file name)
-/// have no filter column or query syntax, so they stay inert.
 fn query_field(key: &str) -> Option<Search> {
     match key {
         "title" => Some(Search::Term("title")),
@@ -531,7 +495,6 @@ struct Details {
     artist: String,
     album_artist: String,
     album: String,
-    /// Empty when the file carries none.
     title_sort: String,
     artist_sort: String,
     album_artist_sort: String,
@@ -555,15 +518,11 @@ struct Details {
     track_id: i64,
     album_tracks: u16,
     rank: Option<usize>,
-    /// The duplicates matcher's identity: folded title and artist within its
-    /// duration tolerance.
     copies: Vec<(String, u16)>,
     listens: Option<TrackSummary>,
     bookmarks: Vec<String>,
 }
 
-/// The comment is file-only. Duration, codec, and bitrate stay
-/// display-only: they describe the stream.
 fn edit_fields() -> Vec<(Field, gpui::SharedString)> {
     vec![
         (Field::Title, rox_i18n::t!("info-item-title")),
@@ -595,15 +554,9 @@ fn edit_fields() -> Vec<(Field, gpui::SharedString)> {
 enum Fill {
     Leave,
     Value(String),
-    /// The sheet says so under the rows.
     NeedsDictionary,
 }
 
-/// Three rules, in order. A typed value is never touched. A name already
-/// in Latin letters gets nothing, whatever the library holds ("Beatles,
-/// The" is not a romanization). Otherwise the stored sort name wins over a
-/// fresh reading: it's MusicBrainz's or the user's, the reading IPADIC's
-/// guess.
 fn sort_fill(
     base: &str,
     current: &str,
@@ -615,8 +568,7 @@ fn sort_fill(
         return Fill::Leave;
     }
     let read = rox_romanize::romanize_as(base, ja, reading);
-    // No reading now or with the dictionary: Latin already, or a script the
-    // crate doesn't read.
+
     let readable = read.is_some() || rox_romanize::needs_dictionary(base, reading);
     if !readable {
         return Fill::Leave;
@@ -626,14 +578,11 @@ fn sort_fill(
     }
     match read {
         Some(read) => Fill::Value(read),
-        // Only a missing dictionary is worth telling the user about.
         None if ja.is_none() => Fill::NeedsDictionary,
         None => Fill::Leave,
     }
 }
 
-/// The stored side is what the fill and romanize passes wrote to the
-/// library; Save is what gets it into the file.
 fn sort_targets(details: Option<&Details>) -> [(Field, Field, String); 4] {
     let stored =
         |pick: fn(&Details) -> &str| details.map(|d| pick(d).to_string()).unwrap_or_default();
@@ -649,8 +598,6 @@ fn sort_targets(details: Option<&Details>) -> [(Field, Field, String); 4] {
     ]
 }
 
-/// Only inputs that drifted from the baseline, so an untouched tag never
-/// rewrites. Emptying a tag the file carries drops it.
 fn diff_baseline(values: &[String], baseline: &[(Field, String)]) -> Vec<Change> {
     edit_fields()
         .iter()
@@ -674,15 +621,10 @@ fn diff_baseline(values: &[String], baseline: &[(Field, String)]) -> Vec<Change>
 
 struct EditState {
     key: TrackKey,
-    /// None until the read finishes, or forever on a file the writer can't
-    /// parse; save stays inert without it.
     baseline: Option<Vec<(Field, String)>>,
     inputs: Vec<Entity<InputState>>,
     error: Option<SharedString>,
-    /// Set when a name needed the Japanese dictionary and none is installed.
     note: Option<SharedString>,
-    /// Run Romanize once the baseline lands, so the file's own sort names
-    /// don't land on top of the fill.
     romanize_on_open: bool,
     saving: bool,
     _input_events: Vec<Subscription>,
@@ -692,16 +634,9 @@ pub struct MetadataPanel {
     state: AppState,
     config: MetadataConfig,
     edit: Option<EditState>,
-    /// A press anywhere but a row clears it, so the menu falls back to the
-    /// panel's entries.
     menu_field: Option<(SharedString, String)>,
-    /// Cached because the pump notifies every frame and the lookup scans the
-    /// projection.
     details: Option<(TrackKey, Option<Details>)>,
     totals: Option<LibraryTotals>,
-    /// Keyed by track so a source flip never shows another track's numbers.
-    /// A catalog change marks it stale instead of clearing it, since a rescan
-    /// can rewrite the tags but blanking the rows would flash them.
     stats: Option<(TrackKey, Option<TrackStats>)>,
     stats_pending: Option<TrackKey>,
     stats_generation: u64,
@@ -710,16 +645,12 @@ pub struct MetadataPanel {
     facts_pending: Option<TrackKey>,
     facts_generation: u64,
     facts_stale: bool,
-    /// None inside is a clean miss.
     release: Option<(TrackKey, Option<ReleaseFacts>)>,
     release_pending: Option<TrackKey>,
     release_generation: u64,
     release_stale: bool,
     art: panel::TrackedImage,
-    /// So the pump's notifies never turn into selection lookups.
     resolved: ResolvedTrack,
-    /// A server's name lives in the settings file, so it's read on a source
-    /// change, not per frame.
     source_label: Option<(String, SharedString)>,
     focus: FocusHandle,
     cover_scrub: ScrubState,
@@ -728,8 +659,7 @@ pub struct MetadataPanel {
     _player_changed: Subscription,
     _selection_changed: Subscription,
     _library_changed: Subscription,
-    /// Retires the art on drop, or it stays pinned in gpui's never-evicting
-    /// asset cache.
+    /// Retired on drop: gpui's asset cache never evicts on its own.
     _retire_on_drop: Subscription,
 }
 
@@ -743,12 +673,10 @@ impl MetadataPanel {
                 cx.notify();
             },
         );
-        // A rescan can rewrite tags, art, and id-to-path mappings.
+
         let _library_changed = cx.subscribe(
             &state.library,
             |this: &mut Self, _, event: &LibraryEvent, cx| {
-                // A rating, a listen, or a play-count import only moves plays and
-                // rating; re-resolve those.
                 if matches!(
                     event,
                     LibraryEvent::Rated
@@ -806,8 +734,6 @@ impl MetadataPanel {
         }
     }
 
-    /// Re-read the lookups on the next render while the held rows keep
-    /// painting. Drops any in flight, since they may have read the old tags.
     fn mark_lookups_stale(&mut self) {
         self.stats_stale = true;
         self.stats_pending = None;
@@ -822,8 +748,6 @@ impl MetadataPanel {
         self.resolved.get(source, &self.state, cx)
     }
 
-    /// A server's song or a station answers None, folding away the edit face,
-    /// the online lookup, and romanize.
     fn editable_track(&mut self, cx: &App) -> Option<TrackKey> {
         self.resolved_track(cx).filter(TrackKey::is_local)
     }
@@ -833,14 +757,12 @@ impl MetadataPanel {
             let library = self.state.library.read(cx);
             let details = library.id_for_key(key).and_then(|id| {
                 let projection = library.projection()?;
-                // An update tombstones the old row and appends the new one, so the dead
-                // copy can carry the id first.
+
                 let row = (0..projection.len() as u32).find(|&row| {
                     projection.db_id[row as usize] == id && !projection.is_dead(row)
                 })?;
                 let v = projection.resolve(row);
-                // One more pass: the album's disc for the position, plays for the rank,
-                // the same song elsewhere for the copies.
+
                 let same_song =
                     |a: &str, b: &str| rox_library::fold::fold(a) == rox_library::fold::fold(b);
                 let mut album_tracks = 0u16;
@@ -921,8 +843,6 @@ impl MetadataPanel {
             .and_then(|(_, details)| details.as_ref())
     }
 
-    /// Albums key on (album artist, album) and genres split compound tags,
-    /// matching the grids.
     fn library_totals(&mut self, cx: &App) -> Option<&LibraryTotals> {
         if self.totals.is_none() {
             let library = self.state.library.read(cx);
@@ -942,7 +862,7 @@ impl MetadataPanel {
                 artists.insert(projection.album_artist[ix]);
                 genre_syms.insert(projection.genre[ix]);
             }
-            // A compound tag names every genre in it.
+
             let mut genres: HashSet<String> = HashSet::new();
             for sym in genre_syms {
                 for genre in rox_library::genre::split(&projection.genres.strings[sym as usize]) {
@@ -962,8 +882,6 @@ impl MetadataPanel {
         self.totals.as_ref()
     }
 
-    /// Only called while a global row is shown, so a sheet without them never
-    /// touches the network.
     fn ensure_stats(&mut self, key: &TrackKey, d: &Details, cx: &mut Context<Self>) {
         if (!self.stats_stale && self.stats.as_ref().is_some_and(|(k, _)| k == key))
             || self.stats_pending.as_ref() == Some(key)
@@ -975,7 +893,7 @@ impl MetadataPanel {
         let generation = self.stats_generation;
         let key = key.clone();
         let (artist, title, album) = (d.artist.clone(), d.title.clone(), d.album.clone());
-        // Empty asks for the global numbers alone.
+
         let username = self.state.scrobbler.read(cx).username().to_string();
         cx.spawn(async move |this, cx| {
             let result =
@@ -992,8 +910,6 @@ impl MetadataPanel {
                 this.stats_stale = false;
                 match result {
                     Ok(stats) => this.stats = Some((key, stats)),
-                    // A failed lookup leaves the rows absent; the next track change asks
-                    // again.
                     Err(e) => {
                         log::debug!("metadata: track stats: {e}");
                         this.stats = Some((key, None));
@@ -1006,8 +922,6 @@ impl MetadataPanel {
         .detach();
     }
 
-    /// Two throttled calls on a miss. Only called while a release row is
-    /// shown.
     fn ensure_release(&mut self, key: &TrackKey, d: &Details, cx: &mut Context<Self>) {
         if (!self.release_stale && self.release.as_ref().is_some_and(|(k, _)| k == key))
             || self.release_pending.as_ref() == Some(key)
@@ -1088,8 +1002,6 @@ impl MetadataPanel {
         .detach();
     }
 
-    /// A `remote` row has no file; its picture comes from the thumbnail store
-    /// under the same key.
     fn ensure_art(&mut self, path: &Path, remote: bool, cx: &mut Context<Self>) {
         let read = path.to_path_buf();
         let thumbs = remote
@@ -1114,8 +1026,6 @@ impl MetadataPanel {
         );
     }
 
-    /// The source flyout is the panel's own because this sheet can also
-    /// describe the library.
     fn config_menu(
         &self,
         menu: PopupMenu,
@@ -1124,7 +1034,6 @@ impl MetadataPanel {
     ) -> PopupMenu {
         let panel = cx.entity();
         let submenu = PopupMenu::build(window, cx, move |mut submenu, _, cx| {
-            // Follows the panel so the tick swaps live.
             panel::follow_panel(&panel, cx);
             submenu = submenu.check_side(Side::Right);
             for (label, icon, source) in [
@@ -1188,8 +1097,6 @@ impl MetadataPanel {
         }
     }
 
-    /// The key pins here, so a Playing source moving on mid-edit doesn't
-    /// steal the form.
     fn start_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.edit.is_some() {
             return;
@@ -1197,8 +1104,7 @@ impl MetadataPanel {
         let Some(key) = self.editable_track(cx) else {
             return;
         };
-        // IPADIC is forty megabytes of mapped tables, so warm it off the UI
-        // thread while the sheet fills in. Cached and idempotent.
+        // IPADIC is 40 MB of mapped tables, so warm it off the UI thread.
         cx.background_executor()
             .spawn(async {
                 rox_romanize::japanese();
@@ -1247,8 +1153,6 @@ impl MetadataPanel {
                 match read {
                     Ok(fields) => {
                         for ((field, _), input) in edit_fields().iter().zip(&edit.inputs) {
-                            // Multi-value tags show their first item, the one the writer's verify
-                            // reads back.
                             let value = fields
                                 .iter()
                                 .find(|(f, _)| f == field)
@@ -1260,7 +1164,7 @@ impl MetadataPanel {
                     }
                     Err(e) => edit.error = Some(e.into()),
                 }
-                // The fill waits for this read, which would otherwise land on top of it.
+
                 if this.edit.as_ref().is_some_and(|edit| edit.romanize_on_open) {
                     this.fill_romanize(window, cx);
                 }
@@ -1277,11 +1181,9 @@ impl MetadataPanel {
         cx.notify();
     }
 
-    /// A failed commit keeps the form open with the error, the file
-    /// untouched.
     fn save_edit(&mut self, cx: &mut Context<Self>) {
         let Some(edit) = &mut self.edit else { return };
-        // No baseline means nothing safe to diff against.
+
         let (Some(baseline), false) = (&edit.baseline, edit.saving) else {
             return;
         };
@@ -1305,8 +1207,8 @@ impl MetadataPanel {
                 .spawn({
                     let key = key.clone();
                     let changes = changes.clone();
-                    // Through the key: a cue track's edit stays in the library, since
-                    // writing a title to the shared image would title the whole disc.
+                    // Through the key: writing a cue track's title to the shared image would title
+                    // the whole disc.
                     async move { writer::commit_key(&key.path, key.sub, &changes, &[]) }
                 })
                 .await;
@@ -1338,12 +1240,9 @@ impl MetadataPanel {
     }
 }
 
-/// Nothing here writes the file: the sort names land in the inputs and
-/// Save commits them.
 impl MetadataPanel {
     fn romanize_sort_names(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &mut self.edit {
-            // The read may still be landing: flag it, and fill now if it's in.
             Some(edit) => {
                 if edit.baseline.is_none() {
                     edit.romanize_on_open = true;
@@ -1360,8 +1259,6 @@ impl MetadataPanel {
         }
     }
 
-    /// The reading hint comes off the whole row: kana anywhere is the one
-    /// signal that bare kanji is Japanese, not Chinese.
     fn fill_romanize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.edit.as_ref().map(|edit| edit.key.clone()) else {
             return;
@@ -1375,7 +1272,7 @@ impl MetadataPanel {
             .map(|input| input.read(cx).value().to_string())
             .collect();
         let index = |field: &Field| fields.iter().position(|(f, _)| f == field);
-        // What's typed, or what the library holds when the file had no tag.
+
         let name = |field: &Field, from_details: fn(&Details) -> &str| -> String {
             let typed = index(field)
                 .map(|ix| values[ix].trim().to_string())
@@ -1400,8 +1297,7 @@ impl MetadataPanel {
         } else {
             Reading::Auto
         };
-        // Decided off the UI thread: the first IPADIC call in a session opens
-        // the dictionary.
+
         let mut plan: Vec<(usize, String, String, String)> = Vec::new();
         for (sort, base, stored) in sort_targets(details.as_ref()) {
             let Some(sort_ix) = index(&sort) else {
@@ -1415,8 +1311,7 @@ impl MetadataPanel {
             };
             plan.push((sort_ix, base_value.clone(), values[sort_ix].clone(), stored));
         }
-        // Spent now, so the baseline landing behind it doesn't queue a second
-        // pass.
+
         if let Some(edit) = &mut self.edit {
             edit.romanize_on_open = false;
         }
@@ -1434,7 +1329,7 @@ impl MetadataPanel {
                 .await;
             this.update_in(cx, |this, window, cx| {
                 let Some(edit) = &this.edit else { return };
-                // The sheet moved to another track while the dictionary opened.
+
                 if edit.key != key {
                     return;
                 }
@@ -1446,7 +1341,7 @@ impl MetadataPanel {
                     };
                     match fill {
                         Fill::Leave => {}
-                        // Typed while the reading ran; a typed value is never overwritten.
+
                         Fill::Value(_) if !input.read(cx).value().trim().is_empty() => {}
                         Fill::Value(value) => writes.push((input.clone(), value)),
                         Fill::NeedsDictionary => needs_dictionary = true,
@@ -1670,8 +1565,6 @@ impl PanelSettings for MetadataPanel {
                 ),
             );
 
-            // The table always runs full width, so the horizontal knob only shows for
-            // the sheet.
             let rows = rows.when(sheet, |rows| {
                 align_rows(
                     rows,
@@ -1732,7 +1625,6 @@ impl PanelSettings for MetadataPanel {
         }))
     }
 
-    /// The sheet has no rows, so this only shows with the table.
     fn appearance_section(
         &mut self,
         q: &Query,
@@ -1830,8 +1722,6 @@ impl Panel for MetadataPanel {
         false
     }
 
-    /// A press over a row offers to copy its value, with the panel's entries
-    /// after.
     fn content_context_menu(&self, _cx: &App) -> bool {
         true
     }
@@ -1881,8 +1771,7 @@ impl Panel for MetadataPanel {
         cx: &mut Context<Self>,
     ) -> PopupMenu {
         let menu = self.config_menu(menu, window, cx);
-        // Gated on the provider toggles. The write waits for a confirmed,
-        // field-by-field pick in the compare window.
+
         let lookup = rox_services::enrichment::metadata_available();
         let menu = match (lookup, self.editable_track(cx)) {
             (true, Some(key)) => {
@@ -1903,12 +1792,11 @@ impl Panel for MetadataPanel {
             }
             _ => menu,
         };
-        // No file, nothing to write the names into.
+
         let menu = match self.editable_track(cx) {
             Some(_) => {
                 let weak = cx.entity().downgrade();
-                // With no lookup this row starts the group and draws the
-                // separator.
+
                 let menu = if lookup { menu } else { menu.separator() };
                 menu.item(
                     PopupMenuItem::new(rox_i18n::t!("metadata-romanize-sort-names"))
@@ -1921,7 +1809,7 @@ impl Panel for MetadataPanel {
             }
             None => menu,
         };
-        // The tags resolve at click time, so a fresh tag write copies through.
+
         let menu = match self.resolved_track(cx) {
             Some(key) => {
                 let library = self.state.library.clone();
@@ -1961,7 +1849,6 @@ impl Panel for MetadataPanel {
     }
 }
 
-/// Blocking: background executor only.
 fn read_facts(path: &Path, track_id: i64, model: Option<&str>) -> Facts {
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     let cover = match rox_library::art::cover_art_source(path) {
@@ -2001,8 +1888,6 @@ fn read_facts(path: &Path, track_id: i64, model: Option<&str>) -> Facts {
     }
 }
 
-/// Folded so a song held five times is named once; the seed's own song
-/// is left out.
 fn similar_songs(track_id: i64, model: &str) -> Vec<(String, String)> {
     let db = rox_core::settings::data_dir().join("library.db");
     let Ok(conn) = rox_library::store::open(&db) else {
@@ -2049,11 +1934,8 @@ struct FieldRow {
     search: Option<Search>,
 }
 
-/// The lookup rows can sit pending, so a switched-on row shows from the
-/// first frame.
 enum Value {
     Text(String),
-    /// Chips that pick the genre filter, with the tag fallback's scope after.
     Tags(Vec<String>, Option<SharedString>),
     Pending,
     Absent,
@@ -2140,8 +2022,6 @@ enum Stats<T> {
     Miss,
 }
 
-/// `query` is set only while a search panel is up to show what a click
-/// writes. The genre column splits, so a click picks the value it hit.
 fn value_cell(
     value: &str,
     reading: &str,
@@ -2193,8 +2073,6 @@ fn value_cell(
     row
 }
 
-/// The row records itself on the press and the menu reads it back, the
-/// history and queue panels' shape.
 fn copy_target(
     row: Div,
     label: SharedString,
@@ -2253,8 +2131,7 @@ fn table_row(
         .child(value)
 }
 
-/// The placement can't go inside the scroll box: a percentage height
-/// resolves to nothing there and the sheet pins to the top.
+/// Not inside the scroll box: a percentage height resolves to nothing there.
 fn scroll_frame(id: &'static str, align: Align, content: impl IntoElement) -> Stateful<Div> {
     div()
         .id(id)
@@ -2286,19 +2163,15 @@ impl Render for MetadataPanel {
 
 impl MetadataPanel {
     fn body(&mut self, cx: &mut Context<Self>) -> Div {
-        // Solo or popped out there's no tab bar for `title_suffix`, so the
-        // toggle renders as a toolbar.
         let headerless = self
             .tab_panel
             .as_ref()
             .and_then(|tabs| tabs.upgrade())
             .is_none_or(|tabs| tabs.read(cx).panels_count() < 2);
-        // The panel's own `hide_controls`, not `controls_hidden`: this edits
-        // tags, not the layout, so design mode leaves it be.
+
         let show_toggle = !self.config.chrome.hide_controls
             && (self.edit.is_some() || self.editable_track(cx).is_some());
-        // The capture phase runs before a row records itself, so a press off the
-        // rows leaves no target.
+
         let sheet = self
             .sheet_body(cx)
             .flex_1()
@@ -2313,7 +2186,7 @@ impl MetadataPanel {
             let Some(this) = weak.upgrade() else {
                 return menu;
             };
-            // Copy first, then the panel's normal entries.
+
             let field = this.read(cx).menu_field.clone();
             let menu = match field {
                 Some((label, value)) if !value.is_empty() => menu
@@ -2364,8 +2237,6 @@ impl MetadataPanel {
             )
     }
 
-    /// The source string is a digest nobody would recognize. Cached against
-    /// it, since the sheet redraws on the pump.
     fn source_label(&mut self, key: &TrackKey) -> SharedString {
         let source = key.source.to_string();
         if let Some((held, label)) = &self.source_label
@@ -2377,13 +2248,11 @@ impl MetadataPanel {
         let label: SharedString = match key.origin() {
             Origin::Radio => rox_i18n::t!("metadata-source-radio"),
 
-            // A row no account claims any more reads as plain Subsonic.
             Origin::Subsonic => match rox_library::cue::source_label(&source) {
                 label if label == source => rox_i18n::t!("metadata-source-subsonic"),
                 label => SharedString::from(label),
             },
 
-            // A removed plugin's rows keep the raw id, which at least names it.
             Origin::Plugin => SharedString::from(rox_library::cue::source_label(&source)),
 
             Origin::Unknown => rox_i18n::t!("metadata-source-unknown"),
@@ -2394,8 +2263,6 @@ impl MetadataPanel {
         label
     }
 
-    /// Only for the playing station: its headers are read at connect and
-    /// never stored.
     fn station_info(&self, key: &TrackKey, cx: &App) -> Option<rox_playback::StationInfo> {
         let player = self.state.player.read(cx);
         player
@@ -2407,16 +2274,13 @@ impl MetadataPanel {
 
     fn sheet_body(&mut self, cx: &mut Context<Self>) -> Div {
         let align = self.config.align;
-        // The background art layers are absolute, out of the flow.
+
         let root = justify_v(div().relative().flex().flex_col(), self.config.valign);
 
-        // An open edit still shows its form, so a source flip mid-edit doesn't
-        // eat the typing.
         if self.config.source == MetadataSource::Library && self.edit.is_none() {
             return self.library_sheet(root, cx);
         }
 
-        // An open edit pins its track.
         let Some(key) = self
             .edit
             .as_ref()
@@ -2434,8 +2298,6 @@ impl MetadataPanel {
             );
         };
 
-        // No fade while the art loads: the text swaps in the same frame anyway.
-        // Cue tracks share one image file, so the cache stays keyed on the path.
         let path = key.path.clone();
         if self.config.cover {
             self.ensure_art(&path, !key.is_local(), cx);
@@ -2467,8 +2329,6 @@ impl MetadataPanel {
                     .unwrap_or_else(|| path.display().to_string())
             });
 
-        // Clickable only while a search panel is up to show the pick; otherwise
-        // a follower would narrow with nothing saying why.
         let query = self
             .state
             .query
@@ -2534,24 +2394,23 @@ impl MetadataPanel {
         };
         let username = self.state.scrobbler.read(cx).username().to_string();
         let tempo = crate::settings::tempo_analysis();
-        // A spinner while the lookup runs, so a switched-on row is visible
-        // before its number.
+
         let stats = match self.stats.as_ref().filter(|(k, _)| *k == key) {
             Some((_, Some(stats))) => Stats::Have(stats.clone()),
             Some((_, None)) => Stats::Miss,
             None if self.stats_pending.as_ref() == Some(&key) => Stats::Pending,
             None => Stats::Miss,
         };
-        // A switched-on global row never silently vanishes.
+
         let global = |pick: &dyn Fn(&TrackStats) -> Option<String>| match &stats {
             Stats::Have(stats) => Some(pick(stats).map_or(Value::Absent, Value::Text)),
             Stats::Pending => Some(Value::Pending),
             Stats::Miss => Some(Value::Absent),
         };
-        // The config's order. [`query_field`] decides whether a value clicks.
+
         let registry = self::fields();
         let mut fields: Vec<FieldRow> = Vec::new();
-        // A remote row's added date is just when the sync wrote it.
+
         let remote = !key.is_local();
         for shown in &self.config.fields {
             let Some(col) = registry.iter().find(|c| c.key == shown.as_str()) else {
@@ -2579,7 +2438,7 @@ impl MetadataPanel {
                     Stats::Have(_) | Stats::Miss => Some(Value::Absent),
                     Stats::Pending => Some(Value::Pending),
                 },
-                // The user's rows need a connected account.
+
                 "lastfm_user_plays" => global(&|s| {
                     s.user_plays
                         .filter(|_| !username.is_empty())
@@ -2640,7 +2499,7 @@ impl MetadataPanel {
                             .join(", ")
                     })
                 }),
-                // The tag gaps off the row, the cover and lyrics off the facts.
+
                 "missing" => details.as_ref().map(|d| {
                     let Some(facts) = &facts else {
                         return if facts_pending {
@@ -2694,7 +2553,6 @@ impl MetadataPanel {
                 key => details.as_ref().and_then(|d| {
                     match key {
                         "album" => (!d.album.is_empty()).then(|| d.album.clone()),
-                        // An empty sort name skips its row (see below).
                         "title_sort" => (!d.title_sort.is_empty()).then(|| d.title_sort.clone()),
                         "artist_sort" => (!d.artist_sort.is_empty()).then(|| d.artist_sort.clone()),
                         "album_sort" => (!d.album_sort.is_empty()).then(|| d.album_sort.clone()),
@@ -2705,7 +2563,7 @@ impl MetadataPanel {
                             && d.album_artist != d.artist)
                             .then(|| d.album_artist.clone()),
                         "disc" => (d.disc_no > 0).then(|| d.disc_no.to_string()),
-                        // With the album's disc counted: "04 of 12".
+
                         "track" => (d.track_no > 0).then(|| {
                             let track = format!("{:02}", d.track_no);
                             if d.album_tracks > 1 {
@@ -2772,7 +2630,7 @@ impl MetadataPanel {
                             )
                         }),
                         "bit_depth" => (d.bit_depth > 0).then(|| format!("{} bit", d.bit_depth)),
-                        // Whole beats like the library column, and an estimate says so.
+
                         "bpm" => d.bpm.map(|bpm| {
                             let beats = rox_i18n::format::format_int(bpm.round() as i64);
                             if d.bpm_measured {
@@ -2791,8 +2649,6 @@ impl MetadataPanel {
                         _ => None,
                     }
                     .map(Value::Text)
-                    // A shown row with nothing reads "n/a". The sort names and album artist
-                    // hide instead, since they'd mostly repeat the row above.
                     .or_else(|| {
                         (!matches!(
                             key,
@@ -2818,8 +2674,7 @@ impl MetadataPanel {
                 });
             }
         }
-        // Outside the field registry: not tags, and a sheet of switched-off tag
-        // rows should still say what it describes.
+
         if remote {
             let mut head: Vec<FieldRow> = vec![FieldRow {
                 label: rox_i18n::t!("metadata-field-source"),
@@ -2827,8 +2682,7 @@ impl MetadataPanel {
                 reading: String::new(),
                 search: None,
             }];
-            // Only while the station plays: they come off its headers and aren't
-            // stored.
+
             if let Some(info) = self.station_info(&key, cx) {
                 for (label, value) in [
                     (rox_i18n::t!("metadata-field-station"), info.name),
@@ -2854,7 +2708,7 @@ impl MetadataPanel {
             .as_ref()
             .map(|d| d.artist.clone())
             .filter(|a| !a.is_empty());
-        // No details means no sort names, and the title above is a file name.
+
         let title_reading = details
             .as_ref()
             .map(|d| d.title_sort.clone())
@@ -2865,7 +2719,6 @@ impl MetadataPanel {
             .unwrap_or_default();
         let title_field = details.as_ref().and_then(|_| query_field("title"));
 
-        // Title and artist fold in as rows.
         if self.config.display == MetadataDisplay::Table {
             let mut rows: Vec<FieldRow> = Vec::new();
             rows.push(FieldRow {
@@ -2913,7 +2766,6 @@ impl MetadataPanel {
             );
         }
 
-        // Built up front so each cell takes its turn at the hit-id counter.
         let title_cell = value_cell(
             &title,
             &title_reading,
@@ -3104,7 +2956,6 @@ impl MetadataPanel {
                     .child(div().flex_1().min_w_0().child(Input::new(input).small()))
             });
         div()
-            // Scopes the playback bindings out while an input is focused.
             .key_context("SearchInput")
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key != "escape" {
@@ -3120,7 +2971,6 @@ impl MetadataPanel {
             .flex_col()
             .gap(px(2.))
             .children(rows)
-            // Romanize's one refusal: a kanji name with no dictionary.
             .when_some(edit.note.clone(), |d, note| {
                 d.child(
                     div()
@@ -3155,12 +3005,9 @@ impl MetadataPanel {
                         edit.saving,
                         cx.listener(|this, _, _, cx| this.close_edit(cx)),
                     ))
-                    // What it writes is a proposal until Save, and a typed sort name
-                    // survives it.
                     .child(settings_ui::small_button(
                         rox_i18n::t!("metadata-romanize"),
                         icons::GLOBE,
-                        // Inert until the baseline lands, which would overwrite a fill.
                         edit.saving || edit.baseline.is_none(),
                         cx.listener(|this, _, window, cx| this.fill_romanize(window, cx)),
                     )),
@@ -3191,8 +3038,6 @@ mod tests {
             .collect()
     }
 
-    /// This breaks if `writer::field_of` misses a reverse arm: a sort field
-    /// with no baseline entry would read as always-dirty.
     #[test]
     fn only_the_moved_sort_field_writes() {
         let baseline = vec![
@@ -3264,15 +3109,13 @@ mod tests {
         assert!(config.source == MetadataSource::Library);
     }
 
-    /// The dictionary is never installed on CI, so these cases answer without
-    /// one.
     #[test]
     fn romanize_fills_only_the_empty_sort_inputs() {
         assert_eq!(
             sort_fill("レモン", "", "", Reading::Auto, None),
             Fill::Value("Remon".to_string())
         );
-        // A typed sort name is never overwritten.
+
         assert_eq!(
             sort_fill("レモン", "Lemon", "", Reading::Auto, None),
             Fill::Leave
@@ -3281,18 +3124,18 @@ mod tests {
             sort_fill("レモン", "Lemon", "remon", Reading::Auto, None),
             Fill::Leave
         );
-        // This button romanizes; it doesn't fill sort names in general.
+
         assert_eq!(sort_fill("Lemon", "", "", Reading::Auto, None), Fill::Leave);
         assert_eq!(
             sort_fill("The Beatles", "", "Beatles, The", Reading::Auto, None),
             Fill::Leave
         );
-        // The stored sort name wins over a fresh reading.
+
         assert_eq!(
             sort_fill("米津玄師", "", "Yonezu, Kenshi", Reading::Japanese, None),
             Fill::Value("Yonezu, Kenshi".to_string())
         );
-        // Never a Chinese reading of Japanese text.
+
         assert_eq!(
             sort_fill("米津玄師", "", "", Reading::Japanese, None),
             Fill::NeedsDictionary
@@ -3350,7 +3193,6 @@ mod tests {
             assert_eq!(back.fields, config.fields, "{key}");
             assert!(back.chrome.title.is_none(), "{key}");
 
-            // A misspelt key would just never draw.
             for field in &config.fields {
                 assert!(
                     fields().iter().any(|col| col.key == field),

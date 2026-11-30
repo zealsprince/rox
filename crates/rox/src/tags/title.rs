@@ -1,7 +1,3 @@
-//! The title modal F2 opens: one field holding the selected track's title.
-//! Enter writes it the way the metadata panel's quick edit does, so a cue
-//! track's title stays in the library instead of titling the whole image.
-
 use gpui::{
     App, Bounds, Context, Div, Entity, FocusHandle, Focusable, Global, KeyBinding, SharedString,
     Subscription, Window, WindowHandle, actions, div, prelude::*, px, size,
@@ -24,8 +20,6 @@ actions!(track_title, [Save]);
 
 const CONTEXT: &str = "TrackTitle";
 
-/// Bound on the window root so Enter commits wherever focus is; the single-line
-/// input propagates it up.
 pub fn bindings() -> Vec<KeyBinding> {
     vec![KeyBinding::new("enter", Save, Some(CONTEXT))]
 }
@@ -42,8 +36,6 @@ impl WindowRegistry for OpenTitles {
     }
 }
 
-/// Only files on disk carry tags rox writes, so a plugin row or a station
-/// opens nothing.
 pub fn open(state: AppState, id: i64, cx: &mut App) {
     let library = state.library.read(cx);
     let Some(key) = library
@@ -106,9 +98,7 @@ impl TitleWindow {
         });
         let _backdrop_changed = cx.observe(&state.now_art, |_, _, cx| cx.notify());
 
-        // Selected whole, so typing replaces the title the way F2 does
-        // elsewhere. The input's select-all is private and only reachable as
-        // an action, which needs a drawn frame to find the focused input.
+        // The input's select-all is private, and its action needs a drawn frame.
         window.focus(&input.read(cx).focus_handle(cx));
         window.on_next_frame(|window, cx| window.dispatch_action(Box::new(SelectAll), cx));
 
@@ -133,8 +123,6 @@ impl TitleWindow {
         !self.saving && !self.title(cx).is_empty()
     }
 
-    /// A failed write keeps the window open with the error and the file
-    /// untouched.
     fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.savable(cx) {
             return;

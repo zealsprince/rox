@@ -1,12 +1,3 @@
-//! The screen shader confirm: a small window opened after a risky apply from
-//! the Shader settings page. Keep locks the change in; Revert or closing the
-//! window restores the state from before the apply.
-//!
-//! No countdown: a timer that reverts on its own is easy to miss. Hot reloads
-//! and the toggle hotkey never come through here. The window is never shaded,
-//! whatever the all-windows option says, so it stays readable under the shader
-//! it exists to undo.
-
 use gpui::{
     App, Bounds, Context, Div, Entity, EntityId, FocusHandle, Global, KeyBinding, Subscription,
     WeakEntity, Window, WindowHandle, actions, div, prelude::*, px, size,
@@ -22,8 +13,7 @@ use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
 
 type OnReverted = Box<dyn FnOnce(&mut App)>;
 
-/// A second risky apply reuses the open confirm, keeping the first prior as the
-/// baseline. Weak, or the global would keep the entity alive.
+/// Weak, or the global would keep the entity alive.
 #[derive(Default)]
 struct OpenConfirm(Option<(WindowHandle<Root>, WeakEntity<ShaderConfirm>)>);
 
@@ -61,11 +51,10 @@ pub fn open(
         )
     };
     let entity = view.borrow_mut().take().expect("build ran synchronously");
-    // Registered before any shading sweep can run.
+
     crate::workspace::note_confirm_window(Some(handle.into()), cx);
     cx.default_global::<OpenConfirm>().0 = Some((handle, entity.downgrade()));
-    // Every close ends up here. Only Keep marks the entity, so a dismissed
-    // dialog fails safe.
+
     cx.observe_release(&entity, |confirm, cx| {
         crate::workspace::note_confirm_window(None, cx);
         cx.default_global::<OpenConfirm>().0 = None;
@@ -76,8 +65,7 @@ pub fn open(
         Settings::update(move |s| {
             s.post_shader.enabled = prior.enabled;
             s.post_shader.path = prior.path.clone();
-            // Source and pool name come back too, or a workspace apply's revert
-            // would run the new look's shader under the old switch.
+
             s.post_shader.source = prior.source.clone();
             s.post_shader.name = prior.name.clone();
         });
@@ -101,14 +89,10 @@ pub fn bindings() -> Vec<KeyBinding> {
 }
 
 struct ShaderConfirm {
-    /// A revert restores the switch and the source trio. The all-windows
-    /// option, routes and hand-set slots are never written back, so a route
-    /// dragged meanwhile survives.
     prior: PostShaderConfig,
     player: EntityId,
     now_art: Entity<NowPlayingArt>,
     backdrop: WindowBackdrop,
-    /// Set by Keep alone; the release hook reads it.
     kept: bool,
     focus: FocusHandle,
     on_reverted: Option<OnReverted>,
@@ -136,7 +120,6 @@ impl ShaderConfirm {
         }
     }
 
-    /// Deferred: the buttons run inside this window's own update.
     fn close(&mut self, cx: &mut Context<Self>) {
         if let Some((handle, _)) = cx.default_global::<OpenConfirm>().0.clone() {
             cx.defer(move |cx| {
@@ -202,8 +185,6 @@ impl Render for ShaderConfirm {
                 })
                 .children(self.backdrop.layer(&self.now_art, window, cx))
                 .child(
-                    // Scrolls rather than clips, so a large app font can't push
-                    // the hint out of reach.
                     div()
                         .id("shader-confirm-body")
                         .flex_1()

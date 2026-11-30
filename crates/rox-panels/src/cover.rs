@@ -1,9 +1,3 @@
-//! The cover art panel: the current track's artwork letterboxed into
-//! whatever space the panel has. Which track is per-view config through
-//! [`crate::source::TrackSource`], so a duplicate can watch each. Art is read
-//! off the file on a background thread and cached per track. Every change of
-//! what the panel shows is a short cross-fade, never a pop.
-
 use std::f32::consts::TAU;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -32,8 +26,6 @@ use crate::panel_settings;
 use crate::selection::SelectionEvent;
 use crate::source::{self, ResolvedTrack, TrackSource};
 
-/// Revolutions per minute. A real disc spins far too fast to watch, so the
-/// default is a lazy turntable pace.
 const SPIN_RPM_MIN: f32 = 1.0;
 const SPIN_RPM_MAX: f32 = 60.0;
 const SPIN_RPM_DEFAULT: f32 = 10.0;
@@ -41,8 +33,6 @@ const SPIN_RPM_DEFAULT: f32 = 10.0;
 const SPIN_RAMP_MAX: f32 = 10.0;
 const SPIN_RAMP_DEFAULT: f32 = 2.0;
 
-/// Disc is the tag's "media" picture. Every pick falls back through the art
-/// module, so a slot the file doesn't have still shows something.
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ArtPick {
@@ -64,7 +54,6 @@ impl ArtPick {
     }
 }
 
-/// How art that isn't the panel's shape fills it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CoverFit {
@@ -84,8 +73,7 @@ impl CoverFit {
     }
 }
 
-/// Layouts saved before the crop option hold a `stretch` bool here, so that
-/// still reads: true is Stretch, false is Letterbox.
+/// Saved layouts can hold a `stretch` bool here: true is Stretch, false is Letterbox.
 impl<'de> Deserialize<'de> for CoverFit {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
@@ -111,7 +99,6 @@ impl<'de> Deserialize<'de> for CoverFit {
     }
 }
 
-/// Re-exported because it's this panel's config vocabulary.
 pub use crate::discs::DiscStyle;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -126,13 +113,12 @@ pub struct CoverConfig {
     pub align: Align,
     #[serde(default, alias = "stretch")]
     pub fit: CoverFit,
-    /// Applies when the panel shows a disc: the disc art slot, or any art in
-    /// a disc style.
+
     #[serde(default)]
     pub spin: bool,
     #[serde(default = "default_spin_rpm")]
     pub spin_rpm: f32,
-    /// Seconds from rest to full speed and back; zero snaps.
+
     #[serde(default = "default_spin_ramp")]
     pub spin_ramp: f32,
     #[serde(default)]
@@ -163,7 +149,6 @@ impl Default for CoverConfig {
     }
 }
 
-/// The built-in presets, keyed by their name's i18n key.
 pub fn builtin_presets() -> Vec<(&'static str, CoverConfig)> {
     vec![
         (
@@ -189,7 +174,6 @@ pub fn builtin_presets() -> Vec<(&'static str, CoverConfig)> {
             },
         ),
         (
-            // Spinning the disc slot with no style crops the scan round.
             "cover-preset-disc-scan",
             CoverConfig {
                 align: Align::Center,
@@ -213,22 +197,15 @@ pub fn builtin_presets() -> Vec<(&'static str, CoverConfig)> {
 #[derive(Clone)]
 enum Slide {
     Blank,
-    /// The source points at no track.
     Empty,
-    /// The track has no art anywhere.
     Disc,
-    /// A station with nothing to show yet.
     Radio,
-    /// The playing station's picture. The handle belongs to the shared art
-    /// entity, so this panel must never drop its decode.
+    /// The handle belongs to the shared art entity, so this panel must never drop its decode.
     Live(Arc<Image>, f32),
-    /// Art, its width over height, and the disc bake when shown as one.
     Art(Arc<Image>, f32, Option<Arc<RenderImage>>),
 }
 
 impl Slide {
-    /// Art compares by content id, so a re-read of the same bytes never fades
-    /// into itself; the bake by identity, so a new disc shape does fade.
     fn same(&self, other: &Slide) -> bool {
         match (self, other) {
             (Slide::Blank, Slide::Blank)
@@ -256,13 +233,11 @@ impl Slide {
     }
 }
 
-/// None means the track has no art.
 type LoadedArt = Option<(Arc<Image>, f32, Option<Arc<RenderImage>>)>;
 
 fn decode_art(bytes: Vec<u8>, mime: &str, disc: Option<DiscShape>) -> LoadedArt {
     let format = ImageFormat::from_mime_type(mime)?;
 
-    // The shape off the header alone, no decode.
     let ratio = image::ImageReader::new(std::io::Cursor::new(&bytes))
         .with_guessed_format()
         .ok()
@@ -278,17 +253,14 @@ fn decode_art(bytes: Vec<u8>, mime: &str, disc: Option<DiscShape>) -> LoadedArt 
 pub struct CoverArtPanel {
     state: AppState,
     config: CoverConfig,
-    /// Keyed by path, so the pump's per-frame notifies never re-read the file.
     art: Option<(PathBuf, LoadedArt)>,
     pending: Option<PathBuf>,
     live_ratio: Option<(u64, f32)>,
     resolved: ResolvedTrack,
-    /// Discards stale load results when the track changes mid-read.
     generation: u64,
     from: Slide,
     to: Slide,
     fade_at: Instant,
-    /// Disc rotation and angular velocity, in radians.
     angle: f32,
     velocity: f32,
     spin_tick: Instant,
@@ -300,15 +272,11 @@ pub struct CoverArtPanel {
     _player_changed: Subscription,
     _selection_changed: Subscription,
     _library_changed: Subscription,
-    /// Without it a closed panel leaves its last cover pinned in gpui's
-    /// never-evicting asset cache.
     _retire_on_drop: Subscription,
 }
 
 impl CoverArtPanel {
     pub fn new(state: AppState, config: CoverConfig, cx: &mut Context<Self>) -> Self {
-        // Gated so the pump's per-tick notify doesn't rebuild the panel behind
-        // a settled cover.
         let _player_changed = crate::player::observe_view(&state.player, cx);
         let _selection_changed = cx.subscribe(
             &state.selection,
@@ -328,8 +296,7 @@ impl CoverArtPanel {
                 cx.notify();
             },
         );
-        // Nothing is showing once the panel is gone, so this skips the
-        // showing-guarded retire and forces the covers out.
+
         let panel_id = cx.entity().entity_id();
         let _retire_on_drop = cx.on_release(move |this, cx| {
             panel::shader::forget_content_shape(panel_id);
@@ -339,8 +306,7 @@ impl CoverArtPanel {
             ] {
                 if let Slide::Art(image, _, disc) = slide {
                     image.remove_asset(cx);
-                    // The bake lives in the sprite atlases, not the asset
-                    // cache. A double drop is a no-op.
+
                     if let Some(disc) = disc {
                         cx.drop_image(disc, None);
                     }
@@ -357,7 +323,6 @@ impl CoverArtPanel {
             generation: 0,
             from: Slide::Blank,
             to: Slide::Blank,
-            // Backdated so a fresh panel starts settled.
             fade_at: Instant::now() - std::time::Duration::from_secs_f32(tokens::EASE_SECS),
             angle: 0.0,
             velocity: 0.0,
@@ -374,8 +339,6 @@ impl CoverArtPanel {
         }
     }
 
-    /// A station on air takes its cover from the shared art entity, since the
-    /// song on it changes under the same key.
     fn on_air(&self, key: &TrackKey, cx: &App) -> bool {
         let Some(now) = self.state.player.read(cx).now_playing() else {
             return false;
@@ -384,8 +347,6 @@ impl CoverArtPanel {
         !key.is_local() && now.live && now.key == *key
     }
 
-    /// Cached against the picture's id so the letterbox doesn't parse the
-    /// header every frame.
     fn live_ratio(&mut self, image: &Arc<Image>) -> f32 {
         if let Some((id, ratio)) = self.live_ratio
             && id == image.id()
@@ -402,8 +363,6 @@ impl CoverArtPanel {
         ratio
     }
 
-    /// A remote row (`source` is set) has no file or picture slots, so it
-    /// reads the one picture its source has, whichever slot is picked.
     fn ensure_art(&mut self, path: &Path, source: Option<SourceId>, cx: &mut Context<Self>) {
         if self.art.as_ref().map(|(p, _)| p.as_path()) == Some(path)
             || self.pending.as_deref() == Some(path)
@@ -427,7 +386,6 @@ impl CoverArtPanel {
                     let path = path.clone();
                     async move {
                         let art = match thumbs {
-                            // The store holds JPEG thumbnails and nothing else.
                             Some(thumbs) => {
                                 rox_services::sources::art(&thumbs, &path.to_string_lossy())
                                     .map(|bytes| (bytes, "image/jpeg".to_string()))
@@ -455,8 +413,6 @@ impl CoverArtPanel {
                 return;
             };
 
-            // The thumbnail is a list row's size, up at once so the panel
-            // isn't left on the last track. The full cover fades in over it.
             let full = cx
                 .background_executor()
                 .spawn({
@@ -484,8 +440,6 @@ impl CoverArtPanel {
         .detach();
     }
 
-    /// A fade interrupted early keeps its original source, so an intermediate
-    /// that barely painted never flashes. What the swap drops is retired.
     fn retarget(&mut self, slide: Slide, cx: &mut App) {
         if self.to.same(&slide) {
             return;
@@ -500,14 +454,12 @@ impl CoverArtPanel {
         self.retire(abandoned, cx);
     }
 
-    /// gpui's asset cache never evicts, so without this a long session pins
-    /// one full-size bitmap per album played.
+    /// gpui's asset cache never evicts, so without this each album played pins a full-size bitmap.
     fn retire(&self, slide: Slide, cx: &mut App) {
         let Slide::Art(image, _, disc) = slide else {
             return;
         };
-        // The disc bake goes straight into the sprite atlases, not the asset
-        // cache.
+
         if let Some(disc) = disc {
             let showing =
                 |s: &Slide| matches!(s, Slide::Art(_, _, Some(d)) if Arc::ptr_eq(d, &disc));
@@ -611,7 +563,6 @@ impl CoverArtPanel {
         );
         let panel = cx.entity();
         let submenu = PopupMenu::build(window, cx, move |submenu, _, cx| {
-            // Follow the panel so the picked row's tick swaps live.
             panel::follow_panel(&panel, cx);
             let mut submenu = submenu.check_side(gpui_component::Side::Right);
             for (label, pick) in Self::art_picks() {
@@ -757,7 +708,6 @@ impl PanelSettings for CoverArtPanel {
                 ),
             );
 
-            // DISC_STYLES holds i18n keys; choices_shared wants the text.
             let styles: Vec<_> = DISC_STYLES
                 .iter()
                 .map(|(key, style)| (rox_i18n::t!(*key), *style))
@@ -938,9 +888,7 @@ impl Panel for CoverArtPanel {
     }
 }
 
-/// One slide at a weight, filling the panel. The art applies the theme's
-/// rounding itself: gpui content masks stay rectangular, so a cover running
-/// edge to edge would paint square over the body's rounded corners.
+/// gpui content masks stay rectangular, so the art applies the theme's rounding itself.
 fn layer(
     slide: &Slide,
     angle: f32,
@@ -958,12 +906,9 @@ fn layer(
             .opacity(opacity),
         align,
     );
-    // The stand-ins keep a margin so an alignment never presses them into the
-    // panel edge.
+
     match slide {
         Slide::Blank => base,
-        // Claims a square cover's space, so it stays a letterboxed square and
-        // the note scales with it.
         Slide::Empty => {
             let mut sleeve = div()
                 .w_full()
@@ -984,8 +929,7 @@ fn layer(
                 ),
             )
         }
-        // A 1x1 box takes a cover's space, so the disc stays centered wherever
-        // the alignment pushes.
+
         Slide::Disc => {
             let mut frame = div()
                 .w_full()
@@ -1038,8 +982,7 @@ fn layer(
                 ),
             )
         }
-        // Spun on the GPU. A disc keeps its circle, so the fit and the
-        // rounding don't apply.
+
         Slide::Art(_, _, Some(disc)) => {
             let disc = disc.clone();
             let mut frame = div().w_full().max_h_full();
@@ -1063,9 +1006,7 @@ fn layer(
                 ),
             )
         }
-        // The frame hugs the letterboxed fit so the alignment has something
-        // to place. Crop and stretch fill the panel, so they drop the ratio
-        // and the alignment.
+
         Slide::Art(image, _, None) if fit != CoverFit::Letterbox => base.child(
             img(image.clone())
                 .object_fit(fit.object_fit())
@@ -1091,8 +1032,7 @@ fn layer(
 impl Render for CoverArtPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let chrome = self.config.chrome.clone();
-        // A focus stop, which also puts the tab group on the focus path for
-        // the tab-cycle chord.
+
         let focus = self.focus.clone();
         panel::themed(&chrome, || self.body(window, cx).track_focus(&focus))
     }
@@ -1114,9 +1054,6 @@ impl CoverArtPanel {
                 self.retarget(target, cx);
             }
             Some(key) => {
-                // Art belongs to the file, so cue tracks of one image share
-                // the path-keyed cache. A row with no file asks its source
-                // instead.
                 let remote = (!key.is_local()).then(|| key.source.clone());
                 let stand_in = if key.origin() == Origin::Radio {
                     Slide::Radio
@@ -1132,7 +1069,6 @@ impl CoverArtPanel {
                         }
                         None => stand_in,
                     }),
-                    // A load is on its way; the current slide stays up.
                     _ => None,
                 };
                 if let Some(target) = target {
@@ -1141,8 +1077,6 @@ impl CoverArtPanel {
             }
         }
 
-        // Tell the shader surface the slide's shape so a frame shader can hug
-        // the picture. During a fade it's the settling target's shape.
         let shape = match &self.to {
             Slide::Blank => 0.0,
             Slide::Empty | Slide::Disc | Slide::Radio | Slide::Art(_, _, Some(_)) => 1.0,
@@ -1178,23 +1112,19 @@ impl CoverArtPanel {
         if u < 1.0 || spinning {
             window.request_animation_frame();
         }
-        // Smoothstepped so the fade eases out instead of stopping dead.
+
         let u = u * u * (3.0 - 2.0 * u);
 
         let angle = self.angle;
         let align = self.config.align;
         let rounding = self.config.chrome.theme.rounding;
         let fit = self.config.fit;
-        // The layers go in an inner wrapper: absolute insets resolve against
-        // the container minus its border only, so the theme's padding on the
-        // root would never apply to them.
+        // Absolute insets resolve against the container minus its border only, so the theme's
+        // padding on the root would never apply to them.
         let inner = div().size_full().relative();
         let inner = if u >= 1.0 {
             inner.child(layer(&self.to, angle, 1.0, align, rounding, fit))
         } else {
-            // Hold outgoing art at full under incoming art so a same-art
-            // change never dips toward the background. A disc bake or a
-            // stand-in covers nothing, so those cross-fade.
             let floor = if matches!(self.to, Slide::Art(_, _, None)) {
                 1.0
             } else {

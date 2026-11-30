@@ -1,16 +1,3 @@
-//! Preset thumbnails: a small engine renders each preset for under a second
-//! against a synthetic tone and writes a frame to a PNG cache.
-//!
-//! On demand, not a scan: a pack can hold a hundred thousand presets, and a
-//! full pass is hours of GPU. The browser asks for what's on screen, each ask
-//! replacing the last. The tone exists because several presets draw nothing
-//! on silence.
-//!
-//! Engines run side by side, each worker owning its engine and context. How
-//! many is measured: workers are added while each engine still delivers
-//! `HEALTHY_FRAMES` per hold, staggered so thumbnails trickle in, and dropped
-//! after an idle spell so a closed browser costs no GL context.
-
 use std::collections::{HashMap, HashSet};
 use std::hash::Hasher;
 use std::path::{Path, PathBuf};
@@ -20,12 +7,9 @@ use std::time::{Duration, Instant};
 
 use crate::{Command, Engine, EngineOptions, Event, NoteKind, PresetLibrary, Status};
 
-/// 16:9 at the worker's minimum render size (128 a side); enough to tell a
-/// fractal from a waveform.
 pub const WIDTH: u32 = 256;
 pub const HEIGHT: u32 = 144;
 
-/// Long enough for a preset that builds up over time to have built something.
 const HOLD: Duration = Duration::from_millis(900);
 
 const LOAD_TIMEOUT: Duration = Duration::from_secs(6);
@@ -34,17 +18,13 @@ const IDLE: Duration = Duration::from_secs(30);
 
 const CONTEXT_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// High, since a thumbnail wants as many frames as it can get inside the hold.
 const FPS: u32 = 120;
 
-/// Past this the app's own visual starts paying for the engines.
 const MAX_WORKERS: usize = 8;
 
-/// Two, so the first screen already gets the stagger.
 const FIRST_WORKERS: usize = 2;
 
-/// A free GPU manages about a hundred per hold; a third of that still has
-/// room for one more engine.
+/// A free GPU manages about a hundred per hold; a third of that still has room for one more engine.
 const HEALTHY_FRAMES: f64 = 36.0;
 
 const WARMUP_JOBS: u64 = 2;
@@ -63,22 +43,16 @@ const TONE_STEP: Duration = Duration::from_millis(20);
 pub enum Thumb {
     Ready(PathBuf),
     Pending,
-    /// Not asked for again this run, so a broken preset doesn't spin the worker.
     Failed(String),
 }
 
 struct State {
-    /// Replaced whole on every ask.
     queue: Vec<PathBuf>,
     active: HashSet<PathBuf>,
-    /// Known to be on disk, so a row doesn't stat per render.
     ready: HashSet<PathBuf>,
     failed: HashMap<PathBuf, String>,
-    /// What each preset ran without, the last time an engine loaded it this
-    /// run. Kept here beside `failed` so the browser reads both in one place.
     notes: HashMap<PathBuf, Vec<(NoteKind, String)>>,
     running: usize,
-    /// Ever started, for the stagger.
     started: usize,
     frames_per_hold: f64,
     jobs: u64,
@@ -92,7 +66,6 @@ struct Inner {
     generation: AtomicU64,
 }
 
-/// Cheap to clone; every clone is the same queue and cache.
 #[derive(Clone)]
 pub struct Thumbnailer {
     inner: Arc<Inner>,
@@ -121,15 +94,12 @@ impl Thumbnailer {
         }
     }
 
-    /// Keyed by a hash of the path: names carry characters no filesystem
-    /// wants, and two packs can share a name.
     pub fn thumb_path(&self, preset: &Path) -> PathBuf {
         self.inner
             .dir
             .join(format!("{:016x}.png", path_hash(preset)))
     }
 
-    /// On disk so a preset that won't compile isn't retried every run.
     fn failed_path(&self, preset: &Path) -> PathBuf {
         self.thumb_path(preset).with_extension("failed")
     }
@@ -154,19 +124,16 @@ impl Thumbnailer {
         Thumb::Pending
     }
 
-    /// A real engine loaded it, so any failure note is stale, and so is
-    /// what an earlier load ran without: this load's notes follow it.
     pub fn loaded(&self, preset: &Path) {
         let mut state = self.inner.state.lock().unwrap();
         state.failed.remove(preset);
         if state.notes.remove(preset).is_some() {
             self.inner.generation.fetch_add(1, Ordering::Release);
         }
-        // The note may be on disk from an earlier run, unread this one.
+
         std::fs::remove_file(self.failed_path(preset)).ok();
     }
 
-    /// A real engine put the preset up without something.
     pub fn noted(&self, preset: &Path, kind: NoteKind, detail: String) {
         let mut state = self.inner.state.lock().unwrap();
         let notes = state.notes.entry(preset.to_path_buf()).or_default();
@@ -176,15 +143,11 @@ impl Thumbnailer {
         }
     }
 
-    /// What the preset ran without the last time it loaded this run. Empty
-    /// for one that loaded clean and for one nothing has loaded yet.
     pub fn notes(&self, preset: &Path) -> Vec<(NoteKind, String)> {
         let state = self.inner.state.lock().unwrap();
         state.notes.get(preset).cloned().unwrap_or_default()
     }
 
-    /// Replaces the queue with what's on screen. An empty ask lets the workers
-    /// wind down.
     pub fn want(&self, presets: Vec<PathBuf>) {
         let mut state = self.inner.state.lock().unwrap();
         let queue: Vec<PathBuf> = presets
@@ -234,7 +197,6 @@ fn note_job(inner: &Arc<Inner>, state: &mut State, frames: u64) {
     state.frames_per_hold = if state.jobs == 1 {
         frames
     } else {
-        // A short memory: the GPU the app's visual shares changes load.
         state.frames_per_hold * 0.6 + frames * 0.4
     };
     let room = state.queue.len() > state.running;
@@ -286,7 +248,7 @@ impl Tone {
         for _ in 0..frames {
             self.phase = (self.phase + 0.02) % std::f32::consts::TAU;
             self.beat = (self.beat + 2.0 / TONE_RATE as f32) % 1.0;
-            // A sharp attack so the beat detector sees beats, not a hum.
+
             let envelope = 0.35 + 0.65 * (1.0 - self.beat).powi(4);
             let value = self.phase.sin() * 0.6 * envelope;
             out.push(value);
@@ -309,7 +271,7 @@ fn run(inner: Arc<Inner>, index: usize) {
     }
     let mut engine: Option<(Engine, Arc<rox_viz::AudioFeed>)> = None;
     let mut tone = Tone::new();
-    // Stagger workers across a hold so their finishes interleave.
+
     let phase = match index % 4 {
         0 => 0.0,
         1 => 0.5,
@@ -406,8 +368,6 @@ fn run(inner: Arc<Inner>, index: usize) {
     }
 }
 
-/// Takes what a thumbnail's load said about the preset's shaders, in place of
-/// what was held about them. Texture notes a real engine left are kept.
 fn note_shaders(state: &mut State, preset: &Path, shaders: Vec<(NoteKind, String)>) {
     let held = state.notes.get(preset).map_or(0, Vec::len);
     if held == 0 && shaders.is_empty() {
@@ -425,7 +385,7 @@ fn note_shaders(state: &mut State, preset: &Path, shaders: Vec<(NoteKind, String
 fn start(inner: &Inner) -> Result<(Engine, Arc<rox_viz::AudioFeed>), String> {
     let feed = Arc::new(rox_viz::AudioFeed::new());
     feed.set_sample_rate(TONE_RATE);
-    // Empty: every load names its path outright.
+
     let library = PresetLibrary::scan(&[], inner.textures.clone());
     let engine = Engine::spawn(EngineOptions {
         feed: Arc::clone(&feed),
@@ -451,15 +411,9 @@ fn start(inner: &Inner) -> Result<(Engine, Arc<rox_viz::AudioFeed>), String> {
     }
 }
 
-/// One preset's turn on a thumbnail engine.
 struct Rendered {
     frame: crate::Frame,
-    /// How many frames the hold rendered.
     frames: u64,
-    /// What the load said about the preset's shaders, and only those: a
-    /// shader compiles the same on every engine, but this engine searches
-    /// the app's own textures folder alone, so a texture it can't find may
-    /// be one the panel or the backdrop finds inside a pack.
     shaders: Vec<(NoteKind, String)>,
 }
 
@@ -469,7 +423,6 @@ fn render(
     tone: &mut Tone,
     preset: &Path,
 ) -> Result<Rendered, String> {
-    // Leftover events from the last preset would read as this one's answer.
     engine.take_events();
     engine.send(Command::LoadPreset {
         path: preset.to_path_buf(),
@@ -481,7 +434,7 @@ fn render(
     loop {
         feed.push(&tone.samples(frames_per_step));
         let mut up = false;
-        // A load's notes come in the batch its change does.
+
         for event in engine.take_events() {
             match event {
                 Event::PresetChanged(path) if path == preset => up = true,
@@ -502,8 +455,7 @@ fn render(
         }
         std::thread::sleep(TONE_STEP);
     }
-    // Counted off the sequence numbers, so frames this loop didn't see
-    // still count.
+
     let first = engine.frame_after(0).map(|frame| frame.seq).unwrap_or(0);
     let started = Instant::now();
     while started.elapsed() < HOLD {
@@ -521,8 +473,6 @@ fn render(
     })
 }
 
-/// Pixels go out opaque: the readback's alpha is whatever projectM left, and
-/// a transparent image reads as blank.
 pub fn encode_png(frame: &crate::Frame) -> Result<Vec<u8>, String> {
     let mut pixels = (*frame.rgba8).clone();
     for pixel in pixels.as_chunks_mut::<4>().0 {
@@ -537,7 +487,6 @@ pub fn encode_png(frame: &crate::Frame) -> Result<Vec<u8>, String> {
     Ok(bytes.into_inner())
 }
 
-/// Written beside its final name and renamed in, so a reader never sees half a file.
 fn write_png(path: &Path, frame: &crate::Frame) -> Result<(), String> {
     let bytes = encode_png(frame)?;
     let tmp = path.with_extension("png.part");
@@ -622,8 +571,6 @@ mod tests {
         thumbs.noted(preset, NoteKind::WarpShader, "old".into());
         assert_eq!(thumbs.notes(preset).len(), 2);
 
-        // The thumbnail engine's word on the shaders stands in for the old
-        // one, and it has none on textures.
         {
             let mut state = thumbs.inner.state.lock().unwrap();
             let shaders = vec![(NoteKind::CompositeShader, String::new())];

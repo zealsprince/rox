@@ -1,15 +1,3 @@
-//! ADR 11's listen history: an append-only events table. A row holds the
-//! track id, when the play began, and a tag snapshot; reads resolve live
-//! while the track exists, from the snapshot after. Every stat is derived
-//! by SQL; nothing stores a counter as the source.
-//!
-//! Rows record their origin, so an import's invented plays
-//! ([`ORIGIN_ESTIMATE`]) are never mistaken for real ones.
-//!
-//! Append-only covers the event: when it played and what the tags said
-//! never change. Relinking the track id after a prune ([`reattach`], by the
-//! recorded source and path) is maintenance, not history.
-
 use std::collections::HashMap;
 
 use rusqlite::Connection;
@@ -31,8 +19,6 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-/// The store ladder's snapshot-paths step, listens half. Live rows backfill
-/// from the catalog; dangling ones rely on the tag fallback.
 pub(crate) fn add_path_snapshot(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "ALTER TABLE listens ADD COLUMN path TEXT NOT NULL DEFAULT '';
@@ -42,10 +28,6 @@ pub(crate) fn add_path_snapshot(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-/// The store ladder's listen-source step: the source beside the path, so a
-/// plugin track or a station relinks when its row comes back. Backfilled from
-/// the live row; a dangling row stays local, which is what the by-path pass
-/// already took it for. Non-local rows snapshot their row's path too.
 pub(crate) fn add_source_snapshot(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "ALTER TABLE listens ADD COLUMN source TEXT NOT NULL DEFAULT 'local';
@@ -58,12 +40,6 @@ pub(crate) fn add_source_snapshot(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-/// The store ladder's listen-origin step. Rows from before it keep the empty
-/// origin and count as rox's own: they can't be told apart.
-///
-/// The (track_id, played_at) index isn't unique: a database may already
-/// hold a duplicate (a stuck recorder), so the import probes the pair
-/// instead.
 pub(crate) fn add_origin(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "ALTER TABLE listens ADD COLUMN origin TEXT NOT NULL DEFAULT '';
@@ -71,21 +47,13 @@ pub(crate) fn add_origin(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-/// A play rox watched, including every row from before origins existed.
 pub const ORIGIN_LOCAL: &str = "";
 
-/// Imported from Last.fm with its real second.
 pub const ORIGIN_SCROBBLE: &str = "lastfm";
 
-/// Invented so a play count adds up.
 pub const ORIGIN_ESTIMATE: &str = "estimate";
 
-/// Relink events whose track was pruned and returned: by recorded source and
-/// path, then by tag snapshot only when it names exactly one local track.
-/// Live events refresh their snapshot. None when nothing dangled.
 pub fn reattach(conn: &Connection) -> rusqlite::Result<Option<usize>> {
-    // Match on the fragment form (path#sub), or every listen of a rip attaches
-    // to whichever row sorts first.
     conn.execute(
         "UPDATE listens SET source = t.source, path =
              CASE WHEN t.sub = 0 THEN t.path ELSE t.path || '#' || t.sub END
@@ -95,13 +63,11 @@ pub fn reattach(conn: &Connection) -> rusqlite::Result<Option<usize>> {
              CASE WHEN t.sub = 0 THEN t.path ELSE t.path || '#' || t.sub END)",
         [],
     )?;
-    // The matchers are expensive and this runs after every scan and reindex;
-    // one indexed probe gates them.
+
     if !has_dangling(conn)? {
         return Ok(None);
     }
-    // A plugin's track key can read like a path on disk, so each listen only
-    // relinks within the source it snapshotted.
+    // A plugin key can read like a path on disk, so a listen only relinks within its own source.
     let by_path = conn.execute(
         "UPDATE listens SET track_id = t.id FROM tracks t
          WHERE listens.path <> '' AND listens.source = 'local'
@@ -119,11 +85,6 @@ pub fn reattach(conn: &Connection) -> rusqlite::Result<Option<usize>> {
         [],
     )?;
 
-    // Takes the local track's source too: a listen that lands here belongs to
-    // the local file from now on. Driven from the dangling listens, each
-    // looked up by tags: as an UPDATE ... FROM, SQLite looped every local
-    // track over a full listens scan, about 3 billion rows on a 60k-track
-    // library, and an un-keep that pruned one played track never finished.
     let by_tags = conn.execute(
         "UPDATE listens SET (track_id, path, source) = (
              SELECT t.id, t.path, t.source FROM tracks t WHERE t.source = 'local'
@@ -149,8 +110,6 @@ fn has_dangling(conn: &Connection) -> rusqlite::Result<bool> {
     .map(|found| found == 1)
 }
 
-/// `path` is the fragment form that played (path#sub for a cue track), the
-/// reattach key.
 pub struct Listen {
     pub track_id: i64,
     pub played_at: i64,
@@ -161,8 +120,6 @@ pub struct Listen {
     pub path: String,
 }
 
-/// Ok(None) when the path isn't in the library. Plain files only: a bare
-/// path can't say which cue span played.
 pub fn listen_for_path(
     conn: &Connection,
     path: &str,
@@ -187,12 +144,7 @@ pub fn listen_for_path(
     }
 }
 
-/// Nothing ever updates or deletes a listen; [`reattach`] only re-ties the
-/// track join.
-///
-/// The source is the row's, read as the listen goes in. A row already gone
-/// files `''`, which no source matches, so that listen can't relink by path
-/// into the wrong source.
+/// A row already gone files '', which no source matches, so its listen can't relink elsewhere.
 pub fn append(conn: &Connection, listen: &Listen) -> rusqlite::Result<()> {
     let mut stmt = conn.prepare_cached(
         "INSERT INTO listens (track_id, played_at, title, artist, album, genre, path, source)
@@ -214,15 +166,10 @@ pub fn append(conn: &Connection, listen: &Listen) -> rusqlite::Result<()> {
 /// Guards against runaway inserts from a corrupt or hostile response.
 pub const MAX_IMPORTED_PLAYS: u32 = 50_000;
 
-/// Anchor for a never-played track's invented history, far enough back to
-/// stay out of recent views and ADR 17's recency tiering.
 pub const UNPLAYED_ANCHOR_OFFSET_SECS: i64 = 90 * 86_400;
 
-/// How far back invented plays spread without a registration date: wide
-/// enough that they don't pile into one bar of a weekly chart.
 pub const FALLBACK_SPAN_SECS: i64 = 5 * 365 * 86_400;
 
-/// Bounds an invented ladder: now, and the account's Last.fm registration.
 #[derive(Clone, Copy, Debug)]
 pub struct Ladder {
     pub now: i64,
@@ -230,12 +177,10 @@ pub struct Ladder {
 }
 
 impl Ladder {
-    /// No registration date.
     pub fn at(now: i64) -> Ladder {
         Ladder { now, since: None }
     }
 
-    /// Widened past the registration when there's less than a second per rung.
     fn floor(&self, anchor: i64, needed: usize) -> i64 {
         let since = self
             .since
@@ -244,36 +189,24 @@ impl Ladder {
     }
 }
 
-/// At least a second, so every rung is its own moment.
 fn ladder_step(anchor: i64, floor: i64, needed: usize) -> i64 {
     let span = anchor.saturating_sub(floor).max(needed as i64);
     (span / needed as i64).max(1)
 }
 
-/// A per-track offset into the first step, derived from the id. Without it
-/// every track short one play lands on the same second: that put twenty
-/// thousand invented listens on one afternoon. Derived, not random, so a
-/// re-import lands where the last one did.
 fn ladder_phase(track_id: i64, step: i64) -> i64 {
-    // splitmix64's finalizer: sequential ids need mixing before a modulo.
     let mut z = (track_id as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     z ^= z >> 31;
-    // Never zero: a rung on the anchor would claim to be as recent as the real
-    // play above it.
+
     1 + (z % step as u64) as i64
 }
 
-/// Past [`MAX_IMPORTED_PLAYS`] is a response nobody should trust: clamp, and
-/// tell the caller.
 fn capped(target: u32) -> (u32, bool) {
     (target.min(MAX_IMPORTED_PLAYS), target > MAX_IMPORTED_PLAYS)
 }
 
-/// The scrobble history import: each pair becomes a listen at exactly that
-/// second, tagged [`ORIGIN_SCROBBLE`]. Idempotent by the pair. A stop keeps
-/// what was written.
 pub fn import_scrobbles<F>(
     conn: &mut Connection,
     plays: &[(i64, i64)],
@@ -299,8 +232,6 @@ where
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
     )?;
 
-    // One lookup per track: a heavy account scrobbles the same few hundred
-    // tracks thousands of times.
     type Snapshot = (String, String, String, String, String, String);
     let mut tags: HashMap<i64, Snapshot> = HashMap::new();
     let mut added = 0usize;
@@ -325,8 +256,7 @@ where
                         row.get::<_, String>(5)?,
                     ))
                 });
-                // A track gone since the match waits for the next run rather than landing
-                // tagless.
+
                 let Ok(row) = row else { continue };
                 slot.insert(row)
             }
@@ -354,10 +284,6 @@ where
     Ok(added)
 }
 
-/// Invent listens up to each target count, spread evenly below the earliest
-/// real one and phased per track ([`ladder_phase`]). Tagged
-/// [`ORIGIN_ESTIMATE`]: only `user.getRecentTracks` dates a play, and this
-/// is the fallback for counts with no dates.
 pub fn backfill_plays_batch<F>(
     conn: &mut Connection,
     targets: &[(i64, u32)],
@@ -420,8 +346,6 @@ where
             continue;
         };
 
-        // Hang below every existing play, so nothing invented is ever the most
-        // recent.
         let anchor =
             min_played.unwrap_or_else(|| ladder.now.saturating_sub(UNPLAYED_ANCHOR_OFFSET_SECS));
         let floor = ladder.floor(anchor, needed);
@@ -451,8 +375,6 @@ where
     Ok(total_added)
 }
 
-/// Recent rows hold one event each; rollup rows aggregate; never-played
-/// rows have zero for both.
 #[derive(Clone)]
 pub struct TrackPlays {
     pub track_id: i64,
@@ -461,7 +383,6 @@ pub struct TrackPlays {
     pub title: String,
     pub artist: String,
     pub album: String,
-    /// Live-catalog only from here on; empty or zero once the track is gone.
     pub album_artist: String,
     pub year: u16,
     pub genre: String,
@@ -471,13 +392,8 @@ pub struct TrackPlays {
     pub sample_rate_hz: u32,
     pub bit_depth: u8,
     pub rating: u8,
-    /// Falls back to the snapshot, so a pruned file on disk keeps its cover.
     pub path: String,
-    /// A station's listen carries the song's own tags, so this is the only way
-    /// to tell. False once the track is gone.
     pub live: bool,
-    /// Falls back to the snapshot like the path. Empty for a listen whose
-    /// row was already gone when it was filed.
     pub source: String,
 }
 
@@ -504,9 +420,6 @@ fn track_plays_row(row: &rusqlite::Row) -> rusqlite::Result<TrackPlays> {
     })
 }
 
-/// The tags resolve live, snapshot as fallback, except on a live row: there
-/// the row is the station and the snapshot is the song that was on, so the
-/// snapshot wins. A dangling listen reads the snapshot.
 const SNAPSHOT_COLUMNS: &str = "CASE WHEN t.remote_live THEN l.title
          ELSE COALESCE(t.title, l.title) END,
      CASE WHEN t.remote_live THEN l.artist
@@ -519,7 +432,6 @@ const SNAPSHOT_COLUMNS: &str = "CASE WHEN t.remote_live THEN l.title
      COALESCE(t.rating, 0), COALESCE(t.path, l.path),
      COALESCE(t.remote_live, 0), COALESCE(t.source, l.source)";
 
-/// Newest first; 0 and i64::MAX read everything.
 pub fn recent(
     conn: &Connection,
     since: i64,
@@ -536,8 +448,6 @@ pub fn recent(
     rows.collect()
 }
 
-/// Where a page of [`recent_page`] stopped reading: the last event it looked
-/// at, kept or not. The listen id breaks ties inside one second.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cursor {
     played_at: i64,
@@ -545,13 +455,11 @@ pub struct Cursor {
 }
 
 impl Cursor {
-    /// Above every event, for the first page.
     pub const START: Cursor = Cursor {
         played_at: i64::MAX,
         id: i64::MAX,
     };
 
-    /// For a cursor that went out over the wire and came back.
     pub fn new(played_at: i64, id: i64) -> Cursor {
         Cursor { played_at, id }
     }
@@ -565,9 +473,6 @@ impl Cursor {
     }
 }
 
-/// One listen as filed: when, which row, and the snapshot that went in with
-/// it. `path` is the key's fragment form; on a station the tags are the song
-/// that was on, which the row itself no longer knows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Heard {
     pub played_at: i64,
@@ -578,9 +483,6 @@ pub struct Heard {
     pub album: String,
 }
 
-/// Up to `limit` listens below `before`, newest first, narrowed to one track
-/// when `track_id` is set. Filtered in SQL, unlike [`recent_page`], because
-/// a track id needs no folding. None for the cursor once the record ran out.
 pub fn page(
     conn: &Connection,
     before: Cursor,
@@ -593,7 +495,6 @@ pub fn page(
          ORDER BY played_at DESC, id DESC LIMIT ?4",
     )?;
 
-    // One past the page says whether there's anything after it.
     let want = limit.saturating_add(1) as i64;
     let rows = stmt.query_map(
         rusqlite::params![before.played_at, before.id, track_id, want],
@@ -624,10 +525,6 @@ pub fn page(
     Ok((rows.into_iter().map(|(heard, _)| heard).collect(), next))
 }
 
-/// Up to `limit` events below `after`, newest first, keeping only the rows
-/// `keep` passes. A filter can't be pushed into SQL without forking the
-/// matcher's folding, so the scan streams the index and stops once the page
-/// fills. None for the cursor means the record ran out.
 pub fn recent_page(
     conn: &Connection,
     after: Cursor,
@@ -661,15 +558,10 @@ pub fn recent_page(
     Ok((page, last))
 }
 
-/// One group per song. A station's listens split by the song that was on,
-/// since the snapshot is what the row shows. The song keys are null off a
-/// live row, so everything else groups by id.
 const SONG_GROUP: &str = "l.track_id,
          CASE WHEN t.remote_live THEN l.artist END,
          CASE WHEN t.remote_live THEN l.title END";
 
-/// Bare snapshot columns come from the MAX(played_at) row, per SQLite's
-/// documented min/max behavior.
 pub fn most_played(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<TrackPlays>> {
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT l.track_id, COUNT(*) AS plays, MAX(l.played_at), {SNAPSHOT_COLUMNS}
@@ -681,8 +573,6 @@ pub fn most_played(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<Trac
     rows.collect()
 }
 
-/// Plays per song within [since, until), most first. A song heard once
-/// isn't a favourite yet, so it stays off the list.
 pub fn top_tracks(
     conn: &Connection,
     since: i64,
@@ -701,7 +591,6 @@ pub fn top_tracks(
     rows.collect()
 }
 
-/// Every non-browse key ties back to the browse order.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum NeverOrder {
     #[default]
@@ -718,7 +607,6 @@ pub enum NeverOrder {
 const BROWSE_ORDER: &str = "album_artist, album, disc_no, track_no";
 
 impl NeverOrder {
-    /// Text sorts fold case.
     fn column(self) -> &'static str {
         match self {
             NeverOrder::Browse => BROWSE_ORDER,
@@ -733,8 +621,6 @@ impl NeverOrder {
     }
 }
 
-/// Local rows only. The sort runs before the limit, so it picks the top of
-/// the library.
 pub fn never_played(
     conn: &Connection,
     order: NeverOrder,
@@ -744,7 +630,6 @@ pub fn never_played(
     let dir = if descending { " DESC" } else { "" };
     // The fragments come from the match above, never from a caller's string.
     let by = match order {
-        // Reversing browse means reversing each of its four parts.
         NeverOrder::Browse if descending => {
             "album_artist DESC, album DESC, disc_no DESC, track_no DESC".to_string()
         }
@@ -770,17 +655,14 @@ pub enum Rollup {
     Genre,
 }
 
-/// `sub` is secondary text: the album artist on an album rollup.
 #[derive(Clone)]
 pub struct NamePlays {
     pub name: String,
     pub sub: String,
     pub plays: u64,
-    /// A file under the name for the cover, snapshot path as fallback.
     pub art: String,
 }
 
-/// None for a track with no events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TrackSummary {
     pub first_played: i64,
@@ -815,8 +697,6 @@ pub fn track_summary(
     })
 }
 
-/// Play counts per tag value, most first, within [since, until). Groups by
-/// the live catalog first; untagged plays stay out.
 pub fn rollup(
     conn: &Connection,
     by: Rollup,
@@ -830,16 +710,15 @@ pub fn rollup(
         Rollup::Album => "album",
         Rollup::Genre => "genre",
     };
-    // A deleted track's snapshot has no album artist; fall back to the artist.
+
     let sub = match by {
         Rollup::Album => "MAX(COALESCE(t.album_artist, l.artist))",
         _ => "''",
     };
-    // Genre lists and folded names merge after the SQL, so fetch unclipped and
-    // limit the merged list.
+
     let merges = fold || matches!(by, Rollup::Genre);
     let clip = if merges { i64::MAX } else { limit as i64 };
-    // Cover: a local track the group still has, else the newest snapshot path.
+
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT COALESCE(t.{column}, l.{column}) AS name, {sub}, COUNT(*) AS plays,
                 COALESCE(MAX(CASE WHEN t.source = 'local' THEN t.path END), MAX(l.path)) AS art
@@ -860,7 +739,7 @@ pub fn rollup(
         return rows.collect();
     }
     let groups: Vec<NamePlays> = rows.collect::<Result<_, _>>()?;
-    // Display follows the most-played variant, ties to the smaller string.
+
     struct Merged {
         name: String,
         sub: String,
@@ -893,7 +772,6 @@ pub fn rollup(
     for group in &groups {
         match by {
             Rollup::Genre => {
-                // Resolve aliases, then dedup within one list, so each play counts once.
                 let mut parts: Vec<String> = crate::genre::split(&group.name)
                     .map(crate::genre::resolve)
                     .collect();
@@ -925,7 +803,6 @@ pub fn rollup(
     Ok(out)
 }
 
-/// Tracks with no listens stay out of the map.
 pub fn counts(conn: &Connection) -> rusqlite::Result<HashMap<i64, u32>> {
     let mut stmt =
         conn.prepare_cached("SELECT track_id, COUNT(*) FROM listens GROUP BY track_id")?;
@@ -935,8 +812,6 @@ pub fn counts(conn: &Connection) -> rusqlite::Result<HashMap<i64, u32>> {
     rows.collect()
 }
 
-/// Tracks with no listens stay out, so a missing key means never played.
-/// ADR 17's history-weighted continuation tiers on this and [`counts`].
 pub fn last_played(conn: &Connection) -> rusqlite::Result<HashMap<i64, i64>> {
     let mut stmt =
         conn.prepare_cached("SELECT track_id, MAX(played_at) FROM listens GROUP BY track_id")?;
@@ -948,8 +823,6 @@ pub fn earliest(conn: &Connection) -> rusqlite::Result<Option<i64>> {
     conn.query_row("SELECT MIN(played_at) FROM listens", [], |row| row.get(0))
 }
 
-/// One count per `bucket` from `since` through `end`, empty buckets
-/// included. A listen past `end` but under `until` lands in the last bar.
 pub fn histogram(
     conn: &Connection,
     since: i64,
@@ -977,8 +850,6 @@ pub fn histogram(
     Ok(counts)
 }
 
-/// Live local tracks only: a snapshot or a non-local row has no file to
-/// queue.
 pub fn ids_for_name(
     conn: &Connection,
     by: Rollup,
@@ -991,7 +862,7 @@ pub fn ids_for_name(
         Rollup::Album => "album",
         Rollup::Genre => "genre",
     };
-    // Genre values and folded names aren't SQL equality; match in Rust.
+
     if fold || matches!(by, Rollup::Genre) {
         let mut stmt = conn.prepare_cached(&format!(
             "SELECT id, {column} FROM tracks WHERE source = 'local'
@@ -1020,7 +891,7 @@ pub fn ids_for_name(
         "SELECT id FROM tracks WHERE source = 'local' AND {column} = ?1
          ORDER BY album_artist, album, disc_no, track_no LIMIT ?2"
     ))?;
-    // usize::MAX would cast to a negative LIMIT.
+
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
     let rows = stmt.query_map(rusqlite::params![name, limit], |row| row.get(0))?;
     rows.collect()
@@ -1037,7 +908,6 @@ pub fn count_between(conn: &Connection, since: i64, until: i64) -> rusqlite::Res
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Clear {
-    /// Last.fm scrobbles and invented rows. Plays rox watched stay.
     Imported,
     Everything,
 }
@@ -1048,8 +918,6 @@ pub struct Tally {
     pub imported: u64,
 }
 
-/// Pre-origin rows count as rox's own: calling them imported would delete
-/// history on a guess.
 pub fn tally(conn: &Connection) -> rusqlite::Result<Tally> {
     conn.query_row(
         "SELECT COUNT(*), COUNT(*) FILTER (WHERE origin <> ?1) FROM listens",
@@ -1063,8 +931,6 @@ pub fn tally(conn: &Connection) -> rusqlite::Result<Tally> {
     )
 }
 
-/// The one delete in an append-only module; only ever behind a confirm.
-/// An Unknown row left holding no listen goes too, unless it's a favourite.
 pub fn clear(conn: &Connection, what: Clear) -> rusqlite::Result<usize> {
     let gone = match what {
         Clear::Imported => {
@@ -1134,7 +1000,7 @@ mod tests {
             ],
         )
         .unwrap();
-        // Two listens inside one second: the id has to break the tie.
+
         for (path, at) in [
             ("/m/1.mp3", 100),
             ("/m/2.mp3", 200),
@@ -1179,7 +1045,6 @@ mod tests {
         );
         assert_eq!(next, None, "a page that holds the rest has no next");
 
-        // A bare timestamp reads as strictly before that second.
         let (heard, _) = page(&conn, Cursor::new(200, 0), 10, None).unwrap();
         assert_eq!(
             heard.iter().map(|h| h.played_at).collect::<Vec<_>>(),
@@ -1199,7 +1064,7 @@ mod tests {
             ],
         )
         .unwrap();
-        // Two listens share second 200, so the page edge has to split a tie.
+
         for (path, at) in [
             ("/m/1.mp3", 100),
             ("/m/2.mp3", 200),
@@ -1555,8 +1420,6 @@ mod tests {
             &mut conn,
             &[
                 track("/m/1.mp3", "One", "A", "First", "rock"),
-                // A second track keeps MAX(id) alive, so the returned file can't reuse its
-                // rowid.
                 track("/m/2.mp3", "Two", "A", "First", "rock"),
             ],
         )
@@ -1684,7 +1547,7 @@ mod tests {
     fn reattach_keeps_a_rips_listens_on_their_own_tracks() {
         let mut conn = Connection::open_in_memory().unwrap();
         store::init_schema(&conn).unwrap();
-        // Identical tags, so only the fragment snapshot can relink them.
+
         let cue_track = |sub: u16, start_ms: u32| {
             let mut row = track("/m/disc.flac", "Untitled", "A", "Rip", "rock");
             row.sub = sub;
@@ -1698,7 +1561,7 @@ mod tests {
             });
             row
         };
-        // Keeps MAX(id) alive so the rip can't reuse its rowids.
+
         store::insert_batch(
             &mut conn,
             &[
@@ -2115,8 +1978,6 @@ mod tests {
             .map(Result::unwrap)
             .collect();
 
-        // The shape behind the one-afternoon pile-up: many tracks short one play,
-        // placed against one anchor and floor.
         let now = 1_700_000_000i64;
         let ladder = Ladder {
             now,
@@ -2242,8 +2103,6 @@ mod tests {
         assert_eq!(count_map.get(&track2).copied(), None);
     }
 
-    /// A file's row is the song, so a retag re-buckets its history; a station's
-    /// row is the station, so its snapshots name the songs.
     #[test]
     fn a_live_row_reads_its_snapshots() {
         let mut conn = Connection::open_in_memory().unwrap();
@@ -2321,7 +2180,6 @@ mod tests {
         store::init_schema(&conn).unwrap();
         store::insert_batch(&mut conn, &[track("/m/1.mp3", "One", "A", "First", "rock")]).unwrap();
 
-        // The early listen falls before the range.
         for at in [50, 100, 150, 400] {
             listen(&conn, "/m/1.mp3", at);
         }
@@ -2378,8 +2236,6 @@ mod tests {
             conn
         }
 
-        /// Keeps MAX(id) above the row under test, so a returning row can't
-        /// reuse its old rowid.
         fn keep(conn: &mut Connection) {
             store::insert_batch(conn, &[track("/m/keep.mp3", "Keep", "K", "K", "")]).unwrap();
         }
@@ -2515,7 +2371,7 @@ mod tests {
         fn the_ladder_backfills_the_source_from_the_live_row() {
             let mut conn = Connection::open_in_memory().unwrap();
             store::run_ladder_before(&conn, "listen-source").unwrap();
-            // Not insert_batch, which writes columns later rungs add.
+
             store::upsert_source_rows(&mut conn, "local", &[track("k1", "Song", "A", "B", "")])
                 .unwrap();
             conn.execute_batch(

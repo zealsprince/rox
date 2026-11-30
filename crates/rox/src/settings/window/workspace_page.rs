@@ -1,8 +1,3 @@
-//! The Workspace settings page: workspaces, layout presets and panel presets,
-//! the composition of the opening window's dock (the view the Composition
-//! window shows, in [`crate::composition_window`]), and the confirm dialog
-//! every destructive action in the window goes through.
-
 use super::*;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,17 +7,12 @@ use rox_core::settings::panel_presets::SaveScope;
 use rox_core::settings::{Asset, AssetKind};
 use rox_panel_kit::PlaceholderKey as _;
 
-/// Built when a row's details open and dropped when they close.
 pub(crate) struct CardEditor {
     name: String,
-    /// The card as the bundle arrived; the whole readout for a shipped bundle.
     meta: WorkspaceMeta,
-    /// None for a shipped bundle, whose file lives in the app's assets.
     fields: Option<Vec<Entity<InputState>>>,
 }
 
-/// Dates stay out: a save stamps them. The label and placeholder are i18n keys,
-/// since a `const` table can't call the translator.
 type CardField = (
     &'static str,
     &'static str,
@@ -57,12 +47,8 @@ const CARD_FIELDS: [CardField; 5] = [
     ),
 ];
 
-/// Soft: past this an export logs a note, never a refusal. Image assets push a
-/// look into megabytes.
 const EXPORT_SIZE_WARN: u64 = 4 * 1024 * 1024;
 
-/// What the export confirm's screenshot yes asked for: one or both themes, and
-/// the caption typed for each.
 struct Capture {
     both: bool,
     light: String,
@@ -70,8 +56,6 @@ struct Capture {
 }
 
 impl Capture {
-    /// Each picture takes the caption typed for its theme, cleaned and capped
-    /// as a reader would show it.
     fn caption(&self, mut pictures: crate::previews::Pictures) -> crate::previews::Pictures {
         for (picture, _) in &mut pictures {
             let typed = match picture.theme {
@@ -86,12 +70,8 @@ impl Capture {
     }
 }
 
-/// One batch of asset imports at a time, across every window, with its files
-/// copied one after another. Add stays inert while a batch runs.
 static ADDING_ASSETS: AtomicBool = AtomicBool::new(false);
 
-/// Clears [`ADDING_ASSETS`] however the import task ends, a closed window
-/// dropping it included.
 struct AddingAssets;
 
 impl Drop for AddingAssets {
@@ -100,7 +80,6 @@ impl Drop for AddingAssets {
     }
 }
 
-/// The order the Assets section groups by, with each group's heading.
 const ASSET_GROUPS: [(AssetKind, &str, &str); 2] = [
     (
         AssetKind::Image,
@@ -114,8 +93,6 @@ const ASSET_GROUPS: [(AssetKind, &str, &str); 2] = [
     ),
 ];
 
-/// Most dialogs only see `First`; the two that split read `Second` as the wider
-/// answer.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Yes {
     First,
@@ -162,8 +139,6 @@ impl SettingsWindow {
             .section(self.panel_presets_section(q, cx))
             .section(self.global_presets_section(q, cx))
             .section(self.assets_section(q, cx))
-            // The same view the Composition window shows, built once per
-            // settings window.
             .section(Section::new(
                 q,
                 icons::LAYOUT_DASHBOARD,
@@ -269,16 +244,12 @@ impl SettingsWindow {
             .as_ref()
             .is_some_and(|card| card.name == name);
         div()
-            // Named after the workspace: every row says Apply and Export, and
-            // ids nest. See `rox_panel_kit::ui::control_focus`.
             .id(ElementId::Name(format!("workspace-row:{name}").into()))
             .flex()
             .flex_row()
             .items_center()
             .gap(tokens::SPACE_SM)
             .py(tokens::SPACE_XS)
-            // The chevron leads so it points at the name it expands, apart from
-            // the action buttons.
             .child(icon_button(
                 if open {
                     icons::CHEVRON_DOWN
@@ -354,7 +325,6 @@ impl SettingsWindow {
                 },
             ))
             .when(!entry.builtin, |d| {
-                // A shipped workspace has no overwrite or delete.
                 d.child(small_button(
                     rox_i18n::t!("workspace-dialog-overwrite"),
                     icons::REFRESH_CW,
@@ -378,7 +348,6 @@ impl SettingsWindow {
             .into_any_element()
     }
 
-    /// The look the last apply replaced, one press from coming back.
     fn restore_row(&self, previous: &str, live: bool, cx: &mut Context<Self>) -> AnyElement {
         let said = match previous.trim() {
             "" => rox_i18n::t!("settings-workspace-previous-unnamed"),
@@ -440,7 +409,7 @@ impl SettingsWindow {
                 .text_color(palette::text_muted())
                 .child(text)
         };
-        // Indented past the chevron to where the row's name starts.
+
         let mut body = div()
             .flex()
             .flex_col()
@@ -464,14 +433,11 @@ impl SettingsWindow {
                     cx.listener(|this, _, _, cx| this.save_workspace_card(cx)),
                 )));
             }
-            // Fork a shipped bundle with Save Current to get a card of your
-            // own.
+
             None if card.meta.is_empty() => {
                 body = body.child(muted(rox_i18n::t!("settings-workspace-card-empty")));
             }
             None => {
-                // A shipped look's blurb is rox's own prose, so it resolves
-                // through the locales like the apply dialog does.
                 let mut meta = card.meta.clone();
                 if let Some(blurb) = crate::workspaces::display_blurb(&card.name, &meta.description)
                 {
@@ -486,7 +452,7 @@ impl SettingsWindow {
                 }
             }
         }
-        // Read out on both sides: a save stamps the dates.
+
         let dates = match (card.meta.created.trim(), card.meta.updated.trim()) {
             ("", "") => None,
             ("", updated) => Some(rox_i18n::t!(
@@ -506,8 +472,6 @@ impl SettingsWindow {
         body.children(dates.map(muted)).into_any_element()
     }
 
-    /// Reads the bundle once on open, so the fields show the file, not a stale
-    /// copy.
     fn toggle_workspace_card(
         &mut self,
         name: &str,
@@ -536,7 +500,7 @@ impl SettingsWindow {
                     let value = field(&mut seed).clone();
                     cx.new(|cx| {
                         let input = InputState::new(window, cx);
-                        // A description can run to paragraphs.
+
                         let input = match *label == DESCRIPTION_LABEL {
                             true => input.auto_grow(3, 10),
                             false => input,
@@ -556,9 +520,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Replaces only the card. Resolved by name: `read_bundle` is the import
-    /// path and dedupes, which would rename the workspace out from under the
-    /// edit.
     fn save_workspace_card(&mut self, cx: &mut Context<Self>) {
         let Some(card) = self.workspace_card.as_ref() else {
             return;
@@ -570,8 +531,7 @@ impl SettingsWindow {
             return;
         };
         bundle.meta = card.typed(cx);
-        // Saved under the file's name, or a hand-dropped file whose bundle says
-        // otherwise would get a second file.
+
         bundle.name = card.name.clone();
         crate::workspaces::store(&bundle);
         if let Some(card) = self.workspace_card.as_mut() {
@@ -654,7 +614,6 @@ impl SettingsWindow {
                     &["panel", "preset", "saved", "configured", "add panel"],
                     || {
                         let mut list = div().flex().flex_col().gap(tokens::SPACE_XS).child(
-                            // The save dialog's instruction, with the same keycaps.
                             kbd_line([
                                 Seg::Text(rox_i18n::t!(
                                     "settings-workspace-panel-presets-hint-before"
@@ -688,7 +647,6 @@ impl SettingsWindow {
         )
     }
 
-    /// The presets every workspace lists, kept in `presets.json`.
     fn global_presets_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
         let presets = rox_core::settings::panel_presets::global(&Settings::load());
 
@@ -726,8 +684,6 @@ impl SettingsWindow {
         )
     }
 
-    /// The live look's files. Removing one doesn't look for what names it:
-    /// a shader whose image is gone says so in its own error readout.
     fn assets_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
         let table = assets::all();
         let adding = ADDING_ASSETS.load(Ordering::Acquire);
@@ -758,8 +714,6 @@ impl SettingsWindow {
                     icons::FOLDER,
                     false,
                     move |_, _, cx| {
-                        // The store never makes the folder for a look without
-                        // files; this is where the user asks for it.
                         if let Err(e) = std::fs::create_dir_all(&dir) {
                             log::warn!("assets: creating {}: {e}", dir.display());
                         }
@@ -855,10 +809,6 @@ impl SettingsWindow {
             .into_any_element()
     }
 
-    /// Each file goes in on its own and a failure toasts for that file
-    /// alone. The copy and the hash run in the background, one file at a
-    /// time; the table write comes back to the UI thread, where an apply
-    /// would swap it.
     fn add_assets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if ADDING_ASSETS.swap(true, Ordering::AcqRel) {
             return;
@@ -1180,28 +1130,19 @@ impl SettingsWindow {
         }
     }
 
-    /// A split yes also takes Enter away: a question gets a click.
     fn splits_yes(&self, pending: &Pending) -> bool {
         match pending {
-            // Unapproved code splits an apply, and so does any look with
-            // shaders.
             Pending::ApplyWorkspace { card, .. } => card.splits_apply(),
             Pending::ExportWorkspace { .. } => true,
-            // Only with imported rows to tell apart; otherwise "none" and "all"
-            // are one answer.
             Pending::ClearListens => self.listens().imported > 0,
             _ => false,
         }
     }
 
-    /// Read off the storage walk: every path here starts from a row that walk
-    /// drew.
     fn listens(&self) -> rox_library::listens::Tally {
         self.storage.as_ref().map(|s| s.listens).unwrap_or_default()
     }
 
-    /// Escape backs out. Enter takes the yes, except where it splits and on a
-    /// destructive confirm, where it backs out too.
     fn confirm_key(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -1220,8 +1161,7 @@ impl SettingsWindow {
                 cx.notify();
                 true
             }
-            // Only while the dialog itself holds focus: Enter on a focused
-            // Cancel must not mean yes.
+            // Only while the dialog holds focus: Enter on a focused Cancel must not mean yes.
             "enter" if self.dialog_focus.is_focused(window) => {
                 if pending.destructive() {
                     self.pending = None;
@@ -1239,27 +1179,23 @@ impl SettingsWindow {
         }
     }
 
-    /// A scrim occludes the page; only the buttons, Enter and Escape close it,
-    /// no click-away.
     pub(crate) fn confirm_overlay(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
-        // An apply reads out who made the look, what it is, and any unapproved
-        // shader code.
         let card = match self.pending.as_ref()? {
             Pending::ApplyWorkspace { card, .. } => Some(card),
             _ => None,
         };
         let shaders = card.and_then(|card| card.shader_line());
         let screen = card.and_then(|card| card.screen_shader.clone());
-        // A plugin's card draws its own words, as every host of it does.
+
         let plugin = match self.pending.as_ref()? {
             Pending::EnablePlugin(card) => Some(card),
             _ => None,
         };
-        // What a renderer's signals offer would add, a line each.
+
         let signals = match self.pending.as_ref()? {
             Pending::AddSignals { words, .. } => words.clone(),
             _ => Vec::new(),
@@ -1267,7 +1203,7 @@ impl SettingsWindow {
         let offer = matches!(self.pending.as_ref()?, Pending::AddSignals { .. });
         let split = self.splits_yes(self.pending.as_ref()?);
         let destructive = self.pending.as_ref()?.destructive();
-        // The shader list and the hotkey line need the room.
+
         let width = if plugin.is_some() {
             crate::enable_card::WIDTH
         } else if split || screen.is_some() {
@@ -1367,7 +1303,6 @@ impl SettingsWindow {
             Pending::RemovePlugin(id) => (
                 rox_i18n::t!("settings-plugins-remove-title", name = self.plugin_name(id)),
                 match self.plugin_folder_present(id) {
-                    // A renderer has no tracks or collections to lose.
                     true if self.plugin_is_renderer(id) && self.plugin_is_package(id) => {
                         rox_i18n::t!("settings-plugins-remove-renderer-package-body")
                     }
@@ -1456,8 +1391,7 @@ impl SettingsWindow {
                 .text_color(palette::text_muted())
                 .child(text)
         };
-        // Take focus unless it's already inside, or Tab through the buttons
-        // would snap back each frame.
+        // Take focus unless it's already inside, or Tab through the buttons snaps back each frame.
         if !self.dialog_focus.contains_focused(window, cx) {
             window.focus(&self.dialog_focus);
         }
@@ -1507,8 +1441,6 @@ impl SettingsWindow {
                                 .child(line(body))
                                 .children(signals.into_iter().map(|word| line(word.into())))
                                 .children(self.export_both_row(cx))
-                                // A screen shader covers the window, so say so before the
-                                // apply, with the way back off.
                                 .children(screen.clone().map(line))
                                 .children(screen.map(|_| {
                                     kbd_line([
@@ -1524,9 +1456,6 @@ impl SettingsWindow {
                                     .text_xs()
                                 }))
                                 .children(shaders.clone().map(line))
-                                // Shaders from a look are somebody else's code, so the
-                                // yes that runs them says so. Only an apply's split is
-                                // about shaders.
                                 .children((split && card.is_some()).then(|| {
                                     line(if shaders.is_some() {
                                         rox_i18n::t!("workspace-apply-shaders-approve-body")
@@ -1574,9 +1503,7 @@ impl SettingsWindow {
         )
     }
 
-    /// On an apply, `Yes::Second` approves the bundle's shaders, the only write
-    /// to the approved list on this path. On a listens clear it widens the
-    /// delete to the whole record.
+    /// On an apply, `Yes::Second` is this path's only write to the approved list.
     fn confirm_pending(&mut self, yes: Yes, window: &mut Window, cx: &mut Context<Self>) {
         match self.pending.take() {
             Some(Pending::OverwritePreset(name)) => self.overwrite_preset(name, window, cx),
@@ -1628,8 +1555,6 @@ impl SettingsWindow {
             Some(Pending::DeleteDictionary(dictionary)) => self.delete_dictionary(dictionary, cx),
             Some(Pending::DeleteModel(model)) => self.delete_model(model, cx),
             Some(Pending::ClearListens) => {
-                // The first yes means imported only where the dialog offered
-                // both.
                 let split = self.listens().imported > 0;
                 self.clear_listens(
                     match yes {
@@ -1647,8 +1572,7 @@ impl SettingsWindow {
         let Some(preset) = rox_core::settings::layouts::resolve(&Settings::load(), name) else {
             return;
         };
-        // Denoise on export too: presets saved before the store-time pass still
-        // carry widened f64 tails.
+
         let mut dump = preset.dump;
         crate::workspace::denoise_f32(&mut dump);
         let home = dirs::home_dir().unwrap_or_default();
@@ -1717,8 +1641,6 @@ impl SettingsWindow {
         .detach();
     }
 
-    /// Panel config like the library's columns only reaches disk on the next
-    /// dump, so flush before a workspace save.
     fn flush_workspace_layout(&self, cx: &mut Context<Self>) {
         let ws = self.workspace.clone();
         let _ = self.workspace_window.update(cx, |_, window, cx| {
@@ -1748,12 +1670,12 @@ impl SettingsWindow {
 
     fn overwrite_workspace(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
         self.flush_workspace_layout(cx);
-        // Written back to the same file, keeping the card it already had.
+
         crate::workspaces::store(&crate::workspaces::snapshot(&name, &Settings::load()));
         self.workspace_name
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.workspace_authors = crate::workspaces::saved_authors();
-        // Re-read a card open on the replaced workspace.
+
         let reopen = self
             .workspace_card
             .as_ref()
@@ -1781,11 +1703,7 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Where a screenshot can be taken, the export asks first whether to add
-    /// one. Otherwise it goes straight to the save prompt.
     fn export_workspace(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        // A capture is of the window as it is, so it's offered only for the
-        // look that's showing.
         let can = crate::previews::can_capture()
             && rox_panel_api::windows::front_workspace(cx).is_some()
             && Settings::load().look.bundle.name == name;
@@ -1812,8 +1730,6 @@ impl SettingsWindow {
         self.export_workspace_to(name, None, window, cx);
     }
 
-    /// The export confirm's switch for a second screenshot in the other theme,
-    /// and a caption for each picture it would take.
     fn export_both_row(&self, cx: &mut Context<Self>) -> Option<Div> {
         let Some(Pending::ExportWorkspace {
             both, light, dark, ..
@@ -1863,11 +1779,6 @@ impl SettingsWindow {
         )
     }
 
-    /// A saved workspace exports as its archive, byte for byte, so a shared
-    /// file and a saved one are the same file. With `capture` the front
-    /// window is captured after the save prompt answers, and the file is
-    /// packed fresh with the screenshots in its card. Past
-    /// [`EXPORT_SIZE_WARN`] that goes to the log, never a cap (ADR 23).
     fn export_workspace_to(
         &mut self,
         name: &str,
@@ -1950,9 +1861,6 @@ impl SettingsWindow {
         .detach();
     }
 
-    /// Deduped so an import never shadows an existing workspace. A bundle with
-    /// unapproved shaders opens the apply confirm on the way in, so its code
-    /// gets read out at import; backing out leaves it saved and unapproved.
     fn import_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rx = rox_core::desktop::prompt_for_paths(
             cx,
@@ -2012,16 +1920,14 @@ impl SettingsWindow {
         let Some((bundle, origin)) = crate::workspaces::resolve_with_origin(name) else {
             return;
         };
-        // The workspace's own apply strips its copy too; this one feeds the
-        // no-dock fallback and the editor copy.
+
         let bundle = match shaders {
             ApplyShaders::Wear => bundle,
             ApplyShaders::Skip => crate::workspaces::without_shaders(&bundle),
         };
         let workspace = self.workspace.clone();
         let name = name.to_string();
-        // None when there's no workspace window to apply in, otherwise
-        // whether its apply went ahead.
+
         let applied = self
             .workspace_window
             .update(cx, |_, window, cx| {
@@ -2040,11 +1946,9 @@ impl SettingsWindow {
             .ok()
             .flatten();
         match applied {
-            // The workspace window said why in its own toast.
             Some(false) => return,
             Some(true) => {}
-            // The workspace window can be gone; the look still applies, with
-            // no dock to swap.
+
             None => {
                 if let Err(e) = crate::workspaces::swap_in_files(&bundle, &origin) {
                     log::warn!("workspace: applying {name:?}: {e}");
@@ -2059,8 +1963,6 @@ impl SettingsWindow {
         self.mirror_look(&bundle, window, cx);
     }
 
-    /// The applied look into the editor. The apply may have flipped the
-    /// theme side.
     fn mirror_look(
         &mut self,
         bundle: &rox_core::settings::WorkspaceBundle,
@@ -2094,8 +1996,6 @@ fn asset_failed(file: &str, why: SharedString, window: &mut Window, cx: &mut App
         .show(window, cx);
 }
 
-/// The value wraps in its own column: a description runs as long as its author
-/// wrote it.
 fn card_readout_line(label: impl Into<SharedString>, value: String) -> Div {
     div()
         .flex()

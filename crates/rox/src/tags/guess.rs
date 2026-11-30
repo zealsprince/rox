@@ -1,12 +1,3 @@
-//! Filename pattern guessing, foobar2000's masstagger idea: a pattern of
-//! literal text and %field% placeholders matched against the file stem, with
-//! "/" stepping up to the folders above. %skip% swallows a segment.
-//! Matching is non-greedy, so the first " - " splits artist from title even
-//! when the title contains one. Captures trim and must be non-empty.
-//!
-//! This module only reads paths. The same pattern runs the other way through
-//! [`rox_core::pattern`] for renaming, conversion output and stream capture.
-
 use std::path::{Path, PathBuf};
 
 use rox_core::pattern::{Name, PatternField, Token};
@@ -14,14 +5,9 @@ use rox_library::writer::Field;
 
 pub use rox_core::pattern::PLACEHOLDERS;
 
-/// The tag fields as a pattern vocabulary. A wrapper because the trait and
-/// [`Field`] both live in other crates; it never leaves this module.
 #[derive(Clone, PartialEq)]
 enum TagField {
     Tag(Field),
-    /// A name the vocabulary parses but a file can't answer (station, source,
-    /// format). A pattern carried over from another surface renders without it
-    /// rather than being refused.
     Unfilled,
 }
 
@@ -43,7 +29,6 @@ impl PatternField for TagField {
     }
 
     /// No tag field may vanish: a missing album would collapse a folder level.
-    /// Also the sanitizer's fallback for a value of pure punctuation.
     fn fallback(&self) -> &'static str {
         let field = match self {
             TagField::Tag(field) => field,
@@ -57,7 +42,6 @@ impl PatternField for TagField {
             Field::TrackNo | Field::DiscNo => "00",
             Field::Year => "Unknown Year",
             Field::Genre => "Unknown Genre",
-            // %comment% lands here. Kept total rather than panicking.
             _ => "Unknown",
         }
     }
@@ -70,8 +54,6 @@ impl PatternField for TagField {
     }
 }
 
-/// Two digits, so 3 sorts before 12. "3/12" keeps only the number; a
-/// non-number like "A1" is left alone.
 fn padded(value: &str) -> String {
     let head = value.split('/').next().unwrap_or(value).trim();
 
@@ -87,7 +69,6 @@ pub fn parse(text: &str) -> Result<Pattern, String> {
     rox_core::pattern::parse(text).map(Pattern)
 }
 
-/// On failure `out` is left as it was.
 fn match_tokens(tokens: &[Token<TagField>], text: &str, out: &mut Vec<(Field, String)>) -> bool {
     let Some(token) = tokens.first() else {
         return text.is_empty();
@@ -98,8 +79,6 @@ fn match_tokens(tokens: &[Token<TagField>], text: &str, out: &mut Vec<(Field, St
             None => false,
         },
         Token::Capture(_) | Token::Skip => {
-            // Shortest capture first: the first split the rest of the pattern accepts
-            // wins.
             let ends = text
                 .char_indices()
                 .map(|(i, _)| i)
@@ -112,7 +91,7 @@ fn match_tokens(tokens: &[Token<TagField>], text: &str, out: &mut Vec<(Field, St
                     continue;
                 }
                 let mark = out.len();
-                // An unfilled name matches like %skip%.
+
                 if let Token::Capture(TagField::Tag(field)) = token {
                     out.push((field.clone(), trimmed.to_owned()));
                 }
@@ -140,8 +119,6 @@ impl Pattern {
         self.0.render(&values)
     }
 
-    /// A field captured twice keeps the deepest hit, so the filename outranks
-    /// the folder. None when any component fails to match.
     pub fn apply(&self, path: &Path) -> Option<Vec<(Field, String)>> {
         let components = self.0.components();
         let mut names: Vec<String> = Vec::with_capacity(components.len());
@@ -231,8 +208,6 @@ mod tests {
         );
     }
 
-    /// A name this vocabulary can't fill still parses, so a capture or Discord
-    /// pattern carries over.
     #[test]
     fn a_name_a_file_cannot_answer_carries_over_anyway() {
         let got = apply("%station% - %title%", "/m/Noise FM - Song.mp3").unwrap();

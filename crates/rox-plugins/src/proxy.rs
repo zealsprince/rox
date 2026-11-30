@@ -1,18 +1,4 @@
-//! The proxy a sandboxed plugin with a host list reaches the network
-//! through (ADR 39 as amended 2026-11-28). The plugin runs in a network
-//! namespace of its own with nothing in it but loopback, where rox listens
-//! on [`PORT`] from a socket the plugin's child made before it ran anything
-//! ([`crate::sandbox`]). This is the only way out of that namespace: rox
-//! accepts each connection there and dials the computer itself, from its
-//! own namespace, after checking it against the manifest's list.
-//!
-//! CONNECT tunnels to a listed host and port, and plain HTTP forwarding
-//! when the entry was written with `http://`. Names are resolved here, and
-//! every address is held to [`hosts::class`]: a name reaches a public
-//! address only, and rox connects to the address it checked, so a name
-//! that resolves to the user's router is refused rather than looked up
-//! again. TLS is never terminated or read. One proxy serves one run of one
-//! plugin and goes when it does.
+//! The one way out of a plugin's network namespace. TLS is never terminated or read.
 
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
@@ -23,39 +9,28 @@ use std::time::{Duration, Instant};
 
 use crate::hosts::{self, Class, Name, Refusal, Refusals, Target, Why};
 
-/// Where the proxy listens inside the plugin's namespace. The namespace is
-/// the plugin's alone, so the number collides with nothing.
 pub const PORT: u16 = 3128;
 
-/// The URL a plugin's proxy variables name.
 pub fn url() -> String {
     format!("http://127.0.0.1:{PORT}")
 }
 
-/// Tunnels open at once per plugin. A client past this gets a 503.
 const MAX_CONNECTIONS: usize = 32;
 
-/// How long a request's head may take to arrive, and how big it may be.
 const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 const HEAD_MAX: usize = 16 * 1024;
 
-/// How long rox waits for the computer to answer a connect.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// A tunnel with no byte either way for this long is closed.
 const IDLE: Duration = Duration::from_secs(120);
 
-/// How often a pump wakes to check the idle clock and the stop flag.
 const TICK: Duration = Duration::from_secs(2);
 
-/// How rox finds and reaches a computer, so a test can stand its own
-/// resolver and servers in for the internet.
 pub trait Net: Send + Sync {
     fn resolve(&self, host: &str, port: u16) -> io::Result<Vec<IpAddr>>;
     fn connect(&self, to: SocketAddr, timeout: Duration) -> io::Result<TcpStream>;
 }
 
-/// The system's resolver and sockets, from rox's own namespace.
 pub struct System;
 
 impl Net for System {
@@ -71,8 +46,6 @@ impl Net for System {
     }
 }
 
-/// A running proxy. Dropping it stops it: the listener and every tunnel
-/// close.
 pub struct Proxy {
     shared: Arc<Shared>,
 }
@@ -84,14 +57,11 @@ struct Shared {
     refusals: Arc<Refusals>,
     stopped: AtomicBool,
     listener: TcpListener,
-    /// Both ends of every open tunnel, to shut on stop.
     open: Mutex<Vec<(u64, TcpStream, Option<TcpStream>)>>,
     next: AtomicU64,
 }
 
 impl Proxy {
-    /// Serves `listener`, the socket the plugin's namespace listens on,
-    /// until stopped. `tag` leads its log lines.
     pub fn serve(
         tag: &str,
         listener: OwnedFd,
@@ -128,7 +98,6 @@ impl Proxy {
         Ok(Proxy { shared })
     }
 
-    /// Closes the listener and every tunnel. A second call does nothing.
     pub fn stop(&self) {
         if self.shared.stopped.swap(true, Ordering::AcqRel) {
             return;
@@ -153,7 +122,6 @@ impl Proxy {
         log::info!("{}: proxy stopped", self.shared.tag);
     }
 
-    /// Tunnels open now.
     pub fn open(&self) -> usize {
         self.shared.open.lock().map(|open| open.len()).unwrap_or(0)
     }
@@ -215,14 +183,12 @@ fn accept(shared: Arc<Shared>) {
     }
 }
 
-/// What the client asked for.
 #[derive(Debug, PartialEq, Eq)]
 enum Ask {
     Connect {
         host: String,
         port: u16,
     },
-    /// Plain HTTP: the head rewritten to origin form, to send on as is.
     Forward {
         host: String,
         port: u16,
@@ -281,14 +247,12 @@ fn serve(shared: &Shared, id: u64, mut client: TcpStream) {
         }
     };
 
-    // Kept with the client's end, so a stop shuts both.
     if let (Ok(copy), Ok(mut open)) = (upstream.try_clone(), shared.open.lock())
         && let Some(entry) = open.iter_mut().find(|(at, _, _)| *at == id)
     {
         entry.2 = Some(copy);
     }
 
-    // Stopped between the accept and the connect: the stop missed this one.
     if shared.stopped.load(Ordering::Acquire) {
         let _ = upstream.shutdown(Shutdown::Both);
         return;
@@ -316,8 +280,6 @@ enum Reach {
     Failed(io::Error),
 }
 
-/// The connection to `host`, after holding it to the list and every
-/// address it resolves to to its class.
 fn reach(shared: &Shared, host: &str, port: u16, plain: bool) -> Result<TcpStream, Reach> {
     let target = shared
         .targets
@@ -329,8 +291,6 @@ fn reach(shared: &Shared, host: &str, port: u16, plain: bool) -> Result<TcpStrea
     }
 
     let addresses: Vec<IpAddr> = match &target.name {
-        // Written as a literal, so the card named it, private or not. A
-        // special range can't be written.
         Name::Ip(ip) => vec![*ip],
         Name::Exact(_) | Name::Wildcard(_) => {
             let found = shared
@@ -372,8 +332,6 @@ fn reach(shared: &Shared, host: &str, port: u16, plain: bool) -> Result<TcpStrea
     Err(Reach::Failed(last))
 }
 
-/// Copies both ways until both sides close, the proxy stops, or nothing
-/// moves for [`IDLE`].
 fn splice(shared: &Shared, client: TcpStream, upstream: TcpStream) {
     let clock = Clock {
         began: Instant::now(),
@@ -397,11 +355,9 @@ fn splice(shared: &Shared, client: TcpStream, upstream: TcpStream) {
     }
 }
 
-/// When either way of a tunnel last moved a byte.
 #[derive(Clone)]
 struct Clock {
     began: Instant,
-    /// Milliseconds after `began`.
     last: Arc<AtomicU64>,
 }
 
@@ -411,9 +367,6 @@ impl Clock {
     }
 }
 
-/// One way of a tunnel. A side that closes is passed on as a half close,
-/// so a request body's end reaches the server and the answer still comes
-/// back.
 fn pump(mut from: TcpStream, mut to: TcpStream, clock: &Clock) {
     let _ = from.set_read_timeout(Some(TICK));
     let mut buf = vec![0u8; 32 * 1024];
@@ -457,7 +410,6 @@ fn pump(mut from: TcpStream, mut to: TcpStream, clock: &Clock) {
     }
 }
 
-/// The request head, up to its blank line, and whatever came after it.
 fn read_head(client: &mut TcpStream) -> io::Result<(Vec<u8>, Vec<u8>)> {
     let mut got = Vec::new();
     let mut buf = [0u8; 4096];
@@ -518,8 +470,7 @@ fn parse(head: &[u8]) -> Result<Ask, String> {
     };
     let (host, port) = authority(authority_text, Some(80))?;
 
-    // Origin form for the server, the proxy's own headers dropped, and one
-    // request per connection, so every request's host is checked.
+    // One request per connection, so every request's host is checked.
     let mut out = format!("{method} {path} {version}\r\n");
     for header in lines.filter(|line| !line.is_empty()) {
         let name = header
@@ -543,8 +494,6 @@ fn parse(head: &[u8]) -> Result<Ask, String> {
     })
 }
 
-/// `host:port`, with `default` when the port isn't written. CONNECT always
-/// writes one.
 fn authority(text: &str, default: Option<u16>) -> Result<(String, u16), String> {
     if text.contains('@') {
         return Err("a target with credentials in it".into());
@@ -568,8 +517,7 @@ fn authority(text: &str, default: Option<u16>) -> Result<(String, u16), String> 
     Ok((host.to_ascii_lowercase(), port))
 }
 
-/// A host as a log line or the row shows it, cut and without control
-/// characters, since the plugin chose it.
+/// Cut and without control characters, since the plugin chose it.
 fn display_host(host: &str) -> String {
     crate::shown::plain(host, 253, false)
 }
@@ -589,8 +537,6 @@ mod tests {
     use std::collections::HashMap;
     use std::os::fd::OwnedFd;
 
-    /// Names to the addresses given, and every address dialled to a
-    /// server on this machine, so nothing leaves it.
     struct Stand {
         names: HashMap<String, Vec<IpAddr>>,
         servers: HashMap<IpAddr, SocketAddr>,
@@ -615,7 +561,6 @@ mod tests {
         }
     }
 
-    /// A server that answers one line with what it read, then closes.
     fn echo() -> SocketAddr {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = server.local_addr().unwrap();
@@ -676,7 +621,6 @@ mod tests {
         }
     }
 
-    /// What a client sees: the proxy's status line, then the server's words.
     fn ask(at: SocketAddr, request: &str, then: &[u8]) -> String {
         let mut stream = TcpStream::connect(at).unwrap();
         stream
@@ -723,7 +667,6 @@ mod tests {
         let refused: Vec<String> = run.refusals.list().into_iter().map(|r| r.target).collect();
         assert_eq!(refused, ["other.example.org:443", "api.example.org:8443"]);
 
-        // Nothing undeclared was dialled, or even looked up.
         let dialled = run.net.dialled.lock().unwrap().clone();
         assert_eq!(dialled.len(), 2, "{dialled:?}");
     }
@@ -831,7 +774,6 @@ mod tests {
     fn a_stopped_proxy_closes_its_tunnels_and_listens_no_more() {
         let run = run(&["api.example.org"], &[("api.example.org", "93.184.0.10")]);
 
-        // A tunnel left open, as a stalled download would be.
         let mut held = TcpStream::connect(run.at).unwrap();
         held.write_all(connect("api.example.org:443").as_bytes())
             .unwrap();
@@ -856,7 +798,6 @@ mod tests {
         }
         assert_eq!(run.proxy.open(), 0, "every tunnel closed");
 
-        // Nothing accepts on the listener any more.
         let late = TcpStream::connect(run.at).and_then(|mut s| {
             s.set_read_timeout(Some(Duration::from_secs(2)))?;
             s.write_all(connect("api.example.org:443").as_bytes())?;

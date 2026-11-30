@@ -1,6 +1,3 @@
-//! iTunes Search (itunes.apple.com): keyless album search. The artwork URL
-//! ends `100x100bb.jpg` and serves any size you rewrite that to.
-
 use super::{ArtCandidate, ArtProvider, TrackQuery, agent, net_reason, string};
 
 const API: &str = "https://itunes.apple.com/search";
@@ -16,7 +13,6 @@ impl ArtProvider for Itunes {
     }
 
     fn search(&self, query: &TrackQuery) -> Result<Vec<ArtCandidate>, String> {
-        // Fall back to the title so a single still finds its cover.
         let subject = if query.album.is_empty() {
             &query.title
         } else {

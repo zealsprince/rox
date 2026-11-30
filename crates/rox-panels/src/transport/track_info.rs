@@ -1,10 +1,3 @@
-//! The track info readout panel: the playing track's tags as ordered rows
-//! of pieces. The stock arrangement is the classic one-liner (numbered
-//! title and duration, the byline behind, the output chip at the trailing
-//! edge); the arrange editor prunes, reorders, and breaks it into rows with
-//! their own text sizes. The marquee crawl and the row cycle handle tight
-//! panels.
-
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -36,39 +29,26 @@ use crate::settings::ui as settings_ui;
 
 use super::transport_panel;
 
-/// The text pieces compose into crawlable runs; the chip, art, spacer,
-/// and divider hold their own shape.
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum InfoPiece {
-    /// Written as its [`TrackNoStyle`].
     TrackNo(TrackNoStyle),
-    /// Or the file name for a track the library doesn't know.
     Title,
-    /// In parens: the classic line's "(2:17)".
     Duration,
     Artist,
     Album,
     Year,
     Genre,
-    /// Codec, stream shape, and bitrate, from [`group_head::quality`].
     Quality,
-    /// Off the explicit queue; empty during plain context playback.
     Next,
-    /// As "N queued".
     Queued,
-    /// The connected Last.fm account's scrobbles of the artist.
     ArtistScrobbles(ScrobbleStyle),
-    /// The same account's scrobbles of the track.
     TrackScrobbles(ScrobbleStyle),
-    /// Claims its width first and never crawls.
     Output,
     Favourite,
     Rating,
     Art,
-    /// A flexible gap; a row holds as many as the layout needs.
     Spacer,
-    /// A rule between its neighbours, drawn as its [`DividerStyle`].
     Divider(DividerStyle),
     Break,
 }
@@ -88,7 +68,6 @@ impl panel::ArrangeItem for InfoPiece {
     }
 }
 
-/// Stock order: where a menu toggle slots a re-shown piece back in.
 const ITEMS: &[panel::ArrangeSpec<InfoPiece>] = &[
     panel::ArrangeSpec {
         key: "info-item-track-no",
@@ -262,9 +241,6 @@ const ITEMS: &[panel::ArrangeSpec<InfoPiece>] = &[
     },
 ];
 
-/// The spacers go where the retired align knob put the text, so a layout
-/// from before the list keeps its look; `chip` off is the retired
-/// toggle's read.
 fn stock_items(align: Align, chip: bool) -> Vec<InfoPiece> {
     let mut items = vec![
         InfoPiece::TrackNo(TrackNoStyle::Padded),
@@ -285,8 +261,6 @@ fn stock_items(align: Align, chip: bool) -> Vec<InfoPiece> {
     items
 }
 
-/// Reads through [`TrackInfoConfigDump`] so layouts from before the
-/// ordered list still load.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(from = "TrackInfoConfigDump")]
 pub struct TrackInfoConfig {
@@ -296,29 +270,18 @@ pub struct TrackInfoConfig {
     pub align: Align,
     #[serde(default)]
     pub marquee: MarqueeMode,
-    /// Pixels per second, for scroll and loop.
     #[serde(default = "default_marquee_speed")]
     pub marquee_speed: f32,
-    /// Seconds the scroll rests at each end.
     #[serde(default = "default_marquee_delay")]
     pub marquee_delay: f32,
-    /// Cycle the rows through a single line with a fade between turns. A
-    /// single-row arrangement reads as itself; the shown row still crawls if
-    /// it overflows.
     #[serde(default)]
     pub swap: bool,
-    /// Seconds each row stays fully shown before the fade.
     #[serde(default = "default_swap_secs")]
     pub swap_secs: f32,
-    /// Off holds the muted color whatever the state, for a transport line
-    /// that needs one flat tone; the hover note still explains.
     #[serde(default = "default_output_tint")]
     pub output_tint: bool,
-    /// Display order; one not listed is hidden.
     #[serde(serialize_with = "panel::serialize_items")]
     pub items: Vec<InfoPiece>,
-    /// Per-row multiplier over the panel's base, indexed like the editor's
-    /// rows; a row past the end reads 1.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scales: Vec<f32>,
 }
@@ -340,8 +303,6 @@ impl Default for TrackInfoConfig {
     }
 }
 
-/// The presets every Track Info panel can take, keyed by their i18n name.
-/// Chrome stays default: a built-in carries no title, theme or shader.
 pub fn builtin_presets() -> Vec<(&'static str, TrackInfoConfig)> {
     use InfoPiece::*;
 
@@ -397,8 +358,6 @@ pub fn builtin_presets() -> Vec<(&'static str, TrackInfoConfig)> {
     ]
 }
 
-/// Newer layouts write the ordered list. Older ones had a `show_output`
-/// toggle for the chip, and a `scrobble_style` that styled both counts.
 #[derive(Deserialize)]
 struct TrackInfoConfigDump {
     #[serde(flatten)]
@@ -433,16 +392,12 @@ impl From<TrackInfoConfigDump> for TrackInfoConfig {
             .items
             .map(|items| items.into_iter().map(|item| item.0).collect::<Vec<_>>());
         let items = match items {
-            // Deduped per row: the catalog has no break (it's the editor's row
-            // boundary), and each row may hold its own copy of a piece.
             Some(items) => items
                 .split(|i| matches!(i, InfoPiece::Break))
                 .map(|row| panel::dedup(ITEMS, row.to_vec()))
                 .collect::<Vec<_>>()
                 .join(&InfoPiece::Break),
-            // The retired panel swapped heading against byline, so the fold splits
-            // the classic line into those two rows, the chip on both so it never
-            // blinks out.
+
             None if dump.swap => {
                 let mut rows = vec![
                     vec![
@@ -463,7 +418,6 @@ impl From<TrackInfoConfigDump> for TrackInfoConfig {
             None => stock_items(dump.align, dump.show_output),
         };
 
-        // The panel-wide style lands on every count still on its default.
         let legacy = dump.scrobble_style;
         let items = items
             .into_iter()
@@ -491,8 +445,6 @@ impl From<TrackInfoConfigDump> for TrackInfoConfig {
     }
 }
 
-/// Only built for the two states that earn a color, so a plain chip has
-/// no tooltip.
 struct OutputTooltip(SharedString);
 
 impl Render for OutputTooltip {
@@ -516,34 +468,24 @@ impl Render for OutputTooltip {
 pub enum MarqueeMode {
     #[default]
     Off,
-    /// Crawl to the end, rest, crawl back, rest.
     Scroll,
-    /// Crawl one way without end.
     Loop,
 }
 
-/// How a scrobble count draws, picked per piece. A badge holds its shape
-/// like the output chip, so it cuts the run it sits in and never crawls.
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ScrobbleStyle {
-    /// "Artist scrobbles: 1,364" in the byline.
     #[default]
     Text,
-    /// A person or a hash, then the count.
     Badge,
-    /// The activity mark, the word, then the count.
     LabelledBadge,
 }
 
-/// How a track number writes, picked per piece.
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TrackNoStyle {
-    /// "01.", the classic line's two digits.
     #[default]
     Padded,
-    /// "1.", the number as the library's column shows it.
     Plain,
 }
 
@@ -557,14 +499,11 @@ impl TrackNoStyle {
     }
 }
 
-/// How a divider draws, picked per piece.
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DividerStyle {
-    /// A spacer with a hairline across its gap, pushing its neighbours apart.
     #[default]
     Stretch,
-    /// A short upright rule that takes no more room than itself.
     Bar,
 }
 
@@ -585,7 +524,6 @@ fn default_swap_secs() -> f32 {
 const MARQUEE_DELAY_MIN: f32 = 0.0;
 const MARQUEE_DELAY_MAX: f32 = 10.0;
 
-/// Legacy-only; new layouts list the chip as a piece.
 fn default_show_output() -> bool {
     true
 }
@@ -597,35 +535,22 @@ fn default_output_tint() -> bool {
 fn default_marquee_delay() -> f32 {
     2.0
 }
-/// The breather between a tail and the next head in loop mode.
+
 const MARQUEE_GAP: f32 = 48.0;
 const SWAP_FADE_SECS: f32 = 0.4;
 
 const ROW_SCALE_MIN: f32 = 0.5;
 const ROW_SCALE_MAX: f32 = 3.0;
 
-/// The scroll handle owns the clipping and reports the overflow off the
-/// last layout; the rest drives the offset one leg at a time.
 struct MarqueeScroll {
     handle: ScrollHandle,
-    /// Pixels left of home.
     offset: f32,
-    /// The scroll crawl's direction: 1 heading out, -1 heading home.
     dir: f32,
-    /// Time left resting at an end before the next leg starts.
     hold: f32,
-    /// Mirrored off the config each frame so the crawl can refill `hold`
-    /// itself.
     delay: f32,
     last_tick: Instant,
-    /// Whether one copy alone overflows, so the line renders doubled and
-    /// wraps.
     looping: bool,
-    /// Set by the body. Under the cycle the crawl parks at the end instead
-    /// of bouncing back.
     cycling: bool,
-    /// Scroll mode's handshake: the trip out is done and the cycle may fade
-    /// the row.
     crawl_done: bool,
 }
 
@@ -653,14 +578,10 @@ impl MarqueeScroll {
         self.crawl_done = false;
     }
 
-    /// Without `park` it turns around at each end. With it (the row cycle
-    /// driving) it stays put once out and rested and raises `crawl_done`. The
-    /// step clamps so a stalled frame never teleports the line.
     fn advance(&mut self, overflow: f32, speed: f32, park: bool) {
         let elapsed = self.last_tick.elapsed().as_secs_f32();
         self.last_tick = Instant::now();
-        // A rest sleeps on a timer instead of frames, so it counts the whole
-        // gap. Only the crawl step clamps.
+
         if self.hold > 0.0 {
             self.hold -= elapsed;
             return;
@@ -684,8 +605,6 @@ impl MarqueeScroll {
         }
     }
 
-    /// Wraps once a full copy and its gap have gone by, so the doubled line
-    /// reads as one loop.
     fn advance_loop(&mut self, period: f32, speed: f32) {
         let dt = self.last_tick.elapsed().as_secs_f32().min(0.1);
         self.last_tick = Instant::now();
@@ -695,14 +614,10 @@ impl MarqueeScroll {
         }
     }
 
-    /// Holds the line where it is. Restarting the clock keeps the first step
-    /// after a resume from jumping.
     fn freeze(&mut self) {
         self.last_tick = Instant::now();
     }
 
-    /// Under the cycle a crawl parked at the end is still, and the cycle runs
-    /// its own frames.
     fn motion(&self) -> Motion {
         if self.hold > 0.0 {
             Motion::Resting(self.hold)
@@ -714,18 +629,14 @@ impl MarqueeScroll {
     }
 }
 
-/// What a marquee needs from the frames after this one.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Motion {
     Still,
-    /// Seconds until the crawl sets off again.
     Resting(f32),
     Crawling,
 }
 
 impl Motion {
-    /// The panel's need across its runs: any crawl wants every frame, and
-    /// otherwise the soonest rest decides the wake.
     fn and(self, other: Motion) -> Motion {
         match (self, other) {
             (Motion::Crawling, _) | (_, Motion::Crawling) => Motion::Crawling,
@@ -758,7 +669,6 @@ impl RowCycle {
     }
 }
 
-/// Each None when its field is empty, so the piece drops out of the line.
 struct PieceTexts {
     trackno: Option<u16>,
     title: Option<String>,
@@ -784,20 +694,15 @@ impl PieceTexts {
     }
 }
 
-/// A count both ways, since each piece picks its own look: the byline's
-/// sentence, and the bare number a badge sets beside its own label.
 struct CountText {
     line: String,
     count: String,
 }
 
-/// What a scrobble lookup asked, so a track change or a re-arranged line
-/// asks again.
 #[derive(Clone, PartialEq)]
 struct ScrobbleAsk {
     username: String,
     artist: String,
-    /// None when the line shows no track count.
     title: Option<String>,
     artist_count: bool,
 }
@@ -809,24 +714,12 @@ struct ScrobbleCounts {
 }
 
 enum RowBit {
-    /// Segments of text and whether each is muted.
     Run(Vec<(String, bool)>),
     Fixed(InfoPiece),
-    /// A station's, a server's or a plugin's glyph, outside the crawl so it
-    /// holds its place while the line scrolls.
     Glyph(SharedString),
-    /// A scrobble count drawn as a badge, with the spelled-out count.
     Badge(InfoPiece, String),
 }
 
-/// Same-color neighbors read as one phrase: bright ones join with a space,
-/// "05. Title (2:17)", muted ones with the byline's " - ". An empty field
-/// drops out.
-///
-/// `glyph` names the piece whose row wears the source mark, None for a
-/// local track. The mark goes after the run holding that piece: a crawl
-/// scrolls a run as one box, so a mark mid-run would split it into two runs
-/// crawling on their own clocks.
 fn row_bits(
     pieces: &[InfoPiece],
     texts: &PieceTexts,
@@ -834,7 +727,7 @@ fn row_bits(
 ) -> Vec<RowBit> {
     let mut bits = Vec::new();
     let mut run: Vec<(String, bool)> = Vec::new();
-    // Where the marked piece's run lands in `bits`. Only that row gets a mark.
+
     let mut marked_at = None;
     for piece in pieces {
         let text = match piece {
@@ -863,7 +756,7 @@ fn row_bits(
                 bits.push(RowBit::Fixed(*piece));
                 continue;
             }
-            // Rows come pre-split; a break never gets here.
+
             InfoPiece::Break => continue,
         };
         let Some((text, muted)) = text else { continue };
@@ -880,8 +773,6 @@ fn row_bits(
             continue;
         }
 
-        // A fixed piece flushes the open run before it pushes, so the run this
-        // text joins is the next bit.
         if glyph.as_ref().is_some_and(|(lead, _)| lead == piece) {
             marked_at = Some(bits.len());
         }
@@ -914,7 +805,6 @@ fn scrobble_styles(items: &[InfoPiece]) -> Vec<ScrobbleStyle> {
         .collect()
 }
 
-/// Empty rows kept, so the per-row scales stay indexed like the editor's.
 fn editor_rows(items: &[InfoPiece]) -> Vec<Vec<InfoPiece>> {
     items
         .split(|i| matches!(i, InfoPiece::Break))
@@ -922,35 +812,21 @@ fn editor_rows(items: &[InfoPiece]) -> Vec<Vec<InfoPiece>> {
         .collect()
 }
 
-/// The session errors and the idle message stand in while nothing shows.
 pub struct TrackInfoPanel {
     state: AppState,
     config: TrackInfoConfig,
-    /// None for a file the library doesn't know. Cached because the pump
-    /// notifies every frame and the lookup is a query. The station-title
-    /// revision rides along, so a stream's turnover re-resolves like a track
-    /// change.
     meta: Option<(TrackKey, u64, Option<rox_library::store::TrackMeta>)>,
-    /// Keyed on the queue revision, so the snapshot pass and the lookup only
-    /// rerun when the queue moves.
     queue_info: Option<(u64, usize, Option<String>)>,
     scrobbles: Option<(ScrobbleAsk, ScrobbleCounts)>,
     scrobbles_pending: Option<ScrobbleAsk>,
-    /// Cached like the tags. The rating shown comes off the tags, not this.
     marks: MarkCache,
-    /// One per text run, in row order; rebuilt when the arrangement changes
-    /// shape.
     marquees: Vec<MarqueeScroll>,
     cycle: RowCycle,
-    /// A track change starts the crawls over.
     marquee_key: Option<TrackKey>,
-    /// Wakes the panel when a resting crawl is due to set off, so a rest
-    /// costs no frames.
     rest_wake: Option<Task<()>>,
     speed_scrub: ScrubState,
     delay_scrub: ScrubState,
     swap_scrub: ScrubState,
-    /// Grown to the row count as the page builds.
     scale_scrubs: Vec<ScrubState>,
     value_edit: panel::ValueEdit,
     focus: FocusHandle,
@@ -961,19 +837,16 @@ pub struct TrackInfoPanel {
 
 impl TrackInfoPanel {
     pub fn new(state: AppState, config: TrackInfoConfig, cx: &mut Context<Self>) -> Self {
-        // The line changes with the track, not as it plays, so the gated observe
-        // skips per-tick repaints.
         let _player_changed = observe_view(&state.player, cx);
         let _library_changed = cx.subscribe(
             &state.library,
             |this: &mut Self, library, event: &LibraryEvent, cx| {
-                // A favourites toggle anywhere moves the heart; the tags stand.
                 if matches!(event, LibraryEvent::PlaylistsChanged) {
                     this.marks.apply(event, library.read(cx));
                     cx.notify();
                     return;
                 }
-                // A star click moves the rating, which the tags cache holds.
+
                 if matches!(event, LibraryEvent::Rated) {
                     this.meta = None;
                     cx.notify();
@@ -1012,19 +885,13 @@ impl TrackInfoPanel {
         }
     }
 
-    /// The one knob worth flipping without opening settings: a context menu
-    /// with every knob is a worse settings page.
-    ///
-    /// Flat checked items rather than a submenu: a nested `.checked()` shows a
-    /// stale tick until it's reopened.
+    /// Flat checked items: a nested `.checked()` shows a stale tick until it's reopened.
     fn config_menu(
         &self,
         menu: PopupMenu,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PopupMenu {
-        // Copy reads the track when clicked, not when the menu opens, so a
-        // track change under an open menu copies what's playing.
         let state = self.state.clone();
         let menu = panel::copy_submenu(
             menu,
@@ -1059,7 +926,7 @@ impl TrackInfoPanel {
                         let Some(this) = weak.upgrade() else { return };
                         this.update(cx, |this, cx| {
                             this.config.marquee = mode;
-                            // The crawls' offsets mean nothing to the arriving mode.
+
                             this.reset_marquees();
                             cx.notify();
                         });
@@ -1076,10 +943,6 @@ impl TrackInfoPanel {
         self.cycle.reset();
     }
 
-    /// Fade in, hold, fade out, then the next row comes in with its crawls
-    /// home. Under scroll mode the crawls run the clock: every overflowing run
-    /// crawls out and rests before the fade-out. Returns the shown row's index
-    /// and fade. The cycle never settles, so it keeps its own frames running.
     fn advance_cycle(
         &mut self,
         mode: MarqueeMode,
@@ -1089,7 +952,7 @@ impl TrackInfoPanel {
     ) -> (usize, f32) {
         window.request_animation_frame();
         let smooth = |u: f32| u * u * (3.0 - 2.0 * u);
-        // An arrangement edit can shrink the row list under a standing cycle.
+
         if self.cycle.ix >= row_runs.len() {
             self.cycle.reset();
         }
@@ -1114,7 +977,6 @@ impl TrackInfoPanel {
         if let Some(fade_at) = self.cycle.fade_at {
             let out = fade_at.elapsed().as_secs_f32();
             if out >= SWAP_FADE_SECS {
-                // Faded away: the next row comes in, its crawls at home.
                 self.cycle.ix = (self.cycle.ix + 1) % row_runs.len();
                 self.cycle.at = Instant::now();
                 self.cycle.fade_at = None;
@@ -1143,11 +1005,7 @@ impl TrackInfoPanel {
         cx.notify();
     }
 
-    /// Keyed on the whole track, so two cue tracks of one image don't both
-    /// draw whichever the library sorts first.
     fn meta_for(&mut self, key: &TrackKey, cx: &App) -> Option<&rox_library::store::TrackMeta> {
-        // A station keeps one key for hours, so the title revision is part of
-        // staleness; the lookup runs once per song.
         let live_rev = self.state.player.read(cx).title_rev().unwrap_or(0);
         let stale = match self.meta.as_ref() {
             Some((cached, rev, _)) => cached != key || *rev != live_rev,
@@ -1176,7 +1034,7 @@ impl TrackInfoPanel {
                         format!("{} - {}", meta.title, meta.artist)
                     }
                     Some(meta) if !meta.title.is_empty() => meta.title,
-                    // A file the library doesn't know still names itself.
+
                     _ => key
                         .path
                         .file_stem()
@@ -1190,9 +1048,6 @@ impl TrackInfoPanel {
         (*count, next.clone())
     }
 
-    /// Only called while a scrobble piece is shown, so a line without one
-    /// never touches the network. Nothing shows until the answer for this
-    /// exact ask lands; a failure leaves the pieces out until the next track.
     fn scrobbles_for(&mut self, ask: ScrobbleAsk, cx: &mut Context<Self>) -> ScrobbleCounts {
         if let Some((held, counts)) = &self.scrobbles
             && *held == ask
@@ -1230,7 +1085,6 @@ impl TrackInfoPanel {
                 .await;
 
             this.update(cx, |this, cx| {
-                // A newer ask went out while this one ran.
                 if this.scrobbles_pending.as_ref() != Some(&ask) {
                     return;
                 }
@@ -1249,8 +1103,6 @@ impl TrackInfoPanel {
         self.marks.resolve(key, self.state.library.read(cx))
     }
 
-    /// A click runs the favourite panel's toggle. Scaled with its row, so a
-    /// title-row heart holds the line.
     fn favourite_heart(&self, marks: Marks, scale: f32, cx: &mut Context<Self>) -> AnyElement {
         let (glyph, lit) = marks.heart();
         panel::Tip::keyed("favourite", marks.heart_tip())
@@ -1272,7 +1124,6 @@ impl TrackInfoPanel {
                                 palette::text_faint()
                             }),
                     )
-                    // Stays up dimmed so the piece holds its place in the row.
                     .when(marks.id.is_none(), |d| d.opacity(0.4))
                     .when_some(marks.id, |d, id| {
                         d.cursor_pointer()
@@ -1288,12 +1139,9 @@ impl TrackInfoPanel {
             .into_any_element()
     }
 
-    /// The stars keep their stock size whatever the row's scale, like every
-    /// other rating surface.
     fn rating_stars(&self, id: Option<i64>, value: u8, _cx: &mut Context<Self>) -> AnyElement {
         let state = self.state.clone();
-        // Keyed by the shown track so the hover preview matches every other
-        // surface rating it.
+
         let key = id.unwrap_or(-1) as u64;
         let control = crate::rating_ui::control(key, value, move |rating, _, cx| {
             let Some(id) = id else { return };
@@ -1305,7 +1153,6 @@ impl TrackInfoPanel {
             .flex_none()
             .flex()
             .items_center()
-            // Stays up dimmed so the piece holds its place in the row.
             .when(id.is_none(), |d| d.opacity(0.4))
             .child(control)
             .into_any_element()
@@ -1352,7 +1199,7 @@ impl PanelSettings for TrackInfoPanel {
             None,
             |this: &mut Self, rows, cx| {
                 let items = rows.join(&InfoPiece::Break);
-                // A badge cuts its run, so a count's new look changes the crawls.
+
                 if scrobble_styles(&items) != scrobble_styles(&this.config.items) {
                     this.reset_marquees();
                 }
@@ -1388,7 +1235,6 @@ impl PanelSettings for TrackInfoPanel {
                 ),
             );
 
-            // A single-row line just calls it the text size.
             for ix in 0..item_rows.len() {
                 let label = if item_rows.len() == 1 {
                     rox_i18n::t!("track-info-text-size").to_string()
@@ -1408,8 +1254,6 @@ impl PanelSettings for TrackInfoPanel {
                         &self.value_edit,
                         scale * 100.0,
                         settings_ui::span(ROW_SCALE_MIN * 100.0, ROW_SCALE_MAX * 100.0, "%"),
-                        // Shown as a percent like the panel's Font Size it stacks on,
-                        // stored as the multiplier.
                         move |this: &mut Self, percent, cx| {
                             if this.config.scales.len() <= ix {
                                 this.config.scales.resize(ix + 1, 1.0);
@@ -1540,12 +1384,6 @@ impl Render for TrackInfoPanel {
 }
 
 impl TrackInfoPanel {
-    /// Muted while nothing converts, the banner's tone colors when something
-    /// does, or a muted alert face with the tint off. None before a stream
-    /// negotiates. `ix` keeps two chips apart for gpui.
-    ///
-    /// `live` only changes the tooltip's wording: "this file" reads wrong
-    /// while someone listens to radio.
     fn output_chip(&self, ix: usize, live: bool, cx: &App) -> Option<Stateful<Div>> {
         let status = self.state.player.read(cx).output_status()?;
         let negotiated = &status.negotiated;
@@ -1553,9 +1391,7 @@ impl TrackInfoPanel {
         let resampling = status
             .source_rate
             .is_some_and(|source| source != negotiated.sample_rate);
-        // Shared output is normal and colors nothing: a chip that's always lit
-        // stops being a signal. The two states worth flagging are a refused mode
-        // and an unneeded conversion.
+
         let (color, why): (Rgba, Option<SharedString>) = if let Some(reason) = &negotiated.fallback
         {
             (
@@ -1568,10 +1404,7 @@ impl TrackInfoPanel {
         } else if resampling {
             let source = group_head::khz(status.source_rate.unwrap_or_default());
             let device = group_head::khz(negotiated.sample_rate);
-            // Exclusive resamples too when the card won't take the file's rate, and
-            // that's worth saying: the claim went through and it still isn't the
-            // file's own samples. A station gets the same two sentences about a
-            // stream.
+
             (
                 palette::tone_warn(),
                 Some(match (exclusive, live) {
@@ -1600,17 +1433,14 @@ impl TrackInfoPanel {
         } else {
             (palette::text_muted(), None)
         };
-        // The face stands in for the tint and only shows in the two flagged
-        // states once the chip is flat.
+
         let face = why.is_some() && !self.config.output_tint;
         let color = if self.config.output_tint {
             color
         } else {
             palette::text_muted()
         };
-        // "Shared" is every desktop's default and goes unsaid; "Exclusive" is
-        // the state someone went looking for. The rate goes through the library
-        // column's speller.
+
         let rate = group_head::khz(negotiated.sample_rate);
         let format = negotiated.format.to_string();
         let label = if exclusive {
@@ -1621,8 +1451,6 @@ impl TrackInfoPanel {
         Some(
             div()
                 .id(("output-chip", ix))
-                // The chip claims its width first and the line crawls in what's left,
-                // so it never moves with the marquee.
                 .flex_none()
                 .flex()
                 .flex_row()
@@ -1681,10 +1509,6 @@ impl TrackInfoPanel {
             .justify_center();
 
         let Some(now) = now else {
-            // A session still opening, or the reason there's nothing to hear. Plain
-            // idle stays blank. A reason outranks the wait: a session whose every
-            // entry was refused would otherwise sit on "opening..." with the only
-            // account in the log.
             let line: Option<SharedString> = match error {
                 Some(error) => Some(error),
                 None if active && !ended => Some(rox_i18n::t!("track-info-opening")),
@@ -1721,25 +1545,20 @@ impl TrackInfoPanel {
             );
         };
 
-        // A fresh track starts every cycle over.
         if self.marquee_key.as_ref() != Some(&now.key) {
             self.marquee_key = Some(now.key.clone());
             self.reset_marquees();
         }
 
-        // The texts own their strings so the crawl states below can borrow
-        // freely.
         let meta = self.meta_for(&now.key, cx);
         let rating_value = meta.map(|m| m.rating).unwrap_or(0);
-        // The file-name stand-in below would only ask Last.fm about a path.
+
         let tag_title = meta.map(|m| m.title.clone()).filter(|s| !s.is_empty());
         let title = meta.map(|m| m.title.clone()).unwrap_or_default();
         let title = if title.is_empty() {
             now.path()
                 .and_then(|path| path.file_stem())
                 .map(|s| s.to_string_lossy().into_owned())
-                // No file behind it: the key's own reference is the only name until the
-                // source hands tags over.
                 .unwrap_or_else(|| now.key.path.display().to_string())
         } else {
             title
@@ -1771,7 +1590,7 @@ impl TrackInfoPanel {
             artist_scrobbles: None,
             track_scrobbles: None,
         };
-        // A disconnected account leaves both pieces out.
+
         let wants_artist = items
             .iter()
             .any(|i| matches!(i, InfoPiece::ArtistScrobbles(_)));
@@ -1811,9 +1630,7 @@ impl TrackInfoPanel {
             texts.queued = (count > 0)
                 .then(|| rox_i18n::t!("track-info-queued-count", count = count as u64).to_string());
         }
-        // Resolves only when a row includes the piece. A station has no file to
-        // take art from, so it uses the backdrop's source: the song's cover if
-        // the lookup found one, the station logo otherwise.
+
         let thumb: Option<Thumb> = items.contains(&InfoPiece::Art).then(|| match now.path() {
             Some(path) => {
                 let path = path.to_path_buf();
@@ -1827,8 +1644,7 @@ impl TrackInfoPanel {
                 None => Thumb::Missing,
             },
         });
-        // Built ahead of the row loop so the loop can hold the crawl states
-        // mutably.
+
         let chips: Vec<Option<Stateful<Div>>> = (0..items
             .iter()
             .filter(|i| matches!(i, InfoPiece::Output))
@@ -1836,9 +1652,6 @@ impl TrackInfoPanel {
             .map(|ix| self.output_chip(ix, now.live, cx))
             .collect();
 
-        // Marks the piece that names the source: the album, which holds a
-        // station's name once the overlay has run, or the title before the first
-        // announcement.
         let glyph = match now.origin {
             Origin::Local | Origin::Unknown => None,
             Origin::Radio => Some(icons::RADIO.into()),
@@ -1852,16 +1665,13 @@ impl TrackInfoPanel {
             false => (InfoPiece::Title, path),
         });
 
-        // Rows keep their editor indices so the scales line up past an empty
-        // row.
         let mut plans: Vec<(usize, Vec<RowBit>)> = editor_rows(&items)
             .iter()
             .enumerate()
             .filter(|(_, row)| !row.is_empty())
             .map(|(ix, row)| (ix, row_bits(row, &texts, glyph.clone())))
             .collect();
-        // The end-of-queue note trails the first row's last run, where
-        // the single line has always worn it.
+
         if ended && let Some((_, bits)) = plans.first_mut() {
             let note = (rox_i18n::t!("track-info-queue-finished").to_string(), true);
             match bits.last_mut() {
@@ -1869,8 +1679,7 @@ impl TrackInfoPanel {
                 _ => bits.push(RowBit::Run(vec![note])),
             }
         }
-        // Each row's slice of the crawl states, so the cycle can reset one
-        // row's runs.
+
         let mut row_runs: Vec<std::ops::Range<usize>> = Vec::with_capacity(plans.len());
         let mut runs = 0usize;
         for (_, bits) in &plans {
@@ -1882,7 +1691,6 @@ impl TrackInfoPanel {
             self.marquees.resize_with(runs, MarqueeScroll::new);
         }
 
-        // Live only with something to trade.
         let cycling = swap && plans.len() > 1;
         let (active, cycle_fade) = if cycling {
             self.advance_cycle(mode, dwell, &row_runs, window)
@@ -1890,7 +1698,6 @@ impl TrackInfoPanel {
             (0, 1.0)
         };
 
-        // Built ahead like the chips, at their row's scale.
         let mut hearts: Vec<AnyElement> = Vec::new();
         if items.contains(&InfoPiece::Favourite) {
             let marks = self.favourite_for(&now.key, cx);
@@ -1913,7 +1720,7 @@ impl TrackInfoPanel {
                 .collect();
         }
         let mut heart_iter = hearts.into_iter();
-        // The id comes off the heart's resolve, the value off the tags cache.
+
         let mut stars: Vec<AnyElement> = Vec::new();
         if items.contains(&InfoPiece::Rating) {
             let rating_id = self.favourite_for(&now.key, cx).id;
@@ -1934,8 +1741,6 @@ impl TrackInfoPanel {
         let mut motion = Motion::Still;
         let mut rows: Vec<Div> = Vec::new();
         for (row_ord, (scale_ix, bits)) in plans.into_iter().enumerate() {
-            // A row waiting its turn renders nothing but still counts its bits past,
-            // so the crawl states and prebuilt elements stay lined up.
             if cycling && row_ord != active {
                 for bit in bits {
                     match bit {
@@ -1966,13 +1771,11 @@ impl TrackInfoPanel {
                 .map(|d| justify(d, align))
                 .gap(tokens::SPACE_SM)
                 .px(tokens::SPACE_MD);
-            // A stored 1 reads as follow-panel, so the stock line never forces a
-            // size.
+
             if (scale - 1.0).abs() > 0.001 {
                 row = row.text_size(rems(scale));
             }
-            // The shown row takes the cycle's fade whole, so a chip or a heart
-            // trades with its row.
+
             if cycle_fade < 1.0 {
                 row = row.opacity(cycle_fade);
             }
@@ -1981,11 +1784,9 @@ impl TrackInfoPanel {
                     RowBit::Run(segments) => {
                         let marquee = &mut self.marquees[run_ix];
                         run_ix += 1;
-                        // Mirror the configured rest before anything
-                        // refills a hold this frame.
+
                         marquee.delay = delay;
-                        // Under the cycle the crawl parks at the end and hands over instead of
-                        // bouncing home.
+
                         marquee.cycling = cycling;
                         row = row.child(match mode {
                             MarqueeMode::Off => run_line(&segments).into_any_element(),
@@ -2015,10 +1816,8 @@ impl TrackInfoPanel {
                     }
                     RowBit::Fixed(InfoPiece::Art) => {
                         if let Some(thumb) = thumb.clone() {
-                            // Scaled with the row's text so the art matches the line.
                             let side = palette::scaled_px(20.) * scale;
-                            // The music note is the shape of a file with no cover, so a station
-                            // gets the radio mark.
+
                             let empty_glyph = match now.live {
                                 true => icons::RADIO,
                                 false => icons::MUSIC,
@@ -2041,7 +1840,6 @@ impl TrackInfoPanel {
                         row = row.child(div().flex_1().h(px(1.)).bg(palette::border()));
                     }
                     RowBit::Fixed(InfoPiece::Divider(DividerStyle::Bar)) => {
-                        // Sized with the row's text, like the glyphs.
                         row = row.child(
                             div()
                                 .flex_none()
@@ -2051,8 +1849,6 @@ impl TrackInfoPanel {
                         );
                     }
                     RowBit::Glyph(path) => {
-                        // Muted and sized with the text, so it reads as byline rather than a
-                        // control.
                         row = row.child(
                             svg()
                                 .path(path)
@@ -2073,8 +1869,6 @@ impl TrackInfoPanel {
         shell.children(rows)
     }
 
-    /// A crawl runs on frames. A rest sleeps until it's due, so a panel
-    /// sitting between legs costs nothing, and a still line asks for nothing.
     fn schedule_marquees(&mut self, motion: Motion, window: &mut Window, cx: &mut Context<Self>) {
         self.rest_wake = match motion {
             Motion::Crawling => {
@@ -2093,8 +1887,6 @@ impl TrackInfoPanel {
     }
 }
 
-/// [`group_head::art_content`] draws a music note here, which is wrong
-/// for a station: there was never a file to take a cover off.
 fn empty_cover(glyph: &'static str, icon_px: f32) -> AnyElement {
     div()
         .size_full()
@@ -2110,9 +1902,6 @@ fn empty_cover(glyph: &'static str, icon_px: f32) -> AnyElement {
         .into_any_element()
 }
 
-/// Bright segments hold their width and the muted ones give way.
-/// Shaped like the output chip, with the count in full text color so it
-/// reads first.
 fn scrobble_badge(piece: InfoPiece, count: String) -> Div {
     let artist = matches!(piece, InfoPiece::ArtistScrobbles(_));
     let style = piece.scrobble_style().unwrap_or_default();
@@ -2185,9 +1974,6 @@ fn run_row(segments: &[(String, bool)]) -> Div {
         }))
 }
 
-/// Scroll crawls out, rests, and crawls home; loop doubles the line and
-/// wraps the offset. `run_ix` keeps the boxes' ids apart across rows. A
-/// paused player freezes the line where it stands.
 #[allow(clippy::too_many_arguments)]
 fn marquee_line(
     marquee: &mut MarqueeScroll,
@@ -2198,13 +1984,10 @@ fn marquee_line(
     run_ix: usize,
     entity_id: EntityId,
 ) -> (Stateful<Div>, Motion) {
-    // Both start at zero, so a fresh panel stays still until the first
-    // layout.
     let container = f32::from(marquee.handle.bounds().size.width);
     let overflow = f32::from(marquee.handle.max_offset().width);
     let (overflowing, motion) = match mode {
         MarqueeMode::Loop if marquee.looping => {
-            // The layout is doubled: peel the second copy and the gap back off.
             let line = (overflow + container - MARQUEE_GAP) / 2.0;
             if line <= container + 0.5 {
                 marquee.reset();
@@ -2217,7 +2000,7 @@ fn marquee_line(
                 (true, Motion::Still)
             }
         }
-        // One more frame lays the line out doubled.
+
         MarqueeMode::Loop if overflow > 0.0 => {
             marquee.looping = true;
             (true, Motion::Crawling)
@@ -2243,9 +2026,6 @@ fn marquee_line(
         .handle
         .set_offset(point(px(-marquee.offset), px(0.)));
 
-    // No frames run while the line fits, so a resize stealing the room would
-    // go unseen; the probe wakes the panel when the overflow stops matching
-    // the crawl.
     let handle = marquee.handle.clone();
     let probe = canvas(
         |_, _, _| {},
@@ -2258,7 +2038,6 @@ fn marquee_line(
     .absolute()
     .inset_0();
 
-    // Twice, a gap apart, so the wrap happens on an identical picture.
     let content = if marquee.looping {
         div()
             .flex()
@@ -2271,9 +2050,7 @@ fn marquee_line(
         run_row(segments)
     };
 
-    // min_w_0 lets the box shrink below its content, and flex sizes the
-    // child row at max-content. Lose either and there's no overflow to
-    // crawl.
+    // Lose min_w_0 or the max-content child row and there's no overflow to crawl.
     let line = div()
         .id(("track-marquee", run_ix))
         .flex()
@@ -2286,7 +2063,6 @@ fn marquee_line(
     (line, motion)
 }
 
-// The width is enough of the track info line to read a title.
 transport_panel!(
     TrackInfoPanel,
     "track info",
@@ -2336,7 +2112,6 @@ mod tests {
     fn scrobble_counts_join_the_byline_and_drop_out_until_known() {
         let pieces = [InfoPiece::Artist, ARTIST_TEXT, TRACK_TEXT];
 
-        // Not connected, or still asking: the artist stands alone.
         let bits = row_bits(&pieces, &texts(), None);
         assert!(
             matches!(&bits[..], [RowBit::Run(run)] if run == &vec![("USAO".to_string(), true)])
@@ -2382,7 +2157,6 @@ mod tests {
                 ]
         );
 
-        // Nothing new written back for it either.
         let saved = serde_json::to_value(&config).unwrap();
         assert_eq!(
             saved["items"],
@@ -2416,7 +2190,6 @@ mod tests {
             ])
         );
 
-        // The dedup keeps the first copy of the track count, on its own variant.
         let back: TrackInfoConfig = serde_json::from_value(saved).unwrap();
         assert!(back.items == vec![InfoPiece::ArtistScrobbles(ScrobbleStyle::Badge), TRACK_TEXT]);
     }
@@ -2445,7 +2218,6 @@ mod tests {
             ])
         );
 
-        // Both stay: a divider repeats, whatever its variant.
         let back: TrackInfoConfig = serde_json::from_value(saved).unwrap();
         assert!(back.items == config.items);
     }
@@ -2467,14 +2239,12 @@ mod tests {
         assert_eq!(row(TrackNoStyle::Padded), "05. Level Up");
         assert_eq!(row(TrackNoStyle::Plain), "5. Level Up");
 
-        // Past two digits the styles agree.
         assert_eq!(TrackNoStyle::Padded.write(112), "112.");
         assert_eq!(TrackNoStyle::Plain.write(112), "112.");
     }
 
     #[test]
     fn a_track_number_saves_bare_until_it_leaves_its_default() {
-        // A layout from before the piece had styles keeps its padding.
         let old: TrackInfoConfig =
             serde_json::from_str(r#"{"items": ["trackno", "title"]}"#).unwrap();
         assert!(old.items == vec![TRACK_NO, InfoPiece::Title]);
@@ -2520,7 +2290,6 @@ mod tests {
                 ]
         );
 
-        // The setting itself is gone from what gets written.
         let saved = serde_json::to_value(&config).unwrap();
         assert!(saved.get("scrobble_style").is_none());
     }
@@ -2593,7 +2362,7 @@ mod tests {
         let rows = editor_rows(&config.items);
         assert!(rows.len() == 2);
         assert!(rows.iter().all(|row| row.contains(&InfoPiece::Output)));
-        // A spacer pins the chip to the row's end.
+
         assert!(rows.iter().all(|row| {
             row.iter().position(|p| *p == InfoPiece::Spacer)
                 < row.iter().position(|p| *p == InfoPiece::Output)
@@ -2680,7 +2449,7 @@ mod tests {
         let RowBit::Run(run) = &bits[2] else {
             panic!("expected a run");
         };
-        // The year is empty, so the muted phrase is the artist alone.
+
         assert!(run == &vec![("USAO".to_string(), true)]);
     }
 
@@ -2705,7 +2474,6 @@ mod tests {
         );
         assert!(matches!(&bits[1], RowBit::Glyph(path) if path == icons::RADIO));
 
-        // Behind the words, ahead of whatever sits at the far edge.
         let trailing = [InfoPiece::Title, InfoPiece::Album, InfoPiece::Output];
         let bits = row_bits(
             &trailing,
@@ -2715,7 +2483,6 @@ mod tests {
         assert!(matches!(&bits[1], RowBit::Glyph(path) if path == icons::RADIO));
         assert!(matches!(&bits[2], RowBit::Fixed(InfoPiece::Output)));
 
-        // A run past the chip doesn't drag the mark along with it.
         let mut known = texts();
         known.artist_scrobbles = counted("1,364 artist scrobbles", "1,364");
         let split = [
@@ -2775,8 +2542,6 @@ mod tests {
 
     #[test]
     fn one_late_frame_ends_a_rest() {
-        // The rest sleeps on a timer, so the wake-up frame has to count the
-        // whole gap rather than the clamped crawl step.
         let mut marquee = MarqueeScroll::new();
         marquee.last_tick = Instant::now() - Duration::from_secs_f32(marquee.hold + 0.5);
         marquee.advance(100.0, 30.0, false);

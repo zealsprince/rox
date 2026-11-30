@@ -1,6 +1,3 @@
-//! The Playback settings page: queue order and continuation, step keys, the
-//! live buffer, startup and ratings.
-
 use super::*;
 
 fn shuffle_modes() -> Vec<panel::ModeSpec<ShuffleMode>> {
@@ -23,9 +20,6 @@ fn shuffle_modes() -> Vec<panel::ModeSpec<ShuffleMode>> {
     ]
 }
 
-/// The strategies that refill a queue which has run dry (ADR 17). They pick
-/// which tracks join, never the order. No Radio: the Similar order does the
-/// radio draw itself.
 fn continuation_modes() -> Vec<panel::ModeSpec<continuation::Mode>> {
     vec![
         panel::ModeSpec {
@@ -67,9 +61,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Seconds say nothing about cost, so the row names the weight at two
-    /// reference bitrates, the playing station's own rate, and the memory
-    /// ceiling.
     fn live_buffer_description(&self, cx: &mut Context<Self>) -> SharedString {
         let player = self.playback.read(cx);
         let secs = player.live_buffer_secs() as f64;
@@ -92,8 +83,6 @@ impl SettingsWindow {
             ));
         }
 
-        // Only when the machine reported its memory: nothing honest to say
-        // about a guessed figure.
         if rox_playback::memory::total().is_some() {
             text.push(' ');
             text.push_str(&rox_i18n::t!(
@@ -251,11 +240,7 @@ impl SettingsWindow {
         )
     }
 
-    /// Here rather than as press-and-hold menus on the transport buttons: the
-    /// strategies differ in kind, and a settings row has room to say how.
     fn playback_behavior_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
-        // The switch permits the pass but doesn't run it. The mode stays listed
-        // so its row can say what's missing.
         let analyzed = rox_services::player::similar_ready();
         let shuffle_mode = self.playback.read(cx).shuffle_mode();
         let continuation = self.playback.read(cx).continuation_mode();
@@ -339,7 +324,6 @@ fn live_buffer_weight(bytes_per_sec: f64, secs: f64) -> String {
 mod tests {
     use super::live_buffer_weight;
 
-    /// Ten minutes of a 128 kbps stream is 9.6 MB.
     #[test]
     fn the_buffer_weighs_its_seconds_at_the_streams_rate() {
         let at = |kbps: f64| kbps * 1000.0 / 8.0;

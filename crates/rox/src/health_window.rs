@@ -1,19 +1,3 @@
-//! The library health window: how well the library is tagged and what to
-//! fix next. Every number is a door into its offending tracks, and fixable
-//! ones offer the fix rox already has.
-//!
-//! The headline is the plain share of live tracks carrying all five core
-//! tags, from [`rox_library::health`] so the transport widget can't disagree.
-//!
-//! Two cost classes, per ADR 11's read cadence: SQL aggregates and projection
-//! walks refresh on open and on catalog changes, never per frame; the
-//! disk-bound checks run as one background pass whose stages publish as they
-//! land, so three tiles fill at once while the art probe counts through.
-//!
-//! Nothing here writes a file. Fixes are existing confirmed steps (ADR 14),
-//! and drill-downs open their own window rather than touching the app-wide
-//! query.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -43,36 +27,25 @@ use rox_services::catalog::LibraryEvent;
 use crate::pass_prompt;
 use crate::quick_play;
 
-/// No cap on a drill-down's ids: the filter pin is a set, so size costs a
-/// hash lookup a row. `i64::MAX` because one call spends it as a SQL `LIMIT`.
 const DRILL_ALL: usize = i64::MAX as usize;
 
-/// A catalog change fires at both ends of the reload, and a scan per batch;
-/// long enough to swallow the pair, short enough that nothing looks stuck.
 const SCAN_DEBOUNCE: Duration = Duration::from_millis(200);
 
-/// Fits the longest caption ("N tagged, N measured, N missing") on one line.
 const MIN_TILE_W: f32 = 260.;
 
-/// About sixty characters, the measure prose reads at on a full-width tile.
 const DESC_MAX_W: f32 = 420.;
 
 const TILE_ICON: f32 = 14.;
 
-/// Past four the descriptions become two-word columns.
 const MAX_TILE_COLS: usize = 4;
 
-/// The default window's two lanes; only wrong for the first frame.
 const ASSUMED_CONTENT_W: f32 = 640.;
 
 const RING_SIZE: f32 = 108.;
 const RING_THICKNESS: f32 = 13.;
 
-/// Fixed so the five coverage bars start at the same x.
 const CHECK_LABEL_WIDTH: f32 = 64.;
 
-/// Fixed-width count column so every bar ends on the same x. Sized off the
-/// widest string, rounding up: spare pixels cost nothing, short ones misalign.
 const CHECK_COUNT_MIN_W: f32 = 64.;
 const CHECK_COUNT_CHAR_W: f32 = 6.5;
 
@@ -107,15 +80,12 @@ pub fn open(state: AppState, cx: &mut App) {
     cx.set_global(OpenHealth(handle));
 }
 
-/// The ids are the door into a power search over exactly those tracks.
 #[derive(Clone, Default)]
 struct Offenders {
     count: u64,
     ids: Vec<i64>,
 }
 
-/// (with, total) per table. Sort names ride values, so artist and album
-/// shares are over distinct names; titles aren't interned, so over rows.
 #[derive(Clone, Copy, Default)]
 struct SortCoverage {
     artists: (u64, u64),
@@ -124,7 +94,6 @@ struct SortCoverage {
     titles: (u64, u64),
 }
 
-/// 100% for an empty table: nothing is missing.
 fn share(with: u64, total: u64) -> f64 {
     if total == 0 {
         return 100.;
@@ -134,9 +103,7 @@ fn share(with: u64, total: u64) -> f64 {
 
 #[derive(Default)]
 struct HealthData {
-    /// From the library crate, so the ring, tiles, and transport widget agree.
     complete: health::Completeness,
-    /// Deliberately not a core tag: a taste judgement isn't missing metadata.
     rating: Offenders,
     sort: SortCoverage,
     sort_offenders: Offenders,
@@ -145,7 +112,6 @@ struct HealthData {
     acoustic: rox_library::embeddings::Coverage,
 }
 
-/// Tiles read their stage, not these zeros, to know whether they have an answer.
 #[derive(Clone, Default)]
 struct PassData {
     art_albums: u64,
@@ -159,9 +125,6 @@ struct PassData {
     files: u64,
 }
 
-/// Cached per album: the probe is the pass's entire cost and reruns on every
-/// library event. Valid while the file and folder identities hold, since an
-/// embedded cover changes the file and a dropped cover.jpg the folder.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ArtVerdict {
     file: (i64, i64),
@@ -169,10 +132,8 @@ struct ArtVerdict {
     missing: bool,
 }
 
-/// Process-wide, so it survives a cancel and the window closing.
 static ART_CACHE: Mutex<Option<HashMap<String, ArtVerdict>>> = Mutex::new(None);
 
-/// Locked per call, so a stopped pass never holds the map against its successor.
 fn with_art_cache<R>(f: impl FnOnce(&mut HashMap<String, ArtVerdict>) -> R) -> R {
     let mut guard = ART_CACHE
         .lock()
@@ -182,8 +143,6 @@ fn with_art_cache<R>(f: impl FnOnce(&mut HashMap<String, ArtVerdict>) -> R) -> R
 
 const PASS_TICK: Duration = Duration::from_millis(250);
 
-/// In run order. Art is last: it's the only file-touching stage, and the
-/// others land in a second or two instead of waiting behind it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Gaps,
@@ -199,7 +158,6 @@ impl Stage {
         STAGES.iter().position(|s| *s == self).unwrap_or(0)
     }
 
-    /// Only the art probe has a count; the rest are single column walks.
     fn running_caption(self, done: u64, total: u64) -> SharedString {
         match self {
             Stage::Gaps => rox_i18n::t!("health-measuring-gaps"),
@@ -212,10 +170,7 @@ impl Stage {
     }
 }
 
-/// A sample of a running pass, taken together so a repaint pairs markers and
-/// numbers consistently. Order matters: the marker is read before the
-/// revision, and [`Pass::land`] publishes in the opposite order, so a landed
-/// marker never pairs with stale data.
+/// Marker before revision, the reverse of [`Pass::land`], so a marker never pairs with stale data.
 #[derive(Clone, Copy, Default)]
 struct PassState {
     landed: usize,
@@ -246,31 +201,21 @@ impl PassState {
 
 enum Cell {
     Waiting,
-    /// `total` is zero for a stage with nothing to count.
-    Running {
-        done: u64,
-        total: u64,
-    },
+    Running { done: u64, total: u64 },
     Landed,
 }
 
-/// Sampled on a timer rather than pushed through the entity, which would
-/// need a handle across four stages and a cancel.
 #[derive(Default)]
 struct Pass {
-    /// Also the index of the running stage.
     landed: AtomicUsize,
     done: AtomicUsize,
     total: AtomicUsize,
-    /// So the window copies `data` once per landing, not per tick.
     revision: AtomicU64,
-    /// Stops the timer and leaves unrun stages waiting rather than zero.
     stopped: AtomicBool,
     data: Mutex<PassData>,
 }
 
 impl Pass {
-    /// The revision moves before the marker: the half of the ordering [`PassState`] needs.
     fn land(&self, fill: impl FnOnce(&mut PassData)) {
         fill(&mut self.data.lock().unwrap());
         self.done.store(0, Ordering::Relaxed);
@@ -284,7 +229,6 @@ impl Pass {
         self.total.store(total, Ordering::Relaxed);
     }
 
-    /// Later tiles stay blank rather than claiming a zero never measured.
     fn stop(&self) {
         self.stopped.store(true, Ordering::Relaxed);
     }
@@ -297,7 +241,6 @@ impl Pass {
         self.data.lock().unwrap().clone()
     }
 
-    /// Marker first.
     fn state(&self) -> PassState {
         PassState {
             landed: self.landed.load(Ordering::Relaxed),
@@ -308,7 +251,6 @@ impl Pass {
     }
 }
 
-/// Taken on the UI thread so the walk never touches the entity.
 struct Inputs {
     gain: store::GainCoverage,
     bpm: store::BpmCoverage,
@@ -320,17 +262,12 @@ struct HealthWindow {
     state: AppState,
     data: HealthData,
     pass: PassData,
-    /// Sampled with `pass`, never read live.
     cells: PassState,
     cancel: Arc<AtomicBool>,
-    /// Drops a result already on its way back when the cancel went up.
     generation: u64,
-    /// Held, so a burst of events replaces it and closing the window drops it.
     scan: Option<Task<()>>,
     scan_generation: u64,
     prompt: Option<pass_prompt::Prompt>,
-    /// Measured by a paint-time probe, the only way an element learns its size.
-    /// One number for the whole page, so every section's columns line up.
     content_width: f32,
     value_edit: panel::ValueEdit,
     dialog_focus: FocusHandle,
@@ -340,8 +277,6 @@ struct HealthWindow {
     _backdrop_changed: Subscription,
 }
 
-/// The pass holds no handle back here, so without this it would keep probing
-/// for a closed window. The walk is a `Task` and drops with the window.
 impl Drop for HealthWindow {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
@@ -416,14 +351,10 @@ impl HealthWindow {
         this
     }
 
-    /// Measure the cheap half off the UI thread, then start the pass. The walks
-    /// are tens of milliseconds on a large library, too much for the UI thread
-    /// at twice per edit. Old numbers stay up until new ones land, and a stale
-    /// result drops by generation.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.scan_generation += 1;
         let generation = self.scan_generation;
-        // The first walk has nothing to flicker, so it skips the debounce.
+
         let settle = (generation > 1).then_some(SCAN_DEBOUNCE);
         self.scan = Some(cx.spawn(async move |this, cx| {
             if let Some(settle) = settle {
@@ -481,7 +412,6 @@ impl HealthWindow {
     }
 
     fn start_pass(&mut self, projection: Option<Arc<Projection>>, cx: &mut Context<Self>) {
-        // A fresh flag, so the next cancel can't reach back and stop this pass.
         self.cancel.store(true, Ordering::Relaxed);
         self.cancel = Arc::new(AtomicBool::new(false));
         self.generation += 1;
@@ -503,8 +433,7 @@ impl HealthWindow {
         cx.background_executor()
             .spawn(async move { measure(&projection, &db_path, &cancel, &worker) })
             .detach();
-        // The generation guard is the loop's only stop: only another start_pass
-        // cancels, and it bumps the generation first.
+
         cx.spawn(async move |this, cx| {
             let mut copied = 0;
             loop {
@@ -535,8 +464,7 @@ impl HealthWindow {
         columns_for(self.content_width)
     }
 
-    /// Reports the page's width from the paint, so the next frame lays out with
-    /// it. Wakes only when the lane count changes, or it would repaint forever.
+    /// Wakes only when the lane count changes, or it would repaint forever.
     fn width_probe(&self, cx: &mut Context<Self>) -> AnyElement {
         let known = self.content_width;
         let entity = cx.entity().downgrade();
@@ -563,8 +491,6 @@ impl HealthWindow {
         .into_any_element()
     }
 
-    /// In a window of its own, not the app-wide query, so a look doesn't cost the
-    /// user their library view. The window is a singleton.
     fn show(&mut self, door: &Door, ids: &[i64], caption: SharedString, cx: &mut Context<Self>) {
         match door {
             Door::Ids => {
@@ -574,7 +500,7 @@ impl HealthWindow {
                 };
                 crate::search_window::open_seeded(self.state.clone(), seed, cx);
             }
-            // A query term stays true as the library changes; an id pin is a snapshot.
+
             Door::Field(field) => {
                 crate::search_window::open_with_query(self.state.clone(), &format!("-{field}"), cx)
             }
@@ -586,8 +512,6 @@ impl HealthWindow {
         pass_prompt::raise(self, pass, library, cx);
     }
 
-    /// The ring is complete against incomplete only: per-check slices would
-    /// double-count tracks missing two tags. The rows carry the breakdown.
     fn overview_section(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let health = &self.data.complete;
         let share = health.share();
@@ -607,7 +531,6 @@ impl HealthWindow {
                         palette::bg_control_active(),
                         palette::accent(),
                     ))
-                    // Over the hole in a div: canvas text would need the text system wired through.
                     .child(
                         div()
                             .absolute()
@@ -656,7 +579,6 @@ impl HealthWindow {
         )
     }
 
-    /// The count width is passed in so all five rows' meters end on the same x.
     fn check_row(&self, check: Check, count_w: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
         let missing = self.data.complete.missing(check);
         let count = missing.count;
@@ -773,8 +695,7 @@ impl HealthWindow {
             )
             .into_any_element(),
         );
-        // The tile counts what Analyze Missing would run. The refused pile goes in
-        // the caption, or a 0 would hide thousands of untimed tracks.
+
         let bpm_caption = if bpm.refused > 0 {
             rox_i18n::t!(
                 "health-caption-split-refused",
@@ -887,8 +808,6 @@ impl HealthWindow {
         .into_any_element()
     }
 
-    /// Two doors, the drill-down and the tagger, so it can't use
-    /// [`Self::missing_tile`]'s one.
     fn genre_tile(&self, genre: &health::Missing, cx: &mut Context<Self>) -> AnyElement {
         let count = genre.count;
         let caption = if count == 0 {
@@ -1009,10 +928,6 @@ impl HealthWindow {
         .into_any_element()
     }
 
-    /// Counted by extension via [`store::WRITABLE_EXTENSIONS`], while the
-    /// writer decides per file: a fragmented MP4 with absolute offsets is
-    /// refused even as `.m4a`, and catching those would mean opening every
-    /// file. So this reads as "formats rox can write", not "files it will retag".
     fn formats_tile(&self, cx: &mut Context<Self>) -> AnyElement {
         let (value, caption, bar) = self.pass_cell(
             Stage::Formats,
@@ -1044,7 +959,7 @@ impl HealthWindow {
 
     fn sort_tile(&self, cx: &mut Context<Self>) -> AnyElement {
         let sort = self.data.sort;
-        // Fill first: it's what the tile is for.
+
         let fill = self.pass_button(
             "health-sort-fill",
             rox_i18n::t!("health-fix-fill"),
@@ -1128,8 +1043,6 @@ impl HealthWindow {
         .into_any_element()
     }
 
-    /// The title becomes the caption over the window, since an unseen filter
-    /// just looks like missing rows.
     fn drill_button(
         &self,
         key: impl Into<gpui::ElementId>,
@@ -1191,7 +1104,6 @@ impl HealthWindow {
         )
     }
 
-    /// An unrun stage shows a dash: a zero would be good news it hasn't earned.
     fn pass_cell(
         &self,
         stage: Stage,
@@ -1210,7 +1122,6 @@ impl HealthWindow {
     }
 }
 
-/// An id pin, or an absence term the user can read and edit in the search box.
 #[derive(Clone)]
 enum Door {
     Ids,
@@ -1237,7 +1148,6 @@ fn groups_worded(count: u64) -> String {
     rox_i18n::t!("health-count-groups", count = count).to_string()
 }
 
-/// One message so a translator can reorder the halves.
 fn seed_caption(source: SharedString, count: u64) -> SharedString {
     rox_i18n::t!(
         "search-seed-caption",
@@ -1250,9 +1160,6 @@ fn albums_worded(count: u64) -> String {
     rox_i18n::t!("status-count-albums", count = count).to_string()
 }
 
-/// The description says what the number counts: "82" over "Album Art" is
-/// a guess until it does. Content and action are split by `justify_between`
-/// so buttons line up along a stretched lane's bottom edge.
 fn tile(
     icon: &'static str,
     label: SharedString,
@@ -1329,9 +1236,6 @@ fn tile(
         })
 }
 
-/// One, two, or four lanes, never three: three leaves four-tile sections with
-/// a lone ragged tile. Pure for testing the edge off-by-one. NaN and widths
-/// too narrow for one tile get one.
 fn columns_for(width: f32) -> usize {
     let gap = f32::from(tokens::SPACE_SM);
     let fits = |lanes: usize| width + gap >= (MIN_TILE_W + gap) * lanes as f32;
@@ -1344,8 +1248,6 @@ fn columns_for(width: f32) -> usize {
     }
 }
 
-/// Estimated from character counts: the real advance is only known in paint,
-/// and a few spare pixels cost nothing.
 fn count_column_w(total: u64) -> f32 {
     let widest = text_units(&rox_i18n::t!("health-complete")).max(text_units(&rox_i18n::t!(
         "health-overview-missing",
@@ -1354,16 +1256,12 @@ fn count_column_w(total: u64) -> f32 {
     (widest * CHECK_COUNT_CHAR_W).ceil().max(CHECK_COUNT_MIN_W)
 }
 
-/// CJK glyphs count as two, the only class wide enough to matter here.
 fn text_units(text: &str) -> f32 {
     text.chars()
         .map(|c| if c >= '\u{2e80}' { 2. } else { 1. })
         .sum()
 }
 
-/// Every tile is `flex_1` with no fillers, so short lanes stretch rather than
-/// look half empty. No `align_items`: taffy's default stretch gives every
-/// tile in a lane the tallest one's height.
 fn grid(tiles: Vec<AnyElement>, columns: usize) -> Div {
     let mut grid = div().flex().flex_col().gap(tokens::SPACE_SM);
     let mut tiles = tiles.into_iter().peekable();
@@ -1379,8 +1277,6 @@ fn grid(tiles: Vec<AnyElement>, columns: usize) -> Div {
     grid
 }
 
-/// The rating column and sort tables; the five core tags are
-/// [`health::completeness`]'s own walk. Tombstoned rows are skipped.
 fn scan_projection(projection: &Projection) -> HealthData {
     let artist_unsorted: Vec<bool> = (0..projection.artists.strings.len())
         .map(|sym| projection.artists.sort_name(sym).is_empty())
@@ -1415,7 +1311,6 @@ fn scan_projection(projection: &Projection) -> HealthData {
     data
 }
 
-/// The empty value counts in neither half: a nameless artist never has a sort name.
 fn sorted_share(table: &rox_library::projection::SymTable) -> (u64, u64) {
     let mut with = 0;
     let mut total = 0;
@@ -1466,7 +1361,6 @@ fn check_key(check: Check) -> &'static str {
     }
 }
 
-/// Genre and year have query terms (`-genre`); the rest pin ids.
 fn check_door(check: Check) -> Door {
     match check {
         Check::Genre => Door::Field("genre"),
@@ -1475,16 +1369,10 @@ fn check_door(check: Check) -> Door {
     }
 }
 
-/// Every album-less row shares the empty symbol, so keying on the album
-/// column folds them into one bucket unless it checks this.
 fn has_album(projection: &Projection, row: usize) -> bool {
     !projection.albums.strings[projection.album[row] as usize].is_empty()
 }
 
-/// One entry per (folder, album) with a representative row and its track
-/// count: art sits beside the files. Loose singles stay out, or one file's
-/// verdict would stand for the whole folder, and a per-track probe is the
-/// cost this pass avoids.
 fn group_albums(projection: &Projection) -> HashMap<(u32, u32), (u32, u64)> {
     let mut albums: HashMap<(u32, u32), (u32, u64)> = HashMap::new();
     for row in 0..projection.len() {
@@ -1499,9 +1387,6 @@ fn group_albums(projection: &Projection) -> HashMap<(u32, u32), (u32, u64)> {
     albums
 }
 
-/// (album artist, album, disc) where a track has no number or the numbers
-/// stop short of their highest. Loose singles are skipped: they'd form a
-/// pseudo-album flagged by construction.
 fn gap_keys(projection: &Projection) -> HashSet<(u32, u32, u16)> {
     let mut discs: HashMap<(u32, u32, u16), Vec<u16>> = HashMap::new();
     for row in 0..projection.len() {
@@ -1528,12 +1413,10 @@ fn gap_keys(projection: &Projection) -> HashSet<(u32, u32, u16)> {
         .collect()
 }
 
-/// Settling is present: a cover mid-download isn't a hole.
 fn art_missing(cover: art::Cover) -> bool {
     matches!(cover, art::Cover::None)
 }
 
-/// Off the cache while the identities hold: two stats against a tag parse and image read.
 fn probe_album(cache: &mut HashMap<String, ArtVerdict>, path: &str) -> bool {
     let file = std::path::Path::new(path);
     let identity = (
@@ -1557,8 +1440,6 @@ fn probe_album(cache: &mut HashMap<String, ArtVerdict>, path: &str) -> bool {
     missing
 }
 
-/// Publishes each answer as it lands, art last. A stop between stages leaves
-/// the rest unpublished rather than half-measured.
 fn measure(projection: &Projection, db_path: &std::path::Path, cancel: &AtomicBool, out: &Pass) {
     let stopped = || cancel.load(Ordering::Relaxed);
     let albums = group_albums(projection);
@@ -1602,7 +1483,6 @@ fn measure(projection: &Projection, db_path: &std::path::Path, cancel: &AtomicBo
         return out.stop();
     }
 
-    // No connection: the tiles stay blank rather than claim a zero.
     let Ok(conn) = store::open(db_path) else {
         log::warn!("health: could not open the library database to measure formats and art");
         return out.stop();
@@ -1659,7 +1539,7 @@ fn measure(projection: &Projection, db_path: &std::path::Path, cancel: &AtomicBo
             without_art.insert(*key);
         }
     }
-    // Prune departed albums so the cache doesn't grow without bound.
+
     {
         let current: HashSet<&String> = paths.values().collect();
         with_art_cache(|cache| cache.retain(|path, _| current.contains(path)));
@@ -1691,7 +1571,7 @@ impl Render for HealthWindow {
                 .child(self.tagging_section(cx))
                 .child(self.audio_section(cx))
                 .child(self.files_section(cx));
-            // Absolute, so the probe measures the box without earning a section gap.
+
             let page = div()
                 .relative()
                 .w_full()

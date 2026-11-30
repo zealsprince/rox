@@ -1,12 +1,3 @@
-//! The listening side: one accept thread, and per connection a reader thread
-//! (parse, handshake, dispatch) and a writer draining one bounded outbound
-//! channel, so pushed events land between responses as whole frames. A
-//! malformed frame costs its caller an error response and nothing else.
-//!
-//! Unix binds with the single-instance guard's staging-and-rename. Windows
-//! uses named pipes, which can't go stale and need none of that. Pipes keep
-//! the default DACL; an explicit per-user descriptor is open follow-up work.
-
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -21,15 +12,10 @@ use crate::protocol::{PROTOCOL_VERSION, RequestFrame, ResponseFrame, RpcError};
 /// Stops a peer feeding an endless line into the reader.
 const MAX_FRAME_BYTES: u64 = 1024 * 1024;
 
-/// Generous because the answer comes off the UI thread; a wedged app
-/// surfaces as this error rather than a silent hang.
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// A healthy consumer never queues more than a few; this deep means the peer
-/// is gone or wedged.
 const OUTBOUND_BUFFER: usize = 128;
 
-/// Dropping it unanswered reads as a refusal on the caller's side, never a hang.
 pub struct Request {
     pub method: String,
     pub params: Value,
@@ -41,7 +27,6 @@ impl Request {
         let _ = self.responder.send(result);
     }
 
-    /// For answers that finish off the calling thread.
     pub fn into_parts(self) -> (String, Value, Responder) {
         (self.method, self.params, Responder(self.responder))
     }
@@ -61,11 +46,9 @@ pub struct Server {
     #[cfg(windows)]
     listener: interprocess::local_socket::Listener,
     path: PathBuf,
-    /// So quit can tell our socket from one a racing bind put there since.
     inode: Option<u64>,
 }
 
-/// Clone because gpui's quit hook can run more than once.
 #[derive(Clone)]
 pub struct Cleanup {
     path: PathBuf,
@@ -89,23 +72,21 @@ impl Cleanup {
 
 #[cfg(unix)]
 impl Server {
-    /// `Err` when another live rox already answers there; the app runs on without it.
     pub fn bind(path: &std::path::Path) -> Result<Server, String> {
         use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
         use std::os::unix::net::{UnixListener, UnixStream};
 
-        // A dead file doesn't answer and is safe to replace below.
         if UnixStream::connect(path).is_ok() {
             return Err("another instance already serves this socket".into());
         }
-        // Bind under our own name and rename into place: two racing binds can't
-        // delete each other's socket.
+        // Bind under our own name and rename into place: two racing binds can't delete each other's
+        // socket.
         crate::ensure_socket_dir(path);
         let staging = path.with_extension(format!("{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&staging);
         let listener = UnixListener::bind(&staging).map_err(|e| e.to_string())?;
-        // User-only: the socket drives playback, and the data dir standing in
-        // for a missing runtime dir isn't guaranteed private.
+        // User-only: the socket drives playback, and the data dir standing in for a runtime dir
+        // isn't private.
         let _ = std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o600));
         if let Err(err) = std::fs::rename(&staging, path) {
             let _ = std::fs::remove_file(&staging);
@@ -136,7 +117,7 @@ impl Server {
                     let Ok(write_half) = stream.try_clone() else {
                         return;
                     };
-                    // The registry's cutoff: shut both halves down.
+
                     let kill: Arc<dyn Fn() + Send + Sync> = match stream.try_clone() {
                         Ok(clone) => Arc::new(move || {
                             let _ = clone.shutdown(std::net::Shutdown::Both);
@@ -171,7 +152,6 @@ impl Server {
         })
     }
 
-    /// Like the Unix spawn, with the stream split into halves.
     pub fn spawn(self) -> (async_channel::Receiver<Request>, Events, Cleanup) {
         use interprocess::local_socket::traits::{ListenerExt as _, Stream as _};
 
@@ -190,8 +170,7 @@ impl Server {
                 let events = broadcast.clone();
                 std::thread::spawn(move || {
                     let (read_half, write_half) = stream.split();
-                    // Pipe halves can't be shut down, so a cut subscriber just
-                    // stops getting events; the bounded buffer caps the cost.
+
                     let kill: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
                     connection(read_half, write_half, tx, events, kill);
                 });
@@ -212,9 +191,6 @@ impl Server {
     }
 }
 
-/// One connection's whole life, generic over the transport halves.
-/// `subscribe` is answered here rather than by the app: it enrolls this
-/// connection's outbound channel with the registry.
 #[cfg(any(unix, windows))]
 fn connection<R: std::io::Read, W: std::io::Write + Send + 'static>(
     read_half: R,
@@ -223,8 +199,6 @@ fn connection<R: std::io::Read, W: std::io::Write + Send + 'static>(
     events: Events,
     kill: Arc<dyn Fn() + Send + Sync>,
 ) {
-    // One bounded channel to one writer thread. When the peer stops reading,
-    // the registry's try_send notices, never the app.
     let (out_tx, out_rx) = std::sync::mpsc::sync_channel::<Arc<[u8]>>(OUTBOUND_BUFFER);
     std::thread::spawn(move || {
         let mut writer = std::io::BufWriter::new(write_half);
@@ -293,7 +267,6 @@ fn connection<R: std::io::Read, W: std::io::Write + Send + 'static>(
         } else if !greeted {
             ResponseFrame::error(id, RpcError::handshake_required())
         } else if frame.method == "subscribe" {
-            // Idempotent: never enroll the channel twice.
             if !subscribed {
                 events.register(out_tx.clone(), kill.clone());
                 subscribed = true;
@@ -311,8 +284,7 @@ fn connection<R: std::io::Read, W: std::io::Write + Send + 'static>(
     }
 }
 
-/// Anything but this build's exact protocol version is refused, so a future
-/// client finds out here rather than on a method that means something else.
+/// Anything but this build's exact protocol version is refused.
 #[cfg(any(unix, windows))]
 fn hello(params: &Value) -> Result<Value, RpcError> {
     let asked = params.get("protocol");
@@ -347,7 +319,6 @@ fn forward(tx: &async_channel::Sender<Request>, frame: RequestFrame) -> Result<V
     }
 }
 
-/// Blocks while the buffer is full, pacing the reader to the peer.
 #[cfg(any(unix, windows))]
 fn send_frame(out: &SyncSender<Arc<[u8]>>, frame: ResponseFrame) -> Result<(), ()> {
     let Ok(mut bytes) = serde_json::to_vec(&frame) else {
@@ -363,8 +334,6 @@ mod tests {
     use std::io::BufReader;
     use std::os::unix::net::UnixStream;
 
-    /// Where a test binds, through the same choice rox makes for its own
-    /// socket, so a temp dir too deep for a socket path moves to a short one.
     fn scratch_socket(name: &str) -> std::path::PathBuf {
         let path = crate::socket_in(
             &std::env::temp_dir(),
@@ -376,7 +345,6 @@ mod tests {
         path
     }
 
-    /// Answers `echo` with its params and refuses everything else.
     fn serve(name: &str) -> (std::path::PathBuf, Events) {
         let path = scratch_socket(name);
         let server = Server::bind(&path).expect("bind scratch socket");
@@ -459,7 +427,6 @@ mod tests {
             r#"{"id":1,"method":"hello","params":{"protocol":1}}"#,
         );
 
-        // Registered once the subscribe response is read, so no race.
         events.emit("event.test", serde_json::json!({ "n": 1 }));
 
         let mut reader = BufReader::new(subscriber.try_clone().unwrap());
@@ -484,8 +451,8 @@ mod tests {
     fn slow_subscriber_is_cut_not_waited_on() {
         let (path, events) = serve("slow");
         let mut subscriber = UnixStream::connect(&path).unwrap();
-        // Before the flood: macOS refuses SO_RCVTIMEO with EINVAL once the
-        // server has cut and closed its end.
+        // Before the flood: macOS refuses SO_RCVTIMEO with EINVAL once the server has closed its
+        // end.
         subscriber
             .set_read_timeout(Some(std::time::Duration::from_secs(10)))
             .unwrap();
@@ -498,7 +465,6 @@ mod tests {
             r#"{"id":2,"method":"subscribe","params":{}}"#,
         );
 
-        // Flood without reading. Blocking anywhere fails the test by hanging.
         let pad = "x".repeat(2048);
         for n in 0..10_000 {
             events.emit("event.flood", serde_json::json!({ "n": n, "pad": pad }));

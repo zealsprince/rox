@@ -1,7 +1,3 @@
-//! Which track a display panel describes: the playing one, or the app-wide
-//! selection. Single-track panels like cover and lyrics store a
-//! [`TrackSource`] in their per-view config and resolve it here.
-
 use gpui::{App, Context, Div, Entity, Window};
 use gpui_component::Side;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
@@ -21,8 +17,6 @@ pub enum TrackSource {
 }
 
 impl TrackSource {
-    /// A key rather than a path, so one track of a cue rip resolves to that
-    /// track and not its image.
     pub fn resolve(self, state: &AppState, cx: &App) -> Option<TrackKey> {
         match self {
             TrackSource::Playing => state.player.read(cx).now_playing().map(|now| now.key),
@@ -34,9 +28,6 @@ impl TrackSource {
     }
 }
 
-/// Caches the selection side of [`TrackSource::resolve`], which is a
-/// database query. Call [`ResolvedTrack::invalidate`] from the selection and
-/// library subscriptions.
 #[derive(Default)]
 pub struct ResolvedTrack {
     selected: Option<Option<TrackKey>>,
@@ -58,7 +49,6 @@ impl ResolvedTrack {
     }
 }
 
-/// The track source as a "Track" flyout on a panel's dropdown menu.
 pub fn source_flyout<P: 'static>(
     menu: PopupMenu,
     get: impl Fn(&P) -> TrackSource + Clone + 'static,
@@ -69,7 +59,6 @@ pub fn source_flyout<P: 'static>(
 ) -> PopupMenu {
     let panel = panel.clone();
     let submenu = PopupMenu::build(window, cx, move |submenu, _, cx| {
-        // Follow the panel so the tick swaps live while the menu is open.
         panel::follow_panel(&panel, cx);
         source_items(submenu.check_side(Side::Right), get, &panel, set)
     });
@@ -85,7 +74,6 @@ fn source_items<P: 'static>(
     panel: &Entity<P>,
     set: impl Fn(&mut P, TrackSource, &mut Context<P>) + Clone + 'static,
 ) -> PopupMenu {
-    // Tick on the right, apart from each item's own icon.
     for (label, icon, source) in [
         (
             rox_i18n::t!("source-follow-playing"),

@@ -1,13 +1,3 @@
-//! The read path measured against a generated library, backing the scale
-//! claims in `docs/0R-research/02-library-scale.md`.
-//!
-//! Runs over a database `examples/genlib.rs` wrote, named by `ROX_BENCH_DB`.
-//! Unset, the file registers no benchmarks, so `cargo bench` stays green.
-//!
-//! ```sh
-//! ROX_BENCH_DB=/tmp/rox-bench-1m.db cargo bench -p rox-library --bench scale
-//! ```
-
 use std::hint::black_box;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -18,7 +8,6 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use rox_library::projection::{self, FilterField, FilterSet, Patch, Projection, SortKey};
 use rox_library::store;
 
-/// An absent database is the ordinary case on CI, not a failure.
 fn bench_db() -> Option<PathBuf> {
     let Some(path) = std::env::var_os("ROX_BENCH_DB") else {
         eprintln!(
@@ -45,7 +34,6 @@ fn shards() -> usize {
         .unwrap_or(4)
 }
 
-/// Read off the data so the filter benches survive vocabulary changes.
 fn hot_values(p: &Projection) -> (String, Vec<String>) {
     let mut genre_rows = vec![0usize; p.genres.strings.len()];
     for &sym in &p.genre {
@@ -79,14 +67,11 @@ fn hot_values(p: &Projection) -> (String, Vec<String>) {
     (genre, artists)
 }
 
-/// One changed file's upsert and remove against a full rebuild. Printed, not
-/// benched: a patch mutates its input, so criterion's repeated samples would
-/// measure a growing projection.
 fn patch_timings(db: &std::path::Path, shards: usize) {
     let started = Instant::now();
     let mut projection = Projection::load_parallel(db, shards, false).expect("load the projection");
     let full_load = started.elapsed();
-    // Capped so a small database doesn't index past the end.
+
     let rounds = (projection.len() / 2).min(50);
     if rounds == 0 {
         eprintln!(
@@ -169,7 +154,6 @@ fn benches(c: &mut Criterion) {
     };
     let shards = shards();
 
-    // Ten samples: at a million tracks a load is most of a second.
     let mut group = c.benchmark_group("load");
     group.sample_size(10);
     group.bench_function("load_parallel", |b| {
@@ -182,7 +166,6 @@ fn benches(c: &mut Criterion) {
     let order = projection.sort_canonical();
     let (genre, artists) = hot_values(&projection);
 
-    // Printed: criterion can't report a size.
     eprintln!(
         "scale: {} tracks from {} in {:.2}s\n\
          scale: {} artists, {} album artists, {} albums, {} genres, {} folders\n\
@@ -224,8 +207,7 @@ fn benches(c: &mut Criterion) {
         ],
         ids: None,
     };
-    // The view builder's mask intersection (`view.rs`), timed apart from the mask
-    // build.
+
     let mask = projection
         .filter_mask(&genre_only)
         .expect("a non-empty filter has a mask");
@@ -249,7 +231,6 @@ fn benches(c: &mut Criterion) {
     });
     group.finish();
 
-    // The one sort comparing strings, the research doc's slow click at 10M.
     let mut group = c.benchmark_group("sort");
     group.sample_size(10);
     group.bench_function("sort_view_title", |b| {

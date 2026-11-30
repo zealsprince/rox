@@ -1,9 +1,3 @@
-//! The history panel: the listen record as a track list, per ADR 11. Three
-//! views over the same events (the newest listens first, tracks by play
-//! count, and the library tracks no event has named), picked per panel. Rows
-//! read at panel-open and listen-append cadence off the events table, never
-//! per frame. Its own panel, never a mode of the library.
-
 use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -44,11 +38,8 @@ use rox_services::history::HistoryEvent;
 
 const ROW_H: f32 = 30.;
 
-/// How many rows a view reads at a time. Most and Never stop there; Recent
-/// reads another page as the list nears its end.
 const ROWS_CAP: usize = 500;
 
-/// How close to the last row the next page gets asked for.
 const PAGE_AHEAD: usize = 50;
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -70,12 +61,9 @@ impl HistoryView {
     }
 }
 
-/// The Never view's order. Recent and Most come out of the events table
-/// already ordered.
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NeverSort {
-    /// Album artist, album, disc, track.
     #[default]
     Browse,
     Title,
@@ -88,8 +76,6 @@ pub enum NeverSort {
 }
 
 impl NeverSort {
-    /// The sort runs in SQL, so it picks the top of the library instead of
-    /// re-arranging the first [`ROWS_CAP`] of the browse order.
     fn order(self) -> NeverOrder {
         match self {
             NeverSort::Browse => NeverOrder::Browse,
@@ -128,8 +114,6 @@ fn views() -> Vec<(SharedString, HistoryView)> {
     ]
 }
 
-/// Last Played and Source are the record's own columns, drawn here. Rebuilt per call so a
-/// locale switch relabels.
 fn columns() -> Vec<Column> {
     vec![
         Column {
@@ -200,20 +184,16 @@ fn columns() -> Vec<Column> {
     ]
 }
 
-/// An album heading (Recent view only), or a track by index into `tracks`.
 enum Row {
     Album(u32),
     AlbumMeta(u32),
     Track(u32),
 }
 
-/// A listen the Last.fm import couldn't match to a track, kept by its names.
 fn is_unknown(t: &TrackPlays) -> bool {
     unknown_play::is_unknown(&t.source)
 }
 
-/// At most QUEUE_CAP rows out of `len`, centred on `pos` where the ends
-/// leave room.
 fn queue_window(len: usize, pos: usize) -> std::ops::Range<usize> {
     let lo = pos
         .saturating_sub(QUEUE_CAP / 2)
@@ -222,10 +202,8 @@ fn queue_window(len: usize, pos: usize) -> std::ops::Range<usize> {
     lo..hi
 }
 
-/// The view's play ids for continuation. Unknown rows stay in: the player
-/// queues them as placeholders for a plugin search. A song heard twice keeps
-/// its first place: continuation resumes after the last id it has seen, so a
-/// later repeat would skip the rows between.
+/// A song heard twice keeps its first place: continuation resumes after the last id
+/// it has seen, so a later repeat would skip the rows between.
 fn follow_order(rows: &[i64]) -> Vec<i64> {
     let mut seen = HashSet::new();
     rows.iter().copied().filter(|&id| seen.insert(id)).collect()
@@ -253,29 +231,24 @@ pub struct HistoryConfig {
     #[serde(flatten)]
     pub chrome: PanelChrome,
     pub view: HistoryView,
-    /// Honoured on the Recent view only: Most and Never never keep an album's
-    /// tracks together.
     pub headers: Headers,
     #[serde(default)]
     pub never_sort: NeverSort,
     #[serde(default)]
     pub never_desc: bool,
     pub columns: Vec<String>,
-    /// Keyed on the visible row, so the banding runs unbroken through the
-    /// album headings.
     pub stripes: bool,
-    /// Whether the search box shows; the query only filters while it does.
+
     #[serde(default)]
     pub search: bool,
     #[serde(default)]
     pub query_source: QuerySource,
-    /// The panel's own query, kept while following the shared one.
+
     #[serde(default)]
     pub query: String,
 }
 
-// Hand-written so the columns default to the registry set, for a layout
-// saved before columns existed too.
+// Hand-written so the columns default to the registry set.
 impl Default for HistoryConfig {
     fn default() -> Self {
         HistoryConfig {
@@ -293,8 +266,6 @@ impl Default for HistoryConfig {
     }
 }
 
-/// The presets every History panel can take, keyed by their i18n name.
-/// Chrome stays default: a built-in carries no title, theme or shader.
 pub fn builtin_presets() -> Vec<(&'static str, HistoryConfig)> {
     vec![
         (
@@ -320,7 +291,6 @@ pub fn builtin_presets() -> Vec<(&'static str, HistoryConfig)> {
             },
         ),
         (
-            // Newest additions first, so a fresh import surfaces at the top.
             "history-preset-discover",
             HistoryConfig {
                 view: HistoryView::Never,
@@ -341,49 +311,27 @@ pub struct HistoryPanel {
     state: AppState,
     config: HistoryConfig,
     tracks: Vec<TrackPlays>,
-    /// Kept beside the tracks rather than on [`TrackPlays`], which comes out
-    /// of the events table and has no business knowing the projection.
     readings: HashMap<i64, rox_services::catalog::SortNames>,
-    /// The library's file for each live row's song, by index into `tracks`:
-    /// its cover and what a double click plays. Resolved once per refresh,
-    /// since the cover column asks every visible row every frame.
     locals: Vec<Option<LocalCopy>>,
-    /// Keyed on the source string. Resolved per refresh, since both lookups
-    /// take a lock.
     sources: HashMap<String, SourceMark>,
     search: Entity<SearchBox>,
-    /// Applied on the next render, where a window exists to set the input.
     resync_box: bool,
-    /// Runtime only: a restore re-pins from whatever is picked then.
     selection_ids: Vec<i64>,
-    /// Snapshotted so `rebuild_rows` filters without a `cx`.
     applied_query: String,
     applied_filter: FilterSet,
     rows: Vec<Row>,
     albums: Vec<track_columns::AlbumGroup>,
-    /// Where the Recent view's next page starts. None once the record runs
-    /// out, and always on the other views.
     cursor: Option<Cursor>,
-    /// A page is queued, so the next frame doesn't stack another.
     paging: bool,
-    /// Where the last plugin search for an Unknown row got to, shown in the
-    /// view bar.
     finding: Option<SharedString>,
-    /// Bumped per search, so a slow answer never plays over a newer click.
     finding_gen: u64,
     picker: Picker,
     favourites: HashSet<i64>,
-    /// Indices into `tracks`, cleared by the refresh that re-reads them.
     selected: HashSet<usize>,
     anchor: Option<usize>,
-    /// The index the arrows move from and a shift-extend runs to.
     nav_cursor: Option<usize>,
-    /// The change detector for the highlight, since the player notifies
-    /// every pump.
     playing_key: Option<TrackKey>,
     playing: Option<i64>,
-    /// The context menu builder gets no position, so the right press records
-    /// its track here.
     menu_row: Option<usize>,
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
@@ -409,9 +357,7 @@ impl HistoryPanel {
             |this: &mut Self, _, _: &HistoryEvent, cx| this.refresh(cx),
         );
         let _thumbs_changed = cx.observe(&state.thumbs, |_: &mut Self, _, cx| cx.notify());
-        // A rating click patches in place: the play-keyed views never reorder
-        // on it. A play-count import re-reads, since every view is keyed on
-        // the listens it just filled.
+
         let _library_changed = cx.subscribe(
             &state.library,
             |this: &mut Self, _, event: &LibraryEvent, cx| {
@@ -487,13 +433,11 @@ impl HistoryPanel {
             _selection_changed,
         };
         this.refresh(cx);
-        // A duplicate opens with a track already playing.
+
         this.sync_playing(cx);
         this
     }
 
-    /// The highlight matches rows by id, so in the Recent view every listen
-    /// of the playing track gets it.
     fn sync_playing(&mut self, cx: &mut Context<Self>) {
         let path = self.state.player.read(cx).now_playing().map(|now| now.key);
         if path == self.playing_key {
@@ -508,13 +452,10 @@ impl HistoryPanel {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        // The Recent view filters as it reads, so the query goes first.
         self.refresh_query(cx);
 
         let library = self.state.library.read(cx);
         let (tracks, cursor) = match self.config.view {
-            // As deep as the list already reached, so a new listen doesn't
-            // drop the reader back to the first page.
             HistoryView::Recent => {
                 let terms = parse_query(&self.applied_query);
                 let depth = self.tracks.len().max(ROWS_CAP);
@@ -547,15 +488,11 @@ impl HistoryPanel {
         cx.notify();
     }
 
-    /// Reads the view again from its first page, for a change that makes
-    /// the rows already read meaningless.
     fn reread(&mut self, cx: &mut Context<Self>) {
         self.tracks.clear();
         self.refresh(cx);
     }
 
-    /// The next page of the Recent view. Rows only join at the end, so the
-    /// selection's indices into `tracks` stay put.
     fn load_more(&mut self, cx: &mut Context<Self>) {
         self.paging = false;
         let Some(after) = self.cursor else {
@@ -577,8 +514,6 @@ impl HistoryPanel {
         cx.notify();
     }
 
-    /// The per-row lookups for `tracks[start..]`, added to what earlier rows
-    /// already resolved.
     fn resolve_rows(&mut self, start: usize, cx: &Context<Self>) {
         let library = self.state.library.read(cx);
         let fresh = &self.tracks[start..];
@@ -592,7 +527,6 @@ impl HistoryPanel {
                 }),
         );
 
-        // A row off a file asks nothing: its own path is already the file.
         let names: Vec<(&str, &str)> = fresh
             .iter()
             .map(|t| match t.live {
@@ -612,8 +546,6 @@ impl HistoryPanel {
         }
     }
 
-    /// The views are keyed on play counts a rating never touches, and the
-    /// rows index `tracks` by position, so the changed cell just repaints.
     fn patch_ratings(&mut self, cx: &mut Context<Self>) {
         let ids: Vec<i64> = self.tracks.iter().map(|t| t.track_id).collect();
         let ratings = self.state.library.read(cx).ratings_for(&ids);
@@ -653,11 +585,9 @@ impl HistoryPanel {
         self.config.view == HistoryView::Recent && self.config.headers != Headers::Off
     }
 
-    /// Only the display shape changes, so a headings or column flip calls
-    /// this rather than `refresh`.
     fn rebuild_rows(&mut self) {
         let terms = parse_query(&self.applied_query);
-        // The Recent view already filtered as it read.
+
         let recent = self.config.view == HistoryView::Recent;
         let visible: Vec<u32> = (0..self.tracks.len() as u32)
             .filter(|&i| recent || self.matches(&terms, &self.tracks[i as usize]))
@@ -721,8 +651,6 @@ impl HistoryPanel {
         self.refresh(cx);
     }
 
-    /// Often nowhere: a listen is only recorded once the listen rule is met,
-    /// and a view only holds the rows it has read so far.
     fn playing_row(&self) -> Option<(usize, usize)> {
         let playing = self.playing?;
         self.rows
@@ -767,16 +695,12 @@ impl HistoryPanel {
         }
     }
 
-    /// The config is part of the layout dump, so the tab-panel repaint writes
-    /// it to disk.
     fn set_search(&mut self, on: bool, cx: &mut Context<Self>) {
         self.config.search = on;
         self.rebuild_query_view(cx);
         panel::refresh_tab_panel(&self.tab_panel, cx);
     }
 
-    /// `ti` indexes `tracks`, but the shift range runs over the display order,
-    /// so it crosses album headings the way the eye does.
     fn select(&mut self, ti: usize, modifiers: Modifiers, cx: &mut Context<Self>) {
         if ti >= self.tracks.len() {
             return;
@@ -821,7 +745,6 @@ impl HistoryPanel {
         cx.notify();
     }
 
-    /// Anchors at the first so a follow-up shift-click narrows from the top.
     fn select_all(&mut self, cx: &mut Context<Self>) {
         let tracks: Vec<usize> = self
             .rows
@@ -841,7 +764,6 @@ impl HistoryPanel {
         cx.notify();
     }
 
-    /// The selection minus Unknown rows, which no track action can use.
     fn playable_ids(&self) -> Vec<i64> {
         let unknown: HashSet<i64> = self
             .selected
@@ -857,8 +779,6 @@ impl HistoryPanel {
             .collect()
     }
 
-    /// The plugins an Unknown row can be searched on, with the default
-    /// checked.
     fn play_from_menu(
         &self,
         menu: PopupMenu,
@@ -875,7 +795,6 @@ impl HistoryPanel {
         )
     }
 
-    /// Deduplicated: the Recent view lists a track once per listen.
     fn selected_track_ids(&self) -> Vec<i64> {
         let mut seen = HashSet::new();
         self.rows
@@ -904,8 +823,6 @@ impl HistoryPanel {
             .update(cx, |selection, cx| selection.set(ids, source, cx));
     }
 
-    /// The local publish skips empty sets, so the clear goes to the selection
-    /// entity directly.
     fn deselect(&mut self, cx: &mut Context<Self>) {
         if self.selected.is_empty() {
             return;
@@ -924,8 +841,6 @@ impl HistoryPanel {
         let modifiers = &event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
 
-        // The cursor is a track index and moves over display rows, skipping
-        // the album headings.
         let track_at = |ix: usize| match self.rows.get(ix) {
             Some(Row::Track(ti)) => Some(*ti as usize),
             _ => None,
@@ -955,9 +870,6 @@ impl HistoryPanel {
         }
     }
 
-    /// An Unknown row has nothing to open, so a plugin searches for the song.
-    /// With no plugin set, the picker opens when there's a `window` to open
-    /// it in.
     fn play_unknown(
         &mut self,
         ti: usize,
@@ -970,7 +882,6 @@ impl HistoryPanel {
         };
         let (unknown_id, artist, title) = (t.track_id, t.artist.clone(), t.title.clone());
 
-        // The window a double click on a playable row would queue.
         let Some(spot) = self.spot(ti) else {
             return;
         };
@@ -1028,8 +939,6 @@ impl HistoryPanel {
         .detach();
     }
 
-    /// Queues a window around the click, with the view as its timeline. A
-    /// track deleted since its event drops out quietly.
     fn play_from(&mut self, ti: usize, window: Option<&mut Window>, cx: &mut Context<Self>) {
         if self.tracks.get(ti).is_some_and(is_unknown) {
             self.play_unknown(ti, None, window, cx);
@@ -1040,7 +949,6 @@ impl HistoryPanel {
             return;
         };
 
-        // A deleted clicked track bails rather than playing its neighbour.
         let resolved = {
             let library = self.state.library.read(cx);
             let resolve = |ids: &[i64]| library.queue_keys_for(ids).unwrap_or_default();
@@ -1056,11 +964,8 @@ impl HistoryPanel {
         unknown_play::play_between(&self.state, before, key, after, spot.view, source, cx);
     }
 
-    /// The QUEUE_CAP window of visible rows around `ti`, and the whole view
-    /// for continuation to follow past it.
     fn spot(&self, ti: usize) -> Option<unknown_play::Spot> {
-        // The visible rows, not `self.tracks`, or query-hidden tracks join
-        // the queue.
+        // The visible rows, not `self.tracks`, or query-hidden tracks join the queue.
         let visible: Vec<usize> = self
             .rows
             .iter()
@@ -1080,8 +985,6 @@ impl HistoryPanel {
         })
     }
 
-    /// The library's copy of a radio listen's song wins. The station would
-    /// play whatever is on air now.
     fn play_id(&self, ti: usize) -> i64 {
         match self.locals.get(ti).and_then(|local| local.as_ref()) {
             Some(local) => local.track_id,
@@ -1094,7 +997,6 @@ impl HistoryPanel {
         range: std::ops::Range<usize>,
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
-        // Deferred: the list is mid-layout, and the page changes its length.
         if range.end + PAGE_AHEAD >= self.rows.len() && self.cursor.is_some() && !self.paging {
             self.paging = true;
             cx.spawn(async move |this, cx| this.update(cx, |this, cx| this.load_more(cx)))
@@ -1152,7 +1054,6 @@ impl HistoryPanel {
         let favourite = self.favourites.contains(&t.track_id);
         let mut row = div()
             .id(("history-row", ix))
-            // The hover group the rating and favourite cells reveal on.
             .group(track_cells::ROW_GROUP)
             .w_full()
             .h(palette::scaled_px(ROW_H))
@@ -1173,8 +1074,6 @@ impl HistoryPanel {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    // Take focus so Ctrl+A and Escape reach the panel's key
-                    // handler.
                     window.focus(&this.focus);
                     if event.click_count > 1 {
                         this.play_from(ti, Some(window), cx);
@@ -1192,8 +1091,7 @@ impl HistoryPanel {
                     }
                 }),
             );
-        // A radio listen's row plays one of two things, so the tooltip says
-        // which.
+
         let local = self.locals.get(ti).and_then(|local| local.as_ref());
         if t.live {
             let text = match local.is_some() {
@@ -1203,7 +1101,6 @@ impl HistoryPanel {
             row = row.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx));
         }
 
-        // Its path is the song's names, not a file.
         let unknown = is_unknown(t);
         if unknown {
             row = row.tooltip(|window, cx| {
@@ -1211,8 +1108,6 @@ impl HistoryPanel {
             });
         }
 
-        // The song's own cover first, and the station's favicon behind it,
-        // keyed on the row's own path.
         let shown = self.column_shown("cover");
         let station = (!t.path.is_empty() && !unknown).then(|| std::path::Path::new(&t.path));
         let own = local.map(|local| local.path.as_path());
@@ -1220,8 +1115,7 @@ impl HistoryPanel {
         if own.is_some() && matches!(cover, Some(Thumb::Missing)) {
             cover = track_columns::cover_thumb(&self.state, station, shown, cx);
         }
-        // A station's row has a favicon or nothing. The shared cell's music
-        // note would read as a broken column.
+
         let blank_cover = t.live && !matches!(cover, Some(Thumb::Ready(_)));
 
         let sort = self.readings.get(&t.track_id);
@@ -1269,9 +1163,6 @@ impl HistoryPanel {
                 },
             };
 
-            // The on-air mark. A station's listen carries the song's title and
-            // artist, so without it the row reads as the file. It trails the
-            // title inside the name's slot, so the titles still line up.
             let c = match col.key == "name" && t.live {
                 true => div()
                     .flex_1()
@@ -1428,7 +1319,6 @@ impl QueryFilter for HistoryPanel {
         self.config.search = shown;
     }
     fn rebuild_query_view(&mut self, cx: &mut Context<Self>) {
-        // The Recent view filters as it reads, so a new query reads again.
         if self.config.view == HistoryView::Recent {
             self.reread(cx);
             return;
@@ -1520,7 +1410,6 @@ impl PanelSettings for HistoryPanel {
                     ),
                 )
             })
-            // Its description is a shared key, not `library-columns.description`.
             .labelled(
                 &rox_i18n::t!("library-columns"),
                 &["columns", "fields"],
@@ -1616,8 +1505,6 @@ impl Panel for HistoryPanel {
         self.config.chrome.title.clone().map(SharedString::from)
     }
 
-    /// The search box shares the title bar row while the panel is in a
-    /// group; solo or popped out the body hosts it instead.
     fn title_suffix(
         &mut self,
         _window: &mut Window,
@@ -1641,8 +1528,6 @@ impl Panel for HistoryPanel {
         false
     }
 
-    /// The body serves its own row context menus, so the tab panel's body
-    /// right-click stays out.
     fn content_context_menu(&self, _cx: &App) -> bool {
         true
     }
@@ -1691,8 +1576,6 @@ impl Panel for HistoryPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PopupMenu {
-        // Jump only while the playing track is on the list. These views are
-        // cuts of the record, and an entry that jumps nowhere is worse than none.
         let weak = cx.entity().downgrade();
         let menu = match self.playing_row() {
             Some(_) => menu.item(
@@ -1763,8 +1646,6 @@ impl HistoryPanel {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.on_key(event, cx)));
         let content = if self.rows.is_empty() {
-            // Tracks hidden by the query read differently from an empty record.
-            // The Recent view never holds a hidden track, so its query says it.
             let searched = self.config.view == HistoryView::Recent
                 && (!self.applied_query.trim().is_empty() || !self.applied_filter.is_empty());
             let message = if !self.tracks.is_empty() || searched {
@@ -1805,7 +1686,6 @@ impl HistoryPanel {
                 )
         };
 
-        // Over the empty state too, so an empty view isn't a dead end.
         let bar = div()
             .flex_none()
             .flex()
@@ -1840,16 +1720,13 @@ impl HistoryPanel {
             .child(bar)
             .child(content);
 
-        // Capture phase runs before any row records itself, so a press off
-        // the rows leaves no target and the menu falls back to the panel's.
         let content =
             content.capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, _| {
                 if event.button == MouseButton::Right {
                     this.menu_row = None;
                 }
             }));
-        // Track actions, then the panel menu, so a click over the list never
-        // dead-ends at Play.
+
         let weak = cx.entity().downgrade();
         let picker = self.picker.overlay(window);
         root.children(picker)
@@ -1868,7 +1745,6 @@ impl HistoryPanel {
                     return this.update(cx, |this, cx| this.dropdown_menu(menu, window, cx));
                 };
 
-                // An Unknown row has nothing for the track actions to act on.
                 if unknown {
                     return this.update(cx, |this, cx| {
                         let menu = this.play_from_menu(menu, ti, window, cx);
@@ -1878,8 +1754,7 @@ impl HistoryPanel {
 
                 let state = this.read(cx).state.clone();
                 let panel = weak.clone();
-                // Play queues from the clicked track, the double click's move. The
-                // rest of the actions take the whole selection.
+
                 let menu = panel::track_actions(
                     menu,
                     state,

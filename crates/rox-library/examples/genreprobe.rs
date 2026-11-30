@@ -1,22 +1,3 @@
-//! How often the genre vote would have guessed right.
-//!
-//! Hides the genre on tagged tracks and asks `genre_suggest` what it would
-//! have said, so the weights between album, artist and acoustic neighbours
-//! can be measured instead of argued (the external lookup is left out). The
-//! seed's own row never votes, so hiding the tag is just not looking at it.
-//! Each sample runs each source alone and all three together. Hit rates share
-//! the coverage denominator, so a source that only speaks when sure shows as
-//! low coverage.
-//!
-//! Fixed-seed sampling, so a weight change shows up as a difference. Run it
-//! against a copy of a library, never the live one.
-//!
-//! ```sh
-//! cp ~/.local/share/rox/library.db /tmp/genreprobe.db
-//! cargo run --release -p rox-library --example genreprobe -- \
-//!     --db /tmp/genreprobe.db
-//! ```
-
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -25,10 +6,8 @@ use rox_library::genre_suggest::{self, NEIGHBOURS, Weights};
 use rox_library::projection::Projection;
 use rox_library::{embeddings, genre, genre_meta, store};
 
-/// Top-3 is the deepest number reported.
 const CAP: usize = 3;
 
-/// SplitMix64, so the sample is reproducible without a dependency.
 struct Rng(u64);
 
 impl Rng {
@@ -40,7 +19,6 @@ impl Rng {
         z ^ (z >> 31)
     }
 
-    /// Partial Fisher-Yates: the first `n` of a shuffle.
     fn sample(&mut self, mut pool: Vec<u32>, n: usize) -> Vec<u32> {
         let n = n.min(pool.len());
         for i in 0..n {
@@ -122,10 +100,9 @@ fn main() {
 
     let started = Instant::now();
     let conn = store::open(&db).expect("open the database");
-    // The app's open path creates the side tables, and an older copy may lack
-    // them. Idempotent.
+
     store::init_schema(&conn).expect("bring the schema up");
-    // Installed as the app does, so resolution folds the same values.
+
     genre::set_aliases(genre_meta::aliases(&conn).expect("read the alias map"));
     let projection = Projection::load_serial(&conn, false).expect("load the projection");
     println!(
@@ -202,7 +179,6 @@ fn main() {
             truth.insert(genre::resolve(part).to_lowercase());
         }
 
-        // Fetched once: the expensive half, and independent of the weights.
         let at = Instant::now();
         let neighbours = embeddings::ranked(&conn, projection.db_id[row as usize], &model)
             .map(|scored| genre_suggest::nearest(scored, NEIGHBOURS))

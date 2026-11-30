@@ -1,17 +1,3 @@
-//! Named workspace bundles: a whole shareable look (layout presets, palette,
-//! appearance) under a name. Two sources: the user's files under
-//! [`settings::workspaces_dir`], and the bundles shipped in the app's assets.
-//!
-//! A saved workspace is one `.roxw` archive, so dropping a shared file in the
-//! folder adds it. The list reads names off the filenames and only reads a
-//! bundle when its contents are needed, so a menu flyout never opens every
-//! archive per frame. Applying one swaps its files into the live asset
-//! folder before the look itself changes.
-//!
-//! To ship one: export it from the settings Workspace page, put its
-//! `workspace.json` in `assets/workspaces/` under the workspace's name, and
-//! its `assets/` folder beside it as `<Name>/assets/`.
-
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -30,34 +16,22 @@ use rox_design::tokens;
 use rox_package::preview::{self, Preview};
 use rox_panel_api::panel::shader;
 
-/// Building the list costs a directory read and nothing more.
 pub struct Entry {
-    /// The lookup key, never translated, so a settings file resolves in any
-    /// language.
     pub name: String,
-    /// Translated only for shipped bundles named with a word rather than a
-    /// proper name.
     pub title: SharedString,
     pub path: Option<PathBuf>,
     pub builtin: bool,
-    /// Only shipped entries carry it, since their bundles are parsed anyway;
-    /// the settings page fills the saved side from [`saved_authors`].
     pub author: Option<String>,
-    /// One per theme side (see [`assets::workspace_preview`]).
     pub preview_dark: Option<SharedString>,
     pub preview_light: Option<SharedString>,
 }
 
-/// Where a resolved workspace's files are read from.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Origin {
-    /// A `.roxw` in the workspaces folder.
     Saved(PathBuf),
-    /// Shipped in the app, by its file stem.
     Shipped(String),
 }
 
-/// Refuses a newer format; names a nameless bundle after its file.
 fn read_file(path: &Path) -> Option<WorkspaceBundle> {
     let mut bundle = match roxw::read_bundle(path) {
         Ok(bundle) => bundle,
@@ -78,16 +52,12 @@ fn stem_of(path: &Path) -> Option<String> {
         .filter(|s| !s.trim().is_empty())
 }
 
-/// The slug keying a shipped bundle's name and blurb in the locale files.
-/// Kept there rather than as a schema field, since third parties author
-/// bundles; a bundle rox doesn't ship keeps its author's own text.
 fn shipped_slug(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     for c in name.trim().chars() {
         if c.is_ascii_alphanumeric() {
             out.extend(c.to_lowercase());
         } else if !out.ends_with('-') {
-            // One separator per run, so "Llama (WinAmp)" doesn't get a double hyphen.
             out.push('-');
         }
     }
@@ -111,7 +81,6 @@ pub fn display_blurb(name: &str, own: &str) -> Option<SharedString> {
         .map(|d| SharedString::from(d.to_string()))
 }
 
-/// With its file stem, which keys its pictures and its asset folder.
 fn shipped_bundle(name: &str) -> Option<(WorkspaceBundle, String)> {
     assets::shipped_workspaces()
         .into_iter()
@@ -127,8 +96,6 @@ fn shipped_bundle(name: &str) -> Option<(WorkspaceBundle, String)> {
         })
 }
 
-/// Skips any file that's from a newer format, doesn't parse, or has no
-/// usable name. Sorted by name.
 pub fn shipped() -> Vec<Entry> {
     let mut out: Vec<Entry> = assets::shipped_workspaces()
         .into_iter()
@@ -137,7 +104,7 @@ pub fn shipped() -> Vec<Entry> {
             if bundle.version > WORKSPACE_VERSION {
                 return None;
             }
-            // The pictures are keyed by file stem, not the bundle's name.
+
             let preview_dark = assets::workspace_preview(&stem, palette::Mode::Dark);
             let preview_light = assets::workspace_preview(&stem, palette::Mode::Light);
             let author = Some(bundle.meta.author.clone()).filter(|a| !a.trim().is_empty());
@@ -160,8 +127,6 @@ pub fn shipped() -> Vec<Entry> {
     out
 }
 
-/// Named after the file rather than the bundle inside, so the list is one
-/// directory read and a hand-edited name doesn't disagree with the disk.
 pub fn saved() -> Vec<Entry> {
     saved_in(&settings::workspaces_dir())
 }
@@ -177,7 +142,6 @@ fn saved_in(dir: &Path) -> Vec<Entry> {
         .filter_map(|path| {
             let name = stem_of(&path)?;
             Some(Entry {
-                // A file copied in by hand is named by whoever made it.
                 title: rox_package::text::plain(&name, rox_package::text::TITLE_MAX, false).into(),
                 name,
                 path: Some(path),
@@ -192,8 +156,6 @@ fn saved_in(dir: &Path) -> Vec<Entry> {
     out
 }
 
-/// The one place the saved list parses its bundles; callers read it once
-/// and keep the answer.
 pub fn saved_authors() -> BTreeMap<String, String> {
     saved_authors_in(&settings::workspaces_dir())
 }
@@ -209,9 +171,6 @@ fn saved_authors_in(dir: &Path) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// The `kind` presets saved in every other workspace, read-only and detached
-/// from their own bundle's pool so they run in this one. One manifest read
-/// per saved archive, at menu open, and nothing extracted.
 pub fn presets_elsewhere(kind: &str) -> Vec<PresetEntry> {
     let live = Settings::load().look.bundle.name;
     presets_elsewhere_in(&settings::workspaces_dir(), &live, kind)
@@ -236,10 +195,6 @@ fn presets_elsewhere_in(dir: &Path, live: &str, kind: &str) -> Vec<PresetEntry> 
         .collect()
 }
 
-/// Keeps the card an existing save under that name already has (see
-/// [`WorkspaceMeta::carry_forward`](rox_core::settings::WorkspaceMeta::carry_forward)).
-/// Only saved bundles are looked up: saving under a shipped name is a fork,
-/// and a fork shouldn't arrive signed by the original's author.
 pub fn snapshot(name: &str, s: &Settings) -> WorkspaceBundle {
     snapshot_in(&settings::workspaces_dir(), name, s)
 }
@@ -252,9 +207,7 @@ fn snapshot_in(dir: &Path, name: &str, s: &Settings) -> WorkspaceBundle {
     bundle
 }
 
-/// Trust every shader in the shipped workspaces at startup, before a window
-/// can paint one. Installing rox is the agreement; without this a shipped
-/// look's panels would come up blank asking for approval.
+/// Installing rox is the agreement to run the shipped shaders.
 pub fn trust_shipped_shaders() {
     let prints = assets::shipped_workspaces()
         .into_iter()
@@ -288,17 +241,10 @@ fn bundle_fingerprints(bundle: &WorkspaceBundle) -> Vec<String> {
 }
 
 pub struct PendingShader {
-    /// The pool entry's name, or the head of the hash for inline-only code.
     pub label: String,
     pub source: String,
 }
 
-/// Every distinct unapproved shader in a bundle, pool first so a shared
-/// source takes its pool name.
-///
-/// A panel that names a pool entry still holds its old inline source, which
-/// the dump walk can't tell apart, so a stale copy gets listed. That's the
-/// safe way round: it's still code inside the bundle.
 pub fn unapproved_shaders(bundle: &WorkspaceBundle) -> Vec<PendingShader> {
     let named = bundle
         .shaders
@@ -307,7 +253,6 @@ pub fn unapproved_shaders(bundle: &WorkspaceBundle) -> Vec<PendingShader> {
     let screen = bundle
         .post_shader
         .iter()
-        // A pool name runs the pool's source, already listed above.
         .filter(|post| {
             post.name
                 .as_deref()
@@ -345,12 +290,9 @@ pub fn unapproved_shaders(bundle: &WorkspaceBundle) -> Vec<PendingShader> {
     out
 }
 
-/// None when nothing would actually run. Separate from
-/// [`unapproved_shaders`], which goes quiet once code is approved; this is
-/// about the look, and a screen shader covers the whole window regardless.
 fn screen_shader_line(bundle: &WorkspaceBundle) -> Option<SharedString> {
     let post = bundle.post_shader.as_ref().filter(|post| post.enabled)?;
-    // The runtime's resolution: a pool name wins, exactly or not at all.
+
     if let Some(name) = post.name.as_deref() {
         return bundle
             .shaders
@@ -361,10 +303,6 @@ fn screen_shader_line(bundle: &WorkspaceBundle) -> Option<SharedString> {
     (!post.source.trim().is_empty()).then(|| rox_i18n::t!("workspace-apply-screen-shader-plain"))
 }
 
-/// What the apply confirm's two yeses hang off. Deliberately not keyed on
-/// trust: [`unapproved_shaders`] goes quiet once code is approved, and a
-/// look would then bring its shaders along without asking. The pool alone
-/// doesn't count; nothing in it paints until a surface points at it.
 pub fn wears_shaders(bundle: &WorkspaceBundle) -> bool {
     screen_shader_line(bundle).is_some()
         || backdrop_shader_runs(bundle)
@@ -381,8 +319,6 @@ fn backdrop_shader_runs(bundle: &WorkspaceBundle) -> bool {
     }
 }
 
-/// Layouts and panel presets both, since a preset's panel takes a shader
-/// the same way.
 fn bundle_dumps(bundle: &WorkspaceBundle) -> impl Iterator<Item = &serde_json::Value> {
     bundle
         .layouts
@@ -391,8 +327,6 @@ fn bundle_dumps(bundle: &WorkspaceBundle) -> impl Iterator<Item = &serde_json::V
         .chain(bundle.panel_presets.iter().map(|preset| &preset.panel))
 }
 
-/// The look with every shader switched off rather than removed, for the
-/// confirm's Without Shaders. Each piece stays one toggle away.
 pub fn without_shaders(bundle: &WorkspaceBundle) -> WorkspaceBundle {
     let mut bare = bundle.clone();
     if let Some(post) = bare.post_shader.as_mut() {
@@ -410,26 +344,17 @@ pub fn without_shaders(bundle: &WorkspaceBundle) -> WorkspaceBundle {
     bare
 }
 
-/// Built once when the dialog opens: a confirm paints every frame, and what's
-/// behind it is a file read and a page of JSON.
 pub struct ApplyCard {
     pub name: String,
     pub byline: Option<SharedString>,
     pub description: Option<SharedString>,
     pub shaders: Vec<PendingShader>,
     pub screen_shader: Option<SharedString>,
-    /// Splits the dialog's yes in two, every time. See [`wears_shaders`].
     pub wears_shaders: bool,
-    /// The plugins the look's panels came from that aren't running here.
     pub requires: Vec<SharedString>,
-    /// The same, each with what gets it, for a confirm that draws buttons.
     pub needs: Vec<crate::needs::Need>,
-    /// The unpacked size, said only past [`roxw::WARN_BYTES`]. A heavy look
-    /// still applies.
     pub heavy: Option<SharedString>,
-    /// A line for each weight count the heaviest layout is over.
     pub weight: Vec<SharedString>,
-    /// The look's own screenshots, or a shipped one's light and dark.
     pub previews: Option<crate::previews::Set>,
 }
 
@@ -439,7 +364,6 @@ fn heavy_line(bundle: &WorkspaceBundle) -> Option<SharedString> {
         return None;
     }
 
-    // Decimal, since the string says MB.
     let mb = unpacked as f64 / 1_000_000.0;
     Some(rox_i18n::t!(
         "settings-workspace-heavy",
@@ -447,19 +371,12 @@ fn heavy_line(bundle: &WorkspaceBundle) -> Option<SharedString> {
     ))
 }
 
-/// Informational: the look applies either way, and its plugin panels restore
-/// with their rows hidden until the plugin runs again. Each one names the
-/// package and offers the way to get it, never more than one click from its
-/// own install or its own enable card.
 fn needs_of(bundle: &WorkspaceBundle) -> Vec<crate::needs::Need> {
     let (requires, renderers) = required(bundle);
 
     crate::needs::needs(&requires, &renderers)
 }
 
-/// What a look says it requires, and which of those are renderers. A
-/// backdrop's renderer counts even when the file's `requires` leaves it
-/// out, as a hand-written look can.
 fn required(bundle: &WorkspaceBundle) -> (Vec<String>, BTreeSet<String>) {
     let mut renderers = BTreeSet::new();
     for layout in &bundle.layouts {
@@ -477,7 +394,6 @@ fn required(bundle: &WorkspaceBundle) -> (Vec<String>, BTreeSet<String>) {
 }
 
 impl ApplyCard {
-    /// A name that no longer resolves still gets a bare card.
     pub fn for_name(name: &str) -> ApplyCard {
         match resolve(name) {
             Some(bundle) => ApplyCard::of(&bundle),
@@ -543,12 +459,11 @@ impl ApplyCard {
         ))
     }
 
-    /// Unapproved pool code splits it too: installing it is the moment to ask.
     pub fn splits_apply(&self) -> bool {
         self.wears_shaders || !self.shaders.is_empty()
     }
 
-    /// Only ever called from the dialog's Approve button.
+    /// Writes an approval: only ever called from the dialog's Approve button.
     pub fn approve_shaders(&self) {
         for shader in &self.shaders {
             shader::approve(&shader.source);
@@ -556,10 +471,7 @@ impl ApplyCard {
     }
 }
 
-/// Re-link a freshly applied pool to the files its shaders were ejected
-/// to, since a bundle is scrubbed of local bookmarks on the way out. The
-/// file must still hash the same as the entry: never aim a reload at text
-/// nobody approved. Returns whether anything re-linked.
+/// The file must still hash the same as the entry: never aim a reload at text nobody approved.
 pub(crate) fn relink_ejected(workspace: &str, pool: &mut [NamedShader]) -> bool {
     relink_ejected_in(&settings::shaders_dir(), workspace, pool)
 }
@@ -590,7 +502,6 @@ pub fn path_for(name: &str) -> PathBuf {
     settings::workspaces_dir().join(file_name(name))
 }
 
-/// A name of pure punctuation falls back to "workspace".
 fn file_name(name: &str) -> String {
     format!(
         "{}.{}",
@@ -605,7 +516,6 @@ fn is_archive(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case(roxw::EXT))
 }
 
-/// Packs the bundle with its files from the live asset folder.
 pub fn store(bundle: &WorkspaceBundle) -> bool {
     store_in(
         &settings::workspaces_dir(),
@@ -614,9 +524,6 @@ pub fn store(bundle: &WorkspaceBundle) -> bool {
     )
 }
 
-/// A file `assets_from` lacks, or holds with other bytes, comes out of the
-/// archive already saved under the name. That's how a card edit on a
-/// workspace that isn't the live one keeps its files.
 fn store_in(dir: &Path, bundle: &WorkspaceBundle, assets_from: Option<&Path>) -> bool {
     let path = dir.join(file_name(&bundle.name));
     let files = Files {
@@ -634,24 +541,14 @@ fn store_in(dir: &Path, bundle: &WorkspaceBundle, assets_from: Option<&Path>) ->
     }
 }
 
-/// Where [`pack_in`] looks for a table's files, matched by hash, in this
-/// order.
 #[derive(Default)]
 struct Files<'a> {
-    /// Bytes a version 1 bundle carried inline.
     drained: Drained,
-    /// A folder holding them by file name.
     dir: Option<&'a Path>,
-    /// Archives holding them under any name, and the card's pictures under
-    /// theirs.
     archives: Vec<PathBuf>,
-    /// Pictures taken for this write, which stand in for any the archives
-    /// hold under the same name.
     previews: Vec<(Preview, Vec<u8>)>,
 }
 
-/// Write `bundle` to `path` as an archive. A bundle still carrying version
-/// 1's inline images is upgraded on the way, its bytes packed as files.
 fn pack_in(path: &Path, bundle: &WorkspaceBundle, mut files: Files) -> Result<(), String> {
     let mut bundle = bundle.clone();
     files.drained.extend(roxw::upgrade(&mut bundle));
@@ -661,15 +558,11 @@ fn pack_in(path: &Path, bundle: &WorkspaceBundle, mut files: Files) -> Result<()
     }
     note_own_write(path);
 
-    // The pictures are staged whatever else happens: they come from an
-    // archive or from memory, never from a folder of the live look.
     let pictures = suffixed(path, ".previews");
     let _ = std::fs::remove_dir_all(&pictures);
     let staged = stage_previews(&pictures, &mut bundle, &files);
     let previews_from = staged.then_some(pictures.as_path());
 
-    // The common save: every file already sits in one folder. With an empty
-    // table the folder is never read.
     let direct = files.drained.is_empty()
         && bundle
             .assets
@@ -690,11 +583,6 @@ fn pack_in(path: &Path, bundle: &WorkspaceBundle, mut files: Files) -> Result<()
     result
 }
 
-/// The card's pictures into `staging/previews/`, each from the ones taken
-/// for this write or else from an archive, under the preview rules. One
-/// that can't be found or fails a rule leaves the card, with a line in the
-/// log, so a bad picture in someone's file never fails their import.
-/// Answers whether any were staged.
 fn stage_previews(staging: &Path, bundle: &mut WorkspaceBundle, files: &Files) -> bool {
     let declared = preview::usable(&bundle.meta.previews);
     if declared.is_empty() {
@@ -737,14 +625,12 @@ fn stage_previews(staging: &Path, bundle: &mut WorkspaceBundle, files: &Files) -
     !bundle.meta.previews.is_empty()
 }
 
-/// Each table file into `staging`, from the first source holding its bytes.
 fn gather(staging: &Path, bundle: &WorkspaceBundle, files: &Files) -> Result<(), String> {
     let fail = |e: std::io::Error| format!("{}: {e}", staging.display());
     rox_package::fresh::dir(staging).map_err(fail)?;
 
     for asset in &bundle.assets {
-        // The table can come from an imported file, so its names are
-        // checked before one is joined onto a path.
+        // The table can come from an imported file, so its names are checked before joining a path.
         if !asset_store::flat_name(&asset.file) {
             return Err(format!("{} isn't a plain file name", asset.file));
         }
@@ -780,15 +666,12 @@ fn gather(staging: &Path, bundle: &WorkspaceBundle, files: &Files) -> Result<(),
     Ok(())
 }
 
-/// Whether `dir` holds the table entry's file with the bytes it names.
 fn holds(dir: &Path, asset: &Asset) -> bool {
     asset_store::flat_name(&asset.file)
         && asset_store::sha256_file(&dir.join(&asset.file))
             .is_ok_and(|(bytes, sha256)| bytes == asset.bytes && sha256 == asset.sha256)
 }
 
-/// The bytes an archive holds for `asset`, found by hash and checked by
-/// [`roxw::read_asset`].
 fn from_archive(archive: &Path, asset: &Asset) -> Option<Vec<u8>> {
     let saved = roxw::read_bundle(archive).ok()?;
     let held = saved
@@ -805,8 +688,6 @@ fn suffixed(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Past the watch debounce, so a UI save's own event never comes back as a
-/// reload. An outside edit inside the window is caught on its next save.
 const OWN_WRITE_WINDOW: std::time::Duration = std::time::Duration::from_secs(3);
 
 static OWN_WRITES: std::sync::Mutex<Vec<(PathBuf, std::time::Instant)>> =
@@ -826,8 +707,6 @@ fn was_own_write(path: &Path) -> bool {
         .any(|(p, at)| p == path && at.elapsed() < OWN_WRITE_WINDOW)
 }
 
-/// A missing file is a success: the list can be one external delete stale.
-/// Answers the file it removed.
 pub fn remove(name: &str) -> PathBuf {
     remove_in(&settings::workspaces_dir(), name)
 }
@@ -843,8 +722,6 @@ fn remove_in(dir: &Path, name: &str) -> PathBuf {
     path
 }
 
-/// Only the migration calls this. It tells a replay (a crash before the
-/// first save) from two names that fold to one filename.
 pub(crate) fn migrate_saved(bundle: WorkspaceBundle) {
     migrate_saved_in(&settings::workspaces_dir(), bundle);
 }
@@ -853,8 +730,6 @@ fn migrate_saved_in(dir: &Path, mut bundle: WorkspaceBundle) {
     let path = dir.join(file_name(&bundle.name));
     match read_file(&path) {
         Some(existing) if existing.name == bundle.name => return,
-        // A different workspace holds the file its name folds to, so this one
-        // takes a file and name of its own.
         Some(existing) => {
             let taken: Vec<String> = saved_in(dir).into_iter().map(|entry| entry.name).collect();
             let stem = stem_of(&path).unwrap_or_else(|| bundle.name.clone());
@@ -871,10 +746,6 @@ fn migrate_saved_in(dir: &Path, mut bundle: WorkspaceBundle) {
     store_in(dir, &bundle, None);
 }
 
-/// Apply's first step: the incoming workspace's files staged into
-/// `<data>/assets.incoming/`, then swapped in whole for the live folder and
-/// table. A failure leaves both as they were, so the caller stops before
-/// anything else is replaced.
 pub(crate) fn swap_in_files(bundle: &WorkspaceBundle, origin: &Origin) -> Result<(), String> {
     let staged = suffixed(&asset_store::dir(), ".incoming");
     swap_in_files_with(&staged, bundle, origin, asset_store::swap_in)
@@ -896,7 +767,6 @@ fn swap_in_files_with(
 }
 
 fn stage_in(staged: &Path, bundle: &WorkspaceBundle, origin: &Origin) -> Result<(), String> {
-    // An apply that died part way leaves its stage behind.
     let _ = std::fs::remove_dir_all(staged);
 
     match origin {
@@ -915,8 +785,6 @@ fn stage_in(staged: &Path, bundle: &WorkspaceBundle, origin: &Origin) -> Result<
     }
 }
 
-/// A shipped workspace's file, held to its table entry the way an archive's
-/// is, so a JSON edited out of step with its folder fails the apply.
 fn shipped_asset(stem: &str, asset: &Asset) -> Result<Cow<'static, [u8]>, String> {
     if !asset_store::flat_name(&asset.file) {
         return Err(format!("{} isn't a plain file name", asset.file));
@@ -931,12 +799,6 @@ fn shipped_asset(stem: &str, asset: &Asset) -> Result<Cow<'static, [u8]>, String
     Ok(bytes)
 }
 
-/// A saved workspace's archive copied out byte for byte, a shipped one packed
-/// from the files it embeds. Returns the size written.
-///
-/// With `pictures`, the card's previews are replaced by them and the file
-/// is packed fresh, the way an import packs one, with every other file
-/// checked against its table on the way.
 pub(crate) fn export_to(
     name: &str,
     origin: &Origin,
@@ -1004,21 +866,14 @@ pub(crate) fn export_to(
     std::fs::metadata(to).map(|meta| meta.len()).map_err(fail)
 }
 
-/// Persist the bundle in one write and push each appearance knob live. The
-/// layout swap and mini-player roles are the caller's, since they need the
-/// workspace whose dock they change. The files go first, through
-/// [`swap_in_files`].
 pub fn apply_look(bundle: &WorkspaceBundle, cx: &mut App) {
-    // Persisted up front; the live statics below only repaint.
     let persist = bundle.clone();
     Settings::update(move |s| persist.apply_to(s));
     show_look(bundle, cx);
 }
 
-/// The live half of [`apply_look`], for a bundle already on disk.
 fn show_look(bundle: &WorkspaceBundle, cx: &mut App) {
-    // Before the app font is set: gpui remembers a family it couldn't find
-    // for the rest of the session.
+    // Before the app font is set: gpui remembers a family it couldn't find for the session.
     crate::workspace_fonts::register(cx);
 
     palette::set_palettes(
@@ -1052,7 +907,6 @@ fn show_look(bundle: &WorkspaceBundle, cx: &mut App) {
     crate::workspace::apply_resize_border(cx);
 }
 
-/// The file the list matched, so a hand-dropped file keeps its filename.
 fn file_of_in(dir: &Path, name: &str) -> PathBuf {
     saved_in(dir)
         .into_iter()
@@ -1061,12 +915,10 @@ fn file_of_in(dir: &Path, name: &str) -> PathBuf {
         .unwrap_or_else(|| dir.join(file_name(name)))
 }
 
-/// The user's own first, so a saved bundle shadows a shipped one.
 pub fn resolve(name: &str) -> Option<WorkspaceBundle> {
     resolve_with_origin(name).map(|(bundle, _)| bundle)
 }
 
-/// [`resolve`], with where the workspace's files are.
 pub fn resolve_with_origin(name: &str) -> Option<(WorkspaceBundle, Origin)> {
     resolve_in(&settings::workspaces_dir(), name)
 }
@@ -1090,16 +942,10 @@ pub(crate) fn unique_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
         .unwrap_or_else(|| base.to_string())
 }
 
-/// Read a `.roxw` or a version 1 `.json`, dedupe its name, store it. The
-/// error is the reason a file was refused, fit for a toast or a socket
-/// answer.
 pub fn import_file(path: &Path) -> Result<WorkspaceBundle, String> {
     import_file_in(&settings::workspaces_dir(), path)
 }
 
-/// Deduped against the current workspaces, so an import never shadows one.
-/// The stored copy is always a fresh archive, so whatever an imported one
-/// held past its manifest and table stays behind.
 pub(crate) fn import_file_in(dir: &Path, path: &Path) -> Result<WorkspaceBundle, String> {
     let ext = path
         .extension()
@@ -1133,8 +979,7 @@ pub(crate) fn import_file_in(dir: &Path, path: &Path) -> Result<WorkspaceBundle,
             .filter(|stem| !stem.is_empty())
             .unwrap_or_else(|| "imported".to_string());
     }
-    // A name whose file is taken would overwrite another workspace's
-    // archive, so the file counts as well as the listed names.
+
     let taken: Vec<String> = shipped()
         .into_iter()
         .chain(saved_in(dir))
@@ -1149,12 +994,6 @@ pub(crate) fn import_file_in(dir: &Path, path: &Path) -> Result<WorkspaceBundle,
     Ok(bundle)
 }
 
-/// A catalog update's Replace: the downloaded `.roxw` at `path` packed fresh
-/// over `into`, the saved file an earlier install stored, which keeps its
-/// file name and the name the list shows. The download is read under the
-/// archive rules and every file it names is checked against its hash before
-/// the write, and the write lands by rename, so a failure leaves `into` as
-/// it was. The caller checks `into` is a saved workspace.
 pub(crate) fn replace_file(path: &Path, into: &Path) -> Result<WorkspaceBundle, String> {
     let mut bundle = roxw::read_bundle(path)?;
     bundle.name = kept_name(into)?;
@@ -1168,9 +1007,6 @@ pub(crate) fn replace_file(path: &Path, into: &Path) -> Result<WorkspaceBundle, 
     Ok(bundle)
 }
 
-/// The name a replaced file goes on under: the one inside it while that
-/// still resolves to this file, so a look applied under it stays linked,
-/// else the file's stem, which is what the list keys on.
 fn kept_name(into: &Path) -> Result<String, String> {
     let stem = stem_of(into).ok_or_else(|| format!("{} has no name", into.display()))?;
     let file = into
@@ -1185,22 +1021,14 @@ fn kept_name(into: &Path) -> Result<String, String> {
     Ok(inside.unwrap_or(stem))
 }
 
-/// The look the last apply replaced, kept one apply back for Restore Previous
-/// Look. In the data dir, outside the workspaces folder, so it never lists
-/// as a saved workspace.
 const PREVIOUS_FILE: &str = "previous-look.roxw";
 
-/// Past this many bytes of files a look being replaced gets no copy, since
-/// the copy is packed while the apply waits. The copy before it goes too, so
-/// a restore never brings back an older look than the one just replaced.
 const PREVIOUS_MAX: u64 = 64 * 1024 * 1024;
 
 fn previous_path() -> PathBuf {
     settings::data_dir().join(PREVIOUS_FILE)
 }
 
-/// The kept look's name, read off the file once and then kept in step by
-/// [`keep_previous`] and [`take_previous`]. The outer None is "not read yet".
 static PREVIOUS: std::sync::RwLock<Option<Option<String>>> = std::sync::RwLock::new(None);
 
 fn note_previous(name: Option<String>) {
@@ -1209,8 +1037,6 @@ fn note_previous(name: Option<String>) {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(name);
 }
 
-/// The name of the look Restore Previous Look brings back, if one is kept.
-/// Read per frame by the Workspace page, so it reads the disk only once.
 pub fn previous_name() -> Option<String> {
     if let Some(known) = PREVIOUS
         .read()
@@ -1227,9 +1053,6 @@ pub fn previous_name() -> Option<String> {
     name
 }
 
-/// A copy of the live look as it stands, packed with its files from the
-/// live asset folder, before an apply replaces it. The window persists its
-/// dock first, so the copy holds the arrangement on screen.
 pub(crate) fn keep_previous(s: &Settings) {
     let kept = keep_previous_in(&previous_path(), s, &asset_store::dir());
     note_previous(kept);
@@ -1237,8 +1060,7 @@ pub(crate) fn keep_previous(s: &Settings) {
 
 fn keep_previous_in(path: &Path, s: &Settings, assets_from: &Path) -> Option<String> {
     let mut bundle = WorkspaceBundle::from_settings(s.look.bundle.name.clone(), s);
-    // The card as it was, not stamped as a fresh save. Its previews were
-    // in the archive it came from, which this copy doesn't read.
+
     bundle.meta = s.look.bundle.meta.clone();
     bundle.meta.previews.clear();
 
@@ -1266,9 +1088,6 @@ fn keep_previous_in(path: &Path, s: &Settings, assets_from: &Path) -> Option<Str
     }
 }
 
-/// The kept look, moved aside so the apply that restores it can keep the
-/// look it replaces in its place. The caller applies from the returned
-/// archive and deletes it after.
 pub(crate) fn take_previous() -> Option<(WorkspaceBundle, PathBuf)> {
     let taken = take_previous_in(&previous_path());
     note_previous(None);
@@ -1289,12 +1108,8 @@ fn take_previous_in(path: &Path) -> Option<(WorkspaceBundle, PathBuf)> {
     }
 }
 
-/// Where the folder migration puts the JSON files it converted.
 const V1_BACKUP: &str = "v1-backup";
 
-/// Version 1's saved workspaces, `workspaces/*.json`, into archives. Each
-/// JSON moves to `workspaces/v1-backup/` once its archive is written, so a
-/// second run finds nothing to convert.
 pub(crate) fn migrate_v1_files() {
     migrate_v1_files_in(&settings::workspaces_dir());
 }
@@ -1312,8 +1127,7 @@ fn migrate_v1_files_in(dir: &Path) {
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
         })
         .collect();
-    // Sorted, so which side of a collision keeps the name doesn't hang on
-    // the order the folder lists in.
+
     found.sort();
 
     for json in found {
@@ -1334,13 +1148,11 @@ fn migrate_v1_file(dir: &Path, json: &Path) -> Result<String, String> {
     let target = dir.join(format!("{stem}.{}", roxw::EXT));
     let target = match read_file(&target) {
         None if !target.exists() => target,
-        // A replay: the archive was written and the move never happened.
         Some(existing) if same_bundle(&existing, &bundle) => {
             back_up(dir, json)?;
             return Ok(existing.name);
         }
-        // A different workspace holds the archive this one's file maps to,
-        // so this one takes a file and name of its own.
+
         _ => {
             let taken: Vec<String> = saved_in(dir).into_iter().map(|entry| entry.name).collect();
             let renamed = unique_name(&stem, |candidate| {
@@ -1365,13 +1177,10 @@ fn migrate_v1_file(dir: &Path, json: &Path) -> Result<String, String> {
     Ok(bundle.name)
 }
 
-/// Compared as written, since a converted bundle and the archive it became
-/// read back through the same upgrade.
 fn same_bundle(a: &WorkspaceBundle, b: &WorkspaceBundle) -> bool {
     serde_json::to_value(a).ok() == serde_json::to_value(b).ok()
 }
 
-/// Moved, never deleted. A name already backed up gets a numbered one.
 fn back_up(dir: &Path, json: &Path) -> Result<(), String> {
     let backup = dir.join(V1_BACKUP);
     std::fs::create_dir_all(&backup).map_err(|e| format!("{}: {e}", backup.display()))?;
@@ -1387,8 +1196,6 @@ fn back_up(dir: &Path, json: &Path) -> Result<(), String> {
 
 const WATCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// Re-apply the active workspace when its file changes on disk (ADR 22).
-/// A file [`store`] wrote is skipped, so a UI save never reloads itself.
 pub(crate) fn watch(cx: &mut App) {
     use notify_debouncer_full::notify::{EventKind, RecursiveMode};
     use notify_debouncer_full::{DebounceEventResult, new_debouncer};
@@ -1401,8 +1208,6 @@ pub(crate) fn watch(cx: &mut App) {
     let (tx, events) = async_channel::unbounded::<Vec<PathBuf>>();
     let mut debouncer =
         match new_debouncer(WATCH_DEBOUNCE, None, move |result: DebounceEventResult| {
-            // On the debouncer's thread. Only writes matter: deleting the active file
-            // leaves the live look standing.
             let Ok(batch) = result else { return };
             let paths: Vec<PathBuf> = batch
                 .iter()
@@ -1436,7 +1241,6 @@ pub(crate) fn watch(cx: &mut App) {
     .detach();
 }
 
-/// A file that no longer reads leaves the current look standing.
 fn reload_if_active(paths: &[PathBuf], cx: &mut App) {
     let active = Settings::load().look.bundle.name;
     if active.trim().is_empty() {
@@ -1461,12 +1265,9 @@ fn reload_if_active(paths: &[PathBuf], cx: &mut App) {
     }
 }
 
-/// What the live look watch makes of `workspace.json`'s text.
 enum LiveChange {
-    /// rox wrote it.
     Own(Box<LookState>),
     Edited(Box<LookState>),
-    /// Half-saved, or not a look at all. The live look stays.
     Unreadable(String),
 }
 
@@ -1490,8 +1291,6 @@ fn read_live(text: &str, own: impl Fn(&str) -> bool) -> LiveChange {
     LiveChange::Edited(Box::new(look))
 }
 
-/// Each table entry whose file isn't in `dir` with the bytes it names. The
-/// look still applies around them, the way a missing image degrades.
 fn asset_problems(dir: &Path, table: &[Asset]) -> Vec<String> {
     table
         .iter()
@@ -1509,16 +1308,11 @@ fn asset_problems(dir: &Path, table: &[Asset]) -> Vec<String> {
         .collect()
 }
 
-/// The last dock dump the watch saw in the file. A hand edit rebuilds the
-/// dock only when this moved, since the dump rox writes back after a
-/// rebuild never reads identical to the one typed in.
 struct LiveSeen {
     layout: Option<serde_json::Value>,
 }
 
-/// Re-apply the live look when `workspace.json` changes from outside rox
-/// (ADR 22). Its folder is watched, since an editor that saves by rename
-/// replaces the file a direct watch would hold.
+/// Its folder is watched: an editor that saves by rename replaces the file a direct watch holds.
 pub(crate) fn watch_live(cx: &mut App) {
     use notify_debouncer_full::notify::{EventKind, RecursiveMode};
     use notify_debouncer_full::{DebounceEventResult, new_debouncer};
@@ -1568,7 +1362,6 @@ pub(crate) fn watch_live(cx: &mut App) {
 }
 
 fn reload_live(file: &Path, seen: &mut LiveSeen, cx: &mut App) {
-    // Gone is the same as unreadable: the live look stays standing.
     let Ok(text) = std::fs::read_to_string(file) else {
         return;
     };
@@ -1590,9 +1383,6 @@ fn reload_live(file: &Path, seen: &mut LiveSeen, cx: &mut App) {
     log::info!("look: {} changed on disk, re-applying", file.display());
     settings::live_look::forget_own_writes();
 
-    // Through the load, which clamps what a hand edit can push out of range.
-    // Everything here is already on disk, so nothing below writes the look
-    // back unless a window rebuilds its dock.
     let look = Settings::load().look;
     let dock_moved = edited.layout != seen.layout;
     seen.layout = edited.layout;
@@ -1628,8 +1418,6 @@ mod tests {
         dir
     }
 
-    /// The filter drops an unparseable bundle silently, so a typo would just
-    /// vanish from the list.
     #[test]
     fn every_shipped_asset_parses() {
         let files = rox_design::assets::shipped_workspaces();
@@ -1644,9 +1432,6 @@ mod tests {
         );
     }
 
-    /// A panel's `info` is opaque to the bundle parse, so a bad piece name would
-    /// ship as a panel quietly stuck in its stock arrangement. Track info is the
-    /// one the bundles write by hand.
     #[test]
     fn every_shipped_track_info_config_reads() {
         fn walk(node: &serde_json::Value, stem: &str) {
@@ -1673,10 +1458,6 @@ mod tests {
         }
     }
 
-    /// Old layouts load through the legacy fold, but a shipped bundle should
-    /// already be in the current shape: no retired mini toggle panel, and
-    /// every window controls panel holding its own item list. Walks every
-    /// node, docks and composite children included.
     #[test]
     fn every_shipped_window_controls_is_current() {
         fn walk(node: &serde_json::Value, stem: &str) {
@@ -1705,9 +1486,6 @@ mod tests {
         }
     }
 
-    /// The splitter and assets only run at registration, so without this a
-    /// mistyped `// @pass` or a mangled plate ships as a blank panel. The WGSL
-    /// itself is naga's gate.
     #[test]
     fn every_shipped_shader_splits_and_finds_its_images() {
         for (stem, bytes) in assets::shipped_workspaces() {
@@ -1726,7 +1504,6 @@ mod tests {
                     "{where_}: a program needs at least one pass"
                 );
                 for asset in &spec.assets {
-                    // The cover binding has no bytes; the player supplies it.
                     if asset.is_cover() {
                         continue;
                     }
@@ -1761,8 +1538,7 @@ mod tests {
                     );
                 }
             }
-            // A shipped screen shader has to be an overlay, or it covers the app the
-            // moment someone applies a look they didn't pick the shader for.
+
             let Some(post) = &bundle.post_shader else {
                 continue;
             };
@@ -1817,8 +1593,6 @@ mod tests {
         }
     }
 
-    /// A file out of step with its table entry fails the apply, so a look
-    /// regenerated without its JSON would ship broken.
     #[test]
     fn every_shipped_asset_matches_its_table() {
         for (stem, bytes) in assets::shipped_workspaces() {
@@ -1844,10 +1618,6 @@ mod tests {
         }
     }
 
-    /// A cut-down canvas look holding stacks, cases, grids, a render
-    /// target, a shader item, buttons with hover and pressed looks, routes
-    /// and a beat in the pool. No shipped look has a canvas, so the canvas
-    /// tests below read this.
     fn staged() -> (WorkspaceBundle, serde_json::Value) {
         let bundle: WorkspaceBundle =
             serde_json::from_str(include_str!("../tests/fixtures/staged-canvas.json")).unwrap();
@@ -1855,7 +1625,6 @@ mod tests {
         (bundle, canvas)
     }
 
-    /// The one panel the window's dock holds, which has to be a canvas.
     fn staged_canvas(bundle: &WorkspaceBundle) -> serde_json::Value {
         assert_eq!(bundle.layouts.len(), 1);
         let center = &bundle.layouts[0].dump["center"];
@@ -1872,7 +1641,6 @@ mod tests {
         let (_, canvas) = staged();
         let state: rox_canvas::CanvasState = serde_json::from_value(canvas.clone()).unwrap();
 
-        // The item lists read leniently, so a typo would drop an item quietly.
         fn count(items: &serde_json::Value) -> usize {
             items.as_array().map_or(0, |items| {
                 items
@@ -1909,7 +1677,6 @@ mod tests {
             serde_json::from_value(canvas["routes"].clone()).unwrap();
         assert!(!routes.is_empty());
         for route in &routes {
-            // A time route reads the canvas's clock, not the pool.
             assert!(
                 route.time.is_some() || pooled.contains(&route.signal),
                 "{} reads nothing",
@@ -1918,8 +1685,6 @@ mod tests {
         }
     }
 
-    /// A route aimed at an id the canvas doesn't hold, and a button with no
-    /// look, both fail silently in the app.
     #[test]
     fn a_canvas_routes_reach_its_items_and_every_button_lights_up() {
         let (_, canvas) = staged();
@@ -1949,10 +1714,6 @@ mod tests {
         assert!(buttons > 0);
     }
 
-    /// A picture swapped under the pointer has to be swapped in every case
-    /// that gives the item another picture, or a green gel lights aqua. It
-    /// takes the pointer only where it's drawn, so a button's corners stay
-    /// dead.
     fn swaps_in_every_case(item: &rox_canvas::CanvasItem) {
         let swaps = |look: &Option<rox_canvas::Look>| {
             look.as_ref().is_some_and(|look| !look.asset.is_empty())
@@ -1994,8 +1755,6 @@ mod tests {
         );
         assert!(bundle.requires.is_empty());
 
-        // Its render target is a place for one, naming no renderer, so the
-        // apply card has nothing to ask for.
         let mut renderers = BTreeSet::new();
         crate::canvas::target::named_renderers(&bundle.layouts[0].dump, &mut renderers);
         assert!(renderers.is_empty(), "{renderers:?}");
@@ -2005,7 +1764,7 @@ mod tests {
     #[test]
     fn a_look_whose_backdrop_names_a_renderer_lists_it_on_the_apply_card() {
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
-        // Hand-written, so its own `requires` doesn't name the renderer.
+
         let bundle: WorkspaceBundle = serde_json::from_value(serde_json::json!({
             "version": WORKSPACE_VERSION,
             "name": "Ember Night",
@@ -2018,7 +1777,6 @@ mod tests {
         assert_eq!(requires, ["ember"]);
         assert!(renderers.contains("ember"));
 
-        // Switched off in the look, it asks for nothing.
         let mut off = bundle.clone();
         if let Some(config) = off.backdrop_renderer.as_mut() {
             config.enabled = false;
@@ -2044,9 +1802,6 @@ mod tests {
         }
     }
 
-    /// Items following the theme leave their ease to the look's, so a switch
-    /// fades the glass and the scenery with the panels. One with its own ease
-    /// fades out of step and nothing else says so.
     #[test]
     fn a_canvas_fades_with_the_theme_as_one() {
         let (bundle, canvas) = staged();
@@ -2069,9 +1824,6 @@ mod tests {
         assert!(themed > 0);
     }
 
-    /// A pane's box is its glass, so the panels inside line up with the
-    /// glass: the picture reaches past the box by its shadow on every side.
-    /// A picture sized to its box draws the glass a shadow inside it.
     #[test]
     fn a_canvas_pane_reaches_past_its_box_by_its_shadow() {
         let (_, canvas) = staged();
@@ -2106,9 +1858,6 @@ mod tests {
         assert!(panes >= 4, "{panes} panes");
     }
 
-    /// Window sizes: wide ones, tall ones, and two either side of square,
-    /// each with the shapes it can show. The two near square sit inside the
-    /// shape's band, so they show whichever shape the window came from.
     const WINDOWS: &[([f32; 2], &[&str])] = &[
         ([1100., 700.], &["wide"]),
         ([1440., 900.], &["wide"]),
@@ -2122,10 +1871,6 @@ mod tests {
         ([800., 1300.], &["tall"]),
     ];
 
-    /// The canvas laid out as the app lays it out: each item placed by its case
-    /// for `shape`, with every track field empty when `idle`, through the
-    /// stacks. Each item's flat box on screen by id, and each stack that runs
-    /// past its group or a child wider across than the group.
     struct Laid {
         boxes: HashMap<String, [f32; 4]>,
         overruns: Vec<String>,
@@ -2156,7 +1901,6 @@ mod tests {
             overruns: Vec::new(),
         };
 
-        // Each child as its case places it, and how much room it takes.
         let placed = |items: &[rox_canvas::CanvasItem]| -> Vec<rox_canvas::CanvasItem> {
             items
                 .iter()
@@ -2207,8 +1951,7 @@ mod tests {
                     let (cells, run) = rox_canvas::stack::cells(how, group.size, &entries);
                     let room = how.inner(group.size);
                     let (along, across) = (how.axis.along(), how.axis.across());
-                    // The seek bar and the buttons reach 8 units past the
-                    // column on each side on purpose.
+
                     let past = cells.iter().zip(&entries).any(|(cell, entry)| {
                         entry.presence > 0.
                             && (cell.size[across] > room[across] + 16.5 || cell.at[along] < -0.5)
@@ -2230,9 +1973,6 @@ mod tests {
         serde_json::from_value(canvas).unwrap()
     }
 
-    /// The card fits its glass in both arrangements at every window shape,
-    /// playing and with nothing loaded, and its cover stays square. A stack
-    /// that runs past its group says so only in the editor.
     #[test]
     fn a_stacked_card_fits_its_glass_in_both_arrangements() {
         let state = staged_state();
@@ -2287,8 +2027,6 @@ mod tests {
         }
     }
 
-    /// Two panels docked over each other take each other's clicks. Each grid
-    /// sits apart from every other in both arrangements.
     #[test]
     fn a_canvas_keeps_its_grids_apart() {
         let state = staged_state();
@@ -2318,8 +2056,6 @@ mod tests {
         }
     }
 
-    /// An item following the canvas's shape with no tall case of its own
-    /// stays where the wide look put it, and nothing else says so.
     #[test]
     fn a_canvas_moves_every_item_that_follows_the_shape() {
         let state = staged_state();
@@ -2401,7 +2137,6 @@ mod tests {
             assert!(prints.contains(&print), "{prints:?}");
         }
 
-        // Also proves the seeding never panics on what the build ships.
         trust_shipped_shaders();
     }
 
@@ -2524,7 +2259,6 @@ mod tests {
         assert_eq!(pending[0].source, source);
         assert!(wears_shaders(&bundle));
 
-        // Without Shaders parks the item's shader, and the canvas reads it back off.
         let bare = without_shaders(&bundle);
         let canvas = &bare.layouts[0].dump["children"][0]["info"]["panel"];
         let config: CanvasConfig = serde_json::from_value(canvas.clone()).expect("parses");
@@ -2538,8 +2272,6 @@ mod tests {
         settings::forget_approved(&shader::fingerprint(source));
     }
 
-    /// The with-or-without choice is about the look, not trust, so an agreed
-    /// look still says it wears shaders.
     #[test]
     fn an_agreed_look_still_says_it_wears_shaders() {
         let source = "// worn everywhere";
@@ -2647,7 +2379,6 @@ mod tests {
         assert!(wears_shaders(&bundle), "the original is left alone");
     }
 
-    /// Approval is over code, and a plate isn't code (ADR 23).
     #[test]
     fn assets_are_data_and_never_ask_for_approval() {
         let source = "// @asset plate: plate.png";
@@ -2748,7 +2479,6 @@ mod tests {
         assert!(ApplyCard::of(&bundle).screen_shader.is_none());
     }
 
-    /// An overwrite from an unsigned live look keeps the card already on disk.
     #[test]
     fn a_save_over_a_workspace_keeps_its_card() {
         let dir = scratch("card");
@@ -2841,8 +2571,7 @@ mod tests {
         let root = scratch("relink");
         let dir = root.join("Nightfall");
         std::fs::create_dir_all(&dir).unwrap();
-        // The hash is over the trimmed text, so an editor's trailing newline
-        // still matches.
+
         std::fs::write(dir.join("Grain.wgsl"), "// grain\n").unwrap();
         std::fs::write(dir.join("Bloom.wgsl"), "// something else").unwrap();
 
@@ -2886,7 +2615,6 @@ mod tests {
         assert_eq!(unique_name("Neon", |c| taken.contains(c)), "Neon (3)");
     }
 
-    /// A name must survive the trip through a filename and back.
     #[test]
     fn file_name_folds_what_a_filename_cant_hold() {
         assert_eq!(file_name("Nightfall"), "Nightfall.roxw");
@@ -2988,7 +2716,6 @@ mod tests {
         assert_eq!(deduped.name, "Nightfall (2)");
         assert!(empty.join("Nightfall (2).roxw").is_file());
 
-        // An archive imports the same way and lands as a fresh one.
         let again = import_file_in(&empty, &empty.join("Nightfall.roxw")).expect("archive reads");
         assert_eq!(again.name, "Nightfall (3)");
 
@@ -3009,19 +2736,16 @@ mod tests {
         std::fs::write(&json, serde_json::to_string(&future).unwrap()).unwrap();
         assert!(import_file_in(&dir, &json).is_err());
 
-        // Not an archive at all, under the archive's name.
         let archive = dir.join("Future.roxw");
         std::fs::write(&archive, serde_json::to_string(&future).unwrap()).unwrap();
         assert!(import_file_in(&dir, &archive).is_err());
 
-        // The list only reads filenames; resolving is where the refusal bites.
         assert_eq!(saved_in(&dir).len(), 1);
         assert!(resolve_in(&dir, "Future").is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A saved archive named `name`, carrying `version` as its author's.
     fn versioned(dir: &Path, file: &str, name: &str, version: &str) -> PathBuf {
         let mut bundle = named_bundle(name);
         bundle.meta.version = version.to_string();
@@ -3037,8 +2761,6 @@ mod tests {
         let incoming = scratch("replace-incoming");
         let stored = versioned(&saved, "Catalog Look.roxw", "Catalog Look", "1");
 
-        // The author renamed it in the new version: the file and the listed
-        // name stay the user's, and the contents are the new ones.
         let download = versioned(&incoming, "download-0.roxw", "Renamed Look", "2");
         let bundle = replace_file(&download, &stored).unwrap();
         assert_eq!(bundle.name, "Catalog Look");
@@ -3059,8 +2781,6 @@ mod tests {
         let saved = scratch("replace-stem");
         let incoming = scratch("replace-stem-incoming");
 
-        // Renamed by hand on disk, so the name inside would resolve to
-        // another file.
         let stored = versioned(&saved, "Mine.roxw", "Catalog Look", "1");
         let download = versioned(&incoming, "download-0.roxw", "Catalog Look", "2");
 
@@ -3081,7 +2801,6 @@ mod tests {
         let junk = incoming.join("download-0.roxw");
         std::fs::write(&junk, b"not a zip at all").unwrap();
 
-        // An archive of another kind: it reads as a zip and holds no manifest.
         let object = incoming.join("download-1.roxw");
         let lamp = rox_core::settings::roxo::ObjectBundle {
             name: "Lamp".to_string(),
@@ -3094,7 +2813,6 @@ mod tests {
             assert_eq!(std::fs::read(&stored).unwrap(), before);
         }
 
-        // Nothing it would have written is left beside the file.
         let left: Vec<_> = std::fs::read_dir(&saved).unwrap().flatten().collect();
         assert_eq!(left.len(), 1);
 
@@ -3121,7 +2839,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&incoming);
     }
 
-    /// What a 1.x export wrote, as far as the version reads.
     fn v1_bundle(name: &str) -> WorkspaceBundle {
         WorkspaceBundle {
             version: 1,
@@ -3168,7 +2885,6 @@ mod tests {
             b"a frame"
         );
 
-        // Applying it stages the same bytes.
         let staged = into.join("staged");
         stage_in(&staged, &stored, &origin).expect("stages");
         assert_eq!(std::fs::read(staged.join(&asset.file)).unwrap(), b"a frame");
@@ -3200,7 +2916,6 @@ mod tests {
             b"a frame"
         );
 
-        // A file nobody holds fails the save and leaves the archive alone.
         let mut orphan = back.clone();
         orphan.assets[0].sha256 = "00".repeat(32);
         assert!(!store_in(&dir, &orphan, Some(&live)));
@@ -3240,13 +2955,11 @@ mod tests {
             b"a frame"
         );
 
-        // A second run has nothing to do.
         let before = std::fs::read(dir.join("Lacework.roxw")).unwrap();
         migrate_v1_files_in(&dir);
         assert_eq!(std::fs::read(dir.join("Lacework.roxw")).unwrap(), before);
         assert_eq!(saved_in(&dir).len(), 2);
 
-        // A replay: the archive landed and the JSON never moved.
         std::fs::write(&json, &text).unwrap();
         migrate_v1_files_in(&dir);
         assert_eq!(saved_in(&dir).len(), 2);
@@ -3256,7 +2969,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The skip that makes a replay safe must not drop a different workspace.
     #[test]
     fn a_filename_collision_survives_the_migration() {
         let dir = scratch("migrate-v1-collide");
@@ -3301,7 +3013,6 @@ mod tests {
         import_file_in(&dir, &json).unwrap();
         let (bundle, origin) = resolve_in(&dir, "Lacework").unwrap();
 
-        // Stands in for the store's swap, which rox-core tests on its own.
         let live = dir.join("assets");
         std::fs::create_dir_all(&live).unwrap();
         std::fs::write(live.join("old.png"), b"the last look").unwrap();
@@ -3322,8 +3033,6 @@ mod tests {
             b"a frame"
         );
 
-        // A file that doesn't match its table fails before the swap, and
-        // leaves no stage behind.
         let mut broken = bundle.clone();
         broken.assets[0].sha256 = "00".repeat(32);
         let failed = swap_in_files_with(&staged, &broken, &origin, |_, _| {
@@ -3332,7 +3041,6 @@ mod tests {
         assert!(failed.is_err());
         assert!(!staged.exists());
 
-        // A shipped workspace stages from the files it embeds.
         let (critters, origin) = resolve_in(&dir, "Critters").expect("Critters ships");
         assert_eq!(origin, Origin::Shipped("Critters".into()));
         assert!(!critters.assets.is_empty());
@@ -3348,7 +3056,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A crash before the first save must not duplicate every workspace.
     #[test]
     fn migrate_skips_a_name_already_on_disk() {
         let dir = scratch("migrate");
@@ -3371,7 +3078,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The skip that makes a replay safe must not drop the second one.
     #[test]
     fn migrate_keeps_both_sides_of_a_filename_collision() {
         let dir = scratch("collide");
@@ -3451,8 +3157,6 @@ mod tests {
         );
         assert!(take_previous_in(&path).is_none());
 
-        // A file the table names and the folder lacks keeps nothing, and
-        // drops the copy before it.
         std::fs::write(&path, b"an older copy").unwrap();
         std::fs::remove_file(assets.join("plate.png")).unwrap();
         assert!(keep_previous_in(&path, &s, &assets).is_none());

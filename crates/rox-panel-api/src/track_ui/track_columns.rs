@@ -1,8 +1,3 @@
-//! The track columns and album grouping shared by the track-list panels
-//! (playlists, queue, history): the per-column cell render, the
-//! consecutive-run album grouping and its heading rows, and the Columns and
-//! Headings menus. Each panel keeps its own row type, data, and interactions.
-
 use std::path::PathBuf;
 
 use gpui::{
@@ -20,22 +15,14 @@ use rox_design::{palette, tokens};
 use rox_panel_kit::ui as settings_ui;
 use rox_services::thumbs::Thumb;
 
-/// Row and header-line height bounds, px at the stock font size. The stock
-/// row height carries the stock 1 rem text, and row and header text scale off
-/// their height's ratio to it. Render sites run these through
-/// [`palette::scaled_px`] so everything grows with the app font.
 pub const ROW_HEIGHT_MIN: f32 = 18.;
 pub const ROW_HEIGHT_MAX: f32 = 48.;
 pub const ROW_HEIGHT_STOCK: f32 = 30.;
 pub const HEAD_HEIGHT_MAX: f32 = 72.;
 
-/// Ceilings for the gap over and under a header block and the cover tile's
-/// inset inside it.
 pub const HEAD_GAP_MAX: f32 = 24.;
 pub const ART_MARGIN_MAX: f32 = 16.;
 
-/// Extra height grown into each row. The text keeps the size the row height
-/// sets.
 pub const ROW_SPACING_MAX: f32 = 32.;
 
 pub const HEAD_TEXT_MIN: f32 = 8.;
@@ -55,8 +42,6 @@ pub fn fold_head_text(v: f32) -> f32 {
     }
 }
 
-/// Clamped to the input's band, not the strip's own top, so a typed value
-/// survives a reload.
 pub fn fold_margin(v: f32, max: f32) -> f32 {
     if v.is_finite() {
         v.clamp(0., settings_ui::ceiling(0., max))
@@ -65,8 +50,6 @@ pub fn fold_margin(v: f32, max: f32) -> f32 {
     }
 }
 
-/// Clamped like [`fold_margin`]. Missing or nonsense falls to `default`,
-/// which lets a panel fold the row height into the header line's default.
 pub fn fold_row_height(v: Option<f32>, default: f32, max: f32) -> f32 {
     match v {
         Some(v) if v.is_finite() => {
@@ -76,11 +59,8 @@ pub fn fold_row_height(v: Option<f32>, default: f32, max: f32) -> f32 {
     }
 }
 
-/// A panel's registry fixes the render order.
 pub struct Column {
     pub key: &'static str,
-    /// Owned so a registry can be rebuilt per locale without each panel
-    /// leaking a copy.
     pub label: SharedString,
     pub default_on: bool,
 }
@@ -93,15 +73,11 @@ pub fn default_columns(columns: &[Column]) -> Vec<String> {
         .collect()
 }
 
-/// A panel draws its own columns (history's plays and when) and falls back
-/// to [`cell`] for the shared keys.
 pub struct Cell<'a> {
     pub pos: u32,
     pub title: &'a str,
     pub artist: &'a str,
     pub album: &'a str,
-    /// Sort names, drawn as a reading when the switch is on. Empty where the
-    /// projection holds no row.
     pub title_reading: &'a str,
     pub artist_reading: &'a str,
     pub album_reading: &'a str,
@@ -112,15 +88,10 @@ pub struct Cell<'a> {
     pub track_id: i64,
     pub favourite: bool,
     pub playing: bool,
-    /// 0 leaves the plays cell blank.
     pub plays: u32,
-    /// Resolved by the panel when the cover column shows.
     pub cover: Option<Thumb>,
 }
 
-/// Render one shared column, or None when the key is a panel's own.
-/// `row_height` is the row height at the stock font size, which only the
-/// cover reads. `compact_plays` swaps in the library's tick face for plays.
 pub fn cell(
     key: &str,
     c: &Cell,
@@ -140,8 +111,6 @@ pub fn cell(
     let numeric = |width: f32, value: String| numeric_cell(width, palette::text_muted(), value);
     Some(match key {
         "cover" => cover_cell(&c.cover, row_height),
-        // The compact face is the library's "1|" playlist tick. A never-played
-        // track reads as absence rather than a zero.
         "plays" if compact_plays => div()
             .flex_none()
             .w(palette::scaled_px(COMPACT_PLAYS_WIDTH))
@@ -172,7 +141,6 @@ pub fn cell(
             .child(crate::panel::named(c.title, c.title_reading, readings)),
         "artist" => text(c.artist, c.artist_reading, palette::text_secondary()),
         "album" => text(c.album, c.album_reading, palette::text_secondary()),
-        // Genres are interned without sort names, so there's never a reading.
         "genre" => text(c.genre, "", palette::text_muted()),
         "year" => numeric(
             YEAR_WIDTH,
@@ -182,8 +150,6 @@ pub fn cell(
                 c.year.to_string()
             },
         ),
-        // The scanner leaves zero when it can't read the tags, so zero is
-        // unknown, not 0:00.
         "duration" => numeric(
             DURATION_WIDTH,
             if c.duration_ms == 0 {
@@ -200,10 +166,7 @@ pub fn cell(
     })
 }
 
-/// A small rounded cover square, also drawn by the library table's cover
-/// column. `Cover` overruns the element on the art's long side and gpui paints
-/// that overrun rather than cropping it, so the box masks, not the image.
-/// `row_height` is at the stock font size; 6 px is the room above and below.
+/// gpui paints a `Cover` overrun rather than cropping it, so the box masks, not the image.
 pub fn cover_cell(cover: &Option<Thumb>, row_height: f32) -> Div {
     let side = palette::scaled_px(row_height - 6.);
     let content: AnyElement = match cover {
@@ -235,17 +198,13 @@ pub fn cover_cell(cover: &Option<Thumb>, row_height: f32) -> Div {
     div().flex_none().flex().items_center().child(content)
 }
 
-/// Readout widths, px at the stock font size, matching the library table's
-/// defaults. A content-sized cell would vary per row ("8m ago" against
-/// "21m ago") and drag every flexing column after it.
+/// Px at the stock font size, matching the library table's defaults.
 pub const PLAYS_WIDTH: f32 = 56.;
-/// The "12|" tick: room for three digits and the bar.
+
 pub const COMPACT_PLAYS_WIDTH: f32 = 32.;
 pub const YEAR_WIDTH: f32 = 56.;
 pub const DATE_WIDTH: f32 = 96.;
 
-/// A date column's text: the locale's medium date when the tag carries a
-/// day, the bare year when it stops short of one, nothing without a year.
 pub fn date_text(year: u16, month: u8, day: u8) -> String {
     match (year, month, day) {
         (0, _, _) => String::new(),
@@ -257,8 +216,6 @@ pub const DURATION_WIDTH: f32 = 64.;
 pub const LAST_PLAYED_WIDTH: f32 = 84.;
 pub const SOURCE_WIDTH: f32 = 140.;
 
-/// Right-aligned at a fixed width so the digits and the text columns before
-/// it line up. Overflow clips.
 pub fn numeric_cell(width: f32, color: gpui::Rgba, value: String) -> Div {
     div()
         .flex_none()
@@ -271,17 +228,13 @@ pub fn numeric_cell(width: f32, color: gpui::Rgba, value: String) -> Div {
         .child(SharedString::from(value))
 }
 
-/// How the source column names a source.
 #[derive(Clone)]
 pub struct SourceMark {
     pub label: SharedString,
-    /// A plugin's own icon, where it ships one.
     pub icon: Option<SharedString>,
 }
 
 impl SourceMark {
-    /// Takes the plugin registry's lock, so callers resolve once per source
-    /// and keep the mark rather than calling this per cell.
     pub fn resolve(source: &str) -> Self {
         Self {
             label: SharedString::from(rox_library::cue::source_label(source)),
@@ -290,8 +243,6 @@ impl SourceMark {
     }
 }
 
-/// The label first and the icon after it, so the labels line up and a
-/// long one truncates before the icon goes. The caller sets the width.
 pub fn source_cell(mark: Option<&SourceMark>) -> Div {
     let cell = div()
         .flex()
@@ -322,7 +273,6 @@ pub fn fmt_plays(plays: u32) -> String {
     }
 }
 
-/// None when the cover column is off or the track has no path.
 pub fn cover_thumb<P: 'static>(
     state: &AppState,
     path: Option<&std::path::Path>,
@@ -335,7 +285,6 @@ pub fn cover_thumb<P: 'static>(
 
 pub struct AlbumGroup {
     pub album: String,
-    /// Falls back to the first track's artist, like the library.
     pub artist: String,
     pub year: u16,
     pub genre: String,
@@ -343,7 +292,6 @@ pub struct AlbumGroup {
     pub tracks: u32,
     pub total_ms: u64,
     pub first_track_id: i64,
-    /// Cached on first paint: outer None not yet resolved, inner None no art.
     pub art: Option<Option<PathBuf>>,
 }
 
@@ -410,10 +358,6 @@ pub fn album_group(run: &[GroupTrack]) -> AlbumGroup {
     }
 }
 
-/// The stock heading look, for a panel without its own config. The library
-/// table builds its own [`HeadLook`].
-///
-/// [`HeadLook`]: group_head::HeadLook
 pub fn stock_head_look() -> group_head::HeadLook {
     group_head::HeadLook {
         tile_side: palette::scaled_px(ROW_HEIGHT_STOCK * 2.),
@@ -431,8 +375,6 @@ pub fn stock_head_look() -> group_head::HeadLook {
 fn head_of(g: &AlbumGroup) -> group_head::GroupHead {
     group_head::GroupHead {
         name: SharedString::from(g.artist.clone()),
-        // No readings: these runs group off store tags, which carry no sort
-        // names.
         name_reading: SharedString::default(),
         album: SharedString::from(g.album.clone()),
         album_reading: SharedString::default(),
@@ -446,7 +388,6 @@ fn head_of(g: &AlbumGroup) -> group_head::GroupHead {
     }
 }
 
-/// Resolves the run's first track to a path once and caches it on the group.
 fn tile<P: 'static>(
     group: &mut AlbumGroup,
     state: &AppState,
@@ -457,8 +398,6 @@ fn tile<P: 'static>(
     let path = match group.art.clone() {
         Some(path) => path,
         None => {
-            // No album tag is the unknown bucket: keep the placeholder rather
-            // than a loose track's art.
             let path = (!group.album.is_empty())
                 .then(|| {
                     state
@@ -477,8 +416,7 @@ fn tile<P: 'static>(
         Some(path) => state.thumbs.update(cx, |thumbs, cx| thumbs.get(&path, cx)),
         None => Thumb::Missing,
     };
-    // Each row paints the whole square; the meta row's copy starts one line
-    // higher so the two halves line up.
+
     let lift = if bottom { look.line_px } else { px(0.) };
     group_head::tile(
         thumb,
@@ -490,25 +428,15 @@ fn tile<P: 'static>(
     )
 }
 
-/// Where one heading line sits inside its list row. `uniform_list` lays every
-/// row out at one height, so a heading can't claim a taller row the way the
-/// library table can. The line is a strip inside the row instead: `row_px`
-/// is the laid-out row, `content_top` where the strip starts (negative on a
-/// second line climbing back to meet the first), and `look.line_px` its
-/// height.
 pub struct HeadSlot<'a> {
     pub pieces: &'a [HeadPiece],
     pub look: &'a group_head::HeadLook,
     pub row_px: Pixels,
     pub content_top: Pixels,
-    /// The list background instead of the raised tint, the library's flush
-    /// headers.
     pub flush: bool,
 }
 
 impl<'a> HeadSlot<'a> {
-    /// The line filling its whole row on the raised tint. Pairs with
-    /// [`stock_head_look`].
     pub fn stock(pieces: &'a [HeadPiece], look: &'a group_head::HeadLook) -> Self {
         HeadSlot {
             pieces,
@@ -520,8 +448,6 @@ impl<'a> HeadSlot<'a> {
     }
 
     fn strip(&self, content: Div) -> Div {
-        // Flush paints nothing: the body already painted the list color, and
-        // a second coat stops matching once surfaces go translucent.
         div()
             .absolute()
             .left_0()
@@ -533,9 +459,6 @@ impl<'a> HeadSlot<'a> {
     }
 }
 
-/// Expanded opens the two-row cover tile; Compact draws the packed line
-/// alone. A panel without knobs hands over [`stock_head_look`] and
-/// [`HeadSlot::stock`].
 pub fn album_name_row<P: 'static>(
     ix: usize,
     group: &mut AlbumGroup,
@@ -563,7 +486,6 @@ pub fn album_name_row<P: 'static>(
         )
 }
 
-/// The meta line over the tile's bottom half. Only Expanded pushes this row.
 pub fn album_meta_row<P: 'static>(
     ix: usize,
     group: &mut AlbumGroup,
@@ -645,7 +567,6 @@ pub fn checklist<P: ColumnHost>(columns: &[Column], panel: &P, cx: &mut Context<
     list
 }
 
-/// Follows the panel so a flip shows without the menu reopening.
 pub fn columns_submenu<P: ColumnHost>(
     columns: Vec<Column>,
     window: &mut Window,

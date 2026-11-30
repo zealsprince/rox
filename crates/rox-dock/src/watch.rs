@@ -1,14 +1,5 @@
-//! rox addition: what a cached split or tab group watches to know its
-//! chrome went stale.
-//!
-//! A stack's children render through `.cached()`, so a frame asked for by
-//! one panel replays every other group instead of rebuilding the whole dock.
-//! gpui only redraws a cached view when it or a descendant notifies, and the
-//! tab bar also reads state that lives above it: the dock area's lock and
-//! panel style, the parent splits' shape, the inactive tabs' titles. Each
-//! group subscribes to those and notifies itself when they move. Settings
-//! that live in statics (design mode, resize lock, the focus ring) repaint
-//! through `window.refresh()`, which redraws cached views too.
+//! What a cached split or tab group watches: gpui only redraws a cached view when it or a
+//! descendant notifies, and the tab bar reads state that lives above it.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -42,7 +33,6 @@ impl Watched for Arc<dyn PanelView> {
     }
 }
 
-/// One subscription per watched entity, kept in step with the current set.
 #[derive(Default)]
 pub(crate) struct Watch(HashMap<EntityId, Subscription>);
 

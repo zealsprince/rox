@@ -1,10 +1,3 @@
-//! The inspector's rows for a stacking group: the switch, then the axis,
-//! the gap, the padding, where the children sit across and along it,
-//! whether it runs from the far end, and which sides fit its items. A run
-//! longer than the group says by how much under the rows, since nothing
-//! shrinks to fit. And on a stacked child: the note that its x and y are
-//! offsets, then its growth, its margins and where it sits across.
-
 use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div};
 use rox_canvas::{
     CanvasItem, Stack, StackAlign, StackAxis, StackHug, StackJustify, Viewport, stack,
@@ -16,8 +9,6 @@ use super::number;
 use crate::canvas::edit;
 use crate::panels::canvas::CanvasPanel;
 
-/// A stack's run longer than its group by under this many units reads as
-/// fitting, so a rounding error says nothing.
 const OVERFLOW_SLACK: f32 = 0.5;
 
 pub(super) fn rows(
@@ -169,12 +160,10 @@ pub(super) fn rows(
     rows.into_any_element()
 }
 
-/// Under a stacked child's x and y: what they mean there.
 pub(super) fn offset_note() -> AnyElement {
     note(rox_i18n::t!("canvas-stack-offset-note"))
 }
 
-/// In place of the width or height a group's stack fits to its items.
 pub(super) fn hugged_row(axis: usize) -> AnyElement {
     let label = if axis == 0 {
         rox_i18n::t!("canvas-item-width")
@@ -185,13 +174,10 @@ pub(super) fn hugged_row(axis: usize) -> AnyElement {
     setting_row(label, Some(rox_i18n::t!("canvas-stack-hug-held")), div()).into_any_element()
 }
 
-/// Under a size that's a fraction of a parent fitting its items on that side.
 pub(super) fn hug_fraction_note() -> AnyElement {
     note(rox_i18n::t!("canvas-stack-hug-fraction"))
 }
 
-/// A stacked child's own rows: its weight in the room left over, its
-/// margins before and after along the axis, and where it sits across.
 pub(super) fn child_rows(
     panel: &CanvasPanel,
     item: &CanvasItem,
@@ -281,7 +267,6 @@ pub(super) fn child_rows(
         .into_any_element()
 }
 
-/// The four sides of a stack's padding: left, top, right, bottom.
 fn padding_fields(
     panel: &CanvasPanel,
     id: &str,
@@ -315,8 +300,6 @@ fn padding_fields(
     row.into_any_element()
 }
 
-/// How many units the run of `group`'s children passes the box inside its
-/// padding along the axis, as the editor lays them out, if it does.
 fn overflow(
     panel: &CanvasPanel,
     group: &CanvasItem,
@@ -340,7 +323,6 @@ fn overflow(
     (over > OVERFLOW_SLACK).then_some(over)
 }
 
-/// One field of the stack changed, as one undo step.
 fn edit_stack<V: Copy + 'static>(
     id: &str,
     viewport: Viewport,

@@ -1,14 +1,4 @@
-//! The waveform peak cache: one binary file per track, keyed on the source's
-//! path, size, and mtime so a changed file misses. Anything unreadable is a
-//! miss, never an error.
-//!
-//! Layout, little-endian: magic, size (u64), mtime (u64), path length (u32)
-//! and bytes, lane count (u32), then per lane a bin count (u32) and that
-//! many (min, max, rms) f32 triples. Lane 0 is the mono mix.
-//!
-//! A track with no file (a plugin's, a server's) is keyed on its source and
-//! track key instead, under its own magic and file name. A plugin key can
-//! read exactly like a path on disk, so the two kinds never share an entry.
+//! A plugin key can read exactly like a path on disk, so the two kinds never share an entry.
 
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -22,22 +12,16 @@ pub struct PeakBin {
     pub rms: f32,
 }
 
-/// The mono mix at 0, then left and right for a multi-channel source.
 pub type PeakLanes = Vec<Vec<PeakBin>>;
 
-/// Bump when the layout changes; old entries then read as misses.
 const MAGIC: &[u8; 8] = b"roxwave3";
 
-/// A remote entry: magic, identity length (u32) and bytes, then the lanes as
-/// above. The identity is `source\0key`.
 const REMOTE_MAGIC: &[u8; 8] = b"roxwavr1";
 
-/// Blocking; run off the UI thread.
 pub fn clear(dir: &Path) {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// The stored path disambiguates a hash collision.
 fn entry_path(dir: &Path, track: &Path) -> PathBuf {
     dir.join(format!(
         "{:016x}.peaks",
@@ -45,8 +29,6 @@ fn entry_path(dir: &Path, track: &Path) -> PathBuf {
     ))
 }
 
-/// Callers stamp the file with this before decoding and hand it to
-/// [`store`].
 pub fn identity(track: &Path) -> Option<(u64, u64)> {
     let meta = std::fs::metadata(track).ok()?;
     let mtime = meta
@@ -94,7 +76,7 @@ pub fn load(dir: &Path, track: &Path) -> Option<PeakLanes> {
 
 fn read_lanes(rest: &mut &[u8]) -> Option<PeakLanes> {
     let lane_count = take_u32(rest)? as usize;
-    // Clamp so a garbage lane count can't reserve the moon.
+
     let mut lanes = Vec::with_capacity(lane_count.min(8));
     for _ in 0..lane_count {
         let count = take_u32(rest)? as usize;
@@ -126,8 +108,8 @@ fn write_lanes(data: &mut Vec<u8>, lanes: &[Vec<PeakBin>]) {
     }
 }
 
-/// Writes nothing if the file changed since `stamped`, so a download
-/// finishing under the decode never caches half a waveform.
+/// Writes nothing if the file changed since `stamped`, so a download finishing under the decode
+/// never caches half a waveform.
 pub fn store(dir: &Path, track: &Path, stamped: Option<(u64, u64)>, lanes: &[Vec<PeakBin>]) {
     let Some((size, mtime)) = stamped.filter(|id| identity(track) == Some(*id)) else {
         return;
@@ -148,7 +130,6 @@ pub fn store(dir: &Path, track: &Path, stamped: Option<(u64, u64)>, lanes: &[Vec
     }
 }
 
-/// A NUL can't appear in a source id, so no two pairs share an identity.
 fn remote_identity(source: &str, key: &str) -> Vec<u8> {
     [source.as_bytes(), b"\0", key.as_bytes()].concat()
 }
@@ -157,7 +138,6 @@ fn remote_entry_path(dir: &Path, identity: &[u8]) -> PathBuf {
     dir.join(format!("r{:016x}.peaks", fnv1a(identity)))
 }
 
-/// The stored peaks of a track with no file, built while it played.
 pub fn load_remote(dir: &Path, source: &str, key: &str) -> Option<PeakLanes> {
     let identity = remote_identity(source, key);
     let data = std::fs::read(remote_entry_path(dir, &identity)).ok()?;
@@ -320,7 +300,7 @@ mod tests {
         std::fs::create_dir_all(&cache).unwrap();
         let a = scratch.0.join("a.flac");
         let b = scratch.0.join("b.flac");
-        // Same bytes, so only the stored-path check can reject b.
+
         std::fs::write(&a, "same-bytes").unwrap();
         std::fs::write(&b, "same-bytes").unwrap();
 

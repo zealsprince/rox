@@ -1,22 +1,5 @@
-//! Previews on screen: the screenshots a plugin, a renderer, a workspace, an
-//! object or a catalog entry carries of itself, as a thumbnail on a list
-//! row, a strip on a card, and a viewer window that shows them larger. The
-//! rules every picture is held to live in [`rox_package::preview`].
-//!
-//! A preview is the package's claim about itself and can show anything,
-//! a fake of rox's own consent card included. So a picture is only ever
-//! drawn at a fixed small size inside a frame of its own, under a label
-//! that names whose picture it is, and the one thing a click on it does is
-//! open the viewer. The viewer is a window of rox's: its header, its
-//! buttons and the count are rox's words around the package's picture,
-//! never over it. A renderer's previews are read by rox, never by the
-//! renderer.
-//!
-//! Every read and decode runs on the background executor. A picture that
-//! fails a rule is skipped with a line in the log, once, and its slot shows
-//! nothing. Thumbnails are kept in one cache across windows and evicted
-//! least recently used, and the viewer holds only the picture in front of
-//! it, so neither grows with use.
+//! A preview can show anything, a fake of rox's consent card included, so it's only drawn
+//! small in a frame of its own under a label naming whose it is.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -39,41 +22,25 @@ use rox_panel_api::panel;
 use rox_panel_kit::ui as settings_ui;
 use rox_plugins::{Loaded, Origin, package};
 
-/// The longer side a thumbnail is decoded to: twice the largest one drawn,
-/// for a HiDPI screen.
 const THUMB_SIDE: u32 = 320;
 
-/// Thumbnails kept decoded across every window. Each is at most 400 KB.
 const THUMB_CACHE: usize = 48;
 
-/// Reads and decodes at once, so a page of rows doesn't start dozens.
 const JOBS: usize = 3;
 
-/// Row thumbnail and strip thumbnail sizes. Small on purpose: nothing a
-/// package draws can grow past these on rox's own surfaces.
 const ROW_W: f32 = 56.;
 const ROW_H: f32 = 35.;
 const STRIP_W: f32 = 112.;
 const STRIP_H: f32 = 70.;
 
-/// Where a set's pictures are read from.
 #[derive(Clone, Debug)]
 enum Source {
-    /// A plugin's folder or the unpacked copy rox runs it from.
     Folder(PathBuf),
-    /// A package that never unpacked, a saved workspace or an installed
-    /// object, read under that format's limits.
     Archive(PathBuf, Limits),
-    /// A shipped look's own pictures, compiled in. Each entry's `file` is
-    /// its asset path.
     Shipped,
-    /// The catalog's origin, through its capped and cached fetch. Only ever
-    /// built from the Catalog window.
     Catalog,
 }
 
-/// One package's pictures and where they come from. Cheap to clone, since
-/// every thumbnail and card holds one.
 #[derive(Clone, Debug)]
 pub(crate) struct Set(Arc<SetData>);
 
@@ -87,11 +54,9 @@ impl std::ops::Deref for Set {
 
 #[derive(Debug)]
 pub(crate) struct SetData {
-    /// The package's name, cleaned, for the labels around its pictures.
     name: SharedString,
     source: Source,
     list: Vec<Preview>,
-    /// Changes whenever the package does, so a changed picture is read anew.
     key: SharedString,
 }
 
@@ -107,8 +72,6 @@ impl Set {
         })
     }
 
-    /// A plugin's or a renderer's, from the folder the scan read. Keyed on
-    /// its hash, which covers every picture.
     pub(crate) fn of_plugin(folder: &Loaded) -> Option<Set> {
         let manifest = folder.manifest.as_ref()?;
         let list = usable(&manifest.name, &manifest.meta.previews);
@@ -128,7 +91,6 @@ impl Set {
         )
     }
 
-    /// A saved workspace's own pictures, or a shipped one's light and dark.
     pub(crate) fn of_workspace(name: &str) -> Option<Set> {
         match crate::workspaces::resolve_with_origin(name)? {
             (bundle, crate::workspaces::Origin::Saved(archive)) => {
@@ -164,7 +126,6 @@ impl Set {
         }
     }
 
-    /// An installed object's pictures.
     pub(crate) fn of_object(name: &str, archive: &Path, list: &[Preview]) -> Option<Set> {
         Set::new(
             name,
@@ -174,7 +135,6 @@ impl Set {
         )
     }
 
-    /// A catalog entry's, as its record lists them.
     pub(crate) fn of_catalog(name: &str, list: &[Preview]) -> Option<Set> {
         Set::new(
             name,
@@ -186,7 +146,6 @@ impl Set {
 }
 
 impl SetData {
-    /// The one to show where there's room for one, in the current theme.
     pub(crate) fn first(&self) -> usize {
         preview::pick(&self.list, current_theme()).unwrap_or(0)
     }
@@ -195,7 +154,6 @@ impl SetData {
         self.list.len()
     }
 
-    /// The picture's bytes, undecoded. Blocking.
     fn read(&self, index: usize) -> Result<Vec<u8>, String> {
         let picture = self
             .list
@@ -218,8 +176,6 @@ impl SetData {
     }
 }
 
-/// The entries a reader shows. Each reason one was left out is logged
-/// once a session, since a set is built on every draw of its row.
 fn usable(owner: &str, list: &[Preview]) -> Vec<Preview> {
     static LOGGED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
@@ -238,7 +194,6 @@ fn usable(owner: &str, list: &[Preview]) -> Vec<Preview> {
     kept
 }
 
-/// A file's length and modified time, so a replaced archive reads anew.
 fn stamp(path: &Path) -> String {
     let meta = std::fs::metadata(path).ok();
     let len = meta.as_ref().map(|meta| meta.len()).unwrap_or_default();
@@ -258,13 +213,10 @@ pub(crate) fn current_theme() -> Theme {
     }
 }
 
-/// Text from the package as a label shows it, one line.
 fn plain(text: &str, max: usize) -> String {
     rox_package::text::plain(text, max, false)
 }
 
-/// Decoded under the preview caps, shrunk to `fit`, in the BGRA gpui
-/// draws, the same swizzle the canvas's own decode does.
 pub(crate) fn render_image(bytes: &[u8], fit: Option<u32>) -> Result<Arc<RenderImage>, String> {
     let mut pixels = preview::decode(bytes, fit)?;
     for pixel in pixels.as_chunks_mut::<4>().0 {
@@ -292,8 +244,6 @@ struct Cache {
 
 impl Global for Cache {}
 
-/// The thumbnail for picture `index`, or None while it decodes or when it
-/// failed. Asking starts the decode.
 fn thumb(set: &Set, index: usize, cx: &mut App) -> Option<Arc<RenderImage>> {
     let cache = cx.default_global::<Cache>();
     cache.tick += 1;
@@ -358,7 +308,6 @@ fn landed(set: Set, index: usize, decoded: Result<Arc<RenderImage>, String>, cx:
     };
     cache.slots.insert((set.key.clone(), index), slot);
 
-    // Outside any window's draw, so every window's atlas lets go.
     let evicted = evict(cache);
     for image in evicted {
         cx.drop_image(image, None);
@@ -401,7 +350,6 @@ fn failed(set: &Set, index: usize, cx: &mut App) -> bool {
     )
 }
 
-/// The picture that suits the theme, or the next after it that didn't fail.
 fn shown_first(set: &Set, cx: &mut App) -> usize {
     let first = set.first();
 
@@ -411,8 +359,6 @@ fn shown_first(set: &Set, cx: &mut App) -> usize {
         .unwrap_or(first)
 }
 
-/// A picture in its frame at a fixed size, or the frame alone while it
-/// loads or when it failed.
 fn framed(set: &Set, index: usize, w: f32, h: f32, cx: &mut App) -> gpui::Div {
     let frame = div()
         .flex_none()
@@ -438,17 +384,11 @@ fn framed(set: &Set, index: usize, w: f32, h: f32, cx: &mut App) -> gpui::Div {
     }
 }
 
-/// A list row's thumbnail: the picture that suits the theme, which opens
-/// the viewer on a click. When the package carries more, a count follows it
-/// that opens the viewer on the next one. None for a package that carries
-/// none.
 pub(crate) fn row_thumb(set: Option<Set>, id: &str, cx: &mut App) -> Option<AnyElement> {
     let set = set?;
     let index = shown_first(&set, cx);
     let tip = rox_i18n::t!("previews-thumb-tip", name = set.name.to_string());
 
-    // The others that load, counted from the one on show, as the viewer's
-    // Next steps through them.
     let others: Vec<usize> = (1..set.len())
         .map(|step| (index + step) % set.len())
         .filter(|other| !failed(&set, *other, cx))
@@ -493,9 +433,6 @@ pub(crate) fn row_thumb(set: Option<Set>, id: &str, cx: &mut App) -> Option<AnyE
     )
 }
 
-/// How a strip `room` pixels wide shows `count` pictures: how many as
-/// thumbnails, and how many more the tile after them stands for. With the
-/// room not measured yet, all of them, clipped at the edge for a frame.
 fn strip_layout(count: usize, room: Option<f32>) -> (usize, usize) {
     let Some(room) = room else {
         return (count, 0);
@@ -509,18 +446,12 @@ fn strip_layout(count: usize, room: Option<f32>) -> (usize, usize) {
     }
 }
 
-/// The strip on a card: every picture small, in an area set apart under a
-/// label that names whose pictures they are. What doesn't fit the card's
-/// width ends in a tile that counts the rest and opens the viewer on the
-/// first of them, where Next reaches each. A click on a picture opens the
-/// viewer on that picture.
 #[derive(IntoElement)]
 pub(crate) struct Strip {
     set: Set,
 }
 
 impl Strip {
-    /// None for a package that carries no pictures.
     pub(crate) fn new(set: Option<Set>) -> Option<Strip> {
         set.map(|set| Strip { set })
     }
@@ -529,12 +460,11 @@ impl Strip {
 impl RenderOnce for Strip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let set = self.set;
-        // A picture that failed its rules leaves the strip; the log says why.
+
         let shown: Vec<usize> = (0..set.len())
             .filter(|index| !failed(&set, *index, cx))
             .collect();
 
-        // The row's width as the frame before laid it out.
         let room = window.use_keyed_state(
             SharedString::from(format!("preview-strip-room-{}", set.key)),
             cx,
@@ -584,8 +514,7 @@ impl RenderOnce for Strip {
             );
         }
 
-        // Measures the room once laid out. A change lands after the frame,
-        // since a notify made while the window draws is dropped.
+        // A notify made while the window draws is dropped, so the change lands after the frame.
         let probe = canvas(
             move |bounds, _, cx| {
                 let width = f32::from(bounds.size.width);
@@ -642,8 +571,6 @@ struct OpenViewer(gpui::WindowHandle<gpui_component::Root>);
 
 impl Global for OpenViewer {}
 
-/// The viewer on picture `index`, in a window of its own. One viewer at a
-/// time: a second open closes the first.
 pub(crate) fn open(set: Set, index: usize, cx: &mut App) {
     cx.defer(move |cx| open_now(set, index, cx));
 }
@@ -676,7 +603,6 @@ struct Viewer {
     set: Set,
     index: usize,
     shown: Shown,
-    /// Drops a decode that lands after the viewer moved on.
     generation: u64,
     focus: FocusHandle,
 }
@@ -686,8 +612,6 @@ impl Viewer {
         let focus = cx.focus_handle();
         window.focus(&focus);
 
-        // The OS close button skips Escape's path, so the picture is let go
-        // here too.
         let me = cx.entity().downgrade();
         window.on_window_should_close(cx, move |_, cx| {
             if let Some(me) = me.upgrade() {
@@ -931,7 +855,6 @@ impl gpui::Focusable for Viewer {
 
 // ── The packer's report ──
 
-/// The pack toast: where it went, and what the pictures came to.
 pub(crate) fn packed_line(path: &Path, previews: &[preview::Packed]) -> SharedString {
     let path = path.display().to_string();
     if previews.is_empty() {
@@ -949,38 +872,24 @@ pub(crate) fn packed_line(path: &Path, previews: &[preview::Packed]) -> SharedSt
 
 // ── Capture ──
 
-/// The longer side a captured screenshot is kept at. A 4K window still
-/// fits the preview caps whole, and this keeps a look's file small.
 const CAPTURE_SIDE: u32 = 1920;
 
-/// How long a capture waits for its frame before it gives up.
 const CAPTURE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// How long the other theme gets to paint before it's captured.
 const THEME_SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
 
-/// Pictures taken for a card, each with the entry that names it.
 pub(crate) type Pictures = Vec<(Preview, Vec<u8>)>;
 
-/// Whether this build can read a window back. Only the renderer rox uses on
-/// Linux and FreeBSD can, so elsewhere an export never offers it.
 pub(crate) fn can_capture() -> bool {
     cfg!(any(target_os = "linux", target_os = "freebsd"))
 }
 
-/// Screenshots of the front workspace window for a workspace's card: one in
-/// the theme showing now, and with `both` one in the other, put back after,
-/// each with design mode's chrome out of the picture.
-/// The other theme is shown without an ease and without touching the saved
-/// theme. Encoded as PNG, or JPEG where a PNG would be over the cap.
 pub(crate) fn capture_look(both: bool, cx: &mut App) -> gpui::Task<Result<Pictures, String>> {
     let Some((window, _)) = rox_panel_api::windows::front_workspace(cx) else {
         return gpui::Task::ready(Err("no workspace window is open".into()));
     };
 
     cx.spawn(async move |cx| {
-        // The look as its users see it: design mode's headers and outlines
-        // are hidden for the capture and put back after, whatever it answers.
         let design = rox_core::settings::design_mode();
         if design {
             cx.update(|cx| rox_core::settings::set_design_mode(false, cx))
@@ -1006,8 +915,6 @@ pub(crate) fn capture_look(both: bool, cx: &mut App) -> gpui::Task<Result<Pictur
     })
 }
 
-/// A frame in the theme showing, and with `both` one in the other, which
-/// is put back after either way.
 async fn grab_themes(
     window: gpui::AnyWindowHandle,
     both: bool,
@@ -1023,8 +930,7 @@ async fn grab_themes(
         };
         cx.update(|cx| palette::set_mode(mode_of(other), std::time::Duration::ZERO, cx))
             .map_err(|e| e.to_string())?;
-        // The palette cuts, and a canvas item that follows the theme still
-        // fades over the look's own ease.
+
         cx.background_executor()
             .timer(THEME_SETTLE + palette::theme_ease())
             .await;
@@ -1045,7 +951,6 @@ fn mode_of(theme: Theme) -> palette::Mode {
     }
 }
 
-/// The window's next frame, read back.
 async fn grab(
     window: gpui::AnyWindowHandle,
     cx: &mut gpui::AsyncApp,
@@ -1108,7 +1013,6 @@ fn encode(theme: Theme, frame: gpui::FrameCapture) -> Result<(Preview, Vec<u8>),
         }
     };
 
-    // Held to the rules any reader holds it to.
     preview::check(&file, &bytes)?;
 
     Ok((
@@ -1137,19 +1041,15 @@ mod tests {
 
     #[test]
     fn a_strip_counts_what_doesnt_fit_in_a_tile_after_the_rest() {
-        // 344 pixels hold three 112-pixel pictures with their gaps.
         assert_eq!(strip_layout(3, Some(344.)), (3, 0));
         assert_eq!(strip_layout(5, Some(344.)), (2, 3), "two, then +3");
         assert_eq!(strip_layout(6, Some(344.)), (2, 4));
 
-        // A wider card shows more before the tile, and all six at 700.
         assert_eq!(strip_layout(6, Some(600.)), (4, 2));
         assert_eq!(strip_layout(6, Some(700.)), (6, 0));
 
-        // The narrowest card still shows one picture beside the tile.
         assert_eq!(strip_layout(5, Some(200.)), (1, 4));
 
-        // Before the first layout it shows them all.
         assert_eq!(strip_layout(5, None), (5, 0));
     }
 }

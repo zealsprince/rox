@@ -1,8 +1,3 @@
-//! Tag value suggestions: a completion provider over the library's distinct
-//! values for one field. Accepting an item replaces the whole input (or a
-//! genre list's last segment) through its text edit, so multi-word values go
-//! in whole even from a mid-word match.
-
 use std::rc::Rc;
 
 use gpui::{App, Context, Entity, Task, Window};
@@ -15,12 +10,10 @@ use rox_library::projection::{Projection, QUERY_FIELDS, QueryField, SymTable};
 use rox_library::writer::Field;
 use rox_services::catalog::Library;
 
-/// Most suggestions the menu shows at once.
 const CAP: usize = 20;
 
-/// The label bytes whose case-fold matches `typed` as a prefix, for each
-/// item's filter_text. The menu's own fallback lands mid-char or past the end
-/// on short and non-ascii labels and trips gpui's char boundary assert.
+/// The menu's own fallback lands mid-char on short and non-ascii labels and trips gpui's char
+/// boundary assert.
 fn matched_prefix_len(label: &str, typed: &str) -> usize {
     if typed.is_empty() {
         return 0;
@@ -83,8 +76,6 @@ fn ranked_values<'a>(
     prefixed
 }
 
-/// Each item rewrites the whole value span, quoted when it has spaces so the
-/// tokenizer keeps it in one piece.
 fn value_items(values: Vec<&String>, typed: &str, span: lsp_types::Range) -> Vec<CompletionItem> {
     values
         .into_iter()
@@ -107,8 +98,6 @@ fn value_items(values: Vec<&String>, typed: &str, span: lsp_types::Range) -> Vec
         .collect()
 }
 
-/// The year column has no symbol table, so this ranks a plain year list.
-/// `years` comes newest first.
 fn ranked_years(years: &[u16], typed: &str) -> Vec<String> {
     let mut prefixed = Vec::new();
     let mut contained = Vec::new();
@@ -146,8 +135,8 @@ pub fn provider(
     }))
 }
 
-/// Holds the catalog, never the projection: a kept `Arc<Projection>` stops a
-/// sync patching the library in place, and an editor can stay open for hours.
+/// Holds the catalog, never the projection: a kept `Arc<Projection>` stops a sync patching the
+/// library in place.
 struct FieldSuggestions {
     library: Entity<Library>,
     field: Field,
@@ -159,7 +148,6 @@ impl FieldSuggestions {
             Field::Artist => &projection.artists,
             Field::AlbumArtist => &projection.album_artists,
             Field::Album => &projection.albums,
-            // Split terms: offer "Shoegaze", never a whole "Rock; Shoegaze" list.
             _ => projection.genre_terms(),
         }
     }
@@ -179,8 +167,7 @@ impl CompletionProvider for FieldSuggestions {
             return Task::ready(Ok(CompletionResponse::Array(Vec::new())));
         };
         let full = text.to_string();
-        // A genre input holds a "; " list, so complete only the segment after
-        // the last separator.
+
         let seg_start = if self.field == Field::Genre {
             full.rfind(';').map_or(0, |i| {
                 let seg = &full[i + 1..];
@@ -190,8 +177,7 @@ impl CompletionProvider for FieldSuggestions {
             0
         };
         let typed = full[seg_start..].to_lowercase();
-        // An emptied input closes the menu; an empty segment after a separator
-        // lists the values from the top.
+
         if typed.is_empty() && seg_start == 0 {
             return Task::ready(Ok(CompletionResponse::Array(Vec::new())));
         }
@@ -220,32 +206,24 @@ impl CompletionProvider for FieldSuggestions {
         _new_text: &str,
         _cx: &mut Context<InputState>,
     ) -> bool {
-        // Every keystroke requeries, deletions too, so an emptied field closes
-        // the menu. Programmatic fills take the silent path and never hit this.
         true
     }
 }
 
-/// Values for the `field:` term under the cursor, and the field prefixes for
-/// a bare word that starts one. Plain title searches get no menu.
 pub fn query_provider(library: &Entity<Library>, cx: &App) -> Option<Rc<dyn CompletionProvider>> {
     let years = library.read(cx).projection()?.distinct_years();
     Some(Rc::new(QuerySuggestions {
         library: library.clone(),
-        // Snapshot once per attach. Callers reattach on a library change.
         years,
     }))
 }
 
 struct QuerySuggestions {
-    /// Read per keystroke. Holding the projection would pin it and cost every
-    /// sync its incremental patch.
     library: Entity<Library>,
     years: Vec<u16>,
 }
 
-/// Tokens split on whitespace outside double quotes, same as the projection's
-/// parser.
+/// Tokens split on whitespace outside double quotes, same as the projection's parser.
 fn token_at(text: &str, offset: usize) -> Option<(usize, usize)> {
     let mut start = None;
     let mut in_quotes = false;
@@ -268,8 +246,6 @@ fn token_at(text: &str, offset: usize) -> Option<(usize, usize)> {
     (s <= offset).then_some((s, text.len()))
 }
 
-/// The field a token pins and where its value starts. A negating hyphen pins
-/// the same field, so `-artist:daf` completes like `artist:daf`.
 fn field_term(raw: &str) -> Option<(QueryField, usize)> {
     let colon = raw.find(':')?;
     let name = &raw[..colon];
@@ -282,11 +258,7 @@ fn field_term(raw: &str) -> Option<(QueryField, usize)> {
     Some((*field, colon + 1))
 }
 
-/// The `field:` pins a bare word completes to, plus the bare `-field` absence
-/// form when the word is negated. None under two chars, which keeps the menu
-/// off ordinary title typing.
 fn field_completions(typed: &str) -> Option<Vec<String>> {
-    // The floor counts after the hyphen, or "-a" would pop the menu early.
     let (hyphen, name) = match typed.strip_prefix('-') {
         Some(rest) => ("-", rest),
         None => ("", typed),
@@ -307,8 +279,6 @@ fn field_completions(typed: &str) -> Option<Vec<String>> {
     )
 }
 
-/// The `field:` pins a plugin search's criteria take that a bare word
-/// starts, under the same two-char floor as the library's.
 fn criteria_completions(typed: &str) -> Option<Vec<String>> {
     if typed.len() < 2 {
         return None;
@@ -322,7 +292,6 @@ fn criteria_completions(typed: &str) -> Option<Vec<String>> {
     )
 }
 
-/// Each item rewrites the typed word with its term, which the word prefixes.
 fn term_items(terms: Vec<String>, typed: &str, span: lsp_types::Range) -> Vec<CompletionItem> {
     terms
         .into_iter()
@@ -338,7 +307,6 @@ fn term_items(terms: Vec<String>, typed: &str, span: lsp_types::Range) -> Vec<Co
         .collect()
 }
 
-/// The handful of comparisons worth one click, not every legal form.
 fn numeric_hints(field: QueryField) -> &'static [&'static str] {
     match field {
         QueryField::Rating => &[">=4", ">=3", "5", "0"],
@@ -387,8 +355,6 @@ impl CompletionProvider for QuerySuggestions {
                 QueryField::Folder => &projection.folders,
                 QueryField::Codec => &projection.codecs,
                 QueryField::Comment => &projection.comments,
-                // By display name, since a server's stored string is a digest.
-                // Only browsable sources.
                 QueryField::Source => {
                     let names: Vec<String> = projection
                         .browse_sources()
@@ -402,7 +368,7 @@ impl CompletionProvider for QuerySuggestions {
                         span,
                     ))));
                 }
-                // No symbol table, and years never need quoting.
+
                 QueryField::Year => {
                     return Task::ready(Ok(CompletionResponse::Array(
                         ranked_years(&self.years, &typed)
@@ -421,8 +387,7 @@ impl CompletionProvider for QuerySuggestions {
                             .collect(),
                     )));
                 }
-                // No table either: offer the comparisons people write, so
-                // `rating:` opens with ">=4" rather than a dead menu.
+
                 QueryField::Rating | QueryField::Plays | QueryField::Added => {
                     return Task::ready(Ok(CompletionResponse::Array(
                         numeric_hints(field)
@@ -446,8 +411,6 @@ impl CompletionProvider for QuerySuggestions {
             };
             value_items(ranked(table, &typed), &typed, span)
         } else {
-            // A bare word offers the field terms. A colon here means an unknown
-            // field.
             let typed = strip(raw);
             if raw.contains(':') {
                 return none();
@@ -472,9 +435,6 @@ impl CompletionProvider for QuerySuggestions {
     }
 }
 
-/// The library search's field menu for a plugin search box: a bare word
-/// completes to the criteria fields (`plugin_criteria`). No values, since
-/// the service's catalog isn't held here.
 pub fn criteria_provider() -> Rc<dyn CompletionProvider> {
     Rc::new(CriteriaSuggestions)
 }
@@ -493,7 +453,6 @@ impl CompletionProvider for CriteriaSuggestions {
         let string = text.to_string();
         let items = token_at(&string, offset.min(string.len()))
             .map(|(start, end)| (start, end, &string[start..end]))
-            // A colon means the field is already typed, a quote a phrase.
             .filter(|(_, _, raw)| !raw.contains([':', '"']))
             .and_then(|(start, end, raw)| {
                 let typed = raw.to_lowercase();
@@ -523,12 +482,11 @@ impl CompletionProvider for CriteriaSuggestions {
 mod tests {
     use super::*;
 
-    /// The menu's own fallback panics gpui on labels shorter than the typed
-    /// token.
+    /// The menu's own fallback panics gpui on labels shorter than the typed token.
     #[test]
     fn matched_prefix_stays_inside_the_label() {
         assert_eq!(matched_prefix_len("Daft Punk", "daf"), 3);
-        // A label shorter than the typed token: nothing to highlight.
+
         assert_eq!(matched_prefix_len("Exept", "chiyoko"), 0);
         assert_eq!(matched_prefix_len("Daft Punk", "punk"), 0);
         assert_eq!(matched_prefix_len("Ólafur Arnalds", "ól"), 3);
@@ -544,7 +502,7 @@ mod tests {
             vec!["2021", "2019", "2010", "1999", "1990"]
         );
         assert_eq!(ranked_years(&years, "20"), vec!["2021", "2019", "2010"]);
-        // 2019 contains "19" but doesn't start with it.
+
         assert_eq!(ranked_years(&years, "19"), vec!["1999", "1990", "2019"]);
     }
 
@@ -559,7 +517,7 @@ mod tests {
         assert_eq!(token_at("artist:\"daft pu", 15), Some((0, 15)));
         assert_eq!(field_term("ac:dc"), None);
         assert_eq!(token_at("artist:x ", 9), None);
-        // The hyphen doesn't turn an unknown prefix into a field.
+
         assert_eq!(field_term("-artist:daf"), Some((QueryField::Artist, 8)));
         assert_eq!(field_term("-rating:>="), Some((QueryField::Rating, 8)));
         assert_eq!(field_term("-ac:dc"), None);
@@ -569,10 +527,10 @@ mod tests {
     fn words_complete_to_field_terms() {
         assert_eq!(field_completions("art").unwrap(), ["artist:"]);
         assert_eq!(field_completions("-art").unwrap(), ["-artist:", "-artist"]);
-        // Folder has no absent value, so the negation offers the pin alone.
+
         assert_eq!(field_completions("-fol").unwrap(), ["-folder:"]);
         assert_eq!(field_completions("al").unwrap(), ["albumartist:", "album:"]);
-        // Two chars before the menu pops, counted after the hyphen.
+
         assert!(field_completions("a").is_none());
         assert!(field_completions("-a").is_none());
         assert!(field_completions("-").is_none());
@@ -583,7 +541,7 @@ mod tests {
     fn plugin_words_complete_to_criteria_fields_only() {
         assert_eq!(criteria_completions("ar").unwrap(), ["artist:"]);
         assert_eq!(criteria_completions("al").unwrap(), ["album:"]);
-        // The library's other fields mean nothing to a plugin.
+
         assert!(criteria_completions("ge").unwrap().is_empty());
         assert!(criteria_completions("a").is_none());
     }

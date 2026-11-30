@@ -1,7 +1,3 @@
-//! The cover match window: searches the art providers for the cover
-//! editor's album and hands the picked image to the editor's front slot.
-//! The editor stays the one writer; nothing is written until it saves.
-
 use std::sync::Arc;
 
 use gpui::{
@@ -27,8 +23,6 @@ const TILE: f32 = 132.0;
 
 const SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(350);
 
-/// Keyed by the opening editor plus the query: apply fills that editor's
-/// front slot, so two editors on one album each need their own window.
 #[derive(Default)]
 struct OpenMatchers(Vec<((EntityId, String), WindowHandle<Root>)>);
 
@@ -73,11 +67,9 @@ struct Loaded {
 }
 
 struct CoverMatch {
-    /// Weak, so a closed editor drops the result.
     editor: WeakEntity<CoverEditor>,
     artist_input: Entity<InputState>,
     album_input: Entity<InputState>,
-    /// Replacing it cancels the last timer and any request in flight.
     search_task: Option<Task<()>>,
     phase: Phase<Loaded>,
     selected: Option<usize>,
@@ -143,7 +135,6 @@ impl CoverMatch {
         this
     }
 
-    /// The subject is the album, so the title stays empty.
     fn query(&self, cx: &App) -> TrackQuery {
         TrackQuery {
             artist: self.artist_input.read(cx).value().trim().to_string(),
@@ -193,8 +184,6 @@ impl CoverMatch {
         cx.notify();
     }
 
-    /// Each load checks the tile still holds its URL, so a newer search never
-    /// takes a stale thumbnail.
     fn load_thumbs(&self, cx: &mut Context<Self>) {
         let Phase::Ready(loaded) = &self.phase else {
             return;
@@ -384,7 +373,6 @@ impl CoverMatch {
         grid
     }
 
-    /// Ordered the way a search clears them, so the footer names the next step.
     fn blocker(&self) -> Option<SharedString> {
         if !matches!(self.phase, Phase::Ready(ref l) if !l.is_empty()) {
             return Some(match self.phase {
@@ -401,8 +389,6 @@ impl CoverMatch {
         None
     }
 
-    /// No Enter binding: the query boxes use Enter to search now, and a window
-    /// binding would apply off results that search is about to replace.
     fn footer(&self, can_apply: bool, cx: &mut Context<Self>) -> Div {
         let blocker = self.blocker();
         div()

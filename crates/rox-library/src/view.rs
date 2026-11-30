@@ -1,7 +1,3 @@
-//! What a track list shows: the projection narrowed by search and filter,
-//! sorted, and walked into display rows with header blocks opening each
-//! group run. The panel only resolves its column keys and draws.
-
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -12,45 +8,28 @@ use serde::{Deserialize, Serialize};
 
 use crate::projection::{FilterSet, Projection, SortKey, SymTable};
 
-/// Big enough that the split doesn't dominate a per-row index-and-push: a
-/// library under a hundred thousand tracks stays on one thread.
 const PAR_CHUNK: usize = 64 * 1024;
 
-/// A track, or one line of a group header. Headers share the tracks' index
-/// space, so a virtualized fixed-height table scrolls them like any row.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Row {
     Track(u32),
-    /// (group index, composed line).
     Head(u32, u8),
     Disc(u16),
 }
 
-/// What a group's header rows draw. Name, year and genre resolve through
-/// the first track.
 #[derive(Debug)]
 pub struct Group {
     pub first: u32,
     pub tracks: u32,
-    /// The grouping's key. Symbol ids renumber when the projection rebuilds, so
-    /// it only means anything within one build.
     pub key: u64,
-    /// Only the header rows made it into the view.
     pub collapsed: bool,
-    /// The run's span of [`View::order`], whether or not its rows are shown.
     pub members: Range<usize>,
     pub total_ms: u64,
-    /// Some while every track agrees.
     pub codec: Option<u32>,
-    /// Over tracks that have one; both 0 when none does.
     pub min_kbps: u16,
     pub max_kbps: u16,
-    /// Some while every track agrees. Option, not a 0 sentinel, since 0 is also
-    /// "unread" and a run that agrees on unread still agrees.
     pub bit_depth: Option<u8>,
     pub sample_rate_hz: Option<u32>,
-    /// Resolved on first paint: the first cover, or up to four albums' covers
-    /// for a mosaic grouping. Empty means nothing to show.
     pub art: Option<Vec<PathBuf>>,
 }
 
@@ -61,30 +40,18 @@ impl Group {
     }
 }
 
-/// The caller maps its config onto this; only the key differs between
-/// album, artist, genre and year grouping.
 #[derive(Clone, Copy)]
 pub struct Grouping<'a> {
     pub head_rows: u8,
-    /// The re-sort that makes runs contiguous. Callers grouping a searched
-    /// subset must name it.
     pub pre_sort: Option<SortKey>,
-    /// Adjacent rows sharing a key are one run.
     pub key: &'a dyn Fn(&Projection, u32) -> u64,
-    /// A divider row per numbered disc. Album grouping only.
     pub discs: bool,
-    /// Which runs show their header alone. Only the canonical order honours
-    /// it: a search or a column sort opens every group.
     pub collapse: Option<&'a CollapseKeys>,
 }
 
-/// What a group keys on. The packed key and the saved name both come from
-/// here, so the two can't drift apart.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum GroupKind {
-    /// The album artist and album together.
     Album,
-    /// The album artist.
     Artist,
     Genre,
     Year,
@@ -103,9 +70,6 @@ impl GroupKind {
         }
     }
 
-    /// The key spelled out, which survives a rebuild where the symbol ids
-    /// don't. The raw tags, not the header's artist fallback, so it maps
-    /// back onto the key exactly.
     pub fn name(self, projection: &Projection, row: u32) -> GroupName {
         let i = row as usize;
         let sym = |table: &SymTable, sym: u32| table.strings[sym as usize].clone();
@@ -123,8 +87,6 @@ impl GroupKind {
     }
 }
 
-/// A group as saved: album artist and album for an album group, the one
-/// name otherwise. Serializes as `["artist", "album"]` or `"name"`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum GroupName {
@@ -132,14 +94,11 @@ pub enum GroupName {
     Name(String),
 }
 
-/// One grouping's saved collapse state. `all` sets what a group does by
-/// default, so collapsing everything stays one flag however big the library
-/// is, and groups added later follow it.
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CollapseState {
     pub all: bool,
-    /// Groups toggled away from `all`.
+
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub except: Vec<GroupName>,
 }
@@ -158,8 +117,6 @@ impl CollapseState {
         }
     }
 
-    /// The saved names mapped onto this build's keys. A name the library no
-    /// longer holds maps to nothing and stays saved.
     pub fn keys(&self, kind: GroupKind, projection: &Projection) -> CollapseKeys {
         let fold = projection.fold;
         let norm = |s: &str| {
@@ -231,9 +188,6 @@ impl CollapseState {
     }
 }
 
-/// Every symbol spelled like one of `names`, by name. Compared folded when
-/// the projection folds: the table's display string is then a weighted pick
-/// among the case variants, which the next rebuild can change.
 fn symbols<'n>(
     table: &SymTable,
     fold: bool,
@@ -254,7 +208,6 @@ fn symbols<'n>(
     found
 }
 
-/// A [`CollapseState`] resolved against one projection build.
 #[derive(Debug, Default)]
 pub struct CollapseKeys {
     pub all: bool,
@@ -270,26 +223,18 @@ impl CollapseKeys {
 pub struct ViewSpec<'a> {
     pub query: &'a str,
     pub filter: &'a FilterSet,
-    /// Scores by db id and direction. Takes precedence over `sort`.
     pub similar: Option<(&'a HashMap<i64, f32>, bool)>,
     pub sort: Option<(SortKey, bool)>,
-    /// None for a flat result.
     pub grouping: Option<Grouping<'a>>,
 }
 
-/// One finished view pass.
 pub struct View {
     pub rows: Arc<Vec<Row>>,
     pub groups: Vec<Group>,
-    /// Every track the rows stand for, in row order, collapsed groups'
-    /// members included. Playback runs through this, not the rows.
     pub order: Arc<Vec<u32>>,
-    /// Whether the grouping honoured its collapse set, which only the
-    /// canonical order does.
     pub collapsible: bool,
 }
 
-/// [`view_with_order`] for a caller that only draws the rows.
 pub fn view_for(
     projection: &Projection,
     order: Arc<Vec<u32>>,
@@ -299,17 +244,13 @@ pub fn view_for(
     (view.rows, view.groups)
 }
 
-/// The canonical order or search hits, filtered, then sorted. Without a
-/// column sort the grouping may pre-sort so its runs are contiguous; with
-/// one, headers follow whatever runs the sort leaves adjacent.
 pub fn view_with_order(projection: &Projection, order: Arc<Vec<u32>>, spec: &ViewSpec) -> View {
     let base = if spec.query.is_empty() {
         order
     } else {
         Arc::new(projection.search(spec.query))
     };
-    // Both passes below walk the whole base, so they split across cores.
-    // Rayon keeps collect order; `with_min_len` keeps small views serial.
+
     let base = match projection.filter_mask(spec.filter) {
         Some(mask) => Arc::new(
             base.par_iter()
@@ -320,10 +261,8 @@ pub fn view_with_order(projection: &Projection, order: Arc<Vec<u32>>, spec: &Vie
         ),
         None => base,
     };
-    // Unscored rows sink either way: no vector is an unknown, not the least
-    // similar.
+
     if let Some((scores, desc)) = spec.similar {
-        // Stable, so equal scores keep canonical order between paints.
         let mut rows: Vec<u32> = base.iter().copied().collect();
         rows.sort_by(|a, b| {
             let (a, b) = (
@@ -349,10 +288,7 @@ pub fn view_with_order(projection: &Projection, order: Arc<Vec<u32>>, spec: &Vie
         Some((key, desc)) => {
             let sorted = Arc::new(projection.sort_view(&base, key, desc));
             match &spec.grouping {
-                // The sort is the order, so the pre-sort goes unused. A key
-                // can recur in several runs here, so nothing collapses.
                 Some(grouping) => {
-                    // Loners go bare outside search; a search still names a lone hit's group.
                     let solo_heads = !spec.query.is_empty();
                     let grouping = Grouping {
                         collapse: None,
@@ -371,13 +307,11 @@ pub fn view_with_order(projection: &Projection, order: Arc<Vec<u32>>, spec: &Vie
         }
         None => match &spec.grouping {
             Some(grouping) => {
-                // Genre and year runs aren't contiguous in the canonical order.
                 let base = match grouping.pre_sort {
                     Some(key) => Arc::new(projection.sort_view(&base, key, false)),
                     None => base,
                 };
-                // A search lists hits, so a folded group would hide what was
-                // searched for.
+
                 let collapsible = spec.query.is_empty();
                 let grouping = Grouping {
                     collapse: grouping.collapse.filter(|_| collapsible),
@@ -412,13 +346,6 @@ fn flat(order: Arc<Vec<u32>>) -> View {
     }
 }
 
-/// The order with a header block opening each run of equal keys. A key
-/// recurring later opens a fresh group. With `discs`, a multi-disc run gets
-/// a divider per disc, but only if its discs are in order; disc 0 stays
-/// undivided. Cheap enough to run per view swap, never per scroll.
-///
-/// `solo_heads` says whether a run of one track still opens a block. A
-/// collapsed run keeps its header block and stats and drops the rest.
 pub fn group_rows(
     order: &[u32],
     projection: &Projection,
@@ -430,7 +357,6 @@ pub fn group_rows(
     let key = |row: u32| -> u64 { (grouping.key)(projection, row) };
     let mut i = 0;
     while i < order.len() {
-        // Find the run's extent first so the first disc gets its divider too.
         let mut j = i + 1;
         while j < order.len() && key(order[j]) == key(order[i]) {
             j += 1;
@@ -565,7 +491,6 @@ mod tests {
         Projection::load_serial(&conn, false).unwrap()
     }
 
-    /// A radio station added the way the sources page does it.
     fn projection_with_a_station(rows: &[TrackRow]) -> Projection {
         let mut conn = rusqlite::Connection::open_in_memory().unwrap();
         store::init_schema(&conn).unwrap();
@@ -880,7 +805,6 @@ mod tests {
         assert!(groups[0].collapsed);
         assert!(!groups[1].collapsed);
 
-        // Flipping the exception back folds it with the rest.
         state.flip(GroupName::Album("B".into(), "Two".into()));
         assert!(state.except.is_empty());
         assert!(!state.is_default());
@@ -914,7 +838,6 @@ mod tests {
             }
         }
 
-        // A name the library lost maps to nothing and doesn't trip the rest.
         let state = CollapseState {
             all: false,
             except: vec![
@@ -1027,8 +950,6 @@ mod tests {
         }
     }
 
-    /// The station stays out through the browse mask; nothing here names
-    /// radio.
     #[test]
     fn a_station_never_reaches_the_track_list() {
         let p = projection_with_a_station(&[

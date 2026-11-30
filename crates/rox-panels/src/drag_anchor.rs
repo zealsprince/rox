@@ -1,6 +1,3 @@
-//! The drag anchor panel: a grip that moves the OS window it's in, for
-//! layouts without OS decorations. The move is the compositor's.
-
 use gpui::{
     App, Context, Div, EventEmitter, FocusHandle, Focusable, MouseButton, Pixels, WeakEntity,
     Window, div, prelude::*, px, svg,
@@ -108,7 +105,7 @@ impl PanelSettings for DragAnchorPanel {
 impl Render for DragAnchorPanel {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let chrome = self.config.chrome.clone();
-        // A focus stop, which puts its tab group on the tab-cycle chord's path.
+
         let focus = self.focus.clone();
         panel::themed(&chrome, || self.body().track_focus(&focus))
     }

@@ -1,16 +1,9 @@
-//! The language picker over rox-i18n's registry, shared by the settings
-//! window and the welcome tour. Persisting the pick is each host's apply.
-
 use std::sync::{Arc, Mutex};
 
 use gpui::{Context, SharedString, prelude::*};
 
 use crate::search_picker::{PickRow, search_picker};
 
-/// `current` is a registry id, None following the OS. An id the registry no
-/// longer has reads as System.
-// `use<..>` and the named `A` for the same reason as the crate root's
-// `picker`.
 pub fn language_picker<P, A>(
     id: &'static str,
     current: Option<String>,
@@ -45,9 +38,6 @@ where
     )
 }
 
-/// Native names stay untranslated so a reader lost in the wrong language
-/// can find their own. Only the System head is localized, so the rows are
-/// cached per locale; the stable Arc is the picker's changed-or-not check.
 fn rows() -> Arc<Vec<PickRow>> {
     type Cached = Option<(&'static str, Arc<Vec<PickRow>>)>;
     static ROWS: Mutex<Cached> = Mutex::new(None);

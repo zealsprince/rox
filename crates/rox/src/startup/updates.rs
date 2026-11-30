@@ -1,17 +1,3 @@
-//! The update check: ask GitHub for the newest published release, weigh its
-//! tag against the running build, and cache the result in settings. A launch
-//! runs it at most once a day when the toggle allows; the About window's
-//! button checks regardless. [`updater`](crate::startup::updater) acts on
-//! the answer.
-//!
-//! ## Release candidates
-//!
-//! A candidate is a GitHub prerelease tagged with a semver suffix
-//! (`v1.25.0-rc.1`), ordered the way semver says: above every `1.24.x`,
-//! below `1.25.0`. Candidates stay out of the check unless the user opts in,
-//! except that a candidate build always sees them, so `rc.1` learns about
-//! `rc.2` and then the stable release.
-
 use std::sync::RwLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -30,16 +16,12 @@ const RELEASES: &str = "https://api.github.com/repos/zealsprince/rox/releases?pe
 
 const CHECK_INTERVAL: u64 = 24 * 60 * 60;
 
-/// The version the menubar chip announces, a live static because the
-/// menubar reads it per frame. Shown even to installs that can't update
-/// themselves.
 static AVAILABLE: RwLock<Option<String>> = RwLock::new(None);
 
 pub fn available() -> Option<String> {
     AVAILABLE.read().unwrap().clone()
 }
 
-/// Runs when the cache or the dismissal moves, never per frame.
 pub fn refresh_available(settings: &Settings) {
     let version = settings
         .session
@@ -58,7 +40,6 @@ pub fn refresh_available(settings: &Settings) {
     *AVAILABLE.write().unwrap() = version;
 }
 
-/// Remembered across restarts; a newer release brings the chip back.
 pub fn dismiss(version: String) {
     Settings::update(move |s| s.session.update_dismissed = Some(version));
     *AVAILABLE.write().unwrap() = None;
@@ -68,8 +49,6 @@ pub fn dismiss(version: String) {
 pub struct Release {
     pub version: String,
     pub url: String,
-    /// Empty on a release rebuilt from the settings cache; the updater
-    /// refetches.
     pub assets: Vec<Asset>,
 }
 
@@ -81,14 +60,10 @@ pub struct Asset {
 }
 
 impl Release {
-    /// A tag that doesn't parse reads as not newer, so a bad cache never
-    /// prompts an update.
     pub fn is_new(&self) -> bool {
         is_newer(&self.version, CURRENT).unwrap_or(false)
     }
 
-    /// A new major converts saved data one way, so it's offered and never
-    /// installed unasked.
     pub fn is_major(&self) -> bool {
         crosses_major(&self.version, CURRENT).unwrap_or(false)
     }
@@ -97,15 +72,11 @@ impl Release {
         is_prerelease(&self.version)
     }
 
-    /// The cache can hold a candidate from a check made with the toggle on, so
-    /// the chip asks this rather than [`Self::is_new`].
     pub fn offered(&self, settings: &Settings) -> bool {
         self.is_new() && (!self.is_prerelease() || wants_prereleases(settings))
     }
 }
 
-/// A candidate build always wants candidates, or it would sit on `rc.1`
-/// while `rc.2` fixed its bugs.
 pub fn wants_prereleases(settings: &Settings) -> bool {
     settings.prerelease_updates || is_prerelease(CURRENT)
 }
@@ -129,8 +100,6 @@ struct ApiAsset {
     size: u64,
 }
 
-/// Err when nothing published parses as a version, so callers never cache
-/// a junk tag. Blocks: background executor only.
 pub fn fetch_latest() -> Result<Release, String> {
     let text = agent()
         .get(RELEASES)
@@ -157,8 +126,6 @@ pub fn fetch_latest() -> Result<Release, String> {
     })
 }
 
-/// GitHub's prerelease flag and the tag's suffix both count, so a release
-/// flagged by hand hides with the candidates.
 fn pick(listed: Vec<Api>, include_prereleases: bool) -> Option<(Version, Api)> {
     listed
         .into_iter()
@@ -171,16 +138,12 @@ fn pick(listed: Vec<Api>, include_prereleases: bool) -> Option<(Version, Api)> {
         .max_by(|(a, _), (b, _)| a.cmp(b))
 }
 
-/// A failed fetch leaves the old cache and its timestamp alone, so the next
-/// launch retries. With auto-download on, a newer release rolls straight
-/// into the updater where the install can update itself.
 pub fn check_on_launch(cx: &mut gpui::App) {
     let settings = Settings::load();
-    // Seed the chip even when no check is due.
+
     refresh_available(&settings);
     check_catalog(&settings, cx);
-    // A first launch hasn't been asked yet: the welcome window offers the
-    // toggle, and the next launch honours the answer.
+
     if rox_core::settings::first_run() || !auto_check_due(&settings) {
         return;
     }
@@ -190,7 +153,7 @@ pub fn check_on_launch(cx: &mut gpui::App) {
             Ok(release) => {
                 Settings::update(|s| s.session.update_cache = Some(cache(&release)));
                 refresh_available(&Settings::load());
-                // A major converts data one way, so it waits for a click.
+
                 if auto_download
                     && release.is_new()
                     && !release.is_major()
@@ -203,7 +166,7 @@ pub fn check_on_launch(cx: &mut gpui::App) {
             Err(e) => log::warn!("update check: {e}"),
         }
     });
-    // The chip's static is outside gpui's reactivity, so repaint by hand.
+
     cx.spawn(async move |cx| {
         check.await;
         cx.refresh().ok();
@@ -211,11 +174,6 @@ pub fn check_on_launch(cx: &mut gpui::App) {
     .detach();
 }
 
-/// The catalog half (ADR 36): the same switch and interval, on its own
-/// clock in `installed.json`, so neither check starves the other. It runs
-/// beside the app's check and never waits on it. A failed fetch is a log
-/// line and leaves the saved index, the clock and the chip as they were.
-/// Nothing installs from here.
 fn check_catalog(settings: &Settings, cx: &mut gpui::App) {
     let first_run = rox_core::settings::first_run();
     let switch = settings.check_updates;
@@ -227,7 +185,6 @@ fn check_catalog(settings: &Settings, cx: &mut gpui::App) {
                 .inspect_err(|e| log::warn!("catalog check: {e}"))
                 .is_ok();
 
-        // Seeds the chip from the saved index when nothing was fetched.
         if !refreshed {
             crate::catalog::note_updates();
         }
@@ -249,7 +206,6 @@ fn check_catalog(settings: &Settings, cx: &mut gpui::App) {
     .detach();
 }
 
-/// Nothing installed from the catalog means nothing to ask it about.
 fn catalog_check_due(
     first_run: bool,
     check_updates: bool,
@@ -277,7 +233,6 @@ fn auto_check_due(settings: &Settings) -> bool {
             .is_none_or(|c| now().saturating_sub(c.checked_at) >= CHECK_INTERVAL)
 }
 
-/// Zero before the epoch, which just makes the next check due.
 pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -285,12 +240,10 @@ pub fn now() -> u64 {
         .unwrap_or(0)
 }
 
-/// None when either doesn't parse, so "nightly" doesn't sort as zero.
 fn is_newer(latest: &str, current: &str) -> Option<bool> {
     Some(Version::parse(latest).ok()? > Version::parse(current).ok()?)
 }
 
-/// None when either doesn't parse, like [`is_newer`].
 fn crosses_major(latest: &str, current: &str) -> Option<bool> {
     Some(Version::parse(latest).ok()?.major > Version::parse(current).ok()?.major)
 }
@@ -351,11 +304,9 @@ mod tests {
 
     #[test]
     fn the_catalog_follows_the_update_switch() {
-        // Off, or a first run that hasn't been asked: never.
         assert!(!catalog_check_due(false, false, 3, 0, 1_000_000));
         assert!(!catalog_check_due(true, true, 3, 0, 1_000_000));
 
-        // On: once the interval has passed on the catalog's own clock.
         assert!(catalog_check_due(false, true, 3, 0, 1_000_000));
         assert!(!catalog_check_due(false, true, 3, DAY_AGO + 1, 1_000_000));
     }
@@ -394,7 +345,6 @@ mod tests {
         assert!(pick(vec![listed("nightly", false, false)], true).is_none());
     }
 
-    /// A real API answer from 2026-09-05, so a renamed field fails here first.
     #[test]
     fn parses_the_listing_as_github_sends_it() {
         let text = r#"[

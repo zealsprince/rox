@@ -1,13 +1,4 @@
-//! The environment a package starts with. A plugin or renderer is a program
-//! from someone else, and rox's own environment can hold tokens and keys it
-//! happened to be started with, so a package gets a fixed list of variables
-//! from it and nothing else.
-//!
-//! This is no sandbox. A plugin that doesn't ask for one still runs as the
-//! user, reads their files and reaches their session bus, which is what the
-//! card says it can do. The list only keeps what rox was handed from being
-//! handed on. What confines a renderer, or a plugin that asks, is
-//! [`crate::sandbox`], which drops more of these for one.
+//! rox's own environment can hold tokens and keys, so a package gets a fixed list and nothing else.
 
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
@@ -16,55 +7,36 @@ use std::sync::OnceLock;
 
 use crate::search;
 
-/// Names a package inherits from rox when rox has them set, each with what
-/// breaks without it. Every `LC_*` passes too (`passes`).
 pub const ALLOWED: &[&str] = &[
-    // The user's files and identity. Without HOME, programs that keep a
-    // cache or config under it fail or write to the working directory;
-    // shell scripts read USER and LOGNAME and get nothing.
+    // Without HOME, programs that keep a cache or config under it fail.
     "HOME",
     "USER",
     "LOGNAME",
-    // Messages, sorting and how file names decode. Without them a C
-    // program runs in the C locale.
     "LANG",
     "LANGUAGE",
-    // A Nix-built program reads locales from /run/current-system, which
-    // only NixOS has: under Nix elsewhere this is how it finds them.
+    // A Nix-built program reads locales from /run/current-system, which only NixOS has.
     "LOCALE_ARCHIVE",
-    // A zone the user picked for rox; without it times show in the system's.
     "TZ",
-    // Where temporary files go. On macOS TMPDIR is the user's private
-    // folder, and without it they land in the shared /tmp.
+    // On macOS TMPDIR is the user's private folder; without it temp files land in the shared /tmp.
     "TMPDIR",
     "TEMP",
     "TMP",
-    // XDG_RUNTIME_DIR holds the Wayland and session bus sockets. The rest
-    // say where the user keeps data, config and cache when it isn't the
-    // default, and XDG_DATA_DIRS is where icons, MIME data and schemas
-    // are found on NixOS.
+    // XDG_RUNTIME_DIR holds the Wayland and session bus sockets.
     "XDG_RUNTIME_DIR",
     "XDG_DATA_HOME",
     "XDG_CONFIG_HOME",
     "XDG_CACHE_HOME",
     "XDG_DATA_DIRS",
     "XDG_CONFIG_DIRS",
-    // The desktop session, for a package that opens a browser to sign in,
-    // shows a notification or keeps a token in the keyring. The session bus
-    // reaches the user's session as rox does; see the module docs.
     "WAYLAND_DISPLAY",
     "DISPLAY",
     "XAUTHORITY",
     "XDG_SESSION_TYPE",
     "XDG_CURRENT_DESKTOP",
     "DBUS_SESSION_BUS_ADDRESS",
-    // A GPU renderer opens libvulkan.so.1 by name. On NixOS no default
-    // library path holds it, so without this one the load fails.
+    // A GPU renderer opens libvulkan.so.1 by name, which no default library path holds on NixOS.
     "LD_LIBRARY_PATH",
-    // Which driver and GPU the Vulkan and EGL loaders pick, set by a
-    // wrapper such as nixGL on another distro or by a user choosing a GPU.
-    // Without them a renderer loads another driver or none, and a texture
-    // rox made on one GPU can't be imported on another.
+    // Without them a texture rox made on one GPU can't be imported on another.
     "VK_ICD_FILENAMES",
     "VK_DRIVER_FILES",
     "VK_ADD_DRIVER_FILES",
@@ -77,8 +49,6 @@ pub const ALLOWED: &[&str] = &[
     "MESA_VK_DEVICE_SELECT",
     "__NV_PRIME_RENDER_OFFLOAD",
     "__VK_LAYER_NV_optimus",
-    // A network plugin behind a proxy reaches nothing without these.
-    // Tools read either case, so both pass.
     "HTTP_PROXY",
     "HTTPS_PROXY",
     "NO_PROXY",
@@ -87,17 +57,12 @@ pub const ALLOWED: &[&str] = &[
     "https_proxy",
     "no_proxy",
     "all_proxy",
-    // Where the trusted certificates are when they aren't at the system
-    // default. A Nix-built program on macOS or another distro reads
-    // NIX_SSL_CERT_FILE, and without it every TLS connection fails.
+    // A Nix-built program off NixOS reads NIX_SSL_CERT_FILE, and without it every TLS connection
+    // fails.
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
     "NIX_SSL_CERT_FILE",
-    // Windows. A process without SystemRoot can't load Winsock or the
-    // crypto provider; ComSpec runs `cmd`, PATHEXT is how a bare program
-    // name is found, and the profile and program folders are where Python
-    // and installers look for the user's and the system's files. The
-    // processor and OS names are what Python's `platform` reads.
+    // Without SystemRoot a process can't load Winsock or the crypto provider.
     "SystemRoot",
     "SystemDrive",
     "windir",
@@ -117,15 +82,12 @@ pub const ALLOWED: &[&str] = &[
     "NUMBER_OF_PROCESSORS",
     "PROCESSOR_ARCHITECTURE",
     "OS",
-    // macOS: the user's text encoding, which CoreFoundation reads for
-    // every string it converts.
+    // CoreFoundation reads the user's text encoding for every string it converts.
     "__CF_USER_TEXT_ENCODING",
 ];
 
-/// Extra names to pass for a developer testing a package, comma-separated.
 pub const ESCAPE: &str = "ROX_PLUGIN_ENV";
 
-/// The names [`ESCAPE`] lists, read once.
 pub fn escape() -> &'static [String] {
     static NAMES: OnceLock<Vec<String>> = OnceLock::new();
 
@@ -136,8 +98,6 @@ pub fn escape() -> &'static [String] {
     })
 }
 
-/// Logs the escape at startup when it's set, so a run that hands packages
-/// more than the list says so.
 pub fn announce() {
     let names = escape();
     if !names.is_empty() {
@@ -153,24 +113,17 @@ fn parse_escape(list: &str) -> Vec<String> {
         .collect()
 }
 
-/// Gives `command` a package's environment: the allowed names rox has set,
-/// the escape's, the plugin search path as PATH and the Python three. What
-/// the caller already set on `command` comes last and wins. `dir` is the
-/// package's folder, None for the interpreter probe.
 pub fn prepare(command: &mut Command, dir: Option<&Path>) {
     prepare_from(command, dir, std::env::vars_os(), escape());
 }
 
-/// [`prepare`] from a given parent environment, so a test never reads or
-/// writes the process's own.
 pub(crate) fn prepare_from(
     command: &mut Command,
     dir: Option<&Path>,
     parent: impl IntoIterator<Item = (OsString, OsString)>,
     escape: &[String],
 ) {
-    // env_clear drops what was set on the command too, so it's kept aside
-    // and put back after.
+    // env_clear drops what was set on the command too, so it's kept aside and put back after.
     let own: Vec<(OsString, Option<OsString>)> = command
         .get_envs()
         .map(|(name, value)| (name.to_os_string(), value.map(OsStr::to_os_string)))
@@ -181,8 +134,8 @@ pub(crate) fn prepare_from(
 
     command
         .env("PATH", search::search_path(dir))
-        // A Python plugin's first import would write `__pycache__` into its
-        // own folder and change its own hash.
+        // A Python plugin's first import would write `__pycache__` into its own folder and change
+        // its hash.
         .env("PYTHONDONTWRITEBYTECODE", "1")
         // A piped stdout is block-buffered, so answers would sit unsent.
         .env("PYTHONUNBUFFERED", "1")
@@ -197,7 +150,6 @@ pub(crate) fn prepare_from(
     }
 }
 
-/// Whether a variable of rox's reaches a package.
 fn passes(name: &OsStr, escape: &[String]) -> bool {
     let Some(name) = name.to_str() else {
         return false;
@@ -218,8 +170,6 @@ fn passes(name: &OsStr, escape: &[String]) -> bool {
 mod tests {
     use super::*;
 
-    /// The stand-in host hands a renderer this environment too, from a
-    /// copy of the list.
     #[test]
     fn the_stand_in_passes_the_same_names() {
         let source = include_str!("../../../examples/renderers/standin.py");

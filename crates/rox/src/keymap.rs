@@ -1,15 +1,4 @@
-//! Every chord rox binds, in one list, for the Keymap page to draw and the
-//! settings file to override. The file only holds what someone changed, so a
-//! default that moves in a later build reaches everyone who left it alone.
-//!
-//! gpui offers add and clear but no remove, so a rebind rebuilds the whole
-//! keymap in layers, later winning at equal depth: the widget library's
-//! bindings (snapshotted by [`init`]), then the windows' fixed chords
-//! ([`fixed`]), then the commands.
-//!
-//! This is the only module that calls `bind_keys`. A window that wants a
-//! chord joins [`fixed`]. Anything bound behind its back is carried forward
-//! on the next rebuild with a warning.
+//! gpui has no keymap remove, so every rebind rebuilds it here; nothing else calls `bind_keys`.
 
 use std::collections::BTreeMap;
 use std::sync::{LazyLock, PoisonError, RwLock};
@@ -49,15 +38,9 @@ use crate::workspace::{
     TrashSelection, VolumeDown, VolumeUp,
 };
 
-/// Workspace-wide except while the search box, a type-ahead phrase, the
-/// menubar, or a tabbed-to control holds focus, so space and arrows go to
-/// them. Bindings beat key listeners, so the exclusion hands the keys back.
-/// A modified chord widens to [`WORKSPACE`]; see [`Command::scope`].
 const PLAYBACK: Option<&str> =
     Some("Workspace && !SearchInput && !TypeAhead && !MenuNav && !FocusedControl");
 
-/// [`PLAYBACK`] minus panels whose own left and right mean something (a tile
-/// wall, a folder tree). Only the seek and step pairs use it.
 const SEEK: Option<&str> =
     Some("Workspace && !SearchInput && !TypeAhead && !MenuNav && !PanelNav && !FocusedControl");
 
@@ -65,22 +48,14 @@ const WORKSPACE: Option<&str> = Some("Workspace");
 
 const LYRICS: Option<&str> = Some("LyricsEdit");
 
-/// Only present while a panel holds a phrase, so tab walks panels otherwise.
 const TYPE_AHEAD: Option<&str> = Some(rox_panel_kit::TYPE_AHEAD_CYCLE_CONTEXT);
 
-/// Undo and Redo: a canvas in design mode holding its own focus (a panel
-/// inside one of its grids keeps its keys), or a panel holding an undo
-/// stack, the queue's or the playlists'. A text input binds the same chords
-/// deeper, so typing keeps its own undo.
 const UNDO: Option<&str> = Some("Canvas || QueueUndo || PlaylistsUndo");
 
-/// A design-mode canvas with an item selected.
 const CANVAS_ITEM: Option<&str> = Some("Canvas && CanvasSelected");
 
-/// A design-mode canvas holding its own focus, selection or not.
 const CANVAS: Option<&str> = Some("Canvas");
 
-/// The Keymap page draws one section per group, in this order.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Group {
     Playback,
@@ -127,26 +102,20 @@ impl Group {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Reach {
-    /// Handled by an app-level `cx.on_action`, so a click fires it whatever holds focus.
     Global,
-    /// Handled on a panel, so firing it needs a target. Not offered to buttons.
     Panel,
 }
 
 pub struct Command {
-    /// The settings key. Never rename it: that silently resets everyone's rebinds.
+    /// Never rename it: that silently resets everyone's rebinds.
     pub id: &'static str,
     label_key: &'static str,
     description_key: &'static str,
     pub group: Group,
-    /// `None` is everywhere, including the settings window and popped-out panels.
     pub context: Option<&'static str>,
-    /// gpui syntax. Several are aliases, not a sequence; empty ships unbound.
     pub defaults: &'static [&'static str],
     pub reach: Reach,
-    /// gpui's registered name ("rox::TogglePlayback"), for [`dispatch`].
     action_name: &'static str,
-    /// The action type can't be stored as data, so it's baked into this fn.
     build: fn(&str, Option<&'static str>) -> KeyBinding,
 }
 
@@ -159,13 +128,10 @@ impl Command {
         rox_i18n::t!(self.description_key)
     }
 
-    /// None for a chord that doesn't parse, so one bad hand edit doesn't block the rest.
     fn binding(&self, chord: &str) -> Option<KeyBinding> {
         parses(chord).then(|| (self.build)(chord, self.scope(chord)))
     }
 
-    /// A modified chord on a narrowed scope widens to the whole workspace: the
-    /// exclusions only exist for keys a focused input would eat.
     fn scope(&self, chord: &str) -> Option<&'static str> {
         if narrowed(self.context) && modified(chord) {
             WORKSPACE
@@ -175,9 +141,6 @@ impl Command {
     }
 }
 
-/// Dispatch `id` at the window like a keybinding, for custom buttons. False
-/// for an unknown id or a non-global reach, which also guards a saved layout
-/// naming a command the picker no longer offers.
 pub fn dispatch(id: &str, window: &mut Window, cx: &mut App) -> bool {
     let Some(command) = COMMANDS.iter().find(|command| command.id == id) else {
         return false;
@@ -201,7 +164,6 @@ pub fn global_commands() -> impl Iterator<Item = &'static Command> {
         .filter(|command| command.reach == Reach::Global)
 }
 
-/// Whether [`dispatch`] would run `id`.
 pub fn dispatches(id: &str) -> bool {
     global_commands().any(|command| command.id == id)
 }
@@ -210,8 +172,6 @@ fn narrowed(scope: Option<&'static str>) -> bool {
     scope == PLAYBACK || scope == SEEK
 }
 
-/// Shift doesn't count: shift-letter is typing. Only the first keystroke
-/// matters, since that's what a focused input would eat.
 fn modified(chord: &str) -> bool {
     chord
         .split_whitespace()
@@ -253,7 +213,6 @@ macro_rules! command {
     };
 }
 
-// macOS puts app-level chords on Cmd; everywhere else they're on Ctrl.
 #[cfg(target_os = "macos")]
 mod defaults {
     pub const SETTINGS: &[&str] = &["cmd-,", "ctrl-i"];
@@ -334,10 +293,6 @@ mod defaults {
     pub const CANVAS_SELECT_ALL: &[&str] = &["ctrl-a"];
 }
 
-/// Page order within each group. A `LazyLock` because an action's name isn't
-/// const; iterate with `.iter()`, since deref coercion doesn't reach
-/// `IntoIterator`. Labels are held as message keys and resolved on read, so
-/// they follow a language switch.
 pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
     vec![
         command!(
@@ -367,8 +322,6 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             SeekForward,
             "keymap-seek-forward.description"
         ),
-        // Comma and dot, the video editor's frame keys. On the seek scope so the
-        // pair stays one control if rebound onto arrows.
         command!(
             "step_backward",
             "keymap-step-backward",
@@ -405,7 +358,6 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             StopPlayback,
             "keymap-stop-playback.description"
         ),
-        // Bare l is mpv's ab-loop key, with the same three-press cycle.
         command!(
             "ab_repeat",
             "keymap-ab-repeat",
@@ -487,7 +439,6 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             CueNext,
             "keymap-cue-next.description"
         ),
-        // Unbound on purpose: it throws away work.
         command!(
             "cue_clear",
             "keymap-cue-clear",
@@ -578,7 +529,6 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             ToggleStopAfter,
             "keymap-toggle-stop-after.description"
         ),
-        // Sleep gets only its cancel: every other sleep row carries a length.
         command!(
             "toggle_continuation",
             "keymap-toggle-continuation",
@@ -660,7 +610,6 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             CycleReplayGainMode,
             "keymap-cycle-replaygain-mode.description"
         ),
-        // Rebuilds the running session either way; not a quiet switch.
         command!(
             "toggle_exclusive_output",
             "keymap-toggle-exclusive-output",
@@ -733,8 +682,6 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             RenameTrack,
             "keymap-rename-track.description"
         ),
-        // Unbound: a file shouldn't be a stray keypress from the trash, even
-        // with the confirm in between.
         command!(
             "trash_selection",
             "keymap-trash-selection",
@@ -744,8 +691,6 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             TrashSelection,
             "keymap-trash-selection.description"
         ),
-        // Library operations ship unbound except health and power search: an
-        // afternoon-long pass shouldn't be reachable by accident.
         command!(
             "rescan_library",
             "keymap-rescan-library",
@@ -1311,7 +1256,6 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             ToggleMilkdropLock,
             "keymap-toggle-milkdrop-lock.description"
         ),
-        // A window with neither the mini nor the primary preset named stays put.
         command!(
             "toggle_mini",
             "keymap-toggle-mini",
@@ -1484,14 +1428,11 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
     ]
 });
 
-/// Entries from another build that this one doesn't know stay in the file,
-/// unbound.
 pub fn command(id: &str) -> Option<&'static Command> {
     COMMANDS.iter().find(|command| command.id == id)
 }
 
-/// Only rejects the empty chord: gpui's own parse takes any word as a key,
-/// so "ctrl-nonsense" binds and never fires.
+/// gpui's own parse takes any word as a key, so "ctrl-nonsense" binds and never fires.
 pub fn parses(chord: &str) -> bool {
     let mut keystrokes = chord.split_whitespace().peekable();
     keystrokes.peek().is_some() && keystrokes.all(|key| Keystroke::parse(key).is_ok())
@@ -1511,14 +1452,11 @@ pub fn is_default(command: &Command, overrides: &BTreeMap<String, Vec<String>>) 
     }
 }
 
-/// [`PLAYBACK`] and [`SEEK`] are subsets of [`WORKSPACE`], so they overlap it
-/// and each other. Unscoped overlaps everything.
 fn overlaps(a: Option<&'static str>, b: Option<&'static str>) -> bool {
     let widen = |scope| if narrowed(scope) { WORKSPACE } else { scope };
     a.is_none() || b.is_none() || widen(a) == widen(b)
 }
 
-/// Both sides resolve through [`Command::scope`], so widening is accounted for.
 pub fn clash(
     command: &Command,
     chord: &str,
@@ -1537,17 +1475,13 @@ pub fn clash(
 }
 
 struct Layers {
-    /// The widget library's bindings as [`init`] found them. Losing these costs typing.
     library: Vec<KeyBinding>,
     strays: Vec<KeyBinding>,
-    /// Anything past this in the live keymap was bound behind this module's back.
     laid: usize,
 }
 
 impl Global for Layers {}
 
-/// The windows' own chords the Keymap page doesn't offer. Above the widget
-/// layer, which lets the shader editor's apply take ctrl-enter from its input.
 fn fixed() -> Vec<KeyBinding> {
     [
         crate::tags::editor::bindings(),
@@ -1570,17 +1504,14 @@ fn fixed() -> Vec<KeyBinding> {
     .collect()
 }
 
-/// Call after the widget library's init, so its bindings land in the bottom layer.
 pub fn init(cx: &mut App) {
     seed(cx);
     apply(cx);
 }
 
-/// Apart from the settings read so a test can seed a keymap.
 fn seed(cx: &mut App) {
     let library: Vec<KeyBinding> = cx.key_bindings().borrow().bindings().cloned().collect();
 
-    // Still live until the first rebuild clears them, so they count as laid.
     let laid = library.len();
 
     cx.set_global(Layers {
@@ -1590,8 +1521,6 @@ fn seed(cx: &mut App) {
     });
 }
 
-/// Each command's first chord for display, refilled by [`apply`]. Menus read
-/// it every frame, where a settings load has no place.
 static SHORTCUTS: RwLock<BTreeMap<&'static str, String>> = RwLock::new(BTreeMap::new());
 
 pub fn shortcut(id: &str) -> Option<String> {
@@ -1624,7 +1553,6 @@ fn rebuild(overrides: &BTreeMap<String, Vec<String>>, cx: &mut App) {
     }
     *SHORTCUTS.write().unwrap_or_else(PoisonError::into_inner) = shortcuts;
 
-    // Strays go back on top so a shared chord's winner doesn't change.
     bindings.extend(layers.strays.iter().cloned());
 
     cx.global_mut::<Layers>().laid = bindings.len();
@@ -1632,7 +1560,6 @@ fn rebuild(overrides: &BTreeMap<String, Vec<String>>, cx: &mut App) {
     cx.bind_keys(bindings);
 }
 
-/// gpui only appends, so anything past the last rebuild's count arrived after it.
 fn adopt_strays(cx: &mut App) {
     let laid = cx.global::<Layers>().laid;
     let strays: Vec<KeyBinding> = cx
@@ -1677,19 +1604,16 @@ pub fn reset(id: &str, cx: &mut App) {
     apply(cx);
 }
 
-/// Clears the whole map, including commands this build doesn't know.
 pub fn reset_all(cx: &mut App) {
     Settings::update(|settings| settings.keymap.clear());
     apply(cx);
 }
 
-/// The undo for a reset.
 pub fn restore(map: BTreeMap<String, Vec<String>>, cx: &mut App) {
     Settings::update(move |settings| settings.keymap = map);
     apply(cx);
 }
 
-/// Seeds from the defaults, so a first edit keeps the other chords.
 fn edit(id: &str, cx: &mut App, change: impl FnOnce(&mut Vec<String>) + Send + 'static) {
     let id = id.to_string();
     let defaults: Vec<String> = command(&id)
@@ -1702,7 +1626,6 @@ fn edit(id: &str, cx: &mut App, change: impl FnOnce(&mut Vec<String>) + Send + '
     apply(cx);
 }
 
-/// "ctrl-shift-s" reads "Ctrl+Shift+S"; sequence parts stay space-separated.
 pub fn display(chord: &str) -> String {
     chord
         .split_whitespace()
@@ -1788,7 +1711,6 @@ mod tests {
             .position(|binding| binding.action().partial_eq(action))
     }
 
-    /// Two rebuilds, so a stray adopted on the first survives the second undoubled.
     #[gpui::test]
     fn a_rebind_keeps_every_layer(cx: &mut TestAppContext) {
         cx.update(|cx| {
@@ -1823,9 +1745,7 @@ mod tests {
         });
     }
 
-    /// The lyrics sheet and the shader source are multi-line inputs, which bind
-    /// the save chord to a newline. From inside the input the editor's action
-    /// has to win, or the footer's chord types a line break.
+    /// Multi-line inputs bind the save chord to a newline, so the editor's action has to win.
     #[gpui::test]
     fn a_multi_line_editor_takes_its_chord_from_its_input(cx: &mut TestAppContext) {
         cx.update(|cx| {
@@ -1861,8 +1781,6 @@ mod tests {
         });
     }
 
-    /// Commands handled on a panel or another window. Everything else answers
-    /// from the app or the workspace root, which every button sits under.
     const PANEL_SCOPED: &[&str] = &[
         "type_ahead_next",
         "type_ahead_prev",
@@ -1889,8 +1807,6 @@ mod tests {
         "canvas_select_all",
     ];
 
-    /// The table is built once, before the saved language is applied, and
-    /// outlives every later change of it.
     #[test]
     fn labels_follow_the_language() {
         let rescan = command("rescan_library").expect("the keymap has it");
@@ -1902,7 +1818,6 @@ mod tests {
         assert_eq!(rescan.label().as_ref(), "Bibliothek neu einlesen");
     }
 
-    /// A Global command handled on a panel gives a button that silently does nothing.
     #[test]
     fn every_command_declares_a_reach() {
         for command in COMMANDS.iter() {

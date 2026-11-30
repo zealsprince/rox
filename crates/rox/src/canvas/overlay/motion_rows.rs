@@ -1,6 +1,3 @@
-//! Two rows on a selected item: where it takes the pointer off design mode,
-//! and how long its case changes ease. Each pick is one undo step.
-
 use gpui::{AnyElement, Context, IntoElement, SharedString};
 use rox_canvas::{CanvasItem, Content, Hit};
 use rox_panel_api::panel::{self, setting_row};
@@ -8,7 +5,6 @@ use rox_panel_api::panel::{self, setting_row};
 use crate::canvas::{fades, states};
 use crate::panels::canvas::CanvasPanel;
 
-/// The pointer row. None on a grid, whose panels take their own input.
 pub(super) fn hit_row(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> Option<AnyElement> {
     if matches!(item.content, Content::Grid { .. }) {
         return None;
@@ -24,7 +20,7 @@ pub(super) fn hit_row(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> Optio
         (key(Hit::Box), rox_i18n::t!("canvas-hit-box")),
         (key(Hit::Off), rox_i18n::t!("canvas-hit-off")),
     ];
-    // Only an image has a picture to test against.
+
     if matches!(item.content, Content::Image { .. }) {
         options.push((key(Hit::Picture), rox_i18n::t!("canvas-hit-picture")));
     }
@@ -65,8 +61,6 @@ pub(super) fn hit_row(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> Optio
     )
 }
 
-/// The lengths offered, in milliseconds. A file can hold any other, which
-/// the row shows as it is.
 const EASES: [u32; 4] = [100, 250, 500, 1000];
 
 fn ms(ms: u32) -> SharedString {
@@ -76,10 +70,7 @@ fn ms(ms: u32) -> SharedString {
     )
 }
 
-/// The ease row, for an item that follows a state.
 pub(super) fn ease_row(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement {
-    // What leaving it out gives this item: the look's theme ease on a theme
-    // item and a cut on the shape, not only the plain default.
     let probe = CanvasItem {
         state: item.state.clone(),
         ..CanvasItem::default()

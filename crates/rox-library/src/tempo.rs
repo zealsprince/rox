@@ -1,34 +1,21 @@
-//! A track's tempo: what its tags claim, and what rox measures where they
-//! claim nothing (written through [`crate::store::set_measured_bpm`]).
-//!
-//! lofty maps ID3v2's TBPM to `IntegerBpm` and Vorbis's BPM to `Bpm`; the
-//! integer key wins. MP4's `tmpo` is dropped by lofty's generic tag, so an
-//! m4a reads as untagged unless it also has iTunes' freeform BPM.
+//! lofty's generic tag drops MP4's `tmpo`, so an m4a without iTunes' freeform BPM reads untagged.
 
 use lofty::tag::{ItemKey, Tag};
 
-/// The slowest tempo a stored row may claim. Below it is a tagger's 0 or a
-/// beat period in the wrong frame.
 pub const SLOWEST: f32 = 40.0;
 
-/// The fastest tempo a stored row may claim: drum and bass counted straight.
 pub const FASTEST: f32 = 300.0;
 
-/// Where a stored row's tempo came from, so a rescan knows which number is
-/// the file's to clear and which is rox's own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Source {
-    /// Read off the file's tags. Also what pre-column rows read as.
     #[default]
     Tags,
     Measured,
-    /// Measured and no beat found: NULL on purpose, which keeps beatless tracks
-    /// off every later pass's work list.
+    /// Stored as NULL so beatless tracks stay off every later pass's work list.
     Refused,
 }
 
 impl Source {
-    /// A NULL column reads back as `Tags`, so old rows need no backfill.
     pub fn code(self) -> i64 {
         match self {
             Source::Tags => 0,
@@ -37,8 +24,6 @@ impl Source {
         }
     }
 
-    /// Anything unexpected reads as `Tags`: guessing `Measured` would let a
-    /// rescan keep a number nobody measured.
     pub fn from_code(code: Option<i64>) -> Self {
         match code {
             Some(1) => Source::Measured,
@@ -48,14 +33,11 @@ impl Source {
     }
 }
 
-/// The tempo off one parsed tag, None where rox won't believe it.
 pub fn read(tag: &Tag) -> Option<f32> {
     let bpm = |key| tag.get_string(key).and_then(parse);
     bpm(ItemKey::IntegerBpm).or_else(|| bpm(ItemKey::Bpm))
 }
 
-/// Outside [`SLOWEST`]..=[`FASTEST`] reads as untagged, so junk goes to the
-/// measurement pass instead of sorting.
 pub fn parse(value: &str) -> Option<f32> {
     let bpm: f32 = value.trim().parse().ok()?;
     (bpm.is_finite() && (SLOWEST..=FASTEST).contains(&bpm)).then_some(bpm)

@@ -1,8 +1,3 @@
-//! Every panel's settings window: one OS window per panel, with a sidebar
-//! that leads with the shared Appearance, Behavior and Shader pages and
-//! follows with the panel's own. Appearance edits the panel's palette
-//! override (ADR 13). Edits apply live and persist through the layout dump.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -28,8 +23,7 @@ use rox_design::assets::icons;
 use rox_design::palette::{self, Palette, PanelTheme, ROLES, Side, Sides};
 use rox_design::tokens;
 use rox_services::backdrop::WindowBackdrop;
-// The frame sliders' ceilings are shared with the app settings window, so
-// both frames scrub the same range.
+// The frame sliders' ceilings are shared with the app settings window.
 use crate::signal_ui::{self, routes::RouteEditState};
 use rox_core::settings::panel_presets::{PresetEntry, PresetScope, SaveScope};
 use rox_core::settings::{BORDER_MAX, MARGIN_MAX, PADDING_MAX, PanelPreset, ROUNDING_MAX};
@@ -43,16 +37,12 @@ use rox_viz::signal::Route;
 
 actions!(panel_settings, [Rename, SavePreset]);
 
-/// The [`Panel::open_settings`](rox_dock::Panel::open_settings) override for
-/// a panel with settings. Drop `opens_settings!();` into the panel's `impl
-/// Panel` block. A macro because [`open`] needs the concrete type, and the
-/// trait's default can't specialize on [`PanelSettings`].
 #[macro_export]
 macro_rules! opens_settings {
     () => {
         fn open_settings(&mut self, _: &mut gpui::Window, cx: &mut gpui::Context<Self>) {
-            // Deferred: this runs while the entity is leased for this update, and
-            // `open` reads it, which would panic.
+            // Deferred: the entity is leased for this update, and `open` reads it, which would
+            // panic.
             let panel = cx.entity();
             cx.defer(move |cx| $crate::panel_settings::open(panel, cx));
         }
@@ -62,8 +52,6 @@ macro_rules! opens_settings {
 const RENAME_CONTEXT: &str = "PanelRename";
 const PRESET_CONTEXT: &str = "PanelSavePreset";
 
-/// The dialogs' enter bindings. They sit on each window's root rather than
-/// its field, so enter commits wherever focus is.
 pub fn bindings() -> Vec<KeyBinding> {
     vec![
         KeyBinding::new("enter", Rename, Some(RENAME_CONTEXT)),
@@ -71,17 +59,11 @@ pub fn bindings() -> Vec<KeyBinding> {
     ]
 }
 
-/// Open panel settings windows by panel, so opening again focuses the
-/// window. A closed window's stale handle fails to activate, and the next
-/// open replaces it.
 #[derive(Default)]
 struct OpenPanelSettings(HashMap<EntityId, WindowHandle<Root>>);
 
 impl Global for OpenPanelSettings {}
 
-/// Per rebuilt panel, by its id: the preset that built it, so the picker can
-/// name it while the panel still matches. A rebuild makes a new entity, so
-/// the name follows the panel to its new id.
 #[derive(Default)]
 struct PresetMarks {
     applied: HashMap<EntityId, PanelPreset>,
@@ -102,8 +84,6 @@ impl PresetMarks {
     }
 }
 
-/// Record a rebuild of `from` into `rebuilt`, named after `named` for the
-/// picker's label, or unnamed.
 pub fn note_preset_apply(
     from: EntityId,
     rebuilt: EntityId,
@@ -114,8 +94,6 @@ pub fn note_preset_apply(
         .note(from, rebuilt, named);
 }
 
-/// The Panel Settings menu entry. A panel hosted in a composite gets its
-/// host's settings row right after, so the container is reachable.
 pub fn settings_item<P: PanelSettings>(menu: PopupMenu, panel: &Entity<P>, cx: &App) -> PopupMenu {
     let child = panel.entity_id();
     let panel = panel.clone();
@@ -129,15 +107,11 @@ pub fn settings_item<P: PanelSettings>(menu: PopupMenu, panel: &Entity<P>, cx: &
     crate::openers::host_settings_item(menu, child, cx)
 }
 
-/// The page a settings window should open on, taken by its next render so
-/// an already-open window jumps too.
 #[derive(Default)]
 struct RequestedPage(HashMap<EntityId, usize>);
 
 impl Global for RequestedPage {}
 
-/// Open a panel's settings on one of its own pages, by its
-/// [`PanelSettings::pages`] label. An unknown label opens the window as usual.
 pub fn open_page<P: PanelSettings>(panel: Entity<P>, page: &str, cx: &mut App) {
     let index = panel
         .read(cx)
@@ -153,8 +127,6 @@ pub fn open_page<P: PanelSettings>(panel: Entity<P>, page: &str, cx: &mut App) {
     open(panel, cx);
 }
 
-/// Open a panel's settings window, or bring its open one forward. The
-/// window holds the panel weakly.
 pub fn open<P: PanelSettings>(panel: Entity<P>, cx: &mut App) {
     let id = panel.entity_id();
     if let Some(handle) = cx
@@ -173,7 +145,7 @@ pub fn open<P: PanelSettings>(panel: Entity<P>, cx: &mut App) {
             panel = panel::display_name(name)
         )
     };
-    // Floored at MIN_SIZE so a stale small frame never opens under the minimum.
+
     let min = settings_ui::MIN_SIZE;
     let (width, height) = settings::Settings::load()
         .windows
@@ -197,30 +169,18 @@ pub fn open<P: PanelSettings>(panel: Entity<P>, cx: &mut App) {
         .insert(id, handle);
 }
 
-/// The app settings page a panel asked for, taken by that window so an
-/// already-open one jumps too. The search that goes with it narrows the
-/// page to the rows the caller is sending the user to.
 #[derive(Default)]
 struct RequestedAppPage(Option<(&'static str, Option<SharedString>)>);
 
 impl Global for RequestedAppPage {}
 
-/// gpui's name for the action that opens the app settings window, which is
-/// declared in the workspace. The settings window tests it against its own
-/// type so a rename can't quietly break the jump.
+/// The settings window tests this against its own type, so a rename can't break the jump.
 pub const SETTINGS_ACTION: &str = "rox::OpenSettings";
 
-/// Open the app settings window on the page `key` names
-/// ("settings-page-radio" and its neighbours). The window lives in the
-/// binary, so this leaves the page behind and dispatches the action by
-/// name. A key the window doesn't know leaves it where it was.
 pub fn open_app_page(key: &'static str, window: &mut Window, cx: &mut App) {
     open_app_rows(key, None, window, cx);
 }
 
-/// [`open_app_page`], with the window's search box set to `search` so the
-/// page comes up on the rows that match it. Pass a row's own label, in the
-/// active locale, to land on that row.
 pub fn open_app_search(key: &'static str, search: SharedString, window: &mut Window, cx: &mut App) {
     open_app_rows(key, Some(search), window, cx);
 }
@@ -241,20 +201,13 @@ fn open_app_rows(
     window.dispatch_action(action, cx);
 }
 
-/// Cleared as it's read, so the next open lands where the user left it.
 pub fn requested_app_page(cx: &mut App) -> Option<(&'static str, Option<SharedString>)> {
     cx.default_global::<RequestedAppPage>().0.take()
 }
 
-/// Long enough to read a real shader, short enough that a file someone
-/// pasted a novel into doesn't build ten thousand elements.
 const PENDING_LINES: usize = 400;
 
-/// The approval block both shader surfaces show. Shaders travel inside
-/// layout dumps and workspace bundles as plain WGSL, so applying somebody's
-/// look hands rox their code; this is where a person reads it before it
-/// runs. Read-only. Saying no parks the shader with its switch off rather
-/// than deleting it.
+/// Layouts and bundles carry shaders as plain WGSL, so a person reads the code here first.
 pub fn pending_shader(
     id: &'static str,
     source: &str,
@@ -333,19 +286,13 @@ pub fn pending_shader(
         )
 }
 
-/// The name field behind the save row. Built at first render because a
-/// panel only has a `Window` then, and kept so a half-typed name survives
-/// the repaint a recompile brings.
 #[derive(Default)]
 pub struct ShaderNameField {
     input: Option<Entity<InputState>>,
-    /// Kept so the field follows a rename without setting it every render,
-    /// which would notify the input into a frame of its own each time.
     placeholder: String,
 }
 
 impl ShaderNameField {
-    /// The placeholder is the name a save would use with the field left empty.
     fn input(
         &mut self,
         placeholder: &str,
@@ -375,11 +322,8 @@ impl ShaderNameField {
     }
 }
 
-/// The save row: a name, and a button that puts this surface's shader into
-/// the workspace's shaders under it, where any panel can use it and one
-/// edit reaches all of them. A plain row rather than a picker entry: inputs
-/// defer and so does the picker's popup, and gpui 0.2.2 panics on a
-/// deferred element that defers again.
+/// A plain row, not a picker entry: inputs and the picker's popup both defer, and gpui 0.2.2 panics
+/// on a deferred element that defers again.
 fn save_block<P: 'static>(
     field: &mut ShaderNameField,
     fallback: &str,
@@ -440,10 +384,6 @@ fn save_block<P: 'static>(
     )
 }
 
-/// The picker's runs as `(overlay, examples heading, workspace heading)`,
-/// pulled out so a test can read the rule. Unfiltered, the headings name
-/// what a shader does to the surface; filtered to overlays, they name where
-/// it came from.
 fn shader_groups(overlays_only: bool) -> Vec<(bool, SharedString, SharedString)> {
     if overlays_only {
         vec![(
@@ -467,39 +407,22 @@ fn shader_groups(overlays_only: bool) -> Vec<(bool, SharedString, SharedString)>
     }
 }
 
-/// The picker both shader surfaces lead with, then only the rows the
-/// selection needs (an example, a workspace shader, a file, or text that
-/// came in on a layout). The actions are `fn` pointers because the popup
-/// holds them across a `'static` menu closure.
 pub struct ShaderSource<'a, P: 'static> {
-    /// Element id prefix. Two surfaces can have settings open at once, and a
-    /// shared id would put them on one popup's state.
     pub id: &'static str,
-    /// The workspace shader this config names, if it names one.
     pub name: Option<&'a str>,
-    /// The file the source was last read from, a bookmark for reloads.
     pub path: Option<&'a Path>,
-    /// What runs: the workspace's copy under a name, the config's own source
-    /// otherwise, None when a name resolves to nothing.
     pub resolved: Option<&'a str>,
-    /// Some puts a None entry at the top of the list.
     pub clear: Option<fn(&mut P, &mut Context<P>)>,
-    /// Offer only shaders that declare `// @overlay`, for every surface with an
-    /// app underneath to lose. The Shader panel is the one caller that leaves
-    /// this false. It filters what can be picked, never what's installed: a
-    /// config that arrived holding a scene keeps running.
     pub overlays_only: bool,
     pub use_example: fn(&mut P, usize, &mut Context<P>),
     pub use_named: fn(&mut P, String, &mut Context<P>),
     pub choose_file: fn(&mut P, &mut Window, &mut Context<P>),
-    /// Open the in-app editor over what runs.
     pub edit: fn(&mut P, &mut Window, &mut Context<P>),
     pub eject: fn(&mut P, &mut Context<P>),
     pub detach: fn(&mut P, &mut Context<P>),
     pub reload: fn(&mut P, &mut Context<P>),
     pub save: fn(&mut P, String, &mut Context<P>),
     pub field: &'a mut ShaderNameField,
-    /// The name a save uses with that field left empty.
     pub fallback: &'a str,
 }
 
@@ -525,8 +448,6 @@ impl<P: 'static> ShaderSource<'_, P> {
         } = self;
         let choice = shader::pick(name, path, resolved);
 
-        // From File sits at the top with None rather than under the long example
-        // list: it's the authoring loop's front door.
         let pool = settings::shader_pool();
         let current = choice.clone();
         let host = cx.entity().downgrade();
@@ -563,9 +484,7 @@ impl<P: 'static> ShaderSource<'_, P> {
                     )
                     .separator();
             }
-            // Both lists split by what the shader does to the surface under it: a
-            // scene replaces it, an overlay leaves it usable. That keeps "where did my
-            // library go" from being how anyone learns the difference.
+
             for (overlay, examples, workspace) in shader_groups(overlays_only) {
                 menu = menu.item(PopupMenuItem::label(examples));
                 for (index, preset) in shader::PRESETS.iter().enumerate() {
@@ -637,15 +556,12 @@ impl<P: 'static> ShaderSource<'_, P> {
                 .flex_row()
                 .items_center()
                 .gap(tokens::SPACE_SM)
-                // The editor comes first: it's the way in for someone with no editor of
-                // their own. A name the pool doesn't hold has no text to open on.
                 .child(small_button(
                     rox_i18n::t!("shader-edit-here"),
                     icons::PENCIL,
                     missing,
                     cx.listener(move |this, _, window, cx| edit(this, window, cx)),
                 ))
-                // A file is already the editing surface; a second copy would only drift.
                 .when(file, |row| {
                     row.child(small_button(
                         rox_i18n::t!("shader-reload"),
@@ -671,8 +587,7 @@ impl<P: 'static> ShaderSource<'_, P> {
                     ))
                 })
         });
-        // Nothing to save without a source, and a workspace shader is already
-        // where saving would put it.
+
         let save = (!empty && !named).then(|| save_block(field, fallback, save, window, cx));
 
         div()
@@ -689,16 +604,11 @@ impl<P: 'static> ShaderSource<'_, P> {
     }
 }
 
-/// The open rename windows, same stale-handle story as [`OpenPanelSettings`].
 #[derive(Default)]
 struct OpenRenames(HashMap<EntityId, WindowHandle<Root>>);
 
 impl Global for OpenRenames {}
 
-/// The head of a panel's dropdown tail: the Add Panel flyout, the Panel
-/// section's divider and header, then Save As Preset and Rename. Every
-/// panel's tail starts here, so this owns the leading separator; callers
-/// pass their content items in with no separator of their own.
 pub fn rename_item<P: PanelSettings>(
     menu: PopupMenu,
     panel: &Entity<P>,
@@ -706,8 +616,6 @@ pub fn rename_item<P: PanelSettings>(
     window: &mut Window,
     cx: &mut App,
 ) -> PopupMenu {
-    // Out of design mode the section opens on Panel Settings alone: the flyout
-    // and the two rows below are layout edits.
     if !settings::design_mode() {
         return menu.separator().label(rox_i18n::t!("panel-menu-label"));
     }
@@ -758,21 +666,17 @@ fn open_rename<P: PanelSettings>(panel: Entity<P>, cx: &mut App) {
     cx.default_global::<OpenRenames>().0.insert(id, handle);
 }
 
-/// One input over the panel's title. Edits apply as they're typed, Enter
-/// closes, and clearing the field goes back to the built-in name.
 struct RenameWindow<P: PanelSettings> {
     panel: WeakEntity<P>,
     input: Entity<InputState>,
     state: AppState,
     backdrop: WindowBackdrop,
     _input_events: Subscription,
-    /// Its own wake on a new bake, since this window pumps its own frames.
     _backdrop_changed: Subscription,
 }
 
 impl<P: PanelSettings> RenameWindow<P> {
     fn new(panel: Entity<P>, state: AppState, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // The built-in name is the placeholder, so an empty field reads as the fallback.
         let (current, placeholder) = {
             let panel = panel.read(cx);
             (
@@ -807,7 +711,6 @@ impl<P: PanelSettings> RenameWindow<P> {
         }
     }
 
-    /// The name was written to the panel as it was typed, so committing is closing.
     fn footer(&self, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
@@ -866,8 +769,6 @@ impl<P: PanelSettings> Render for RenameWindow<P> {
                 div()
                     .flex_1()
                     .min_h_0()
-                    // The page's own surface over the root's, so the backdrop reads through
-                    // only as the surfaces thin.
                     .bg(palette::bg_elevated())
                     .p(tokens::SPACE_MD)
                     .child(section(
@@ -890,14 +791,11 @@ impl<P: PanelSettings> Render for RenameWindow<P> {
     }
 }
 
-/// The open save-as-preset windows, same stale-handle story as [`OpenPanelSettings`].
 #[derive(Default)]
 struct OpenPresetSaves(HashMap<EntityId, WindowHandle<Root>>);
 
 impl Global for OpenPresetSaves {}
 
-/// Holds the panel weakly, so closing the panel under the dialog leaves a
-/// window that saves nothing.
 fn open_save_preset<P: PanelSettings>(panel: Entity<P>, cx: &mut App) {
     let id = panel.entity_id();
     if let Some(handle) = cx
@@ -924,29 +822,21 @@ fn open_save_preset<P: PanelSettings>(panel: Entity<P>, cx: &mut App) {
     cx.default_global::<OpenPresetSaves>().0.insert(id, handle);
 }
 
-/// Committing dumps the panel the way a layout save does and files it in
-/// the workspace's presets, so adding the preset back rebuilds the panel
-/// with its config, its rename and a composite's children.
 struct SavePresetWindow<P: PanelSettings> {
     panel: WeakEntity<P>,
     input: Entity<InputState>,
-    /// What an empty field saves under.
     fallback: SharedString,
     scope: SaveScope,
-    /// Both tiers' names, read once at open, so the replaces note is a lookup
-    /// rather than a file read per paint.
     taken_workspace: Vec<String>,
     taken_global: Vec<String>,
     state: AppState,
     backdrop: WindowBackdrop,
     _input_events: Subscription,
-    /// Its own wake on a new bake, since this window pumps its own frames.
     _backdrop_changed: Subscription,
 }
 
 impl<P: PanelSettings> SavePresetWindow<P> {
     fn new(panel: Entity<P>, state: AppState, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // A renamed panel already has its preset's name; an unnamed one gets its kind.
         let (current, fallback) = {
             let panel = panel.read(cx);
             let fallback = panel::display_name(panel.panel_name());
@@ -964,7 +854,6 @@ impl<P: PanelSettings> SavePresetWindow<P> {
                 .default_value(current)
         });
         let _input_events = cx.subscribe_in(&input, window, |_, _, event: &InputEvent, _, cx| {
-            // The footer's replaces note has to re-read on every keystroke.
             if let InputEvent::Change = event {
                 cx.notify()
             }
@@ -1003,7 +892,6 @@ impl<P: PanelSettings> SavePresetWindow<P> {
         }
     }
 
-    /// A panel that went away while the dialog stood open closes without writing.
     fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.name(cx);
         if let Some(panel) = self.panel.upgrade() {
@@ -1112,8 +1000,6 @@ impl<P: PanelSettings> Render for SavePresetWindow<P> {
                 div()
                     .flex_1()
                     .min_h_0()
-                    // The page's own surface over the root's, so the backdrop reads through
-                    // only as the surfaces thin.
                     .bg(palette::bg_elevated())
                     .p(tokens::SPACE_MD)
                     .flex()
@@ -1127,19 +1013,15 @@ impl<P: PanelSettings> Render for SavePresetWindow<P> {
                             .flex_col()
                             .gap(tokens::SPACE_XS)
                             .child(Input::new(&self.input).w_full())
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(palette::text_muted())
-                                    // Keycaps, so the two menu labels read as things to click.
-                                    .child(kbd_line([
-                                        Seg::Text(rox_i18n::t!("preset-back-from")),
-                                        Seg::Key(rox_i18n::t!("preset-back-add-panel")),
-                                        Seg::Text(rox_i18n::t!("preset-back-then")),
-                                        Seg::Key(rox_i18n::t!("preset-back-presets")),
-                                        Seg::Text(rox_i18n::t!(tail)),
-                                    ])),
-                            ),
+                            .child(div().text_xs().text_color(palette::text_muted()).child(
+                                kbd_line([
+                                    Seg::Text(rox_i18n::t!("preset-back-from")),
+                                    Seg::Key(rox_i18n::t!("preset-back-add-panel")),
+                                    Seg::Text(rox_i18n::t!("preset-back-then")),
+                                    Seg::Key(rox_i18n::t!("preset-back-presets")),
+                                    Seg::Text(rox_i18n::t!(tail)),
+                                ]),
+                            )),
                     ))
                     .child(scope),
             )
@@ -1147,7 +1029,6 @@ impl<P: PanelSettings> Render for SavePresetWindow<P> {
     }
 }
 
-/// The chrome's size limits, for the Behavior page's Size rows.
 #[derive(Clone, Copy, Default)]
 struct SizeLimits {
     min_width: Option<f32>,
@@ -1156,8 +1037,6 @@ struct SizeLimits {
     max_height: Option<f32>,
 }
 
-/// Flatten a knob's sides onto the widest. A knob already uniform stays as
-/// it was, so linking one doesn't fork it off the app default.
 fn link_knob(own: &mut Option<Sides>, app: Sides) {
     let shown = own.unwrap_or(app);
     if shown.uniform().is_none() {
@@ -1165,39 +1044,28 @@ fn link_knob(own: &mut Option<Sides>, app: Sides) {
     }
 }
 
-/// Open split where the sides already differ, or the numbers on screen would lie.
 fn split_knob(value: Sides) -> bool {
     value.uniform().is_none()
 }
 
 struct PanelSettingsWindow<P: PanelSettings> {
     panel: WeakEntity<P>,
-    /// 0 is Appearance, 1 Behavior, 2 Shader, and the panel's own pages follow from 3.
     page: usize,
-    /// One per palette role, in [`ROLES`] order.
     pickers: Vec<Entity<ColorPickerState>>,
     opacity_scrub: ScrubState,
-    /// The one readout being typed into across this window's sliders.
     value_edit: panel::ValueEdit,
     margin_scrub: SidesScrub,
     padding_scrub: SidesScrub,
     rounding_scrub: ScrubState,
     border_scrub: SidesScrub,
-    /// Which four-sided knobs are open per side. Window state, not the panel's,
-    /// so a knob whose sides happen to match stays split while it's edited.
     margin_split: bool,
     padding_split: bool,
     border_split: bool,
     font_scale_scrub: ScrubState,
     slider_rounding_scrub: ScrubState,
-    /// The Shader page's span sliders and open rows. Ephemeral: a fold is
-    /// where you are, not what you set.
     shader_routes: RouteEditState,
-    /// One drag state per shader slot, sized at [`SLOTS`](shader::SLOTS): the
-    /// uniform block's width, not anything the config says.
     shader_slots: Vec<ScrubState>,
     shader_name: ShaderNameField,
-    /// Typed in px; empty means no limit.
     min_width_input: Entity<InputState>,
     min_height_input: Entity<InputState>,
     max_width_input: Entity<InputState>,
@@ -1206,8 +1074,6 @@ struct PanelSettingsWindow<P: PanelSettings> {
     _min_height_events: Subscription,
     _max_width_events: Subscription,
     _max_height_events: Subscription,
-    /// The palette the swatches were last seeded from, so
-    /// [`sync_swatches`](Self::sync_swatches) doesn't re-seed every frame.
     swatch_resolve: Option<Palette>,
     scroll: ScrollHandle,
     nav_scroll: ScrollHandle,
@@ -1217,10 +1083,7 @@ struct PanelSettingsWindow<P: PanelSettings> {
     backdrop: WindowBackdrop,
     _picker_changes: Vec<Subscription>,
     _panel_changed: Option<Subscription>,
-    /// Its own wake on a new bake, since this window pumps its own frames.
     _backdrop_changed: Subscription,
-    /// The panel as it was when this window opened, and the preset it
-    /// matched then. Reset puts both back, whatever changed since.
     opened: Option<PanelPreset>,
     opened_named: Option<PanelPreset>,
 }
@@ -1251,8 +1114,8 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         let opened_named = cx
             .try_global::<PresetMarks>()
             .and_then(|marks| marks.applied(panel.entity_id()).cloned());
-        // The OS close button runs no teardown of ours, so save the frame from the
-        // should-close hook. Shared across panels: the last closed window wins.
+        // The OS close button runs no teardown of ours, so save the frame from the should-close
+        // hook.
         window.on_window_should_close(cx, move |window, _| {
             let frame = window.window_bounds().get_bounds();
             settings::Settings::update(move |s| {
@@ -1280,7 +1143,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
             ));
             pickers.push(picker);
         }
-        // Empty reads as no limit, which the "Off" placeholder says.
+
         let chrome = panel
             .upgrade()
             .map(|panel| panel.read(cx).chrome().clone())
@@ -1333,7 +1196,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
             },
         );
 
-        // The frame rows open split where the sides already differ, set or inherited.
         let app_frame = settings::app_frame();
         PanelSettingsWindow {
             panel,
@@ -1388,15 +1250,11 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         }
     }
 
-    /// The toggle reads as "show", so it stores the inverse.
     fn set_panel_controls(&mut self, shown: bool, cx: &mut Context<Self>) {
         if let Some(panel) = self.panel.upgrade() {
             panel.update(cx, |panel, cx| panel.set_hide_controls(!shown, cx));
         }
     }
-
-    // The size limits, in px on the panel's chrome. Non-digits are stripped,
-    // and empty or zero clears the limit.
 
     fn size_limit_edited(
         &mut self,
@@ -1407,8 +1265,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
     ) {
         let raw = input.read(cx).value().to_string();
         let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
-        // Rewrite only when it held non-digits; the follow-up Change sees clean
-        // digits and stops.
+
         if digits != raw {
             input.update(cx, |state, cx| state.set_value(digits.clone(), window, cx));
         }
@@ -1464,7 +1321,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         self.apply_max_height(None, cx);
     }
 
-    /// The panel notifies, which repaints it and this window both.
     fn update_theme(&mut self, edit: impl FnOnce(&mut PanelTheme), cx: &mut Context<Self>) {
         let Some(panel) = self.panel.upgrade() else {
             return;
@@ -1476,7 +1332,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         });
     }
 
-    /// Clearing the hex field reads the same as the cell's reset button.
     fn role_edited(
         &mut self,
         index: usize,
@@ -1493,7 +1348,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         }
     }
 
-    /// Drop one role's override, so the panel follows the app palette for it again.
     fn reset_role(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let role = &ROLES[index];
         self.update_theme(|theme| theme.set_color(role.name, None), cx);
@@ -1501,10 +1355,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         self.pickers[index].update(cx, |picker, cx| picker.set_value(inherited, window, cx));
     }
 
-    /// Re-seed the swatches showing an inherited or linked color when the
-    /// palette they were seeded from moves; literal overrides hold. Runs from
-    /// the appearance page's render, inside the window tint, since every
-    /// palette change repaints all windows.
     fn sync_swatches(&mut self, theme: &PanelTheme, window: &mut Window, cx: &mut Context<Self>) {
         let resolve = palette::resolved();
         let moved = |last: &Palette| {
@@ -1531,8 +1381,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         }
     }
 
-    /// Point one role at another app color. The reference tracks the live
-    /// palette; the swatch takes the target's current resolve.
     fn set_role_reference(
         &mut self,
         index: usize,
@@ -1548,8 +1396,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         }
     }
 
-    /// Forking starts from the app's current value, so nothing visibly jumps
-    /// until the slider moves.
     fn set_opacity_override(&mut self, on: bool, cx: &mut Context<Self>) {
         let value = on.then(palette::app_surface_opacity);
         self.update_theme(|theme| theme.surface_opacity = value, cx);
@@ -1558,10 +1404,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
     fn set_opacity(&mut self, value: f32, cx: &mut Context<Self>) {
         self.update_theme(|theme| theme.surface_opacity = Some(value), cx);
     }
-
-    // The frame setters fork the knob as this panel's own override. A side of
-    // None comes off the linked strip and sets all four. Zero is a real
-    // override, not a clear; the reset button goes back to following the app.
 
     fn set_margin(&mut self, side: Option<Side>, value: f32, cx: &mut Context<Self>) {
         let app = settings::app_frame().margin;
@@ -1583,8 +1425,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         self.update_theme(|theme| theme.rounding = Some(value), cx);
     }
 
-    /// Where an older config's edge mask stops being a mask: what it trimmed
-    /// bakes into the widths written here.
     fn set_border(&mut self, side: Option<Side>, value: f32, cx: &mut Context<Self>) {
         let app = settings::app_frame().border;
         self.update_theme(
@@ -1595,9 +1435,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
             cx,
         );
     }
-
-    // Splitting only opens the sides up. Linking flattens them onto the widest,
-    // forking the knob if the panel was following a split app default.
 
     fn split_margin(&mut self, split: bool, cx: &mut Context<Self>) {
         self.margin_split = split;
@@ -1635,8 +1472,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         cx.notify();
     }
 
-    // The per-knob resets drop just this knob's override, back to the app frame.
-
     fn reset_margin(&mut self, cx: &mut Context<Self>) {
         self.update_theme(|theme| theme.margin = None, cx);
     }
@@ -1659,7 +1494,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         );
     }
 
-    /// The strip's percent back into the multiplier the theme stores.
     fn set_font_scale(&mut self, percent: f32, cx: &mut Context<Self>) {
         let scale = percent / 100.0;
         self.update_theme(|theme| theme.font_scale = Some(scale), cx);
@@ -1668,9 +1502,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
     fn reset_font_scale(&mut self, cx: &mut Context<Self>) {
         self.update_theme(|theme| theme.font_scale = None, cx);
     }
-
-    // Zero rounding and a hidden knob are real overrides; the resets go back
-    // to the workspace's slider look.
 
     fn set_slider_rounding(&mut self, value: f32, cx: &mut Context<Self>) {
         self.update_theme(|theme| theme.slider_rounding = Some(value), cx);
@@ -1688,8 +1519,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         self.update_theme(|theme| theme.slider_knob = None, cx);
     }
 
-    /// Unset, the toggle shows the workspace's knob. The reset joins on the
-    /// left, matching the frame sliders.
     fn slider_knob_row(&self, value: Option<bool>, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
@@ -1710,8 +1539,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
             ))
     }
 
-    /// Unset, the slider rests at 100%. The reset joins on the left, so the
-    /// slider and readout hold still when it appears.
     fn font_scale_row(&self, value: Option<f32>, cx: &mut Context<Self>) -> Div {
         let scale = value.unwrap_or(1.0);
         let slider = settings_ui::scalar(
@@ -1742,8 +1569,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
             .child(slider)
     }
 
-    /// Unset, the slider rests at the inherited app default. The reset joins on
-    /// the left, so the slider and readout hold still when it appears.
     #[allow(clippy::too_many_arguments)]
     fn frame_slider(
         &self,
@@ -1756,8 +1581,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         cx: &mut Context<Self>,
     ) -> Div {
         let shown = value.unwrap_or(inherited);
-        // The strip's top is the everyday range, not the law: a typed value runs
-        // past it and the setters take it.
+
         let slider = settings_ui::scalar(
             scrub,
             &self.value_edit,
@@ -1781,7 +1605,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
             .child(slider)
     }
 
-    /// `shown` is what the row draws: the panel's own knob or the app default under it.
     #[allow(clippy::too_many_arguments)]
     fn frame_sides(
         &self,
@@ -1820,8 +1643,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
             .child(control)
     }
 
-    /// Drop every color override. The frame and opacity keep their own resets,
-    /// so recoloring can start over without flattening the geometry.
     fn reset_colors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.update_theme(|theme| theme.colors.clear(), cx);
         for (role, picker) in ROLES.iter().zip(&self.pickers) {
@@ -1830,8 +1651,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         }
     }
 
-    /// The app's resolved palette with the panel's overrides laid over it, so
-    /// Inverse starts from what's on screen.
     fn effective_palette(&self, cx: &Context<Self>) -> Palette {
         let mut palette = palette::resolved();
         let theme = self
@@ -1847,8 +1666,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         palette
     }
 
-    /// Pin a whole palette onto the panel as overrides, so it holds under song
-    /// theming and app edits. Shared by Inverse and Apply Song Theme.
     fn override_all(&mut self, palette: Palette, window: &mut Window, cx: &mut Context<Self>) {
         self.update_theme(
             |theme| {
@@ -1864,14 +1681,11 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         }
     }
 
-    /// Flip the colors light for dark, accents held, frozen on as overrides.
     fn inverse_colors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let inverted = self.effective_palette(cx).inverse();
         self.override_all(inverted, window, cx);
     }
 
-    /// Freeze the song theme onto the panel, so it holds after song theming
-    /// turns off or moves on. Only offered while song theming drives the colors.
     fn apply_song_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let themed = palette::resolved();
         self.override_all(themed, window, cx);
@@ -1918,8 +1732,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
             )
     }
 
-    /// Second in the nav on every panel, so how a panel acts is always in the
-    /// same spot.
     #[allow(clippy::too_many_arguments)]
     fn behavior_page(
         &mut self,
@@ -1958,8 +1770,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
                     })
                 },
             ))
-            // Only the axis the panel resizes along takes effect, but a panel can
-            // sit in a row or a column, so both are offered.
             .section(Section::new(
                 q,
                 icons::MAXIMIZE,
@@ -2012,24 +1822,18 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         extra.into_iter().fold(page, PageBody::section)
     }
 
-    /// No countdown confirm here, unlike the app-wide screen shader. That one
-    /// guards against a shader burying the control that would undo it; a panel
-    /// shader leaves this window, the menus and every other panel alone.
     fn shader_page(&mut self, q: &Query, window: &mut Window, cx: &mut Context<Self>) -> PageBody {
         let Some(panel) = self.panel.upgrade() else {
             return PageBody::new();
         };
-        // Fold a hot edit picked up while this window was closed back in before
-        // anything reads the config, so the page and a layout dump both hold the
-        // text on screen.
+
         self.absorb_hot_source(cx);
         let configured = panel.read(cx).chrome().shader.clone();
-        // A panel never given a shader reads as off, whatever a fresh config defaults to.
+
         let enabled = configured.as_ref().is_some_and(|shader| shader.enabled);
         let shader = configured.unwrap_or_default();
-        // For a named panel, what runs is the pool's copy. The gate and the
-        // approval block both read this, so a bundled shader can't slip past them
-        // under a name with an empty source behind it.
+        // For a named panel the gate and the approval block read the pool's copy, so a bundled
+        // shader can't slip past them under a name with an empty source behind it.
         let resolved = shader::resolve_source(shader.name.as_deref(), &shader.source);
         let running = resolved.clone().unwrap_or_default();
         let pending = (!running.trim().is_empty() && !shader::approved(&running)).then(|| {
@@ -2040,10 +1844,8 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
                 shader.path.as_deref(),
                 cx.listener(move |this, _, _, cx| {
                     shader::approve(&approving);
-                    // The path named a file on the machine that wrote the bundle. A file
-                    // there on this one would get pulled over the approved text, so an
-                    // imported shader keeps no bookmark. Approving also flips a switch an
-                    // earlier Turn Off left down.
+                    // The path is from the bundle's machine. A file there on this one would be
+                    // pulled over the approved text, so an imported shader keeps no bookmark.
                     this.edit_shader(
                         |shader| {
                             shader.path = None;
@@ -2057,16 +1859,14 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
                 }),
             )
         });
-        // A compile message from before the switch went off is just noise.
+
         let error = (enabled && shader.runnable())
             .then(|| shader::error(panel.entity_id()))
             .flatten();
-        // Slot names come off what runs, so a named panel reads the pool's
-        // `// @slot n:` comments.
+
         let labels = shader::slot_labels(&running);
         self.shader_routes.sync(&shader.routes);
 
-        // Read before the field is borrowed for the picker below.
         let fallback = {
             let label = panel
                 .read(cx)
@@ -2080,10 +1880,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
             name: shader.name.as_deref(),
             path: shader.path.as_deref(),
             resolved: resolved.as_deref(),
-            // A panel may have no surface shader at all, unlike the Shader panel.
             clear: Some(|this: &mut Self, cx| this.clear_shader(cx)),
-            // A scene here would hide the panel's body rather than decorate it. The
-            // Shader panel is where a full-cover look belongs.
             overlays_only: true,
             use_example: |this: &mut Self, index, cx| this.use_shader_example(index, cx),
             use_named: |this: &mut Self, name, cx| this.use_pool_shader(name, cx),
@@ -2097,8 +1894,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
             fallback: &fallback,
         }
         .render(window, cx);
-        // The filter only decides what can be picked, so a config from a bundle or
-        // an older build can still be running a scene. Say so.
+
         let scene = enabled && !running.trim().is_empty() && !shader::overlay(&running);
         let note = |text: SharedString| {
             div()
@@ -2108,8 +1904,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
                 .into_any_element()
         };
 
-        // The write goes back through `edit_shader`, so the panel's config stays
-        // the only copy.
         let hub = self.state.signals.clone();
         let editor = signal_ui::routes::RouteEditor {
             id: "panel-shader-route",
@@ -2127,7 +1921,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         };
         let add = editor.add_button(cx);
 
-        // The routed slots read out live; the rest are hand-set knobs.
         let slots = signal_ui::slots::SlotList {
             hub: &hub,
             routes: &shader.routes,
@@ -2232,9 +2025,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         ))
     }
 
-    /// Write a hot-reloaded source back into the config, so the layout dump
-    /// holds what runs. The wrapper only has the panel's id and can't write
-    /// back, so the fold happens here where the panel is typed.
     fn absorb_hot_source(&mut self, cx: &mut Context<Self>) {
         let Some(panel) = self.panel.upgrade() else {
             return;
@@ -2258,8 +2048,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         }
     }
 
-    /// Edit the panel's shader config, seeding a default on first touch. The
-    /// stored compile message goes too, since the source just moved.
     fn edit_shader(&mut self, edit: impl FnOnce(&mut shader::PanelShader), cx: &mut Context<Self>) {
         let Some(panel) = self.panel.upgrade() else {
             return;
@@ -2275,9 +2063,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
             cx.notify();
         });
         cx.notify();
-        // The compile message is written where the shader paints, in the panel's
-        // window after this one, and a broken shader requests no frames. One nudge
-        // once the draw has finished.
+
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(150))
@@ -2287,9 +2073,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         .detach();
     }
 
-    /// A named shader edits the pool entry, so every panel on the name follows
-    /// an apply. An inline one edits this panel's text through the same config
-    /// write the picker's actions take.
     fn edit_shader_in_app(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         use shader::edit::{EditKey, ShaderEditTarget};
 
@@ -2316,7 +2099,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
                         let Some(panel) = weak.upgrade() else {
                             return;
                         };
-                        // The old compile message was about text that just left.
+
                         shader::note_error(panel.entity_id(), None);
                         panel.update(cx, |panel, cx| {
                             let shader = panel
@@ -2324,7 +2107,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
                                 .shader
                                 .get_or_insert_with(shader::PanelShader::default);
                             shader.source = source;
-                            // Applying an edit is asking to see it.
+
                             shader.enabled = true;
                             cx.notify();
                         });
@@ -2339,9 +2122,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         crate::openers::shader_editor(state, target, cx);
     }
 
-    /// Not through [`edit_shader`](Self::edit_shader): that clears the compile
-    /// message, and a knob drag moves no source, so a broken shader would go
-    /// quiet mid-drag with nothing to bring the message back.
     fn set_shader_manual(&mut self, slot: usize, value: f32, cx: &mut Context<Self>) {
         let Some(panel) = self.panel.upgrade() else {
             return;
@@ -2357,8 +2137,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         cx.notify();
     }
 
-    /// The source is copied into the config on the way in, so the path is only
-    /// a bookmark for Reload.
     fn pick_shader_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rx = rox_core::desktop::prompt_for_paths(
             cx,
@@ -2383,8 +2161,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         .detach();
     }
 
-    /// The panel watches the file while it draws, so this is for a parked panel
-    /// or an edit that shouldn't have to wait.
     fn reload_shader(&mut self, cx: &mut Context<Self>) {
         let path = self
             .panel
@@ -2395,10 +2171,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         }
     }
 
-    /// Write the shader out and hand it to whatever opens `.wgsl`, the
-    /// external-editor authoring loop. An inline shader keeps the bookmark. A
-    /// named one ejects through its pool entry, since its edits belong to every
-    /// panel running it.
     fn eject_shader(&mut self, cx: &mut Context<Self>) {
         let Some(panel) = self.panel.upgrade() else {
             return;
@@ -2439,9 +2211,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         }
     }
 
-    /// Copy the running pool shader in and stop using it by name. It's the same
-    /// text, so its approval still applies. No bookmark comes across: a second
-    /// watcher on the pool's file would drift the two apart on the next save.
     fn detach_shader(&mut self, cx: &mut Context<Self>) {
         let Some(panel) = self.panel.upgrade() else {
             return;
@@ -2465,25 +2234,20 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         );
     }
 
-    /// The inline source and bookmark go, since the workspace holds what runs
-    /// from here. Nothing is approved on the way through: a workspace shader
-    /// that came in with a bundle still has to be read before it runs.
+    /// Nothing is approved on the way through: a shader from a bundle still has to be read.
     fn use_pool_shader(&mut self, name: String, cx: &mut Context<Self>) {
         self.edit_shader(
             move |shader| {
                 shader.name = Some(name);
                 shader.source = String::new();
                 shader.path = None;
-                // Picking is asking to see it, or a panel an earlier Turn Off parked would
-                // go on painting nothing.
+
                 shader.enabled = true;
             },
             cx,
         );
     }
 
-    /// The bookmark goes: an example has no file behind it, and a stale one
-    /// would have the watch overwrite it a moment later.
     fn use_shader_example(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(preset) = shader::PRESETS.get(index) else {
             return;
@@ -2500,8 +2264,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         );
     }
 
-    /// Take the shader off this panel. The switch is its own decision and
-    /// stays, and a workspace shader stays in the workspace.
     fn clear_shader(&mut self, cx: &mut Context<Self>) {
         self.edit_shader(
             |shader| {
@@ -2513,8 +2275,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         );
     }
 
-    /// Promote the inline shader into the workspace's shaders and use it by
-    /// name. The inline copy goes, so the pool holds the only one.
     fn save_shader_to_pool(&mut self, name: String, cx: &mut Context<Self>) {
         let Some(panel) = self.panel.upgrade() else {
             return;
@@ -2526,8 +2286,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         if name.is_empty() || shader.source.trim().is_empty() {
             return;
         }
-        // The bookmark goes with it, so a file being edited keeps hot reloading
-        // through the pool's watch.
+
         crate::panel::shader::save_to_pool(&name, &shader.source, shader.path.clone());
         self.edit_shader(
             move |shader| {
@@ -2539,10 +2298,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         );
     }
 
-    /// Snapshot a file into the panel's shader source; a read failure shows
-    /// where a compile error would. Picking a file approves it, since the gate
-    /// is for sources nobody chose. The name goes, so the panel holds its own
-    /// source from here.
     fn load_shader_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         match std::fs::read_to_string(&path) {
             Ok(source) => self.edit_shader(
@@ -2567,8 +2322,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         }
     }
 
-    /// The opacity fork, the frame knobs, the panel's own appearance section,
-    /// and the override grid, with inherit as the resting state.
     #[allow(clippy::too_many_arguments)]
     fn appearance_page(
         &mut self,
@@ -2686,7 +2439,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         );
 
         let font = (!own_font).then(|| {
-            // The section Reset drops both font overrides; the size row has its own too.
             let reset = small_button(
                 rox_i18n::t!("panel-reset"),
                 icons::REFRESH_CW,
@@ -2780,7 +2532,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         page.section(colors)
     }
 
-    /// The override grid. Built only when kept: it's a picker per role.
     fn colors_section(
         &self,
         q: &Query,
@@ -2828,14 +2579,12 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
                         let weak = cx.entity().downgrade();
                         let grid = settings_ui::role_grid(columns, |j| {
                             let role = &ROLES[j];
-                            // The picker pads 4px around its swatch; the counter-margin keeps
-                            // the cell at the grid's 20px footprint.
+
                             let control = ColorPicker::new(&self.pickers[j])
                                 .small()
                                 .m(px(-4.))
                                 .into_any_element();
-                            // Linked cells fill the button with the accent, so a reference
-                            // reads apart from a literal fork at a glance.
+
                             let linked = theme.reference(role.name);
                             let pick = weak.clone();
                             let link = Button::new(("role-link", j))
@@ -2929,15 +2678,10 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
     }
 }
 
-/// Whether any of these tab groups holds the panel. A composite's child
-/// isn't in one either; the openers answer for those.
 fn hosted_in(groups: &[Vec<EntityId>], id: EntityId) -> bool {
     groups.iter().any(|group| group.contains(&id))
 }
 
-/// The picker's runs for one panel kind: built-in, global and this workspace
-/// first, then one per other workspace in the order the sources name them.
-/// Another kind's entries drop out, and so do empty runs.
 fn preset_groups(entries: Vec<PresetEntry>, kind: &str) -> Vec<(PresetScope, Vec<PanelPreset>)> {
     let mut groups: Vec<(PresetScope, Vec<PanelPreset>)> = [
         PresetScope::Builtin,
@@ -2962,8 +2706,6 @@ fn preset_groups(entries: Vec<PresetEntry>, kind: &str) -> Vec<(PresetScope, Vec
     groups
 }
 
-/// Built-in names are i18n keys; every other tier's name is the user's own
-/// text. The name is resolved here, so the applied mark reads as a label.
 fn preset_item<P: PanelSettings>(
     mut preset: PanelPreset,
     scope: &PresetScope,
@@ -2989,8 +2731,6 @@ fn preset_item<P: PanelSettings>(
     })
 }
 
-/// The apply's callback: point this settings window at the rebuilt panel
-/// instead of closing and reopening it, which flashed.
 fn follow_rebuild<P: PanelSettings>(
     me: WeakEntity<PanelSettingsWindow<P>>,
     window: &Window,
@@ -3004,7 +2744,6 @@ fn follow_rebuild<P: PanelSettings>(
 }
 
 impl<P: PanelSettings> PanelSettingsWindow<P> {
-    /// A search ends on a page pick, the way the app settings window's does.
     fn open_page(&mut self, page: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.page = page;
         if !self.search.read(cx).query().is_empty() {
@@ -3014,7 +2753,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         cx.notify();
     }
 
-    /// 0 is Appearance, 1 Behavior, 2 Shader, and the panel's own pages follow.
     fn build_page(
         &mut self,
         panel: &Entity<P>,
@@ -3035,8 +2773,8 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
             }
 
             1 => {
-                // Read through chrome(), since PanelSettings::locked and the dock's
-                // Panel::locked share the name.
+                // Through chrome(): PanelSettings::locked and the dock's Panel::locked share the
+                // name.
                 let composite = panel.read(cx).composite();
                 let (locked, anchor, hide_controls, limits) = {
                     let chrome = panel.read(cx).chrome();
@@ -3077,7 +2815,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         }
     }
 
-    /// Every page with hits under its own label, which opens the page.
     fn search_results(
         text: &str,
         entries: &[(usize, SharedString, &'static str)],
@@ -3137,9 +2874,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
             .into_any_element()
     }
 
-    /// The head of the nav: the preset picker, Save As Preset, and Undo
-    /// Preset. None when nothing holds the panel, like a popped-out one,
-    /// since a preset has no slot to rebuild into.
     fn presets_head(&self, panel: &Entity<P>, me: WeakEntity<Self>, cx: &App) -> Option<Div> {
         let groups: Vec<Vec<EntityId>> = self
             .state
@@ -3161,8 +2895,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         }
 
         let dump = serde_json::to_value(panel.read(cx).dump(cx)).ok();
-        // Named only while the panel still is that preset: an edit since drops
-        // the label back to the plain word.
+
         let applied = cx
             .try_global::<PresetMarks>()
             .and_then(|marks| marks.applied(id))
@@ -3173,8 +2906,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
             .as_ref()
             .is_some_and(|opened| dump.as_ref() != Some(&opened.panel));
 
-        // Sources are read when the menu opens, so a preset saved from another
-        // window shows up without this one repainting.
         let (picking, state, me_pick) = (self.panel.clone(), self.state.clone(), me.clone());
         let picker = settings_ui::menu_button(
             "panel-presets",
@@ -3244,8 +2975,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         })
         .keyed("preset-save");
 
-        // Always drawn, so the row never shifts; inert while the panel still
-        // is what it was at open.
         let (resetting, state, me_reset) = (self.panel.clone(), self.state.clone(), me);
         let (opened, opened_named) = (self.opened.clone(), self.opened_named.clone());
         let undo = settings_ui::icon_button(icons::SEEK_BACK, !changed, move |_, window, cx| {
@@ -3262,9 +2991,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         })
         .keyed("preset-reset");
 
-        // The menu wraps the button in its own element, so the shrink rules go
-        // on a box around it. Without that the wrapper sizes to the name and a
-        // long one pushes the icons out past the sidebar's edge.
         let picker = div().flex_1().min_w_0().overflow_hidden().child(picker);
 
         Some(
@@ -3282,9 +3008,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         )
     }
 
-    /// Follow a preset rebuild: the old entity is gone, so every handle and
-    /// seeded control moves to the new one, and the open-windows table keeps
-    /// finding this window under the new id.
     fn retarget(
         &mut self,
         rebuilt: Arc<dyn PanelView>,
@@ -3304,7 +3027,6 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         self._panel_changed = Some(cx.observe(&panel, |_, _, cx| cx.notify()));
         self.panel = panel.downgrade();
 
-        // Re-seed what the constructor seeds, off the rebuilt panel's chrome.
         let chrome = panel.read(cx).chrome().clone();
         let seed = |value: Option<f32>| value.map(|n| format!("{n:.0}")).unwrap_or_default();
         for (input, value) in [
@@ -3347,9 +3069,7 @@ impl<P: PanelSettings> Render for PanelSettingsWindow<P> {
             self.page = page;
         }
 
-        // Everything builds inside the tint: color reads resolve eagerly as the div
-        // chains build, so a nav or page built before the wrap would use the
-        // untinted base palette.
+        // Everything builds inside the tint: color reads resolve eagerly as the div chains build.
         let player = self.state.player.entity_id();
         palette::note_focus(player, window.is_window_active(), cx);
         let text = self.search.read(cx).query().trim().to_string();
@@ -3366,8 +3086,6 @@ impl<P: PanelSettings> Render for PanelSettingsWindow<P> {
                 .pb(tokens::SPACE_SM)
                 .border_b_1()
                 .border_color(palette::border())
-                // Only while the box holds focus, so an outside click never blurs
-                // another input mid-edit.
                 .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                     if this.search.read(cx).is_focused(window, cx) {
                         window.blur();
@@ -3385,12 +3103,10 @@ impl<P: PanelSettings> Render for PanelSettingsWindow<P> {
                     ),
                     Some(panel) => {
                         let pages = panel.read(cx).pages();
-                        // Appearance, Behavior and Shader lead the nav on every
-                        // panel, the app settings window's order.
+
                         let surface_shader = panel.read(cx).surface_shader();
                         let mut picked = self.page.min(pages.len() + 2);
-                        // A panel that opted out of the shared Shader page keeps the numbering, so
-                        // its own pages stay at 3, and slot 2 falls back to Appearance.
+
                         if !surface_shader && picked == 2 {
                             picked = 0;
                         }
@@ -3409,7 +3125,6 @@ impl<P: PanelSettings> Render for PanelSettingsWindow<P> {
                                 .map(|(i, &(label, icon))| (i + 3, panel::page_label(label), icon)),
                         );
 
-                        // Search builds every page, so the nav can dim the ones with no hits.
                         let results: Option<Vec<PageBody>> = q.active().then(|| {
                             entries
                                 .iter()
@@ -3440,7 +3155,7 @@ impl<P: PanelSettings> Render for PanelSettingsWindow<P> {
                                 .into_any_element()
                             })
                             .collect();
-                        // The nav scrolls, so a long page list doesn't hide its tail in a short window.
+
                         let nav = sidebar().children(presets).child(search).child(
                             settings_ui::nav_scroll(
                                 "panel-settings-nav",
@@ -3467,8 +3182,6 @@ impl<P: PanelSettings> Render for PanelSettingsWindow<P> {
                 .text_color(palette::text_bright())
                 .text_sm()
                 .when_some(settings::app_font(), |d, font| d.font_family(font))
-                // Without it, translucent surfaces sink into the window's own black
-                // instead of the playing track's art.
                 .children(self.backdrop.layer(&self.state.now_art, window, cx))
                 .child(nav)
                 .child(
@@ -3477,8 +3190,6 @@ impl<P: PanelSettings> Render for PanelSettingsWindow<P> {
                         .min_w_0()
                         .h_full()
                         .relative()
-                        // Opaque at full surface opacity, so the backdrop only reads through as
-                        // the surfaces thin.
                         .bg(palette::bg_elevated())
                         .child(
                             div()
@@ -3505,7 +3216,6 @@ impl<P: PanelSettings> Render for PanelSettingsWindow<P> {
 mod tests {
     use super::*;
 
-    /// Read off the group table rather than the menu, which needs a window to build.
     #[test]
     fn the_window_is_only_offered_overlays() {
         let offered = |overlays_only| -> Vec<&'static str> {
@@ -3531,7 +3241,7 @@ mod tests {
                 "{scene} covers the window and mustn't be offered for it"
             );
         }
-        // The Shader panel lists every example, each in exactly one run.
+
         let panel = offered(false);
         assert_eq!(panel.len(), shader::PRESETS.len());
         for preset in shader::PRESETS {
@@ -3546,7 +3256,7 @@ mod tests {
     #[test]
     fn the_filtered_list_drops_the_split() {
         assert_eq!(shader_groups(true).len(), 1);
-        // Against the key rather than the English, so it holds in any locale.
+
         assert_eq!(
             shader_groups(true)[0].1,
             rox_i18n::t!("shader-group-examples")
@@ -3571,7 +3281,6 @@ mod tests {
         assert!(marks.applied(a).is_none(), "the name moved on");
         assert_eq!(marks.applied(b).map(|p| p.name.as_str()), Some("Karaoke"));
 
-        // A reset to an unnamed state leaves the rebuilt panel unnamed.
         marks.note(b, c, None);
         assert!(marks.applied(b).is_none());
         assert!(marks.applied(c).is_none());

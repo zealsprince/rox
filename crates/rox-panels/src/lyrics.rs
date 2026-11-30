@@ -1,26 +1,3 @@
-//! The lyrics panel: the current track's words, timed against playback
-//! when the file has an LRC-style sheet, plain scrolling text when it
-//! doesn't. Which track is per-view config through [`TrackSource`]. A synced
-//! sheet highlights and follows the line under the playhead, and clicking a
-//! timed line seeks to it.
-//!
-//! With the read head on, the active line is cut where the playhead has sung
-//! to. An enhanced (A2) sheet times that per word; a line-synced sheet spreads
-//! the text across the line's span.
-//!
-//! The synced sheet keeps a child for every line rather than a virtual list:
-//! wrapped rows have no uniform stride to virtualize against. Rows away from
-//! the viewport are spacers holding their last measured height.
-//!
-//! Editing happens in its own window, which hands its unsaved draft back here
-//! on every keystroke so an offset nudge shows live. Lyrics aren't in the
-//! library projection, so a save just re-reads.
-//!
-//! A sheet is filed under a [`Subject`] rather than a path: a Subsonic song
-//! under its server id, a radio song under the artist and title it announced.
-//! A station's words only sync once we heard the song begin, so the first
-//! song after tuning in reads as an unsynced sheet.
-
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
@@ -55,36 +32,28 @@ use crate::settings::lyrics_dir;
 use crate::settings::ui as settings_ui;
 use crate::source::{self, ResolvedTrack, TrackSource};
 
-// Re-exported for the app's editor window and keymap.
 pub use rox_panel_api::actions::StampLine;
 
 const FONT_MIN: f32 = 8.0;
 const FONT_MAX: f32 = 34.0;
 
-/// Active-line fade-in length in seconds, and the opacity it starts from.
 const FADE_SECS: f32 = 0.35;
 const FADE_FLOOR: f32 = 0.15;
 
-/// How long a word takes to rise and fade in once the read head reaches it.
 const WORD_RISE_SECS: f32 = 0.25;
 
-/// How far a word rises as it fades in, as a fraction of the text size.
 const WORD_RISE: f32 = 0.35;
 
-/// How far past each viewport edge the synced sheet builds real rows, as a
-/// fraction of the viewport. Enough that the glide never lands on a spacer.
 const OVERSCAN: f32 = 0.5;
 
-/// Wheel delta per lyric-line step. A wheel notch arrives as three lines.
+/// A wheel notch arrives as three lines.
 const SCROLL_STEP_LINES: f32 = 3.0;
 
 const GAP_MIN: f32 = 1.0;
 const GAP_MAX: f32 = 20.0;
 
-/// Below this height the empty face puts its line and search button on one row.
 const EMPTY_INLINE_MAX_H: f32 = 120.0;
 
-/// Auto-search only saves a match this confident; weaker ones wait for a look.
 const AUTO_SAVE_CONFIDENCE: f32 = 0.9;
 
 const SPACING_MIN: f32 = 1.2;
@@ -94,7 +63,6 @@ fn line_height(font: f32, spacing: f32) -> f32 {
     font * spacing
 }
 
-/// Which side of the active line the falloff dims.
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DimEdge {
@@ -114,7 +82,6 @@ impl DimEdge {
     }
 }
 
-/// What a wordless line shows in the synced sheet.
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RestMark {
@@ -134,8 +101,6 @@ impl RestMark {
     }
 }
 
-/// How the active line shows the read head: Fill sweeps a brightness
-/// boundary across it, Build fades each word up as its turn comes.
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WordStyle {
@@ -144,7 +109,6 @@ pub enum WordStyle {
     Build,
 }
 
-/// The lyrics panel's per-view config, saved with the layout.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LyricsConfig {
@@ -152,41 +116,28 @@ pub struct LyricsConfig {
     pub chrome: PanelChrome,
     pub source: TrackSource,
     pub align: Align,
-    /// None inherits the app font. A missing family falls back at render.
+
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<String>,
     pub bold: bool,
     pub font_size: f32,
-    /// Line height as a multiple of the text size.
     pub line_spacing: f32,
-    /// Glide the active line to the middle as playback moves.
     pub follow: bool,
-    /// Pad the synced list so the first and last lines can center too.
     pub pre_scroll: bool,
     pub fade_lines: bool,
-    /// Run a read head through the active synced line.
     pub word_by_word: bool,
     pub word_style: WordStyle,
-    /// Unsung dim under the fill: 0 leaves it full, 1 matches a passed line.
     pub word_dim: f32,
-    /// Hide lines the playhead hasn't reached, revealing the sheet as it's sung.
     pub hide_upcoming: bool,
     pub wrap_lines: bool,
-    /// Weave a rest before a first line that opens past [`Self::gap_secs`].
     pub intro_rest: bool,
-    /// Weave a rest into instrumental gaps wider than [`Self::gap_secs`].
     pub gap_rest: bool,
     pub gap_secs: f32,
-    /// Dim per step away from the active line, 0 to 1, compounding.
     pub dim: f32,
     pub dim_edge: DimEdge,
-    /// Show the empty face's search button while a lyrics provider is on.
     pub search_button: bool,
-    /// Search online for a track with no lyrics and save a confident match.
     pub auto_search: bool,
-    /// Show the track's name on the empty face.
     pub show_name: bool,
-    /// Pin the track's title above an unsynced sheet.
     pub show_title: bool,
     pub rest_mark: RestMark,
 }
@@ -223,8 +174,6 @@ impl Default for LyricsConfig {
     }
 }
 
-/// The presets every Lyrics panel can take, keyed by their i18n name. Chrome
-/// stays default: a built-in carries no title, theme or shader.
 pub fn builtin_presets() -> Vec<(&'static str, LyricsConfig)> {
     vec![
         (
@@ -267,61 +216,39 @@ pub fn builtin_presets() -> Vec<(&'static str, LyricsConfig)> {
     ]
 }
 
-/// The lyrics target and what it was built from. Building one resolves the
-/// catalog, so it's held until the track or the announced song moves.
 struct TargetCache {
     key: TrackKey,
-    /// Station-title revision at build time; comparing it skips the title lock.
     rev: u64,
-    /// None for a station between announcements.
     built: Option<LyricsTarget>,
-    /// The online lyrics flag when `lookup` was read.
     online: bool,
-    /// Whether a lookup can answer. Past the flag this reads the settings
-    /// file, so it's read with the target or when the flag flips, never per frame.
     lookup: bool,
 }
 
 pub struct LyricsPanel {
     state: AppState,
     config: LyricsConfig,
-    /// The loaded sheet and its "no lyrics" mark, keyed by subject so a
-    /// station's next song misses instead of keeping the first song's words.
     loaded: Option<(Subject, Option<Arc<Lyrics>>, bool)>,
-    /// `loaded` wants a re-read but stays on screen until it lands, so a
-    /// library update doesn't blank the sheet and rewind the scroll.
     stale: bool,
     pending: Option<Subject>,
-    /// The edit window's unsaved draft, shown over the stored sheet while it's open.
     preview: Option<(Subject, Arc<Lyrics>)>,
     target: Option<TargetCache>,
     generation: u64,
     resolved: ResolvedTrack,
-    /// The loaded sheet with rests woven in, keyed by the raw sheet's pointer
-    /// and the rest-knob signature.
     display: Option<((usize, u64), Arc<Lyrics>)>,
-    /// Indexes the woven [`Self::display`] lines.
     active_line: Option<usize>,
     faded_line: Option<usize>,
     active_fade: f32,
-    /// The read head as a byte offset into the active line's text.
     head: Option<usize>,
-    /// When each word of [`Self::rise_line`] met the read head, for the build rise.
     risen: Vec<Option<Instant>>,
     rise_line: Option<usize>,
-    /// The playhead is on the shown track this render.
     positioned: bool,
     pad: Pixels,
-    /// The synced sheet's scroll.
     wrap_scroll: ScrollHandle,
-    /// Each line's last measured height, so an off-screen row can be a bare
-    /// spacer. `heights_key` drops them on a resize or a size-knob change.
     heights: Vec<Pixels>,
     heights_key: Option<u64>,
     glide_to: Option<usize>,
     last_tick: Instant,
     scroll_accum: f32,
-    /// The unsynced sheet's scroll.
     text_scroll: ScrollHandle,
     size_scrub: ScrubState,
     spacing_scrub: ScrubState,
@@ -330,8 +257,6 @@ pub struct LyricsPanel {
     gap_scrub: ScrubState,
     value_edit: panel::ValueEdit,
     empty_size: Size<Pixels>,
-    /// The subject auto-search last fired for, so it runs once per track. A
-    /// subject, so each song on a station gets its own look.
     auto_tried: Option<Subject>,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
@@ -355,7 +280,7 @@ impl LyricsPanel {
                 cx.notify();
             },
         );
-        // A rescan can rewrite tags and id -> path mappings.
+
         let _library_changed = cx.subscribe(
             &state.library,
             |this: &mut Self, _, event: &LibraryEvent, cx| {
@@ -368,7 +293,7 @@ impl LyricsPanel {
                 cx.notify();
             },
         );
-        // A save from any panel's editor reloads this one too.
+
         rox_panel_api::openers::lyrics_watch(cx.weak_entity().into(), cx);
         LyricsPanel {
             state,
@@ -412,8 +337,6 @@ impl LyricsPanel {
         }
     }
 
-    /// The station-title revision, or zero unless the shown track is the live
-    /// stream playing.
     fn live_rev(&self, key: &TrackKey, cx: &App) -> u64 {
         let player = self.state.player.read(cx);
         match player.now_playing() {
@@ -422,11 +345,7 @@ impl LyricsPanel {
         }
     }
 
-    /// What the panel files and looks a sheet up under, cached against the
-    /// track and the announced song. None for a station that hasn't named one.
     fn target(&mut self, key: &TrackKey, cx: &App) -> Option<&LyricsTarget> {
-        // The revision is an atomic, the title a lock and two string clones, so
-        // only read the title when the revision moved.
         let rev = self.live_rev(key, cx);
         let online = providers::lyrics_online();
         if self.target.as_ref().map(|cache| (&cache.key, cache.rev)) != Some((key, rev)) {
@@ -452,8 +371,6 @@ impl LyricsPanel {
         self.target.as_ref().and_then(|cache| cache.built.as_ref())
     }
 
-    /// Whether a timed sheet can follow this track. A station only once we
-    /// heard the song begin: tuning in mid-song leaves the stamps unanchored.
     fn can_sync(&self, key: &TrackKey, cx: &App) -> bool {
         match self.state.player.read(cx).now_playing() {
             Some(now) if now.live && now.key == *key => now.song_from_start,
@@ -461,8 +378,6 @@ impl LyricsPanel {
         }
     }
 
-    /// The shown track's tags with a station's announced song laid over them.
-    /// Read titles through here, or a stream shows the station's name.
     fn live_meta(&self, key: &TrackKey, cx: &App) -> Option<rox_library::store::TrackMeta> {
         let row = self.state.library.read(cx).meta_for_key(key);
         let player = self.state.player.read(cx);
@@ -472,7 +387,6 @@ impl LyricsPanel {
         }
     }
 
-    /// Load `subject`'s lyrics off the UI thread unless cached or pending.
     fn ensure_loaded(&mut self, subject: &Subject, cx: &mut Context<Self>) {
         let cached = !self.stale && self.loaded.as_ref().map(|(s, ..)| s) == Some(subject);
         if cached || self.pending.as_ref() == Some(subject) {
@@ -513,8 +427,6 @@ impl LyricsPanel {
         .detach();
     }
 
-    /// Re-read the sheet on the next render. Drops any load in flight, since
-    /// it may have read the file before the change.
     fn mark_stale(&mut self) {
         self.stale = true;
         self.pending = None;
@@ -526,7 +438,6 @@ impl LyricsPanel {
         self.glide_to = None;
     }
 
-    /// The edit window's draft while one is open on `subject`, else the loaded sheet.
     fn lyrics_for(&self, subject: &Subject) -> Option<&Arc<Lyrics>> {
         if let Some((at, draft)) = &self.preview
             && at == subject
@@ -540,15 +451,12 @@ impl LyricsPanel {
             .and_then(|(_, lyrics, _)| lyrics.as_ref())
     }
 
-    /// From the last load, so the empty face does no IO per frame.
     fn marked_for(&self, subject: &Subject) -> bool {
         self.loaded
             .as_ref()
             .is_some_and(|(s, _, marked)| s == subject && *marked)
     }
 
-    /// `raw` with the configured rests woven in, cached until the sheet or a
-    /// rest knob changes.
     fn display_lyrics(&mut self, raw: &Arc<Lyrics>) -> Arc<Lyrics> {
         let key = (Arc::as_ptr(raw) as usize, self.rest_sig());
         if let Some((cached, lyrics)) = &self.display
@@ -622,16 +530,13 @@ impl LyricsPanel {
         rox_panel_api::openers::lyrics_edit(self.state.clone(), target, cx);
     }
 
-    /// The timestamp `steps` timed lines from the active one, clamped to the
-    /// ends. None when the step runs off the top during the intro.
     fn walk_lines(&self, steps: i32) -> Option<f64> {
-        // The woven sheet, so a step can land on the rests too.
         let lyrics = self.display_arc()?;
         let timed: Vec<f64> = lyrics.lines.iter().filter_map(|line| line.at).collect();
         if timed.is_empty() {
             return None;
         }
-        // -1 during the intro, before the first line lights.
+
         let cursor = self
             .active_line
             .map(|active| {
@@ -649,20 +554,15 @@ impl LyricsPanel {
         Some(timed[(target as usize).min(timed.len() - 1)])
     }
 
-    /// Where playback is within `key`, or None when something else is playing.
-    /// The whole key, so two tracks of one cue image read as different.
     fn playback_position(&self, key: &TrackKey, cx: &App) -> Option<f64> {
         self.state
             .player
             .read(cx)
             .now_playing()
             .filter(|now| now.key == *key)
-            // A station's clock counts the listen; a sheet is timed from the song's top.
             .map(|now| song_clock(now.position_secs, now.song_start_secs))
     }
 
-    /// Whether a pump tick is worth a repaint: only on a track turnover or when
-    /// the lit line moves. The fade, build, and glide request their own frames.
     fn tick_wakes(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(key) = self.resolved.get(self.config.source, &self.state, cx) else {
             return self.loaded.is_some() || self.pending.is_some();
@@ -670,7 +570,7 @@ impl LyricsPanel {
         let Some(subject) = self.target(&key, cx).map(|t| t.subject.clone()) else {
             return self.loaded.is_some() || self.pending.is_some();
         };
-        // Let the render kick the fetch, then wait for the load's own notify.
+
         if self.loaded.as_ref().map(|(s, ..)| s) != Some(&subject) {
             return self.pending.as_ref() != Some(&subject);
         }
@@ -680,7 +580,7 @@ impl LyricsPanel {
         if !lyrics.synced || !self.can_sync(&key, cx) {
             return false;
         }
-        // The woven sheet, so the index matches what the render stores.
+
         let lyrics = self.display_lyrics(&lyrics);
         let active = self
             .playback_position(&key, cx)
@@ -688,9 +588,7 @@ impl LyricsPanel {
         active != self.active_line
     }
 
-    /// Open the match window. Nothing is written until the user confirms a pick.
-    /// A lookup that can answer, or the shown track's plugin with its lyrics
-    /// on. Off the cached target, so it's cheap in a paint.
+    /// Nothing is written until the user confirms a pick.
     fn can_look_up(&self) -> bool {
         self.target.as_ref().is_some_and(|cache| {
             cache.lookup
@@ -711,8 +609,6 @@ impl LyricsPanel {
         rox_panel_api::openers::lyrics_matcher(self.state.clone(), target, cx);
     }
 
-    /// Clear the shown track's lyrics everywhere and mark it as having none.
-    /// Clearing alone would let the next lookup refill it.
     fn wipe(&mut self, cx: &mut Context<Self>) {
         self.set_none(true, cx);
     }
@@ -721,8 +617,7 @@ impl LyricsPanel {
         self.set_none(false, cx);
     }
 
-    /// Wipes before marking, so a failed delete never leaves a marked track
-    /// with words in it.
+    /// Wipes before marking, so a failed delete never leaves a marked track with words in it.
     fn set_none(&mut self, on: bool, cx: &mut Context<Self>) {
         let Some(key) = self.resolved.get(self.config.source, &self.state, cx) else {
             return;
@@ -730,7 +625,7 @@ impl LyricsPanel {
         let Some(subject) = self.target(&key, cx).map(|t| t.subject.clone()) else {
             return;
         };
-        // Lifting the mark hands the subject back to auto-search.
+
         if !on && self.auto_tried.as_ref() == Some(&subject) {
             self.auto_tried = None;
         }
@@ -756,8 +651,6 @@ impl LyricsPanel {
         .detach();
     }
 
-    /// Re-read the cached sheet for `subject` and repaint. Lyrics aren't in the
-    /// projection, so the reload broadcast is the only signal to re-read.
     pub fn reload(&mut self, subject: &Subject, cx: &mut Context<Self>) {
         if self.loaded.as_ref().is_some_and(|(s, ..)| s == subject) {
             self.mark_stale();
@@ -765,16 +658,13 @@ impl LyricsPanel {
         cx.notify();
     }
 
-    /// Take the edit window's unsaved draft for `subject`, or None when that
-    /// window closed or moved to another track.
     pub fn set_preview(&mut self, subject: &Subject, text: Option<&str>, cx: &mut Context<Self>) {
         let held = self.preview.as_ref().map(|(at, _)| at.clone());
         if held.as_ref() != Some(subject) && text.is_none() {
             return;
         }
         let draft = text.map(|text| (subject.clone(), Arc::new(sheet(text.to_string()))));
-        // Rewind only when a draft arrives or leaves, and only on this panel's
-        // subject. Rewinding per keystroke would fight the reader for the scroll.
+
         let swapped = draft.as_ref().map(|(at, _)| at) != held.as_ref();
         if swapped && self.showing() == Some(subject) {
             self.rewind();
@@ -783,7 +673,6 @@ impl LyricsPanel {
         cx.notify();
     }
 
-    /// The subject this panel is on, from the target cache the render fills.
     fn showing(&self) -> Option<&Subject> {
         self.target
             .as_ref()
@@ -1086,7 +975,6 @@ impl PanelSettings for LyricsPanel {
         }))
     }
 
-    // The Appearance section below has its own font picker.
     fn has_own_font(&self) -> bool {
         true
     }
@@ -1207,7 +1095,6 @@ impl Panel for LyricsPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        // No pencil for a station between announcements.
         let key = self.resolved.get(self.config.source, &self.state, cx)?;
         self.target(&key, cx)?;
         let weak = cx.entity().downgrade();
@@ -1297,8 +1184,7 @@ impl Panel for LyricsPanel {
         } else {
             menu
         };
-        // Wipe and the no-lyrics mark read as one switch: a marked track loads
-        // empty, so a showing sheet is never marked.
+
         let subject = self
             .resolved
             .get(self.config.source, &self.state, cx)
@@ -1365,8 +1251,7 @@ impl Panel for LyricsPanel {
 impl Render for LyricsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let chrome = self.config.chrome.clone();
-        // A focus stop, which also puts the tab group on the focus path for the
-        // tab-cycle chord.
+
         let focus = self.focus.clone();
         panel::themed(&chrome, || self.body(window, cx).track_focus(&focus))
     }
@@ -1374,8 +1259,6 @@ impl Render for LyricsPanel {
 
 impl LyricsPanel {
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        // Solo there's no tab bar for the pencil, and the right-click menu opens
-        // the editor instead. Don't add a body toolbar just to hold it.
         div()
             .size_full()
             .flex()
@@ -1395,7 +1278,6 @@ impl LyricsPanel {
             };
         };
 
-        // The subject, not the key: a stream's song turns over under one URL.
         let Some(subject) = self.target(&key, cx).map(|t| t.subject.clone()) else {
             return self.empty_face(&key, None, cx);
         };
@@ -1416,9 +1298,6 @@ impl LyricsPanel {
         }
     }
 
-    /// The empty face: the "no lyrics" line with the online search under it,
-    /// or beside it once the panel is too short. A marked track offers the way
-    /// back out instead, since the mark is what stops the lookups.
     fn empty_face(
         &mut self,
         key: &TrackKey,
@@ -1429,11 +1308,11 @@ impl LyricsPanel {
             self.maybe_auto_search(subject, cx);
         }
         let align = self.config.align;
-        // Only a measured, short panel goes inline, so the first frame never flickers.
+
         let inline =
             self.empty_size.height > px(0.) && self.empty_size.height < px(EMPTY_INLINE_MAX_H);
         let marked = subject.is_some_and(|subject| self.marked_for(subject));
-        // No subject is a station between announcements, with no song to search for.
+
         let show_button = self.config.search_button && self.can_look_up() && subject.is_some();
         let button = show_button.then(|| {
             if marked {
@@ -1464,7 +1343,7 @@ impl LyricsPanel {
             .flex()
             .gap(tokens::SPACE_SM)
             .p(tokens::SPACE_MD);
-        // A row aligns along its main axis, a column along the cross axis.
+
         let face = if inline {
             justify(face.flex_row().items_center(), align)
         } else {
@@ -1489,7 +1368,6 @@ impl LyricsPanel {
             d.child(div().text_color(palette::text_faint()).child(notice))
         })
         .when_some(button, |d, button| d.child(button))
-        // Reports the face's size so the next frame can pick stacked or inline.
         .child(
             canvas(
                 {
@@ -1512,7 +1390,6 @@ impl LyricsPanel {
         )
     }
 
-    /// Title and artist, the file stem standing in for a missing title.
     fn track_name(&self, key: &TrackKey, cx: &App) -> SharedString {
         let meta = self.live_meta(key, cx);
         let (title, artist) = meta.map(|m| (m.title, m.artist)).unwrap_or_default();
@@ -1531,11 +1408,6 @@ impl LyricsPanel {
         }
     }
 
-    /// Look the shown track up once and save the top match if it clears
-    /// [`AUTO_SAVE_CONFIDENCE`]. A plugin the user switched lyrics on for is
-    /// asked first, and its sheet saves without the bar: it's for this very
-    /// track. Never runs on a marked track: the mark is there because a
-    /// lookup got it wrong.
     fn maybe_auto_search(&mut self, subject: &Subject, cx: &mut Context<Self>) {
         let Some(cache) = self.target.as_ref() else {
             return;
@@ -1597,15 +1469,12 @@ impl LyricsPanel {
                 return;
             }
 
-            // Every panel, not just this one: auto-search is per panel, and
-            // one with it off on the same track already cached "none".
             cx.update(|cx| rox_panel_api::openers::lyrics_saved(&subject, cx))
                 .ok();
         })
         .detach();
     }
 
-    /// The synced face: one row per timed line, the active one lit and followed.
     fn synced_face(
         &mut self,
         key: &TrackKey,
@@ -1613,7 +1482,6 @@ impl LyricsPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        // The woven sheet: rests are real timed lines to the follow and highlight.
         let lyrics = self.display_lyrics(lyrics);
         let position = self.playback_position(key, cx);
         let active = position.and_then(|secs| active_line(&lyrics, secs));
@@ -1645,8 +1513,7 @@ impl LyricsPanel {
             let until = lyrics.lines[ix + 1..].iter().find_map(|line| line.at);
             self.head = Some(lyrics::read_head(line, pos, until));
         }
-        // Keep frames coming while the head has line left, since the pump only
-        // wakes on a line change. Not while paused: the player's change wakes it.
+
         animating |= self.state.player.read(cx).is_playing()
             && match (self.head, active) {
                 (Some(head), Some(ix)) => head < lyrics.lines[ix].text.len(),
@@ -1666,10 +1533,10 @@ impl LyricsPanel {
                 Some(target) => {
                     !panel::glide_step_axis(&self.wrap_scroll, Axis::Vertical, target, dt)
                 }
-                // Nothing to measure before the first layout; retry next frame.
+
                 None => false,
             };
-            // A target past a shorter sheet's end would never arrive.
+
             if arrived || row >= lyrics.lines.len() {
                 self.glide_to = None;
             } else {
@@ -1684,8 +1551,6 @@ impl LyricsPanel {
         let rows = self.line_rows(cx);
         div()
             .size_full()
-            // With follow on the sheet never free-scrolls, so the wheel steps through
-            // the sung lines and seeks to each. Off, or with no playhead, it scrolls.
             .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
                 if !this.config.follow || !this.positioned {
                     return;
@@ -1697,7 +1562,7 @@ impl LyricsPanel {
                 if lines == 0.0 {
                     return;
                 }
-                // Bank the delta and spend it a line at a time; wheel down steps forward.
+
                 this.scroll_accum += lines;
                 let mut steps = 0i32;
                 while this.scroll_accum <= -SCROLL_STEP_LINES {
@@ -1724,16 +1589,13 @@ impl LyricsPanel {
                     .track_scroll(&self.wrap_scroll)
                     .flex()
                     .flex_col()
-                    // The pads are children 0 and last, so line ix is child ix + 1. They stay
-                    // at zero height with pre-scroll off so that offset never moves.
+                    // The pads are children 0 and last, so line ix is child ix + 1.
                     .child(div().flex_none().h(pad))
                     .children(rows)
                     .child(div().flex_none().h(pad)),
             )
     }
 
-    /// Stamp the build style's pieces as the head reaches them. Returns whether
-    /// a rise is still running.
     fn track_rise(&mut self, lyrics: &Lyrics, active: Option<usize>) -> bool {
         let (Some(head), Some(ix), WordStyle::Build) = (self.head, active, self.config.word_style)
         else {
@@ -1755,12 +1617,8 @@ impl LyricsPanel {
         stamp_rise(&mut self.risen, &pieces, head, Instant::now())
     }
 
-    /// Where the scroll should sit to center line `ix`, off the row's measured
-    /// bounds, since wrapped rows have no uniform stride. None until measured.
-    ///
-    /// The handle records bounds during prepaint, before the scroll offset is
-    /// applied, so they're content positions. Don't subtract the offset again:
-    /// the glide feeds on its own output and runs off the end.
+    /// The handle records bounds during prepaint, before the scroll offset applies. Don't
+    /// subtract the offset again: the glide feeds on its own output and runs off the end.
     fn center_target(&self, ix: usize) -> Option<Pixels> {
         let view = self.wrap_scroll.bounds();
         let item = self.wrap_scroll.bounds_for_item(ix + 1)?;
@@ -1769,8 +1627,6 @@ impl LyricsPanel {
         panel::glide_target_at(&self.wrap_scroll, Axis::Vertical, origin, item.size.height)
     }
 
-    /// Half the viewport with pre-scroll on, so the end lines can center. A
-    /// screenful of rows stands in before the first layout.
     fn pad_height(&self, line_h: f32) -> Pixels {
         if !self.config.pre_scroll {
             return px(0.);
@@ -1784,8 +1640,6 @@ impl LyricsPanel {
         }
     }
 
-    /// Refresh the remembered row heights, dropping them when the sheet, the
-    /// size knobs, wrapping, or the width changes.
     fn measure_rows(&mut self, lyrics: &Arc<Lyrics>) {
         let key = {
             let mut hash = std::collections::hash_map::DefaultHasher::new();
@@ -1816,9 +1670,6 @@ impl LyricsPanel {
         }
     }
 
-    /// The lines to build for real this frame: the viewport plus [`OVERSCAN`]
-    /// either side. None asks for the whole sheet, the measuring pass before
-    /// every row has a height.
     fn visible_lines(&self, count: usize) -> Option<Range<usize>> {
         let viewport = self.wrap_scroll.bounds().size.height;
         if viewport <= px(0.) || self.heights.len() < count {
@@ -1828,7 +1679,6 @@ impl LyricsPanel {
             return None;
         }
 
-        // Content space, the frame the cached heights and glide target use.
         let scrolled = -self.wrap_scroll.offset().y;
         let from = scrolled - viewport * OVERSCAN;
         let to = scrolled + viewport * (1.0 + OVERSCAN);
@@ -1847,9 +1697,6 @@ impl LyricsPanel {
         (first <= last).then_some(first..last + 1)
     }
 
-    /// The synced sheet's rows. Every line gets a child so indices never move;
-    /// only rows in [`Self::visible_lines`] get their words, the rest are spacers
-    /// at their measured height.
     fn line_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(lyrics) = self.display_arc().cloned() else {
             return Vec::new();
@@ -1873,8 +1720,7 @@ impl LyricsPanel {
         let dim_edge = self.config.dim_edge;
         let rest_mark = self.config.rest_mark.str();
         let unsung = palette::mix(palette::text_bright(), palette::text_muted(), word_dim);
-        // Before the first line lights, measure the falloff from the first timed
-        // line so a live intro is already dimmed. No playhead, no falloff.
+
         let falloff_from = active.or_else(|| {
             positioned.then(|| {
                 lyrics
@@ -1895,7 +1741,6 @@ impl LyricsPanel {
         let heights = std::mem::take(&mut self.heights);
         let rows = (0..lyrics.lines.len())
             .map(|ix| {
-                // Off-screen rows only hold their space: no words, no listener.
                 if built.as_ref().is_some_and(|built| !built.contains(&ix)) {
                     return div()
                         .flex_none()
@@ -1909,8 +1754,6 @@ impl LyricsPanel {
                 let running = is_active && word_by_word && !text.is_empty();
 
                 let content: AnyElement = match (running.then_some(head).flatten(), word_style) {
-                    // One wrapping text layout with the tail highlighted. Two elements would
-                    // break the wrap and stop the cut landing mid-word.
                     (Some(head), WordStyle::Fill) => gpui::StyledText::new(text.clone())
                         .with_highlights([(
                             head..text.len(),
@@ -1923,12 +1766,9 @@ impl LyricsPanel {
 
                     (Some(_), WordStyle::Build) => {
                         let rise = font * WORD_RISE;
-                        // The words are flex items, so text_align can't reach them. Each
-                        // wrapped line takes its alignment from justify instead.
+                        // The words are flex items, so text_align can't reach them. Justify aligns each line.
                         justify(div().max_w_full().flex().flex_row().flex_wrap(), align)
                             .children({
-                                // One row per word so its syllables never wrap apart or space
-                                // out. The lifts run flat over the pieces in reading order.
                                 let lifts = &lifts;
                                 let mut p = 0;
                                 let words = word_pieces(text, &line.words);
@@ -1939,13 +1779,9 @@ impl LyricsPanel {
                                         .into_iter()
                                         .enumerate()
                                         .map(|(ix, piece)| {
-                                            // A mismatch shows the piece rather than hiding it.
                                             let opacity = lifts.get(p).copied().unwrap_or(1.0);
                                             p += 1;
-                                            // No gap after the line's final word. A settled
-                                            // line's trailing space hangs, but here it's real
-                                            // width that wraps a line that just fits and
-                                            // skews the centering.
+
                                             let gap = if ix == last && w != final_word {
                                                 "\u{a0}"
                                             } else {
@@ -2015,11 +1851,10 @@ impl LyricsPanel {
                     palette::text_muted()
                 })
                 .child(content);
-                // Clicking the playing line does nothing rather than seeking to its start.
+
                 let row = row.when_some(at.filter(|_| !is_active), |d, at| {
                     d.cursor_pointer()
-                        // gpui's hover replaces the whole text style, so restate it or
-                        // alignment and size drop while hovered.
+                        // gpui's hover replaces the whole text style, so restate it or alignment and size drop.
                         .hover(move |d| {
                             d.text_color(palette::text_bright())
                                 .text_size(px(font))
@@ -2042,7 +1877,6 @@ impl LyricsPanel {
         rows
     }
 
-    /// The plain face for untimed lyrics, the title optionally pinned above.
     fn plain_face(&self, key: &TrackKey, lyrics: &Arc<Lyrics>, cx: &App) -> Div {
         let align = self.config.align;
         let text_align = match align {
@@ -2098,8 +1932,6 @@ impl LyricsPanel {
                     .w_full()
                     .overflow_y_scroll()
                     .track_scroll(&self.text_scroll)
-                    // min_h_full plus justify_center centers a short sheet while a long one
-                    // still scrolls from the top.
                     .child(
                         div()
                             .min_h_full()
@@ -2113,8 +1945,6 @@ impl LyricsPanel {
     }
 }
 
-/// A non-active line's opacity: `dim` compounding per step from the active
-/// line, on the dimming edge only.
 fn falloff(dim: f32, edge: DimEdge, active: Option<usize>, ix: usize) -> f32 {
     let Some(active) = active else {
         return 1.0;
@@ -2133,7 +1963,6 @@ fn text_align(align: Align) -> gpui::TextAlign {
     }
 }
 
-/// Byte ranges of `text`'s words, so the read head's offset lines up.
 fn word_spans(text: &str) -> Vec<Range<usize>> {
     let mut spans = Vec::new();
     let mut open: Option<usize> = None;
@@ -2153,8 +1982,6 @@ fn word_spans(text: &str) -> Vec<Range<usize>> {
     spans
 }
 
-/// Each word of `text` cut at the timed segments' edges, so a syllable-stamped
-/// word builds up per syllable. Word stamps fall on word edges and cut nothing.
 fn word_pieces(text: &str, words: &[lyrics::Word]) -> Vec<Vec<Range<usize>>> {
     let mut cuts: Vec<usize> = words
         .iter()
@@ -2181,8 +2008,6 @@ fn word_pieces(text: &str, words: &[lyrics::Word]) -> Vec<Vec<Range<usize>>> {
         .collect()
 }
 
-/// Stamp each piece the head has passed with when it got there, and clear
-/// one the head is back behind. Returns whether a rise is still running.
 fn stamp_rise(
     risen: &mut [Option<Instant>],
     spans: &[Range<usize>],
@@ -2202,16 +2027,11 @@ fn stamp_rise(
     moving
 }
 
-/// A word's rise, 0 to 1, `elapsed` seconds after the head reached it. It runs
-/// on the clock because the head moves in whole bytes: tied to the head, a
-/// short word on a slow line climbs in a few visible jumps.
 fn rise(elapsed: f32) -> f32 {
     let t = (elapsed / WORD_RISE_SECS).clamp(0.0, 1.0);
     1.0 - (1.0 - t).powi(3)
 }
 
-/// Parse the edit window's draft the way [`lyrics::load`] would.
-/// `Source::Tag` is a placeholder, since nothing saves from a draft.
 fn sheet(text: String) -> Lyrics {
     let (lines, synced) = lyrics::parse(&text);
 
@@ -2276,7 +2096,6 @@ mod tests {
         assert_eq!(rise(WORD_RISE_SECS), 1.0);
         assert_eq!(rise(WORD_RISE_SECS * 4.0), 1.0);
 
-        // Monotonic, and no 60 Hz frame moves further than the ease's steepest slope allows.
         let frame = 1.0 / 60.0;
         let mut last = 0.0;
         let mut t = 0.0;
@@ -2295,17 +2114,14 @@ mod tests {
         let mut risen = vec![None; spans.len()];
         let start = Instant::now();
 
-        // The head one byte into the first word starts its rise and nothing else.
         assert!(stamp_rise(&mut risen, &spans, 1, start));
         assert_eq!(risen[0], Some(start));
         assert!(risen[1..].iter().all(Option::is_none));
 
-        // The head sitting still doesn't hold the rise back.
         let later = start + std::time::Duration::from_secs_f32(WORD_RISE_SECS * 2.0);
         assert!(!stamp_rise(&mut risen, &spans, 1, later));
         assert_eq!(risen[0], Some(start));
 
-        // Seeking back behind a word clears it, so it rises again.
         assert!(stamp_rise(&mut risen, &spans, 6, later));
         assert_eq!(risen[1], Some(later));
         assert!(!stamp_rise(&mut risen, &spans, 0, later));
@@ -2333,7 +2149,6 @@ mod tests {
         assert_eq!(text, "Hello world");
         assert_eq!(pieces, [vec!["Hel", "lo"], vec!["wor", "ld"]]);
 
-        // With the head at the second syllable's start, only the first has begun to rise.
         let (lines, _) = lyrics::parse(
             "[00:12.00]<00:12.00>Hel<00:12.30>lo <00:12.60>wor<00:12.90>ld<00:13.50>\n",
         );

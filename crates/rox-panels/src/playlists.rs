@@ -1,15 +1,3 @@
-//! The playlists panel (ADR 16): a tree of playlists, each expanding to its
-//! tracks. Its own panel, never a mode of the library.
-//!
-//! A smart playlist is the same tree row over a saved query. It
-//! materializes on every refresh, so there's no cache to invalidate, and it
-//! refuses member edits out loud rather than dropping them.
-//!
-//! The cost: rating and play edits patch rows in place and rebuild nothing,
-//! so a smart playlist keyed on either can show a stale row until the next
-//! refresh. Accepted; re-materializing every open smart list per star click
-//! is worse. A bulk play-count import does refresh.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
@@ -60,18 +48,12 @@ use rox_panel_kit::config::default_true;
 
 const ART_ROUNDING_MAX: f32 = 24.;
 
-/// Serde's default, so an older layout opens at the size its headings
-/// already drew.
 fn default_head_text() -> f32 {
     HEAD_TEXT_STOCK
 }
 
-/// Denser than the library's [`ROW_HEIGHT_STOCK`]: a playlist is browsed
-/// in short bursts, not read top to bottom. [`row_font_scale`] still
-/// measures against the shared stock.
 const ROW_HEIGHT_DEFAULT: f32 = 24.;
 
-/// Render order; the config picks which show.
 fn columns() -> Vec<Column> {
     vec![
         Column {
@@ -143,60 +125,44 @@ pub struct PlaylistsConfig {
     #[serde(flatten)]
     pub chrome: PanelChrome,
     pub expanded: Vec<i64>,
-    /// Playlists drawn last member first. Playback follows the drawn order.
     #[serde(default)]
     pub reversed: Vec<i64>,
-    /// The library's album grouping brought to the tree.
     pub headers: Headers,
-    /// In no particular order; render order is the registry's.
     pub columns: Vec<String>,
     #[serde(default)]
     pub search: bool,
     #[serde(default)]
     pub query_source: QuerySource,
-    /// Kept while following the shared query, for the switch back.
     #[serde(default)]
     pub query: String,
-    /// Px at the stock font size; the app and panel font scales multiply it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub row_height: Option<f32>,
-    /// Can only shrink a line inside the row the list gives it; see
-    /// [`PlaylistsPanel::line_px`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head_height: Option<f32>,
-    /// Grown into each row, which the row fills.
     #[serde(default)]
     pub row_spacing: f32,
-    /// Free of the line height, so the cover tile grows without the text.
     #[serde(default = "default_head_text")]
     pub head_text: f32,
     #[serde(default)]
     pub art_rounding: f32,
     #[serde(default)]
     pub art_side: ArtSide,
-    /// Px at the stock font size; the tile shrinks to stay square.
     #[serde(default)]
     pub art_margin: f32,
-    /// The list shows through, so a block reads apart from the run above.
     #[serde(default)]
     pub header_gap_above: f32,
     #[serde(default)]
     pub header_gap_below: f32,
     #[serde(default = "default_true")]
     pub header_art: bool,
-    /// A role, not a color, so song theming moves the headings with the list.
     #[serde(default)]
     pub header_flush: bool,
-    /// Empty falls back to the stock packing.
     #[serde(default)]
     pub header_compact: Vec<HeadPiece>,
-    /// The name row and the meta row under it; the tree's heading has exactly
-    /// these two (see [`Row`]). Empty falls back to the stock line.
     #[serde(default)]
     pub header_name_line: Vec<HeadPiece>,
     #[serde(default)]
     pub header_meta_line: Vec<HeadPiece>,
-    /// A small count with a faint dash, the classic playlist tick.
     #[serde(default)]
     pub compact_plays: bool,
     #[serde(default = "default_true")]
@@ -205,18 +171,14 @@ pub struct PlaylistsConfig {
     pub row_borders: bool,
     #[serde(default)]
     pub follow_playing: bool,
-    /// After the tree goes untouched for a spell.
     #[serde(default)]
     pub resume_playing: bool,
     #[serde(default)]
     pub smooth_follow: bool,
-    /// An index, not pixels, so it survives a height change.
     #[serde(default)]
     pub scroll_row: usize,
 }
 
-// Hand-written so the columns default to the registry set and the
-// headings to off.
 impl Default for PlaylistsConfig {
     fn default() -> Self {
         PlaylistsConfig {
@@ -253,8 +215,6 @@ impl Default for PlaylistsConfig {
     }
 }
 
-/// The presets every Playlists panel can take, keyed by their i18n name.
-/// Chrome stays default: a built-in carries no title, theme or shader.
 pub fn builtin_presets() -> Vec<(&'static str, PlaylistsConfig)> {
     vec![
         (
@@ -302,8 +262,6 @@ pub fn builtin_presets() -> Vec<(&'static str, PlaylistsConfig)> {
     ]
 }
 
-/// An empty list means never edited and reads as the stock arrangement.
-/// Saved lists come back deduped against the registry.
 fn fold_head_lines(config: &PlaylistsConfig) -> (Vec<HeadPiece>, Vec<HeadPiece>, Vec<HeadPiece>) {
     let fold = |saved: &[HeadPiece], stock: fn() -> Vec<HeadPiece>| {
         if saved.is_empty() {
@@ -319,7 +277,6 @@ fn fold_head_lines(config: &PlaylistsConfig) -> (Vec<HeadPiece>, Vec<HeadPiece>,
     )
 }
 
-/// A list's stored ids in the order it plays, which flips with Reverse.
 fn play_order(config: &PlaylistsConfig, playlist_id: i64, mut ids: Vec<i64>) -> Vec<i64> {
     if config.reversed.contains(&playlist_id) {
         ids.reverse();
@@ -327,9 +284,6 @@ fn play_order(config: &PlaylistsConfig, playlist_id: i64, mut ids: Vec<i64>) -> 
     ids
 }
 
-/// Where a row sits in its list's play order. `pos` counts from 1 in stored
-/// order, so a reversed list counts it from the end. A list edited since the
-/// row was drawn falls back to the track's first place.
 fn play_index(ids: &[i64], reversed: bool, pos: u32, track_id: i64) -> Option<usize> {
     let stored = (pos as usize).checked_sub(1);
     let at = match reversed {
@@ -343,8 +297,6 @@ fn play_index(ids: &[i64], reversed: bool, pos: u32, track_id: i64) -> Option<us
     }
 }
 
-/// What a track row's menu acts on: the whole selection in drawn order when
-/// the row is part of it, that row alone otherwise.
 fn menu_tracks(rows: &[Row], selected: &HashSet<i64>, member_id: i64, track_id: i64) -> Vec<i64> {
     if !selected.contains(&member_id) {
         return vec![track_id];
@@ -358,8 +310,6 @@ fn menu_tracks(rows: &[Row], selected: &HashSet<i64>, member_id: i64, track_id: 
         .collect()
 }
 
-// Nearly every row is a track, so padding the rare headings costs less than
-// boxing an allocation per track.
 #[allow(clippy::large_enum_variant)]
 enum Row {
     Head {
@@ -367,36 +317,24 @@ enum Row {
         name: String,
         count: u64,
         expanded: bool,
-        /// The default playlist behind the heart column, shielded from rename and
-        /// delete.
         favourite: bool,
-        /// A saved query: takes no member edits and offers Edit Query.
         smart: bool,
         reversed: bool,
     },
-    /// Indexes [`PlaylistsPanel::albums`]; one block per run of tracks sharing
-    /// an album.
     Album(u32),
     AlbumMeta(u32),
     Track(TrackRow),
 }
 
-/// The favourite is looked up live off the panel's set.
 struct TrackRow {
     playlist_id: i64,
-    /// A static row's member rowid, or [`smart_key`]'s negative stand-in for
-    /// a smart row.
     member_id: i64,
     track_id: i64,
-    /// So edits that need a member row refuse instead of silently doing
-    /// nothing.
     smart: bool,
-    /// 1-based play order, unbroken through the album headings.
     pos: u32,
     title: String,
     artist: String,
     album: String,
-    /// Empty for a member the library no longer holds.
     title_reading: String,
     artist_reading: String,
     album_reading: String,
@@ -406,13 +344,10 @@ struct TrackRow {
     rating: u8,
     plays: u32,
     path: String,
-    /// Empty for a member the library no longer holds.
     source: String,
 }
 
-/// A smart row has no member rowid, so a hash of the playlist and track
-/// ids stands in, stable across refreshes. Forced negative so it can't
-/// collide with a real member id: `member < 0` means "from a query".
+/// Forced negative so it can't collide with a real member id: `member < 0` means "from a query".
 fn smart_key(playlist_id: i64, track_id: i64) -> i64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in playlist_id
@@ -423,8 +358,7 @@ fn smart_key(playlist_id: i64, track_id: i64) -> i64 {
         hash ^= *byte as u64;
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
-    // Shift into the positive half before negating, and set the low bit so
-    // the key is never zero.
+
     -(((hash >> 1) as i64) | 1)
 }
 
@@ -480,7 +414,6 @@ fn group_track(t: &PlaylistTrack) -> GroupTrack<'_> {
     }
 }
 
-/// No source playlist: where the rows land is the drop target's call.
 #[derive(Clone)]
 struct TrackDrag {
     members: Arc<[i64]>,
@@ -517,47 +450,26 @@ pub struct PlaylistsPanel {
     state: AppState,
     config: PlaylistsConfig,
     search: Entity<SearchBox>,
-    /// Applied on the next render, where a window exists to set the input.
     resync_box: bool,
-    /// Runtime only: a restore re-pins from whatever is picked then.
     selection_ids: Vec<i64>,
-    /// Snapshotted on query change; a searching tree surfaces matches from
-    /// every list.
     applied_query: String,
     applied_filter: FilterSet,
     rows: Vec<Row>,
-    /// Empty when the headings are off.
     albums: Vec<track_columns::AlbumGroup>,
     expanded: HashSet<i64>,
-    /// Keyed on the source string and resolved per refresh, since both
-    /// lookups take a lock.
     sources: HashMap<String, SourceMark>,
-    /// Reloaded every refresh, since a favourite toggle emits the same event
-    /// as a playlist edit.
     favourites: HashSet<i64>,
-    /// The change detector for the highlight, since the player notifies
-    /// every pump and the id behind it is a store query.
     playing_key: Option<TrackKey>,
     playing: Option<i64>,
-    /// By member id, so a rescan, expand, or reorder keeps the highlight.
     selected: HashSet<i64>,
-    /// Bumped on a selection or row-order change, keying the drag-set cache
-    /// so every visible selected row shares one Arc.
     drag_gen: u64,
     drag_set: Option<(u64, Arc<[i64]>)>,
-    /// A member id, so it survives a rebuild.
     anchor: Option<i64>,
-    /// The member the arrows move from and a shift-extend runs to.
     cursor: Option<i64>,
     menu_row: Option<usize>,
-    /// What a smart playlist refused and why, or how an Unknown favourite's
-    /// plugin search went. Cleared on the next refresh.
     refusal: Option<SharedString>,
-    /// Bumped per Unknown favourite search, so a slow answer can't play over
-    /// a newer pick.
     finding_gen: u64,
     picker: Picker,
-    /// Px at the stock font size; together they make the list's stride.
     row_height: f32,
     row_spacing: f32,
     head_height: f32,
@@ -586,17 +498,11 @@ pub struct PlaylistsPanel {
     value_edit: panel::ValueEdit,
     follow_playing: bool,
     smooth_follow: bool,
-    /// So a refresh that leaves the playing track in place doesn't scroll
-    /// again.
     followed_row: Option<usize>,
-    /// The resume switch and the idle clock that fires it.
     resume_playing: bool,
     resume_idle: ResumeIdle,
-    /// Stepped each frame in [`PlaylistsPanel::body`], cleared on arrival.
     glide_to: Option<usize>,
     glide_tick: Instant,
-    /// The catalog loads after the panel builds, so the first non-empty tree
-    /// consumes this.
     restore_scroll: Option<usize>,
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
@@ -617,8 +523,7 @@ impl PlaylistsPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let expanded: HashSet<i64> = config.expanded.iter().copied().collect();
-        // A rating click patches in place instead of reloading the expanded
-        // lists. A play-count import is a reload: it moves smart-list membership.
+
         let _library_changed = cx.subscribe(
             &state.library,
             |this: &mut Self, _, event: &LibraryEvent, cx| {
@@ -657,8 +562,7 @@ impl PlaylistsPanel {
                 this.on_selection_changed(event.source, cx);
             },
         );
-        // Clamped to the bands the inputs allow, so a hand-edited dump can't
-        // hand the render a nonsense height.
+
         let row_height =
             track_columns::fold_row_height(config.row_height, ROW_HEIGHT_DEFAULT, ROW_HEIGHT_MAX);
         let head_height =
@@ -737,8 +641,6 @@ impl PlaylistsPanel {
         this
     }
 
-    /// While a query is active every list opens and only matches show; a list
-    /// with no match drops out.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.refresh_query(cx);
         let terms = parse_query(&self.applied_query);
@@ -750,11 +652,10 @@ impl PlaylistsPanel {
         let mut sources = HashMap::new();
         for playlist in library.playlists() {
             let expanded = self.expanded.contains(&playlist.id);
-            // A searching tree loads every list; otherwise only the expanded ones.
+
             let show_tracks = expanded || searching;
             let smart = playlist.kind == PlaylistKind::Smart;
-            // A smart playlist materializes even collapsed, since its header count is
-            // the result's length. Collapsed, that's the ids alone.
+
             let def = smart
                 .then(|| library.playlist_definition(playlist.id))
                 .flatten();
@@ -764,12 +665,11 @@ impl PlaylistsPanel {
                     (rows.len() as u64, rows)
                 }
                 (Some(def), false) => (library.smart_ids(def).len() as u64, Vec::new()),
-                // A smart playlist whose definition won't load holds nothing.
                 (None, _) if smart => (0, Vec::new()),
                 (None, true) => (playlist.tracks, library.playlist_tracks(playlist.id)),
                 (None, false) => (playlist.tracks, Vec::new()),
             };
-            // Positions stay the playlist's, not the filtered run's.
+
             let mut visible: Vec<usize> = if searching {
                 (0..all.len())
                     .filter(|&i| self.track_visible(&terms, &all[i]))
@@ -805,7 +705,7 @@ impl PlaylistsPanel {
             let ids: Vec<i64> = visible.iter().map(|&i| all[i].track_id).collect();
             let plays = library.plays_for(&ids);
             let plays_of = |t: &PlaylistTrack| plays.get(&t.track_id).copied().unwrap_or(0);
-            // Readings looked up at rebuild time, not per paint.
+
             let sort_of = |t: &PlaylistTrack| library.sort_names_for_id(t.track_id);
             if self.config.headers == Headers::Off {
                 for &i in &visible {
@@ -820,8 +720,7 @@ impl PlaylistsPanel {
                 }
                 continue;
             }
-            // A heading opens each run of shown tracks sharing an album, in play
-            // order with no re-sort. Empty albums merge into one Unknown run.
+
             let mut k = 0;
             while k < visible.len() {
                 let mut m = k + 1;
@@ -860,7 +759,7 @@ impl PlaylistsPanel {
         self.albums = albums;
         self.sources = sources;
         self.favourites = favourites;
-        // Keep only members that still exist.
+
         let live: HashSet<i64> = self
             .rows
             .iter()
@@ -875,16 +774,14 @@ impl PlaylistsPanel {
         }
         self.menu_row = None;
         self.refusal = None;
-        // Restore against the first tree with rows; strict so it lands even in
-        // a background tab.
+
         if let Some(row) = self.restore_scroll
             && !self.rows.is_empty()
         {
             self.restore_scroll = None;
             self.scroll.scroll_to_item_strict(row, ScrollStrategy::Top);
         }
-        // Only re-scroll when the playing row moved, or a rating edit elsewhere
-        // would yank the tree.
+
         if self.follow_playing && self.playing_row() != self.followed_row {
             self.follow_playing(cx);
         }
@@ -918,21 +815,17 @@ impl PlaylistsPanel {
         }
     }
 
-    /// Nothing happened, and the line says which nothing it was.
     fn refuse(&mut self, why: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.refusal = Some(why.into());
         cx.notify();
     }
 
-    /// Off the tree rather than the catalog: the rows came from the same read.
     fn is_smart(&self, playlist_id: i64) -> bool {
         self.rows
             .iter()
             .any(|row| matches!(row, Row::Head { id, smart, .. } if *id == playlist_id && *smart))
     }
 
-    /// A track can sit in more than one open list, so every row holding its id
-    /// is patched.
     fn patch_ratings(&mut self, cx: &mut Context<Self>) {
         let ids: Vec<i64> = self
             .rows
@@ -984,7 +877,6 @@ impl PlaylistsPanel {
         }
     }
 
-    /// The topmost copy, when a track sits in more than one open playlist.
     fn playing_row(&self) -> Option<usize> {
         let id = self.playing?;
         self.rows
@@ -992,8 +884,6 @@ impl PlaylistsPanel {
             .position(|row| matches!(row, Row::Track(t) if t.track_id == id))
     }
 
-    /// Scroll only, never the selection: chasing the player shouldn't change
-    /// what Delete would drop.
     fn follow_playing(&mut self, cx: &mut Context<Self>) {
         self.followed_row = self.playing_row();
         let Some(row) = self.followed_row else {
@@ -1007,23 +897,18 @@ impl PlaylistsPanel {
         cx.notify();
     }
 
-    /// A no-op unless the resume is on.
     fn touch_resume(&mut self, cx: &mut Context<Self>) {
         if self.resume_playing {
             self.resume_idle.touch(cx, Self::resume_to_playing);
         }
     }
 
-    /// The clock only fires after a full untouched window, so no extra idle
-    /// check.
     fn resume_to_playing(&mut self, cx: &mut Context<Self>) {
         if self.resume_playing {
             self.follow_playing(cx);
         }
     }
 
-    /// A pending restore reports its target, so a panel that never painted
-    /// keeps its position.
     fn scroll_row(&self) -> usize {
         if let Some(row) = self.restore_scroll {
             return row;
@@ -1032,8 +917,7 @@ impl PlaylistsPanel {
         if offset <= px(0.) {
             return 0;
         }
-        // A dump runs outside render, where the thread-local font scale isn't
-        // set; read this panel's override off its theme.
+
         let panel_scale = self
             .config
             .chrome
@@ -1052,12 +936,10 @@ impl PlaylistsPanel {
         palette::scaled_px(self.row_height + self.row_spacing)
     }
 
-    /// Floored so a dense tree stays legible, the library table's rule.
     fn row_font_scale(&self) -> f32 {
         (self.row_height / ROW_HEIGHT_STOCK).clamp(0.8, 1.8)
     }
 
-    /// Fixed by [`Row`]'s two heading variants.
     fn head_lines(&self) -> f32 {
         if self.config.headers == Headers::Expanded {
             2.
@@ -1074,9 +956,6 @@ impl PlaylistsPanel {
         palette::scaled_px(self.header_gap_below)
     }
 
-    /// A `uniform_list` gives every row one height, so a heading line can't
-    /// get a row of its own size. This knob only shrinks the line inside the
-    /// block's rows, and the gaps come off the same room.
     fn line_px(&self) -> Pixels {
         let lines = self.head_lines();
         let room = f32::from(self.row_px()) * lines
@@ -1093,8 +972,6 @@ impl PlaylistsPanel {
         px(side.max(0.))
     }
 
-    /// The year and details switches stay on: the composed lines already hold
-    /// those choices.
     fn head_look(&self) -> group_head::HeadLook {
         group_head::HeadLook {
             tile_side: self.tile_side(),
@@ -1137,9 +1014,7 @@ impl PlaylistsPanel {
         panel::refresh_tab_panel(&self.tab_panel, cx);
     }
 
-    /// Emit LayoutChanged through the host tab panel: the panel's own events
-    /// never reach the dock, and a plain repaint doesn't arm the debounced
-    /// save. Without this an edit only lands on a clean close.
+    /// The panel's own events never reach the dock, and a repaint doesn't arm the debounced save.
     fn request_layout_save(&self, cx: &mut Context<Self>) {
         if let Some(tabs) = self.tab_panel.as_ref().and_then(|w| w.upgrade()) {
             tabs.update(cx, |_, cx| cx.emit(PanelEvent::LayoutChanged));
@@ -1180,9 +1055,6 @@ impl PlaylistsPanel {
         let (keys, start, ids) = {
             let library = self.state.library.read(cx);
 
-            // Paired up front: a deleted member has no key, and dropping it
-            // later would shift the start. An Unknown favourite keeps its
-            // own, which the player searches a plugin for as it comes up.
             let (ids, keys): (Vec<i64>, Vec<_>) = ids
                 .into_iter()
                 .filter_map(|id| Some((id, library.queue_keys_for(&[id]).ok()?.pop()?)))
@@ -1199,22 +1071,17 @@ impl PlaylistsPanel {
         let source = unknown_play::session_source();
         self.state.player.update(cx, |player, cx| {
             player.play_at(keys, start, cx);
-            // After the play, never before: starting a session clears the scope
-            // and the pick. Continuation then follows the playlist's order (ADR 17).
+            // After the play, never before: starting a session clears the scope and the pick.
             player.set_scope(continuation::Scope::View(ids.into()));
             player.set_unknown_source(source);
         });
     }
 
-    /// Leaves the scope alone: continuation stays with whatever is playing.
     fn queue(&self, playlist_id: i64, next: bool, cx: &mut Context<Self>) {
         let ids = self.ordered_ids(playlist_id, cx);
         panel::queue_tracks(&self.state, &ids, next, cx);
     }
 
-    /// An Unknown favourite has nothing to open, so a plugin searches for the
-    /// song, the way History does it. With no plugin set, the picker opens
-    /// when there's a `window` to open it in.
     fn play_unknown(
         &mut self,
         ix: usize,
@@ -1227,7 +1094,6 @@ impl PlaylistsPanel {
         };
         let (unknown_id, artist, title) = (t.track_id, t.artist.clone(), t.title.clone());
 
-        // The list as it stands now: the hit plays among these members.
         let ids = self.ordered_ids(t.playlist_id, cx);
         let reversed = self.is_reversed(t.playlist_id);
         let Some(at) = play_index(&ids, reversed, t.pos, unknown_id) else {
@@ -1289,8 +1155,7 @@ impl PlaylistsPanel {
         .detach();
     }
 
-    /// GPUI's save prompt has no filter list, so a typed playlist extension
-    /// wins over the picked format. Only playable members go in.
+    /// GPUI's save prompt has no filter list, so a typed extension wins over the picked format.
     fn export(&self, playlist_id: i64, name: String, format: Format, cx: &mut Context<Self>) {
         let rows = self
             .state
@@ -1318,8 +1183,6 @@ impl PlaylistsPanel {
         .detach();
     }
 
-    /// The format comes off the content, not the extension. Relative paths
-    /// resolve against the file's folder; unscanned paths are skipped.
     fn import(&self, window: &mut Window, cx: &mut Context<Self>) {
         let rx = rox_core::desktop::prompt_for_paths(
             cx,
@@ -1397,7 +1260,6 @@ impl PlaylistsPanel {
             .unwrap_or_else(|| Arc::from([]))
     }
 
-    /// Publishes the selection either way.
     fn select(&mut self, ix: usize, modifiers: Modifiers, cx: &mut Context<Self>) {
         let Some(member) = self.member_at(ix) else {
             return;
@@ -1405,7 +1267,7 @@ impl PlaylistsPanel {
         if modifiers.shift {
             let anchor_ix = self.anchor.and_then(|a| self.index_of(a)).unwrap_or(ix);
             let (lo, hi) = (anchor_ix.min(ix), anchor_ix.max(ix));
-            // Only track rows, so a header in the span is skipped.
+
             let range: Vec<_> = self.rows[lo..=hi]
                 .iter()
                 .filter_map(|row| match row {
@@ -1413,7 +1275,7 @@ impl PlaylistsPanel {
                     _ => None,
                 })
                 .collect();
-            // Ctrl+Shift stacks the range; plain shift replaces.
+
             if modifiers.secondary() {
                 self.selected.extend(range);
             } else {
@@ -1479,7 +1341,7 @@ impl PlaylistsPanel {
         if members.is_empty() {
             return;
         }
-        // Smart rows hold a synthetic key; drop what's real and name what wasn't.
+
         let (members, smart): (Vec<i64>, Vec<i64>) =
             members.into_iter().partition(|&member| member > 0);
         if !smart.is_empty() {
@@ -1494,12 +1356,10 @@ impl PlaylistsPanel {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        // Keying the tree counts as browsing too.
         self.touch_resume(cx);
         let modifiers = &event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
 
-        // Only track rows hold the cursor: headers and album rows are skipped.
         let cursor = self.cursor.and_then(|member| self.index_of(member));
         let nav = panel::list_nav(&event.keystroke, cursor, self.rows.len(), |ix| {
             self.member_at(ix).is_some()
@@ -1528,8 +1388,6 @@ impl PlaylistsPanel {
         }
     }
 
-    /// The local publish skips empty sets, so the clear goes to the selection
-    /// directly.
     fn deselect(&mut self, cx: &mut Context<Self>) {
         if self.selected.is_empty() {
             return;
@@ -1545,12 +1403,6 @@ impl PlaylistsPanel {
         cx.notify();
     }
 
-    /// A header means the end of its list, a track the slot before itself.
-    /// An album heading is no slot. Shared by both drop paths.
-    ///
-    /// A reversed list draws its end at the top, so the header lands the drop
-    /// right under itself. A track there means the slot after itself: before
-    /// the nearest row drawn above it that isn't `moving`, or the end.
     fn drop_target(&self, target: usize, moving: &[i64]) -> Option<(i64, Option<i64>)> {
         match self.rows.get(target) {
             Some(Row::Head { id, .. }) => Some((*id, None)),
@@ -1573,8 +1425,6 @@ impl PlaylistsPanel {
         }
     }
 
-    /// Goes in as one block before the target. Dropping onto a dragged row
-    /// does nothing.
     fn drop_on(&mut self, drag: &TrackDrag, target: usize, cx: &mut Context<Self>) {
         if self
             .member_at(target)
@@ -1587,18 +1437,16 @@ impl PlaylistsPanel {
             return;
         };
 
-        // A smart playlist is its query's answer; refuse rather than swallow.
         if self.is_smart(playlist_id) {
             self.refuse(rox_i18n::t!("playlists-refuse-smart-source"), cx);
             return;
         }
-        // A row dragged out of a smart list has no member to move.
+
         if drag.members.iter().any(|&member| member < 0) {
             self.refuse(rox_i18n::t!("playlists-refuse-drag-out"), cx);
             return;
         }
-        // The drag holds rows in drawn order; a reversed list stores them
-        // backwards so the block reads the same once it lands.
+
         let mut members = drag.members.to_vec();
         if self.is_reversed(playlist_id) {
             members.reverse();
@@ -1609,14 +1457,11 @@ impl PlaylistsPanel {
         });
     }
 
-    /// The drag carries library ids beside its keys; only an id-less source
-    /// resolves keys, and a key with no row drops out.
     fn drop_tracks(&mut self, drag: &PlayDrag, target: usize, cx: &mut Context<Self>) {
         let Some((playlist_id, before)) = self.drop_target(target, &[]) else {
             return;
         };
 
-        // The same refusal a member drag gets.
         if self.is_smart(playlist_id) {
             self.refuse(rox_i18n::t!("playlists-refuse-smart-source"), cx);
             return;
@@ -1650,7 +1495,6 @@ impl PlaylistsPanel {
         range: std::ops::Range<usize>,
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
-        // Resolved once per frame and cached until the selection or rows move.
         let multi_drag = (self.selected.len() > 1).then(|| self.drag_members());
         range
             .filter_map(|ix| {
@@ -1731,8 +1575,6 @@ impl PlaylistsPanel {
             .on_drop(cx.listener(move |this, drag: &TrackDrag, _, cx| {
                 this.drop_on(drag, ix, cx);
             }))
-            // New members from any other panel. gpui dispatches on_drop by payload
-            // type, so this sits beside the TrackDrag move.
             .on_drop(cx.listener(move |this, drag: &PlayDrag, _, cx| {
                 this.drop_tracks(drag, ix, cx);
             }))
@@ -1758,7 +1600,6 @@ impl PlaylistsPanel {
                     .flex_none()
                     .text_color(palette::text_muted()),
             )
-            // The heart marks the default favourites list.
             .when(favourite, |d| {
                 d.child(
                     svg()
@@ -1768,7 +1609,6 @@ impl PlaylistsPanel {
                         .text_color(palette::accent()),
                 )
             })
-            // The funnel marks a list you can't drag into.
             .when(smart, |d| {
                 d.child(
                     svg()
@@ -1793,8 +1633,6 @@ impl PlaylistsPanel {
                         count as i64,
                     ))),
             )
-            // Both buttons let the press bubble, so swallow it or the header toggles
-            // under them.
             .child(
                 div()
                     .flex_none()
@@ -1864,11 +1702,10 @@ impl PlaylistsPanel {
             pieces: &pieces,
             look: &look,
             row_px: self.row_px(),
-            // Content starts under the top gap; the list shows through above.
             content_top: self.gap_above_px(),
             flush: self.header_flush,
         };
-        // Compact, this row carries the hairline; expanded, the meta line does.
+
         let border = self.row_borders && !expanded;
         track_columns::album_name_row(
             ix,
@@ -1881,8 +1718,6 @@ impl PlaylistsPanel {
         .when(border, |d| d.border_b_1().border_color(palette::border()))
     }
 
-    /// Climbs back up to meet the name line, which only drew its own line
-    /// height inside a possibly taller row.
     fn album_meta_row(&mut self, ix: usize, g: u32, cx: &mut Context<Self>) -> Stateful<Div> {
         let look = self.head_look();
         let pieces = self.header_meta_line.clone();
@@ -1911,7 +1746,7 @@ impl PlaylistsPanel {
         let playing = self.playing == Some(track_id);
         let favourite = self.favourites.contains(&track_id);
         let unknown = unknown_play::is_unknown(&t.source);
-        // The shared Arc from `list_rows` when inside the selection.
+
         let members: Arc<[i64]> = match multi_drag {
             Some(set) if selected => set.clone(),
             _ => Arc::from([member_id]),
@@ -1925,7 +1760,6 @@ impl PlaylistsPanel {
             .group(track_cells::ROW_GROUP)
             .w_full()
             .h(self.row_px())
-            // The cells inherit this, so the text follows the row height.
             .text_size(rems(self.row_font_scale()))
             .pl(px(28.))
             .pr(tokens::SPACE_SM)
@@ -1937,8 +1771,6 @@ impl PlaylistsPanel {
             .when(self.row_borders, |d| {
                 d.border_b_1().border_color(palette::border())
             })
-            // Under the selection and playing washes. Keyed on the tree index, so
-            // the banding runs unbroken through the headings.
             .when(self.stripes && !ix.is_multiple_of(2), |d| {
                 d.bg(palette::alpha(palette::bg_elevated(), 0x80))
             })
@@ -1976,14 +1808,12 @@ impl PlaylistsPanel {
                     } else if event.modifiers.shift || event.modifiers.secondary() {
                         this.select(ix, event.modifiers, cx);
                     } else if !this.selected.contains(&member_id) {
-                        // A press on an unselected row picks it now so a drag takes it; on a lit
-                        // row the collapse waits for the click.
+                        // A selected row keeps the set, so a group drag still has it.
                         this.select(ix, event.modifiers, cx);
                     }
                 }),
             )
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                // A click that never became a drag collapses the selection to this row.
                 let mods = event.modifiers();
                 if event.click_count() == 1
                     && !mods.shift
@@ -1998,21 +1828,20 @@ impl PlaylistsPanel {
                 MouseButton::Right,
                 cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                     this.menu_row = Some(ix);
-                    // A right click outside the set reselects just that row.
+
                     if !this.selected.contains(&member_id) {
                         this.select(ix, Modifiers::default(), cx);
                     }
                     cx.notify();
                 }),
             );
-        // Its path is the song's names, not a file.
+
         if unknown {
             row = row.tooltip(|window, cx| {
                 Tooltip::new(rox_i18n::t!("history-unknown-row")).build(window, cx)
             });
         }
 
-        // The shared surface draws every playlist column.
         let cover = track_columns::cover_thumb(
             &self.state,
             (!t.path.is_empty() && !unknown).then(|| std::path::Path::new(&t.path)),
@@ -2060,7 +1889,6 @@ impl PlaylistsPanel {
         row
     }
 
-    /// No rebuild: a look knob never moves the rows.
     fn restyle(&mut self, cx: &mut Context<Self>) {
         self.request_layout_save(cx);
         cx.notify();
@@ -2136,8 +1964,6 @@ impl PlaylistsPanel {
         )
     }
 
-    /// One well per line rather than the library's add-a-line rows: the
-    /// tree's heading is [`Row::Album`] and [`Row::AlbumMeta`] and nothing else.
     fn headings_rows<'a>(&mut self, rows: Rows<'a>, cx: &mut Context<Self>) -> Rows<'a> {
         let expanded = self.config.headers == Headers::Expanded;
         let (head_height, head_text) = (self.head_height, self.head_text);
@@ -2214,7 +2040,6 @@ impl PlaylistsPanel {
                 cx,
             ),
         )
-        // Only the wells the active mode paints.
         .when(!expanded, |rows| {
             rows.block(
                 "library-header-row",
@@ -2526,7 +2351,7 @@ impl PanelSettings for PlaylistsPanel {
                     rox_i18n::t!("library-follow-description"),
                     |this: &mut Self, on, cx| {
                         this.follow_playing = on;
-                        // Catch up right away.
+
                         if on {
                             this.follow_playing(cx);
                         }
@@ -2552,7 +2377,6 @@ impl PanelSettings for PlaylistsPanel {
         vec![search, tracking]
     }
 
-    /// On the config because they shape the content, not the frame.
     fn appearance_section(
         &mut self,
         q: &Query,
@@ -2602,7 +2426,6 @@ impl Panel for PlaylistsPanel {
 
     rox_panel_api::opens_settings!();
 
-    /// A drop that misses every row is a no-op: empty space names no playlist.
     fn accepts_drop(&self, cx: &App) -> bool {
         cx.active_drag_is::<PlayDrag>()
     }
@@ -2691,7 +2514,6 @@ impl Panel for PlaylistsPanel {
     ) -> PopupMenu {
         let menu = self.new_playlist_item(menu);
 
-        // Also reachable here, since the tab bar isn't drawn in every placement.
         let menu = menu.item(
             PopupMenuItem::new(rox_i18n::t!("playlists-import"))
                 .icon(Icon::default().path(icons::DOWNLOAD))
@@ -2744,7 +2566,6 @@ impl Panel for PlaylistsPanel {
         )
     }
 
-    /// Import is panel-level, unlike per-playlist export.
     fn toolbar_buttons(
         &mut self,
         _window: &mut Window,
@@ -2772,8 +2593,7 @@ impl PlaylistsPanel {
             self.resync_box = false;
             self.sync_query_box(window, cx);
         }
-        // The follow glide, stepped one frame at a time. Every row is one stride
-        // tall, so the target is the index times the stride.
+
         let dt = self.glide_tick.elapsed().as_secs_f32().min(0.05);
         self.glide_tick = Instant::now();
         if let Some(row) = self.glide_to {
@@ -2782,7 +2602,6 @@ impl PlaylistsPanel {
             let target =
                 panel::glide_target_at(&handle, gpui::Axis::Vertical, stride * row as f32, stride);
             match target {
-                // A rebuild can strand the target past the end; drop the glide.
                 _ if row >= self.rows.len() => self.glide_to = None,
                 Some(target)
                     if !panel::glide_step_axis(&handle, gpui::Axis::Vertical, target, dt) =>
@@ -2810,7 +2629,6 @@ impl PlaylistsPanel {
                     .update(cx, |library, cx| library.redo_playlists(cx));
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.on_key(event, cx)))
-            // Only restarts the idle clock; the rows underneath handle the event.
             .on_scroll_wheel(cx.listener(|this, _: &ScrollWheelEvent, _, cx| {
                 this.touch_resume(cx);
             }))
@@ -2837,7 +2655,6 @@ impl PlaylistsPanel {
                     .text_center()
                     .text_color(palette::text_faint())
                     .child(message)
-                    // The tab bar isn't on screen in every placement.
                     .when(!searching, |empty| {
                         empty.child(crate::settings::ui::small_button(
                             rox_i18n::t!("playlists-import"),
@@ -2912,8 +2729,6 @@ impl PlaylistsPanel {
                 let (playlist_id, member_id, track_id) = (t.playlist_id, t.member_id, t.track_id);
                 let smart = t.smart;
 
-                // An Unknown favourite has nothing for the track actions to
-                // act on.
                 let menu = if unknown_play::is_unknown(&t.source) {
                     unknown_play::play_from_menu(
                         menu,
@@ -2941,7 +2756,7 @@ impl PlaylistsPanel {
                     )
                 };
                 let remove_panel = weak.clone();
-                // The right press already pulled the row into the selection.
+
                 let remove_count = if self.selected.contains(&member_id) && self.selected.len() > 1
                 {
                     self.selected.len()
@@ -2953,8 +2768,6 @@ impl PlaylistsPanel {
                 let menu = menu.item(
                     PopupMenuItem::new(remove_label)
                         .icon(Icon::default().path(icons::CLOSE))
-                        // A smart row is here because the query says so; there's no member to
-                        // remove.
                         .disabled(smart)
                         .on_click(move |_, _, cx| {
                             if let Some(this) = remove_panel.upgrade() {
@@ -3010,7 +2823,7 @@ impl PlaylistsPanel {
                                 }
                             }),
                     );
-                // Editing the query is the only way to change a smart list.
+
                 let query_state = self.state.clone();
                 let menu = menu.when(smart, |menu| {
                     menu.item(
@@ -3025,7 +2838,7 @@ impl PlaylistsPanel {
                             }),
                     )
                 });
-                // The favourites playlist is the one default: no rename, no delete.
+
                 let delete_name = name.clone();
                 let rename_state = self.state.clone();
                 let menu = menu.when(!favourite, |menu| {
@@ -3068,7 +2881,7 @@ impl PlaylistsPanel {
                 });
                 self.dropdown_menu(menu.separator(), window, cx)
             }
-            // Headings never set a menu row, but keep the match total.
+
             Some(Row::Album(_) | Row::AlbumMeta(_)) | None => self.dropdown_menu(menu, window, cx),
         }
     }
@@ -3106,8 +2919,6 @@ mod tests {
         })
     }
 
-    /// Play and both queue items read this, so a reversed list queues end
-    /// first, and only that list flips.
     #[test]
     fn play_order_follows_reverse_per_list() {
         let mut config = PlaylistsConfig::default();
@@ -3118,8 +2929,6 @@ mod tests {
         assert!(play_order(&config, 8, vec![1, 2, 3]) == vec![1, 2, 3]);
     }
 
-    /// A track listed twice plays from the copy that was clicked, not the
-    /// first one.
     #[test]
     fn play_index_finds_the_clicked_copy_in_play_order() {
         let ids = vec![10, 20, 10, 30];
@@ -3129,7 +2938,6 @@ mod tests {
         assert!(play_index(&reversed, true, 3, 10) == Some(1));
         assert!(play_index(&reversed, true, 1, 10) == Some(3));
 
-        // Edited since the row was drawn: the first place still finds it.
         assert!(play_index(&[20, 10], false, 4, 10) == Some(1));
         assert!(play_index(&[20, 30], false, 1, 10).is_none());
     }
@@ -3149,8 +2957,6 @@ mod tests {
         assert!(menu_tracks(&rows, &HashSet::new(), 10, 100) == vec![100]);
     }
 
-    /// A saved line is deduped: a hand-edited dump naming a piece twice
-    /// would draw it twice.
     #[test]
     fn empty_lines_fall_back_to_stock_and_saved_ones_dedupe() {
         let config = PlaylistsConfig::default();

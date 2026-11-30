@@ -1,13 +1,5 @@
-//! The window backdrop per ADR 10: the playing track's art, blurred once
-//! per track change and never per frame. gpui has no runtime blur
-//! (`blur_radius` is shadow-only), so a small [`RenderImage`] is baked on
-//! the background executor and the bilinear upscale does the rest.
-//! [`NowPlayingArt`] owns the bake; [`WindowBackdrop`] paints it and retires
-//! old textures from each window's atlas so a long session doesn't leak one
-//! per track. The same bake extracts the palette seed, keyed by player.
-//!
-//! A remote row's picture comes from the thumbnail pool by its path string;
-//! a station may replace it with [`crate::radio_art`]'s guess for the song.
+//! gpui has no runtime blur (`blur_radius` is shadow-only), so a small image
+//! is baked off the UI thread and the upscale does the rest.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -30,9 +22,6 @@ use crate::radio::{Radio, TitleChanged};
 use crate::radio_art::{self, StationArt};
 use crate::thumbs::Thumbs;
 
-/// The backdrop shader's element, built by the app, which owns the shader
-/// machinery. None paints the bake bare. It takes the app mutably because a
-/// renderer backdrop makes its per-window view there.
 type ShadeFn = dyn Fn(&mut Window, &mut App) -> Option<AnyElement> + Send + Sync;
 
 static SHADE: RwLock<Option<Arc<ShadeFn>>> = RwLock::new(None);
@@ -43,8 +32,6 @@ pub fn set_shade(
     *SHADE.write().unwrap() = Some(Arc::new(shade));
 }
 
-/// The service can't tell a workspace from a settings window, so the app's
-/// hook decides. Unregistered means every window paints one.
 type GateFn = dyn Fn(&Window, &App) -> bool + Send + Sync;
 
 static GATE: RwLock<Option<Arc<GateFn>>> = RwLock::new(None);
@@ -53,16 +40,12 @@ pub fn set_gate(gate: impl Fn(&Window, &App) -> bool + Send + Sync + 'static) {
     *GATE.write().unwrap() = Some(Arc::new(gate));
 }
 
-/// Small enough that decode, blur, and upload cost nothing next to the art read.
 const BAKE_SIZE: u32 = 128;
 
-/// Covers any surface's morph off the old handle (`EASE_SECS` is a third of
-/// a second), with room to spare.
 const RETIRE_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
 
 const BLUR_SIGMA: f32 = 8.0;
 
-/// A remote row carries the path string the thumbnail pool keys its picture on.
 #[derive(Clone, PartialEq)]
 enum Playing {
     File(PathBuf),
@@ -79,30 +62,19 @@ impl Playing {
     }
 }
 
-/// One per workspace, so each window's backdrop follows its own player.
 pub struct NowPlayingArt {
     player: Entity<Player>,
     thumbs: Entity<Thumbs>,
     current: Option<Playing>,
-    /// A remote row's two pictures: the song on air and the row's own.
     station: StationArt,
     backdrop: Option<Arc<RenderImage>>,
-    /// The bake's source as an `img` handle for the cover surfaces, remote
-    /// rows only. Built once per change: re-minting it every paint would
-    /// re-hash the bytes.
     live: Option<Arc<Image>>,
-    /// Replaced handles waiting out [`RETIRE_AFTER`]. A surface may still
-    /// paint the old handle, and dropping a texture under a paint panics in
-    /// the atlas.
+    /// A surface may still paint the old handle, and dropping a texture under a
+    /// paint panics in the atlas.
     retiring: Vec<(Arc<Image>, Instant)>,
     generation: u64,
-    /// The picture can change without the row moving (a station turnover),
-    /// so bakes carry their own stamp.
     bake_gen: u64,
-    /// So an unchanged picture doesn't cost a bake and a cross-fade to itself.
     shown: Option<u64>,
-    /// Whether the last picture to land had one. It holds while the next
-    /// track's read is on its way, the way a cover panel keeps its slide up.
     has_art: bool,
     _player_changed: Subscription,
     _title_changed: Subscription,
@@ -122,9 +94,7 @@ impl NowPlayingArt {
         let _title_changed = cx.subscribe(radio, |this: &mut Self, _, event: &TitleChanged, cx| {
             this.on_title(&event.title, cx);
         });
-        // A tag or cover write reindexes the files it touched, so the
-        // playing file's cover is read again: an edit shows before the next
-        // track, and an unchanged picture costs nothing past the read.
+
         let _library_changed =
             cx.subscribe(library, |this: &mut Self, _, event: &LibraryEvent, cx| {
                 if matches!(event, LibraryEvent::Updated)
@@ -156,35 +126,27 @@ impl NowPlayingArt {
         self.backdrop.clone()
     }
 
-    /// The same precedence the backdrop follows, so the blur and the
-    /// transport's cover are never two different pictures. None for a local
-    /// track.
     pub fn live_art(&self) -> Option<Arc<Image>> {
         self.live.clone()
     }
 
-    /// Whether the playing track has a cover, as of the last read to land:
-    /// false with nothing playing, and the previous track's answer while the
-    /// new one's read is on its way.
     pub fn has_art(&self) -> bool {
         self.has_art
     }
 
-    /// Runs every pump tick, so everything up to the path compare stays cheap.
     fn sync(&mut self, cx: &mut Context<Self>) {
         self.retire_due(cx);
 
         let (playing, between_tracks) = {
             let player = self.player.read(cx);
             let now = player.now_playing();
-            // Keyed on the file: cue tracks of one image share its cover.
+
             let playing = now.as_ref().map(|now| Playing::of(&now.key));
-            // The position clock blinks off between tracks with the session
-            // still alive.
+
             let between_tracks = now.is_none() && player.is_active() && !player.queue_ended();
             (playing, between_tracks)
         };
-        // Hold through the blink rather than flash the backdrop every song.
+
         if between_tracks {
             return;
         }
@@ -200,8 +162,6 @@ impl NowPlayingArt {
         match playing {
             Some(Playing::File(path)) => self.read_file(path, cx),
 
-            // A queued server row may never have been on screen, so fetch
-            // its cover now if the pool has none.
             Some(Playing::Row(key)) => {
                 let Some(conn) = self.thumbs.read(cx).store_conn() else {
                     self.show(None, cx);
@@ -229,8 +189,6 @@ impl NowPlayingArt {
         }
     }
 
-    /// The playing file's cover, read off the UI thread. A track change
-    /// since drops the answer.
     fn read_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let generation = self.generation;
         cx.spawn(async move |this, cx| {
@@ -251,9 +209,7 @@ impl NowPlayingArt {
         .detach();
     }
 
-    /// Nothing is written anywhere; see [`crate::radio_art`].
     fn on_title(&mut self, title: &IcyTitle, cx: &mut Context<Self>) {
-        // A title can arrive before the pump reports the row change.
         if !matches!(self.current, Some(Playing::Row(_))) {
             return;
         }
@@ -281,7 +237,6 @@ impl NowPlayingArt {
         .detach();
     }
 
-    /// On the pump cadence, so a swap costs nothing when it happens.
     fn retire_due(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
         let mut due = Vec::new();
@@ -303,8 +258,6 @@ impl NowPlayingArt {
         self.show(bytes, cx);
     }
 
-    /// Every route into the backdrop ends here. An identical picture is left
-    /// alone, so a turnover that finds nothing doesn't cross-fade to itself.
     fn show(&mut self, bytes: Option<Vec<u8>>, cx: &mut Context<Self>) {
         if self.has_art != bytes.is_some() {
             self.has_art = bytes.is_some();
@@ -317,7 +270,6 @@ impl NowPlayingArt {
         }
         self.shown = shown;
 
-        // Remote rows only: a file's cover is read off disk by every surface.
         // Retire the replaced handle, since gpui's asset cache never evicts.
         let live = bytes
             .as_ref()
@@ -336,7 +288,7 @@ impl NowPlayingArt {
             if self.backdrop.take().is_some() {
                 cx.notify();
             }
-            // The tint is keyed by player, so this never touches another window.
+
             palette::set_seed(self.player.entity_id(), None, cx);
             return;
         };
@@ -377,7 +329,6 @@ fn image_format(bytes: &[u8]) -> ImageFormat {
     }
 }
 
-/// Downscale, extract the seed, blur, and repack. Off the UI thread.
 fn bake(bytes: &[u8]) -> Option<(Arc<RenderImage>, palette::Seed)> {
     let art = image::load_from_memory(bytes).ok()?;
     let small = art.thumbnail(BAKE_SIZE, BAKE_SIZE).into_rgba8();
@@ -390,17 +341,11 @@ fn bake(bytes: &[u8]) -> Option<(Arc<RenderImage>, palette::Seed)> {
     Some((Arc::new(RenderImage::new(vec![Frame::new(baked)])), seed))
 }
 
-/// 15 degrees each. One album color can straddle an edge, so the vote runs
-/// over a band and its neighbours either side.
 const SEED_BANDS: usize = 24;
 const SEED_MIN_CHROMA: f32 = 0.03;
-/// 60 degrees: how far a runner-up must be to read as a second color.
+
 const SEED_MIN_SEPARATION: usize = 4;
 
-/// Chroma-weighted mean of the most-voted hue window, and of the strongest
-/// window far enough away. Near-gray, near-black, and near-white pixels don't
-/// vote, and too little color leaves the seed None rather than amplifying
-/// noise. Lightness averages every pixel: it's the bright-album signal.
 fn extract_seed(small: &RgbaImage) -> palette::Seed {
     let mut weight = [0.0f32; SEED_BANDS];
     let mut lightness = [0.0f32; SEED_BANDS];
@@ -429,11 +374,9 @@ fn extract_seed(small: &RgbaImage) -> palette::Seed {
         cos[band] += h.cos() * c;
     }
     let pixels = (small.width() * small.height()).max(1) as f32;
-    // A window counts only with the weight of 2% of the cover at minimum chroma.
+
     let floor = pixels * 0.02 * SEED_MIN_CHROMA;
 
-    // Pooled across the window, so a color split over an edge reads as one
-    // hue at its full weight. Wraps at the seam.
     let pooled = |values: &[f32; SEED_BANDS], band: usize| {
         values[(band + SEED_BANDS - 1) % SEED_BANDS]
             + values[band]
@@ -468,10 +411,7 @@ fn extract_seed(small: &RgbaImage) -> palette::Seed {
     }
 }
 
-/// Each window that paints the layer keeps its own.
 pub struct WindowBackdrop {
-    /// Painted at full under the incoming bake, so a same-cover change is
-    /// invisible.
     from: Option<Arc<RenderImage>>,
     to: Option<Arc<RenderImage>>,
     fade_at: Instant,
@@ -487,9 +427,8 @@ impl Default for WindowBackdrop {
     }
 }
 
-/// gpui's atlas sampler blends a sprite's outer half texel with the tile
-/// packed beside it, which the upscale turns into a band of someone else's
-/// texture down the edges. Two texels of overscan push it outside the clip.
+/// gpui's atlas sampler blends a sprite's outer half texel with its packed
+/// neighbour. Two texels of overscan push that outside the clip.
 const OVERSCAN_TEXELS: f32 = 2.0;
 
 fn sheet(image: &Arc<RenderImage>, opacity: f32, overscan: Pixels) -> AnyElement {
@@ -501,15 +440,12 @@ fn sheet(image: &Arc<RenderImage>, opacity: f32, overscan: Pixels) -> AnyElement
         .into_any_element()
 }
 
-/// Cover-fit on a square bake scales by the window's long side.
 fn overscan(window: &Window) -> Pixels {
     let viewport = window.viewport_size();
     viewport.width.max(viewport.height) / BAKE_SIZE as f32 * OVERSCAN_TEXELS
 }
 
 impl WindowBackdrop {
-    /// An interrupted fade keeps its floor and abandons the barely-shown
-    /// intermediate, the cover panel's rule.
     fn retarget(&mut self, image: Option<Arc<RenderImage>>, window: &mut Window) {
         if self.to.as_ref().map(|i| i.id) == image.as_ref().map(|i| i.id) {
             return;
@@ -526,18 +462,12 @@ impl WindowBackdrop {
         self.fade_at = Instant::now();
     }
 
-    /// Paint it first, under every surface. With no cover and no shader it's
-    /// the solid floor: a look can make the surfaces see-through, and the
-    /// window under them is opaque to the compositor, so it has to paint
-    /// something.
     pub fn layer(
         &mut self,
         art: &Entity<NowPlayingArt>,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
-        // The switch gates the paint, not the bake, so flipping it mid-track
-        // cross-fades right away.
         let allowed = GATE
             .read()
             .unwrap()
@@ -557,8 +487,7 @@ impl WindowBackdrop {
                 let _ = window.drop_image(old);
             }
         }
-        // The shade goes over the wash and needs no bake: with nothing baked
-        // it's the whole layer.
+
         let shade = SHADE
             .read()
             .unwrap()
@@ -575,12 +504,10 @@ impl WindowBackdrop {
             );
         }
         let u = u * u * (3.0 - 2.0 * u);
-        // The overscan only works under an overflow_hidden root.
+
         let mut root = div().absolute().inset_0().overflow_hidden();
         let overscan = overscan(window);
         if let Some(from) = &self.from {
-            // Under an incoming bake the floor holds at full, so the fade
-            // never dips toward black between covers.
             let opacity = if self.to.is_some() { 1.0 } else { 1.0 - u };
             root = root.child(sheet(from, opacity, overscan));
         }
@@ -588,7 +515,6 @@ impl WindowBackdrop {
             root = root.child(sheet(to, u, overscan));
         }
         if baked {
-            // Backdrop strength, applied as a floor-color wash over the bake.
             root = root.child(div().absolute().inset_0().bg(palette::backdrop_wash()));
         }
         Some(root.children(shade).into_any_element())
@@ -628,8 +554,6 @@ mod tests {
 
     #[test]
     fn a_color_split_over_a_band_edge_still_wins() {
-        // Two adjacent band centres at a low chroma: each half alone is under
-        // the floor, together they clear it.
         use std::f32::consts::TAU;
         let centre = |band: usize| ((band as f32 + 0.5) / SEED_BANDS as f32 - 0.5) * TAU;
         let texel = |hue: f32| {

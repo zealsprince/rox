@@ -1,8 +1,4 @@
-//! The Keymap settings page: every chord rox binds, one row per command.
-//!
-//! Recording needs a keystroke interceptor, which runs ahead of binding
-//! resolution: the keys worth binding mostly already do something, so a plain
-//! listener would never see them.
+//! Recording needs a keystroke interceptor: a plain listener never sees bound keys.
 
 use super::*;
 
@@ -73,8 +69,7 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> Rows<'a> {
         let chords = keymap::chords(command, &self.keymap);
-        // `custom` matches keywords only, so the label, description and chords
-        // (typed and printed) go in by hand.
+
         let label = command.label();
         let description = command.description();
         let mut keywords: Vec<String> = vec![label.to_string(), description.to_string()];
@@ -87,7 +82,7 @@ impl SettingsWindow {
 
         let recording = self.recording == Some(command.id);
         let is_default = keymap::is_default(command, &self.keymap);
-        // Per chord, since only one of a row's chords may be shadowed.
+
         let clashes: Vec<(String, SharedString)> = chords
             .iter()
             .filter_map(|chord| {
@@ -124,15 +119,14 @@ impl SettingsWindow {
         is_default: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // No wrap: a content-sized slot with a wrapping box lays children out
-        // one per line.
+        // No wrap: a content-sized slot with a wrapping box lays children out one per line.
         let mut control = div()
             .flex()
             .flex_row()
             .flex_none()
             .items_center()
             .gap(tokens::SPACE_XS);
-        // The chords stay up while recording, so the user sees what's taken.
+
         if chords.is_empty() {
             control = control.child(
                 div()
@@ -209,7 +203,6 @@ impl SettingsWindow {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
-                            // An edit after a reset outdates the undo snapshot.
                             this.keymap_undo = None;
                             keymap::remove(command.id, &held, cx);
                             this.keymap_changed(cx);
@@ -227,8 +220,6 @@ impl SettingsWindow {
         let this = cx.weak_entity();
         let handle = window.window_handle();
         cx.intercept_keystrokes(move |event, window, cx| {
-            // Only this window records, so a chord pressed in the workspace
-            // still plays music.
             if window.window_handle() != handle {
                 return;
             }
@@ -239,8 +230,7 @@ impl SettingsWindow {
                 return;
             }
             let keystroke = event.keystroke.clone();
-            // A lone modifier arrives as its own keystroke; swallowing it would
-            // look like recording stopped.
+
             if matches!(
                 keystroke.key.as_str(),
                 "control" | "shift" | "alt" | "platform" | "function"
@@ -252,8 +242,7 @@ impl SettingsWindow {
                 let Some(id) = this.recording.take() else {
                     return;
                 };
-                // Only a bare Escape backs out: Shift+Escape is already a
-                // default chord.
+
                 if keystroke.key == "escape" && !keystroke.modifiers.modified() {
                     cx.notify();
                     return;

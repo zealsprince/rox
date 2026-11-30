@@ -1,6 +1,3 @@
-//! The font-family picker for the app settings window and every panel's
-//! Appearance page, built on [`search_picker`](crate::search_picker).
-
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -8,10 +5,6 @@ use gpui::{App, Context, SharedString, prelude::*};
 
 use crate::search_picker::{PickRow, search_picker};
 
-/// A picker over the installed families, headed by a Default row that clears
-/// the override. `current` None means inherit.
-// `use<..>` and the named `A` for the same reason as the crate root's
-// `picker`.
 pub fn font_picker<P, A>(
     id: &'static str,
     current: Option<String>,
@@ -22,8 +15,6 @@ where
     P: 'static,
     A: Fn(&mut P, Option<String>, &mut Context<P>) + 'static,
 {
-    // Show the stored family even when this machine lacks it; never clear
-    // the override on the user's behalf.
     let label: SharedString = current
         .clone()
         .map(SharedString::from)
@@ -42,20 +33,16 @@ where
 
 static FONTS_REV: AtomicU64 = AtomicU64::new(0);
 
-/// Fonts were added to the text system, so the next picker lists them.
 pub fn fonts_changed() {
     FONTS_REV.fetch_add(1, Ordering::Relaxed);
 }
 
-/// The family rows as built for one font revision in one language.
 struct Families {
     rev: u64,
     locale: &'static str,
     rows: Arc<Vec<PickRow>>,
 }
 
-/// Enumerated once per [`fonts_changed`] and language: the settings pages
-/// render on every slider scrub, and the Default row is translated.
 fn families(cx: &mut App) -> Arc<Vec<PickRow>> {
     static FONTS: Mutex<Option<Families>> = Mutex::new(None);
 

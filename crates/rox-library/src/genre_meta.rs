@@ -1,15 +1,7 @@
-//! The genre metadata table: aliases ("DnB" counts as "Drum & Bass") laid
-//! over the tags without rewriting a file. The display and art columns are
-//! unused headroom.
-//!
-//! Aliases apply at the [`crate::genre`] choke point, so every consumer
-//! agrees without knowing the table exists.
-
 use std::collections::HashMap;
 
 use rusqlite::Connection;
 
-/// Keyed by the folded name, whatever the library's case setting.
 pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS genre_meta (
@@ -21,8 +13,6 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-/// Point `from` at `into` everywhere. A merge that would close a cycle is
-/// refused, so the table never holds one.
 pub fn set_alias(conn: &Connection, from: &str, into: &str) -> rusqlite::Result<()> {
     let key = from.trim().to_lowercase();
     let into = into.trim();
@@ -42,7 +32,7 @@ pub fn set_alias(conn: &Connection, from: &str, into: &str) -> rusqlite::Result<
          ON CONFLICT(name) DO UPDATE SET fold_into = excluded.fold_into",
         rusqlite::params![key, resolved],
     )?;
-    // Keep the table flat: rows pointing at the merged-away value follow it.
+
     conn.execute(
         "UPDATE genre_meta SET fold_into = ?2 WHERE LOWER(fold_into) = ?1",
         rusqlite::params![key, resolved],
@@ -65,8 +55,6 @@ pub fn aliases_into(conn: &Connection, target: &str) -> rusqlite::Result<Vec<Str
     rows.collect()
 }
 
-/// The flattened alias map, folded name -> canonical display, with a depth
-/// cap against a cycle an older write may have left.
 pub fn aliases(conn: &Connection) -> rusqlite::Result<HashMap<String, String>> {
     let mut stmt =
         conn.prepare_cached("SELECT name, fold_into FROM genre_meta WHERE fold_into <> ''")?;

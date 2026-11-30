@@ -1,6 +1,3 @@
-//! The widget layer the panels and settings windows are built from. Nothing
-//! here depends on the app's state, catalog, or windows.
-
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -67,9 +64,6 @@ pub use window_buttons::{
 mod window_chrome;
 pub use window_chrome::{chrome_missing, resize_grips};
 
-/// A control's tooltip and the id gpui keeps its hover timer under. Every
-/// [`icon_control`] takes one, so no button ships without a name. Text that
-/// changes live takes [`Tip::keyed`] so the id stays put.
 pub struct Tip {
     id: gpui::ElementId,
     text: SharedString,
@@ -85,8 +79,7 @@ impl Tip {
         }
     }
 
-    /// `context` is the key context the binding resolves in (`Workspace`),
-    /// not its registration predicate, which finds nothing.
+    /// `context` is the key context the binding resolves in, not its registration predicate.
     pub fn action(mut self, action: &dyn Action, context: Option<&'static str>) -> Self {
         self.action = Some((action.boxed_clone(), context));
         self
@@ -110,7 +103,6 @@ impl From<&'static str> for Tip {
     }
 }
 
-/// The flat icon button the transport panels share, so the style never forks.
 pub fn icon_control<V: 'static>(
     icon: &'static str,
     color: Rgba,
@@ -148,8 +140,6 @@ pub enum PatternNote {
     Wrong(SharedString),
 }
 
-/// The pattern box used everywhere a pattern is typed. The placeholder
-/// vocabulary lives in the info tip, with `notes` for what's true only here.
 pub fn pattern_input(
     id: &'static str,
     input: &Entity<InputState>,
@@ -231,8 +221,6 @@ pub fn title_text(custom: Option<&str>, default: impl Into<SharedString>) -> Sha
     }
 }
 
-/// `panel_name()` is an English serialization id, so translate it through
-/// `panel-title-<kebab>`, falling back to title case.
 pub fn display_name(name: &str) -> String {
     let key = format!("panel-title-{}", name.replace(' ', "-"));
     if let Some(title) = rox_i18n::try_translate(&key) {
@@ -241,7 +229,6 @@ pub fn display_name(name: &str) -> String {
     title_case(name)
 }
 
-/// No panel name contains an acronym, so per-word capitalizing is enough.
 fn title_case(name: &str) -> String {
     name.split(' ')
         .map(|word| {
@@ -254,12 +241,8 @@ fn title_case(name: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
-/// A flyout row whose tick re-reads the live panel value. Pair it with
-/// [`follow_panel`]: hand-built submenus never dismiss on click, so a plain
-/// `.checked(..)` tick goes stale.
-///
-/// Pass `icon` rather than drawing it in the element: the menu reserves a
-/// left slot once any item has an icon, and a self-drawn one double-indents.
+/// Hand-built submenus never dismiss on click, so a plain `.checked(..)` tick goes stale. Pass
+/// `icon` in: a self-drawn one double-indents past the menu's reserved slot.
 pub fn check_row<P: 'static>(
     label: impl Into<SharedString>,
     icon: Option<&'static str>,
@@ -274,7 +257,6 @@ pub fn check_row<P: 'static>(
     let item = PopupMenuItem::element(move |_, cx| {
         let on = is_on(read.read(cx));
         if has_icon {
-            // gap_3 matches the stock checked-item row.
             h_flex()
                 .w_full()
                 .gap_3()
@@ -307,16 +289,12 @@ pub fn check_row<P: 'static>(
     })
 }
 
-/// Call once in the submenu builder, where `cx` is the submenu's own.
 pub fn follow_panel<P: 'static>(panel: &Entity<P>, cx: &mut Context<PopupMenu>) {
     cx.observe(panel, |_, _, cx| cx.notify()).detach();
 }
-/// Pushes a window's art tint through build and every paint phase, like the
-/// panel wrapper's `Themed` one level up.
+
 pub struct WindowTint {
     tint: palette::Tint,
-    /// Keeps surfaces transparent over an always-painted backdrop. Child
-    /// windows follow the All Windows switch instead.
     backdropped: bool,
     child: AnyElement,
 }
@@ -325,7 +303,6 @@ pub fn window_body(player: gpui::EntityId, body: impl FnOnce() -> AnyElement) ->
     tinted_body(player, false, body)
 }
 
-/// A workspace window paints the backdrop whatever the All Windows switch says.
 pub fn workspace_body(player: gpui::EntityId, body: impl FnOnce() -> AnyElement) -> WindowTint {
     tinted_body(player, true, body)
 }
@@ -412,7 +389,6 @@ impl IntoElement for WindowTint {
 pub enum Tone {
     Info,
     Good,
-    /// Something is standing in for what was asked.
     Warn,
     Bad,
 }
@@ -436,14 +412,10 @@ impl Tone {
     }
 }
 
-/// A callout for state a row can't show. The tint is the tone at low alpha
-/// over the surface, so it reads on both themes and under the art wash.
 pub fn banner(tone: Tone, headline: impl Into<SharedString>, lines: Vec<SharedString>) -> Div {
     banner_shaped(tone, headline, lines, false)
 }
 
-/// The same callout with the reasons beside the headline while they fit,
-/// for a panel that has to earn its height.
 pub fn banner_flow(tone: Tone, headline: impl Into<SharedString>, lines: Vec<SharedString>) -> Div {
     banner_shaped(tone, headline, lines, true)
 }
@@ -455,15 +427,13 @@ fn banner_shaped(
     flow: bool,
 ) -> Div {
     let color = tone.color();
-    // The face sits on the headline's row so it stays centered when a
-    // reason wraps.
+
     let head = div()
         .flex()
         .flex_row()
         .items_center()
         .gap(tokens::SPACE_SM)
-        // Only when flowing: in a content-sized block a zero minimum reads as
-        // min-content and the headline goes one glyph per line.
+        // Only when flowing: in a content-sized block a zero minimum reads as min-content.
         .when(flow, |head| head.min_w_0())
         .child(
             Icon::default()
@@ -495,8 +465,6 @@ fn banner_shaped(
         .border_l(px(2.))
         .border_color(color);
     if flow {
-        // Breaks fall on natural widths; min_w_0 only matters for a reason
-        // too long for its own line.
         return shell
             .flex_row()
             .flex_wrap()
@@ -521,7 +489,6 @@ pub fn setting_row(
     setting_row_dyn(label, description, control)
 }
 
-/// For a description with live numbers.
 pub fn setting_row_dyn(
     label: impl Into<SharedString>,
     description: Option<SharedString>,
@@ -540,8 +507,6 @@ pub fn setting_row_dyn(
                 .justify_between()
                 .gap(tokens::SPACE_MD)
                 .child(label.clone())
-                // Named after the row so the control inside gets a unique
-                // id. See [`ui::control_focus`].
                 .child(div().id(ElementId::Name(label)).flex_none().child(control)),
         )
         .when_some(description, |d, description| {
@@ -554,11 +519,6 @@ pub fn setting_row_dyn(
         })
 }
 
-/// Like [`setting_row`], except a control that doesn't fit beside the label
-/// drops to its own line, right-aligned, and can shrink to the row so a
-/// wrapping control wraps inside it. Where it fits, it draws exactly like
-/// [`setting_row`]. For narrow hosts, where a long label in some languages
-/// pushed the control off the edge.
 pub fn setting_row_wrap(
     label: impl Into<SharedString>,
     description: Option<SharedString>,
@@ -576,15 +536,9 @@ pub fn setting_row_wrap(
                 .flex_wrap()
                 .items_center()
                 .gap_y(px(2.))
-                // A margin rather than a column gap: taffy counts the gap
-                // against a wrapped line too, which pulls every control in.
-                // Narrower than setting_row's gap, since the control sits
-                // flush right either way and the canvas inspector's English
-                // rows already run a couple of pixels over at that gap.
+                // A margin rather than a column gap: taffy counts the gap against a wrapped line
+                // too.
                 .child(div().mr(tokens::SPACE_SM).child(label.clone()))
-                // Grows into whatever the label leaves, so the slot has a
-                // definite width: a content-sized slot collapses a wrapping
-                // control to its narrowest.
                 .child(
                     div()
                         .id(ElementId::Name(label))
@@ -607,8 +561,6 @@ pub fn setting_row_wrap(
         })
 }
 
-/// Like [`setting_row`] with the control full width below. Wrapping controls
-/// need this: an inline slot is content-sized and collapses a wrap container.
 pub fn setting_block(
     label: impl Into<SharedString>,
     description: Option<SharedString>,
@@ -644,14 +596,10 @@ pub fn setting_block(
 
 pub struct ModeSpec<V> {
     pub label: SharedString,
-    /// A full sentence: these options differ in kind.
     pub description: SharedString,
     pub value: V,
 }
 
-/// A pick-one list where every option explains itself, for modes that differ
-/// in kind rather than degree. Unavailable options dim in place rather than
-/// vanish.
 pub fn mode_list<P: 'static, V: PartialEq + Copy + 'static>(
     options: &[ModeSpec<V>],
     current: V,
@@ -670,8 +618,7 @@ pub fn mode_list<P: 'static, V: PartialEq + Copy + 'static>(
                 .flex()
                 .flex_col()
                 .gap(px(2.))
-                // No explicit width: `w_full` against an unresolved parent falls
-                // back to auto and the row shrinks to its longest line.
+                // No explicit width: `w_full` against an unresolved parent falls back to auto.
                 .min_w_0()
                 .p(tokens::SPACE_SM)
                 .rounded(tokens::RADIUS)
@@ -697,7 +644,6 @@ pub fn mode_list<P: 'static, V: PartialEq + Copy + 'static>(
                         cx.listener(move |this, _, _, cx| on_pick(this, value, cx)),
                     )
                 })
-                // A dot says pick-one where a check would say on-and-off.
                 .child(
                     div()
                         .flex()
@@ -739,16 +685,12 @@ pub const READOUT_W: Pixels = px(60.);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SliderWidth {
-    /// Lines every slider on a settings page up in one column.
     Fixed,
-    /// For a dialog, with no column to line up with.
     Fill,
 }
 
-/// A fortieth of the span, so a held key crosses in about a second.
 pub const SLIDER_STEP: f32 = 0.025;
 
-/// Focusable: arrows step, Home and End go to the ends.
 fn slider_strip<P: 'static>(
     scrub: &ScrubState,
     fraction: f32,
@@ -775,9 +717,7 @@ struct SliderStrip<P: 'static> {
     fraction: f32,
     width: SliderWidth,
     step: f32,
-    /// A plain element renders with an `App`, so handlers go through the
-    /// entity. Weak, since a window keeps its last frame's handlers: a strong
-    /// one there keeps a closed panel alive while its settings stay open.
+    /// Weak: a window keeps its last frame's handlers, and a strong one keeps a closed panel alive.
     entity: WeakEntity<P>,
     apply: ApplyFraction<P>,
 }
@@ -813,8 +753,6 @@ impl<P: 'static> RenderOnce for SliderStrip<P> {
                 let apply = apply.clone();
                 let entity = entity.clone();
                 move |event: &MouseDownEvent, _, cx| {
-                    // This slider wires its own mouse down rather than
-                    // going through `pressable`, so mark the press here.
                     ui::note_pointer_press(cx);
                     scrub.begin();
                     if let Some(fraction) = scrub.fraction(event.position.x) {
@@ -872,8 +810,6 @@ impl<P: 'static> RenderOnce for SliderStrip<P> {
     }
 }
 
-/// The one in-flight readout edit across a panel's settings sliders, behind
-/// Arcs like [`ScrubState`].
 #[derive(Clone, Default)]
 pub struct ValueEdit {
     inner: Arc<Mutex<ValueEditInner>>,
@@ -884,7 +820,6 @@ struct ValueEditInner {
     active: Option<usize>,
     input: Option<Entity<InputState>>,
     events: Option<Subscription>,
-    /// For the click-outside cancel, which abandons without committing.
     bounds: Option<Bounds<Pixels>>,
 }
 
@@ -931,8 +866,6 @@ impl ValueEdit {
     }
 }
 
-/// A slider whose readout doubles as an input: Enter commits, blur cancels.
-/// `to_fraction` maps the typed value through the row's own mapping.
 #[allow(clippy::too_many_arguments)]
 pub fn value_slider_edit<P: 'static>(
     scrub: &ScrubState,
@@ -957,8 +890,6 @@ pub fn value_slider_edit<P: 'static>(
     )
 }
 
-/// `over` is the highest fraction a typed value may reach, for knobs whose
-/// slider range is a guideline.
 #[allow(clippy::too_many_arguments)]
 pub fn value_slider_edit_over<P: 'static>(
     scrub: &ScrubState,
@@ -988,7 +919,6 @@ pub fn value_slider_edit_over<P: 'static>(
 
 pub type ParseTyped = fn(&str) -> Option<f32>;
 
-/// Either decimal mark, since the readout is written in the locale's own.
 pub fn parse_number(text: &str) -> Option<f32> {
     text.trim().replace(',', ".").parse::<f32>().ok()
 }
@@ -1023,9 +953,6 @@ pub fn value_slider_edit_sized<P: 'static>(
     )
 }
 
-/// A slider whose typed value may also pass under the track: `reach` is the
-/// lowest and highest fraction a typed value lands on, for a knob centred on
-/// zero.
 #[allow(clippy::too_many_arguments)]
 pub fn value_slider_edit_between<P: 'static>(
     scrub: &ScrubState,
@@ -1054,7 +981,6 @@ pub fn value_slider_edit_between<P: 'static>(
     )
 }
 
-/// For a readout written in words, like `1 h 30 min`.
 #[allow(clippy::too_many_arguments)]
 pub fn value_slider_edit_typed<P: 'static>(
     scrub: &ScrubState,
@@ -1119,15 +1045,13 @@ fn slider_edit_reaching<P: 'static>(
             cx,
         ));
     if let Some(input) = edit.editing(scrub.id()) {
-        // A one-frame window handler cancels on a press outside the input:
-        // nothing else in the settings window takes focus, so blur never fires.
         let id = scrub.id();
         let entity = cx.entity().downgrade();
         return row.child(
             div()
                 .w(READOUT_W)
-                // The small input is 2px taller than CONTROL_H; left to size
-                // the row it nudges the whole page.
+                // The small input is 2px taller than CONTROL_H; left to size the row it nudges the
+                // page.
                 .h(tokens::CONTROL_H)
                 .flex_none()
                 .relative()
@@ -1168,15 +1092,11 @@ fn slider_edit_reaching<P: 'static>(
     let id = scrub.id();
     row.child(
         div()
-            // A floor, not a width: a duration readout wrapped to two lines
-            // reads as two settings.
             .min_w(READOUT_W)
             .flex_none()
             .whitespace_nowrap()
             .text_right()
             .text_color(palette::text_muted())
-            // Never a text restyle on hover: it re-shapes the line and the
-            // number shifts under the pointer.
             .rounded(tokens::RADIUS)
             .hover(|d| d.bg(palette::bg_control()))
             .cursor_text()
@@ -1217,7 +1137,7 @@ fn slider_edit_reaching<P: 'static>(
             .child(readout),
     )
 }
-/// For menu rows that flip a switch from their own click.
+
 pub fn toggle_face(on: bool) -> Div {
     toggle_track(on)
 }
@@ -1240,7 +1160,6 @@ fn toggle_track(on: bool) -> Div {
         }))
 }
 
-/// Takes its name from the surrounding [`setting_row`].
 pub fn toggle<P: 'static>(
     on: bool,
     on_change: impl Fn(&mut P, bool, &mut Context<P>) + 'static,
@@ -1276,13 +1195,8 @@ pub fn toggle_locked(on: bool) -> Div {
 
 pub const TYPE_AHEAD: Duration = Duration::from_millis(1000);
 
-/// Scopes the space-bound playback binding out while a phrase is taking
-/// keystrokes. Gated on the window, not the phrase, or playback would stay
-/// carved out long after the typing stopped.
 pub const TYPE_AHEAD_CONTEXT: &str = "TypeAhead";
 
-/// Where the tab cycle bindings live. Outlives [`TYPE_AHEAD_CONTEXT`]:
-/// cycling stays available until the phrase is dropped.
 pub const TYPE_AHEAD_CYCLE_CONTEXT: &str = "TypeAheadCycle";
 
 /// gpui parses a space-separated context as several identifiers.
@@ -1296,8 +1210,7 @@ pub fn type_ahead_context(phrase: &str, at: Option<Instant>) -> Option<&'static 
     }
 }
 
-/// For a panel whose arrows mean something horizontally. The workspace binds
-/// bare left and right to seek, and the binding would eat the keystroke.
+/// The workspace binds bare left and right to seek, which would eat the keystroke.
 pub const PANEL_NAV_CONTEXT: &str = "PanelNav";
 
 /// One string, because a second `key_context` call drops the first.
@@ -1313,8 +1226,6 @@ pub fn type_ahead_live(at: Option<Instant>) -> bool {
     at.is_some_and(|last| last.elapsed() < TYPE_AHEAD)
 }
 
-/// Returns whether the phrase grew, so the caller re-tests the current row
-/// rather than stepping past it.
 pub fn type_ahead_grow(buffer: &mut String, at: &mut Option<Instant>, text: String) -> bool {
     let now = Instant::now();
     let grown = at.is_some_and(|last| now.duration_since(last) < TYPE_AHEAD);
@@ -1327,8 +1238,6 @@ pub fn type_ahead_grow(buffer: &mut String, at: &mut Option<Instant>, text: Stri
     grown
 }
 
-/// A word start: "beat" finds "Beat It" and "The Beatles". ASCII
-/// case-insensitive; callers with pre-lowered tables pass a lowered needle.
 pub fn type_ahead_hit(text: &str, needle: &str) -> bool {
     let mut boundary = true;
     let mut at = 0;
@@ -1346,8 +1255,6 @@ pub fn type_ahead_hit(text: &str, needle: &str) -> bool {
     false
 }
 
-/// Every index once, starting just past `from`, wrapping, backwards when
-/// `back`.
 pub fn type_ahead_scan(len: usize, from: Option<usize>, back: bool) -> impl Iterator<Item = usize> {
     let start = match (from, back) {
         _ if len == 0 => 0,
@@ -1365,14 +1272,8 @@ pub fn type_ahead_scan(len: usize, from: Option<usize>, back: bool) -> impl Iter
     })
 }
 
-/// Rows a Page Up or Page Down moves in a list panel.
 pub const LIST_PAGE_ROWS: usize = 25;
 
-/// Where a list panel's cursor goes for Up, Down, Page Up, Page Down, Home or
-/// End, over `len` rows of which only those `stop` accepts can hold it (a
-/// heading can't). None for any other key, a held Ctrl, Alt or Cmd, or a list
-/// with no stop. With no cursor yet, a step down starts at the top and a step
-/// up at the bottom. The caller reads Shift as the extend.
 pub fn list_nav(
     keystroke: &gpui::Keystroke,
     cursor: Option<usize>,
@@ -1401,8 +1302,6 @@ pub fn list_nav(
         _ => return None,
     };
 
-    // The nearest stop the way the key points, else the nearest behind it,
-    // so a step off the end stays on the last stop.
     let ahead = if forward {
         (raw..len).find(|&ix| stop(ix))
     } else {
@@ -1417,7 +1316,6 @@ pub fn list_nav(
     })
 }
 
-/// Pair it with [`type_ahead_fade`] so the badge leaves on time.
 pub fn type_ahead_overlay(phrase: &str, at: Option<Instant>) -> Option<Div> {
     if phrase.is_empty() || !type_ahead_live(at) {
         return None;
@@ -1447,8 +1345,6 @@ pub fn letter_initial(name: &str) -> String {
     }
 }
 
-/// None under two letters. `compact` keeps one scrolling line instead of
-/// wrapping.
 pub fn letter_rail<P: 'static>(
     letters: &[(SharedString, usize)],
     active: usize,
@@ -1482,8 +1378,6 @@ pub fn letter_rail<P: 'static>(
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                        // A rail press is a jump; it must not fall through
-                        // to the host's scrub or drag.
                         cx.stop_propagation();
                         pick(this, first, cx);
                     }),
@@ -1518,8 +1412,6 @@ pub fn letter_rail<P: 'static>(
     })
 }
 
-/// Repaint when the type-ahead window lapses, so the badge leaves and the key
-/// context releases space and tab on time.
 pub fn type_ahead_fade<P: 'static>(cx: &mut Context<P>) {
     cx.spawn(async move |this, cx| {
         cx.background_executor().timer(TYPE_AHEAD).await;
@@ -1528,8 +1420,6 @@ pub fn type_ahead_fade<P: 'static>(cx: &mut Context<P>) {
     .detach();
 }
 
-/// The follow, resume and smooth rows, for the caller's own `Section` under
-/// `tracking-title`.
 #[allow(clippy::too_many_arguments)]
 pub fn tracking_rows<'a, P: 'static>(
     rows: ui::Rows<'a>,
@@ -1562,10 +1452,7 @@ pub fn tracking_rows<'a, P: 'static>(
         )
     })
 }
-/// A dropdown for lists too long for [`choices`].
-// `use<..>` keeps the element off the `cx` borrow so callers can use `cx`
-// before mounting it. The capture list has to name every type parameter,
-// hence the named `A`.
+
 pub fn picker<P, K, A>(
     id: &'static str,
     current: K,
@@ -1579,8 +1466,6 @@ where
     K: PartialEq + Clone + 'static,
     A: Fn(&mut P, K, &mut Context<P>) + Clone + 'static,
 {
-    // An id missing from the list labels and ticks the head row: an unplugged
-    // device reads as the default it will actually open.
     let picked = options
         .iter()
         .find(|(key, _)| *key == current)
@@ -1588,8 +1473,7 @@ where
     let label = picked.map(|(_, label)| label.clone()).unwrap_or_default();
     let current = picked.map(|(key, _)| key.clone());
     let weak = cx.entity().downgrade();
-    // gpui-component only scrolls menus built with `with_menu_items`, so
-    // enable it here past the same threshold upstream uses.
+    // gpui-component only scrolls menus built with `with_menu_items`, past upstream's threshold.
     let scrollable = options.len() > 20;
     Button::new(id)
         .label(label)
@@ -1665,7 +1549,6 @@ pub fn choices<P: 'static, V: PartialEq + Copy + 'static>(
     on_pick: impl Fn(&mut P, V, &mut Context<P>) + Clone + 'static,
     cx: &mut Context<P>,
 ) -> Div {
-    // Literal call sites are still migrating to the owned-label path.
     let owned: Vec<(SharedString, V)> = options
         .iter()
         .map(|(label, value)| (SharedString::from(*label), *value))
@@ -1724,8 +1607,6 @@ pub fn choices_icons<P: 'static, V: PartialEq + Copy + 'static>(
     )
 }
 
-/// Blocked options dim and take no press, so the row can still say what's
-/// missing.
 pub fn choices_gated<P: 'static, V: PartialEq + Copy + 'static>(
     options: &[(SharedString, V)],
     current: V,
@@ -1927,7 +1808,6 @@ mod tests {
 
     #[test]
     fn list_nav_skips_rows_that_cannot_hold_the_cursor() {
-        // Headings at 0 and 3.
         let track = |ix| ix != 0 && ix != 3;
         assert_eq!(nav("down", Some(2), 6, track), Some(4));
         assert_eq!(nav("up", Some(4), 6, track), Some(2));

@@ -1,7 +1,3 @@
-//! The queue widget (ADR 16): a queue icon with a badge counting the explicit
-//! up-next tracks and a tooltip listing the next few. The context playing on
-//! stays off the count.
-
 use std::sync::Arc;
 
 use gpui::{
@@ -46,7 +42,6 @@ impl Default for QueueWidgetConfig {
 pub struct QueueWidgetPanel {
     state: AppState,
     config: QueueWidgetConfig,
-    /// Cached so the per-pump observe repaints only when it changes.
     count: usize,
     rev: Option<u64>,
     playing_key: Option<TrackKey>,
@@ -84,12 +79,7 @@ impl QueueWidgetPanel {
         cx.notify();
     }
 
-    /// Falls back to a queue window when popped out with no workspace behind
-    /// it.
-    ///
-    /// Takes the state rather than `&self`: `focus_panel_named` reads every
-    /// docked panel, this one included, and a read inside its own update
-    /// panics.
+    /// Takes the state, not `&self`: `focus_panel_named` reads this panel, and a self-read panics.
     fn open_queue(state: &AppState, always_modal: bool, window: &mut Window, cx: &mut App) {
         if !always_modal && panel::focus_panel_named(&state.tab_hosts, "queue", window, cx) {
             return;
@@ -112,8 +102,6 @@ impl QueueWidgetPanel {
             .iter()
             .take(TOOLTIP_ROWS)
             .map(|entry| {
-                // Through the pool mirror, so two cue tracks of one image list
-                // as themselves.
                 let key = player.key_for(entry);
                 let meta = library.meta_for_key(&key);
                 let title = meta
@@ -133,7 +121,6 @@ impl QueueWidgetPanel {
     }
 }
 
-/// Opaque fill: it floats over panel content with no backdrop behind it.
 struct QueueTooltip {
     rows: Vec<(SharedString, SharedString)>,
     more: usize,
@@ -384,8 +371,6 @@ impl Render for QueueWidgetPanel {
                                     palette::text_muted()
                                 },
                             ))
-                            // Floats off the icon's corner so the footprint never
-                            // shifts with the count.
                             .when(count > 0, |d| {
                                 d.child(
                                     div()
@@ -393,8 +378,6 @@ impl Render for QueueWidgetPanel {
                                         .top(px(-6.))
                                         .left(px(10.))
                                         .px(px(4.))
-                                        // One line, or a two-digit badge wraps inside the 16px
-                                        // parent.
                                         .whitespace_nowrap()
                                         .rounded_full()
                                         .bg(palette::accent())
@@ -421,7 +404,6 @@ impl Render for QueueWidgetPanel {
             )
         });
 
-        // Focusable, so the queue's undo chords reach the widget too.
         div()
             .size_full()
             .track_focus(&self.focus)

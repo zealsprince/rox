@@ -1,13 +1,5 @@
-//! One definition of "completely tagged", shared by the health window, the
-//! overview ring and the widget so they can't drift apart.
-//!
-//! The five tags are title, artist, album, genre, year. Rating is out: unrated
-//! isn't untagged. The headline is the plain share of live rows missing none
-//! of the five, and tombstones never count.
-
 use crate::projection::Projection;
 
-/// Ordered the way a tag editor lists them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Check {
     Title,
@@ -37,14 +29,11 @@ impl Check {
     }
 }
 
-/// 2^5 missing-mask buckets, so a caller can ask "complete over these three"
-/// without a second walk.
 const COMBOS: usize = 32;
 
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub struct Missing {
     pub count: u64,
-    /// The first `cap` of their ids, for a drill-down filter.
     pub ids: Vec<i64>,
 }
 
@@ -56,8 +45,6 @@ pub struct Completeness {
     pub album: Missing,
     pub genre: Missing,
     pub year: Missing,
-    /// Live rows per missing-mask bucket. Needed for exact subset counts: a row
-    /// missing two checks is in both per-check counts.
     combos: [u64; COMBOS],
 }
 
@@ -82,8 +69,6 @@ impl Completeness {
         }
     }
 
-    /// Public so any other counter goes through the same arithmetic instead of
-    /// touching the buckets.
     pub fn add_row(&mut self, missing: u8) {
         self.tracks += 1;
         self.combos[(missing & 0b1_1111) as usize] += 1;
@@ -108,7 +93,6 @@ impl Completeness {
             .sum()
     }
 
-    /// An empty library reads as 1.0.
     pub fn share_within(&self, checks: &[Check]) -> f32 {
         if self.tracks == 0 {
             return 1.0;
@@ -129,11 +113,7 @@ impl Completeness {
     }
 }
 
-/// `drill_cap` bounds the ids kept per check, since a filter pinning them
-/// matches row by row. Counts stay exact.
 pub fn completeness(projection: &Projection, drill_cap: usize) -> Completeness {
-    // Per distinct value, not per row. Blank-looking tags count as missing, on
-    // the same predicate as `genre_suggest::untagged`, so the two agree.
     let artist_missing: Vec<bool> = projection
         .artists
         .strings
@@ -159,8 +139,7 @@ pub fn completeness(projection: &Projection, drill_cap: usize) -> Completeness {
             continue;
         }
         let mut mask = 0u8;
-        // An untitled file gets its stem as title, so this mostly catches cue and
-        // patched rows. Catching filename-only titles needs a filename column.
+
         if projection.title.get(row).trim().is_empty() {
             mask |= Check::Title.bit();
         }

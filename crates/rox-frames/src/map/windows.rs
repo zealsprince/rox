@@ -1,10 +1,3 @@
-//! The mapping on Windows: a page-file-backed section. Its size is fixed
-//! when it's made, so it needs no seal. The handle isn't inheritable; the
-//! spawn gives the renderer a duplicate with [`CHILD_ACCESS`] only.
-//!
-//! Written from the Win32 documentation and the windows-sys signatures.
-//! No compiler for a Windows target has seen it yet, and it has never run.
-
 use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
 use std::ptr::NonNull;
 
@@ -17,7 +10,6 @@ use windows_sys::Win32::System::Memory::{
 use crate::layout::{self, HEADER_BYTES};
 use crate::{Error, Spec};
 
-/// The section behind the mapping.
 pub(crate) struct Section(OwnedHandle);
 
 impl Section {
@@ -29,7 +21,6 @@ impl Section {
 /// Map read and map write, and nothing else.
 pub(crate) const CHILD_ACCESS: u32 = FILE_MAP_READ | FILE_MAP_WRITE;
 
-/// One view of the section, unmapped on drop.
 pub(crate) struct View {
     base: NonNull<u8>,
 }
@@ -51,8 +42,7 @@ impl Drop for View {
             Value: self.base.as_ptr().cast(),
         };
 
-        // SAFETY: the address MapViewOfFile returned, unmapped once, and
-        // nothing borrows the view past its life.
+        // SAFETY: the address MapViewOfFile returned, unmapped once, and nothing borrows the view past its life.
         unsafe {
             UnmapViewOfFile(view);
         }
@@ -60,8 +50,7 @@ impl Drop for View {
 }
 
 fn map(section: BorrowedHandle<'_>, access: FILE_MAP, len: usize) -> Result<View, Error> {
-    // SAFETY: a fresh view at an address the system picks, so it aliases
-    // nothing of ours. The result is checked before it's used.
+    // SAFETY: a fresh view at an address the system picks aliases nothing of ours; the result is checked.
     let view = unsafe { MapViewOfFile(section.as_raw_handle().cast(), access, 0, 0, len) };
 
     let base = NonNull::new(view.Value.cast::<u8>()).ok_or_else(|| Error::os("MapViewOfFile"))?;
@@ -71,8 +60,7 @@ fn map(section: BorrowedHandle<'_>, access: FILE_MAP, len: usize) -> Result<View
 pub(crate) fn create(spec: &Spec) -> Result<(Section, View), Error> {
     let size = spec.bytes() as u64;
 
-    // SAFETY: an unnamed section backed by the page file, default security
-    // (not inheritable). The handle is checked and owned at once.
+    // SAFETY: an unnamed, non-inheritable page-file section; the handle is checked and owned at once.
     let section = unsafe {
         let handle = CreateFileMappingW(
             INVALID_HANDLE_VALUE,
@@ -89,12 +77,10 @@ pub(crate) fn create(spec: &Spec) -> Result<(Section, View), Error> {
         OwnedHandle::from_raw_handle(handle.cast())
     };
 
-    // The writable view unmaps at the end of this block, before the handle
-    // can reach anyone.
+    // The writable view unmaps at the end of this block, before the handle can reach anyone.
     {
         let header = map(section.as_handle(), FILE_MAP_WRITE, HEADER_BYTES)?;
-        // SAFETY: the view is HEADER_BYTES long, aligned to the allocation
-        // granularity and reachable by nobody else yet.
+        // SAFETY: the view is HEADER_BYTES long, allocation-aligned and reachable by nobody else yet.
         unsafe { layout::write_header(header.base.as_ptr(), spec) };
     }
 
@@ -102,11 +88,9 @@ pub(crate) fn create(spec: &Spec) -> Result<(Section, View), Error> {
     Ok((Section(section), view))
 }
 
-/// Map read alone, for the cover a renderer only reads.
 pub(crate) const COVER_CHILD_ACCESS: u32 = FILE_MAP_READ;
 
-/// The cover's view, the one writable view rox ever keeps. Only
-/// [`create_cover`] makes one.
+/// The one writable view rox ever keeps. Only [`create_cover`] makes one.
 pub(crate) struct WritableView(View);
 
 impl WritableView {
@@ -115,14 +99,11 @@ impl WritableView {
     }
 }
 
-/// The cover section and rox's writable view of it. The renderer's copy is
-/// duplicated with [`COVER_CHILD_ACCESS`], so it can only read.
+/// The renderer's copy is duplicated with [`COVER_CHILD_ACCESS`], so it can only read.
 pub(crate) fn create_cover(len: usize) -> Result<(Section, WritableView, bool), Error> {
     create_readable(len, "rox-cover")
 }
 
-/// A section rox writes and a renderer only reads, as the cover is. The
-/// section is unnamed, so the name goes nowhere.
 pub(crate) fn create_readable(
     len: usize,
     _name: &str,
@@ -150,23 +131,16 @@ pub(crate) fn create_readable(
     Ok((Section(section), WritableView(view), true))
 }
 
-/// Maps a cover section read-only. A section smaller than `len` fails the
-/// map.
 #[cfg(any(test, feature = "cover-reader"))]
 pub(crate) fn map_readable(section: BorrowedHandle<'_>, len: usize) -> Result<View, Error> {
     map(section, FILE_MAP_READ, len)
 }
 
-/// Maps the first `len` bytes of a section read-only. A section smaller
-/// than `len` fails the map, and a larger one is a later layout.
 #[cfg(any(test, feature = "cover-reader"))]
 pub(crate) fn map_readable_prefix(section: BorrowedHandle<'_>, len: usize) -> Result<View, Error> {
     map(section, FILE_MAP_READ, len)
 }
 
-/// Maps a renderer's section read-write. A section smaller than the spec
-/// fails the map, and the header check catches one larger.
-///
 /// # Safety
 ///
 /// No other writer maps this section for the view's life.
@@ -175,7 +149,6 @@ pub(crate) unsafe fn map_writable(section: BorrowedHandle<'_>, spec: &Spec) -> R
     map(section, FILE_MAP_WRITE, spec.bytes())
 }
 
-/// Whether the region at `base` is one read-only view at least `len` long.
 #[cfg(test)]
 pub(crate) fn read_only(base: *const u8, len: usize) -> bool {
     use windows_sys::Win32::System::Memory::{

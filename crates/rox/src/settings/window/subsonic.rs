@@ -1,10 +1,4 @@
-//! Subsonic servers on the Library page: a row each in the sources table, and a
-//! setup dialog behind it. Plugins take a row each too, with no dialog: the
-//! Plugins page edits them.
-//!
-//! A server's position in [`SettingsWindow::subsonic`] is its account's index
-//! in accounts.json, and the two only move together. A callback finds its index
-//! again by id first, since one above it may have gone meanwhile.
+//! A server's position in `subsonic` is its account's index in accounts.json.
 
 use super::*;
 
@@ -12,12 +6,8 @@ use gpui::Focusable;
 use rox_core::settings::{PluginRecord, SubsonicAccount};
 use rox_panel_kit::PlaceholderKey as _;
 
-/// Slower than `RG_POLL`: the count moves once per album, a request to somebody
-/// else's server.
 const SUBSONIC_SYNC_POLL: Duration = Duration::from_millis(500);
 
-/// The dialog isn't searchable, so the sources table carries the server
-/// settings' terms.
 pub(super) const KEYWORDS: &[&str] = &[
     "subsonic",
     "opensubsonic",
@@ -45,23 +35,16 @@ pub(super) const KEYWORDS: &[&str] = &[
 type Write = fn(&mut SubsonicAccount, String);
 
 pub(crate) struct SubsonicForm {
-    /// Stable while the window is open, unlike the position. Element ids, the
-    /// dialog and the remove confirm key on it.
     id: u64,
     name: Entity<InputState>,
     url: Entity<InputState>,
     user: Entity<InputState>,
     password: Entity<InputState>,
     enabled: bool,
-    /// Added from the menu and not confirmed yet: out of the table, and
-    /// cancelling removes it from the file.
     fresh: bool,
     status: Option<SharedString>,
-    /// Read at open and after anything that moves rows, never per frame.
     stats: Stats,
     last_sync: i64,
-    /// A field moved since the library last followed the accounts. The name
-    /// counts: the catalog reads server names on its next load.
     dirty: bool,
     _changes: Vec<Subscription>,
 }
@@ -170,7 +153,6 @@ impl SubsonicForm {
 }
 
 impl SettingsWindow {
-    /// A row reads like a folder's, with the server's standing beside its name.
     pub(super) fn subsonic_rows(&self, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
         (0..self.subsonic.len())
             .filter(|&ix| !self.subsonic[ix].fresh)
@@ -285,9 +267,6 @@ impl SettingsWindow {
             .flatten()
     }
 
-    /// A fresh server's dialog asks Add or Cancel; an existing one just closes,
-    /// since every field has written through. Escape answers like the quiet
-    /// button.
     pub(super) fn subsonic_dialog(
         &self,
         _window: &mut Window,
@@ -373,8 +352,6 @@ impl SettingsWindow {
                                     .flex_col()
                                     .gap(tokens::SPACE_XS)
                                     .child(title)
-                                    // "Subsonic" names the API, so the add dialog says which
-                                    // servers it means.
                                     .when(form.fresh, |d| {
                                         d.child(
                                             div()
@@ -390,14 +367,11 @@ impl SettingsWindow {
                         buttons,
                     )
                     .w(px(560.))
-                    // The page's floor rather than the menu fill, where a
-                    // switch's track would vanish.
                     .bg(palette::bg_root_opaque()),
                 ),
         )
     }
 
-    /// A fresh server has no switch: it's being added to be used.
     fn subsonic_fields(&self, ix: usize, cx: &mut Context<Self>) -> Div {
         let form = &self.subsonic[ix];
         let id = form.id;
@@ -437,14 +411,12 @@ impl SettingsWindow {
                             .child(Input::new(&form.password).mask_toggle().w(px(140.))),
                     ))
                     .child(self.subsonic_connect_row(ix, cx))
-                    // Adding starts the first sync itself.
                     .when(!form.fresh, |block| {
                         block.child(self.subsonic_sync_row(ix, cx))
                     })
             })
     }
 
-    /// Inert until there's a URL to reach.
     fn subsonic_connect_row(&self, ix: usize, cx: &mut Context<Self>) -> Div {
         let form = &self.subsonic[ix];
         let id = form.id;
@@ -502,8 +474,6 @@ impl SettingsWindow {
         )
     }
 
-    /// New Server for one that's gone, which only a confirm left open across a
-    /// removal could ask about.
     pub(super) fn subsonic_label(&self, id: u64, cx: &App) -> SharedString {
         match self.subsonic_index(id) {
             Some(ix) => self.subsonic[ix].label(cx),
@@ -515,8 +485,6 @@ impl SettingsWindow {
         self.subsonic.iter().position(|form| form.id == id)
     }
 
-    /// Leaving the field is the commit; see `subsonic_moved` for why not the
-    /// keystroke.
     fn subsonic_field_event(
         &mut self,
         id: u64,
@@ -538,8 +506,6 @@ impl SettingsWindow {
         }
     }
 
-    /// A field that moves where the server points clears the last Connect's
-    /// status.
     fn subsonic_write(
         &mut self,
         id: u64,
@@ -567,8 +533,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Switched on so its fields show. The server stays out of the table until
-    /// the dialog's Add confirms it.
     pub(super) fn add_subsonic(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let account = SubsonicAccount {
             enabled: true,
@@ -596,16 +560,12 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// A fresh server goes back out of the file. An existing one gets the
-    /// commit a blur would have run.
     fn close_subsonic(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.subsonic_editing.take() else {
             return;
         };
 
         match self.subsonic_index(id) {
-            // A running sync holds removals back, so the server joins the table
-            // instead of sitting in the file with nothing on screen owning it.
             Some(ix) if self.subsonic[ix].fresh && rox_services::sources::syncing() => {
                 self.subsonic[ix].fresh = false;
             }
@@ -620,7 +580,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Straight into its first sync.
     fn confirm_subsonic(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(ix) = self.subsonic_index(id) else {
             return;
@@ -638,8 +597,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Refused while a sync runs, like the service: dropping state without the
-    /// account would point every later server at the wrong account.
     pub(super) fn remove_subsonic(&mut self, id: u64, cx: &mut Context<Self>) {
         if rox_services::sources::syncing() {
             return;
@@ -662,8 +619,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// The auth table follows the switch without a restart; off hides the
-    /// server's tracks without deleting them.
     fn set_subsonic_enabled(&mut self, id: u64, on: bool, cx: &mut Context<Self>) {
         let Some(ix) = self.subsonic_index(id) else {
             return;
@@ -685,10 +640,7 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Rows filed under an address an account has left can't be signed, so they
-    /// go. On blur, not per keystroke: mid-edit every character is its own
-    /// source id, which would drop the catalog on the first one. Nothing here
-    /// dials a server.
+    /// On blur: mid-edit, each keystroke is its own source id and would drop the catalog.
     fn subsonic_moved(&mut self, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
         if let Some(task) = self.subsonic_commit(this, cx) {
@@ -696,9 +648,6 @@ impl SettingsWindow {
         }
     }
 
-    /// `None` when nothing moved. The window handle comes in weak because the
-    /// flush runs this while the entity is on its way out, and the prune must
-    /// still happen.
     pub(super) fn subsonic_commit(
         &mut self,
         this: WeakEntity<Self>,
@@ -712,8 +661,6 @@ impl SettingsWindow {
             form.dirty = false;
         }
 
-        // The table first, so a stream can be signed under a new source id
-        // without a restart.
         rox_services::sources::install_registry();
 
         let pass = rox_services::sources::follow_accounts(self.library.clone(), cx);
@@ -746,8 +693,6 @@ impl SettingsWindow {
                 };
 
                 this.subsonic[ix].status = Some(match answer {
-                    // A plain Subsonic server reports no name, only a protocol
-                    // version.
                     Ok(info) if info.server_type.is_empty() => rox_i18n::t!(
                         "settings-integrations-subsonic-status-ok",
                         server = info.version
@@ -771,7 +716,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// A second task keeps the album count moving while it walks.
     fn subsonic_sync(&mut self, id: u64, cx: &mut Context<Self>) {
         if self.subsonic_syncing {
             return;
@@ -806,8 +750,6 @@ impl SettingsWindow {
         })
         .detach();
 
-        // Otherwise a big library's line sits still for minutes and reads as
-        // hung.
         cx.spawn(async move |this, cx| {
             while rox_services::sources::syncing() {
                 cx.background_executor().timer(SUBSONIC_SYNC_POLL).await;
@@ -823,7 +765,6 @@ impl SettingsWindow {
     }
 }
 
-/// Most follows move nothing; a removal or a re-point does.
 fn follow(this: WeakEntity<SettingsWindow>, pass: Task<usize>, cx: &mut App) -> Task<()> {
     cx.spawn(async move |cx| {
         pass.await;
@@ -836,7 +777,6 @@ fn follow(this: WeakEntity<SettingsWindow>, pass: Task<usize>, cx: &mut App) -> 
     })
 }
 
-/// Reads like a server's row, minus the dialog and the actions.
 fn plugin_row(record: &PluginRecord, stats: Stats) -> Stateful<Div> {
     let label = match record.label.is_empty() {
         true => record.id.clone(),
@@ -888,7 +828,6 @@ fn plugin_row(record: &PluginRecord, stats: Stats) -> Stateful<Div> {
         .child(div().w(ACTION_COL_W).flex_none())
 }
 
-/// Read once at open, next to the servers.
 pub(super) fn read_plugins(
     records: &[PluginRecord],
     library: &Entity<Library>,
@@ -912,7 +851,6 @@ fn block_row(key: &'static str, control: impl IntoElement) -> Div {
     )
 }
 
-/// Empty with no address or no sync yet.
 fn source_stats(library: &Entity<Library>, account: &SubsonicAccount, cx: &App) -> Stats {
     let Some(source) = rox_services::sources::source_of(account) else {
         return Stats::default();
@@ -921,8 +859,7 @@ fn source_stats(library: &Entity<Library>, account: &SubsonicAccount, cx: &App) 
     stats_for(library, &source, cx)
 }
 
-/// Its own connection, since the catalog's belongs to the UI thread; a missing
-/// database is left alone, since opening one creates it.
+/// A missing database is left alone, since opening one creates it.
 fn stats_for(library: &Entity<Library>, source: &str, cx: &App) -> Stats {
     let db = library.read(cx).db_path();
     if !db.exists() {

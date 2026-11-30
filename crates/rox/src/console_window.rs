@@ -1,9 +1,3 @@
-//! The console window: the app's log live, read from the in-memory ring the
-//! backend also writes to stderr and the rolling file ([`rox_core::logging`]).
-//! A window rather than a panel so it's reachable from any failure without
-//! rearranging the workspace. The logger has no entity to observe, so a
-//! light poll repaints only when the ring's sequence moves.
-
 use std::time::Duration;
 
 use gpui::{
@@ -25,15 +19,13 @@ use rox_panel_kit::ui as settings_ui;
 
 const POLL: Duration = Duration::from_millis(250);
 
-/// Kept clear of the text so the thumb never sits over a message.
 const LANE: Pixels = px(16.);
 
 struct OpenConsole(WindowHandle<Root>);
 
 impl Global for OpenConsole {}
 
-/// Deferred: the menu action runs inside the workspace's update, and reading
-/// the front workspace for the tint mid-update would panic.
+/// Deferred: reading the front workspace for the tint mid-update would panic.
 pub fn open(cx: &mut App) {
     cx.defer(open_now);
 }
@@ -77,8 +69,6 @@ pub fn open_button() -> impl IntoElement {
         .on_click(|_, _, cx| open(cx))
 }
 
-/// The shared failed-lookup state: the sanitized reason
-/// ([`rox_net::providers::net_reason`]) over a button into the console.
 pub fn notice(message: impl Into<SharedString>) -> Div {
     div()
         .size_full()
@@ -100,7 +90,6 @@ struct ConsoleWindow {
     player: Option<EntityId>,
     lines: Vec<logging::Line>,
     seen: u64,
-    /// Pin to the newest line. Scrolling or grabbing the scrollbar turns it off.
     follow: bool,
     show_error: bool,
     show_warn: bool,
@@ -150,7 +139,6 @@ impl ConsoleWindow {
         }
     }
 
-    /// Debug and trace pass: the backend caps at info, and no toggle shows for them.
     fn shows(&self, level: Level) -> bool {
         match level {
             Level::Error => self.show_error,
@@ -315,14 +303,11 @@ impl ConsoleWindow {
             .pr(tokens::SPACE_MD + LANE)
             .text_xs()
             .children(shown.into_iter().map(line_row));
-        // The container clamps a huge negative offset to the real maximum, so this
-        // pins the tail without measuring. It runs every frame while Follow is on,
-        // so both gestures below drop Follow before the view moves.
+
         if self.follow {
             self.scroll.set_offset(point(px(0.), px(-1_000_000.)));
         }
-        // Fills what the toolbar leaves. size_full here is a whole window tall and
-        // pushes the tail of the log off the bottom.
+
         div()
             .flex_1()
             .min_h_0()
@@ -334,7 +319,6 @@ impl ConsoleWindow {
                     .size_full()
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    // Drop the pin in the same dispatch that scrolls, or the notch is yanked back.
                     .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| {
                         if !this.follow || event.delta.pixel_delta(window.line_height()).y == px(0.)
                         {
@@ -346,8 +330,7 @@ impl ConsoleWindow {
                     .child(rows),
             )
             .child(
-                // Only a grab on the bar's lane drops Follow. Capture phase, because the bar
-                // stops propagation on its own mouse down.
+                // Capture phase, because the bar stops propagation on its own mouse down.
                 div()
                     .absolute()
                     .top_0()

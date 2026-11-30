@@ -1,8 +1,3 @@
-//! What a lyrics provider is asked for a track, and where a found sheet is
-//! saved. A path doesn't name either: a Subsonic song has no file, and a
-//! station's row names the station while the song only exists in what the
-//! stream announces. [`LyricsTarget`] carries both halves.
-
 use std::path::Path;
 
 use gpui::{App, Entity};
@@ -15,17 +10,13 @@ use rox_playback::IcyTitle;
 
 use crate::catalog::Library;
 
-/// Built together because for a station both come from the announced song;
-/// off the library row alone they'd name the station.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LyricsTarget {
     pub subject: Subject,
     pub query: TrackQuery,
-    /// The track's plugin, when the user switched its lyrics on.
     pub plugin: Option<PluginLyrics>,
 }
 
-/// A plugin asked for its own track's sheet, ahead of the providers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PluginLyrics {
     pub source: String,
@@ -34,8 +25,6 @@ pub struct PluginLyrics {
 }
 
 impl PluginLyrics {
-    /// Its sheet as a candidate: certain, since it's for this very track.
-    /// None when the plugin has none. Blocking.
     pub fn ask(&self, query: &TrackQuery) -> Result<Option<LyricsCandidate>, String> {
         let Some((text, synced)) = crate::plugins::lyrics(&self.source, &self.key)? else {
             return Ok(None);
@@ -69,8 +58,6 @@ impl LyricsTarget {
     }
 }
 
-/// Duration comes off the projection, so the score doesn't depend on the
-/// track being the one playing.
 pub fn query_for(library: &Entity<Library>, key: &TrackKey, cx: &App) -> TrackQuery {
     let catalog = library.read(cx);
     let resolved = catalog.resolve_key(key);
@@ -90,8 +77,6 @@ pub fn query_for(library: &Entity<Library>, key: &TrackKey, cx: &App) -> TrackQu
     }
 }
 
-/// Pass `live` only when this track is the playing station. None for a
-/// station that hasn't named a song yet.
 pub fn target_for(
     library: &Entity<Library>,
     key: &TrackKey,
@@ -103,8 +88,7 @@ pub fn target_for(
     if let Some(live) = live {
         query.artist = live.artist.clone();
         query.title = live.title.clone();
-        // The station's name isn't the song's album, and a stream has no
-        // duration.
+
         query.album = String::new();
         query.duration_secs = None;
     }
@@ -126,7 +110,6 @@ pub fn target_for(
     })
 }
 
-/// Cheap enough for a playback tick, without the catalog lookup.
 pub fn subject_for(key: &TrackKey, live: Option<&IcyTitle>) -> Option<Subject> {
     if key.is_local() {
         return Some(Subject::File(key.path.clone()));
@@ -148,8 +131,6 @@ pub fn playing_subject(player: &crate::player::Player) -> Option<Subject> {
     subject_for(&now.key, live.as_ref())
 }
 
-/// Per the Providers page's tag/sidecar/store choice. A subject with no file
-/// always goes to the store.
 pub fn save_target(subject: &Subject) -> Source {
     let Some(path) = subject.file() else {
         return Source::Store(lyrics::store_file(&lyrics_dir(), subject));

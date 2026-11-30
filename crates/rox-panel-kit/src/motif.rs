@@ -1,15 +1,9 @@
-//! Deterministic procedural tile art off a u64 seed, quiet enough to sit
-//! under a label, so a seed draws the same geometry wherever it turns up.
-
 use gpui::{
     AnyElement, BorderStyle, Bounds, Pixels, Window, canvas, point, prelude::*, px, quad, size,
     transparent_black,
 };
 use rox_design::palette;
 
-/// Sixteen motifs from quads alone, painted under the caller's content. The
-/// seed also picks placement, scale, and a symmetry; the ink thins as the
-/// reflections multiply. The caller's overflow_hidden clips the bleed.
 pub fn motif(seed: u64, ink: gpui::Rgba) -> AnyElement {
     canvas(
         |_, _, _| (),
@@ -21,8 +15,7 @@ pub fn motif(seed: u64, ink: gpui::Rgba) -> AnyElement {
             let flip_x = (seed >> 33) & 1 == 0;
             let flip_y = (seed >> 34) & 1 == 0;
             let scale = 0.85 + ((seed >> 37) % 32) as f32 / 32.0 * 0.30;
-            // Five of eight seeds paint the motif alone: a wall full of
-            // symmetric cards reads as a pattern of its own.
+
             let passes: &[(bool, bool)] = match (seed >> 42) % 8 {
                 0..=4 => &[(false, false)],
                 5 => &[(false, false), (true, false)],
@@ -37,11 +30,10 @@ pub fn motif(seed: u64, ink: gpui::Rgba) -> AnyElement {
                     _ => 0x0F,
                 },
             );
-            // Bits 13-16, never `% 8` or `% 16` of the raw seed: both divide
-            // 360, so same-colored cards would always share a motif.
+            // Bits 13-16, never `% 8` or `% 16` of the raw seed: both divide 360, so same-colored
+            // cards would share a motif.
             let pick = (seed >> 13) % 16;
-            // Rotation in 15-degree steps. Quads can't rotate, so only the
-            // disc- and ring-built motifs spin; edge-anchored ones stay square.
+
             let theta: f32 = match pick {
                 3 | 10 | 11 | 13 => 0.,
                 _ => ((seed >> 55) % 24) as f32 * std::f32::consts::PI / 12.,
@@ -54,8 +46,7 @@ pub fn motif(seed: u64, ink: gpui::Rgba) -> AnyElement {
                 let (dx, dy) = (cx - 0.5, cy - 0.5);
                 (0.5 + dx * cos - dy * sin, 0.5 + dx * sin + dy * cos)
             };
-            // Everything in tile fractions; radius at half height makes discs
-            // and pills.
+
             let shape = |cx: f32, cy: f32, w: f32, h: f32, r: f32, window: &mut Window| {
                 let (cx, cy) = spin(cx, cy);
                 let (w, h) = (side * w * scale, side * h * scale);
@@ -91,27 +82,25 @@ pub fn motif(seed: u64, ink: gpui::Rgba) -> AnyElement {
                     BorderStyle::default(),
                 ));
             };
-            // The effective flips are the base placement XOR the pass's mirrors.
+
             for &(mx, my) in passes {
                 let ex = flip_x != mx;
                 let ey = flip_y != my;
                 let x = |f: f32| if ex { f } else { 1. - f };
                 let y = |f: f32| if ey { f } else { 1. - f };
                 match pick {
-                    // A disc bleeding past a corner.
                     0 => disc(x(0.9), y(0.86), 1.0, window),
-                    // Two concentric rings.
                     1 => {
                         ring(x(0.76), y(0.3), 0.66, 0.018, window);
                         ring(x(0.76), y(0.3), 0.36, 0.018, window);
                     }
-                    // A diagonal run of shrinking dots.
+
                     2 => {
                         disc(x(0.8), y(0.22), 0.3, window);
                         disc(x(0.6), y(0.48), 0.18, window);
                         disc(x(0.44), y(0.68), 0.1, window);
                     }
-                    // Two pills running off one edge.
+
                     3 => {
                         let pill = |cy: f32, len: f32, window: &mut Window| {
                             let cx = if ex { 1.05 - len / 2. } else { len / 2. - 0.05 };
@@ -120,14 +109,13 @@ pub fn motif(seed: u64, ink: gpui::Rgba) -> AnyElement {
                         pill(y(0.24), 0.75, window);
                         pill(y(0.78), 0.55, window);
                     }
-                    // One wide halo off a corner.
+
                     4 => ring(x(0.94), y(0.12), 1.1, 0.05, window),
-                    // Two discs overlapping into a venn.
                     5 => {
                         disc(x(0.62), y(0.76), 0.42, window);
                         disc(x(0.86), y(0.76), 0.42, window);
                     }
-                    // Dots along a quarter arc around a corner.
+
                     6 => {
                         let (ccx, ccy) = (x(1.0), y(0.0));
                         for i in 0..5 {
@@ -138,18 +126,18 @@ pub fn motif(seed: u64, ink: gpui::Rgba) -> AnyElement {
                             disc(cx, cy, 0.09, window);
                         }
                     }
-                    // Three rounded squares stepping down a diagonal.
+
                     7 => {
                         shape(x(0.78), y(0.2), 0.26, 0.26, 0.2, window);
                         shape(x(0.55), y(0.44), 0.19, 0.19, 0.2, window);
                         shape(x(0.37), y(0.63), 0.13, 0.13, 0.2, window);
                     }
-                    // A ring with a small disc on its rim, an orbit.
+
                     8 => {
                         ring(x(0.7), y(0.35), 0.6, 0.02, window);
                         disc(x(0.49), y(0.14), 0.11, window);
                     }
-                    // A 3x3 block of dots in a corner.
+
                     9 => {
                         for i in 0..3 {
                             for j in 0..3 {
@@ -162,31 +150,30 @@ pub fn motif(seed: u64, ink: gpui::Rgba) -> AnyElement {
                             }
                         }
                     }
-                    // Three bars rising off an edge, the equalizer.
+
                     10 => {
                         for (i, h) in [(0., 0.38), (1., 0.6), (2., 0.28)] {
                             shape(x(0.22 + i * 0.16), y(1.04 - h / 2.), 0.1, h, 0.5, window);
                         }
                     }
-                    // Three thin full-width rules.
+
                     11 => {
                         shape(0.5, y(0.24), 1.2, 0.045, 0.5, window);
                         shape(0.5, y(0.4), 1.2, 0.045, 0.5, window);
                         shape(0.5, y(0.56), 1.2, 0.045, 0.5, window);
                     }
-                    // A bullseye: a ring around its own solid center.
+
                     12 => {
                         ring(x(0.76), y(0.7), 0.5, 0.018, window);
                         disc(x(0.76), y(0.7), 0.16, window);
                     }
-                    // One big rounded square bleeding past a corner.
+
                     13 => shape(x(0.88), y(0.84), 0.8, 0.8, 0.18, window),
-                    // Two rounded squares on opposite corners.
                     14 => {
                         shape(x(0.25), y(0.25), 0.28, 0.28, 0.2, window);
                         shape(x(0.75), y(0.75), 0.28, 0.28, 0.2, window);
                     }
-                    // A run of beads along an edge.
+
                     _ => {
                         for i in 0..4 {
                             disc(x(0.2 + i as f32 * 0.2), y(0.9), 0.09, window);

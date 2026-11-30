@@ -1,10 +1,3 @@
-//! The read path of ADR 5 at scale. Columnar: artist, album and genre are
-//! interned to u32 symbols, titles live in one byte arena with an offset
-//! table (never ten million heap Strings), and every browse order is a
-//! precomputed Vec<u32> of row indices over integer ranks. Search per ADR 6
-//! is substring: the interned tables are scanned whole, and only titles need
-//! the full-row scan, split across cores. Query syntax is [`parse_query`]'s.
-
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -32,7 +25,6 @@ impl Default for Arena {
     }
 }
 
-/// Log the first refusal only; past the ceiling every row refuses.
 fn note_arena_overflow() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
@@ -44,8 +36,6 @@ fn note_arena_overflow() {
 }
 
 impl Arena {
-    /// None when the offset no longer fits u32. Separate so the refusal is
-    /// testable without four gigabytes of titles.
     fn checked_end(current: usize, added: usize) -> Option<u32> {
         u32::try_from(current.checked_add(added)?).ok()
     }
@@ -58,9 +48,8 @@ impl Arena {
         self.bytes.len()
     }
 
-    /// Append, or refuse and leave the arena untouched. On false the caller must
-    /// drop the whole row: the columns are positional, so a partial row shifts
-    /// every row after it.
+    /// On false the caller must drop the whole row: the columns are positional, so a partial row
+    /// shifts every row after it.
     fn push(&mut self, s: &str) -> bool {
         let Some(end) = Self::checked_end(self.bytes.len(), s.len()) else {
             note_arena_overflow();
@@ -72,8 +61,6 @@ impl Arena {
     }
 
     fn push_folded(&mut self, s: &str) -> bool {
-        // Must go through the same crate::fold::fold as query needles, or the two
-        // sides stop meeting. ASCII skips the allocation.
         if s.is_ascii() {
             if !self.fits(s.len()) {
                 note_arena_overflow();
@@ -109,7 +96,6 @@ impl Arena {
         &self.bytes[self.offsets[i] as usize..self.offsets[i + 1] as usize]
     }
 
-    /// False when the two together pass the ceiling; nothing is appended.
     fn append(&mut self, other: &Arena) -> bool {
         let Some(_) = Self::checked_end(self.bytes.len(), other.bytes.len()) else {
             note_arena_overflow();
@@ -129,15 +115,10 @@ impl Arena {
 
 #[derive(Default)]
 struct Interner {
-    /// Keys in `map` are lowercased when set; the display casing is picked from
-    /// `variants` at finalize.
     fold: bool,
     map: HashMap<Box<str>, u32>,
     table: Vec<String>,
-    /// Per symbol, every casing and its row count. Only filled when folding.
     variants: Vec<HashMap<String, u32>>,
-    /// Per symbol, every sort name and its row count. Empty maps when the
-    /// library has no sort tags.
     sorts: Vec<HashMap<String, u32>>,
 }
 
@@ -153,8 +134,6 @@ impl Interner {
         self.intern_weighted(s, sort, 1)
     }
 
-    /// The shard merge's path: weights are row counts, so the display pick
-    /// reflects rows, not shards.
     fn intern_weighted(&mut self, s: &str, sort: &str, weight: u32) -> u32 {
         let sym = self.intern_name(s, weight);
         if !sort.is_empty() {
@@ -191,7 +170,6 @@ impl Interner {
         sym
     }
 
-    /// The casing a symbol will finalize under. The sort-name layers key on this.
     fn display(&self, sym: usize) -> &str {
         if self.fold {
             weighted_pick(&self.variants[sym])
@@ -237,9 +215,6 @@ impl Interner {
     }
 }
 
-/// Most rows wins, ties to the lexicographically smaller so reloads are
-/// stable. The finalizing merge and the incremental append both vote this
-/// way, so a patch gives a symbol the name a rebuild would.
 fn weighted_pick(counts: &HashMap<String, u32>) -> Option<&String> {
     counts
         .iter()
@@ -247,12 +222,9 @@ fn weighted_pick(counts: &HashMap<String, u32>) -> Option<&String> {
         .map(|(s, _)| s)
 }
 
-/// Interned strings plus a folded copy for search, per [`crate::fold`], so
-/// "beyonce" reaches Beyoncé.
 pub struct SymTable {
     pub strings: Vec<String>,
     pub lower: Vec<String>,
-    /// Per symbol, not per row. Both stay empty when no symbol has a sort name.
     pub sort: Vec<String>,
     pub sort_lower: Vec<String>,
 }
@@ -269,8 +241,7 @@ impl From<Interner> for SymTable {
             std::mem::take(&mut interner.table)
         };
         let lower = strings.par_iter().map(|s| crate::fold::fold(s)).collect();
-        // Empty when nothing carried one; the accessors fall through to the display
-        // name.
+
         let sort: Vec<String> = interner
             .sorts
             .iter()
@@ -306,14 +277,10 @@ impl SymTable {
         self.sort.get(sym).map(String::as_str).unwrap_or("")
     }
 
-    /// The folded sort name alone, without [`SymTable::sort_key`]'s fallback.
     fn sort_lowered(&self, sym: usize) -> &str {
         self.sort_lower.get(sym).map(String::as_str).unwrap_or("")
     }
 
-    /// Lowered under case folding, exact otherwise, matching
-    /// [`Interner::intern_name`]. Lowered rather than folded: "Beyonce" and
-    /// "Beyoncé" stay two symbols even though search reaches both.
     fn lookup_key(&self, sym: usize, fold: bool) -> Box<str> {
         if fold {
             self.strings[sym].to_lowercase().into()
@@ -322,11 +289,9 @@ impl SymTable {
         }
     }
 
-    /// The new symbol is the table's length. Symbol-order ranks go stale and the
-    /// patch invalidates them.
     fn push_symbol(&mut self, display: &str, sort: &str) -> u32 {
         let sym = self.strings.len() as u32;
-        // Pad the sort columns before the push, or the pad fills the new slot.
+
         if !self.sort.is_empty() || !sort.is_empty() {
             self.fill_sorts();
             self.sort.push(sort.to_string());
@@ -337,8 +302,6 @@ impl SymTable {
         sym
     }
 
-    /// Only where the symbol has none: the first row settles it, and a second
-    /// spelling waits for the next full rebuild.
     fn adopt_sort(&mut self, sym: usize, sort: &str) -> bool {
         if sort.is_empty() || !self.sort_name(sym).is_empty() {
             return false;
@@ -349,16 +312,13 @@ impl SymTable {
         true
     }
 
-    /// Fill sort names from the library's meta tables, only where a symbol has
-    /// none: a tag beats a lookup. Keyed by display string, the spelling the pass
-    /// looked up. Returns how many symbols took one.
     fn fill_from_meta(&mut self, meta: &HashMap<String, String>) -> usize {
         let mut filled = 0;
         for sym in 0..self.strings.len() {
             if !self.sort_name(sym).is_empty() {
                 continue;
             }
-            // Cloned: adopting takes the table mutably.
+
             let Some(sort) = meta.get(&self.strings[sym]).cloned() else {
                 continue;
             };
@@ -376,7 +336,6 @@ impl SymTable {
         }
     }
 
-    /// Folded sort name, else folded display name, so Émilie files under E.
     pub fn sort_key(&self, sym: usize) -> &str {
         match self.sort_lower.get(sym) {
             Some(s) if !s.is_empty() => s,
@@ -385,11 +344,8 @@ impl SymTable {
     }
 }
 
-/// Sorts ahead of every real gain and decodes to None.
 pub const NO_GAIN: i16 = i16::MIN;
 
-/// Hundredths of a dB in an i16: exact for any real gain, sorts without a
-/// float comparator. Anything outside +-40 dB packs to [`NO_GAIN`].
 fn pack_gain(db: Option<f32>) -> i16 {
     match db {
         Some(db) if db.is_finite() => {
@@ -408,11 +364,8 @@ pub fn unpack_gain(cdb: i16) -> Option<f32> {
     (cdb != NO_GAIN).then(|| cdb as f32 / 100.)
 }
 
-/// Zero, since no track runs at zero bpm. Sorts first and decodes to None.
 pub const NO_BPM: u16 = 0;
 
-/// Hundredths of a bpm in a u16, exact inside [`crate::tempo::SLOWEST`]..=
-/// [`crate::tempo::FASTEST`]. Anything outside packs to [`NO_BPM`].
 fn pack_bpm(bpm: Option<f32>) -> u16 {
     match bpm {
         Some(bpm) if (crate::tempo::SLOWEST..=crate::tempo::FASTEST).contains(&bpm) => {
@@ -426,14 +379,11 @@ pub fn unpack_bpm(cbpm: u16) -> Option<f32> {
     (cbpm != NO_BPM).then(|| cbpm as f32 / 100.)
 }
 
-/// One shard of rows being loaded; the whole library when loading serially.
 #[derive(Default)]
 pub struct Builder {
     db_id: Vec<i64>,
     title: Arena,
     title_lower: Arena,
-    /// Empty strings for rows without one. Titles aren't interned, so sort titles
-    /// need their own arena.
     title_sort: Arena,
     title_sort_lower: Arena,
     artist: Vec<u32>,
@@ -468,15 +418,10 @@ pub struct Builder {
     folders: Interner,
     sources: Interner,
     comments: Interner,
-    /// A row was refused because the title arena is full. The merge can go ahead;
-    /// a patch can't, since dropping rows it was asked to apply leaves the
-    /// projection disagreeing with the database.
     overflowed: bool,
 }
 
 impl Builder {
-    /// Artist, album artist, album, genre and comment fold case per the
-    /// setting. Codecs and folders stay exact.
     fn new(fold: bool) -> Self {
         Builder {
             artists: Interner::folded(fold),
@@ -488,11 +433,6 @@ impl Builder {
         }
     }
 
-    /// The incremental counterpart to the full load's `fill_*_sorts` passes: a
-    /// tag the owner wrote beats a looked-up name. Laid on the shard so it goes
-    /// through [`absorb_shard`] and the patch agrees with a rebuild by
-    /// construction. Track sort titles are fetched by id so a patch costs what
-    /// changed.
     fn lay_meta_sorts(&mut self, conn: &rusqlite::Connection) -> rusqlite::Result<()> {
         if self.db_id.is_empty() {
             return Ok(());
@@ -507,8 +447,6 @@ impl Builder {
         Ok(())
     }
 
-    /// Sort titles live in an append-only arena addressed by row, so filling one
-    /// means rebuilding the pair. A shard is a handful of rows.
     fn lay_meta_titles(&mut self, meta: &HashMap<i64, String>) {
         if meta.is_empty() {
             return;
@@ -530,8 +468,6 @@ impl Builder {
         self.title_sort_lower = lower;
     }
 
-    /// All four title arenas or none: a partial row puts every column after it
-    /// out of step.
     fn push_text(&mut self, title: &str, title_sort: &str) -> bool {
         if self.title.push(title) {
             if self.title_lower.push_folded(title) {
@@ -548,7 +484,6 @@ impl Builder {
         false
     }
 
-    /// False when the arena was full and the row was dropped whole.
     fn push(&mut self, row: store::ScanRow<'_>) -> bool {
         if !self.push_text(row.title, row.title_sort) {
             self.overflowed = true;
@@ -581,8 +516,7 @@ impl Builder {
         self.bpm.push(pack_bpm(row.bpm));
         self.bpm_source.push(row.bpm_source);
         self.sub.push(row.sub);
-        // A remote row's path is a URL or server id; splitting it would put a "http:"
-        // root in the folder tree, so it folds to "".
+
         let folder = if row.source == crate::cue::LOCAL {
             Path::new(row.path)
                 .parent()
@@ -610,8 +544,6 @@ impl Builder {
     }
 }
 
-/// Fill a shard's sort names from a meta table where no row voted one in.
-/// Keyed on display casing, like [`SymTable::fill_from_meta`].
 fn lay_over(interner: &mut Interner, meta: &HashMap<String, String>) {
     if meta.is_empty() {
         return;
@@ -627,7 +559,6 @@ fn lay_over(interner: &mut Interner, meta: &HashMap<String, String>) {
     }
 }
 
-/// Fetched by id: the table grows with the library, not with the change.
 fn meta_titles_for(
     conn: &rusqlite::Connection,
     ids: &[i64],
@@ -648,9 +579,6 @@ fn meta_titles_for(
     Ok(out)
 }
 
-/// Fold a shard's symbols into a finalized table that can't be re-voted. A
-/// known value keeps its symbol and casing; a new one is appended with the
-/// shard's vote. A symbol with no sort name takes an arriving one.
 fn absorb_shard(
     table: &mut SymTable,
     slot: &mut Option<HashMap<Box<str>, u32>>,
@@ -681,7 +609,7 @@ fn absorb_shard(
             Some(&known) => {
                 if table.adopt_sort(known as usize, &sort) {
                     absorbed.moved = true;
-                    // A known value now files elsewhere, so every row already using it moves.
+
                     absorbed.reordered = true;
                 }
                 known
@@ -700,19 +628,10 @@ fn absorb_shard(
 
 struct Absorbed {
     map: Vec<u32>,
-    /// The cached ranks are stale. Any append counts: ranks are positions.
     moved: bool,
-    /// A symbol with rows took a sort name and can cross other symbols, so the
-    /// caller's existing order must be rebuilt, not merged into.
     reordered: bool,
 }
 
-/// Read a set of rows into a shard for an incremental patch, through the same
-/// [`Builder`] the full load uses so the two can't drift. `fold` must be the
-/// live projection's, not the current setting.
-///
-/// The ids are deduped first: a caller can name a row twice, and
-/// [`store::rows_for_ids`] would read it twice.
 pub fn shard_for_ids(
     conn: &rusqlite::Connection,
     ids: &[i64],
@@ -729,10 +648,6 @@ pub fn shard_for_ids(
     Ok(shard)
 }
 
-/// The single definition behind [`Projection::is_browsable`]: radio and
-/// Unknown rows are out. Subsonic and plugins stay in because each is a
-/// catalog with albums and artists; a station is a live stream with a name,
-/// and an Unknown row is only a name.
 fn source_browsable(source: &str) -> bool {
     !matches!(
         crate::cue::Origin::of(source),
@@ -741,20 +656,16 @@ fn source_browsable(source: &str) -> bool {
 }
 
 pub struct Projection {
-    /// The case-insensitive setting at load time. Matching folds the same way.
     pub fold: bool,
     pub db_id: Vec<i64>,
     pub title: Arena,
     pub title_lower: Arena,
-    /// None when no row has a sort title, the common case.
     title_sort: Option<(Arena, Arena)>,
     pub artist: Vec<u32>,
     pub album_artist: Vec<u32>,
     pub album: Vec<u32>,
     pub genre: Vec<u32>,
     pub year: Vec<u16>,
-    /// The date tag past the year, 0 where it stops there. Two bytes a row
-    /// against interning the strings; nothing sorts or filters on them.
     pub month: Vec<u8>,
     pub day: Vec<u8>,
     pub disc_no: Vec<u16>,
@@ -762,35 +673,19 @@ pub struct Projection {
     pub duration_ms: Vec<u32>,
     pub codec: Vec<u32>,
     pub bitrate_kbps: Vec<u16>,
-    /// Plain columns: a symbol table would cost more than a u32 and a u8.
     pub sample_rate_hz: Vec<u32>,
     pub bit_depth: Vec<u8>,
-    /// First-scan time in unix seconds, preserved across rescans.
     pub added: Vec<i64>,
-    /// 0-100, 0 unrated. Atomic: a rating click writes through the shared Arc in
-    /// place, so it never pays a projection reload.
     pub rating: Vec<AtomicU8>,
-    /// Per ADR 11 the listens stay the source; this caches the count. Atomic for
-    /// the ratings' reason.
     pub plays: Vec<AtomicU32>,
-    /// Packed per [`pack_gain`] (ADR 19). Peaks stay in the database: nothing
-    /// browsing sorts by them.
     pub track_gain: Vec<i16>,
     pub album_gain: Vec<i16>,
-    /// Packed per [`pack_bpm`].
     pub bpm: Vec<u16>,
     pub bpm_source: Vec<crate::tempo::Source>,
-    /// 0 for a plain file, the cue track number for an image span.
     pub sub: Vec<u16>,
-    /// Cue spans by row index, sparse per ADR 5's memory discipline. For the
-    /// player; duration is already on the row.
     pub spans: HashMap<u32, crate::cue::Span>,
     pub folder: Vec<u32>,
     pub source: Vec<u32>,
-    /// Interned like genre: 40-byte comments as per-row text plus a folded copy
-    /// come to about 880 MB at 10M tracks, more than the rest of the projection.
-    /// None when no row has one, the common case, and then `comments` holds the
-    /// empty string alone.
     comment: Option<Vec<u32>>,
     pub artists: SymTable,
     pub album_artists: SymTable,
@@ -800,49 +695,25 @@ pub struct Projection {
     pub folders: SymTable,
     pub sources: SymTable,
     pub comments: SymTable,
-    /// Filled on the first sort that needs it, reused until a patch moves the
-    /// symbol table (see [`Projection::invalidate`]).
     artist_ranks: OnceLock<Vec<u32>>,
     album_artist_ranks: OnceLock<Vec<u32>>,
     album_ranks: OnceLock<Vec<u32>>,
     genre_ranks: OnceLock<Vec<u32>>,
     codec_ranks: OnceLock<Vec<u32>>,
     comment_ranks: OnceLock<Vec<u32>>,
-    /// Ranks by sort name alone for the sort columns. Boxed like [`SymIndex`]:
-    /// the projection travels inside a message, and three inline `OnceLock`s add
-    /// a hundred bytes to every load.
     sort_ranks: OnceLock<Box<SortRanks>>,
-    /// Distinct album artists and (album artist, album) pairs with their
-    /// first-seen row, so per-keystroke search doesn't rescan every row. Dropped
-    /// on every patch, since a patch can retire the first-seen row.
     distinct_artists: OnceLock<Vec<ArtistHit>>,
     distinct_albums: OnceLock<Vec<AlbumHit>>,
-    /// Genre values with the "; " lists split, so a completion offers "Shoegaze",
-    /// never "Rock; Shoegaze". Boxed like [`SymIndex`].
     genre_terms: OnceLock<Box<SymTable>>,
-    /// Tombstones. The arenas are append-only, so a patch retires a row here
-    /// instead of removing it. Every scan skips them, and the count says when a
-    /// rebuild is due.
     dead: Vec<bool>,
     dead_rows: usize,
-    /// False for a radio station. Stations are ordinary track rows so they get
-    /// the queue, playlists and history, but they have no album, artist or year to
-    /// browse by. Every browse surface reads this one answer.
     browsable: Vec<bool>,
-    /// By source symbol, see [`Projection::hide_sources`]. Past the end is visible.
     hidden: Vec<bool>,
-    /// By row: a plugin track that was only played, never added (ADR 29).
-    /// Empty when there's none. See [`Projection::hide_rows`].
     held_out: Vec<bool>,
-    /// Rows the user added to the library one at a time, for Remove from
-    /// Library.
     saved: HashSet<u32>,
-    /// Value to symbol per table, built on first patch. Without it an append
-    /// scans every string to ask whether it knows an artist.
     sym_index: Option<Box<SymIndex>>,
 }
 
-/// Boxed so an unsorted projection carries a pointer, not three empty caches.
 #[derive(Default)]
 struct SortRanks {
     artists: OnceLock<Vec<u32>>,
@@ -850,8 +721,6 @@ struct SortRanks {
     albums: OnceLock<Vec<u32>>,
 }
 
-/// Keyed like [`Interner::intern_name`]: lowered under case folding, exact
-/// otherwise.
 #[derive(Default)]
 struct SymIndex {
     artists: Option<HashMap<Box<str>, u32>>,
@@ -883,17 +752,11 @@ impl SymIndex {
     }
 }
 
-/// What one patch changed, so a caller can fix its id map and canonical order
-/// instead of rebuilding them.
 #[derive(Default, Debug)]
 pub struct Patch {
     pub added: Vec<u32>,
     pub dropped: Vec<u32>,
-    /// Ids that left the library. A replaced row's id isn't one of these.
     pub gone: Vec<i64>,
-    /// A known value took a sort name, so existing rows changed places. An order
-    /// built before this patch must be rebuilt: [`Projection::patch_order`]
-    /// binary-searches it under the new ranks and would scatter rows.
     pub reordered: bool,
 }
 
@@ -908,7 +771,6 @@ pub struct RowView<'a> {
     pub artist: &'a str,
     pub album_artist: &'a str,
     pub album: &'a str,
-    /// The four sort names, empty where the row or its symbol has none.
     pub title_sort: &'a str,
     pub artist_sort: &'a str,
     pub album_artist_sort: &'a str,
@@ -934,7 +796,6 @@ pub struct RowView<'a> {
     pub folder: &'a str,
     pub source: &'a str,
     pub sub: u16,
-    /// Empty when the file has none.
     pub comment: &'a str,
 }
 
@@ -951,12 +812,9 @@ pub struct AlbumHit {
     pub row: u32,
 }
 
-/// Which rows a query is allowed to reach.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SearchScope {
-    /// Tombstones and stations are out.
     Browse,
-    /// Every live row, stations included. Hidden sources are still out.
     All,
 }
 
@@ -970,13 +828,8 @@ pub enum QueryField {
     Year,
     Folder,
     Codec,
-    /// Matches the server name too, since the stored string is a digest.
     Source,
-    /// Pin-only: tagger comments are often codes, and a bare "dnb" shouldn't
-    /// take every "P_dnb" track.
     Comment,
-    /// Numeric pins take a comparison: `rating:>=4`, `plays:0`, `added:<90d`.
-    /// Pin-only, since a bare number is a plausible title or year.
     Rating,
     Plays,
     Added,
@@ -990,8 +843,6 @@ impl QueryField {
         )
     }
 
-    /// Whether a bare `-field` can ask for this field being absent. Folder,
-    /// codec, source and added always have a value, so `-folder` stays free text.
     pub fn absence(self) -> bool {
         !matches!(
             self,
@@ -1000,7 +851,6 @@ impl QueryField {
     }
 }
 
-/// Shared with the suggestion provider so both agree on the names.
 pub const QUERY_FIELDS: &[(&str, QueryField)] = &[
     ("title", QueryField::Title),
     ("artist", QueryField::Artist),
@@ -1026,15 +876,12 @@ pub enum NumOp {
     Ge,
 }
 
-/// `rating:` compares whole stars (0 unrated), `plays:` the count, and
-/// `added:` an age in days.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NumTerm {
     pub op: NumOp,
     pub value: i64,
 }
 
-/// Keeps the matchers total. [`parse_query`] never builds one.
 const NUM_NEVER: NumTerm = NumTerm {
     op: NumOp::Lt,
     value: i64::MIN,
@@ -1052,8 +899,6 @@ impl NumTerm {
     }
 }
 
-/// The operator defaults to equality and a trailing `d` is dropped. None
-/// sends the token back to free text.
 fn parse_num(value: &str) -> Option<NumTerm> {
     let value = value.trim();
     let (op, rest) = if let Some(rest) = value.strip_prefix(">=") {
@@ -1077,7 +922,6 @@ fn parse_num(value: &str) -> Option<NumTerm> {
     digits.parse().ok().map(|value| NumTerm { op, value })
 }
 
-/// Whole stars, so `rating:` speaks the same 0-5 the star cells draw.
 fn rating_stars(value: u8) -> i64 {
     if value == 0 {
         0
@@ -1095,16 +939,11 @@ fn now_secs() -> i64 {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TermMode {
-    /// `value` or `field:value`.
     Match,
-    /// `-field:value`. Only a pinned term takes this.
     Exclude,
-    /// `-field`: the field is missing, per [`QueryField::absence`].
     Absent,
 }
 
-/// One parsed query term: a folded needle, maybe pinned to one field. A
-/// numeric pin keeps the raw value as its needle.
 pub struct Term {
     pub field: Option<QueryField>,
     pub needle: String,
@@ -1113,25 +952,11 @@ pub struct Term {
 }
 
 impl Term {
-    /// Absence terms are already the test they mean, so only
-    /// [`TermMode::Exclude`] inverts.
     fn negated(&self) -> bool {
         self.mode == TermMode::Exclude
     }
 }
 
-/// Split a query into terms, all of which must match. Whitespace separates,
-/// double quotes group, and a known `field:` prefix pins the term:
-/// `stronger artist:"daft punk"`. An unknown prefix like `ac:dc` stays free
-/// text.
-///
-/// Numeric fields take a comparison: `rating:>=4`, `plays:0`, `added:<90d`. A
-/// non-numeric value falls back to free text; operators on a text field stay
-/// literal.
-///
-/// A leading hyphen negates a pinned term (`-rating:>=4`), and a bare `-field`
-/// asks for the field being absent (see [`QueryField::absence`]). Anywhere
-/// else the hyphen is literal: `-stronger` looks for "-stronger".
 pub fn parse_query(query: &str) -> Vec<Term> {
     let mut tokens: Vec<String> = Vec::new();
     let mut token = String::new();
@@ -1208,13 +1033,10 @@ pub fn parse_query(query: &str) -> Vec<Term> {
                 mode: TermMode::Match,
             }
         })
-        // An absence term has no needle; any other empty one said nothing.
         .filter(|t| t.mode == TermMode::Absent || !t.needle.is_empty())
         .collect()
 }
 
-/// A field the structured filter pins exact values to. Titles stay out: a
-/// filter over ten million distinct titles filters nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FilterField {
     Artist,
@@ -1223,20 +1045,10 @@ pub enum FilterField {
     Genre,
     Year,
     Folder,
-    /// The stored string, "local" or "subsonic:<digest>", so renaming a server
-    /// keeps its pick.
     Source,
-    /// One item of the comment's list, per [`comment_items`].
     Comment,
 }
 
-/// The filter panel's state: values OR within a field, fields AND across.
-/// Whole-value matches, so "Air" leaves "Airborne" out, except folders, where
-/// a pick covers its subtree. Years are decimal strings, "0" for untagged.
-///
-/// `ids` pins an explicit set of track ids for views following the app-wide
-/// selection. Every searching panel already threads a `FilterSet` down, so
-/// this covers them all. `Some` of an empty set matches nothing.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FilterSet {
@@ -1249,7 +1061,6 @@ impl FilterSet {
         self.ids.is_none() && self.fields.iter().all(|(_, values)| values.is_empty())
     }
 
-    /// Ignores the id pin, which has no filter chip.
     pub fn fields_empty(&self) -> bool {
         self.fields.iter().all(|(_, values)| values.is_empty())
     }
@@ -1261,7 +1072,6 @@ impl FilterSet {
         }
     }
 
-    /// A row with no db id is in no id-keyed set, so a pin leaves it out.
     fn id_ok(&self, db_id: Option<i64>) -> bool {
         match (&self.ids, db_id) {
             (Some(ids), Some(db_id)) => ids.contains(&db_id),
@@ -1295,10 +1105,6 @@ impl FilterSet {
         self.fields.retain(|(f, _)| *f != field);
     }
 
-    /// The whole-value counterpart to [`Projection::filter_mask`], for panels
-    /// filtering their own rows (queue, history, playlists). Picks hold the
-    /// folded tables' display casing, so a case-insensitive library compares
-    /// folded.
     pub fn matches(&self, fields: &TrackFields, fold: bool) -> bool {
         if !self.id_ok(fields.db_id) {
             return false;
@@ -1317,7 +1123,6 @@ impl FilterSet {
                 FilterField::Album => values
                     .iter()
                     .any(|v| crate::value_eq(v, fields.album, fold)),
-                // A "Shoegaze" pick takes a "Rock; Shoegaze" track too.
                 FilterField::Genre => values
                     .iter()
                     .any(|v| crate::genre::has(fields.genre, v, fold)),
@@ -1327,17 +1132,13 @@ impl FilterSet {
                 }
                 FilterField::Year => values.contains(&fields.year.to_string()),
                 FilterField::Source => values.iter().any(|v| v == fields.source),
-                // A plain row list carries no comment, so no row is known to hold the pick.
                 FilterField::Comment => false,
             }
         })
     }
 }
 
-/// The fields [`track_matches`] and [`FilterSet::matches`] read, for track
-/// lists that aren't the projection.
 pub struct TrackFields<'a> {
-    /// None off-catalog; an id pin leaves those rows out.
     pub db_id: Option<i64>,
     pub title: &'a str,
     pub artist: &'a str,
@@ -1346,22 +1147,16 @@ pub struct TrackFields<'a> {
     pub genre: &'a str,
     pub year: u16,
     pub codec: &'a str,
-    /// The folder is the parent directory, resolved like the projection's.
     pub path: &'a str,
     pub source: &'a str,
 }
 
-/// The items of a comment holding a list, "P_dnb, P_chill" or "P_dnb; P_chill".
-/// Commas always split here, whatever the genre setting says: a tagger packing
-/// codes into a comment has no single-name reading to protect.
 pub fn comment_items(s: &str) -> impl Iterator<Item = &str> {
     s.split([',', ';'])
         .map(str::trim)
         .filter(|item| !item.is_empty())
 }
 
-/// Whether `pick` is one of the comment's items. An empty pick matches only a
-/// comment with none, which is the facet's Unknown.
 pub fn comment_has(s: &str, pick: &str, fold: bool) -> bool {
     if pick.is_empty() {
         return comment_items(s).next().is_none();
@@ -1370,9 +1165,6 @@ pub fn comment_has(s: &str, pick: &str, fold: bool) -> bool {
     comment_items(s).any(|item| crate::value_eq(item, pick, fold))
 }
 
-/// The table a projection with no comments carries, so the empty string is
-/// always symbol 0 there and a patch that brings the first comment can pad
-/// every existing row with it.
 fn blank_comments() -> SymTable {
     SymTable {
         strings: vec![String::new()],
@@ -1382,7 +1174,6 @@ fn blank_comments() -> SymTable {
     }
 }
 
-/// With a separator boundary, so "Music/Air" never pulls in "Music/Airborne".
 fn folder_in_subtree(folder: &str, pick: &str) -> bool {
     folder
         .strip_prefix(pick)
@@ -1398,8 +1189,6 @@ impl TrackFields<'_> {
     }
 }
 
-/// Every u16 as a decimal string, built once, so a `year:` term doesn't format
-/// 65536 Strings per keystroke.
 fn year_strings() -> &'static Arena {
     static YEARS: OnceLock<Arena> = OnceLock::new();
     YEARS.get_or_init(|| {
@@ -1422,36 +1211,24 @@ fn year_strings() -> &'static Arena {
     })
 }
 
-/// The haystack is a raw field, so it folds per call. An empty needle matches
-/// everything.
 fn contains_fold(haystack: &str, needle_folded: &str) -> bool {
     needle_folded.is_empty() || crate::fold::fold(haystack).contains(needle_folded)
 }
 
-/// Matches the shown name or the stored string, so `source:subsonic` takes
-/// every server.
 fn source_hit(source: &str, needle_folded: &str) -> bool {
     contains_fold(source, needle_folded)
         || contains_fold(&crate::cue::source_label(source), needle_folded)
 }
 
-/// A row a panel holding its own list (queue, playlists) filters with.
 pub trait Filterable {
     fn fields(&self) -> TrackFields<'_>;
 
-    /// Passes both the query terms and the structured filter.
     fn passes(&self, terms: &[Term], filter: &FilterSet, fold: bool) -> bool {
         let fields = self.fields();
         track_matches(terms, &fields) && filter.matches(&fields, fold)
     }
 }
 
-/// Whether one track's fields satisfy every term, the same rules as
-/// [`Projection::search`].
-///
-/// Numeric and comment pins match nothing here, in every mode: a plain row
-/// list has no rating, plays, added or comment columns, and a row whose rating
-/// was never seen isn't known to be under four stars either.
 pub fn track_matches(terms: &[Term], fields: &TrackFields) -> bool {
     terms.iter().all(|t| {
         if t.field
@@ -1467,7 +1244,6 @@ pub fn track_matches(terms: &[Term], fields: &TrackFields) -> bool {
                 Some(QueryField::Album) => fields.album.is_empty(),
                 Some(QueryField::Genre) => fields.genre.is_empty(),
                 Some(QueryField::Year) => fields.year == 0,
-                // Folder, codec and source have no absent form.
                 _ => false,
             };
         }
@@ -1499,9 +1275,6 @@ pub fn track_matches(terms: &[Term], fields: &TrackFields) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SortKey {
     Title,
-    /// The sort title alone. Rows without one sit at the bottom in both
-    /// directions, unlike [`SortKey::Title`], which falls back to the display
-    /// title. The four sort keys all read this way.
     TitleSort,
     Artist,
     ArtistSort,
@@ -1520,19 +1293,13 @@ pub enum SortKey {
     Rating,
     Plays,
     Added,
-    /// The track figure, else the album one: what the engine and the Gain column
-    /// read.
     TrackGain,
-    /// The album figure, else the track one.
     AlbumGain,
     Bpm,
-    /// Ordered by the name the source shows under.
     Source,
     Comment,
 }
 
-/// `order_view` reverses the whole key on a descending sort, so the groups
-/// swap here to keep empties last in both directions.
 fn valued_group(descending: bool) -> u8 {
     u8::from(descending)
 }
@@ -1541,8 +1308,6 @@ fn empty_group(descending: bool) -> u8 {
     u8::from(!descending)
 }
 
-/// Rows without a sort name share the empty group and a constant rank, so
-/// they fall through to the canonical tie-break.
 fn sort_only_key(table: &SymTable, rank: &[u32], sym: usize, descending: bool) -> (u8, u32) {
     if table.sort_lowered(sym).is_empty() {
         (empty_group(descending), 0)
@@ -1552,8 +1317,6 @@ fn sort_only_key(table: &SymTable, rank: &[u32], sym: usize, descending: bool) -
 }
 
 impl Projection {
-    /// Live and tombstoned rows: the bound for index loops.
-    /// [`Projection::live_len`] is the number to show a person.
     pub fn len(&self) -> usize {
         self.db_id.len()
     }
@@ -1562,36 +1325,27 @@ impl Projection {
         self.db_id.is_empty()
     }
 
-    /// Alive rows, stations included. The store's own count.
     pub fn live_len(&self) -> usize {
         self.db_id.len() - self.dead_rows
     }
 
-    /// Alive and not a station: what every "N tracks" readout wants.
     pub fn browse_len(&self) -> usize {
         (0..self.len() as u32)
             .filter(|&row| self.is_browsable(row))
             .count()
     }
 
-    /// For callers holding a row index from before a patch.
     pub fn is_dead(&self, row: u32) -> bool {
         self.dead.get(row as usize).copied().unwrap_or(true)
     }
 
-    /// Alive and not a radio station. Browse surfaces ask this instead of
-    /// [`Projection::is_dead`], so no panel has to know stations exist.
     pub fn is_browsable(&self, row: u32) -> bool {
         let i = row as usize;
         !self.dead.get(i).copied().unwrap_or(true)
             && self.browsable.get(i).copied().unwrap_or(false)
     }
 
-    /// Hide a switched-off server's rows from browse and general search. They
-    /// stay in the projection so playlists and history still resolve.
-    ///
-    /// Run on a fresh load before the canonical order is taken, since that order
-    /// is built off the mask. A source a later patch brings in is visible.
+    /// Run on a fresh load before the canonical order is taken: that order is built off the mask.
     pub fn hide_sources(&mut self, hide: impl Fn(&str) -> bool) {
         let hidden: Vec<bool> = self.sources.strings.iter().map(|s| hide(s)).collect();
         self.hidden = if hidden.contains(&true) {
@@ -1606,10 +1360,7 @@ impl Projection {
         }
     }
 
-    /// Keep rows out of browse and general search while they still resolve
-    /// for the queue, history and playlists: a plugin track that was played
-    /// but never added. Run after [`Projection::hide_sources`], which rebuilds
-    /// the browse mask, and before the canonical order is taken.
+    /// Run after hide_sources, which rebuilds the browse mask, and before the canonical order.
     pub fn hide_rows(&mut self, rows: impl IntoIterator<Item = u32>) {
         self.held_out = Vec::new();
         for row in rows {
@@ -1630,12 +1381,10 @@ impl Projection {
         self.saved = rows.into_iter().collect();
     }
 
-    /// Added to the library on its own, so Remove from Library applies.
     pub fn is_saved(&self, row: u32) -> bool {
         self.saved.contains(&row)
     }
 
-    /// What `source:` suggests and the source filter lists.
     pub fn browse_sources(&self) -> impl Iterator<Item = &str> {
         self.sources
             .strings
@@ -1649,7 +1398,6 @@ impl Projection {
         self.hidden.get(sym as usize).copied().unwrap_or(false)
     }
 
-    /// Alive and not under a hidden source: general search's reach.
     fn is_listed(&self, row: u32) -> bool {
         if self.is_dead(row) || self.held_out.get(row as usize).copied().unwrap_or(false) {
             return false;
@@ -1662,8 +1410,6 @@ impl Projection {
         self.dead_rows
     }
 
-    /// The catalog rebuilds past a threshold of this: arenas and symbol tables
-    /// only grow between rebuilds.
     pub fn dead_fraction(&self) -> f64 {
         if self.db_id.is_empty() {
             return 0.;
@@ -1671,22 +1417,18 @@ impl Projection {
         self.dead_rows as f64 / self.db_id.len() as f64
     }
 
-    /// Browsable rows in row order, so stations are out without naming them.
     fn browse_rows(&self) -> Vec<u32> {
         (0..self.len() as u32)
             .filter(|&row| self.is_browsable(row))
             .collect()
     }
 
-    /// Rows an empty [`SearchScope::All`] search falls back to.
     fn live_rows(&self) -> Vec<u32> {
         (0..self.len() as u32)
             .filter(|&row| self.is_listed(row))
             .collect()
     }
 
-    /// One connection, one thread: the ADR 5 shape as written. `fold` is the
-    /// case-insensitive setting.
     pub fn load_serial(conn: &rusqlite::Connection, fold: bool) -> rusqlite::Result<Self> {
         let max = store::max_rowid(conn)?;
         let mut b = Builder::new(fold);
@@ -1702,8 +1444,6 @@ impl Projection {
         Ok(projection)
     }
 
-    /// One reader per shard over disjoint rowid ranges (WAL allows concurrent
-    /// readers), then merge by remapping symbols.
     pub fn load_parallel(db_path: &Path, shards: usize, fold: bool) -> rusqlite::Result<Self> {
         let conn = store::open(db_path)?;
         let max = store::max_rowid(&conn)?;
@@ -1742,11 +1482,9 @@ impl Projection {
         Ok(projection)
     }
 
-    /// Lay [`crate::artist_meta`] over the two artist tables. Runs after the merge,
-    /// once symbols are final, and before anything reads a rank.
     fn fill_artist_sorts(&mut self, conn: &rusqlite::Connection) -> rusqlite::Result<()> {
         let meta = crate::artist_meta::load_all(conn)?;
-        // Nothing looked up: the tables stay as the files built them.
+
         if meta.is_empty() {
             return Ok(());
         }
@@ -1755,8 +1493,6 @@ impl Projection {
         Ok(())
     }
 
-    /// Lay [`crate::album_meta`] over the album table. A separate table from the
-    /// artist one, so an album called "Home" never inherits a band's sort name.
     fn fill_album_sorts(&mut self, conn: &rusqlite::Connection) -> rusqlite::Result<()> {
         let meta = crate::album_meta::load_all(conn)?;
         if meta.is_empty() {
@@ -1766,12 +1502,9 @@ impl Projection {
         Ok(())
     }
 
-    /// Lay [`crate::track_meta`] over the per-row sort titles. The arenas are
-    /// append-only, so this rebuilds both, keeping a file's own sort tag where it
-    /// has one. Runs after the merge has decided whether to keep the arenas.
     fn fill_track_sorts(&mut self, conn: &rusqlite::Connection) -> rusqlite::Result<()> {
         let meta = crate::track_meta::load_all(conn)?;
-        // Nothing romanized: the arenas stay as the files built them.
+
         if meta.is_empty() {
             return Ok(());
         }
@@ -1784,7 +1517,7 @@ impl Projection {
             } else {
                 from_file
             };
-            // A refusal leaves what the files said.
+
             if !display.push(sort) || !lower.push_folded(sort) {
                 return Ok(());
             }
@@ -1806,8 +1539,6 @@ impl Projection {
         Ok(())
     }
 
-    /// After the merge has fixed each track id's row. One query for the library:
-    /// the table is empty without cue sheets.
     fn fill_spans(&mut self, conn: &rusqlite::Connection) -> rusqlite::Result<()> {
         let spans = store::cue_spans(conn)?;
         if spans.is_empty() {
@@ -1860,8 +1591,6 @@ impl Projection {
         out.comment.reserve(total);
 
         for shard in shards {
-            // Drop a shard that won't fit whole: half a shard would shift every row
-            // after it.
             if !out.title.fits(shard.title.bytes_len())
                 || !out.title_lower.fits(shard.title_lower.bytes_len())
                 || !out.title_sort.fits(shard.title_sort.bytes_len())
@@ -1921,21 +1650,20 @@ impl Projection {
 
         let rows = out.db_id.len();
         let plays = (0..rows).map(|_| AtomicU32::new(0)).collect();
-        // No sort titles anywhere, so drop the offsets. One row with one keeps both
-        // arenas whole, so the search scan stays an arena `get`.
+
         let title_sort = if out.title_sort.is_blank() {
             None
         } else {
             Some((out.title_sort, out.title_sort_lower))
         };
-        // The column only survives the load when some row has a comment.
+
         let comments = SymTable::from(comments);
         let (comment, comments) = if comments.strings.iter().all(String::is_empty) {
             (None, blank_comments())
         } else {
             (Some(out.comment), comments)
         };
-        // Resolved per source symbol, a handful of checks, then read onto the rows.
+
         let sources = SymTable::from(sources);
         let browsable_source: Vec<bool> = sources
             .strings
@@ -2043,7 +1771,6 @@ impl Projection {
         }
     }
 
-    /// The row's symbol in [`Projection::comments`].
     pub fn comment_sym(&self, row: usize) -> u32 {
         self.comment.as_ref().map_or(0, |column| column[row])
     }
@@ -2059,8 +1786,6 @@ impl Projection {
         }
     }
 
-    /// What the Title sort column orders by: a row without one belongs at the
-    /// bottom.
     fn title_sort_lowered(&self, row: usize) -> &str {
         match &self.title_sort {
             Some((_, lower)) => lower.get(row),
@@ -2082,18 +1807,10 @@ impl Projection {
         self.spans.get(&row).copied()
     }
 
-    /// Case- and accent-folded substring search per [`parse_query`]. Symbol
-    /// tables are matched whole first; the row scan then only does per-title
-    /// memmem plus table lookups.
-    ///
-    /// `added:` resolves against the clock. [`Projection::search_at`] takes a
-    /// fixed timestamp.
     pub fn search(&self, query: &str) -> Vec<u32> {
         self.search_at(query, now_secs())
     }
 
-    /// [`Projection::search`] over every live row, stations included, for the
-    /// general query boxes. Stations come after the track hits.
     pub fn search_all(&self, query: &str) -> Vec<u32> {
         self.search_all_at(query, now_secs())
     }
@@ -2106,13 +1823,6 @@ impl Projection {
         tracks
     }
 
-    /// The first local row whose artist and title match each pair exactly,
-    /// folded. For radio listens, which name a song while the row behind them is
-    /// the station.
-    ///
-    /// Exact, since a substring "Love" would play "Love Will Tear Us Apart".
-    /// Batched because each lookup is a row scan; artists resolve to a mask first
-    /// so most rows are rejected on an array read.
     pub fn find_locals(&self, names: &[(&str, &str)]) -> Vec<Option<u32>> {
         let folded: Vec<Option<(String, String)>> = names
             .iter()
@@ -2140,7 +1850,6 @@ impl Projection {
             return vec![None; names.len()];
         }
 
-        // Unfolded, one name can sit under several casing symbols.
         let asked: HashSet<&str> = wanted.keys().map(|(artist, _)| *artist).collect();
         let by_artist: Vec<bool> = self
             .artists
@@ -2173,12 +1882,10 @@ impl Projection {
             .collect()
     }
 
-    /// [`Projection::search`] with `now` in unix seconds, for `added:` terms.
     pub fn search_at(&self, query: &str, now: i64) -> Vec<u32> {
         self.search_scoped_at(query, now, SearchScope::Browse)
     }
 
-    /// The scope only picks the liveness check and the empty-query row set.
     fn search_scoped_at(&self, query: &str, now: i64, scope: SearchScope) -> Vec<u32> {
         let terms = parse_query(query);
         if terms.is_empty() {
@@ -2202,15 +1909,11 @@ impl Projection {
             },
             Title(memmem::Finder<'a>),
             TitleEmpty,
-            /// Over [`Projection::comments`]. Its own arm because the column can
-            /// be absent.
             Comment(Vec<bool>),
             Year(Vec<bool>),
             Num(QueryField, NumTerm),
         }
 
-        // The one place a sort name enters search: a symbol matches on its display
-        // name or its sort name, so "yonezu" finds 米津玄師 through every term.
         let hit = |table: &SymTable, q: &str| -> Vec<bool> {
             if table.sort_lower.is_empty() {
                 return table.lower.par_iter().map(|s| s.contains(q)).collect();
@@ -2222,8 +1925,7 @@ impl Projection {
                 .map(|(s, sort)| s.contains(q) || sort.contains(q))
                 .collect()
         };
-        // Absence terms become the test they mean (empty symbol, zero year, zero
-        // column), leaving only exclusions to flip.
+
         let empty_syms = |table: &SymTable| -> Vec<bool> {
             table.strings.iter().map(|s| s.is_empty()).collect()
         };
@@ -2252,7 +1954,7 @@ impl Projection {
                     mask[0] = true;
                     Hits::Year(mask)
                 }
-                // Unrated and never played both read as a zero column.
+
                 field => Hits::Num(
                     field,
                     NumTerm {
@@ -2267,7 +1969,7 @@ impl Projection {
             .map(|t| {
                 let hit = match (t.mode, t.field) {
                     (TermMode::Absent, Some(field)) => absent(field),
-                    // The parser never builds a field-less absence; this takes every row.
+
                     _ => match t.field {
                         None => Hits::Any {
                             a: hit(&self.artists, &t.needle),
@@ -2292,12 +1994,10 @@ impl Projection {
                             column: &self.genre,
                             mask: hit(&self.genres, &t.needle),
                         },
-                        // Pin only: a bare word would drag in every path that holds it.
                         Some(QueryField::Folder) => Hits::Sym {
                             column: &self.folder,
                             mask: hit(&self.folders, &t.needle),
                         },
-                        // Pin only: "flac" is a plausible title or album.
                         Some(QueryField::Codec) => Hits::Sym {
                             column: &self.codec,
                             mask: hit(&self.codecs, &t.needle),
@@ -2315,8 +2015,7 @@ impl Projection {
                         Some(QueryField::Title) => {
                             Hits::Title(memmem::Finder::new(t.needle.as_bytes()))
                         }
-                        // Digit substring, so `year:199` takes the decade. Masked over the shared
-                        // year arena.
+
                         Some(QueryField::Year) => {
                             let years = year_strings();
                             Hits::Year(
@@ -2335,8 +2034,6 @@ impl Projection {
             .collect();
 
         self.scan_rows_in(scope, |i| {
-            // `scan_rows_in` already dropped out-of-scope rows, so negation only flips
-            // rows the caller would see anyway.
             hits.iter().all(|(negated, h)| {
                 let hit = match h {
                     Hits::Any {
@@ -2360,8 +2057,6 @@ impl Projection {
                     Hits::Num(field, num) => num.holds(match field {
                         QueryField::Rating => rating_stars(self.rating[i].load(Ordering::Relaxed)),
                         QueryField::Plays => self.plays[i].load(Ordering::Relaxed) as i64,
-                        // Days since the row was scanned in. A row with no stamp (0) is ancient and
-                        // drops out of every recency term.
                         _ => (now - self.added[i]) / 86_400,
                     }),
                 };
@@ -2380,17 +2075,12 @@ impl Projection {
         }
     }
 
-    /// Distinct album artists whose name matches the query, with a representative
-    /// row, ordered by name. A term pinned or negated on a track-only field
-    /// excludes every artist: an artist isn't "not rock", some of their tracks
-    /// are. Absence terms drop every artist too.
     pub fn search_artists(&self, query: &str) -> Vec<ArtistHit> {
         let terms = parse_query(query);
         if terms.is_empty() {
             return Vec::new();
         }
-        // Match the sort name too, or quick-play misses a romanized artist the
-        // library panel finds.
+
         let matches = |name_lower: &str, sort_lower: &str| {
             terms.iter().all(|t| {
                 if t.mode == TermMode::Absent {
@@ -2425,9 +2115,6 @@ impl Projection {
         hits
     }
 
-    /// Distinct albums whose album or album-artist name matches, keyed by the
-    /// (album artist, album) pair. Negation and track-only fields work as in
-    /// [`Projection::search_artists`]. Ordered by artist then album.
     pub fn search_albums(&self, query: &str) -> Vec<AlbumHit> {
         let terms = parse_query(query);
         if terms.is_empty() {
@@ -2477,7 +2164,6 @@ impl Projection {
         hits
     }
 
-    /// Newest first, unknown dropped. Feeds the year value completions.
     pub fn distinct_years(&self) -> Vec<u16> {
         let mut years: Vec<u16> = self
             .year
@@ -2491,8 +2177,6 @@ impl Projection {
         years
     }
 
-    /// Values OR within a field, fields AND across, exact matches only. None when
-    /// the filter is empty, so callers skip the scan.
     pub fn filter_mask(&self, filter: &FilterSet) -> Option<Vec<bool>> {
         if filter.is_empty() {
             return None;
@@ -2529,7 +2213,6 @@ impl Projection {
                     column: &self.album,
                     ok: sym_ok(&self.albums, values),
                 },
-                // Genre symbols are "; " lists; a pick passes any list holding it.
                 FilterField::Genre => Check::Sym {
                     column: &self.genre,
                     ok: self
@@ -2576,15 +2259,12 @@ impl Projection {
             })
             .collect();
 
-        // A set, or the whole-catalog scan goes quadratic.
         let pinned = filter.ids.as_ref();
 
         Some(
             (0..self.len())
                 .into_par_iter()
                 .map(|i| {
-                    // Masks are indexed by row, so a stale view intersected with one still can't
-                    // reach a dead row or a station.
                     if !self.is_browsable(i as u32) {
                         return false;
                     }
@@ -2603,7 +2283,6 @@ impl Projection {
         )
     }
 
-    /// "Shoegaze" takes a "Rock; Shoegaze" track too.
     pub fn filter_genre(&self, genre: &str) -> Vec<u32> {
         let ok: Vec<bool> = self
             .genres
@@ -2621,7 +2300,6 @@ impl Projection {
         self.scan_rows(|i| (lo..=hi).contains(&self.year[i]))
     }
 
-    /// Parallel scan in fixed chunks; chunk order keeps row order. Browse scope.
     fn scan_rows(&self, pred: impl Fn(usize) -> bool + Sync) -> Vec<u32> {
         self.scan_rows_in(SearchScope::Browse, pred)
     }
@@ -2654,9 +2332,6 @@ impl Projection {
         flat
     }
 
-    /// Alphabetical rank per symbol on its sort key, so sort comparisons are
-    /// integer. Ties break on symbol id: the sort is unstable and parallel, so
-    /// without it a recompute could swap "Tie" and "tie" when nothing changed.
     fn ranks(table: &SymTable) -> Vec<u32> {
         let mut order: Vec<u32> = (0..table.strings.len() as u32).collect();
         order.par_sort_unstable_by(|&a, &b| {
@@ -2669,8 +2344,6 @@ impl Projection {
         rank
     }
 
-    /// Rank among symbols with a sort name. The rest read 0, and
-    /// [`sort_only_key`] answers for them before indexing.
     fn sort_only_ranks(table: &SymTable) -> Vec<u32> {
         let mut order: Vec<u32> = (0..table.strings.len() as u32)
             .filter(|&sym| !table.sort_lowered(sym as usize).is_empty())
@@ -2688,8 +2361,6 @@ impl Projection {
         rank
     }
 
-    // Ranked once on the first sort that needs them. Every tie-break needs the
-    // album artist and album ranks.
     fn album_artist_ranks(&self) -> &[u32] {
         self.album_artist_ranks
             .get_or_init(|| Self::ranks(&self.album_artists))
@@ -2711,7 +2382,6 @@ impl Projection {
             .get_or_init(|| Self::ranks(&self.comments))
     }
 
-    /// Not cached: a server rename changes the name under a standing projection.
     fn source_ranks(&self) -> Vec<u32> {
         let names: Vec<String> = self
             .sources
@@ -2749,7 +2419,6 @@ impl Projection {
             .get_or_init(|| Self::sort_only_ranks(&self.albums))
     }
 
-    /// Cached so the O(rows) distinct pass runs once, not per keystroke.
     fn distinct_artists(&self) -> &[ArtistHit] {
         self.distinct_artists.get_or_init(|| {
             let mut seen: HashSet<u32> = HashSet::new();
@@ -2770,12 +2439,8 @@ impl Projection {
         })
     }
 
-    /// Distinct genre values with "; " lists split, in first-seen order. A folded
-    /// library merges case variants to the most common casing.
     pub fn genre_terms(&self) -> &SymTable {
         self.genre_terms.get_or_init(|| {
-            // Browsable rows per symbol, which also keeps a station's genre out of the
-            // suggestions.
             let mut rows = vec![0u32; self.genres.strings.len()];
             for (row, &sym) in self.genre.iter().enumerate() {
                 if self.is_browsable(row as u32) {
@@ -2840,7 +2505,6 @@ impl Projection {
         })
     }
 
-    /// Cached like [`Projection::distinct_artists`].
     fn distinct_albums(&self) -> &[AlbumHit] {
         self.distinct_albums.get_or_init(|| {
             let mut seen: HashSet<u64> = HashSet::new();
@@ -2865,9 +2529,6 @@ impl Projection {
         })
     }
 
-    /// Album artist, album, disc, track number. The album artist keeps an album
-    /// one run despite guest credits; disc before track keeps multi-disc sets in
-    /// order.
     pub fn sort_canonical(&self) -> Vec<u32> {
         let a_rank = self.album_artist_ranks();
         let b_rank = self.album_ranks();
@@ -2884,8 +2545,6 @@ impl Projection {
         idx
     }
 
-    /// One row's [`Projection::sort_canonical`] key, for callers ordering a
-    /// handful of rows themselves.
     pub fn canonical_key(&self, row: usize) -> (u32, u32, u16, u16) {
         (
             self.album_artist_ranks()[self.album_artist[row] as usize],
@@ -2910,13 +2569,9 @@ impl Projection {
         idx
     }
 
-    /// Ties fall back to the canonical order; descending reverses the key alone,
-    /// not the tie-break.
     pub fn sort_view(&self, view: &[u32], key: SortKey, descending: bool) -> Vec<u32> {
         match key {
             SortKey::Title => self.order_view(view, descending, |i| self.title_sort_key(i)),
-            // A row with no sort title takes the empty group's key and skips the string
-            // comparison.
             SortKey::TitleSort => self.order_view(view, descending, move |i| {
                 let sort = self.title_sort_lowered(i);
                 if sort.is_empty() {
@@ -2993,16 +2648,12 @@ impl Projection {
                 self.order_view(view, descending, |i| self.plays[i].load(Ordering::Relaxed))
             }
             SortKey::Added => self.order_view(view, descending, |i| self.added[i]),
-            // NO_GAIN is the floor, so untagged rows come first ascending.
             SortKey::TrackGain => self.order_view(view, descending, |i| self.gain_key(i, false)),
             SortKey::AlbumGain => self.order_view(view, descending, |i| self.gain_key(i, true)),
-            // NO_BPM is zero, so rows with no tempo come first ascending.
             SortKey::Bpm => self.order_view(view, descending, |i| self.bpm[i]),
         }
     }
 
-    /// The mode's figure, else the other. `album_first` is the Album mode. The
-    /// same pick [`crate::replaygain`] hands the engine, before preamp and clamp.
     pub fn gain_db(&self, row: u32, album_first: bool) -> Option<f32> {
         unpack_gain(self.gain_key(row as usize, album_first))
     }
@@ -3016,8 +2667,6 @@ impl Projection {
         if first != NO_GAIN { first } else { second }
     }
 
-    /// Integer ranks everywhere except titles, which compare lowered strings:
-    /// cheaper for a subset than ranking every title.
     fn order_view<K, F>(&self, view: &[u32], descending: bool, primary: F) -> Vec<u32>
     where
         K: Ord,
@@ -3033,7 +2682,7 @@ impl Projection {
                 self.track_no[i],
             )
         };
-        // A view built before a patch and sorted after can hold a retired row.
+
         let mut idx: Vec<u32> = if self.dead_rows == 0 {
             view.to_vec()
         } else {
@@ -3051,19 +2700,6 @@ impl Projection {
         idx
     }
 
-    /// Fold freshly read rows into the projection in place. The row an id had is
-    /// tombstoned and the fresh one appended, so the columns only grow and every
-    /// row index a panel holds stays valid.
-    ///
-    /// `index` is the caller's id-to-row map before the patch. The returned
-    /// [`Patch`] lets the caller fix that map and the order through
-    /// [`Projection::patch_order`].
-    ///
-    /// None means refused, fall back to a full rebuild: the shard lost rows to the
-    /// arena ceiling, or the text doesn't fit.
-    ///
-    /// Left to the next rebuild: a known value keeps its last-voted display
-    /// casing, and a symbol with only dead rows stays in the table.
     pub fn apply_upserts(
         &mut self,
         shard: Builder,
@@ -3077,8 +2713,7 @@ impl Projection {
         if shard.db_id.is_empty() {
             return Some(Patch::default());
         }
-        // The first sort title in the library turns the arenas on, padding every
-        // existing row with an empty entry.
+
         if self.title_sort.is_none() && !shard.title_sort.is_blank() {
             let mut display = Arena::default();
             let mut lower = Arena::default();
@@ -3088,8 +2723,7 @@ impl Projection {
             }
             self.title_sort = Some((display, lower));
         }
-        // Check room for the whole shard up front: a row refused halfway leaves the
-        // columns out of step.
+
         let sort_fits = match &self.title_sort {
             Some((display, lower)) => {
                 display.fits(shard.title_sort.bytes_len())
@@ -3121,14 +2755,13 @@ impl Projection {
         let s = absorb_shard(&mut self.sources, &mut sym.sources, false, &shard.sources);
         let cm = absorb_shard(&mut self.comments, &mut sym.comments, fold, &shard.comments);
         self.sym_index = Some(sym);
-        // The first comment in the library turns the column on. Without one the
-        // table is the empty string alone, so symbol 0 pads every existing row.
+
         if self.comment.is_none() && shard.comments.table.iter().any(|c| !c.is_empty()) {
             self.comment = Some(vec![0; self.len()]);
         }
         let tables = [&a, &aa, &b, &g, &c, &f, &s, &cm];
         let symbols_moved = tables.iter().any(|t| t.moved);
-        // Every table: a caller may keep an order sorted on any of them.
+
         let reordered = tables.iter().any(|t| t.reordered);
         let (map_a, map_aa, map_b, map_g, map_c, map_f, map_s, map_cm) =
             (a.map, aa.map, b.map, g.map, c.map, f.map, s.map, cm.map);
@@ -3141,7 +2774,7 @@ impl Projection {
             let id = shard.db_id[i];
             let row = self.db_id.len() as u32;
             self.db_id.push(id);
-            // The shard already lowered its text.
+
             self.title.push(shard.title.get(i));
             self.title_lower.push(shard.title_lower.get(i));
             if let Some((display, lower)) = &mut self.title_sort {
@@ -3200,7 +2833,6 @@ impl Projection {
         Some(patch)
     }
 
-    /// Tombstone the rows for ids whose files are gone.
     pub fn remove_ids(&mut self, ids: &[i64], index: &HashMap<i64, u32>) -> Patch {
         let mut patch = Patch::default();
         for &id in ids {
@@ -3217,17 +2849,11 @@ impl Projection {
             patch.gone.push(id);
         }
         if !patch.dropped.is_empty() {
-            // A removal never moves a symbol; the next rebuild sweeps leftovers.
             self.invalidate(false);
         }
         patch
     }
 
-    /// The canonical order with a patch merged in, in one pass.
-    ///
-    /// Only valid while `order` is still sorted under the current ranks, which
-    /// [`Patch::reordered`] answers. A reordered patch needs a
-    /// [`Projection::sort_canonical`] instead.
     pub fn patch_order(&self, order: &[u32], patch: &Patch) -> Vec<u32> {
         let a_rank = self.album_artist_ranks();
         let b_rank = self.album_ranks();
@@ -3240,10 +2866,7 @@ impl Projection {
                 self.track_no[i],
             )
         };
-        // Binary search to the run of rows sharing the key, then walk the run. A
-        // full walk costs two random rank reads per row, more than the rest of the
-        // patch. The linear fallback exists because a dropped row left in the order
-        // is a tombstone on screen.
+
         let position_of = |row: u32| -> Option<usize> {
             let here = key(row);
             let start = order.partition_point(|&other| key(other) < here);
@@ -3258,7 +2881,6 @@ impl Projection {
             order.iter().position(|&other| other == row)
         };
 
-        // Stations never entered the order.
         let mut fresh: Vec<u32> = patch
             .added
             .iter()
@@ -3280,8 +2902,7 @@ impl Projection {
                 events.push((at, None));
             }
         }
-        // At the same index the insert goes first. Stable, so inserts between the
-        // same pair keep their key order.
+
         events.sort_by_key(|&(at, row)| (at, row.is_none()));
 
         let mut out = Vec::with_capacity(order.len() + patch.added.len());
@@ -3300,9 +2921,6 @@ impl Projection {
         out
     }
 
-    /// Drop the memoized tables a patch just falsified. The distinct lists and
-    /// genre terms go every time, since they name a first-seen row. The ranks go
-    /// only when a symbol table moved.
     fn invalidate(&mut self, symbols_moved: bool) {
         self.distinct_artists = OnceLock::new();
         self.distinct_albums = OnceLock::new();
@@ -3438,7 +3056,6 @@ mod tests {
         }
     }
 
-    /// A track number so otherwise-tied rows order deterministically.
     fn track_no(path: &str, title: &str, artist: &str, no: u16) -> TrackRow {
         let mut row = track(path, title, artist, 2018);
         row.track_no = no;
@@ -3731,7 +3348,7 @@ mod tests {
                 .collect();
             assert_eq!(titles_for(&p, query), matched, "{query}");
         }
-        // Projection-only columns: a negated miss stays a miss.
+
         let queue_row = TrackFields {
             db_id: None,
             title: "Bare",
@@ -3772,7 +3389,6 @@ mod tests {
         assert_eq!(titles_for(&p, "stronger year:2007").len(), 1);
     }
 
-    /// An off-catalog row has no db id, so an id pin leaves it out.
     #[test]
     fn a_filterable_row_runs_both_matchers() {
         struct Queued {
@@ -3952,7 +3568,6 @@ mod tests {
         (db, conn)
     }
 
-    /// The only test that fills the source name table.
     #[test]
     fn a_source_is_searched_filtered_and_sorted_by_name() {
         let (_db, mut conn) = sorted_library(
@@ -4185,8 +3800,6 @@ mod tests {
         assert_eq!(folder_of("Noise FM"), "");
     }
 
-    /// The grouped searches match off their own copy of the name, so they need
-    /// the sort name too.
     #[test]
     fn search_matches_a_sort_name() {
         let mut row = track("/m/1.mp3", "Lemon", "米津玄師", 2018);
@@ -4433,8 +4046,6 @@ mod tests {
         assert!(!track_matches(&parse_query("beyonc3"), &fields));
     }
 
-    /// Picks carry the display casing, so accented and unaccented values stay two
-    /// picks even though the search key folds.
     #[test]
     fn a_filter_pick_on_an_accented_value_still_narrows() {
         let mut conn = rusqlite::Connection::open_in_memory().unwrap();
@@ -4489,7 +4100,6 @@ mod tests {
         assert_eq!(titles, ["Three", "Two", "One", "Four"]);
     }
 
-    /// A library without sort tags carries no sort arenas or vectors.
     #[test]
     fn a_library_without_sort_tags_carries_nothing() {
         let (db, conn) = sorted_library(
@@ -4553,7 +4163,6 @@ mod tests {
         }
     }
 
-    /// A tag beats a lookup, whichever landed first.
     #[test]
     fn a_file_sort_name_beats_the_meta_table() {
         let mut tagged = track("/m/1.mp3", "One", "米津玄師", 2018);
@@ -5584,8 +5193,6 @@ mod tests {
         }
     }
 
-    /// A patched projection can't have a rebuilt one's row indexes, so equality
-    /// means the same answers in the same order.
     fn row_snapshot(p: &Projection, row: u32) -> String {
         let i = row as usize;
         let v = p.resolve(row);
@@ -5728,7 +5335,6 @@ mod tests {
         assert_eq!(p.sort_title(), [local], "a title sort");
         assert_eq!(p.sort_year(), [local], "a year sort");
 
-        // `search` is the browse entry point; `search_all` finds stations.
         assert_eq!(p.search(""), [local]);
         assert!(p.search("noise fm").is_empty());
         assert!(p.search("edm").is_empty(), "not through its genre either");
@@ -5913,7 +5519,6 @@ mod tests {
         );
         let mut live = Live::load(&conn, false);
 
-        // Before every row, after, and mid-run: the three places a merge goes wrong.
         let fresh = [
             full_row("/m/B/1.flac", "Birch", "Bellwether", "Second", 1, 1),
             full_row("/m/A/2.flac", "Ash", "Aviary", "First", 1, 2),
@@ -5990,7 +5595,6 @@ mod tests {
         store::remove_subtree(&conn, std::path::Path::new("/m/A/3.flac")).unwrap();
         live.sync(&conn, &changed, &gone);
 
-        // The load-bearing comparison: patched equals built from scratch.
         let fresh = Projection::load_serial(&conn, false).unwrap();
         let fresh_order = fresh.sort_canonical();
         assert_eq!(live.projection.live_len(), fresh.len());
@@ -6103,7 +5707,6 @@ mod tests {
 
     #[test]
     fn the_arena_refuses_an_offset_it_cannot_hold() {
-        // A fake length, so the refusal is testable without four gigabytes of titles.
         assert_eq!(Arena::checked_end(0, 5), Some(5));
         assert_eq!(Arena::checked_end(u32::MAX as usize - 5, 5), Some(u32::MAX));
         assert_eq!(Arena::checked_end(u32::MAX as usize - 4, 5), None);
@@ -6118,8 +5721,6 @@ mod tests {
     }
     #[test]
     fn the_order_survives_a_pile_of_ties() {
-        // Thirty rows with identical canonical keys, so every insert and removal
-        // lands inside one run.
         let seed: Vec<TrackRow> = (0..30)
             .map(|n| {
                 full_row(
@@ -6187,8 +5788,6 @@ mod tests {
         assert_eq!(ids, want);
     }
 
-    /// Without the reordered flag, `patch_order` would search an order that's no
-    /// longer sorted under the new ranks.
     #[test]
     fn a_patch_that_moves_a_known_value_rebuilds_the_order() {
         let seed = vec![
@@ -6220,8 +5819,6 @@ mod tests {
         );
     }
 
-    /// Always taking the slow path would hide a bug behind a full sort per watch
-    /// event.
     #[test]
     fn only_an_adopted_sort_name_marks_a_patch_reordered() {
         let seed = vec![full_row("/m/A/1.flac", "Alder", "Aviary", "First", 1, 1)];
@@ -6263,7 +5860,6 @@ mod tests {
         assert!(patch.reordered);
     }
 
-    /// Without the symbol-id tie-break, equal sort keys swap on the next patch.
     #[test]
     fn tied_sort_keys_hold_their_places_when_the_table_grows() {
         for n in [2usize, 50, 500, 5000, 50000] {

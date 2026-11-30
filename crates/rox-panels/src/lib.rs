@@ -1,11 +1,3 @@
-//! The concrete panels the workspace hosts, each a view over the shared
-//! entities in [`rox_panel_api::panel::AppState`]. The panel framework (ADR
-//! 7) lives in rox-panel-api.
-//!
-//! Nothing here depends on the binary: a panel opens windows through the
-//! openers table in [`rox_panel_api::openers`], which the app fills in at
-//! startup.
-
 pub mod art;
 pub mod artist_grid;
 pub mod biography;
@@ -55,6 +47,5 @@ pub(crate) use rox_panel_api::{
     track_ui,
 };
 pub(crate) use rox_playback::continuation;
-// Not `history`: that name is the panel here, so the listen recorder stays
-// at rox_services::history.
+
 pub(crate) use rox_services::{artists, catalog, peaks, player, selection, thumbs};

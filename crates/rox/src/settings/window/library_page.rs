@@ -1,7 +1,3 @@
-//! The Library settings page: the sources table, the library switches, the
-//! acoustic and tempo passes (`analysis`), the kanji dictionary and the embed
-//! catch-up. Subsonic rows come from `subsonic`.
-
 use super::*;
 use gpui_component::tooltip::Tooltip;
 
@@ -12,7 +8,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// A read-model rebuild: the database never changes.
     fn set_fold_case(&mut self, on: bool, cx: &mut Context<Self>) {
         self.fold_case = on;
         settings::set_fold_case(on);
@@ -22,8 +17,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Files and the database never change; matching splits stored strings at
-    /// read.
     fn set_split_genre_compounds(&mut self, on: bool, cx: &mut Context<Self>) {
         self.split_genre_compounds = on;
         rox_library::genre::set_split_compounds(on);
@@ -33,16 +26,12 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Nothing rebuilds: the sort names are already in the projection. Reads
-    /// the static, so it can't drift from the panels.
     fn set_show_readings(&mut self, on: bool, cx: &mut Context<Self>) {
         settings::set_show_readings(on, cx);
         Settings::update(move |s| s.show_readings = on);
         cx.notify();
     }
 
-    /// A pattern the glob parser can't read is refused here with its reason, so
-    /// the scan never has to skip one.
     pub(super) fn add_exclusion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pattern = self.exclude_input.read(cx).value().trim().to_string();
         if pattern.is_empty() {
@@ -87,8 +76,6 @@ impl SettingsWindow {
         });
 
         div()
-            // Prefixed so a pattern spelling a folder path can't share an id
-            // with that folder's row.
             .id(ElementId::Name(format!("exclude:{pattern}").into()))
             .flex()
             .flex_row()
@@ -129,7 +116,6 @@ impl SettingsWindow {
             table = table.child(self.exclusion_row(pattern, cx));
         }
 
-        // Stretched, not centred, so Add stands as tall as the input.
         let add = div()
             .flex()
             .flex_row()
@@ -167,8 +153,6 @@ impl SettingsWindow {
                         .child(notice),
                 )
             })
-            // The watcher follows a change at once, but rows an earlier scan
-            // put in stay until the next one.
             .when(self.library_exclude != self.library_exclude_scanned, |d| {
                 d.child(
                     div()
@@ -188,8 +172,6 @@ impl SettingsWindow {
     ) -> Stateful<Div> {
         let path: SharedString = root.to_string_lossy().into_owned().into();
 
-        // The scan leaves the rows alone while the folder is gone, so the counts
-        // still read as a healthy library without it.
         let unreachable = self.unreachable_roots.iter().any(|r| r == root).then(|| {
             div()
                 .id(SharedString::from(format!("unreachable-{path}")))
@@ -213,8 +195,6 @@ impl SettingsWindow {
             })
         });
         div()
-            // Named after the folder so its remove button is its own. See
-            // `rox_panel_kit::ui::control_focus`.
             .id(ElementId::Name(path.clone()))
             .flex()
             .flex_row()
@@ -243,9 +223,7 @@ impl SettingsWindow {
     pub(super) fn library_page(&self, q: &Query, cx: &mut Context<Self>) -> PageBody {
         let busy = self.library.read(cx).busy();
         let scanning = busy.is_some();
-        // Past the platform's watch ceiling the toggle locks off and the note
-        // says why. The roots never nest, so summing their rollups counts
-        // nothing twice.
+
         let dirs = self.root_stats.iter().map(|(_, s)| s.dirs).sum::<u64>();
         let over_limit = rox_services::catalog::watch_limit_dirs().filter(|limit| dirs > *limit);
         let watch_on = self.library.read(cx).watch_on();
@@ -253,15 +231,13 @@ impl SettingsWindow {
             .text_xs()
             .text_color(palette::text_muted())
             .child(rox_i18n::t!("settings-library-folders-intro"));
-        // Stored genre lists keep their old shape until a rescan re-reads the
-        // tags.
+
         let separators_moved = self.split_genre_compounds != self.split_genre_compounds_scanned;
         let nudge = div()
             .text_xs()
             .text_color(palette::text_muted())
             .child(rox_i18n::t!("settings-library-genre-separator-nudge"));
-        // One list for every kind of source, so a later source kind takes a row
-        // here, not a section.
+
         let mut table = div().flex().flex_col().child(
             div()
                 .flex()
@@ -314,9 +290,6 @@ impl SettingsWindow {
         for (root, stats) in &self.root_stats {
             table = table.child(self.folder_row(root, *stats, scanning, cx));
 
-            // Only inside a Flatpak: reads go through the document portal and
-            // the watcher sees nothing. The callout carries the override that
-            // grants the real folder.
             if rox_core::install::is_portal_path(root) {
                 table = table.child(portal_banner(root));
             }
@@ -349,8 +322,7 @@ impl SettingsWindow {
             .child(table)
             .when_some(note, |d, note| {
                 d.child(
-                    // w_full: truncate with no definite width collapses to a
-                    // bare ellipsis.
+                    // w_full: truncate with no definite width collapses to a bare ellipsis.
                     div()
                         .w_full()
                         .min_w_0()
@@ -383,7 +355,6 @@ impl SettingsWindow {
                     this.library.update(cx, |library, cx| library.rescan(cx));
                 }),
             ))
-            // Rewrites files with the broken ID3v2.4 shape lofty reads mangled.
             .child(small_button(
                 rox_i18n::t!("settings-library-repair-tags"),
                 icons::FILE_TEXT,
@@ -407,8 +378,6 @@ impl SettingsWindow {
             ));
         let excludes = self.exclusion_table(cx);
 
-        // The lead-in and the table share terms, so a search never finds one
-        // without the other. Portal terms only while a callout shows.
         let mut folders = vec![
             "scan", "rescan", "music", "add", "remove", "folder", "source",
         ];
@@ -482,8 +451,6 @@ impl SettingsWindow {
             .section(self.embed_section(q, cx))
     }
 
-    /// The counts belong to the dialog: working out how many files each source
-    /// touches means reading their tags.
     fn embed_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
         let button = small_button(
             rox_i18n::t!("settings-library-embed-button"),
@@ -521,9 +488,6 @@ impl SettingsWindow {
         )
     }
 
-    /// Every row is a COUNT and SUM over the tracks under one path, a full
-    /// table scan on a big library. Its own connection, since the catalog's
-    /// lives on the UI thread; WAL keeps a running scan from blocking it.
     pub(super) fn measure_root_stats(library: &Entity<Library>, cx: &mut Context<Self>) {
         let db = library.read(cx).db_path();
         let roots = library.read(cx).roots();
@@ -548,7 +512,7 @@ impl SettingsWindow {
                     Some((stats, unreachable))
                 })
                 .await;
-            // A database that wouldn't open leaves the rows as they were.
+
             let Some((measured, unreachable)) = measured else {
                 return;
             };
@@ -562,12 +526,6 @@ impl SettingsWindow {
         .detach();
     }
 
-    /// On the Library page, not the ML Models page: that page hides with the AI
-    /// switch, which would strand the romanization pass. It isn't a model
-    /// either, just a 2007 lookup table of Japanese readings.
-    ///
-    /// Its own row rather than the model rows' builder: there's one dictionary
-    /// and nothing to choose.
     fn dictionary_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
         let dictionary = &rox_romanize::dictionary::IPADIC;
         let note = self.dictionary_note(cx);
@@ -664,8 +622,6 @@ impl SettingsWindow {
                 small_button(
                     rox_i18n::t!("settings-common-delete"),
                     icons::TRASH,
-                    // Deleting under a running pass would pull the dictionary
-                    // out mid-title.
                     crate::romanize_job::progress(cx).is_some(),
                     cx.listener(move |this, _, _, cx| {
                         this.pending = Some(Pending::DeleteDictionary(dictionary));
@@ -712,7 +668,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// What it already romanized stays: a delete shouldn't cost a re-run.
     pub(super) fn delete_dictionary(
         &mut self,
         dictionary: &'static rox_romanize::dictionary::Dictionary,
@@ -721,8 +676,7 @@ impl SettingsWindow {
         if let Err(e) = dictionary.delete() {
             log::error!("deleting {}: {e}", dictionary.id);
         }
-        // Already-mapped handles stay valid; the next caller finds the files
-        // gone.
+
         rox_romanize::reload();
         cx.notify();
     }
@@ -745,7 +699,6 @@ impl SettingsWindow {
     }
 }
 
-/// Scanning holds the folder back, since a new folder starts a scan of its own.
 fn add_source_menu(
     menu: PopupMenu,
     this: &WeakEntity<SettingsWindow>,
@@ -776,9 +729,7 @@ fn add_source_menu(
     )
 }
 
-/// The portal never tells a sandboxed app where the folder lives
-/// (`Documents.info` is host-only), so the command carries a placeholder parent
-/// and the hint says so.
+/// The portal never tells a sandboxed app where the folder lives (`Documents.info` is host-only).
 fn portal_banner(root: &Path) -> Div {
     let name = root
         .file_name()
@@ -803,8 +754,6 @@ fn portal_banner(root: &Path) -> Div {
                 rox_i18n::t!("settings-library-portal-hint"),
             ],
         ))
-        // On its own line: overrides run long, and a truncated command is
-        // wrong.
         .child(
             div()
                 .flex()

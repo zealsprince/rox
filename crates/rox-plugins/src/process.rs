@@ -1,11 +1,4 @@
-//! Spawning a plugin and killing it with everything it started. A plugin
-//! runs with the user's permissions, so the one thing the host owes the user
-//! is that switching it off, or quitting rox, leaves nothing of it running.
-//!
-//! Unix puts the plugin in its own process group and signals the group.
-//! Windows assigns it to a job object that kills everything in it when the
-//! handle closes; a grandchild spawned between the spawn and the assignment
-//! escapes, and the contract accepts that.
+//! On Windows a grandchild spawned before the job assignment escapes; the contract accepts that.
 
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
@@ -20,20 +13,14 @@ use crate::sandbox;
 #[cfg(windows)]
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Longest stderr line kept; the rest of the line is dropped.
 const STDERR_LINE: usize = 4096;
 
-/// The last stderr lines a child's [`Process::last_words`] gives back, and
-/// the most characters kept of each: enough for "program: not found" or a
-/// stack trace's last line, never a page.
 const LAST_LINES: usize = 2;
 const LAST_LINE_MAX: usize = 200;
 
-/// The end of a child's stderr, as its drain thread reads it.
 #[derive(Default)]
 struct Tail {
     lines: std::sync::Mutex<std::collections::VecDeque<String>>,
-    /// The drain reached the end of the pipe.
     done: std::sync::atomic::AtomicBool,
 }
 
@@ -57,11 +44,7 @@ pub struct Process {
     tail: std::sync::Arc<Tail>,
     #[cfg(windows)]
     job: Option<job::Job>,
-    /// The lent handles' values inside the child, in lending order, on
-    /// Windows only.
     handles: Vec<u64>,
-    /// The socket a plugin with a host list listens on in its own network
-    /// namespace, for its proxy to serve.
     #[cfg(target_os = "linux")]
     listener: Option<std::os::fd::OwnedFd>,
 }
@@ -71,13 +54,9 @@ pub struct Pipes {
     pub stdout: ChildStdout,
 }
 
-/// A handle rox lends a child, borrowed for the spawn.
 #[cfg(unix)]
 pub type Lent<'a> = std::os::fd::BorrowedFd<'a>;
 
-/// A handle rox lends a child, borrowed for the spawn, with the rights the
-/// child's copy gets. Never more than the child needs: a section lent for
-/// frames is mapped and nothing else.
 #[cfg(windows)]
 #[derive(Clone, Copy)]
 pub struct Lent<'a> {
@@ -85,18 +64,9 @@ pub struct Lent<'a> {
     pub access: u32,
 }
 
-/// What a child gets beside its three pipes.
 pub enum Extra<'a> {
-    /// Nothing, which is what a plugin gets: on Unix every fd past 2 is
-    /// closed at exec.
     None,
-    /// One handle: fd 3 on Unix, with every other fd closed at exec. On
-    /// Windows a copy with the lent access is made in the child once it
-    /// runs, and [`Process::handle`] says its value.
     Handle(Lent<'a>),
-    /// Several, in order: fd 3, 4 and on up on Unix, with every fd past the
-    /// last closed at exec. On Windows a copy of each, and
-    /// [`Process::handles`] says their values in the same order.
     Handles(Vec<Lent<'a>>),
 }
 
@@ -110,15 +80,10 @@ impl<'a> Extra<'a> {
     }
 }
 
-/// Starts `command` in the plugin folder with its pipes attached, in the
-/// environment [`env::prepare`] makes: PATH is the plugin's search path, so
-/// what it runs resolves the way the Plugins page reported it.
 pub fn spawn(id: &str, command: Command, dir: &Path) -> Result<(Process, Pipes), String> {
     spawn_with("plugin", id, command, dir, Extra::None)
 }
 
-/// [`spawn`], lending the child one more handle. `kind` leads the child's
-/// log lines, its stderr included: `plugin` or `renderer`.
 pub fn spawn_with(
     kind: &'static str,
     id: &str,
@@ -130,11 +95,7 @@ pub fn spawn_with(
     start(kind, id, command, dir, extra, None)
 }
 
-/// [`spawn_with`], confined by `profile` with Landlock's rules at `abi`
-/// (ADR 38). Its caches, temp files and home point at the profile's cache
-/// folder. When the sandbox can't be applied the child never runs, the
-/// failure is noted with [`sandbox::note_failure`], and nothing is started
-/// in its place.
+/// When the sandbox can't be applied the child never runs, and nothing is started in its place.
 #[cfg(target_os = "linux")]
 pub fn spawn_confined(
     kind: &'static str,
@@ -150,13 +111,11 @@ pub fn spawn_confined(
     start(kind, id, command, dir, extra, Some((profile, abi)))
 }
 
-/// What confines a child: a profile and the Landlock ABI to build it at.
 #[cfg(target_os = "linux")]
 type Confine<'a> = Option<(&'a sandbox::Profile, u32)>;
 #[cfg(not(target_os = "linux"))]
 type Confine<'a> = Option<std::marker::PhantomData<&'a ()>>;
 
-/// [`spawn_with`] once the environment is set.
 fn start(
     kind: &'static str,
     id: &str,
@@ -185,7 +144,6 @@ fn start(
 
     let lent = extra.lent();
 
-    // Held until the spawn returns: the child dups them onto fd 3 and up.
     #[cfg(unix)]
     let _lent = match lent.as_slice() {
         [] => {
@@ -195,8 +153,7 @@ fn start(
         fds => unix::lend(&mut command, fds)?,
     };
 
-    // After the lend closure, so the lent handles are in place first, and
-    // the sandbox's own fds are numbered past where they land.
+    // After the lend closure, so the sandbox's own fds are numbered past where the lent ones land.
     #[cfg(target_os = "linux")]
     let sandbox = match confine {
         Some((profile, abi)) => {
@@ -227,8 +184,7 @@ fn start(
 
     let mut child = spawned.map_err(|e| format!("could not start: {e}"))?;
 
-    // A host list's proxy listener, made in the child's own namespace. A
-    // child that ran without sending one is a sandbox that didn't apply.
+    // A child that ran without sending its proxy listener is a sandbox that didn't apply.
     #[cfg(target_os = "linux")]
     let listener = match sandbox.as_ref() {
         Some(prepared) if confine.is_some_and(|(profile, _)| !profile.hosts.is_empty()) => {
@@ -319,24 +275,16 @@ mod unix {
     use std::os::unix::process::CommandExt;
     use std::process::Command;
 
-    /// The fd the first lent handle arrives as.
     pub const FD: RawFd = 3;
 
-    /// Sets the child up to get `fds` as fd 3, 4 and on, and nothing past
-    /// them. Answers copies of `fds` numbered above the last of those, to
-    /// keep open until the spawn returns.
-    ///
-    /// The copies are what the child dups from. A handle that already sits
-    /// where another lands would be overwritten by that dup, and one at 0 to
-    /// 2 is overwritten by the pipes before `pre_exec` runs.
+    /// A handle where another lands would be overwritten by that dup, and 0 to 2 by the pipes.
     pub fn lend(command: &mut Command, fds: &[BorrowedFd]) -> Result<Vec<OwnedFd>, String> {
         let count = RawFd::try_from(fds.len()).map_err(|_| "too many handles".to_string())?;
         let past = FD + count;
 
         let mut copies = Vec::with_capacity(fds.len());
         for fd in fds {
-            // SAFETY: fcntl on a borrowed open fd; the result is a fresh fd
-            // this function owns.
+            // SAFETY: fcntl on a borrowed open fd; the result is a fresh fd this function owns.
             let copy = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_DUPFD_CLOEXEC, past) };
             if copy < 0 {
                 return Err(format!(
@@ -351,9 +299,8 @@ mod unix {
         let sources: Vec<RawFd> = copies.iter().map(AsRawFd::as_raw_fd).collect();
         let limit = open_max();
 
-        // SAFETY: the closure runs in the forked child before exec and only
-        // makes async-signal-safe calls: dup2, fcntl and close_range. It
-        // reads `sources`, allocated before the fork, and allocates nothing.
+        // SAFETY: the forked child makes only async-signal-safe calls on `sources`, allocated
+        // before the fork.
         unsafe {
             command.pre_exec(move || {
                 for (at, source) in (FD..).zip(&sources) {
@@ -371,12 +318,10 @@ mod unix {
         Ok(copies)
     }
 
-    /// Sets the child up to keep its three pipes and nothing past them.
     pub fn inherit_pipes_only(command: &mut Command) {
         let limit = open_max();
 
-        // SAFETY: the closure runs in the forked child before exec and only
-        // makes async-signal-safe calls: fcntl and close_range.
+        // SAFETY: the forked child makes only async-signal-safe calls: fcntl and close_range.
         unsafe {
             command.pre_exec(move || {
                 close_from(3, limit);
@@ -385,10 +330,8 @@ mod unix {
         }
     }
 
-    /// rox holds its database, sockets and audio devices open, and a library
-    /// rox links may open an fd without close-on-exec. Every fd from `first`
-    /// up is marked so it closes at exec. Runs in the forked child, so only
-    /// async-signal-safe calls.
+    /// Marks every fd from `first` up close-on-exec: a linked library may open one without it.
+    /// Runs in the forked child, so async-signal-safe calls only.
     unsafe fn close_from(first: RawFd, limit: RawFd) {
         // SAFETY: plain fd calls in the child; see the callers.
         unsafe {
@@ -415,8 +358,7 @@ mod unix {
         }
     }
 
-    /// The highest fd number the walk in [`close_from`] tries, read here
-    /// since getrlimit isn't on the async-signal-safe list.
+    /// Read here since getrlimit isn't on the async-signal-safe list.
     fn open_max() -> RawFd {
         let mut limit = libc::rlimit {
             rlim_cur: 0,
@@ -432,9 +374,6 @@ mod unix {
     }
 }
 
-/// Makes rox's end of a child's stdin refuse a write the pipe has no room
-/// for, rather than wait on a child that stopped reading. A line of at most
-/// `PIPE_BUF` bytes then goes whole or not at all.
 #[cfg(unix)]
 pub fn never_block(stdin: &ChildStdin) -> io::Result<()> {
     use std::os::fd::AsRawFd;
@@ -453,14 +392,11 @@ pub fn never_block(stdin: &ChildStdin) -> io::Result<()> {
     Ok(())
 }
 
-/// Windows leaves the pipe blocking: `PIPE_NOWAIT` is a legacy mode on an
-/// anonymous pipe, and nothing here has been compiled for Windows to try it.
 #[cfg(windows)]
 pub fn never_block(_stdin: &ChildStdin) -> io::Result<()> {
     Ok(())
 }
 
-/// `tag` is the child's kind and id, as its lines lead with them.
 fn drain_stderr(tag: &str, stderr: impl Read, tail: &Tail) {
     let mut reader = BufReader::new(stderr);
     let mut line = Vec::new();
@@ -473,8 +409,8 @@ fn drain_stderr(tag: &str, stderr: impl Read, tail: &Tail) {
             }
 
             Ok(Line::Whole | Line::Clipped) => {
-                // The Console shows these lines, so no direction character
-                // from the package reorders what's around them.
+                // The Console shows these lines, so no direction character from the package
+                // reorders them.
                 let text = crate::shown::plain(&String::from_utf8_lossy(&line), STDERR_LINE, false);
                 if !text.is_empty() {
                     log::info!("{tag}: {text}");
@@ -487,13 +423,10 @@ fn drain_stderr(tag: &str, stderr: impl Read, tail: &Tail) {
 
 pub enum Line {
     Whole,
-    /// Longer than the cap; `buf` holds the head and the rest was skipped.
     Clipped,
     End,
 }
 
-/// One line into `buf`, newline stripped, never holding more than `cap`
-/// bytes however long the line runs.
 pub fn read_line(reader: &mut impl BufRead, buf: &mut Vec<u8>, cap: usize) -> io::Result<Line> {
     buf.clear();
     let mut clipped = false;
@@ -539,29 +472,19 @@ impl Process {
         self.child.id()
     }
 
-    /// The socket the proxy serves, once: a plugin with a host list listens
-    /// on it in its own network namespace. None for any other child.
     #[cfg(target_os = "linux")]
     pub fn take_listener(&mut self) -> Option<std::os::fd::OwnedFd> {
         self.listener.take()
     }
 
-    /// The first lent handle's value in the child on Windows. None on Unix,
-    /// where it is always fd 3, and when nothing was lent.
     pub fn handle(&self) -> Option<u64> {
         self.handles.first().copied()
     }
 
-    /// Every lent handle's value in the child on Windows, in lending order.
-    /// Empty on Unix, where they are fd 3 and up.
     pub fn handles(&self) -> &[u64] {
         &self.handles
     }
 
-    /// The last lines it wrote to stderr, cleaned by the one text filter and
-    /// capped. Waits up to `within` for the drain to reach the end of the
-    /// pipe, which it does once the child and anything holding its stderr
-    /// are gone.
     pub fn last_words(&self, within: Duration) -> Vec<String> {
         let deadline = Instant::now() + within;
         while !self.tail.done.load(std::sync::atomic::Ordering::Acquire)
@@ -578,7 +501,6 @@ impl Process {
         self.child.try_wait().ok().flatten()
     }
 
-    /// True once it's gone, false if it's still running at the deadline.
     pub fn wait_for(&mut self, within: Duration) -> bool {
         let deadline = Instant::now() + within;
 
@@ -594,13 +516,10 @@ impl Process {
         }
     }
 
-    /// The plugin and everything it started. Safe to call twice.
     pub fn kill(&mut self) {
         #[cfg(unix)]
         {
-            // `process_group(0)` made the plugin its group's leader, so its pid
-            // is the group id. A child that re-grouped itself escapes, as it
-            // would from any shell.
+            // A child that re-grouped itself escapes, as it would from any shell.
             let group = self.child.id() as libc::pid_t;
 
             // SAFETY: kill(2) on our own child's group; no memory is shared.
@@ -611,7 +530,6 @@ impl Process {
 
         #[cfg(windows)]
         {
-            // Closing the last handle kills every process in the job.
             self.job.take();
         }
 
@@ -645,8 +563,8 @@ mod job {
 
     impl Job {
         pub fn adopt(child: &Child) -> Result<Job, String> {
-            // SAFETY: plain Win32 calls on handles this function owns or borrows
-            // from `child` for the duration of the call.
+            // SAFETY: plain Win32 calls on handles this function owns or borrows from `child` for
+            // the call.
             unsafe {
                 let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
                 if handle.is_null() {
@@ -675,18 +593,15 @@ mod job {
         }
     }
 
-    /// Copies `lent` into the running child with the lent access only, and
-    /// answers the copy's value there. Nothing is inheritable: the copy
-    /// lands in that one process.
+    /// Nothing is inheritable: the copy lands in that one process.
     pub fn lend(child: &Child, lent: super::Lent) -> Result<u64, String> {
         use windows_sys::Win32::Foundation::DuplicateHandle;
         use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
         let mut copy: HANDLE = std::ptr::null_mut();
 
-        // SAFETY: both process handles are live for the call, `lent` is a
-        // borrowed open handle, and `copy` is written by the call. No
-        // options: the access is the one asked for, not the source's.
+        // SAFETY: both process handles are live, `lent` is open and `copy` is written by the call.
+        // No options: the access is the one asked for, not the source's.
         let done = unsafe {
             DuplicateHandle(
                 GetCurrentProcess(),
@@ -801,8 +716,6 @@ mod tests {
         );
     }
 
-    /// The names and values `env` prints in a child started from `parent`
-    /// with `escape`, ROX_RENDER_API set on the command as a renderer's is.
     #[cfg(unix)]
     fn child_env(tag: &str, parent: &[(&str, &str)], escape: &[&str]) -> Vec<(String, String)> {
         let dir = std::env::temp_dir().join(format!("rox-plugins-{tag}-{}", std::process::id()));
@@ -831,7 +744,6 @@ mod tests {
         vars
     }
 
-    /// What rox's own environment might hold beside the allowed names.
     #[cfg(unix)]
     const PARENT: &[(&str, &str)] = &[
         ("HOME", "/home/someone"),
@@ -884,7 +796,6 @@ mod tests {
         );
     }
 
-    /// Runs `script` under `sh` with `file` lent, and answers its stdout.
     #[cfg(unix)]
     fn lend_to(tag: &str, file: &std::fs::File, script: &str) -> String {
         use std::os::fd::AsFd;
@@ -931,7 +842,6 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert_eq!(out, "the frames\n");
 
-        // Lent, not given: rox's own fd still reads.
         use std::io::{Seek, SeekFrom};
         let mut file = file;
         file.seek(SeekFrom::Start(0)).unwrap();
@@ -940,8 +850,6 @@ mod tests {
         assert_eq!(again, "the frames\n");
     }
 
-    /// An fd without close-on-exec, as a C dependency's open(2) leaves it,
-    /// numbered well above 3 where a lent handle's dup2 can't hide it.
     #[cfg(unix)]
     fn careless_fd(tag: &str) -> (std::path::PathBuf, std::os::fd::OwnedFd) {
         use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -957,7 +865,6 @@ mod tests {
         (path, held)
     }
 
-    /// A script listing the child's open fds up to `top`.
     #[cfg(unix)]
     fn fd_probe(top: i32) -> String {
         format!(
@@ -980,7 +887,7 @@ mod tests {
         let _ = std::fs::remove_file(&lent_path);
 
         let open: Vec<i32> = out.split_whitespace().map(|n| n.parse().unwrap()).collect();
-        // Seeing 3 is what shows the probe finds an open fd at all.
+
         assert_eq!(open, [0, 1, 2, 3], "the child holds {out:?}; {raw} leaked");
 
         drop(held);

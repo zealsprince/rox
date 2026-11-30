@@ -1,7 +1,3 @@
-//! The menubar: the dropdown menus, their flyout submenus, and menu action
-//! dispatch. `impl Workspace` in a child module, since it touches the shell's
-//! private state.
-
 use super::*;
 
 use gpui::{Corner, MouseDownEvent, Stateful, anchored, point};
@@ -9,8 +5,6 @@ use gpui_component::scroll::Scrollbar;
 use rox_core::settings::MenubarButtons;
 use rox_core::settings::panel_presets::PresetEntry;
 
-/// The entry the cursor is on, plus the row within it for a bare catalog
-/// section, which draws a run of rows.
 pub(crate) type NavSlot = (usize, Option<usize>);
 
 pub(crate) enum NavRun {
@@ -18,21 +12,17 @@ pub(crate) enum NavRun {
     Layout(String, LayoutTarget),
     Workspace(String, WorkspaceTarget),
     Preset(SaveScope, String, PanelTarget),
-    /// A plugin id and the declared panel's name.
     PluginPanel(String, String, PanelTarget),
     PanelWindow(&'static PanelDef),
     SaveLayout,
     SaveWorkspace,
 }
 
-/// `Open` carries the index that level's `open_*` field wants, which isn't
-/// the row's position once headings and hidden sections are skipped.
 pub(crate) enum NavRow {
     Run(NavRun),
     Open(usize),
 }
 
-/// The chooser rather than a blank issue, so reports arrive on a template.
 const ISSUES_URL: &str = "https://github.com/zealsprince/rox/issues/new/choose";
 const DISCUSSIONS_URL: &str = "https://github.com/zealsprince/rox/discussions";
 const CHAT_URL: &str = "https://hivecom.net/chat?channel=rox";
@@ -94,7 +84,6 @@ impl Workspace {
             MenuAction::OpenCatalog => crate::catalog_window::open(cx),
             MenuAction::OpenEqualizer => crate::eq_window::open(cx),
             MenuAction::RescanLibrary => self.rescan_library(cx),
-            // The passes go through the same start prompt as everywhere else.
             MenuAction::MeasureReplayGain => {
                 self.start_pass_prompt(crate::pass_prompt::Pass::ReplayGain, cx)
             }
@@ -140,8 +129,7 @@ impl Workspace {
                 settings::set_hide_menubar(on, cx);
                 Settings::update(move |s| s.look.bundle.appearance.hide_menubar = on);
             }
-            // An open Panels menu goes with it, or its rows would stay live
-            // under keys with no menu drawn.
+
             MenuAction::ToggleDesignMode => {
                 self.close_menus(cx);
                 toggle_design_mode(cx);
@@ -172,8 +160,7 @@ impl Workspace {
                 cx.refresh_windows();
             }
             MenuAction::CloseWindow => {
-                // Deferred: the teardown dumps every panel, this workspace included, and a
-                // read inside its own update panics. A popped-out menu panel just closes.
+                // Deferred: the teardown reads every panel, which panics inside its own update.
                 let ws = cx.entity();
                 window.defer(cx, move |window, cx| {
                     if is_workspace_window(window, cx) {
@@ -183,15 +170,12 @@ impl Workspace {
                 });
             }
             MenuAction::Quit => {
-                // Quitting bypasses the close hook, so persist the layout and frame here.
                 self.persist(window, cx);
                 cx.quit();
             }
         }
     }
 
-    /// A docked bar arms on a single clean Alt tap. A hidden bar needs the
-    /// double tap, which pins it and arms it at once.
     pub(crate) fn note_modifiers(&mut self, modifiers: Modifiers, cx: &mut Context<Self>) {
         let tap = self
             .alt_tap
@@ -211,8 +195,6 @@ impl Workspace {
         }
     }
 
-    /// The `MenuNav` context hands space and the arrows back from the playback
-    /// bindings. Never arms on macOS, where the menus live in the system bar.
     fn set_menu_keys(&mut self, on: bool, cx: &mut Context<Self>) {
         let on = on && !cfg!(target_os = "macos");
         if self.menubar_keys == on {
@@ -242,8 +224,6 @@ impl Workspace {
         self.alt_tap.cancel();
     }
 
-    /// The keyboard mode goes too, or an armed bar would stay stranded over the
-    /// dock with only Escape to clear it.
     pub(crate) fn unpin_menubar(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.menubar_pinned {
             return false;
@@ -255,9 +235,6 @@ impl Workspace {
         true
     }
 
-    /// True means the caller stops the event: the bar has the keyboard until
-    /// Escape. Bindings beat key listeners, so `MenuNav` is what really takes
-    /// space and the arrows (see `keymap::PLAYBACK`).
     pub(crate) fn menu_key(
         &mut self,
         event: &KeyDownEvent,
@@ -268,7 +245,7 @@ impl Workspace {
             return false;
         }
         let modifiers = event.keystroke.modifiers;
-        // Shift doesn't count as a chord: the letters match either case.
+
         if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
             return false;
         }
@@ -285,7 +262,7 @@ impl Workspace {
                 }
             }
         }
-        // Swallow everything else, so a stray key never reaches the panel below.
+
         true
     }
 
@@ -431,13 +408,11 @@ impl Workspace {
         step_menu(Some(self.menu_top), delta).unwrap_or(self.menu_top)
     }
 
-    /// Leaving the letters up would keep eating the next window's keys.
     fn nav_run(&mut self, run: NavRun, window: &mut Window, cx: &mut Context<Self>) {
         self.set_menu_keys(false, cx);
         self.run_nav(run, window, cx);
     }
 
-    /// The menu panel comes straight here, with no access letters to put away.
     pub(crate) fn run_nav(&mut self, run: NavRun, window: &mut Window, cx: &mut Context<Self>) {
         match run {
             NavRun::Action(action) => self.run(action, window, cx),
@@ -487,9 +462,6 @@ pub(crate) fn nav_row_at(rows: Vec<NavRow>, at: Option<usize>) -> Option<NavRow>
     rows.into_iter().nth(at?)
 }
 
-/// Headings and gated-off sections contribute no rows. Off the table
-/// rather than menubar state, so the menu panel walks `MENUS` with the same
-/// three functions and the keyboard can't disagree between the two.
 pub(crate) fn menu_entry_rows(menu: usize) -> Vec<(NavSlot, NavRow)> {
     let Some(menu) = MENUS.get(menu) else {
         return Vec::new();
@@ -521,7 +493,6 @@ pub(crate) fn menu_entry_rows(menu: usize) -> Vec<(NavSlot, NavRow)> {
     rows
 }
 
-/// Read from the same lists the flyout draws, so the two walk in step.
 pub(crate) fn submenu_rows(menu: usize, entry: usize) -> Vec<NavRow> {
     let Some(entry) = MENUS.get(menu).and_then(|menu| menu.entries.get(entry)) else {
         return Vec::new();
@@ -574,7 +545,7 @@ pub(crate) fn submenu_rows(menu: usize, entry: usize) -> Vec<NavRow> {
             .collect(),
         MenuEntry::PanelWindowsSubmenu { .. } => {
             let mut rows = Vec::new();
-            // Group 0 is the presets when there are any, as the picker numbers them.
+
             if !panel_presets::saved().is_empty() {
                 rows.push(NavRow::Open(0));
             }
@@ -606,8 +577,6 @@ fn preset_run(entry: PresetEntry, target: PanelTarget) -> NavRun {
     )
 }
 
-/// The panel-window picker's plugin group, after the catalog's: presets
-/// are 0 and the catalog's sections count from 1.
 pub(crate) fn plugins_group() -> usize {
     1 + catalog::sections().count()
 }
@@ -654,7 +623,6 @@ impl Workspace {
         self.menu_sub_slot == Some(row)
     }
 
-    /// Addressed by place in the flyout, not by group number.
     fn nav_on_group(&self, group: usize) -> bool {
         matches!(
             self.row_at(self.flyout_rows(), self.menu_sub_slot),
@@ -662,13 +630,10 @@ impl Workspace {
         )
     }
 
-    /// Group rows are built whether or not their group is open.
     fn nav_group(&self, group: usize, row: usize) -> bool {
         self.open_subgroup == Some(group) && self.menu_group_slot == Some(row)
     }
 
-    /// A leave with a dropdown open is the pointer moving into the dropdown,
-    /// so the pin holds through it.
     pub(crate) fn note_menubar_hover(&mut self, hovered: bool, cx: &mut Context<Self>) {
         if !self.menubar_pinned {
             return;
@@ -680,8 +645,7 @@ impl Workspace {
         }
     }
 
-    // `+ use<>` on these builders: they return owned elements while the caller
-    // still holds `cx`, so the capture list is pinned empty.
+    // `+ use<>`: these return owned elements while the caller still holds `cx`.
     fn menu_button(
         &self,
         index: usize,
@@ -803,8 +767,7 @@ impl Workspace {
                 ))
             })
     }
-    /// One builder, so the docked row and the alt-revealed overlay stay the same
-    /// bar. `revealed` is the overlay a hidden bar shows over the look.
+
     pub(crate) fn menubar(&self, revealed: bool, window: &Window, cx: &mut Context<Self>) -> Div {
         let native_menus = cfg!(target_os = "macos");
         div()
@@ -817,22 +780,16 @@ impl Workspace {
             .bg(palette::bg_menubar())
             .border_b_1()
             .border_color(palette::border())
-            // The whole bar is the window's drag handle, so a decorations-off
-            // window still moves by it. A press only gets here from empty
-            // space and plain text: every control is wrapped in `bar_control`.
             .cursor_grab()
             .on_mouse_down(MouseButton::Left, rox_panel_kit::titlebar_press)
             .when(!native_menus, |d| d.child(self.menubar_capture(cx)))
             .children(self.traffic_lights(window, cx))
             .children(self.mini_button(cx).map(bar_control))
-            // Ahead of the menus, and outside the fold, so a collapsed bar
-            // still shows it. On macOS it's first after the traffic lights.
             .child(bar_control(self.design_toggle(cx)))
             .when(!native_menus && self.menubar_collapsed, |d| {
                 d.child(bar_control(self.collapsed_button(cx)))
             })
             .when(!native_menus && !self.menubar_collapsed, |d| {
-                // Only worked out while shown, so the common frame skips the lookups.
                 let letters = self.menubar_keys.then(mnemonics).unwrap_or_default();
                 d.children(bar_menus().into_iter().map(|i| {
                     let letter = letters.get(i).cloned().flatten().map(|(range, _)| range);
@@ -844,11 +801,6 @@ impl Workspace {
             .children(revealed.then(|| self.window_buttons(window, cx)).flatten())
     }
 
-    /// Minimize, maximize and close at the revealed bar's end, with the OS
-    /// drawing none. The bar spans the top edge, where a look puts its own
-    /// window controls, so while it's shown it covers them and stands in for
-    /// them, wherever along the edge the look placed them. macOS has its
-    /// traffic lights at the bar's start instead.
     fn window_buttons(
         &self,
         window: &Window,
@@ -874,8 +826,6 @@ impl Workspace {
         )
     }
 
-    /// Design mode's switch at the bar's start. Lit while on, which is also
-    /// when the Panels menu shows at the end of the row.
     fn design_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let on = settings::design_mode();
 
@@ -912,7 +862,6 @@ impl Workspace {
         )
     }
 
-    /// Painted first so [`Self::menubar_fit_capture`] finds the bounds set.
     fn menubar_capture(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let view = cx.entity();
         canvas(
@@ -929,7 +878,6 @@ impl Workspace {
         .size_full()
     }
 
-    /// Where it lands is where the row's content ends, which decides the fold.
     fn menubar_fit_capture(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let view = cx.entity();
         canvas(
@@ -945,8 +893,6 @@ impl Workspace {
         .flex_none()
     }
 
-    /// The unfolded width is remembered with some slack, so a resize can't
-    /// flicker on the boundary.
     fn note_menubar_fit(&mut self, end_x: Pixels, window: &mut Window, cx: &mut Context<Self>) {
         let Some(bar) = self.menubar_bounds else {
             return;
@@ -961,13 +907,11 @@ impl Workspace {
             self.menubar_collapsed = collapse;
             self.close_menus(cx);
 
-            // This runs in prepaint, where a notify schedules no frame, so
-            // the frame that draws the flip is asked for here.
+            // In prepaint a notify schedules no frame, so the frame is asked for here.
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         }
     }
 
-    /// Only when this window draws its own chrome on macOS.
     fn traffic_lights(
         &self,
         window: &Window,
@@ -1004,8 +948,7 @@ impl Workspace {
         };
         let idle = busy.is_none();
         let buttons = settings::menubar_buttons();
-        // Summed on a pick rather than here, so the bar doesn't walk the
-        // projection every frame. Only at idle; a scan's progress outranks it.
+
         let selection = idle.then_some(self.selection_status).flatten();
         let status = match selection {
             Some((picked, None)) => SharedString::from(format!(
@@ -1021,7 +964,7 @@ impl Workspace {
 
             None => status,
         };
-        // The status side shrinks and truncates before the bar folds the menus.
+
         div()
             .flex()
             .flex_row()
@@ -1030,8 +973,6 @@ impl Workspace {
             .min_w_0()
             .gap(tokens::SPACE_SM)
             .px(tokens::SPACE_MD)
-            // The buttons only take the left button, so a right-click anywhere here
-            // picks which buttons draw.
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
@@ -1052,9 +993,6 @@ impl Workspace {
                     div()
                         .id("library-status")
                         .flex_shrink()
-                        // Its 64 px fold the menus first. Once they're folded it
-                        // gives way to nothing, or it pushes the buttons past
-                        // the window's edge.
                         .min_w(if self.menubar_collapsed {
                             px(0.)
                         } else {
@@ -1076,10 +1014,7 @@ impl Workspace {
                         .child(status),
                 )
             })
-            // The badge itself is a readout and drags like the text beside it;
-            // only its X is a control.
             .when_some(busy, |d, label| {
-                // Tabular digits, so the ticking count never changes the badge width.
                 let mut badge = div()
                     .flex()
                     .flex_row()
@@ -1133,7 +1068,6 @@ impl Workspace {
             .when(buttons.sleep, |d| {
                 d.child(bar_control(self.sleep_control(cx)))
             })
-            // The occluding layer under the popup closes it on an outside click.
             .when_some(self.status_menu.as_ref(), |d, (at, menu, _)| {
                 d.child(
                     deferred(
@@ -1196,7 +1130,6 @@ impl Workspace {
         )
     }
 
-    /// Dispatched through the menu action so the two entry points can't drift.
     fn open_sleep_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         const PICKS: [(&str, SleepPick); 4] = [
             ("playback-sleep-15", SleepPick::Min15),
@@ -1230,7 +1163,6 @@ impl Workspace {
         self.show_status_menu(at, menu, window, cx);
     }
 
-    /// A flip lands in the live set and the look at once.
     fn open_buttons_menu(
         &mut self,
         at: Point<Pixels>,
@@ -1299,7 +1231,6 @@ impl Workspace {
         )
     }
 
-    /// Opens the catalog on its Updates tab. Dismissing it leaves the tab.
     fn catalog_chip(&self, count: usize) -> impl IntoElement + use<> {
         menubar_chip(
             panel::Tip::keyed("catalog-chip", rox_i18n::t!("catalog-updates-chip-tip")),
@@ -1334,14 +1265,10 @@ impl Workspace {
         flyout_leftward(&self.menu_surfaces, level, self.menu_viewport_w)
     }
 
-    /// Dropdowns count from 0 on the unfolded bar and from 1 on a collapsed
-    /// one, where the root list sits underneath.
     fn level(&self, level: usize) -> usize {
         level + usize::from(self.menubar_collapsed)
     }
 
-    /// Level 0 has the room below the bar; a flyout gets the whole window and
-    /// `anchored` slides it to fit.
     fn menu_fit(&self, level: usize) -> Pixels {
         let border = px(2.);
         if level == 0 {
@@ -1355,7 +1282,6 @@ impl Workspace {
         }
     }
 
-    /// The first paint has no window height yet, so that frame runs uncapped.
     fn menu_list(&self, level: usize) -> Stateful<Div> {
         let fit = self.menu_fit(level);
         div()
@@ -1368,8 +1294,6 @@ impl Workspace {
             .track_scroll(&self.menu_scrolls[level])
     }
 
-    /// Anything else the caller adds goes on the frame, not in the list, so it
-    /// doesn't count toward the scroll extent.
     fn menu_frame(&self, level: usize, min_w: Pixels, list: impl IntoElement) -> Div {
         div()
             .relative()
@@ -1400,9 +1324,6 @@ impl Workspace {
         )
     }
 
-    /// Deferred to paint past the list's scroll clip, and anchored at the
-    /// corner touching the row so it snaps back into the window. The top offset
-    /// lines the first item up with the row.
     fn flyout_at(leftward: bool, frame: Div) -> impl IntoElement {
         let corner = if leftward {
             Corner::TopRight
@@ -1419,8 +1340,6 @@ impl Workspace {
         )
     }
 
-    /// The dropdown also draws headings, so its child index comes from
-    /// [`dropdown_child_index`].
     fn menu_scroll_follow(&self) {
         let (level, child) = if self.open_subgroup.is_some() {
             (self.level(2), self.menu_group_slot)
@@ -1445,8 +1364,6 @@ impl Workspace {
         }
     }
 
-    /// The rows are the list's direct children, in the order
-    /// [`dropdown_child_index`] counts.
     fn dropdown(&self, menu: &'static Menu, cx: &mut Context<Self>) -> Div {
         let level = self.level(0);
         let list =
@@ -1609,8 +1526,6 @@ impl Workspace {
             })
     }
 
-    /// The flyout stays open until another entry is hovered, so the pointer
-    /// can cross the gap.
     fn submenu_row(
         &self,
         index: usize,
@@ -1731,7 +1646,6 @@ impl Workspace {
                     flyout = flyout.child(self.save_new_item(cx).when(self.nav_sub(0), nav_lit));
                 }
                 if presets.is_empty() {
-                    // The Save flyout always has its New row.
                     if !with_new {
                         flyout = flyout.child(
                             div()
@@ -1862,8 +1776,6 @@ impl Workspace {
         })
     }
 
-    /// Every pick opens a panel in its own window, which is why this is a
-    /// flyout of its own rather than a target on the Panels menu.
     fn panel_windows_submenu_row(
         &self,
         index: usize,
@@ -1877,7 +1789,7 @@ impl Workspace {
             let presets = panel_presets::saved();
             let level = self.level(1);
             let mut flyout = self.menu_list(level);
-            // Group 0 is the presets, so catalog groups start one along.
+
             if !presets.is_empty() {
                 let rows = presets
                     .into_iter()
@@ -1931,7 +1843,7 @@ impl Workspace {
                     cx,
                 ));
             }
-            // This flyout hosts the group flyouts, so it captures its own bounds.
+
             d.child(Self::flyout_at(
                 self.flyout_left(self.level(0)),
                 self.menu_frame(level, px(180.), flyout)
@@ -1940,8 +1852,6 @@ impl Workspace {
         })
     }
 
-    /// `index` is the group's slot in the picker, apart from the entry indices
-    /// above.
     fn panel_window_group(
         &self,
         index: usize,
@@ -2032,8 +1942,6 @@ impl Workspace {
         .child(label)
     }
 
-    /// A plugin entry. From a plugin that branches it trails the plugin's
-    /// name, since these flyouts list every plugin's entries in one run.
     fn plugin_item(&self, panel: PluginPanel, target: PanelTarget, cx: &mut Context<Self>) -> Div {
         let (plugin, key) = (panel.plugin, panel.key);
         menu_row(cx.listener(move |this, _, window, cx| {
@@ -2067,17 +1975,12 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A pick from a dropdown ends the menus' turn, the pin and the access
-    /// letters with it. The workspace's press capture can't see the press:
-    /// the dropdown occludes what's under it.
     fn picked(&mut self, cx: &mut Context<Self>) {
         self.close_menus(cx);
         self.unpin_menubar(cx);
         self.drop_menu_keys(cx);
     }
 
-    /// The keyboard cursor goes with it, so no highlight is left in a list it
-    /// left.
     fn open_flyout(&mut self, index: Option<usize>) {
         self.open_submenu = index;
         self.reset_menu_scrolls(self.level(1));
@@ -2136,8 +2039,6 @@ impl Workspace {
                     .text_color(palette::text_muted()),
             )
             .when(open, |d| {
-                // Read only once the flyout opens. The Save flyout can't overwrite shipped
-                // bundles, so it drops them.
                 let mut entries = crate::workspaces::all();
                 if target == WorkspaceTarget::Overwrite {
                     entries.retain(|entry| !entry.builtin);
@@ -2151,7 +2052,6 @@ impl Workspace {
                     );
                 }
                 if entries.is_empty() {
-                    // The Save flyout always has its New row.
                     if !with_new {
                         flyout = flyout.child(
                             div()
@@ -2250,7 +2150,6 @@ pub(crate) fn toggle_design_mode(cx: &mut App) {
     Settings::update(move |s| s.design_mode = on);
 }
 
-/// The flyout itself is chained on by the caller.
 fn submenu_shell(
     index: usize,
     label: &'static str,
@@ -2299,7 +2198,6 @@ fn submenu_shell(
         )
 }
 
-/// Walks the entries the way [`Workspace::dropdown`] draws them.
 pub(crate) fn dropdown_child_index(menu: &Menu, slot: NavSlot) -> usize {
     let (entry, row) = slot;
     let before: usize = menu
@@ -2326,8 +2224,6 @@ fn flyout_note(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-/// The accent pill the status side announces with: a click opens, the X
-/// dismisses and repaints. Every chip is this one, so they never fork.
 fn menubar_chip(
     tip: panel::Tip,
     label: SharedString,
@@ -2355,14 +2251,8 @@ fn menubar_chip(
     tip.apply(chip)
 }
 
-/// A chip's end padding when [`chip_close`] closes it: the X's own padding
-/// makes up the rest, so the glyph sits as far in as the label's start.
 const CHIP_CLOSE_INSET: Pixels = px(4.);
 
-/// The X at an accent chip's trailing edge, a click target of its own, with
-/// the padding past the glyph as its hit area. The chip trims its end
-/// padding to make room: negative margins on the X lay the chip out too
-/// narrow in gpui and the label spills past its end.
 fn chip_close(tip: Option<panel::Tip>, on_press: impl Fn(&mut App) + 'static) -> AnyElement {
     let ink = palette::text_on_accent();
 
@@ -2394,10 +2284,7 @@ fn chip_close(tip: Option<panel::Tip>, on_press: impl Fn(&mut App) + 'static) ->
     }
 }
 
-/// Every control on the menubar goes in one of these. The bar itself starts
-/// a window move on a left press, and gpui hands a press to every hitbox
-/// under the pointer, so a control left unwrapped also drags the window.
-/// Stopping here, after the control's own handlers ran, keeps it a click.
+/// gpui hands a press to every hitbox under it, so an unwrapped control drags the window.
 fn bar_control(control: impl IntoElement) -> Div {
     div()
         .flex()
@@ -2405,10 +2292,6 @@ fn bar_control(control: impl IntoElement) -> Div {
         .child(control)
 }
 
-/// The Alt tap tracker behind the menubar pin: two quick taps pin a hidden
-/// bar up. A held Alt is awkward to click under: Alt+drag is the
-/// compositor's window move, and macOS Option-click on the zoom light
-/// zooms. Only a clean tap counts: Alt alone, released quickly.
 #[derive(Default)]
 pub(crate) struct AltTap {
     held_since: Option<Instant>,
@@ -2459,8 +2342,6 @@ impl AltTap {
     }
 }
 
-/// Steps a top menu, by [`MENUS`] index, through the bar's order and past
-/// the hidden ones. A menu that isn't showing starts from the near end.
 pub(crate) fn step_menu(at: Option<usize>, delta: isize) -> Option<usize> {
     let order = bar_menus();
     let place = at.and_then(|at| order.iter().position(|&i| i == at));
@@ -2468,8 +2349,6 @@ pub(crate) fn step_menu(at: Option<usize>, delta: isize) -> Option<usize> {
     step_index(place, delta, order.len()).map(|place| order[place])
 }
 
-/// Lands on the first row, or the last stepping backwards, when the cursor
-/// isn't on one yet.
 pub(crate) fn step_index(at: Option<usize>, delta: isize, len: usize) -> Option<usize> {
     if len == 0 {
         return None;
@@ -2480,9 +2359,6 @@ pub(crate) fn step_index(at: Option<usize>, delta: isize, len: usize) -> Option<
     Some((at as isize + delta).rem_euclid(len as isize) as usize)
 }
 
-/// First free letter of the translated label, so the underline is the key
-/// you press in any locale. None once a label runs out; that menu keeps
-/// the arrows.
 fn mnemonics() -> Vec<Option<(std::ops::Range<usize>, char)>> {
     let mut taken: Vec<char> = Vec::new();
     MENUS
@@ -2501,8 +2377,6 @@ fn mnemonics() -> Vec<Option<(std::ops::Range<usize>, char)>> {
         .collect()
 }
 
-/// gpui hands letters over as one-character keys, so anything longer
-/// matches nothing. A hidden menu keeps its letter and answers to none.
 fn mnemonic_menu(key: &str) -> Option<usize> {
     let mut chars = key.chars();
     let pressed = chars.next().filter(|_| chars.next().is_none())?;
@@ -2532,7 +2406,6 @@ fn menu_label(label: &'static str, letter: Option<std::ops::Range<usize>>) -> An
     }
 }
 
-/// The same wash hover paints, so pointer and arrows share one cursor.
 pub(crate) fn nav_lit<T: Styled>(d: T) -> T {
     d.bg(palette::bg_control_hover_opaque())
 }
@@ -2554,8 +2427,6 @@ fn menu_row(on_click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static)
 mod nav_tests {
     use super::*;
 
-    /// A translation may run a label out of free letters; the source locale
-    /// must not.
     #[test]
     fn every_menu_gets_a_letter_of_its_own() {
         let letters = mnemonics();
@@ -2602,7 +2473,6 @@ mod nav_tests {
             assert_eq!(order.len(), MENUS.len() - 1);
         }
 
-        // The menus ahead of it hold their places either way.
         let rest: Vec<usize> = order.into_iter().filter(|&i| i != PANELS_MENU).collect();
         assert_eq!(rest, (0..PANELS_MENU).collect::<Vec<_>>());
     }
@@ -2621,7 +2491,6 @@ mod nav_tests {
 
     #[test]
     fn a_named_key_is_not_a_letter() {
-        // "escape" starting with an e must not open the e menu.
         assert_eq!(mnemonic_menu("escape"), None);
         assert_eq!(mnemonic_menu("enter"), None);
     }
@@ -2687,7 +2556,6 @@ mod alt_tap_tests {
 
     #[test]
     fn a_third_tap_starts_a_fresh_pair() {
-        // The pair is consumed when it fires.
         let base = Instant::now();
         let mut tracker = AltTap::default();
         assert_eq!(tap(&mut tracker, base, 0, 50), AltTapKind::Tap);

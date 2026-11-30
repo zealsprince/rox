@@ -1,9 +1,3 @@
-//! The VU meter panel: per-channel loudness over the player's PCM tap.
-//! One or two meters grow from the configured edge, colored by the loudness
-//! ramp shared with the spectrum. VU integrates slowly for the needle feel;
-//! Peak snaps up and eases down for the PPM look. The panel parks once the
-//! meters settle, so an idle app pays nothing.
-
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -35,18 +29,13 @@ use crate::spectrum::{
 
 const MAX_METERS: usize = 2;
 
-/// At 48 kHz, ~85 ms: long enough for a steady RMS, short enough for a
-/// peak read to catch transients.
 const WINDOW: usize = 4096;
 
-/// A full-scale sine is 0 dB, the meter's top.
 const FLOOR_DB: f32 = -60.0;
 const MAX_DB: f32 = 0.0;
 
 const DB_MARKS: [f32; 3] = [-6.0, -18.0, -36.0];
 
-/// The same rate both ways, so the needle integrates rather than tracks
-/// transients.
 const VU_RATE: f32 = 9.0;
 
 const PEAK_ATTACK: f32 = 60.0;
@@ -65,9 +54,6 @@ const METER_GAP: f32 = 3.0;
 
 const EPSILON: f32 = 0.002;
 
-/// How long the feed may sit still before it reads as stopped rather than
-/// a gap between pump ticks. Between ticks the meters hold instead of
-/// dipping.
 const SILENT_AFTER: f32 = 0.15;
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -134,14 +120,12 @@ pub struct VuConfig {
     pub orientation: Orientation,
     pub ballistics: Ballistics,
     pub gradient: Gradient,
-    /// `#rrggbb`: the quiet base and the loud tip.
     pub gradient_lo: String,
     pub gradient_hi: String,
     pub gradient_curve: f32,
     pub seg_height: f32,
     pub seg_gap: f32,
     pub caps: bool,
-    /// Meter heights per second squared.
     pub cap_gravity: f32,
     pub freeze: bool,
     pub scale: bool,
@@ -169,8 +153,6 @@ impl Default for VuConfig {
     }
 }
 
-/// The presets every VU panel can take, keyed by their i18n name. Chrome
-/// stays default: a built-in carries no title, theme or shader.
 pub fn builtin_presets() -> Vec<(&'static str, VuConfig)> {
     vec![
         (
@@ -203,7 +185,6 @@ pub fn builtin_presets() -> Vec<(&'static str, VuConfig)> {
                 gradient: Gradient::Theme,
                 gradient_curve: 2.5,
                 caps: true,
-                // Slow enough that the marks linger a beat after a transient.
                 cap_gravity: 0.02,
                 scale: true,
                 ..VuConfig::default()
@@ -226,8 +207,6 @@ pub fn builtin_presets() -> Vec<(&'static str, VuConfig)> {
 }
 
 impl VuConfig {
-    /// Clamped to the typed ceiling, not the strip's top, so a value typed
-    /// past the top survives a reload.
     fn seg_h(&self) -> f32 {
         self.seg_height
             .clamp(SEG_H_MIN, settings_ui::ceiling(SEG_H_MIN, SEG_H_MAX))
@@ -242,8 +221,6 @@ impl VuConfig {
         self.cap_gravity.clamp(GRAVITY_MIN, GRAVITY_MAX)
     }
 
-    /// Falls back to the theme ramp's ends when a hand-edited hex doesn't
-    /// parse.
     fn custom_ramp(&self) -> (Rgba, Rgba) {
         (
             palette::parse_hex(&self.gradient_lo)
@@ -325,7 +302,6 @@ impl Meters {
             .last_fresh
             .is_none_or(|t| (now - t).as_secs_f32() > SILENT_AFTER);
 
-        // Nothing new but not yet stopped: hold across the pump-tick gap.
         if fresh {
             match config.channels {
                 Channels::Stereo => {
@@ -347,7 +323,6 @@ impl Meters {
         for i in 0..self.count {
             let target = self.targets[i];
             if hold {
-                // Frozen: jump straight to the target, since the next tick parks again.
                 self.levels[i] = target;
             } else {
                 let rate = match config.ballistics {
@@ -363,8 +338,6 @@ impl Meters {
                 self.levels[i] += (target - self.levels[i]) * (rate * dt).min(1.0);
             }
 
-            // Caps off: the holds track the meters so they don't keep the panel
-            // animating.
             if !config.caps || self.levels[i] >= self.holds[i] {
                 self.holds[i] = self.levels[i];
                 self.hold_vel[i] = 0.0;
@@ -402,7 +375,6 @@ impl Meters {
         let slot = axis / self.count as f32;
         let meter_w = (slot - METER_GAP).max(1.0);
 
-        // `a` runs along the meter axis, `d` from the base edge toward the tips.
         let origin = bounds.origin;
         let rect = move |a: f32, aw: f32, d: f32, dw: f32| {
             let (x, y, rw, rh) = match orientation {
@@ -417,8 +389,6 @@ impl Meters {
             )
         };
 
-        // Labels only once there's room to spread them; text costs more than
-        // the lines.
         if config.scale {
             let ox = f32::from(origin.x);
             let oy = f32::from(origin.y);
@@ -523,12 +493,10 @@ pub struct VuPanel {
     gravity_scrub: ScrubState,
     curve_scrub: ScrubState,
     value_edit: panel::ValueEdit,
-    /// Built on the first settings render: the picker state needs a window.
     ramp_pickers: Option<[Entity<ColorPickerState>; 2]>,
     _ramp_changes: Vec<Subscription>,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
-    /// Wakes an idle window when a session starts.
     _player_changed: Subscription,
 }
 
@@ -610,12 +578,10 @@ impl VuPanel {
     }
 
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        // The observe re-renders on every pump tick while audio moves. Frame
-        // polling only runs the fall after audio stops, then the panel parks.
         let player = self.state.player.read(cx);
         let session = player.now_playing().is_some();
         let playing = player.is_playing();
-        // Paused mid-session, not a played-out queue.
+
         let hold = self.config.freeze && session && !playing && !player.queue_ended();
         if !playing && self.meters.lock().unwrap().alive {
             window.request_animation_frame();

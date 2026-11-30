@@ -1,10 +1,3 @@
-//! The filter panel: the library's field values as cascading columns, each
-//! listing every distinct value with its track count. Picking values writes
-//! the shared query's structured filter, so every global-following panel
-//! narrows with it, and each column narrows by the picks left of it. Columns
-//! are per-panel config; the picks are the one app-wide filter, so two
-//! filter panels share them.
-
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -33,20 +26,12 @@ use crate::query::shared_query::SharedQueryEvent;
 
 const ROW_H: f32 = 26.;
 
-/// The most values one column lists. Past this the values cost real memory
-/// for a list nobody reads to the end, so the column keeps the most-used and
-/// says how many it left out.
 const VALUE_CAP: usize = 5000;
 
-/// The per-row work is an index and an increment, so the chunk has to be big
-/// or the split costs more than the pass. Each chunk holds its own counters.
 const COUNT_CHUNK: usize = 256 * 1024;
 
-/// Picks don't wait: the row a click lit up should fill in on the same
-/// frame.
 const REBUILD_DEBOUNCE: Duration = Duration::from_millis(100);
 
-/// How long a type-ahead phrase keeps growing between keystrokes.
 const TYPE_AHEAD: Duration = Duration::from_millis(1000);
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,7 +42,6 @@ pub enum ColumnKind {
     Album,
     Genre,
     Year,
-    /// The folders on disk as one value, and each server as its own.
     Source,
     Comment,
 }
@@ -148,17 +132,11 @@ pub struct FilterPanel {
     state: AppState,
     config: FilterConfig,
     columns: Vec<Vec<Value>>,
-    /// Per column: how many values [`VALUE_CAP`] left out.
     over_cap: Vec<usize>,
-    /// Per column: whether its values are a rebuild behind its field, so a
-    /// click can tell a waiting list from an empty one.
     pending: Vec<bool>,
     rebuild_gen: u64,
-    /// The query text the lists were built from, so a change can tell typing
-    /// (which waits for the pause) from a pick (which doesn't).
     applied_text: String,
     scrolls: Vec<UniformListScrollHandle>,
-    /// The column the keyboard drives, set by clicking a value.
     active_col: usize,
     cursor: Option<usize>,
     type_ahead: String,
@@ -167,8 +145,6 @@ pub struct FilterPanel {
     tab_panel: Option<WeakEntity<TabPanel>>,
     _library_changed: Subscription,
     _query_changed: Subscription,
-    /// Drops the phrase when focus leaves, so tab goes back to walking
-    /// panels.
     _type_ahead_blur: Subscription,
 }
 
@@ -187,8 +163,7 @@ impl FilterPanel {
                 }
             },
         );
-        // The picks arrive here too. Only the typed text waits out the
-        // debounce.
+
         let _query_changed = cx.subscribe(
             &state.query,
             |this: &mut Self, query, _: &SharedQueryEvent, cx| {
@@ -228,8 +203,6 @@ impl FilterPanel {
         this
     }
 
-    /// Left and right stay the workspace's seek, and space its play/pause
-    /// unless a phrase is mid-flight.
     fn on_panel_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         if keystroke.modifiers.control || keystroke.modifiers.platform || keystroke.modifiers.alt {
@@ -257,15 +230,13 @@ impl FilterPanel {
                 let Some(text) = &keystroke.key_char else {
                     return;
                 };
-                // The phrase never clears on its own, so gate space on the
-                // type-ahead window, not on the phrase being empty.
+
                 let phrase_live =
                     !self.type_ahead.is_empty() && panel::type_ahead_live(self.type_ahead_at);
                 if !phrase_live && text == " " {
                     return;
                 }
-                // Stop it so it doesn't also fire the workspace's space-bound
-                // TogglePlayback, which this panel inherits unscoped.
+                // Stop it so it doesn't also fire the workspace's space-bound TogglePlayback.
                 cx.stop_propagation();
                 self.type_to(text.clone(), cx);
             }
@@ -283,15 +254,14 @@ impl FilterPanel {
             self.type_ahead = text;
         }
         self.type_ahead_at = Some(now);
-        // A miss below still updated the badge, so repaint either way.
+
         panel::type_ahead_fade(cx);
         cx.notify();
         let Some(values) = self.columns.get(self.active_col) else {
             return;
         };
         let needle = self.type_ahead.to_lowercase();
-        // A grown phrase re-tests the current row; a fresh one starts past
-        // it, so the same first letter steps to the next match.
+
         let start = match self.cursor {
             Some(ix) if grown => ix,
             Some(ix) => ix + 1,
@@ -306,7 +276,6 @@ impl FilterPanel {
         }
     }
 
-    /// True when there was a phrase, for the escape ladder.
     fn clear_type_ahead(&mut self, cx: &mut Context<Self>) -> bool {
         if self.type_ahead.is_empty() {
             return false;
@@ -317,8 +286,6 @@ impl FilterPanel {
         true
     }
 
-    /// Leaves the window stamp alone, so a run of tabs steps silently rather
-    /// than reviving the badge.
     fn type_step(&mut self, back: bool, cx: &mut Context<Self>) {
         if self.type_ahead.is_empty() {
             return;
@@ -374,8 +341,6 @@ impl FilterPanel {
         self.schedule_refresh(false, cx);
     }
 
-    /// The counting pass walks the whole library on an unfiltered panel, so
-    /// it runs in the background and the old lists stay up until it lands.
     fn schedule_refresh(&mut self, debounce: bool, cx: &mut Context<Self>) {
         let (text, filter) = {
             let query = self.state.query.read(cx);
@@ -385,8 +350,7 @@ impl FilterPanel {
         let generation = self.rebuild_gen;
         self.applied_text = text.clone();
         let kinds = self.config.columns.clone();
-        // A slot per column now, not when the values land: a column added
-        // this frame renders before the rebuild comes back.
+
         self.scrolls
             .resize_with(kinds.len(), UniformListScrollHandle::new);
         self.columns.resize_with(kinds.len(), Vec::new);
@@ -444,8 +408,6 @@ impl FilterPanel {
     }
 
     fn toggle(&mut self, col: usize, value: String, cx: &mut Context<Self>) {
-        // A column a rebuild behind still lists the old field's values, so a
-        // pick out of it would pin a filter nobody asked for.
         if self.pending.get(col).copied().unwrap_or(false) {
             return;
         }
@@ -502,8 +464,7 @@ impl FilterPanel {
             return;
         };
         let old = std::mem::replace(slot, kind);
-        // The header names the new field from this frame on, so the old
-        // field's values go now.
+
         if let Some(values) = self.columns.get_mut(col) {
             values.clear();
         }
@@ -527,7 +488,6 @@ impl FilterPanel {
         self.refresh(cx);
     }
 
-    /// Twins are allowed, same as a header's kind pick.
     fn add_column(&mut self, kind: ColumnKind, cx: &mut Context<Self>) {
         self.config.columns.push(kind);
         self.columns.push(Vec::new());
@@ -543,16 +503,14 @@ impl FilterPanel {
             return;
         }
         let kind = self.config.columns.remove(from);
-        // With `from` removed, inserting at `to` lands past the target on a
-        // rightward drag and before it on a leftward one. The min keeps the
-        // last slot reachable.
+
         let dest = to.min(self.config.columns.len());
         self.config.columns.insert(dest, kind);
         move_slot(&mut self.columns, from, dest);
         move_slot(&mut self.over_cap, from, dest);
         move_slot(&mut self.pending, from, dest);
         move_slot(&mut self.scrolls, from, dest);
-        // The keyboard follows the column, not the slot.
+
         if self.active_col == from {
             self.active_col = dest;
         } else if from < self.active_col && self.active_col <= dest {
@@ -563,8 +521,6 @@ impl FilterPanel {
         self.refresh(cx);
     }
 
-    /// The bookkeeping both removal paths share. The caller sheds the picks
-    /// and schedules the rebuild.
     fn detach_column(&mut self, col: usize) -> Option<ColumnKind> {
         if col >= self.config.columns.len() {
             return None;
@@ -582,8 +538,6 @@ impl FilterPanel {
         Some(old)
     }
 
-    /// So a removed column doesn't keep filtering the app invisibly. A twin
-    /// column of the same field keeps the picks.
     fn drop_picks_if_unused(&mut self, kind: ColumnKind, cx: &mut Context<Self>) {
         if self.config.columns.contains(&kind) {
             return;
@@ -635,8 +589,6 @@ impl FilterPanel {
             .child(
                 Button::new(("filter-kind", col))
                     .label(kind.label())
-                    // Ghost and left-aligned, so it reads as a plain heading
-                    // lined up with the value rows.
                     .small()
                     .ghost()
                     .flex_1()
@@ -768,8 +720,6 @@ impl FilterPanel {
             )
     }
 
-    /// Below the list rather than in it, so the row indices the cursor and
-    /// the type-ahead walk stay the values' own.
     fn over_cap_row(&self, col: usize) -> Option<Div> {
         let dropped = *self.over_cap.get(col)?;
         if dropped == 0 {
@@ -817,8 +767,6 @@ impl FilterPanel {
                         .when(value.selected, |d| {
                             d.bg(palette::alpha(palette::accent(), 0x26))
                         })
-                        // An outline, so the cursor doesn't steal the picked
-                        // rows' fill.
                         .when(cursor == Some(ix), |d| {
                             d.border_1().border_color(palette::accent())
                         })
@@ -854,9 +802,8 @@ impl FilterPanel {
             .collect()
     }
 
-    /// Flat rows under a label, never a flyout: a submenu built from a
-    /// panel's `dropdown_menu` can't wire the parent link, so a leaf click
-    /// never dismisses the root and the menu hangs open with its checks frozen.
+    /// Flat rows, never a flyout: a submenu built from a panel's `dropdown_menu` can't wire
+    /// the parent link, so the menu hangs open with its checks frozen.
     fn columns_menu(&self, mut menu: PopupMenu, cx: &mut Context<Self>) -> PopupMenu {
         let shown = self.config.columns.clone();
         menu = menu.label(rox_i18n::t!("library-columns"));
@@ -1025,20 +972,13 @@ impl FilterPanel {
             .flex_col()
             .bg(palette::bg_root())
             .track_focus(&self.focus)
-            // Bindings win over key listeners, so while a phrase is up the
-            // panel carries contexts that scope out the workspace's space
-            // binding and Root's tab traversal.
             .when_some(
                 panel::type_ahead_context(&self.type_ahead, self.type_ahead_at),
                 |d, context| d.key_context(context),
             )
-            // A press anywhere ends the phrase. Capture phase, so rows that
-            // stop the press can't hide it.
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
                 this.clear_type_ahead(cx);
             }))
-            // Tab cycles the phrase's matches, off the bindings the TypeAhead
-            // context scopes in.
             .on_action(cx.listener(|this, _: &TypeAheadNext, _, cx| this.type_step(false, cx)))
             .on_action(cx.listener(|this, _: &TypeAheadPrev, _, cx| this.type_step(true, cx)))
             .on_key_down(
@@ -1097,8 +1037,7 @@ impl FilterPanel {
                             )
                             .child(
                                 div().absolute().inset_0().child(
-                                    // Scrollbar ids default to the call site, so
-                                    // every column would share one; key by column.
+                                    // Scrollbar ids default to the call site, so every column would share one.
                                     Scrollbar::vertical(&self.scrolls[col])
                                         .id(("filter-scrollbar", col)),
                                 ),
@@ -1133,9 +1072,7 @@ impl FilterPanel {
     }
 }
 
-/// Naming the whole library beats materializing it: `(0..len).collect()` on
-/// a ten-million-row projection is forty megabytes per rebuild. `All` keeps
-/// the projection so the walk can skip rows that don't browse.
+/// `(0..len).collect()` on a ten-million-row projection is forty megabytes per rebuild.
 enum RowSet<'a> {
     All(&'a Projection),
     Only(Vec<u32>),
@@ -1174,8 +1111,6 @@ impl RowSet<'_> {
 
     fn narrow(self, mask: &[bool]) -> Self {
         match self {
-            // The mask is false at every tombstone and every station, so
-            // this drops them too.
             RowSet::All(projection) => RowSet::Only(
                 (0..projection.len() as u32)
                     .into_par_iter()
@@ -1191,8 +1126,6 @@ impl RowSet<'_> {
     }
 }
 
-/// The context starts as the text query's hits, and each column's picks
-/// narrow it for the columns after it.
 fn build_columns(
     projection: &Projection,
     kinds: &[ColumnKind],
@@ -1220,8 +1153,6 @@ fn build_columns(
     out
 }
 
-/// A pick whose value fell out of the context stays listed at zero so it can
-/// still be cleared.
 fn column_values(
     projection: &Projection,
     kind: ColumnKind,
@@ -1229,8 +1160,6 @@ fn column_values(
     picks: &[String],
 ) -> (Vec<Value>, usize) {
     let out = match kind {
-        // One counter per possible year is a quarter of a megabyte, and the
-        // values come out in order with no sort.
         ColumnKind::Year => {
             let counts = rows.count_with(u16::MAX as usize + 1, |i| projection.year[i] as usize);
             counts
@@ -1249,8 +1178,7 @@ fn column_values(
                 })
                 .collect::<Vec<_>>()
         }
-        // Genre symbols are "; " lists: counts aggregate per symbol, then fan
-        // out onto each symbol's values.
+
         ColumnKind::Genre => {
             let (column, table) = sym_source(projection, kind);
             let sym_counts = rows.count_with(table.strings.len(), |i| column[i] as usize);
@@ -1260,8 +1188,7 @@ fn column_values(
                     .collect()
             })
         }
-        // Lists like genre, without the aliases, which name genres. The column
-        // can be absent, so the symbol comes off the projection.
+
         ColumnKind::Comment => {
             let table = &projection.comments;
             let sym_counts =
@@ -1272,8 +1199,7 @@ fn column_values(
                     .collect()
             })
         }
-        // Picked by the stored string, which for a server is a digest, so the
-        // order and the labels come off the name.
+
         ColumnKind::Source => {
             let (column, table) = sym_source(projection, kind);
             let counts = rows.count_with(table.strings.len(), |i| column[i] as usize);
@@ -1338,9 +1264,6 @@ fn column_values(
     (out, dropped)
 }
 
-/// Counts for a column whose symbols are lists, fanned out from per-symbol
-/// counts onto each symbol's items. A folded library merges case variants
-/// here, showing the casing most rows use.
 fn list_values(
     table: &SymTable,
     sym_counts: &[u32],
@@ -1353,8 +1276,7 @@ fn list_values(
         if count == 0 {
             continue;
         }
-        // Split first, then dedup, so "Rock; Rock" or an alias pair
-        // still counts its tracks once.
+
         let mut parts = split(&table.strings[sym]);
         if fold {
             parts.sort_unstable_by_key(|p| p.to_lowercase());
@@ -1399,8 +1321,6 @@ fn list_values(
         .collect()
 }
 
-/// Picked values are never dropped: a pick the panel stopped listing is a
-/// filter nothing on screen could clear.
 fn cap_values(values: Vec<Value>, cap: usize) -> (Vec<Value>, usize) {
     if values.len() <= cap {
         return (values, 0);
@@ -1439,7 +1359,6 @@ fn sym_label(value: &str) -> SharedString {
     }
 }
 
-/// Year zero is the untagged marker, the scanner's default.
 fn year_label(year: u16) -> SharedString {
     if year == 0 {
         rox_i18n::t!("filter-unknown")
@@ -1448,7 +1367,6 @@ fn year_label(year: u16) -> SharedString {
     }
 }
 
-/// An index past the end is a column whose values never landed.
 fn remove_slot<T>(slots: &mut Vec<T>, ix: usize) {
     if ix < slots.len() {
         slots.remove(ix);
@@ -1533,8 +1451,6 @@ mod tests {
         }
     }
 
-    /// The sentinel walks the columns by index, so it's the one way into the
-    /// counts that has to check liveness itself.
     #[test]
     fn the_all_rows_sentinel_skips_tombstoned_rows() {
         let mut p = projection(&[
@@ -1628,7 +1544,6 @@ mod tests {
             vec![("artist", "a"), ("genre", "g"), ("year", "y")]
         );
 
-        // A header drop rightward, walked the way `move_column` walks it.
         let kind = columns.remove(0);
         let dest = 2.min(columns.len());
         columns.insert(dest, kind);
@@ -1638,7 +1553,6 @@ mod tests {
             vec![("genre", "g"), ("year", "y"), ("artist", "a")]
         );
 
-        // And leftward, back where it came from.
         let kind = columns.remove(2);
         columns.insert(0, kind);
         move_slot(&mut values, 2, 0);
@@ -1647,7 +1561,6 @@ mod tests {
             vec![("artist", "a"), ("genre", "g"), ("year", "y")]
         );
 
-        // A column added before the first rebuild has no list yet.
         let mut unbuilt: Vec<&str> = Vec::new();
         remove_slot(&mut unbuilt, 2);
         move_slot(&mut unbuilt, 1, 0);

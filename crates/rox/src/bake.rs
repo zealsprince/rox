@@ -1,11 +1,3 @@
-//! Embedding stored metadata: the survey and the run behind
-//! [`crate::bake_dialog`], around [`rox_library::bake`]. Same shape and pool
-//! as [`crate::convert`]: every write is a whole-file clone-verify-rename, so
-//! this is disk-bound and going wide only slows it.
-//!
-//! Nothing is computed here. Every value was already in the database, the
-//! lyrics store, or a sidecar, so a second run finds the tags and skips.
-
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -16,7 +8,6 @@ use rox_library::bake::{self, Candidate, Item};
 use rox_library::store;
 use rox_services::catalog::Library;
 
-/// A tag commit is a whole-file copy; four already saturate a disk.
 const MAX_WORKERS: usize = 4;
 
 fn workers(len: usize) -> usize {
@@ -39,7 +30,6 @@ impl Survey {
         self.done.load(Ordering::Relaxed)
     }
 
-    /// Zero while the database half is still running.
     pub fn total(&self) -> usize {
         self.total.load(Ordering::Relaxed)
     }
@@ -53,8 +43,6 @@ impl Survey {
     }
 }
 
-/// Everything a bake could write, refusals included. Blocking: one file open
-/// per candidate. A cancelled survey returns partial counts to be discarded.
 pub fn survey(
     db_path: &Path,
     model: &str,
@@ -66,8 +54,6 @@ pub fn survey(
     drop(conn);
     progress.total.store(found.len(), Ordering::Relaxed);
 
-    // A mutex per candidate: each worker takes its own index off the cursor, so
-    // the locks only exist to hand `&mut` across the scope.
     {
         let cursor = AtomicUsize::new(0);
         let slots: Vec<Mutex<&mut Candidate>> = found.iter_mut().map(Mutex::new).collect();
@@ -97,7 +83,6 @@ pub struct Progress {
     done: AtomicUsize,
     total: AtomicUsize,
     wrote: AtomicUsize,
-    /// Seeded with the survey's refusals; the run itself never adds to it.
     skipped: AtomicUsize,
     failed: AtomicUsize,
     current: Mutex<String>,
@@ -144,7 +129,6 @@ pub struct Summary {
 }
 
 impl Summary {
-    /// All three numbers, zeros included: the skips are what people want to know.
     pub fn line(&self) -> String {
         let files = rox_i18n::t!("bake-summary-files", count = self.updated).to_string();
         let mut line = if self.stopped {
@@ -159,7 +143,6 @@ impl Summary {
     }
 }
 
-/// App-global so it outlives the dialog that started it.
 #[derive(Default)]
 struct Running(Option<Arc<Progress>>);
 
@@ -192,16 +175,12 @@ pub fn dismiss(cx: &mut App) {
     cx.set_global(LastFailure(None));
 }
 
-/// Stops after the current file. Each write is one file, so nothing is half done.
 pub fn stop(cx: &mut App) {
     if let Some(progress) = progress(cx) {
         progress.cancel.store(true, Ordering::Relaxed);
     }
 }
 
-/// Write `items`, then claim the written files so the watcher doesn't bounce
-/// them back as outside edits. `skipped` is the survey's refusals, carried
-/// through to the finished line.
 pub fn start(library: Entity<Library>, items: Vec<Item>, skipped: usize, cx: &mut App) {
     if progress(cx).is_some() || items.is_empty() {
         return;
@@ -212,10 +191,10 @@ pub fn start(library: Entity<Library>, items: Vec<Item>, skipped: usize, cx: &mu
     cx.set_global(Running(Some(progress.clone())));
     cx.set_global(Last(None));
     cx.set_global(LastFailure(None));
-    // Nothing observes an app-global job on its own.
+
     crate::tasks_window::repaint_while_running(cx);
     crate::tasks_window::open(cx);
-    // Quit raises the stop flag so a commit isn't cut off mid-file.
+
     cx.on_app_quit({
         let progress = progress.clone();
         move |_| {
@@ -251,7 +230,6 @@ pub fn start(library: Entity<Library>, items: Vec<Item>, skipped: usize, cx: &mu
     .detach();
 }
 
-/// Returns the changed files and the first failure; they're usually all the same.
 fn run(items: &[Item], progress: &Progress) -> (Vec<PathBuf>, Option<String>) {
     progress.pace.begin();
     let cursor = AtomicUsize::new(0);

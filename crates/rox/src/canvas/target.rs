@@ -1,43 +1,5 @@
-//! The render target item (ADR 37): a canvas item whose picture a renderer,
-//! a program outside rox, draws. Each target runs one renderer session at a
-//! time through [`renderers::start`]'s gate, hands it a frame mapping rox
-//! made, and paints the frames it announces through the texture body. This
-//! module starts nothing the gate refuses, and approves and enables nothing.
-//!
-//! Under ADR 35 everything a renderer sends is a stranger's: an announce is
-//! a slot number checked by `rox-frames`, a frame is bytes copied out of a
-//! read-only mapping and checked for size, and the pace of announces is
-//! capped. A renderer that stalls, floods, lies or dies costs rox that
-//! target's picture and nothing else. The UI thread never waits on one: it
-//! takes an `Arc` out of a mutex only rox's own threads hold, and only ever
-//! briefly.
-//!
-//! Each target has a supervisor thread, which makes the mapping, starts and
-//! restarts the session, copies frames and writes to the renderer's stdin,
-//! and per session a reader thread on its stdout. A frame is copied only
-//! once the canvas has taken the last one, and published with a wake to
-//! the canvas, which never asks for frames on its own. A target the canvas
-//! doesn't draw pauses its renderer, so a hidden one costs nothing. The
-//! supervisor also keeps the target's status and its last refusal for the
-//! inspector, and wakes the canvas only when one of them moves.
-//!
-//! A renderer whose manifest says `gpu` can also be lent a GPU texture the
-//! target owns, on Linux. Only the canvas can make one, inside its window,
-//! and only the supervisor can spawn, so the supervisor asks and waits a
-//! bounded time while the canvas registers it on its next paint, then lends
-//! it beside the mapping, which is always made and lent as the fallback. A
-//! `t` line copies nothing: it repaints that texture. rox never imports the
-//! renderer's memory, never waits on anything the renderer controls, and
-//! believes nothing the renderer says about the texture.
-//!
-//! Outward a renderer gets what its enable card names and nothing more: the
-//! signal pool's values with the playing position, read on frames the
-//! canvas already draws, and the pointer over its own surface. One whose
-//! approved manifest asks gets the theme's colours, and the playing track's
-//! cover as pixels through a second mapping rox writes and it only reads.
-//! The canvas hands those lines to the supervisor through a small bounded
-//! outbox, and a renderer that stops reading loses lines instead of holding
-//! rox up.
+//! Everything a renderer sends is a stranger's: announces are checked, frames are
+//! copied out of a read-only mapping, and the UI thread never waits on one.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io::{BufReader, Read};
@@ -65,60 +27,32 @@ use rox_viz::signal::{Signal, SignalHub, Source as SignalSource};
 use crate::canvas::bbox;
 use crate::canvas::texture::{Fill, Frame, Kept, Lender, Picture, TextureView, WHOLE};
 
-/// What a target's `owner` starts with: renderers are packages, named the
-/// way a plugin's panel names its plugin.
 const OWNER_PREFIX: &str = "plugin:";
 
-/// Frame buffers per target: the one published, the one the canvas and
-/// gpui's upload hold, and the one being copied into.
 const POOL: usize = 3;
 
-/// How long the supervisor waits for a reader to see its stdout close
-/// after the renderer is killed. Only a grandchild that left the process
-/// group keeps it open past that.
 const READER_GRACE: Duration = Duration::from_secs(1);
 
-/// How soon a line the renderer's full stdin refused is tried again.
 const RESEND: Duration = Duration::from_millis(50);
 
-/// How soon a copy waiting on a free buffer looks again.
 const POOL_RETRY: Duration = Duration::from_millis(4);
 
-/// How often a paused session, whose stdout isn't read, is checked for an
-/// exit.
 const PAUSED_CHECK: Duration = Duration::from_secs(1);
 
-/// Pointer lines held for a renderer that isn't keeping up. Past this the
-/// oldest move goes first, then a scroll, then a leave, and a press only
-/// when nothing else is left to drop.
 const POINTER_QUEUE: usize = 64;
 
-/// The least time between two moves sent, about a frame at 120 Hz. Moves
-/// that come sooner are folded into the one waiting.
 const MOVE_GAP: Duration = Duration::from_millis(8);
 
-/// A pool name past this many characters is cut on the wire. Names come
-/// from the user and from imported workspaces and objects.
 const NAME_MAX: usize = 64;
 
-/// The rules a session is held to.
 #[derive(Clone, Copy, Debug)]
 struct Limits {
-    /// A published frame the canvas hasn't taken for this long pauses the
-    /// renderer: nothing is drawing the target.
     idle: Duration,
-    /// More than this many stdout lines in each of `flood_spans` spans in a
-    /// row stops the renderer. S5 measured a flood taking a core in rox's
-    /// reader.
+    /// Measured: a flood took a core in rox's reader.
     flood_lines: u32,
     flood_span: Duration,
     flood_spans: u32,
-    /// This many refused slots in a row stops the renderer: one that lies
-    /// about its frames every time is broken.
     refused_run: u32,
-    /// How long a session waits for the canvas to make its GPU texture
-    /// before it starts with shared memory alone. The canvas makes it on its
-    /// next paint, which a window that isn't drawn never gets to.
     texture_wait: Duration,
 }
 
@@ -131,73 +65,49 @@ const LIMITS: Limits = Limits {
     texture_wait: Duration::from_secs(2),
 };
 
-/// One renderer session, as the supervisor holds it.
 trait Run: Send {
-    /// Writes what it can of `bytes` without waiting on the renderer.
     fn send(&mut self, bytes: &[u8]) -> Sent;
 
-    /// Whether the renderer is gone. Asking reaps it.
     fn exited(&self) -> bool;
 
-    /// rox ended it from outside: a switch-off or a quit. Such an exit is
-    /// never counted against the renderer.
     fn stopped(&self) -> bool;
 
-    /// Closes stdin, gives it a moment, then kills it and its group.
     fn stop(&mut self);
 
-    /// The last lines it wrote to stderr, once it's stopped.
     fn last_words(&self) -> Vec<String> {
         Vec::new()
     }
 }
 
 enum Sent {
-    /// This many bytes went, from the front.
     Wrote(usize),
-    /// The pipe had no room; try again later.
     Full,
     Closed,
 }
 
-/// A session, its stdout, and what it was granted past the pool and the
-/// pointer.
 struct Started {
     run: Box<dyn Run>,
     stdout: Box<dyn Read + Send>,
     wants: Wants,
-    /// The cover mapping lent to it, only when `wants.cover`.
     cover: Option<Cover>,
-    /// The size `hello` told it to draw at.
     draw: [u32; 2],
-    /// Its settings, for a renderer that declares any.
     settings: Option<Settled>,
 }
 
-/// A session's settings: what its approved manifest declares, and the
-/// values it was last sent.
 struct Settled {
     declared: Vec<RendererSetting>,
     sent: serde_json::Map<String, serde_json::Value>,
 }
 
-/// The grants a session holds beyond what every renderer gets, from the
-/// manifest the gate approved. Each gates its own lines.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Wants {
     palette: bool,
     cover: bool,
-    /// It was lent the GPU texture, so a `t` line is one to show.
     texture: bool,
-    /// It reads sizes on the wire, and its mapping is the target's ceiling.
     resizes: bool,
 }
 
-/// Where sessions come from: the renderer host, or a test's pipes.
 trait Host: Send + 'static {
-    /// `texture` is the target's GPU texture, for a session to be lent
-    /// beside the mapping when the renderer asks for it. `draw` is the size
-    /// it starts drawing at, and `stored` the target's settings for it.
     fn start(
         &mut self,
         mapping: &Mapping,
@@ -206,41 +116,29 @@ trait Host: Send + 'static {
         stored: &serde_json::Value,
     ) -> Result<Started, Refused>;
 
-    /// Whether a session should be offered the GPU texture: the renderer
-    /// asks, and this platform can make one.
     fn wants_texture(&self) -> bool {
         false
     }
 
-    /// Whether the renderer reads sizes on the wire, so its session gets a
-    /// mapping at the target's ceiling and follows its box without a
-    /// restart. The start reads the manifest again through the gate.
     fn resizes(&self) -> bool {
         false
     }
 
-    /// When it may start again after an exit, None once it's stopped.
     fn due(&self) -> Option<Duration>;
 
-    /// Counts an exit rox didn't ask for.
     fn note_exit(&self);
 
-    /// The renderer's display name.
     fn name(&self) -> Option<String>;
 
-    /// Why it wouldn't start now, for a target rox stopped from outside.
     fn refusal(&self) -> Option<Refused> {
         None
     }
 
-    /// Forgets its exits: the user pressed Start Again.
     fn forgive(&self) {}
 
-    /// Keeps what it said on its way out, for its stopped line and its row.
     fn note_words(&self, _said: Vec<String>) {}
 }
 
-/// A renderer package started through the gate.
 struct Renderer {
     id: String,
     host: HostKind,
@@ -248,9 +146,7 @@ struct Renderer {
 
 impl Host for Renderer {
     fn wants_texture(&self) -> bool {
-        // gpui makes an external texture on Linux and FreeBSD alone. The
-        // start reads the manifest again through the gate and lends it only
-        // if that one asks too.
+        // gpui makes external textures on Linux and FreeBSD only. The start re-checks the manifest.
         cfg!(any(target_os = "linux", target_os = "freebsd"))
             && renderers::asks(&self.id).is_some_and(|asks| asks.gpu)
     }
@@ -266,8 +162,6 @@ impl Host for Renderer {
         draw: [u32; 2],
         stored: &serde_json::Value,
     ) -> Result<Started, Refused> {
-        // Made only for a manifest that asks. The start reads the manifest
-        // again through the gate and lends it only if that one asks too.
         let asks_cover = renderers::asks(&self.id).is_some_and(|asks| asks.cover);
         let cover = asks_cover
             .then(|| {
@@ -277,8 +171,6 @@ impl Host for Renderer {
             })
             .flatten();
 
-        // The app's one spectrum mapping, held for as long as the session
-        // runs. Lent only if the gate's manifest asks too.
         let asks_spectrum = renderers::asks(&self.id).is_some_and(|asks| asks.spectrum);
         let spectrum = asks_spectrum.then(crate::canvas::spectrum::lease).flatten();
 
@@ -315,8 +207,7 @@ impl Host for Renderer {
             return Err(Refused::Start("no stdout".into()));
         };
 
-        // A renderer that stops reading its stdin must not stall the
-        // supervisor, which also tears the session down.
+        // A renderer that stops reading stdin must not stall the supervisor.
         if let Some(stdin) = &session.stdin
             && let Err(e) = process::never_block(stdin)
         {
@@ -374,7 +265,6 @@ fn lent(mapping: &Mapping) -> process::Lent<'_> {
     mapping.child_handle()
 }
 
-/// Never compiled: no Windows target builds here.
 #[cfg(windows)]
 fn lent(mapping: &Mapping) -> process::Lent<'_> {
     process::Lent {
@@ -388,7 +278,6 @@ fn lent_cover(cover: &Cover) -> process::Lent<'_> {
     cover.child_handle()
 }
 
-/// Never compiled: no Windows target builds here. Map read only.
 #[cfg(windows)]
 fn lent_cover(mapping: &Cover) -> process::Lent<'_> {
     process::Lent {
@@ -397,8 +286,6 @@ fn lent_cover(mapping: &Cover) -> process::Lent<'_> {
     }
 }
 
-/// A session granted the spectrum, with its lease, which goes back when
-/// the supervisor drops the run at the session's end.
 struct Leased {
     run: Box<dyn Run>,
     _lease: crate::canvas::spectrum::Lease,
@@ -426,7 +313,6 @@ impl Run for Leased {
     }
 }
 
-/// A session with its stdin still inside, so a stop gets the grace.
 #[cfg(unix)]
 struct Live(Session);
 
@@ -446,8 +332,7 @@ impl Run for Live {
             return Sent::Closed;
         };
 
-        // Non-blocking: up to `PIPE_BUF` goes whole or not at all, and a
-        // longer line can go in part.
+        // Non-blocking: up to `PIPE_BUF` goes whole or not at all, a longer line in part.
         match stdin.write(bytes) {
             Ok(0) => Sent::Full,
             Ok(n) => Sent::Wrote(n),
@@ -475,23 +360,17 @@ impl Run for Live {
     }
 }
 
-/// Lines a Windows session's writer thread holds before `send` says full.
 #[cfg(windows)]
 const WRITER_LINES: usize = 16;
 
-/// How long a stop waits for the writer thread to hand stdin back.
 #[cfg(windows)]
 const WRITER_GRACE: Duration = Duration::from_millis(100);
 
-/// Never compiled: no Windows target builds here. Windows pipes stay
-/// blocking (`process::never_block`), so the writes go on a thread of their
-/// own and `send` only ever hands a line to its bounded channel.
+/// Windows pipes stay blocking (`process::never_block`), so writes go through a thread.
 #[cfg(windows)]
 struct Live {
     session: Session,
     lines: Option<std::sync::mpsc::SyncSender<Vec<u8>>>,
-    /// Hands stdin back once the channel closes, so the stop still gets its
-    /// grace. One stuck on a full pipe is killed with the renderer.
     writer: Option<JoinHandle<Option<std::process::ChildStdin>>>,
 }
 
@@ -586,99 +465,54 @@ impl Run for Live {
     }
 }
 
-/// What the supervisor, the reader and the canvas share. The lock is held
-/// only to read or flip these fields: never across a copy out of the
-/// mapping, a write to the renderer or a read of its stdout.
+/// Held only to read or flip fields: never across a mapping copy, a renderer write or a read.
 struct Shared {
     state: Mutex<State>,
     wake: Condvar,
-    /// Slot copies made, for the tests and the logs.
     copies: AtomicU64,
-    /// Copies thrown away because the renderer wrote the slot under them.
     torn: AtomicU64,
-    /// Texture frames shown, for the tests.
     textures: AtomicU64,
-    /// Lines read off the renderer's stdout, every session's.
     lines: AtomicU64,
 }
 
 struct State {
-    /// The newest frame, for the canvas to take.
     frame: Option<Picture>,
-    /// The canvas has the newest frame, so the next copy is worth making.
     taken: bool,
-    /// When the newest frame was published.
     published_at: Instant,
-    /// The newest announce, not yet acted on.
     pending: Option<Announced>,
-    /// The canvas didn't draw the item.
     held: bool,
-    /// Paused for the music, with the last frame still drawn: the target's
-    /// own setting, while playback is paused or stopped.
     rested: bool,
-    /// A frame went untaken past the idle limit.
     idle: bool,
-    /// The session being read, so an old session's reader stops.
     session: u64,
-    /// How the current session's reader ended.
     ended: Option<End>,
-    /// The last session whose reader has returned.
     read_done: u64,
-    /// The last session the supervisor ended. A paused session's reader
-    /// waits on the pause, so this is what wakes it to go.
     finished: u64,
-    /// Try starting again: the renderers' switches moved, or Start Again.
     retry: bool,
-    /// Start Again was pressed, so the exit count goes before the retry.
     forgive: bool,
     phase: Phase,
-    /// The last refusal, kept for the status line until a session starts.
     refused: Option<Refused>,
-    /// The target is gone.
     stop: bool,
     name: Option<String>,
-    /// Lines from the canvas waiting for the renderer.
     out: Outbox,
-    /// The GPU texture, on its way from the canvas to the supervisor.
     lend: Lend,
-    /// The item moved to another window, which can't paint the texture
-    /// the session was lent.
     moved: bool,
-    /// The target stopped and let its texture go: the canvas frees its own.
     released: bool,
-    /// The size the target would like drawn now, held to its ceiling. A
-    /// renderer that resizes is told it; one that doesn't starts at it.
     want: [u32; 2],
-    /// The target's settings for the renderer, as it stores them, and a
-    /// count that moves with each change.
     stored: serde_json::Value,
     stored_seq: u64,
-    /// The session draws into the GPU texture at the sizes it's told, so a
-    /// new size is drawn over the frame on show.
     texture_resizes: bool,
 }
 
-/// What an announce line named.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Announced {
-    /// `f`: a frame in this slot of the mapping, to copy and check.
     Slot(u32),
-    /// `t`: a frame in the GPU texture, to show as the memory holds it, with
-    /// the size it says it was drawn at when it names one.
     Texture(Option<[u32; 2]>),
 }
 
-/// The GPU texture's handoff. The canvas can make one only inside its
-/// window, on a paint, and the supervisor lends it at spawn. One is made per
-/// target and lent to each of its sessions; it goes with the target.
 enum Lend {
-    /// None asked for yet, or the renderer doesn't ask.
     Idle,
-    /// The supervisor waits for the canvas to make one at this size.
     Asked { width: u32, height: u32 },
-    /// Made. The fd is rox's own copy, closed when the target goes.
     Ready(Arc<gpui::ExternalTexture>),
-    /// The window couldn't make one: shared memory for the target's life.
     Refused,
 }
 
@@ -687,7 +521,6 @@ impl State {
         self.held || self.idle || self.rested
     }
 
-    /// Paused because nothing draws it, which a take ends.
     fn unseen(&self) -> bool {
         self.held || self.idle
     }
@@ -695,47 +528,33 @@ impl State {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
-    /// Not started yet, or waiting out the restart schedule.
     Starting,
     Running,
-    /// Waiting for the switches to move or Start Again.
     Resting,
 }
 
-/// What a target's status line says, read from its state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Status {
-    /// Not started yet, or waiting to start again, with the reason the last
-    /// start failed if it did.
     Starting(Option<String>),
     Running,
-    /// Running, and paused because the canvas doesn't draw it.
     Paused,
-    /// Running, and paused for the music, its last frame still drawn.
     Resting,
-    /// Not running until something changes. None when rox stopped it and
-    /// the gate would let it run now.
     Stopped(Option<Refused>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum End {
-    /// stdout closed: the renderer exited, or was killed.
     Closed,
     Flood,
 }
 
-/// Why a session ended.
 #[derive(Debug, PartialEq, Eq)]
 enum Exit {
     Stop,
     Closed,
     Flood,
     Lies,
-    /// Its texture stayed with a window the item left: start again with one
-    /// made where it is now.
     Moved,
-    /// A setting the renderer reads only at its start changed.
     Restart,
 }
 
@@ -761,20 +580,14 @@ impl Shared {
     }
 }
 
-/// Every target alive, so a change to the renderers' switches reaches the
-/// ones resting on a refusal.
 static LIVE: Mutex<Vec<Weak<Shared>>> = Mutex::new(Vec::new());
 
-/// The supervisor and its shared state, without gpui, so the tests drive it
-/// with a fake host.
 struct Source {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Source {
-    /// `ceiling` is the mapping a renderer that resizes gets, `want` the
-    /// size its first session draws at.
     fn spawn_with(
         tag: &str,
         host: Box<dyn Host>,
@@ -849,9 +662,6 @@ impl Source {
         }
     }
 
-    /// The newest frame. Taking it is what says the target is drawn: it
-    /// lets the next copy go and resumes a renderer paused for being unseen.
-    /// One resting for the music stays paused, and this is its last frame.
     fn take(&self) -> Option<Picture> {
         let mut state = self.shared.lock();
         let wanted = (!state.taken && state.pending.is_some()) || state.unseen();
@@ -868,7 +678,6 @@ impl Source {
         frame
     }
 
-    /// The canvas didn't draw the item this frame.
     fn hold(&self) {
         let mut state = self.shared.lock();
         if state.held {
@@ -881,8 +690,6 @@ impl Source {
         self.shared.wake.notify_all();
     }
 
-    /// Pauses the renderer for the music, or lets it go on. The same pause
-    /// as being unseen, and it composes with it: either keeps it paused.
     fn rest(&self, on: bool) {
         let mut state = self.shared.lock();
         if state.rested == on {
@@ -897,7 +704,6 @@ impl Source {
         self.shared.wake.notify_all();
     }
 
-    /// This frame's reading, for a target drawn this frame.
     fn feed(&self, feed: &Feed) {
         self.send(|out| {
             out.name_pool(&feed.pool);
@@ -914,7 +720,6 @@ impl Source {
         });
     }
 
-    /// The playing track moved, between frames.
     fn cover(&self, ask: &CoverAsk) {
         self.send(|out| out.ask_cover(ask));
     }
@@ -923,8 +728,6 @@ impl Source {
         self.send(|out| out.point(pointer));
     }
 
-    /// Queues lines for a session that runs and isn't paused, and for no
-    /// other: a paused or stopped target is sent nothing.
     fn send(&self, queue: impl FnOnce(&mut Outbox)) {
         let mut state = self.shared.lock();
         if state.phase != Phase::Running || state.paused() {
@@ -940,8 +743,6 @@ impl Source {
         self.shared.lock().name.clone()
     }
 
-    /// The size the target would like drawn now. A renderer that resizes
-    /// hears it on the wire; one that doesn't starts at it next time.
     fn resize(&self, want: [u32; 2]) {
         let want = within_limits(want);
         let mut state = self.shared.lock();
@@ -954,7 +755,6 @@ impl Source {
         self.shared.wake.notify_all();
     }
 
-    /// The target's settings for the renderer, as it stores them.
     fn configure(&self, stored: &serde_json::Value) {
         let mut state = self.shared.lock();
         if state.stored == *stored {
@@ -982,8 +782,6 @@ impl Source {
         }
     }
 
-    /// Clears the exit count and tries again. The gate still decides, so
-    /// this never runs what it refuses.
     fn start_again(&self) {
         {
             let mut state = self.shared.lock();
@@ -993,7 +791,6 @@ impl Source {
         self.shared.wake.notify_all();
     }
 
-    /// Asks the supervisor to wind down. Joining is the caller's.
     fn stop(&mut self) -> Option<JoinHandle<()>> {
         self.shared.lock().stop = true;
         self.shared.wake.notify_all();
@@ -1003,14 +800,10 @@ impl Source {
 
 impl Drop for Source {
     fn drop(&mut self) {
-        // Detached when no one joined it. It ends on its own once it sees
-        // the flag.
         let _ = self.stop();
     }
 }
 
-// The canvas's side of the handoff, on the UI thread. Each call holds the
-// state's lock only to read or set the handoff, and never waits.
 impl Lender for Shared {
     fn asked(&self) -> Option<(u32, u32)> {
         match self.lock().lend {
@@ -1022,7 +815,6 @@ impl Lender for Shared {
     fn lend(&self, made: Result<gpui::ExternalTexture, String>) {
         let mut state = self.lock();
 
-        // One that comes when nothing asks is dropped, which closes its fd.
         let Lend::Asked { width, height } = state.lend else {
             return;
         };
@@ -1047,7 +839,6 @@ impl Lender for Shared {
             state.lend = Lend::Idle;
             state.moved = true;
 
-            // The new window's texture holds nothing until the next `t`.
             if let Some(Picture::External { .. }) = state.frame {
                 state.frame = None;
             }
@@ -1056,8 +847,6 @@ impl Lender for Shared {
     }
 }
 
-/// The buffers frames are copied into. One is free when only the pool
-/// holds it.
 #[derive(Default)]
 struct Pool {
     buffers: Vec<Arc<Vec<u8>>>,
@@ -1092,49 +881,33 @@ impl Pool {
 struct Supervisor {
     shared: Arc<Shared>,
     host: Box<dyn Host>,
-    /// The largest the target draws at: the mapping a renderer that resizes
-    /// gets. One that doesn't gets a mapping at its one size.
     ceiling: Spec,
     limits: Limits,
     notify: Box<dyn Fn() + Send>,
     tag: String,
     pool: Pool,
-    /// Frames published across every session, so a restarted renderer's
-    /// first frame is new to the texture.
     published: u64,
-    /// What the current session's copies came to, for its closing log line.
     tally: Tally,
 }
 
-/// One session's copies by outcome. A renderer author's only view of why
-/// frames don't show, so it goes to the log once, when the session ends.
 #[derive(Default)]
 struct Tally {
     copied: u64,
-    /// `t` lines shown.
     texture: u64,
     torn: u64,
     empty: u64,
     size: u64,
-    /// `t` lines from a session lent no texture.
     unlent: u64,
-    /// `size` lines sent.
     sizes: u64,
-    /// The stdout line count when the session began.
     lines_from: u64,
 }
 
 enum Job {
     Pause(bool),
-    /// Tell a renderer that resizes to draw at this size from now on.
     Size([u32; 2]),
-    /// The target's settings moved, to this count.
     Settings(serde_json::Value, u64),
-    /// A line from the outbox.
     Send(String),
-    /// Write the cover the canvas asked for into the mapping, then say so.
     Cover(CoverAsk),
-    /// Finish what the pipe refused last time.
     Flush,
     Copy(Announced),
 }
@@ -1158,9 +931,6 @@ impl Supervisor {
                 self.host.forgive();
             }
 
-            // A renderer that resizes gets the ceiling, so a new size is a
-            // line and never a new mapping. One that doesn't gets its one
-            // size, the target's as the session starts.
             let resizes = self.host.resizes();
             let (want, stored, seen) = {
                 let state = self.shared.lock();
@@ -1186,7 +956,6 @@ impl Supervisor {
                 }
             };
 
-            // The frames are made and lent either way: they're the fallback.
             let extent = [mapping.spec().width(), mapping.spec().height()];
             let texture = self.texture(extent);
             if self.shared.lock().stop {
@@ -1205,7 +974,6 @@ impl Supervisor {
             } = match started {
                 Ok(started) => started,
 
-                // A failed start already counts as an exit.
                 Err(Refused::Start(why)) => {
                     log::info!("render target {}: didn't start: {why}", self.tag);
                     drop(mapping);
@@ -1272,11 +1040,8 @@ impl Supervisor {
                 }
             };
 
-            // Before the stop's grace: a new size's session starts on a
-            // supervisor of its own meanwhile, and its line would come first.
             self.log_tally();
 
-            // Asked before the stop, which sets it too.
             let ours = run.stopped();
             run.stop();
             let said = match ours {
@@ -1291,7 +1056,6 @@ impl Supervisor {
             match exit {
                 Exit::Stop => return,
 
-                // rox's doing, so no exit is counted and nothing waits.
                 Exit::Moved => {
                     log::info!("render target {}: moved window, starting again", self.tag);
                 }
@@ -1302,8 +1066,6 @@ impl Supervisor {
                     );
                 }
 
-                // A switch-off or a quit. Only a poke after it starts it
-                // again, so a quit never restarts one.
                 Exit::Closed if ours => {
                     log::info!("render target {}: stopped by rox", self.tag);
                     self.shared.lock().retry = false;
@@ -1339,12 +1101,6 @@ impl Supervisor {
         }
     }
 
-    /// The GPU texture this session is lent, when the renderer asks for one
-    /// on a platform that makes them: the target's, made the first time and
-    /// lent again to every restart. The wait is on the canvas's next paint,
-    /// bounded, and never on the renderer. A session that outlasts it starts
-    /// on shared memory alone, and a texture the canvas makes later goes to
-    /// the next session.
     fn texture(&self, [width, height]: [u32; 2]) -> Option<Arc<gpui::ExternalTexture>> {
         if !self.host.wants_texture() {
             return None;
@@ -1353,16 +1109,12 @@ impl Supervisor {
         let until = Instant::now() + self.limits.texture_wait;
         let mut state = self.shared.lock();
 
-        // One made at another size, for a session of a renderer that
-        // doesn't resize before the box moved, goes back for a new one.
         if let Lend::Ready(held) = &state.lend
             && (held.width, held.height) != (width, height)
         {
             state.lend = Lend::Idle;
             state.released = true;
 
-            // The frame on show is in the texture going away, and the new
-            // one holds nothing until this session's first `t`.
             if let Some(Picture::External { .. }) = state.frame {
                 state.frame = None;
             }
@@ -1396,12 +1148,9 @@ impl Supervisor {
         }
     }
 
-    /// Waits out the restart schedule with the last frame still showing, or
-    /// rests empty once the renderer is stopped. False when the target goes.
     fn after_exit(&mut self) -> bool {
         match self.host.due() {
             Some(wait) => {
-                // A failed start keeps its reason on show through the wait.
                 let failed = match &self.shared.lock().refused {
                     Some(Refused::Start(why)) => Some(Refused::Start(why.clone())),
                     _ => None,
@@ -1418,8 +1167,6 @@ impl Supervisor {
         }
     }
 
-    /// Moves the status line, and wakes the canvas only when it moved, so a
-    /// target resting or retrying costs the canvas no frames.
     fn set(&self, phase: Phase, refused: Option<Refused>) {
         let moved = {
             let mut state = self.shared.lock();
@@ -1434,7 +1181,6 @@ impl Supervisor {
         }
     }
 
-    /// Until `wait` is up. False when the target goes.
     fn sleep(&self, wait: Duration) -> bool {
         let until = Instant::now() + wait;
         let mut state = self.shared.lock();
@@ -1451,7 +1197,6 @@ impl Supervisor {
         }
     }
 
-    /// Until the renderers' switches move. False when the target goes.
     fn rest(&self) -> bool {
         let mut state = self.shared.lock();
 
@@ -1466,8 +1211,6 @@ impl Supervisor {
         }
     }
 
-    /// A stopped target draws empty, and gives its texture back until it
-    /// starts again: a switched-off renderer's target holds no GPU memory.
     fn clear(&self) {
         let had = {
             let mut state = self.shared.lock();
@@ -1484,9 +1227,6 @@ impl Supervisor {
         }
     }
 
-    /// One session's life: copies on announce, pause lines on change, and
-    /// the canvas's lines while it runs unpaused. `textured` is whether the
-    /// session was lent the GPU texture.
     fn drive(
         &mut self,
         run: &mut dyn Run,
@@ -1531,8 +1271,6 @@ impl Supervisor {
                         resend_at = None;
                     }
 
-                    // The pause line goes in order behind what the pipe
-                    // holds, and nothing queued goes until it's told to go on.
                     let mut line_at = None;
                     if resend_at.is_none() {
                         if pipe.busy() {
@@ -1545,8 +1283,6 @@ impl Supervisor {
                             break Job::Pause(paused);
                         }
 
-                        // A new size and new settings go ahead of anything
-                        // drawn for them.
                         let want = held_to(state.want, told.extent);
                         if !paused && told.resizes && want != told.now {
                             break Job::Size(want);
@@ -1568,8 +1304,6 @@ impl Supervisor {
                         }
                     }
 
-                    // A texture frame needs no buffer, so only a slot waits
-                    // on the pool.
                     let copy = !paused && state.taken && state.pending.is_some();
                     let free = match state.pending {
                         Some(Announced::Slot(_)) => self.pool.has_free(),
@@ -1582,8 +1316,6 @@ impl Supervisor {
                         break Job::Copy(announced);
                     }
 
-                    // Only what can come due needs a timeout. With nothing
-                    // pending the thread sleeps until it's woken.
                     let mut within: Option<Duration> = None;
                     let mut soonest = |at: Instant| {
                         let left = at.saturating_duration_since(now);
@@ -1604,8 +1336,6 @@ impl Supervisor {
 
                     state = self.shared.wait(state, within);
 
-                    // Its stdout goes unread while paused, so an exit shows
-                    // only here.
                     if state.paused() {
                         drop(state);
                         if run.exited() {
@@ -1644,8 +1374,6 @@ impl Supervisor {
                 Job::Send(line) => Some(line),
                 Job::Flush => None,
 
-                // Off the UI thread and outside the lock: the decode is the
-                // memo's, so targets after the first only copy.
                 Job::Cover(ask) => cover.as_deref_mut().map(|cover| {
                     let pixels = cover_pixels(&ask);
                     let seq = cover.write(pixels.as_deref().map(Vec::as_slice));
@@ -1699,7 +1427,6 @@ impl Supervisor {
                 (seq, width, height)
             }
 
-            // Mid-write when the copy began, or rewritten under it.
             rox_frames::Read::Torn | rox_frames::Read::Refused(Refusal::Writing) => {
                 self.shared.torn.fetch_add(1, Ordering::Relaxed);
                 self.tally.torn += 1;
@@ -1710,15 +1437,12 @@ impl Supervisor {
                 match why {
                     Refusal::Empty => self.tally.empty += 1,
                     Refusal::Size { .. } => self.tally.size += 1,
-                    // Writing counts as torn above, and the reader passes
-                    // on only slots 0 and 1.
                     Refusal::Writing | Refusal::NoSuchSlot(_) => {}
                 }
                 return Copied::Refused;
             }
         };
 
-        // An announce for a slot already shown, or rewound.
         if seq <= *last_seq {
             return Copied::Old;
         }
@@ -1734,21 +1458,13 @@ impl Supervisor {
         Copied::Shown
     }
 
-    /// A `t` line. The frame is in a texture rox allocated and owns, so
-    /// there's nothing to copy and nothing the renderer says to believe: all
-    /// the line can do is have the canvas paint that texture again, or the
-    /// part of it the line names. One from a session lent no texture is
-    /// refused like a slot that lies, and so is one naming a size this
-    /// session wasn't told: the rest of the texture holds nothing rox can
-    /// vouch for.
+    /// A `t` with no texture lent, or at a size this session wasn't told, is refused.
     fn show_texture(&mut self, textured: bool, told: &Told, size: Option<[u32; 2]>) -> Copied {
         if !textured {
             self.tally.unlent += 1;
             return Copied::Refused;
         }
 
-        // A renderer that doesn't resize fills the texture, and can say so
-        // either way. One that does has to name what it drew.
         let drawn = match (size, told.resizes) {
             (Some(size), _) if told.takes(size) => size,
             (None, false) => told.extent,
@@ -1827,39 +1543,26 @@ impl Supervisor {
     }
 }
 
-/// What a session was told and can be held to: the size it draws at, the
-/// one before that while a frame drawn at it may still arrive, and the
-/// settings it was sent.
 struct Told {
     now: [u32; 2],
     before: Option<[u32; 2]>,
     resizes: bool,
-    /// The mapping's size, and the texture's: the most it can draw at.
     extent: [u32; 2],
     settings: Option<Settled>,
-    /// The count of the stored settings last looked at.
     seen: u64,
 }
 
-/// What a change to the stored settings comes to for a running session.
 enum Settle {
-    /// This line tells it.
     Line(String),
-    /// A setting it reads only at its start moved.
     Restart,
-    /// Nothing it's sent moved.
     Same,
 }
 
 impl Told {
-    /// A frame drawn at `size` is one this session was told to draw: the
-    /// size now, or the one just before it, while the renderer catches up.
     fn takes(&self, size: [u32; 2]) -> bool {
         size == self.now || Some(size) == self.before
     }
 
-    /// The stored settings, held to the declaration again, against what it
-    /// was last sent.
     fn settle(&mut self, stored: &serde_json::Value) -> Settle {
         let Some(settled) = self.settings.as_mut() else {
             return Settle::Same;
@@ -1879,8 +1582,6 @@ impl Told {
     }
 }
 
-/// `want` inside `extent`, shape kept: a box that outgrows the ceiling
-/// draws at the largest size of its shape that fits, and is scaled up.
 fn held_to(want: [u32; 2], extent: [u32; 2]) -> [u32; 2] {
     if want[0] <= extent[0] && want[1] <= extent[1] {
         return want;
@@ -1892,8 +1593,6 @@ fn held_to(want: [u32; 2], extent: [u32; 2]) -> [u32; 2] {
     [side(want[0], extent[0]), side(want[1], extent[1])]
 }
 
-/// `{"size": {"width": w, "height": h}}`: draw at this size from the next
-/// frame on.
 fn size_line([width, height]: [u32; 2]) -> String {
     format!(
         "{}\n",
@@ -1901,14 +1600,12 @@ fn size_line([width, height]: [u32; 2]) -> String {
     )
 }
 
-/// `{"settings": {...}}`: every declared setting's value, the whole set.
 fn settings_line(values: &serde_json::Map<String, serde_json::Value>) -> String {
     format!("{}\n", serde_json::json!({ "settings": values }))
 }
 
 enum Copied {
     Shown,
-    /// Nothing new: already shown, or no buffer free.
     Old,
     Torn,
     Refused,
@@ -1918,8 +1615,6 @@ fn pause_line(on: bool) -> String {
     format!("{}\n", serde_json::json!({ "pause": on }))
 }
 
-/// The bytes of the one line on its way, so a line the pipe took in part is
-/// finished before the next starts.
 #[derive(Default)]
 struct Pipe {
     bytes: Vec<u8>,
@@ -1953,32 +1648,17 @@ impl Pipe {
 }
 
 // ── What a renderer is sent ──
-//
-// The boundary of ADR 37's trust rules. Past `hello` and `pause`, a renderer
-// is sent exactly what its enable card names (`plugins::grants`): the
-// music's signals, as the pool's values, names, kinds and bands with the
-// playing position, and the pointer while it's over the target's own
-// surface. One whose approved manifest asks also gets the theme's colours,
-// and the playing track's cover as pixels with a counter, never its path or
-// any word about the track. No other key or item's input crosses here. A
-// new kind of line needs a new grant and new card copy first.
+// Exactly what the enable card names (`plugins::grants`). A new line needs a new grant first.
 
-/// One frame's reading for every target a canvas draws.
 pub(crate) struct Feed {
     pool: String,
-    /// None once playback stopped and the signals came to rest.
     signals: Option<String>,
-    /// Playback runs, as `signals` says.
     playing: bool,
-    /// The palette line, for a renderer granted it.
     palette: Option<String>,
-    /// The playing track's cover, for a renderer granted it.
     cover: Option<CoverAsk>,
 }
 
-/// Which cover a renderer should hold now: the playing track's, read from
-/// the thumbnail store. Compared by the track alone. The path never leaves
-/// rox: the renderer gets pixels.
+/// The path never leaves rox: the renderer gets pixels.
 #[derive(Clone, Default)]
 pub(crate) struct CoverAsk {
     track: Option<PathBuf>,
@@ -1997,11 +1677,6 @@ impl CoverAsk {
     }
 }
 
-/// `{"palette": {...}}`: the theme's colours as a window shows them once
-/// any ease lands, with the cover's own two when song theming is on. A
-/// renderer can tell from them when the album changes, never which album.
-/// `stage` is the solid colour around the canvas's items, None when there
-/// isn't one rox can name.
 pub(crate) fn palette_line(colours: &Palette, art: Option<&Seed>, stage: Option<Rgba>) -> String {
     let hex = |color: gpui::Rgba| serde_json::Value::from(palette::to_hex(color));
 
@@ -2030,17 +1705,12 @@ pub(crate) fn palette_line(colours: &Palette, art: Option<&Seed>, stage: Option<
     format!("{}\n", serde_json::json!({ "palette": named }))
 }
 
-/// A signal as the card and the canvas editor list it: its kind and band,
-/// after the renderer's name for it when it gives one, so a name can't pass
-/// for another kind of signal. A total names what it adds up, found by id
-/// in `among`, the pool and the signals being added with it.
 pub(crate) fn signal_words(signal: &Signal, among: &[Signal]) -> String {
     let unnamed = Signal {
         name: String::new(),
         ..signal.clone()
     };
 
-    // The input is worded alone, so a total over a total can't recurse.
     let input = signal
         .aggregate()
         .and_then(|(of, rate)| Some((among.iter().find(|s| s.id == of && of != signal.id)?, rate)));
@@ -2062,8 +1732,6 @@ pub(crate) fn signal_words(signal: &Signal, among: &[Signal]) -> String {
     }
 }
 
-/// The signals a renderer follows that the pool lacks, worded for a prompt.
-/// A total among them can follow a pool signal or another one added.
 pub(crate) fn words_for(missing: &[Signal], pool: &[Signal]) -> Vec<String> {
     let among: Vec<Signal> = pool.iter().chain(missing).cloned().collect();
     missing
@@ -2072,23 +1740,15 @@ pub(crate) fn words_for(missing: &[Signal], pool: &[Signal]) -> Vec<String> {
         .collect()
 }
 
-/// `{"cover": n}` after a write, n the even counter in the mapping, and
-/// `{"cover": null}` when nothing plays or the track has no cover.
 fn cover_line(seq: Option<u64>) -> String {
     format!("{}\n", serde_json::json!({ "cover": seq }))
 }
 
-/// The last cover worked out, shared by every target, so a second target
-/// for the same track copies rather than decodes again.
 static COVER_MEMO: Mutex<Option<(PathBuf, Square)>> = Mutex::new(None);
 
-/// A cover's square, or None for a track without one.
 type Square = Option<Arc<Vec<u8>>>;
 
-/// The playing track's cover as the mapping's square, from the 256 pixel
-/// thumbnail the library's own art cache keeps. Blocking: a cover's first
-/// sight reads the file. Never on the UI thread, and never the network: a
-/// remote row answers only from the store.
+/// Blocking, so never on the UI thread, and never the network: a remote row reads the store.
 fn cover_pixels(ask: &CoverAsk) -> Square {
     let track = ask.track.as_ref()?;
     let mut memo = COVER_MEMO.lock().unwrap_or_else(|e| e.into_inner());
@@ -2109,7 +1769,6 @@ fn cover_pixels(ask: &CoverAsk) -> Square {
     pixels
 }
 
-/// An image file's bytes scaled to fit the cover square, letterboxed.
 fn cover_square(bytes: &[u8]) -> Option<Vec<u8>> {
     let image = image::load_from_memory(bytes).ok()?.into_rgba8();
     let [_, _, width, height] = cover::fit(image.width(), image.height())?;
@@ -2124,16 +1783,12 @@ fn cover_square(bytes: &[u8]) -> Option<Vec<u8>> {
     cover::letterbox(image.as_raw(), width, height)
 }
 
-/// `{"pool": [{"id": 3, "name": "Bass", "kind": "band", "low": 30, "high":
-/// 120}, ...]}`, in pool order.
 fn pool_line(pool: &[Signal]) -> String {
     let named: Vec<serde_json::Value> = pool.iter().map(wire_signal).collect();
     format!("{}\n", serde_json::json!({ "pool": named }))
 }
 
-/// One pool entry. Past the name it carries a fixed word and whole numbers
-/// only: what kind of signal it is and the band it listens to, which a
-/// renamed signal no longer says. Its gate and smoothing stay rox's.
+/// A signal's gate and smoothing are rox's and never go on the wire.
 fn wire_signal(signal: &Signal) -> serde_json::Value {
     let mut entry = serde_json::json!({
         "id": signal.id,
@@ -2159,13 +1814,10 @@ fn wire_kind(source: &SignalSource) -> &'static str {
     }
 }
 
-/// Whole hertz. `band` keeps it inside the spectrum, so it's always finite.
 fn hz(value: f32) -> u32 {
     value.round() as u32
 }
 
-/// The user's name for a signal, or one worded from its source. English in
-/// any UI language, as every machine contract is.
 fn wire_name(signal: &Signal) -> String {
     if let Some(name) = signal.given_name() {
         return name.chars().take(NAME_MAX).collect();
@@ -2179,9 +1831,6 @@ fn wire_name(signal: &Signal) -> String {
     }
 }
 
-/// `{"signals": [...], "time": t, "playing": p}`: each pool signal's gated
-/// value in pool order, as routes read it, the playing position in seconds,
-/// and whether playback runs.
 fn signals_line(pool: &[Signal], hub: &SignalHub, time: f64, playing: bool) -> String {
     let values: Vec<f64> = pool
         .iter()
@@ -2195,8 +1844,6 @@ fn signals_line(pool: &[Signal], hub: &SignalHub, time: f64, playing: bool) -> S
     format!("{line}\n")
 }
 
-/// A finite number to `places` decimals, so a line reads 0.3 and not
-/// 0.30000001192092896.
 fn rounded(value: f64, places: i32) -> f64 {
     let scale = 10f64.powi(places);
     if value.is_finite() {
@@ -2206,16 +1853,12 @@ fn rounded(value: f64, places: i32) -> f64 {
     }
 }
 
-/// One pointer event on a target's surface, 0 to 1 across it from its
-/// top-left.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Pointer {
     Move([f32; 2]),
     Down([f32; 2], &'static str),
     Up([f32; 2], &'static str),
-    /// Where, and how far in lines.
     Scroll([f32; 2], [f32; 2]),
-    /// Off the surface. It carries no point, and it ends any press.
     Leave,
 }
 
@@ -2246,7 +1889,6 @@ impl Pointer {
         format!("{}\n", serde_json::json!({ "pointer": pointer }))
     }
 
-    /// Which goes first from a full queue: the lowest.
     fn keep(&self) -> u8 {
         match self {
             Pointer::Move(_) => 0,
@@ -2257,29 +1899,16 @@ impl Pointer {
     }
 }
 
-/// What the canvas has for a renderer and the pipe hasn't taken. Bounded
-/// whatever the renderer does: the newest pool line, the newest palette and
-/// cover, the newest signals line, and at most [`POINTER_QUEUE`] pointer
-/// events.
 #[derive(Default)]
 struct Outbox {
-    /// What this session was granted. The palette and the cover go only
-    /// where it says so.
     wants: Wants,
-    /// The pool's line as the canvas last gave it.
     pool: Option<String>,
-    /// This session hasn't been sent that line yet.
     pool_due: bool,
-    /// The palette's line as the canvas last gave it.
     palette: Option<String>,
     palette_due: bool,
-    /// The cover as the canvas last asked for it.
     cover: Option<CoverAsk>,
     cover_due: bool,
-    /// Lossy: a newer reading replaces one not yet sent.
     signals: Option<String>,
-    /// `signals` says playback stopped. It goes even when a pause comes
-    /// behind it, so a renderer that rests hears why.
     last_words: bool,
     pointer: VecDeque<Pointer>,
     last_move: Option<Instant>,
@@ -2307,7 +1936,6 @@ impl Outbox {
         }
     }
 
-    /// The cover to write next, once, for a session granted it.
     fn take_cover(&mut self) -> Option<CoverAsk> {
         if !(self.cover_due && self.wants.cover) {
             return None;
@@ -2318,7 +1946,6 @@ impl Outbox {
     }
 
     fn point(&mut self, pointer: Pointer) {
-        // A move behind a move still waiting folds into it.
         if let (Pointer::Move(at), Some(Pointer::Move(waiting))) =
             (pointer, self.pointer.back_mut())
         {
@@ -2335,8 +1962,6 @@ impl Outbox {
         self.pointer.push_back(pointer);
     }
 
-    /// A new session hasn't heard the pool, the palette or the cover, and
-    /// nothing queued was for it.
     fn restart(&mut self, wants: Wants) {
         self.wants = wants;
         self.pool_due = self.pool.is_some();
@@ -2348,8 +1973,6 @@ impl Outbox {
         self.last_move = None;
     }
 
-    /// Paused: what was waiting is stale by the time it goes on, but for a
-    /// signals line saying playback stopped.
     fn pause(&mut self) {
         if !self.last_words {
             self.signals = None;
@@ -2357,8 +1980,6 @@ impl Outbox {
         self.pointer.clear();
     }
 
-    /// The signals line saying playback stopped, to send ahead of a pause,
-    /// after the pool it reads if that hasn't gone yet.
     fn take_last_words(&mut self) -> Option<String> {
         if !self.last_words {
             return None;
@@ -2375,8 +1996,6 @@ impl Outbox {
         self.signals.take()
     }
 
-    /// The next line due at `now`. Otherwise when a move held back for
-    /// [`MOVE_GAP`] comes due, or None with nothing waiting.
     fn next(&mut self, now: Instant) -> Result<String, Option<Instant>> {
         if self.pool_due
             && let Some(pool) = &self.pool
@@ -2395,7 +2014,6 @@ impl Outbox {
 
         let mut held = None;
         if let Some(head) = self.pointer.front() {
-            // Only a lone move waits: anything behind it keeps the order.
             let due = self.last_move.map(|at| at + MOVE_GAP);
             let lone = self.pointer.len() == 1;
             match (head, due) {
@@ -2419,10 +2037,6 @@ impl Outbox {
     }
 }
 
-/// The session's stdout, line by line, until it closes or floods. Only the
-/// newest announce among the lines already waiting is passed on. While the
-/// session is paused nothing is read, so a renderer that keeps announcing
-/// fills its own pipe and blocks there.
 fn read(shared: Arc<Shared>, session: u64, stdout: Box<dyn Read + Send>, limits: Limits) {
     let mut reader = BufReader::with_capacity(4096, stdout);
     let mut line = Vec::with_capacity(ANNOUNCE_MAX);
@@ -2474,8 +2088,6 @@ fn read(shared: Arc<Shared>, session: u64, stdout: Box<dyn Read + Send>, limits:
             }
             state.pending = Some(announced);
 
-            // Until the canvas takes the last frame the supervisor has
-            // nothing to do with it, and the take wakes it.
             let copies = state.taken && !state.paused();
             drop(state);
             if copies {
@@ -2493,7 +2105,6 @@ fn read(shared: Arc<Shared>, session: u64, stdout: Box<dyn Read + Send>, limits:
     shared.wake.notify_all();
 }
 
-/// Lines per span, and how many spans in a row ran over.
 struct Rate {
     limits: Limits,
     since: Option<Instant>,
@@ -2511,7 +2122,6 @@ impl Rate {
         }
     }
 
-    /// Counts one line. True once the flood rule is broken.
     fn note(&mut self, now: Instant) -> bool {
         let span = self.limits.flood_span;
         let since = *self.since.get_or_insert(now);
@@ -2519,7 +2129,7 @@ impl Rate {
 
         if spans > 0 {
             let flooded = self.lines > self.limits.flood_lines;
-            // A span with no lines in it breaks the run.
+
             self.over = if flooded && spans == 1 {
                 self.over + 1
             } else {
@@ -2535,8 +2145,6 @@ impl Rate {
     }
 }
 
-/// One render target's session, as the canvas holds it. Dropping it stops
-/// the renderer, off the UI thread.
 pub(crate) struct Target {
     source: Source,
     executor: BackgroundExecutor,
@@ -2544,9 +2152,6 @@ pub(crate) struct Target {
 }
 
 impl Target {
-    /// Starts supervising renderer `id`, drawing at `want` inside `ceiling`
-    /// with the target's `stored` settings, for `host`. Nothing blocks here:
-    /// the gate and the spawn run on the supervisor.
     pub(crate) fn new<V: 'static>(
         id: &str,
         ceiling: [u32; 2],
@@ -2557,8 +2162,7 @@ impl Target {
     ) -> Target {
         let [width, height] = within_limits(ceiling);
 
-        // `Spec::new` clamps to the same range, so this only fails on a
-        // platform that can't address the largest frame.
+        // `Spec::new` clamps to the same range: this fails only where the largest frame can't fit.
         let spec = match Spec::new(width, height) {
             Ok(spec) => spec,
             Err(e) => {
@@ -2599,15 +2203,10 @@ impl Target {
         }
     }
 
-    /// The newest frame, if the renderer has drawn one. Call it only for a
-    /// target that is drawn this frame.
     pub(crate) fn take(&self) -> Option<Picture> {
         self.source.take()
     }
 
-    /// The supervisor waits for the canvas to make the GPU texture.
-    /// Whether the session draws each new size into the GPU texture the
-    /// canvas samples, over the frame on show.
     pub(crate) fn texture_resizes(&self) -> bool {
         self.source.shared.lock().texture_resizes
     }
@@ -2616,8 +2215,6 @@ impl Target {
         self.source.shared.asked().is_some()
     }
 
-    /// The target stopped and let its texture go, and the view hasn't freed
-    /// its own yet.
     pub(crate) fn texture_released(&self) -> bool {
         self.source.shared.lock().released
     }
@@ -2626,12 +2223,10 @@ impl Target {
         self.source.shared.clone()
     }
 
-    /// The canvas skipped the item, so its renderer can pause.
     pub(crate) fn hold(&self) {
         self.source.hold();
     }
 
-    /// Paused for the music while `on`, with its last frame still showing.
     pub(crate) fn rest(&self, on: bool) {
         self.source.rest(on);
     }
@@ -2640,12 +2235,10 @@ impl Target {
         self.source.feed(feed);
     }
 
-    /// The size the target would like drawn now, in device pixels.
     pub(crate) fn resize(&self, want: [u32; 2]) {
         self.source.resize(want);
     }
 
-    /// The target's settings for the renderer, as it stores them.
     pub(crate) fn configure(&self, stored: &serde_json::Value) {
         self.source.configure(stored);
     }
@@ -2673,8 +2266,6 @@ impl Target {
 
 impl Drop for Target {
     fn drop(&mut self) {
-        // The stop waits out the renderer's grace, so it's joined on the
-        // background executor and never here.
         if let Some(thread) = self.source.stop() {
             self.executor
                 .spawn(async move {
@@ -2685,8 +2276,6 @@ impl Drop for Target {
     }
 }
 
-/// The renderers' switches moved: every target resting on a refusal tries
-/// again, and the gate decides. The plugins' apply calls it.
 pub(crate) fn renderers_moved(_cx: &mut App) {
     let live: Vec<Arc<Shared>> = LIVE
         .lock()
@@ -2699,21 +2288,14 @@ pub(crate) fn renderers_moved(_cx: &mut App) {
     }
 }
 
-/// How ready a listed renderer is to run, as a picker marks it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Readiness {
-    /// Installed, approved and switched on: it starts when shown.
     Ready,
-    /// Switched off, or new or changed since its approval: its enable card
-    /// switches it on.
     Off,
-    /// It doesn't load: only the Renderers page says why.
     Broken,
 }
 
 impl Readiness {
-    /// Through the gate, without starting anything. One stopped after its
-    /// exits, or that failed to start, is switched on: Start Again is its fix.
     pub(crate) fn of(id: &str) -> Readiness {
         match renderers::refusal(id) {
             Some(Refused::Off | Refused::NotApproved | Refused::Tier) => Readiness::Off,
@@ -2724,9 +2306,6 @@ impl Readiness {
     }
 }
 
-/// Every installed renderer as the pickers list it: its owner, its label,
-/// and how ready it is. One that isn't ready stays pickable, and picking it
-/// offers its enable card.
 pub(crate) fn renderer_choices(renderers: &[renderers::Renderer]) -> Vec<Choice> {
     renderers
         .iter()
@@ -2738,7 +2317,6 @@ pub(crate) fn renderer_choices(renderers: &[renderers::Renderer]) -> Vec<Choice>
         .collect()
 }
 
-/// One installed renderer in a picker.
 #[derive(Clone, Debug)]
 pub(crate) struct Choice {
     pub(crate) owner: String,
@@ -2747,8 +2325,6 @@ pub(crate) struct Choice {
 }
 
 impl Choice {
-    /// Its label with a quiet mark when it isn't ready, worded now, so a
-    /// list held across a language switch words it in the new language.
     pub(crate) fn shown(&self) -> SharedString {
         let label = self.label.as_str();
         match self.ready {
@@ -2759,8 +2335,6 @@ impl Choice {
     }
 }
 
-/// A renderer's name in a list: its manifest's label, or its name when the
-/// label is blank.
 pub(crate) fn renderer_label(renderer: &renderers::Renderer) -> String {
     match renderer.label.trim().is_empty() {
         true => renderer.name.clone(),
@@ -2768,16 +2342,10 @@ pub(crate) fn renderer_label(renderer: &renderers::Renderer) -> String {
     }
 }
 
-/// A status line's words for renderer `id`, everywhere a target's status
-/// shows: the prompt in its box, the canvas inspector, the Renderer panel
-/// and the backdrop row. A renderer never switched on here is told apart
-/// from one that changed on disk since its yes.
 pub(crate) fn status_words(id: Option<&str>, status: &Status) -> SharedString {
     let never = matches!(status, Status::Stopped(Some(Refused::NotApproved)))
         && id.is_some_and(renderers::never_approved);
 
-    // A missing renderer is named from the catalog, which says whether it
-    // lists one by this id.
     if let (Status::Stopped(Some(Refused::Missing)), Some(id)) = (status, id) {
         let need = crate::needs::missing(id);
         return rox_i18n::t!("canvas-target-needs", need = need.words.to_string());
@@ -2794,7 +2362,6 @@ pub(crate) fn status_words(id: Option<&str>, status: &Status) -> SharedString {
     with_words(reason, &said)
 }
 
-/// The reason, then what the renderer last wrote to stderr behind it.
 fn with_words(reason: SharedString, said: &[String]) -> SharedString {
     match said.is_empty() {
         true => reason,
@@ -2846,21 +2413,14 @@ fn worded(status: &Status, never: bool) -> SharedString {
     }
 }
 
-/// What a stopped target's status line offers to do about it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Fix {
-    /// Off, or new or changed since approval: the enable card, raised here.
     SwitchOn,
-    /// Missing or broken: only the Renderers page can say why.
     Settings,
-    /// Stopped after its exits, or by rox: the gate would let it run.
     StartAgain,
-    /// Not installed, and the catalog lists it or hasn't been read: the
-    /// Catalog, opened on it. Its install runs from there.
     Catalog,
 }
 
-/// `id` is the renderer the target names.
 pub(crate) fn status_fix(id: Option<&str>, status: &Status) -> Option<Fix> {
     match status {
         Status::Stopped(Some(Refused::Off | Refused::NotApproved | Refused::Tier)) => {
@@ -2878,7 +2438,6 @@ pub(crate) fn status_fix(id: Option<&str>, status: &Status) -> Option<Fix> {
     }
 }
 
-/// A fix's label, icon and element key.
 fn fix_words(fix: Fix) -> (SharedString, &'static str, &'static str) {
     match fix {
         Fix::SwitchOn => (
@@ -2904,8 +2463,7 @@ fn fix_words(fix: Fix) -> (SharedString, &'static str, &'static str) {
     }
 }
 
-/// The status line's button for `fix`. Switch On only raises the card: the
-/// card's own Switch On is what approves.
+/// Switch On only raises the card: the card's own Switch On is what approves.
 pub(crate) fn fix_button<P: 'static>(
     fix: Fix,
     press: impl Fn(&mut P, Fix, &mut Window, &mut Context<P>) + 'static,
@@ -2923,32 +2481,24 @@ pub(crate) fn fix_button<P: 'static>(
     .into_any_element()
 }
 
-/// What an empty target offers: a renderer to pick, or the fix for what
-/// stopped the one it has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Ask {
     Pick,
     Fix(Fix),
 }
 
-/// The line a target with no picture shows in its place, and what it
-/// offers. The Renderer panel and a canvas target outside design mode say
-/// the same thing.
 #[derive(Clone, Debug)]
 pub(crate) struct Prompt {
     pub(crate) words: SharedString,
     pub(crate) ask: Option<Ask>,
 }
 
-/// None while it's starting, running or paused: its picture is on the way,
-/// or the last one holds. `id` is the renderer the target names.
 pub(crate) fn prompt_for(
     id: Option<&str>,
     status: Option<&Status>,
     installed: bool,
 ) -> Option<Prompt> {
     match status {
-        // A target that names a renderer nothing has installed says which.
         None if !installed && id.is_some() => {
             let missing = Status::Stopped(Some(Refused::Missing));
             Some(Prompt {
@@ -2973,7 +2523,6 @@ pub(crate) fn prompt_for(
 }
 
 impl Ask {
-    /// What the prompt's press does, worded as its button.
     fn words(self) -> (SharedString, &'static str, &'static str) {
         match self {
             Ask::Pick => (
@@ -2986,8 +2535,6 @@ impl Ask {
     }
 }
 
-/// The prompt's button for `ask`. Pick a Renderer opens the list, and every
-/// fix is [`fix_button`]'s: Switch On only raises the card.
 pub(crate) fn ask_button<P: 'static>(
     ask: Ask,
     press: impl Fn(&mut P, Ask, &mut Window, &mut Context<P>) + 'static,
@@ -3005,17 +2552,10 @@ pub(crate) fn ask_button<P: 'static>(
     .into_any_element()
 }
 
-/// Under this height the prompt drops its icon, so the line and the press
-/// still fit.
 const PROMPT_ICON_MIN: f32 = 140.;
 
-/// The prompt card's widest, so a line in a wide box stays a short one.
 const PROMPT_MAX_W: f32 = 320.;
 
-/// An empty target's prompt outside design mode, centred in the box its
-/// picture would fill. A tilted target gets the box around its projected
-/// corners: text can't be drawn in perspective. The whole card is the
-/// press, so a box too narrow for the button's words still takes one.
 fn prompt_box(
     corners: &[[f32; 2]; 4],
     prompt: Prompt,
@@ -3024,16 +2564,12 @@ fn prompt_box(
     let (origin, extent) = bbox(corners);
     let action = prompt.ask.map(Ask::words);
 
-    // A card under the line, so it reads on glass as well as on a flat
-    // stage. The menu surface ignores the look's surface opacity.
     let card = div()
         .id("canvas-target-prompt")
         .flex()
         .flex_col()
         .items_center()
         .gap(tokens::SPACE_XS)
-        // A set width, so a long line wraps before the card's height is
-        // worked out rather than after.
         .w(px((extent[0] - 16.).clamp(0., PROMPT_MAX_W)))
         .px(tokens::SPACE_MD)
         .py(tokens::SPACE_SM)
@@ -3102,18 +2638,14 @@ fn prompt_box(
         .into_any_element()
 }
 
-/// The renderer an owner names, if it names one.
 pub(crate) fn renderer_id(owner: &str) -> Option<&str> {
     owner.strip_prefix(OWNER_PREFIX).filter(|id| !id.is_empty())
 }
 
-/// The owner a target saves for renderer `id`.
 pub(crate) fn owner_of(id: &str) -> String {
     format!("{OWNER_PREFIX}{id}")
 }
 
-/// Every renderer a render target anywhere in `value` names, by id: an item,
-/// an object's item, a Renderer panel or a whole layout dump.
 pub(crate) fn named_renderers(value: &serde_json::Value, out: &mut BTreeSet<String>) {
     match value {
         serde_json::Value::Object(map) => {
@@ -3127,8 +2659,6 @@ pub(crate) fn named_renderers(value: &serde_json::Value, out: &mut BTreeSet<Stri
                 out.insert(id.to_string());
             }
 
-            // A Renderer panel names its renderer the way a plugin's panel
-            // names its plugin, in the owner its config holds.
             let panel = map.get("panel_name").and_then(serde_json::Value::as_str)
                 == Some(crate::panels::renderer::PANEL_NAME);
             if panel
@@ -3152,37 +2682,24 @@ pub(crate) fn named_renderers(value: &serde_json::Value, out: &mut BTreeSet<Stri
     }
 }
 
-/// What a session is for: a renderer, sized one way. A new key is a new
-/// session. A following target's box can move under one key: a renderer
-/// that resizes hears the new size, and one that doesn't keeps its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Key {
     pub(crate) owner: String,
     pub(crate) size: Sizing,
 }
 
-/// How a target's pixels are chosen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Sizing {
-    /// Exactly these, whatever the box.
     Fixed([u32; 2]),
-    /// The box's device pixels at rest, times this percent.
     Follow(u32),
 }
 
-/// The render scales a following target offers, in percent.
 pub(crate) const SCALES: [u32; 5] = [50, 75, 100, 150, 200];
 
-/// The step a following size is rounded to, so a box dragged a pixel at a
-/// time tells the renderer one size every 16.
 const SIZE_STEP: u32 = 16;
 
-/// How long a following box's size has to hold before the renderer hears
-/// it: past a drag's pauses, short of feeling slow.
 const SETTLE: Duration = Duration::from_millis(250);
 
-/// The largest any display shows, in device pixels: the ceiling where
-/// there's none to ask.
 const NO_DISPLAY: [f32; 2] = [1920., 1080.];
 
 fn key_of(content: &Content) -> Option<Key> {
@@ -3205,7 +2722,6 @@ fn key_of(content: &Content) -> Option<Key> {
     }
 }
 
-/// A size held to what a renderer can draw.
 fn within_limits([width, height]: [u32; 2]) -> [u32; 2] {
     [
         width.clamp(*renderers::WIDTHS.start(), *renderers::WIDTHS.end()),
@@ -3213,11 +2729,6 @@ fn within_limits([width, height]: [u32; 2]) -> [u32; 2] {
     ]
 }
 
-/// The most a following target can draw at with this scale: the largest
-/// display's pixels on each side, times the scale, held to what a renderer
-/// can draw. A renderer that resizes gets its mapping and its texture at
-/// this size for the session's life, and a box that outgrows it is scaled
-/// up rather than restarted.
 pub(crate) fn ceiling(cx: &App, device: f32, percent: u32) -> [u32; 2] {
     let largest = cx
         .displays()
@@ -3234,9 +2745,6 @@ pub(crate) fn ceiling(cx: &App, device: f32, percent: u32) -> [u32; 2] {
     within_limits(largest.map(|side| (side * scale).ceil().max(0.) as u32))
 }
 
-/// The size a following target draws at for a box of `room` device pixels:
-/// the room times the scale, held to the ceiling with its shape kept, and
-/// rounded to [`SIZE_STEP`].
 fn follow_size(room: [f32; 2], percent: u32, ceiling: [u32; 2]) -> [u32; 2] {
     let scale = percent as f32 / 100.;
     let wanted = room.map(|side| (side * scale).max(1.));
@@ -3252,21 +2760,14 @@ fn follow_size(room: [f32; 2], percent: u32, ceiling: [u32; 2]) -> [u32; 2] {
     within_limits([step(wanted[0], ceiling[0]), step(wanted[1], ceiling[1])])
 }
 
-/// Where a picture of one shape goes in a box of another: the part of the
-/// box it covers, as fractions of it, and the part of the picture that
-/// shows, 0 to 1 across and down.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Fitted {
-    /// Left, top, width, height, as fractions of the box.
     pub(crate) rect: [f32; 4],
     pub(crate) crop: gpui::Bounds<f32>,
 }
 
 const WHOLE_BOX: [f32; 4] = [0., 0., 1., 1.];
 
-/// `picture` in a box of `room`, by `fit`: contain keeps the whole picture
-/// with bands, cover fills the box and crops the middle, stretch fills it
-/// and squeezes.
 pub(crate) fn fit_box(fit: ImageFit, picture: [u32; 2], room: [f32; 2]) -> Fitted {
     let whole = Fitted {
         rect: WHOLE_BOX,
@@ -3317,8 +2818,6 @@ pub(crate) fn fit_box(fit: ImageFit, picture: [u32; 2], room: [f32; 2]) -> Fitte
 }
 
 impl Fitted {
-    /// Where a point 0 to 1 across the box falls on the picture, or None
-    /// over the bands around a contained one.
     pub(crate) fn surface(&self, at: [f32; 2]) -> Option<[f32; 2]> {
         let [left, top, width, height] = self.rect;
         if width <= 0. || height <= 0. {
@@ -3337,8 +2836,6 @@ impl Fitted {
         ])
     }
 
-    /// The part of `face` the picture covers, through the face's own
-    /// perspective, so a contained picture on a tilted item tilts with it.
     fn on(&self, face: Projected) -> Projected {
         if self.rect == WHOLE_BOX {
             return face;
@@ -3363,65 +2860,34 @@ impl Fitted {
     }
 }
 
-/// Where a target draws this frame, and what decides its size.
 pub(crate) struct Place<'a> {
-    /// The box on screen, panel-relative.
     pub(crate) face: Projected,
-    /// The box's size at rest in device pixels: what a following target
-    /// draws at before its scale, and the shape the picture is fitted to.
     pub(crate) room: [f32; 2],
     pub(crate) fit: ImageFit,
-    /// A button is held, so a drag may still be moving the box.
     pub(crate) pressed: bool,
-    /// The most a following session starting now can draw at.
     pub(crate) ceiling: [u32; 2],
-    /// The target's settings for its renderer, as it stores them.
     pub(crate) settings: &'a serde_json::Value,
-    /// The picture fills the element it's painted in, fitted to that
-    /// element's bounds at paint: a host whose own box comes a frame late,
-    /// as a panel's does, still paints at its size that frame.
     pub(crate) fill: bool,
 }
 
-/// How long a copy of the last frame stands in for a renderer that hasn't
-/// drawn the size it was told. One that ignores a size line gets its frames
-/// shown again after this.
 const HOLD_MAX: Duration = Duration::from_secs(1);
 
-/// How soon a paint comes back to see whether the copy has landed, or the
-/// displays have been named.
 const TICK: Duration = Duration::from_millis(8);
 
-/// A copy of the frame on show, painted in its place while a renderer that
-/// draws into the GPU texture moves to a new size. The texture is one
-/// image, sampled whenever the window paints, so the renderer's first frame
-/// at the new size lands under whatever rectangle the window samples until
-/// that frame's announce is read. The copy is made first, the size line
-/// goes once the GPU has run it, and the copy shows until a frame at the
-/// new size has been announced.
+/// Sampled every paint, so a new size's first frame lands under the old rect until announced.
 struct Holding {
-    /// The frame on show's size, and the copy's.
     size: [u32; 2],
     since: Instant,
-    /// The size line went.
     told: bool,
 }
 
-/// What a paint does about the size it wants.
 #[derive(Debug, PartialEq, Eq)]
 enum Step {
-    /// Hand the session the size now.
     Tell,
-    /// The copy hasn't landed: paint again soon and tell nothing yet.
     Wait,
-    /// The size went, and the copy stands in until a frame at it comes.
     Hold,
 }
 
-/// A renderer drawing into the GPU texture hears a new size only once a copy
-/// of the frame on show has landed, and that copy shows until a frame at the
-/// new size comes or [`HOLD_MAX`] passes. Everything else hears it at once.
-/// `sent` is the size last handed over, `kept` where the copy stands.
 fn hold_step(
     holding: &mut Option<Holding>,
     (sent, want): (Option<[u32; 2]>, [u32; 2]),
@@ -3447,8 +2913,6 @@ fn hold_step(
     };
 
     if held.told {
-        // Copied frames are whole by the counter, and no picture has nothing
-        // to cover.
         let arrived = match picture {
             Some(Picture::External { width, height, .. }) => Some([*width, *height]) == sent,
             Some(Picture::Frame(_)) | None => true,
@@ -3469,38 +2933,23 @@ fn hold_step(
             Step::Tell
         }
 
-        // The copy is made and run on paints, which a renderer's frames bring
-        // anyway. This one comes while it pauses too.
         Kept::Waiting | Kept::Copying => Step::Wait,
     }
 }
 
-/// One render target's session and the view that paints it: a canvas item's,
-/// or a Renderer panel's whole body. Both hosts draw through
-/// [`Shown::paint`], so a target behaves the same in either.
 pub(crate) struct Shown {
     key: Key,
-    /// Where the picture is shown, which every session's `hello` names.
     host: HostKind,
-    /// None for an owner that names no renderer.
     target: Option<Target>,
     view: Option<Entity<TextureView>>,
-    /// The size the session was last told, and a new one with when it was
-    /// first seen, until it holds.
     told: Option<[u32; 2]>,
     settling: Option<([u32; 2], Instant)>,
     _settle: Option<Task<()>>,
-    /// The ceiling the session was made with.
     ceiling: Option<[u32; 2]>,
-    /// The size last handed to the session, and the copy that stands in
-    /// while a size reaches a renderer drawing into the GPU texture.
     sent: Option<[u32; 2]>,
     holding: Option<Holding>,
-    /// A paint asked for soon: the copy landing, or the displays.
     _tick: Option<Task<()>>,
-    /// Where the last picture went in the box, for the pointer.
     fitted: Fitted,
-    /// The pointer was over the picture.
     over: bool,
 }
 
@@ -3534,10 +2983,6 @@ impl Shown {
         self.target.as_ref()
     }
 
-    /// The size to draw at now. A fixed one is its own. A following one
-    /// starts at the box's, and moves to a new box size only once that has
-    /// held for [`SETTLE`] with no button down, so a drag tells the
-    /// renderer once.
     fn want<V: 'static>(&mut self, place: &Place, cx: &mut Context<V>) -> [u32; 2] {
         let percent = match self.key.size {
             Sizing::Fixed(size) => return within_limits(size),
@@ -3571,7 +3016,6 @@ impl Shown {
             return want;
         }
 
-        // Look again once it may have held, or the drag has ended.
         let wait = SETTLE.saturating_sub(held) + Duration::from_millis(20);
         self._settle = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
@@ -3580,11 +3024,6 @@ impl Shown {
         told
     }
 
-    /// This frame's picture in `place`, and whether there was one. The
-    /// session starts the first time it's drawn. `rest` pauses it for the
-    /// music, with its last frame still on show. The view paints while a
-    /// texture is to be made or freed, since only its paint has the window
-    /// in hand.
     pub(crate) fn paint<V: 'static>(
         &mut self,
         place: Place,
@@ -3597,9 +3036,7 @@ impl Shown {
         if self.target.is_none()
             && let Some(id) = renderer_id(&self.key.owner)
         {
-            // The first paint after launch can come before the platform has
-            // named its displays, and a following session made then would
-            // keep the fallback ceiling for its whole life.
+            // Displays can be unnamed on the first paint, which strands a session on the fallback.
             if matches!(self.key.size, Sizing::Follow(_)) && cx.displays().is_empty() {
                 self.tick(cx);
                 return (None, false);
@@ -3623,9 +3060,6 @@ impl Shown {
             target.configure(place.settings);
         }
 
-        // Before the take, so a target resting for the music keeps its last
-        // frame on show and its renderer paused. One going to rest hears
-        // that playback stopped first.
         if let Some(target) = &self.target {
             if rest && let Some(feed) = feed {
                 target.feed(feed);
@@ -3646,9 +3080,6 @@ impl Shown {
             return (None, false);
         };
 
-        // Fitted to the shape of what shows: the copy while one stands in,
-        // or the picture's own, which for a renderer catching up with a new
-        // size is still the old one.
         let held = self.holding.as_ref().map(|holding| holding.size);
         let shape = held.or(picture.as_ref().map(Picture::size)).unwrap_or(want);
         self.fitted = fit_box(place.fit, shape, place.room);
@@ -3690,7 +3121,6 @@ impl Shown {
         (Some(view.into_any_element()), showing)
     }
 
-    /// Hands the session the size to draw at, through [`hold_step`].
     fn size_to<V: 'static>(
         &mut self,
         want: [u32; 2],
@@ -3722,7 +3152,6 @@ impl Shown {
         }
     }
 
-    /// Paints the host again shortly, whether or not anything else does.
     fn tick<V: 'static>(&mut self, cx: &mut Context<V>) {
         self._tick = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(TICK).await;
@@ -3730,10 +3159,6 @@ impl Shown {
         }));
     }
 
-    /// A pointer event at a point 0 to 1 across the box, mapped onto the
-    /// picture through its fit. One over the bands around a contained
-    /// picture is off the surface: the renderer hears one leave, then
-    /// nothing until the pointer is back on it.
     pub(crate) fn aim(&mut self, pointer: Pointer) -> Option<Pointer> {
         let on = |at: [f32; 2]| self.fitted.surface(at);
 
@@ -3758,22 +3183,18 @@ impl Shown {
         }
     }
 
-    /// Not drawn this frame: its renderer can pause.
     pub(crate) fn hold(&self) {
         if let Some(target) = &self.target {
             target.hold();
         }
     }
 
-    /// Frees what its view holds in `window`, which is in hand here.
     pub(crate) fn release(&self, window: &mut Window, cx: &mut App) {
         if let Some(view) = &self.view {
             view.update(cx, |view, cx| view.release(window, cx));
         }
     }
 
-    /// The host moves to another window and keeps the session; see
-    /// [`Targets::carry`].
     pub(crate) fn carry(&self, window: &mut Window, cx: &mut App) {
         if let Some(view) = &self.view {
             view.update(cx, |view, cx| view.leave(window, cx));
@@ -3781,26 +3202,15 @@ impl Shown {
     }
 }
 
-/// This frame's reading for the targets a host draws, and the cover they
-/// follow. A canvas holds one for all its targets, a Renderer panel one of
-/// its own.
 #[derive(Default)]
 pub(crate) struct Reading {
-    /// This frame's reading, for every target drawn in it.
     feed: Option<Feed>,
-    /// Playback stopped and the signals are still falling to rest.
     tail: bool,
-    /// The playing track's cover as last asked for.
     cover: CoverAsk,
-    /// Playback runs, as this frame's reading saw it. A target set to rest
-    /// with the music pauses while it doesn't.
     playing: bool,
 }
 
 impl Reading {
-    /// Reads the hub for this frame's targets. Once playback stops the
-    /// signals go on only until they come to rest, so a paused host reads
-    /// the hub no more. Call it only on a frame the host draws anyway.
     pub(crate) fn read(
         &mut self,
         hub: &SignalHub,
@@ -3837,8 +3247,6 @@ impl Reading {
         self.playing
     }
 
-    /// The playing track moved. Answers whether it's news, so the host tells
-    /// every target that runs now, without a frame drawn for it.
     pub(crate) fn follow_cover(&mut self, ask: &CoverAsk) -> bool {
         if self.cover.same(ask) {
             return false;
@@ -3849,31 +3257,21 @@ impl Reading {
     }
 }
 
-/// One canvas's render targets, by item id.
 #[derive(Default)]
 pub(crate) struct Targets {
     shown: HashMap<String, Shown>,
     reading: Reading,
-    /// Whether any renderer is installed, as of a plugin generation: the
-    /// list is read off disk, and an empty target's prompt asks every frame.
     installed: Option<(u64, bool)>,
-    /// The window the canvas left and the renderers its targets ran, until
-    /// it's drawn again.
     left: Option<(gpui::WindowId, Vec<String>)>,
-    /// The window's device pixels per layout pixel, as of this frame.
     device: f32,
 }
 
-/// Whether any item in the canvas, a group's child included, is a render
-/// target.
 pub(crate) fn holds_targets(canvas: &CanvasState) -> bool {
     let mut found = false;
     canvas.walk(&mut |item, _| found |= matches!(item.content, Content::Target { .. }));
     found
 }
 
-/// Whether any render target in the canvas rests while the music doesn't
-/// play.
 pub(crate) fn holds_resting(canvas: &CanvasState) -> bool {
     let mut found = false;
     canvas
@@ -3882,12 +3280,10 @@ pub(crate) fn holds_resting(canvas: &CanvasState) -> bool {
 }
 
 impl Targets {
-    /// The window this frame draws in, for the targets' device pixels.
     pub(crate) fn window(&mut self, window: &Window) {
         self.device = window.scale_factor();
     }
 
-    /// Reads the hub for this frame's targets: see [`Reading::read`].
     pub(crate) fn read(
         &mut self,
         hub: &SignalHub,
@@ -3898,8 +3294,6 @@ impl Targets {
         self.reading.read(hub, running, time, palette);
     }
 
-    /// The playing track moved. Every target that runs hears it now,
-    /// without a frame drawn for it, and one paused hears it on its next.
     pub(crate) fn follow_cover(&mut self, ask: CoverAsk) {
         if !self.reading.follow_cover(&ask) {
             return;
@@ -3914,9 +3308,6 @@ impl Targets {
         }
     }
 
-    /// A pointer event for target `id`, at a point 0 to 1 across its box.
-    /// The canvas sends one only off design mode, over the front item,
-    /// inside its quad.
     pub(crate) fn point(&mut self, id: &str, pointer: Pointer) {
         let Some(shown) = self.shown.get_mut(id) else {
             return;
@@ -3929,8 +3320,6 @@ impl Targets {
         }
     }
 
-    /// Whether any renderer is installed, read again only when the plugins
-    /// move.
     fn any_installed(&mut self) -> bool {
         let generation = rox_services::plugins::generation();
         match self.installed {
@@ -3943,16 +3332,6 @@ impl Targets {
         }
     }
 
-    /// The item's elements this frame: its newest frame on `face`, or while
-    /// it has none, in design mode its box with the renderer's name, and
-    /// outside it the prompt that says why, unless the item turns that off.
-    /// None for a face off the stage, which counts as not drawn. While its
-    /// supervisor waits for a GPU texture the view paints too, since only
-    /// its paint can make one.
-    ///
-    /// `rest` is the item's size at rest in layout pixels, which a following
-    /// target draws at in device pixels. `press` answers the prompt's button
-    /// for the item with this id.
     pub(crate) fn element<V: 'static>(
         &mut self,
         item: &CanvasItem,
@@ -4027,8 +3406,6 @@ impl Targets {
             return elements;
         }
 
-        // As the inspector reads it: a picked renderer with no session yet
-        // is paused until it's drawn.
         let status = picked.then(|| shown.target.as_ref().map_or(Status::Paused, Target::status));
         if let Some(prompt) = prompt_for(renderer_id(&key.owner), status.as_ref(), installed) {
             let id = item.id.clone();
@@ -4042,9 +3419,6 @@ impl Targets {
         elements
     }
 
-    /// The status line for a target item. None when its owner names no
-    /// renderer. One the canvas hasn't drawn yet has no session, and reads as
-    /// paused until it's drawn.
     pub(crate) fn status(&self, item: &CanvasItem) -> Option<Status> {
         let key = key_of(&item.content)?;
         renderer_id(&key.owner)?;
@@ -4057,8 +3431,6 @@ impl Targets {
         Some(target.map_or(Status::Paused, Target::status))
     }
 
-    /// The size target `id`'s session was last told to draw at while it
-    /// follows its box. None for a fixed size or one not drawn yet.
     pub(crate) fn drawn(&self, id: &str) -> Option<[u32; 2]> {
         self.shown.get(id)?.told
     }
@@ -4069,15 +3441,12 @@ impl Targets {
         }
     }
 
-    /// The canvas skipped the item this frame.
     pub(crate) fn hold(&self, id: &str) {
         if let Some(shown) = self.shown.get(id) {
             shown.hold();
         }
     }
 
-    /// Stops the targets whose items are gone, or whose renderer or size
-    /// moved: a new size is a new session.
     pub(crate) fn keep(&mut self, canvas: &CanvasState, window: &mut Window, cx: &mut App) {
         self.shown.retain(|id, shown| {
             let kept = canvas
@@ -4092,15 +3461,12 @@ impl Targets {
         });
     }
 
-    /// The canvas moves to another window with its targets, and each keeps
-    /// its session. Their textures belong to this window and go here.
     pub(crate) fn carry(&mut self, window: &mut Window, cx: &mut App) {
         for shown in self.shown.values() {
             shown.carry(window, cx);
         }
     }
 
-    /// Every target stops: the canvas left its window.
     pub(crate) fn clear(&mut self, window: &mut Window, cx: &mut App) {
         let ran = self
             .shown
@@ -4116,11 +3482,6 @@ impl Targets {
         self.shown.clear();
     }
 
-    /// The canvas draws in `window`. One cleared out of another window and
-    /// drawn here starts its targets again, and the log says so in the words
-    /// a moved supervisor uses. A Pop Out doesn't clear them, so it never
-    /// lands here. A tab moved within its window restarts them, and says
-    /// nothing.
     pub(crate) fn arrive(&mut self, window: &Window) {
         let Some((from, ran)) = self.left.take() else {
             return;
@@ -4135,8 +3496,6 @@ impl Targets {
     }
 }
 
-/// Whether `ROX_TRACE_TARGETS` asks a debug build to log every paint of a
-/// render target, for catching a single bad frame in a log.
 #[cfg(debug_assertions)]
 pub(crate) fn tracing() -> bool {
     static ON: std::sync::LazyLock<bool> =
@@ -4144,8 +3503,6 @@ pub(crate) fn tracing() -> bool {
     *ON
 }
 
-/// One paint of a target: what it was told, what the picture names, the
-/// texels it samples, the box it fills, and a few of a copied frame's pixels.
 #[cfg(debug_assertions)]
 fn trace_paint(
     owner: &str,
@@ -4222,8 +3579,6 @@ fn trace_paint(
     );
 }
 
-/// Design mode's mark for a target with no picture: its box, and the
-/// renderer's name as the package gives it.
 fn empty_box(corners: &[[f32; 2]; 4], name: String) -> AnyElement {
     let (origin, extent) = bbox(corners);
 
@@ -4258,13 +3613,10 @@ mod tests {
 
     const SIZE: (u32, u32) = (16, 16);
 
-    /// What the test holds of one fake session.
     struct Fake {
         writer: Writer,
         stdout: Arc<Mutex<Option<PipeWriter>>>,
-        /// Lines rox wrote to the renderer's stdin.
         stdin: mpsc::Receiver<String>,
-        /// It was lent the GPU texture.
         textured: bool,
     }
 
@@ -4275,7 +3627,6 @@ mod tests {
             }
         }
 
-        /// The renderer exits: its stdout closes.
         fn exit(&self) {
             self.stdout.lock().unwrap().take();
         }
@@ -4288,7 +3639,6 @@ mod tests {
     struct FakeRun {
         stdin: Option<PipeWriter>,
         stdout: Arc<Mutex<Option<PipeWriter>>>,
-        /// A renderer that never reads: its pipe is always full.
         stuck: Arc<AtomicBool>,
     }
 
@@ -4318,30 +3668,21 @@ mod tests {
         }
     }
 
-    /// Each start's size to draw at and stored settings.
     type Starts = Arc<Mutex<Vec<([u32; 2], serde_json::Value)>>>;
 
     #[derive(Clone)]
     struct FakeHost {
-        /// What each session is granted past the pool and the pointer.
         wants: Wants,
         sessions: mpsc::Sender<Fake>,
         exits: Arc<AtomicUsize>,
         due: Arc<Mutex<Option<Duration>>>,
-        /// What the gate says, None to let it start.
         refuse: Arc<Mutex<Option<Refused>>>,
-        /// The cover mapping the next session is lent.
         cover: Arc<Mutex<Option<Cover>>>,
         forgiven: Arc<AtomicUsize>,
         stuck: Arc<AtomicBool>,
-        /// Its manifest says `gpu`.
         gpu: bool,
-        /// Its manifest says `resizes`.
         resizes: bool,
-        /// Its manifest declares these settings.
         settings: Vec<RendererSetting>,
-        /// What each start was handed: the size to draw at and the stored
-        /// settings.
         starts: Starts,
     }
 
@@ -4366,7 +3707,6 @@ mod tests {
             }
             self.starts.lock().unwrap().push((draw, stored.clone()));
 
-            // Lent only where the manifest asks, as `renderers::start` does.
             let textured = texture.is_some() && self.gpu;
 
             // SAFETY: the only writer for this mapping.
@@ -4389,8 +3729,7 @@ mod tests {
                 stdout,
                 stuck: self.stuck.clone(),
             };
-            // As `renderers::start` does: one that doesn't resize draws at
-            // the mapping's size, and its settings are held to the manifest.
+
             let frames = [mapping.spec().width(), mapping.spec().height()];
             let settings = (!self.settings.is_empty()).then(|| Settled {
                 declared: self.settings.clone(),
@@ -4445,9 +3784,7 @@ mod tests {
         source: Source,
         host: FakeHost,
         sessions: mpsc::Receiver<Fake>,
-        /// The renderer's view of the cover mapping, when it's granted one.
         cover: Option<CoverReader>,
-        /// Wakes the supervisor gave the canvas.
         wakes: Arc<AtomicUsize>,
     }
 
@@ -4460,7 +3797,6 @@ mod tests {
             Rig::granted(limits, refused, Wants::default())
         }
 
-        /// A renderer whose manifest says `gpu`.
         fn gpu(limits: Limits) -> Rig {
             Rig::made(limits, None, Wants::default(), true)
         }
@@ -4484,8 +3820,6 @@ mod tests {
             })
         }
 
-        /// A renderer that reads sizes, with a mapping at `ceiling` and a
-        /// first session drawing at `want`.
         fn resizing(ceiling: (u32, u32), want: [u32; 2], gpu: bool) -> Rig {
             Rig::built(Build {
                 limits: slow(),
@@ -4500,7 +3834,6 @@ mod tests {
             })
         }
 
-        /// A renderer declaring `settings`, with the target's `stored`.
         fn configured(settings: serde_json::Value, stored: serde_json::Value) -> Rig {
             Rig::built(Build {
                 limits: slow(),
@@ -4573,7 +3906,6 @@ mod tests {
             self.wakes.load(Ordering::SeqCst)
         }
 
-        /// The size the supervisor asks the canvas for, once it asks.
         fn asked(&self) -> (u32, u32) {
             let mut asked = None;
             until("the ask", || {
@@ -4583,8 +3915,6 @@ mod tests {
             asked.unwrap_or_default()
         }
 
-        /// Plays the canvas: answers the ask with a texture, or the window's
-        /// refusal.
         fn lend(&self, made: Result<(), &str>) {
             let (width, height) = self.asked();
             self.source.shared.lend(
@@ -4607,7 +3937,6 @@ mod tests {
             self.host.exits.load(Ordering::SeqCst)
         }
 
-        /// The published frame, without taking it.
         fn peek(&self) -> Option<Frame> {
             match self.source.shared.lock().frame.clone()? {
                 Picture::Frame(frame) => Some(frame),
@@ -4615,8 +3944,6 @@ mod tests {
             }
         }
 
-        /// How many texture frames were shown, while one is the published
-        /// frame.
         fn peek_texture(&self) -> Option<u64> {
             match self.source.shared.lock().frame.clone()? {
                 Picture::External { .. } => {
@@ -4645,8 +3972,6 @@ mod tests {
         stored: serde_json::Value,
     }
 
-    /// A texture as gpui hands one over. Its memory is never touched here,
-    /// so any fd stands in.
     fn texture(width: u32, height: u32) -> gpui::ExternalTexture {
         gpui::ExternalTexture {
             #[cfg(unix)]
@@ -4666,7 +3991,6 @@ mod tests {
         }
     }
 
-    /// Every pixel of frame `n`.
     fn pattern(n: u64) -> impl FnOnce(&mut [u8]) {
         move |pixels| pixels.fill(n as u8)
     }
@@ -4690,7 +4014,6 @@ mod tests {
         }
     }
 
-    /// The next line rox wrote that isn't a pause, as JSON.
     fn next_said(fake: &Fake) -> serde_json::Value {
         loop {
             let line = fake.told().expect("a line");
@@ -4712,8 +4035,6 @@ mod tests {
         );
         until("running", || rig.source.status() == Status::Running);
 
-        // Its first frames at the size it started at, in a mapping at the
-        // ceiling.
         fake.writer.frame_at(0, 32, 16, pattern(1));
         fake.announce(
             "f 0 0
@@ -4725,14 +4046,12 @@ mod tests {
         assert_eq!(frame.rgba8.len(), 32 * 16 * 4);
         rig.source.take();
 
-        // A new size is one line, and the session goes on.
         rig.source.resize([48, 24]);
         assert_eq!(
             next_said(&fake),
             serde_json::json!({ "size": { "width": 48, "height": 24 } })
         );
 
-        // A frame it drew before it read the line still shows, at its size.
         fake.writer.frame_at(1, 32, 16, pattern(2));
         fake.announce(
             "f 1 1
@@ -4755,7 +4074,6 @@ mod tests {
         assert_eq!(rig.peek().map(|f| (f.width, f.height)), Some((48, 24)));
         rig.source.take();
 
-        // One more size, and the one two back is refused.
         rig.source.resize([64, 32]);
         assert_eq!(
             next_said(&fake)["size"],
@@ -4812,7 +4130,6 @@ mod tests {
             "no size line for a renderer that doesn't read one"
         );
 
-        // It draws at its one size, which shows.
         fake.writer.frame(0, pattern(1));
         fake.announce(
             "f 0 0
@@ -4821,7 +4138,6 @@ mod tests {
         until("a frame", || rig.peek().is_some());
         assert_eq!(rig.peek().map(|f| (f.width, f.height)), Some(SIZE));
 
-        // Its next session starts at the size the target wants by then.
         fake.exit();
         let _next = rig.session();
         let starts = rig.host.starts.lock().unwrap().clone();
@@ -4854,8 +4170,6 @@ mod tests {
         };
         assert_eq!((width, height, extent), (32, 16, [64, 32]));
 
-        // Bare, or at a size it wasn't told, it's refused: the rest of the
-        // texture holds nothing rox can vouch for.
         fake.announce(
             "t 1
 ",
@@ -4887,8 +4201,6 @@ mod tests {
             "the whole set, the undeclared key left out"
         );
 
-        // A value the declaration doesn't take reads as its default, which
-        // is what it was sent already, so nothing goes.
         rig.source
             .configure(&serde_json::json!({ "look": "lava", "old": 1 }));
         rig.source.configure(&serde_json::json!({ "look": "ice" }));
@@ -4938,7 +4250,6 @@ mod tests {
         assert_eq!(step(&mut holding, old, &shown, Kept::Copying), Step::Wait);
         assert_eq!(step(&mut holding, old, &shown, Kept::Landed), Step::Tell);
 
-        // Told: frames at the old size still come, and the copy stays.
         assert_eq!(step(&mut holding, new, &shown, Kept::Landed), Step::Hold);
         assert!(holding.is_some());
         assert_eq!(
@@ -4976,8 +4287,6 @@ mod tests {
             (Some(&external(960, 540)), true),
         ];
 
-        // Copied frames, a renderer that doesn't resize, nothing on show,
-        // and a window that can't copy.
         for (i, (picture, resizes)) in cases.into_iter().enumerate() {
             let mut holding = None;
             let kept = if i == 3 { Kept::Failed } else { Kept::Waiting };
@@ -5047,7 +4356,6 @@ mod tests {
             "the smallest"
         );
 
-        // Past the ceiling, held to it with its shape.
         assert_eq!(follow_size([3000., 1000.], 200, ceiling), [3840, 1280]);
         assert_eq!(follow_size([1920., 1080.], 100, [960, 540]), [960, 540]);
     }
@@ -5056,7 +4364,6 @@ mod tests {
     fn fit_contains_covers_or_stretches() {
         let close = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4);
 
-        // A 16:9 picture in a square box.
         let contain = fit_box(ImageFit::Contain, [1280, 720], [400., 400.]);
         assert!(
             close(contain.rect, [0., 0.21875, 1., 0.5625]),
@@ -5073,7 +4380,6 @@ mod tests {
         let stretch = fit_box(ImageFit::Stretch, [1280, 720], [400., 400.]);
         assert_eq!((stretch.rect, stretch.crop), (WHOLE_BOX, WHOLE));
 
-        // The pointer lands on the picture, not the bands.
         assert_eq!(contain.surface([0.5, 0.5]), Some([0.5, 0.5]));
         assert_eq!(contain.surface([0.5, 0.1]), None, "over the top band");
         let [x, y] = cover.surface([0., 1.]).unwrap();
@@ -5135,7 +4441,6 @@ mod tests {
         let mut fake = rig.session();
         let torn = || rig.source.shared.torn.load(Ordering::SeqCst);
 
-        // Announced while the slot is still being written.
         let stdout = fake.stdout.clone();
         fake.writer.frame(0, |pixels| {
             pixels.fill(7);
@@ -5149,7 +4454,6 @@ mod tests {
         assert_eq!(rig.peek().map(|f| f.seq), None, "nothing torn is published");
         assert_eq!(rig.exits(), 0, "a torn copy isn't a lie");
 
-        // The same slot announced whole shows.
         fake.announce("f 0 0\n");
         until("the frame", || rig.peek().is_some());
         assert!(rig.peek().unwrap().rgba8.iter().all(|&b| b == 7));
@@ -5165,7 +4469,6 @@ mod tests {
         });
         let fake = rig.session();
 
-        // Slot 1 was never written, so every announce of it is refused.
         for _ in 0..5 {
             let before = rig.copies();
             fake.announce("f 3 1\n");
@@ -5193,7 +4496,6 @@ mod tests {
         });
         let fake = rig.session();
 
-        // Junk lines, so it's the rate and not a refusal that stops it.
         let stdout = fake.stdout.clone();
         let flooding = std::thread::spawn(move || {
             loop {
@@ -5237,7 +4539,6 @@ mod tests {
         );
         rig.finish();
 
-        // Once it's stopped for good, it draws empty.
         let rig = Rig::new(slow());
         *rig.host.due.lock().unwrap() = None;
         let mut fake = rig.session();
@@ -5266,7 +4567,6 @@ mod tests {
         assert_eq!(rig.copies(), 0, "a paused target copies nothing");
         assert!(rig.peek().is_none());
 
-        // Drawn again: told to go on, and the waiting announce is read.
         rig.source.take();
         assert_eq!(fake.told().as_deref(), Some(r#"{"pause":false}"#));
         until("the frame", || rig.peek().is_some());
@@ -5288,7 +4588,6 @@ mod tests {
         assert_eq!(fake.told().as_deref(), Some(r#"{"pause":true}"#));
         assert_eq!(rig.source.status(), Status::Resting);
 
-        // Drawn while it rests: the same frame, and the renderer stays put.
         fake.writer.frame(1, pattern(8));
         fake.announce("f 1 1\n");
         settle();
@@ -5300,7 +4599,6 @@ mod tests {
         assert_eq!(rig.copies(), 1, "nothing new is copied while it rests");
         assert!(fake.stdin.try_recv().is_err(), "and nothing is sent");
 
-        // The music again: on at once, and the waiting announce goes through.
         rig.source.rest(false);
         assert_eq!(fake.told().as_deref(), Some(r#"{"pause":false}"#));
         until("the new frame", || {
@@ -5345,14 +4643,12 @@ mod tests {
         assert_eq!(fake.told().as_deref(), Some(before));
         assert_eq!(fake.told().as_deref(), Some(signals));
 
-        // Edited while it rests: nothing goes, as nothing does while paused.
         rig.source.rest(true);
         assert_eq!(fake.told().as_deref(), Some(r#"{"pause":true}"#));
         rig.source.feed(&feed(after, signals));
         settle();
         assert!(fake.stdin.try_recv().is_err());
 
-        // The resume's first paint names the pool as it is now.
         rig.source.rest(false);
         assert_eq!(fake.told().as_deref(), Some(r#"{"pause":false}"#));
         rig.source.feed(&feed(after, signals));
@@ -5372,19 +4668,16 @@ mod tests {
         rig.source.hold();
         assert_eq!(rig.source.status(), Status::Paused, "unseen reads first");
 
-        // The music comes back while it's hidden: still paused.
         rig.source.rest(false);
         settle();
         assert!(fake.stdin.try_recv().is_err());
 
-        // Shown again while the music is stopped: still paused.
         rig.source.rest(true);
         rig.source.take();
         settle();
         assert!(fake.stdin.try_recv().is_err());
         assert_eq!(rig.source.status(), Status::Resting);
 
-        // Both lifted: told to go on, once.
         rig.source.rest(false);
         assert_eq!(fake.told().as_deref(), Some(r#"{"pause":false}"#));
         settle();
@@ -5402,8 +4695,6 @@ mod tests {
         rig.source.hold();
         assert_eq!(fake.told().as_deref(), Some(r#"{"pause":true}"#));
 
-        // The exit shows only on the paused check, and the reader is
-        // waiting on the pause, not on the pipe.
         fake.exit();
         until("the exit", || rig.exits() == 1);
         until("the reader", || rig.source.shared.lock().read_done >= 1);
@@ -5421,7 +4712,6 @@ mod tests {
         fake.writer.frame(0, pattern(1));
         fake.announce("f 0 0\n");
 
-        // Nothing takes it, as when the canvas isn't drawn.
         assert_eq!(fake.told().as_deref(), Some(r#"{"pause":true}"#));
 
         rig.source.take();
@@ -5440,13 +4730,11 @@ mod tests {
         let start = Instant::now();
         let at = |ms: u64| start + Duration::from_millis(ms);
 
-        // Four lines in one span, then a quiet span, then four more.
         let mut rate = Rate::new(limits);
         for ms in [0, 1, 2, 3, 2500, 2501, 2502] {
             assert!(!rate.note(at(ms)), "{ms}");
         }
 
-        // Over in two spans running is a flood.
         let mut rate = Rate::new(limits);
         for ms in [0, 1, 2, 3, 1000, 1001, 1002] {
             assert!(!rate.note(at(ms)), "{ms}");
@@ -5467,7 +4755,6 @@ mod tests {
         rig.source.take();
         assert_eq!(status(), Status::Running);
 
-        // The fifth exit: stopped until Start Again.
         *rig.host.due.lock().unwrap() = None;
         fake.exit();
         until("stopped", || {
@@ -5492,7 +4779,6 @@ mod tests {
         });
         assert!(rig.sessions.try_recv().is_err());
 
-        // Approved on the Plugins page, and the switches moved.
         *rig.host.refuse.lock().unwrap() = None;
         rig.source.shared.lock().retry = true;
         rig.source.shared.wake.notify_all();
@@ -5523,7 +4809,6 @@ mod tests {
         }
     }
 
-    /// A frame's reading with a palette line and a cover asked for.
     fn full_feed(palette: &str, cover: CoverAsk) -> Feed {
         Feed {
             pool: "{\"pool\":[]}\n".into(),
@@ -5534,7 +4819,6 @@ mod tests {
         }
     }
 
-    /// Every pointer line queued, oldest first.
     fn drain(out: &mut Outbox, now: Instant) -> Vec<String> {
         std::iter::from_fn(|| out.next(now).ok())
             .map(|line| line.trim_end().to_string())
@@ -5568,8 +4852,6 @@ mod tests {
             "a press keeps its place between the moves around it"
         );
 
-        // The move after the presses waits out the gap from the last move,
-        // folding in any that come meanwhile.
         assert_eq!(out.next(start), Err(Some(start + MOVE_GAP)));
         out.point(Pointer::Move([0.6, 0.5]));
         assert_eq!(
@@ -5577,7 +4859,6 @@ mod tests {
             [r#"{"pointer":{"kind":"move","x":0.6,"y":0.5}}"#]
         );
 
-        // Anything behind a waiting move sends it at once, in order.
         let later = start + MOVE_GAP;
         out.point(Pointer::Move([0.8, 0.5]));
         out.point(Pointer::Leave);
@@ -5595,7 +4876,6 @@ mod tests {
         let mut out = Outbox::default();
         let press = |n: usize| Pointer::Down([n as f32 / 100., 0.], "left");
 
-        // Presses, scrolls and moves, a third each.
         for n in 0..POINTER_QUEUE {
             out.point(match n % 3 {
                 0 => press(n),
@@ -5618,7 +4898,6 @@ mod tests {
         let (had_moves, had_scrolls) = (moves(&out), scrolls(&out));
         assert_eq!(out.pointer.len(), POINTER_QUEUE);
 
-        // Each press past the bound takes the oldest move, then the scrolls.
         for n in 0..had_moves {
             out.point(press(100 + n));
             assert_eq!(moves(&out), had_moves - n - 1);
@@ -5634,13 +4913,11 @@ mod tests {
             "only presses left"
         );
 
-        // Full of presses, the oldest press goes, and the bound holds.
         let oldest = out.pointer[0];
         out.point(press(300));
         assert_eq!(out.pointer.len(), POINTER_QUEUE);
         assert_ne!(out.pointer[0], oldest);
 
-        // The signals line is lossy: a newer one replaces one not sent.
         out.signals = Some("old".into());
         out.signals = Some("new".into());
         out.pointer.clear();
@@ -5667,7 +4944,6 @@ mod tests {
             "a paused target gets nothing"
         );
 
-        // Drawn again, it's told to go on before anything else.
         rig.source.take();
         assert_eq!(fake.told().as_deref(), Some(r#"{"pause":false}"#));
         settle();
@@ -5684,7 +4960,6 @@ mod tests {
             Some(r#"{"signals":[0.25],"time":2.0}"#)
         );
 
-        // Stopped for good: nothing more goes.
         *rig.host.due.lock().unwrap() = None;
         fake.exit();
         until("stopped", || {
@@ -5729,7 +5004,6 @@ mod tests {
             Some(r#"{"signals":[0.3],"time":0.2}"#)
         );
 
-        // A restarted renderer hears the pool again after its hello.
         fake.exit();
         let again = rig.session();
         until("running again", || rig.source.status() == Status::Running);
@@ -5765,7 +5039,6 @@ mod tests {
         );
         assert!(rig.source.shared.lock().out.pointer.len() <= POINTER_QUEUE);
 
-        // It starts reading: the pool, then what's left, newest signals last.
         rig.host.stuck.store(false, Ordering::SeqCst);
         assert_eq!(fake.told().as_deref(), Some(r#"{"pool":[]}"#));
         let mut last = String::new();
@@ -5780,7 +5053,6 @@ mod tests {
         rig.finish();
     }
 
-    /// A pipe that takes a few bytes a call, and is full every other call.
     struct Trickle {
         got: Vec<u8>,
         calls: usize,
@@ -5832,8 +5104,6 @@ mod tests {
         );
     }
 
-    /// `NAME = value` from the stand-in host, which keeps its own copy of
-    /// these limits.
     fn stand_in(name: &str) -> u64 {
         let source = include_str!("../../../../examples/renderers/standin.py");
         source
@@ -5899,9 +5169,6 @@ mod tests {
         let pool = pool_line(&[named, level.clone(), long, onset, total, beat]);
         let read: serde_json::Value = serde_json::from_str(&pool).expect("json");
 
-        // A signal's kind and the band it listens to describe the signal, so
-        // they sit under the card's "Gets the music's signals". Its threshold
-        // and smoothing are how rox shapes the value, and never go.
         assert_eq!(
             read["pool"][0],
             serde_json::json!({ "id": 3, "name": "Bass", "kind": "band", "low": 30, "high": 120 })
@@ -5939,9 +5206,6 @@ mod tests {
         );
         assert_eq!(rounded(f64::NAN, 4), 0.);
 
-        // The values, the position and whether playback runs. Whether the
-        // music plays is part of what the playing position means, under the
-        // same card line, and says nothing about the track.
         let hub = SignalHub::unfed(vec![level.clone()]);
         let line: serde_json::Value =
             serde_json::from_str(&signals_line(&[level], &hub, 61.23456, false)).expect("json");
@@ -5950,8 +5214,6 @@ mod tests {
             serde_json::json!({ "signals": [0.0], "time": 61.235, "playing": false })
         );
 
-        // A renderer granted nothing past the pool and the pointer is sent
-        // no palette and written no cover, whatever the canvas hands over.
         let mut out = Outbox::default();
         out.restart(Wants::default());
         out.name_pool("{\"pool\":[]}\n");
@@ -5971,7 +5233,6 @@ mod tests {
         let fake = rig.session();
         until("running", || rig.source.status() == Status::Running);
 
-        // No texture asked of the canvas, none lent, and a `t` shows nothing.
         assert!(!fake.textured);
         assert_eq!(rig.source.shared.asked(), None);
         assert!(matches!(rig.source.shared.lock().lend, Lend::Idle));
@@ -6026,19 +5287,16 @@ mod tests {
         until("the slot frame", || rig.peek().is_some_and(|f| f.seq == 1));
         assert!(rig.source.take().is_some());
 
-        // Back on the texture, after a slot.
         fake.announce("t 1\n");
         until("the texture", || rig.peek_texture() == Some(1));
         assert!(rig.source.take().is_some());
 
-        // A fallback mid-session: a slot after the texture paints the slot.
         fake.writer.frame(1, pattern(4));
         fake.announce("f 1 1\n");
         until("the slot again", || rig.peek().is_some_and(|f| f.seq == 3));
         assert!(rig.peek().unwrap().rgba8.iter().all(|&b| b == 4));
         assert!(rig.source.take().is_some());
 
-        // Both waiting at once: the newer one wins, and it's the texture.
         fake.announce("f 1 1\nt 2\n");
         until("the texture again", || rig.peek_texture() == Some(2));
         assert_eq!(
@@ -6080,16 +5338,12 @@ mod tests {
             ..slow()
         });
 
-        // The canvas never paints in time: the session starts without it, and
-        // the frames still go through the slots.
         let mut fake = rig.session();
         assert!(!fake.textured);
         fake.writer.frame(0, pattern(6));
         fake.announce("f 0 0\n");
         until("the slot frame", || rig.peek().is_some());
 
-        // The canvas paints late. This session's `t` is refused, and the
-        // next session gets the texture.
         assert!(rig.source.take().is_some());
         rig.lend(Ok(()));
         fake.announce("t 1\n");
@@ -6111,7 +5365,6 @@ mod tests {
         fake.announce("f 0 0\n");
         until("the slot frame", || rig.peek().is_some());
 
-        // Never asked again in the target's life.
         fake.exit();
         let again = rig.session();
         assert!(!again.textured);
@@ -6143,8 +5396,6 @@ mod tests {
         fake.announce("t 0\n");
         until("the texture frame", || rig.peek_texture().is_some());
 
-        // A renderer that doesn't resize starts again at the box's new size,
-        // in a new texture that holds nothing yet.
         rig.source.take();
         rig.source.resize([32, 16]);
         fake.exit();
@@ -6171,7 +5422,6 @@ mod tests {
         let fake = rig.session();
         assert!(fake.textured);
 
-        // The fifth exit: stopped, empty, and holding no texture.
         fake.exit();
         until("stopped", || {
             rig.source.status() == Status::Stopped(Some(Refused::Stopped))
@@ -6183,7 +5433,6 @@ mod tests {
         );
         assert!(!rig.source.shared.released(), "once");
 
-        // Start Again asks the canvas for a new one.
         rig.source.start_again();
         rig.lend(Ok(()));
         assert!(rig.session().textured);
@@ -6200,7 +5449,6 @@ mod tests {
         fake.announce("t 0\n");
         until("the texture frame", || rig.peek_texture().is_some());
 
-        // The canvas painted in another window than the texture's.
         rig.source.shared.lost();
         assert!(
             rig.source.shared.lock().frame.is_none(),
@@ -6228,8 +5476,6 @@ mod tests {
         fake.announce("f 0 0\n");
         until("the slot frame", || rig.peek().is_some());
 
-        // A window move tells the supervisor; with no texture lent there's
-        // nothing that belongs to the old window.
         rig.source.shared.lost();
         assert!(rig.source.take().is_some(), "the frame from before");
         fake.writer.frame(1, pattern(4));
@@ -6291,7 +5537,6 @@ mod tests {
             "a paused target shows nothing new"
         );
 
-        // Drawn again: told to go on, and the waiting announce is read.
         rig.source.take();
         assert_eq!(fake.told().as_deref(), Some(r#"{"pause":false}"#));
         until("the texture frame", || rig.peek_texture().is_some());
@@ -6330,7 +5575,6 @@ mod tests {
         assert_eq!(fake.told().as_deref(), Some(blue));
         assert_eq!(fake.told().as_deref(), Some(signals));
 
-        // Paused, the change waits, and the state on resume goes once.
         rig.source.hold();
         assert_eq!(fake.told().as_deref(), Some(r#"{"pause":true}"#));
         rig.source.feed(&full_feed(red, CoverAsk::default()));
@@ -6348,7 +5592,6 @@ mod tests {
         rig.finish();
     }
 
-    /// A thumbnail store holding one picture under `key`.
     fn store_with(key: &str, width: u32, height: u32, rgba: [u8; 4]) -> Store {
         let dir =
             std::env::temp_dir().join(format!("rox-target-cover-{key}-{}", std::process::id()));
@@ -6392,7 +5635,6 @@ mod tests {
         assert_eq!(fake.told().as_deref(), Some(r#"{"pool":[]}"#));
         assert_eq!(reader.read(&mut got), CoverRead::Whole(2));
 
-        // 64 by 32 fits as 256 by 128, with bands above and below.
         assert_eq!(pixel(&got, 128, 10), [0, 0, 0, 0]);
         assert_eq!(pixel(&got, 128, 250), [0, 0, 0, 0]);
         let [r, g, b, a] = pixel(&got, 128, 128);
@@ -6402,19 +5644,16 @@ mod tests {
             (r, g, b, a)
         );
 
-        // Asked again for the same track, nothing goes.
         rig.source.cover(&playing);
         settle();
         assert_eq!(fake.told().as_deref(), Some(r#"{"signals":[],"time":0.0}"#));
         assert!(fake.stdin.try_recv().is_err());
 
-        // Nothing playing is a transparent square and a null.
         rig.source.cover(&CoverAsk::new(None, Some(store.clone())));
         assert_eq!(fake.told().as_deref(), Some(r#"{"cover":null}"#));
         assert_eq!(reader.read(&mut got), CoverRead::Whole(4));
         assert!(got.iter().all(|&b| b == 0));
 
-        // A track change while paused waits for the resume, then goes once.
         rig.source.hold();
         assert_eq!(fake.told().as_deref(), Some(r#"{"pause":true}"#));
         rig.source.cover(&playing);
@@ -6486,8 +5725,6 @@ mod tests {
         let (_, light) = keys(&palette_line(&Palette::light(), None, None));
         assert_eq!(light["dark"], false);
 
-        // The stage goes after the theme's own colours, only when there's
-        // one solid colour around the canvas's items.
         let stage = Some(gpui::rgb(0x202020));
         let (names, named) = keys(&palette_line(&Palette::default(), None, stage));
         assert_eq!(names.last().map(String::as_str), Some("stage"));
@@ -6561,7 +5798,6 @@ mod tests {
         assert_eq!(unpicked.words, rox_i18n::t!("canvas-target-panel-empty"));
         assert_eq!(unpicked.ask, Some(Ask::Pick));
 
-        // Switched off or never approved, it only raises the card.
         for refused in [Refused::Off, Refused::NotApproved, Refused::Tier] {
             let stopped = Status::Stopped(Some(refused));
             let prompt = prompt_for(None, Some(&stopped), true).expect("a stopped one says so");
@@ -6577,12 +5813,10 @@ mod tests {
         let prompt = prompt_for(None, Some(&quit), true).expect("one that quit says so");
         assert_eq!(prompt.ask, Some(Ask::Fix(Fix::StartAgain)));
 
-        // Retrying on its own: the line, and nothing to press.
         let retrying = Status::Starting(Some("no python3".into()));
         let prompt = prompt_for(None, Some(&retrying), true).expect("a retry says why");
         assert_eq!(prompt.ask, None);
 
-        // A picture on the way, or the last one held, isn't covered up.
         for status in [
             Status::Starting(None),
             Status::Running,
@@ -6608,7 +5842,6 @@ mod tests {
             rox_i18n::t!("canvas-target-refused-not-approved")
         );
 
-        // Only the approval refusal has a never-switched-on wording.
         let off = Status::Stopped(Some(Refused::Off));
         assert_eq!(worded(&off, true), worded(&off, false));
         assert_eq!(status_words(None, &refused), worded(&refused, false));

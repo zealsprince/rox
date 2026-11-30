@@ -1,37 +1,24 @@
-//! The `// @pass` and `// @asset` splitter, and the one call every shader
-//! surface registers through.
-//!
-//! A rox shader is one WGSL text (ADR 23), so its chain lives in comment
-//! directives rather than config: the pool, eject, hot reload, approval
-//! fingerprint and bundle all assume one shader is one text.
-//!
-//! An `// @asset` image's bytes come from the workspace's asset store, by way
-//! of the pool entry, or from a file beside the source. Never from a path the
-//! text itself picked.
+//! An `// @asset` image's bytes come from the asset store or a file beside the source, never from a
+//! path the text picked.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use gpui::{UserShaderChain, UserShaderId, UserShaderPass, Window};
 
-/// The window API's own caps. Past this a design needs a render graph,
-/// which ADR 23 rules out.
+/// The window API's own caps.
 const MAX_PASSES: usize = 8;
 const MAX_ASSETS: usize = 8;
 
 const SCALES: [f32; 4] = [1.0, 0.5, 0.25, 0.125];
 
-/// The names the wrapping template already binds.
 const RESERVED: [&str; 5] = ["params", "screen", "samp", "prev", "mask"];
 
-/// `// @asset art: @cover` binds the playing track's cover instead of a
-/// file. A track without art gets [`fallback_cover`].
 pub const COVER_SOURCE: &str = "@cover";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PassSpec {
     pub name: String,
-    /// The shared prelude followed by this pass's own section.
     pub body: String,
     pub scale: f32,
 }
@@ -39,8 +26,6 @@ pub struct PassSpec {
 #[derive(Clone, Debug, PartialEq)]
 pub struct AssetRef {
     pub name: String,
-    /// A flat file name, no separators: the key into a pool entry's assets
-    /// and a file beside the source. Or [`COVER_SOURCE`].
     pub file: String,
 }
 
@@ -57,33 +42,23 @@ pub struct ChainSpec {
 }
 
 impl ChainSpec {
-    /// One pass, no images. These register verbatim, so the splitter can't
-    /// change what a shader that never asked for it compiles to.
     pub fn plain(&self) -> bool {
         self.assets.is_empty() && self.passes.len() == 1 && self.passes[0].name == "main"
     }
 
-    /// A cover binding makes the program's identity move with the track.
     pub fn wants_cover(&self) -> bool {
         self.assets.iter().any(AssetRef::is_cover)
     }
 }
 
-/// The cheap per-frame check that gates cover polling. A mention in prose
-/// reads as true, which costs a spurious re-key, never a missed one.
 pub fn uses_cover(source: &str) -> bool {
     source.contains(COVER_SOURCE)
 }
 
-/// Gates the panel wrapper's mask span brackets. Over-approximates like
-/// [`uses_cover`].
 pub fn uses_mask(source: &str) -> bool {
     source.contains("mask")
 }
 
-/// Read the chain out of a shader text. Text above the first `// @pass` is
-/// a prelude prepended to every pass. A text with no `// @pass` is one pass
-/// called `main`, which is why nothing migrates.
 pub fn parse_chain(source: &str) -> Result<ChainSpec, String> {
     let mut passes: Vec<PassSpec> = Vec::new();
     let mut assets: Vec<AssetRef> = Vec::new();
@@ -191,8 +166,6 @@ pub fn parse_chain(source: &str) -> Result<ChainSpec, String> {
     Ok(ChainSpec { passes, assets })
 }
 
-/// A directive's tail. A keyword followed by more word (`// @passing
-/// thought`) is prose, not a directive.
 pub(super) fn directive<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
     let rest = line.trim_start().strip_prefix("//")?;
     let rest = rest.trim_start().strip_prefix(keyword)?;
@@ -211,8 +184,6 @@ fn split_tail(rest: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// Passes and images share one namespace: both become bindings in the
-/// same module.
 fn claim(declared: &mut HashSet<String>, name: &str, number: usize) -> Result<(), String> {
     if !binding_name(name) {
         return Err(format!(
@@ -251,19 +222,14 @@ fn parse_scale(text: &str, name: &str, number: usize) -> Result<f32, String> {
     Ok(scale)
 }
 
-/// Where a program's images may be read from. Never something the shader
-/// text gets to name. With neither set, a text declaring an image is
-/// detached and registration reports it rather than guessing.
+/// Never something the shader text gets to name.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProgramCtx {
-    /// The pool entry the source came from, whose bundled assets win.
     pub name: Option<String>,
-    /// The source file; its siblings are the fallback.
     pub path: Option<PathBuf>,
 }
 
 impl ProgramCtx {
-    /// An inline shader out of a layout.
     pub fn detached() -> ProgramCtx {
         ProgramCtx::default()
     }
@@ -298,9 +264,6 @@ pub struct AssetImage {
     pub rgba8: Vec<u8>,
 }
 
-/// Find and decode every image a chain declares, in declaration order.
-/// The pool entry's asset wins over a file beside the source. A `cover` of
-/// None binds [`fallback_cover`] rather than failing.
 pub fn resolve_assets(
     spec: &ChainSpec,
     ctx: &ProgramCtx,
@@ -309,7 +272,6 @@ pub fn resolve_assets(
     resolve_assets_with(spec, ctx, cover, &rox_core::settings::assets::read)
 }
 
-/// [`resolve_assets`] with the store's read handed in, for tests.
 fn resolve_assets_with(
     spec: &ChainSpec,
     ctx: &ProgramCtx,
@@ -323,7 +285,7 @@ fn resolve_assets_with(
         .name
         .as_deref()
         .and_then(rox_core::settings::shader_pool_get);
-    // A program binding nothing but the cover runs fine detached.
+
     let file_backed = spec.assets.iter().find(|asset| !asset.is_cover());
     if let Some(first) = file_backed.filter(|_| entry.is_none() && ctx.path.is_none()) {
         return Err(format!(
@@ -357,8 +319,6 @@ fn resolve_assets_with(
     Ok(images)
 }
 
-/// The pool entry names an asset id for the file, and the store holds the
-/// bytes under it.
 fn carried(
     entry: Option<&rox_core::settings::NamedShader>,
     file: &str,
@@ -379,8 +339,6 @@ fn beside(source: Option<&Path>, file: &str) -> Option<Result<Vec<u8>, String>> 
     Some(std::fs::read(&path).map_err(|err| err.to_string()))
 }
 
-/// What a [`COVER_SOURCE`] binding samples with no art. Near-black, so
-/// sorting or dissolving the art degrades to nothing rather than a flash.
 pub fn fallback_cover() -> AssetImage {
     const EDGE: usize = 8;
     AssetImage {
@@ -390,7 +348,6 @@ pub fn fallback_cover() -> AssetImage {
     }
 }
 
-/// Straight alpha, which the window API takes.
 pub(crate) fn decode(bytes: &[u8]) -> Result<AssetImage, String> {
     let image = image::load_from_memory(bytes)
         .map_err(|err| err.to_string())?
@@ -402,8 +359,6 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<AssetImage, String> {
     })
 }
 
-/// Register a whole shader program with a window. Every shader surface
-/// calls this.
 pub fn register_program(
     window: &mut Window,
     source: &str,
@@ -440,10 +395,8 @@ pub fn register_program(
     window.register_user_shader_chain(&chain)
 }
 
-/// A copy of the window API's uniform block, so a check can compile without
-/// registering. Keep it in sync by hand: registering per keystroke would
-/// leave a compiled pipeline behind each time. Apply still goes through the
-/// real registration, so the window's answer is always the final one.
+/// A copy of the window API's uniform block, kept in sync by hand, so a check compiles without
+/// registering: registering per keystroke leaves a compiled pipeline behind each time.
 const PARAMS_STRUCT: &str = "
 struct ShaderParams {
     time: f32,
@@ -455,7 +408,7 @@ struct ShaderParams {
 }
 ";
 
-/// The screen-pass template. Same copy caveat as [`PARAMS_STRUCT`].
+/// Same copy caveat as [`PARAMS_STRUCT`].
 const SCREEN_TEMPLATE: &str = "
 struct PostVarying {
     @builtin(position) position: vec4<f32>,
@@ -493,9 +446,7 @@ impl Binding {
     }
 }
 
-/// Everything a pass may bind, in the order registration pins. Offers the
-/// superset like registration does; a later pass isn't in it, so a
-/// reference to one is an unknown identifier.
+/// In the order registration pins.
 fn pass_bindings(spec: &ChainSpec, index: usize) -> Vec<Binding> {
     let mut bindings = vec![
         Binding {
@@ -525,8 +476,6 @@ fn pass_bindings(spec: &ChainSpec, index: usize) -> Vec<Binding> {
     bindings
 }
 
-/// One pass as a standalone module, with the explicit bind points naga
-/// wants when nothing builds a pipeline layout.
 fn compose_pass(user_source: &str, bindings: &[Binding]) -> String {
     let mut declarations = String::new();
     for (slot, binding) in bindings.iter().enumerate() {
@@ -538,20 +487,16 @@ fn compose_pass(user_source: &str, bindings: &[Binding]) -> String {
     format!("{PARAMS_STRUCT}\n{SCREEN_TEMPLATE}\n{declarations}\n{user_source}")
 }
 
-/// [`register_program`] minus the pipeline, for the editor's
-/// check-while-you-type. It can't tell that the backend has no shader
-/// pipeline at all: that verdict only exists inside a window.
 pub fn validate_program(source: &str, ctx: &ProgramCtx) -> Result<(), String> {
     let spec = parse_chain(source)?;
-    // A missing plate reads out while typing rather than on apply.
+
     resolve_assets(&spec, ctx, None)?;
     for (index, pass) in spec.passes.iter().enumerate() {
         let bindings = pass_bindings(&spec, index);
         let composed = compose_pass(&pass.body, &bindings);
         let module =
             validate_wgsl(&composed).map_err(|err| format!("pass '{}': {err}", pass.name))?;
-        // Module-scope variables validate, then break the renderer's
-        // pipeline layout. Registration refuses them, so this does too.
+        // Module-scope variables validate, then break the renderer's pipeline layout.
         for variable in module.global_variables.iter() {
             let name = variable.1.name.as_deref().unwrap_or_default();
             if bindings.iter().any(|binding| binding.name == name) {
@@ -572,9 +517,6 @@ pub fn validate_program(source: &str, ctx: &ProgramCtx) -> Result<(), String> {
     Ok(())
 }
 
-/// Validate a hand-built frame pass, like the Milkdrop panel's and
-/// backdrop's, whose dynamic textures are named in `textures`. Lets their
-/// WGSL string constants get checked in a unit test.
 pub fn validate_frame_pass(user_source: &str, textures: &[&str]) -> Result<(), String> {
     let mut bindings = vec![
         Binding {
@@ -764,7 +706,6 @@ fn fs_user(uv: vec2<f32>) -> vec4<f32> { return vec4<f32>(drift); }";
             }],
         }]);
 
-        // The store, standing in: the entry's asset id is the key.
         let store = scratch("resolve-store");
         std::fs::write(store.join("stamp-plate.png"), plate()).expect("write");
         let read = |id: &str| match id {
@@ -781,8 +722,6 @@ fn fs_user(uv: vec2<f32>) -> vec4<f32> { return vec4<f32>(drift); }";
         assert_eq!(carried[0].1.height, 2);
         assert_eq!(carried[0].1.rgba8.len(), 2 * 2 * 4);
 
-        // An entry naming an asset the store lacks says so, rather than
-        // falling through to whatever sits beside some file.
         let gone = |id: &str| Err(format!("no asset {id}"));
         let missing = resolve_assets_with(&spec, &ProgramCtx::named("Stamp"), None, &gone)
             .expect_err("not in the store");

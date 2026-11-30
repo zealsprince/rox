@@ -1,12 +1,3 @@
-//! The lyrics edit window: the raw sheet in a multi-line input, with
-//! Shift+Enter stamping the cursor line at the playback position and an
-//! offset control that shifts every stamp. Save writes back where the sheet
-//! came from (tag, `.lrc` sidecar, or app store) and rings the save signal.
-//!
-//! Every edit goes to the lyrics panels as an unsaved draft, dropped when the
-//! window closes. Keyed by subject rather than path: a station's words belong
-//! to the song it announced, not the stream URL.
-
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Entity, Focusable, Global, KeyBinding, KeyDownEvent,
     SharedString, Subscription, Window, WindowHandle, actions, div, prelude::*, px, size,
@@ -35,20 +26,15 @@ const DEFAULT_STEP: &str = "0.25";
 
 actions!(lyrics_edit, [Save]);
 
-/// Shared with the stamp binding in [`crate::keymap`].
 const CONTEXT: &str = "LyricsEdit";
 
-// Plain Enter is a newline in the sheet, so save takes the primary modifier.
 #[cfg(target_os = "macos")]
 const SAVE_CHORD: &str = "cmd-enter";
 
 #[cfg(not(target_os = "macos"))]
 const SAVE_CHORD: &str = "ctrl-enter";
 
-/// Also bound on the input: the sheet is a multi-line input, which binds the
-/// same chord to a newline, and the focused element's bindings win. At the
-/// same depth the later binding wins, and the keymap lays this one down after
-/// the component library's.
+/// Also bound on the input, which binds the same chord to a newline and wins while focused.
 pub fn bindings() -> Vec<KeyBinding> {
     vec![
         KeyBinding::new(SAVE_CHORD, Save, Some(CONTEXT)),
@@ -90,17 +76,12 @@ struct LyricsEdit {
     subject: Subject,
     line: SharedString,
     input: Entity<InputState>,
-    /// Repointed by the baseline read. Until then the tag, or the store for a
-    /// track with no file.
     target: Source,
-    /// None until the read lands; save stays inert until then.
     baseline: Option<String>,
     error: Option<SharedString>,
     saving: bool,
-    /// (row, time) per stamp, kept current with the text.
     rows: Vec<(usize, f64)>,
     step: Entity<InputState>,
-    /// So a tick repaints only when the stamp readout changes.
     shown_secs: Option<u64>,
     now_art: Entity<NowPlayingArt>,
     backdrop: WindowBackdrop,
@@ -176,8 +157,6 @@ impl LyricsEdit {
         this
     }
 
-    /// Held back until the baseline lands, so the empty input doesn't blank the
-    /// panels for a frame.
     fn publish(&self, cx: &mut Context<Self>) {
         if self.baseline.is_none() {
             return;
@@ -215,8 +194,6 @@ impl LyricsEdit {
         .detach();
     }
 
-    /// Matched on the subject, not the track, so a station's announced song lines
-    /// up. A station's own clock counts the listen, so this reads the song clock.
     fn playback_position(&self, cx: &App) -> Option<f64> {
         let player = self.state.player.read(cx);
         if playing_subject(player).as_ref() != Some(&self.subject) {
@@ -234,7 +211,6 @@ impl LyricsEdit {
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
-        // One clock read: resolving what's playing takes the station's title lock.
         let position = self.playback_position(cx);
         self.mark(position, cx);
         let secs = position.map(|secs| secs as u64);
@@ -244,7 +220,6 @@ impl LyricsEdit {
         }
     }
 
-    /// The input repaints itself, so this costs the window no frame.
     fn mark(&mut self, position: Option<f64>, cx: &mut Context<Self>) {
         let row = position.and_then(|position| lyrics::row_at(&self.rows, position));
         let wash = palette::alpha(palette::accent(), MARK_ALPHA);
@@ -258,7 +233,6 @@ impl LyricsEdit {
         (secs.is_finite() && secs > 0.0).then_some(secs)
     }
 
-    /// Shift every stamp by the step, for a sheet that runs early or late as a whole.
     fn nudge(&mut self, direction: f64, window: &mut Window, cx: &mut Context<Self>) {
         if self.saving || self.baseline.is_none() || self.rows.is_empty() {
             return;
@@ -311,8 +285,6 @@ impl LyricsEdit {
             .into_any_element()
     }
 
-    /// Stamp the current line (when there's a position) and step down, growing a
-    /// blank line at the end so Shift+Enter never dead-ends.
     fn stamp_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.saving {
             return;
@@ -347,8 +319,6 @@ impl LyricsEdit {
         cx.notify();
     }
 
-    /// An empty sheet saves as "no lyrics" rather than an empty home, so the
-    /// automatic lookup leaves the track alone.
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(baseline), false) = (&self.baseline, self.saving) else {
             return;
@@ -373,18 +343,15 @@ impl LyricsEdit {
                     async move { lyrics::save(&subject, &target, &text, Some(&lyrics_dir())) }
                 })
                 .await;
-            this.update_in(cx, |this, window, cx| {
-                match result {
-                    Ok(()) => {
-                        // Lyrics aren't in the projection, so every panel needs a poke.
-                        crate::lyrics::saved(&subject, cx);
-                        window.remove_window();
-                    }
-                    Err(e) => {
-                        this.saving = false;
-                        this.error = Some(e.into());
-                        cx.notify();
-                    }
+            this.update_in(cx, |this, window, cx| match result {
+                Ok(()) => {
+                    crate::lyrics::saved(&subject, cx);
+                    window.remove_window();
+                }
+                Err(e) => {
+                    this.saving = false;
+                    this.error = Some(e.into());
+                    cx.notify();
                 }
             })
             .ok();
@@ -398,9 +365,7 @@ impl LyricsEdit {
             Some(secs) => rox_i18n::t!("lyrics-edit-stamp-time", time = fmt_time(secs)),
             None => rox_i18n::t!("lyrics-edit-stamp"),
         };
-        // Keyed apart from its label, which ticks with the playhead: a
-        // focused button keyed by its label drops focus, and the window's
-        // save chord with it.
+        // Keyed apart from its label: a focused button keyed by a ticking label drops focus.
         let stamp = settings_ui::small_button(
             stamp_label,
             icons::CLOCK,
@@ -488,8 +453,6 @@ impl Render for LyricsEdit {
             .bg(palette::bg_elevated())
             .text_color(palette::text_bright())
             .text_sm()
-            // SearchInput keeps the playback bindings out of the input; LyricsEdit
-            // scopes in the stamp and save bindings.
             .key_context("SearchInput LyricsEdit")
             .on_action(cx.listener(|this, _: &StampLine, window, cx| {
                 cx.stop_propagation();
@@ -530,8 +493,6 @@ impl Render for LyricsEdit {
                                         .child(self.line.clone()),
                                 )
                                 .child(
-                                    // The input's background thins to nothing, so the
-                                    // sheet needs its own card.
                                     div()
                                         .flex_1()
                                         .min_h_0()

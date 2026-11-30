@@ -1,9 +1,3 @@
-//! The bookmarks panel: every mark in the library, listed under the track
-//! it sits in, in browse order. Tracks draw with the shared track columns;
-//! marks sit indented under them. A mark's right-click menu is the seek
-//! strip's chevron menu with a play row ahead of it. Rows read off the
-//! library at panel-open and bookmark-edit cadence, never per frame.
-
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -33,7 +27,6 @@ use crate::track_ui::track_columns::{self, Column, ColumnHost};
 /// One height for track and mark rows: the list is a uniform_list.
 const ROW_H: f32 = track_columns::ROW_HEIGHT_STOCK;
 
-/// Rebuilt per call so a locale switch relabels.
 fn columns() -> Vec<Column> {
     vec![
         Column {
@@ -128,10 +121,8 @@ pub struct BookmarksPanel {
     scroll: UniformListScrollHandle,
     selected: HashSet<usize>,
     anchor: Option<usize>,
-    /// The row the arrows move from and a shift-extend runs to.
     cursor: Option<usize>,
     menu_row: Option<Row>,
-    /// The playing track, so the observe only repaints on a track change.
     playing: Option<TrackKey>,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
@@ -222,7 +213,7 @@ impl BookmarksPanel {
             })
             .collect();
         self.groups = groups;
-        // The rows moved under the indices, so nothing selected survives.
+
         self.selected.clear();
         self.anchor = None;
         self.cursor = None;
@@ -284,7 +275,6 @@ impl BookmarksPanel {
         cx.notify();
     }
 
-    /// A mark stands for the track it sits in.
     fn selected_track_ids(&self) -> Vec<i64> {
         let mut seen = HashSet::new();
         self.rows
@@ -505,8 +495,6 @@ impl BookmarksPanel {
                     this.right_press(ix, Row::Mark(g, m), cx);
                 }),
             )
-            // The indent lines the dot up under the track's name, past the
-            // cover square when it shows.
             .child(
                 div()
                     .flex_none()
@@ -545,7 +533,6 @@ impl BookmarksPanel {
             )
     }
 
-    /// Lifted out of the panel so the menu builds without holding it borrowed.
     fn menu_target(&self, row: Row) -> Option<MenuTarget> {
         match row {
             Row::Track(g) => {
@@ -746,7 +733,6 @@ impl PanelSettings for BookmarksPanel {
         cx: &mut Context<Self>,
     ) -> PageBody {
         PageBody::new().section(Section::bare(q, |rows| {
-            // Its description is a shared key, not `library-columns.description`.
             rows.labelled(
                 &rox_i18n::t!("library-columns"),
                 &["columns", "fields"],

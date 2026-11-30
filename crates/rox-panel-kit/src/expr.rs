@@ -1,25 +1,14 @@
-//! A one-line expression language for shapes a panel has no data for, like a
-//! strip pointed at a radio stream. Numbers, `x`, `t`, `pi`, `+ - * / ^`,
-//! parentheses, and a dozen functions; one number out, meaning left to the
-//! caller.
-//!
-//! Parse on text change, never while painting. Evaluation walks a postfix run
-//! over a fixed stack with no allocation: a strip calls it a few hundred times
-//! a frame. Errors carry a byte offset. Evaluation never fails but can return
-//! infinity or NaN, which the caller sanitizes.
+//! Parse on text change, never while painting. Evaluation must not allocate: a strip calls it a few
+//! hundred times a frame.
 
 use std::fmt;
 
-/// Every nesting path funnels through `unary`, so the cap counts there. Without
-/// it a hand-edited config full of open parens overflows the thread's stack.
+/// Counted in `unary`, where every nesting path funnels. Without it a hand-edited config full of
+/// open parens overflows the stack.
 const NEST: usize = 32;
 
-/// The parse checks the run against this so [`Expr::eval`] can use a fixed
-/// array. Four per nesting level covers a three-argument call nested to the
-/// floor.
 const STACK: usize = NEST * 4;
 
-/// Keeps a pathological expression in a shared layout from slowing a panel.
 pub const MAX_LEN: usize = 512;
 
 pub struct Expr {
@@ -126,7 +115,6 @@ impl Expr {
     }
 }
 
-/// `at` is a byte offset into the parsed source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParseError {
     pub at: usize,
@@ -134,7 +122,6 @@ pub struct ParseError {
 }
 
 impl ParseError {
-    /// For the settings row; [`fmt::Display`] stays English for logs and tests.
     pub fn message(&self) -> String {
         rox_i18n::t!(self.what.key(), at = self.at).to_string()
     }
@@ -254,7 +241,6 @@ impl Func {
         }
     }
 
-    /// `args` is exactly [`Func::arity`] long; the parse counted them.
     fn apply(self, args: &[f32]) -> f32 {
         match self {
             Func::Sin => args[0].sin(),
@@ -267,8 +253,8 @@ impl Func {
             Func::Floor => args[0].floor(),
             Func::Min => args[0].min(args[1]),
             Func::Max => args[0].max(args[1]),
-            // Not f32::clamp, which panics on reversed bounds and would take
-            // the window down from a paint pass.
+            // Not f32::clamp, which panics on reversed bounds and would take the window down
+            // mid-paint.
             Func::Clamp => args[0].max(args[1]).min(args[2]),
             Func::Mix => args[0] + (args[1] - args[0]) * args[2],
         }
@@ -304,7 +290,6 @@ enum Tok<'a> {
     Comma,
 }
 
-/// Everything the grammar accepts is ASCII, so offsets are byte offsets.
 fn lex(src: &str) -> Result<Vec<(usize, Tok<'_>)>, ParseError> {
     let bytes = src.as_bytes();
     let mut out = Vec::new();
@@ -317,7 +302,6 @@ fn lex(src: &str) -> Result<Vec<(usize, Tok<'_>)>, ParseError> {
             continue;
         }
 
-        // Two dots in one run fail in the parse, at the start of the run.
         if c.is_ascii_digit() || c == b'.' {
             let from = i;
             while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
@@ -420,7 +404,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Every recursive path comes back through here, so the nesting cap does too.
     fn unary(&mut self) -> Result<(), ParseError> {
         if self.nest >= NEST {
             return Err(ParseError {
@@ -446,8 +429,6 @@ impl<'a> Parser<'a> {
         self.power()
     }
 
-    /// `-2^2` is `-4` and `2^-1` is a half. The right side is a unary rather
-    /// than a power, which makes a chain associate to the right.
     fn power(&mut self) -> Result<(), ParseError> {
         self.atom()?;
         if self.eat(Tok::Caret) {
@@ -476,7 +457,6 @@ impl<'a> Parser<'a> {
                 self.at += 1;
                 self.expr()?;
                 if !self.eat(Tok::Close) {
-                    // Point at the bracket that never closed, where the fix goes.
                     return Err(ParseError {
                         at,
                         what: Problem::Unclosed,
@@ -546,8 +526,6 @@ impl<'a> Parser<'a> {
             });
         }
 
-        // Checked after the parse, so `min(1)` blames the call, not the
-        // bracket after it.
         if count != func.arity() {
             return Err(ParseError {
                 at,

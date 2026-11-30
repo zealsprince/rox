@@ -1,22 +1,3 @@
-//! Renaming files from their tags, the guesser run backwards. A pattern
-//! renders each track's tags into a path under the library root it's already
-//! under, keeping its extension, and every move previews before any happen.
-//! A pattern with no `/` renames in place. Apply moves the rows with
-//! [`Library::rename_files`], so ids, ratings, play counts and playlist
-//! membership survive.
-//!
-//! Values come off the projection, which doesn't carry %comment%, so that
-//! falls back like any missing field.
-//!
-//! Refused rather than guessed: cue tracks (no file of their own), tracks
-//! outside every root, tracks with no projection row, and any destination
-//! that exists or that two tracks share. A shuffle within the selection
-//! reads as occupied too, rather than ordering itself into a sequence that
-//! half-finishes.
-//!
-//! Thumbnails and waveform peaks are keyed by path and regenerate after a
-//! move. Lyrics sidecars travel with the file.
-
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
@@ -53,9 +34,6 @@ actions!(rename, [Apply]);
 
 const CONTEXT: &str = "RenameFiles";
 
-/// Bound on the window root, so enter applies from anywhere. The input sees
-/// the key first and propagates it; the guard in [`RenameFiles::apply`] eats
-/// the second arrival.
 pub fn bindings() -> Vec<KeyBinding> {
     vec![KeyBinding::new("enter", Apply, Some(CONTEXT))]
 }
@@ -104,15 +82,11 @@ struct Track {
     from: PathBuf,
     sub: u16,
     root: Option<PathBuf>,
-    /// None without a projection row. Rendering it anyway would file the track
-    /// under "Unknown Artist".
     values: Option<Vec<(Field, String)>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 enum Blocked {
-    /// Moving a cue track would move the whole rip; the same rule as
-    /// `writer::writes_to_file`.
     CueTrack,
     OutsideRoots,
     Unresolved,
@@ -137,8 +111,7 @@ impl Blocked {
 struct Move {
     from: PathBuf,
     to: PathBuf,
-    /// Goes through a temp name, since a case-insensitive filesystem reads a
-    /// case-only rename as a no-op.
+    /// Through a temp name: a case-insensitive filesystem reads a case-only rename as a no-op.
     case_only: bool,
     unchanged: bool,
     blocked: Option<Blocked>,
@@ -150,8 +123,7 @@ impl Move {
     }
 }
 
-/// Not `set_extension`, which would eat everything after a dot in a title
-/// like "R.E.M.".
+/// Not `set_extension`, which would eat everything after a dot in a title like "R.E.M.".
 fn with_extension(path: PathBuf, ext: Option<&std::ffi::OsStr>) -> PathBuf {
     let Some(ext) = ext else { return path };
     let mut name: OsString = path.as_os_str().to_os_string();
@@ -164,7 +136,6 @@ fn same_but_case(a: &Path, b: &Path) -> bool {
     a != b && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }
 
-/// `exists` is injected so the plan tests without a filesystem.
 fn plan(tracks: &[Track], pattern: &guess::Pattern, exists: &dyn Fn(&Path) -> bool) -> Vec<Move> {
     let mut moves: Vec<Move> = Vec::with_capacity(tracks.len());
     for track in tracks {
@@ -187,8 +158,7 @@ fn plan(tracks: &[Track], pattern: &guess::Pattern, exists: &dyn Fn(&Path) -> bo
             });
             continue;
         }
-        // A pattern with folders lays out from the root; a bare file name renames
-        // in place.
+
         let base = if pattern.has_folders() {
             track.root.clone().unwrap_or_default()
         } else {
@@ -222,8 +192,7 @@ fn plan(tracks: &[Track], pattern: &guess::Pattern, exists: &dyn Fn(&Path) -> bo
             blocked: None,
         });
     }
-    // Two sources onto one destination: both refuse rather than one silently
-    // winning.
+
     let mut seen: HashMap<PathBuf, usize> = HashMap::new();
     for mv in moves.iter().filter(|mv| mv.moves()) {
         *seen.entry(mv.to.clone()).or_default() += 1;
@@ -233,7 +202,7 @@ fn plan(tracks: &[Track], pattern: &guess::Pattern, exists: &dyn Fn(&Path) -> bo
             mv.blocked = Some(Blocked::Duplicate);
         }
     }
-    // The file's own path, or its case-only variant, isn't a collision.
+
     for mv in moves.iter_mut() {
         if mv.moves() && !mv.case_only && exists(&mv.to) {
             mv.blocked = Some(Blocked::Occupied);
@@ -259,9 +228,7 @@ fn cross_device(e: &std::io::Error) -> bool {
     e.raw_os_error() == Some(code)
 }
 
-/// Across filesystems: copy to a clone beside the destination, flush, rename
-/// into place, and only then unlink the original, so an interrupted copy
-/// never costs the file.
+/// Unlink the original only after the rename into place, or an interrupted copy loses it.
 fn move_file(from: &Path, to: &Path, case_only: bool) -> Result<(), String> {
     if let Some(dir) = to.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -290,8 +257,6 @@ fn move_file(from: &Path, to: &Path, case_only: bool) -> Result<(), String> {
     }
 }
 
-/// Best effort: a sidecar that fails to move leaves the audio where it now
-/// is. Returns the pairs that moved.
 fn move_sidecars(from: &Path, to: &Path) -> Vec<(PathBuf, PathBuf)> {
     let mut moved = Vec::new();
     for (side_from, side_to) in lyrics::sidecar_candidates(from)
@@ -314,7 +279,6 @@ pub struct RenameFiles {
     tracks: Vec<Track>,
     pattern: Entity<InputState>,
     remembered: Vec<SharedString>,
-    /// Rebuilt when the pattern changes, never per frame: it stats the disk.
     plan: Vec<Move>,
     parse_error: Option<SharedString>,
     error: Option<SharedString>,
@@ -355,7 +319,7 @@ impl RenameFiles {
                 else {
                     continue;
                 };
-                // Roots never nest, so at most one matches.
+
                 let root = roots.iter().find(|r| from.starts_with(r)).cloned();
                 let resolved = projection.as_ref().and_then(|projection| {
                     let row = *row_of.get(&id)?;
@@ -367,7 +331,7 @@ impl RenameFiles {
                         (Field::Album, v.album.to_owned()),
                         (Field::Genre, v.genre.to_owned()),
                     ];
-                    // A zero means no number, so it renders as missing, not "00" or year 0.
+
                     for (field, number) in [
                         (Field::Year, v.year),
                         (Field::TrackNo, v.track_no),
@@ -465,9 +429,7 @@ impl RenameFiles {
         self.plan.iter().filter(|mv| mv.moves()).count()
     }
 
-    /// Each file is noted as a self-rename right before it moves; noting the
-    /// whole batch up front would let the suppression window expire on a long
-    /// run.
+    /// Noted per file: a note for the whole batch up front expires on a long run.
     fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.applying {
             return;
@@ -512,10 +474,8 @@ impl RenameFiles {
                 let (from, to, result) = cx
                     .background_executor()
                     .spawn(async move {
-                        let result = move_file(&from, &to, case_only).map(|()| {
-                            // Sidecars only follow a file that landed.
-                            move_sidecars(&from, &to)
-                        });
+                        let result =
+                            move_file(&from, &to, case_only).map(|()| move_sidecars(&from, &to));
                         (from, to, result)
                     })
                     .await;
@@ -552,8 +512,6 @@ impl RenameFiles {
             }
             this.update_in(cx, move |this, window, cx| {
                 if !landed.is_empty() {
-                    // The queue names files by path, so its entries follow too,
-                    // after the rows: a swapped entry reads its tags off the row.
                     library.update(cx, |library, cx| library.rename_files(landed.clone(), cx));
                     player.update(cx, |player, cx| player.follow_moves(&landed, cx));
                 }
@@ -563,8 +521,6 @@ impl RenameFiles {
                         window.remove_window();
                     }
                     Some(e) => {
-                        // Replan against where the finished moves left things, so a retry doesn't
-                        // re-move them.
                         this.applying = false;
                         this.error = Some(if failures > 1 {
                             rox_i18n::t!(
@@ -586,7 +542,6 @@ impl RenameFiles {
         .detach();
     }
 
-    /// After a partial apply, point each landed track at its new path.
     fn reseat(&mut self) {
         let landed: HashMap<PathBuf, PathBuf> = self
             .plan
@@ -623,7 +578,6 @@ impl RenameFiles {
         });
     }
 
-    /// Both paths relative to the root, so the pattern's shape is what shows.
     fn preview_row(&self, mv: &Move, track: &Track) -> Div {
         let root = track.root.clone().unwrap_or_default();
         let rel = |path: &Path| {
@@ -777,7 +731,6 @@ impl RenameFiles {
                         self.applying || movable == 0,
                         cx.listener(|this, _, window, cx| this.apply(window, cx)),
                     ))
-                    // Cancel stays live: each move is its own rename, so stopping is safe.
                     .child(small_button(
                         rox_i18n::t!("settings-common-cancel"),
                         icons::CLOSE,
@@ -991,7 +944,6 @@ mod tests {
 
     #[test]
     fn a_case_only_rename_takes_the_temp_hop() {
-        // The source reads as taken, as a case-insensitive filesystem would report.
         let got = run(
             &[album("/m/geogaddi/04 - julie.flac", "Julie", "4")],
             "%album%/%track% - %title%",

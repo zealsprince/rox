@@ -1,7 +1,3 @@
-//! Bookmarks on a strip: the ribbons the seek strip and the waveform draw
-//! along the bottom edge, the hover readout and right-click menu over each,
-//! and the color set behind them. The top edge belongs to [`crate::cue_ui`].
-
 use gpui::{
     App, Bounds, Context, Div, MouseButton, MouseDownEvent, MouseMoveEvent, Path, Pixels, Rgba,
     SharedString, Window, div, prelude::*, px, relative,
@@ -18,8 +14,6 @@ use crate::openers;
 use crate::panel::{AppState, ScrubState};
 use crate::position_bound;
 
-/// Mid-saturation hues that hold up on dark and light surfaces. The accent is
-/// the default, stored as no color so it follows the palette.
 pub const QUICK_COLORS: &[(&str, &str)] = &[
     ("red", "#e5484d"),
     ("orange", "#f76b15"),
@@ -54,7 +48,6 @@ pub fn color_of(color: Option<&str>) -> Rgba {
 #[derive(Clone)]
 pub struct Mark {
     pub id: i64,
-    /// Where along the track, 0 to 1.
     pub fraction: f32,
     pub position_ms: u32,
     pub name: String,
@@ -86,20 +79,14 @@ pub fn mark_label(name: &str, position_ms: u32) -> String {
     }
 }
 
-/// Narrow and taller than wide, the bookmark glyph's proportions. A wider tab
-/// reads as a flag.
 pub const MARK_W: f32 = 6.0;
 pub const MARK_H: f32 = 9.0;
 const NOTCH_H: f32 = 3.0;
-/// Under this the notch closes up and the shape smears, so the strip draws
-/// nothing.
+
 const MIN_MARK_H: f32 = 4.0;
 const HIT_W: f32 = 16.0;
 const MARK_ALPHA: u8 = 0xe6;
 
-/// `weight` scales the alpha, for a strip fading its shape in or out. Paint
-/// after the played fill and before the playhead, so the head crosses over a
-/// mark it reaches.
 pub fn paint_marks(marks: &[Mark], weight: f32, bounds: Bounds<Pixels>, window: &mut Window) {
     let w = f32::from(bounds.size.width);
     let h = f32::from(bounds.size.height);
@@ -121,8 +108,7 @@ pub fn paint_marks(marks: &[Mark], weight: f32, bounds: Bounds<Pixels>, window: 
     );
 
     let bottom = h - 1.0;
-    // A strip too short for the full height gets a shorter ribbon, notch
-    // scaled with it.
+
     let mark_h = MARK_H.min(bottom);
     let notch_h = NOTCH_H * mark_h / MARK_H;
     let top = bottom - mark_h;
@@ -130,8 +116,7 @@ pub fn paint_marks(marks: &[Mark], weight: f32, bounds: Bounds<Pixels>, window: 
 
     for mark in marks {
         let x = mark.fraction.clamp(0.0, 1.0) * w;
-        // A pentagon: the rectangle with the notch's point pushed up between
-        // the bottom corners.
+
         let tl = at(x - half, top);
         let tr = at(x + half, top);
         let br = at(x + half, bottom);
@@ -146,11 +131,8 @@ pub fn paint_marks(marks: &[Mark], weight: f32, bounds: Bounds<Pixels>, window: 
     }
 }
 
-/// So a second Previous steps past the mark just landed on, the way Previous
-/// on a track works.
 const PREV_GRACE_SECS: f64 = 1.5;
 
-/// Seek the playing track to its next bookmark, or the one before the playhead.
 pub fn step(state: &AppState, forward: bool, cx: &mut App) {
     if !position_bound::allowed(state, cx) {
         return;
@@ -179,9 +161,6 @@ fn step_target(marks: impl Iterator<Item = f64>, at: f64, forward: bool) -> Opti
     }
 }
 
-/// The hit layer over a strip's marks, laid over the strip's own hover layer
-/// so a pointer on a ribbon reads the mark and not the time under it.
-/// `hovered` lives on the panel because it outlives one render.
 #[allow(clippy::too_many_arguments)]
 pub fn overlay<V: 'static>(
     state: &AppState,
@@ -205,7 +184,6 @@ pub fn overlay<V: 'static>(
             .id(("bookmark-mark", id as u64))
             .size_full()
             .cursor_pointer()
-            // Clear the strip's readout and stop the move so only the mark's shows.
             .on_mouse_move(cx.listener(move |_, _: &MouseMoveEvent, _, cx| {
                 hover_scrub.set_hover(None);
                 cx.stop_propagation();
@@ -214,7 +192,6 @@ pub fn overlay<V: 'static>(
                 on_hover(this, hovered.then_some(id), cx);
                 cx.notify();
             }))
-            // Seek exactly to the mark and keep the strip's own seek out of it.
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |_, _: &MouseDownEvent, _, cx| {
@@ -222,9 +199,6 @@ pub fn overlay<V: 'static>(
                     cx.stop_propagation();
                 }),
             )
-            // Stop the press so the dock's body handler doesn't open the panel
-            // dropdown. The mark's menu opens off a window-level handler that
-            // runs first.
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|_, _: &MouseDownEvent, _, cx| cx.stop_propagation()),
@@ -232,9 +206,7 @@ pub fn overlay<V: 'static>(
             .context_menu(move |menu, window, cx| {
                 menu_for(menu, menu_state.clone(), menu_key.clone(), id, window, cx)
             });
-        // Each slot gets its own id so the context menus inside get their own
-        // element state. Bottom half only: a full-height column would swallow
-        // the cue slots in the top half.
+
         layer = layer.child(
             div()
                 .id(("bookmark-slot", id as u64))
@@ -290,8 +262,6 @@ fn readout(mark: &Mark) -> Div {
         )
 }
 
-/// Shared by the strips and the bookmarks panel. A caller with a play row of
-/// its own puts that ahead of this.
 pub fn menu_for(
     menu: PopupMenu,
     state: AppState,
@@ -307,9 +277,7 @@ pub fn menu_for(
             .on_click(move |_, _, cx| openers::bookmark_edit(rename_state.clone(), id, cx)),
     );
     let menu = color_submenu(menu, state.clone(), vec![id], window, cx);
-    // Move only offers itself while the mark's track is playing, since the
-    // playhead is the target. A station shows it greyed so the lockout
-    // explains itself.
+
     let move_label = rox_i18n::t!("bookmark-menu-move");
     let menu = if !position_bound::allowed(&state, cx) {
         menu.item(position_bound::locked_item(move_label, icons::LOCATE))
@@ -345,8 +313,6 @@ pub fn menu_for(
     )
 }
 
-/// Asks before bookmarks go. One mark is named by its name, or its time when
-/// it has none.
 pub fn confirm_remove(state: &AppState, ids: Vec<i64>, cx: &mut App) {
     if ids.is_empty() {
         return;
@@ -383,8 +349,6 @@ pub fn confirm_remove(state: &AppState, ids: Vec<i64>, cx: &mut App) {
     openers::confirm(ask, cx);
 }
 
-/// Asks before every bookmark on these tracks goes. `count` is how many the
-/// menu that asks counted.
 pub fn confirm_remove_from_tracks(state: &AppState, tracks: Vec<i64>, count: u64, cx: &mut App) {
     if count == 0 {
         return;
@@ -404,8 +368,6 @@ pub fn confirm_remove_from_tracks(state: &AppState, tracks: Vec<i64>, count: u64
     openers::confirm(ask, cx);
 }
 
-/// A pick lands on every id at once. The custom picker only shows for a
-/// single mark.
 pub fn color_submenu(
     menu: PopupMenu,
     state: AppState,
@@ -451,7 +413,7 @@ fn color_menu(menu: PopupMenu, state: AppState, ids: Vec<i64>, cx: &App) -> Popu
                 .on_click(move |_, _, cx| recolor(&pick_state, Some(hex), &pick_ids, cx)),
         );
     }
-    // The picker edits one mark's row, so a set gets the quick picks only.
+
     let [id] = ids[..] else {
         return menu;
     };
@@ -505,7 +467,7 @@ mod tests {
         assert_eq!(step(0.0, true), Some(10.0));
         assert_eq!(step(40.0, true), Some(70.0));
         assert_eq!(step(70.0, true), None);
-        // Just past a mark, Previous goes to it; landed on it, to the one before.
+
         assert_eq!(step(45.0, false), Some(40.0));
         assert_eq!(step(40.5, false), Some(10.0));
         assert_eq!(step(5.0, false), None);

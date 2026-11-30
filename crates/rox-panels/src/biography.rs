@@ -1,14 +1,3 @@
-//! The biography panel: who the current track's artist is. A wide image
-//! banner with the name, country, and years active over its foot, then the
-//! listening stats, genre tags, wiki text, top tracks, and similar names,
-//! over the artist fanart dimmed into the background. It all comes from the
-//! artist store's cached fetches, so a shown artist reads offline from then
-//! on. A tag crediting several acts splits into chips, one sheet per act,
-//! and a similar name is a chip that turns the sheet to that artist.
-//!
-//! Which track is per-view config through [`crate::source::TrackSource`], so
-//! a duplicate can watch each.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -48,8 +37,6 @@ use crate::settings::ui as settings_ui;
 use crate::source::{self, ResolvedTrack, TrackSource};
 use crate::unknown_play::{self, Lookup, Picker};
 
-/// Header band height in px. The ceiling only stops a stray digit making a
-/// band taller than any screen.
 const HEADER_H_DEFAULT: f32 = 200.;
 const HEADER_H_MIN: f32 = 40.;
 const HEADER_H_MAX: f32 = 4000.;
@@ -60,13 +47,10 @@ const OVERLAY_SCRIM_H: f32 = 56.;
 
 const BACKGROUND_OPACITY_DEFAULT: f32 = 40.;
 
-/// Slower than the palette's ease: a picture swapping under a title reads
-/// better slow.
 const HEADER_FADE_SECS: f32 = 0.8;
 
 const CYCLE_TICK: Duration = Duration::from_secs(1);
 
-/// Reserved on every top track row, icons or not, so the ranks line up.
 const TRACK_ACTIONS_W: f32 = 36.;
 
 const TOP_TRACK_COUNTS: [usize; 3] = [3, 5, 10];
@@ -80,32 +64,20 @@ pub struct BiographyConfig {
     pub chrome: PanelChrome,
     pub source: TrackSource,
     pub name_source: NameSource,
-    /// The header image. Named `portrait` from before the banner existed;
-    /// renaming it breaks saved layouts.
+    /// Renaming it breaks saved layouts.
     pub portrait: bool,
-    /// Keep the header image at its own proportions; off crops it into a
-    /// fixed band.
     pub header_aspect: bool,
-    /// Let a tall header image span the full width uncapped. Only applies
-    /// while the proportions are kept.
     pub header_fill: bool,
-    /// With the proportions off, fit the whole image over a blurred copy of
-    /// itself instead of cropping.
     pub header_blur: bool,
-    /// The band's height, or its cap while the proportions are kept.
     pub header_height: f32,
     pub header_overlay: bool,
-    /// theaudiodb's logo strip, off by default: a 1000x185 lettering band
-    /// reads poorly under a title.
     pub header_banner: bool,
     pub header_fanart: bool,
     pub cycle: bool,
     pub cycle_secs: u64,
     pub background: bool,
     pub background_opacity: f32,
-    /// The country and years active line.
     pub profile: bool,
-    /// The country as its flag; off, as its two-letter code.
     pub flag: bool,
     pub stats: bool,
     pub tags: bool,
@@ -143,11 +115,9 @@ impl Default for BiographyConfig {
     }
 }
 
-/// The built-in presets, keyed by their name's i18n key.
 pub fn builtin_presets() -> Vec<(&'static str, BiographyConfig)> {
     vec![
         (
-            // The wiki text always draws, so this is just the prose.
             "biography-preset-reader",
             BiographyConfig {
                 portrait: false,
@@ -203,20 +173,16 @@ pub fn builtin_presets() -> Vec<(&'static str, BiographyConfig)> {
     ]
 }
 
-/// A top track the library doesn't hold, by the names a plugin search sends.
 #[derive(Clone)]
 struct Unheld {
-    /// The folded artist the sheet is keyed by.
     key: String,
     artist: String,
     title: String,
 }
 
-/// Where a plugin search for an unheld top track got to.
 #[derive(Clone)]
 enum Finding {
     Searching,
-    /// Why it didn't play: no plugin, no match, or the plugin failing.
     Missed(SharedString),
 }
 
@@ -230,44 +196,24 @@ pub enum NameSource {
 pub struct BiographyPanel {
     state: AppState,
     config: BiographyConfig,
-    /// The shown track's credits, cached because the pump notifies per
-    /// frame. The `u64` is the station-title revision: a station's key
-    /// stands still while the song under it turns over.
     artist: Option<(TrackKey, u64, Vec<String>)>,
-    /// `artist` wants a re-read of the same track's tags. Unlike a track
-    /// change, that keeps the pick and the trail.
     credits_stale: bool,
     pick: usize,
-    /// Names browsed into off the similar lists; empty means the sheet shows
-    /// the credited artist.
     trail: Vec<String>,
-    /// Every album artist, folded: the evidence that keeps "Earth, Wind &
-    /// Fire" whole when splitting credits.
     known_acts: Option<Arc<HashSet<String>>>,
-    /// Every name the library files tracks under, folded, with the field and
-    /// spelling a search pick wants.
     held: Option<Arc<HashMap<String, (FilterField, String)>>>,
-    /// Keyed by the folded name; None inside is a clean miss.
     loaded: Option<(String, Option<Artist>)>,
     pending: Option<String>,
     error: Option<(String, SharedString)>,
     resolved: ResolvedTrack,
-    /// Discards stale fetch results when the artist changes mid-flight.
     generation: u64,
     header_ix: usize,
     fade: Option<(SizedImage, Instant)>,
     advanced_at: Instant,
-    /// Library ids for the top tracks, keyed by the folded artist; None is a
-    /// track the library doesn't hold.
     matches: Option<(String, Vec<Option<i64>>)>,
-    /// Where the last plugin search for a top track got to, keyed by the
-    /// folded artist and the title, and shown in that row's play slot.
     finding: Option<(String, String, Finding)>,
-    /// Bumped per search, so a slow answer never plays over a newer click.
     finding_gen: u64,
     picker: Picker,
-    /// The context menu builder gets no position, so the right press records
-    /// its track here.
     menu_row: Option<Unheld>,
     scroll: ScrollHandle,
     focus: FocusHandle,
@@ -278,15 +224,11 @@ pub struct BiographyPanel {
     _player_changed: Subscription,
     _selection_changed: Subscription,
     _library_changed: Subscription,
-    /// Without it a closed panel leaves its images pinned in gpui's
-    /// never-evicting asset cache.
     _retire_on_drop: Subscription,
 }
 
 impl BiographyPanel {
     pub fn new(state: AppState, config: BiographyConfig, cx: &mut Context<Self>) -> Self {
-        // Gated on the view and the station-title revision: a station's view
-        // doesn't move when the stream announces its next song.
         let _player_changed = {
             let mut last = {
                 let player = state.player.read(cx);
@@ -310,8 +252,7 @@ impl BiographyPanel {
                 cx.notify();
             },
         );
-        // A rescan can rewrite tags and id mappings. The store's results
-        // stay, since they key on the name.
+
         let _library_changed = cx.subscribe(
             &state.library,
             |this: &mut Self, _, event: &LibraryEvent, cx| {
@@ -326,8 +267,7 @@ impl BiographyPanel {
                 cx.notify();
             },
         );
-        // Taking loaded first leaves nothing held, so retire drops every
-        // image the panel still had on screen.
+
         let _retire_on_drop = cx.on_release(|this, cx| {
             this.fade = None;
             let old = this.loaded.take().and_then(|(_, a)| a);
@@ -377,8 +317,6 @@ impl BiographyPanel {
         }
     }
 
-    /// Credits off the chosen tag, the other tag standing in when it's
-    /// empty. A station's read goes through the player's announced song.
     fn credits_for(&mut self, key: &TrackKey, cx: &App) -> Vec<String> {
         let rev = self.live_rev(key, cx);
         let turned = self.artist.as_ref().map(|(k, r, _)| (k, *r)) != Some((key, rev));
@@ -413,7 +351,6 @@ impl BiographyPanel {
             .unwrap_or_default()
     }
 
-    /// Zero unless the shown track is the live stream playing.
     fn live_rev(&self, key: &TrackKey, cx: &App) -> u64 {
         let player = self.state.player.read(cx);
         match player.now_playing() {
@@ -422,8 +359,6 @@ impl BiographyPanel {
         }
     }
 
-    /// A stream's row names the station, so the credits come off the
-    /// announced song laid over it.
     fn live_meta(&self, key: &TrackKey, cx: &App) -> Option<rox_library::store::TrackMeta> {
         let row = self.state.library.read(cx).meta_for_key(key);
         let player = self.state.player.read(cx);
@@ -433,8 +368,6 @@ impl BiographyPanel {
         }
     }
 
-    /// An album is filed under the act that made it, so a name with a comma
-    /// that shows up as an album artist is one act.
     fn known_acts(&mut self, cx: &App) -> Arc<HashSet<String>> {
         if let Some(known) = &self.known_acts {
             return known.clone();
@@ -469,7 +402,6 @@ impl BiographyPanel {
         self.trail.last().cloned().unwrap_or_else(|| self.picked())
     }
 
-    /// A name already on the trail steps back to it rather than looping.
     fn browse(&mut self, name: String, cx: &mut Context<Self>) {
         if let Some(at) = self.trail.iter().position(|n| *n == name) {
             self.trail.truncate(at + 1);
@@ -481,8 +413,6 @@ impl BiographyPanel {
         cx.notify();
     }
 
-    /// The chosen tag's table goes first, so a name in both picks the field
-    /// the sheet reads.
     fn held(&mut self, cx: &App) -> Arc<HashMap<String, (FilterField, String)>> {
         if let Some(held) = &self.held {
             return held.clone();
@@ -508,7 +438,6 @@ impl BiographyPanel {
         held
     }
 
-    /// `force` refetches past the store's TTL.
     fn ensure_loaded(&mut self, name: &str, force: bool, cx: &mut Context<Self>) {
         let key = providers::normalize(name);
         if !force
@@ -538,7 +467,6 @@ impl BiographyPanel {
                 this.pending = None;
                 match result {
                     Ok(artist) => {
-                        // No fade may keep a retired image on screen.
                         this.header_ix = 0;
                         this.fade = None;
                         this.advanced_at = Instant::now();
@@ -560,8 +488,7 @@ impl BiographyPanel {
         .detach();
     }
 
-    /// gpui's asset cache never evicts, so every artist viewed would leak its
-    /// images without this. Skips any the fresh artist still shows.
+    /// gpui's asset cache never evicts, so without this every artist viewed leaks its images.
     fn retire(&self, old: Option<Artist>, cx: &mut App) {
         let Some(old) = old else { return };
         let kept = self
@@ -609,8 +536,6 @@ impl BiographyPanel {
         self.step(1, cx);
     }
 
-    /// Restarts the cycle's clock so a hand-picked image gets its full
-    /// interval.
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
         let Some((_, Some(artist))) = &self.loaded else {
             return;
@@ -649,8 +574,6 @@ impl BiographyPanel {
         input
     }
 
-    /// Folds with the search's case and accent fold plus the provider's
-    /// punctuation fold, so "Don't" against "Don’t" still meets.
     fn matches_for(
         &mut self,
         key: &str,
@@ -708,7 +631,6 @@ impl BiographyPanel {
         matches
     }
 
-    /// Selects without playing, the way a click in the library does.
     fn select(&mut self, id: i64, cx: &mut Context<Self>) {
         let source = cx.entity_id();
         self.state
@@ -733,9 +655,6 @@ impl BiographyPanel {
         });
     }
 
-    /// A top track the library doesn't hold has nothing to open, so a plugin
-    /// searches for the song. With no plugin set, the picker opens when
-    /// there's a `window` to open it in.
     fn play_unheld(
         &mut self,
         wanted: Unheld,
@@ -816,8 +735,6 @@ impl BiographyPanel {
         .detach();
     }
 
-    /// The plugins an unheld top track can be searched on, with the
-    /// default checked.
     fn play_from_menu(
         &self,
         menu: PopupMenu,
@@ -851,8 +768,7 @@ impl BiographyPanel {
             window,
             cx,
         );
-        // No icon: the left-side check shows the state, and an icon would
-        // take that slot.
+
         let entity = cx.entity();
         let toggle =
             |menu: PopupMenu, label: SharedString, checked, set: fn(&mut BiographyConfig)| {
@@ -942,8 +858,7 @@ impl PanelSettings for BiographyPanel {
         cx: &mut Context<Self>,
     ) -> PageBody {
         let height_input = self.height_input(window, cx);
-        // A plain `fn` item, not a closure: a closure here can't express the
-        // `for<'a> Fn(Rows<'a>, ..) -> Rows<'a>` shape the chain below needs.
+
         fn flag<'a>(
             rows: Rows<'a>,
             label: &'static str,
@@ -1052,8 +967,6 @@ impl PanelSettings for BiographyPanel {
                 )
             });
 
-            // With the proportions kept and the fill on there's no cap, so the
-            // row would set nothing.
             let rows = rows.when(!(header_aspect && header_fill), |rows| {
                 rows.keyed(
                     "biography-header-height",
@@ -1245,8 +1158,6 @@ impl Panel for BiographyPanel {
         false
     }
 
-    /// The body serves a Play From menu over unheld top tracks, so the tab
-    /// panel's body right-click stays out.
     fn content_context_menu(&self, _cx: &App) -> bool {
         true
     }
@@ -1324,8 +1235,7 @@ impl Panel for BiographyPanel {
 impl Render for BiographyPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let chrome = self.config.chrome.clone();
-        // A focus stop, which also puts the tab group on the focus path for
-        // the tab-cycle chord.
+
         let focus = self.focus.clone();
         panel::themed(&chrome, || self.body(window, cx).track_focus(&focus))
     }
@@ -1333,9 +1243,6 @@ impl Render for BiographyPanel {
 
 impl BiographyPanel {
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        // Capture phase runs before any row records itself, so a press off
-        // the unheld top tracks leaves no target and the menu falls back to
-        // the panel's.
         let content = self.content(window, cx).capture_any_mouse_down(cx.listener(
             |this, event: &MouseDownEvent, _, _| {
                 if event.button == MouseButton::Right {
@@ -1365,8 +1272,6 @@ impl BiographyPanel {
     }
 
     fn content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        // The floor at surface opacity, so the window backdrop (ADR 10) shows
-        // through.
         let root = div().size_full().bg(palette::bg_root());
         let Some(key) = self.resolved.get(self.config.source, &self.state, cx) else {
             return root.child(quiet(rox_i18n::t!("content-no-track")));
@@ -1378,8 +1283,7 @@ impl BiographyPanel {
         }
         self.ensure_loaded(&name, false, cx);
         let key = providers::normalize(&name);
-        // A chip per credited act, then the browse trail behind chevrons. The
-        // one shown is in the accent.
+
         let trail = self.trail.clone();
         let picker = (names.len() > 1 || !trail.is_empty()).then(|| {
             let pick = self.pick.min(names.len().saturating_sub(1));
@@ -1458,9 +1362,6 @@ impl BiographyPanel {
         }
     }
 
-    /// The frame the header image covers: a fixed band with the proportions
-    /// off, full width at the image's ratio with the fill on, and that ratio
-    /// capped at the height otherwise.
     fn header_band(&self, ratio: f32) -> Div {
         let band = div().w_full().flex_none().overflow_hidden().relative();
         let height = self.config.header_height.clamp(HEADER_H_MIN, HEADER_H_MAX);
@@ -1515,7 +1416,7 @@ impl BiographyPanel {
             return None;
         }
         let current = headers[self.header_ix % headers.len()].clone();
-        // Frames only while a fade runs, smoothstepped to ease out.
+
         let mut opacity = 1.0;
         let mut outgoing = None;
         if let Some((from, at)) = self.fade.clone() {
@@ -1585,7 +1486,6 @@ impl BiographyPanel {
                     .right_0()
                     .bottom_0()
                     .pt(px(OVERLAY_SCRIM_H))
-                    // Angle 0 puts 0% at the bottom.
                     .bg(linear_gradient(
                         0.0,
                         linear_color_stop(scrim(base, 0xD9), 0.0),
@@ -1609,8 +1509,7 @@ impl BiographyPanel {
             .items_center()
             .gap(tokens::SPACE_SM)
             .min_w_0();
-        // The language picker draws flags the same way, so the glyphs are
-        // known to land.
+
         if self.config.profile && !profile.country.is_empty() {
             let glyph = self.config.flag.then(|| flag(&profile.country)).flatten();
             name = name.child(match glyph {
@@ -1680,8 +1579,6 @@ impl BiographyPanel {
             );
         }
         if self.config.tags && !info.tags.is_empty() {
-            // Clickable only while a search box is up somewhere, so a click
-            // never narrows the followers with nothing on screen saying why.
             let query = self
                 .state
                 .query
@@ -1709,8 +1606,7 @@ impl BiographyPanel {
                     .child(rox_i18n::t!("biography-no-text")),
             );
         } else {
-            // Escaped so the article can't format itself. Keyed by artist so
-            // the view's selection doesn't carry over.
+            // Escaped so the article can't format itself.
             let markdown = bio_markdown(
                 &info.bio,
                 info.links.as_deref().unwrap_or(&[]),
@@ -1770,7 +1666,7 @@ impl BiographyPanel {
                     ),
             );
         }
-        // The attribution the wiki's license asks for, or the plugin whose bio this is.
+
         if !info.url.is_empty() {
             let url = info.url.clone();
             let byline = match &artist.from_plugin {
@@ -1805,9 +1701,6 @@ impl BiographyPanel {
             .track_scroll(&self.scroll)
             .child(column.child(content));
 
-        // The fanart is fixed to the panel, not the scroll, so it fades toward
-        // the panel's bottom. flex_1 rather than size_full, since the credit
-        // picker can sit above.
         let mut root = div().flex_1().min_h_0().w_full().relative();
         if self.config.background
             && let Some(image) = &artist.background
@@ -1868,8 +1761,6 @@ impl BiographyPanel {
         Some(list)
     }
 
-    /// A row the library doesn't hold reads faint, and its play actions search
-    /// a plugin for the song.
     fn top_track_row(
         &self,
         i: usize,
@@ -1957,8 +1848,6 @@ impl BiographyPanel {
                 this.play_unheld(play.clone(), None, false, Some(window), cx);
             });
 
-            // The play slot stays up while it reports a search, so the spinner
-            // and the warning show without a hover.
             let slot = match finding {
                 None => glyph(icons::PLAY)
                     .opacity(0.)
@@ -2048,9 +1937,6 @@ impl BiographyPanel {
             })
     }
 
-    /// A click browses to the name whether or not the library holds it. The
-    /// search glyph picks the library's spelling so the filter's whole-value
-    /// match lands.
     fn similar_chip(
         &self,
         i: usize,
@@ -2094,10 +1980,8 @@ impl BiographyPanel {
     }
 }
 
-/// Whether a biography link is written as one. The text view opens a link
-/// straight through the platform, past `rox_core::desktop`, so a link it
-/// shouldn't open can't be written at all: one the browser shouldn't get,
-/// and every one while automated runs refuse links. Those draw as plain text.
+/// The text view opens links straight through the platform, past `rox_core::desktop`,
+/// so a link it shouldn't open must never be written as one.
 fn bio_link_opens(url: &str) -> bool {
     if rox_core::desktop::native_dialogs_refused() {
         static SAID: std::sync::Once = std::sync::Once::new();
@@ -2139,8 +2023,7 @@ fn bio_markdown(bio: &str, links: &[BioLink], opens: impl Fn(&str) -> bool) -> S
         }
     }
 
-    // The text view parses GFM, which makes a link of bare `https://..`,
-    // `www.` and `name@host` text, past the check every written link takes.
+    // GFM autolinks bare `https://..`, `www.` and `name@host` text past the link check.
     // An escaped colon, at or `www` dot reads the same and links nothing.
     fn autolinks(ch: char, out: &str) -> bool {
         let www = || {
@@ -2164,7 +2047,6 @@ fn bio_markdown(bio: &str, links: &[BioLink], opens: impl Fn(&str) -> bool) -> S
             continue;
         }
 
-        // A target with a space or a paren would end the link early.
         let url = link
             .url
             .replace(' ', "%20")
@@ -2190,8 +2072,6 @@ fn fold_name(name: &str) -> String {
     providers::normalize(&rox_library::fold::fold(name))
 }
 
-/// Whole symbols rather than split credits: the filter matches a whole value,
-/// so a guest on a "feat." credit would read as held and then find nothing.
 fn held_index(tables: [(FilterField, &[String]); 2]) -> HashMap<String, (FilterField, String)> {
     let mut index = HashMap::new();
     for (field, strings) in tables {
@@ -2204,20 +2084,6 @@ fn held_index(tables: [(FilterField, &[String]); 2]) -> HashMap<String, (FilterF
     index
 }
 
-/// The acts an artist tag credits, in order. Semicolons, slashes, and
-/// featuring joins always split. A comma splits unless the joined parts name
-/// an act `is_known` vouches for, so "Earth, Wind & Fire" stays whole; the
-/// longest known run wins.
-///
-/// The vouching is weak evidence: a row with no album artist tag files under
-/// its artist string, so a credit list vouches for itself the moment it's in
-/// the library. A run whose every part is a known act on its own is read as
-/// that list, however the whole is filed. "Earth" and "Wind & Fire" aren't
-/// acts, so that one still glues.
-///
-/// An ampersand gets both readings, the whole credit and then each side,
-/// since the album artists can't tell a duo from a collab. A run the comma
-/// rule glued back together is exempt.
 fn credits(tag: &str, is_known: &dyn Fn(&str) -> bool) -> Vec<String> {
     let mut out = Vec::new();
     for segment in tag.split([';', '/']) {
@@ -2291,8 +2157,6 @@ fn split_features(segment: &str) -> Vec<&str> {
     }
 }
 
-/// An ISO 3166 alpha-2 code as its regional-indicator pair, which the emoji
-/// font draws as the flag.
 fn flag(code: &str) -> Option<SharedString> {
     let code = code.trim();
     if code.len() != 2 || !code.bytes().all(|b| b.is_ascii_alphabetic()) {
@@ -2305,8 +2169,6 @@ fn flag(code: &str) -> Option<SharedString> {
     Some(flag.into())
 }
 
-/// Scaled by `base`'s own alpha, so a translucent theme's floor stays
-/// translucent under the gradient.
 fn scrim(base: Rgba, a: u8) -> Rgba {
     palette::alpha(base, (f32::from(a) * base.a).round() as u8)
 }
@@ -2318,8 +2180,6 @@ fn heading(text: SharedString) -> Div {
         .child(text)
 }
 
-/// None for an act marked disbanded with no end year, where "since" would be
-/// wrong.
 fn years_active(profile: &ArtistProfile) -> Option<SharedString> {
     let from = profile.formed?;
     match profile.ended {
@@ -2442,20 +2302,16 @@ mod tests {
             .any(|act| fold_name(act) == fold_name(name))
         };
 
-        // Filed under the whole, and no part is an act: a band with a comma.
         assert_eq!(
             credits("Earth, Wind & Fire", &known),
             ["Earth, Wind & Fire"]
         );
 
-        // Filed under the whole only because a row with no album artist tag
-        // took its credit list, and both parts have albums of their own.
         assert_eq!(
             credits("Bring Me The Horizon, BABYMETAL", &known),
             ["Bring Me The Horizon", "BABYMETAL"]
         );
 
-        // One unknown part keeps the glue, the same as before.
         assert_eq!(
             credits("Bring Me The Horizon, BABYMETAL", &|name: &str| {
                 fold_name(name) == fold_name("Bring Me The Horizon, BABYMETAL")
@@ -2476,8 +2332,7 @@ mod tests {
             credits("Teddy Killerz & Billain, Foo", &none),
             ["Teddy Killerz & Billain", "Teddy Killerz", "Billain", "Foo"]
         );
-        // A duo the library files albums under still gets its sides: the
-        // album artists can't tell it from a collab with a record out.
+
         let duo = |name: &str| fold_name(name) == fold_name("Simon & Garfunkel");
         assert_eq!(
             credits("Simon & Garfunkel", &duo),

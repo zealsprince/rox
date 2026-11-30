@@ -1,11 +1,3 @@
-//! The start prompt for the long library passes: what the pass will do, how
-//! long it should take on this machine, and the worker count that moves the
-//! number. No pass starts on a bare button press.
-//!
-//! Shared by the settings and tasks windows so the two can't drift. A host
-//! holds a [`Prompt`] and implements [`Host`]; the probe, the debounced write
-//! and the start all happen here.
-
 use std::time::Duration;
 
 use gpui::{Context, Div, Entity, KeyDownEvent, SharedString, Window, div, prelude::*, px};
@@ -19,46 +11,32 @@ use rox_panel_kit::ScrubState;
 use rox_panel_kit::ui::{self as settings_ui, dialog_button, dialog_card, dialog_icon_button};
 use rox_services::catalog::Library;
 
-/// How long a worker drag settles before the count is written. Writing per tick
-/// rewrites the whole settings file per frame, which lags the slider.
 const SETTLE: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Pass {
-    /// Analyze Missing on the acoustic section.
     Acoustic,
-    /// Measure Missing on the ReplayGain section.
     ReplayGain,
-    /// `retry_refused` is the Retry Refused button: the same job over the
-    /// tracks an earlier pass heard no beat in.
     Tempo { retry_refused: bool },
-    /// The scope switches inside the dialog, since the two scopes differ by an
-    /// hour on the same library.
     SortNames { scope: sortnames_job::Scope },
-    /// No options: there's no narrower half worth offering.
     Romanize,
 }
 
 pub trait Host: 'static + Sized {
     fn prompt(&self) -> Option<&Prompt>;
     fn prompt_mut(&mut self) -> &mut Option<Prompt>;
-    /// The dialog takes the host's shared dialog focus while it's up, since
-    /// keys only reach listeners on the focus path.
+
     fn dialog_focus(&self) -> &gpui::FocusHandle;
     fn value_edit(&self) -> &panel::ValueEdit;
-    /// A pass started or a probe measured something; the host re-reads whatever
-    /// it caches about the passes.
+
     fn pass_changed(&mut self, _cx: &mut Context<Self>) {}
-    /// A prompt raised by [`raise_for_switch`] was cancelled, so the host turns
-    /// the switch back off.
+
     fn pass_refused(&mut self, _pass: Pass, _cx: &mut Context<Self>) {}
 }
 
 pub struct Prompt {
     pass: Pass,
     library: Entity<Library>,
-    /// Live here; written to settings when a drag settles and again before the
-    /// pass reads it.
     workers: usize,
     scrub: ScrubState,
     missing: u64,
@@ -68,12 +46,8 @@ pub struct Prompt {
     acoustic_save: AcousticSave,
     probing: bool,
     error: Option<String>,
-    /// Both sort-name scopes, non-Latin first, counted once so switching
-    /// reprices without another walk.
     sort_scopes: (u64, u64),
-    /// Romanization values that need the dictionary.
     kanji: u64,
-    /// Cancel then also turns the host's switch back off.
     switched: bool,
     generation: u32,
 }
@@ -89,20 +63,15 @@ impl Prompt {
             Pass::Acoustic => Settings::update(move |s| s.acoustic_workers = workers),
             Pass::ReplayGain => Settings::update(move |s| s.replaygain_workers = workers),
             Pass::Tempo { .. } => Settings::update(move |s| s.tempo_workers = workers),
-            // One worker: MusicBrainz's rate limit is the pace.
             Pass::SortNames { .. } => {}
             Pass::Romanize => {}
         }
     }
 
-    /// The sort-name fill and the romanization run one worker, and a slider
-    /// that can't change the estimate would be a lie.
     fn takes_workers(&self) -> bool {
         !matches!(self.pass, Pass::SortNames { .. } | Pass::Romanize)
     }
 
-    /// Only the romanization pass has one: kanji skipped without the
-    /// dictionary. A note rather than a refusal, since the rest still runs.
     fn shortfall(&self) -> Option<SharedString> {
         match self.pass {
             Pass::Romanize if self.kanji > 0 && !romanize_job::dictionary_installed() => {
@@ -168,8 +137,6 @@ pub fn raise<V: Host>(this: &mut V, pass: Pass, library: Entity<Library>, cx: &m
             settings.session.replaygain_pace,
             settings.replaygain_workers,
         ),
-        // The refused pile, not the missing one: those are the tracks the retry
-        // decodes.
         Pass::Tempo { retry_refused } => {
             let split = library.read(cx).bpm_breakdown();
             (
@@ -182,7 +149,7 @@ pub fn raise<V: Host>(this: &mut V, pass: Pass, library: Entity<Library>, cx: &m
                 settings.tempo_workers,
             )
         }
-        // The rate limit is the pace, so this one never offers a probe.
+
         Pass::SortNames { scope } => (
             match scope {
                 sortnames_job::Scope::NonLatin => sort_scopes.0,
@@ -191,8 +158,6 @@ pub fn raise<V: Host>(this: &mut V, pass: Pass, library: Entity<Library>, cx: &m
             sortnames_job::PACE,
             1,
         ),
-        // A measured pace, not a constant: kana and kanji differ by an order of
-        // magnitude.
         Pass::Romanize => (
             romanize.items.len() as u64,
             settings.session.romanize_pace,
@@ -220,9 +185,6 @@ pub fn raise<V: Host>(this: &mut V, pass: Pass, library: Entity<Library>, cx: &m
     cx.notify();
 }
 
-/// A switch that was just turned on: cancelling answers the switch too, through
-/// [`Host::pass_refused`]. Without this, a switch over an unmeasured library
-/// would start hours of decoding nobody priced.
 pub fn raise_for_switch<V: Host>(
     this: &mut V,
     pass: Pass,
@@ -237,7 +199,6 @@ pub fn raise_for_switch<V: Host>(
 
 fn cancel<V: Host>(this: &mut V, cx: &mut Context<V>) {
     if let Some(prompt) = this.prompt_mut().take() {
-        // Cancel still keeps the worker count: it's the setting either way.
         prompt.persist();
         if prompt.switched {
             this.pass_refused(prompt.pass, cx);
@@ -263,7 +224,7 @@ fn start<V: Host>(this: &mut V, cx: &mut Context<V>) {
         Pass::Romanize => romanize_job::start(prompt.library.clone(), cx),
     }
     this.pass_changed(cx);
-    // The pass outlives this window, so hand the user the tasks window.
+
     crate::tasks_window::open(cx);
     cx.notify();
 }
@@ -281,8 +242,7 @@ fn probe<V: Host>(this: &mut V, cx: &mut Context<V>) {
     let db_path = prompt.library.read(cx).db_path();
     cx.notify();
     let source = matches!(pass, Pass::Acoustic).then(rox_services::acoustic::acoustic_source);
-    // Sampled off the projection on the UI thread; the romanization probe reads
-    // values, not files.
+
     let sample = match pass {
         Pass::Romanize => prompt
             .library
@@ -304,17 +264,15 @@ fn probe<V: Host>(this: &mut V, cx: &mut Context<V>) {
                 match (pass, source) {
                     (Pass::Acoustic, Some(source)) => rox_acoustic::measure_pace(&source, &db_path)
                         .map(|pace| Measured::Acoustic(source.id().to_string(), pace)),
-                    // Can't happen: the extractor always resolves.
                     (Pass::Acoustic, None) => Err("no extractor to time".to_string()),
                     (Pass::ReplayGain, _) => {
                         replaygain_job::measure_pace(&db_path).map(Measured::ReplayGain)
                     }
-                    // Samples the pile this prompt would run.
+
                     (Pass::Tempo { retry_refused }, _) => {
                         tempo_job::measure_pace(&db_path, retry_refused).map(Measured::Tempo)
                     }
-                    // Can't happen: the sort-name prompt always has an
-                    // estimate, so this button isn't drawn.
+
                     (Pass::SortNames { .. }, _) => Err(
                         "the sort-name pass is paced by MusicBrainz's rate limit, so there's \
                          nothing to time here"
@@ -335,8 +293,7 @@ fn probe<V: Host>(this: &mut V, cx: &mut Context<V>) {
             match &measured {
                 Ok(measured) => {
                     prompt.pace = measured.pace();
-                    // The probe keeps what it built, so the missing count
-                    // moved.
+
                     if matches!(prompt.pass, Pass::Acoustic) {
                         let source = rox_services::acoustic::acoustic_source();
                         prompt.missing = prompt
@@ -455,8 +412,6 @@ fn copy(prompt: &Prompt) -> Copy {
     }
 }
 
-/// The prompt, drawn by the host over its whole window body. No click-away: the
-/// buttons, Enter and Escape are the ways out.
 pub fn overlay<V: Host>(this: &V, window: &mut Window, cx: &mut Context<V>) -> Option<Div> {
     let prompt = this.prompt()?;
     let cores = cores();
@@ -474,8 +429,7 @@ pub fn overlay<V: Host>(this: &V, window: &mut Window, cx: &mut Context<V>) -> O
         (None, _, None) => rox_i18n::t!("pass-no-estimate"),
     };
     let failed = estimate.is_none() && !prompt.probing && prompt.error.is_some();
-    // Only offered with nothing measured: a second opinion off three tracks is
-    // worse than a real pass's pace.
+
     let probing = prompt.probing;
     let probe_button = estimate.is_none().then(|| {
         dialog_icon_button(
@@ -655,8 +609,6 @@ fn set_workers<V: Host>(this: &mut V, value: f32, cx: &mut Context<V>) {
     cx.spawn(async move |this, cx| {
         cx.background_executor().timer(SETTLE).await;
         this.update(cx, |this, _| {
-            // Re-read at fire time so the last tick of a burst writes what the
-            // slider ended on.
             if let Some(prompt) = this.prompt()
                 && prompt.generation == generation
             {

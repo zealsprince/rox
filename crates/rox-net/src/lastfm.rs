@@ -1,17 +1,9 @@
-//! The signed audioscrobbler API: request signing, the one call that sends
-//! it, and the connect flow's state. Libre.fm serves the same protocol, so
-//! the call takes its root as an argument. The unsigned public-profile
-//! reads the imports use live in [`user`].
-
 use std::collections::BTreeMap;
 use std::fmt;
 
 pub mod keys;
 pub mod user;
 
-/// Whether this build has its own api identity.
-// Clippy const-evals the baked pair and calls this a constant condition.
-// That's the point: which build am I?
 #[allow(clippy::const_is_empty)]
 pub fn has_builtin_keys() -> bool {
     !keys::API_KEY.is_empty() && !keys::API_SECRET.is_empty()
@@ -19,8 +11,8 @@ pub fn has_builtin_keys() -> bool {
 
 const API_ROOT: &str = "https://ws.audioscrobbler.com/2.0/";
 
-/// `ROX_LASTFM_API_ROOT` overrides the root in debug builds only, for
-/// testing imports against a stand-in server. Release builds never read it.
+/// `ROX_LASTFM_API_ROOT` overrides the root in debug builds only. Release
+/// builds never read it.
 pub fn api_root() -> String {
     override_root().unwrap_or_else(|| API_ROOT.to_string())
 }
@@ -37,7 +29,6 @@ fn override_root() -> Option<String> {
     None
 }
 
-/// md5 over the params sorted by name, name-value concatenated, secret appended.
 fn sign(params: &BTreeMap<String, String>, secret: &str) -> String {
     let mut base = String::new();
     for (name, value) in params {
@@ -60,8 +51,6 @@ impl fmt::Display for ApiError {
 }
 
 impl ApiError {
-    /// Transport failures and Last.fm's service-side codes (8 operation
-    /// failed, 11/16 down or busy, 29 rate limit) are worth retrying.
     pub fn retryable(&self) -> bool {
         match self.code {
             None => true,
@@ -69,8 +58,6 @@ impl ApiError {
         }
     }
 
-    /// Code 9: the stored session is dead for this build (revoked, or minted
-    /// under another api key).
     pub fn session_rejected(&self) -> bool {
         self.code == Some(9)
     }
@@ -84,7 +71,6 @@ pub fn call(
     call_at(&api_root(), method, secret, params)
 }
 
-/// [`call`] against any host that speaks the protocol.
 pub fn call_at(
     root: &str,
     method: &str,
@@ -99,13 +85,13 @@ pub fn call_at(
         .iter()
         .map(|(name, value)| (name.as_str(), value.as_str()))
         .collect();
-    // No code means the request never landed, which is retryable.
+
     let transport = |message: String| ApiError {
         code: None,
         message,
     };
-    // A status failure still carries a JSON error body. The shared agent's
-    // timeout matters: a bare ureq::post can hang the connect flow forever.
+    // The shared agent's timeout matters: a bare ureq::post can hang the connect
+    // flow forever.
     let text = match crate::providers::agent().post(root).send_form(&pairs) {
         Ok(response) => response
             .into_string()
@@ -130,15 +116,12 @@ pub fn call_at(
     Ok(value)
 }
 
-/// Where the connect flow stands. Connected isn't a phase: a session filed
-/// under this build's api key is.
 #[derive(Clone, PartialEq)]
 pub enum AuthPhase {
     Idle,
     Requesting,
     Waiting(String),
     Confirming,
-    /// Last.fm refused the held session. Not `Failed`: the fix is a reconnect.
     Rejected,
     Failed(String),
 }

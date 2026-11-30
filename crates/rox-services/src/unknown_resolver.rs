@@ -1,14 +1,5 @@
-//! Unknown rows in the play queue ([`rox_library::unknown`]). A play context
-//! keeps them as placeholder entries, which the engine steps past without a
-//! word, and this swaps each one for the plugin track a search finds before
-//! it comes round. The swap is an insert after the placeholder and a remove
-//! of it, the two edits ADR 16 allows, so the pool stays append-only. A miss,
-//! or a placeholder the engine already stepped over, only goes.
-//!
-//! The search runs here and never on the decode thread: a plugin call can
-//! take seconds, and the engine's commands wait behind an open. The Unknown
-//! row's listens and heart move to the found track once it plays, not on the
-//! hit, so a hit the listener skips past leaves the playlist alone (ADR 11).
+//! The search never runs on the decode thread: a plugin call can take
+//! seconds, and the engine's commands wait behind an open.
 
 use std::collections::{HashMap, HashSet};
 
@@ -20,46 +11,36 @@ use crate::catalog::Library;
 use crate::player::Player;
 use crate::{plugins, unknown};
 
-/// A queue entry as the resolver reads it off the snapshot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Slot {
     pub id: u64,
     pub placeholder: bool,
 }
 
-/// A queue edit, in the order the engine applies them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Edit {
     InsertAfter(u64, TrackKey),
     Remove(u64),
 }
 
-/// What a Next does about the placeholders in its way.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Step {
-    /// Send these away, then skip as usual.
     Skip(Vec<u64>),
-    /// Send these away, then hold until this one's search lands.
     Wait(Vec<u64>, u64),
 }
 
-/// A search's hit, and the Unknown row it stands for.
 #[derive(Clone, Debug)]
 pub(crate) struct Found {
     pub key: TrackKey,
     pub unknown_id: i64,
 }
 
-/// A Next held on a placeholder's search.
 pub(crate) struct Waiting {
     pub id: u64,
     pub key: TrackKey,
-    /// The entry playing when Next was pressed. Once the listener moves off
-    /// it, the landing no longer skips.
     pub from: Option<u64>,
 }
 
-/// One search to run.
 pub(crate) struct Job {
     pub run: u64,
     pub id: u64,
@@ -67,22 +48,13 @@ pub(crate) struct Job {
     pub source: Option<String>,
 }
 
-/// The session's placeholders. Entry ids restart with every session, so this
-/// resets with it.
 #[derive(Default)]
 pub(crate) struct Placeholders {
-    /// Bumped per session, so a search landing on a newer one is dropped.
     pub run: u64,
-    /// Searched or searching, so a miss isn't asked again while the remove is
-    /// on its way.
     pub asked: HashSet<u64>,
-    /// Sent away. The snapshot shows them until the engine drains the remove.
     pub gone: HashSet<u64>,
     pub waiting: Option<Waiting>,
-    /// Hits by placeholder key, so a song queued twice searches once.
     pub found: HashMap<TrackKey, Found>,
-    /// Found tracks swapped in but not heard yet, and the Unknown row each
-    /// one takes over when it is.
     pub adopting: HashMap<TrackKey, i64>,
 }
 
@@ -95,9 +67,6 @@ impl Placeholders {
     }
 }
 
-/// The picked plugin while it runs, else the Plugins page's default while
-/// it runs, else the only one running. None when nothing runs, or several do
-/// and nothing picked one.
 pub fn source_for(
     picked: Option<&str>,
     default: Option<&str>,
@@ -114,9 +83,6 @@ pub fn source_for(
     }
 }
 
-/// The edits a landed search makes. Only a placeholder still ahead of the
-/// decode cursor takes the hit: one the engine reached was stepped over, and
-/// an insert behind the cursor would be history nobody heard.
 pub(crate) fn landing(
     order: &[Slot],
     cursor: usize,
@@ -133,8 +99,6 @@ pub(crate) fn landing(
     }
 }
 
-/// Placeholders at or behind the decode cursor. The engine stepped over
-/// them, and a Prev onto one would fall forward to where it started.
 pub(crate) fn passed(order: &[Slot], cursor: usize, gone: &HashSet<u64>) -> Vec<u64> {
     order
         .iter()
@@ -144,8 +108,6 @@ pub(crate) fn passed(order: &[Slot], cursor: usize, gone: &HashSet<u64>) -> Vec<
         .collect()
 }
 
-/// The placeholder to search now: the entry the engine opens next, while
-/// the one before it plays. Search and pick take longer than an open.
 pub(crate) fn up_next(order: &[Slot], cursor: usize, gone: &HashSet<u64>) -> Option<u64> {
     order
         .iter()
@@ -155,10 +117,6 @@ pub(crate) fn up_next(order: &[Slot], cursor: usize, gone: &HashSet<u64>) -> Opt
         .map(|slot| slot.id)
 }
 
-/// Walks a Next from the audible entry. A placeholder it meets holds the
-/// skip for its search, except the one already held on: a second press
-/// passes it, so a run of Unknown rows is walked one press or one search at
-/// a time.
 pub(crate) fn next_step(
     order: &[Slot],
     audible: Option<usize>,
@@ -190,16 +148,10 @@ pub(crate) fn next_step(
     Step::Skip(skip)
 }
 
-/// Searches each placeholder as it comes up, and hands the Unknown row over
-/// once its found track plays. The clock ticks every pump tick while
-/// playing, so this is gated on the queue, the playing entry, a held Next and the
-/// plugin table moving.
 pub fn follow(library: Entity<Library>, player: Entity<Player>, cx: &mut App) {
     let mut seen = None;
 
     crate::player::observe_clock_app(&player, cx, move |player, cx| {
-        // Nothing runs before the first apply, so every search would miss.
-        // The apply moves the generation, which brings this back round.
         if !plugins::applied() {
             return;
         }
@@ -296,7 +248,6 @@ mod tests {
             .collect()
     }
 
-    /// The engine's side of ADR 16's two edits, over entry names.
     fn apply(order: &mut Vec<(u64, String)>, edits: Vec<Edit>) {
         for edit in edits {
             match edit {
@@ -341,7 +292,6 @@ mod tests {
     fn a_hit_after_the_engine_passed_the_placeholder_does_not_splice() {
         let (order, mut names) = queue();
 
-        // The engine stepped over P and opened B before the search landed.
         apply(&mut names, landing(&order, 2, P, Some(key("F"))));
         assert_eq!(named(&names), ["A", "B"]);
     }

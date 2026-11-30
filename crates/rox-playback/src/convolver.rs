@@ -1,17 +1,4 @@
-//! The convolution and spatial audio processor node (ADR 19).
-//!
-//! Provides zero-latency FIR convolution for Head-Related Impulse Responses (HRIR)
-//! including 14-channel HeSuVi WAV files, 4-channel True Stereo WAV files, standard
-//! stereo and mono impulse responses, alongside a built-in acoustic crossfeed
-//! and stereo width spatializer.
-//!
-//! Runs on the decode thread in the processing chain immediately following the
-//! parametric equalizer. Shared parameters are held in [`ConvolverParams`], which
-//! uses atomics and an ArcSwap-style update for live, click-free parameter and
-//! impulse response swapping.
-//!
-//! Follows the ADR 19 bypass rule: when disabled or with no impulse response and
-//! neutral spatial settings, samples pass bit-exact and internal filter state stays clear.
+//! Disabled, or with no IR and neutral spatial settings, samples pass bit-exact and filter state stays clear.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -23,21 +10,14 @@ use crate::resample::Resampler;
 use realfft::num_complex::Complex32;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 
-/// The maximum supported impulse response length in samples (approx 170 ms at 48 kHz).
-/// Typical HRIRs and HeSuVi profiles are 512 to 2048 samples (~10 to 45 ms).
 pub const MAX_IR_SAMPLES: usize = 8192;
 
-/// Operating mode for 14-channel HeSuVi impulse responses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[repr(u8)]
 pub enum ConvolverMode {
-    /// Simulates two virtual front stereo speakers placed in front of the listener
-    /// using the Front Left (FL) and Front Right (FR) binaural filters.
     #[default]
     VirtualStereo = 0,
-    /// Upmixes stereo audio to 7.1 surround sound (FL, FR, FC, SL, SR, BL, BR)
-    /// and convolves all 7 surround positions using the full 14-channel HeSuVi HRIR set.
     Surround7_1 = 1,
 }
 
@@ -50,7 +30,6 @@ impl ConvolverMode {
     }
 }
 
-/// Built-in HeSuVi HRIR profiles bundled into the binary for instant out-of-the-box spatialization.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BuiltinHesuviProfile {
@@ -81,9 +60,6 @@ impl BuiltinHesuviProfile {
         ]
     }
 
-    /// The virtualizer a profile was captured from, a product name that reads
-    /// the same in every language. None for the built-in crossfeed, which the
-    /// UI names in its own words.
     pub fn product_name(&self) -> Option<&'static str> {
         match self {
             BuiltinHesuviProfile::None => None,
@@ -122,39 +98,15 @@ impl BuiltinHesuviProfile {
     }
 }
 
-/// Channel layout detected from an impulse response file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IrLayout {
-    /// 14-channel HeSuVi HRIR:
-    /// - Ch 0: Front Left -> Left ear (FL->L)
-    /// - Ch 1: Front Left -> Right ear (FL->R)
-    /// - Ch 2: Side Left -> Left ear (SL->L)
-    /// - Ch 3: Side Left -> Right ear (SL->R)
-    /// - Ch 4: Back Left -> Left ear (BL->L)
-    /// - Ch 5: Back Left -> Right ear (BL->R)
-    /// - Ch 6: Center -> Left ear (FC->L)
-    /// - Ch 7: Front Right -> Right ear (FR->R) [note: right ear first]
-    /// - Ch 8: Front Right -> Left ear (FR->L)
-    /// - Ch 9: Side Right -> Right ear (SR->R)
-    /// - Ch 10: Side Right -> Left ear (SR->L)
-    /// - Ch 11: Back Right -> Right ear (BR->R)
-    /// - Ch 12: Back Right -> Left ear (BR->L)
-    /// - Ch 13: Center -> Right ear (FC->R)
+    /// HeSuVi order: 0 FL-L, 1 FL-R, 2 SL-L, 3 SL-R, 4 BL-L, 5 BL-R, 6 FC-L,
+    /// 7 FR-R, 8 FR-L, 9 SR-R, 10 SR-L, 11 BR-R, 12 BR-L, 13 FC-R (right ear first).
     Hesuvi14,
-    /// 4-channel True Stereo:
-    /// - Ch 0: Left in -> Left ear (LL)
-    /// - Ch 1: Left in -> Right ear (LR)
-    /// - Ch 2: Right in -> Left ear (RL)
-    /// - Ch 3: Right in -> Right ear (RR)
+    /// True Stereo order: LL, LR, RL, RR.
     TrueStereo4,
-    /// Standard 2-channel Stereo:
-    /// - Ch 0: Left in -> Left ear
-    /// - Ch 1: Right in -> Right ear
     Stereo2,
-    /// 1-channel Mono:
-    /// - Applied to both channels
     Mono1,
-    /// Generic channel count
     Generic(usize),
 }
 
@@ -170,23 +122,16 @@ impl IrLayout {
     }
 }
 
-/// A parsed impulse response with metadata.
 #[derive(Clone, Debug)]
 pub struct WavIr {
     pub name: String,
     pub sample_rate: u32,
     pub layout: IrLayout,
     pub channels: Vec<Vec<f32>>,
-    /// The bundled profile this was loaded from, `None` for a file the user picked.
     pub profile: BuiltinHesuviProfile,
 }
 
 impl WavIr {
-    /// Resample this impulse response's channels to the target sample rate if needed.
-    ///
-    /// Uses the playback [`Resampler`], which is interleaved stereo, so the
-    /// channels go through in pairs (an odd last channel is paired with
-    /// silence). Each channel comes out `round(len * target / source)` long.
     pub fn resampled_to(&self, target_rate: u32) -> Self {
         if self.sample_rate == target_rate || self.channels.is_empty() {
             return self.clone();
@@ -204,7 +149,7 @@ impl WavIr {
                 pair_in.push(right.and_then(|r| r.get(i)).copied().unwrap_or(0.0));
             }
             resampler.process(&pair_in, &mut pair_out);
-            // Flush lands on the exact frame count and re-arms for the next pair.
+
             resampler.flush(&mut pair_out);
             resampled.push(pair_out.iter().step_by(2).copied().collect());
             if right.is_some() {
@@ -221,9 +166,6 @@ impl WavIr {
     }
 }
 
-/// Parse a RIFF/WAVE source into a [`WavIr`] using any seekable reader.
-/// Only reads the header and up to [`MAX_IR_SAMPLES`] frames from the data chunk,
-/// avoiding reading entire multi-gigabyte audio files into memory.
 pub fn parse_wav_reader<R: std::io::Read + std::io::Seek>(
     name: &str,
     mut reader: R,
@@ -359,7 +301,7 @@ pub fn parse_wav_reader<R: std::io::Read + std::io::Seek>(
                     24 => {
                         let b0 = pcm_data[sample_offset] as i32;
                         let b1 = pcm_data[sample_offset + 1] as i32;
-                        let b2 = pcm_data[sample_offset + 2] as i8 as i32; // sign-extended
+                        let b2 = pcm_data[sample_offset + 2] as i8 as i32;
                         let v = b0 | (b1 << 8) | (b2 << 16);
                         v as f32 / 8388608.0
                     }
@@ -377,8 +319,6 @@ pub fn parse_wav_reader<R: std::io::Read + std::io::Seek>(
         }
     }
 
-    // Apply a smooth taper (cosine window) at the end of the loaded IR if it was truncated,
-    // to prevent any harsh discontinuities.
     if frames_to_read < num_frames {
         let taper_len = 64.min(frames_to_read);
         let start = frames_to_read - taper_len;
@@ -390,17 +330,8 @@ pub fn parse_wav_reader<R: std::io::Read + std::io::Seek>(
         }
     }
 
-    // The IR is kept at its recorded level. Output headroom is worked out when
-    // an engine is built, from the routing the current mode actually uses
-    // (see `lf_headroom_scale`), because it depends on how channels sum.
-
-    // Expand the 7-channel HeSuVi compact format to the 14-channel layout.
-    // A 7-channel file is the first half of the 14-channel order, the left
-    // speakers and the centre:
-    //   FL→L, FL→R, SL→L, SL→R, BL→L, BL→R, FC→L
-    // The right speakers are their mirror images (swap the ears), so the second
-    // half of the 14-channel order repeats the first seven in the same order:
-    //   FR→R=FL→L, FR→L=FL→R, SR→R=SL→L, SR→L=SL→R, BR→R=BL→L, BR→L=BL→R, FC→R=FC→L
+    // A 7-channel file is the first half of the 14-channel order (FL-L, FL-R, SL-L, SL-R, BL-L, BL-R, FC-L).
+    // The right speakers mirror it, so the second half repeats those seven.
     let (final_channels, final_layout) = if ch_count == 7 {
         let full = channel_data
             .iter()
@@ -421,27 +352,14 @@ pub fn parse_wav_reader<R: std::io::Read + std::io::Seek>(
     })
 }
 
-/// Parse a RIFF/WAVE in-memory byte slice into a [`WavIr`].
 pub fn parse_wav(name: &str, data: &[u8]) -> Result<WavIr, String> {
     parse_wav_reader(name, std::io::Cursor::new(data))
 }
 
-/// Number of log-spaced frequencies in the headroom probe.
 const HEADROOM_PROBES: usize = 16;
-/// The band the headroom probe covers, in Hz. HRIRs from the same side sum
-/// closest to coherently down here, which is where a loud master peaks.
+
 const HEADROOM_BAND_HZ: (f64, f64) = (20.0, 300.0);
 
-/// The gain (at most 1) that keeps a full-scale low-frequency signal from
-/// leaving the engine above 0 dBFS, for the routing `routings` describes.
-///
-/// For each probe frequency it sums every routing's filter response into each
-/// ear, for a hard-left, hard-right and centred (in-phase) full-scale input, and
-/// takes the largest result. Measuring the real sum matters: a profile's
-/// per-filter peak says little about how much its filters add up to.
-///
-/// `upmix` says the inputs are the 7 upmixed speaker feeds rather than the two
-/// stereo channels. Only the default channel gains are assumed.
 fn lf_headroom_scale(
     ir_channels: &[Vec<f32>],
     rate: u32,
@@ -481,8 +399,6 @@ fn lf_headroom_scale(
     }
 }
 
-/// The impulse response's complex frequency response at angular frequency
-/// `w` (radians per sample), by direct summation with a rotating phasor.
 fn dft_at(ir: &[f32], w: f64) -> (f64, f64) {
     let (sin, cos) = w.sin_cos();
     let (mut pr, mut pi) = (1.0f64, 0.0f64);
@@ -496,19 +412,15 @@ fn dft_at(ir: &[f32], w: f64) -> (f64, f64) {
     (re, im)
 }
 
-/// Partition block size B for zero-latency hybrid convolution.
 pub const PARTITION_LEN: usize = 128;
-/// FFT size 2B for Overlap-Save tail convolution.
+
 pub const FFT_LEN: usize = 256;
-/// Number of complex frequency bins: FFT_LEN / 2 + 1.
+
 pub const NUM_BINS: usize = 129;
 
-/// Precomputed partitioned impulse response for one filter channel.
 #[derive(Clone)]
 pub struct PartitionedFilter {
-    /// Head impulse response coefficients reversed for forward inner product: length PARTITION_LEN.
     pub head_rev: Vec<f32>,
-    /// Precomputed FFT spectra for each tail partition: each has length NUM_BINS.
     pub tail_spectra: Vec<Vec<Complex32>>,
 }
 
@@ -544,7 +456,6 @@ impl PartitionedFilter {
         }
     }
 
-    /// Scale the whole filter, head and tail, by `gain`.
     fn scale(&mut self, gain: f32) {
         for h in &mut self.head_rev {
             *h *= gain;
@@ -557,8 +468,6 @@ impl PartitionedFilter {
     }
 }
 
-/// An input-to-output channel routing tap:
-/// specifies which input channel feeds which filter, routing to Left or Right ear with an optional gain scale.
 #[derive(Clone, Copy)]
 pub struct ChannelRouting {
     pub in_ch: usize,
@@ -567,14 +476,10 @@ pub struct ChannelRouting {
     pub scale: f32,
 }
 
-/// State for one input channel in the partitioned convolver.
 #[derive(Clone)]
 pub struct InputChannelState {
-    /// The last `PARTITION_LEN` input samples as a double-written ring of
-    /// `2 * PARTITION_LEN`: every sample is stored at `pos` and `pos +
-    /// PARTITION_LEN`, so the history in order is always one contiguous slice
-    /// and a push never shifts anything. `pos` is the block position, which
-    /// wraps at the same length.
+    /// Double-written ring: every sample is stored at `pos` and `pos + PARTITION_LEN`, so the history
+    /// in order is always one contiguous slice and a push never shifts anything.
     pub head_hist: Vec<f32>,
     pub cur_block: Vec<f32>,
     pub prev_block: Vec<f32>,
@@ -600,7 +505,6 @@ impl InputChannelState {
         }
     }
 
-    /// Record the sample for block position `pos`.
     #[inline(always)]
     pub fn push_sample(&mut self, x: f32, pos: usize) {
         self.head_hist[pos] = x;
@@ -608,15 +512,12 @@ impl InputChannelState {
         self.cur_block[pos] = x;
     }
 
-    /// The last `PARTITION_LEN` samples, oldest first, as of the push at `pos`.
     #[inline(always)]
     pub fn head_history(&self, pos: usize) -> &[f32] {
         &self.head_hist[pos + 1..pos + 1 + PARTITION_LEN]
     }
 }
 
-/// Dot product with independent partial sums, so the adds don't form one
-/// serial dependency chain and the compiler can vectorize the loop.
 #[inline(always)]
 fn dot_product(a: &[f32], b: &[f32]) -> f32 {
     const LANES: usize = 8;
@@ -632,15 +533,6 @@ fn dot_product(a: &[f32], b: &[f32]) -> f32 {
     acc.iter().sum::<f32>() + rest
 }
 
-/// A zero-latency partitioned convolution engine (ADR 19).
-///
-/// Implements Gardner's zero-latency hybrid algorithm (1995) combined with Uniform
-/// Partitioned Overlap-Save (UPOLS):
-/// - The head of each impulse response (first 128 samples) runs in the time domain
-///   using direct SIMD dot products for exact zero algorithmic latency.
-/// - The tail of each impulse response runs in the frequency domain using real FFTs of size 256.
-/// - All multi-channel contributions accumulate in the frequency domain before the inverse FFT,
-///   requiring only TWO inverse FFTs per block total.
 pub struct PartitionedConvolver {
     layout: IrLayout,
     mode: ConvolverMode,
@@ -884,8 +776,7 @@ impl PartitionedConvolver {
             ),
         };
 
-        // Default settings must not push a loud master past full scale: fold
-        // the headroom the routing needs into the filters themselves.
+        // Default settings must not push a loud master past full scale: fold the headroom the routing needs into the filters.
         let upmix = layout == IrLayout::Hesuvi14
             && filters.len() >= 14
             && mode == ConvolverMode::Surround7_1;
@@ -927,12 +818,10 @@ impl PartitionedConvolver {
         self.tail_block_r.fill(0.0);
     }
 
-    /// Process one stereo frame (in_l, in_r) through the impulse response convolver with zero latency.
     #[inline(always)]
     pub fn process_frame(&mut self, in_l: f32, in_r: f32, channel_gains: &[f32; 7]) -> (f32, f32) {
         let pos = self.block_pos;
 
-        // Push samples to input channels according to mode, scaled by per-channel gains
         match (self.layout, self.mode) {
             (IrLayout::Hesuvi14, ConvolverMode::Surround7_1) => {
                 for (i, (ch, row)) in self
@@ -963,7 +852,6 @@ impl PartitionedConvolver {
             }
         }
 
-        // Advance block position; run tail UPOLS block when full
         self.block_pos += 1;
         if self.block_pos == PARTITION_LEN {
             self.block_pos = 0;
@@ -981,7 +869,6 @@ impl PartitionedConvolver {
             return;
         }
 
-        // 1. Forward FFT for each input channel
         for in_ch in &mut self.input_channels {
             self.fft_scratch_time[..b].copy_from_slice(&in_ch.prev_block);
             self.fft_scratch_time[b..].copy_from_slice(&in_ch.cur_block);
@@ -995,7 +882,6 @@ impl PartitionedConvolver {
             in_ch.spectra_history[0].copy_from_slice(&self.fft_scratch_freq);
         }
 
-        // 2. Frequency-domain accumulation
         self.accum_freq_l.fill(Complex32::default());
         self.accum_freq_r.fill(Complex32::default());
 
@@ -1009,8 +895,6 @@ impl PartitionedConvolver {
                 &mut self.accum_freq_r
             };
 
-            // Zip stops at the shorter list: a filter with a short tail only
-            // reaches back as far as it has partitions.
             let partitions = in_spectra.iter().zip(&filter.tail_spectra);
             if (scale - 1.0).abs() < 0.001 {
                 for (x, h) in partitions {
@@ -1027,7 +911,6 @@ impl PartitionedConvolver {
             }
         }
 
-        // 3. Exactly TWO inverse FFTs: one for Left, one for Right
         let norm_scale = 1.0 / (fft_size as f32);
 
         self.c2r
@@ -1046,10 +929,6 @@ impl PartitionedConvolver {
     }
 }
 
-/// Natural acoustic crossfeed and stereo width processor.
-///
-/// Implements frequency-dependent acoustic head shadowing with an interaural time delay (~260 µs)
-/// and a gentle low-pass shelf (~700 Hz cutoff) along with Mid/Side stereo width adjustment.
 #[derive(Clone)]
 pub struct SpatialProcessor {
     delay_l: [f32; 64],
@@ -1082,16 +961,15 @@ impl SpatialProcessor {
         self.lpf_l = 0.0;
         self.lpf_r = 0.0;
         let rate_f = rate.max(8000) as f32;
-        // ~260 microseconds interaural head delay
+
         self.delay_len = ((0.00026 * rate_f).round() as usize).clamp(1, 63);
-        // ~700 Hz low-pass cutoff for head shadow simulation
+
         let fc = 700.0f32;
         let dt = 1.0 / rate_f;
         let rc = 1.0 / (2.0 * std::f32::consts::PI * fc);
         self.lpf_alpha = (dt / (rc + dt)).clamp(0.01, 0.99);
     }
 
-    /// Process a stereo frame through crossfeed and stereo width.
     #[inline(always)]
     pub fn process_frame(&mut self, l: f32, r: f32, crossfeed: f32, width: f32) -> (f32, f32) {
         let mut out_l = l;
@@ -1109,7 +987,6 @@ impl SpatialProcessor {
             self.lpf_l += self.lpf_alpha * (del_l - self.lpf_l);
             self.lpf_r += self.lpf_alpha * (del_r - self.lpf_r);
 
-            // Crossfeed level up to -4.5 dB
             let cross_gain = crossfeed * 0.45;
             let cross_l = l + cross_gain * self.lpf_r;
             let cross_r = r + cross_gain * self.lpf_l;
@@ -1129,8 +1006,6 @@ impl SpatialProcessor {
     }
 }
 
-/// The 7 discrete surround speaker points (HeSuVi / 7.1 layout):
-/// FL, FR, FC, SL, SR, BL, BR.
 pub const SURROUND_POINTS: usize = 7;
 pub const POINT_FL: usize = 0;
 pub const POINT_FR: usize = 1;
@@ -1140,66 +1015,44 @@ pub const POINT_SR: usize = 4;
 pub const POINT_BL: usize = 5;
 pub const POINT_BR: usize = 6;
 
-/// Stereo to 7.1 upmix for [`ConvolverMode::Surround7_1`]: one
-/// `[from_left, from_right]` row per speaker, in point order (FL, FR, FC, SL,
-/// SR, BL, BR). HeSuVi's own stereo upmix, from its Equalizer APO setup:
-/// <https://sourceforge.net/projects/hesuvi/>.
+/// HeSuVi's own stereo upmix from its Equalizer APO setup, one `[from_left, from_right]` row per speaker:
+/// FL, FR, FC, SL, SR, BL, BR.
 const STEREO_UPMIX: [[f32; 2]; SURROUND_POINTS] = [
-    [0.5, 0.0],    // FL
-    [0.0, 0.5],    // FR
-    [0.2, 0.2],    // FC
-    [0.45, -0.25], // SL
-    [-0.25, 0.45], // SR
-    [0.3, -0.2],   // BL
-    [-0.2, 0.3],   // BR
+    [0.5, 0.0],
+    [0.0, 0.5],
+    [0.2, 0.2],
+    [0.45, -0.25],
+    [-0.25, 0.45],
+    [0.3, -0.2],
+    [-0.2, 0.3],
 ];
 
-/// Shared parameters between the UI and the [`Convolver`] node running on the decode thread.
 pub struct ConvolverParams {
     enabled: AtomicBool,
-    /// Wet mix factor (0.0 to 1.0), stored as f32 bits.
     wet: AtomicU32,
-    /// Output gain in dB (-12.0 to +12.0), stored as f32 bits.
     gain_db: AtomicU32,
-    /// Operating mode for HeSuVi profiles (VirtualStereo or Surround7_1).
     mode: AtomicU8,
-    /// Stereo width (0.0 = mono, 1.0 = normal, 2.0 = ultra-wide), stored as f32 bits.
     stereo_width: AtomicU32,
-    /// Crossfeed intensity (0.0 = off, 1.0 = full), stored as f32 bits.
     crossfeed: AtomicU32,
-    /// Volume adjustments in dB for the 7 surround speaker positions:
-    /// [FL, FR, FC, SL, SR, BL, BR].
     channel_gains_db: [AtomicU32; 7],
-    /// Currently loaded impulse response, if any.
     ir: RwLock<Option<Arc<WavIr>>>,
-    /// Bumped by set_ir so the decode thread can cheaply detect changes
-    /// without taking the lock on every buffer.
     ir_gen: AtomicU64,
-    /// Device rate of the live node, 0 until it has been reset. Off-thread
-    /// builds target it.
     rate: AtomicU32,
     r2c: Arc<dyn RealToComplex<f32>>,
     c2r: Arc<dyn ComplexToReal<f32>>,
-    /// An engine built off the decode thread, waiting for the node to swap it in.
     prepared: Mutex<Option<PreparedEngine>>,
-    /// Set whenever the IR or mode changed since the worker last looked.
     rebuild_wanted: AtomicBool,
-    /// True while a build worker thread is alive, so changes coalesce into one.
     worker_running: AtomicBool,
 }
 
-/// An engine built for one (IR generation, mode, device rate) combination.
-/// The node only takes it if all three still match what it wants.
 struct PreparedEngine {
     ir_gen: u64,
     mode: ConvolverMode,
     rate: u32,
-    /// `None` when the IR was cleared.
     engine: Option<PartitionedConvolver>,
 }
 
 impl ConvolverParams {
-    // One argument per persisted setting, mirroring `settings::ConvolverSettings`.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         enabled: bool,
@@ -1324,12 +1177,10 @@ impl ConvolverParams {
         std::array::from_fn(|i| self.channel_gain_linear(i))
     }
 
-    /// Read the current IR generation counter (cheap atomic load).
     pub fn ir_gen(&self) -> u64 {
         self.ir_gen.load(Ordering::Acquire)
     }
 
-    /// Clone the current IR Arc. Only called when the generation changed.
     pub fn current_ir(&self) -> Option<Arc<WavIr>> {
         self.ir.read().ok()?.clone()
     }
@@ -1342,13 +1193,8 @@ impl ConvolverParams {
         self.request_build();
     }
 
-    /// Ask for an engine matching the current IR, mode and device rate to be
-    /// built off the decode thread. Requests made while a worker is running
-    /// coalesce into one more pass.
-    ///
-    /// Does nothing until a node has been reset, which records the device
-    /// rate: that reset builds synchronously, and it stores the rate before it
-    /// reads the generation, so a change racing it is never lost.
+    /// Does nothing until a node has been reset. That reset stores the rate before it reads the generation,
+    /// so a change racing it is never lost.
     fn request_build(self: &Arc<Self>) {
         if self.rate.load(Ordering::SeqCst) == 0 {
             return;
@@ -1373,9 +1219,8 @@ impl ConvolverParams {
                 self.build_once();
             }
             self.worker_running.store(false, Ordering::SeqCst);
-            // A request between the last check and the store above saw the
-            // worker still running and returned; pick it up unless another
-            // worker already has.
+            // A request between the last check and the store above saw the worker still running and returned;
+            // pick it up unless another worker already has.
             if !self.rebuild_wanted.load(Ordering::SeqCst)
                 || self.worker_running.swap(true, Ordering::SeqCst)
             {
@@ -1397,7 +1242,7 @@ impl ConvolverParams {
         let Ok(mut slot) = self.prepared.lock() else {
             return;
         };
-        // Something changed while this was building: a newer pass is queued.
+
         if self.ir_gen() != ir_gen
             || self.mode() != mode
             || self.rate.load(Ordering::SeqCst) != rate
@@ -1413,9 +1258,7 @@ impl ConvolverParams {
     }
 }
 
-/// Build an engine for `ir` at the device `rate`. Resamples the IR if its rate
-/// differs, and allocates and transforms everything the engine needs, so it
-/// belongs on a worker thread or in `reset`, never in `process`.
+/// Allocates and transforms everything the engine needs, so it belongs on a worker thread or in `reset`, never in `process`.
 fn build_engine(
     ir: &WavIr,
     mode: ConvolverMode,
@@ -1430,7 +1273,6 @@ fn build_engine(
     }
 }
 
-/// The Convolver DSP node, implementing [`Node`] for inclusion in [`crate::chain::Chain`].
 pub struct Convolver {
     params: Arc<ConvolverParams>,
     rate: u32,
@@ -1452,12 +1294,6 @@ impl Convolver {
         }
     }
 
-    /// Swap in the engine a worker built for the generation and mode the node
-    /// wants, if one is ready. Never blocks and never builds: until the new
-    /// engine lands the old one keeps playing.
-    ///
-    /// The retired engine is freed here. Freeing is a few hundred small
-    /// deallocations, nothing next to the work the swap replaces.
     fn take_prepared(&mut self, ir_gen: u64, mode: ConvolverMode) {
         let Ok(mut slot) = self.params.prepared.try_lock() else {
             return;
@@ -1474,8 +1310,6 @@ impl Convolver {
 }
 
 impl Node for Convolver {
-    /// Allocates: builds the engine for the current IR and mode on the calling
-    /// thread. Live changes after this go through the worker instead.
     fn reset(&mut self, rate: u32) {
         self.rate = rate;
         self.params.rate.store(rate, Ordering::SeqCst);
@@ -1487,8 +1321,7 @@ impl Node for Convolver {
             Some(ir) if rate != 0 => Some(build_engine(&ir, mode, rate, r2c, c2r)),
             _ => None,
         };
-        // Drop a prepared engine that the build above already covers. One for
-        // a newer change has a different tag and must survive.
+
         let (seen_gen, seen_mode) = (self.seen_ir_gen, self.seen_mode);
         if let Ok(mut slot) = self.params.prepared.lock() {
             slot.take_if(|p| p.ir_gen == seen_gen && p.mode == seen_mode);
@@ -1503,8 +1336,6 @@ impl Node for Convolver {
             return;
         }
 
-        // A changed IR or mode is built on a worker thread. Swap the result in
-        // once it is ready, and keep playing the old engine until then.
         let ir_gen_now = self.params.ir_gen();
         let mode = self.params.mode();
         if ir_gen_now != self.seen_ir_gen || mode != self.seen_mode {
@@ -1528,7 +1359,6 @@ impl Node for Convolver {
                 None => self.spatial.process_frame(in_l, in_r, crossfeed, width),
             };
 
-            // Post-convolution stereo width if an IR was used
             let (final_wet_l, final_wet_r) = if has_ir && (width - 1.0).abs() > 0.001 {
                 let mid = 0.5 * (wet_l + wet_r);
                 let side = 0.5 * (wet_l - wet_r) * width;
@@ -1537,7 +1367,6 @@ impl Node for Convolver {
                 (wet_l, wet_r)
             };
 
-            // Wet/dry mix and output gain
             let out_l = ((1.0 - wet) * in_l + wet * final_wet_l) * gain;
             let out_r = ((1.0 - wet) * in_r + wet * final_wet_r) * gain;
 
@@ -1556,32 +1385,29 @@ mod tests {
 
     fn make_test_wav(channels: u16, rate: u32, samples_per_channel: usize) -> Vec<u8> {
         let mut buf = Vec::new();
-        // RIFF header
+
         buf.extend_from_slice(b"RIFF");
-        buf.extend_from_slice(&0u32.to_le_bytes()); // placeholder
+        buf.extend_from_slice(&0u32.to_le_bytes());
         buf.extend_from_slice(b"WAVE");
 
-        // fmt chunk (IEEE Float)
         buf.extend_from_slice(b"fmt ");
-        buf.extend_from_slice(&18u32.to_le_bytes()); // chunk size
-        buf.extend_from_slice(&3u16.to_le_bytes()); // IEEE float
+        buf.extend_from_slice(&18u32.to_le_bytes());
+        buf.extend_from_slice(&3u16.to_le_bytes());
         buf.extend_from_slice(&channels.to_le_bytes());
         buf.extend_from_slice(&rate.to_le_bytes());
         let byte_rate = rate * (channels as u32) * 4;
         buf.extend_from_slice(&byte_rate.to_le_bytes());
         let block_align = channels * 4;
         buf.extend_from_slice(&block_align.to_le_bytes());
-        buf.extend_from_slice(&32u16.to_le_bytes()); // bits per sample
-        buf.extend_from_slice(&0u16.to_le_bytes()); // cbSize
+        buf.extend_from_slice(&32u16.to_le_bytes());
+        buf.extend_from_slice(&0u16.to_le_bytes());
 
-        // data chunk
         buf.extend_from_slice(b"data");
         let data_size = (samples_per_channel * block_align as usize) as u32;
         buf.extend_from_slice(&data_size.to_le_bytes());
 
         for frame in 0..samples_per_channel {
             for ch in 0..channels {
-                // An impulse at frame 0, then silence
                 let val: f32 = if frame == 0 {
                     1.0 / (ch as f32 + 1.0)
                 } else {
@@ -1591,7 +1417,6 @@ mod tests {
             }
         }
 
-        // Fill in total RIFF size
         let total_size = (buf.len() - 8) as u32;
         buf[4..8].copy_from_slice(&total_size.to_le_bytes());
         buf
@@ -1656,13 +1481,11 @@ mod tests {
         let mut node = Convolver::new(params);
         node.reset(RATE);
 
-        // Input an impulse in L and R: [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, ...]
         let mut buf = vec![0.0f32; 32];
         buf[0] = 1.0;
         buf[1] = 1.0;
         node.process(&mut buf);
 
-        // The first sample output should match the first coefficient of the IR
         assert!((buf[0] - ir.channels[0][0]).abs() < 1e-5);
         assert!((buf[1] - ir.channels[1][0]).abs() < 1e-5);
     }
@@ -1674,15 +1497,14 @@ mod tests {
             1.0,
             0.0,
             ConvolverMode::VirtualStereo,
-            1.5, // 150% stereo width
-            0.8, // 80% crossfeed
+            1.5,
+            0.8,
             None,
             None,
         ));
         let mut node = Convolver::new(params);
         node.reset(RATE);
 
-        // Hard-panned left signal
         let mut buf = vec![0.0f32; 64];
         for i in (0..buf.len()).step_by(2) {
             buf[i] = 0.5;
@@ -1690,7 +1512,6 @@ mod tests {
         }
         node.process(&mut buf);
 
-        // Crossfeed should have introduced signal into the right channel
         let right_energy: f32 = buf.iter().skip(1).step_by(2).map(|s| s.abs()).sum();
         assert!(
             right_energy > 0.01,
@@ -1732,7 +1553,7 @@ mod tests {
 
         buf.extend_from_slice(b"fmt ");
         buf.extend_from_slice(&16u32.to_le_bytes());
-        buf.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        buf.extend_from_slice(&1u16.to_le_bytes());
         buf.extend_from_slice(&channels.to_le_bytes());
         buf.extend_from_slice(&rate.to_le_bytes());
         let bytes_per_sample = (bits / 8) as u32;
@@ -1811,8 +1632,8 @@ mod tests {
     fn wet_dry_mix_and_gain_scaling() {
         let params = Arc::new(ConvolverParams::new(
             true,
-            0.5, // 50% wet
-            6.0, // +6 dB gain (~2.0 linear)
+            0.5,
+            6.0,
             ConvolverMode::VirtualStereo,
             1.0,
             0.0,
@@ -1824,7 +1645,7 @@ mod tests {
 
         let mut buf = vec![0.5f32; 8];
         node.process(&mut buf);
-        // Gain ~ 1.995 * 0.5 ~ 1.0
+
         assert!((buf[0] - 1.0).abs() < 0.05);
     }
 
@@ -1866,7 +1687,7 @@ mod tests {
     fn test_surround_individual_channel_volume_scaling() {
         let wav_bytes = make_test_wav(14, RATE, 64);
         let ir = parse_wav("hesuvi.wav", &wav_bytes).unwrap();
-        // Center channel boosted +6 dB, side channels muted (-24 dB)
+
         let mut gains = [0.0f32; 7];
         gains[POINT_FC] = 6.0;
         gains[POINT_SL] = -24.0;
@@ -1894,7 +1715,6 @@ mod tests {
         node.process(&mut buf);
         assert!(buf[0].is_finite());
 
-        // Changing live gain is atomic
         params.set_channel_gain_db(POINT_FC, -12.0);
         assert_eq!(params.channel_gain_db(POINT_FC), -12.0);
     }

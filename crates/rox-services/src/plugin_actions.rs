@@ -1,9 +1,3 @@
-//! Plugin actions (ADR 30's actions amendment): calling `source.action`, and
-//! polling the jobs it starts until they end.
-//!
-//! A job is the plugin's work; rox only asks how far it got. Every call is
-//! one rox makes, so a plugin still never sends anything unasked.
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -20,19 +14,10 @@ pub use rox_plugins::wire::Outcome;
 
 const POLL: Duration = Duration::from_secs(1);
 
-/// How long a plugin has after Stop to report the job ended, before rox
-/// stops asking.
 const STOP_GRACE: Duration = Duration::from_secs(10);
 
-/// Each source's row flags as its listings and actions last gave them, and
-/// how many action reports there have been. A panel showing the source's rows
-/// merges them when the count moves, so a menu reflects what an action just
-/// did without listing the place again. A library row's menu reads them too,
-/// since the row itself carries no flags.
 static FLAGGED: LazyLock<Mutex<HashMap<String, Flagged>>> = LazyLock::new(Default::default);
 
-/// Moves whenever any source's flags do, listed or reported, so a holder of
-/// one row's flags knows to read them again.
 static FLAGS_MOVED: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
@@ -41,7 +26,6 @@ struct Flagged {
     flags: HashMap<String, Vec<String>>,
 }
 
-/// The source's reported flags, when there have been reports since `seen`.
 pub fn flags_since(source: &str, seen: u64) -> Option<(u64, HashMap<String, Vec<String>>)> {
     let flagged = FLAGGED.lock().ok()?;
     let found = flagged.get(source)?;
@@ -49,14 +33,12 @@ pub fn flags_since(source: &str, seen: u64) -> Option<(u64, HashMap<String, Vec<
     (found.reports != seen).then(|| (found.reports, found.flags.clone()))
 }
 
-/// The newest flags this session saw for the source's rows, listed or reported.
 pub fn known_flags(source: &str) -> HashMap<String, Vec<String>> {
     flags_since(source, u64::MAX)
         .map(|(_, flags)| flags)
         .unwrap_or_default()
 }
 
-/// One row's newest flags, None when nobody said.
 pub fn flags_for(source: &str, item: &str) -> Option<Vec<String>> {
     FLAGGED.lock().ok()?.get(source)?.flags.get(item).cloned()
 }
@@ -69,8 +51,6 @@ pub(crate) fn bump_flags() {
     FLAGS_MOVED.fetch_add(1, Ordering::Relaxed);
 }
 
-/// A listing's flags. Not a report: the panel that listed them already has
-/// them, so nothing else needs to merge.
 pub fn note(source: &str, flags: &HashMap<String, Vec<String>>) {
     if flags.is_empty() {
         return;
@@ -98,7 +78,6 @@ pub(crate) fn report(source: &str, flags: HashMap<String, Vec<String>>) {
     bump_flags();
 }
 
-/// The actions a running plugin declares. Empty when it isn't running.
 pub fn actions(source: &str) -> Vec<ActionDecl> {
     running(source)
         .and_then(|running| {
@@ -117,8 +96,6 @@ pub enum Started {
     Job(Arc<Job>),
 }
 
-/// Asks the plugin to run `action` on `items`, its tracks' keys or nodes'
-/// ids, empty for an action on no item.
 pub fn run(
     source: &str,
     action: &ActionDecl,
@@ -175,14 +152,10 @@ fn start(
     Ok(Started::Job(job))
 }
 
-/// A job a plugin is running, for the Tasks window's row.
 pub struct Job {
-    /// Unique for the session, for keying the job's row.
     pub serial: u64,
     pub source: String,
-    /// The plugin's source label.
     pub plugin: String,
-    /// The action's label.
     pub label: String,
     id: String,
     done: AtomicU64,
@@ -196,7 +169,6 @@ impl Job {
         self.done.load(Ordering::Relaxed)
     }
 
-    /// Zero when the plugin can't tell.
     pub fn total(&self) -> u64 {
         self.total.load(Ordering::Relaxed)
     }
@@ -205,7 +177,6 @@ impl Job {
         self.text.lock().unwrap().clone()
     }
 
-    /// Asks the plugin to stop it, on the next poll.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
     }
@@ -219,7 +190,6 @@ static JOBS: LazyLock<Mutex<Vec<Arc<Job>>>> = LazyLock::new(|| Mutex::new(Vec::n
 
 static SERIAL: AtomicU64 = AtomicU64::new(1);
 
-/// Every job still running, oldest first.
 pub fn jobs() -> Vec<Arc<Job>> {
     JOBS.lock().unwrap().clone()
 }
@@ -234,8 +204,6 @@ pub enum JobEnd {
     Stopped,
 }
 
-/// Polls `job` until the plugin reports it ended, the plugin goes away, or a
-/// Stop runs out of grace.
 pub fn watch(job: Arc<Job>, cx: &App) -> Task<JobEnd> {
     let executor = cx.background_executor().clone();
 
@@ -248,8 +216,6 @@ pub fn watch(job: Arc<Job>, cx: &App) -> Task<JobEnd> {
             if job.stopping() && stop_sent.is_none() {
                 stop_sent = Some(Instant::now());
 
-                // The plugin reports the end through the next polls; a failed
-                // cancel only means it ends the long way.
                 if let Err(e) = call(&job, "source.cancel") {
                     log::warn!("{}: cancel job {}: {e}", job.source, job.id);
                 }
@@ -261,7 +227,6 @@ pub fn watch(job: Arc<Job>, cx: &App) -> Task<JobEnd> {
                 Err(e) => break JobEnd::Failed(e),
             };
 
-            // A plugin sends them as the job ends, stopped or not.
             report(&job.source, std::mem::take(&mut state.flags));
 
             job.done.store(state.done, Ordering::Relaxed);

@@ -1,36 +1,18 @@
-//! Log-mel spectrograms, the input every acoustic model here takes.
-//!
-//! A network's mel front end is part of the network: a different recipe
-//! yields vectors that look fine and mean nothing. So every knob a training
-//! config sets is a [`Config`] field, stated per model. The ones that bite
-//! hardest: the log convention, the mel scale (HTK or Slaney), filterbank
-//! normalization, power, and centered or uncentered framing.
-//!
-//! Not `rox_viz::analysis::log_bands`, which sums bins into display bands
-//! with no triangles, curve, or normalization.
-//!
-//! Pinned against librosa 0.11 golden values
-//! (`the_whole_front_end_matches_librosa_band_by_band`), since most of these
-//! models trained on librosa underneath.
+//! A network's mel front end is part of the network: a different recipe yields vectors that look fine and mean nothing.
+//! Not `rox_viz::analysis::log_bands`, which has no triangles, curve or normalization.
 
-/// Rarely documented, and the two move every band center.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scale {
-    /// HTK, torchaudio's default, and TensorFlow.
     Htk,
-    /// Linear below 1 kHz. Slaney's Auditory Toolbox and librosa's default.
     Slaney,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Norm {
-    /// Wide high bands pass more energy than narrow low ones.
     UnitPeak,
-    /// Flat spectrum in, flat mel out. librosa's `norm="slaney"`, its default.
     Area,
 }
 
-/// Periodic (`fftbins=True`), as every spectrogram library uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowKind {
     Hann,
@@ -39,34 +21,22 @@ pub enum WindowKind {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Log {
-    /// What most PyTorch audio training code ends up with.
     Natural { offset: f32 },
-    /// `log10(x + offset)`.
     Base10 { offset: f32 },
-    /// librosa's `power_to_db`. The `top_db` clamp is relative to the loudest
-    /// value in the clip, so it depends on the whole clip.
     Db { floor: f32, top_db: Option<f32> },
 }
 
-/// One model's recipe, copied from its training config. Every field matters.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Config {
-    /// The rate audio must be resampled to first.
     pub sample_rate: u32,
-    /// Powers of two only (radix-2); a 400-sample window goes in `win_length`.
     pub n_fft: usize,
-    /// Zero-padded to `n_fft` and centered, like librosa's `util.pad_center`.
     pub win_length: usize,
     pub hop_length: usize,
     pub n_mels: usize,
     pub fmin: f32,
-    /// Never above Nyquist.
     pub fmax: f32,
     pub window: WindowKind,
-    /// Reflect-pad by `n_fft / 2` so frame `t` centers on sample `t * hop`.
-    /// librosa: true; TensorFlow: false.
     pub center: bool,
-    /// 1.0 magnitude, 2.0 power.
     pub power: f32,
     pub scale: Scale,
     pub norm: Norm,
@@ -78,7 +48,6 @@ impl Config {
         self.n_fft / 2 + 1
     }
 
-    /// Zero for a clip shorter than one uncentered window.
     pub fn frames(&self, samples: usize) -> usize {
         if self.center {
             samples / self.hop_length + 1
@@ -89,7 +58,6 @@ impl Config {
         }
     }
 
-    /// Checked at load: a catalog entry is data, and data gets edited.
     pub fn valid(&self) -> Result<(), String> {
         if !self.n_fft.is_power_of_two() {
             return Err(format!("n_fft {} is not a power of two", self.n_fft));
@@ -121,8 +89,7 @@ pub fn hz_to_mel(hz: f64, scale: Scale) -> f64 {
     match scale {
         Scale::Htk => 2595.0 * (1.0 + hz / 700.0).log10(),
         Scale::Slaney => {
-            // Linear at 200/3 Hz per mel to 1 kHz, then log with 27 mels per factor of
-            // 6.4. Mel 15 is exactly 1 kHz, mel 42 exactly 6.4 kHz.
+            // Linear at 200/3 Hz per mel to 1 kHz, then log with 27 mels per factor of 6.4.
             const F_SP: f64 = 200.0 / 3.0;
             const MIN_LOG_HZ: f64 = 1000.0;
             const MIN_LOG_MEL: f64 = MIN_LOG_HZ / F_SP;
@@ -136,7 +103,6 @@ pub fn hz_to_mel(hz: f64, scale: Scale) -> f64 {
     }
 }
 
-/// The exact inverse of [`hz_to_mel`].
 pub fn mel_to_hz(mel: f64, scale: Scale) -> f64 {
     match scale {
         Scale::Htk => 700.0 * (10f64.powf(mel / 2595.0) - 1.0),
@@ -154,12 +120,9 @@ pub fn mel_to_hz(mel: f64, scale: Scale) -> f64 {
     }
 }
 
-/// librosa's `filters.mel`: `n_mels` triangles over `n_mels + 2` mel-spaced
-/// points. Rows can be all zero when the FFT is too coarse for a band, which
-/// is a real outcome, not an error.
 pub fn filterbank(config: &Config) -> Vec<Vec<f32>> {
     let bins = config.bins();
-    // Exactly linspace(0, sr/2, bins).
+
     let fft_hz: Vec<f64> = (0..bins)
         .map(|k| k as f64 * config.sample_rate as f64 / config.n_fft as f64)
         .collect();
@@ -176,7 +139,7 @@ pub fn filterbank(config: &Config) -> Vec<Vec<f32>> {
     (0..config.n_mels)
         .map(|m| {
             let (left, center, right) = (points[m], points[m + 1], points[m + 2]);
-            // Slaney area norm, or the wide top bands dominate.
+
             let gain = match config.norm {
                 Norm::UnitPeak => 1.0,
                 Norm::Area => 2.0 / (right - left),
@@ -184,7 +147,6 @@ pub fn filterbank(config: &Config) -> Vec<Vec<f32>> {
             fft_hz
                 .iter()
                 .map(|&hz| {
-                    // Each ramp guards its own zero width: coarse FFTs duplicate points.
                     let up = if center > left {
                         (hz - left) / (center - left)
                     } else {
@@ -215,17 +177,13 @@ fn window(config: &Config) -> Vec<f64> {
         .collect()
 }
 
-/// Centered framing reflect-pads half a transform at each end. Reflection,
-/// not zeros: a zero pad's step rings across the first and last frames.
 fn padded(samples: &[f32], config: &Config) -> Vec<f32> {
-    // Nothing to mirror, and the period below would be negative.
     if !config.center || samples.is_empty() {
         return samples.to_vec();
     }
     let pad = config.n_fft / 2;
     let mut out = Vec::with_capacity(samples.len() + 2 * pad);
-    // numpy's "reflect": no repeated edge, so a pad of 3 over [a b c d]
-    // prepends [d c b]. Short clips bounce off both ends.
+
     let reflect = |i: isize| -> f32 {
         let n = samples.len() as isize;
         if n == 1 {
@@ -248,7 +206,6 @@ fn padded(samples: &[f32], config: &Config) -> Vec<f32> {
     out
 }
 
-/// Radix-2, f64. rox-viz has its own private f32 one for the spectrum bars.
 fn fft(re: &mut [f64], im: &mut [f64]) {
     let n = re.len();
     debug_assert!(n.is_power_of_two());
@@ -290,7 +247,6 @@ fn fft(re: &mut [f64], im: &mut [f64]) {
     }
 }
 
-/// Holds the window and filterbank, so a library pass builds them once.
 pub struct Mel {
     config: Config,
     window: Vec<f64>,
@@ -307,8 +263,6 @@ impl Mel {
         })
     }
 
-    /// With a supplied filterbank, for models like PANNs that ship theirs.
-    /// [`Mel::bank_deviation`] still says whether the config matches it.
     pub fn with_bank(config: Config, bank: Vec<Vec<f32>>) -> Result<Self, String> {
         config.valid()?;
         if bank.len() != config.n_mels || bank.iter().any(|row| row.len() != config.bins()) {
@@ -325,9 +279,6 @@ impl Mel {
         })
     }
 
-    /// The largest weight difference from the config's bank, relative to its
-    /// peak: whether the config really is the recipe these weights were
-    /// trained with.
     pub fn bank_deviation(&self) -> f32 {
         let derived = filterbank(&self.config);
         let peak = derived
@@ -347,13 +298,9 @@ impl Mel {
         &self.config
     }
 
-    /// Frame-major log-mel of a mono clip; empty if too short to frame.
-    /// `samples` must already be at [`Config::sample_rate`]: resampling belongs
-    /// to the decode, where the source rate is known.
     pub fn spectrogram(&self, samples: &[f32]) -> Vec<Vec<f32>> {
         let config = &self.config;
-        // An empty clip, which a one-sample read resampled down produces, has no
-        // frame to transform.
+
         if samples.is_empty() {
             return Vec::new();
         }
@@ -369,14 +316,12 @@ impl Mel {
         let mut spectrum = vec![0.0f32; bins];
         let mut out = Vec::with_capacity(frames);
 
-        // A short window sits centered in the frame, as librosa pads it; its slot
-        // is only a phase shift the power spectrum drops.
         let offset = (config.n_fft - config.win_length) / 2;
         for frame in 0..frames {
             let start = frame * config.hop_length + offset;
             re.fill(0.0);
             im.fill(0.0);
-            // Reads past the padded end are zero, as librosa's centered tail.
+
             for (i, w) in self.window.iter().enumerate() {
                 if let Some(&sample) = signal.get(start + i) {
                     re[offset + i] = sample as f64 * w;
@@ -385,7 +330,7 @@ impl Mel {
             fft(&mut re, &mut im);
             for (k, value) in spectrum.iter_mut().enumerate() {
                 let power = re[k] * re[k] + im[k] * im[k];
-                // The FFT already gives power; only take the sqrt for another exponent.
+
                 *value = if config.power == 2.0 {
                     power as f32
                 } else {
@@ -402,7 +347,6 @@ impl Mel {
         self.bank
             .iter()
             .map(|weights| {
-                // f64 accumulation: the low bands are tiny, and lost bits move the log.
                 let sum: f64 = weights
                     .iter()
                     .zip(spectrum)
@@ -413,7 +357,6 @@ impl Mel {
             .collect()
     }
 
-    /// dB needs every frame first: its ceiling is the clip's loudest value.
     fn apply_log(&self, frames: &mut [Vec<f32>]) {
         match self.config.log {
             Log::Natural { offset } => {
@@ -476,7 +419,6 @@ mod tests {
         }
     }
 
-    /// Slaney's published anchors: 1 kHz is mel 15, 6.4 kHz mel 42.
     #[test]
     fn slaney_mels_hit_their_published_anchors() {
         assert!((hz_to_mel(1000.0, Scale::Slaney) - 15.0).abs() < 1e-12);
@@ -485,7 +427,6 @@ mod tests {
         assert_eq!(hz_to_mel(0.0, Scale::Slaney), 0.0);
     }
 
-    /// A mel is roughly a Hz at 1 kHz.
     #[test]
     fn htk_mels_land_near_a_thousand_at_a_kilohertz() {
         assert_eq!(hz_to_mel(0.0, Scale::Htk), 0.0);
@@ -506,7 +447,6 @@ mod tests {
         }
     }
 
-    /// Each triangle peaks at its center and vanishes at its neighbours'.
     #[test]
     fn triangles_peak_at_their_center_and_vanish_at_their_feet() {
         let config = Config {
@@ -519,7 +459,7 @@ mod tests {
         for row in &bank {
             assert_eq!(row.len(), config.bins());
             let peak = row.iter().cloned().fold(0.0f32, f32::max);
-            // 40 bands over 2048 points: every triangle has a bin near its apex.
+
             assert!(peak > 0.9, "unit-peak triangle only reached {peak}");
             assert!(row.iter().all(|&w| w >= 0.0));
         }
@@ -552,16 +492,15 @@ mod tests {
             ..librosa_default()
         });
         let weight = |bank: &[Vec<f32>], row: usize| bank[row].iter().sum::<f32>();
-        // Unit-peak's top band passes many times the bottom's.
+
         assert!(weight(&unit, 39) > weight(&unit, 2) * 5.0);
-        // Area-normalized rows sum to about the same once resolved.
+
         let sums: Vec<f32> = (4..40).map(|row| weight(&area, row)).collect();
         let lo = sums.iter().cloned().fold(f32::MAX, f32::min);
         let hi = sums.iter().cloned().fold(f32::MIN, f32::max);
         assert!(hi / lo < 1.3, "area-normalized rows spread {lo} to {hi}");
     }
 
-    /// A clip too short to frame returns empty, never panics.
     #[test]
     fn frame_counts_follow_the_framing_mode() {
         let centered = librosa_default();
@@ -580,8 +519,6 @@ mod tests {
         assert!(mel.spectrogram(&[0.0; 100]).is_empty());
     }
 
-    /// Empty in, empty out, in either framing: a one-sample read resampled down
-    /// is zero samples, and would otherwise run the reflect pad off an empty slice.
     #[test]
     fn a_clip_of_no_samples_describes_nothing() {
         let centered = librosa_default();
@@ -594,8 +531,6 @@ mod tests {
         assert!(Mel::new(uncentered).unwrap().spectrogram(&[]).is_empty());
     }
 
-    /// A short window covers the middle of its frame, like `pad_center`.
-    /// Nothing shipped uses one, which is why it's pinned.
     #[test]
     fn a_short_window_covers_the_middle_of_its_frame() {
         let config = Config {
@@ -614,7 +549,7 @@ mod tests {
             log: Log::Natural { offset: 1e-10 },
         };
         let mel = Mel::new(config).unwrap();
-        // The window covers samples 2 through 5 only.
+
         let covered = mel.spectrogram(&[0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0]);
         let noisy_edges = mel.spectrogram(&[9.0, 9.0, 1.0, 1.0, 1.0, 1.0, 9.0, 9.0]);
         assert_eq!(covered.len(), 1);
@@ -643,7 +578,6 @@ mod tests {
         assert_eq!(padded(&[7.0], &config), vec![7.0; 9]);
     }
 
-    /// A tone lands only in its bands: the bank is wired to the right bins.
     #[test]
     fn a_tone_lights_the_bands_that_cover_it() {
         let config = Config {
@@ -669,7 +603,6 @@ mod tests {
         let frames = mel.spectrogram(&samples);
         assert!(!frames.is_empty());
 
-        // Worked out from the mel spacing, not from the answer.
         let lo = hz_to_mel(config.fmin as f64, config.scale);
         let hi = hz_to_mel(config.fmax as f64, config.scale);
         let position = (hz_to_mel(tone_hz as f64, config.scale) - lo) / (hi - lo);
@@ -686,13 +619,10 @@ mod tests {
             loudest.abs_diff(expected) <= 1,
             "a {tone_hz} Hz tone peaked in band {loudest}, expected near {expected}"
         );
-        // Decades down at the far end.
+
         assert!(frame[loudest] - frame[config.n_mels - 1] > 10.0);
     }
 
-    /// Absolute dB (ref=1.0): scaling a clip shifts every value. PANNs trained
-    /// this way; librosa's `ref=np.max` is relative, and mixing them up offsets
-    /// every value.
     #[test]
     fn the_db_convention_is_absolute_and_only_the_floor_is_relative() {
         let mel = Mel::new(Config {
@@ -707,7 +637,7 @@ mod tests {
         let loud: Vec<f32> = quiet.iter().map(|s| s * 10.0).collect();
         let a = mel.spectrogram(&quiet);
         let b = mel.spectrogram(&loud);
-        // 10x amplitude is exactly +20 dB above the floor.
+
         for (fa, fb) in a.iter().zip(&b) {
             for (x, y) in fa.iter().zip(fb) {
                 if *x > -99.0 {
@@ -716,7 +646,6 @@ mod tests {
             }
         }
 
-        // The top_db clamp is the only relative piece.
         let clamped = Mel::new(librosa_default()).unwrap().spectrogram(&quiet);
         let peak = clamped.iter().flatten().cloned().fold(f32::MIN, f32::max);
         assert!(clamped.iter().flatten().all(|&v| v >= peak - 80.0 - 1e-3));
@@ -729,7 +658,6 @@ mod tests {
         );
     }
 
-    /// Spelled out, not imported, so drift in either copy fails.
     fn panns() -> Config {
         Config {
             sample_rate: 32_000,
@@ -751,7 +679,6 @@ mod tests {
         }
     }
 
-    /// Three tones with offset phases, one second at 32 kHz, identical on both sides.
     fn golden_signal() -> Vec<f32> {
         let rate = 32_000.0f64;
         (0..32_000)
@@ -789,9 +716,6 @@ mod tests {
         -97.5625,
     ];
 
-    /// The whole front end against librosa, band by band. Signal bands to 0.01
-    /// dB; bands near the -100 dB floor hold only leakage, where f64 and
-    /// librosa's f32 differ, so they get 0.5.
     #[test]
     fn the_whole_front_end_matches_librosa_band_by_band() {
         let mel = Mel::new(panns()).unwrap();
@@ -808,7 +732,6 @@ mod tests {
         }
     }
 
-    /// Three tones, three bands, the rest at the floor.
     #[test]
     fn the_golden_signals_three_tones_land_in_three_bands() {
         let mel = Mel::new(panns()).unwrap();

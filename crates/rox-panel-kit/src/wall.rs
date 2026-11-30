@@ -1,12 +1,7 @@
-//! The lane-packing geometry shared by the album grid, the genre wall, and
-//! the artist wall. Pure numbers, testable without a window.
-
 use gpui::{Along, Axis, Pixels, Point, px};
 
 pub const TILE_DIM_MAX: f32 = 100.;
 
-/// Two truncated lines plus a gap, fixed so the virtual list's item sizes
-/// stay predictable.
 pub const TILE_LABEL_H: f32 = 40.;
 
 const PAGE_LINES: usize = 4;
@@ -21,37 +16,30 @@ pub fn default_gap() -> f32 {
 
 #[derive(Clone, Copy, Debug)]
 pub struct WallLayout {
-    /// Extent across the packing axis; zero before the first paint.
     pub cross: Pixels,
     pub tile: f32,
     pub gap: f32,
     pub labels: bool,
     pub vertical: bool,
-    /// Percent of fully hidden.
     pub dim: f32,
     pub dim_playing: bool,
-    /// Keep the focus effects on while nothing plays.
     pub dim_always: bool,
     pub desaturate_playing: bool,
     pub hovered: Option<usize>,
     pub playing_ix: Option<usize>,
     pub playing: bool,
-    /// Lanes before the first paint has measured `cross`.
     pub fallback_lanes: usize,
     pub label_h: Option<f32>,
 }
 
 impl WallLayout {
-    /// Ceil so the actual edge never exceeds the configured one and nothing
-    /// upscales past the stored thumbnail.
     pub fn lanes(&self) -> usize {
         let cross = f32::from(self.cross);
         if cross <= 0. {
             return self.fallback_lanes;
         }
         let gap = self.gap;
-        // A horizontal wall stacks captions across its lanes; a vertical one
-        // sends them into the scroll.
+
         let footprint = self.tile + self.cross_label();
         (((cross + gap) / (footprint + gap)).ceil() as usize).max(1)
     }
@@ -80,16 +68,12 @@ impl WallLayout {
         }
     }
 
-    /// The leading tile in view, for the saved layout. A restore still pending
-    /// reports its own target so an unshown panel keeps its position. `offset`
-    /// runs negative as the list scrolls.
     pub fn first_cell(&self, restore: Option<usize>, offset: Point<Pixels>, cells: usize) -> usize {
         if let Some(cell) = restore {
             return cell;
         }
         let lanes = self.lanes();
-        // Must match the item sizes the virtual list lays out, or a restored
-        // cell drifts. Only a vertical wall's captions add to the pitch.
+        // Must match the item sizes the virtual list lays out, or a restored cell drifts.
         let scroll_label = if self.vertical {
             self.label_height()
         } else {
@@ -113,8 +97,6 @@ impl WallLayout {
         px((((cross - self.gap * (lanes - 1.)) / lanes) - self.cross_label()).max(1.))
     }
 
-    /// The hovered and playing tiles are always exempt; the rest recede while
-    /// audio moves, or always in always mode.
     pub fn receded(&self, ix: usize) -> bool {
         if self.hovered == Some(ix) || self.playing_ix == Some(ix) {
             return false;
@@ -138,8 +120,6 @@ impl WallLayout {
         (PAGE_LINES * self.lanes()) as isize
     }
 
-    /// One tile along a line, a whole line across. Which arrows are which
-    /// flips with the wall's orientation.
     pub fn step(&self, key: &str) -> Option<isize> {
         let line = self.lanes() as isize;
         let (along, across) = if self.vertical {

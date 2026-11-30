@@ -1,48 +1,28 @@
-//! ReplayGain as a file stores it: track and album gain in dB, each with its
-//! peak. rox reads these and hands them to the engine at play time (ADR 19).
-//! Files without them get rox's own measurement, written through
-//! [`crate::store::set_measured_replaygain`] marked [`Source::Measured`].
-//!
-//! lofty maps the four `REPLAYGAIN_*` names on every indexed format but
-//! Opus. Opus levels by RFC 7845's `R128_*_GAIN` instead (Q7.8 dB against
-//! -23 LUFS, no peaks), unmapped Vorbis keys the scanner reads off its native
-//! parse through [`read_r128`]. The writer doesn't write Opus, so measured
-//! Opus gains stay in the database.
-//!
-//! iTunes' `iTunNORM` is out of scope: per-channel milliwatts, not a dB gain.
-
 use lofty::ogg::VorbisComments;
 use lofty::tag::{ItemKey, Tag};
 
-/// One file's four ReplayGain numbers. Any mix may be missing.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ReplayGain {
     pub track_db: Option<f32>,
-    /// 1.0 is full scale. Clamps a boost so a quiet track can't clip.
     pub track_peak: Option<f32>,
     pub album_db: Option<f32>,
     pub album_peak: Option<f32>,
 }
 
 impl ReplayGain {
-    /// Whether the file has a gain to level by. Peaks alone don't count.
     pub fn any(self) -> bool {
         self.track_db.is_some() || self.album_db.is_some()
     }
 }
 
-/// Where a stored row's ReplayGain came from, so a rescan knows which
-/// numbers are the file's to clear and which are rox's own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Source {
-    /// Read off the file's tags. Also what pre-column rows read as.
     #[default]
     Tags,
     Measured,
 }
 
 impl Source {
-    /// A NULL column reads back as `Tags`, so old rows need no backfill.
     pub fn code(self) -> i64 {
         match self {
             Source::Tags => 0,
@@ -50,8 +30,6 @@ impl Source {
         }
     }
 
-    /// Anything unexpected reads as `Tags`: guessing `Measured` would let a
-    /// rescan keep numbers nobody measured.
     pub fn from_code(code: Option<i64>) -> Self {
         match code {
             Some(1) => Source::Measured,
@@ -60,8 +38,6 @@ impl Source {
     }
 }
 
-/// Anything missing or unparseable is None, which plays as untagged rather
-/// than as zero.
 pub fn read(tag: &Tag) -> ReplayGain {
     let gain = |key| tag.get_string(key).and_then(parse_gain);
     let peak = |key| tag.get_string(key).and_then(parse_peak);
@@ -73,7 +49,6 @@ pub fn read(tag: &Tag) -> ReplayGain {
     }
 }
 
-/// None when neither key is there, so "no levelling" differs from 0 dB.
 pub fn read_r128(comments: &VorbisComments) -> Option<ReplayGain> {
     let rg = ReplayGain {
         track_db: comments.get("R128_TRACK_GAIN").and_then(parse_r128),
@@ -84,16 +59,13 @@ pub fn read_r128(comments: &VorbisComments) -> Option<ReplayGain> {
     rg.any().then_some(rg)
 }
 
-/// Q7.8 dB against -23 LUFS: divide by 256, add 5 for ReplayGain's -18 LUFS
-/// reference. Strict, unlike [`parse_gain`]: machines write this field.
+/// Q7.8 dB against -23 LUFS: divide by 256, add 5 for ReplayGain's -18 LUFS reference.
 pub fn parse_r128(value: &str) -> Option<f32> {
     let q78: i32 = value.trim().parse().ok()?;
     let db = q78 as f32 / 256.0 + 5.0;
     db.is_finite().then_some(db)
 }
 
-/// A signed dB figure, unit optional. A decimal comma reads as untagged:
-/// `-3,5 dB` truncated to -3 would level half a dB off, silently.
 pub fn parse_gain(value: &str) -> Option<f32> {
     let value = value.trim();
     let end = value
@@ -106,8 +78,6 @@ pub fn parse_gain(value: &str) -> Option<f32> {
     db.is_finite().then_some(db)
 }
 
-/// Values above 1 are real (a clipped master); zero or below reads as no
-/// peak, since it would clamp the track to silence.
 pub fn parse_peak(value: &str) -> Option<f32> {
     let peak: f32 = value.trim().parse().ok()?;
     (peak.is_finite() && peak > 0.0).then_some(peak)

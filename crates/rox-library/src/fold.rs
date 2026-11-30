@@ -1,25 +1,14 @@
-//! The search matching key per ADR 6: case and accent folded, so "beyonce"
-//! finds Beyoncé and "strasse" finds Straße.
-//!
-//! A deliberate copy of `rox_i18n::fold`, since this leaf crate can't depend
-//! upward. Keep the two in agreement.
-//!
-//! Only ever a throwaway search key: tag values keep their accents
-//! everywhere else.
+//! A copy of rox_i18n::fold, which this leaf crate can't depend on. Keep the two in agreement.
 
 use std::sync::OnceLock;
 
-/// NFD with the combining marks dropped, and the sharp s spelled out as "ss".
 pub fn fold(text: &str) -> String {
-    // ASCII fast path: no marks, no sharp s, and this runs over every interned
-    // value.
     if text.is_ascii() {
         return text.to_ascii_lowercase();
     }
     static NFD: OnceLock<icu_normalizer::DecomposingNormalizerBorrowed<'static>> = OnceLock::new();
     let nfd = NFD.get_or_init(icu_normalizer::DecomposingNormalizerBorrowed::new_nfd);
-    // The string form, not per-char: only it lowercases a trailing sigma to its
-    // final form.
+
     let lowered = text.to_lowercase().replace('ß', "ss");
     nfd.normalize(&lowered)
         .chars()

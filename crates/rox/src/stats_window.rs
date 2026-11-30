@@ -1,9 +1,3 @@
-//! The stats window: the listening record rolled up per ADR 11. A range knob
-//! scopes the page: recency counts, listens over time, the top artists,
-//! albums, tracks and genres, and the newest listens. Everything derives from the
-//! events table by SQL; nothing counts along the way. Rollups read on open
-//! and when a listen lands or the catalog changes, never per frame.
-
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -49,15 +43,12 @@ const CHART_H: f32 = 96.;
 
 const DAY: i64 = 86400;
 
-/// The play control stays invisible until its row is hovered.
 const ROW_GROUP: &str = "stats-row";
 
 const CARD_GROUP: &str = "stats-card";
 
-/// Reserved even on rows without a control so the counts stay in column.
 const PLAY_SLOT_W: f32 = 28.;
 
-/// Trailing windows, no calendar math, plus one stretch picked off the chart.
 #[derive(Clone, Copy, Default, PartialEq)]
 enum StatsRange {
     #[default]
@@ -65,7 +56,6 @@ enum StatsRange {
     Year,
     Month,
     Week,
-    /// A clicked bar's stretch. `until` is exclusive. Never persisted.
     Span {
         since: i64,
         until: i64,
@@ -90,7 +80,6 @@ impl StatsRange {
         }
     }
 
-    /// An unknown key falls back to all time. A chart pick has no key.
     fn key(self) -> Option<&'static str> {
         match self {
             StatsRange::All => Some("all"),
@@ -210,12 +199,10 @@ struct StatsData {
     year: u64,
     total: u64,
     range_total: u64,
-    /// Range-independent: the clear doesn't care what the knob says.
     imported: u64,
     bars: Vec<u64>,
     chart_since: i64,
     bucket: i64,
-    /// Arithmetic over the shared projection's capacities, not a measurement.
     tracks: usize,
     heap_bytes: usize,
     artists: Vec<NamePlays>,
@@ -224,8 +211,6 @@ struct StatsData {
     top_tracks: Vec<TrackPlays>,
     top_files: Vec<Option<LocalCopy>>,
     recents: Vec<TrackPlays>,
-    /// The library's own copy of each live row's song, since a radio row is
-    /// the station. Supplies the cover and what the play button queues.
     recent_files: Vec<Option<LocalCopy>>,
 }
 
@@ -234,7 +219,6 @@ struct StatsWindow {
     range: StatsRange,
     data: StatsData,
     bar_hover: charts::BarHover,
-    /// The button only raises the question; the dialog does the deleting.
     clearing: bool,
     dialog_focus: FocusHandle,
     scroll: ScrollHandle,
@@ -243,7 +227,6 @@ struct StatsWindow {
     _library_changed: Subscription,
     _thumbs_changed: Subscription,
     _portraits_changed: Subscription,
-    /// This window pumps its own frames, so the backdrop needs its own wake.
     _backdrop_changed: Subscription,
 }
 
@@ -253,7 +236,7 @@ impl StatsWindow {
             &state.history,
             |this: &mut Self, _, _: &HistoryEvent, cx| this.refresh(cx),
         );
-        // A play-count import or a rescan moves every number here.
+
         let _library_changed = cx.subscribe(
             &state.library,
             |this: &mut Self, _, event: &LibraryEvent, cx| {
@@ -307,10 +290,8 @@ impl StatsWindow {
         let since = self.range.since(now);
         let until = self.range.until();
         let library = self.state.library.read(cx);
-        // All time runs from the first listen, bucketed to about 48 bars whatever
-        // the record's age.
+
         let (chart_since, bucket, chart_end) = match self.range {
-            // Six-hour buckets, so a week reads as a shape rather than seven blocks.
             StatsRange::Week => (now - 7 * DAY, DAY / 4, now),
             StatsRange::Month => (now - 30 * DAY, DAY, now),
             StatsRange::Year => (now - 365 * DAY, 7 * DAY, now),
@@ -321,7 +302,6 @@ impl StatsWindow {
                 }
                 _ => (now - 30 * DAY, DAY, now),
             },
-            // The last bar ends at the edge rather than starting on it.
             StatsRange::Span { since, until } => (since, ((until - since) / 24).max(60), until - 1),
         };
         let recents = library.recent_listens(since, until, RECENT_ROWS);
@@ -357,7 +337,7 @@ impl StatsWindow {
             return;
         }
         self.range = range;
-        // The old hover would name a bar the re-bucketed chart may not have.
+
         self.bar_hover.clear();
         // Written as picked, since a quit never runs the close hook.
         if let Some(key) = range.key() {
@@ -380,8 +360,6 @@ impl StatsWindow {
         cx.notify();
     }
 
-    /// Two answers when there's imported history: what the import wrote, or
-    /// everything.
     fn clear_overlay(
         &self,
         window: &mut Window,
@@ -390,11 +368,11 @@ impl StatsWindow {
         if !self.clearing {
             return None;
         }
-        // Only refocus when focus is outside, or Tab could never reach the buttons.
+
         if !self.dialog_focus.contains_focused(window, cx) {
             window.focus(&self.dialog_focus);
         }
-        // With nothing imported, the split would offer to clear none then all.
+
         let split = self.data.imported > 0;
         let body = if split {
             rox_i18n::t!(
@@ -417,8 +395,6 @@ impl StatsWindow {
                 .items_center()
                 .justify_center()
                 .track_focus(&self.dialog_focus)
-                // Clearing is destructive, so Enter backs out the way Escape
-                // does. A focused button keeps its own Enter.
                 .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                     if event.keystroke.modifiers.modified() {
                         return;
@@ -490,8 +466,6 @@ impl StatsWindow {
         )
     }
 
-    /// A day or finer scopes to the calendar day, else to the bucket's stretch,
-    /// so a click can drill down from a week to a day.
     fn pick_bar(&mut self, ix: usize, cx: &mut Context<Self>) {
         if ix >= self.data.bars.len() {
             return;
@@ -511,12 +485,9 @@ impl StatsWindow {
         self.set_range(range, cx);
     }
 
-    /// An album plays in order; an artist or genre plays a random draw from
-    /// the whole pool.
     fn play_name(&mut self, by: Rollup, name: &str, cx: &mut Context<Self>) {
         let ids = match by {
             Rollup::Artist | Rollup::Genre => {
-                // Cap after the shuffle, or the draw only reaches the first albums.
                 let mut ids = self
                     .state
                     .library
@@ -543,22 +514,17 @@ impl StatsWindow {
             .update(cx, |player, cx| player.play(keys, cx));
     }
 
-    /// The whole list plays, the click at the start. Scope stays the
-    /// library's: the list fits the queue, and Recent repeats a song heard
-    /// twice, which a view would trip over.
     fn play_track(&mut self, list: TrackList, ix: usize, cx: &mut Context<Self>) {
         let (rows, files) = match list {
             TrackList::Top => (&self.data.top_tracks, &self.data.top_files),
             TrackList::Recent => (&self.data.recents, &self.data.recent_files),
         };
 
-        // A stale click can point past the end after a refresh.
         if ix >= rows.len() {
             return;
         }
 
-        // Never queue the station for a radio row: it would play what's on air
-        // now, not the song. The library's copy wins where it has one.
+        // Never queue the station for a radio row: it would play what's on air now.
         let ids: Vec<i64> = rows
             .iter()
             .enumerate()
@@ -568,10 +534,6 @@ impl StatsWindow {
             })
             .collect();
 
-        // Each side resolves on its own: a deleted row drops out, so the
-        // start is how many before the click resolved. An Unknown row stays
-        // in as a placeholder the player searches a plugin for, the way
-        // History queues one.
         let resolved = {
             let library = self.state.library.read(cx);
             let resolve = |ids: &[i64]| library.queue_keys_for(ids).unwrap_or_default();
@@ -586,8 +548,6 @@ impl StatsWindow {
         };
         let (keys, start) = resolved;
 
-        // The plugin this session searches on, as History's unknown_play
-        // picks it.
         let source = unknown_resolver::source_for(
             None,
             rox_core::settings::unknown_plugin().as_deref(),
@@ -595,7 +555,7 @@ impl StatsWindow {
         );
         self.state.player.update(cx, |player, cx| {
             player.play_at(keys, start, cx);
-            // After the play: starting a session clears the pick.
+
             player.set_unknown_source(source);
         });
     }
@@ -614,8 +574,6 @@ impl StatsWindow {
         }
     }
 
-    /// The song's own cover first, then the station's favicon, keyed on the
-    /// row's own path.
     fn track_cover(
         &self,
         row: &TrackPlays,
@@ -696,7 +654,7 @@ impl StatsWindow {
             .unwrap_or(0);
         let start = self.range.chart_start();
         let end = self.range.chart_end(now);
-        // A day's hour bars are the floor, so the chart stops offering picks.
+
         let pickable = !self.range.single_day();
         let picked = self.bar_hover.index().and_then(|ix| {
             let count = *self.data.bars.get(ix)?;
@@ -769,11 +727,11 @@ impl StatsWindow {
         if rows.is_empty() {
             body = body.child(empty_note(self.range));
         }
-        // Against the leader, or at ten rows out of a year every bar is a sliver.
+
         let lead = rows.first().map_or(1, |row| row.plays).max(1);
         for (i, row) in rows.iter().enumerate() {
             let name = row.name.clone();
-            // An artist with no face still gets a cover.
+
             let art = match shape {
                 ArtShape::Circle => self
                     .portrait(&row.name, cx)
@@ -802,7 +760,6 @@ impl StatsWindow {
         let rows = &self.data.top_tracks;
         let mut body = div().flex().flex_col().gap(px(2.));
 
-        // Single plays don't rank, so a range can have listens and no list.
         if rows.is_empty() && !self.data.recents.is_empty() {
             body = body.child(
                 div()
@@ -997,8 +954,6 @@ impl StatsWindow {
     }
 }
 
-/// The projection is tens of MB at the scale the ADRs target and near a
-/// gigabyte at ten million tracks, so MB and GB are all this needs.
 fn heap_size(bytes: usize) -> String {
     let mb = bytes as f64 / 1_000_000.;
     if mb < 1000. {
@@ -1044,8 +999,6 @@ fn bars_note(bucket: i64, pickable: bool) -> AnyElement {
         .into_any_element()
 }
 
-/// Midnight to midnight, so a pick is the day the clock showed rather than
-/// 24 hours off a bucket edge.
 fn local_day(unix: i64) -> Option<(i64, i64)> {
     use chrono::{Days, Local, NaiveDate, NaiveTime, TimeZone};
     let date = Local.timestamp_opt(unix, 0).single()?.date_naive();
@@ -1122,8 +1075,6 @@ fn rank(ix: usize) -> Div {
         .child(SharedString::from((ix + 1).to_string()))
 }
 
-/// The line every top list shares: place, art, the name over its share of
-/// the leader, then the play control and the count.
 fn ranked_row(
     ix: usize,
     art: Div,
@@ -1151,8 +1102,6 @@ fn ranked_row(
                 .flex()
                 .flex_col()
                 .gap(px(3.))
-                // The column clips; a truncating line inside must not, or min-width 0
-                // collapses it to its ellipsis.
                 .overflow_hidden()
                 .child(title)
                 .when(!sub.is_empty(), |d| {
@@ -1170,7 +1119,6 @@ fn ranked_row(
         .child(plays_readout(plays))
 }
 
-/// The library's own copy of each live row's song.
 fn local_files(library: &Library, rows: &[TrackPlays]) -> Vec<Option<LocalCopy>> {
     let names: Vec<(&str, &str)> = rows
         .iter()
@@ -1214,8 +1162,6 @@ fn track_sub(row: &TrackPlays) -> String {
     }
 }
 
-/// What a track row's hover explains: that an Unknown row can't play, or
-/// whether a radio row's play button reaches the song or only the station.
 fn row_tip(row: &TrackPlays, has_file: bool) -> Option<&'static str> {
     if is_unknown(row) {
         return Some(rox_i18n::t_static("stats-unknown-row"));
@@ -1227,12 +1173,10 @@ fn row_tip(row: &TrackPlays, has_file: bool) -> Option<&'static str> {
     })
 }
 
-/// A scrobble of a song the library doesn't hold ([`rox_library::unknown`]).
 fn is_unknown(row: &TrackPlays) -> bool {
     row.source == rox_library::unknown::SOURCE
 }
 
-/// An Unknown row gets an empty slot instead, keeping the column aligned.
 fn track_play_button(
     row: &TrackPlays,
     list: TrackList,
@@ -1252,8 +1196,6 @@ fn track_play_button(
     )
 }
 
-/// The image does its own rounding, since gpui content masks stay
-/// rectangular; the square box crops `Cover`'s overrun.
 fn art_frame(image: Option<Arc<Image>>, shape: ArtShape, name: &str, side: gpui::Pixels) -> Div {
     let round = |element: gpui::Img| match shape {
         ArtShape::Circle => element.rounded_full(),
@@ -1309,7 +1251,6 @@ fn share_bar(fraction: f32) -> Div {
         .child(
             div()
                 .h_full()
-                // A visible stub, so the bar never reads as a missing value.
                 .w(relative(fraction.clamp(0.02, 1.0)))
                 .rounded_full()
                 .bg(palette::alpha(palette::accent(), 0xcc)),
@@ -1331,8 +1272,6 @@ fn plays_label(plays: u64) -> String {
     rox_i18n::t!("stats-plays-count", count = plays).to_string()
 }
 
-/// The tip is keyed by the row's id: a shared key would put the whole
-/// column on one hover timer.
 fn play_button(
     id: impl Into<gpui::ElementId>,
     tip: &'static str,
@@ -1354,8 +1293,6 @@ fn play_button(
         .into_any_element()
 }
 
-/// Stretched rather than sized, so it matches the knob's height whatever
-/// the font or scale.
 fn clear_button(inert: bool, cx: &mut Context<StatsWindow>) -> Stateful<Div> {
     let mut button = settings_ui::icon_button(
         icons::BROOM,
@@ -1398,8 +1335,6 @@ impl Render for StatsWindow {
         let player = self.state.player.entity_id();
         palette::note_focus(player, window.is_window_active(), cx);
         panel::window_body(player, || {
-            // The range bar stays fixed above the scrolling page, with the page's own
-            // insets since nothing in it scrolls.
             let mut options = vec![
                 (rox_i18n::t!("stats-range-all"), StatsRange::All),
                 (rox_i18n::t!("stats-range-year"), StatsRange::Year),
@@ -1487,7 +1422,6 @@ impl Render for StatsWindow {
                                         .overflow_y_scroll()
                                         .track_scroll(&self.scroll)
                                         .p(tokens::SPACE_MD)
-                                        // Room for the scrollbar's 16px lane.
                                         .pr(tokens::SPACE_MD + px(16.))
                                         .child(page),
                                 )

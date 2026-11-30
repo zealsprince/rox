@@ -1,8 +1,3 @@
-//! The headless service layer the app's shared state is made of: gpui
-//! entities that own state and emit when it moves. None of them render or
-//! know about panels, and nothing here calls back up into the binary: where a
-//! service needs the app, it emits or takes a plain argument.
-
 pub mod acoustic;
 pub mod artists;
 pub mod backdrop;

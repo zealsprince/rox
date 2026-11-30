@@ -1,16 +1,4 @@
-//! The plugins and renderers folders (ADR 30, ADR 37): one subfolder per
-//! package, named after its id, or one `.roxp` per plugin and one `.roxr`
-//! per renderer (ADR 32), unpacked into the one cache and loaded from there.
-//! A scan reads each manifest, hashes each folder and looks for the programs
-//! it lists. It runs nothing. A package that doesn't load still comes back,
-//! with its reason, so its settings page can say what's wrong with it, and
-//! one of the other kind in a folder says where it goes.
-//!
-//! An id is one package's across both folders, since one approval record
-//! holds it.
-//!
-//! The watch follows the folders so a package dropped in or edited shows up
-//! without a restart. Events are hints to scan again, never a diff.
+//! A scan runs nothing.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -27,55 +15,35 @@ use crate::package;
 
 const DEBOUNCE: Duration = Duration::from_millis(500);
 
-/// One scan unpacks and sweeps the cache at a time, so two can't trample
-/// each other's copies.
 static UNPACKING: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Origin {
     Folder,
-    /// The `.roxp` or `.roxr` the package was unpacked from.
     Package(PathBuf),
 }
 
-/// One plugin under the plugins folder, as the last scan found it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Loaded {
-    /// The folder's name, or the id a package's manifest gives. The manifest
-    /// it loads from has to match it.
     pub id: String,
-    /// The folder, or the unpacked copy. A package that never unpacked
-    /// points at its archive.
     pub dir: PathBuf,
     pub origin: Origin,
-    /// What its manifest declares. One that doesn't load is the kind its
-    /// refusal names, or the kind of the folder it was found in.
     pub kind: Kind,
-    /// None when the manifest is missing or doesn't parse.
     pub manifest: Option<Manifest>,
-    /// The manifest as written, which an approval stores for the next diff.
     pub document: serde_json::Value,
-    /// Empty when the folder couldn't be hashed.
     pub hash: String,
-    /// Each program the manifest lists, and whether it's on the plugin's
-    /// search path.
     pub programs: Vec<(String, bool)>,
-    /// Why this folder can't run, if it can't.
     pub error: Option<String>,
-    /// The source icon's SVG, checked by `manifest::icon_for`.
     pub icon: Option<Vec<u8>>,
-    /// Each action's icon by action id, checked the same way.
     pub action_icons: Vec<(String, Vec<u8>)>,
 }
 
 impl Loaded {
-    /// Whether the host may start it, approval aside.
     pub fn runs(&self) -> bool {
         self.manifest.is_some() && self.error.is_none()
     }
 
     fn failed(id: String, dir: PathBuf, origin: Origin, kind: Kind, error: String) -> Loaded {
-        // A package of the other kind lists on that kind's page.
         let kind = kind::refused(&error).map_or(kind, |(named, _)| named);
 
         Loaded {
@@ -94,13 +62,6 @@ impl Loaded {
     }
 }
 
-/// Every folder, then every package, across `roots`, each the folder a kind
-/// is kept in. A folder shadows a package with its id. A second package
-/// with an id already taken, or a second folder, fails to load and says
-/// which holds it. A package of the other kind fails to load and says where
-/// it goes. Sorted by id, with the package that holds an id ahead of any row
-/// refused for it. A missing root scans to nothing; stray files beside the
-/// packages are skipped.
 pub fn scan(roots: &[(Kind, &Path)], cache: &Path) -> Vec<Loaded> {
     let mut folders: Vec<Loaded> = Vec::new();
     let mut archives = Vec::new();
@@ -145,7 +106,6 @@ pub fn scan(roots: &[(Kind, &Path)], cache: &Path) -> Vec<Loaded> {
         }
     }
 
-    // "Earlier" has to mean the same thing on every scan.
     archives.sort_by(|a, b| a.1.cmp(&b.1));
 
     let mut claimed: Vec<Loaded> = Vec::new();
@@ -186,7 +146,6 @@ pub fn scan(roots: &[(Kind, &Path)], cache: &Path) -> Vec<Loaded> {
     sweep(cache, &kept);
     drop(unpacking);
 
-    // A stable sort, so the holder of an id stays ahead of what it refused.
     let mut found = folders;
     found.extend(claimed);
     found.extend(refused);
@@ -227,9 +186,6 @@ fn holder_name(holder: &Loaded) -> String {
     }
 }
 
-/// Drops every copy in the cache but the ones `kept` names as `(id, first 16
-/// of hash)`. A copy that won't go, held open on Windows or by a plugin
-/// still running from it, waits for the next scan.
 fn sweep(cache: &Path, kept: &[(String, String)]) {
     let discard = |path: &Path| {
         if let Err(e) = package::clear(path) {
@@ -271,8 +227,6 @@ pub(crate) fn load(id: String, dir: PathBuf, origin: Origin, kind: Kind) -> Load
         Err(e) => return Loaded::failed(id, dir, origin, kind, e),
     };
 
-    // A second parse of a file just read whole, kept apart from the typed
-    // one so the stored copy has every key the author wrote.
     let document = std::fs::read_to_string(dir.join(kind.manifest()))
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
@@ -292,9 +246,7 @@ pub(crate) fn load(id: String, dir: PathBuf, origin: Origin, kind: Kind) -> Load
     let icon = manifest::icon_for(&manifest, &dir);
     let action_icons = manifest::action_icons_for(&manifest, &dir);
 
-    // The source id is fixed by the manifest, so it has to match the id the
-    // plugin lists under: a folder's name, or for a package's copy, which is
-    // named for its hash, the id the archive's manifest gave.
+    // The source id is fixed by the manifest, so it has to match the id the plugin lists under.
     let error = match manifest.id == id {
         false => Some(format!(
             "the folder is named {id} but holds {} {}",
@@ -323,8 +275,7 @@ pub(crate) fn load(id: String, dir: PathBuf, origin: Origin, kind: Kind) -> Load
     }
 }
 
-/// `_rox/` would sit outside the trust hash an archive gives, yet plugin code
-/// could still read it, so a folder holding one never loads.
+/// `_rox/` sits outside an archive's trust hash yet plugin code could read it, so it never loads.
 fn reserved_error(dir: &Path) -> Option<String> {
     let holds = std::fs::read_dir(dir)
         .into_iter()
@@ -346,18 +297,13 @@ fn reserved_error(dir: &Path) -> Option<String> {
     })
 }
 
-/// Follows the package folders, and the parent of each until it exists: rox
-/// never creates one on its own. Dropping this stops the watch.
 pub struct Watch {
     dirs: Vec<PathBuf>,
     debouncer: Mutex<Debouncer<RecommendedWatcher, RecommendedCache>>,
-    /// Which of `dirs` are watched themselves.
     armed: Mutex<Vec<bool>>,
 }
 
 impl Watch {
-    /// `changed` runs on the watcher's thread after each settled burst. Call
-    /// [`Watch::arm`] from it, or after anything that creates a folder.
     pub fn new(dirs: &[PathBuf], changed: impl Fn() + Send + 'static) -> Result<Watch, String> {
         let mut parents: Vec<PathBuf> = Vec::new();
         let mut own: Vec<PathBuf> = Vec::new();
@@ -367,9 +313,7 @@ impl Watch {
                 .parent()
                 .ok_or_else(|| format!("{} has no parent", dir.display()))?
                 .to_path_buf();
-            // FSEvents reports paths with symlinks resolved, inotify as
-            // watched, so an event can name the folder either way. The folder
-            // may not exist yet, so its parent is what resolves.
+            // FSEvents reports paths with symlinks resolved and inotify as watched.
             let resolved = parent
                 .canonicalize()
                 .ok()
@@ -388,8 +332,8 @@ impl Watch {
                 return;
             };
 
-            // A scan opens every file to hash it, which inotify reports as an
-            // access; answering those would scan forever.
+            // A scan opens every file to hash it, which inotify reports as an access; answering
+            // would loop.
             let ours = batch.iter().any(|event| {
                 !matches!(event.kind, EventKind::Access(_))
                     && event
@@ -419,8 +363,6 @@ impl Watch {
         Ok(watch)
     }
 
-    /// Watches each folder itself once it exists, and notes when one is gone
-    /// so a new one is picked up.
     pub fn arm(&self) {
         let (Ok(mut armed), Ok(mut debouncer)) = (self.armed.lock(), self.debouncer.lock()) else {
             return;
@@ -457,7 +399,6 @@ mod tests {
             Scratch(dir)
         }
 
-        /// Outside the scanned folder, as the real cache is.
         fn cache(&self) -> PathBuf {
             self.0.with_extension("cache")
         }
@@ -470,8 +411,6 @@ mod tests {
             path
         }
 
-        /// A plugin whose entry is a native build for whatever runs the test,
-        /// so nothing has to be on PATH.
         fn plugin(&self, id: &str) {
             let manifest = format!(
                 r#"{{
@@ -719,8 +658,6 @@ mod tests {
         assert_ne!(before, after);
     }
 
-    /// The data folder reached through a link, as a portable install or
-    /// macOS's `/tmp` can be: the folder appearing later still wakes it.
     #[cfg(unix)]
     #[test]
     fn the_watch_sees_a_folder_made_under_a_linked_parent() {

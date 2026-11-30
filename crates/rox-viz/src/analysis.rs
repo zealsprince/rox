@@ -1,8 +1,3 @@
-//! Spectrum analysis for the audio views: Hann window, radix-2 FFT, normalized
-//! magnitudes, and the log-spaced band mapping the bars use. Hand-rolled: an
-//! FFT at these sizes at 60 Hz is nothing, and it keeps DSP dependencies out.
-
-/// The ceiling matches what [`crate::AudioFeed`] keeps buffered.
 pub const FFT_SIZE: usize = 4096;
 pub const MIN_FFT_SIZE: usize = 512;
 pub const MAX_FFT_SIZE: usize = 16384;
@@ -41,8 +36,6 @@ impl Analyzer {
         self.window.len()
     }
 
-    /// Magnitudes of the lower half-spectrum of one mono frame, normalized so a
-    /// full-scale sine reads near 1.0.
     pub fn magnitudes(&mut self, mono: &[f32]) -> &[f32] {
         debug_assert_eq!(mono.len(), self.size());
         for ((re, &s), &w) in self.re.iter_mut().zip(mono).zip(&self.window) {
@@ -64,9 +57,6 @@ impl Default for Analyzer {
     }
 }
 
-/// `bands` log-spaced bands across `lo_hz..hi_hz` as half-spectrum bin ranges.
-/// Each is at least one bin wide, so neighbours share bins where the FFT is
-/// too coarse.
 pub fn log_bands(
     bands: usize,
     lo_hz: f32,
@@ -87,11 +77,7 @@ pub fn log_bands(
         .collect()
 }
 
-/// The half-spectrum bins whose centres fall in `[lo_hz, hi_hz)`, as a bin
-/// range, at least one bin wide. Bin `k`'s centre is `k * sample_rate / (2 *
-/// half)` Hz. The pool's bands and the spectrum rows' peaks both read
-/// through this. [`log_bands`] keeps its own rounding, which the display
-/// bars and the stored acoustic vectors were built on.
+/// [`log_bands`] keeps its own rounding, which the display bars and the stored acoustic vectors were built on.
 pub fn band_bins(lo_hz: f32, hi_hz: f32, sample_rate: u32, half: usize) -> (usize, usize) {
     let bin_hz = sample_rate as f32 / (2 * half) as f32;
     let lo = ((lo_hz / bin_hz).ceil() as usize).clamp(1, half - 1);
@@ -99,8 +85,6 @@ pub fn band_bins(lo_hz: f32, hi_hz: f32, sample_rate: u32, half: usize) -> (usiz
     (lo, hi)
 }
 
-/// The 1-2-5 ladder a log frequency axis is ruled on: (hz, position 0..1,
-/// labelled). The other steps of each decade come back as minor marks.
 pub fn hz_ladder(lo_hz: f32, hi_hz: f32) -> Vec<(f32, f32, bool)> {
     if lo_hz <= 0.0 || hi_hz <= lo_hz {
         return Vec::new();
@@ -245,7 +229,7 @@ mod tests {
     fn sine_peaks_in_its_own_bin() {
         let rate = 48_000;
         let size = 4096;
-        // A frequency exactly on a bin keeps windowing leakage in the neighbours.
+
         let target_bin = 100;
         let freq = target_bin as f32 * rate as f32 / size as f32;
         assert_eq!(bin_of(freq, size, rate), target_bin);
@@ -298,7 +282,6 @@ mod tests {
 
     #[test]
     fn fft_matches_naive_dft() {
-        // Cross-check against a direct DFT so a butterfly bug can't hide.
         let n = 8;
         let signal: Vec<f32> = (0..n).map(|i| (i as f32 * 0.7).sin() + 0.3).collect();
 
@@ -375,7 +358,6 @@ mod tests {
 
     #[test]
     fn hz_ladder_stays_inside_the_range_it_was_given() {
-        // Ends that aren't ladder steps: the top mark falls short of the edge.
         let marks = hz_ladder(40.0, 16_000.0);
         let (first, last) = (marks[0], marks[marks.len() - 1]);
         assert_eq!(first.0, 40.0);

@@ -1,8 +1,3 @@
-//! A plugin's declared actions in rox's menus (ADR 30's actions amendment):
-//! the menu items, the dialog that asks for an action's params, and the
-//! toasts that report how it went. The work runs in the plugin; everything
-//! here is rox's own drawing around it.
-
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -21,9 +16,6 @@ use serde_json::{Map, Value};
 use crate::panel::{AppState, Tone, plugin_item};
 use crate::toast::Toast;
 
-/// The actions a plugin declares for its tracks, when every row in `ids` is
-/// one plugin's. A selection that spans plugins, or holds local files, has
-/// no action all of it can take.
 pub fn items(menu: PopupMenu, state: &AppState, ids: &[i64], cx: &mut App) -> PopupMenu {
     let keys = state.library.read(cx).keys_for(ids).unwrap_or_default();
     let rows: Vec<(String, String)> = keys.iter().filter_map(plugin_item).collect();
@@ -38,8 +30,6 @@ pub fn items(menu: PopupMenu, state: &AppState, ids: &[i64], cx: &mut App) -> Po
     let source = source.clone();
     let items = rows.into_iter().map(|(_, key)| key).collect();
 
-    // Library rows carry no flags of their own: these are the newest the
-    // session saw for them, from a listing or an action.
     let flags = plugin_actions::known_flags(&source);
     offer(menu, &source, "track", items, &flags)
 }
@@ -50,10 +40,6 @@ pub fn offers(source: &str, target: &str) -> bool {
         .any(|action| action.offered_on(target))
 }
 
-/// An entry for every action `source` offers on `target` (`track`, `node`,
-/// `source`), each run on `items`. An action with a `when` shows if any item
-/// can take it, by its `flags`; an item missing there can take any. The
-/// caller sets the plugin's section apart with separators.
 pub fn offer(
     menu: PopupMenu,
     source: &str,
@@ -85,7 +71,6 @@ pub fn offer(
         })
 }
 
-/// Runs the action, asking for its params first when it declares any.
 pub fn pick(
     source: String,
     action: ActionDecl,
@@ -104,7 +89,6 @@ pub fn pick(
     let rows = action.param_fields().len() as f32;
     let bounds = Bounds::centered(None, size(px(420.), px(110. + rows * 64.)), cx);
 
-    // The plugin's own words, in whatever language it ships.
     crate::panel::open_fixed_window(
         cx,
         move || title.clone(),
@@ -145,8 +129,6 @@ fn run(
     .detach();
 }
 
-/// What an MCP client's action answered, toasted the way a menu's is so the
-/// user sees what was done through the plugin.
 pub fn client_ran(label: &str, outcome: Outcome, origin: AnyWindowHandle, cx: &mut App) {
     finished(label, outcome, false, origin, cx);
 }
@@ -155,7 +137,6 @@ pub fn client_failed(label: &str, error: String, origin: AnyWindowHandle, cx: &m
     failed(label, error, origin, cx);
 }
 
-/// Polls a job an MCP client started until it ends, and toasts the end.
 pub fn watch_client_job(
     job: std::sync::Arc<plugin_actions::Job>,
     label: String,
@@ -166,8 +147,6 @@ pub fn watch_client_job(
     watch(job, label, false, origin, cx);
 }
 
-/// `asked` is whether the user picked the action here, rather than an MCP
-/// client running it.
 fn watch(
     job: std::sync::Arc<plugin_actions::Job>,
     label: String,
@@ -197,12 +176,8 @@ fn watch(
     .detach();
 }
 
-/// A result that names a folder or a page keeps its toast up until it's
-/// used or dismissed, since the button is the point of it.
 fn finished(label: &str, outcome: Outcome, asked: bool, origin: AnyWindowHandle, cx: &mut App) {
-    // An answer that's only a path is the action itself, like Show in Folder:
-    // the click already asked for it, so it opens without a toast. An MCP
-    // client never gets a file manager opened without the user's click.
+    // An MCP client never gets a file manager opened without the user's click.
     if asked
         && outcome.message.is_empty()
         && outcome.link.is_none()
@@ -255,8 +230,7 @@ fn failed(label: &str, error: String, origin: AnyWindowHandle, cx: &mut App) {
         .post(origin, cx);
 }
 
-/// The path is the plugin's; the wire made sure it's absolute. It's only
-/// ever shown in the file manager, never opened.
+/// The plugin's path; the wire made sure it's absolute. Only shown in the file manager.
 fn reveal(path: &str, cx: &mut App) {
     let path = Path::new(path);
 
@@ -266,8 +240,6 @@ fn reveal(path: &str, cx: &mut App) {
     }
 }
 
-/// The dialog an action with params opens: one row per param, drawn from
-/// the same JSON Schema subset the Plugins page draws config from.
 struct ActionForm {
     source: String,
     action: ActionDecl,
@@ -347,8 +319,6 @@ impl ActionForm {
         }
     }
 
-    /// The params as the plugin gets them. None while a required field is
-    /// empty or a number doesn't parse.
     fn params(&self, cx: &App) -> Option<Value> {
         let mut params = Map::new();
 
@@ -480,7 +450,6 @@ fn field_value(schema: &Value, window: &mut Window, cx: &mut Context<ActionForm>
             .default_value(text)
     });
 
-    // The Run button's state follows what's typed.
     cx.observe(&input, |_, _, cx| cx.notify()).detach();
 
     FieldValue::Text { input, number }
@@ -540,8 +509,6 @@ impl Render for ActionForm {
             .text_color(palette::text_bright())
             .text_sm()
             .child(
-                // The window is fixed, and descriptions outgrow the row height
-                // its size assumes at a large app font.
                 div()
                     .id("plugin-action-fields")
                     .flex_1()

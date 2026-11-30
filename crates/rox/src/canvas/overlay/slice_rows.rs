@@ -1,7 +1,3 @@
-//! An image item's nine-slice rows: the four insets in the image's pixels,
-//! and a small copy of the image with the cut drawn over it once the image
-//! has decoded. Each inset is one undo step. All four at zero is no slice.
-
 use gpui::{AnyElement, Context, ObjectFit, SharedString, div, img, prelude::*, px};
 use rox_canvas::{CanvasItem, Content};
 use rox_design::{palette, tokens};
@@ -11,7 +7,6 @@ use super::number;
 use crate::canvas::slice;
 use crate::panels::canvas::CanvasPanel;
 
-/// The preview's longest side, in pixels.
 const PREVIEW: f32 = 160.;
 
 pub(super) fn rows(
@@ -75,8 +70,6 @@ fn set_inset(canvas: &mut rox_canvas::CanvasState, id: &str, side: usize, value:
     *slice = insets.iter().any(|n| *n > 0).then_some(insets);
 }
 
-/// The image at a small size with a line at each inset, held to the image
-/// the way the canvas holds them. None until the image has decoded.
 fn preview(panel: &CanvasPanel, asset: &str, insets: [u32; 4]) -> Option<AnyElement> {
     let image = panel.images().ready(asset)?;
     let pixels = image.size(0);

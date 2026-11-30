@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
-# Packages a built (and already signed) rox.app into a styled drag-to-install
-# DMG: dark background in the app palette, app icon on the left, amber arrow,
-# /Applications on the right. Signing and notarization of the DMG itself stay
-# with the caller.
-# Usage: scripts/make-dmg.sh <path/to/rox.app> <output.dmg>
+# Usage: scripts/make-dmg.sh <path/to/rox.app> <output.dmg>. Signing the DMG stays with the caller.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -32,23 +28,17 @@ fi
 
 WORK=$(mktemp -d)
 
-# The /Applications symlink is what makes the mounted image a drag-to-install.
 STAGING=$(mktemp -d)
 cp -R "$APP" "$STAGING/"
 ln -s /Applications "$STAGING/Applications"
 mkdir "$STAGING/.background"
 cp crates/rox/assets/app/dmg-background.png "$STAGING/.background/background.png"
 
-# Handed just -srcfolder, hdiutil works out the image size itself and
-# undershoots on the signed bundle: create dies with ENOSPC copying into
-# /Volumes/rox while the machine still has plenty free. Give it the number
-# instead, with slack for volume overhead. The UDZO convert at the end
-# squeezes the unused blocks back out, so the shipped DMG doesn't grow.
+# Left to size the image from -srcfolder, hdiutil undershoots on the signed bundle and create dies
+# with ENOSPC. The UDZO convert at the end squeezes the slack back out.
 size=$(( $(du -sm "$STAGING" | cut -f1) + 200 ))
 
-# Clear any stale mount left by a previous attempt on the same machine, then
-# create a writable image Finder can style. hdiutil can fail transiently on CI
-# runners, so retry a few times, loudly.
+# hdiutil can fail transiently on CI runners, so retry a few times, loudly.
 hdiutil detach "/Volumes/$VOLUME" -force 2>/dev/null || true
 RW="$WORK/rw.dmg"
 created=0
@@ -76,9 +66,7 @@ if [[ -z $MOUNT || ! -d $MOUNT ]]; then
     exit 1
 fi
 
-# Finder automation lays out the window (icon view, background, positions).
-# Best-effort with a timeout: a headless hiccup never fails the release, the
-# DMG is still valid that once, just unstyled.
+# Best-effort with a timeout: a headless hiccup never fails the release, the DMG is just unstyled.
 osascript <<APPLESCRIPT &
 tell application "Finder"
     tell disk "$VOLUME"

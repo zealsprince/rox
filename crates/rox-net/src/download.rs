@@ -1,11 +1,5 @@
-//! One file to disk with its size and checksum known ahead: streamed to a
-//! `.part` file beside the destination, stopped the moment it runs past its
-//! size, hashed as it goes and renamed into place only when the sha256
-//! matches. Nothing else in rox should ever see a file this hasn't passed.
-//!
-//! The size and the hash are whatever the caller was told. Where they were
-//! fetched from the same server as the file, they prove the file is the one
-//! that server meant and nothing about the server (ADR 35).
+//! Nothing else in rox should see a file before it passes here: capped at its
+//! stated size, sha256 checked, then renamed into place.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -19,45 +13,20 @@ use crate::providers::USER_AGENT;
 
 const CHUNK: usize = 64 * 1024;
 
-/// Why a catalog fetch or a package download failed. rox-net has no strings
-/// for a person to read: the window words each cause in its own language, and
-/// `Display` is the English line the log keeps.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
-    /// DNS, a refused connect, or a connection that dropped.
     NoConnection,
-    /// The connect or a read ran out of time.
     TimedOut,
-    /// The server answered with an error status.
     Refused(u16),
-    /// The server answered with a redirect, which nothing here follows.
     Redirected(u16),
-    /// The answer ran past the cap it's read under.
     OverCap(u64),
-    /// The server stated a length other than the expected size.
-    SizeOffered {
-        claimed: u64,
-        expected: u64,
-    },
-    /// The body ran past the expected size.
+    SizeOffered { claimed: u64, expected: u64 },
     RanPast(u64),
-    /// The body ended before the expected size.
-    Short {
-        done: u64,
-        expected: u64,
-    },
-    WrongChecksum {
-        found: String,
-        expected: String,
-    },
-    /// The caller's checksum isn't one.
+    Short { done: u64, expected: u64 },
+    WrongChecksum { found: String, expected: String },
     BadChecksum,
     Cancelled,
-    /// What came back doesn't read as what was asked for. The detail is a
-    /// parser's and stays English.
     Unreadable(String),
-    /// Anything else: a file on this machine, a path the catalog named. The
-    /// detail is technical and stays English.
     Other(String),
 }
 
@@ -108,7 +77,6 @@ impl std::fmt::Display for Failure {
 }
 
 impl Failure {
-    /// A request that never got an answer, or got an error status.
     pub(crate) fn from_ureq(e: &ureq::Error) -> Failure {
         let transport = match e {
             ureq::Error::Status(status, _) => return Failure::Refused(*status),
@@ -127,12 +95,10 @@ impl Failure {
         }
     }
 
-    /// A read that failed partway, or the io error under a transport one.
     pub(crate) fn from_io(e: &std::io::Error) -> Failure {
         use std::io::ErrorKind;
 
         match e.kind() {
-            // ureq reports a read timeout as WouldBlock on some platforms.
             ErrorKind::TimedOut | ErrorKind::WouldBlock => Failure::TimedOut,
             ErrorKind::ConnectionRefused
             | ErrorKind::ConnectionReset
@@ -157,8 +123,6 @@ fn io_source(transport: &ureq::Transport) -> Option<&std::io::Error> {
     None
 }
 
-/// Written by the download, read by whatever shows it. Cancelling takes the
-/// part file with it.
 #[derive(Default)]
 pub struct Progress {
     done: AtomicU64,
@@ -183,7 +147,6 @@ impl Progress {
         self.done.load(Ordering::Relaxed)
     }
 
-    /// The size the caller stated, so a lying Content-Length can't move it.
     pub fn total(&self) -> u64 {
         self.total.load(Ordering::Relaxed)
     }
@@ -198,14 +161,12 @@ impl Progress {
     }
 }
 
-/// A release build takes https only, at the agent as well as wherever the
-/// URL was made. Test and debug builds reach a plain http server on
-/// loopback.
+/// Release builds take https only. Test and debug builds also reach plain
+/// http on loopback.
 pub(crate) const HTTPS_ONLY: bool = cfg!(not(any(test, debug_assertions)));
 
-/// Not [`crate::providers::agent`], whose ten-second total would fail a
-/// large file: the connect and each read are bounded instead. It follows no
-/// redirect at all, so a file can only come from the host it was asked of.
+/// Not `providers::agent`: its ten-second total would fail a large file. No
+/// redirect is followed, so a file comes only from the host it was asked of.
 fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
@@ -219,9 +180,6 @@ fn agent() -> &'static ureq::Agent {
     })
 }
 
-/// Streams to `<dest>.part`, stops past `bytes`, checks the sha256, then
-/// renames. Refuses a redirect. On any failure, cancel included, neither
-/// the part file nor `dest` is left behind.
 pub fn to_file(
     url: &str,
     dest: &Path,
@@ -240,7 +198,6 @@ pub fn to_file(
     save(response, dest, bytes, sha256, progress)
 }
 
-/// [`to_file`] once the server has answered.
 fn save(
     response: ureq::Response,
     dest: &Path,
@@ -253,7 +210,6 @@ fn save(
 
     refuse_redirect(&response)?;
 
-    // An error page or a moved file fails here, before anything streams.
     if let Some(claimed) = stated_length(&response)
         && claimed != bytes
     {
@@ -274,8 +230,8 @@ fn save(
     outcome
 }
 
-/// With redirects off, ureq hands a 3xx back as an answer rather than an
-/// error, so this is the line that refuses one.
+/// With redirects off, ureq hands a 3xx back as an answer, so this is what
+/// refuses one.
 pub(crate) fn refuse_redirect(response: &ureq::Response) -> Result<(), Failure> {
     let status = response.status();
     if (300..400).contains(&status) {
@@ -359,7 +315,6 @@ fn stream(
     Ok(())
 }
 
-/// A file on this machine: its path and the OS's own words.
 fn local(path: &Path, e: &std::io::Error) -> Failure {
     Failure::Other(format!("{}: {e}", path.display()))
 }
@@ -375,8 +330,6 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Canned answers for the tests here and in the catalog source, parsed
-/// without a socket.
 #[cfg(test)]
 pub(crate) mod canned {
     pub fn ok(body: &str) -> String {
@@ -386,7 +339,6 @@ pub(crate) mod canned {
         )
     }
 
-    /// No Content-Length: the body runs until the connection closes.
     pub fn open_ended(body: &str) -> String {
         format!("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{body}")
     }
@@ -481,7 +433,6 @@ mod tests {
 
     #[test]
     fn a_body_past_its_size_stops_early() {
-        // With no Content-Length to refuse up front, the count is the guard.
         let body = "7".repeat(4 * CHUNK);
         let dir = scratch("long");
         let dest = dir.join("package.roxw");
@@ -500,7 +451,6 @@ mod tests {
         assert!(listed(&dir).is_empty());
         assert!(progress.done() <= 100);
 
-        // A stated length that isn't the expected one fails before streaming.
         let e = save(
             answer(&canned::ok(&body)),
             &dest,
@@ -561,8 +511,6 @@ mod tests {
         assert!(matches!(e, Failure::Redirected(_)), "{e}");
         assert!(listed(&dir).is_empty());
 
-        // The refusal above is only reached because the agent hands a 3xx
-        // back instead of following it.
         assert!(format!("{:?}", agent()).contains("redirects: 0"));
 
         let _ = std::fs::remove_dir_all(&dir);

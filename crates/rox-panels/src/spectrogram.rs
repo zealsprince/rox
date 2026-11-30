@@ -1,17 +1,3 @@
-//! The spectrogram panel: the player's PCM tap as a scrolling waterfall,
-//! frequency across one axis, time along the other, loudness as color. It
-//! keeps the last few seconds standing where the spectrum and the
-//! oscilloscope forget each frame.
-//!
-//! A per-pixel heatmap is tens of thousands of quads a frame, too many for
-//! paint primitives, so the history lives in a ring of reduced columns
-//! baked into a small [`RenderImage`] the renderer scales. Frames between
-//! columns repaint the same texture.
-//!
-//! Deliberately no peak tracking, per-column normalization, or scroll
-//! interpolation: the dB window is the config's, so a quiet passage reads
-//! as quiet.
-
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -39,49 +25,34 @@ use crate::panel_settings;
 use crate::settings::ui as settings_ui;
 use crate::spectrum::{Orientation, orientation_choices};
 
-/// Fixed rather than following the FFT size, so window size and history
-/// memory are independent. Finer than any panel resolves vertically.
 const ROWS: usize = 256;
 
-/// The lookup keeps the per-pixel loop down to a copy.
 const LUT_STEPS: usize = 256;
 
-/// Below the bottom of hearing up to a typical Nyquist ceiling.
 const HZ_MIN: f32 = 10.0;
 const HZ_MAX: f32 = 24_000.0;
 
 const MIN_RATIO: f32 = 2.0;
 
-/// A full-scale sine is 0 dB.
 const FLOOR_MIN: f32 = -120.0;
 const FLOOR_MAX: f32 = -40.0;
 const CEIL_MIN: f32 = -40.0;
 const CEIL_MAX: f32 = 0.0;
 
-/// The two sliders overlap at -40, so without this the window could
-/// collapse onto one value.
 const MIN_DB_SPAN: f32 = 6.0;
 
-/// The slow end holds most of a minute on a wide panel.
 const SPEED_MIN: f32 = 5.0;
 const SPEED_MAX: f32 = 120.0;
 
-/// The texture's long side and the memory bound: the top is 2 MB of cells.
 const HISTORY_MIN: usize = 128;
 const HISTORY_MAX: usize = 2048;
 
-/// Past 8k a column stops meaning one moment.
 const FFT_CHOICES: &[(&str, usize)] = &[("1k", 1024), ("2k", 2048), ("4k", 4096), ("8k", 8192)];
 
-/// How long the feed may sit still before it reads as stopped rather than
-/// a gap between pump ticks. Treating the gap as silence would print a
-/// black stripe through a loud track.
 const SILENT_AFTER: f32 = 0.15;
 
 const MIN_SIDE: Pixels = px(24.);
 
-/// The first four are perceptual ramps; Theme and Cover build one of the
-/// same shape from the palette ([`heat_color`]).
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Colormap {
@@ -94,8 +65,6 @@ pub enum Colormap {
     Cover,
 }
 
-/// A handful of stops is indistinguishable from the full 256-entry tables
-/// at this size, and keeps them out of the binary.
 const MAGMA: [[u8; 3]; 5] = [
     [0, 0, 4],
     [81, 18, 124],
@@ -130,8 +99,7 @@ fn colormap_choices() -> [(SharedString, Colormap); 6] {
     ]
 }
 
-/// A clamp that swallows NaN, which `f32::clamp` passes through. One NaN
-/// from a hand-edited layout would take a whole column.
+/// `f32::clamp` passes NaN through; this swallows it.
 fn sane(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
     if value.is_nan() {
         fallback
@@ -147,17 +115,13 @@ pub struct SpectrogramConfig {
     pub chrome: PanelChrome,
     pub fft_size: usize,
     pub lo_hz: f32,
-    /// Hz. Capping below Nyquist drops the near-silent top octaves.
     pub hi_hz: f32,
-    /// Linear is the lab-tool view, where a harmonic stack reads evenly
-    /// spaced.
     pub log_scale: bool,
     pub floor_db: f32,
     pub ceil_db: f32,
     pub speed: f32,
     pub history: usize,
     pub colormap: Colormap,
-    /// The frequency axis runs across the scroll direction.
     pub direction: Orientation,
     pub grid: bool,
     pub labels: bool,
@@ -185,8 +149,6 @@ impl Default for SpectrogramConfig {
     }
 }
 
-/// The presets every Spectrogram panel can take, keyed by their i18n name.
-/// Chrome stays default: a built-in carries no title, theme or shader.
 pub fn builtin_presets() -> Vec<(&'static str, SpectrogramConfig)> {
     vec![
         (
@@ -203,7 +165,6 @@ pub fn builtin_presets() -> Vec<(&'static str, SpectrogramConfig)> {
         (
             "spectrogram-preset-waterfall",
             SpectrogramConfig {
-                // Columns drop in from the top, so frequency runs across like a radio waterfall.
                 direction: Orientation::Top,
                 fft_size: 2048,
                 speed: 60.0,
@@ -230,7 +191,6 @@ pub fn builtin_presets() -> Vec<(&'static str, SpectrogramConfig)> {
             SpectrogramConfig {
                 lo_hz: 20.0,
                 hi_hz: 2_000.0,
-                // The bass needs the longest window to pull neighbouring notes apart.
                 fft_size: 8192,
                 speed: 30.0,
                 colormap: Colormap::Ice,
@@ -241,9 +201,7 @@ pub fn builtin_presets() -> Vec<(&'static str, SpectrogramConfig)> {
 }
 
 impl SpectrogramConfig {
-    /// Clamp before rounding: `next_power_of_two` overflow-panics near the top
-    /// of `usize`, and the feed answers nothing for a size out of range. The
-    /// bounds are the choices' own, so a hand-edited size still shows as picked.
+    /// Clamp before rounding: `next_power_of_two` overflow-panics near the top of `usize`.
     fn fft(&self) -> usize {
         let (lo, hi) = (FFT_CHOICES[0].1, FFT_CHOICES[FFT_CHOICES.len() - 1].1);
         self.fft_size.clamp(lo, hi).next_power_of_two()
@@ -257,8 +215,6 @@ impl SpectrogramConfig {
         (lo.min(hi / MIN_RATIO), hi)
     }
 
-    /// The two sliders meet at -40, so the ceiling is held clear of whatever
-    /// the floor ended up at.
     fn db_window(&self) -> (f32, f32) {
         let floor = sane(self.floor_db, FLOOR_MIN, FLOOR_MAX, -90.0);
         let ceil = sane(self.ceil_db, CEIL_MIN, CEIL_MAX, -20.0).max(floor + MIN_DB_SPAN);
@@ -299,8 +255,6 @@ fn freq_at(t: f32, lo: f32, hi: f32, log: bool) -> f32 {
     }
 }
 
-/// Wall clock rather than frame count, keeping the fraction, so the scroll
-/// rate holds at any refresh and a slow speed doesn't round to nothing.
 fn columns_due(accum: &mut f32, dt: f32, speed: f32) -> usize {
     *accum += dt * speed;
     if !accum.is_finite() {
@@ -312,9 +266,6 @@ fn columns_due(accum: &mut f32, dt: f32, speed: f32) -> usize {
     whole as usize
 }
 
-/// Two regimes: under a bin wide the row interpolates, or a log axis draws
-/// the low end as a staircase; wider, it takes the max so a narrow partial
-/// survives. Bin 0 (DC) never reaches a row.
 fn fold(mags: &[f32], b0: f32, b1: f32) -> f32 {
     let half = mags.len();
     if half < 2 {
@@ -338,8 +289,6 @@ fn fold(mags: &[f32], b0: f32, b1: f32) -> f32 {
     }
 }
 
-/// A mismatch clears the ring: stored columns were reduced under the old
-/// mapping and can't be reinterpreted.
 #[derive(Clone, PartialEq)]
 struct Mapping {
     rate: u32,
@@ -352,8 +301,6 @@ struct Mapping {
     history: usize,
 }
 
-/// Stored as a position in the dB window, so the history's size is
-/// independent of the FFT size and a bake is a lookup per cell.
 fn reduce(mags: &[f32], map: &Mapping, out: &mut [f32]) {
     let nyquist = (map.rate.clamp(8_000, 384_000) as f32) / 2.0;
     let half = mags.len() as f32;
@@ -384,42 +331,32 @@ fn cell_color(map: Colormap, t: f32) -> [u8; 3] {
     }
 }
 
-/// Past the middle, so most of the travel is the climb out of the
-/// background.
 const HEAT_MID: f32 = 0.6;
 
-/// A seed already at the end still gets a ramp that travels.
 const HEAT_PEAK_L: f32 = 0.96;
 const HEAT_GAP_L: f32 = 0.15;
 
-/// The bright end is mostly white with the hue still in it.
 const HEAT_TOP_C: f32 = 0.35;
 
-/// The panel background at the quiet end, `seed` through the middle, a
-/// wash of `top`'s hue at the loud end. Not [`crate::spectrum::ramp_color`]:
-/// its quiet end is a visible color, which would wash the whole heatmap.
-/// OkLCh so lightness climbs evenly even when the cover's two colors are
-/// equally bright.
 fn heat_color(floor: Rgba, seed: Rgba, top: Rgba, t: f32) -> [u8; 3] {
     let t = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
     let (floor_l, _, _) = palette::rgba_to_oklch(floor);
     let (seed_l, seed_c, seed_h) = palette::rgba_to_oklch(seed);
     let (_, top_c, top_h) = palette::rgba_to_oklch(top);
-    // A light panel sits near the top of the lightness range, so the ramp
-    // runs toward dark instead.
+
     let peak_l = if floor_l < 0.5 {
         HEAT_PEAK_L
     } else {
         1.0 - HEAT_PEAK_L
     };
-    // Held off both ends so neither half of the ramp collapses.
+
     let lo = floor_l.min(peak_l) + HEAT_GAP_L;
     let hi = (floor_l.max(peak_l) - HEAT_GAP_L).max(lo);
     let mid_l = sane(seed_l, lo, hi, lo);
     let lerp = |a: f32, b: f32, k: f32| a + (b - a) * k;
     let (l, c, h) = if t < HEAT_MID {
         let k = t / HEAT_MID;
-        // No chroma at the floor, which is the panel background.
+
         (lerp(floor_l, mid_l, k), lerp(0.0, seed_c, k), seed_h)
     } else {
         let k = (t - HEAT_MID) / (1.0 - HEAT_MID);
@@ -434,7 +371,6 @@ fn heat_color(floor: Rgba, seed: Rgba, top: Rgba, t: f32) -> [u8; 3] {
     [byte(color.r), byte(color.g), byte(color.b)]
 }
 
-/// The short way round, or the ramp crosses half the spectrum.
 fn hue_lerp(from: f32, to: f32, t: f32) -> f32 {
     let tau = std::f32::consts::TAU;
     let delta = (to - from + std::f32::consts::PI).rem_euclid(tau) - std::f32::consts::PI;
@@ -453,8 +389,6 @@ fn sample_stops(stops: &[[u8; 3]], t: f32) -> [u8; 3] {
     [lerp(a[0], b[0]), lerp(a[1], b[1]), lerp(a[2], b[2])]
 }
 
-/// The three samples catch a theme or cover change under the Theme and
-/// Cover maps.
 #[derive(PartialEq)]
 struct Skin {
     colormap: Colormap,
@@ -481,27 +415,18 @@ struct Waterfall {
     last_tick: Option<Instant>,
     last_fresh: Option<Instant>,
     mapping: Option<Mapping>,
-    /// Held between pump ticks, so a frame with no audio doesn't re-run the
-    /// FFT.
     rows: Vec<f32>,
     cells: Vec<f32>,
-    /// `head` is the next slot, which is also the oldest column.
     history: usize,
     head: usize,
-    /// Once it reaches the history the picture is all silence.
     quiet: usize,
     accum: f32,
-    /// The standing texture and the one it replaced.
     image: Option<Arc<RenderImage>>,
     retired: Option<Arc<RenderImage>>,
     skin: Option<Skin>,
     dirty: bool,
-    /// BGRA, rebuilt when the skin changes.
     lut: Vec<[u8; 4]>,
-    /// Kept between bakes, so a scroll shifts them and recolors only the new
-    /// columns.
     raw: Vec<u8>,
-    /// `usize::MAX` forces a full rebuild.
     pending: usize,
     alive: bool,
 }
@@ -542,8 +467,6 @@ impl Waterfall {
         self.mapping = Some(mapping.clone());
     }
 
-    /// Stopped audio scrolls silence in until the panel is empty, unless
-    /// `hold` keeps the picture.
     fn step(&mut self, feed: &AudioFeed, config: &SpectrogramConfig, hold: bool) {
         let (lo, hi) = config.range();
         let (floor, ceil) = config.db_window();
@@ -572,9 +495,6 @@ impl Waterfall {
         let fresh = written != self.last_written;
         self.last_written = written;
 
-        // An axis edit while frozen clears the ring and leaves the panel empty
-        // until playback resumes, rather than redrawing columns under the wrong
-        // mapping.
         if hold && !fresh {
             self.alive = false;
             return;
@@ -598,7 +518,6 @@ impl Waterfall {
         self.alive = self.quiet < self.history;
     }
 
-    /// The feed has no spectrum while it fills, so the previous column stands.
     fn analyze(&mut self, feed: &AudioFeed, mapping: &Mapping) {
         let Some(mags) = feed.magnitudes(mapping.fft) else {
             return;
@@ -612,7 +531,6 @@ impl Waterfall {
         }
         let silent = self.rows.iter().all(|&v| v <= 0.0);
         if silent && self.quiet >= self.history {
-            // Already all silence: another empty column changes no pixel.
             return;
         }
         let base = self.head * ROWS;
@@ -623,15 +541,12 @@ impl Waterfall {
         self.pending = self.pending.saturating_add(1);
     }
 
-    /// One texel per column and row, scaled by the renderer; sizing to the
-    /// panel would rebuild on every resize. The steady case shifts the pixels
-    /// and recolors only what arrived; a skin or mapping change rebuilds all.
     fn bake(&mut self, config: &SpectrogramConfig) -> Option<Arc<RenderImage>> {
         let history = self.history;
         if history == 0 || self.cells.len() < history * ROWS {
             return None;
         }
-        // BGRA, the renderer's order, the same swizzle the backdrop's bake uses.
+        // BGRA, the renderer's order.
         if self.lut.len() != LUT_STEPS {
             self.lut = (0..LUT_STEPS)
                 .map(|i| {
@@ -641,8 +556,6 @@ impl Waterfall {
                 .collect();
         }
 
-        // Low frequencies sit at the bottom of an upright axis and at the left of
-        // a flat one.
         let flat = config.direction.horizontal();
         let (w, h) = if flat {
             (ROWS, history)
@@ -654,8 +567,6 @@ impl Waterfall {
             self.raw.resize(w * h * 4, 0);
             0..history
         } else {
-            // After the shift every kept column sits where the full loop would put
-            // it, so both paths share the write-out below.
             let k = self.pending;
             match config.direction {
                 Orientation::Right => {
@@ -710,10 +621,9 @@ impl Waterfall {
             return;
         }
 
-        // Keep this. RenderImage::new mints a fresh ImageId, and gpui's sprite
-        // atlas holds each tile until it's handed back: without the drop, 40 new
-        // tiles a second exhaust the atlas within seconds. It runs one paint late
-        // so the tile outlives the frame that still points at it.
+        // Keep this: each RenderImage mints an ImageId whose atlas tile stays until dropped, and 40
+        // a second exhaust the atlas. It runs one paint late so the tile outlives the frame still
+        // pointing at it.
         if let Some(old) = self.retired.take() {
             let _ = window.drop_image(old);
         }
@@ -740,8 +650,6 @@ impl Waterfall {
     }
 }
 
-/// Tags only once the panel can spread them, and one that would land on
-/// the previous tag is dropped.
 fn paint_scale(
     bounds: Bounds<Pixels>,
     window: &mut Window,
@@ -856,7 +764,6 @@ impl SpectrogramPanel {
         }
     }
 
-    /// Stops a min-span short of the high bound so the axis never inverts.
     fn set_lo_hz(&mut self, fraction: f32, cx: &mut Context<Self>) {
         let hi = sane(self.config.hi_hz, HZ_MIN, HZ_MAX, 16_000.0);
         let ceil = (hi / MIN_RATIO).max(HZ_MIN);
@@ -887,7 +794,6 @@ impl SpectrogramPanel {
     }
 
     fn set_history(&mut self, columns: f32, cx: &mut Context<Self>) {
-        // A NaN from the typed readout casts to zero, and the clamp catches it.
         self.config.history = (columns.round() as i64).clamp(0, HISTORY_MAX as i64) as usize;
         cx.notify();
     }
@@ -960,13 +866,10 @@ impl SpectrogramPanel {
     }
 
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        // The observe re-renders on every pump tick while audio moves. Frame
-        // polling only scrolls the silence in after audio stops, then the panel
-        // parks.
         let player = self.state.player.read(cx);
         let session = player.now_playing().is_some();
         let playing = player.is_playing();
-        // Paused mid-session, not a played-out queue.
+
         let hold = self.config.freeze && session && !playing && !player.queue_ended();
         if !playing && self.view.lock().unwrap().alive {
             window.request_animation_frame();
@@ -1349,7 +1252,7 @@ mod tests {
         let mut mags = [0.0f32; 32];
         mags[7] = 1.0;
         assert_eq!(fold(&mags, 2.0, 12.0), 1.0);
-        // A span that misses it stays at the floor.
+
         assert_eq!(fold(&mags, 12.0, 24.0), 0.0);
     }
 
@@ -1387,8 +1290,7 @@ mod tests {
             .0;
         let f0 = freq_at(hot as f32 / ROWS as f32, map.lo, map.hi, map.log);
         let f1 = freq_at((hot + 1) as f32 / ROWS as f32, map.lo, map.hi, map.log);
-        // The bin is 46.9 Hz wide, so the lit row is the bin's, not exactly
-        // 1 kHz's.
+
         assert!(
             (f0 - 100.0..f1 + 100.0).contains(&1000.0),
             "1 kHz should light the row covering {f0}..{f1}"
@@ -1405,7 +1307,7 @@ mod tests {
             view.rows.fill(v);
             view.push_column();
         }
-        // Five columns into four slots: the first is gone.
+
         let read: Vec<f32> = (0..4)
             .map(|i| view.cells[((view.head + i) % 4) * ROWS])
             .collect();
@@ -1425,7 +1327,6 @@ mod tests {
         assert!(!view.dirty);
         assert_eq!(view.head, 0);
 
-        // A loud column wakes it, and the silence after scrolls until empty again.
         view.rows.fill(0.7);
         view.push_column();
         assert_eq!(view.quiet, 0);
@@ -1463,8 +1364,7 @@ mod tests {
                 all.rows.clone_from(&inc.rows);
                 inc.push_column();
                 all.push_column();
-                // Every other push leaves batches of two, the shape a slow frame hands
-                // the incremental path.
+
                 if step % 2 == 0 {
                     assert!(inc.bake(&config).is_some());
                 }
@@ -1475,7 +1375,6 @@ mod tests {
         }
     }
 
-    /// Dropping the fraction each tick would leave the fast run short.
     #[test]
     fn columns_follow_the_wall_clock_not_the_frame_rate() {
         let mut slow = 0.0;
@@ -1516,7 +1415,7 @@ mod tests {
         );
         assert_eq!(cell_color(Colormap::Ice, 0.0), ICE[0]);
         assert_eq!(cell_color(Colormap::Ice, 1.0), ICE[ICE.len() - 1]);
-        // An interior anchor is hit exactly.
+
         assert_eq!(cell_color(Colormap::Magma, 0.5), MAGMA[2]);
     }
 
@@ -1543,7 +1442,6 @@ mod tests {
             .collect()
     }
 
-    /// Both themes, since the ramp's direction depends on the background.
     #[test]
     fn the_palette_colormaps_walk_away_from_the_background() {
         let accent = gpui::rgb(0xffb300);
@@ -1615,7 +1513,6 @@ mod tests {
         }
     }
 
-    /// A hand-edited size must not panic or blank the panel.
     #[test]
     fn a_hand_edited_fft_size_cant_panic_or_reach_the_analyzer() {
         for size in [0, 1, 300, 1023, 5000, usize::MAX / 2, usize::MAX] {

@@ -1,8 +1,3 @@
-//! The metadata panel's Last.fm track counts, cached as one JSON per track
-//! and username under the artists folder's `tracks/`. Tags fall back from the
-//! track to its album to its artist, since Last.fm holds none for many
-//! tracks. A failed fetch serves the stale copy. Blocking.
-
 use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -12,10 +7,8 @@ use serde::{Deserialize, Serialize};
 use rox_core::settings::artists_dir;
 use rox_net::providers::{self, lastfm::TrackStats};
 
-/// Counts move faster than a bio, so a week rather than the artist store's month.
 const TTL_SECS: u64 = 7 * 24 * 60 * 60;
 
-/// `stats: None` records a miss, so it doesn't re-query on every open.
 #[derive(Serialize, Deserialize)]
 struct Entry {
     fetched: u64,
@@ -42,7 +35,6 @@ fn now() -> u64 {
         .unwrap_or(0)
 }
 
-/// `tags_scope` records where the tags came from so the sheet can say so.
 fn fill_tags(stats: &mut TrackStats, artist: &str, album: &str) {
     if !stats.tags.is_empty() {
         return;
@@ -67,8 +59,6 @@ fn fill_tags(stats: &mut TrackStats, artist: &str, album: &str) {
     }
 }
 
-/// `album` is the tag's, the first place the tag fallback asks. `username`
-/// adds the user's own counts and keys the entry. Blocking.
 pub fn get(
     artist: &str,
     title: &str,
@@ -83,8 +73,7 @@ pub fn get(
     let cached: Option<Entry> = fs::read_to_string(&file)
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok());
-    // An entry with empty tags and no scope predates the fallback: stale
-    // however young. A settled miss says "none" and stays fresh.
+
     let fresh = cached.as_ref().is_some_and(|entry| {
         now().saturating_sub(entry.fetched) < TTL_SECS
             && entry

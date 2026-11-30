@@ -1,9 +1,3 @@
-//! Picking several items in design mode and what the editor does to them
-//! together: the modifier press, the marquee, Select All, a set carried by
-//! a drag, and the set's edits. Every edit goes through the panel's one
-//! edit path, so each is one undo step. The rules and the arithmetic are in
-//! [`crate::canvas::selection`].
-
 use gpui::{Context, Modifiers, PathBuilder, Pixels, Point, Window};
 use rox_canvas::{Anchor, CanvasItem, Content, Position};
 use rox_design::palette;
@@ -13,26 +7,19 @@ use crate::canvas::align::Line;
 use crate::canvas::edit;
 use crate::canvas::selection::{self, Member, Order, Selection};
 
-/// Another selected item a move carries along with the one pressed.
 pub(super) struct Rider {
     pub(super) id: String,
-    /// As it stood at the press.
     pub(super) item: CanvasItem,
     flat: bool,
 }
 
-/// A drag on empty stage, panel-relative.
 pub(super) struct Marquee {
     from: [f32; 2],
     to: [f32; 2],
-    /// The groups whose children it picks from, outermost first.
     scope: Vec<String>,
-    /// What was held before it, kept under a modifier.
     base: Selection,
 }
 
-/// Where each rider goes for a press moved by `delta` pixels: the same
-/// distance on screen at its own depth, each axis in its own unit.
 pub(super) fn carry(gesture: &Gesture, delta: [f32; 2]) -> Vec<(String, Position)> {
     gesture
         .riders
@@ -52,19 +39,11 @@ pub(super) fn carry(gesture: &Gesture, delta: [f32; 2]) -> Vec<(String, Position
         .collect()
 }
 
-/// Shift and Ctrl (Cmd on macOS) both add to a set on the stage, which has
-/// no row order to take a run along.
 fn adds(modifiers: Modifiers) -> bool {
     modifiers.shift || modifiers.secondary()
 }
 
 impl CanvasPanel {
-    /// A press on an item. A plain press on something selected, or inside
-    /// it, keeps the selection so a drag moves it, a whole set included,
-    /// and steps the selection only if it lets go without moving
-    /// ([`selection::press`]). A plain press elsewhere picks at once. Under
-    /// a modifier it goes in or out of the set. Whatever ends up selected
-    /// under the press moves with the drag.
     pub(super) fn pick(
         &mut self,
         local: [f32; 2],
@@ -111,14 +90,10 @@ impl CanvasPanel {
         }
     }
 
-    /// Under a modifier the press picks at the set's own level: the item
-    /// along the chain that sits in the set's parent, so a set inside a group
-    /// grows from the stage. Anything else picks as a plain press does.
     fn target_in_set(&mut self, local: [f32; 2], chain: &[String]) -> String {
         let scope = selection::scope(&self.config.canvas.items, &self.selected);
         let inside = chain.len() > scope.len() && chain[..scope.len()] == scope[..];
-        // Outside the set's parent nothing along the chain is held, so a
-        // press there picks the outermost.
+
         self.again(local, chain);
         if self.selected.is_empty() || !inside {
             return chain[0].clone();
@@ -127,9 +102,6 @@ impl CanvasPanel {
         chain[scope.len()].clone()
     }
 
-    /// A press on empty stage. A plain one clears the selection and picks at
-    /// the top level; under a modifier it adds to what's held, among the
-    /// held items' siblings.
     pub(super) fn start_marquee(
         &mut self,
         local: [f32; 2],
@@ -159,12 +131,7 @@ impl CanvasPanel {
         cx.notify();
     }
 
-    /// Picks every unlocked item in the marquee's scope whose quad the box
-    /// touches. Touch rather than enclose: a marquee only starts on empty
-    /// stage, and a stage of large or tilted items leaves little room to
-    /// start outside one and sweep all the way round it.
     pub(super) fn marquee_to(&mut self, local: [f32; 2], held: bool, cx: &mut Context<Self>) {
-        // The release happened where this window couldn't see it.
         if !held {
             self.marquee = None;
             cx.notify();
@@ -194,8 +161,6 @@ impl CanvasPanel {
         Some(selection::rect_between(marquee.from, marquee.to))
     }
 
-    /// Every item beside the primary in its parent: the stage's items, or
-    /// the group's.
     pub(super) fn select_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let items = &self.config.canvas.items;
         let scope = selection::scope(items, &self.selected);
@@ -214,8 +179,6 @@ impl CanvasPanel {
         cx.notify();
     }
 
-    /// A press on a row of the inspector's tree, with the list modifiers:
-    /// shift for a run of siblings, Ctrl or Cmd to toggle one.
     pub(crate) fn tree_pick(
         &mut self,
         id: &str,
@@ -235,7 +198,6 @@ impl CanvasPanel {
         cx.notify();
     }
 
-    /// The other selected items a move from `id` carries. Locked ones stay.
     pub(super) fn riders(&self, id: &str, cx: &Context<Self>) -> Vec<Rider> {
         if !self.selected.several() || !self.selected.contains(id) {
             return Vec::new();
@@ -255,8 +217,6 @@ impl CanvasPanel {
             .collect()
     }
 
-    /// The pressed item's screen box, or the box around it and the items it
-    /// carries, which is what snaps.
     pub(super) fn start_box(&self, shape: &Shape, riders: &[String]) -> [f32; 4] {
         let quads: Vec<[[f32; 2]; 4]> = std::iter::once(shape)
             .chain(riders.iter().filter_map(|id| self.shape(id)))
@@ -269,8 +229,6 @@ impl CanvasPanel {
         }
     }
 
-    /// The selected items' shapes while there are several, for the set's
-    /// outlines and its box.
     pub(super) fn set_shapes(&self, active: bool) -> Vec<Shape> {
         if !active || !self.selected.several() {
             return Vec::new();
@@ -284,7 +242,6 @@ impl CanvasPanel {
             .collect()
     }
 
-    /// The selected items that the set tools move: every one not locked.
     fn movable(&self) -> Vec<String> {
         let canvas = &self.config.canvas;
         self.selected
@@ -311,7 +268,6 @@ impl CanvasPanel {
         }
     }
 
-    /// Ungroups every group in the set.
     pub(super) fn ungroup_set(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let canvas = &self.config.canvas;
         let groups: Vec<String> = self
@@ -342,8 +298,6 @@ impl CanvasPanel {
         self.select(None, window, cx);
     }
 
-    /// The order tools on a set: it moves through its siblings' paint order
-    /// together and keeps its own order.
     pub(super) fn order_set(&mut self, order: Order, window: &mut Window, cx: &mut Context<Self>) {
         let Some(lead) = self.selected.primary().map(str::to_string) else {
             return;
@@ -384,8 +338,6 @@ impl CanvasPanel {
         );
     }
 
-    /// Aligns the set's unlocked items to one another's bounds. In a stack
-    /// only across its axis.
     pub(super) fn align_set(&mut self, line: Line, window: &mut Window, cx: &mut Context<Self>) {
         if self.stacked_along(line.axis_and_end().0) {
             return;
@@ -395,7 +347,6 @@ impl CanvasPanel {
         });
     }
 
-    /// Equal gaps between the set's unlocked items along `axis`, 0 for x.
     pub(crate) fn distribute_set(
         &mut self,
         axis: usize,
@@ -410,7 +361,6 @@ impl CanvasPanel {
         });
     }
 
-    /// Whether the set sits in a stack that runs along `axis`.
     fn stacked_along(&self, axis: usize) -> bool {
         self.selected
             .primary()
@@ -429,7 +379,6 @@ impl CanvasPanel {
             return;
         };
 
-        // Whether each draws flat is read off its last paint, before the edit.
         let flats: Vec<bool> = ids
             .iter()
             .map(|id| {
@@ -471,7 +420,6 @@ impl CanvasPanel {
         );
     }
 
-    /// The inspector's shared rows: one edit applied to every selected item.
     pub(crate) fn edit_set_later(
         &mut self,
         key: &'static str,
@@ -492,7 +440,6 @@ impl CanvasPanel {
         );
     }
 
-    /// Every id in `ids` on `anchor`, each staying where it is.
     pub(crate) fn anchor_all(
         &mut self,
         ids: Vec<String>,
@@ -518,8 +465,6 @@ impl CanvasPanel {
     }
 }
 
-/// Each selected item's outline, then the box around them all. The
-/// single-item handles stay hidden: a set doesn't resize or turn.
 pub(super) fn paint_set(members: &[Shape], origin: Point<Pixels>, window: &mut Window) {
     if members.len() < 2 {
         return;

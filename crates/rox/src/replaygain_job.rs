@@ -1,8 +1,3 @@
-//! The ReplayGain measurement pass (ADR 19): decode every file the library has
-//! no gain for, meter it per EBU R128, and save the numbers per the
-//! [`ReplayGainSave`] setting. App-global, so it outlives the window that
-//! started it.
-
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,7 +12,6 @@ use rox_playback::analysis::{self, AlbumAnalysis};
 use rox_core::settings::{ReplayGainSave, Settings};
 use rox_services::catalog::{Library, LibraryJob};
 
-/// Files a pass must finish before its rate counts as this machine's pace.
 const PACE_FLOOR: usize = 16;
 
 #[derive(Default)]
@@ -26,11 +20,7 @@ pub struct Progress {
     total: AtomicUsize,
     failed: AtomicUsize,
     current: Mutex<String>,
-    /// Raised by [`stop`] and by app quit; the pass drops out within a quarter
-    /// second of audio.
     cancel: AtomicBool,
-    /// Started once the work list is built, so the album query doesn't bill the
-    /// first file.
     pace: rox_core::pace::Pace,
 }
 
@@ -83,22 +73,19 @@ pub fn stop(cx: &mut App) {
     }
 }
 
-/// A no-op while a pass is already running. Safe to call inside the library's
-/// own update: nothing reads the entity until the spawned task.
+/// Safe inside the library's own update: nothing reads the entity until the spawned task.
 pub fn start(library: Entity<Library>, cx: &mut App) {
     if progress(cx).is_some() {
         return;
     }
-    // Read once: a mid-run flip would split one album between the database and
-    // its tags.
+
     let settings = Settings::load();
     let save = settings.replay_gain.save;
     let workers = settings.replaygain_workers.max(1);
     let progress = Arc::new(Progress::default());
     cx.set_global(Running(Some(progress.clone())));
     crate::tasks_window::repaint_while_running(cx);
-    // Quitting mid-pass raises the stop flag, so no tag write is left half
-    // done.
+
     cx.on_app_quit({
         let progress = progress.clone();
         move |_| {
@@ -120,8 +107,7 @@ pub fn start(library: Entity<Library>, cx: &mut App) {
             .await;
         cx.update(|cx| {
             cx.set_global(Running(None));
-            // Worker-seconds, so the prompt can price any worker count. Only
-            // off a decent stretch: a short pass measures its own startup.
+
             if progress.done() >= PACE_FLOOR
                 && let Some(per) = progress.secs_per_track()
             {
@@ -129,8 +115,6 @@ pub fn start(library: Entity<Library>, cx: &mut App) {
                 Settings::update(move |s| s.session.replaygain_pace = pace);
             }
             library.update(cx, |library, cx| match written {
-                // Database mode only moved rows the projection packs, so the
-                // cheap reload is the whole refresh.
                 Ok((_, stored)) if stored > 0 => library.reload_projection(cx),
                 Ok((paths, _)) => {
                     library.reindex_written(paths, cx);
@@ -146,9 +130,6 @@ pub fn start(library: Entity<Library>, cx: &mut App) {
     .detach();
 }
 
-/// Only the watcher's delta: the backlog is priced and agreed to when the
-/// switch goes on. The switch is checked here, not in [`start`], so the button
-/// works with it off.
 pub fn follow(library: &Entity<Library>, cx: &mut App) {
     App::subscribe(cx, library, |library, event, cx| {
         if matches!(event, LibraryJob::WatchSettled) && Settings::load().replay_gain.auto {
@@ -158,17 +139,10 @@ pub fn follow(library: &Entity<Library>, cx: &mut App) {
     .detach();
 }
 
-/// Time a few files so a first pass can be priced. Returns worker-seconds per
-/// file.
-///
-/// Nothing is written: measurement is only sound over a whole album, and in
-/// tags mode saving would rewrite audio files. Rough, since cost follows
-/// duration and three files can't know the library's average length.
 pub fn measure_pace(db_path: &Path) -> Result<f32, String> {
     let conn = store::open(db_path).map_err(|e| e.to_string())?;
     let albums = store::albums_missing_replaygain(&conn).map_err(|e| e.to_string())?;
-    // Sampled per file, not per album, so one box set can't stand for the
-    // library.
+
     let paths: Vec<&String> = albums.iter().flat_map(|a| &a.paths).collect();
     let picked = rox_core::pace::sample_indices(paths.len(), rox_core::pace::PROBE_TRACKS);
     if picked.is_empty() {
@@ -199,17 +173,10 @@ pub fn measure_pace(db_path: &Path) -> Result<f32, String> {
     Ok((started.elapsed().as_secs_f64() / measured as f64) as f32)
 }
 
-/// An album gain is the whole record gated as one program, so a partial album
-/// gets track values only. A file with no album tag never earns one.
 fn measures_album(grouped: bool, measured: usize, album_total: usize) -> bool {
     grouped && measured > 0 && measured == album_total
 }
 
-/// Returns the rewritten paths (tags mode) and the rows that took a gain
-/// (database mode).
-///
-/// Album-parallel, since an album gain needs the whole record in one worker.
-/// Workers share only the database, behind a mutex.
 fn run(
     db_path: &Path,
     save: ReplayGainSave,
@@ -226,11 +193,9 @@ fn run(
 
     let conn = Mutex::new(conn);
     let rewritten = Mutex::new(Vec::new());
-    // Counted so a pass that stored nothing skips the projection reload; the
-    // auto pass runs off every watch settle.
+
     let stored = AtomicUsize::new(0);
-    // The first failed write ends the pass: the database won't take the next
-    // row either.
+
     let failure: Mutex<Option<String>> = Mutex::new(None);
     let cursor = AtomicUsize::new(0);
     let workers = std::thread::available_parallelism()
@@ -263,8 +228,6 @@ fn run(
     Ok((rewritten.into_inner().unwrap(), stored.into_inner()))
 }
 
-/// Only database errors propagate; a file that won't decode or a failed tag
-/// write counts as skipped.
 fn measure_album(
     album: &store::AlbumToMeasure,
     save: ReplayGainSave,
@@ -280,7 +243,7 @@ fn measure_album(
             break;
         }
         *progress.current.lock().unwrap() = path.clone();
-        // The per-file frame counts go unused: the readout steps once per file.
+
         match analysis::measure(Path::new(path), || progress.keep_going(), |_, _| {}) {
             Ok(Some(track)) => {
                 program.push(track);
@@ -297,8 +260,7 @@ fn measure_album(
     if measured.is_empty() {
         return Ok(());
     }
-    // After the loop: a decode failure or a cancel both make this the partial
-    // case.
+
     let whole = measures_album(album.group.is_some(), measured.len(), album.total);
     let gains: Vec<replaygain::ReplayGain> = if whole {
         program.replay_gains().into_iter().map(bridge).collect()
@@ -323,10 +285,7 @@ fn measure_album(
         ReplayGainSave::Tags => {
             for (path, gain) in measured.iter().zip(gains) {
                 let file = PathBuf::from(path);
-                // `commit_replay_gain` clears any field handed None, so copy
-                // the row's album pair through or a partial album would erase a
-                // tagger's numbers. The lock covers the read only, not the slow
-                // tag write.
+                // `commit_replay_gain` clears a field handed None, so copy the album pair through.
                 let gain = fill_album(&conn.lock().unwrap(), path, gain);
                 match writer::commit_replay_gain(&file, gain) {
                     Ok(()) => rewritten.lock().unwrap().push(file),
@@ -350,7 +309,6 @@ fn bridge(gain: rox_playback::gain::ReplayGain) -> replaygain::ReplayGain {
     }
 }
 
-/// So a tag write only ever adds.
 fn fill_album(
     conn: &Connection,
     path: &str,
@@ -365,7 +323,6 @@ fn fill_album(
     }
 }
 
-/// A measured album pair always beats a tagger's.
 fn merge_album(
     gain: replaygain::ReplayGain,
     existing: replaygain::ReplayGain,

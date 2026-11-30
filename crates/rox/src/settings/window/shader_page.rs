@@ -1,14 +1,6 @@
-//! The Shader settings page: the whole-window post-process and the backdrop
-//! shader, each with its source, the shared pool, the in-app editor and its
-//! signal routes. Its own page because each is a program run every frame,
-//! matching the panel settings window's Shader page.
-
 use super::*;
 
 impl SettingsWindow {
-    /// A workspace apply swaps the screen shader wholesale, so re-seed the
-    /// copies off the apply counter at render. This window's own edits move the
-    /// counter too, landing back on what they wrote.
     pub(super) fn sync_post_shader(&mut self) {
         let generation = crate::workspace::post_shader_gen();
         if generation == self.post_shader_gen {
@@ -23,8 +15,7 @@ impl SettingsWindow {
         self.post_shader_path = config.path;
         self.post_shader_all_windows = config.all_windows;
         self.post_shader_run_idle = config.run_when_idle;
-        // The apply already pushed the file's lists into the live feed, so the
-        // editor has to show them too.
+
         self.post_shader_routes = config.routes;
         self.post_shader_manual = config.manual;
     }
@@ -51,10 +42,6 @@ impl SettingsWindow {
         let run_idle = self.post_shader_run_idle;
         let error = crate::workspace::post_shader_error();
 
-        // The driver reads and watches the file itself, and an inline source
-        // wins over the bookmark, so the bookmark only reads as the file choice
-        // with nothing inlined. The picker only checks that something resolves,
-        // so a stand-in spares a file read per render.
         let name = self.post_shader_name.clone();
         let file_mode = name.is_none()
             && self.post_shader_source.trim().is_empty()
@@ -74,8 +61,6 @@ impl SettingsWindow {
             path: path.as_deref(),
             resolved: resolved.as_deref(),
             clear: Some(|this: &mut Self, cx| this.clear_post_shader_source(cx)),
-            // A scene over the whole window replaces the app, so only shaders
-            // that declare they leave it usable are offered.
             overlays_only: true,
             use_example: |this: &mut Self, index, cx| this.use_post_shader_example(index, cx),
             use_named: |this: &mut Self, name, cx| this.use_post_shader_pool(name, cx),
@@ -89,14 +74,12 @@ impl SettingsWindow {
             fallback: rox_i18n::t_static("settings-shader-screen-fallback-name"),
         }
         .render(window, cx);
-        // Warns before a scene hides the app, this row included; the confirm
-        // window stays the real way out. Read off what the driver compiled.
+
         let covers = enabled && crate::workspace::post_shader_overlay() == Some(false);
-        // Slot names come off the file the workspace compiled.
+
         let hub = self.signals.clone();
         let labels = crate::workspace::post_shader_slot_labels();
-        // An unrouted slot is a hand-set knob, which is how a screen shader's
-        // named parameters get tuned.
+
         let slots = signal_ui::slots::SlotList {
             hub: &hub,
             routes: &self.post_shader_routes,
@@ -180,8 +163,6 @@ impl SettingsWindow {
                     );
                 rows = match error {
                     Some(error) => rows.custom(&["shader", "error", "compile"], || {
-                        // A banner rather than a muted line: the switch above
-                        // reads as on while nothing runs.
                         match panel::shader::unsupported(&error) {
                             true => panel::banner(
                                 panel::Tone::Bad,
@@ -217,8 +198,6 @@ impl SettingsWindow {
                             .gap(tokens::SPACE_MD)
                             .child(editor.list(cx));
                         if legacy {
-                            // Without this, the first route added would look like it
-                            // broke the other fifteen slots.
                             body = body.child(
                                 div()
                                     .text_xs()
@@ -249,8 +228,6 @@ impl SettingsWindow {
         )
     }
 
-    /// The file write waits for the burst to settle: it reserializes every
-    /// shard, dock dumps and all.
     fn edit_post_shader_routes(
         &mut self,
         edit: &mut dyn FnMut(&mut Vec<Route>),
@@ -259,8 +236,7 @@ impl SettingsWindow {
         edit(&mut self.post_shader_routes);
         let routes = self.post_shader_routes.clone();
         crate::workspace::set_post_shader_routes(routes.clone());
-        // Its own generation, so a route drag never cancels a pending palette
-        // write.
+
         self.route_persist_gen += 1;
         let generation = self.route_persist_gen;
         cx.spawn(async move |this, cx| {
@@ -306,14 +282,11 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Turning it on raises the Keep or Revert confirm: a shader can bury the
-    /// toggle that would undo it.
     fn set_post_shader_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
         let prior = Settings::load().post_shader;
         Settings::update(move |s| s.post_shader.enabled = on);
         crate::workspace::apply_post_shader(cx);
-        // Anything that resolves to a source needs the confirm, whatever it
-        // came from.
+
         if on
             && crate::workspace::post_shader_source(&prior)
                 .ok()
@@ -339,8 +312,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// `confirm` is false for moves that change where the text lives without
-    /// changing what draws (detach, eject, save).
     fn edit_post_shader_source(
         &mut self,
         name: Option<String>,
@@ -376,16 +347,10 @@ impl SettingsWindow {
         self.edit_post_shader_source(None, preset.source.to_string(), None, true, cx);
     }
 
-    /// Nothing is approved on the way through: a pool entry from a bundle still
-    /// has to be read first.
     fn use_post_shader_pool(&mut self, name: String, cx: &mut Context<Self>) {
         self.edit_post_shader_source(Some(name), String::new(), None, true, cx);
     }
 
-    /// A named shader edits the pool entry; anything else edits the inline
-    /// text, seeded from the file in file mode. The write goes straight to
-    /// settings, since the editor outlives this window. No confirm: an apply is
-    /// the user's own text.
     fn edit_post_shader_in_app(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         use panel::shader::edit::{EditKey, ShaderEditTarget};
 
@@ -429,7 +394,6 @@ impl SettingsWindow {
         crate::shader_editor::open(state, target, cx);
     }
 
-    /// The same text keeps running, so nothing to confirm.
     fn detach_post_shader(&mut self, cx: &mut Context<Self>) {
         let Some(entry) = self
             .post_shader_name
@@ -441,8 +405,6 @@ impl SettingsWindow {
         self.edit_post_shader_source(None, entry.source, None, false, cx);
     }
 
-    /// A named shader ejects through its pool entry. An inline one moves onto
-    /// the written file, the one mode the screen driver's watch hot reloads.
     fn eject_post_shader(&mut self, cx: &mut Context<Self>) {
         let config = Settings::load().post_shader;
         let ejected = match config.name.as_deref() {
@@ -479,8 +441,6 @@ impl SettingsWindow {
         }
     }
 
-    /// A file-mode config hands over the file's text, and the bookmark moves
-    /// onto the pool entry.
     fn save_post_shader_to_pool(&mut self, name: String, cx: &mut Context<Self>) {
         let config = Settings::load().post_shader;
         let name = name.trim().to_string();
@@ -512,8 +472,6 @@ impl SettingsWindow {
         self.edit_post_shader_source(Some(name), String::new(), None, false, cx);
     }
 
-    /// A pick turns nothing on by itself. The name and inline source are
-    /// cleared, since both would win over the file.
     fn pick_post_shader(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rx = rox_core::desktop::prompt_for_paths(
             cx,
@@ -621,7 +579,6 @@ impl SettingsWindow {
         self.edit_backdrop_source(Some(name), String::new(), None, cx);
     }
 
-    /// Written outside this window, since the editor outlives it.
     fn edit_backdrop_in_app(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         use panel::shader::edit::{EditKey, ShaderEditTarget};
 
@@ -674,8 +631,6 @@ impl SettingsWindow {
         self.edit_backdrop_source(None, entry.source, None, cx);
     }
 
-    /// An inline shader keeps its source and takes the file as a bookmark,
-    /// which puts it under the surface's own watch.
     fn eject_backdrop(&mut self, cx: &mut Context<Self>) {
         let config = Self::backdrop_config();
         match config.name.as_deref() {
@@ -755,8 +710,6 @@ impl SettingsWindow {
         .detach();
     }
 
-    /// Inline rather than file mode: the panel surface machinery resolves a
-    /// name or an inline source and nothing else.
     fn load_backdrop_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         match std::fs::read_to_string(&path) {
             Ok(source) => {
@@ -831,8 +784,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Painted between the art wash and the panels, so it stays under
-    /// everything. Stored in the look's bundle and travels with the workspace.
     fn backdrop_shader_section(
         &mut self,
         q: &Query,
@@ -857,8 +808,6 @@ impl SettingsWindow {
             path: path.as_deref(),
             resolved: resolved.as_deref(),
             clear: Some(|this: &mut Self, cx| this.clear_backdrop_source(cx)),
-            // Under the panels, nothing can take the app, so the list stays
-            // unfiltered.
             overlays_only: false,
             use_example: |this: &mut Self, index, cx| this.use_backdrop_example(index, cx),
             use_named: |this: &mut Self, name, cx| this.use_backdrop_pool(name, cx),

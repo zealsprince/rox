@@ -1,11 +1,3 @@
-//! The app-wide selection: the tracks last explicitly picked in any panel,
-//! as library ids so they survive projection reloads. Selection mechanics
-//! stay per panel; only the resolved result is published here.
-//!
-//! A pick carries the publishing panel's id, so a scoped drawer can ignore
-//! picks from elsewhere and a selection-following view doesn't narrow onto
-//! its own clicks.
-
 use gpui::{Context, EntityId, EventEmitter};
 
 pub struct SelectionEvent {
@@ -20,7 +12,6 @@ pub struct Selection {
 impl EventEmitter<SelectionEvent> for Selection {}
 
 impl Selection {
-    /// The entity's own id stands in as the empty source, which no panel has.
     pub fn new(cx: &Context<Self>) -> Self {
         Selection {
             tracks: Vec::new(),
@@ -36,8 +27,6 @@ impl Selection {
         self.source
     }
 
-    /// Every call fires, an unchanged set included: a second click on the same
-    /// album has to reopen a drawer the way the first did.
     pub fn set(&mut self, tracks: Vec<i64>, source: EntityId, cx: &mut Context<Self>) {
         self.tracks = tracks;
         self.source = source;
@@ -55,8 +44,6 @@ mod tests {
 
     struct Panel;
 
-    /// A value-style dedupe here would swallow the second click and leave a
-    /// selection drawer shut.
     #[gpui::test]
     fn repeating_a_pick_still_fires(cx: &mut TestAppContext) {
         let selection = cx.new(|cx| Selection::new(cx));

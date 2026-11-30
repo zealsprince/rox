@@ -1,18 +1,5 @@
-//! The metadata writer per ADR 4: tag writes through lofty, wrapped in a
-//! copy-verify-rename layer. lofty rewrites files in place and a failed write
-//! can leave one unrecoverable, so the original is never written to: a commit
-//! clones the file, writes and verifies the clone, and renames it over the
-//! original. Blocking file IO; run it off the UI thread.
-//!
-//! The standard fields go through lofty's SplitTag/MergeTag, which passes
-//! frames it doesn't understand through untouched. Custom fields go through
-//! the format types directly (TXXX, Vorbis keys, MP4 atoms), since ItemKey has
-//! no slot for them.
-//!
-//! An ID3v2.4 tag whose header and APIC both flag unsynchronisation reads back
-//! mangled through lofty 0.24 (see the art module), so that picture is re-read
-//! raw and carried through every commit. The raw path recovers one picture,
-//! so a multi-picture tag in that shape fails verification.
+//! lofty rewrites files in place and a failed write can leave one unrecoverable, so a commit writes
+//! and verifies a clone, then renames it over the original.
 
 use std::borrow::Cow;
 use std::fs;
@@ -38,9 +25,6 @@ use crate::genre;
 use crate::rating;
 use crate::replaygain::{self, ReplayGain};
 
-/// A tag field the editor can address. `Custom` is a TXXX description or
-/// Vorbis key written through the format tag. `Rating` is the 0-10 display
-/// number and fans out to POPM/RATING plus FMPS_Rating on write.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Field {
     Title,
@@ -53,28 +37,18 @@ pub enum Field {
     DiscNo,
     Comment,
     Composer,
-    /// The four sort names: the Latin form a library orders by when the
-    /// displayed name isn't one.
     TitleSort,
     ArtistSort,
     AlbumArtistSort,
     AlbumSort,
-    /// USLT on ID3v2, UNSYNCEDLYRICS on Vorbis. May hold LRC timestamps.
     Lyrics,
     Rating,
-    /// Written by [`commit_replay_gain`]. lofty matches the keys
-    /// case-insensitively, so a set replaces a differently cased frame.
     ReplayGain(GainKind),
-    /// Whole beats per minute, resolved at commit to the format's own key
-    /// (see [`resolve_tempo`]).
     Tempo,
     Custom(String),
-    /// A tag outside the editable set, by its [`read_unknown`] key. A set writes
-    /// back through the key's own carrier so it never leaves a TXXX twin.
     Unknown(String),
 }
 
-/// Named for [`crate::replaygain::ReplayGain`]'s fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GainKind {
     TrackDb,
@@ -94,15 +68,12 @@ impl GainKind {
     }
 }
 
-/// One field write; `None` clears the field.
 #[derive(Clone, Debug)]
 pub struct Change {
     pub field: Field,
     pub value: Option<String>,
 }
 
-/// A picture slot the cover editor addresses. Other lofty picture types pass
-/// through every commit untouched.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PicKind {
     Front,
@@ -121,8 +92,8 @@ impl PicKind {
         }
     }
 
-    /// Every lofty type this slot owns. Front also owns the untyped `Other`, where
-    /// plenty of taggers (Windows Media Player among them) store the cover.
+    /// Front also owns the untyped `Other`, where plenty of taggers (Windows Media Player among
+    /// them) store the cover.
     fn owned_types(self) -> &'static [PictureType] {
         match self {
             PicKind::Front => &[PictureType::CoverFront, PictureType::Other],
@@ -144,7 +115,6 @@ impl PicKind {
     }
 }
 
-/// `data` `None` removes the slot's picture.
 #[derive(Clone, Debug)]
 pub struct PicChange {
     pub kind: PicKind,
@@ -157,8 +127,6 @@ pub struct Edit {
     pub pictures: Vec<PicChange>,
 }
 
-/// `Year` writes the recording date key, the one the scanner's `date()` reads
-/// first.
 fn item_key(field: &Field) -> Option<ItemKey> {
     Some(match field {
         Field::Title => ItemKey::TrackTitle,
@@ -178,7 +146,6 @@ fn item_key(field: &Field) -> Option<ItemKey> {
         // lofty refuses ItemKey::Lyrics on ID3v2, so always the unsynchronised key.
         Field::Lyrics => ItemKey::UnsyncLyrics,
         Field::ReplayGain(kind) => kind.item_key(),
-        // `apply_rating` writes the rating's popularimeter form itself.
         Field::Rating | Field::Tempo | Field::Custom(_) | Field::Unknown(_) => return None,
     })
 }
@@ -200,14 +167,10 @@ fn field_of(key: ItemKey) -> Option<Field> {
         ItemKey::AlbumArtistSortOrder => Field::AlbumArtistSort,
         ItemKey::AlbumTitleSortOrder => Field::AlbumSort,
         ItemKey::UnsyncLyrics | ItemKey::Lyrics => Field::Lyrics,
-        // ReplayGain is a measurement, so it stays out of the editor.
         _ => return None,
     })
 }
 
-/// A file's editable fields: the named set, then the format's customs.
-/// Everything else passes through commits untouched. A parser panic costs an
-/// error, never the process.
 pub fn read(path: &Path) -> Result<Vec<(Field, String)>, String> {
     catch_unwind(AssertUnwindSafe(|| read_inner(path)))
         .unwrap_or_else(|_| Err(format!("tag parser panicked on {}", path.display())))
@@ -225,7 +188,7 @@ fn read_inner(path: &Path) -> Result<Vec<(Field, String)>, String> {
                     if f.description.eq_ignore_ascii_case(rating::FMPS_KEY) {
                         continue;
                     }
-                    // Acoustic vectors stay out of the editor: a screenful of base64.
+
                     if embed_tag::is_key(&f.description) {
                         continue;
                     }
@@ -259,7 +222,6 @@ fn read_inner(path: &Path) -> Result<Vec<(Field, String)>, String> {
             }
         }
         FileType::Mp4 => {
-            // The split leaves exactly the atoms lofty had no key for.
             let (remainder, generic) = parse_mp4(path)?
                 .ilst()
                 .cloned()
@@ -268,8 +230,7 @@ fn read_inner(path: &Path) -> Result<Vec<(Field, String)>, String> {
             named_fields(generic, &mut out);
             for atom in &*remainder {
                 let key = ilst_key(atom.ident());
-                // The rating matches off the atom name because its mean is the tagger's
-                // choice.
+
                 if is_fmps_atom(atom.ident()) || embed_tag::is_key(&key) {
                     continue;
                 }
@@ -286,7 +247,6 @@ fn read_inner(path: &Path) -> Result<Vec<(Field, String)>, String> {
     Ok(out)
 }
 
-/// Binary frames (PRIV, GEOB, UFID) are never decoded, only sized.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UnknownValue {
     Text(String),
@@ -318,11 +278,7 @@ fn human_bytes(bytes: usize) -> String {
     }
 }
 
-/// ReplayGain is named here because MP3 surfaces it as TXXX while FLAC has
-/// lofty map it, and the list has to hide it on both.
 fn unknown_excluded(key: &str) -> bool {
-    // A foreign-mean FMPS atom arrives as "mean:FMPS_Rating"; match the name
-    // alone, like [`rating::from_ilst`].
     let name = key.rsplit(':').next().unwrap_or(key);
     if name.eq_ignore_ascii_case(rating::FMPS_KEY) || embed_tag::is_key(key) {
         return true;
@@ -344,9 +300,6 @@ fn unknown_item_excluded(key: ItemKey) -> bool {
     )
 }
 
-/// A file's tags the editor has no row for: the format's customs, the items
-/// lofty maps but rox has no field for, and binary frames. Edits go through
-/// [`Field::Unknown`] by key. A parser panic costs an error.
 pub fn read_unknown(path: &Path) -> Result<Vec<(String, UnknownValue)>, String> {
     catch_unwind(AssertUnwindSafe(|| read_unknown_inner(path)))
         .unwrap_or_else(|_| Err(format!("tag parser panicked on {}", path.display())))
@@ -385,7 +338,6 @@ fn read_unknown_inner(path: &Path) -> Result<Vec<(String, UnknownValue)>, String
                         frame.id_str().to_string(),
                         UnknownValue::Text(f.timestamp.to_string()),
                     ),
-                    // A file can hold several PRIVs, told apart by owner.
                     Frame::Private(f) => (
                         format!("PRIV:{}", f.owner),
                         UnknownValue::Binary(f.private_data.len()),
@@ -398,8 +350,6 @@ fn read_unknown_inner(path: &Path) -> Result<Vec<(String, UnknownValue)>, String
                         frame.id_str().to_string(),
                         UnknownValue::Binary(f.data.len()),
                     ),
-                    // Pictures and a bare popularimeter have their own editors; the rest hold
-                    // structure a one-line row would lie about.
                     _ => continue,
                 };
                 push_unknown(&mut out, key, value);
@@ -446,10 +396,6 @@ fn read_unknown_inner(path: &Path) -> Result<Vec<(String, UnknownValue)>, String
     Ok(out)
 }
 
-/// Mapped items with no rox field, labeled by the key the format writes.
-///
-/// `vendor` is the FLAC vendor string, which the Vorbis split injects as an
-/// EncoderSoftware item even when the file has no such tag.
 fn mapped_unknowns(
     generic: &Tag,
     tag_type: lofty::tag::TagType,
@@ -470,7 +416,7 @@ fn mapped_unknowns(
             }
             ItemValue::Binary(bytes) => UnknownValue::Binary(bytes.len()),
         };
-        // Fold to [`ilst_key`]'s form so one label addresses a tag either way.
+
         let label = match key.map_key(tag_type) {
             Some(mapped) if tag_type == lofty::tag::TagType::Mp4Ilst => ilst_label(mapped),
             Some(mapped) => mapped.to_string(),
@@ -480,7 +426,6 @@ fn mapped_unknowns(
     }
 }
 
-/// Repeated text keys fold into a "; " list. Binary frames stay separate rows.
 fn push_unknown(out: &mut Vec<(String, UnknownValue)>, key: String, value: UnknownValue) {
     if let UnknownValue::Text(text) = &value {
         let prior = out
@@ -497,13 +442,10 @@ fn push_unknown(out: &mut Vec<(String, UnknownValue)>, key: String, value: Unkno
     out.push((key, value));
 }
 
-/// The editor asks this before blaming a read failure on the file. Also false
-/// for a fragmented MP4 placed by absolute offsets (see [`file_type`]).
 pub fn supported(path: &Path) -> bool {
     file_type(path).is_ok()
 }
 
-/// Genre folds its items into one "; " list at the first item's position.
 fn named_fields(generic: Tag, out: &mut Vec<(Field, String)>) {
     let genres = genre::join(generic.get_strings(ItemKey::Genre));
     let mut genre_taken = false;
@@ -538,14 +480,12 @@ fn embedded_pictures(
             .iter()
             .map(pic_tuple)
             .collect(),
-        // FLAC pictures live in PICTURE blocks off the vorbis comments.
         FileType::Flac => parse_flac(path)?
             .pictures()
             .iter()
             .map(|(picture, _)| pic_tuple(picture))
             .collect(),
-        // MP4 has no picture type, so every `covr` reads back as `Other`, which the
-        // front slot owns.
+        // MP4 has no picture type: every `covr` reads back as `Other`, which the front slot owns.
         FileType::Mp4 => parse_mp4(path)?
             .ilst()
             .cloned()
@@ -560,8 +500,6 @@ fn embedded_pictures(
     })
 }
 
-/// The mime comes off the magic bytes, the tag's only when those say nothing.
-/// Missing or unknown on both answers empty.
 fn pic_tuple(picture: &Picture) -> (PictureType, Vec<u8>, String) {
     let mime = match (art::sniff(picture.data()), picture.mime_type()) {
         (Some(sniffed), _) => sniffed.to_string(),
@@ -571,7 +509,6 @@ fn pic_tuple(picture: &Picture) -> (PictureType, Vec<u8>, String) {
     (picture.pic_type(), picture.data().to_vec(), mime)
 }
 
-/// Unslotted picture types are left out here but pass through commits.
 pub fn read_pictures(path: &Path) -> Result<Vec<(PicKind, Vec<u8>, String)>, String> {
     catch_unwind(AssertUnwindSafe(|| read_pictures_inner(path)))
         .unwrap_or_else(|_| Err(format!("tag parser panicked on {}", path.display())))
@@ -585,7 +522,7 @@ fn read_pictures_inner(path: &Path) -> Result<Vec<(PicKind, Vec<u8>, String)>, S
             PicKind::from_type(pic_type).map(|slot| (slot, data, mime))
         })
         .collect();
-    // Show the rescued front cover so the diff sees the real image.
+
     if kind == FileType::Mpeg
         && let Some(front) = out.iter_mut().find(|(k, _, _)| *k == PicKind::Front)
         && let Some((data, mime)) = art::unsync_apic(path, art::ArtKind::Front)
@@ -596,15 +533,10 @@ fn read_pictures_inner(path: &Path) -> Result<Vec<(PicKind, Vec<u8>, String)>, S
     Ok(out)
 }
 
-/// Commit through the atomic layer: clone, write, verify (every change reads
-/// back, pictures byte-identical, audio hash unchanged), rename. Any failure,
-/// including a parser panic, unlinks the clone and leaves the original
-/// byte-identical.
 pub fn commit(path: &Path, changes: &[Change]) -> Result<(), String> {
     commit_with(path, changes, &[])
 }
 
-/// [`commit`] with picture edits alongside the field changes.
 pub fn commit_with(path: &Path, changes: &[Change], pictures: &[PicChange]) -> Result<(), String> {
     let tmp = tmp_path(path);
     let result = catch_unwind(AssertUnwindSafe(|| {
@@ -617,14 +549,11 @@ pub fn commit_with(path: &Path, changes: &[Change], pictures: &[PicChange]) -> R
     result
 }
 
-/// Only sub 0 is writable. A cue track shares its image with the whole disc,
-/// so a title or rating written there would apply to every track.
+/// Only sub 0 is writable: a title or rating written into a cue image would apply to every track.
 pub fn writes_to_file(sub: u16) -> bool {
     sub == 0
 }
 
-/// [`commit_with`] that skips the file write for a cue track and returns Ok,
-/// so the edit stays in the library.
 pub fn commit_key(
     path: &Path,
     sub: u16,
@@ -637,7 +566,6 @@ pub fn commit_key(
     commit_with(path, changes, pictures)
 }
 
-/// One malformed file costs its own entry, never the batch.
 pub fn commit_batch(edits: &[Edit]) -> Vec<(PathBuf, Result<(), String>)> {
     edits
         .iter()
@@ -650,18 +578,10 @@ pub fn commit_batch(edits: &[Edit]) -> Vec<(PathBuf, Result<(), String>)> {
         .collect()
 }
 
-/// Write the four ReplayGain numbers into a file's tags, ADR 19's opt-in.
-///
-/// A `None` removes that item, so a re-measure can't leave last time's album
-/// numbers beside a new track figure. Non-finite values are dropped rather
-/// than written.
 pub fn commit_replay_gain(path: &Path, gain: ReplayGain) -> Result<(), String> {
     commit(path, &replay_gain_changes(gain))
 }
 
-/// Write one model's acoustic vector into a file's tags, so a wiped library
-/// gets its descriptions back without decoding again. MP3 and FLAC only (see
-/// [`crate::embed_tag::writable`]).
 pub fn commit_embedding(path: &Path, model: &str, vec: &[f32]) -> Result<(), String> {
     commit(
         path,
@@ -672,9 +592,6 @@ pub fn commit_embedding(path: &Path, model: &str, vec: &[f32]) -> Result<(), Str
     )
 }
 
-/// The four values as sets alone, clears dropped. What [`crate::bake`]
-/// writes: an empty slot in a stored row means the database never held that
-/// number, and clearing the file's value over it would delete metadata.
 pub fn replay_gain_additions(gain: ReplayGain) -> Vec<Change> {
     replay_gain_changes(gain)
         .into_iter()
@@ -705,13 +622,10 @@ fn replay_gain_changes(gain: ReplayGain) -> Vec<Change> {
     ]
 }
 
-/// Six decimals, the form the RG spec asks for.
 fn format_peak(peak: f32) -> String {
     format!("{peak:.6}")
 }
 
-/// A tempo as whole beats, the form ID3v2's TBPM is specified in and the
-/// one other players parse.
 pub fn tempo_change(bpm: f32) -> Change {
     Change {
         field: Field::Tempo,
@@ -719,9 +633,7 @@ pub fn tempo_change(bpm: f32) -> Change {
     }
 }
 
-/// [`Field::Tempo`] becomes the format's tempo key, the one the editor lists
-/// and writes back through [`Field::Unknown`]. MP4 is refused: lofty's
-/// generic tag drops `tmpo` (see [`crate::tempo`]), so it can't verify.
+/// MP4 is refused: lofty's generic tag drops `tmpo`, so it can't verify.
 fn resolve_tempo(kind: FileType, changes: Vec<Change>) -> Result<Vec<Change>, String> {
     changes
         .into_iter()
@@ -758,8 +670,7 @@ fn commit_inner(
     } else {
         None
     };
-    // MP3 always verifies pictures (the unsync hazard); FLAC and MP4 only when an
-    // edit touches them.
+
     let check_pictures = kind == FileType::Mpeg || !pictures.is_empty();
     let expected_pictures = if check_pictures {
         expected_pictures(path, kind, rescue.as_ref(), pictures)?
@@ -778,8 +689,8 @@ fn commit_inner(
         return Err("audio stream changed across the write".into());
     }
 
-    // Flush before the rename, or a power cut can leave a truncated file. Needs
-    // write access: Windows' FlushFileBuffers rejects a read-only handle.
+    // Flush before the rename, or a power cut can leave a truncated file. Needs write access:
+    // Windows' FlushFileBuffers rejects a read-only handle.
     fs::OpenOptions::new()
         .write(true)
         .open(tmp)
@@ -802,10 +713,9 @@ fn write_tags(
         .map_err(|e| format!("open for write: {e}"))?;
     match kind {
         FileType::Mpeg => {
-            // Padding outside the declared tag size makes lofty's write probe give up
-            // before it finds the audio. Fold it into the tag first.
+            // Padding past the tag's declared size makes lofty's write probe miss the audio.
             fold_tag_gap(&mut file)?;
-            // Read through the sanitiser so a double-unsynced tag parses clean.
+
             let mut source = crate::tag_source::open(tmp).map_err(|e| format!("open: {e}"))?;
             let mut mpeg = MpegFile::read_from(&mut source, parse_opts())
                 .map_err(|e| format!("parse: {e}"))?;
@@ -827,11 +737,11 @@ fn write_tags(
             if let Some((data, mime)) = rescue {
                 set_front_picture(&mut generic, data, &mime);
             }
-            // After the rescue, so a front-cover edit wins over the rescued one.
+
             apply_pictures(&mut generic, pictures);
             let mut tag = remainder.merge_tag(generic);
-            // lofty keeps the read tag's unsync header flag but writes raw frames, so
-            // the next read would collapse byte pairs that were never stuffed. Clear it.
+            // lofty keeps the read tag's unsync header flag but writes raw frames, so the next read
+            // would collapse byte pairs that were never stuffed.
             let mut flags = *tag.flags();
             flags.unsynchronisation = false;
             tag.set_flags(flags);
@@ -873,8 +783,7 @@ fn write_tags(
                 match &change.field {
                     Field::Custom(key) => {
                         let ident = ilst_ident(&tag, key);
-                        // Remove every atom the key addresses, so a rating under two means collapses
-                        // to one.
+
                         tag.remove(&ident).for_each(drop);
                         if let Some(v) = &change.value {
                             tag.insert(Atom::new(ident, AtomData::UTF8(v.clone())));
@@ -887,8 +796,8 @@ fn write_tags(
             let (remainder, mut generic) = tag.split_tag();
             apply_unknown_generic(&mut generic, lofty::tag::TagType::Mp4Ilst, changes);
             apply_named(&mut generic, changes);
-            // No [`apply_rating`] on MP4: lofty maps the popularimeter to the `rate`
-            // atom, which no player reads as stars. FMPS carries the rating alone here.
+            // No apply_rating on MP4: lofty maps the popularimeter to the `rate` atom, which no
+            // player reads as stars.
             apply_pictures(&mut generic, pictures);
             mp4.set_ilst(remainder.merge_tag(generic));
             file.rewind().map_err(|e| format!("rewind: {e}"))?;
@@ -899,8 +808,6 @@ fn write_tags(
     }
 }
 
-/// A genre set splits its "; " list into one item per value, so the merge
-/// writes the format's native multiples.
 fn apply_named(generic: &mut Tag, changes: &[Change]) {
     for change in changes {
         let Some(key) = item_key(&change.field) else {
@@ -918,8 +825,7 @@ fn apply_named(generic: &mut Tag, changes: &[Change]) {
             }
             continue;
         }
-        // MP4's `©lyr` maps to the plain Lyrics key while the others use the
-        // unsynchronised one. Remove the plain key too, or a set leaves a twin and a
+        // MP4's `©lyr` maps to the plain Lyrics key. Remove it too, or a set leaves a twin and a
         // clear gets written straight back.
         if change.field == Field::Lyrics {
             generic.remove_key(ItemKey::Lyrics);
@@ -931,7 +837,6 @@ fn apply_named(generic: &mut Tag, changes: &[Change]) {
     }
 }
 
-/// The key [`read_unknown`] files an ID3v2 frame under.
 fn mpeg_unknown_key(frame: &Frame<'_>) -> String {
     match frame {
         Frame::UserText(f) => f.description.to_string(),
@@ -944,12 +849,6 @@ fn mpeg_unknown_key(frame: &Frame<'_>) -> String {
 
 const ITUNES_MEAN: &str = "com.apple.iTunes";
 
-/// The key [`read`] and [`read_unknown`] file an MP4 atom under.
-///
-/// A fourcc renders its leading `0xA9` as ©. A `com.apple.iTunes` freeform
-/// reads as its bare name, any other mean as `mean:name`. The bare form is
-/// what lets the rating, ReplayGain and vector exclusions match one spelling
-/// on all three formats.
 fn ilst_key(ident: &AtomIdent<'_>) -> String {
     match ident {
         AtomIdent::Fourcc(fourcc) => fourcc.iter().copied().map(char::from).collect(),
@@ -958,8 +857,7 @@ fn ilst_key(ident: &AtomIdent<'_>) -> String {
     }
 }
 
-/// Matches on the freeform name alone, like [`rating::from_ilst`]. Matching
-/// the whole key leaks foreign-mean atoms into the custom rows and writes a
+/// Matching the whole key leaks foreign-mean atoms into the custom rows and writes a
 /// `com.apple.iTunes` twin on the next rating edit.
 fn is_fmps_atom(ident: &AtomIdent<'_>) -> bool {
     matches!(
@@ -972,9 +870,6 @@ fn ilst_addresses(ident: &AtomIdent<'_>, key: &str) -> bool {
     ilst_key(ident) == key || (key.eq_ignore_ascii_case(rating::FMPS_KEY) && is_fmps_atom(ident))
 }
 
-/// The inverse of [`ilst_key`]. An atom already filed under the key keeps its
-/// identity. A plain four-letter key becomes a freeform, since it's likelier
-/// someone's own key than an unmapped atom.
 fn ilst_ident(tag: &Ilst, key: &str) -> AtomIdent<'static> {
     if let Some(existing) = tag
         .into_iter()
@@ -997,7 +892,6 @@ fn ilst_ident(tag: &Ilst, key: &str) -> AtomIdent<'static> {
     }
 }
 
-/// Latin-1 both ways, matching lofty's own `c as u8`.
 fn fourcc_key(key: &str) -> Option<[u8; 4]> {
     if !key.contains('©') {
         return None;
@@ -1010,7 +904,6 @@ fn fourcc_key(key: &str) -> Option<[u8; 4]> {
     chars.next().is_none().then_some(out)
 }
 
-/// MP4 keys get their `----:mean:name` form back before the lookup.
 fn mapped_key(tag_type: lofty::tag::TagType, key: &str) -> Option<ItemKey> {
     if tag_type != lofty::tag::TagType::Mp4Ilst {
         return ItemKey::from_key(tag_type, key);
@@ -1049,8 +942,6 @@ fn atom_unknown(data: &AtomData) -> Option<UnknownValue> {
     })
 }
 
-/// Every atom the key names goes. A mapped set waits for
-/// [`apply_unknown_generic`] so it writes through the file's own atom.
 fn apply_unknown_mp4(tag: &mut Ilst, key: &str, value: &Option<String>) {
     let ident = ilst_ident(tag, key);
     tag.retain(|atom| !ilst_addresses(atom.ident(), key));
@@ -1061,8 +952,6 @@ fn apply_unknown_mp4(tag: &mut Ilst, key: &str, value: &Option<String>) {
     }
 }
 
-/// Every frame the key names goes. A mapped set waits for
-/// [`apply_unknown_generic`] so it writes through the format's own frame.
 fn apply_unknown_mpeg(tag: &mut Id3v2Tag, key: &str, value: &Option<String>) {
     tag.retain(|frame| mpeg_unknown_key(frame) != key);
     if let Some(v) = value
@@ -1084,8 +973,6 @@ fn apply_unknown_generic(generic: &mut Tag, tag_type: lofty::tag::TagType, chang
     }
 }
 
-/// Fan a rating change out into its normalized value plus the exact FMPS
-/// custom. The whole-star half goes through [`apply_rating`].
 fn expand_rating(changes: &[Change]) -> Vec<Change> {
     let mut out = Vec::with_capacity(changes.len() + 1);
     for change in changes {
@@ -1110,8 +997,6 @@ fn expand_rating(changes: &[Change]) -> Vec<Change> {
     out
 }
 
-/// Whole-star popularimeter with an empty email, which lofty merges to a bare
-/// POPM or RATING. A set replaces every popularimeter, whoever wrote it.
 fn apply_rating(generic: &mut Tag, changes: &[Change]) {
     for change in changes {
         if change.field != Field::Rating {
@@ -1126,9 +1011,8 @@ fn apply_rating(generic: &mut Tag, changes: &[Change]) {
     }
 }
 
-/// lofty's Vorbis split passes a bare RATING through but its merge only writes
-/// the email|stars|counter form, so a commit would drop another app's rating.
-/// Reformat it at whole-star resolution when this commit brings no rating.
+/// lofty's Vorbis merge only writes the email|stars|counter form, so a commit would drop another
+/// app's bare RATING. Reformat it when this commit brings no rating.
 fn preserve_bare_rating(generic: &mut Tag, changes: &[Change]) {
     if changes.iter().any(|c| c.field == Field::Rating) {
         return;
@@ -1147,8 +1031,6 @@ fn preserve_bare_rating(generic: &mut Tag, changes: &[Change]) {
     }
 }
 
-/// Swap the rescued bytes in for the mangled front cover, or the first picture
-/// failing that.
 fn set_front_picture(generic: &mut Tag, data: Vec<u8>, mime: &str) {
     let ix = generic
         .pictures()
@@ -1170,10 +1052,8 @@ fn set_front_picture(generic: &mut Tag, data: Vec<u8>, mime: &str) {
     }
 }
 
-/// [`expected_pictures`] must match this exactly, or verify fails.
 fn apply_pictures(generic: &mut Tag, pictures: &[PicChange]) {
     for change in pictures {
-        // Drop every owned type first; [`expected_pictures`] does the same.
         for &pic_type in change.kind.owned_types() {
             generic.remove_picture_type(pic_type);
         }
@@ -1187,7 +1067,6 @@ fn apply_pictures(generic: &mut Tag, pictures: &[PicChange]) {
     }
 }
 
-/// lofty holds FLAC pictures off the vorbis comments, hence the separate path.
 fn apply_pictures_flac(flac: &mut FlacFile, pictures: &[PicChange]) {
     for change in pictures {
         for &pic_type in change.kind.owned_types() {
@@ -1198,15 +1077,13 @@ fn apply_pictures_flac(flac: &mut FlacFile, pictures: &[PicChange]) {
                 .pic_type(change.kind.primary_type())
                 .mime_type(MimeType::from_str(mime))
                 .build();
-            // A picture that won't parse still writes with a zeroed info block.
+
             let info = PictureInformation::from_picture(&picture).unwrap_or_default();
             let _ = flac.insert_picture(picture, Some(info));
         }
     }
 }
 
-/// Every change read back off the clone through the same path the next scan
-/// takes.
 fn verify_fields(tmp: &Path, kind: FileType, changes: &[Change]) -> Result<(), String> {
     let custom_keys = changes.iter().filter_map(|c| match &c.field {
         Field::Custom(key) => Some(key.clone()),
@@ -1257,10 +1134,7 @@ fn verify_fields(tmp: &Path, kind: FileType, changes: &[Change]) -> Result<(), S
             Vec::new()
         };
     for change in changes {
-        // The rating verifies at star resolution; the exact value verifies through
-        // its FMPS custom.
         if change.field == Field::Rating {
-            // MP4 wrote no star form, so nothing to read back here.
             if kind == FileType::Mp4 {
                 continue;
             }
@@ -1281,7 +1155,7 @@ fn verify_fields(tmp: &Path, kind: FileType, changes: &[Change]) -> Result<(), S
             }
             continue;
         }
-        // Genre verifies as a canonical "; " list on both sides.
+
         if change.field == Field::Genre {
             let expected = change
                 .value
@@ -1323,15 +1197,12 @@ fn verify_fields(tmp: &Path, kind: FileType, changes: &[Change]) -> Result<(), S
     Ok(())
 }
 
-/// lofty stores a track or disc number that parses as an integer as that
-/// integer, on every format, so "01" reads back "1". Same parse it runs.
 fn number_form(value: &str) -> String {
     value
         .parse::<u32>()
         .map_or_else(|_| value.to_string(), |n| n.to_string())
 }
 
-/// Checks both lyrics keys: MP4's `©lyr` reads back as plain `Lyrics`.
 fn read_named(generic: &Tag, field: &Field) -> Option<String> {
     let key = item_key(field).expect("named fields have keys");
     generic
@@ -1343,8 +1214,6 @@ fn read_named(generic: &Tag, field: &Field) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The pictures the clone must hold. Mirrors [`set_front_picture`] and
-/// [`apply_pictures`] step for step.
 fn expected_pictures(
     path: &Path,
     kind: FileType,
@@ -1376,8 +1245,6 @@ fn expected_pictures(
     Ok(items.into_iter().map(|(_, data)| data).collect())
 }
 
-/// Byte multisets: the write may reorder frames but only touch images an edit
-/// named.
 fn verify_pictures(tmp: &Path, kind: FileType, expected: &[Vec<u8>]) -> Result<(), String> {
     let mut got: Vec<Vec<u8>> = embedded_pictures(tmp, kind)?
         .into_iter()
@@ -1396,7 +1263,6 @@ fn verify_pictures(tmp: &Path, kind: FileType, expected: &[Vec<u8>]) -> Result<(
     Ok(())
 }
 
-/// The formats the writer handles, off the file's content.
 fn file_type(path: &Path) -> Result<FileType, String> {
     let kind = Probe::open(path)
         .map_err(|e| format!("open: {e}"))?
@@ -1406,14 +1272,8 @@ fn file_type(path: &Path) -> Result<FileType, String> {
         .ok_or_else(|| format!("unrecognized format: {}", path.display()))?;
     match kind {
         FileType::Mpeg | FileType::Flac => Ok(kind),
-        // A fragmented MP4 whose fragments count from their own `moof` writes fine:
-        // a resized tag shifts every fragment equally (checked on a real 42-fragment
-        // DASH file, decoded identically through symphonia and ffmpeg).
-        //
-        // Refuse fragments placed by absolute position, or a `sidx`. lofty patches
-        // the base data offset of one `moof` only and never a `sidx`, so the offsets
-        // go stale while every hashed byte stays the same: verify passes and the file
-        // is silently unplayable.
+        // Refuse absolute fragment offsets and `sidx`: lofty patches one moof's base offset and
+        // never a sidx, so verify would pass a silently unplayable file.
         FileType::Mp4 if crate::mp4::has_absolute_fragment_offsets(path) => Err(format!(
             "writing tags into a fragmented MP4 with absolute offsets is not supported: {}",
             path.display()
@@ -1423,10 +1283,7 @@ fn file_type(path: &Path) -> Result<FileType, String> {
     }
 }
 
-/// Grow the ID3v2 size field over junk between the tag end and the first MPEG
-/// sync. lofty re-detects the format mid-save and gives up after 1024 junk
-/// bytes, so the junk breaks every write. Clone only, and only when a sync
-/// follows.
+/// lofty re-detects the format mid-save and gives up after 1024 junk bytes, breaking every write.
 fn fold_tag_gap(file: &mut fs::File) -> Result<(), String> {
     let Some(gap) = crate::tag_source::tag_gap(file).map_err(|e| format!("gap scan: {e}"))? else {
         return Ok(());
@@ -1436,15 +1293,13 @@ fn fold_tag_gap(file: &mut fs::File) -> Result<(), String> {
     }
     let grown = u64::from(gap.size) + gap.junk;
     if grown >= 1 << 28 {
-        return Ok(()); // past the synchsafe ceiling; leave the file alone
+        return Ok(());
     }
     file.seek(SeekFrom::Start(6))
         .and_then(|_| file.write_all(&art::synchsafe_encode(grown as u32)))
         .map_err(|e| format!("fold junk: {e}"))
 }
 
-/// For the repair scan: `Err` holds the parse error. Unsupported formats read
-/// as fine.
 pub fn readable(path: &Path) -> Result<(), String> {
     catch_unwind(AssertUnwindSafe(|| {
         let Ok(kind) = file_type(path) else {
@@ -1460,7 +1315,6 @@ pub fn readable(path: &Path) -> Result<(), String> {
     .unwrap_or_else(|_| Err(format!("tag parser panicked on {}", path.display())))
 }
 
-/// Tags only, so a file with a garbled stream still gets its tags fixed.
 fn parse_opts() -> ParseOptions {
     crate::parse_opts().read_properties(false)
 }
@@ -1475,13 +1329,11 @@ fn parse_flac(path: &Path) -> Result<FlacFile, String> {
     FlacFile::read_from(&mut source, parse_opts()).map_err(|e| format!("parse: {e}"))
 }
 
-/// No ID3v2 sanitising: [`crate::tag_source`] repairs a shape only ID3v2 has.
 fn parse_mp4(path: &Path) -> Result<Mp4File, String> {
     let mut file = fs::File::open(path).map_err(|e| format!("open: {e}"))?;
     Mp4File::read_from(&mut file, parse_opts()).map_err(|e| format!("parse: {e}"))
 }
 
-/// Public so the library watcher can ignore the writer's own clone traffic.
 pub const CLONE_SUFFIX: &str = ".rox-write";
 
 pub fn is_clone_path(path: &Path) -> bool {
@@ -1490,19 +1342,12 @@ pub fn is_clone_path(path: &Path) -> bool {
         .is_some_and(|n| n.ends_with(CLONE_SUFFIX))
 }
 
-/// A sibling, so the rename never crosses a filesystem.
 pub(crate) fn tmp_path(path: &Path) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(CLONE_SUFFIX);
     path.with_file_name(name)
 }
 
-/// The byte ranges holding the audio stream, so their hash proves the write
-/// only moved tags.
-///
-/// A list because of MP4: `mdat` can sit either side of `moov`, and a
-/// fragmented file has an `mdat` per fragment. The `moof` payloads are
-/// included, since a fragment is only safe to shift if its header is untouched.
 fn audio_span(path: &Path, kind: FileType) -> Result<Vec<(u64, u64)>, String> {
     let mut file = fs::File::open(path).map_err(|e| format!("open: {e}"))?;
     let len = file.metadata().map_err(|e| format!("stat: {e}"))?.len();
@@ -1515,8 +1360,7 @@ fn audio_span(path: &Path, kind: FileType) -> Result<Vec<(u64, u64)>, String> {
                 let footer = if header[5] & 0x10 != 0 { 10 } else { 0 };
                 start = 10 + size + footer;
             }
-            // Hash from the first sync, the boundary the fold uses, so junk a repair
-            // write drops doesn't change the span.
+
             file.seek(SeekFrom::Start(start.min(len)))
                 .map_err(|e| format!("seek: {e}"))?;
             let (junk, sync) =
@@ -1541,7 +1385,6 @@ fn audio_span(path: &Path, kind: FileType) -> Result<Vec<(u64, u64)>, String> {
                     .and_then(|_| file.read_exact(&mut footer))
                     .map_err(|e| format!("read: {e}"))?;
                 if &footer[..8] == b"APETAGEX" {
-                    // The size counts the items and footer; a flagged header adds 32.
                     let size = u32::from_le_bytes(footer[12..16].try_into().unwrap()) as u64;
                     let flags = u32::from_le_bytes(footer[20..24].try_into().unwrap());
                     let header = if flags & (1 << 31) != 0 { 32 } else { 0 };
@@ -1572,9 +1415,6 @@ fn audio_span(path: &Path, kind: FileType) -> Result<Vec<(u64, u64)>, String> {
             Ok(vec![(pos.min(len), len)])
         }
         FileType::Mp4 => {
-            // Recomputed on the clone, so a grown tag can move the audio and still hash
-            // equal. No `mdat` at all is an error, or verify would pass anything it
-            // couldn't parse.
             let spans = crate::mp4::stream_spans(path)
                 .ok_or_else(|| format!("no mp4 audio to hash: {}", path.display()))?;
             Ok(spans
@@ -1586,8 +1426,6 @@ fn audio_span(path: &Path, kind: FileType) -> Result<Vec<(u64, u64)>, String> {
     }
 }
 
-/// FNV-1a with one state across all spans, so order and boundaries are hashed
-/// too. Guards against a moved boundary, not an adversary.
 fn hash_span(path: &Path, spans: Vec<(u64, u64)>) -> Result<u64, String> {
     let mut file = fs::File::open(path).map_err(|e| format!("open: {e}"))?;
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
@@ -1613,7 +1451,6 @@ fn hash_span(path: &Path, spans: Vec<(u64, u64)>) -> Result<u64, String> {
     Ok(hash)
 }
 
-/// Tag fixtures shared with the modules that write through this one.
 #[cfg(test)]
 pub(crate) use tests::{flac_file, m4a_file, mp3_file, scratch};
 
@@ -1639,8 +1476,6 @@ mod tests {
         Change { field, value: None }
     }
 
-    /// Three MPEG1 Layer3 frames with patterned payloads, so a moved span can't
-    /// hash the same.
     fn mpeg_audio() -> Vec<u8> {
         let mut audio = Vec::new();
         for frame in 0..3u32 {
@@ -1686,8 +1521,6 @@ mod tests {
         m4a_atom(b"mvhd", &payload)
     }
 
-    /// `moov` sits in front of the audio, the real-world layout, so a growing tag
-    /// pushes the audio down and the span hash is actually tested.
     fn m4a_bytes(moov_children: &[Vec<u8>]) -> Vec<u8> {
         let mut moov = Vec::new();
         for child in moov_children {
@@ -1705,8 +1538,6 @@ mod tests {
         path
     }
 
-    /// Flag 0x02_0000 is default-base-is-moof (DASH); flag 1 is an absolute base
-    /// data offset, eight bytes after.
     fn m4a_moof(tfhd_flags: u32) -> Vec<u8> {
         let mut tfhd = tfhd_flags.to_be_bytes().to_vec();
         tfhd.extend_from_slice(&1u32.to_be_bytes());
@@ -1830,8 +1661,6 @@ mod tests {
         }
     }
 
-    /// lofty maps ReplayGain on FLAC but leaves it as TXXX on MP3, so only the
-    /// explicit exclusion keeps the two lists alike.
     #[test]
     fn flac_unknown_tags_cover_the_tiers_and_exclusions() {
         use lofty::ogg::VorbisComments;
@@ -2037,7 +1866,6 @@ mod tests {
         assert!(fs::read(&path).unwrap().ends_with(&audio));
     }
 
-    /// Filename guessing captures "01" off `01 - Artist - Title.mp3`.
     #[test]
     fn zero_padded_numbers_verify_as_their_integer() {
         let dir = scratch("zero-padded");
@@ -2055,8 +1883,6 @@ mod tests {
         }
     }
 
-    /// One `ItemKey` routes differently on ID3v2 and Vorbis, and a missing read
-    /// mapping would leave every sort field looking permanently dirty.
     #[test]
     fn sort_names_round_trip_on_both_carriers() {
         let dir = scratch("sort-names");
@@ -2152,8 +1978,6 @@ mod tests {
         }
     }
 
-    /// Read and write have to agree on the key encoding, or the second edit
-    /// writes a twin beside the atom it meant to change.
     #[test]
     fn m4a_custom_edits_change_one_atom_rather_than_growing_a_twin() {
         let dir = scratch("m4a-custom");
@@ -2332,8 +2156,6 @@ mod tests {
         assert!(fs::read(&path).unwrap().ends_with(&m4a_audio()));
     }
 
-    /// The spans are recomputed on the clone: fixed offsets or a whole-file hash
-    /// would both fail this commit.
     #[test]
     fn m4a_audio_hashes_the_same_after_the_tag_moves_it() {
         let dir = scratch("m4a-span");
@@ -2392,8 +2214,6 @@ mod tests {
         assert!(bytes.ends_with(&m4a_audio()));
     }
 
-    /// A fragment placed by absolute position is refused with its own reason,
-    /// since the editor shows it per file.
     #[test]
     fn fragmented_m4a_with_absolute_offsets_is_refused() {
         let dir = scratch("m4a-fragmented-absolute");
@@ -2414,8 +2234,6 @@ mod tests {
         assert_eq!(fs::read(&indexed).unwrap(), bytes);
     }
 
-    /// lofty maps ReplayGain to item keys, so it rides the split/merge; dropping it
-    /// would silently unlevel a track.
     #[test]
     fn replaygain_survives_a_field_edit() {
         let dir = scratch("replaygain-kept");
@@ -2437,7 +2255,6 @@ mod tests {
         }
     }
 
-    /// Database thrown away, vector recovered from the file, on both formats.
     #[test]
     fn a_vector_written_into_a_file_outlives_its_database_row() {
         use crate::embeddings;
@@ -2515,7 +2332,6 @@ mod tests {
         }
     }
 
-    /// Then a track-only re-measure clears the other three.
     #[test]
     fn replay_gain_writes_the_four_tags_and_clears_on_none() {
         let dir = scratch("replay-gain-write");
@@ -2541,7 +2357,6 @@ mod tests {
             )
             .unwrap();
 
-            // The strings another player reads, not lofty's own round trip.
             let tag = generic_tag(&path);
             assert_eq!(
                 tag.get_string(ItemKey::ReplayGainTrackGain),
@@ -2610,11 +2425,9 @@ mod tests {
         }
     }
 
-    /// Plenty of taggers write lowercase TXXX descriptions. The generic key's
-    /// case-insensitive match makes a set replace them.
     #[test]
     fn replay_gain_replaces_a_differently_cased_tag() {
-        let mut body = vec![0x00]; // latin-1
+        let mut body = vec![0x00];
         body.extend(b"replaygain_track_gain\0");
         body.extend(b"-3.00 dB");
         let mut frames = b"TXXX".to_vec();
@@ -2751,8 +2564,6 @@ mod tests {
         }
     }
 
-    /// The lofty 0.24 carve-out: a bare Vorbis RATING survives an unrelated
-    /// commit.
     #[test]
     fn unrelated_flac_commit_keeps_a_bare_rating() {
         let dir = scratch("bare-rating");
@@ -2834,8 +2645,6 @@ mod tests {
         );
     }
 
-    /// A zero stuffed after every `ff` before a zero or sync-shaped byte, the same
-    /// recipe as the art module's test.
     fn stuff(data: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         for (i, b) in data.iter().enumerate() {
@@ -2856,8 +2665,6 @@ mod tests {
         ]
     }
 
-    /// A TDRC lofty can't parse ("06-08") fails the whole read at the default
-    /// parsing mode. Relaxed parsing drops the one frame.
     #[test]
     fn malformed_date_frame_costs_only_itself() {
         let mut frames = Vec::new();
@@ -2865,7 +2672,7 @@ mod tests {
             frames.extend(id);
             frames.extend(synch(text.len() as u32 + 1));
             frames.extend([0x00, 0x00]);
-            frames.push(0x00); // latin-1
+            frames.push(0x00);
             frames.extend(text.as_bytes());
         }
         let mut bytes = b"ID3\x04\x00\x00".to_vec();
@@ -2890,8 +2697,6 @@ mod tests {
         assert_eq!(value_of(&fields, &Field::Title).as_deref(), Some("Harry"));
     }
 
-    /// The download store's shape: a text commit has to carry the mangled cover through
-    /// byte-identical.
     #[test]
     fn text_commit_keeps_unsync_apic_bytes() {
         let image = [
@@ -2899,13 +2704,13 @@ mod tests {
         ];
         let mut body = vec![0x00];
         body.extend(b"image/jpeg\0");
-        body.push(3); // front cover
+        body.push(3);
         body.extend(b"c\0");
         body.extend(image);
         let stored = stuff(&body);
         let mut frame = b"APIC".to_vec();
         frame.extend(synch(stored.len() as u32 + 4));
-        frame.extend([0x00, 0x03]); // unsynchronised, data length indicator
+        frame.extend([0x00, 0x03]);
         frame.extend(synch(body.len() as u32));
         frame.extend(&stored);
         let mut tag = b"ID3\x04\x00\x80".to_vec();
@@ -2935,13 +2740,13 @@ mod tests {
         ];
         let mut body = vec![0x00];
         body.extend(b"image/jpeg\0");
-        body.push(3); // front cover
+        body.push(3);
         body.extend(b"c\0");
         body.extend(image);
         let stored = stuff(&body);
         let mut frame = b"APIC".to_vec();
         frame.extend(synch(stored.len() as u32 + 4));
-        frame.extend([0x00, 0x03]); // unsynchronised, data length indicator
+        frame.extend([0x00, 0x03]);
         frame.extend(synch(body.len() as u32));
         frame.extend(&stored);
         let mut tag = b"ID3\x04\x00\x80".to_vec();
@@ -2969,19 +2774,17 @@ mod tests {
         assert!(fs::read(&path).unwrap().ends_with(&mpeg_audio()));
     }
 
-    /// Zeros between the tag end and the first frame, deeper than lofty's write
-    /// probe searches.
     #[test]
     fn commit_folds_padding_left_outside_the_tag() {
         let mut frames = b"TIT2".to_vec();
         frames.extend(synch("Warchief".len() as u32 + 1));
         frames.extend([0x00, 0x00]);
-        frames.push(0x00); // latin-1
+        frames.push(0x00);
         frames.extend(b"Warchief");
         let mut bytes = b"ID3\x04\x00\x00".to_vec();
         bytes.extend(synch(frames.len() as u32));
         bytes.extend(&frames);
-        bytes.extend(std::iter::repeat_n(0u8, 1500)); // past the 1024-byte probe limit
+        bytes.extend(std::iter::repeat_n(0u8, 1500));
         bytes.extend(mpeg_audio());
 
         let dir = scratch("fold-gap");
@@ -3006,19 +2809,18 @@ mod tests {
         assert!(fs::read(&path).unwrap().ends_with(&mpeg_audio()));
     }
 
-    /// One surplus byte on a UTF-16 frame blanks the whole tag through lofty.
     #[test]
     fn no_op_commit_repairs_the_stray_utf16_null() {
         let title = "Everybody's Safe Until\u{2026}";
-        let mut body = vec![0x01]; // utf16 encoding byte
-        body.extend([0xFF, 0xFE]); // little-endian BOM
+        let mut body = vec![0x01];
+        body.extend([0xFF, 0xFE]);
         for ch in title.encode_utf16() {
             body.extend(ch.to_le_bytes());
         }
-        body.extend([0x00, 0x00]); // terminator
-        body.push(0x00); // the stray byte
+        body.extend([0x00, 0x00]);
+        body.push(0x00);
         let mut frames = b"TIT2".to_vec();
-        frames.extend((body.len() as u32).to_be_bytes()); // v2.3: a plain word
+        frames.extend((body.len() as u32).to_be_bytes());
         frames.extend([0x00, 0x00]);
         frames.extend(&body);
         let mut bytes = b"ID3\x03\x00\x00".to_vec();
@@ -3044,7 +2846,6 @@ mod tests {
         assert!(fs::read(&path).unwrap().ends_with(&mpeg_audio()));
     }
 
-    /// The magic the art sniffer keys on, so the mime rescues to image/jpeg.
     fn jpeg(marker: u8) -> Vec<u8> {
         vec![0xFF, 0xD8, 0xFF, 0xE0, marker, 0x2A, 0xFF, 0xD9]
     }
@@ -3118,7 +2919,7 @@ mod tests {
         ];
         let mut body = vec![0x00];
         body.extend(b"image/jpeg\0");
-        body.push(3); // front cover
+        body.push(3);
         body.extend(b"c\0");
         body.extend(image);
         let stored = stuff(&body);
@@ -3145,18 +2946,16 @@ mod tests {
         assert!(fs::read(&path).unwrap().ends_with(&mpeg_audio()));
     }
 
-    /// An ID3v2.3 APIC typed `Other` (Windows Media Player's shape). Replacing the
-    /// front must consolidate onto one typed cover.
     #[test]
     fn front_slot_owns_an_untyped_cover() {
         let image = jpeg(0x55);
         let mut body = vec![0x00];
         body.extend(b"image/jpeg\0");
-        body.push(0); // picture type Other
-        body.push(0); // empty description
+        body.push(0);
+        body.push(0);
         body.extend(&image);
         let mut frame = b"APIC".to_vec();
-        frame.extend((body.len() as u32).to_be_bytes()); // v2.3: plain size
+        frame.extend((body.len() as u32).to_be_bytes());
         frame.extend([0x00, 0x00]);
         frame.extend(&body);
         let mut tag = b"ID3\x03\x00\x00".to_vec();
@@ -3182,14 +2981,13 @@ mod tests {
         assert_eq!(crate::art::cover_art(&path).unwrap().0, new);
     }
 
-    /// An MP3 whose plain front APIC declares image/jpeg over PNG bytes.
     fn mislabelled_png_mp3(dir: &Path) -> (PathBuf, Vec<u8>) {
         let mut image = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
         image.extend(b"IEND\xAEB\x60\x82");
         let mut body = vec![0x00];
         body.extend(b"image/jpeg\0");
-        body.push(3); // front cover
-        body.push(0); // empty description
+        body.push(3);
+        body.push(0);
         body.extend(&image);
         let mut frame = b"APIC".to_vec();
         frame.extend(synch(body.len() as u32));
@@ -3247,7 +3045,6 @@ mod tests {
             );
         }
 
-        // TBPM is a text frame; a TXXX twin would read as a second tempo.
         let tag = parse_mpeg(&mp3).unwrap().id3v2().cloned().unwrap();
         assert!(tag.get_user_text("TBPM").is_none());
     }

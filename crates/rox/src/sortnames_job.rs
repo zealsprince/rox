@@ -1,18 +1,3 @@
-//! The sort-name fill: ask MusicBrainz what each artist files under, and store
-//! the answer in [`rox_library::artist_meta`]. Almost no files carry
-//! `ARTISTSORT` (24 of 53,343 in Andrew's library), so without this the letter
-//! rails and sort-name search have nothing to key off.
-//!
-//! Nothing here writes a file, which is what makes a bulk run legitimate under
-//! ADR 14: a wrong row is undone by deleting it.
-//!
-//! One worker: the throttle in [`rox_net::providers::musicbrainz`] holds the
-//! process to MusicBrainz's one request a second, so the rate limit is also the
-//! pace and the prompt needs no probe.
-//!
-//! The work list comes off the projection, the one place that merges file tags
-//! and the table, so it matches what the health tile counts.
-
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -25,31 +10,21 @@ use rox_library::{artist_meta, store};
 use rox_net::providers::musicbrainz::LookupError;
 use rox_services::catalog::Library;
 
-/// One second of rate limit plus a request of a couple of hundred milliseconds.
-/// A constant, since MusicBrainz sets it, not this machine.
 pub const PACE: f32 = 1.3;
 
-/// Wire failures in a row before giving up: a network that's gone answers every
-/// artist the same way.
 const GIVE_UP_AFTER: usize = 10;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Scope {
-    /// About a tenth of the work: a CJK name doesn't file at all.
     #[default]
     NonLatin,
-    /// Adds the inverted form ("Beatles, The") for names that file under their
-    /// first word.
     All,
 }
 
-/// Latin script, accents and all, folds to ASCII.
 pub fn is_latin(name: &str) -> bool {
     rox_library::fold::fold(name).is_ascii()
 }
 
-/// Both artist tables, deduplicated: the answer is for the value, not the
-/// column.
 pub fn backlog(projection: &Projection, scope: Scope) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
@@ -65,8 +40,7 @@ fn collect(table: &SymTable, scope: Scope, seen: &mut HashSet<String>, out: &mut
         if name.is_empty() {
             continue;
         }
-        // Marked before the sort-name check, like [`coverage`], so the prompt's
-        // count matches the list the pass works through.
+
         if !seen.insert(name.clone()) {
             continue;
         }
@@ -80,12 +54,10 @@ fn collect(table: &SymTable, scope: Scope, seen: &mut HashSet<String>, out: &mut
     }
 }
 
-/// Counted in values: one lookup files every row the artist appears on.
 #[derive(Clone, Copy, Default)]
 pub struct Coverage {
     pub missing: u64,
     pub total: u64,
-    /// What the default scope reaches.
     pub non_latin: u64,
 }
 
@@ -117,7 +89,6 @@ pub fn coverage(projection: Option<&Projection>) -> Coverage {
 pub struct Progress {
     done: AtomicUsize,
     total: AtomicUsize,
-    /// Nothing is stored for these, so they come back on the next run.
     failed: AtomicUsize,
     current: Mutex<String>,
     cancel: AtomicBool,
@@ -145,8 +116,6 @@ impl Progress {
         self.cancel.load(Ordering::Relaxed)
     }
 
-    /// No `secs_per_track`: the pace is MusicBrainz's rate limit, so nothing is
-    /// persisted.
     pub fn eta_secs(&self) -> Option<f64> {
         self.pace.eta_secs(self.done(), self.total())
     }
@@ -171,8 +140,6 @@ pub fn stop(cx: &mut App) {
     }
 }
 
-/// A no-op while a pass runs. Safe inside the library's own update: the work
-/// list is read in the spawned task.
 pub fn start(library: Entity<Library>, scope: Scope, cx: &mut App) {
     if progress(cx).is_some() {
         return;
@@ -226,7 +193,6 @@ pub fn start(library: Entity<Library>, scope: Scope, cx: &mut App) {
     .detach();
 }
 
-/// A `None` stores nothing, so the artist is asked again next run.
 fn run(db_path: &Path, work: Vec<String>, progress: &Progress) -> Result<usize, String> {
     let conn = store::open(db_path).map_err(|e| e.to_string())?;
     progress.total.store(work.len(), Ordering::Relaxed);
@@ -239,8 +205,7 @@ fn run(db_path: &Path, work: Vec<String>, progress: &Progress) -> Result<usize, 
             break;
         }
         *progress.current.lock().unwrap() = name.clone();
-        // Lets a stop land while the lookup waits out a busy server's
-        // Retry-After.
+
         let cancel = || !progress.keep_going();
         match rox_net::providers::musicbrainz::artist_sort_name(&name, Some(&cancel)) {
             Ok(Some(sort)) => {
@@ -254,13 +219,12 @@ fn run(db_path: &Path, work: Vec<String>, progress: &Progress) -> Result<usize, 
                 log::debug!("sortnames: no answer for {name}");
                 progress.failed.fetch_add(1, Ordering::Relaxed);
             }
-            // Retried inside the lookup already, and says nothing about the
-            // next name, so it doesn't count toward giving up.
+
             Err(LookupError::Busy) => {
                 log::warn!("sortnames: {name}: service busy, skipped");
                 progress.failed.fetch_add(1, Ordering::Relaxed);
             }
-            // Stopped mid-wait: neither a failure nor done.
+
             Err(LookupError::Cancelled) => break,
             Err(e) => {
                 log::warn!("sortnames: {name}: {e}");
@@ -308,8 +272,7 @@ mod tests {
             ("崎山蒼志", "Sakiyama, Soushi"),
             ("", ""),
         ]);
-        // An accented Latin name already files right, so the default scope
-        // skips it.
+
         assert_eq!(names(&table, Scope::NonLatin), ["米津玄師"]);
         assert_eq!(names(&table, Scope::All), ["米津玄師", "Beyoncé", "Zebra"]);
     }

@@ -1,9 +1,3 @@
-//! ADR 14's lookups with the switched-on plugin providers joined in, and the
-//! one place a caller asks for lyrics or tag candidates. rox-net runs the
-//! built-ins and ranks every candidate with one scorer, but it sits below
-//! rox-plugins and can't reach a plugin, so the plugin half is gathered here
-//! and handed down. The lookups are blocking.
-
 use std::borrow::Cow;
 
 use rox_net::providers::{
@@ -57,14 +51,10 @@ pub fn search_metadata(query: &TrackQuery) -> Result<Vec<MetadataCandidate>, Str
     providers::search_metadata(query, &extra)
 }
 
-/// Whether any lyrics lookup can answer: the online flag or a switched-on plugin.
-/// Reads the settings file when the flag is off, so not per frame.
 pub fn lyrics_available() -> bool {
     providers::lyrics_online() || !plugins::providers_on(ProviderDomain::Lyrics).is_empty()
 }
 
-/// Whether any tag lookup can answer: the online flag or a switched-on plugin.
-/// Reads the settings file when the flag is off, so not per frame.
 pub fn metadata_available() -> bool {
     providers::metadata_online() || !plugins::providers_on(ProviderDomain::Metadata).is_empty()
 }

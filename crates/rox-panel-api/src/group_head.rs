@@ -1,9 +1,3 @@
-//! The album heading surface shared by the library table and the tree
-//! panels. An album run reads as a block of composed lines, each an ordered
-//! list of [`HeadPiece`]s, with a cover tile spanning the block. Each caller
-//! resolves a [`GroupHead`] from the metadata it holds and lays the content
-//! over its own row background, so the headings stay one look.
-
 use gpui::{
     AnyElement, Div, ObjectFit, Pixels, SharedString, div, img, linear_color_stop, linear_gradient,
     prelude::*, px, rems, svg,
@@ -16,8 +10,6 @@ use rox_design::{palette, tokens};
 use rox_panel_kit::motif;
 use rox_services::thumbs::Thumb;
 
-/// Compact spends one row on the name line; Expanded adds a meta line and
-/// the two-row cover tile.
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Headers {
@@ -27,29 +19,21 @@ pub enum Headers {
     Expanded,
 }
 
-/// One piece of a heading line, the arrange editor's unit. A piece whose
-/// field is empty drops out of the line.
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HeadPiece {
-    /// The album artist, or whatever the grouping keys on.
     Artist,
     Album,
     Year,
     Genre,
-    /// The codec, stream shape, and bitrate readout.
     Quality,
     Tracks,
     Time,
-    /// A flexible gap that splits a line into a left and a right side.
     Spacer,
-    /// A spacer that draws a hairline in the border color across its gap.
     Divider,
-    /// An inline cover square, one line tall.
     Art,
 }
 
-/// The composed lines indent past the tile on the same side.
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ArtSide {
@@ -58,12 +42,8 @@ pub enum ArtSide {
     Right,
 }
 
-/// A genre tile draws a mosaic once it has this many covers.
 pub const MOSAIC: usize = 4;
 
-/// Tinted is the default: the covers still read as your music while the
-/// genre's color marks which one. Gradient and Color are cards in the
-/// genre's color under its geometry motif.
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TileFace {
@@ -84,13 +64,11 @@ impl TileFace {
         }
     }
 
-    /// The card faces paint no covers, so they skip the thumbnail cache.
     pub fn is_card(self) -> bool {
         matches!(self, TileFace::Gradient | TileFace::Color)
     }
 }
 
-/// Stock order, which is where a re-shown piece slots back in.
 pub const PIECES: &[ArrangeSpec<HeadPiece>] = &[
     ArrangeSpec {
         key: "head-piece-artist",
@@ -188,58 +166,40 @@ pub fn stock_meta_line() -> Vec<HeadPiece> {
     ]
 }
 
-/// Strings are display text as-is; an empty `name` draws "Unknown".
 #[derive(Default)]
 pub struct GroupHead {
-    /// The album artist, or the field a non-album grouping keys on.
     pub name: SharedString,
-    /// Drawn as a reading when the switch is on. Empty when there's none,
-    /// including the year and genre groupings.
     pub name_reading: SharedString,
-    /// Empty when the grouping is not by album.
     pub album: SharedString,
     pub album_reading: SharedString,
-    /// 0 hides it.
     pub year: u16,
     pub genre: SharedString,
     pub quality: SharedString,
     pub tracks: u32,
     pub total_ms: u64,
-    /// The caller decides what has a cover: albums always, the library's
-    /// artist and genre groupings too, year never.
     pub tiled: bool,
-    /// Resolved only when a line includes the inline art piece. None drops
-    /// the piece.
     pub thumb: Option<Thumb>,
 }
 
 pub struct HeadLook {
-    /// Two rows tall; the content indents past it.
     pub tile_side: Pixels,
     pub show_art: bool,
     pub show_year: bool,
     pub show_details: bool,
-    /// What the inline art piece squares to.
     pub line_px: Pixels,
     pub art_side: ArtSide,
-    /// The tile's inset from the block edges, part of the indent.
     pub art_margin: Pixels,
     pub art_rounding: f32,
-    /// Text size as a rem factor, so text follows the line height. The name
-    /// line's lead multiplies its own step on top.
     pub font_scale: f32,
 }
 
-/// 44100 reads "44.1", 22050 reads "22.05". Empty at zero, which is both an
-/// unread stream and a mixed group.
 pub fn khz(hz: u32) -> String {
     if hz == 0 {
         return String::new();
     }
     // Integer hundredths: 22050 through an f32 divide comes out at 22.04999.
     let hundredths = (hz + 5) / 10;
-    // Only the decimal mark is a locale question (German writes 44,1 kHz),
-    // so the join goes through ICU.
+
     let places = match hundredths % 100 {
         0 => 0,
         rest if rest % 10 == 0 => 1,
@@ -248,8 +208,6 @@ pub fn khz(hz: u32) -> String {
     rox_i18n::format::format_float(f64::from(hundredths) / 100.0, places)
 }
 
-/// "16/44.1 kHz" for lossless, the rate alone for lossy, the depth alone if
-/// that's all there is. Zero on either side means unread or mixed.
 pub fn stream_format(bit_depth: u8, sample_rate_hz: u32) -> String {
     match (bit_depth, khz(sample_rate_hz)) {
         (0, rate) if rate.is_empty() => String::new(),
@@ -259,7 +217,6 @@ pub fn stream_format(bit_depth: u8, sample_rate_hz: u32) -> String {
     }
 }
 
-/// Never empty, so a block always spans at least one row.
 pub fn effective_head_lines(
     headers: Headers,
     compact: &[HeadPiece],
@@ -276,8 +233,6 @@ pub fn effective_head_lines(
     }
 }
 
-/// "flac 16/44.1 kHz 1006 kbps" when everything agrees, a kbps range when
-/// tracks spread, and any part that's mixed or unread dropped.
 pub fn quality(
     codec: Option<&str>,
     min_kbps: u16,
@@ -299,12 +254,8 @@ pub fn quality(
         .join(" ")
 }
 
-/// One row's share of a heading block's cover tile. The rows have no
-/// spanning cell, so every row paints the whole block-tall square at the same
-/// spot, `lift` above itself, and the last row's draw shows. Clipping a slice
-/// per row instead leaves hairline seams once a font scale puts rows on
-/// fractional pixels. The radius goes on the cover itself, since gpui content
-/// masks stay rectangular.
+/// Every row paints the whole block-tall square: a slice per row leaves seams on fractional pixels.
+/// The radius goes on the cover, since gpui content masks stay rectangular.
 pub fn tile(
     thumb: Thumb,
     side: Pixels,
@@ -322,9 +273,6 @@ pub fn tile(
     )
 }
 
-/// The genre grouping's block tile, drawn with the grid's [`TileFace`]: a
-/// two-by-two mosaic once `thumbs` has [`MOSAIC`] covers, the lone first
-/// cover below that. The card leaves the name off for the header line.
 #[allow(clippy::too_many_arguments)]
 pub fn genre_tile(
     face: TileFace,
@@ -358,7 +306,7 @@ pub fn genre_tile(
     };
     let content: AnyElement = match (face, covers) {
         (TileFace::Color, _) => card(color.into(), color),
-        // The grid's angle rule, so neighbors in a hue family still tilt apart.
+        // The grid's angle rule, so neighbours in a hue family still tilt apart.
         (TileFace::Gradient, _) => card(
             linear_gradient(
                 ((seed >> 45) % 360) as f32,
@@ -379,7 +327,6 @@ pub fn genre_tile(
                     .bg(palette::alpha(color, 0x73)),
             )
             .into_any_element(),
-        // A coverless genre borrows the card so the tile still names it.
         (TileFace::Tinted, None) if !name.is_empty() => card(color.into(), color),
         (_, Some(covers)) => covers,
         (_, None) => art_content(Thumb::Missing, rounding, 16., false),
@@ -387,7 +334,6 @@ pub fn genre_tile(
     tile_frame(content, side, lift, art_side, margin)
 }
 
-/// Each quadrant rounds only its outer corner.
 fn mosaic_content(thumbs: &[Thumb], rounding: f32, grayed: bool) -> AnyElement {
     let quarter = |thumb: &Thumb, corner: usize| -> AnyElement {
         match thumb {
@@ -430,9 +376,6 @@ fn mosaic_content(thumbs: &[Thumb], rounding: f32, grayed: bool) -> AnyElement {
         .into_any_element()
 }
 
-/// The tile's placement frame. The square is also the crop: `Cover` overruns
-/// a non-square sleeve on its long side and that overrun paints over the rows
-/// around the block, so the clip sits on this box, not on the image.
 fn tile_frame(
     content: AnyElement,
     side: Pixels,
@@ -461,10 +404,8 @@ fn tile_frame(
         .into_any_element()
 }
 
-/// A cover's face, or the music-note placeholder for both pending and
-/// missing so a late cover fills in without a layout shift. The crop is the
-/// caller's to make on the sized box: `overflow_hidden` here masks against
-/// the image's own grown bounds and crops nothing.
+/// The crop is the caller's: `overflow_hidden` here masks against the image's own grown bounds and
+/// crops nothing.
 pub fn art_content(thumb: Thumb, rounding: f32, icon_px: f32, grayed: bool) -> AnyElement {
     match thumb {
         Thumb::Ready(image) => img(image)
@@ -503,9 +444,6 @@ fn flush_stats(row: Div, stats: &mut Vec<String>) -> Div {
     )
 }
 
-/// One heading line composed from its pieces. A run of adjacent stat pieces
-/// joins into one muted span. An empty field's piece drops out, except the
-/// name, which reads "Unknown" unless a shown album already names the line.
 pub fn line_content(
     pieces: &[HeadPiece],
     head: &GroupHead,
@@ -549,9 +487,6 @@ pub fn line_content(
                     row = row.child(
                         div()
                             .text_color(palette::text_bright())
-                            // Expanded, the name leads and truncates at
-                            // text_lg's 1.125 step; compact keeps it whole
-                            // and lets the album truncate.
                             .map(|d| {
                                 if expanded {
                                     d.min_w_0()
@@ -630,7 +565,7 @@ pub fn line_content(
                 row = flush_stats(row, &mut stats);
                 if let Some(thumb) = &head.thumb {
                     let side = look.line_px - tokens::SPACE_XS * 2.;
-                    // The square carries the crop, same as the block tile.
+
                     row = row.child(
                         div()
                             .flex_none()
@@ -681,7 +616,6 @@ mod tests {
 
     #[test]
     fn a_rate_reads_as_khz() {
-        // Pin the locale, since the decimal mark comes from it.
         rox_i18n::pin_thread_locale("en-CA");
         assert_eq!(khz(44100), "44.1");
         assert_eq!(khz(48000), "48");
@@ -715,7 +649,7 @@ mod tests {
             quality(Some("mp3"), 192, 320, 0, 44100),
             "mp3 44.1 kHz 192-320 kbps"
         );
-        // A mixed run: codec, depth, and rate zero out.
+
         assert_eq!(quality(None, 192, 320, 0, 0), "192-320 kbps");
         assert_eq!(quality(None, 0, 0, 0, 0), "");
         assert_eq!(quality(Some("wav"), 0, 0, 16, 48000), "wav 16/48 kHz");

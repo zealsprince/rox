@@ -1,18 +1,3 @@
-//! Lyrics for a track: find them, parse LRC, save edits back. Three homes
-//! (a sidecar, the app's store, the embedded tag), and an edit saves to the
-//! home it loaded from. Blocking.
-//!
-//! A "no lyrics" mark in the store outranks every home, so a cleared sheet
-//! isn't refilled by the next automatic lookup.
-//!
-//! A track without a file (a server song, a station's announced song) keeps
-//! its sheet in the store under a [`Subject`] identity.
-//!
-//! The parser is forgiving: leading `[mm:ss.xx]` groups are timestamps, an
-//! `[offset:ms]` tag shifts them, other id tags drop, and an unsynced sheet
-//! reads as plain lines. Enhanced (A2) `<mm:ss.xx>` word tags become
-//! [`Line::words`].
-
 use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -20,27 +5,18 @@ use std::sync::Arc;
 
 use crate::writer::{self, Change, Field};
 
-/// Timed format first. Each is tried as a stem swap (track.lrc) and appended
-/// (track.mp3.lrc), the two conventions in the wild.
 const SIDECAR_EXTS: [&str; 2] = ["lrc", "txt"];
 
-/// Remembered so an edit saves back to the same place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
-    /// USLT on ID3v2, UNSYNCEDLYRICS on Vorbis.
     Tag,
     Sidecar(PathBuf),
     Store(PathBuf),
 }
 
-/// What a sheet belongs to. Anything without a file has only the store.
-/// A server song's identity is its id; a station's is the song it announced,
-/// not the stream.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Subject {
     File(PathBuf),
-    /// Build through [`Subject::remote`] and [`Subject::song`] so the two
-    /// namespaces never collide.
     Remote(String),
 }
 
@@ -49,15 +25,13 @@ impl Subject {
         Subject::Remote(format!("track:{fragment}"))
     }
 
-    /// Case and outer space dropped, so one song announced two ways lands on one
-    /// sheet. None when either half is missing.
     pub fn song(artist: &str, title: &str) -> Option<Subject> {
         let artist = artist.trim();
         let title = title.trim();
         if artist.is_empty() || title.is_empty() {
             return None;
         }
-        // The separator is a control character no announced title can carry.
+
         let mut id = String::from("song:");
         id.push_str(&artist.to_lowercase());
         id.push('\u{1}');
@@ -73,7 +47,7 @@ impl Subject {
         }
     }
 
-    /// A file hashes its bare path, which keeps pre-remote store entries valid.
+    /// A file hashes its bare path: changing that orphans every existing store sheet.
     fn ident(&self) -> &[u8] {
         match self {
             Subject::File(path) => path.as_os_str().as_encoded_bytes(),
@@ -88,21 +62,17 @@ impl From<PathBuf> for Subject {
     }
 }
 
-/// A byte range into [`Line::text`], so a display can cut mid-word.
 #[derive(Clone, Debug)]
 pub struct Word {
     pub at: f64,
     pub range: Range<usize>,
 }
 
-/// `at` is None for an unsynced line. `words` and `end` are empty unless the
-/// sheet is enhanced (A2).
 #[derive(Clone, Debug, Default)]
 pub struct Line {
     pub at: Option<f64>,
     pub text: String,
     pub words: Vec<Word>,
-    /// Off a trailing `<mm:ss.xx>` tag.
     pub end: Option<f64>,
 }
 
@@ -110,13 +80,9 @@ pub struct Lyrics {
     pub source: Source,
     pub text: String,
     pub lines: Vec<Line>,
-    /// At least one line has a timestamp.
     pub synced: bool,
 }
 
-/// Sidecar, then store, then tag. A sidecar wins: a file placed beside the
-/// track is a stronger signal than what the app filled in. The "no lyrics"
-/// mark overrides all three.
 pub fn load(subject: &Subject, store_dir: Option<&Path>) -> Option<Lyrics> {
     if marked_none(subject, store_dir) {
         return None;
@@ -141,7 +107,6 @@ pub fn load(subject: &Subject, store_dir: Option<&Path>) -> Option<Lyrics> {
     Some(build(tag_lyrics(subject.file()?)?, Source::Tag))
 }
 
-/// A blank frame counts as missing.
 pub(crate) fn tag_lyrics(path: &Path) -> Option<String> {
     writer::read(path)
         .ok()?
@@ -151,9 +116,6 @@ pub(crate) fn tag_lyrics(path: &Path) -> Option<String> {
         .filter(|text| !text.trim().is_empty())
 }
 
-/// Clear every home at once, since [`save`] touches one and the others would
-/// surface. The tag is only rewritten when it has words. The mark is the
-/// caller's: see [`set_marked_none`].
 pub fn wipe(subject: &Subject, store_dir: Option<&Path>) -> Result<(), String> {
     if let Some(path) = subject.file() {
         for side in sidecar_candidates(path) {
@@ -185,8 +147,6 @@ fn remove_if_present(file: &Path) -> Result<(), std::io::Error> {
     }
 }
 
-/// Saving nothing marks the track as having no lyrics; saving words lifts
-/// the mark.
 pub fn save(
     subject: &Subject,
     target: &Source,
@@ -210,7 +170,7 @@ pub fn save(
         Source::Sidecar(file) => save_file(file, text, false),
         Source::Store(file) => save_file(file, text, true),
     }?;
-    // Only after the write succeeded.
+
     match store_dir {
         Some(dir) => set_marked_none(subject, dir, text.trim().is_empty()),
         None => Ok(()),
@@ -221,7 +181,6 @@ pub fn marked_none(subject: &Subject, store_dir: Option<&Path>) -> bool {
     store_dir.is_some_and(|dir| none_marker(dir, subject).exists())
 }
 
-/// The mark is an empty file beside the store's sheets.
 pub fn set_marked_none(subject: &Subject, store_dir: &Path, on: bool) -> Result<(), String> {
     let file = none_marker(store_dir, subject);
     if !on {
@@ -231,7 +190,6 @@ pub fn set_marked_none(subject: &Subject, store_dir: &Path, on: bool) -> Result<
     fs::write(&file, []).map_err(|e| format!("write lyrics mark: {e}"))
 }
 
-/// The store's folder is created on first save.
 fn save_file(file: &Path, text: &str, make_dir: bool) -> Result<(), String> {
     if text.trim().is_empty() {
         return remove_if_present(file).map_err(|e| format!("remove lyrics file: {e}"));
@@ -239,19 +197,16 @@ fn save_file(file: &Path, text: &str, make_dir: bool) -> Result<(), String> {
     if make_dir && let Some(parent) = file.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("create lyrics folder: {e}"))?;
     }
-    // Clone and rename, so a crash never truncates the sheet.
+
     let tmp = writer::tmp_path(file);
     rox_package::fresh::write(&tmp, text).map_err(|e| format!("write lyrics file: {e}"))?;
     fs::rename(&tmp, file).map_err(|e| format!("rename lyrics file: {e}"))
 }
 
-/// One flat folder named by a hash of the subject, so no library folder
-/// shape is mirrored.
 pub fn store_file(dir: &Path, subject: &Subject) -> PathBuf {
     store_entry(dir, subject, "lrc")
 }
 
-/// The store sheet's name under another extension.
 pub fn none_marker(dir: &Path, subject: &Subject) -> PathBuf {
     store_entry(dir, subject, "none")
 }
@@ -273,8 +228,6 @@ pub fn format_stamp(secs: f64) -> String {
     format!("[{}]", stamp_body(secs, 2))
 }
 
-/// Rounded in whole units of the last place before splitting off minutes,
-/// so 59.999 becomes 01:00.00, never 00:60.00.
 fn stamp_body(secs: f64, decimals: usize) -> String {
     let unit = 10_u64.pow(decimals as u32);
     let total = (secs.max(0.0) * unit as f64).round() as u64;
@@ -292,8 +245,6 @@ fn stamp_body(secs: f64, decimals: usize) -> String {
     }
 }
 
-/// Move every `[..]` line stamp and `<..>` word stamp by `delta`, keeping each
-/// stamp's own precision and every other byte. Nothing goes below zero.
 pub fn shift_stamps(text: &str, delta: f64) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -307,7 +258,6 @@ pub fn shift_stamps(text: &str, delta: f64) -> String {
         let inner = &rest[1..end];
         match parse_time(inner) {
             Some(secs) => {
-                // A whole-second stamp grows to two places so the nudge fits.
                 let decimals = inner
                     .split_once('.')
                     .map_or(0, |(_, frac)| frac.trim().len())
@@ -324,8 +274,6 @@ pub fn shift_stamps(text: &str, delta: f64) -> String {
     out
 }
 
-/// Every stamp as (editor row, seconds), offset applied, in stable time
-/// order. A line with several stamps appears once per stamp.
 pub fn stamp_rows(text: &str) -> Vec<(usize, f64)> {
     let offset = text.lines().find_map(offset_tag).unwrap_or(0.0) / 1000.0;
     let mut rows: Vec<(usize, f64)> = text
@@ -342,7 +290,6 @@ pub fn stamp_rows(text: &str) -> Vec<(usize, f64)> {
     rows
 }
 
-/// None before the first stamp. Same grace as [`active_line`].
 pub fn row_at(rows: &[(usize, f64)], position: f64) -> Option<usize> {
     rows.iter()
         .take_while(|(_, at)| *at <= position + 0.05)
@@ -350,7 +297,6 @@ pub fn row_at(rows: &[(usize, f64)], position: f64) -> Option<usize> {
         .map(|(row, _)| *row)
 }
 
-/// A leading id tag stops the strip.
 pub fn strip_leading_stamps(line: &str) -> &str {
     let mut rest = line;
     loop {
@@ -375,8 +321,6 @@ fn build(text: String, source: Source) -> Lyrics {
     }
 }
 
-/// Public so a rename can move each sidecar convention to its matching new
-/// name, `.mp3.lrc` to `.flac.lrc`.
 pub fn sidecar_candidates(path: &Path) -> Vec<PathBuf> {
     let mut out = Vec::with_capacity(SIDECAR_EXTS.len() * 2);
     for ext in SIDECAR_EXTS {
@@ -390,7 +334,6 @@ pub fn sidecar_candidates(path: &Path) -> Vec<PathBuf> {
 }
 
 pub fn parse(text: &str) -> (Vec<Line>, bool) {
-    // The offset tag can appear anywhere. Positive means the lyrics run early.
     let offset = text.lines().find_map(offset_tag).unwrap_or(0.0) / 1000.0;
 
     let mut timed = Vec::new();
@@ -398,7 +341,6 @@ pub fn parse(text: &str) -> (Vec<Line>, bool) {
         let (times, body) = scan_times(raw);
         let (body, words, end) = scan_words(&body);
 
-        // A repeated stamp's word clock shifts by its distance from the first.
         let first = times.first().copied();
         for at in times {
             let shift = at - first.unwrap_or(at);
@@ -421,7 +363,6 @@ pub fn parse(text: &str) -> (Vec<Line>, bool) {
         return (timed, true);
     }
 
-    // No timestamps: plain lines in file order, blanks kept for verse spacing.
     let plain = text
         .lines()
         .map(|line| Line {
@@ -433,7 +374,6 @@ pub fn parse(text: &str) -> (Vec<Line>, bool) {
     (plain, false)
 }
 
-/// Id tags among the groups are dropped.
 fn scan_times(line: &str) -> (Vec<f64>, String) {
     let mut rest = line;
     let mut times = Vec::new();
@@ -452,8 +392,6 @@ fn scan_times(line: &str) -> (Vec<f64>, String) {
     (times, rest.trim_end().to_string())
 }
 
-/// Each `<mm:ss.xx>` tag times the text up to the next. A bracket with no
-/// time stays in the text, so `<3` still reads.
 fn scan_words(body: &str) -> (String, Vec<Word>, Option<f64>) {
     if !body.contains('<') {
         return (body.trim_end().to_string(), Vec::new(), None);
@@ -485,8 +423,6 @@ fn scan_words(body: &str) -> (String, Vec<Word>, Option<f64>) {
     }
     text.push_str(rest);
 
-    // A last tag with only whitespace after it closes the line; with text after
-    // it, it opened the final word.
     let end = match open {
         Some((at, start)) if text[start..].trim().is_empty() => Some(at),
         open => {
@@ -497,8 +433,6 @@ fn scan_words(body: &str) -> (String, Vec<Word>, Option<f64>) {
     (text.trim_end().to_string(), words, end)
 }
 
-/// Trimmed at both ends so a display never lights the gap before the next
-/// word. A tag over whitespace alone names no word.
 fn push_word(words: &mut Vec<Word>, open: Option<(f64, usize)>, text: &str) {
     let Some((at, start)) = open else { return };
 
@@ -531,11 +465,8 @@ fn offset_tag(line: &str) -> Option<f64> {
         .flatten()
 }
 
-/// How long a rest waits past the line it follows, so the last words linger.
 const REST_HOLD_SECS: f64 = 4.0;
 
-/// A lead-in rest before a late first line, and a rest in each gap wider
-/// than `gap_secs`. Relies on [`parse`]'s time order.
 pub fn weave_rests(raw: &Arc<Lyrics>, intro: bool, gap: bool, gap_secs: f64) -> Arc<Lyrics> {
     if !raw.synced || (!intro && !gap) {
         return raw.clone();
@@ -546,7 +477,6 @@ pub fn weave_rests(raw: &Arc<Lyrics>, intro: bool, gap: bool, gap_secs: f64) -> 
         if let Some(at) = line.at {
             match prev_timed {
                 None if intro && at > gap_secs => lines.push(rest_line(0.0)),
-                // Clamped before the midpoint so a short gap still splits cleanly.
                 Some(prev) if gap && at - prev > gap_secs => {
                     let hold = ((at - prev) * 0.5).min(REST_HOLD_SECS);
                     lines.push(rest_line(prev + hold));
@@ -573,7 +503,6 @@ pub fn rest_line(at: f64) -> Line {
     }
 }
 
-/// None before the first line. Relies on [`parse`]'s time order.
 pub fn active_line(lyrics: &Lyrics, position: f64) -> Option<usize> {
     let mut active = None;
     for (ix, line) in lyrics.lines.iter().enumerate() {
@@ -586,15 +515,11 @@ pub fn active_line(lyrics: &Lyrics, position: f64) -> Option<usize> {
     active
 }
 
-/// A byte offset into [`Line::text`] on a char boundary. A word-timed line
-/// slides through each word over its own span, mid-word included; a
-/// line-synced one spreads evenly. `until` is the next line's start, used
-/// when the line doesn't time its own end.
 pub fn read_head(line: &Line, position: f64, until: Option<f64>) -> usize {
     let Some(start) = line.at else {
         return 0;
     };
-    // With no end at all the line is the sheet's last and reads as done.
+
     let end = line.end.or(until);
 
     if position <= start {
@@ -633,7 +558,6 @@ pub fn read_head(line: &Line, position: f64, until: Option<f64>) -> usize {
     };
     let head = from + ((to - from) as f64 * frac).round() as usize;
 
-    // Walk back so a split never lands mid-character.
     floor_boundary(&line.text, head.min(line.text.len()))
 }
 
@@ -658,16 +582,12 @@ fn floor_boundary(text: &str, mut at: usize) -> usize {
     at
 }
 
-/// Assumed span of a last line-synced line, so it reads through rather than
-/// snapping whole.
 const LINE_SPAN_SECS: f64 = 4.0;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// LRC tags come in any order, and every reader expects time order. Equal
-    /// stamps keep file order.
     #[test]
     fn timed_lines_parse_and_sort() {
         let (lines, synced) = parse("[00:12.50]second\n[00:01.00]first\n");
@@ -967,7 +887,7 @@ mod tests {
 
         assert_eq!(head(11.0), "");
         assert_eq!(head(12.0), "");
-        // Where exactly is float arithmetic; cutting inside the word is the point.
+
         assert!(head(12.2).starts_with("Br"));
         assert!(head(12.2).len() < "Bring".len());
         assert_eq!(head(12.4), "Bring ");

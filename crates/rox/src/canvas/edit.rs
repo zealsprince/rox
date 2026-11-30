@@ -1,13 +1,3 @@
-//! The canvas editor's arithmetic (ADR 33): what a drag, a resize or a turn
-//! does to an item's place, where snapping pulls it, how grouping and
-//! ungrouping re-express a place so nothing moves on screen, and the undo
-//! stack. Pure functions over rox-canvas's types, so every one of them tests
-//! without a window.
-//!
-//! Drawing the handles and reading the pointer belong to the canvas panel,
-//! which calls in here with screen pixels and writes the result through its
-//! one edit path.
-
 use std::time::{Duration, Instant};
 
 use rox_canvas::{
@@ -16,29 +6,18 @@ use rox_canvas::{
     unproject_delta,
 };
 
-/// How far an edge or a center is pulled to a snap line, in pixels.
 pub(crate) const SNAP_REACH: f32 = 6.;
 
-/// The angle a shift-held turn sticks to, in degrees.
 pub(crate) const TURN_SNAP: f32 = 15.;
 
-/// How far Bring Forward and Send Back carry an item past the last sibling
-/// in that direction, in pixels of depth.
 pub(crate) const DEPTH_STEP: f32 = 10.;
 
-/// How far a new item steps down and right off one already standing where
-/// it would go, in the parent's units.
 pub(crate) const CASCADE_STEP: f32 = 24.;
 
-/// Steps kept for undo. Each holds two whole item trees, dock dumps included.
 const MAX_UNDOS: usize = 200;
 
-/// Edits to one field this close together are one undo step, so a scrubbed
-/// slider undoes in one go.
 const MERGE_WINDOW: Duration = Duration::from_millis(800);
 
-/// Grids and text stay square to the screen at their own size. Rotation and
-/// scale are stored on them and unused.
 pub(crate) fn is_flat(content: &Content) -> bool {
     matches!(content, Content::Grid { .. } | Content::Text { .. })
 }
@@ -49,14 +28,10 @@ pub(crate) fn is_flat(content: &Content) -> bool {
 struct Step<T> {
     before: T,
     after: T,
-    /// Set for edits that merge with the next one to the same field.
     key: Option<String>,
     at: Instant,
 }
 
-/// The canvas's history: whole item trees before and after each edit. Dock
-/// edits inside a grid stay out of it, because a live grid keeps its own
-/// tree across an undo and folds its dump back in on the next save.
 pub(crate) struct History<T = CanvasState> {
     undos: Vec<Step<T>>,
     redos: Vec<Step<T>>,
@@ -72,7 +47,6 @@ impl<T> Default for History<T> {
 }
 
 impl<T: Clone + PartialEq> History<T> {
-    /// A new edit drops whatever was undone, the way every editor does.
     pub(crate) fn record(&mut self, before: T, after: T, key: Option<&str>, now: Instant) {
         if before == after {
             return;
@@ -101,7 +75,6 @@ impl<T: Clone + PartialEq> History<T> {
         });
     }
 
-    /// The tree to go back to.
     pub(crate) fn undo(&mut self) -> Option<T> {
         let step = self.undos.pop()?;
         let before = step.before.clone();
@@ -109,7 +82,6 @@ impl<T: Clone + PartialEq> History<T> {
         Some(before)
     }
 
-    /// The tree to go forward to.
     pub(crate) fn redo(&mut self) -> Option<T> {
         let step = self.redos.pop()?;
         let after = step.after.clone();
@@ -128,7 +100,6 @@ impl<T: Clone + PartialEq> History<T> {
 
 // ── The tree ──
 
-/// Ids from the top level down to `id`, `id` last.
 pub(crate) fn path_to(items: &[CanvasItem], id: &str) -> Option<Vec<String>> {
     for item in items {
         if item.id == id {
@@ -146,7 +117,6 @@ pub(crate) fn path_to(items: &[CanvasItem], id: &str) -> Option<Vec<String>> {
     None
 }
 
-/// The list holding `id` and its index there.
 fn siblings_mut<'a>(
     items: &'a mut Vec<CanvasItem>,
     id: &str,
@@ -166,7 +136,6 @@ fn siblings_mut<'a>(
     None
 }
 
-/// The list holding `id`, read only.
 pub(crate) fn siblings<'a>(items: &'a [CanvasItem], id: &str) -> Option<&'a [CanvasItem]> {
     if items.iter().any(|item| item.id == id) {
         return Some(items);
@@ -178,16 +147,11 @@ pub(crate) fn siblings<'a>(items: &'a [CanvasItem], id: &str) -> Option<&'a [Can
     })
 }
 
-/// The frame `id` is placed in: the stage's, or its group's, with its cell
-/// when the group stacks.
 pub(crate) fn parent_frame(canvas: &CanvasState, id: &str, viewport: Viewport) -> Option<Frame> {
     let (frames, ix) = sibling_frames(canvas, id, viewport)?;
     frames.get(ix).copied()
 }
 
-/// The frame each item in the list holding `id` is placed in, and where
-/// `id` is in it. A stack lays its children out as the editor draws them:
-/// each takes its room unless it's switched off, whatever its case.
 pub(crate) fn sibling_frames(
     canvas: &CanvasState,
     id: &str,
@@ -215,14 +179,12 @@ pub(crate) fn sibling_frames(
     None
 }
 
-/// The stack laying out the list `id` is in, if its group has one.
 pub(crate) fn stack_of(canvas: &CanvasState, id: &str) -> Option<Stack> {
     let mut path = path_to(&canvas.items, id)?;
     path.pop();
     canvas.find(path.last()?)?.stack
 }
 
-/// The frame a group hands its children.
 pub(crate) fn group_frame(canvas: &CanvasState, id: &str, viewport: Viewport) -> Option<Frame> {
     let parent = parent_frame(canvas, id, viewport)?;
     let group = canvas.find(id)?;
@@ -230,22 +192,17 @@ pub(crate) fn group_frame(canvas: &CanvasState, id: &str, viewport: Viewport) ->
         .then(|| child_frame(group, &parent, &Live::default()))
 }
 
-/// Takes `id` out wherever it sits, children and dock dump with it.
 pub(crate) fn remove(canvas: &mut CanvasState, id: &str) -> Option<CanvasItem> {
     let (list, ix) = siblings_mut(&mut canvas.items, id)?;
     Some(list.remove(ix))
 }
 
-/// Whether the groups nest within what this canvas has left of the cap.
 pub(crate) fn fits(canvas: &CanvasState, levels_left: usize) -> bool {
     canvas.cost().depth <= levels_left
 }
 
 // ── Moving ──
 
-/// The position that carries `item` by `screen_delta` pixels from where it
-/// sat at `start`, at its own depth. Each axis stays in its unit, so a drag
-/// on a fractional axis writes a fraction.
 pub(crate) fn moved(
     item: &CanvasItem,
     parent: &Frame,
@@ -263,8 +220,6 @@ pub(crate) fn moved(
     start.shifted([du, dv], parent.size)
 }
 
-/// The nudge that pulls a box's edges or center onto the nearest line within
-/// `reach`, per axis. `moving` is left, top, right, bottom.
 pub(crate) fn snap(moving: [f32; 4], xs: &[f32], ys: &[f32], reach: f32) -> [f32; 2] {
     let pull = |own: [f32; 3], lines: &[f32]| {
         let mut best: Option<f32> = None;
@@ -290,7 +245,6 @@ pub(crate) fn snap(moving: [f32; 4], xs: &[f32], ys: &[f32], reach: f32) -> [f32
 
 // ── Resizing ──
 
-/// Which sides a resize handle moves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Edges {
     pub left: bool,
@@ -300,7 +254,6 @@ pub(crate) struct Edges {
 }
 
 impl Edges {
-    /// The eight handles, corners first.
     pub(crate) const ALL: [Edges; 8] = [
         Edges::of(true, true, false, false),
         Edges::of(false, true, true, false),
@@ -322,11 +275,6 @@ impl Edges {
     }
 }
 
-/// A flat item's place after dragging `edges` of its screen box by `delta`.
-/// The sides not dragged stay where they were, so the center moves too. Each
-/// length keeps its unit, and the box never shrinks under `floor` pixels. A
-/// locked shape keeps its shape ([`locked_box`]). In a stack only the size
-/// changes: the stack moves the box to fit it, and the offset stays.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn resized(
     item: &CanvasItem,
@@ -377,8 +325,6 @@ pub(crate) fn resized(
     );
     let units = [(right - left) / k, (bottom - top) / k];
 
-    // A side neither edge of which moved keeps its length as saved, which a
-    // child that grows in a stack needs: its box there isn't its own size.
     let dragged = [edges.left || edges.right, edges.top || edges.bottom];
     let mut next = item.clone();
     for axis in 0..2 {
@@ -396,9 +342,6 @@ pub(crate) fn resized(
     centred(next, parent, camera, viewport, flat, target)
 }
 
-/// `units` long, a fraction where the side was one and the parent has a
-/// length to divide by. A mixed side keeps its fraction and its units take
-/// the change.
 fn resized_length(length: Length, units: f32, parent_axis: f32) -> Length {
     match length {
         Length::Stage(_) if parent_axis > 0. => Length::Stage(units / parent_axis),
@@ -407,13 +350,6 @@ fn resized_length(length: Length, units: f32, parent_axis: f32) -> Length {
     }
 }
 
-/// A locked item resized, and the middle its box should land on, or None
-/// for an item with no lock or no box to scale. The shape holds: a corner
-/// scales the box by the drag along its diagonal and keeps the opposite
-/// corner, and an edge scales it by the drag across that edge, keeping the
-/// opposite edge and the middle of the two beside it. Every side of the
-/// space the sizes give scales by the same factor, in its own unit, so the
-/// item answers a new window shape as it did before.
 fn locked_box(
     item: &CanvasItem,
     parent: &Frame,
@@ -429,7 +365,6 @@ fn locked_box(
         return None;
     }
 
-    // The box as an unlocked drag would leave it.
     let horizontal = edges.left || edges.right;
     let vertical = edges.top || edges.bottom;
     let grow = |near: bool, far: bool, by: f32| match (near, far) {
@@ -447,8 +382,6 @@ fn locked_box(
         (false, false) => return None,
     };
 
-    // Each side of the space stops at its limits, a minimum winning a tie,
-    // and the drawn box never under the floor.
     let space = item.place.space_in(parent.size);
     let (mut most, mut least) = (f32::INFINITY, 0f32);
     for axis in 0..2 {
@@ -496,7 +429,6 @@ fn locked_box(
     Some((next, [x, y]))
 }
 
-/// `next` moved so its drawn box's middle lands on `target`, in pixels.
 fn centred(
     mut next: CanvasItem,
     parent: &Frame,
@@ -505,8 +437,6 @@ fn centred(
     flat: bool,
     target: [f32; 2],
 ) -> Place {
-    // The new size moves the center about the anchor, so it's measured where
-    // it landed and carried to the middle of the new box.
     if let Some(projected) = project(
         &next,
         parent,
@@ -527,8 +457,6 @@ fn centred(
     next.place
 }
 
-/// A dragged side of a size with limits stops at them, measured from the
-/// side that isn't dragged. `ends` are the near and far edge in pixels.
 fn held_to_limits(place: &Place, axis: usize, dragged: [bool; 2], ends: [&mut f32; 2], k: f32) {
     let limited = place.min_size[axis].is_some() || place.max_size[axis].is_some();
     if !limited || !(dragged[0] || dragged[1]) {
@@ -544,15 +472,11 @@ fn held_to_limits(place: &Place, axis: usize, dragged: [bool; 2], ends: [&mut f3
     }
 }
 
-/// The same place measured from another anchor, so the item stays put. In
-/// a stack the anchor doesn't place the box, so only it changes.
 pub(crate) fn with_anchor(item: &CanvasItem, parent: &Frame, anchor: Anchor) -> Place {
     let size = item.place.size_in(parent.size);
     let from = item.place.anchor.fraction();
     let to = anchor.fraction();
 
-    // The center sits at the anchor's point, plus the position, plus the
-    // anchor's own offset into the box, which moves the other way.
     let mut place = item.place;
     place.anchor = anchor;
     if parent.cell.is_some() {
@@ -569,9 +493,6 @@ pub(crate) fn with_anchor(item: &CanvasItem, parent: &Frame, anchor: Anchor) -> 
 
 // ── Turning ──
 
-/// The angle the pointer swept about `center` going from `from` to `to`, in
-/// degrees, -180 to 180. Screen y runs down, so clockwise is positive, the
-/// way a turn about z goes.
 pub(crate) fn ring_turn(center: [f32; 2], from: [f32; 2], to: [f32; 2]) -> f32 {
     let angle = |p: [f32; 2]| (p[1] - center[1]).atan2(p[0] - center[0]);
     let swept = (angle(to) - angle(from)).to_degrees();
@@ -579,8 +500,6 @@ pub(crate) fn ring_turn(center: [f32; 2], from: [f32; 2], to: [f32; 2]) -> f32 {
     (swept + 180.).rem_euclid(360.) - 180.
 }
 
-/// A grip turns the item as if the pointer rolled its edge: travel along an
-/// arc of `radius` pixels.
 pub(crate) fn grip_turn(travel: f32, radius: f32) -> f32 {
     if radius <= 0. {
         return 0.;
@@ -599,8 +518,6 @@ pub(crate) fn snapped(angle: f32, shift: bool) -> f32 {
 
 // ── Depth ──
 
-/// The depth that carries sibling `index` exactly one place forward or back
-/// in paint order, or None when it's already at that end.
 pub(crate) fn step_depth(depths: &[f32], index: usize, forward: bool) -> Option<f32> {
     let order = paint_order(depths);
     let at = order.iter().position(|&ix| ix == index)?;
@@ -623,8 +540,6 @@ pub(crate) fn step_depth(depths: &[f32], index: usize, forward: bool) -> Option<
     })
 }
 
-/// The depth that carries sibling `index` in front of every other sibling,
-/// or behind them all, or None when it's already there.
 pub(crate) fn end_depth(depths: &[f32], index: usize, front: bool) -> Option<f32> {
     let order = paint_order(depths);
     let at = order.iter().position(|&ix| ix == index)?;
@@ -638,7 +553,6 @@ pub(crate) fn end_depth(depths: &[f32], index: usize, front: bool) -> Option<f32
     }
 }
 
-/// Each sibling's depth, as the painter orders them.
 pub(crate) fn depths(siblings: &[CanvasItem], parent: &Frame) -> Vec<f32> {
     siblings
         .iter()
@@ -651,8 +565,6 @@ pub(crate) fn depths(siblings: &[CanvasItem], parent: &Frame) -> Vec<f32> {
         .collect()
 }
 
-/// The `position.z` that puts the item at `target` depth. Depth runs along
-/// the parent's z axis as it sits in the world, so a turned group scales it.
 pub(crate) fn z_for_depth(item: &CanvasItem, parent: &Frame, current: f32, target: f32) -> f32 {
     let along = parent.transform.vector([0., 0., 1.])[2];
     if along.abs() <= f32::EPSILON {
@@ -664,13 +576,6 @@ pub(crate) fn z_for_depth(item: &CanvasItem, parent: &Frame, current: f32, targe
 
 // ── Placing ──
 
-/// Where a new item with `place` goes among `siblings`: its position, stepped
-/// down and right by [`CASCADE_STEP`] for as long as a sibling of the same
-/// size on the same anchor already stands there, the way a design tool
-/// cascades a duplicate. A copy over an identical one reads as a single item.
-/// Size counts so a new item over a converted window's full-stage grid stays
-/// centred. Positions compare where they land in a parent box of `parent`,
-/// and a fractional axis steps by the same units.
 pub(crate) fn cascaded(siblings: &[CanvasItem], place: &Place, parent: [f32; 2]) -> Position {
     let taken = |spot: Position| {
         let [x, y, _] = spot.resolve(parent);
@@ -693,8 +598,6 @@ pub(crate) fn cascaded(siblings: &[CanvasItem], place: &Place, parent: [f32; 2])
 
 // ── Groups ──
 
-/// Wraps `id` in a new group at its place, with the item at the group's
-/// center filling it, so nothing moves on screen. The group's id.
 pub(crate) fn group(
     canvas: &mut CanvasState,
     id: &str,
@@ -721,8 +624,7 @@ pub(crate) fn group(
         place,
         ..CanvasItem::default()
     };
-    // A case's own place was in the parent's units, and the item now sits
-    // in the group's.
+
     if let Some(parent) = parent {
         let inner = child_frame(&wrapper, &parent.without_cell(), &Live::default());
         carry_cases(&mut item, place, &parent.without_cell(), &inner, false);
@@ -744,11 +646,6 @@ pub(crate) fn group(
     Some(group_id)
 }
 
-/// Wraps several siblings in one new group, each re-placed into it so
-/// nothing moves on screen. The group's box is the one around theirs before
-/// any turn, in the parent's units, at the depth of the one nearest the
-/// viewer, and it takes the first one's slot in the list. The group's id.
-/// None when they don't share one list, or past the nesting cap.
 pub(crate) fn group_many(
     canvas: &mut CanvasState,
     ids: &[String],
@@ -808,8 +705,6 @@ pub(crate) fn group_many(
         .collect();
     let mut kept: Vec<CanvasItem> = kept.into_iter().map(|(item, _)| item).collect();
 
-    // In a stack the new group takes the first one's slot, and the stack
-    // places it from there.
     if parent_stacks {
         zero_offsets(&mut wrapper.place);
     }
@@ -825,8 +720,6 @@ pub(crate) fn group_many(
     Some(group_id)
 }
 
-/// Lifts every child of group `id` into the group's parent, each re-placed
-/// so it stays where it was on screen. The group's opacity folds into them.
 pub(crate) fn ungroup(canvas: &mut CanvasState, id: &str, viewport: Viewport) -> bool {
     let Some(parent) = parent_frame(canvas, id, viewport) else {
         return false;
@@ -853,7 +746,6 @@ pub(crate) fn ungroup(canvas: &mut CanvasState, id: &str, viewport: Viewport) ->
         return false;
     };
 
-    // Lifted into a stack, the stack places them.
     let into_stack = parent.cell.is_some();
     let lifted = items.into_iter().zip(froms).map(|(mut child, from)| {
         let was = child.place;
@@ -872,9 +764,6 @@ pub(crate) fn ungroup(canvas: &mut CanvasState, id: &str, viewport: Viewport) ->
     true
 }
 
-/// Moves `id` into group `into`, or to the top level for None, re-placed so
-/// it stays where it was on screen. Refused into itself, into one of its
-/// own children, or past the nesting cap.
 pub(crate) fn move_into(
     canvas: &mut CanvasState,
     id: &str,
@@ -936,12 +825,6 @@ pub(crate) fn move_into(
     true
 }
 
-/// Each case of `item` that has a place of its own re-placed from `from`
-/// into `to`, as the item's own place was, so the item stays where that
-/// case put it on screen. `was` is the item's own place before the move,
-/// which the case's stands over. Every field a case set follows the move,
-/// and any other the move leaves different from the item's new place joins
-/// the case. Into a stack, the stack places it in every case.
 fn carry_cases(item: &mut CanvasItem, was: Place, from: &Frame, to: &Frame, into_stack: bool) {
     let now = item.place;
     let mut probe = CanvasItem {
@@ -979,9 +862,6 @@ fn carry_cases(item: &mut CanvasItem, was: Place, from: &Frame, to: &Frame, into
     }
 }
 
-/// The place in `to` that lands `item` where it sits in `from`: the same
-/// center, the same turn, the same size on screen. Rotation and scale
-/// compose through the frames; the size keeps its unit.
 pub(crate) fn reexpress(item: &CanvasItem, from: &Frame, to: &Frame) -> Place {
     let own = child_frame(item, from, &Live::default());
     let size = own.size;
@@ -991,8 +871,6 @@ pub(crate) fn reexpress(item: &CanvasItem, from: &Frame, to: &Frame) -> Place {
         return item.place;
     };
 
-    // What's left of the item's own turn and scale once the new parent's
-    // are taken out.
     let linear = back * own.transform;
     let column = linear.vector([1., 0., 0.]);
     let scale = (column[0] * column[0] + column[1] * column[1] + column[2] * column[2]).sqrt();
@@ -1039,13 +917,11 @@ pub(crate) fn reexpress(item: &CanvasItem, from: &Frame, to: &Frame) -> Place {
     }
 }
 
-/// Angles a, b, c with `m / scale` = Rx(a) Ry(b) Rz(c), in degrees.
 fn euler_xyz(m: &Mat4, scale: f32) -> [f32; 3] {
     let r = |row: usize, col: usize| m.0[row][col] / scale;
     let b = r(0, 2).clamp(-1., 1.).asin();
 
-    // Looking straight along y, x and z turn about the same axis and only
-    // their sum is known, so z takes none of it.
+    // Gimbal lock: x and z turn about one axis and only their sum is known, so z takes none.
     if b.cos().abs() < 1e-5 {
         let a = r(2, 1).atan2(r(1, 1));
         return [a.to_degrees(), b.to_degrees(), 0.];
@@ -1062,7 +938,6 @@ fn euler_xyz(m: &Mat4, scale: f32) -> [f32; 3] {
     ]
 }
 
-/// The inverse of an affine transform, None when it flattens space.
 fn invert(m: &Mat4) -> Option<Mat4> {
     let a = &m.0;
     let cof =
@@ -1094,19 +969,12 @@ fn invert(m: &Mat4) -> Option<Mat4> {
 
 // ── Stacks ──
 
-/// x and y back to zero in the unit each has, so the stack alone places the
-/// item. Depth stays.
 fn zero_offsets(place: &mut Place) {
     for axis in &mut place.position.xy {
         *axis = axis.zeroed();
     }
 }
 
-/// Group `id` stacking its children by `stack`, or not for None. Switching
-/// a stack on lays the children out from their cells, their x and y back to
-/// zero. Switching it off keeps each one where the stack had put it. A
-/// change to a stack already on moves nothing by hand. False when `id`
-/// isn't a group.
 pub(crate) fn set_stack(
     canvas: &mut CanvasState,
     id: &str,
@@ -1154,12 +1022,6 @@ pub(crate) fn set_stack(
     true
 }
 
-/// Where a stacked child dragged along the stack's axis goes in its list.
-/// `middles` are each sibling's middle along the axis as the drag started,
-/// None for one that takes no room, and `moved` is where the dragged one's
-/// middle is now. It goes just ahead of the first sibling with room it
-/// hasn't passed, and stays at `index` while it passes none it didn't
-/// already lead or trail, so a sibling with no room never trades places.
 pub(crate) fn stack_slot(middles: &[Option<f32>], index: usize, moved: f32) -> usize {
     let roomed = |ix: usize| middles[ix].is_some();
     let passed = (0..middles.len())
@@ -1184,24 +1046,15 @@ pub(crate) fn stack_slot(middles: &[Option<f32>], index: usize, moved: f32) -> u
     others.len()
 }
 
-/// A move on a stacked child, as it stood at the press.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StackDrag {
-    /// The axis the stack runs along, 0 for x.
     pub along: usize,
-    /// Where the dragged one sits in its list, or None when it carries
-    /// others: a set doesn't reorder, it only moves across the axis.
     pub index: Option<usize>,
-    /// Each sibling's middle along the axis, None for one with no room,
-    /// turned round in a reversed stack so it runs in list order.
     pub middles: Vec<Option<f32>>,
-    /// -1 in a reversed stack, where a move along the axis runs against the
-    /// list, and 1 otherwise.
     pub sign: f32,
 }
 
 impl StackDrag {
-    /// The press on `id`, when the list it's in stacks.
     pub(crate) fn at(
         canvas: &CanvasState,
         id: &str,
@@ -1233,8 +1086,6 @@ impl StackDrag {
         })
     }
 
-    /// The list index a drag that carried the item's middle `by` units along
-    /// the axis asks for, or None for a set.
     pub(crate) fn slot(&self, by: f32) -> Option<usize> {
         let index = self.index?;
         let start = self.middles.get(index).copied().flatten()?;
@@ -1242,8 +1093,6 @@ impl StackDrag {
     }
 }
 
-/// Moves `id` to `to` in the list holding it, the others keeping their
-/// order. False when it's already there or isn't found.
 pub(crate) fn reorder(canvas: &mut CanvasState, id: &str, to: usize) -> bool {
     let Some((list, ix)) = siblings_mut(&mut canvas.items, id) else {
         return false;
@@ -1258,9 +1107,6 @@ pub(crate) fn reorder(canvas: &mut CanvasState, id: &str, to: usize) -> bool {
     true
 }
 
-/// Which sides of `id`'s box its stack sets, so a resize can't change them:
-/// the one along the axis for a child that grows, and both for a locked
-/// shape that grows, which can't change one side alone.
 pub(crate) fn held_by_growth(canvas: &CanvasState, id: &str) -> [bool; 2] {
     let Some(stack) = stack_of(canvas, id) else {
         return [false; 2];
@@ -1280,7 +1126,6 @@ pub(crate) fn held_by_growth(canvas: &CanvasState, id: &str) -> [bool; 2] {
     held
 }
 
-/// How many more group levels a canvas `level` deep can hold.
 pub(crate) fn levels_left(level: usize) -> usize {
     MAX_DEPTH.saturating_sub(level)
 }
@@ -1339,12 +1184,10 @@ mod tests {
         }
     }
 
-    /// Where [`cascaded`] puts a new item, in units on the test stage.
     fn cascade_at(siblings: &[CanvasItem], place: &Place) -> [f32; 3] {
         cascaded(siblings, place, stage().size).resolve(stage().size)
     }
 
-    /// A new 100 by 100 item at the stage centre.
     fn new_at_centre() -> Place {
         image("new", [0.; 3], [100., 100.]).place
     }
@@ -1499,11 +1342,9 @@ mod tests {
         let xs = [0., 800., 1600.];
         let ys = [0., 450., 900.];
 
-        // The left edge is 4 px off the stage's left, the top 20 px off.
         let pull = snap([4., 20., 204., 120.], &xs, &ys, SNAP_REACH);
         assert_eq!(pull, [-4., 0.]);
 
-        // A center 3 px past the stage's middle comes back to it.
         let pull = snap([703., 300., 903., 500.], &xs, &ys, SNAP_REACH);
         assert_eq!(pull, [-3., 0.]);
     }
@@ -1550,8 +1391,6 @@ mod tests {
         assert_eq!(next.place.size[0], Length::Units(460.));
     }
 
-    /// A grid sized 0.25 by 0.5 of the 1600 by 900 stage, square-locked: a
-    /// 400 by 450 space holding a 400 square.
     fn locked() -> CanvasItem {
         let mut item = grid("g", [0., 0., 0.], [Length::Stage(0.25), Length::Stage(0.5)]);
         item.place.aspect = Some(1.);
@@ -1590,8 +1429,6 @@ mod tests {
         let start = screen_box(&item);
         assert!(near(start[2] - start[0], 400.) && near(start[3] - start[1], 400.));
 
-        // Down and right by uneven amounts: the shape holds and the top left
-        // stays where it was.
         let corner = Edges {
             right: true,
             bottom: true,
@@ -1607,7 +1444,6 @@ mod tests {
             "{after:?}"
         );
 
-        // Both sides of the space scaled by one factor, each still a fraction.
         assert!(fraction_near(next.place.size[0], 0.3));
         assert!(fraction_near(next.place.size[1], 0.6));
     }
@@ -1639,7 +1475,6 @@ mod tests {
             ..Edges::default()
         };
 
-        // The 400 wide space can grow to 500, so the square to 500.
         let grown = screen_box(&drag(&item, corner, [400., 400.], 10.));
         assert!(near(grown[2] - grown[0], 500.) && near(grown[3] - grown[1], 500.));
 
@@ -1707,7 +1542,6 @@ mod tests {
         assert!(same_corners(&before, &put(&switched, &stage())));
     }
 
-    /// An item whose x is a quarter of the stage and whose y is units.
     fn fractional(id: &str) -> CanvasItem {
         let mut item = image(id, [0.; 3], [200., 100.]);
         item.place.anchor = Anchor::TopLeft;
@@ -1737,7 +1571,6 @@ mod tests {
             false,
         );
 
-        // 160 of the stage's 1600 is a tenth more, and y stays units.
         assert!(fraction_near(position.xy[0], 0.35), "{position:?}");
         assert!(matches!(position.xy[1], Length::Units(n) if near(n, 70.)));
 
@@ -1783,8 +1616,6 @@ mod tests {
             )
         };
 
-        // 300 more to the left asks for 700 and stops at 500, the right edge
-        // where it was.
         let left = Edges {
             left: true,
             ..Edges::default()
@@ -1797,7 +1628,6 @@ mod tests {
         );
         assert!(near(extent[0], 500.));
 
-        // 250 off the right asks for 150 and stops at 300 from the left edge.
         let right = Edges {
             right: true,
             ..Edges::default()
@@ -1859,10 +1689,8 @@ mod tests {
         assert!(near(ring_turn(c, [200., 100.], [100., 200.]), 90.));
         assert!(near(ring_turn(c, [200., 100.], [100., 0.]), -90.));
 
-        // Across the seam behind the center it takes the short way round.
         assert!(near(ring_turn(c, [0., 90.], [0., 110.]), -11.42));
 
-        // A quarter turn about z takes the item's x axis to screen down.
         let mut item = image("a", [0., 0., 0.], [200., 100.]);
         item.place.rotation[2] = ring_turn(c, [200., 100.], [100., 200.]);
         let corners = put(&item, &stage()).corners;
@@ -1895,7 +1723,6 @@ mod tests {
         moved[3] = z;
         assert_eq!(paint_order(&moved), [0, 1, 3, 2]);
 
-        // The front one goes no further, and ties still pass one.
         assert_eq!(step_depth(&depths, 3, true), None);
         let tied = [5., 5., 5.];
         let z = step_depth(&tied, 0, true).expect("room to go");
@@ -1918,7 +1745,6 @@ mod tests {
         moved[1] = z;
         assert_eq!(paint_order(&moved).first(), Some(&1));
 
-        // Already at that end, or alone.
         assert_eq!(end_depth(&depths, 1, true), None);
         assert_eq!(end_depth(&depths, 0, false), None);
         assert_eq!(end_depth(&[4.], 0, true), None);
@@ -1983,7 +1809,6 @@ mod tests {
             "a fractional axis stays a fraction of the new box"
         );
 
-        // Not one list: nothing changes.
         let held = canvas.clone();
         let split = ["left".to_string(), "g".to_string()];
         assert_eq!(group_many(&mut canvas, &split, VIEW, MAX_DEPTH), None);
@@ -2074,7 +1899,6 @@ mod tests {
         );
         assert!(same_corners(&before, &on_screen(&canvas, "pic")));
 
-        // A group can't go inside itself.
         assert!(!move_into(
             &mut canvas,
             "turned",
@@ -2083,12 +1907,10 @@ mod tests {
             MAX_DEPTH
         ));
 
-        // And back out to the top keeps it too.
         assert!(move_into(&mut canvas, "pic", None, VIEW, MAX_DEPTH));
         assert!(same_corners(&before, &on_screen(&canvas, "pic")));
     }
 
-    /// Where `id` draws in its first case, which has a place of its own.
     fn in_case(canvas: &CanvasState, id: &str) -> Projected {
         let parent = parent_frame(canvas, id, VIEW).expect("placed");
         let item = canvas.find(id).expect("present");
@@ -2210,7 +2032,6 @@ mod tests {
         };
         let mut undo = History::default();
 
-        // A drag edits live from its start and records once on release.
         let start = canvas.clone();
         for step in 1..=20 {
             let item = canvas.find_mut("pic").expect("present");
@@ -2290,7 +2111,6 @@ mod tests {
         let after = center(&put(&item, &stage()));
         assert!(near(after[0] - before[0], 160.), "{before:?} {after:?}");
 
-        // A nudge lands on the units the same way.
         let nudged = position.shifted([-10., 0.], stage().size);
         assert!(
             matches!(nudged.xy[0], Length::Mixed { stage: f, units: u } if f == -0.25 && near(u, units - 10.)),
@@ -2330,7 +2150,6 @@ mod tests {
         assert_eq!(place.size[1], Length::Units(300.));
     }
 
-    /// A card stacking a square cover and two lines down its middle.
     fn card() -> CanvasState {
         let cover = {
             let mut cover = image("cover", [0.; 3], [0., 0.]);
@@ -2360,7 +2179,6 @@ mod tests {
     fn the_editor_measures_a_stacked_child_from_its_cell() {
         let canvas = card();
 
-        // 360 + 20 + 24 + 20 + 24 = 448 tall in 600 leaves 76 above.
         let cover = parent_frame(&canvas, "cover", VIEW).unwrap();
         assert_eq!(cover.cell.map(|c| c.at), Some([220., 76.]));
         let artist = parent_frame(&canvas, "artist", VIEW).unwrap();
@@ -2368,7 +2186,6 @@ mod tests {
         assert_eq!(stack_of(&canvas, "artist").map(|s| s.gap), Some(20.));
         assert!(stack_of(&canvas, "card").is_none());
 
-        // A child switched off gives its room up.
         let mut hidden = canvas.clone();
         hidden.find_mut("title").unwrap().visible = false;
         let artist = parent_frame(&hidden, "artist", VIEW).unwrap();
@@ -2409,7 +2226,6 @@ mod tests {
         let mut canvas = card();
         let stack = canvas.find("card").unwrap().stack;
 
-        // Off: nothing moves on screen.
         let before: Vec<Projected> = ["cover", "title", "artist"]
             .iter()
             .map(|id| on_screen(&canvas, id))
@@ -2420,14 +2236,12 @@ mod tests {
             assert!(same_corners(was, &on_screen(&canvas, id)), "{id}");
         }
 
-        // On again: the offsets go back to zero and the stack places them.
         canvas.find_mut("title").unwrap().place.position.xy[0] = mixed(0.1, 5.);
         assert!(set_stack(&mut canvas, "card", stack, VIEW));
         let title = canvas.find("title").unwrap();
         assert_eq!(title.place.position.xy, [mixed(0., 0.), Length::Units(0.)]);
         assert!(same_corners(&before[1], &on_screen(&canvas, "title")));
 
-        // A change while on moves nothing by hand.
         canvas.find_mut("title").unwrap().place.position.xy[0] = Length::Units(7.);
         let wider = Stack {
             gap: 40.,
@@ -2497,13 +2311,10 @@ mod tests {
             [Some(256.), Some(76. + 380. + 12.), Some(76. + 424. + 12.)]
         );
 
-        // Short of the next middle it stays, past one it trades, past both
-        // it goes last.
         assert_eq!(drag.slot(100.), Some(0));
         assert_eq!(drag.slot(220.), Some(1));
         assert_eq!(drag.slot(400.), Some(2));
 
-        // A set carried along doesn't reorder.
         let set = StackDrag::at(&canvas, "cover", VIEW, false).unwrap();
         assert_eq!(set.slot(400.), None);
         assert!(
@@ -2530,15 +2341,12 @@ mod tests {
             .reverse = true;
         let drag = StackDrag::at(&canvas, "cover", VIEW, true).unwrap();
 
-        // The cover sits at the bottom now: dragging it up past a line's
-        // middle carries it later in the list.
         assert_eq!(drag.sign, -1.);
         assert_eq!(drag.slot(-100.), Some(0));
         assert_eq!(drag.slot(-220.), Some(1));
         assert_eq!(drag.slot(-400.), Some(2));
     }
 
-    /// The card with its cover growing into whatever the lines leave.
     fn growing_card() -> CanvasState {
         let mut canvas = card();
         let cover = canvas.find_mut("cover").unwrap();
@@ -2552,8 +2360,6 @@ mod tests {
     fn a_grown_child_measures_and_drags_by_its_grown_box() {
         let canvas = growing_card();
 
-        // 600 less two lines, two gaps and the 30 margin leaves 482, and the
-        // card is wider than that, so the cover is 482 square.
         let cover = parent_frame(&canvas, "cover", VIEW).unwrap();
         let cell = cover.cell.unwrap();
         assert_eq!(cell.size, [482., 482.]);
@@ -2564,7 +2370,6 @@ mod tests {
         let drag = StackDrag::at(&canvas, "cover", VIEW, true).unwrap();
         assert_eq!(drag.middles[0], Some(241.));
 
-        // The stack sets both its sides, being a locked shape that grows.
         assert_eq!(held_by_growth(&canvas, "cover"), [true, true]);
         assert_eq!(held_by_growth(&canvas, "title"), [false, false]);
         let mut unlocked = canvas.clone();
@@ -2609,12 +2414,11 @@ mod tests {
     fn a_slot_never_trades_places_with_a_sibling_that_takes_no_room() {
         let middles = [Some(10.), None, Some(50.), Some(90.)];
 
-        // Over the hidden one and short of the next: where it was.
         assert_eq!(stack_slot(&middles, 2, 40.), 2);
         assert_eq!(stack_slot(&middles, 2, 20.), 2);
-        // Past the first: just ahead of it, ahead of the hidden one too.
+
         assert_eq!(stack_slot(&middles, 2, 5.), 0);
-        // The first dragged past the third: after it.
+
         assert_eq!(stack_slot(&middles, 0, 70.), 2);
         assert_eq!(stack_slot(&middles, 0, 95.), 3);
     }

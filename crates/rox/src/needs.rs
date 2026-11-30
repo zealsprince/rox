@@ -1,14 +1,4 @@
-//! What a look, an object or a render target names and doesn't have here,
-//! worded for the line that shows it, with the one thing that gets it.
-//!
-//! A required id is named from the package when it's installed and from
-//! the catalog's index when it isn't, and never from anywhere else: the
-//! index in memory is the only source, so a line never fetches. What it
-//! offers stays the normal path. Find in Catalog opens the Catalog on the
-//! entry, whose Install runs the download, the hash check and the store
-//! step any install takes. Switch On raises the package's enable card, and
-//! only that card's Switch On approves or switches anything on. Nothing
-//! here chains one package's consent to another's.
+//! Only a package's own enable card approves; nothing here chains one consent to another.
 
 use gpui::{App, Global, SharedString, Window};
 use rox_net::sources::catalog::Kind;
@@ -17,18 +7,13 @@ use rox_services::renderers::{self, Refused};
 
 use crate::catalog::{self, Listed};
 
-/// What the line offers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Act {
-    /// Open the Catalog on this id.
     Catalog(String),
-    /// Raise this package's enable card on its settings page.
     SwitchOn(String),
-    /// Open a settings page, for what only that page can say or fix.
     Page(&'static str),
 }
 
-/// One thing needed and not ready here.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Need {
     pub(crate) id: String,
@@ -36,7 +21,6 @@ pub(crate) struct Need {
     pub(crate) act: Option<Act>,
 }
 
-/// How a required package stands here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Here {
     Ready,
@@ -44,14 +28,11 @@ enum Here {
     Off,
     NotRunning,
     Broken,
-    /// A renderer whose declared programs aren't found.
     NoProgram,
 }
 
 const PLUGINS_PAGE: &str = "settings-page-plugins";
 
-/// Its record's switch. A plugin switched on that isn't running waits on
-/// Enable Plugins or failed to start, and its page says which.
 fn switched_on(id: &str) -> bool {
     rox_core::settings::Settings::load()
         .accounts
@@ -60,8 +41,6 @@ fn switched_on(id: &str) -> bool {
         .any(|record| record.id == id && record.enabled)
 }
 
-/// `id` as a look or an object names it, with `renderer` true when a render
-/// target or the backdrop names it. None when it's ready.
 pub(crate) fn need(id: &str, renderer: bool) -> Option<Need> {
     let installed = host::loaded().into_iter().find(|folder| folder.id == id);
     let renderer = installed.as_ref().map_or(renderer, host::is_renderer);
@@ -95,9 +74,6 @@ pub(crate) fn need(id: &str, renderer: bool) -> Option<Need> {
     worded(id, renderer, here, name.as_deref(), listed)
 }
 
-/// [`need`]'s words from what it found, with no state of its own read.
-/// `name` is the installed package's, and `listed` what the catalog says of
-/// one that isn't installed.
 fn worded(
     id: &str,
     renderer: bool,
@@ -149,7 +125,6 @@ fn worded(
     })
 }
 
-/// What a missing renderer's stopped line says, from the catalog in use.
 pub(crate) fn missing(id: &str) -> Need {
     let need = worded(id, true, Here::Missing, None, catalog::listed(id));
 
@@ -160,11 +135,8 @@ pub(crate) fn missing(id: &str) -> Need {
     })
 }
 
-/// A catalog name past this is cut, as the Catalog window cuts it.
 const NAME_MAX: usize = 80;
 
-/// Every id a look or an object names that isn't ready, in its order.
-/// `renderers` are the ids its render targets and backdrop name.
 pub(crate) fn needs(
     requires: &[String],
     renderers: &std::collections::BTreeSet<String>,
@@ -176,7 +148,6 @@ pub(crate) fn needs(
 }
 
 impl Act {
-    /// The button's words and icon.
     pub(crate) fn words(&self) -> (SharedString, &'static str) {
         use rox_design::assets::icons;
 
@@ -190,7 +161,6 @@ impl Act {
         }
     }
 
-    /// Opens what the button says. None of these approves anything.
     pub(crate) fn run(&self, window: &mut Window, cx: &mut App) {
         match self {
             Act::Catalog(id) => crate::catalog_window::open_package(id, cx),
@@ -200,15 +170,11 @@ impl Act {
     }
 }
 
-/// The package a settings page opened for a Switch On should raise the card
-/// for. Taken once, when the page opens.
 #[derive(Default)]
 struct RequestedCard(Option<String>);
 
 impl Global for RequestedCard {}
 
-/// Opens the settings page that lists `id` with its enable card up. The
-/// card's own Switch On is still the only yes.
 pub(crate) fn switch_on(id: &str, window: &mut Window, cx: &mut App) {
     let renderer = host::loaded()
         .iter()
@@ -223,19 +189,14 @@ pub(crate) fn switch_on(id: &str, window: &mut Window, cx: &mut App) {
     rox_panel_api::panel_settings::open_app_page(page, window, cx);
 }
 
-/// Cleared as it's read.
 pub(crate) fn requested_card(cx: &mut App) -> Option<String> {
     cx.default_global::<RequestedCard>().0.take()
 }
 
-/// The Catalog's Needs row reads these too, with `renderer` from the
-/// index's kind when nothing is installed under the id.
 pub(crate) fn for_catalog(id: &str, listed_kind: Option<Kind>) -> Option<Need> {
     need(id, listed_kind == Some(Kind::Renderer))
 }
 
-/// A need as a confirm draws it: the words, muted like the card's other
-/// lines, and its button beside them.
 pub(crate) fn row(need: &Need) -> gpui::AnyElement {
     use gpui::{IntoElement as _, ParentElement as _, Styled as _, div};
     use rox_design::{palette, tokens};
@@ -256,7 +217,6 @@ pub(crate) fn row(need: &Need) -> gpui::AnyElement {
         .into_any_element()
 }
 
-/// The button for what a need offers.
 pub(crate) fn button(act: &Act, id: &str) -> gpui::AnyElement {
     use gpui::IntoElement as _;
 
@@ -327,7 +287,6 @@ mod tests {
         assert!(!need.words.contains("roxr-bars"), "{}", need.words);
         assert_eq!(need.act, Some(Act::Catalog("roxr-bars".into())));
 
-        // The catalog's kind, not the look's guess, names it.
         let need = worded(
             "tones",
             true,
@@ -350,8 +309,6 @@ mod tests {
         assert_eq!(need.words, rox_i18n::t!("need-unlisted", id = "gone"));
         assert_eq!(need.act, None);
 
-        // With no index read yet, offline included, the Catalog is still
-        // the place to look.
         let need = worded("gone", true, Here::Missing, None, Listed::NoIndex).unwrap();
         assert_eq!(need.words, rox_i18n::t!("need-unknown", id = "gone"));
         assert_eq!(need.act, Some(Act::Catalog("gone".into())));
@@ -365,7 +322,6 @@ mod tests {
         assert!(need.words.contains("Bars"), "{}", need.words);
         assert_eq!(need.act, Some(Act::SwitchOn("bars".into())));
 
-        // What only a page can say goes to that page.
         let renderer = worded("bars", true, Here::NoProgram, Some("Bars"), Listed::NoIndex);
         assert_eq!(
             renderer.unwrap().act,

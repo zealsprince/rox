@@ -1,13 +1,3 @@
-//! The source browser: one plugin source's tree, browsed, searched and
-//! synced (ADR 30). It's a core panel pinned to a `plugin:<id>` source id,
-//! and the plugin supplies none of it; every live call goes through
-//! [`rox_services::plugins`] on the background executor.
-//!
-//! A synced collection opens from the library through its membership with no
-//! plugin call, so it still browses with the plugin stopped or the network
-//! down. A browsed track only becomes a library row when it's played, queued
-//! or added to a playlist, through a pick.
-
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -52,66 +42,47 @@ use crate::selection::SelectionEvent;
 use crate::settings::ui::{IconButton, SmallButton, icon_button};
 use crate::thumbs::Thumb;
 
-/// Every row is two lines tall, node or track.
 const ROW_H: Pixels = px(40.);
 
-/// A shelf's cover, and the shelf: the cover, two lines under it, and air.
 const TILE: Pixels = px(112.);
 const SHELF_H: Pixels = px(172.);
 
-/// Tiles to assume across the list before the first paint has measured it.
 const FALLBACK_COLS: usize = 4;
 
 const ART: Pixels = px(32.);
 
-/// Rows share it so the keep button shows on the hovered row only.
 const NODE_ROW: &str = "source-node-row";
 
-/// The same for a track row's library check.
 const TRACK_ROW: &str = "source-track-row";
 
-/// How far a place loading over the old one dims it.
 const VEIL: f32 = 0.55;
 
-/// Where a track stands with the library.
 #[derive(Clone, Copy, PartialEq)]
 enum Held {
     Out,
-    /// Added on its own, so its check takes it back out.
     Saved,
-    /// Held by a kept collection, whose own switch takes it out.
     Kept,
 }
 
-/// The same for tiles.
 const NODE_TILE: &str = "source-node-tile";
 
-/// Where a keep button sits: beside a row's chevron, or over a tile's cover.
 #[derive(Clone, Copy, PartialEq)]
 enum KeepOn {
     Row,
     Tile,
 }
 
-/// A field's column: a short number or a date.
 const FIELD_W: Pixels = px(64.);
 
-/// Three digits, for the rare album that runs past 99.
 const TRACK_NO_W: Pixels = px(20.);
 
-/// Sorting by a field reads the rest of the list first, up to this many rows.
 const SORT_CAP: usize = 1000;
 
-/// Tracks the home shows after the playing one.
 const UP_NEXT: usize = 3;
 
-/// Up Next folded to its first track on one line.
 const UP_NEXT_LINE_H: Pixels = px(28.);
 const UP_NEXT_ART: Pixels = px(20.);
 
-/// The tracks a play queues: up to `cap` around the clicked one, half of
-/// them behind it for Prev, the rest ahead, a short side's share going to
-/// the other. Answers the range and where the clicked track sits in it.
 fn play_window(len: usize, at: usize, cap: usize) -> (std::ops::Range<usize>, usize) {
     let lo = at.saturating_sub(cap / 2);
     let hi = (lo + cap).min(len);
@@ -120,8 +91,6 @@ fn play_window(len: usize, at: usize, cap: usize) -> (std::ops::Range<usize>, us
     (lo..hi, at - lo)
 }
 
-/// What the list draws, one item each: a row for an entry, a shelf for the
-/// run of entries under a tiles section, or one line of that run wrapped.
 #[derive(Clone, Debug, PartialEq)]
 enum Visual {
     Row(usize),
@@ -129,8 +98,6 @@ enum Visual {
     Line(std::ops::Range<usize>),
 }
 
-/// A page that's one tiles section and nothing else wraps into lines of
-/// `cols`. With no rows to stack against, a shelf would hide most of it.
 fn layout(entries: &[Entry], cols: usize) -> Vec<Visual> {
     let mut out = Vec::new();
     let mut ix = 0;
@@ -170,7 +137,6 @@ fn layout(entries: &[Entry], cols: usize) -> Vec<Visual> {
     out
 }
 
-/// The item an entry is drawn in.
 fn visual_of(visuals: &[Visual], ix: usize) -> Option<usize> {
     visuals.iter().position(|visual| match visual {
         Visual::Row(row) => *row == ix,
@@ -178,7 +144,6 @@ fn visual_of(visuals: &[Visual], ix: usize) -> Option<usize> {
     })
 }
 
-/// The shelf a tiles heading sits over, if the next item is one.
 fn shelf_under(visuals: &[Visual], heading: usize) -> Option<std::ops::Range<usize>> {
     visuals.iter().find_map(|visual| match visual {
         Visual::Shelf(run) if run.start == heading + 1 => Some(run.clone()),
@@ -186,7 +151,6 @@ fn shelf_under(visuals: &[Visual], heading: usize) -> Option<std::ops::Range<usi
     })
 }
 
-/// Moves a shelf sideways by `by`, held inside its ends.
 fn slide(shelf: &gpui::ScrollHandle, by: Pixels) {
     let mut offset = shelf.offset();
     let reach = shelf.max_offset().width;
@@ -194,8 +158,6 @@ fn slide(shelf: &gpui::ScrollHandle, by: Pixels) {
     shelf.set_offset(offset);
 }
 
-/// A kept collection's second line: the plugin's own, then how many of its
-/// tracks the library holds.
 fn kept_line(subtitle: &str, count: usize) -> SharedString {
     let count = rox_i18n::t!("source-browser-members", count = count as u64);
     match subtitle.is_empty() {
@@ -213,16 +175,10 @@ fn node_glyph(kind: Option<NodeKind>, collection: bool) -> &'static str {
     }
 }
 
-/// The browser whose track menu opened last. Go to picked from the shared
-/// menu inside it opens there, not in another browser on the same plugin.
 struct MenuOrigin(WeakEntity<SourceBrowserPanel>);
 
 impl gpui::Global for MenuOrigin {}
 
-/// Go to from a menu outside a browser's own, into an open browser: the one
-/// the menu opened in when it shows that plugin, else the first one on it in
-/// any tab group. False when none is open, and placing a new one is the
-/// app's.
 pub fn go_to_open(
     state: &AppState,
     source: &str,
@@ -237,7 +193,6 @@ pub fn go_to_open(
     if let Some(browser) = origin {
         browser.update(cx, |this, cx| this.open_target(target, cx));
 
-        // The menu may have opened elsewhere since, so its tab comes forward.
         let tabs = browser
             .read(cx)
             .tab_panel
@@ -266,8 +221,6 @@ pub fn go_to_open(
     false
 }
 
-/// A new browser on `source`, already opening `target`, for Go to to place
-/// when no browser on it is open.
 pub fn opened_at(
     state: AppState,
     source: String,
@@ -298,7 +251,6 @@ fn go_to_item(
         })
 }
 
-/// How a node's tracks go into the queue.
 #[derive(Clone, Copy)]
 enum NodePlay {
     Play,
@@ -306,8 +258,6 @@ enum NodePlay {
     Queue,
 }
 
-/// How near the end of the list a scroll gets before the next page is asked
-/// for.
 const PAGE_AHEAD: usize = 20;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -315,12 +265,8 @@ const PAGE_AHEAD: usize = 20;
 pub struct SourceBrowserConfig {
     #[serde(flatten)]
     pub chrome: PanelChrome,
-    /// `plugin:<id>`. Empty shows a picker over the running sources.
     pub source: String,
-    /// The source's home listed under the roots rather than as a node there.
     pub home: bool,
-    /// The line a plugin puts over its pages. One asking for setup, or
-    /// standing alone on an empty page, shows either way.
     pub notice: bool,
 }
 
@@ -339,25 +285,16 @@ impl Default for SourceBrowserConfig {
 struct Crumb {
     id: String,
     title: String,
-    /// Set on the crumb search results leave when one of them opens, so the
-    /// way back to them stays.
     query: Option<String>,
-    /// The node can be kept, so the place offers the switch.
     collection: bool,
-    /// An album's tracks show their numbers.
     kind: Option<NodeKind>,
 }
 
-/// Where the list is: a path down the tree, or a search's results, in one
-/// of the views the plugin offers there.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Place {
     trail: Vec<Crumb>,
     query: Option<String>,
-    /// None for the plugin's default view.
     view: Option<String>,
-    /// The plugin's part of the library, read from rox alone. The trail
-    /// below it is kept collections.
     library: bool,
 }
 
@@ -369,7 +306,6 @@ impl Place {
         }
     }
 
-    /// The node being listed. None at the roots and for a search.
     fn node(&self) -> Option<&Crumb> {
         match self.query {
             Some(_) => None,
@@ -377,16 +313,10 @@ impl Place {
         }
     }
 
-    /// The plugin's own roots. The library's top isn't one: it has no home
-    /// to follow and nothing the plugin answers.
     fn is_root(&self) -> bool {
         self.trail.is_empty() && self.query.is_none() && !self.library
     }
 
-    /// Where Go to's node goes. A node already on the trail is stepped back
-    /// to. An album or artist page gives way to the next one, so hopping
-    /// between them doesn't stack crumbs. Anywhere else it opens on from the
-    /// place shown, so the way back is where the track was.
     fn going_to(mut self, target: &Target) -> Place {
         if let Some(at) = self
             .trail
@@ -415,11 +345,9 @@ impl Place {
         })
     }
 
-    /// This place with `crumb` opened from it.
     fn opening(mut self, crumb: Crumb) -> Place {
         self.view = None;
 
-        // Results a node opened from stay a crumb to go back to.
         if let Some(query) = self.query.take() {
             self.trail.push(Crumb {
                 id: String::new(),
@@ -435,21 +363,14 @@ impl Place {
     }
 }
 
-/// What an answer did to the list.
 #[derive(Debug, PartialEq)]
 enum Landed {
-    /// A newer request replaced the one this answered.
     Stale,
-    /// A first page. `moved` is false when it re-read the place already shown.
-    Replaced {
-        moved: bool,
-    },
+    Replaced { moved: bool },
     Appended,
     Failed,
 }
 
-/// The place a play started from, and what it sent, so Home can lead back
-/// while one of those tracks plays.
 struct PlayedFrom {
     place: Place,
     keys: HashSet<String>,
@@ -457,15 +378,10 @@ struct PlayedFrom {
 
 struct Pending {
     generation: u64,
-    /// Some for a first page, which replaces the list and moves it there;
-    /// None for the next page of the list shown.
     place: Option<Place>,
-    /// This is the first page of the home that follows the roots.
     home: bool,
 }
 
-/// The source's home under the roots: its node taken out of them, listed
-/// once the roots run out, then paged like the rest.
 #[derive(Clone, Debug, Default, PartialEq)]
 enum Home {
     #[default]
@@ -474,31 +390,20 @@ enum Home {
     Paging(String),
 }
 
-/// The list and its paging. A failed request leaves the last good list up,
-/// so the reason shows above it rather than in place of it.
 #[derive(Default)]
 struct Listing {
     place: Place,
     entries: Vec<Entry>,
     cursor: Option<String>,
     error: Option<String>,
-    /// Why the source couldn't answer, when rox knows. Said in place of the
-    /// raw error, and the list asks again once the source is back.
     unavailable: Option<Unavailable>,
-    /// The plugin's own line over the place shown, from its first page.
     notice: Option<Notice>,
-    /// The views the place's first page offered, and which one it is.
     views: Vec<View>,
     view: Option<String>,
-    /// The first page's columns, and each entry's values, lined up with
-    /// `entries` and sorted with them.
     fields: Vec<Field>,
     values: Vec<Values>,
-    /// Every page's Go to nodes, by track key.
     go_to: HashMap<String, GoTo>,
-    /// Every page's row flags, by track key or node id.
     flags: HashMap<String, Vec<String>>,
-    /// The field the list is sorted by, None for the plugin's order.
     sort: Option<String>,
     home: Home,
     pending: Option<Pending>,
@@ -521,7 +426,6 @@ impl Listing {
         self.generation
     }
 
-    /// Takes the home node out of the roots, so its page follows them.
     fn follow_home(&mut self) {
         let Some(at) = self
             .entries
@@ -537,8 +441,6 @@ impl Listing {
         }
     }
 
-    /// What the next page is: a node (None for the place's own) and a cursor,
-    /// and whether it's the home's first page.
     fn next_page(&self) -> (Option<String>, Option<String>, bool) {
         match (&self.cursor, &self.home) {
             (None, Home::Next(id)) => (Some(id.clone()), None, true),
@@ -555,7 +457,6 @@ impl Listing {
         let page = match result {
             Ok(page) => page,
 
-            // The cursor stays, so the same page can be asked for again.
             Err(e) => {
                 self.error = Some(e);
                 return Landed::Failed;
@@ -585,8 +486,6 @@ impl Listing {
             }
 
             None => {
-                // The home's columns stay out of the roots': they'd land after
-                // the roots and narrow every row already drawn.
                 if pending.home
                     && let Home::Next(id) = &self.home
                 {
@@ -603,8 +502,6 @@ impl Listing {
         }
     }
 
-    /// Stable, and within each run between sections: a heading keeps the
-    /// rows under it. Rows without a value go last.
     fn apply_sort(&mut self) {
         let Some(field) = self
             .sort
@@ -637,12 +534,10 @@ impl Listing {
         (self.entries, self.values) = rows.into_iter().unzip();
     }
 
-    /// A failed page doesn't retry on its own; reopening the place does.
     fn wants_more(&self) -> bool {
         self.pending.is_none() && self.error.is_none() && self.unread()
     }
 
-    /// Pages left: the place's own, or a home still to follow it.
     fn unread(&self) -> bool {
         self.cursor.is_some() || matches!(self.home, Home::Next(_))
     }
@@ -651,7 +546,6 @@ impl Listing {
         self.pending.is_some()
     }
 
-    /// A new place is on its way, as opposed to the next page of this one.
     fn navigating(&self) -> Option<u64> {
         self.pending
             .as_ref()
@@ -659,7 +553,6 @@ impl Listing {
             .map(|pending| pending.generation)
     }
 
-    /// The place asked for last, whether or not it has landed.
     fn target(&self) -> &Place {
         self.pending
             .as_ref()
@@ -672,62 +565,37 @@ pub struct SourceBrowserPanel {
     state: AppState,
     config: SourceBrowserConfig,
     label: SharedString,
-    /// The record's switched-on collections, read at the list's cadence.
     synced: Vec<SyncedCollection>,
-    /// Rows each synced collection holds, by node id.
     members: HashMap<String, usize>,
     listing: Listing,
-    /// Library ids of listed tracks that are already rows, by key. Resolved
-    /// when the list changes, so a click never queries per row.
     ids: HashMap<String, i64>,
-    /// Collections whose switch is still working.
     syncing: HashSet<String>,
-    /// How many flag reports from the plugin's actions the listing has merged.
     flags_seen: u64,
-    /// Track keys a pick is still adding.
     picking: HashSet<String>,
     playing: Option<TrackKey>,
     opening: Option<TrackKey>,
-    /// The player isn't paused. The bars park on a pause, so a resume has to
-    /// wake them.
     audible: bool,
     bars: Rc<RefCell<PlayingBars>>,
     played_from: Option<PlayedFrom>,
-    /// The next page to land scrolls to the playing row.
     reveal_playing: bool,
-    /// The first row of what landed last and when, so new rows fade in.
     fresh: Option<(usize, Instant)>,
-    /// What plays after the audible track, read when the queue or the track
-    /// moves.
     up_next: Vec<(u64, TrackKey)>,
     up_next_open: bool,
     queue_rev: Option<u64>,
-    /// The Up Next entry a click picked. A double click plays it.
     queue_picked: Option<u64>,
-    /// The Now Playing or Up Next entry a right press opened the menu on.
     queue_menu: Option<(u64, TrackKey)>,
-    /// A pick or sync that failed, as a headline and the plugin's reason.
     failure: Option<(SharedString, String)>,
-    /// By row: the list only appends until a new place replaces it, which
-    /// clears these.
     selected: HashSet<usize>,
     anchor: Option<usize>,
     cursor: Option<usize>,
-    /// None means the press missed the rows, and the menu is the panel's own.
     menu_row: Option<usize>,
     search: gpui::Entity<SearchBox>,
     scroll: VirtualListScrollHandle,
-    /// Each shelf's sideways scroll, by its first entry.
     shelves: HashMap<usize, gpui::ScrollHandle>,
-    /// The list's width last laid out for. The dock caches panels, so a
-    /// resize repaints without re-rendering; `rows` notifies on drift.
     width: Pixels,
-    /// Drag-to-scroll on a shelf, and the shelf it's on by its first entry.
-    /// A drag past its dead zone swallows the tile click.
     flick: FlickState,
     flicking: Option<usize>,
     flick_tick: Instant,
-    /// Where the last search was typed, which clearing the box goes back to.
     searched_from: Option<Place>,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
@@ -754,8 +622,6 @@ impl SourceBrowserPanel {
             },
         );
 
-        // A command notifies the player too; only the playing and opening
-        // keys matter here.
         let _player_changed = cx.observe(&state.player, |this: &mut Self, player, cx| {
             let player = player.read(cx);
             let playing = player.now_playing().map(|now| now.key);
@@ -790,8 +656,6 @@ impl SourceBrowserPanel {
             cx.notify();
         });
 
-        // Another panel's pick clears the marks here. The clear is local:
-        // republishing would fight whoever just published.
         let _selection_changed = cx.subscribe(
             &state.selection,
             |this: &mut Self, _, event: &SelectionEvent, cx| {
@@ -881,8 +745,6 @@ impl SourceBrowserPanel {
         &self.config.source
     }
 
-    /// Pins the panel to a source. The config is part of the layout dump, so
-    /// the tab-panel repaint writes the choice to disk.
     fn choose(&mut self, source: String, cx: &mut Context<Self>) {
         self.config.source = source;
         self.listing = Listing::default();
@@ -894,8 +756,6 @@ impl SourceBrowserPanel {
         panel::refresh_tab_panel(&self.tab_panel, cx);
     }
 
-    /// The label, the synced collections and their row counts. Reads the
-    /// settings file and the database, so never per frame.
     fn read_record(&mut self, cx: &App) {
         let record = self.source().strip_prefix(PLUGIN_PREFIX).and_then(|id| {
             Settings::load()
@@ -936,7 +796,6 @@ impl SourceBrowserPanel {
         self.synced.iter().any(|c| c.id == node)
     }
 
-    /// The node at `ix` as a kept collection stores it.
     fn kept_look(&self, ix: usize) -> Option<SyncedCollection> {
         let Some(Entry::Node {
             id,
@@ -960,8 +819,6 @@ impl SourceBrowserPanel {
         })
     }
 
-    /// Kept collections in this listing whose look moved since they were
-    /// stored, written back so the library draws them the same offline.
     fn restyle_kept(&mut self) {
         let seen: Vec<SyncedCollection> = (0..self.listing.entries.len())
             .filter_map(|ix| self.kept_look(ix))
@@ -998,11 +855,7 @@ impl SourceBrowserPanel {
         }
     }
 
-    /// Lists a place from its first page. A synced collection lands at once
-    /// from the library; everything else waits on the plugin.
     fn go(&mut self, mut place: Place, cx: &mut Context<Self>) {
-        // A node the library doesn't keep, like one Go to names, opens from
-        // the plugin as it would anywhere else.
         if place.library && place.node().is_some_and(|node| !self.is_synced(&node.id)) {
             place.library = false;
         }
@@ -1049,7 +902,6 @@ impl SourceBrowserPanel {
         let place = self.listing.place.clone();
         let generation = self.listing.begin_page(None, home_first);
 
-        // The roots' view means nothing to the home's page.
         let view = match home {
             Some(_) => None,
             None => place.view.clone(),
@@ -1087,8 +939,6 @@ impl SourceBrowserPanel {
         .detach();
     }
 
-    /// A root the plugin can't list falls back to the synced collections,
-    /// which open without it.
     fn landed(
         &mut self,
         generation: u64,
@@ -1115,8 +965,6 @@ impl SourceBrowserPanel {
             return;
         }
 
-        // A home following its roots eases in rather than popping. A re-read
-        // of the place already shown doesn't fade, or every refresh flashes.
         match landed {
             Landed::Replaced { moved: true } => self.fresh = Some((0, Instant::now())),
             Landed::Appended => self.fresh = Some((before, Instant::now())),
@@ -1149,8 +997,6 @@ impl SourceBrowserPanel {
             self.read_rest_for_sort(cx);
         }
 
-        // Only the first page is looked at: a row further down stays where
-        // it is rather than the list paging to it.
         if std::mem::take(&mut self.reveal_playing) && !failed {
             self.jump_to_playing(cx);
         }
@@ -1162,9 +1008,6 @@ impl SourceBrowserPanel {
         cx.notify();
     }
 
-    /// Sorts by a field, or back to the plugin's order with None, which asks
-    /// for the place again. A sort only means something over the whole list,
-    /// so the rest is read first, up to [`SORT_CAP`] rows.
     fn sort_by(&mut self, field: Option<String>, cx: &mut Context<Self>) {
         if field.is_none() {
             let place = self.listing.place.clone();
@@ -1186,13 +1029,11 @@ impl SourceBrowserPanel {
         }
     }
 
-    /// Everything a node lists, into the queue the way `how` says.
     fn play_node(&mut self, node: String, how: NodePlay, cx: &mut Context<Self>) {
         self.failure = None;
         self.picking.insert(node.clone());
         cx.notify();
 
-        // The place shown, when it's the node, or the node a row opens.
         let from = match self.listing.place.node() {
             Some(crumb) if crumb.id == node => Some(self.listing.place.clone()),
             _ => self
@@ -1234,10 +1075,6 @@ impl SourceBrowserPanel {
         .detach();
     }
 
-    /// Plays the plugin's station from a row: the row's own tracks first,
-    /// then the station. `busy` is the row's key or id, spinning meanwhile.
-    /// A failure lands after the menu has closed, so it's a toast on
-    /// `origin`.
     fn play_similar(
         &mut self,
         seed: RadioSeed,
@@ -1280,7 +1117,6 @@ impl SourceBrowserPanel {
             .map(|c| Entry::Node {
                 id: c.id.clone(),
                 title: c.title.clone(),
-                // The row adds the library's count, as it does for any kept node.
                 subtitle: c.subtitle.clone(),
                 collection: true,
                 kind: NodeKind::named(&c.kind),
@@ -1295,9 +1131,6 @@ impl SourceBrowserPanel {
         }
     }
 
-    /// The plugin's part of the library: the kept collections, then the
-    /// tracks added one at a time. Nothing here asks the plugin, so it lists
-    /// the same with the plugin stopped.
     fn library_home(&self, cx: &App) -> Page {
         let saved = rox_library::store::open(&self.state.library.read(cx).db_path())
             .ok()
@@ -1341,8 +1174,6 @@ impl SourceBrowserPanel {
         }
     }
 
-    /// A synced collection's tracks as the library holds them, in the
-    /// plugin's order.
     fn library_page(&self, node: &str, cx: &App) -> Page {
         let keys = rox_library::store::open(&self.state.library.read(cx).db_path())
             .ok()
@@ -1356,7 +1187,6 @@ impl SourceBrowserPanel {
         }
     }
 
-    /// Go to for library rows, as the plugin last gave it with them.
     fn library_go_to(&self, keys: &[TrackKey], cx: &App) -> HashMap<String, GoTo> {
         let paths: Vec<String> = keys
             .iter()
@@ -1372,7 +1202,6 @@ impl SourceBrowserPanel {
             .collect()
     }
 
-    /// Rows for library tracks, from the tags the library holds.
     fn track_entries(&self, keys: &[TrackKey], cx: &App) -> Vec<Entry> {
         let library = self.state.library.read(cx);
 
@@ -1420,8 +1249,6 @@ impl SourceBrowserPanel {
             .collect();
     }
 
-    /// A synced collection being shown re-reads, since its rows may have
-    /// just moved; anything the plugin listed stays as it was.
     fn library_changed(&mut self, cx: &mut Context<Self>) {
         if self.source().is_empty() {
             return;
@@ -1434,8 +1261,6 @@ impl SourceBrowserPanel {
             return;
         }
 
-        // Anything the library lists is read again: a removal or a sync
-        // elsewhere shows here at once.
         let place = self.listing.place.clone();
         let shows_synced = place.node().is_some_and(|node| self.is_synced(&node.id));
         if (shows_synced || place.library) && !self.listing.loading() {
@@ -1445,8 +1270,6 @@ impl SourceBrowserPanel {
         cx.notify();
     }
 
-    /// Asks again for the place shown when the source that couldn't answer
-    /// is back. Answers whether it asked.
     fn retry_if_back(&mut self, cx: &mut Context<Self>) -> bool {
         let back = self.listing.unavailable.is_some()
             && !self.listing.loading()
@@ -1465,8 +1288,6 @@ impl SourceBrowserPanel {
         let (node, title) = (kept.id.clone(), kept.title.clone());
         let task = plugins::set_synced(self.state.library.clone(), self.source(), kept, on, cx);
 
-        // The record is written before the task starts, so the switch reads
-        // the new state now and spins until the rows follow.
         self.read_record(cx);
         self.syncing.insert(node.clone());
         self.failure = None;
@@ -1484,8 +1305,6 @@ impl SourceBrowserPanel {
 
                 this.read_record(cx);
 
-                // Inside the collection, the list swaps between the plugin's
-                // and the library's.
                 let place = this.listing.place.clone();
                 if place.node().is_some_and(|crumb| crumb.id == node) {
                     this.go(place, cx);
@@ -1498,9 +1317,6 @@ impl SourceBrowserPanel {
         .detach();
     }
 
-    /// Hands `then` the tracks' keys once every one is a library row. Tracks
-    /// that already are skip the pick. Only `busy` spins while it runs: a
-    /// play picks the rows around the one clicked, and those weren't asked for.
     fn with_picked(
         &mut self,
         tracks: Vec<PluginTrack>,
@@ -1553,11 +1369,6 @@ impl SourceBrowserPanel {
         .detach();
     }
 
-    /// The tracks become the playing context, as a library run does, so
-    /// playback carries on through them (ADR 16).
-    /// Plays from the tracks, and goes on with the plugin's radio when they
-    /// run out, where it has one. `from` is the place Home leads back to
-    /// while these tracks play.
     fn play(
         &mut self,
         tracks: Vec<PluginTrack>,
@@ -1590,9 +1401,6 @@ impl SourceBrowserPanel {
         );
     }
 
-    /// The place's own tracks, into the queue the way `how` says: in the
-    /// order shown when the whole list is here, a sort included, and read
-    /// from the plugin otherwise.
     fn play_place(&mut self, how: NodePlay, cx: &mut Context<Self>) {
         let Some(node) = self.listing.place.node().map(|node| node.id.clone()) else {
             return;
@@ -1612,8 +1420,6 @@ impl SourceBrowserPanel {
         }
     }
 
-    /// Play, Play Next, Add to Queue and Add to Library for the place shown,
-    /// when it's a node that lists tracks: an album, a playlist, a mix.
     fn place_actions(&self, cx: &mut Context<Self>) -> Option<Div> {
         let node = self.listing.place.node()?;
         if !self
@@ -1662,7 +1468,6 @@ impl SourceBrowserPanel {
         )
     }
 
-    /// The listed row of the playing track, on the pages read so far.
     fn playing_row(&self) -> Option<usize> {
         let playing = self.playing.as_ref()?;
         if playing.source.as_ref() != self.source() {
@@ -1674,8 +1479,6 @@ impl SourceBrowserPanel {
         })
     }
 
-    /// Picks the playing row and scrolls it to the middle, the History
-    /// panel's way.
     fn jump_to_playing(&mut self, cx: &mut Context<Self>) {
         let Some(row) = self.playing_row() else {
             return;
@@ -1688,8 +1491,6 @@ impl SourceBrowserPanel {
         cx.notify();
     }
 
-    /// Opens the place the playing track was played from and finds its row
-    /// there once the list lands.
     fn back_to_playing(&mut self, cx: &mut Context<Self>) {
         let Some(from) = self.played_from.as_ref() else {
             return;
@@ -1699,8 +1500,6 @@ impl SourceBrowserPanel {
         self.go(from.place.clone(), cx);
     }
 
-    /// The place's keep switch, the row button's twin for someone already
-    /// inside the collection.
     fn keep_action(&self, node: &Crumb, cx: &mut Context<Self>) -> SmallButton {
         let synced = self.is_synced(&node.id);
         let busy = self.syncing.contains(&node.id);
@@ -1713,8 +1512,6 @@ impl SourceBrowserPanel {
             false => (rox_i18n::t!("source-browser-add-to-library"), icons::PLUS),
         };
 
-        // Inside the collection there's no row to read its line and art
-        // from; the next listing that shows it fills them in.
         let kept = SyncedCollection {
             id: node.id.clone(),
             title: node.title.clone(),
@@ -1739,8 +1536,6 @@ impl SourceBrowserPanel {
         })
     }
 
-    /// The listed tracks around a row, from it onward. Every one is picked
-    /// first, since only rows can be queued.
     fn play_from(&mut self, ix: usize, cx: &mut Context<Self>) {
         let rows: Vec<usize> = (0..self.listing.entries.len())
             .filter(|&row| self.track_at(row).is_some())
@@ -1788,7 +1583,6 @@ impl SourceBrowserPanel {
         rows
     }
 
-    /// A node opens; a track plays.
     fn activate(&mut self, ix: usize, cx: &mut Context<Self>) {
         match self.listing.entries.get(ix) {
             Some(Entry::Node { .. }) => {
@@ -1803,7 +1597,6 @@ impl SourceBrowserPanel {
         }
     }
 
-    /// Where opening the node at `ix` goes.
     fn opened(&self, ix: usize) -> Option<Place> {
         let Some(Entry::Node {
             id,
@@ -1829,19 +1622,15 @@ impl SourceBrowserPanel {
         self.listing.place.clone().going_to(target)
     }
 
-    /// Opens a node Go to named, from wherever the panel is.
     pub fn open_target(&mut self, target: &Target, cx: &mut Context<Self>) {
         let place = self.gone_to(target);
         self.go(place, cx);
     }
 
-    /// Keeps the first `depth` crumbs. The crumb being shown reloads, which
-    /// is how a failed page is asked for again.
     fn go_up(&mut self, depth: usize, cx: &mut Context<Self>) {
         let mut trail = self.listing.place.trail.clone();
         trail.truncate(depth);
 
-        // Landing on a results crumb lists the results again.
         let query = match trail.last().is_some_and(|crumb| crumb.query.is_some()) {
             true => trail.pop().and_then(|crumb| crumb.query),
             false => None,
@@ -1867,17 +1656,12 @@ impl SourceBrowserPanel {
         cx: &mut Context<Self>,
     ) {
         match event {
-            // A search is a request to the plugin's service, so it runs on
-            // Enter rather than per keystroke. Clearing the box goes back.
             SearchEvent::Submitted => {
                 let query = search.read(cx).query().trim().to_string();
                 if query.is_empty() || self.source().is_empty() {
                     return;
                 }
 
-                // A search covers the whole service, so its results sit
-                // right under Home rather than under the place it was typed.
-                // A search over results goes back to where the first began.
                 let from = self.listing.target().clone();
                 if from.query.is_none() {
                     self.searched_from = Some(from);
@@ -1892,8 +1676,6 @@ impl SourceBrowserPanel {
                 );
             }
 
-            // The box keeps its text when a crumb or a result navigates away,
-            // so only a clear over results goes back.
             SearchEvent::Changed => {
                 let cleared = search.read(cx).query().trim().is_empty();
                 if cleared && self.listing.target().query.is_some() {
@@ -1924,7 +1706,7 @@ impl SourceBrowserPanel {
         if modifiers.shift {
             let anchor = self.anchor.unwrap_or(ix);
             let range = anchor.min(ix)..=anchor.max(ix);
-            // Ctrl+shift stacks the range onto the set.
+
             if modifiers.secondary() {
                 self.selected.extend(range);
             } else {
@@ -1948,8 +1730,6 @@ impl SourceBrowserPanel {
         cx.notify();
     }
 
-    /// Every call publishes, an empty set included, so a pick here replaces
-    /// one made elsewhere. Only tracks that are rows have an id to publish.
     fn publish_selection(&self, cx: &mut Context<Self>) {
         let ids: Vec<i64> = self
             .selected_rows()
@@ -1989,8 +1769,6 @@ impl SourceBrowserPanel {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
-        // The search box's own keys bubble up through the panel; its Enter
-        // searches and must not play the selection too.
         if self.search.read(cx).is_focused(window, cx) {
             return;
         }
@@ -2012,7 +1790,6 @@ impl SourceBrowserPanel {
 
             "down" => self.step(1, modifiers.shift, cx),
 
-            // One node opens; any tracks in the set play, nodes skipped.
             "enter" => {
                 let rows = self.selected_rows();
                 match rows.as_slice() {
@@ -2053,10 +1830,8 @@ impl SourceBrowserPanel {
             return root.child(self.picker(cx));
         }
 
-        // Switching a plugin on from Settings redraws this window.
         self.retry_if_back(cx);
 
-        // An action's toast redraws it too, with the flags it reported.
         if let Some((seen, flags)) =
             rox_services::plugin_actions::flags_since(self.source(), self.flags_seen)
         {
@@ -2099,10 +1874,8 @@ impl SourceBrowserPanel {
                     .flatten()
                     .map(|banner| div().flex_none().p(tokens::SPACE_SM).child(banner)),
             )
-            // Its own menu: the list's reads rows of the listing, not the queue.
-            // Every context menu takes the same element id, so this one sits
-            // under an id of its own, or it shares the list's open state and
-            // neither menu's clicks land.
+            // Every context menu takes the same element id, so this one needs its own or neither
+            // menu's clicks land.
             .children(self.now_playing(cx).map(|block| {
                 let weak = cx.entity().downgrade();
                 div()
@@ -2115,8 +1888,7 @@ impl SourceBrowserPanel {
                         this.update(cx, |this, cx| this.queue_row_menu(menu, window, cx))
                     }))
             }))
-            // One menu over the whole list. A menu per row shares one element
-            // state across the rows and never opens.
+            // A menu per row shares one element state across the rows and never opens.
             .child(self.list(cx).context_menu({
                 let weak = cx.entity().downgrade();
                 move |menu, window, cx| {
@@ -2130,10 +1902,6 @@ impl SourceBrowserPanel {
         root.child(self.header(cx)).child(self.loading_veil(view))
     }
 
-    /// While a new place loads, the old one dims under a spinner rather than
-    /// a spinner squeezing the header. The dim eases in, so an answer that
-    /// lands fast barely shows it. The next page of the same place only gets
-    /// a spinner over the list's foot.
     fn loading_veil(&self, view: Div) -> Div {
         let spinner = || Spinner::new().color(palette::accent().into());
 
@@ -2193,8 +1961,6 @@ impl SourceBrowserPanel {
             .child(self.library_toggle(cx))
     }
 
-    /// The way into what rox holds of this source, opposite the mark that
-    /// leads to the plugin's home. Pressed again, it goes back home.
     fn library_toggle(&self, cx: &mut Context<Self>) -> SmallButton {
         let inside = self.listing.place.library;
 
@@ -2218,9 +1984,6 @@ impl SourceBrowserPanel {
         })
     }
 
-    /// The plugin's icon where it ships one, named in a tooltip, or its label.
-    /// A click lists the roots afresh, the one way back to them from the roots
-    /// themselves, where there's no crumb.
     fn source_mark(&self, cx: &mut Context<Self>) -> AnyElement {
         let mark = div()
             .id("source-mark")
@@ -2254,7 +2017,6 @@ impl SourceBrowserPanel {
         .into_any_element()
     }
 
-    /// The other ways the plugin can list the place shown.
     fn views_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
         if self.listing.views.is_empty() {
             return None;
@@ -2303,9 +2065,6 @@ impl SourceBrowserPanel {
         )
     }
 
-    /// Column headings for the plugin's fields, lined up with the rows' cells
-    /// at their right edge. A heading sorts by its field; the sorted one
-    /// again goes back to the plugin's order.
     fn fields_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
         let actions = self.place_actions(cx);
         if self.listing.fields.is_empty() && actions.is_none() {
@@ -2369,7 +2128,6 @@ impl SourceBrowserPanel {
         )
     }
 
-    /// A row's field values, formatted for their columns.
     fn field_cells(&self, ix: usize) -> Vec<AnyElement> {
         let row = self.listing.values.get(ix);
 
@@ -2396,10 +2154,6 @@ impl SourceBrowserPanel {
             .collect()
     }
 
-    /// What's playing and what's next, over the roots while this source's
-    /// tracks are playing or coming up: a shuffled or radio queue says here
-    /// what it will do. It stays while a track from elsewhere plays between
-    /// them, so the block doesn't vanish on a jump.
     fn now_playing(&self, cx: &mut Context<Self>) -> Option<Div> {
         let playing = self.playing.clone()?;
         let ours = |key: &TrackKey| key.source.as_ref() == self.source();
@@ -2469,7 +2223,6 @@ impl SourceBrowserPanel {
         Some(block.child(title).children(next))
     }
 
-    /// Folds Up Next to its first track or opens it to all of them.
     fn up_next_toggle(&self, cx: &mut Context<Self>) -> IconButton {
         let icon = match self.up_next_open {
             true => icons::CHEVRON_UP,
@@ -2488,8 +2241,6 @@ impl SourceBrowserPanel {
         .keyed("source-up-next-toggle")
     }
 
-    /// Folded Up Next: the first track's title and artist on one line, with
-    /// the toggle outside the row so pressing it doesn't pick the track.
     fn up_next_line(&self, toggle: IconButton, cx: &mut Context<Self>) -> Div {
         let (entry, key) = self.up_next[0].clone();
         let (title, artist) = self.queue_tags(&key, cx);
@@ -2547,8 +2298,6 @@ impl SourceBrowserPanel {
             .child(toggle)
     }
 
-    /// The place the playing track was played from, named the way its crumb
-    /// reads, while it's one of the tracks that play sent.
     fn back_link(&self, playing: &TrackKey, cx: &mut Context<Self>) -> Option<AnyElement> {
         let from = self.played_from.as_ref()?;
         if playing.source.as_ref() != self.source()
@@ -2596,7 +2345,6 @@ impl SourceBrowserPanel {
         )
     }
 
-    /// The bars over a cover while its track is the one playing.
     fn playing_art(&self, key: &str, cx: &mut Context<Self>) -> AnyElement {
         let feed = self.state.player.read(cx).feed();
         div()
@@ -2608,8 +2356,6 @@ impl SourceBrowserPanel {
             .into_any_element()
     }
 
-    /// The thumb key for a queue entry's cover. Only this source's tracks
-    /// have one here.
     fn queue_art_key(&self, key: &TrackKey) -> String {
         match key.source.as_ref() == self.source() {
             true => key.path.to_string_lossy().into_owned(),
@@ -2617,8 +2363,6 @@ impl SourceBrowserPanel {
         }
     }
 
-    /// A queue entry's title and artist, or its path when the library
-    /// doesn't know it.
     fn queue_tags(&self, key: &TrackKey, cx: &mut Context<Self>) -> (String, String) {
         match self.state.library.read(cx).meta_for_key(key) {
             Some(meta) => (meta.title, meta.artist),
@@ -2626,8 +2370,6 @@ impl SourceBrowserPanel {
         }
     }
 
-    /// One queue entry by its tags. `now` is the Now Playing row, which
-    /// wears the bars and the accent.
     fn queue_row(
         &self,
         id: &'static str,
@@ -2664,8 +2406,6 @@ impl SourceBrowserPanel {
         self.queue_presses(row, key, entry, cx).into_any_element()
     }
 
-    /// A right press opens the queue menu. A row with its queue `entry` also
-    /// picks on a click and plays on a double click, the Queue panel's way.
     fn queue_presses(
         &self,
         row: gpui::Stateful<Div>,
@@ -2676,8 +2416,6 @@ impl SourceBrowserPanel {
         row.on_mouse_down(MouseButton::Right, {
             let key = key.clone();
             cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                // The row is picked like a left press would. Without an
-                // entry, the menu takes whichever is audible when pressed.
                 if let Some(entry) = entry {
                     window.focus(&this.focus);
                     this.pick_queued(entry, cx);
@@ -2703,7 +2441,6 @@ impl SourceBrowserPanel {
         })
     }
 
-    /// One highlight at a time: picking a queue row clears the list's.
     fn pick_queued(&mut self, entry: u64, cx: &mut Context<Self>) {
         self.selected.clear();
         self.anchor = None;
@@ -2712,9 +2449,6 @@ impl SourceBrowserPanel {
         cx.notify();
     }
 
-    /// Moves the entry up before jumping, as the Queue panel does, so the
-    /// ones before it stay queued. A double click means play, so a paused
-    /// player starts.
     fn play_queued_entry(&mut self, entry: u64, cx: &mut Context<Self>) {
         self.queue_picked = None;
 
@@ -2727,8 +2461,6 @@ impl SourceBrowserPanel {
         cx.notify();
     }
 
-    /// The Queue panel's menu for a Now Playing or Up Next row, with Play
-    /// Similar where the track's plugin has a radio.
     fn queue_row_menu(
         &mut self,
         menu: PopupMenu,
@@ -2786,8 +2518,6 @@ impl SourceBrowserPanel {
         self.dropdown_menu(menu.separator(), window, cx)
     }
 
-    /// Play Similar from a queued track of this panel's plugin, read back from
-    /// the row the plugin gave, when the plugin has a radio.
     fn similar_from_key(&self, key: &TrackKey, cx: &mut Context<Self>) -> Option<PopupMenuItem> {
         if key.source.as_ref() != self.source() || !plugins::has_radio(self.source()) {
             return None;
@@ -2821,10 +2551,7 @@ impl SourceBrowserPanel {
         self.go(place, cx);
     }
 
-    /// None at the roots, where there's nothing to climb back to.
     fn breadcrumb(&self, cx: &mut Context<Self>) -> Div {
-        // Always there, so it doesn't push the list down once the roots are
-        // left. At the roots it says where the list is.
         let place = &self.listing.place;
 
         let top = match place.library {
@@ -2938,8 +2665,6 @@ impl SourceBrowserPanel {
                     .flex_1()
                     .w_full(),
                 )
-                // A shelf drag's window handlers arm in a paint pass, and this
-                // canvas is the paint hook, the album grid's way.
                 .child(
                     canvas(|_, _, _| (), {
                         let flick = self.flick.clone();
@@ -2971,8 +2696,6 @@ impl SourceBrowserPanel {
                 )
         };
 
-        // A right press clears the target on the way down; a row's handler
-        // runs after and sets it back.
         list.capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, _| {
             if event.button == MouseButton::Right {
                 this.menu_row = None;
@@ -2980,9 +2703,6 @@ impl SourceBrowserPanel {
         }))
     }
 
-    /// The visible rows and shelves. Nearing the end of what's listed asks
-    /// for the next page, so a list shorter than the panel keeps paging until
-    /// it fills.
     fn rows(
         &mut self,
         visuals: &[Visual],
@@ -3020,13 +2740,10 @@ impl SourceBrowserPanel {
             .collect()
     }
 
-    /// How far into its fade a row that just landed is. None once it's done
-    /// or for a row that was already there.
     fn fade(&self, ix: usize) -> Option<f32> {
         let (from, at) = self.fresh?;
         let t = at.elapsed().as_secs_f32() / tokens::EASE_SECS;
 
-        // Even in and out: an ease-out lands almost at once and reads as a pop.
         (ix >= from && t < 1.).then(|| gpui::ease_in_out(t))
     }
 
@@ -3078,8 +2795,6 @@ impl SourceBrowserPanel {
         Self::pressable(row, ix, cx)
     }
 
-    /// A row's or a tile's presses. The press picks, not the click, so the
-    /// highlight is already right when a right press opens the menu.
     fn pressable<E: InteractiveElement>(element: E, ix: usize, cx: &mut Context<Self>) -> E {
         element
             .on_mouse_down(
@@ -3091,9 +2806,6 @@ impl SourceBrowserPanel {
                     }
                 }),
             )
-            // The press keeps going so the list's handler sees it. A press
-            // outside the set picks just that row, so the menu never acts on
-            // unseen picks.
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
@@ -3106,8 +2818,6 @@ impl SourceBrowserPanel {
             )
     }
 
-    /// Tiles that fit across the list, which is also how far an arrow pages
-    /// a shelf.
     fn columns(&self) -> usize {
         if self.width <= px(0.) {
             return FALLBACK_COLS;
@@ -3117,8 +2827,6 @@ impl SourceBrowserPanel {
         ((room / (TILE + tokens::SPACE_MD)).floor() as usize).max(1)
     }
 
-    /// A grid line's cover edge: the columns share the whole width, so a
-    /// wrapped page fills the panel instead of leaving a strip on the right.
     fn line_tile(&self) -> Pixels {
         if self.width <= px(0.) {
             return TILE;
@@ -3129,7 +2837,6 @@ impl SourceBrowserPanel {
         px((f32::from(room) / cols).max(f32::from(TILE)))
     }
 
-    /// Covers side by side, the shape a shelf and a grid line share.
     fn strip(tiles: Vec<AnyElement>, height: Pixels) -> Div {
         div()
             .h(height)
@@ -3142,9 +2849,6 @@ impl SourceBrowserPanel {
             .children(tiles)
     }
 
-    /// The entries under a tiles section, as covers scrolled sideways. A
-    /// vertical wheel over it still scrolls the list; shift turns it sideways,
-    /// and so do the arrows on its heading.
     fn shelf(&mut self, entries: std::ops::Range<usize>, cx: &mut Context<Self>) -> AnyElement {
         let handle = self.shelves.entry(entries.start).or_default().clone();
         let tiles: Vec<AnyElement> = entries
@@ -3179,13 +2883,11 @@ impl SourceBrowserPanel {
                 cx.notify(view);
             });
 
-        // Only sideways input moves a shelf, so the list keeps the wheel.
         shelf.style().restrict_scroll_to_axis = Some(true);
 
         shelf.into_any_element()
     }
 
-    /// One line of a page that's a single tiles section, wrapped to the list.
     fn line(&mut self, entries: std::ops::Range<usize>, cx: &mut Context<Self>) -> AnyElement {
         let side = self.line_tile();
         let tiles: Vec<AnyElement> = entries
@@ -3198,7 +2900,6 @@ impl SourceBrowserPanel {
             .into_any_element()
     }
 
-    /// A released shelf drag keeps going and slows, a frame at a time.
     fn coast(&mut self, window: &mut Window) {
         let dt = self.flick_tick.elapsed().as_secs_f32().min(0.05);
         self.flick_tick = Instant::now();
@@ -3213,8 +2914,6 @@ impl SourceBrowserPanel {
         }
     }
 
-    /// One entry as a cover over its title. A node opens on a click, a track
-    /// plays on a double click, the way their rows do.
     fn tile(&self, ix: usize, side: Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (title, second, art, glyph, node, keep) = match self.listing.entries.get(ix)? {
             Entry::Node {
@@ -3296,7 +2995,6 @@ impl SourceBrowserPanel {
                     .child(SharedString::from(second)),
             )
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                // A press that dragged its shelf was a scroll, not a click.
                 if this.flicking.is_some() && this.flick.scrolled() {
                     return;
                 }
@@ -3309,8 +3007,6 @@ impl SourceBrowserPanel {
         Some(Self::pressable(tile, ix, cx).into_any_element())
     }
 
-    /// `busy` spins beside the title while a pick or an open runs, the
-    /// library row's way.
     fn two_lines(title: SharedString, second: SharedString, playing: bool, busy: bool) -> Div {
         let title = div()
             .flex()
@@ -3401,8 +3097,6 @@ impl SourceBrowserPanel {
             .into_any_element()
     }
 
-    /// Shows on the hovered row or tile, and stays once the collection is
-    /// kept.
     fn keep_button(
         &self,
         ix: usize,
@@ -3457,8 +3151,6 @@ impl SourceBrowserPanel {
             .justify_center()
             .rounded(tokens::RADIUS)
             .cursor_pointer()
-            // Over a cover the button needs an opaque floor, or the art
-            // shows through the glyph. A kept one says so in its glyph.
             .map(|button| match (on, synced) {
                 (KeepOn::Tile, _) => button
                     .bg(palette::bg_menu_opaque())
@@ -3480,7 +3172,6 @@ impl SourceBrowserPanel {
             .tooltip(move |window, cx| {
                 gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
             })
-            // The press stops here, or it would open the row or tile too.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                 if !this.syncing.contains(&kept.id) {
@@ -3504,9 +3195,6 @@ impl SourceBrowserPanel {
         }
     }
 
-    /// A track's twin of the keep button: shows on the hovered row and stays
-    /// lit while the track is in the library. A kept collection's track is
-    /// lit but doesn't toggle, since taking it out is the collection's call.
     fn track_check(&self, ix: usize, track: &PluginTrack, cx: &mut Context<Self>) -> AnyElement {
         let held = self.held(&track.key, cx);
 
@@ -3535,7 +3223,6 @@ impl SourceBrowserPanel {
             .tooltip(move |window, cx| {
                 gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
             })
-            // The press stops here, or it would select the row too.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(face);
 
@@ -3567,9 +3254,6 @@ impl SourceBrowserPanel {
         .into_any_element()
     }
 
-    /// A heading the plugin put over the rows after it. Nothing to pick.
-    /// Over a shelf wider than the list, it carries the arrows that page it:
-    /// the only sideways control a plain mouse wheel has.
     fn section_row(
         &mut self,
         ix: usize,
@@ -3675,9 +3359,6 @@ impl SourceBrowserPanel {
             .into_any_element()
     }
 
-    /// Fetched through the plugin until it's stored, so a track that isn't a
-    /// library row yet still shows its cover. An empty key, a node with no
-    /// art, keeps the slot so rows line up.
     fn art(&self, key: &str, placeholder: &'static str, cx: &mut Context<Self>) -> AnyElement {
         self.art_sized(key, placeholder, ART, cx)
     }
@@ -3699,9 +3380,7 @@ impl SourceBrowserPanel {
         };
 
         match thumb {
-            // gpui paints a covering image past its own bounds, so the box
-            // around it does the clipping. Art stored before plugin covers
-            // were cropped square can still be any shape.
+            // gpui paints a covering image past its own bounds, so the box around it clips.
             Thumb::Ready(image) => div()
                 .flex_none()
                 .size(side)
@@ -3744,10 +3423,6 @@ impl SourceBrowserPanel {
         panel::banner(Tone::Warn, headline, Vec::new()).child(open_plugins_button())
     }
 
-    /// Only a plugin's remark over a page that lists something can be put
-    /// away. A setup notice is the way to the setting it needs, and a notice
-    /// on a page with nothing else is all that says why it's empty: the
-    /// library page's own, or a plugin's sign-in prompt.
     fn hideable(&self, notice: &Notice) -> bool {
         !notice.setup && !self.listing.place.library && !self.listing.entries.is_empty()
     }
@@ -3759,7 +3434,6 @@ impl SourceBrowserPanel {
             .filter(|notice| self.config.notice || !self.hideable(notice))
     }
 
-    /// Flips the panel's own setting, which is also the way back.
     fn hide_notice_button(&self, cx: &mut Context<Self>) -> SmallButton {
         let this = cx.entity().downgrade();
 
@@ -3777,7 +3451,6 @@ impl SourceBrowserPanel {
         )
     }
 
-    /// Blank while a notice already says why the place is empty.
     fn empty_state(&self) -> Div {
         let text = match self.listing.loading() || self.shown_notice().is_some() {
             true => SharedString::default(),
@@ -3795,7 +3468,6 @@ impl SourceBrowserPanel {
             .child(text)
     }
 
-    /// Read when drawn: the running sources are a lock and a small map.
     fn picker(&self, cx: &mut Context<Self>) -> Div {
         let sources = plugins::live_sources();
 
@@ -3875,15 +3547,11 @@ impl SourceBrowserPanel {
             n => rox_i18n::t!("source-browser-play-count", count = n as u64),
         };
 
-        // Rows already in the library get the whole shared menu. Anything
-        // else gets the actions a pick can serve first.
         let ids: Option<Vec<i64>> = tracks
             .iter()
             .map(|track| self.ids.get(&track.key).copied())
             .collect();
 
-        // One row plays on through the list like a double click; a set plays
-        // as a run of its own.
         let single = (rows.len() == 1).then_some(row);
         let (panel, play_tracks) = (cx.entity().downgrade(), tracks.clone());
         let on_play = move |_: &mut Window, cx: &mut App| {
@@ -3898,8 +3566,6 @@ impl SourceBrowserPanel {
 
         cx.set_global(MenuOrigin(cx.entity().downgrade()));
 
-        // The listing's Go to is the plugin's newest and skips the node shown,
-        // so it stands in for the one the library kept.
         let go_to = match tracks.as_slice() {
             [track] => self.go_to_submenu(&track.key, window, cx),
             _ => None,
@@ -3925,8 +3591,6 @@ impl SourceBrowserPanel {
                 )
             }
 
-            // A track not in the library yet gets the shared menu's plugin
-            // section here, in the same order.
             None => {
                 let menu = self
                     .unpicked_menu(
@@ -3957,8 +3621,6 @@ impl SourceBrowserPanel {
         self.dropdown_menu(menu.separator(), window, cx)
     }
 
-    /// Rows already in the library keep the Go to this listing showed, so a
-    /// row from before Go to was kept gets it everywhere it's listed.
     fn keep_listed_go_to(&self, cx: &mut Context<Self>) {
         let listed: HashMap<String, GoTo> = self
             .listing
@@ -3980,8 +3642,6 @@ impl SourceBrowserPanel {
             .detach();
     }
 
-    /// Go to the track's album or one of its artists, when the plugin named
-    /// them. The node the list is already showing isn't offered.
     fn go_to_submenu(
         &self,
         key: &str,
@@ -4014,7 +3674,6 @@ impl SourceBrowserPanel {
                     submenu = submenu.item(go_to_item(label, artist.clone(), panel.clone()));
                 }
 
-                // Several artists get one entry each, by name.
                 several => {
                     let several = several.to_vec();
                     let names = PopupMenu::build(window, cx, move |mut names, _, _| {
@@ -4040,7 +3699,6 @@ impl SourceBrowserPanel {
         )
     }
 
-    /// Play Similar, when the plugin has a radio, seeded from the row.
     fn similar_item(&self, row: usize, cx: &mut Context<Self>) -> Option<PopupMenuItem> {
         if !plugins::has_radio(self.source()) {
             return None;
@@ -4072,8 +3730,6 @@ impl SourceBrowserPanel {
         )
     }
 
-    /// Play, Play Next and Add to Queue for nodes: everything they list,
-    /// read from the plugin first.
     fn node_items(
         &self,
         menu: PopupMenu,
@@ -4124,9 +3780,6 @@ impl SourceBrowserPanel {
         ))
     }
 
-    /// Playing a track doesn't add it (ADR 29), so adding is its own item.
-    /// Taking rows back out is the shared menu's, since only rows already in
-    /// the library can be.
     fn library_item(
         &self,
         tracks: &[PluginTrack],
@@ -4170,7 +3823,6 @@ impl SourceBrowserPanel {
         self.after_write(task, "source-browser-unsave-failed", cx);
     }
 
-    /// The rows may have come or gone, so the ids are read again.
     fn after_write<T: 'static>(
         &mut self,
         task: Task<Result<T, String>>,
@@ -4300,7 +3952,6 @@ impl PanelSettings for SourceBrowserPanel {
                     |this: &mut Self, on, cx| {
                         this.config.home = on;
 
-                        // The roots list again to take the home in or out.
                         if this.listing.place.is_root() {
                             this.go(Place::default(), cx);
                         }
@@ -4340,7 +3991,6 @@ impl Panel for SourceBrowserPanel {
 
     rox_panel_api::opens_settings!();
 
-    /// The source's own label once one is pinned.
     fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let default = match self.label.is_empty() {
             true => rox_i18n::t!("source-browser-title"),
@@ -4426,7 +4076,6 @@ impl Panel for SourceBrowserPanel {
             None => menu,
         };
 
-        // An action on no item is the panel's, so it's in the panel's own menu.
         let menu = match plugin_actions::offers(self.source(), "source") {
             true => {
                 let menu = menu.separator();
@@ -4465,7 +4114,6 @@ impl gpui::Render for SourceBrowserPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.coast(window);
 
-        // Nothing else asks for frames while rows fade in.
         if self.fading() {
             window.request_animation_frame();
         }
@@ -4483,7 +4131,6 @@ fn value_of<'a>(row: &'a Values, id: &str) -> Option<&'a FieldValue> {
         .map(|(_, value)| value)
 }
 
-/// Biggest, newest or first alphabetically on top, and a missing value last.
 fn field_order(
     kind: FieldKind,
     a: Option<&FieldValue>,
@@ -4503,7 +4150,6 @@ fn field_order(
             _ => a.to_lowercase().cmp(&b.to_lowercase()),
         },
 
-        // A number beside text in one column: numbers first.
         (Some(FieldValue::Number(_)), Some(FieldValue::Text(_))) => Ordering::Less,
         (Some(FieldValue::Text(_)), Some(FieldValue::Number(_))) => Ordering::Greater,
     }
@@ -4518,7 +4164,6 @@ fn fmt_field(kind: FieldKind, value: &FieldValue) -> String {
     }
 }
 
-/// 999, then 1.2k, 12k, 1.2M: a column fits four or five characters.
 fn fmt_count(n: f64) -> String {
     let short = |v: f64, suffix: &str| {
         let text = match v >= 100.0 {
@@ -4545,7 +4190,6 @@ fn open_plugins_button() -> SmallButton {
     )
 }
 
-/// Opens in the browser. The label is the plugin's own, like the notice's text.
 fn open_link_button(link: NoticeLink) -> SmallButton {
     let label: SharedString = match link.label.trim().is_empty() {
         true => rox_i18n::t!("source-browser-open-link"),
@@ -4557,9 +4201,6 @@ fn open_link_button(link: NoticeLink) -> SmallButton {
     })
 }
 
-/// A setup notice offers the settings it's asking for, and a linked one the
-/// page it names. A lone button runs the banner's width like any other
-/// banner's, and several share one row of it.
 fn notice_banner(notice: &Notice, hide: Option<SmallButton>) -> Div {
     let tone = match notice.setup {
         true => Tone::Warn,
@@ -4591,8 +4232,6 @@ fn notice_banner(notice: &Notice, hide: Option<SmallButton>) -> Div {
 mod tests {
     use super::*;
 
-    /// The owner rides in the flattened chrome, so a plugin panel's dump
-    /// keeps naming its plugin through a save and a restore.
     #[test]
     fn a_plugin_panel_keeps_its_owner_through_a_dump() {
         let info = rox_dock::PanelInfo::Panel(serde_json::json!({
@@ -4828,7 +4467,6 @@ mod tests {
         assert_eq!(ids(&listing), ["a", "x", "y"]);
         assert!(!listing.wants_more());
 
-        // Listing the roots again starts over, home and all.
         let again = listing.begin(Some(Place::default()));
         listing.land(again, Ok(page(&["a"], None)));
         assert_eq!(listing.home, Home::None);
@@ -4872,7 +4510,6 @@ mod tests {
         assert_eq!(listing.cursor.as_deref(), Some("2"), "kept for a retry");
         assert!(!listing.wants_more(), "a failure doesn't retry on its own");
 
-        // Opening somewhere else fails too, and the list still stands.
         let away = listing.begin(Some(at("mixes")));
         listing.land(away, Err("no plugin host".into()));
         assert_eq!(ids(&listing), ["a", "b"]);
@@ -4909,7 +4546,6 @@ mod tests {
                 .collect()
         };
 
-        // From a playlist the way back stays.
         let album = at("liked").going_to(&target("showgirl", NodeKind::Album));
         assert_eq!(trail(&album), ["liked", "showgirl"]);
 
@@ -4955,10 +4591,8 @@ mod tests {
             "a short list plays whole"
         );
 
-        // Capped: half behind for Prev, the rest ahead.
         assert_eq!(play_window(100, 50, 10), (45..55, 5));
 
-        // Near an end, the short side's share goes to the other.
         assert_eq!(play_window(100, 2, 10), (0..10, 2));
         assert_eq!(play_window(100, 98, 10), (90..100, 8));
     }

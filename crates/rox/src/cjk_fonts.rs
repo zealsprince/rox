@@ -1,26 +1,12 @@
-//! Whether this machine has the fonts to draw the library's CJK text
-//! quickly, for the warning under the Appearance page's font row.
-//!
-//! On Linux, cosmic-text falls back to the Noto Sans CJK family for the
-//! script but only takes a face at exactly the requested weight. The
-//! variable Noto Sans CJK that NixOS and Fedora ship lists itself at weight
-//! 100, so it never matches, and cosmic-text reshapes against every installed
-//! face until one covers the text. Measured on 3,800 faces: about 2.5ms per
-//! library cell against 85µs for Latin, enough to blow a scroll frame.
-//!
-//! rox can't fix it: gpui draws a variable font at its default instance, so
-//! forcing the match would draw Thin. The static fonts are the fix; this
-//! only reports when they're missing, mirroring cosmic-text 0.14's rule.
-//! macOS and Windows fall back through the OS and never hit this.
+//! cosmic-text takes a CJK fallback face only at the exact weight, and variable Noto Sans CJK
+//! lists itself at 100. Measured: about 2.5ms per cell against 85µs for Latin.
 
 use rox_library::projection::Projection;
 use rox_romanize::CjkScripts;
 
-/// Stops once all three scripts turn up.
 pub fn library_scripts(projection: &Projection) -> CjkScripts {
     let mut scripts = CjkScripts::default();
 
-    // The interned tables answer for most libraries before any title is read.
     for table in [
         &projection.artists,
         &projection.album_artists,
@@ -48,8 +34,7 @@ pub fn library_scripts(projection: &Projection) -> CjkScripts {
     scripts
 }
 
-/// cosmic-text 0.14's Han family, matched on the whole locale string: "ja"
-/// gets Japanese forms, "ja-JP" gets Simplified Chinese.
+/// cosmic-text 0.14: "ja" gets Japanese forms, "ja-JP" gets Simplified Chinese.
 #[cfg(any(target_os = "linux", test))]
 fn han_family(locale: &str) -> &'static str {
     match locale {
@@ -88,14 +73,12 @@ pub fn fallback_missing(scripts: CjkScripts) -> bool {
         return false;
     }
 
-    // cosmic-text's own locale read and default.
     let locale = sys_locale::get_locale().unwrap_or_else(|| "en-US".to_owned());
     let wanted = families(scripts, &locale);
 
     let mut db = Database::new();
     db.load_system_fonts();
 
-    // What cosmic-text accepts for a regular request: upright, normal width, weight 400 exactly.
     let usable = |family: &str| {
         db.faces().any(|face| {
             face.weight == Weight::NORMAL

@@ -1,6 +1,3 @@
-//! The rox app shell: boots settings, theme, and integrations in order,
-//! then opens workspace windows.
-
 // Release builds use the GUI subsystem so Windows opens no console next to the app.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -90,9 +87,6 @@ use rox_net::providers;
 use rox_services::acoustic::set_acoustic_model;
 use workspace::Workspace;
 
-/// `rox --window-size 1440x900`: a dev flag pinning every window's size for
-/// the session, for shooting previews. Wayland gives nothing outside the
-/// process a way to size it.
 pub(crate) fn window_size_override() -> Option<gpui::Size<gpui::Pixels>> {
     static SIZE: std::sync::OnceLock<Option<(f32, f32)>> = std::sync::OnceLock::new();
     SIZE.get_or_init(|| {
@@ -122,7 +116,6 @@ pub fn open_workspace_with(start: workspace::WorkspaceStart, cx: &mut App) {
     open_workspace_window(start, None, None, cx);
 }
 
-/// Reopen from the tray or dock over the held state, so playback continues.
 pub fn open_workspace_adopting(adopt: workspace::Adopted, cx: &mut App) {
     open_workspace_window(workspace::WorkspaceStart::Restore, Some(adopt), None, cx);
 }
@@ -130,7 +123,6 @@ pub fn open_workspace_adopting(adopt: workspace::Adopted, cx: &mut App) {
 fn open_workspace_window(
     start: workspace::WorkspaceStart,
     adopt: Option<workspace::Adopted>,
-    // Command-line files and their launch mode. None on every other open.
     open: Option<(rox_library::open_files::LaunchMode, Vec<std::path::PathBuf>)>,
     cx: &mut App,
 ) {
@@ -147,8 +139,7 @@ fn open_workspace_window(
                 WindowBounds::Windowed(bounds)
             }
         }
-        // A hair larger than the first-run welcome window (1240x660), and still
-        // fits a 1366x768 laptop.
+
         None => WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(720.)), cx)),
     };
     if let workspace::WorkspaceStart::Preset(name) = &start
@@ -174,9 +165,7 @@ fn open_workspace_window(
         window_decorations: Some(window_decorations()),
         titlebar: Some(TitlebarOptions {
             title: Some(SharedString::from("rox")),
-            // Windows and macOS read the caption from this creation-time flag, not
-            // window_decorations (a no-op there until request_decorations runs), so
-            // opening right avoids a chrome flash. Linux ignores it.
+            // Windows and macOS read the caption from this flag, not window_decorations.
             appears_transparent: cfg!(any(target_os = "windows", target_os = "macos"))
                 && !os_decorations(),
             ..Default::default()
@@ -187,13 +176,10 @@ fn open_workspace_window(
     cx.open_window(options, move |window, cx| {
         // Wayland ignores the creation-time title.
         rox_panel_api::windows::set_window_title(window, "rox");
-        // Some window managers grant the map and deny the raise, leaving focus on
-        // the window that opened this one.
+
         window.activate_window();
         window.set_resize_border(resize_border());
-        // OS appearance only reaches us through a window. The platform's own read
-        // borrows the Wayland client, which is already borrowed here, so use the
-        // window's cached value. The immediate note covers a flip while windowless.
+        // The platform's appearance read borrows the Wayland client, already borrowed here.
         note_os_appearance(window.appearance(), cx);
         window
             .observe_window_appearance(|window, cx| {
@@ -201,22 +187,19 @@ fn open_workspace_window(
             })
             .detach();
         let workspace = cx.new(|cx| Workspace::new(start, adopt, window, cx));
-        // X11 window managers tend to ignore the creation-time position, and
-        // Wayland has none, so the saved spot is applied again once it's up.
+        // X11 window managers tend to ignore the creation-time position, and Wayland has none.
         workspace.update(cx, |ws, cx| ws.restore_placement(saved, window, cx));
-        // The player is path-based, so this works for files outside the library.
+
         if let Some((mode, paths)) = open {
             workspace.update(cx, |ws, cx| ws.open_paths(mode, paths, cx));
         }
-        // Whatever arrived while no workspace was up to take it.
+
         documents::drain(cx);
         cx.new(|cx| Root::new(workspace, window, cx))
     })
     .expect("failed to open the main window");
 }
 
-/// Panels are a crate down and can't depend upward, so every window they open
-/// goes through this table. Installed before any window can open.
 fn install_openers() {
     rox_panel_api::openers::install(rox_panel_api::openers::Openers {
         tags_editor: tags::editor::open,
@@ -257,7 +240,6 @@ fn install_openers() {
     });
 }
 
-/// The registry can't name a concrete panel, so it arrives type-erased.
 fn watch_lyrics_panel(panel: gpui::AnyWeakEntity, cx: &mut App) {
     let Some(panel) = panel
         .upgrade()
@@ -268,7 +250,6 @@ fn watch_lyrics_panel(panel: gpui::AnyWeakEntity, cx: &mut App) {
     lyrics::watch(panel.downgrade(), cx);
 }
 
-/// A window with no workspace behind it has nowhere for the dialog; the pin holds.
 fn confirm_close_locked(
     panel: std::sync::Arc<dyn rox_dock::PanelView>,
     tabs: gpui::WeakEntity<rox_dock::TabPanel>,
@@ -283,11 +264,8 @@ fn confirm_close_locked(
     });
 }
 
-/// Rein in glibc's malloc before the thread pools exist. The default arena
-/// per contending thread left a dozen arenas holding freed heap, about 50 MB
-/// idle, and made workspace applies look like a leak. Four arenas and 1 MB
-/// trim/mmap thresholds measured idle 234 -> 182 MB, and thirty applies
-/// flatten at ~230 MB instead of climbing ~8 MB each. glibc only.
+/// Four arenas and 1 MB trim/mmap thresholds measured idle 234 -> 182 MB, and thirty
+/// workspace applies flatten at ~230 MB instead of climbing ~8 MB each.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn tune_allocator() {
     unsafe {
@@ -300,12 +278,7 @@ fn tune_allocator() {
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 fn tune_allocator() {}
 
-/// A suspend/resume can lose the Vulkan device (#118: NVIDIA on X11). The
-/// renderer detects it (vendored gpui patch c5) and this re-execs in place:
-/// same pid and argv, and the launch restore brings the session back. The
-/// stale single-instance socket is treated as dead and rebound.
-///
-/// The uptime gate stops a GPU that's dead at boot from becoming an exec loop.
+/// A suspend/resume can lose the Vulkan device on NVIDIA under X11. The uptime gate stops a loop.
 #[cfg(unix)]
 fn install_gpu_lost_restart() {
     let booted = std::time::Instant::now();
@@ -320,11 +293,10 @@ fn install_gpu_lost_restart() {
             return;
         };
         log::error!("restarting to get a fresh GPU device");
-        // Each renderer leads its own process group, so the exec would
-        // leave it running, holding any GPU texture it imported.
+        // Each renderer leads its own process group, so the exec would leave it running.
         rox_services::renderers::stop_all();
         log::logger().flush();
-        // Documents stay behind, or the restart opens them a second time.
+
         let args = std::env::args_os()
             .skip(1)
             .filter(|arg| !rox_library::open_files::is_document_arg(arg));
@@ -336,9 +308,6 @@ fn install_gpu_lost_restart() {
 #[cfg(not(unix))]
 fn install_gpu_lost_restart() {}
 
-/// The macOS open events, applied on the foreground the way a second launch
-/// is. Each URL decodes to a path first, and a `rox://` link passes as
-/// written.
 #[cfg(target_os = "macos")]
 fn serve_open_urls(urls: async_channel::Receiver<Vec<String>>, cx: &mut App) {
     use rox_library::open_files;
@@ -368,8 +337,6 @@ fn serve_open_urls(urls: async_channel::Receiver<Vec<String>>, cx: &mut App) {
 }
 
 fn main() {
-    // A check of a file never boots the app: no settings, no single
-    // instance, no compositor.
     if let Some(code) = check::from_args() {
         std::process::exit(code);
     }
@@ -377,27 +344,23 @@ fn main() {
     // First: mallopt decides arena policy as threads first contend.
     tune_allocator();
     install_gpu_lost_restart();
-    // Before anything reads a setting: the settings model can't reach up into
-    // the workspace files a pre-split launch has to drain.
+
     set_workspace_migrator(workspaces::migrate_saved);
     install_openers();
-    // Before the app boots, so the file filter reads the real argv, not gpui's.
+
     let launch = rox_library::open_files::from_args();
-    // One rox per data directory: a running one takes this launch, and this
-    // process exits before opening a compositor connection.
+    // One rox per data directory, decided before a compositor connection opens.
     let Some(instance) = startup::single_instance::claim(&launch) else {
         return;
     };
     let app = Application::new().with_assets(Assets);
-    // macOS only: a dock click with no windows brings a workspace back.
+
     app.on_reopen(|cx| {
         if rox_panel_api::windows::front_workspace(cx).is_none() {
             integrations::tray::reopen(cx);
         }
     });
-    // macOS hands files and links over as open events, not arguments.
-    // The callback has no app context and can fire before launch finishes,
-    // so the URLs wait on a channel for the foreground drain.
+
     #[cfg(target_os = "macos")]
     let opened = {
         let (tx, rx) = async_channel::unbounded::<Vec<String>>();
@@ -408,30 +371,23 @@ fn main() {
     };
     app.run(move |cx: &mut App| {
         logging::init();
-        // Before the first hook that a signal's quit should run is registered.
+
         startup::signals::install(cx);
         rox_core::desktop::init();
-        // Early, so a launch arriving mid-startup queues instead of starting its own rox.
+
         startup::single_instance::serve(instance, cx);
         #[cfg(target_os = "macos")]
         serve_open_urls(opened, cx);
-        // Recorded before anything can write a settings file.
+
         note_first_run();
-        // Version 1's saved workspaces, one JSON file each, become archives.
-        // In here so the run is logged and only the instance that owns the
-        // data dir converts.
+
         workspaces::migrate_v1_files();
-        // Renderers an older build kept in the plugins folder move to their
-        // own before the first scan reads either, switched off until the
-        // user approves the renamed files.
+
         catalog::relocated(&rox_services::plugins::move_renderers());
-        // Before any window opens, or a shipped look's first frame paints bare while
-        // its shaders wait for approval.
+        // Before any window opens, or a shipped look's first frame paints bare.
         workspaces::trust_shipped_shaders();
         workspace::install_backdrop_shade();
-        // The backdrop's engine lives in a never-dropped static, so without this its
-        // thread keeps issuing GL calls while glibc runs Mesa's exit handlers. Stop
-        // now and wait in the future, so the teardowns overlap with the panels'.
+        // Or the backdrop's thread keeps issuing GL calls while glibc runs Mesa's exit handlers.
         cx.on_app_quit(|_| {
             let engine = backdrop_visual::take_engine();
             let at = std::time::Instant::now();
@@ -458,10 +414,9 @@ fn main() {
         rox_dock::init(cx);
         workspace::init(cx);
         let settings = Settings::load();
-        // Before the first window title renders.
+
         set_language(settings.language.as_deref(), cx);
-        // Text set outside a render doesn't repaint with the windows, so a
-        // switch words it again here.
+
         cx.observe_global::<rox_core::settings::LanguageSwitch>(|cx| {
             rox_panel_api::windows::retitle(cx);
             rox_panel_kit::reword_placeholders(cx);
@@ -471,7 +426,7 @@ fn main() {
         .detach();
         cx.observe_global::<rox_core::settings::MenuStates>(workspace::native_menu::rebuild)
             .detach();
-        // After the widget library's init, whose bindings it snapshots as the bottom layer.
+
         keymap::init(cx);
         palette::set_palettes(settings.palette_dark(), settings.palette_light(), cx);
         seed_os_appearance(cx);
@@ -489,7 +444,7 @@ fn main() {
         palette::set_keep_theme(settings.look.bundle.appearance.keep_theme, cx);
         palette::set_art_theming(settings.look.bundle.appearance.art_theming, cx);
         palette::set_theme_ease(settings.look.bundle.appearance.theme_ease);
-        // Before anything draws in the app font, which may be one the look carries.
+
         workspace_fonts::register(cx);
         set_app_font(settings.look.bundle.appearance.app_font.clone(), cx);
         palette::set_app_font_size(settings.app_font_size, cx);
@@ -531,26 +486,23 @@ fn main() {
         providers::set_lastfm_art_online(settings.accounts.providers.lastfm_art);
         providers::set_artist_online(settings.accounts.providers.artist);
         rox_services::sources::install_registry();
-        // Repoint the menu entry of an AppImage that moved.
+
         startup::desktop_integration::heal();
         #[cfg(windows)]
         startup::file_types::heal();
-        // Inline, not spawned: the update check below may start a download whose
-        // staging this sweep must not race.
+        // Inline: the update check below may start a download this sweep must not race.
         startup::updater::clean_leftovers();
-        // Inline too, before any window or a queued launch can import or
-        // apply: those write the asset folder on this thread, and a sweep
-        // between a file landing and the table naming it would delete it.
+        // Before anything imports: a sweep between a file landing and its table entry deletes it.
         rox_core::settings::assets::sweep();
         startup::updates::check_on_launch(cx);
-        // On KWin the placement script loads while the first window maps.
+
         integrations::placement::start(cx);
         let open = (!launch.files.is_empty()).then_some((launch.mode, launch.files));
         open_workspace_window(workspace::WorkspaceStart::Restore, None, open, cx);
         documents::set_object_handler(documents::open_object);
         documents::set_link_handler(catalog_window::open_link);
         documents::open(launch.documents, cx);
-        // The macOS menu bar needs a workspace to act on. A no-op elsewhere.
+
         workspace::native_menu::rebuild(cx);
         cx.activate(true);
     });

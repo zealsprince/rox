@@ -1,15 +1,3 @@
-//! The calls that reach past rox's own windows onto the desktop: the native
-//! file pickers, the browser, and the file manager. Every caller goes through
-//! here so one switch can turn them all off.
-//!
-//! `ROX_NO_NATIVE_DIALOGS=1` is for automated runs. A picker is raised by the
-//! desktop portal, so even a rox on a headless compositor puts it on the real
-//! screen. With the switch set, a picker answers as a cancelled one does and
-//! the others do nothing, each with one log line naming its caller. Unset,
-//! everything here is a straight pass-through. What gpui does on its own, and
-//! what rox puts on the session bus (media controls, the tray, taskbar
-//! progress), is outside its reach.
-
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -22,13 +10,10 @@ pub const SWITCH: &str = "ROX_NO_NATIVE_DIALOGS";
 
 static REFUSED: LazyLock<bool> = LazyLock::new(|| switched_on(std::env::var(SWITCH).ok()));
 
-/// Set means anything but empty or `0`, so `=1` and `=true` both count.
 fn switched_on(value: Option<String>) -> bool {
     value.is_some_and(|value| !value.is_empty() && value != "0")
 }
 
-/// Reads the switch and says so in the log when it's on. Call once at start,
-/// so the first picker isn't what reads the environment.
 pub fn init() {
     if *REFUSED {
         log::info!("{SWITCH} is set: native dialogs, links and reveals are refused");
@@ -39,7 +24,6 @@ pub fn native_dialogs_refused() -> bool {
     *REFUSED
 }
 
-/// The line a refusal logs, or None when the call should go ahead.
 fn refusal(refused: bool, kind: &str, what: &str) -> Option<String> {
     refused.then(|| format!("native {kind} refused: {what}"))
 }
@@ -54,9 +38,6 @@ fn refuse(kind: &str, what: &str) -> bool {
     }
 }
 
-/// A picker's answer, or a cancelled one without asking. Awaits to the same
-/// type gpui's receiver does, so every caller's cancel path is the one it
-/// already has.
 pub enum Picker<R> {
     Asked(R),
     Refused,
@@ -76,7 +57,6 @@ where
     }
 }
 
-/// `cx.prompt_for_paths`. `what` names the caller in the refusal line.
 pub fn prompt_for_paths(
     cx: &App,
     what: &str,
@@ -91,7 +71,6 @@ pub fn prompt_for_paths(
     Picker::Asked(cx.prompt_for_paths(options))
 }
 
-/// `cx.prompt_for_new_path`. `what` names the caller in the refusal line.
 pub fn prompt_for_new_path(
     cx: &App,
     what: &str,
@@ -107,7 +86,6 @@ pub fn prompt_for_new_path(
     Picker::Asked(cx.prompt_for_new_path(directory, suggested_name))
 }
 
-/// `cx.open_url`: the user's browser.
 pub fn open_url(cx: &App, what: &str, url: &str) {
     if refuse("link", what) {
         return;
@@ -116,12 +94,7 @@ pub fn open_url(cx: &App, what: &str, url: &str) {
     cx.open_url(url);
 }
 
-/// Whether a link from outside rox (an enrichment provider, a plugin) is one
-/// rox hands to the browser: `https://` to a plain ASCII host with an optional
-/// port. Refused: any other scheme (`file:`, `javascript:`, a custom handler),
-/// credentials before the host, an IP literal in brackets, and a space, a
-/// control character or anything non-ASCII anywhere in the link. The OS opens
-/// whatever it's given, so this check is the only one.
+/// The OS opens whatever it's given, so this is the only check.
 pub fn plain_https(url: &str) -> bool {
     if url.len() > LINK_MAX || !url.bytes().all(|b| b.is_ascii_graphic()) {
         return false;
@@ -149,10 +122,8 @@ pub fn plain_https(url: &str) -> bool {
     plain_host && plain_port
 }
 
-/// Past this a link is refused rather than handed on.
 const LINK_MAX: usize = 2048;
 
-/// `cx.reveal_path`: the file manager, at the path.
 pub fn reveal_path(cx: &App, what: &str, path: &Path) {
     if refuse("reveal", what) {
         return;
@@ -161,7 +132,6 @@ pub fn reveal_path(cx: &App, what: &str, path: &Path) {
     cx.reveal_path(path);
 }
 
-/// `cx.open_with_system`: whatever program the desktop opens the path with.
 pub fn open_with_system(cx: &App, what: &str, path: &Path) {
     if refuse("open", what) {
         return;

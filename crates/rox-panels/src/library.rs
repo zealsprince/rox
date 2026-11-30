@@ -1,9 +1,3 @@
-//! The dockable library panel, a view over the shared catalog in
-//! `crate::catalog`. The catalog owns the library database and only hands out
-//! the in-memory projection. Each panel keeps its own search config, so a
-//! duplicate filters independently. Double click plays on the shared player;
-//! a single click selects, and the selection publishes app-wide.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -53,20 +47,15 @@ use crate::track_ui::track_cells;
 use crate::track_ui::track_columns::SourceMark;
 use crate::track_ui::track_drag::{PlayDrag, PlayDragPreview};
 
-/// Matches the panel frame sliders' rounding scale.
 const ART_ROUNDING_MAX: f32 = 24.;
 
 const PAGE_ROWS: isize = 25;
 
-/// The collapse chevron's hit width, before the row scale.
 const CHEVRON_W: f32 = 24.;
 
-/// How far the chevron's badge sits in from a header tile's top right corner,
-/// and the badge's diameter, before the row scale.
 const TILE_CHEVRON_INSET: f32 = 4.;
 const TILE_CHEVRON_BADGE: f32 = 20.;
 
-/// Long enough that typing a word runs one view pass, not one per letter.
 const VIEW_DEBOUNCE: Duration = Duration::from_millis(100);
 
 mod columns;
@@ -74,8 +63,6 @@ mod columns;
 use columns::*;
 pub use columns::{LibraryConfig, builtin_presets};
 
-/// A depth or rate the group disagrees on goes over as 0, which `quality`
-/// drops.
 fn group_quality(group: &Group, projection: &Projection) -> String {
     group_head::quality(
         group.codec_name(projection),
@@ -86,12 +73,10 @@ fn group_quality(group: &Group, projection: &Projection) -> String {
     )
 }
 
-/// Everything one view pass reads, owned so it can run on the background
-/// executor. The catalog swaps the projection and order `Arc`s whole and never
-/// patches them, so a pass in flight stays consistent.
+/// The catalog swaps the projection and order `Arc`s whole and never patches them,
+/// so a pass in flight stays consistent.
 struct ViewInputs {
     projection: Arc<Projection>,
-    /// Lets the rows be refused if the catalog rebuilt while the pass ran.
     projection_gen: u64,
     order: Arc<Vec<u32>>,
     query: String,
@@ -101,7 +86,6 @@ struct ViewInputs {
     group_by: GroupBy,
     group_search_results: bool,
     head_rows: Option<u8>,
-    /// The current grouping's, by name.
     collapse: CollapseState,
 }
 
@@ -109,8 +93,7 @@ fn compute_rows(inputs: &ViewInputs) -> View {
     let group_by = inputs.group_by;
     let kind = group_by.kind();
     let key = move |projection: &Projection, row: u32| -> u64 { kind.key(projection, row) };
-    // Mapped per pass, against the build this pass reads, since the names are
-    // what survives a rebuild.
+
     let collapse =
         (!inputs.collapse.is_default()).then(|| inputs.collapse.keys(kind, &inputs.projection));
     let grouping = inputs
@@ -118,8 +101,7 @@ fn compute_rows(inputs: &ViewInputs) -> View {
         .filter(|_| inputs.query.is_empty() || inputs.group_search_results)
         .map(|head_rows| Grouping {
             head_rows,
-            // Search returns projection order, so without this pre-sort one
-            // album can split into several headers. A column sort ignores it.
+            // Search returns projection order, so without this pre-sort an album splits into headers.
             pre_sort: if inputs.query.is_empty() {
                 group_by.sort()
             } else {
@@ -142,9 +124,6 @@ fn compute_rows(inputs: &ViewInputs) -> View {
     )
 }
 
-/// Up to `cap` places in an order of `len` around `pos` for a click to play
-/// through, at most half of them behind it, plus the clicked place's offset.
-/// Over the order, not the rows, so a collapsed group plays through.
 fn play_window(len: usize, pos: usize, cap: usize) -> Option<(Range<usize>, usize)> {
     if cap == 0 || pos >= len {
         return None;
@@ -155,8 +134,6 @@ fn play_window(len: usize, pos: usize, cap: usize) -> Option<(Range<usize>, usiz
     Some((lo..hi, pos - lo))
 }
 
-/// The clicked place, then `count` places sampled uniformly from the rest of
-/// the order. A window would only ever mix the first few artists.
 fn shuffle_seed(len: usize, pos: Option<usize>, count: usize) -> Vec<usize> {
     let head = pos.filter(|&pos| pos < len);
     let rest = (0..len).filter(|&i| Some(i) != head);
@@ -166,9 +143,6 @@ fn shuffle_seed(len: usize, pos: Option<usize>, count: usize) -> Vec<usize> {
     places
 }
 
-/// A track row's place in the view's order. Counted back to the nearest
-/// header, whose group says where its run starts, so it walks one group at
-/// most in the grouped views.
 fn order_pos(view: &[Row], groups: &[Group], ix: usize) -> Option<usize> {
     if !matches!(view.get(ix)?, Row::Track(_)) {
         return None;
@@ -183,7 +157,7 @@ fn order_pos(view: &[Row], groups: &[Group], ix: usize) -> Option<usize> {
             Row::Track(_) => tracks += 1,
             Row::Head(g, _) => {
                 let group = groups.get(g as usize)?;
-                // A folded run's members aren't above us in the rows.
+
                 let base = if group.collapsed {
                     group.members.end
                 } else {
@@ -197,29 +171,19 @@ fn order_pos(view: &[Row], groups: &[Group], ix: usize) -> Option<usize> {
     Some(tracks)
 }
 
-/// A row that keeps its identity across a view pass. A group key only means
-/// anything within one projection build.
 #[derive(Clone, Copy)]
 enum Mark {
     Track(i64),
     Group(u64),
 }
 
-/// What a collapse toggle carries over from the old view to the new one.
 struct Kept {
-    /// Collapsed groups' members included.
     ids: HashSet<i64>,
     cursor: Option<Mark>,
     anchor: Option<Mark>,
-    /// The first row on screen and where it sat.
     top: Option<(usize, Mark)>,
 }
 
-/// Swap a finished pass into the table unless a newer one was scheduled.
-/// True when the rows landed.
-///
-/// `keep` is for a collapse toggle, which moves rows but not tracks: the
-/// selection, the cursor and the first row on screen carry over by identity.
 fn install_view(
     table: &mut TableState<TrackTable>,
     generation: u64,
@@ -231,7 +195,7 @@ fn install_view(
     if table.delegate().view_gen != generation {
         return false;
     }
-    // Stale projection. The refresh after its swap is computing the right rows.
+
     if projection_gen != table.delegate().state.library.read(cx).projection_gen() {
         return false;
     }
@@ -255,8 +219,6 @@ fn install_view(
     delegate.view_projection = projection_gen;
     delegate.locate_playing(cx);
 
-    // Without `keep`, the selection indices point into the old view. A
-    // refresh isn't an explicit pick, so the shared selection stays.
     let scroll_to = match kept {
         Some(kept) => delegate.restore(kept, cx),
         None => {
@@ -282,24 +244,15 @@ struct TrackTable {
     state: AppState,
     panel: WeakEntity<LibraryPanel>,
     view: Arc<Vec<Row>>,
-    /// What header rows index. Always swapped together with `view`.
     groups: Vec<Group>,
-    /// Every track `view` stands for, folded groups' members included. What
-    /// playback runs through. Swapped with `view`.
     order: Arc<Vec<u32>>,
-    /// Whether this view honoured the collapse set. A search or a column sort
-    /// doesn't.
     collapsible: bool,
-    /// Per grouping, by name. The panel's saved copy.
     collapsed: BTreeMap<GroupBy, CollapseState>,
-    /// From here to `compact_plays`, knobs copied from the panel so the view
-    /// pass and the render can read them off the delegate.
     headers: Headers,
     group_by: GroupBy,
     group_search_results: bool,
     row_height: f32,
     row_spacing: f32,
-    /// One header line's height. A block spans however many rows its lines need.
     head_height: f32,
     head_text: f32,
     art_rounding: f32,
@@ -311,79 +264,42 @@ struct TrackTable {
     portrait_circle: bool,
     genre_face: TileFace,
     header_flush: bool,
-    /// Never empty.
     head_lines: Vec<Vec<HeadPiece>>,
     compact_plays: bool,
-    /// Indices into `view`: track rows, and a collapsed group's first header
-    /// line standing for its members. Cleared when the view swaps.
     selected: HashSet<usize>,
-    /// Where the next shift-click extends from.
     anchor: Option<usize>,
-    /// The keyboard cursor. Follows clicks. A track row or a header's first
-    /// line.
     cursor: Option<usize>,
     columns: Vec<Column>,
-    /// User-renamed headers, kept so a language switch can tell them from
-    /// resolved labels. An empty value draws the header blank.
     labels: HashMap<String, String>,
-    /// While set, the widget's own sorting is off, and the header click, the
-    /// arrow, and the Alt-held column drag all run from here.
     sort_on_click: bool,
-    /// The language the column labels were resolved in. They don't follow a
-    /// language switch on their own.
     columns_locale: &'static str,
-    /// Column key and whether it descends. None is the canonical order.
     sort: Option<(SharedString, bool)>,
     playing_id: Option<i64>,
     playing_row: Option<usize>,
-    /// The collapsed group the playing track is folded into.
     playing_hidden: Option<u32>,
-    /// A track a skip or jump is still opening, spun beside its title.
     opening_id: Option<i64>,
     opening_row: Option<usize>,
     favourites: HashSet<i64>,
-    /// Similar-column scores against the playing track. Scored on a background
-    /// thread, never in a paint: the pass is tens of milliseconds on a large
-    /// library.
     similar: Arc<HashMap<i64, f32>>,
-    /// The track and acoustic model `similar` was scored against. None while
-    /// it's empty, so the next look retries.
     similar_anchor: Option<(i64, String)>,
-    /// Cached so the thumbnail lookup doesn't query the catalog every frame.
-    /// Cleared with the projection: a rescan can remap ids to paths, and an
-    /// unbounded memo would hold every id ever painted.
     cover_paths: HashMap<i64, Option<PathBuf>>,
-    /// Keyed on the stored source string. Cleared when a new projection's view
-    /// lands, since enabling or disabling a plugin rebuilds the projection.
     source_marks: HashMap<String, SourceMark>,
-    /// Cached because a row's `on_drag` value is built every frame.
     drag_keys: HashMap<i64, Option<TrackKey>>,
-    /// Bumped on every selection change. Keys the `drag_set` cache.
     sel_gen: u64,
-    /// Bumped per scheduled pass. A pass whose number no longer matches is
-    /// dropped on arrival.
     view_gen: u64,
-    /// Which projection build the indices in `view` and `groups` belong to. A
-    /// rebuild renumbers every row and the matching view pass lands a frame or
-    /// more later, so in that gap a read past the end of a shrunk projection
-    /// panics. Every read of a view row goes through [`TrackTable::projection`].
+    /// A rebuild renumbers every row before the matching view pass lands, so a read past a
+    /// shrunk projection panics. Every view row read goes through [`TrackTable::projection`].
     view_projection: u64,
-    /// Refreshed at most every half minute instead of a `SystemTime::now` per
-    /// cell per frame.
     added_now: i64,
     added_now_at: Instant,
-    /// Built once per selection change and shared by every selected row's drag.
     drag_set: Option<DragSet>,
 }
 
-/// (generation, keys a drop plays, catalog ids a playlist drop stores).
 type DragSet = (u64, Arc<[TrackKey]>, Arc<[i64]>);
 
 impl TrackTable {
-    /// Called by the widget's sort hook, and by the header click with
-    /// click-to-sort on. Schedules the pass instead of refreshing through the
-    /// panel, which would re-enter the table mid-update. Sorting ten million rows
-    /// takes a quarter second on integer ranks and near a second by title.
+    /// Schedules the pass instead of refreshing through the panel, which would re-enter the
+    /// table mid-update.
     fn apply_sort(
         &mut self,
         col_ix: usize,
@@ -422,8 +338,7 @@ impl TrackTable {
                     install_view(table, generation, projection_gen, view, false, cx)
                 })
                 .unwrap_or(false);
-            // A sort is a landing too. Without this the restored scroll and a
-            // pending follow wait for some unrelated refresh to yank the list.
+
             if installed {
                 panel
                     .update(cx, |panel, cx| panel.on_view_installed(cx))
@@ -434,8 +349,6 @@ impl TrackTable {
         cx.notify();
     }
 
-    /// Only the wording changes: order, widths, and sort are the user's layout.
-    /// A language switch arrives as nothing but a repaint.
     fn reword_columns(&mut self) {
         let locale = rox_i18n::locale();
         if self.columns_locale == locale {
@@ -456,9 +369,6 @@ impl TrackTable {
         self.added_now
     }
 
-    /// The live projection, only while it's the build `view` was computed over.
-    /// None in the gap before this panel's pass lands, so cells draw empty for
-    /// a frame or two instead of indexing rows that no longer exist.
     fn projection<'a>(&self, cx: &'a App) -> Option<&'a Arc<Projection>> {
         let library = self.state.library.read(cx);
         if library.projection_gen() != self.view_projection {
@@ -475,9 +385,6 @@ impl TrackTable {
         }
     }
 
-    /// Play Similar for one row, when something can answer it: the plugin's
-    /// radio for a plugin row, the acoustic vectors for a row the analysis
-    /// pass described.
     fn similar_item(&self, row_ix: usize, cx: &App) -> Option<PopupMenuItem> {
         let row = self.track_at(row_ix)?;
         let projection = self.projection(cx)?;
@@ -511,9 +418,6 @@ impl TrackTable {
         )
     }
 
-    /// A grab inside a multi-selection drags the whole set in view order,
-    /// otherwise just this row. Resolves through `keys_for` like the play
-    /// actions, so a drop enqueues exactly what they would.
     fn drag_payload(&mut self, ix: usize, cx: &App) -> Option<PlayDrag> {
         let projection = self.projection(cx).cloned()?;
         let title = self
@@ -580,8 +484,6 @@ impl TrackTable {
         (keys, ids)
     }
 
-    /// Where the cursor can sit: a track row, or a header block's first line
-    /// for the others in it. None on a disc divider.
     fn stop_at(&self, ix: usize) -> Option<usize> {
         match self.view.get(ix)? {
             Row::Track(_) => Some(ix),
@@ -590,7 +492,6 @@ impl TrackTable {
         }
     }
 
-    /// Bounces off the ends. None only when the view holds no stops.
     fn snap_to_stop(&self, ix: usize, forward: bool) -> Option<usize> {
         let len = self.view.len();
         if len == 0 {
@@ -607,7 +508,6 @@ impl TrackTable {
         }
     }
 
-    /// Any line of a block counts.
     fn head_group(&self, ix: usize) -> Option<u32> {
         match self.view.get(ix) {
             Some(&Row::Head(g, _)) => Some(g),
@@ -621,7 +521,6 @@ impl TrackTable {
             .is_some_and(|group| group.collapsed)
     }
 
-    /// What `selected` may hold.
     fn selectable(&self, ix: usize) -> bool {
         match self.view.get(ix) {
             Some(Row::Track(_)) => true,
@@ -630,7 +529,6 @@ impl TrackTable {
         }
     }
 
-    /// The tracks a row stands for: itself, or a collapsed group's members.
     fn rows_at(&self, ix: usize) -> &[u32] {
         match self.view.get(ix) {
             Some(Row::Track(row)) => std::slice::from_ref(row),
@@ -642,7 +540,6 @@ impl TrackTable {
         }
     }
 
-    /// Off the order, so a collapsed group answers too.
     fn group_members(&self, g: u32) -> &[u32] {
         self.groups
             .get(g as usize)
@@ -650,7 +547,6 @@ impl TrackTable {
             .unwrap_or(&[])
     }
 
-    /// The selection as tracks in view order.
     fn selected_rows(&self) -> Vec<u32> {
         let mut ixs: Vec<usize> = self.selected.iter().copied().collect();
         ixs.sort_unstable();
@@ -673,9 +569,6 @@ impl TrackTable {
         order_pos(&self.view, &self.groups, ix)
     }
 
-    /// The selection rows a header picks. A collapsed group is its first
-    /// header line; an open one is its track rows. None when `ix` isn't a
-    /// header line.
     fn group_track_rows(&self, ix: usize) -> Option<Vec<usize>> {
         let g = self.head_group(ix)?;
         if self.is_collapsed_head(ix) {
@@ -693,7 +586,6 @@ impl TrackTable {
         self.view.iter().position(|row| *row == Row::Head(g, 0))
     }
 
-    /// The collapsed group a track is folded into.
     fn hidden_group(&self, id: i64, projection: &Projection) -> Option<u32> {
         if !self.groups.iter().any(|group| group.collapsed) {
             return None;
@@ -720,7 +612,6 @@ impl TrackTable {
         }
     }
 
-    /// A track folded away lands on its group's header.
     fn index_of(&self, mark: Mark, projection: &Projection) -> Option<usize> {
         match mark {
             Mark::Group(key) => {
@@ -735,11 +626,9 @@ impl TrackTable {
         }
     }
 
-    /// Read off the outgoing view. None when it belongs to a stale build,
-    /// whose rows can't be resolved anymore.
     fn kept(&self, projection_gen: u64, top: usize, cx: &App) -> Option<Kept> {
         let projection = self.projection(cx)?;
-        // Group keys renumber with a rebuild; track ids don't.
+
         let same_build = self.view_projection == projection_gen;
         let mark = |ix: usize| {
             self.mark_at(ix, projection)
@@ -759,9 +648,6 @@ impl TrackTable {
         })
     }
 
-    /// Re-picks `kept` in the new view. A collapsed group stays picked only
-    /// if all of it was. Returns the row to scroll to when the first row on
-    /// screen moved.
     fn restore(&mut self, kept: Kept, cx: &mut App) -> Option<usize> {
         let projection = self.projection(cx)?.clone();
         let mut selected = HashSet::new();
@@ -795,7 +681,7 @@ impl TrackTable {
             .anchor
             .and_then(|mark| self.index_of(mark, &projection))
             .or(self.cursor);
-        // Half a group dropped out with the fold, so the shared pick shrank.
+
         if covered != kept.ids.len() {
             self.publish_selection(cx);
         }
@@ -820,25 +706,18 @@ impl TrackTable {
         px(self.art_margin) * palette::row_scale()
     }
 
-    /// Follows the height slider from the stock 1 rem, clamped so a dense list
-    /// stays legible.
     fn row_font_scale(&self) -> f32 {
         (self.row_height / ROW_HEIGHT_STOCK).clamp(0.8, 1.8)
     }
 
-    /// Free of the line height, so the art grows without dragging the text.
     fn head_font_scale(&self) -> f32 {
         self.head_text / HEAD_TEXT_STOCK
     }
 
     fn head_rows(&self) -> u8 {
-        // One row per line. The table takes this delegate's heights, so
-        // nothing rounds to whole rows.
         self.head_lines.len().clamp(1, u8::MAX as usize) as u8
     }
 
-    /// The lines' full height less the margin, so the art squares off against
-    /// the text.
     fn tile_side(&self) -> gpui::Pixels {
         let side = self.line_px() * self.head_lines.len() as f32 - self.art_margin_px() * 2.;
         if side < px(0.) { px(0.) } else { side }
@@ -856,8 +735,6 @@ impl TrackTable {
         }
     }
 
-    /// Year and details stay on because the composed lines already hold those
-    /// choices.
     fn head_look(&self) -> group_head::HeadLook {
         group_head::HeadLook {
             tile_side: self.tile_side(),
@@ -876,9 +753,6 @@ impl TrackTable {
         }
     }
 
-    /// A header's cover tile, painted whole by each of the block's rows at
-    /// `lift` with the last draw winning. Pending and missing share one
-    /// placeholder, so an arriving cover doesn't shift the text.
     fn group_tile(
         &mut self,
         g: u32,
@@ -943,8 +817,6 @@ impl TrackTable {
         }
     }
 
-    /// None falls back to the cover. An arriving face notifies the service, and
-    /// the panel's subscription repaints the tile.
     fn group_portrait(&mut self, g: u32, cx: &mut Context<TableState<Self>>) -> Option<Thumb> {
         if self.group_by != GroupBy::Artist {
             return None;
@@ -964,8 +836,6 @@ impl TrackTable {
             .map(Thumb::Ready)
     }
 
-    /// Cached on the group. Empty for the unknown bucket, which keeps the
-    /// placeholder instead of whichever loose track's art loads first.
     fn group_art_paths(&mut self, g: u32, cx: &mut Context<TableState<Self>>) -> Vec<PathBuf> {
         if let Some(paths) = self
             .groups
@@ -1006,8 +876,6 @@ impl TrackTable {
         paths
     }
 
-    /// The first track of each of the run's first [`MOSAIC`] distinct tagged
-    /// albums, matching the genre grid.
     fn mosaic_ids(&self, g: u32, projection: &Projection) -> Vec<i64> {
         let mut seen = HashSet::new();
         let mut ids = Vec::new();
@@ -1025,10 +893,6 @@ impl TrackTable {
         ids
     }
 
-    /// One table row of a header block. Every row of the block paints the whole
-    /// canvas unclipped, shifted up past the rows above, so the last paint shows
-    /// and the block draws seamlessly at any line and row height. The year
-    /// grouping has no one image, so it alone goes without a tile.
     fn render_head_row(
         &mut self,
         row_ix: usize,
@@ -1046,23 +910,20 @@ impl TrackTable {
         let line_px = self.line_px();
         let gap_above = if first { self.gap_above_px() } else { px(0.) };
         let gap_below = if last { self.gap_below_px() } else { px(0.) };
-        // The first row drops the tile past its gap, the rest lift it past the
-        // lines already painted.
+
         let lift = if first {
             -self.gap_above_px()
         } else {
             line_px * line as f32
         };
         let tile = has_tile.then(|| self.group_tile(g, lift, cx));
-        // A line-tall square has no room for the genre mosaic.
+
         let inline_art = with_art && self.head_lines.iter().any(|l| l.contains(&HeadPiece::Art));
         let mut head = match (self.groups.get(g as usize), self.projection(cx)) {
             (Some(group), Some(projection)) => {
                 let v = projection.resolve(group.first);
                 let name = match self.group_by {
                     GroupBy::Album | GroupBy::Artist => {
-                        // Migrated rows have no album artist until a
-                        // rescan, so the first track's artist stands in.
                         if v.album_artist.is_empty() {
                             v.artist.to_string()
                         } else {
@@ -1078,7 +939,7 @@ impl TrackTable {
                         }
                     }
                 };
-                // Follows whichever artist field stood in for the name.
+
                 let name_reading = match self.group_by {
                     GroupBy::Album | GroupBy::Artist => {
                         if v.album_artist.is_empty() {
@@ -1133,20 +994,16 @@ impl TrackTable {
         } else {
             palette::bg_header()
         };
-        // The panel body already painted the list surface. Painting it again
-        // lays a second coat, which shows once surfaces go translucent.
+
         let tinted = bg != palette::bg_root();
-        // A row with no gap tints its own background so the block's bottom
-        // hairline draws over it. Edge rows tint a child slice instead.
+
         let strip = self
             .head_lines
             .get(line as usize)
             .map(|pieces| group_head::line_content(pieces, &head, &look, expanded));
-        // A collapsed group is picked through its header, so the header shows it.
+
         let picked = self.selected.contains(&(row_ix - line as usize));
-        // The chevron rides the tile when there is one, since the right edge
-        // sits under the scrollbar. Without a tile it holds the left edge and
-        // every line gives up its width, so the block's lines stay aligned.
+
         let chevron_w =
             (self.collapsible && !has_tile).then(|| px(CHEVRON_W) * palette::row_scale());
         let chevron: Option<AnyElement> = if !self.collapsible {
@@ -1162,7 +1019,6 @@ impl TrackTable {
         div()
             .id(("row", row_ix))
             .cursor_pointer()
-            // No border inside a block. The width stays, so rows keep their height.
             .when(!last, |d| d.border_color(gpui::transparent_black()))
             .map(|d| {
                 if !tinted {
@@ -1215,8 +1071,8 @@ impl TrackTable {
             .is_some_and(|group| group.collapsed)
     }
 
-    /// The press that folds a group. On the press, and stopped there: the row
-    /// arms its click on the same press, and that click would select the group.
+    /// Stopped on the press: the row arms its click on the same press, and that click
+    /// would select the group.
     fn fold_press(
         &self,
         g: u32,
@@ -1241,8 +1097,6 @@ impl TrackTable {
         }
     }
 
-    /// The fold toggle at the left of a header's first line, for a block with
-    /// no tile.
     fn chevron(
         &self,
         g: u32,
@@ -1274,12 +1128,6 @@ impl TrackTable {
             )
     }
 
-    /// The cover as the fold toggle. A press anywhere on the tile folds the
-    /// group, and the chevron in its top right corner only shows while the
-    /// tile is hovered, so the cover stays a picture the rest of the time.
-    /// Drawn by every line of the block the way the tile is: the last line's
-    /// copy is on top and takes the hover and the press, and its hover reads
-    /// off its own bounds, not the row's, so it holds across the whole block.
     fn tile_chevron(&self, g: u32, row_ix: usize, lift: gpui::Pixels) -> Stateful<Div> {
         let side = self.tile_side();
         let margin = self.art_margin_px();
@@ -1319,8 +1167,6 @@ impl TrackTable {
             )
     }
 
-    /// Full-width like the header rows, so it stays put when wide column sets
-    /// scroll sideways.
     fn render_disc_row(&mut self, row_ix: usize, disc: u16) -> Stateful<Div> {
         div().id(("row", row_ix)).child(
             div()
@@ -1335,8 +1181,6 @@ impl TrackTable {
         )
     }
 
-    /// Split a leading `field:` pin ([`QUERY_FIELDS`]) off a type-ahead phrase.
-    /// Unknown and numeric-only fields fall through, so the phrase reads literally.
     fn type_ahead_pin(phrase: &str) -> Option<(&'static str, &str)> {
         let (name, rest) = phrase.split_once(':')?;
         let (_, field) = QUERY_FIELDS
@@ -1360,9 +1204,6 @@ impl TrackTable {
         Some((key, rest))
     }
 
-    /// From the cursor on, wrapping. A plain phrase matches word starts in title,
-    /// artist, album artist, and album. Genre and codec need a `field:` pin,
-    /// since they'd match nearly every row.
     fn find_prefix(&self, prefix: &str, include_current: bool, cx: &App) -> Option<usize> {
         let len = self.view.len();
         if len == 0 {
@@ -1394,7 +1235,6 @@ impl TrackTable {
             let v = projection.resolve(row);
             match pin {
                 Some((field, needle)) => {
-                    // A server's stored source is a digest, so match its label.
                     let source;
                     let text = match field {
                         "title" => v.title,
@@ -1418,7 +1258,6 @@ impl TrackTable {
         })
     }
 
-    /// One scan per view swap or track change, never per frame.
     fn locate_playing(&mut self, cx: &App) {
         self.playing_row = self.row_of(self.playing_id, cx);
         self.opening_row = self.row_of(self.opening_id, cx);
@@ -1437,7 +1276,6 @@ impl TrackTable {
             .position(|&row| matches!(row, Row::Track(r) if projection.db_id[r as usize] == id))
     }
 
-    /// None while the catalog has no projection yet.
     fn view_inputs(
         &self,
         query: &str,
@@ -1472,8 +1310,8 @@ impl TrackTable {
         })
     }
 
-    /// Runs mid table update, so the panel's `dropdown_menu` must not read the
-    /// table entity at build time. Its click handlers may.
+    /// Runs mid table update, so the panel's `dropdown_menu` must not read the table entity
+    /// at build time. Its click handlers may.
     fn panel_menu(&self, menu: PopupMenu, window: &mut Window, cx: &mut App) -> PopupMenu {
         let Some(panel) = self.panel.upgrade() else {
             return menu;
@@ -1486,8 +1324,7 @@ impl TrackTable {
             return;
         }
         let ids = self.ids_of(&self.selected_rows(), cx);
-        // The panel's id, which a scoped drawer and a selection-following view
-        // match against.
+
         let source = self.panel.entity_id();
         self.state
             .selection
@@ -1504,8 +1341,6 @@ impl TableDelegate for TrackTable {
         self.view.len()
     }
 
-    /// A header block's rows compose one canvas, so a per-row stripe or hover
-    /// wash would band it.
     fn plain_row(&self, row_ix: usize) -> bool {
         self.track_at(row_ix).is_some()
     }
@@ -1526,8 +1361,6 @@ impl TableDelegate for TrackTable {
         }
     }
 
-    /// Fingerprint of everything `row_height` reads. The table rebuilds its size
-    /// cache when it moves.
     fn row_heights_version(&self) -> u64 {
         let mut h: u64 = 0;
         for v in [
@@ -1550,10 +1383,7 @@ impl TableDelegate for TrackTable {
         &self.columns[col_ix]
     }
 
-    /// The header cell, with a right-click menu to rename it and toggle columns.
-    /// The table's own menu builds empty over the header, so the two don't
-    /// stack. With click-to-sort on, the sort cycle runs here because the
-    /// widget's `perform_sort` is private.
+    /// The sort cycle runs here with click-to-sort on because the widget's `perform_sort` is private.
     fn render_th(
         &mut self,
         col_ix: usize,
@@ -1592,7 +1422,6 @@ impl TableDelegate for TrackTable {
             .when(sorts, |d| {
                 d.cursor_pointer().on_click(cx.listener(
                     move |table, event: &ClickEvent, window, cx| {
-                        // Alt is the column drag's grab, never a sort.
                         if event.modifiers().alt {
                             return;
                         }
@@ -1652,7 +1481,6 @@ impl TableDelegate for TrackTable {
             })
     }
 
-    /// The widget has already advanced the column's cycle in its own state.
     fn perform_sort(
         &mut self,
         col_ix: usize,
@@ -1669,20 +1497,15 @@ impl TableDelegate for TrackTable {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> Stateful<Div> {
-        // The table has no row-spanning cell, so header lines hang off the row
-        // itself, outside the horizontally scrolled cells.
         match self.view.get(row_ix).copied() {
             Some(Row::Head(g, line)) => return self.render_head_row(row_ix, g, line, cx),
             Some(Row::Disc(disc)) => return self.render_disc_row(row_ix, disc),
             _ => {}
         }
-        // Selection matches the widget's own focus wash. The playing row takes a
-        // faint highlight so it stays apart from it.
+
         let selected = self.selected.contains(&row_ix);
         let drag = self.drag_payload(row_ix, cx);
         div()
-            // Group bounds resolve innermost-first, so the shared name still
-            // scopes each cell's group_hover to its own row.
             .group(track_cells::ROW_GROUP)
             .id(("row", row_ix))
             .text_size(rems(self.row_font_scale()))
@@ -1701,10 +1524,6 @@ impl TableDelegate for TrackTable {
             })
     }
 
-    /// A right click outside the selection reselects that row first, and a
-    /// header selects its whole group. The panel's own menu goes at the end:
-    /// the panel body hands its right-click to the table, so this is the only
-    /// menu a click over the list opens.
     fn context_menu(
         &mut self,
         row_ix: usize,
@@ -1731,8 +1550,7 @@ impl TableDelegate for TrackTable {
             cx.notify();
         }
         let rows = self.selected.len();
-        // Resolved now, so the editor gets this set even if another panel
-        // publishes over the shared selection first.
+
         let ids = self.ids_of(&self.selected_rows(), cx);
         let panel = self.panel.clone();
         let label = if album.is_some() {
@@ -1746,8 +1564,7 @@ impl TableDelegate for TrackTable {
         } else {
             rox_i18n::t!("library-play").to_string()
         };
-        // A single row plays through the view like a double click. A set or a
-        // group queues exactly the highlighted rows.
+
         let single_row = album.is_none() && rows <= 1;
         let from_row = single_row.then_some(row_ix);
         let play_panel = panel.clone();
@@ -1774,8 +1591,7 @@ impl TableDelegate for TrackTable {
                 });
             },
         );
-        // Single track rows only: a header is already a whole album, and a set
-        // has no one album or artist to filter by.
+
         let menu = if album.is_none() && rows == 1 {
             let (jump_album, jump_artist) = self
                 .projection(cx)
@@ -1833,7 +1649,6 @@ impl TableDelegate for TrackTable {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        // Header rows draw in render_tr, so their cells stay empty.
         let Some(row) = self.track_at(row_ix) else {
             return div().into_any_element();
         };
@@ -1864,7 +1679,7 @@ impl TableDelegate for TrackTable {
             };
             let thumb =
                 crate::track_ui::track_columns::cover_thumb(&self.state, path.as_deref(), true, cx);
-            // The delegate's own row height, so the cover grows with the knob.
+
             return crate::track_ui::track_columns::cover_cell(&thumb, self.row_height)
                 .into_any_element();
         }
@@ -1872,8 +1687,7 @@ impl TableDelegate for TrackTable {
             "track" => cell
                 .text_color(palette::text_muted())
                 .child(fmt_num(v.track_no)),
-            // Name columns add a reading after names this alphabet can't sound
-            // out. The sort columns show that string alone.
+
             "title" => cell
                 .when(playing, |d| d.text_color(palette::accent()))
                 .when(opening, |d| {
@@ -1892,8 +1706,7 @@ impl TableDelegate for TrackTable {
             "album" => cell
                 .text_color(palette::text_secondary())
                 .child(panel::named(v.album, v.album_sort, readings)),
-            // No fallback to the display name: which rows carry the tag is the
-            // point of the column.
+
             "title_sort" => cell
                 .text_color(palette::text_muted())
                 .child(SharedString::from(v.title_sort.to_string())),
@@ -1909,7 +1722,7 @@ impl TableDelegate for TrackTable {
             "genre" => cell
                 .text_color(palette::text_secondary())
                 .child(SharedString::from(v.genre.to_string())),
-            // One line, or a multi-line comment would spill out of the row.
+
             "comment" => cell
                 .text_color(palette::text_secondary())
                 .child(SharedString::from(v.comment.replace(['\r', '\n'], " "))),
@@ -1944,13 +1757,12 @@ impl TableDelegate for TrackTable {
             "duration" => cell
                 .text_color(palette::text_muted())
                 .child(SharedString::from(fmt_ms(v.duration_ms))),
-            // The tag as written, signed. Don't fold in the preamp or the peak
-            // clamp, or the file's own number moves with a slider.
+            // The tag as written. Don't fold in the preamp or the peak clamp, or the file's own
+            // number moves with a slider.
             "gain" => match projection
                 .gain_db(row, crate::settings::gain_mode() == GainModeSetting::Album)
             {
                 Some(db) => {
-                    // The locale formatter can't force a sign.
                     let sign = if db.is_sign_negative() { "-" } else { "+" };
                     let magnitude = rox_i18n::format::format_float(f64::from(db.abs()), 2);
                     cell.text_color(palette::text_muted())
@@ -1958,7 +1770,7 @@ impl TableDelegate for TrackTable {
                 }
                 None => cell,
             },
-            // Whole beats: the fraction is estimator noise.
+
             "bpm" => match v.bpm {
                 Some(bpm) => cell
                     .text_color(palette::text_muted())
@@ -1974,7 +1786,7 @@ impl TableDelegate for TrackTable {
                 let id = projection.db_id[row as usize];
                 track_cells::favourite(self.state.clone(), id, self.favourites.contains(&id))
             }
-            // The raw cosine, since this column is for judging the vectors.
+
             "similar" => match self.similar.get(&projection.db_id[row as usize]) {
                 Some(score) => cell
                     .text_color(palette::text_muted())
@@ -1984,7 +1796,7 @@ impl TableDelegate for TrackTable {
                     ))),
                 None => cell,
             },
-            // The compact face is CaTRoX's "1|" playlist tick.
+
             "plays" if self.compact_plays => cell
                 .flex()
                 .flex_row()
@@ -2013,8 +1825,7 @@ impl TableDelegate for TrackTable {
                 }),
             _ => cell,
         };
-        // gpui lays the line box (phi line height) from the cell top, so short
-        // rows chop descenders. Centering splits the overshoot evenly.
+        // gpui lays the line box from the cell top, so short rows chop descenders.
         div()
             .size_full()
             .flex()
@@ -2024,8 +1835,7 @@ impl TableDelegate for TrackTable {
             .into_any_element()
     }
 
-    /// The table calls this before reordering its own col_groups, so cell
-    /// rendering stays aligned.
+    /// The table calls this before reordering its own col_groups.
     fn move_column(
         &mut self,
         col_ix: usize,
@@ -2040,8 +1850,6 @@ impl TableDelegate for TrackTable {
         self.columns.insert(to_ix, column);
     }
 
-    /// Quiet on no hits. An empty library never gets here: the panel draws its
-    /// own empty state.
     fn render_empty(
         &mut self,
         _: &mut Window,
@@ -2051,49 +1859,28 @@ impl TableDelegate for TrackTable {
     }
 }
 
-/// One browse view over the shared catalog, with its own query and row order.
 pub struct LibraryPanel {
     state: AppState,
     table: Entity<TableState<TrackTable>>,
     query: String,
-    /// Kept apart from the search input's focus so activating the tab doesn't
-    /// send keystrokes into the query.
     focus: FocusHandle,
     search: Entity<SearchBox>,
-    /// While hidden, the query keeps its text but stops applying.
     show_search: bool,
-    /// While global, `query` keeps the panel's own text dormant for the switch
-    /// back.
     query_source: QuerySource,
-    /// The active source's text needs to go into the box, which takes a window,
-    /// so the next render applies it.
     resync_box: bool,
-    /// Runtime only: a restore re-pins from whatever is picked then.
     selection_ids: Vec<i64>,
-    /// A failed play, shown until the catalog updates.
     error: Option<SharedString>,
-    /// The change detector. The player notifies on every command too, so
-    /// everything up to this compare stays cheap.
     playing_key: Option<TrackKey>,
     opening_key: Option<TrackKey>,
     type_ahead: String,
     type_ahead_at: Option<std::time::Instant>,
-    /// The catalog loads after the panel builds, so the first non-empty view
-    /// consumes this.
     restore_scroll: Option<usize>,
     follow_playing: bool,
     smooth_follow: bool,
-    /// So a refresh that leaves the playing track in place doesn't scroll again.
     followed_row: Option<usize>,
-    /// The playing row only exists once the rebuilt view lands, so the follow
-    /// waits for it.
     follow_on_view: bool,
-    /// A follow or a jump that opened the playing track's group, waiting for
-    /// the pass that shows it.
     scroll_on_view: bool,
     jump_on_view: bool,
-    /// (any collapsed, all collapsed) while the view can fold. Copied off the
-    /// delegate for the same reason as `headers`.
     folds: Option<(bool, bool)>,
     resume_playing: bool,
     resume_idle: ResumeIdle,
@@ -2107,15 +1894,10 @@ pub struct LibraryPanel {
     head_scrub: ScrubState,
     row_spacing_scrub: ScrubState,
     head_text_scrub: ScrubState,
-    /// Also on the delegate. Kept here so the dropdown builds without reading
-    /// the table entity, since the row context menu builds mid-table-update.
     headers: Headers,
     group_by: GroupBy,
     group_search_results: bool,
-    /// Copied off the delegate for the same reason as `headers`.
     columns_shown: HashSet<String>,
-    /// Process statics with nothing to subscribe to. Their changes repaint every
-    /// window, which is when [`LibraryPanel::watch_similarity`] compares.
     similar_watch: (String, bool),
     art_rounding: f32,
     art_scrub: ScrubState,
@@ -2126,29 +1908,22 @@ pub struct LibraryPanel {
     header_gap_above_scrub: ScrubState,
     header_gap_below: f32,
     header_gap_below_scrub: ScrubState,
-    /// The one readout being typed into across the settings sliders.
     value_edit: panel::ValueEdit,
     header_art: bool,
     portrait_circle: bool,
     genre_face: TileFace,
     header_flush: bool,
     header_compact: Vec<HeadPiece>,
-    /// Always [`HEAD_LINE_SLOTS`] entries. An empty slot drops out of the
-    /// rendered block.
     header_lines: Vec<Vec<HeadPiece>>,
-    /// UI only and not persisted: the fixed slots can't say "added but empty".
     header_lines_shown: usize,
     compact_plays: bool,
     stripes: bool,
     row_borders: bool,
     column_headers: bool,
     sort_on_click: bool,
-    /// Reopening on the same header focuses it, another header closes it first.
-    /// A closed window's handle fails to activate, so the next open replaces it.
     column_rename: Option<(String, WindowHandle<Root>)>,
     chrome: PanelChrome,
     tab_panel: Option<WeakEntity<TabPanel>>,
-    /// Whether this panel is solo decides where the toolbar renders.
     _tabs_changed: Option<Subscription>,
     _library_changed: Subscription,
     _table_events: Subscription,
@@ -2158,7 +1933,6 @@ pub struct LibraryPanel {
     _player_changed: Subscription,
     _thumbs_changed: Subscription,
     _portraits_changed: Subscription,
-    /// Drops the phrase on blur, so tab goes back to walking panels.
     _type_ahead_blur: Subscription,
 }
 
@@ -2172,13 +1946,11 @@ impl LibraryPanel {
         let _library_changed = cx.subscribe(
             &state.library,
             |this: &mut LibraryPanel, _, event: &LibraryEvent, cx| {
-                // Ratings and listens only repaint. Re-sorting a rating-sorted
-                // view here would yank the row out from under the cursor.
                 if matches!(event, LibraryEvent::Rated | LibraryEvent::Played) {
                     this.table.update(cx, |_, cx| cx.notify());
                     return;
                 }
-                // Imported play counts only reorder a plays-sorted view.
+
                 if matches!(event, LibraryEvent::PlaysReloaded) {
                     let sorted_on_plays = this
                         .table
@@ -2199,8 +1971,7 @@ impl LibraryPanel {
                     return;
                 }
                 this.error = None;
-                // The catalog loads after a restored track starts, so the
-                // launch's follow waits for this rebuild in `on_view_installed`.
+
                 this.follow_on_view = true;
                 this.refresh_view(cx);
                 cx.notify();
@@ -2216,8 +1987,7 @@ impl LibraryPanel {
         let art_margin = fold_margin(config.art_margin, ART_MARGIN_MAX);
         let header_gap_above = fold_margin(config.header_gap_above, HEAD_GAP_MAX);
         let header_gap_below = fold_margin(config.header_gap_below, HEAD_GAP_MAX);
-        // An old layout can name a column that sorts on nothing. Drop it, and
-        // the next save writes the truth.
+
         let sort = config
             .sort_key
             .filter(|key| columns::sortable(key))
@@ -2270,7 +2040,6 @@ impl LibraryPanel {
             drag_keys: HashMap::new(),
             sel_gen: 0,
             view_gen: 0,
-            // The empty opening view indexes nothing, so any build matches it.
             view_projection: state.library.read(cx).projection_gen(),
             added_now: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -2279,8 +2048,7 @@ impl LibraryPanel {
             added_now_at: Instant::now(),
             drag_set: None,
         };
-        // Click-to-sort turns off the widget's sorting and moves the column drag
-        // to Alt, which `set_alt` flips as the modifier comes and goes.
+
         let table = cx.new(|cx| {
             TableState::new(delegate, window, cx)
                 .col_movable(!config.sort_on_click)
@@ -2300,7 +2068,7 @@ impl LibraryPanel {
                 this.on_shared_query_changed(cx);
             },
         );
-        // Restored as selection-following, open on whatever is picked now.
+
         let selection_ids = state.selection.read(cx).tracks().to_vec();
         let _selection_changed = cx.subscribe(
             &state.selection,
@@ -2407,7 +2175,7 @@ impl LibraryPanel {
         };
         this.refresh_view(cx);
         this.columns_shown = this.shown_columns(cx);
-        // A duplicate opens with a track already playing.
+
         this.sync_playing(cx);
         this
     }
@@ -2420,7 +2188,6 @@ impl LibraryPanel {
             return;
         }
 
-        // An open starting or ending leaves the playing row where it was.
         let moved = path != self.playing_key;
         self.playing_key = path;
         self.opening_key = opening;
@@ -2450,8 +2217,6 @@ impl LibraryPanel {
         self.refresh_similarity(cx);
     }
 
-    /// Rescore when the extractor switches or an analysis pass lands.
-    /// Edge-triggered: the scan belongs on a change, never on a frame.
     fn watch_similarity(&mut self, cx: &mut Context<Self>) {
         let model = crate::settings::acoustic_source();
         let ready = crate::settings::similarity_ready();
@@ -2462,20 +2227,11 @@ impl LibraryPanel {
         self.refresh_similarity(cx);
     }
 
-    /// Rescore the library against the playing track for the Similar column.
-    /// The raw cosine from `embeddings::scores`, not the tempo-marked ranking
-    /// playback draws from, since this column is a look at the vectors.
-    ///
-    /// Off the UI thread on its own connection. A track change costs about ten
-    /// milliseconds on a fifty-thousand-track library. The first question after
-    /// the analysis pass writes rereads every vector, a few hundred
-    /// milliseconds. Skipped while the column is hidden.
     fn refresh_similarity(&mut self, cx: &mut Context<Self>) {
         if !self.shown_columns(cx).contains("similar") {
             return;
         }
-        // The Library page's model is half the score key. Without it, switching
-        // extractors leaves the old model's numbers up.
+
         let model = crate::settings::acoustic_source().id().to_string();
         let delegate = self.table.read(cx).delegate();
         let anchor = delegate.playing_id;
@@ -2487,7 +2243,6 @@ impl LibraryPanel {
             return;
         }
         let Some(anchor) = anchor else {
-            // Nothing playing: drop the scores for the stopped track.
             self.table.update(cx, |table, cx| {
                 let delegate = table.delegate_mut();
                 if delegate.similar.is_empty() {
@@ -2513,13 +2268,12 @@ impl LibraryPanel {
             this.update(cx, |this, cx| {
                 this.table.update(cx, |table, cx| {
                     let delegate = table.delegate_mut();
-                    // Empty means this model hasn't described the corpus yet.
-                    // Leave the stamp off so a later pass rescores.
+
                     delegate.similar_anchor = (!scored.is_empty()).then_some((anchor, model));
                     delegate.similar = Arc::new(scored.into_iter().collect());
                     cx.notify();
                 });
-                // A similarity-sorted view is ordered by the old scores.
+
                 let sorted_by_similarity = this
                     .table
                     .read(cx)
@@ -2536,8 +2290,6 @@ impl LibraryPanel {
         .detach();
     }
 
-    /// Scroll only. The automatic follow never touches the selection. A
-    /// playing track folded into a collapsed group opens it first.
     fn follow_playing(&mut self, cx: &mut Context<Self>) {
         if self.reveal_playing(cx) {
             self.scroll_on_view = true;
@@ -2569,22 +2321,18 @@ impl LibraryPanel {
         }
     }
 
-    /// The clock only fires after a full untouched window, so no idle check.
     fn resume_to_playing(&mut self, cx: &mut Context<Self>) {
         if self.resume_playing {
             self.follow_playing(cx);
         }
     }
 
-    /// Keyboard browsing while the panel itself is focused. In the solo and
-    /// popped-out layouts the search toolbar sits inside the panel root, so its
-    /// keystrokes bubble through here and get skipped.
     fn on_panel_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
         if self.search.read(cx).is_focused(window, cx) {
             return;
         }
         let keystroke = &event.keystroke;
-        // The platform chord, so it goes before the modifier bail.
+
         if keystroke.modifiers.secondary() && keystroke.key.as_str() == "a" {
             self.select_all(cx);
             return;
@@ -2595,7 +2343,6 @@ impl LibraryPanel {
         self.touch_resume(cx);
         let shift = keystroke.modifiers.shift;
         match keystroke.key.as_str() {
-            // A phrase drops first, since it's holding tab, then the selection.
             "escape" => {
                 if !self.clear_type_ahead(cx) {
                     self.deselect(cx);
@@ -2619,8 +2366,7 @@ impl LibraryPanel {
                     self.set_cursor(ix, shift, cx);
                 }
             }
-            // Only reach here on a header that can fold: everywhere else the
-            // workspace keeps them for seeking. See `key_context`.
+
             "left" | "right" => {
                 let fold = keystroke.key.as_str() == "left";
                 let g = {
@@ -2636,23 +2382,20 @@ impl LibraryPanel {
                 let Some(text) = &keystroke.key_char else {
                     return;
                 };
-                // Space stays play/pause unless a phrase is live.
+
                 if text == " " && !panel::type_ahead_live(self.type_ahead_at) {
                     return;
                 }
-                // Stop it here, or it also fires the workspace's space-bound
-                // TogglePlayback, which this panel inherits unscoped.
+                // Stop it here, or it also fires the workspace's space-bound TogglePlayback.
                 cx.stop_propagation();
                 self.type_to(text.clone(), cx);
             }
         }
     }
 
-    /// A grown buffer re-tests the current row first, so refining a match
-    /// stays put.
     fn type_to(&mut self, text: String, cx: &mut Context<Self>) {
         let grown = panel::type_ahead_grow(&mut self.type_ahead, &mut self.type_ahead_at, text);
-        // A miss still changed the badge, so repaint either way.
+
         panel::type_ahead_fade(cx);
         cx.notify();
         let target = {
@@ -2664,7 +2407,6 @@ impl LibraryPanel {
         }
     }
 
-    /// Hands tab back to Root's panel traversal. True when there was a phrase.
     fn clear_type_ahead(&mut self, cx: &mut Context<Self>) -> bool {
         if self.type_ahead.is_empty() {
             return false;
@@ -2675,8 +2417,6 @@ impl LibraryPanel {
         true
     }
 
-    /// Leaves the window stamp alone, so a run of tabs doesn't revive the badge
-    /// or the letter grouping.
     fn type_step(&mut self, back: bool, cx: &mut Context<Self>) {
         if self.type_ahead.is_empty() {
             return;
@@ -2691,8 +2431,6 @@ impl LibraryPanel {
         }
     }
 
-    /// A `field:` pin shows as the column's label, so `artist:bea` reads
-    /// `(Artist) bea`. Empty with no phrase, so the overlay still hides.
     fn type_ahead_display(&self) -> String {
         if let Some((field, needle)) = TrackTable::type_ahead_pin(&self.type_ahead)
             && let Some(column) = columns::columns().iter().find(|c| c.key == field)
@@ -2719,7 +2457,6 @@ impl LibraryPanel {
         });
     }
 
-    /// Hands the shared scope back to the whole catalog.
     fn deselect(&mut self, cx: &mut Context<Self>) {
         self.table.update(cx, |table, cx| {
             table.clear_selection(cx);
@@ -2736,7 +2473,6 @@ impl LibraryPanel {
         });
     }
 
-    /// On a header the cursor picks its group, the way a click does.
     fn set_cursor(&mut self, ix: usize, extend: bool, cx: &mut Context<Self>) {
         self.table.update(cx, |table, cx| {
             let delegate = table.delegate_mut();
@@ -2764,11 +2500,10 @@ impl LibraryPanel {
             table.scroll_to_row(ix, cx);
             cx.notify();
         });
-        // The key context follows whether the cursor sits on a header.
+
         cx.notify();
     }
 
-    /// With no cursor yet, the first press starts at the edge it heads toward.
     fn move_cursor(&mut self, delta: isize, extend: bool, cx: &mut Context<Self>) {
         let target = {
             let delegate = self.table.read(cx).delegate();
@@ -2788,8 +2523,6 @@ impl LibraryPanel {
         }
     }
 
-    /// A set, or a collapsed group, queues what's picked. A lone track plays
-    /// through the view, and the cursor on a header plays its group.
     fn play_selection(&mut self, cx: &mut Context<Self>) {
         enum Play {
             Ids(Vec<i64>),
@@ -2835,8 +2568,6 @@ impl LibraryPanel {
         }
     }
 
-    /// Opens the collapsed group the playing track is folded into. True when
-    /// the pass that shows it is on its way.
     fn reveal_playing(&mut self, cx: &mut Context<Self>) -> bool {
         let hidden = self.table.read(cx).delegate().playing_hidden;
         match hidden {
@@ -2845,8 +2576,6 @@ impl LibraryPanel {
         }
     }
 
-    /// None flips it. Presentation only: playback still runs through the whole
-    /// order. True when a pass was scheduled.
     fn set_group_collapsed(
         &mut self,
         g: u32,
@@ -2921,20 +2650,14 @@ impl LibraryPanel {
         });
     }
 
-    /// The pass runs on the background executor: a search over ten million rows
-    /// is tens of milliseconds and the sort behind it can be near a second. The
-    /// old rows stay up until the new ones land.
     fn refresh_view(&mut self, cx: &mut Context<Self>) {
         self.schedule_view(false, false, cx);
     }
 
-    /// For keystrokes. The generation check already makes stale passes
-    /// harmless, and the wait keeps them from starting at all.
     fn refresh_view_debounced(&mut self, cx: &mut Context<Self>) {
         self.schedule_view(true, false, cx);
     }
 
-    /// `keep` carries the selection and scroll over, see [`install_view`].
     fn schedule_view(&mut self, debounce: bool, keep: bool, cx: &mut Context<Self>) {
         let query = self.effective_query(cx);
         let filter = self.effective_filter(cx);
@@ -2949,7 +2672,6 @@ impl LibraryPanel {
             .delegate()
             .view_inputs(&query, &filter, cx);
         let Some(inputs) = inputs else {
-            // No projection yet: install the empty view now, not the old rows.
             let live = self.state.library.read(cx).projection_gen();
             self.table.update(cx, |table, cx| {
                 let empty = View {
@@ -2967,7 +2689,7 @@ impl LibraryPanel {
         cx.spawn(async move |this, cx| {
             if debounce {
                 cx.background_executor().timer(VIEW_DEBOUNCE).await;
-                // A newer keystroke landed while this one waited.
+
                 let live = this
                     .update(cx, |this, cx| {
                         this.table.read(cx).delegate().view_gen == generation
@@ -3015,9 +2737,6 @@ impl LibraryPanel {
             cx.notify();
         }
 
-        // A strict deferred scroll, so it runs on the paint that shows the rows,
-        // even in a background tab. The empty initial load keeps it pending.
-        // Clamped, since the saved row counts a view that may have been longer.
         if let Some(row) = self.restore_scroll
             && len > 0
         {
@@ -3028,8 +2747,6 @@ impl LibraryPanel {
                 .scroll_to_item_strict(row.min(len - 1), ScrollStrategy::Top);
         }
 
-        // Never revealing again from here: a group that won't open would
-        // bounce between passes.
         if std::mem::take(&mut self.scroll_on_view) {
             self.scroll_to_playing(cx);
         }
@@ -3037,8 +2754,6 @@ impl LibraryPanel {
             self.set_cursor_on_playing(cx);
         }
 
-        // A refresh that leaves the row in place doesn't re-scroll, so a tag
-        // save can't yank the list off whatever was being read.
         if std::mem::take(&mut self.follow_on_view)
             && self.follow_playing
             && (playing_row != self.followed_row || hidden)
@@ -3055,13 +2770,10 @@ impl LibraryPanel {
         cx: &mut Context<Self>,
     ) {
         match event {
-            // Focus moves back to the panel so the playback keys stay with the
-            // workspace. The widget also fires this for a double click's clicks.
             TableEvent::SelectRow(ix) => {
                 window.focus(&self.focus);
                 let ix = *ix;
-                // A header selects its group whole, and the modifiers work by
-                // group the way they do by row. Disc dividers just clear.
+
                 if self.table.read(cx).delegate().track_at(ix).is_none() {
                     let modifiers = window.modifiers();
                     self.table.update(cx, |table, cx| {
@@ -3099,7 +2811,7 @@ impl LibraryPanel {
                             delegate.selected = rows.into_iter().collect();
                             delegate.anchor = Some(first);
                         }
-                        // On the header, so Left and Right fold it.
+
                         delegate.cursor = delegate.stop_at(ix);
                         delegate.sel_gen += 1;
                         table.delegate().publish_selection(cx);
@@ -3116,7 +2828,7 @@ impl LibraryPanel {
                         let (lo, hi) = (anchor.min(ix), anchor.max(ix));
                         let range: Vec<usize> =
                             (lo..=hi).filter(|&i| delegate.selectable(i)).collect();
-                        // Ctrl+Shift stacks a second block on, plain shift replaces.
+
                         if modifiers.secondary() {
                             delegate.selected.extend(range);
                         } else {
@@ -3128,7 +2840,7 @@ impl LibraryPanel {
                     } else if modifiers.secondary() {
                         if !delegate.selected.insert(ix) {
                             delegate.selected.remove(&ix);
-                            // The widget put its focus row here too.
+
                             table.clear_selection(cx);
                         }
                         table.delegate_mut().anchor = Some(ix);
@@ -3143,8 +2855,7 @@ impl LibraryPanel {
                 });
                 cx.notify();
             }
-            // A header plays its group whole. A disc divider's rows come back
-            // empty.
+
             TableEvent::DoubleClickedRow(ix) => {
                 let ix = *ix;
                 let (is_track, album) = {
@@ -3171,7 +2882,7 @@ impl LibraryPanel {
                 });
                 self.request_layout_save(cx);
             }
-            // The widget already reordered the delegate's columns.
+
             TableEvent::MoveColumn(..) => self.request_layout_save(cx),
             _ => {}
         }
@@ -3206,7 +2917,6 @@ impl LibraryPanel {
             head_height: Some(self.head_height),
             row_spacing: self.row_spacing,
             head_text: self.head_text,
-            // The legacy density folds in on load and never writes back.
             density: None,
             headers: self.headers,
             group_by: self.group_by,
@@ -3230,7 +2940,6 @@ impl LibraryPanel {
             header_flush: self.header_flush,
             header_compact: self.header_compact.clone(),
             header_lines: self.header_lines.clone(),
-            // The legacy toggles fold in on load and never write back.
             header_year: None,
             header_details: None,
             compact_plays: self.compact_plays,
@@ -3241,10 +2950,8 @@ impl LibraryPanel {
         }
     }
 
-    /// The view row at the top of the viewport. The list never reports child
-    /// bounds to its base handle (its `last_item_size.item` is the viewport),
-    /// so this walks the pixel offset over the rows' own heights. A pending
-    /// restore reports its target, so an unshown panel keeps its position.
+    /// The list never reports child bounds to its base handle, so this walks the pixel
+    /// offset over the rows' own heights.
     fn scroll_row(&self, cx: &App) -> usize {
         if let Some(row) = self.restore_scroll {
             return row;
@@ -3257,8 +2964,7 @@ impl LibraryPanel {
         if offset <= px(0.) {
             return 0;
         }
-        // A dump save runs outside the render, so the thread-local panel scale
-        // isn't set. Read the override off the theme instead.
+        // A dump save runs outside the render, so the thread-local panel scale isn't set.
         let panel_scale = self
             .chrome
             .theme
@@ -3269,8 +2975,7 @@ impl LibraryPanel {
         if scale <= 0. {
             return 0;
         }
-        // Rows aren't uniform. Layout dumps only, never a paint, so the loop is
-        // fine.
+
         let delegate = table.delegate();
         let lines = delegate.head_lines.len().max(1);
         let stride = px(self.row_height + self.row_spacing) * scale;
@@ -3302,11 +3007,10 @@ impl LibraryPanel {
         self.table.update(cx, |table, cx| {
             let delegate = table.delegate_mut();
             if let Some(ix) = delegate.columns.iter().position(|c| c.key.as_ref() == key) {
-                // Never drop the last column: an empty table has no header
-                // to bring one back from.
+                // Never drop the last column: an empty table has no header to bring one back from.
                 if delegate.columns.len() > 1 {
                     delegate.columns.remove(ix);
-                    // A hidden sort column can't clear its sort.
+
                     if delegate
                         .sort
                         .as_ref()
@@ -3322,8 +3026,7 @@ impl LibraryPanel {
                     None => def.label.into(),
                 };
                 let column = Column::new(def.key, label).width(px(def.default_width));
-                // Same gate as the restored layout, or the column stops
-                // sorting on the next launch.
+
                 let column = if columns::sortable(def.key) {
                     column.sort(ColumnSort::Default)
                 } else {
@@ -3341,14 +3044,12 @@ impl LibraryPanel {
             self.refresh_view(cx);
         }
         self.columns_shown = self.shown_columns(cx);
-        // Turning Similar on is the first ask for a score.
+
         self.refresh_similarity(cx);
         self.refresh_title_bar(cx);
         self.request_layout_save(cx);
     }
 
-    /// None restores the registry's label. An empty name draws the header blank
-    /// and persists as one.
     fn set_column_label(&mut self, key: String, label: Option<String>, cx: &mut Context<Self>) {
         self.table.update(cx, |table, cx| {
             let delegate = table.delegate_mut();
@@ -3356,7 +3057,7 @@ impl LibraryPanel {
                 Some(label) => delegate.labels.insert(key.clone(), label),
                 None => delegate.labels.remove(&key),
             };
-            // A hidden column's name still lands in the map for when it's back.
+
             if let Some(column) = delegate.columns.iter_mut().find(|c| c.key.as_ref() == key) {
                 column.name = match label.clone() {
                     Some(label) => label.into(),
@@ -3416,19 +3117,17 @@ impl LibraryPanel {
         self.sort_on_click = on;
         self.table.update(cx, |table, cx| {
             table.sortable = !on;
-            // On, the drag waits for Alt, which nobody holds as this flips.
+
             table.col_movable = !on;
             table.delegate_mut().sort_on_click = on;
-            // The widget's column copies never saw the sorts taken while it
-            // was off. Re-reading puts its arrows back on the sorted column.
+
             table.refresh(cx);
         });
         cx.notify();
         self.request_layout_save(cx);
     }
 
-    /// gpui can't gate `on_drag` on a modifier, so with click-to-sort on the
-    /// column drag only arms while Alt is held.
+    /// gpui can't gate `on_drag` on a modifier, so the column drag only arms while Alt is held.
     fn set_alt(&mut self, alt: bool, cx: &mut Context<Self>) {
         if !self.sort_on_click {
             return;
@@ -3489,7 +3188,7 @@ impl LibraryPanel {
         let sort = self.table.read(cx).delegate().sort.clone();
         self.table.update(cx, |table, cx| {
             let delegate = table.delegate_mut();
-            // Renames survive. Each renamed header has its own reset.
+
             delegate.columns = track_columns(&[], &sort, &delegate.labels);
             table.refresh(cx);
         });
@@ -3498,30 +3197,21 @@ impl LibraryPanel {
         self.request_layout_save(cx);
     }
 
-    /// The dock never sees column changes, so bounce a LayoutChanged through
-    /// the host tab panel for the workspace's debounced save. Without it a
-    /// relaunch can lose them.
+    /// The dock never sees column changes, so bounce a LayoutChanged for the debounced save.
     fn request_layout_save(&self, cx: &mut Context<Self>) {
         if let Some(tabs) = self.tab_panel.as_ref().and_then(|w| w.upgrade()) {
             tabs.update(cx, |_, cx| cx.emit(PanelEvent::LayoutChanged));
         }
     }
 
-    /// Docked, the controls live in the tab panel's title bar, which only
-    /// repaints when the tab panel is notified. Call after anything it shows.
+    /// The title bar only repaints when the tab panel is notified.
     fn refresh_title_bar(&self, cx: &mut App) {
         if let Some(tabs) = self.tab_panel.as_ref().and_then(|tabs| tabs.upgrade()) {
             tabs.update(cx, |_, cx| cx.notify());
         }
     }
 
-    /// Play a bounded window of the view around the clicked track, so Prev steps
-    /// back and Next runs on. This is the playing context, never the queue.
     fn play_from(&mut self, ix: usize, cx: &mut Context<Self>) {
-        // The engine pins the head, so the clicked track still plays first.
-        // Album shuffle wants the view's own run instead of a sample of it:
-        // the rows around the click are whole albums, which the engine then
-        // shuffles as units.
         let player = self.state.player.read(cx);
         if player.shuffle() && player.shuffle_mode() != ShuffleMode::Albums {
             self.play_shuffled_from(ix, cx);
@@ -3538,8 +3228,6 @@ impl LibraryPanel {
         self.play_ids_at(ids, start, cx);
     }
 
-    /// Context like a library run, so the queue keeps what was hand-picked
-    /// (ADR 16).
     fn play_ids(&mut self, ids: Vec<i64>, cx: &mut Context<Self>) {
         self.play_ids_at(ids, 0, cx);
     }
@@ -3550,8 +3238,7 @@ impl LibraryPanel {
             let Some(projection) = delegate.projection(cx) else {
                 return;
             };
-            // The whole order, not the queued window: continuation runs on into
-            // the tracks below it, folded groups included (ADR 17).
+
             let order: Vec<i64> = delegate
                 .order
                 .iter()
@@ -3565,7 +3252,7 @@ impl LibraryPanel {
         match result {
             Ok(keys) => self.state.player.update(cx, |player, cx| {
                 player.play_at(keys, start, cx);
-                // After the play: starting a session resets the scope.
+
                 player.set_scope(scope);
             }),
             Err(e) => {
@@ -3576,9 +3263,6 @@ impl LibraryPanel {
         }
     }
 
-    /// The clicked track itself doesn't play. A double click already does.
-    /// A plugin row plays its plugin's station; any other draws from the
-    /// acoustic vectors. Either turns on Similar shuffle.
     fn play_similar(
         &mut self,
         id: i64,
@@ -3601,7 +3285,6 @@ impl LibraryPanel {
             return;
         };
 
-        // The station answers after the menu has closed.
         cx.spawn(async move |_, cx| {
             let Err(e) = task.await else {
                 return;
@@ -3617,8 +3300,6 @@ impl LibraryPanel {
         .detach();
     }
 
-    /// The engine pins the head when shuffle engages, so the first row plays
-    /// first. Rows past the cap drop.
     fn play_shuffled(&mut self, mut ids: Vec<i64>, cx: &mut Context<Self>) {
         ids.truncate(QUEUE_CAP);
         self.state
@@ -3627,8 +3308,6 @@ impl LibraryPanel {
         self.play_ids_at(ids, 0, cx);
     }
 
-    /// Continuation draws the rest of the view and then the library behind the
-    /// seed (ADR 17), so the seed only has to be enough to start on.
     fn play_shuffled_from(&mut self, ix: usize, cx: &mut Context<Self>) {
         let ids = {
             let delegate = self.table.read(cx).delegate();
@@ -3655,7 +3334,7 @@ impl LibraryPanel {
                 cx.notify();
                 self.refresh_title_bar(cx);
             }
-            // Leaving the box hands the playback keys back to the workspace.
+
             SearchEvent::Dismissed => {
                 window.focus(&self.focus);
                 cx.notify();
@@ -3669,8 +3348,6 @@ impl LibraryPanel {
         self.search.update(cx, |search, cx| search.element(cx))
     }
 
-    /// The popped-out window has no title bar, so the controls sit in a toolbar
-    /// row. Catalog status lives in the workspace menubar.
     fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         div()
             .flex_none()
@@ -3702,8 +3379,8 @@ impl LibraryPanel {
             .row_borders(self.row_borders)
             .header_visible(self.column_headers)
             .bordered(false)
-            // The rows draw their own selection wash. The widget's overlay would
-            // swap the bottom hairline for a ring the row clip eats (vendor patch).
+            // The widget's overlay would swap the bottom hairline for a ring the row clip eats
+            // (vendor patch).
             .row_selection_style(false)
             .row_spacing(px(self.row_spacing))
             // A custom size is the row height itself (vendor patch).
@@ -3733,7 +3410,6 @@ impl LibraryPanel {
         cx.notify();
     }
 
-    /// Pure paint: the block rows size to the line height, not the text.
     fn set_head_text(&mut self, size: f32, cx: &mut Context<Self>) {
         if self.head_text == size {
             return;
@@ -3744,7 +3420,6 @@ impl LibraryPanel {
         cx.notify();
     }
 
-    /// The view's rows don't move, so no rebuild and the selection stays.
     fn set_head_height(&mut self, height: f32, cx: &mut Context<Self>) {
         if self.head_height == height {
             return;
@@ -3815,8 +3490,6 @@ impl LibraryPanel {
         self.refresh_title_bar(cx);
     }
 
-    /// The editor sends every open well, empties included, so the open count
-    /// follows its adds and removes. Slots past it clear.
     fn set_head_lines(&mut self, rows: Vec<Vec<HeadPiece>>, cx: &mut Context<Self>) {
         self.header_lines_shown = rows.len().clamp(1, HEAD_LINE_SLOTS);
         for slot in 0..HEAD_LINE_SLOTS {
@@ -3864,7 +3537,6 @@ impl LibraryPanel {
         self.refresh_title_bar(cx);
     }
 
-    /// Presentation only. Off lists search results flat.
     fn set_group_search_results(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.group_search_results == on {
             return;
@@ -3877,7 +3549,6 @@ impl LibraryPanel {
         cx.notify();
     }
 
-    /// The look knobs stay on Appearance and the column checklist on View.
     fn layout_section(&mut self, q: &Query, cx: &mut Context<Self>) -> Section {
         let header_mode = self.headers;
         Section::bare(q, |rows| {
@@ -4008,8 +3679,7 @@ impl panel::PanelSettings for LibraryPanel {
                     self.show_search,
                     |this: &mut Self, on, cx| {
                         this.show_search = on;
-                        // The box keeps its text. The view shows the full catalog
-                        // while hidden.
+
                         this.refresh_view(cx);
                         cx.notify();
                         this.refresh_title_bar(cx);
@@ -4093,8 +3763,6 @@ impl panel::PanelSettings for LibraryPanel {
             return PageBody::new().section(self.layout_section(q, cx));
         }
         PageBody::new().section(Section::bare(q, |rows| {
-            // `block` has no slot for a trailing element, and this one carries
-            // the reset button beside the heading, so it builds the block by hand.
             let rows = rows.labelled(
                 &rox_i18n::t!("library-columns"),
                 &["fields", "table"],
@@ -4142,8 +3810,6 @@ impl panel::PanelSettings for LibraryPanel {
         }))
     }
 
-    /// Stored on the config because these shape the content, not the panel
-    /// frame.
     fn appearance_section(
         &mut self,
         q: &Query,
@@ -4278,7 +3944,6 @@ impl panel::PanelSettings for LibraryPanel {
             },
         );
 
-        // Always shown, so switching the grouping never moves an art knob.
         let art = Section::new(
             q,
             icons::IMAGE,
@@ -4415,7 +4080,7 @@ impl QueryFilter for LibraryPanel {
     fn set_query_box_shown(&mut self, shown: bool) {
         self.show_search = shown;
     }
-    /// Debounced, since the costly query changes are keystrokes.
+
     fn rebuild_query_view(&mut self, cx: &mut Context<Self>) {
         self.refresh_view_debounced(cx);
     }
@@ -4454,7 +4119,6 @@ impl Panel for LibraryPanel {
         self.chrome.title.clone().map(SharedString::from)
     }
 
-    /// Kept compact: the title row is 30px.
     fn title_suffix(
         &mut self,
         window: &mut Window,
@@ -4493,7 +4157,6 @@ impl Panel for LibraryPanel {
         false
     }
 
-    /// The table serves row context menus over the whole body.
     fn content_context_menu(&self, _cx: &App) -> bool {
         true
     }
@@ -4512,7 +4175,6 @@ impl Panel for LibraryPanel {
         crate::panel::chrome_max_size(&self.chrome, self.min_size(cx))
     }
 
-    /// Read back by the builder in `workspace::register_panels`.
     fn dump(&self, cx: &App) -> PanelState {
         let config = self.config(cx);
         let mut state = PanelState::new(self);
@@ -4547,12 +4209,10 @@ impl Panel for LibraryPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PopupMenu {
-        // Jump and Follow first, then the view knobs in flyouts so the menu
-        // stays short.
         let weak = cx.entity().downgrade();
         let weak_f = cx.entity().downgrade();
         let follow = self.follow_playing;
-        // Checks on the right, or they'd replace these two items' icons.
+
         let menu = menu
             .check_side(Side::Right)
             .item(
@@ -4575,8 +4235,8 @@ impl Panel for LibraryPanel {
                     }),
             );
 
-        // The flyouts build off the panel's copies, never the table: this menu
-        // also builds inside the row context menu, mid-table-update.
+        // The flyouts build off the panel's copies, never the table: this menu also builds
+        // inside the row context menu, mid-table-update.
         let menu = menu.separator().label(rox_i18n::t!("library-menu-display"));
 
         let panel = cx.entity();
@@ -4739,8 +4399,6 @@ impl Render for LibraryPanel {
 }
 
 impl LibraryPanel {
-    /// PanelNav only while the cursor sits on a header that can fold, so
-    /// Left and Right seek everywhere else.
     fn key_context(&self, cx: &App) -> Option<&'static str> {
         let delegate = self.table.read(cx).delegate();
         let on_head = delegate.collapsible
@@ -4764,14 +4422,13 @@ impl LibraryPanel {
             self.sync_query_box(window, cx);
         }
         self.watch_similarity(cx);
-        // The follow glide steps here once per frame until it arrives.
+
         let dt = self.glide_tick.elapsed().as_secs_f32().min(0.05);
         self.glide_tick = Instant::now();
         if let Some(row) = self.glide_to {
             let (handle, target, in_view) = {
                 let table = self.table.read(cx);
-                // Header rows size to their content, so take the table's cached
-                // row offset rather than a uniform-stride estimate.
+
                 let target = table.row_bounds(row).and_then(|(y, h)| {
                     panel::glide_target_at(
                         table.vertical_scroll_handle.base_handle(),
@@ -4787,7 +4444,6 @@ impl LibraryPanel {
                 )
             };
             match target {
-                // A view swap can strand the target past the end.
                 _ if !in_view => self.glide_to = None,
                 Some(target)
                     if !panel::glide_step_axis(
@@ -4799,14 +4455,13 @@ impl LibraryPanel {
                 {
                     self.glide_to = None
                 }
-                // Not laid out yet, or still moving: keep going.
+
                 _ => window.request_animation_frame(),
             }
         }
 
         let busy = self.state.library.read(cx).busy().is_some();
-        // Keys off the loaded projection, never the view. Off the view the call
-        // to action would flash during load and show when a search hides every row.
+
         let catalog_empty = self
             .state
             .library
@@ -4818,26 +4473,20 @@ impl LibraryPanel {
         } else {
             self.track_list().into_any_element()
         };
-        // Sharing a group, the controls sit in the tab bar via title_suffix.
-        // Solo or popped out there's no header, so the toolbar renders here.
+
         let headerless = self
             .tab_panel
             .as_ref()
             .and_then(|tabs| tabs.upgrade())
             .is_none_or(|tabs| tabs.read(cx).panels_count() < 2);
-        // The root must size itself: the dock lays the panel out as a cached
-        // absolute root, where flex_1 has no flex parent to grow in.
+        // The dock lays the panel out as a cached absolute root, where flex_1 has no flex parent.
         div()
             .size_full()
             .flex()
             .flex_col()
             .bg(palette::bg_panel())
             .track_focus(&self.focus)
-            // Bindings win over key listeners, so a live phrase carries contexts
-            // that scope out the workspace's space binding and Root's tab traversal.
             .when_some(self.key_context(cx), |d, context| d.key_context(context))
-            // A press anywhere ends the phrase. Capture phase, so rows that stop
-            // the press can't hide it.
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
                 this.clear_type_ahead(cx);
             }))
@@ -4849,8 +4498,6 @@ impl LibraryPanel {
             .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
                 this.set_alt(event.modifiers.alt, cx);
             }))
-            // These only restart the idle clock and leave the event to the
-            // table, so nothing acts twice.
             .on_scroll_wheel(cx.listener(|this, _: &ScrollWheelEvent, _, cx| {
                 this.touch_resume(cx);
             }))
@@ -4868,15 +4515,12 @@ impl LibraryPanel {
     }
 }
 
-/// Edits apply as they're typed, so Enter or Escape just closes.
 struct ColumnRenameWindow {
     panel: WeakEntity<LibraryPanel>,
     input: Entity<InputState>,
     state: AppState,
     backdrop: WindowBackdrop,
     _input_events: Subscription,
-    /// This window pumps its own frames, so the backdrop needs its own
-    /// wake on a new bake.
     _backdrop_changed: Subscription,
 }
 
@@ -4895,14 +4539,12 @@ impl ColumnRenameWindow {
                 .placeholder(placeholder)
                 .default_value(current)
         });
-        // Held by key: columns can be reordered or hidden while this is open.
+
         let _input_events = cx.subscribe_in(
             &input,
             window,
             move |this: &mut Self, input, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
-                    // Empty restores the registry's label. A lone space trims
-                    // to an empty name, which draws the header blank.
                     let raw = input.read(cx).value().to_string();
                     let label = (!raw.is_empty()).then(|| raw.trim().to_string());
                     this.panel
@@ -5025,7 +4667,7 @@ mod tests {
                     assert_eq!(range.start + start, pos, "len {len}, cap {cap}, pos {pos}");
                     assert_eq!(range.len(), cap.min(len), "len {len}, cap {cap}, pos {pos}");
                     assert!(range.end <= len);
-                    // At most half behind, unless the end of the order forces more.
+
                     if range.end < len {
                         assert!(start <= cap / 2, "len {len}, cap {cap}, pos {pos}");
                     }
@@ -5056,7 +4698,7 @@ mod tests {
             landed.iter().any(|&i| i > len / 2),
             "the draw never left the top of the order"
         );
-        // Nothing to pin, or a place past the end, pins nothing.
+
         assert_eq!(shuffle_seed(4, None, 100).len(), 4);
         assert_eq!(shuffle_seed(4, Some(9), 100).len(), 4);
     }
@@ -5175,7 +4817,6 @@ mod tests {
         assert!(matches!(view.rows[0], Row::Head(0, 0)));
         assert!(matches!(view.rows[1], Row::Head(1, 0)));
 
-        // Every shown track maps back onto its own place in the order.
         for (ix, row) in view.rows.iter().enumerate() {
             let place = order_pos(&view.rows, &view.groups, ix);
             match row {
@@ -5184,7 +4825,6 @@ mod tests {
             }
         }
 
-        // A click below the fold queues the folded album too.
         let b1 = view
             .rows
             .iter()
@@ -5228,7 +4868,6 @@ mod tests {
         }
     }
 
-    /// Running on a plain thread also pins the inputs as `Send`.
     #[test]
     fn the_background_pass_computes_the_same_view() {
         let p = projection(&[

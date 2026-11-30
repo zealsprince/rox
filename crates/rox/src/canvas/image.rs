@@ -1,17 +1,5 @@
-//! An image item: one asset from the store on a perspective quad, painted
-//! through `paint_image_quad` the way the cover shelf paints its covers.
-//!
-//! An asset is untrusted bytes: a workspace or an object brought it in. The
-//! header is read first and an image over [`MAX_PIXELS`] or [`MAX_SIDE`] is
-//! refused before its body is decoded, and the decode runs on the
-//! background executor, never the UI thread.
-//!
-//! A GIF, an APNG or an animated WebP plays. Its frames are held to the
-//! header's size, and decoding stops at [`MAX_FRAMES`] or
-//! [`MAX_ANIMATION_BYTES`], whichever comes first. Each item keeps its own
-//! clock, and the canvas wakes only when the next frame is due, from a
-//! render. A canvas that isn't drawn (a hidden tab, a hidden window) stops
-//! asking after one wake, and a still image never asks.
+//! An asset is untrusted bytes: an image over the caps is refused from its
+//! header before its body is decoded, and decoding never runs on the UI thread.
 
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -36,32 +24,21 @@ use crate::canvas::slice::{self, Slices};
 use crate::canvas::{Placing, bbox, on_stage};
 use crate::panels::canvas::CanvasPanel;
 
-/// The most pixels an image may hold, 4096 square. A 4K frame fits with
-/// room to spare, and the decoded copy stays under 64 MiB. Placeholder.
 const MAX_PIXELS: u64 = 4096 * 4096;
 
-/// The longest side, so a thin strip within the pixel count still fits a
-/// texture.
 const MAX_SIDE: u32 = 8192;
 
-/// An animation keeps at most this many frames. Every one sits in the
-/// window's atlas while it plays. Placeholder.
 const MAX_FRAMES: usize = 1000;
 
-/// Every kept frame's decoded bytes, summed: 128 frames of 512 square, or
-/// two of the largest still. Placeholder.
 const MAX_ANIMATION_BYTES: u64 = 128 << 20;
 
-/// A frame asking for less than this plays for [`SHORT_FRAME_AS`], the way
-/// browsers play a GIF that says 0 or 10 ms.
+/// Browsers play a GIF frame that says 0 or 10 ms this way too.
 const SHORT_FRAME: Duration = Duration::from_millis(20);
 const SHORT_FRAME_AS: Duration = Duration::from_millis(100);
 
 enum Slot {
-    /// Started against this store revision.
     Loading(u64),
     Ready(Arc<RenderImage>),
-    /// Not in the store, not an image, over the cap, or broken.
     Failed,
 }
 
@@ -71,27 +48,19 @@ pub(crate) enum Look {
     Missing,
 }
 
-/// Decoded images by asset id, for one canvas. Each one sits in the window's
-/// atlas until it's dropped here.
 #[derive(Default)]
 pub(crate) struct Images {
     rev: u64,
     slots: HashMap<String, Slot>,
-    /// Each landed picture's coverage, by asset id, for the crossfade.
     covers: HashMap<String, Coverage>,
-    /// By item id, so two items on one animation play apart.
     clocks: HashMap<String, Clock>,
-    /// The earliest frame due among the animations placed this render.
     due: Option<Instant>,
-    /// The one pending wake and when it fires.
     wake: Option<(Instant, Task<()>)>,
 }
 
-/// Where one item is in its animation.
 #[derive(Clone, Copy, Debug)]
 struct Clock {
     frame: usize,
-    /// When the current frame went up.
     since: Instant,
 }
 
@@ -103,8 +72,6 @@ impl Clock {
         }
     }
 
-    /// Moves on by each frame's own delay and answers when the next one is
-    /// due. A still has no next frame.
     fn advance(&mut self, delays: &[Duration], now: Instant) -> Option<Instant> {
         if delays.len() < 2 {
             return None;
@@ -115,8 +82,6 @@ impl Clock {
 
         let mut elapsed = now.saturating_duration_since(self.since);
 
-        // Back from a long while undrawn: skip whole loops rather than step
-        // through every frame of them.
         let cycle: Duration = delays.iter().sum();
         if elapsed >= cycle {
             let loops = elapsed.as_nanos() / cycle.as_nanos();
@@ -145,7 +110,6 @@ fn frame_delay(delay: image::Delay) -> Duration {
 }
 
 impl Images {
-    /// Once per render: a moved store can mean new bytes under an old id.
     pub(crate) fn follow_store(&mut self, window: &mut Window) {
         let rev = assets::rev();
         if rev != self.rev {
@@ -163,8 +127,6 @@ impl Images {
         }
     }
 
-    /// Which of `image`'s frames item `id` shows now. Notes when its next
-    /// one is due, for [`wake_when_due`](Self::wake_when_due).
     fn frame(&mut self, id: &str, image: &RenderImage, now: Instant) -> usize {
         let count = image.frame_count();
         if count < 2 {
@@ -187,9 +149,6 @@ impl Images {
         clock.frame
     }
 
-    /// After a render has placed every item: one timer for the earliest
-    /// frame due, kept when one already fires in time. With nothing playing
-    /// any pending wake goes too.
     pub(crate) fn wake_when_due(&mut self, cx: &mut Context<CanvasPanel>) {
         let Some(due) = self.due.take() else {
             self.wake = None;
@@ -212,7 +171,6 @@ impl Images {
         self.wake = Some((due, task));
     }
 
-    /// The decoded image under `id`, if it has landed. Starts nothing.
     pub(crate) fn ready(&self, id: &str) -> Option<Arc<RenderImage>> {
         match self.slots.get(id) {
             Some(Slot::Ready(image)) => Some(image.clone()),
@@ -220,12 +178,10 @@ impl Images {
         }
     }
 
-    /// The coverage of a picture that has landed. None while it decodes.
     pub(crate) fn coverage(&self, id: &str) -> Option<&Coverage> {
         self.covers.get(id)
     }
 
-    /// A miss starts one decode and answers Pending until it lands.
     pub(crate) fn look(&mut self, id: &str, cx: &mut Context<CanvasPanel>) -> Look {
         match self.slots.get(id) {
             Some(Slot::Ready(image)) => return Look::Ready(image.clone()),
@@ -264,7 +220,6 @@ impl Images {
         Look::Pending
     }
 
-    /// False when the store moved while it decoded, so this one is stale.
     fn land(
         &mut self,
         id: &str,
@@ -293,7 +248,6 @@ impl Images {
     }
 }
 
-/// Frame 0's coverage. None when the frame's bytes aren't at hand.
 fn coverage(image: &RenderImage) -> Option<Coverage> {
     let bytes = image.as_bytes(0)?;
     let size = image.size(0);
@@ -311,8 +265,6 @@ fn load(id: &str) -> Result<Arc<RenderImage>, String> {
     decode(&assets::read(id)?)
 }
 
-/// BGRA, every frame of an animation and frame 0 of anything else, refused
-/// over the cap before the body is read.
 pub(crate) fn decode(bytes: &[u8]) -> Result<Arc<RenderImage>, String> {
     let (format, width, height, limits) = head(bytes)?;
 
@@ -329,7 +281,6 @@ fn reader(bytes: &[u8]) -> Result<image::ImageReader<Cursor<&[u8]>>, String> {
         .map_err(|e| e.to_string())
 }
 
-/// The format and size off the header alone, refused over the cap.
 fn head(bytes: &[u8]) -> Result<(Option<ImageFormat>, u32, u32, image::Limits), String> {
     let head = reader(bytes)?;
     let format = head.format();
@@ -350,7 +301,6 @@ fn still(bytes: &[u8], limits: image::Limits) -> Result<Arc<RenderImage>, String
 
     let mut pixels = reader.decode().map_err(|e| e.to_string())?.into_rgba8();
 
-    // The renderer needs BGRA, the same swizzle gpui's own decode does.
     for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
@@ -358,8 +308,6 @@ fn still(bytes: &[u8], limits: image::Limits) -> Result<Arc<RenderImage>, String
     Ok(Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
 }
 
-/// The frames of a GIF, an APNG or an animated WebP, or None for anything
-/// that holds one picture.
 fn animation(
     bytes: &[u8],
     format: Option<ImageFormat>,
@@ -404,8 +352,6 @@ fn animation(
     Ok((frames.len() > 1).then_some(frames))
 }
 
-/// Pulls frames until the caps, checked before each next frame is decoded.
-/// What fits plays; a frame the decoder sized off the header is refused.
 fn keep_frames(
     frames: impl Iterator<Item = image::ImageResult<image::Frame>>,
     width: u32,
@@ -455,8 +401,6 @@ fn fits(width: u32, height: u32) -> Result<(), String> {
     Ok(())
 }
 
-/// The fraction of the image to sample, and the face's size in the item's
-/// units: Cover crops the image, Contain shrinks the face.
 pub(crate) fn fit(how: ImageFit, item: [f32; 2], image: [f32; 2]) -> (Bounds<f32>, [f32; 2]) {
     let full = Bounds {
         origin: point(0., 0.),
@@ -497,32 +441,23 @@ pub(crate) fn fit(how: ImageFit, item: [f32; 2], image: [f32; 2]) -> (Bounds<f32
     }
 }
 
-/// What an image item draws this frame, and where it takes the pointer when
-/// it takes it by its picture.
 #[derive(Default)]
 pub(crate) struct Drawn {
     pub elements: Vec<AnyElement>,
-    /// One per image drawn, None unless asked for.
     pub pictures: Option<Vec<Picture>>,
 }
 
-/// Where one drawn image covers the screen, for a hit against its picture.
 #[derive(Clone)]
 pub(crate) struct Picture {
-    /// The face on screen, clockwise from its top-left.
     corners: [[f32; 2]; 4],
     image: Arc<RenderImage>,
     frame: usize,
     map: Map,
 }
 
-/// How a point across the face finds its texel.
 #[derive(Clone)]
 enum Map {
-    /// The fraction of the image the face samples.
     Fit(Bounds<f32>),
-    /// The cut's grid lines on the face, in its units, and the texel lines
-    /// they sample.
     Slice {
         face: [f32; 2],
         xs: [f32; 4],
@@ -532,8 +467,6 @@ enum Map {
     },
 }
 
-/// The least alpha that takes the pointer: half opaque, so a soft shadow or
-/// glow round a picture doesn't.
 const PICTURE_ALPHA: u8 = 128;
 
 impl Picture {
@@ -578,8 +511,6 @@ impl Picture {
     }
 }
 
-/// A distance across a sliced face, in its units, to the texel it samples:
-/// linear within each of the cut's three spans.
 fn along(at: f32, lines: &[f32; 4], texels: &[u32; 4]) -> f32 {
     let span = (0..3).find(|i| at < lines[i + 1]).unwrap_or(2);
     let (from, to) = (lines[span], lines[span + 1]);
@@ -592,13 +523,6 @@ fn along(at: f32, lines: &[f32; 4], texels: &[u32; 4]) -> f32 {
     texels[span] as f32 + t * (texels[span + 1] - texels[span]) as f32
 }
 
-/// The image's elements, back to front: each of `pictures` that has landed
-/// with its draw weight ([`fades::mix_draws`]) on the item's opacity.
-/// `pictures` names the item's own with None, and a name the store doesn't
-/// hold draws the item's own, so a case or look naming a missing image falls
-/// back the way it always has. With `hit` the result also carries where each
-/// of `resting` lies, the pictures before any hover or pressed look, for a
-/// hit against them.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn element(
     item: &CanvasItem,
@@ -615,8 +539,6 @@ pub(crate) fn element(
         return Drawn::default();
     };
 
-    // Every case's image starts decoding with the item's own, so a case
-    // flip has its picture ready. Each one decodes once per store revision.
     for named in item.assets() {
         images.look(named, cx);
     }
@@ -637,8 +559,6 @@ pub(crate) fn element(
     let draws = fades::mix_draws(pictures, &covers);
 
     for (ix, (asset, weight)) in assets.into_iter().zip(draws).enumerate() {
-        // The top picture keeps the item's own clock, so an animation the
-        // ease lands on plays on without a jump.
         let clock = if ix + 1 == layers.len() {
             item.id.clone()
         } else {
@@ -653,10 +573,6 @@ pub(crate) fn element(
         );
     }
 
-    // The hit reads the resting pictures, drawn or not: a hover look's lit
-    // copy is the drawn one once it lands, and its glow would hold the
-    // pointer past the edge it took it at. Clocks of their own, since a
-    // still image drops the clock it's read under.
     if hit {
         let mut probe = Drawn {
             elements: Vec::new(),
@@ -674,8 +590,6 @@ pub(crate) fn element(
     drawn
 }
 
-/// The image a part of a mix draws: the one it names, or the item's own when
-/// it names none or names one that's missing.
 fn shown<'s>(
     name: Option<&'s str>,
     own: &'s str,
@@ -688,8 +602,6 @@ fn shown<'s>(
     }
 }
 
-/// One picture of an image item. `top` is the one a missing image's outline
-/// stands in for in design mode.
 #[allow(clippy::too_many_arguments)]
 fn layer_element(
     item: &CanvasItem,
@@ -711,8 +623,6 @@ fn layer_element(
     };
     let insets = slice.filter(|insets| insets.iter().any(|n| *n > 0));
 
-    // The item's own box, turned and scaled, is the frame the face sits in.
-    // The face rides that frame, so it takes no offsets of its own.
     let frame = child_frame(item, parent, live);
     let face_on = |face: [f32; 2]| {
         let face = CanvasItem {
@@ -739,7 +649,6 @@ fn layer_element(
             let pixels = image.size(0);
             let texels = [pixels.width.0.max(0) as u32, pixels.height.0.max(0) as u32];
 
-            // A sliced image fills its box, whatever its fit.
             let how = if insets.is_some() {
                 ImageFit::Stretch
             } else {
@@ -754,7 +663,6 @@ fn layer_element(
                 return;
             };
 
-            // Off the stage it can't be seen, so its clock stops too.
             if !on_stage(&projected.corners, at.viewport) {
                 return;
             }
@@ -816,8 +724,6 @@ fn layer_element(
     }
 }
 
-/// A canvas over the quad's box. The corners are panel-relative, and the
-/// paint re-anchors them to wherever the canvas lands.
 fn quad(
     corners: [[f32; 2]; 4],
     image: Arc<RenderImage>,
@@ -854,10 +760,6 @@ fn quad(
     .into_any_element()
 }
 
-/// A nine-slice image: one canvas over the face's box painting each patch
-/// from its own texels. `points` are the cut's sixteen grid points, row by
-/// row, projected once, so neighbouring patches share their corners
-/// exactly and the shared sides draw hard.
 fn nine(
     slices: Slices,
     points: [[f32; 2]; 16],
@@ -946,7 +848,6 @@ mod tests {
         out.into_inner()
     }
 
-    /// A BMP header and nothing after it, claiming any size.
     fn bmp_header(width: i32, height: i32) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(b"BM");
@@ -975,7 +876,6 @@ mod tests {
         let glass = coverage(&decode(&png(4, 4, [200, 220, 240, 112])).expect("decodes"));
         let (solid, glass) = (solid.expect("measured"), glass.expect("measured"));
 
-        // Glass over a solid picture covers it at the glass's alpha.
         let mut pictures = Mix::one(Some("solid"));
         pictures.blend(Some("glass"), 0.5);
         let draws = fades::mix_draws(&pictures, &[Some(&solid), Some(&glass)]);
@@ -998,7 +898,6 @@ mod tests {
         assert!(fits(0, 10).is_err());
     }
 
-    /// A GIF of `frames` solid frames, each shown for `delay_ms`.
     fn gif(frames: usize, side: u32, delay_ms: u32) -> Vec<u8> {
         let mut out = Vec::new();
         {
@@ -1062,12 +961,9 @@ mod tests {
         );
         assert_eq!(clock.frame, 2);
 
-        // Round the loop and back to the first frame.
         clock.advance(&delays, start + ms(460));
         assert_eq!(clock.frame, 0);
 
-        // An hour undrawn lands where the loop would be, without stepping
-        // through it.
         let later = start + Duration::from_secs(3600) + ms(120);
         clock.advance(&delays, later);
         assert_eq!(clock.frame, 1);
@@ -1079,7 +975,6 @@ mod tests {
         assert_eq!(image.frame_count(), 3);
         assert_eq!(Duration::from(image.delay(1)), ms(70));
 
-        // The frames are swizzled like a still.
         let pixels = image.as_bytes(1).expect("frame 1");
         assert_eq!(&pixels[..4], &[0, 0, 40, 255]);
 
@@ -1105,8 +1000,6 @@ mod tests {
         );
     }
 
-    /// Frames made on demand, counting how many were asked for, so a test
-    /// sees what a decoder would have been made to decode.
     fn lazy_frames(
         side: u32,
         pulled: &std::cell::Cell<usize>,
@@ -1128,7 +1021,6 @@ mod tests {
 
     #[test]
     fn decoding_stops_at_the_byte_cap() {
-        // 1024 square is 4 MiB a frame, so the cap holds 32 of them.
         let pulled = std::cell::Cell::new(0);
         let kept = keep_frames(lazy_frames(1024, &pulled), 1024, 1024).expect("keeps some");
 
@@ -1149,7 +1041,6 @@ mod tests {
         assert_eq!(image.frame_count(), 1);
     }
 
-    /// A 4 by 2 PNG whose left half is clear and right half opaque.
     fn half_clear() -> Arc<RenderImage> {
         let image = image::RgbaImage::from_fn(4, 2, |x, _| {
             image::Rgba([255, 255, 255, if x < 2 { 0 } else { 255 }])
@@ -1178,7 +1069,6 @@ mod tests {
         assert!(picture.hits([30., 10.]), "opaque");
         assert!(!picture.hits([50., 10.]), "off the face");
 
-        // Tilted, the same texel answers where the face draws it.
         let tilted = Picture {
             corners: [[0., 0.], [40., 5.], [40., 15.], [0., 20.]],
             ..picture.clone()
@@ -1187,8 +1077,6 @@ mod tests {
         assert!(!tilted.hits([39., 1.]), "outside the narrowed side");
     }
 
-    /// A 16 square PNG: an opaque disc of radius 5, and past it to `glow` a
-    /// band at alpha 200, as a lit copy's glow is.
     fn disc(glow: f32) -> Arc<RenderImage> {
         let image = image::RgbaImage::from_fn(16, 16, |x, y| {
             let off = (x as f32 + 0.5 - 8.).hypot(y as f32 + 0.5 - 8.);
@@ -1220,9 +1108,6 @@ mod tests {
         let resting = picture(disc(5.));
         let lit = picture(disc(7.));
 
-        // The band between the two edges is why the hit reads the resting
-        // picture: a pointer there entered nothing, so leaving it can't keep
-        // the hover.
         let band = [14.5, 8.5];
         assert!(lit.hits(band));
         assert!(!resting.hits(band));

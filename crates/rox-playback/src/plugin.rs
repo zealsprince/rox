@@ -1,24 +1,5 @@
-//! A plugin's stream as the decoder sees it (ADR 29's first amendment, ADR
-//! 30). The plugin serves container bytes by offset, and [`PluginSource`]
-//! reads them like a file, with a window of recent bytes so the probe's small
-//! backward seeks never go back to the plugin. A seek outside the window is a
-//! read at the new offset, and on a stream that can't seek it's an error.
-//!
-//! The engine never knows what's behind an [`Opener`]. It's passed in with
-//! the queue, so this crate never depends on the plugin host.
-//!
-//! A failed read isn't the end of the track. A seekable stream of known
-//! length reopens through the opener with radio's backoff and carries on at
-//! the byte it failed on, provided the reopened stream is the same length:
-//! a different length is a different encode, and two encodes never splice.
-//! A live stream gets radio's feed thread and tape instead, and rejoins at
-//! the live edge with a gap. Only when that runs out does the track end with
-//! a refusal naming the plugin.
-//!
-//! [`ReadAt::read_at`] blocks the decode thread (or a live stream's feed
-//! thread) for as long as the plugin takes, and it's never called from the
-//! output callback. Read-ahead and timeouts belong to the host side of the
-//! opener.
+//! A reopened stream must be the same length: a different length is a different encode, and two never splice.
+//! [`ReadAt::read_at`] blocks for as long as the plugin takes, so it's never called from the output callback.
 
 use std::io;
 use std::io::Read;
@@ -36,27 +17,18 @@ use crate::shared::{BufferSink, RefusalSink, StreamSink, StreamState};
 use crate::tape::{Snap, Tape};
 
 pub trait ReadAt: Send + Sync {
-    /// At most `len` bytes from `offset`; empty means end of stream.
     fn read_at(&self, offset: u64, len: usize) -> Result<Vec<u8>, String>;
 }
 
 pub struct Opened {
-    /// Dropping it closes the stream.
     pub reader: Box<dyn ReadAt>,
-    /// Container extension for the probe; empty lets it sniff.
     pub hint: String,
     pub length: Option<u64>,
     pub seekable: bool,
-    /// False when the plugin asked for read-ahead only. The engine downloads
-    /// the rest whole when they qualify ([`crate::download`]).
     pub buffer_whole: bool,
-    /// The plugin's word on the length, for a container that doesn't state
-    /// one.
     pub duration_ms: Option<u64>,
 }
 
-/// The reader the decoder reads through: a download for a stream that
-/// qualifies, the plugin's own reader otherwise.
 pub(crate) fn reader_for(opened: Opened) -> (Box<dyn ReadAt>, Option<Arc<dyn Buffered>>) {
     let whole = opened
         .buffer_whole
@@ -76,8 +48,6 @@ pub(crate) fn reader_for(opened: Opened) -> (Box<dyn ReadAt>, Option<Arc<dyn Buf
     }
 }
 
-/// Stands in when the download thread couldn't start and the stream went
-/// with it: every read fails, which starts the recovery.
 struct Unbuffered;
 
 impl ReadAt for Unbuffered {
@@ -88,36 +58,26 @@ impl ReadAt for Unbuffered {
 
 pub type Opener = Arc<dyn Fn(&PluginStream) -> Result<Opened, String> + Send + Sync>;
 
-/// Asked of the plugin per read.
 const CHUNK: usize = 256 * 1024;
 
-/// Sized like `HttpSource`'s, for the same reason: a big ID3v2 tag pushes the
-/// container header this far, and the probe walks back over it.
 const WINDOW: usize = 1 << 20;
 
-/// What a stream needs to come back after a failed read: the way it was
-/// opened, and where to say how it's going.
 pub struct Recovery {
     pub stream: PluginStream,
     pub opener: Opener,
     pub on_stream: StreamSink,
     pub on_refusal: RefusalSink,
-    /// A reopen that downloads whole says so, replacing the old download.
     pub on_buffer: BufferSink,
     pub interrupt: Arc<AtomicBool>,
 }
 
 pub struct PluginSource {
-    /// None between a failed read and its reopen, or once recovery gave up.
     reader: Option<Box<dyn ReadAt>>,
     seekable: bool,
     len: Option<u64>,
-    /// The only place a backward seek on an unseekable stream can be answered.
     buf: Vec<u8>,
-    /// Stream offset of `buf[0]`; the cursor never leaves the window.
     buf_start: u64,
     pos: u64,
-    /// None reads without recovery: a failed read is the end.
     recovery: Option<Recovery>,
 }
 
@@ -139,12 +99,10 @@ impl PluginSource {
         self
     }
 
-    /// Where the next read from the plugin starts.
     fn head(&self) -> u64 {
         self.buf_start + self.buf.len() as u64
     }
 
-    /// One read at the head. False at the end of the stream.
     fn fill(&mut self) -> io::Result<bool> {
         let at = self.head();
         let read = match &self.reader {
@@ -166,19 +124,12 @@ impl PluginSource {
         Ok(true)
     }
 
-    /// Reopen and read on from `at`: radio's backoff, publishing each
-    /// attempt, and a refusal once they run out. A host restart after a crash
-    /// is just a slow reopen here.
     fn recover(&mut self, at: u64, first: String) -> io::Result<Vec<u8>> {
-        // Taken for the duration, and never put back after a give-up, so a
-        // stream that gave up stays given up.
         let Some(rec) = self.recovery.take() else {
             return Err(io::Error::other(first));
         };
         let name = rec.stream.source.clone();
 
-        // Only a stream readable from any byte, with a length to check a
-        // reopen against, can pick up where it left off.
         let Some(length) = self.len.filter(|_| self.seekable) else {
             let reason = format!("{name}: {first}, and the stream can't resume where it stopped");
             return Err(give_up(&rec, reason));
@@ -186,7 +137,6 @@ impl PluginSource {
 
         let mut lost = first;
         for (attempt, wait) in BACKOFF.iter().enumerate() {
-            // Closes the stream the plugin failed on.
             self.reader = None;
 
             (rec.on_stream)(StreamState::Reconnecting);
@@ -244,8 +194,6 @@ impl PluginSource {
         Err(give_up(&rec, reason))
     }
 
-    /// Drops the oldest half on overflow, never past the cursor, so a plugin
-    /// that answers more than it was asked for still gets read in full.
     fn trim(&mut self) {
         if self.buf.len() <= WINDOW {
             return;
@@ -300,7 +248,6 @@ impl Seek for PluginSource {
         }
         .ok_or_else(|| io::Error::other("seek out of range"))?;
 
-        // The head counts as inside: it's where the next read goes anyway.
         if target >= self.buf_start && target <= self.head() {
             self.pos = target;
             return Ok(target);
@@ -328,8 +275,6 @@ impl MediaSource for PluginSource {
     }
 }
 
-/// A live plugin stream reads in order from wherever it was opened, and a
-/// reopen joins at the live edge, as a station's reconnect does.
 struct LiveUpstream {
     stream: PluginStream,
     opener: Opener,
@@ -355,7 +300,6 @@ impl Upstream for LiveUpstream {
     }
 
     fn reconnect(&mut self) -> Result<(), String> {
-        // The old stream closes before the new one opens.
         self.reader = None;
 
         let opened = (self.opener)(&self.stream)?;
@@ -366,7 +310,6 @@ impl Upstream for LiveUpstream {
     }
 }
 
-/// Ogg only decodes from a page, so a seek on its tape scans to one.
 fn snap_for(hint: &str) -> Snap {
     match hint.eq_ignore_ascii_case("ogg") || hint.eq_ignore_ascii_case("opus") {
         true => Snap::OggPage,
@@ -374,12 +317,6 @@ fn snap_for(hint: &str) -> Snap {
     }
 }
 
-/// A live plugin stream on radio's tape: a feed thread pulls `source.read`
-/// whether or not anything decodes, so a pause resumes where it stopped.
-///
-/// The tape starts with no stated bitrate and measures the rate off the
-/// decoder, as it does for a station that sends no `icy-br`: the locator
-/// carries no bitrate, and a plugin's row may not know one.
 pub fn open_live(
     stream: &PluginStream,
     opener: &Opener,
@@ -418,7 +355,6 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    /// Serves `bytes`, at most `most` per read, and records every offset asked for.
     struct Memory {
         bytes: Vec<u8>,
         most: usize,
@@ -493,8 +429,6 @@ mod tests {
 
         assert_eq!(out, bytes);
 
-        // Each read picks up exactly where the last one stopped, which is all an
-        // unseekable plugin can answer.
         let asked = memory.asked();
         for pair in asked.windows(2) {
             assert!(pair[1] - pair[0] <= 333);
@@ -534,7 +468,6 @@ mod tests {
         assert_eq!(&out[..], &bytes[target as usize..target as usize + 64]);
         assert_eq!(memory.asked().last(), Some(&target));
 
-        // Back to the top is outside the window again.
         src.seek(SeekFrom::Start(0)).unwrap();
         src.read_exact(&mut out).unwrap();
         assert_eq!(&out[..], &bytes[..64]);
@@ -546,7 +479,6 @@ mod tests {
         let memory = Memory::new(bytes, usize::MAX);
         let mut src = source(&memory, false);
 
-        // Read far enough that the start has left the window.
         let mut out = vec![0; WINDOW * 2];
         src.read_exact(&mut out).unwrap();
 
@@ -585,8 +517,6 @@ mod tests {
         use crate::http::testing;
         use crate::shared::StreamState;
 
-        /// Serves `bytes`, failing every read from `fail_at` on while `fails`
-        /// (shared across every stream the opener hands out) counts down.
         struct Flaky {
             bytes: Arc<Vec<u8>>,
             fail_at: u64,
@@ -627,8 +557,6 @@ mod tests {
             }
         }
 
-        /// A source that fails `fails` reads past `fail_at`, and an opener
-        /// that reopens it at `reopen_len` bytes.
         fn flaky(
             bytes: Vec<u8>,
             fail_at: u64,
@@ -746,7 +674,6 @@ mod tests {
             assert_eq!(h.states.lock().unwrap().last(), Some(&StreamState::Dropped));
             assert_eq!(*h.refusals.lock().unwrap(), vec![err.to_string()]);
 
-            // Given up stays given up: no second round of attempts.
             assert!(src.read(&mut [0; 16]).is_err());
             assert_eq!(h.opens.load(Ordering::Relaxed), BACKOFF.len());
         }
@@ -800,8 +727,6 @@ mod tests {
             assert_eq!(refusals.lock().unwrap().len(), 1);
         }
 
-        /// Endless generated bytes at a fixed pace; `dies_after` reads per
-        /// stream, then every read fails.
         struct Endless {
             reads: Arc<AtomicUsize>,
             dies_after: usize,
@@ -883,7 +808,6 @@ mod tests {
             let mut first = vec![0u8; 1000];
             src.read_exact(&mut first).unwrap();
 
-            // Paused: nothing decodes, and the feed keeps pulling.
             let before = reads.load(Ordering::Relaxed);
             wait_for("the feed to read on through the pause", || {
                 reads.load(Ordering::Relaxed) > before + 10

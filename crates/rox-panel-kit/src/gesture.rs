@@ -1,6 +1,3 @@
-//! Gesture and scroll mechanics shared by the panels: scrub strips, flick
-//! scrolling, glide-to-row, and slider painting.
-
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,36 +11,25 @@ use gpui::{
 use rox_design::{palette, tokens};
 
 thread_local! {
-    /// Whether the press in flight started a scrub. One pointer and one UI
-    /// thread, so a thread local holds it.
     static PRESS_SCRUBS: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Call on a fresh press, in capture phase, before a strip under the pointer
-/// gets to claim it.
 pub fn forget_press_scrub() {
     PRESS_SCRUBS.set(false);
 }
 
-/// True once the press has gone to a strip. A drag from that press is the
-/// strip's, so nothing else may turn it into a move of its own.
 pub fn press_scrubs() -> bool {
     PRESS_SCRUBS.get()
 }
 
-/// A click-and-drag strip's bounds and drag state, behind Arcs so paint
-/// closures and window-level handlers can hold it.
 #[derive(Clone, Default)]
 pub struct ScrubState {
     bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
     dragging: Arc<AtomicBool>,
-    /// Kept apart from the drag so a plain hover shows the readout without
-    /// seeking.
     hover: Arc<Mutex<Option<f32>>>,
 }
 
 impl ScrubState {
-    /// Shared by every clone: which strip a readout edit belongs to.
     pub fn id(&self) -> usize {
         Arc::as_ptr(&self.bounds) as usize
     }
@@ -75,7 +61,6 @@ impl ScrubState {
         self.dragging.load(Ordering::Relaxed)
     }
 
-    /// Clamps off the ends, so a drag can overshoot without letting go.
     pub fn fraction(&self, x: Pixels) -> Option<f32> {
         let bounds = (*self.bounds.lock().unwrap())?;
         let w = f32::from(bounds.size.width);
@@ -85,7 +70,6 @@ impl ScrubState {
         Some((f32::from(x - bounds.origin.x) / w).clamp(0.0, 1.0))
     }
 
-    /// Returns whether it changed, so the caller only notifies on a real move.
     pub fn set_hover(&self, fraction: Option<f32>) -> bool {
         let mut current = self.hover.lock().unwrap();
         if *current == fraction {
@@ -100,9 +84,6 @@ impl ScrubState {
     }
 }
 
-/// `dimmed` fades the fill and keeps the knob, the volume strip's muted look.
-/// `look` is [`tokens::slider_look`] read at build time, inside the panel's
-/// scope.
 pub fn paint_slider(
     fraction: f32,
     dimmed: bool,
@@ -122,8 +103,7 @@ pub fn paint_slider(
     let knob_x = knob / 2.0 + fraction.clamp(0.0, 1.0) * (w - knob);
     let track_y = bounds.origin.y + px((h - track_h) / 2.0);
     let track_r = px(look.rounding.min(track_h / 2.0));
-    // A core-role wash, not a surface read, so the track stays visible when
-    // surface opacity thins the panel to nothing.
+
     window.paint_quad(
         fill(
             Bounds::new(point(bounds.origin.x, track_y), size(px(w), px(track_h))),
@@ -131,7 +111,7 @@ pub fn paint_slider(
         )
         .corner_radii(track_r),
     );
-    // With no knob to carry the muted level, the fill has to stay readable.
+
     let dimmed_fill = if look.knob { 0x33 } else { 0x80 };
     window.paint_quad(
         fill(
@@ -173,12 +153,8 @@ pub fn paint_slider(
 
 pub const RESUME_IDLE: Duration = Duration::from_secs(12);
 
-/// The idle-resume clock a browse panel keeps to drift back to the playing
-/// track. Only one wake task is ever in flight: a burst of events pushes the
-/// stamp forward and that task re-sleeps until a full idle window has passed.
 #[derive(Clone, Default)]
 pub struct ResumeIdle {
-    /// None until the first interaction, so the resume never fires before then.
     at: Arc<Mutex<Option<Instant>>>,
     armed: Arc<AtomicBool>,
 }
@@ -209,8 +185,6 @@ impl ResumeIdle {
     }
 }
 
-/// Drag past a dead zone to scroll, release to coast. Behind Arcs like
-/// [`ScrubState`].
 #[derive(Clone, Default)]
 pub struct FlickState {
     inner: Arc<Mutex<FlickInner>>,
@@ -219,25 +193,17 @@ pub struct FlickState {
 
 #[derive(Default)]
 struct FlickInner {
-    /// (y, when), newest last. Only this window sets the release velocity, so
-    /// speed from earlier in the drag doesn't outlast a pause at the end.
     samples: VecDeque<(f32, Instant)>,
-    /// Past the dead zone the drag is a scroll and the release swallows the
-    /// click.
     travel: f32,
-    /// px/s, downward-positive.
     velocity: f32,
 }
 
-/// px of travel that still counts as a click.
 const FLICK_DEAD_ZONE: f32 = 4.0;
-/// Velocity multiplies by this each second, so a flick settles in about a
-/// second.
+
 const FLICK_DECAY: f32 = 0.02;
-/// px/s.
+
 const FLICK_REST: f32 = 12.0;
-/// Seconds. A pause before letting go empties the window, so the coast starts
-/// from rest.
+
 const FLICK_WINDOW: f32 = 0.1;
 
 impl FlickState {
@@ -258,7 +224,6 @@ impl FlickState {
         self.inner.lock().unwrap().travel > FLICK_DEAD_ZONE
     }
 
-    /// The delta to scroll by, zero inside the dead zone.
     fn track(&self, y: Pixels) -> f32 {
         let mut inner = self.inner.lock().unwrap();
         let y = f32::from(y);
@@ -303,7 +268,6 @@ impl FlickState {
         inner.samples.clear();
     }
 
-    /// None once settled or while still dragging.
     pub fn coast(&self, dt: f32) -> Option<f32> {
         if self.is_dragging() {
             return None;
@@ -319,8 +283,7 @@ impl FlickState {
     }
 }
 
-/// Call from the surface's paint pass: window handlers last one frame.
-/// `apply` must notify an entity so the next frame re-arms them.
+/// Call from paint: window handlers last one frame. `apply` must notify so they re-arm.
 pub fn flick_on_paint_axis(
     flick: &FlickState,
     axis: Axis,
@@ -357,9 +320,7 @@ pub fn flick_on_paint_axis(
     });
 }
 
-/// The offset that centers item `ix` of `count`. The handle's `item` size is
-/// the viewport despite the name, so the item extent comes from the content
-/// height. None before the first layout.
+/// The handle's `item` size is the viewport despite the name.
 pub fn glide_target(handle: &UniformListScrollHandle, ix: usize, count: usize) -> Option<Pixels> {
     if count == 0 {
         return None;
@@ -375,8 +336,6 @@ pub fn glide_target(handle: &UniformListScrollHandle, ix: usize, count: usize) -
     Some(y.clamp(px(0.), max))
 }
 
-/// An exponential approach, done inside a pixel. Returns whether another
-/// frame is needed.
 pub fn glide_step(handle: &UniformListScrollHandle, target: Pixels, dt: f32) -> bool {
     let base = handle.0.borrow().base_handle.clone();
     let mut offset = base.offset();
@@ -387,14 +346,13 @@ pub fn glide_step(handle: &UniformListScrollHandle, target: Pixels, dt: f32) -> 
         base.set_offset(offset);
         return false;
     }
-    // Cover 92% of the remaining distance every tenth of a second.
+
     let step = 1.0 - (0.08_f32).powf(dt * 10.0);
     offset.y = -(current + diff * step.clamp(0.0, 1.0));
     base.set_offset(offset);
     true
 }
 
-/// [`glide_target`] for a plain scroll handle along either axis.
 pub fn glide_target_axis(
     handle: &ScrollHandle,
     axis: Axis,
@@ -408,14 +366,13 @@ pub fn glide_target_axis(
     if viewport <= px(0.) {
         return None;
     }
-    // max_offset is content minus viewport.
+
     let max = handle.max_offset().along(axis);
     let item = (max + viewport) / count as f32;
     let target = item * ix as f32 - (viewport - item) * 0.5;
     Some(target.clamp(px(0.), max))
 }
 
-/// [`glide_target_axis`] for non-uniform items, from the item's real position.
 pub fn glide_target_at(
     handle: &ScrollHandle,
     axis: Axis,
@@ -430,8 +387,6 @@ pub fn glide_target_at(
     Some((origin - (viewport - extent) * 0.5).clamp(px(0.), max))
 }
 
-/// [`glide_step_axis`] without the easing. Offsets run negative as the list
-/// scrolls.
 pub fn glide_snap_axis(handle: &ScrollHandle, axis: Axis, target: Pixels) -> bool {
     let offset = handle.offset();
     if (-offset.along(axis) - target).abs() < px(1.) {
@@ -449,15 +404,14 @@ pub fn glide_step_axis(handle: &ScrollHandle, axis: Axis, target: Pixels, dt: f3
         handle.set_offset(offset.apply_along(axis, |_| -target));
         return false;
     }
-    // Cover 92% of the remaining distance every tenth of a second.
+
     let step = 1.0 - (0.08_f32).powf(dt * 10.0);
     let next = current + diff * step.clamp(0.0, 1.0);
     handle.set_offset(offset.apply_along(axis, |_| -next));
     true
 }
 
-/// Call from the strip's paint pass: window handlers last one frame. `apply`
-/// must notify an entity so the next frame re-arms them.
+/// Call from paint: window handlers last one frame. `apply` must notify so they re-arm.
 pub fn scrub_on_paint(
     scrub: &ScrubState,
     window: &mut Window,
@@ -505,8 +459,6 @@ mod tests {
         scrub.begin();
         assert!(press_scrubs());
 
-        // The claim is the press's, not the drag's: it outlives the release
-        // and goes with the next press.
         scrub.end();
         assert!(press_scrubs());
 

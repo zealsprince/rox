@@ -1,15 +1,3 @@
-//! Names built from a pattern: literal text with `%field%` placeholders,
-//! where "/" starts a folder level. The renamer, conversion naming, stream
-//! capture, and the Discord card all render through it, sharing the grammar,
-//! the escaping, and [`Name`]. Each surface brings its own [`PatternField`];
-//! a name it can't fill still parses and renders nothing, so a pattern works
-//! in every box. Matching values back out of a path stays with the tag
-//! guesser.
-//!
-//! [`parse`] and [`Pattern::render`] make file names: `%skip%` is an error,
-//! values go through [`safe_file_stem`], and an empty segment is refused.
-//! [`parse_line`] and [`Pattern::render_line`] make one line of prose.
-
 use std::path::PathBuf;
 
 use crate::settings::safe_file_stem;
@@ -24,8 +12,6 @@ pub struct Pattern<F> {
     components: Vec<Vec<Token<F>>>,
 }
 
-/// Every placeholder name, app-wide. Implementors match on this so the
-/// compiler asks about every name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Name {
     Artist,
@@ -35,19 +21,15 @@ pub enum Name {
     Track,
     Disc,
     Year,
-    /// The day a capture landed; the renamer reads it as the release year.
     Date,
     Genre,
     Comment,
     Station,
     Source,
     Format,
-    /// Matching-only: swallows a piece and renders nothing.
     Skip,
 }
 
-/// In the order the placeholder tip lists them. `%skip%` is left out: it's
-/// matching-only.
 pub const PLACEHOLDERS: &[&str] = &[
     "%artist%",
     "%albumartist%",
@@ -64,8 +46,6 @@ pub const PLACEHOLDERS: &[&str] = &[
     "%format%",
 ];
 
-/// An unknown name is a parse error, not a literal: a typoed `%tittle%`
-/// passing as text would be hard to spot in a preview.
 fn name(text: &str) -> Result<Name, String> {
     Ok(match text {
         "artist" => Name::Artist,
@@ -91,15 +71,10 @@ fn name(text: &str) -> Result<Name, String> {
 }
 
 pub trait PatternField: Clone + PartialEq + Sized {
-    /// None for a name it swallows. Every surface answers for every [`Name`];
-    /// one with no value takes a field whose fallback is empty.
     fn from_name(name: Name) -> Option<Self>;
 
-    /// An empty fallback lets the field vanish, taking a separator with it.
-    /// Anything else must name something, since an empty segment is refused.
     fn fallback(&self) -> &'static str;
 
-    /// The hook numbers pad through; most fields only need the trim.
     fn value(&self, raw: &str) -> String {
         raw.trim().to_owned()
     }
@@ -123,8 +98,6 @@ pub fn parse<F: PatternField>(text: &str) -> Result<Pattern<F>, String> {
     Ok(Pattern { components })
 }
 
-/// "/" is literal here and a pattern with no placeholder renders itself,
-/// both of which [`parse`] refuses for a file name.
 pub fn parse_line<F: PatternField>(text: &str) -> Result<Pattern<F>, String> {
     Ok(Pattern {
         components: vec![tokenize(text)?],
@@ -160,7 +133,7 @@ fn tokenize<F: PatternField>(part: &str) -> Result<Vec<Token<F>>, String> {
     Ok(tokens)
 }
 
-/// Trailing spaces and dots are eaten by Windows and hide the file elsewhere.
+/// Windows eats trailing spaces and dots, and they hide the file elsewhere.
 fn trim_segment(segment: &str) -> &str {
     segment.trim().trim_matches('.').trim()
 }
@@ -178,8 +151,6 @@ impl Piece {
     }
 }
 
-/// Each empty value takes the literal after it, or before it at the end of
-/// the segment, so "%artist% - %title%" with no artist reads "Title".
 fn collapse(pieces: &mut Vec<Piece>) {
     let mut i = 0;
 
@@ -209,8 +180,6 @@ impl<F: PatternField> Pattern<F> {
         self.components.len() > 1
     }
 
-    /// Missing values emit the field's fallback. The caller appends the
-    /// extension.
     pub fn render(&self, values: &[(F, String)]) -> Result<PathBuf, String> {
         let mut path = PathBuf::new();
 
@@ -252,9 +221,6 @@ impl<F: PatternField> Pattern<F> {
         Ok(path)
     }
 
-    /// The same holes-close rule as [`render`](Self::render), none of the
-    /// file-name rules. An empty line comes back empty, not as an error, and
-    /// `%skip%` drops out.
     pub fn render_line(&self, values: &[(F, String)]) -> String {
         let mut components = Vec::with_capacity(self.components.len());
 
@@ -298,8 +264,6 @@ impl<F: PatternField> Pattern<F> {
 mod tests {
     use super::*;
 
-    /// Two fields that always render and one allowed to vanish, which every
-    /// other name lands in.
     #[derive(Clone, PartialEq)]
     enum Word {
         Artist,

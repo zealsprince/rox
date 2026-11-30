@@ -1,30 +1,6 @@
 """Internet Archive: an example rox source plugin that uses every optional part
-of the protocol.
-
-It browses the Internet Archive's netlabels collection, thousands of releases
-their labels put out under Creative Commons, and plays them. Only releases
-whose licence is Creative Commons or public domain are listed, so everything it
-shows is free to stream and to show. The protocol is written down in
-README_PLUGINS.md in the rox repository, and the tones example beside this one
-is the smaller place to start.
-
-What this one adds over tones:
-
-- A home that rox lists under the roots (`home`), made of headed shelves of
-  covers (`sections`, `tiles`) and rows.
-- Release and label covers (`node-kind`, `node-art`, `source.cover`).
-- Columns the tags don't carry, a download count and a year (`fields`), and
-  orders the Archive applies (`views`).
-- A line over the roots with a link (`notice`, `notice-link`).
-- A radio (`source.radio`) and links to each item's page (`source.link`).
-- An action, Download Original, that saves a song's or a release's original
-  upload as a job rox polls for progress (`source.action`, `source.job`,
-  `source.cancel`).
-- Audio streamed from a web server with range requests on a kept-alive
-  connection, so a seek in rox is a seek on the server.
-
-Every optional part is sent only when `hello` listed it, so an older rox gets
-plain rows and nothing it would refuse. Only the standard library is used.
+of the protocol, which README_PLUGINS.md writes down. Each part is sent only
+when `hello` listed it, so an older rox gets plain rows and nothing it refuses.
 """
 
 import base64
@@ -49,7 +25,6 @@ DETAILS_URL = "https://archive.org/details/"
 DOWNLOAD_URL = "https://archive.org/download/"
 THUMB_URL = "https://archive.org/services/img/"
 
-# The Archive asks clients to say who they are.
 USER_AGENT = f"rox-internet-archive-example/{VERSION} (+https://github.com/zealsprince/rox)"
 HTTP_TIMEOUT = 12
 
@@ -62,20 +37,16 @@ PAGE = 50
 SHELF = 12
 STARTERS = 6
 
-# A radio batch reads this many releases at once, and answers with what
-# arrived inside the deadline: rox gives source.radio 15 seconds, and the
-# metadata API can take ten on a bad read.
+# rox gives source.radio 15 seconds, and the metadata API can take ten on a bad read.
 RADIO_RELEASES = 4
 RADIO_DEADLINE = 9
 
-# Kept short and plain, so each finds plenty under the Archive's subjects.
 GENRES = [
     "ambient", "electronic", "techno", "house", "downtempo", "hip-hop",
     "jazz", "rock", "post-rock", "folk", "experimental", "chiptune",
     "drum and bass", "dub", "idm", "classical",
 ]
 
-# (id, label, the Archive's sort). The first is the default.
 ORDERS = [
     ("popular", "Most downloaded", "downloads desc"),
     ("newest", "Newest", "publicdate desc"),
@@ -84,8 +55,7 @@ ORDERS = [
 
 SEARCH_VIEWS = [("all", "All"), ("releases", "Releases"), ("labels", "Netlabels")]
 
-# Best first. rox decodes MP3 and Ogg from a plugin, not FLAC, so a lossless
-# original plays through one of its derivatives.
+# Best first. rox decodes MP3 and Ogg from a plugin, not FLAC.
 PLAYABLE = [
     "320Kbps MP3", "VBR MP3", "256Kbps MP3", "MP3", "192Kbps MP3",
     "128Kbps MP3", "Ogg Vorbis", "64Kbps MP3",
@@ -103,8 +73,6 @@ REDIRECTS = {301, 302, 303, 307, 308}
 
 
 class Failure(Exception):
-    """An error answer: a JSON-RPC code and a message rox shows or logs."""
-
     def __init__(self, code, message):
         super().__init__(message)
         self.code = code
@@ -122,8 +90,7 @@ out_lock = threading.Lock()
 features = set()
 place = {"data_dir": None}
 
-# Fan-out inside one request (the home's shelves, a radio batch) runs here,
-# apart from the request pool, so a request waiting on it never starves it.
+# Apart from the request pool, so a request waiting on it never starves it.
 fan = concurrent.futures.ThreadPoolExecutor(max_workers=8)
 
 
@@ -146,7 +113,6 @@ def clip(text):
 
 
 def first(value):
-    """The Archive sends one value or a list of them, for the same field."""
     if isinstance(value, list):
         return value[0] if value else ""
     return value or ""
@@ -174,7 +140,6 @@ def get_bytes(url, cap):
 
 
 def search(query, sort, page=1, rows=PAGE):
-    """One page of search results and the total they're from."""
     answer = get_json(SEARCH_URL, {
         "q": query,
         "fl[]": ["identifier", "title", "creator", "downloads", "year", "date"],
@@ -187,8 +152,7 @@ def search(query, sort, page=1, rows=PAGE):
     return response.get("docs") or [], int(response.get("numFound") or 0)
 
 
-# Browsing a release, playing it and drawing its cover all read the same
-# metadata. A failed read raises, and lru_cache keeps no exceptions.
+# A failed read raises, and lru_cache keeps no exceptions.
 @functools.lru_cache(maxsize=128)
 def metadata(item):
     answer = get_json(METADATA_URL + item)
@@ -212,7 +176,6 @@ def free_licence(md):
 
 
 def seconds_of(length):
-    """`04:29`, `1:02:03` or `264.71`."""
     text = str(length or "").strip()
     try:
         if ":" in text:
@@ -226,7 +189,6 @@ def seconds_of(length):
 
 
 def number_of(text):
-    """`01` or `1/10`."""
     match = re.match(r"\s*(\d+)", str(text or ""))
     return min(int(match.group(1)), 65535) if match else 0
 
@@ -248,8 +210,6 @@ def genre_of(md):
 
 
 def songs(item):
-    """The release's tracks as (track, file) pairs, in order. A song the
-    Archive holds in several formats plays from the best one rox decodes."""
     answer = metadata(item)
     md = answer["metadata"]
     if not free_licence(md):
@@ -328,8 +288,6 @@ def node(nid, title, subtitle="", collection=False, kind="", art="", values=None
 
 
 def section(title, entries, tiles=False):
-    """The entries under a heading, where this rox draws headings, as a shelf
-    of covers where it draws those."""
     if not entries or "sections" not in features:
         return entries
 
@@ -374,7 +332,6 @@ def with_fields(page):
 
 
 def offer(page, views, chosen, first_page):
-    """The views go on a place's first page only, and only for a rox that reads them."""
     if first_page and "views" in features:
         page["views"] = [{"id": vid, "label": text} for vid, text, *_ in views]
         page["view"] = chosen
@@ -439,7 +396,6 @@ def roots():
 
 
 def home():
-    """Three searches and the first track of the most downloaded releases, at once."""
     popular = fan.submit(search, RELEASES, "downloads desc", 1, SHELF)
     newest = fan.submit(search, RELEASES, "publicdate desc", 1, SHELF)
     labels = fan.submit(search, LABELS, "downloads desc", 1, SHELF)
@@ -468,7 +424,6 @@ def home():
 
 
 def releases_page(query, params, tiles):
-    """A place's releases, paged, in the order its view asks for."""
     order = pick_order(params)
     page = page_cursor(params)
     docs, total = search(query, order[2], page)
@@ -506,8 +461,6 @@ def browse(params):
     if kind == "item":
         return {"entries": [{"track": t} for t in tracks_of(need_item(rest))], "cursor": None}
 
-    # A label's releases read as a wall of covers, a genre's as rows with
-    # their columns: one place shows off each.
     if kind == "label":
         return releases_page(f"collection:{need_item(rest)} AND {RELEASES}", params, tiles=True)
 
@@ -562,11 +515,8 @@ def sync(params):
 
 
 def https_connection(host, port):
-    """An HTTPS connection to host, through the proxy the environment names
-    when it names one. urllib reads HTTPS_PROXY itself and http.client
-    doesn't, and a sandboxed plugin with a host list reaches the network
-    only through rox's proxy. The proxy tunnels, so TLS is still end to end
-    with the host."""
+    """urllib reads HTTPS_PROXY itself and http.client doesn't, and a sandboxed
+    plugin with a host list reaches the network only through rox's proxy."""
     proxy = urllib.request.getproxies().get("https")
     if not proxy:
         return http.client.HTTPSConnection(host, port, timeout=HTTP_TIMEOUT)
@@ -578,8 +528,6 @@ def https_connection(host, port):
 
 
 class Conn:
-    """A kept-alive connection that follows redirects, host to host."""
-
     def __init__(self):
         self.conn = None
         self.origin = None
@@ -591,7 +539,6 @@ class Conn:
         self.origin = None
 
     def fetch(self, url, start, end):
-        """Bytes start..=end, and the URL they came from after redirects."""
         for _ in range(4):
             parts = urllib.parse.urlsplit(url)
             origin = (parts.scheme, parts.hostname, parts.port)
@@ -629,8 +576,6 @@ class Conn:
 
 class Stream:
     def __init__(self, url, length):
-        # The storage node the download redirects to, once the first read
-        # found it: later reads skip the redirect.
         self.url = url
         self.origin_url = url
         self.length = length
@@ -687,8 +632,6 @@ def read(params):
         try:
             data, stream.url = stream.conn.fetch(stream.url, offset, end)
         except Failure as e:
-            # A dropped keep-alive or a storage node gone away: start over
-            # from the download URL once before failing the read.
             log(f"read failed, retrying from the start: {e}")
             stream.conn.close()
             data, stream.url = stream.conn.fetch(stream.origin_url, offset, end)
@@ -719,7 +662,6 @@ def mime_of(data):
 
 
 def cover_file(item):
-    """The release's own cover when it ships one small enough, else None."""
     files = metadata(item).get("files") or []
     images = [
         f for f in files
@@ -770,8 +712,6 @@ def cover(params):
 
 @functools.lru_cache(maxsize=16)
 def related(seed):
-    """The releases a station plays through, best known first. Kept per seed,
-    so every batch of one station reads the same list."""
     kind, _, rest = seed.partition(":")
 
     if kind == "label":
@@ -783,7 +723,6 @@ def related(seed):
     item = need_item(rest) if kind == "item" else split_key(seed)[0]
     md = metadata(item)["metadata"]
 
-    # The same artist, then the same label, then the same genre.
     queries = []
     creator = first(md.get("creator"))
     if creator:
@@ -809,8 +748,6 @@ def radio(params):
     start = page_cursor(params) - 1
     releases = related(seed)
 
-    # A few tracks from each of the next releases, read at once. A release
-    # that misses the deadline is skipped, not waited on.
     batch = releases[start:start + RADIO_RELEASES]
     each = max(1, -(-count // RADIO_RELEASES))
     reads = [fan.submit(tracks_of, item) for item in batch]
@@ -854,13 +791,10 @@ downloads = {}
 downloads_lock = threading.Lock()
 download_ids = iter(range(1, 1 << 62))
 
-# Bytes per read while downloading, so a Stop lands within one.
 CHUNK = 256 * 1024
 
 
 def originals(item, names=None):
-    """The original upload behind each of the release's songs, as (item,
-    name, size). `names` keeps only the songs whose playable file is named."""
     files = {f["name"]: f for f in metadata(item).get("files") or []}
 
     found = []
@@ -876,8 +810,7 @@ def originals(item, names=None):
 
 
 def download_folder():
-    # Never the plugin's own folder: a write there changes its hash and
-    # switches it off. hello hands over one that's ours.
+    # Never the plugin's own folder: a write there changes its hash and switches it off.
     if not place["data_dir"]:
         raise failed("rox didn't say where this plugin may write")
 
@@ -890,8 +823,6 @@ def action(params):
     if params.get("action") != "download":
         raise bad_params(f"no action {params.get('action')!r}")
 
-    # Tracks are "<item>/<file>" and releases are "item:<item>"; a label or a
-    # genre is too big to download whole.
     names_by_item = {}
     for key in params.get("items") or []:
         kind, _, rest = str(key).partition(":")
@@ -1013,7 +944,6 @@ def answer(rid, method, params):
 def main():
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=8)
 
-    # Ends when stdin closes, whether rox shut down cleanly or not.
     for raw in sys.stdin.buffer:
         if not raw.strip():
             continue

@@ -1,19 +1,4 @@
-//! The music's spectrum for renderers granted it (ADR 37): one shared
-//! mapping rox writes and every such renderer reads. The trust direction is
-//! the cover's. The renderer's handle can only read, so one mapping can be
-//! lent to them all, and it lives as long as the app: it's made the first
-//! time a granted session starts and never freed.
-//!
-//! It's written from the player's pump ticks on the UI thread, which is
-//! where fresh audio lands in the feed, so a renderer gets the spectrum at
-//! the hub's own rate whether or not its canvas paints. The FFT is the
-//! feed's shared one at the hub's size, so the hub, a spectrum panel and
-//! this pay for it once between them. Each session holds a [`Lease`]; with
-//! none out a tick costs one atomic load. When nothing plays the mapping is
-//! written once with zeros and the playing bit clear, then left alone.
-//!
-//! Magnitudes only, never samples and never phase: a full-rate waveform is
-//! the audio itself, and a renderer could record what the user plays.
+//! Magnitudes only, never samples or phase: a renderer could record what the user plays.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -27,14 +12,11 @@ use rox_viz::AudioFeed;
 use rox_viz::signal::{HUB_FFT, SILENT_AFTER};
 use rox_viz::spectrum::Rows;
 
-/// The handle every lease lends. A clone of the mapping's own, held apart
-/// from the writer's lock so a spawn never waits on a write.
 #[cfg(unix)]
 type Owned = std::os::fd::OwnedFd;
 #[cfg(windows)]
 type Owned = std::os::windows::io::OwnedHandle;
 
-/// The mapping and its writer, made once.
 struct Shared {
     handle: Owned,
     leases: AtomicUsize,
@@ -44,24 +26,17 @@ struct Shared {
 struct Writer {
     map: Spectrum,
     rows: Rows,
-    /// The feed's `written` at the last tick.
     written: u64,
-    /// When fresh audio last came.
     fresh_at: Option<Instant>,
-    /// What the last write said.
     playing: bool,
 }
 
 static SHARED: OnceLock<Result<Shared, String>> = OnceLock::new();
 
-/// One granted session's hold on the spectrum. The last one given back
-/// stops the writes.
 pub(crate) struct Lease {
     shared: &'static Shared,
 }
 
-/// A lease on the app's spectrum mapping, made the first time it's asked
-/// for. None when it can't be made, which is logged once.
 pub(crate) fn lease() -> Option<Lease> {
     let shared = SHARED.get_or_init(|| {
         Shared::create().inspect_err(|e| log::warn!("renderers: no spectrum mapping: {e}"))
@@ -71,7 +46,6 @@ pub(crate) fn lease() -> Option<Lease> {
 }
 
 impl Lease {
-    /// The read-only handle, for the spawn.
     #[cfg(unix)]
     pub(crate) fn lent(&self) -> process::Lent<'static> {
         use std::os::fd::AsFd;
@@ -79,7 +53,6 @@ impl Lease {
         self.shared.handle.as_fd()
     }
 
-    /// Never compiled: no Windows target builds here. Map read only.
     #[cfg(windows)]
     pub(crate) fn lent(&self) -> process::Lent<'static> {
         use std::os::windows::io::AsHandle;
@@ -97,8 +70,6 @@ impl Drop for Lease {
     }
 }
 
-/// Writes the spectrum on each of `player`'s pump ticks while a lease is
-/// out. Called once, beside the player it follows.
 pub(crate) fn follow(player: &Entity<Player>, cx: &mut App) {
     player::observe_clock_app(player, cx, |player, cx| {
         let Some(Ok(shared)) = SHARED.get() else {
@@ -124,7 +95,6 @@ impl Shared {
             log::warn!("renderers: this kernel can't seal the spectrum read-only");
         }
 
-        // Written once, so a renderer never finds it unwritten.
         map.write(None);
 
         Ok(Shared {
@@ -145,8 +115,6 @@ impl Shared {
         Lease { shared: self }
     }
 
-    /// The last lease back leaves zeros behind, so the next renderer to
-    /// start doesn't read music that stopped long ago as playing.
     fn release(&self) {
         if self.leases.fetch_sub(1, Ordering::AcqRel) == 1 {
             self.lock().quiet();
@@ -163,10 +131,6 @@ impl Shared {
 }
 
 impl Writer {
-    /// A write for each fresh window of audio, digital silence included.
-    /// Between windows the last one holds, as a pool band's value does.
-    /// Paused, stopped, or with no fresh audio for the hub's
-    /// [`SILENT_AFTER`], it's zeros once.
     fn step(&mut self, feed: &AudioFeed, playing: bool, now: Instant) {
         let written = feed.written();
         let fresh = written != self.written;
@@ -215,7 +179,6 @@ mod tests {
 
     use super::*;
 
-    /// A mapping of the test's own, so tests don't share the app's.
     fn shared() -> &'static Shared {
         Box::leak(Box::new(Shared::create().unwrap()))
     }
@@ -281,16 +244,13 @@ mod tests {
             .unwrap();
         assert_eq!(loudest, 72, "1 kHz is log bin 72");
 
-        // No new audio: the last write holds and the counter stays.
         shared.step(&feed, true, at(16));
         assert_eq!(read(shared).seq, 4);
 
-        // New audio: the next write.
         tone(&feed, 1000.0, 768);
         shared.step(&feed, true, at(32));
         assert_eq!(read(shared).seq, 6);
 
-        // Silent past the hub's window: zeros once, then nothing.
         shared.step(&feed, true, at(250));
         let quiet = read(shared);
         assert_eq!(quiet.seq, 8);
@@ -300,12 +260,10 @@ mod tests {
         shared.step(&feed, false, at(282));
         assert_eq!(read(shared).seq, 8, "an idle spectrum isn't written");
 
-        // Music again: at once.
         tone(&feed, 1000.0, 768);
         shared.step(&feed, true, at(298));
         assert_eq!(read(shared).seq, 10);
 
-        // A pause is zeros at once, whatever the feed holds.
         tone(&feed, 1000.0, 768);
         shared.step(&feed, false, at(314));
         let paused = read(shared);
@@ -322,8 +280,6 @@ mod tests {
         let now = Instant::now();
         let _lease = shared.lease();
 
-        // Digital silence is fresh audio: rows of zeros, the bit set, and
-        // the counter moving with each window.
         feed.push(&vec![0.0; 4096]);
         shared.step(&feed, true, now);
         let first = read(shared);
@@ -366,8 +322,7 @@ mod tests {
         let (one, two) = (shared.lease(), shared.lease());
         assert_eq!(one.lent().as_raw_fd(), two.lent().as_raw_fd());
 
-        // SAFETY: an mmap of an fd the mapping holds open, unmapped at once
-        // if it ever succeeds.
+        // SAFETY: an mmap of an fd the mapping holds open, unmapped at once on success.
         let writable = unsafe {
             let map = libc::mmap(
                 std::ptr::null_mut(),

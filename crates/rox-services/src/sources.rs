@@ -1,18 +1,5 @@
-//! Non-local sources and the sync that turns one into library rows, starting
-//! with Subsonic. A sync is a reconcile: every song upserts under
-//! `subsonic:<digest>` and anything that id no longer lists is pruned. Both
-//! halves are scoped to the source string, so a sync can never reach a local
-//! row. Each server digests to its own id, so catalogs never share a row.
-//!
-//! This module owns every `subsonic:` id, so a row under one no configured
-//! account digests to came from an address an account left, and it goes:
-//! the authorizer won't sign for it, so it could never play. It answers for
-//! which `plugin:` ids are live and kept too (ADR 30), from the plugin
-//! records.
-//!
-//! A remote row stores only its stream URL; credentials never go in SQLite.
-//! The authorize table finishes each request from settings (for Subsonic, a
-//! fresh salt and token on the URL).
+//! A sync is scoped to its source string, so it can never reach a local row.
+//! Credentials never go in SQLite.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -37,19 +24,14 @@ use rox_net::sources::{SourceStation, SourceTrack};
 use crate::catalog::Library;
 use crate::sources_registry;
 
-/// The thumbnail store downscales again; this only has to beat a grid tile.
 const COVER_SIZE: u32 = 512;
 
-/// The server scales down to this, so a full-resolution scan never comes
-/// over the wire.
 const FULL_COVER_SIZE: u32 = 1280;
 
-/// Long enough that a down server isn't hammered by every repaint.
 const RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
 
 const MISSES_SWEEP: usize = 4096;
 
-/// Subsonic's namespace. A test holds it to [`Server::source_id`].
 const SOURCE_PREFIX: &str = "subsonic:";
 
 struct Progress {
@@ -68,14 +50,11 @@ static PROGRESS: Progress = Progress {
 pub struct SyncOutcome {
     pub tracks: usize,
     pub pruned: usize,
-    /// Rows of an address the account has left, apart from `pruned`.
     pub departed: usize,
     pub playlists: usize,
     pub stations: usize,
 }
 
-/// The source id the running sync is walking, so the settings page puts the
-/// album count on the right line.
 static SYNCING: Mutex<Option<String>> = Mutex::new(None);
 
 pub fn progress() -> Option<(usize, usize)> {
@@ -89,7 +68,6 @@ pub fn progress() -> Option<(usize, usize)> {
     ))
 }
 
-/// One sync at a time across every server: two would race each other's prune.
 pub fn syncing() -> bool {
     PROGRESS.running.load(Ordering::Relaxed)
 }
@@ -102,17 +80,14 @@ fn accounts() -> Vec<SubsonicAccount> {
     Settings::load().accounts.subsonic_servers
 }
 
-/// For what reads Subsonic and plugins together.
 fn accounts_state() -> AccountsState {
     Settings::load().accounts
 }
 
-/// The source a plugin's rows file under.
 pub fn plugin_source(record: &PluginRecord) -> String {
     format!("{PLUGIN_PREFIX}{}", record.id)
 }
 
-/// None while it names no address.
 fn server_of(account: &SubsonicAccount) -> Option<Server> {
     if account.url.trim().is_empty() {
         return None;
@@ -125,13 +100,12 @@ pub fn source_of(account: &SubsonicAccount) -> Option<String> {
     server_of(account).map(|server| server.source_id())
 }
 
-/// Answers for a switched-off account too: Connect has to work first.
 pub fn server(index: usize) -> Option<Server> {
     server_of(accounts().get(index)?)
 }
 
 /// Everything that reaches a server on the library's behalf goes through
-/// here rather than [`server`], so a switched-off server is never used.
+/// here, so a switched-off server is never used.
 fn live_servers() -> Vec<Server> {
     accounts()
         .iter()
@@ -146,8 +120,6 @@ fn live_server(source: &str) -> Option<Server> {
         .find(|server| server.source_id() == source)
 }
 
-/// Fill the library's source-name table (see
-/// [`rox_library::cue::source_label`]). Run on every projection load.
 pub fn publish_labels() {
     rox_library::cue::set_source_labels(labels(&accounts_state()));
 }
@@ -178,8 +150,6 @@ fn labels(accounts: &AccountsState) -> HashMap<String, String> {
         }
     }
 
-    // A plugin with no record keeps the raw id, which is how a removed
-    // plugin's leftover rows read.
     for record in &accounts.plugins {
         if !record.label.is_empty() {
             labels.insert(plugin_source(record), record.label.clone());
@@ -189,8 +159,6 @@ fn labels(accounts: &AccountsState) -> HashMap<String, String> {
     labels
 }
 
-/// Called at startup, before anything can resolve a row, and again after
-/// the settings change.
 pub fn install_registry() {
     for server in accounts().iter().filter_map(server_of) {
         let source = server.source_id();
@@ -198,8 +166,7 @@ pub fn install_registry() {
 
         sources_registry::install(
             &source,
-            // Rebuilt from settings on each call, so a changed password needs
-            // no reinstall. Only a switched-on account with this very id signs.
+            // Only a switched-on account with this very id signs.
             Box::new(move |remote| {
                 let Some(server) = live_server(&mine) else {
                     return;
@@ -214,9 +181,6 @@ pub fn install_registry() {
     }
 }
 
-/// Switched-on Subsonic accounts in list order, then switched-on plugins
-/// whose folder `present` finds. A Missing plugin's rows hide like a
-/// switched-off one's.
 fn live_in_order(accounts: &AccountsState, present: &dyn Fn(&str) -> bool) -> Vec<String> {
     let servers = accounts
         .subsonic_servers
@@ -233,8 +197,6 @@ fn live_in_order(accounts: &AccountsState, present: &dyn Fn(&str) -> bool) -> Ve
     servers.chain(plugins).collect()
 }
 
-/// The non-local ids whose rows browse, against the last scan of the
-/// plugins folder.
 pub fn live_ids(accounts: &AccountsState) -> HashSet<String> {
     live_ids_in(accounts, &crate::plugins::present)
 }
@@ -243,8 +205,6 @@ fn live_ids_in(accounts: &AccountsState, present: &dyn Fn(&str) -> bool) -> Hash
     live_in_order(accounts, present).into_iter().collect()
 }
 
-/// What an everyday prune keeps, one set per namespace. None leaves that
-/// namespace alone.
 struct Kept {
     subsonic: Option<HashSet<String>>,
     plugins: Option<HashSet<String>>,
@@ -264,12 +224,6 @@ impl Kept {
     }
 }
 
-/// Every configured id, switched on or not: a switched-off account or plugin
-/// keeps its rows.
-///
-/// An empty address is a half-finished edit, and an empty list is more likely
-/// a file that didn't load than an instruction, so either leaves its namespace
-/// unpruned ([`remove`] handles its own rows).
 fn kept_ids(accounts: &AccountsState) -> Kept {
     let servers = &accounts.subsonic_servers;
     let subsonic = match servers.is_empty() {
@@ -291,8 +245,6 @@ fn kept_plugins(records: &[PluginRecord]) -> Option<HashSet<String>> {
     Some(records.iter().map(plugin_source).collect())
 }
 
-/// Referrers (playlist entries, listens, thumbnails) outlive the rows, the
-/// same as they outlive a track the server dropped.
 fn drop_departed(conn: &mut Connection, kept: &Kept) -> usize {
     let departed: Vec<String> = store::sources(conn)
         .unwrap_or_default()
@@ -305,8 +257,6 @@ fn drop_departed(conn: &mut Connection, kept: &Kept) -> usize {
     departed
         .iter()
         .filter_map(|source| match source.starts_with(PLUGIN_PREFIX) {
-            // Membership goes with the rows, or a leftover would hold a
-            // collection for a plugin nobody has.
             true => members::remove_source(conn, source).ok(),
             false => store::prune_source(conn, source, &nothing).ok(),
         })
@@ -317,10 +267,6 @@ fn prune_for(conn: &mut Connection, accounts: &AccountsState) -> usize {
     drop_departed(conn, &kept_ids(accounts))
 }
 
-/// The departure pass, run once per launch on the library's own connection
-/// before its first projection. `accounts.json` can be edited by hand while
-/// rox is closed, and without this a library with no Subsonic server never
-/// prunes: a removed plugin's rows would sit hidden forever.
 pub fn depart_at_startup(conn: &mut Connection) -> usize {
     static DONE: AtomicBool = AtomicBool::new(false);
 
@@ -328,7 +274,6 @@ pub fn depart_at_startup(conn: &mut Connection) -> usize {
 }
 
 fn depart_once(conn: &mut Connection, accounts: &AccountsState, done: &AtomicBool) -> usize {
-    // A sync prunes on its own, and two writers on one database is a busy error.
     if syncing() || done.swap(true, Ordering::Relaxed) {
         return 0;
     }
@@ -341,12 +286,7 @@ fn depart_once(conn: &mut Connection, accounts: &AccountsState, done: &AtomicBoo
     gone
 }
 
-/// What the settings page calls after an address, login, or switch changes:
-/// the old address's rows go now, and the catalog reloads, since the
-/// switches decide which rows browse ([`hidden_sources`]).
 pub fn follow_accounts(library: Entity<Library>, cx: &mut App) -> Task<usize> {
-    // A sync does this itself at the end, and two writers on one database is
-    // a busy error.
     if syncing() {
         return Task::ready(0);
     }
@@ -376,10 +316,7 @@ pub fn follow_accounts(library: Entity<Library>, cx: &mut App) -> Task<usize> {
     })
 }
 
-/// What Remove Server runs. Also drops rows of any address the account had
-/// since left, when the remaining accounts can all be trusted.
 pub fn remove(index: usize, library: Entity<Library>, cx: &mut App) -> Task<usize> {
-    // A running sync's rows would land after the delete.
     if syncing() {
         return Task::ready(0);
     }
@@ -428,9 +365,6 @@ pub fn remove(index: usize, library: Entity<Library>, cx: &mut App) -> Task<usiz
     })
 }
 
-/// Unlike the everyday prune, an empty server list is trusted here: somebody
-/// just asked for exactly that. Plugins keep the everyday rule, since nobody
-/// asked about them.
 fn remove_rows(conn: &mut Connection, source: Option<&str>, left: &AccountsState) -> usize {
     let nothing = HashSet::new();
     let own = source
@@ -446,8 +380,6 @@ fn remove_rows(conn: &mut Connection, source: Option<&str>, left: &AccountsState
     own + departed
 }
 
-/// Every Subsonic or plugin id that isn't switched on, as the projection load
-/// asks it. Reads the settings once.
 pub fn hidden_sources() -> impl Fn(&str) -> bool {
     let live = live_ids(&accounts_state());
 
@@ -470,8 +402,6 @@ pub fn ping(index: usize, cx: &App) -> Task<Result<ServerInfo, String>> {
     })
 }
 
-/// On its own connection on the background executor; the projection
-/// reloads once at the end.
 pub fn sync(
     index: usize,
     library: Entity<Library>,
@@ -516,7 +446,6 @@ pub fn sync(
         }
 
         if outcome.is_ok() {
-            // Stamped by source id: the list can change under a long sync.
             let now = now_secs();
             Settings::update(move |s| {
                 if let Some(account) = s
@@ -538,8 +467,6 @@ pub fn sync(
     })
 }
 
-/// `accounts` is the list as the sync started, which decides which other
-/// servers' rows are still somebody's.
 fn run(
     server: &Server,
     accounts: &AccountsState,
@@ -570,8 +497,6 @@ fn run(
     })
 }
 
-/// The departed pass runs here too, since `accounts.json` can be edited by
-/// hand without the settings window ever opening.
 fn reconcile(
     conn: &mut Connection,
     source: &str,
@@ -587,8 +512,6 @@ fn reconcile(
     Ok((pruned, departed))
 }
 
-/// A playlist that already exists by name is left alone: rox can't tell a
-/// stale import from a local edit. Playlist trouble never fails the sync.
 fn sync_playlists(server: &Server, conn: &mut Connection, source: &str, now: i64) -> usize {
     let Ok(remote) = server.playlists() else {
         return 0;
@@ -606,7 +529,6 @@ fn sync_playlists(server: &Server, conn: &mut Connection, source: &str, now: i64
             continue;
         }
 
-        // A song the catalog didn't return is skipped, not fatal to the list.
         let track_ids: Vec<i64> = list
             .track_ids
             .iter()
@@ -629,9 +551,6 @@ fn sync_playlists(server: &Server, conn: &mut Connection, source: &str, now: i64
     created
 }
 
-/// Keyed on the stream URL, so a re-sync updates a renamed station in place.
-/// A station the server removed isn't dropped: the radio list doesn't
-/// remember where a station came from.
 fn sync_stations(server: &Server, conn: &mut Connection) -> usize {
     let Ok(remote) = server.radio_stations() else {
         return 0;
@@ -651,8 +570,6 @@ fn sync_stations(server: &Server, conn: &mut Connection) -> usize {
     }
 }
 
-/// The URL is a station's identity, so the same stream typed by hand and
-/// listed by the server is one row.
 fn station_for(station: &SourceStation) -> Station {
     Station {
         url: station.stream_url.clone(),
@@ -661,19 +578,13 @@ fn station_for(station: &SourceStation) -> Station {
     }
 }
 
-/// Every surface draws a remote row's art through here, so they all agree.
-/// Blocking.
 pub fn art(thumbs: &Mutex<Connection>, key: &str) -> Option<Vec<u8>> {
     rox_library::thumbs::thumbnail(thumbs, Path::new(key)).or_else(|| cover(thumbs, key))
 }
 
-/// Fetched on demand, never during the sync. Only a key a switched-on server
-/// has a row under reaches a server: never hand one a local path as a song
-/// id. An empty answer waits out [`RETRY_AFTER`], or a down server costs a
-/// timeout per visible row per catalog change. Blocking; the store lock is
-/// only taken for the write.
+/// Only a key a switched-on server has a row under reaches a server: never
+/// hand one a local path as a song id.
 pub fn cover(thumbs: &Mutex<Connection>, key: &str) -> Option<Vec<u8>> {
-    // A key that stats is a file; the store already answered for it.
     if std::fs::metadata(key).is_ok() {
         return None;
     }
@@ -695,9 +606,6 @@ pub fn cover(thumbs: &Mutex<Connection>, key: &str) -> Option<Vec<u8>> {
     found
 }
 
-/// The first live source holding the key answers. The library has no column
-/// for a Subsonic art id, so the song is asked for it once; after that the
-/// store answers.
 fn fetch_cover(thumbs: &Mutex<Connection>, key: &str) -> Option<Vec<u8>> {
     let accounts = accounts_state();
     let live = live_in_order(&accounts, &crate::plugins::present);
@@ -739,9 +647,6 @@ fn subsonic_cover(accounts: &AccountsState, source: &str, key: &str, size: u32) 
     server.cover(&cover_id, size).ok()
 }
 
-/// A remote track's cover at the size a panel draws it. The thumbnail store
-/// only keeps list-row cuts, which go soft stretched across a panel, so
-/// nothing here is stored. Blocking.
 pub fn full_cover(source: &str, key: &str) -> Option<Vec<u8>> {
     let accounts = accounts_state();
     let live = live_in_order(&accounts, &crate::plugins::present);
@@ -755,7 +660,6 @@ pub fn full_cover(source: &str, key: &str) -> Option<Vec<u8>> {
         return None;
     }
 
-    // A plugin picks its own size; the contract asks for its largest.
     let found = match Origin::of(source) {
         Origin::Subsonic => subsonic_cover(&accounts, source, key, FULL_COVER_SIZE),
         Origin::Plugin => crate::plugins::cover(source, key),
@@ -772,8 +676,6 @@ pub fn full_cover(source: &str, key: &str) -> Option<Vec<u8>> {
     found
 }
 
-/// Keyed with the source, since two plugins can hand out the same key.
-/// Subsonic's thumbs keep the bare key so the stored ones stay valid.
 fn plugin_thumb(thumbs: &Mutex<Connection>, source: &str, key: &str) -> Option<Vec<u8>> {
     let thumb = plugin_thumb_key(source, key);
 
@@ -784,7 +686,6 @@ fn plugin_thumb(thumbs: &Mutex<Connection>, source: &str, key: &str) -> Option<V
     let bytes = crate::plugins::cover(source, key)?;
     let thumbs = thumbs.lock().ok()?;
 
-    // Plugin art fills square tiles, and an artist's picture often isn't square.
     rox_library::thumbs::store_square(&thumbs, &bytes, &thumb)
 }
 
@@ -792,8 +693,6 @@ pub fn plugin_thumb_key(source: &str, key: &str) -> String {
     format!("{source}|{key}")
 }
 
-/// A plugin track's cover whether or not it's a library row: the source
-/// browser lists tracks long before any of them is picked. Blocking.
 pub fn plugin_cover(thumbs: &Mutex<Connection>, source: &str, key: &str) -> Option<Vec<u8>> {
     let thumb = plugin_thumb_key(source, key);
     let now = Instant::now();
@@ -813,7 +712,6 @@ pub fn plugin_cover(thumbs: &Mutex<Connection>, source: &str, key: &str) -> Opti
     found
 }
 
-/// In memory only: a stored miss would outlive the outage that caused it.
 struct Misses(HashMap<String, Instant>);
 
 static MISSES: LazyLock<Mutex<Misses>> = LazyLock::new(|| Mutex::new(Misses(HashMap::new())));
@@ -839,11 +737,8 @@ impl Misses {
     }
 }
 
-/// Empty fields are honest: Subsonic reports no sort names, ReplayGain,
-/// tempo, or sample format.
 fn row_for(track: &SourceTrack, now: i64) -> TrackRow {
     TrackRow {
-        // The song id stands in for a path; `id_for_path` resolves it back.
         path: track.id.clone(),
         sub: 0,
         cue: None,
@@ -873,7 +768,6 @@ fn row_for(track: &SourceTrack, now: i64) -> TrackRow {
         replay_gain: ReplayGain::default(),
         bpm: None,
         size: track.size.max(0) as u64,
-        // No file to stat; scans only ever walk local roots anyway.
         mtime: now,
     }
 }
@@ -1272,7 +1166,6 @@ mod tests {
         assert_eq!(count(&conn, "plugin:demo"), 0);
         assert_eq!(count(&conn, "plugin:other"), 2);
 
-        // Once per launch: a second library in the same run leaves it be.
         let mut again = library(&["plugin:demo"]);
         assert_eq!(
             depart_once(&mut again, &state(&[], &[plugin("other", true)]), &done),

@@ -1,25 +1,7 @@
-"""Tones: an example rox source plugin, written to be copied.
+"""Tones: an example rox source plugin. The protocol is in README_PLUGINS.md.
 
-rox starts this file as a subprocess and speaks newline-delimited JSON-RPC 2.0
-with it: one request per line on stdin, one answer per line on stdout. stderr
-is free text that lands in rox's log. The protocol is written down in
-README_PLUGINS.md in the rox repository.
-
-The source makes its own audio, so it needs no network and no service. Every
-track is a sine tone or a chord, generated as a 16-bit mono WAV the first time
-it's opened, with a length known up front. Two habits here are worth keeping
-in any plugin:
-
-- Every request but shutdown runs on a thread pool, so a slow search never
-  holds up the reads that keep a track playing.
-- The plugin exits when stdin closes. That's the one signal that reaches it
-  on every OS when rox goes away without saying goodbye.
-
-It also offers one action, Export WAV, which writes tones to files as a job
-rox polls for progress and can stop. A chord names its notes twice: as
-chapters on the seek strip, and as a timed lyrics sheet.
-
-Only the standard library is used, so there's nothing to install.
+It exits when stdin closes, the one signal that reaches it on every OS when rox
+goes away without saying goodbye.
 """
 
 import base64
@@ -36,12 +18,10 @@ import threading
 API = 1
 RATE = 44100
 
-# Pages are kept short on purpose, so browsing and syncing show their cursors.
 PAGE = 4
 
 # Whole hertz and whole seconds: every track ends on a whole cycle, so two
-# tracks played back to back join without a click. A gap between them is
-# silence you can hear.
+# tracks played back to back join without a click.
 TONES = [
     ("A3", [220]),
     ("C4", [262]),
@@ -60,7 +40,6 @@ CHORDS = [
 ]
 CHORD_SECS = 15
 
-# Each note gets a third of the chord, as a chapter and as a lyrics line.
 CHORD_NOTES = {
     "C major": ["C4", "E4", "G4"],
     "A minor": ["A3", "C4", "E4"],
@@ -71,7 +50,6 @@ NOTE_SECS = CHORD_SECS // 3
 
 
 def track(key, title, album, number, secs):
-    # Only key is required, but sending every field keeps rows complete.
     # Unknown text is "", an unknown number is 0, and null is refused.
     return {
         "key": key,
@@ -114,8 +92,6 @@ BY_KEY = {t["key"]: (t, freqs, secs) for node in CATALOG.values() for t, freqs, 
 
 
 class Failure(Exception):
-    """An error answer: a JSON-RPC code and a message rox shows or logs."""
-
     def __init__(self, code, message):
         super().__init__(message)
         self.code = code
@@ -129,8 +105,8 @@ stream_ids = iter(range(1, 1 << 62))
 
 
 def send(frame):
-    # Writes come from several threads, so each whole line goes out under a
-    # lock. Bytes, so Windows doesn't turn "\n" into "\r\n".
+    # Several threads write, so each whole line goes out under a lock. Bytes, so
+    # Windows doesn't turn "\n" into "\r\n".
     line = (json.dumps(frame, separators=(",", ":")) + "\n").encode("utf-8")
     with out_lock:
         sys.stdout.buffer.write(line)
@@ -142,8 +118,6 @@ def log(text):
     sys.stderr.flush()
 
 
-# A pre-open and the open that follows it, or a reopen after a failed read,
-# ask for the same track; it's made once.
 @functools.lru_cache(maxsize=4)
 def wav(freqs, secs, volume):
     frames = RATE * secs
@@ -165,8 +139,6 @@ def wav(freqs, secs, volume):
 
 
 def page_of(items, cursor):
-    # A cursor is whatever the plugin likes; here it's an offset. rox only
-    # hands it back.
     start = int(cursor or 0)
     if start < 0 or start > len(items):
         raise Failure(-32602, f"bad cursor {cursor!r}")
@@ -200,8 +172,8 @@ def token_of(tracks):
 def hello(params):
     config = params.get("config") or {}
     state["data_dir"] = params.get("data_dir")
-    # An older rox refuses a field it doesn't know, so optional parts of the
-    # protocol are only used when hello lists them.
+    # An older rox refuses a field it doesn't know, so optional parts
+    # are only used when hello lists them.
     state["features"] = params.get("features") or []
     volume = config.get("volume")
     if isinstance(volume, int) and 1 <= volume <= 100:
@@ -278,8 +250,6 @@ def notes_of(key):
 
 
 def lyrics(params):
-    # Null says this track has none. rox only asks once the user switched
-    # lyrics on for the plugin.
     notes = notes_of(params["key"])
     if not notes:
         return None
@@ -297,7 +267,6 @@ def read(params):
     offset, count = int(params["offset"]), int(params["len"])
     chunk = data[offset:offset + count]
 
-    # An empty answer is the end of the stream.
     return {"data": base64.b64encode(chunk).decode("ascii")}
 
 
@@ -312,16 +281,13 @@ def cover(params):
     return None
 
 
-# Jobs by id. A job runs on its own thread; rox asks how far it got with
-# source.job about once a second, and source.cancel asks it to stop.
 jobs = {}
 jobs_lock = threading.Lock()
 job_ids = iter(range(1, 1 << 62))
 
 
 def export_dir():
-    # Never the plugin's own folder: a write there changes its hash and
-    # switches it off. hello hands over a folder that's ours to write.
+    # Never the plugin's own folder: a write there changes its hash and switches it off.
     if not state["data_dir"]:
         raise Failure(-32000, "rox didn't say where this plugin may write")
 
@@ -334,8 +300,6 @@ def action(params):
     if params.get("action") != "export":
         raise Failure(-32602, f"no action {params.get('action')!r}")
 
-    # Items are tracks' keys or collections' ids, so a collection exports
-    # every tone in it.
     keys = []
     for item in params.get("items") or []:
         if item in CATALOG:
@@ -433,7 +397,6 @@ def answer(rid, method, params):
 def main():
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=4)
 
-    # Ends when stdin closes, whether rox shut down cleanly or not.
     for raw in sys.stdin.buffer:
         if not raw.strip():
             continue

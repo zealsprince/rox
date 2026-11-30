@@ -1,9 +1,3 @@
-//! The Internet Archive example (`examples/plugins/internet-archive`) against
-//! the real host. Only what answers without the network runs here: the
-//! manifest, the icon, `hello`, the roots and the links, and a search whose
-//! results come from a stand-in on loopback. Skipped with a note when no
-//! interpreter resolves, like the tones tests.
-
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -128,7 +122,6 @@ fn the_roots_mark_the_home_and_carry_a_notice() {
     assert_eq!(homes, ["home"]);
     assert!(roots["notice"]["link"]["url"].is_string());
 
-    // Running it wrote nothing into its own folder.
     let after = hash::folder_hash(&examples().join(ID)).unwrap();
     assert_eq!(before, after);
 }
@@ -156,8 +149,6 @@ fn links_point_at_the_archive_and_places_have_none() {
 
 const SEARCH_URL: &str = "https://archive.org/advancedsearch.php";
 
-/// Answers every request with one search result, the shape the Archive's
-/// search API gives, and returns the address it listens on.
 fn stand_in_search() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
     let address = listener.local_addr().unwrap();
@@ -180,7 +171,6 @@ fn stand_in_search() -> String {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { continue };
 
-            // The request is one GET with no body, so its head is all of it.
             let mut head = Vec::new();
             let mut chunk = [0u8; 1024];
             while !head.windows(4).any(|w| w == b"\r\n\r\n") {
@@ -201,7 +191,6 @@ fn stand_in_search() -> String {
     format!("http://{address}/advancedsearch.php")
 }
 
-/// The example with its search aimed at `search_url`, in a folder of its own.
 fn host_searching(tag: &str, search_url: &str) -> Option<Host> {
     let source = examples().join(ID);
     let root =
@@ -260,7 +249,6 @@ fn every_search_view_declares_the_fields_its_rows_carry() {
             "{view:?}: {page}"
         );
 
-        // What rox does with the answer: a value for an undeclared field fails the page.
         if let Err(e) = wire::decode::<wire::Page>(page) {
             panic!("{view:?}: {e}");
         }

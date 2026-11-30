@@ -1,16 +1,8 @@
-//! `debug.catalog`, the debug scope's way to drive the catalog client
-//! (ADR 22) until a window does. Compiled into debug builds only, with the
-//! origin override it's paired with. An install it starts ends in the same
-//! confirm any other does: the verb approves, applies and places nothing.
-
 use gpui::App;
 use serde_json::{Value, json};
 
 use rox_ipc::{Request, RpcError};
 
-/// One of `{"refresh": true}`, `{"install": "<id>"}` with an optional
-/// `"replace": true`, `{"updates": true}`, `{"chip": true}` or
-/// `{"cancel": true}`. Answers once the refresh or the install is done.
 pub fn request(request: Request, cx: &mut App) {
     let (_, params, responder) = request.into_parts();
 

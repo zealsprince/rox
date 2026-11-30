@@ -1,14 +1,7 @@
-//! CUE sheet support, and the track identity types built around it. A cue
-//! rip is one image file split into tracks by a sidecar sheet, so a track is
-//! (source, path, sub): sub 0 for a plain file, the 1-based cue track number
-//! for a span.
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, RwLock};
 
-/// `end_ms` None means the last track, running to the file's end; stored as
-/// NULL so the boundary follows the file, not a scan-time duration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {
     pub start_ms: u32,
@@ -21,21 +14,16 @@ impl Span {
     }
 }
 
-/// "local", or whatever a source names itself ("subsonic:<id>", "radio").
-/// `Arc<str>` so cloning a key per queue entry is a pointer bump.
 pub type SourceId = Arc<str>;
 
 pub const LOCAL: &str = "local";
 
-/// One shared allocation behind every local key.
 pub fn local() -> SourceId {
     static LOCAL_ID: OnceLock<SourceId> = OnceLock::new();
 
     LOCAL_ID.get_or_init(|| Arc::from(LOCAL)).clone()
 }
 
-/// Go through this rather than `Arc::from` so local rows share one
-/// allocation.
 pub fn source_id(source: &str) -> SourceId {
     if source == LOCAL {
         local()
@@ -44,9 +32,6 @@ pub fn source_id(source: &str) -> SourceId {
     }
 }
 
-/// Display names per source string (a Subsonic string is a digest). Filled
-/// by the catalog from settings, which this crate sits below. Process-wide
-/// because the queue, history and playlists match `source:` too.
 static SOURCE_LABELS: RwLock<Option<HashMap<String, String>>> = RwLock::new(None);
 
 pub fn set_source_labels(labels: HashMap<String, String>) {
@@ -55,7 +40,6 @@ pub fn set_source_labels(labels: HashMap<String, String>) {
     }
 }
 
-/// Falls back to the source string for one the table doesn't know yet.
 pub fn source_label(source: &str) -> String {
     SOURCE_LABELS
         .read()
@@ -64,27 +48,20 @@ pub fn source_label(source: &str) -> String {
         .unwrap_or_else(|| source.to_string())
 }
 
-/// Written out here because the format lives in rox-net, above this crate.
+/// Must match rox-net's format, which sits above this crate.
 pub const SUBSONIC_PREFIX: &str = "subsonic:";
 pub const PLUGIN_PREFIX: &str = "plugin:";
 
-/// The cases a surface draws differently. Anything unrecognized reads as
-/// local, so a new source never borrows a station's live handling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Origin {
     Local,
     Subsonic,
     Radio,
-    /// A plugin's catalog (ADR 30), `plugin:<id>`.
     Plugin,
-    /// A song the history knows by name only ([`crate::unknown`]). It has
-    /// nothing to open: a queue holds it as a placeholder until a plugin
-    /// search finds the song.
     Unknown,
 }
 
 impl Origin {
-    /// Takes the string so a projection row, which has no key, can ask too.
     pub fn of(source: &str) -> Origin {
         if source == crate::stations::SOURCE {
             Origin::Radio
@@ -100,9 +77,6 @@ impl Origin {
     }
 }
 
-/// What a play request points at: source, path within it, and subsong.
-/// The source is part of the key because identity repeats across sources: a
-/// server's song id can equal a path on disk.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TrackKey {
     pub source: SourceId,
@@ -129,8 +103,6 @@ impl TrackKey {
         Origin::of(&self.source)
     }
 
-    /// The text form for m3u exports: the path, `path#N` for a cue track, and a
-    /// `source|` prefix for anything non-local.
     pub fn to_fragment(&self) -> String {
         let path = self.path.display();
 
@@ -147,15 +119,12 @@ impl TrackKey {
         }
     }
 
-    /// `exists` decides whether the literal reading wins, so a real name ending
-    /// in `#2` (or holding `|`) stays whole.
     pub fn from_fragment(s: &str, exists: impl Fn(&str) -> bool) -> TrackKey {
         if !exists(s)
             && let Some((source, rest)) = s.split_once('|')
             && !source.is_empty()
             && source != LOCAL
         {
-            // Past the prefix, no on-disk reading can lose to the `#N`.
             let (path, sub) = match rest.rsplit_once('#') {
                 Some((path, sub)) => match sub.parse::<u16>() {
                     Ok(sub) if sub > 0 => (path, sub),
@@ -194,8 +163,6 @@ impl TrackKey {
     }
 }
 
-/// A per-track rip with one FILE per song is legal, so `files` is a list and
-/// spans never cross a file boundary.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CueSheet {
     pub title: String,
@@ -205,15 +172,12 @@ pub struct CueSheet {
     pub files: Vec<CueFile>,
 }
 
-/// `path` is the FILE argument as written; resolving it is the scanner's job.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CueFile {
     pub path: String,
     pub tracks: Vec<CueTrack>,
 }
 
-/// `number` is the sheet's own, stable when data tracks are skipped: it's
-/// the `sub` half of a TrackKey.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CueTrack {
     pub number: u16,
@@ -222,8 +186,6 @@ pub struct CueTrack {
     pub span: Span,
 }
 
-/// cp1252 for 0x80..=0x9F, the only stretch that differs from Latin-1.
-/// Undefined slots answer U+FFFD so non-text stays visibly wrong.
 const CP1252_HIGH: [char; 32] = [
     '\u{20ac}', '\u{fffd}', '\u{201a}', '\u{0192}', '\u{201e}', '\u{2026}', '\u{2020}', '\u{2021}',
     '\u{02c6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\u{fffd}', '\u{017d}', '\u{fffd}',
@@ -231,8 +193,6 @@ const CP1252_HIGH: [char; 32] = [
     '\u{02dc}', '\u{2122}', '\u{0161}', '\u{203a}', '\u{0153}', '\u{fffd}', '\u{017e}', '\u{0178}',
 ];
 
-/// UTF-8 first (BOM stripped), cp1252 as the fallback. cp1252 never fails,
-/// so it has to run second.
 fn decode(bytes: &[u8]) -> String {
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     match std::str::from_utf8(bytes) {
@@ -258,7 +218,6 @@ fn split_token(s: &str) -> Option<(&str, &str)> {
     }
 }
 
-/// An unterminated quote takes the rest of the line.
 fn read_arg(s: &str) -> Option<(String, &str)> {
     let s = s.trim_start();
     if let Some(rest) = s.strip_prefix('"') {
@@ -270,8 +229,6 @@ fn read_arg(s: &str) -> Option<(String, &str)> {
     split_token(s).map(|(word, rest)| (word.to_string(), rest))
 }
 
-/// `mm:ss:ff`, 75 frames a second, truncated. Minutes aren't capped: a
-/// single-file rip counts straight through the disc.
 fn parse_time(s: &str) -> Option<u32> {
     let mut parts = s.split(':');
     let minutes: u64 = parts.next()?.trim().parse().ok()?;
@@ -284,8 +241,6 @@ fn parse_time(s: &str) -> Option<u32> {
     Some(ms.min(u32::MAX as u64) as u32)
 }
 
-/// INDEX 01 is the start; INDEX 00 (the pregap) stands in when it's the only
-/// one.
 struct Pending {
     number: u16,
     title: String,
@@ -294,15 +249,12 @@ struct Pending {
     index01: Option<u32>,
 }
 
-/// Skipped exists so a data track's TITLE can't fall through to the album.
 enum TrackState {
     Album,
     Skipped,
     Audio(Pending),
 }
 
-/// A track with no INDEX, or before any FILE, has no span and is dropped.
-/// Answers whether the track landed.
 fn flush_track(state: &mut TrackState, file: &mut Option<CueFile>) -> bool {
     let TrackState::Audio(pending) = std::mem::replace(state, TrackState::Album) else {
         return false;
@@ -323,15 +275,11 @@ fn flush_track(state: &mut TrackState, file: &mut Option<CueFile>) -> bool {
     true
 }
 
-/// A track that crossed a FILE line still waiting on its INDEX 01, as the
-/// row its INDEX 00 would have made in the file it left.
 struct Held {
     file: usize,
     track: CueTrack,
 }
 
-/// Ends the track being read. One that crossed into a file which never
-/// indexed it goes back to the pregap it left.
 fn end_track(
     state: &mut TrackState,
     current: &mut Option<CueFile>,
@@ -348,8 +296,6 @@ fn end_track(
     }
 }
 
-/// None when nothing playable came out. Unknown commands are skipped, not
-/// errors: half of real sheets carry some ripper's private line.
 pub fn parse(bytes: &[u8]) -> Option<CueSheet> {
     let text = decode(bytes);
     let mut sheet = CueSheet::default();
@@ -363,9 +309,6 @@ pub fn parse(bytes: &[u8]) -> Option<CueSheet> {
         };
         match command.to_ascii_uppercase().as_str() {
             "FILE" => {
-                // EAC's gaps-appended layout declares a track under the file
-                // holding its pregap and gives INDEX 01 under the next FILE,
-                // where the song starts. Such a track waits for that index.
                 let waiting =
                     matches!(&state, TrackState::Audio(pending) if pending.index01.is_none());
                 if !waiting {
@@ -393,7 +336,6 @@ pub fn parse(bytes: &[u8]) -> Option<CueSheet> {
                     });
                 }
 
-                // The WAVE/MP3/BINARY word is ignored: sheets lie, the decoder knows.
                 if let Some((path, _)) = read_arg(rest) {
                     current = Some(CueFile {
                         path,
@@ -417,7 +359,6 @@ pub fn parse(bytes: &[u8]) -> Option<CueSheet> {
                         index00: None,
                         index01: None,
                     }),
-                    // A data track or an unreadable TRACK line: the whole block goes.
                     None => TrackState::Skipped,
                 };
             }
@@ -450,7 +391,6 @@ pub fn parse(bytes: &[u8]) -> Option<CueSheet> {
                 }
             }
             "REM" => {
-                // Only genre and date mean anything among REM lines.
                 let Some((keyword, tail)) = split_token(rest) else {
                     continue;
                 };
@@ -471,18 +411,16 @@ pub fn parse(bytes: &[u8]) -> Option<CueSheet> {
     }
 
     for file in &mut sheet.files {
-        // Each end is the next start; the last track's end stays None.
         let starts: Vec<u32> = file.tracks.iter().map(|t| t.span.start_ms).collect();
         for (i, track) in file.tracks.iter_mut().enumerate() {
             track.span.end_ms = starts.get(i + 1).copied();
         }
-        // Drop tracks with empty or backwards spans, keep the rest.
+
         file.tracks
             .retain(|t| t.span.end_ms.is_none_or(|end| end > t.span.start_ms));
     }
     sheet.files.retain(|file| !file.tracks.is_empty());
 
-    // A track without its own PERFORMER takes the album's.
     for file in &mut sheet.files {
         for track in &mut file.tracks {
             if track.performer.is_empty() {
@@ -615,7 +553,6 @@ FILE "Urban Hymns.flac" WAVE
         assert_eq!(sheet.files[0].tracks[1].span.start_ms, 60_000);
     }
 
-    /// EAC's "Multiple WAV files with gaps (noncompliant)" sheet.
     #[test]
     fn a_track_indexed_in_the_next_file_belongs_to_that_file() {
         let text = "PERFORMER \"toe\"\n\

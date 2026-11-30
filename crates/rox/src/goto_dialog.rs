@@ -1,6 +1,3 @@
-//! The go-to modal: a timestamp field and a scrub strip over the workspace,
-//! hosted as an overlay the way quick-play is.
-
 use std::sync::{Arc, LazyLock};
 
 use gpui::{
@@ -38,8 +35,6 @@ impl Focusable for GoTo {
 
 impl GoTo {
     pub fn new(state: AppState, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // Empty rather than seeded with the current time, which would have to be
-        // cleared before typing. The clocks show where playback is.
         let input = cx
             .new(|cx| InputState::new(window, cx).placeholder_key("goto-placeholder", window, cx));
         let _input_events = cx.subscribe_in(
@@ -63,7 +58,6 @@ impl GoTo {
         }
     }
 
-    /// Clamped inside the track. None leaves Enter inert.
     fn target(&self, cx: &App) -> Option<f64> {
         let secs = parse_time(&self.input.read(cx).value())?;
         let duration = self
@@ -72,7 +66,7 @@ impl GoTo {
             .read(cx)
             .now_playing()
             .and_then(|now| now.duration_secs);
-        // Past the end lands on the end: tagged durations can be short by a second.
+
         Some(match duration {
             Some(duration) => secs.min(duration),
             None => secs,
@@ -171,11 +165,9 @@ impl GoTo {
     }
 }
 
-/// Built once: [`clock`] runs twice per pump tick while playing.
 static TNUM: LazyLock<FontFeatures> =
     LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
 
-/// Tabular so a tick never changes the width and shifts the strip.
 fn clock(text: String) -> Div {
     let mut clock = div()
         .flex_none()
@@ -202,10 +194,7 @@ impl Render for GoTo {
             .shadow_md()
             .occlude()
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
-            // Keeps space and arrows in the field instead of the playback bindings.
             .key_context("SearchInput")
-            // The field passes an idle escape through. Stop it here so the workspace's
-            // escape ladder doesn't fire too.
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key != "escape" {
                     return;
@@ -241,8 +230,6 @@ impl Render for GoTo {
     }
 }
 
-/// "83", "1:23", or "1:02:03", with a fraction on the last field. Fields over
-/// 60 read as written ("0:90" is 90s). Anything else is None.
 fn parse_time(text: &str) -> Option<f64> {
     let text = text.trim();
     if text.is_empty() {
@@ -255,7 +242,7 @@ fn parse_time(text: &str) -> Option<f64> {
     let mut secs = 0.0f64;
     for (ix, field) in fields.iter().enumerate() {
         let field = field.trim();
-        // A fractional minute is far more often a typo than an intent.
+
         let value: f64 = if ix + 1 == fields.len() {
             field.parse().ok()?
         } else {

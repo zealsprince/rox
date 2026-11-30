@@ -1,28 +1,20 @@
-//! The parametric equalizer, a chain node (ADR 19): ten peaking biquads per
-//! channel, starting on the ISO octaves. [`EqParams`] is shared with the UI,
-//! so a drag is an atomic store picked up on the next buffer.
-//! [`EqParams::response_db`] evaluates the node's own coefficients, so the
-//! plotted curve is the real one.
-//!
-//! A band at 0 dB is bit-exact: the cookbook coefficients collapse to b0 = 1,
-//! b1 == a1, b2 == a2, so a flat EQ can sit in the chain.
+//! A band at 0 dB is bit-exact: the cookbook coefficients collapse to b0 = 1, b1 == a1, b2 == a2,
+//! so a flat EQ can sit in the chain.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::chain::Node;
 
-/// ISO octave centers. Their order is the order gains are stored and drawn in.
+/// Their order is the order gains are stored and drawn in.
 pub const BAND_HZ: [f32; 10] = [
     32.0, 64.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
 ];
 
 pub const BANDS: usize = BAND_HZ.len();
 
-/// Past this a band distorts rather than shapes.
 pub const GAIN_MAX_DB: f32 = 12.0;
 
-/// One octave: Q = sqrt(2^BW) / (2^BW - 1) at BW = 1.
 pub const Q_DEFAULT: f32 = std::f32::consts::SQRT_2;
 
 pub const Q_MIN: f32 = 0.2;
@@ -31,26 +23,20 @@ pub const Q_MAX: f32 = 12.0;
 pub const FREQ_MIN: f32 = 20.0;
 pub const FREQ_MAX: f32 = 20000.0;
 
-/// Cookbook coefficients degenerate near Nyquist, so a band past this share
-/// of the rate passes through (a 16 kHz band at 32 kHz).
+/// Cookbook coefficients degenerate near Nyquist, so a band past this share of the rate passes through.
 const NYQUIST_MARGIN: f64 = 0.45;
 
 /// Flushed to zero once per buffer so the decay tail never reaches subnormals.
 const QUIET: f64 = 1e-30;
 
-/// Live parameters shared between the UI and the node on the decode thread.
-/// All atomics, so a knob write is a store.
 pub struct EqParams {
     enabled: AtomicBool,
-    /// f32 bits, like the volume atomic.
     gains_db: [AtomicU32; BANDS],
     freqs_hz: [AtomicU32; BANDS],
     qs: [AtomicU32; BANDS],
 }
 
 impl EqParams {
-    /// Each list folds to what's there, so a file with fewer bands or no centers
-    /// loads instead of resetting the curve. Missing centers take their ISO octave.
     pub fn new(enabled: bool, gains_db: &[f32], freqs_hz: &[f32], qs: &[f32]) -> EqParams {
         EqParams {
             enabled: AtomicBool::new(enabled),
@@ -117,14 +103,12 @@ impl EqParams {
         }
     }
 
-    /// Centers and widths stay put.
     pub fn flatten(&self) {
         for band in 0..BANDS {
             self.set_gain(band, 0.0);
         }
     }
 
-    /// Gains untouched.
     pub fn reset_shape(&self) {
         for (band, hz) in BAND_HZ.iter().enumerate() {
             self.set_freq(band, *hz);
@@ -139,7 +123,6 @@ impl EqParams {
         }
     }
 
-    /// What gets persisted.
     pub fn gains(&self) -> Vec<f32> {
         (0..BANDS).map(|band| self.gain(band)).collect()
     }
@@ -152,8 +135,6 @@ impl EqParams {
         (0..BANDS).map(|band| self.q(band)).collect()
     }
 
-    /// The whole cascade's gain at `hz` in dB, from the node's own coefficients.
-    /// Flat when off. For drawing only.
     pub fn response_db(&self, hz: f32, rate: u32) -> f32 {
         if !self.enabled() {
             return 0.0;
@@ -167,7 +148,6 @@ impl EqParams {
     }
 }
 
-/// NaN from a corrupt file would poison the filter state for good.
 fn clamp_db(db: f32) -> f32 {
     if db.is_nan() {
         0.0
@@ -176,7 +156,6 @@ fn clamp_db(db: f32) -> f32 {
     }
 }
 
-/// NaN takes the band's own ISO octave.
 fn clamp_hz(hz: f32, band: usize) -> f32 {
     if hz.is_nan() {
         BAND_HZ.get(band).copied().unwrap_or(1000.0)
@@ -185,7 +164,6 @@ fn clamp_hz(hz: f32, band: usize) -> f32 {
     }
 }
 
-/// Q at or under zero divides by zero in the cookbook's alpha.
 fn clamp_q(q: f32) -> f32 {
     if q.is_nan() {
         Q_DEFAULT
@@ -194,11 +172,9 @@ fn clamp_q(q: f32) -> f32 {
     }
 }
 
-/// Everything it needs exists after [`Node::reset`], so `process` is pure arithmetic.
 pub struct Eq {
     params: Arc<EqParams>,
     bands: [Band; BANDS],
-    /// 0 before the first reset.
     rate: u32,
 }
 
@@ -227,8 +203,6 @@ impl Node for Eq {
     }
 
     fn process(&mut self, buf: &mut [f32]) {
-        // Off or not yet reset: untouched, the bypass rule. Clear history too, or
-        // switching back on would resume from audio that's long gone.
         if self.rate == 0 || !self.params.enabled() {
             for band in &mut self.bands {
                 band.clear();
@@ -245,7 +219,6 @@ impl Node for Eq {
     }
 }
 
-/// a0 already divided out.
 #[derive(Clone, Copy)]
 struct Coeffs {
     b0: f64,
@@ -264,7 +237,6 @@ impl Coeffs {
         a2: 0.0,
     };
 
-    /// |H(e^-jw)| in dB.
     fn gain_db(&self, hz: f64, rate: u32) -> f32 {
         if rate == 0 {
             return 0.0;
@@ -281,14 +253,12 @@ impl Coeffs {
         if den <= 0.0 || num <= 0.0 {
             return 0.0;
         }
-        // Already squared magnitudes.
+
         (10.0 * (num / den).log10()) as f32
     }
 }
 
-/// The one place coefficients are worked out; the node runs them and the plot
-/// evaluates them. `b1` and `a1` share an expression on purpose, so a flat
-/// band is bit-exact.
+/// `b1` and `a1` share an expression so a flat band is bit-exact.
 fn coeffs(hz: f64, rate: u32, db: f32, q: f32) -> Coeffs {
     if rate == 0 || hz >= rate as f64 * NYQUIST_MARGIN {
         return Coeffs::PASSTHROUGH;
@@ -306,21 +276,17 @@ fn coeffs(hz: f64, rate: u32, db: f32, q: f32) -> Coeffs {
     }
 }
 
-/// Transposed direct form II, so a mid-stream coefficient swap settles
-/// instead of jumping. f64 state: a 32 Hz band at 48 kHz accumulates audible
-/// noise in f32.
+/// Transposed direct form II, so a mid-stream coefficient swap settles instead of jumping.
+/// f64 state: a 32 Hz band at 48 kHz accumulates audible noise in f32.
 #[derive(Clone, Copy)]
 struct Band {
     coeffs: Coeffs,
-    /// The shape these coefficients were built for, so an unchanged buffer skips the trig.
     shape: (f32, f32, f32),
-    /// Left, right.
     s1: [f64; 2],
     s2: [f64; 2],
 }
 
 impl Band {
-    /// Before the first reset, and wherever the center is too close to Nyquist.
     const PASSTHROUGH: Band = Band {
         coeffs: Coeffs::PASSTHROUGH,
         shape: (0.0, 0.0, 0.0),
@@ -333,13 +299,11 @@ impl Band {
         self.s2 = [0.0; 2];
     }
 
-    /// Keeps the state: zeroing it mid-drag would click.
     fn tune(&mut self, hz: f32, rate: u32, db: f32, q: f32) {
         self.shape = (hz, db, q);
         self.coeffs = coeffs(hz as f64, rate, db, q);
     }
 
-    /// A trailing odd sample is left alone.
     fn run(&mut self, buf: &mut [f32]) {
         let Coeffs { b0, b1, b2, a1, a2 } = self.coeffs;
         for frame in buf.as_chunks_mut::<2>().0 {
@@ -367,7 +331,6 @@ mod tests {
 
     const RATE: u32 = 48000;
 
-    /// Different on each channel, so a leak or swapped state shows.
     fn signal(frames: usize) -> Vec<f32> {
         (0..frames)
             .flat_map(|n| {
@@ -383,7 +346,6 @@ mod tests {
         Eq::new(Arc::new(EqParams::new(true, gains, &[], &[])))
     }
 
-    /// The bypass rule with the node in the chain: flat is bit for bit.
     #[test]
     fn a_flat_eq_is_bit_exact_passthrough() {
         let mut chain = Chain::new();
@@ -395,7 +357,6 @@ mod tests {
         assert_eq!(buf, original, "a flat EQ changes nothing at all");
     }
 
-    /// Disabled with a curve set is bit-exact too.
     #[test]
     fn a_disabled_eq_is_bit_exact_passthrough() {
         let params = Arc::new(EqParams::new(false, &[12.0; BANDS], &[], &[]));
@@ -414,7 +375,6 @@ mod tests {
 
     #[test]
     fn a_gain_change_lands() {
-        // Band 5 (1 kHz) sits clear of its neighbours' skirts.
         let band = 5;
         let hz = BAND_HZ[band];
         let frames = RATE as usize / 4;
@@ -432,7 +392,7 @@ mod tests {
             eq.reset(RATE);
             let mut buf = tone.clone();
             eq.process(&mut buf);
-            // Skip the first half while the filter settles.
+
             buf[buf.len() / 2..]
                 .iter()
                 .fold(0.0f32, |peak, s| peak.max(s.abs()))
@@ -441,7 +401,7 @@ mod tests {
         let flat = peak(0.0);
         let boosted = peak(12.0);
         let cut = peak(-12.0);
-        // 12 dB is a factor of 4; the window is wide on purpose.
+
         assert!(
             boosted > flat * 3.0 && boosted < flat * 4.5,
             "boost landed at {boosted} against flat {flat}"
@@ -452,7 +412,6 @@ mod tests {
         );
     }
 
-    /// One pass and two half passes must match, or every buffer boundary clicks.
     #[test]
     fn history_carries_across_a_buffer_boundary() {
         let gains = [6.0, -6.0, 3.0, 0.0, -3.0, 9.0, 0.0, -9.0, 4.0, -4.0];
@@ -473,8 +432,6 @@ mod tests {
         assert_eq!(whole, split, "the split at the buffer boundary is audible");
     }
 
-    /// The engine never resets the chain between album tracks, so a track
-    /// boundary must look like a buffer boundary to the filters.
     #[test]
     fn a_reset_is_what_drops_history_not_a_track_change() {
         let gains = [9.0; BANDS];
@@ -498,7 +455,6 @@ mod tests {
         assert_ne!(carried, broken);
     }
 
-    /// The 16 kHz band at a 32 kHz rate passes through.
     #[test]
     fn bands_past_nyquist_pass_through() {
         let mut gains = [0.0f32; BANDS];
@@ -516,7 +472,6 @@ mod tests {
         assert_ne!(buf, original);
     }
 
-    /// Clamped and NaN-free.
     #[test]
     fn stored_gains_come_back_sane() {
         let params = EqParams::new(true, &[99.0, -99.0, f32::NAN, 3.5], &[], &[]);
@@ -530,7 +485,6 @@ mod tests {
         assert!(params.gains().iter().all(|db| *db == 0.0));
     }
 
-    /// A file with gains only loads onto the ISO octaves at one octave wide.
     #[test]
     fn a_pre_parametric_file_loads_onto_the_iso_octaves() {
         let params = EqParams::new(true, &[3.0; BANDS], &[], &[]);
@@ -549,7 +503,6 @@ mod tests {
         assert_eq!(params.q(2), Q_MAX);
     }
 
-    /// The plot uses the filter's own coefficients.
     #[test]
     fn the_response_matches_the_band_at_its_center() {
         let params = EqParams::new(true, &[], &[], &[]);
@@ -560,7 +513,7 @@ mod tests {
             (at_center - 6.0).abs() < 0.5,
             "a 6 dB band should read about 6 dB at its center, read {at_center}"
         );
-        // Beyond this band's and its neighbours' reach.
+
         let far = params.response_db(60.0, RATE);
         assert!(far < at_center, "the bell has to fall off, read {far}");
     }
@@ -593,7 +546,6 @@ mod tests {
         }
     }
 
-    /// A center move retunes on the next buffer, like a gain move.
     #[test]
     fn moving_a_center_retunes_the_node() {
         let params = Arc::new(EqParams::new(true, &[], &[], &[]));

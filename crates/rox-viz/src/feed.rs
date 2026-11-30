@@ -1,10 +1,4 @@
-//! The seam between playback and the audio views. The app drains the engine's
-//! PCM tap on the UI thread into this; views copy windows back out. Neither
-//! side is real-time, so a short mutex hold is fine; the RT boundary is the
-//! tap ring in rox-playback.
-//!
-//! The newest spectrum is kept per window size, so every view at a size
-//! shares one FFT.
+//! Neither side is real-time, so a short mutex hold is fine; the RT boundary is the tap ring in rox-playback.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -12,15 +6,12 @@ use std::sync::{Arc, Mutex};
 
 use crate::analysis::{Analyzer, MAX_FFT_SIZE, MIN_FFT_SIZE};
 
-/// The largest FFT window with slack, in interleaved samples.
 const KEEP_SAMPLES: usize = MAX_FFT_SIZE * 2 * 2;
 
 pub struct AudioFeed {
     buf: Mutex<VecDeque<f32>>,
     sample_rate: AtomicU32,
-    /// Lets a view tell silence (nothing new) from a repeat of the same window.
     written: AtomicU64,
-    /// The audible queue entry, stamped by the player's pump, or [`NO_TRACK`].
     track: AtomicU64,
     spectra: Mutex<Vec<Spectrum>>,
 }
@@ -69,7 +60,6 @@ impl AudioFeed {
         self.written.load(Ordering::Relaxed)
     }
 
-    /// The audible queue entry, `None` between tracks. Stamped by the pump.
     pub fn set_track(&self, track: Option<u64>) {
         self.track
             .store(track.unwrap_or(NO_TRACK), Ordering::Relaxed);
@@ -80,13 +70,10 @@ impl AudioFeed {
         (track != NO_TRACK).then_some(track)
     }
 
-    /// Newest frames, mono-folded, newest last. Returns how many were copied.
     pub fn latest_mono(&self, out: &mut [f32]) -> usize {
         self.latest_mono_at(out).0
     }
 
-    /// Also returns the `written` count, read under the same lock so it matches
-    /// the window.
     fn latest_mono_at(&self, out: &mut [f32]) -> (usize, u64) {
         let buf = self.buf.lock().unwrap();
         let written = self.written.load(Ordering::Relaxed);
@@ -98,10 +85,6 @@ impl AudioFeed {
         (n, written)
     }
 
-    /// Half-spectrum magnitudes of the newest `size` frames, `None` until that
-    /// many are buffered. Computed once per size per feed advance and shared.
-    /// A size [`Analyzer::new`] would reject answers `None` rather than panicking
-    /// with the lock held.
     pub fn magnitudes(&self, size: usize) -> Option<Arc<[f32]>> {
         if !size.is_power_of_two() || !(MIN_FFT_SIZE..=MAX_FFT_SIZE).contains(&size) {
             return None;
@@ -140,7 +123,6 @@ impl AudioFeed {
         Some(mags)
     }
 
-    /// Newest frames split by channel, for stereo meters. Returns how many.
     pub fn latest_stereo(&self, left: &mut [f32], right: &mut [f32]) -> usize {
         let buf = self.buf.lock().unwrap();
         let n = (buf.len() / 2).min(left.len()).min(right.len());
@@ -152,9 +134,6 @@ impl AudioFeed {
         n
     }
 
-    /// Interleaved samples pushed since `cursor` (a `written()` value), and the
-    /// new cursor. A slow reader gets a gap, never a repeat. For consumers that
-    /// must see every sample once, like the Milkdrop worker.
     pub fn since(&self, cursor: u64, out: &mut Vec<f32>) -> u64 {
         out.clear();
         let buf = self.buf.lock().unwrap();
@@ -218,7 +197,7 @@ mod tests {
     #[test]
     fn latest_stereo_splits_channels_newest_last() {
         let feed = AudioFeed::new();
-        // Three frames, room for two: the two newest, split by channel.
+
         feed.push(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
         let mut left = [0.0f32; 2];
         let mut right = [0.0f32; 2];
@@ -241,7 +220,7 @@ mod tests {
     #[test]
     fn ring_drops_oldest_past_capacity() {
         let feed = AudioFeed::new();
-        // Overrun by one frame: the newest sample survives, the counter counts all.
+
         let total = KEEP_SAMPLES + 2;
         let samples: Vec<f32> = (0..total).map(|i| i as f32).collect();
         feed.push(&samples);
@@ -300,7 +279,7 @@ mod tests {
     #[test]
     fn since_skips_the_gap_when_the_reader_fell_behind() {
         let feed = AudioFeed::new();
-        // A cursor older than the ring gets a gap starting at the oldest retained sample.
+
         let total = KEEP_SAMPLES + 8;
         let samples: Vec<f32> = (0..total).map(|i| i as f32).collect();
         feed.push(&samples);
@@ -365,7 +344,6 @@ mod tests {
         feed.push(&tone(100));
         assert!(feed.magnitudes(512).is_none(), "100 frames isn't a window");
 
-        // Sizes the analyzer would assert on answer None and don't poison the lock.
         feed.push(&tone(4096));
         assert!(feed.magnitudes(1000).is_none(), "not a power of two");
         assert!(feed.magnitudes(256).is_none(), "under the range");

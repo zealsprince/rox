@@ -1,47 +1,25 @@
-//! Shoutcast/Icecast in-band metadata, stripped out before the decoder sees
-//! it. With `icy-metaint: N` a station interleaves N bytes of audio, a length
-//! byte, and that many sixteen-byte units of text; left in, the blocks decode
-//! as garbage frames. A wrapper `Read`, present only when the header was.
-//!
-//! For a live station this runs on the feed thread, between socket and tape.
-//! Titles are only marked there; the decode side publishes each as its cursor
-//! reaches it, so a listener minutes behind sees the song they're hearing.
-//!
-//! The title blocks also mark where songs start and stop in the station's own
-//! encoded bytes, so a second tee hands bytes and boundaries to the capture
-//! service. It only copies; buffering and writing happen on the other end.
-
 use std::io::Read;
 use std::io::Result as IoResult;
 use std::sync::Arc;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// One `StreamTitle=`, split on " - ". `artist` is empty for a single field,
-/// which is common.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IcyTitle {
     pub artist: String,
     pub title: String,
 }
 
-/// Where titles go, bound to a queue entry at the open because the reader sits
-/// far below anything that knows which one. `Sync` because the reader ends up
-/// inside a `MediaSource`.
 pub type TitleSink = Arc<dyn Fn(IcyTitle) + Send + Sync>;
 
-/// For analysis passes and local files.
 pub fn no_titles() -> TitleSink {
     Arc::new(|_| {})
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CaptureEvent {
-    /// Bytes before this belong to the song that ended, bytes after to the next.
     Boundary(IcyTitle),
-    /// Batched: a channel send per read would cost more than the read.
     Bytes(Vec<u8>),
-    /// The body is gone. Whatever was mid-capture can't be saved.
     End,
 }
 
@@ -52,17 +30,12 @@ pub fn no_capture() -> CaptureSink {
     Arc::new(|_| {})
 }
 
-/// A handful of reads' worth, so the sink fires a few times a second.
 const BATCH: usize = 16 * 1024;
 
-/// Written once by the capture service, read once per connection.
 static TEE: RwLock<Option<CaptureSink>> = RwLock::new(None);
 
-/// Separate from [`TEE`] and read per read, so flipping it takes effect at the
-/// next song without rebuilding the channel.
 static ARMED: AtomicBool = AtomicBool::new(false);
 
-/// Nothing reaches it until [`set_capturing`] turns it on.
 pub fn tee_to(sink: CaptureSink) {
     if let Ok(mut tee) = TEE.write() {
         *tee = Some(sink);
@@ -81,18 +54,13 @@ fn installed_tee() -> Option<CaptureSink> {
     TEE.read().ok()?.clone()
 }
 
-/// Strips in-band metadata out of `inner`; titles go to the callback as they change.
 pub struct IcyReader<R: Read> {
     inner: R,
     metaint: usize,
-    /// Zero means the next inner byte is a block length.
     until_meta: usize,
-    /// Stations repeat the title every block; this keeps the keepalive from firing.
     last: String,
     on_title: Box<dyn Fn(IcyTitle) + Send + Sync>,
-    /// Grabbed at construction: a connection has somewhere to copy to or it doesn't.
     capture: Option<CaptureSink>,
-    /// Held until [`BATCH`] or the next boundary.
     batch: Vec<u8>,
 }
 
@@ -105,7 +73,6 @@ impl<R: Read> IcyReader<R> {
         Self::with_capture(inner, metaint, on_title, installed_tee())
     }
 
-    /// With the tee named outright, for tests: `new` reads a process global.
     pub fn with_capture(
         inner: R,
         metaint: usize,
@@ -123,7 +90,6 @@ impl<R: Read> IcyReader<R> {
         }
     }
 
-    /// Also called on every boundary, so a batch never straddles two songs.
     fn flush_batch(&mut self) {
         if self.batch.is_empty() {
             return;
@@ -137,8 +103,6 @@ impl<R: Read> IcyReader<R> {
         capture(CaptureEvent::Bytes(std::mem::take(&mut self.batch)));
     }
 
-    /// Read exactly `buf.len()`, false at end of stream. A block can split across
-    /// any number of inner reads.
     fn fill(&mut self, buf: &mut [u8]) -> IoResult<bool> {
         let mut got = 0;
         while got < buf.len() {
@@ -151,14 +115,12 @@ impl<R: Read> IcyReader<R> {
         Ok(true)
     }
 
-    /// False means the stream ended inside the block.
     fn consume_meta(&mut self) -> IoResult<bool> {
         let mut len = [0u8; 1];
         if !self.fill(&mut len)? {
             return Ok(false);
         }
 
-        // The keepalive between title changes.
         let bytes = len[0] as usize * 16;
         if bytes == 0 {
             self.until_meta = self.metaint;
@@ -170,7 +132,6 @@ impl<R: Read> IcyReader<R> {
             return Ok(false);
         }
 
-        // A block that won't parse never stops playback.
         if let Some(title) = parse_title(&block)
             && title != self.last
         {
@@ -178,7 +139,6 @@ impl<R: Read> IcyReader<R> {
             let split = split_title(&title);
             (self.on_title)(split.clone());
 
-            // The bytes so far are the last song's; they go out before its boundary.
             if self.capture.is_some() && capturing() {
                 self.flush_batch();
                 if let Some(capture) = self.capture.clone() {
@@ -198,12 +158,10 @@ impl<R: Read> Read for IcyReader<R> {
             return Ok(0);
         }
 
-        // Returning zero here would read as end of stream upstream.
         if self.until_meta == 0 && !self.consume_meta()? {
             return Ok(0);
         }
 
-        // Never read past the next boundary; short reads are legal.
         let want = out.len().min(self.until_meta);
         let n = self.inner.read(&mut out[..want])?;
         self.until_meta -= n;
@@ -219,8 +177,6 @@ impl<R: Read> Read for IcyReader<R> {
     }
 }
 
-/// Dropping the reader is how a connection ends, so the song being read was
-/// cut short: the held bytes go nowhere and the tee hears `End`.
 impl<R: Read> Drop for IcyReader<R> {
     fn drop(&mut self) {
         let Some(capture) = self.capture.clone() else {
@@ -231,12 +187,10 @@ impl<R: Read> Drop for IcyReader<R> {
     }
 }
 
-/// `StreamTitle` from one NUL-padded block of `key='value';` pairs.
 fn parse_title(block: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(block);
     let rest = text.split_once("StreamTitle='")?.1;
 
-    // Ends at `';`, not the first quote: "Rock 'n' Roll" is an ordinary title.
     let value = match rest.find("';") {
         Some(end) => &rest[..end],
         None => rest.trim_end_matches('\0').trim_end_matches('\''),
@@ -246,7 +200,6 @@ fn parse_title(block: &[u8]) -> Option<String> {
     (!value.is_empty()).then(|| value.to_string())
 }
 
-/// Artist first by convention; no separator means title only.
 fn split_title(value: &str) -> IcyTitle {
     match value.split_once(" - ") {
         Some((artist, title)) => IcyTitle {
@@ -292,10 +245,8 @@ mod tests {
         }
     }
 
-    /// The arming switch is process-global, so the tee's tests take turns.
     static ARM: Mutex<()> = Mutex::new(());
 
-    /// Every capture event over `data`, tee armed; `End` always comes last.
     fn tee(data: Vec<u8>, metaint: usize) -> Vec<CaptureEvent> {
         let _held = ARM.lock().unwrap_or_else(|e| e.into_inner());
         set_capturing(true);
@@ -363,7 +314,7 @@ mod tests {
         let mut stream = vec![0u8; 16];
         stream.extend_from_slice(&meta("StreamTitle='Aphex Twin - Xtal';"));
         stream.extend_from_slice(&[0u8; 16]);
-        // The repeat is a keepalive, not a new song.
+
         stream.extend_from_slice(&meta("StreamTitle='Aphex Twin - Xtal';"));
         stream.extend_from_slice(&[0u8; 16]);
         stream.extend_from_slice(&meta("StreamTitle='Autechre - Rae';"));
@@ -459,8 +410,6 @@ mod tests {
         assert_eq!(
             tee(stream, 8),
             vec![
-                // Bytes before the first block have no boundary in front of them: the tail
-                // of whatever was on at connect.
                 CaptureEvent::Bytes(vec![1u8; 8]),
                 CaptureEvent::Boundary(IcyTitle {
                     artist: "Aphex Twin".into(),
@@ -471,7 +420,6 @@ mod tests {
                     artist: "Autechre".into(),
                     title: "Rae".into(),
                 }),
-                // The last song never ended, so there's nothing to save.
                 CaptureEvent::End,
             ]
         );
@@ -523,7 +471,6 @@ mod tests {
             }
         }
 
-        // Only the drop is heard.
         assert_eq!(*seen.lock().unwrap(), vec![CaptureEvent::End]);
     }
 }

@@ -1,12 +1,3 @@
-//! The seam panels compile against: the shared state they render over, the
-//! frame config, the chrome helpers, the settings window behind the gear,
-//! and the surfaces more than one panel draws (track rows, group heads, the
-//! query, the signal routes editor, toasts).
-//!
-//! Nothing in here knows a concrete panel type or calls up into the binary
-//! directly. Windows defined in the app go through [`openers`], a table of
-//! function pointers the binary installs at startup.
-
 pub mod actions;
 pub mod bookmark_ui;
 pub mod buttons;

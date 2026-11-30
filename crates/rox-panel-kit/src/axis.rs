@@ -1,6 +1,3 @@
-//! Frequency labels for the surfaces that draw a Hz scale: a slider readout
-//! with its unit, and a compact axis step without one.
-
 pub fn fmt_hz(hz: f32) -> String {
     if hz >= 1000.0 {
         rox_i18n::format::format_khz(f64::from(hz) / 1000.0, 1)

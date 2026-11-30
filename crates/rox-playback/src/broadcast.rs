@@ -1,12 +1,5 @@
-//! The icecast broadcast sink (ADR 22): rox connects out as a source client
-//! and pushes the processed stream as MP3. rox owns no HTTP surface; icecast
-//! owns the mount and the listeners.
-//!
-//! Fed on the decode thread after the chain (ADR 19), so the broadcast is what
-//! the speakers get before volume. The feed never blocks: chunks cross a
-//! bounded channel, and when the sink can't keep up they're dropped.
-//!
-//! Not done: silence while paused. A paused deck starves the stream.
+//! Fed on the decode thread after the chain. The feed never blocks: chunks cross a bounded
+//! channel and are dropped when the sink can't keep up.
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::TcpStream;
@@ -17,55 +10,39 @@ use std::time::Duration;
 
 use base64::Engine as _;
 
-/// The playback-side copy of the settings shape. `None` in [`configure`] turns it off.
 #[derive(Clone, PartialEq)]
 pub struct Config {
-    /// Host and port, no scheme: the source protocol is a plain socket.
     pub host: String,
     pub port: u16,
-    /// Leading slash optional.
     pub mount: String,
     pub user: String,
     pub password: String,
     pub name: String,
-    /// kbps, folded onto the nearest step LAME takes.
     pub bitrate: u32,
 }
 
-/// Chunks queued before the feed drops them: well over the decoder's ring of
-/// lead, bounded memory against a dead server.
 const FEED_BUFFER: usize = 64;
 
 const RETRY: Duration = Duration::from_secs(5);
 
-/// A stalled server fails the write instead of parking the sink.
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Off is one relaxed load per chunk.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
-/// What the last [`configure`] asked for. Apart from [`ACTIVE`], which stays
-/// off when the config has no host.
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
-/// RwLock: the decode thread read-locks per chunk; only [`configure`] writes.
 static FEED: RwLock<Option<SyncSender<Chunk>>> = RwLock::new(None);
 
-/// Lets a reconfigure end the thread mid-retry.
 static STOP: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
 
-/// "artist - title" plus a dirty flag, so a burst of track changes folds to one update.
 static SONG: Mutex<Option<String>> = Mutex::new(None);
 static SONG_DIRTY: AtomicBool = AtomicBool::new(false);
 
-/// Carries its rate because a device rebuild changes it.
 struct Chunk {
     rate: u32,
     samples: Vec<f32>,
 }
 
-/// From the decode thread. Never blocks: a full channel drops the chunk.
-/// Playback never waits on the stream.
 pub fn feed(samples: &[f32], rate: u32) {
     if !ACTIVE.load(Ordering::Relaxed) || samples.is_empty() {
         return;
@@ -80,14 +57,11 @@ pub fn feed(samples: &[f32], rate: u32) {
     }
 }
 
-/// Pushed from the sink thread once connected, or announced on the next connect.
 pub fn set_song(song: String) {
     *SONG.lock().unwrap() = Some(song);
     SONG_DIRTY.store(true, Ordering::Release);
 }
 
-/// Start broadcasting, or stop with `None`. A reconfigure tears the old sink
-/// down first, which releases the mount.
 pub fn configure(config: Option<Config>) {
     ENABLED.store(config.is_some(), Ordering::Relaxed);
     ACTIVE.store(false, Ordering::Relaxed);
@@ -114,23 +88,20 @@ pub fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }
 
-/// Connect, encode, push; on failure drop the connection and backlog and retry
-/// after a pause, until stopped.
 fn sink(config: Config, rx: Receiver<Chunk>, stop: Arc<AtomicBool>) {
     let mount = normalized_mount(&config.mount);
     loop {
         if stop.load(Ordering::Relaxed) {
             return;
         }
-        // Encoder per connection at the first chunk's rate, so a device rate change
-        // reconnects instead of mixing rates.
+
         match serve_connection(&config, &mount, &rx, &stop) {
             Served::Stopped => return,
             Served::Failed(err) => {
                 log::warn!("broadcast: {err}; retrying in {}s", RETRY.as_secs());
             }
         }
-        // Drop the stale backlog so the stream resumes at now.
+
         while rx.try_recv().is_ok() {}
         let waited = std::time::Instant::now();
         while waited.elapsed() < RETRY {
@@ -153,7 +124,6 @@ fn serve_connection(
     rx: &Receiver<Chunk>,
     stop: &Arc<AtomicBool>,
 ) -> Served {
-    // Don't open a connection before there's audio to send.
     let first = loop {
         if stop.load(Ordering::Relaxed) {
             return Served::Stopped;
@@ -190,7 +160,6 @@ fn serve_connection(
             && let Some(song) = SONG.lock().unwrap().clone()
             && let Err(err) = push_metadata(config, mount, &song)
         {
-            // Metadata failures never cost the stream.
             log::debug!("broadcast: metadata update failed: {err}");
         }
         let Some(current) = chunk.take() else {
@@ -226,7 +195,6 @@ fn normalized_mount(mount: &str) -> String {
     }
 }
 
-/// PUT at the mount with Basic auth and ice headers; anything but a 200 is an error.
 fn connect(config: &Config, mount: &str) -> Result<TcpStream, String> {
     let addr = (config.host.as_str(), config.port);
     let stream = TcpStream::connect(addr).map_err(|e| format!("{}: {e}", config.host))?;
@@ -260,7 +228,6 @@ fn connect(config: &Config, mount: &str) -> Result<TcpStream, String> {
         .write_all(request.as_bytes())
         .map_err(|e| format!("handshake: {e}"))?;
 
-    // A 100 first when the Expect was honored, then the 200.
     let mut reader = BufReader::new(stream.try_clone().map_err(|e| format!("handshake: {e}"))?);
     for _ in 0..2 {
         let status = read_response(&mut reader)?;
@@ -294,7 +261,6 @@ fn read_response(reader: &mut BufReader<TcpStream>) -> Result<String, String> {
     }
 }
 
-/// The admin updinfo call, under the same source credentials.
 fn push_metadata(config: &Config, mount: &str, song: &str) -> Result<(), String> {
     let addr = (config.host.as_str(), config.port);
     let mut stream = TcpStream::connect(addr).map_err(|e| e.to_string())?;
@@ -316,13 +282,12 @@ fn push_metadata(config: &Config, mount: &str, song: &str) -> Result<(), String>
     stream
         .write_all(request.as_bytes())
         .map_err(|e| e.to_string())?;
-    // Drain so the server sees a clean close.
+
     let mut sink = Vec::new();
     let _ = stream.read_to_end(&mut sink);
     Ok(())
 }
 
-/// Keeps an ampersand in a title from splitting the value.
 fn percent_encode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
@@ -340,7 +305,6 @@ struct Encoder {
     encoder: mp3lame_encoder::Encoder,
     rate: u32,
     bitrate: u32,
-    /// Reused across chunks so the steady state doesn't allocate.
     pcm: Vec<i16>,
     out: Vec<u8>,
 }
@@ -364,7 +328,6 @@ impl Encoder {
         })
     }
 
-    /// The returned slice lives until the next call.
     fn encode(&mut self, samples: &[f32]) -> Result<&[u8], String> {
         self.pcm.clear();
         self.pcm.extend(
@@ -386,7 +349,6 @@ impl Encoder {
     }
 }
 
-/// With the resolved kbps for the log line. 0 means the 192 default.
 fn nearest_bitrate(kbps: u32) -> (mp3lame_encoder::Bitrate, u32) {
     use mp3lame_encoder::Bitrate;
     let steps: [(Bitrate, u32); 8] = [
@@ -414,7 +376,6 @@ mod tests {
     fn feed_never_blocks_however_dead_the_sink() {
         configure(Some(Config {
             host: "127.0.0.1".into(),
-            // Nothing listens here, so the sink retries forever while the feed overflows.
             port: 1,
             mount: "/test".into(),
             user: "source".into(),
@@ -423,7 +384,7 @@ mod tests {
             bitrate: 192,
         }));
         let chunk = vec![0.0f32; 4096];
-        // If a full buffer blocked the feed, this would hang.
+
         for _ in 0..FEED_BUFFER * 4 {
             feed(&chunk, 48_000);
         }

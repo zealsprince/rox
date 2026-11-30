@@ -1,10 +1,3 @@
-//! The one slot a plugin stream opener sits in, beside
-//! [`sources_registry`](crate::sources_registry). The plugin host installs
-//! into it, and each queue the player starts takes a clone along to the
-//! engine, so `rox-playback` never calls up into the host (ADR 29, ADR 30).
-//!
-//! Empty, a plugin entry refuses to open with "no plugin opener".
-
 use std::sync::LazyLock;
 use std::sync::RwLock;
 
@@ -12,8 +5,6 @@ use rox_playback::plugin::Opener;
 
 static SLOT: LazyLock<RwLock<Option<Opener>>> = LazyLock::new(|| RwLock::new(None));
 
-/// Replaces whatever was installed. Queues already playing keep the opener
-/// they started with.
 pub fn install(opener: Opener) {
     if let Ok(mut slot) = SLOT.write() {
         *slot = Some(opener);
@@ -26,7 +17,6 @@ pub fn clear() {
     }
 }
 
-/// A clone, so no caller ever runs the opener under the lock.
 pub fn current() -> Option<Opener> {
     SLOT.read().ok().and_then(|slot| slot.clone())
 }

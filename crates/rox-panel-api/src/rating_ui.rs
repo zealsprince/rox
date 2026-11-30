@@ -1,7 +1,3 @@
-//! The rating control shared by every surface that sets ratings: five stars,
-//! or a 0-10 readout over twenty half-point steps when the rating style says
-//! numeric. Clicking the value already set clears it.
-
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use gpui::{App, Div, MouseButton, SharedString, Window, div, prelude::*, px, svg};
@@ -12,8 +8,6 @@ use rox_core::settings::{RatingStyle, rating_dots, rating_style};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 
-/// The hovered control and star, app-wide since only one control is under
-/// the mouse. Statics because the control is a per-frame free function.
 static HOVER_KEY: AtomicU64 = AtomicU64::new(0);
 static HOVER_STAR: AtomicU8 = AtomicU8::new(0);
 
@@ -34,7 +28,6 @@ fn set_hover(key: u64, star: u8, window: &mut Window) {
     window.refresh();
 }
 
-/// Leaves the preview alone when another control's hover already took the key.
 fn clear_hover(key: u64, window: &mut Window) {
     if HOVER_KEY.load(Ordering::Relaxed) != key {
         return;
@@ -51,8 +44,7 @@ pub fn fmt(value: u8) -> SharedString {
     }
 }
 
-/// `key` names this control for the hover preview and must be stable and
-/// unique to what it rates (the track id, an input's entity id).
+/// `key` must be stable and unique to what it rates (the track id, an input's entity id).
 pub fn control(
     key: u64,
     current: u8,
@@ -63,7 +55,6 @@ pub fn control(
     };
     match rating_style() {
         RatingStyle::Stars => {
-            // Round to the nearest whole star.
             let shown = (current + 10) / 20;
             let dots = rating_dots();
             let hovered = hover_star(key);
@@ -121,7 +112,7 @@ pub fn control(
                         .child(face),
                 );
             }
-            // Wrap so callers still get a plain Div, not a Stateful one.
+
             div().flex().items_center().child(stars)
         }
         RatingStyle::Numeric => {

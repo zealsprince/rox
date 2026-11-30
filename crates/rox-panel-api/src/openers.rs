@@ -1,11 +1,4 @@
-//! The way up into the app's windows. The tag editor, the stats page and
-//! the other windows panels open live in the binary, a crate above this
-//! one, so the binary installs a table of function pointers at startup and
-//! everything here calls through it.
-//!
-//! Entries only use types this crate or one below it owns. A call before
-//! install logs and does nothing; that only happens in a unit test with no
-//! windows, so it must never panic.
+//! A call before install logs and does nothing, as in a windowless unit test. Never panic.
 
 use std::sync::{Arc, OnceLock};
 
@@ -25,11 +18,8 @@ use crate::panel::AppState;
 use crate::panel::shader::edit::ShaderEditTarget;
 use crate::preset_browser::PresetHost;
 
-/// What the apply calls with the rebuilt panel once it's in the slot.
 pub type Rebuilt = Box<dyn FnOnce(Arc<dyn PanelView>, &mut App)>;
 
-/// What a rebuild applies: the state to build the panel from, and the
-/// preset the picker names the result after, if it still matches one.
 #[derive(Clone, Debug)]
 pub struct PresetApply {
     pub state: PanelPreset,
@@ -37,7 +27,6 @@ pub struct PresetApply {
 }
 
 impl PresetApply {
-    /// A picked preset: the panel takes it and is named after it.
     pub fn pick(preset: PanelPreset) -> Self {
         Self {
             named: Some(preset.clone()),
@@ -45,7 +34,6 @@ impl PresetApply {
         }
     }
 
-    /// Back to a dumped state, named as it was then.
     pub fn reset(state: PanelPreset, named: Option<PanelPreset>) -> Self {
         Self { state, named }
     }
@@ -53,25 +41,17 @@ impl PresetApply {
 
 pub struct Openers {
     pub tags_editor: fn(AppState, Vec<i64>, &mut App),
-    /// The metadata compare for one file.
     pub tags_matcher: fn(Entity<Library>, Entity<NowPlayingArt>, TrackKey, &mut App),
     pub cover_editor: fn(AppState, Vec<i64>, &mut App),
     pub rename_dialog: fn(AppState, Vec<i64>, &mut App),
     pub convert_dialog: fn(AppState, Vec<i64>, &mut App),
-    /// Ask before moving these tracks' files to the OS trash, and do it on a
-    /// yes. The ask goes up in the front workspace window.
     pub trash_tracks: fn(AppState, Vec<i64>, &mut App),
-    /// Ask about a delete in the front workspace window, and run it on a yes.
     pub confirm: fn(Confirm, &mut App),
-    /// Whether ffmpeg is installed. Menus hide "Convert..." without it.
     pub convert_available: fn() -> bool,
     pub playlist_create: fn(AppState, Vec<i64>, &mut App),
     pub playlist_rename: fn(AppState, i64, String, &mut App),
-    /// The position is taken at the press, not at the save, so typing a name
-    /// doesn't drift the mark down the track.
     pub bookmark_new: fn(AppState, TrackKey, f64, &mut App),
     pub bookmark_edit: fn(AppState, i64, &mut App),
-    /// None for a new smart playlist, Some to edit that playlist's query.
     pub smart_playlist: fn(AppState, Option<i64>, &mut App),
     pub eq_window: fn(&mut App),
     pub stats_window: fn(AppState, &mut App),
@@ -80,60 +60,33 @@ pub struct Openers {
     pub signals_window: fn(&mut App),
     pub shader_editor: fn(AppState, ShaderEditTarget, &mut App),
     pub milkdrop_picker: fn(Box<dyn PresetHost>, &mut App),
-    /// The failed-with-a-reason placeholder a panel shows, with a button into the console.
     pub console_notice: fn(SharedString) -> Div,
-    /// Register a lyrics panel for the reload broadcast. The handle is type-erased.
     pub lyrics_watch: fn(AnyWeakEntity, &mut App),
     pub lyrics_edit: fn(AppState, LyricsTarget, &mut App),
     pub lyrics_matcher: fn(AppState, LyricsTarget, &mut App),
-    /// Tell every watching lyrics panel a subject's sheet changed.
     pub lyrics_saved: fn(&Subject, &mut App),
-    /// Hand every watching lyrics panel the editor's unsaved draft, or None to
-    /// take it back, so offset nudges show in the panel while the editor's open.
     pub lyrics_preview: fn(&Subject, Option<&str>, &mut App),
     pub add_panel_submenu:
         fn(PopupMenu, Option<WeakEntity<TabPanel>>, &mut Window, &mut App) -> PopupMenu,
-    /// Every preset this panel kind can take, in picker order: built-in, global,
-    /// this workspace, then other saved workspaces. Other-workspace entries
-    /// arrive already detached from their bundle's pool.
     pub preset_sources: fn(&str) -> Vec<PresetEntry>,
-    /// Rebuild `panel` from the apply's state in its own tab slot, then hand
-    /// the new panel to `Rebuilt` so the settings window that asked can
-    /// follow it. A panel in a composite's slot rebuilds in that slot. One
-    /// held by neither (popped out) logs and does nothing.
     pub apply_panel_preset: fn(Arc<dyn PanelView>, PresetApply, AppState, Rebuilt, &mut App),
-    /// The "Group Settings" row that reaches a hosted panel's composite.
     pub host_settings_item: fn(PopupMenu, EntityId, &App) -> PopupMenu,
-    /// Whether a composite holds this panel, so its settings window offers
-    /// presets even though no tab group lists it.
     pub hosted_by_composite: fn(EntityId, &App) -> bool,
-    /// Confirm and close a pinned panel. No-ops in a popout window, which has no
-    /// workspace to float the dialog over.
     pub confirm_close_locked: fn(Arc<dyn PanelView>, WeakEntity<TabPanel>, &mut Window, &mut App),
-    /// A job began that the Tasks window lists, like a plugin action's, so
-    /// the windows keep repainting its progress.
     pub task_started: fn(&mut App),
-    /// Open a plugin's node in an External Sources panel on that source,
-    /// adding one when none is open: Go to from a menu outside the panel.
     pub go_to_source: fn(AppState, String, Target, &mut Window, &mut App),
-    /// Dock Back when no tab group shows: the panel becomes the front
-    /// workspace's first, placed as the Panels menu would place its kind.
     pub dock_back_home: fn(Arc<dyn PanelView>, &mut App),
 }
 
 static OPENERS: OnceLock<Openers> = OnceLock::new();
 
-/// A delete a panel asks about first. The ask goes up in the front
-/// workspace, as Move to Trash does, and `run` deletes on the yes.
 pub struct Confirm {
     pub title: SharedString,
-    /// What goes and what stays, in one sentence.
     pub body: SharedString,
     pub yes: SharedString,
     pub run: Box<dyn FnOnce(&mut App)>,
 }
 
-/// Called once from `main`, before any window opens.
 pub fn install(openers: Openers) {
     let _ = OPENERS.set(openers);
 }
@@ -148,7 +101,6 @@ fn openers(what: &str) -> Option<&'static Openers> {
     }
 }
 
-/// Without a workspace to ask in, nothing is deleted.
 pub fn confirm(ask: Confirm, cx: &mut App) {
     if let Some(openers) = openers("a delete confirm") {
         (openers.confirm)(ask, cx);
@@ -196,7 +148,6 @@ pub fn convert_dialog(state: AppState, ids: Vec<i64>, cx: &mut App) {
     }
 }
 
-/// False before the app installs its table, which keeps unit-test menus quiet.
 pub fn convert_available() -> bool {
     match OPENERS.get() {
         Some(openers) => (openers.convert_available)(),
@@ -332,7 +283,6 @@ pub fn host_settings_item(menu: PopupMenu, child: EntityId, cx: &App) -> PopupMe
     }
 }
 
-/// False before the app installs its table.
 pub fn hosted_by_composite(child: EntityId, cx: &App) -> bool {
     match openers("the composite host check") {
         Some(openers) => (openers.hosted_by_composite)(child, cx),
@@ -375,7 +325,6 @@ pub fn dock_back_home(panel: Arc<dyn PanelView>, cx: &mut App) {
     }
 }
 
-/// Empty before the app installs its table.
 pub fn preset_sources(kind: &str) -> Vec<PresetEntry> {
     match openers("the preset sources") {
         Some(openers) => (openers.preset_sources)(kind),

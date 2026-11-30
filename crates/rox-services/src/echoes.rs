@@ -1,18 +1,8 @@
-//! Scrobbles that come back from Last.fm as plays rox recorded itself. Rox
-//! sends the second it filed the listen at as the scrobble's timestamp, so
-//! an echo sits on exactly that second and names the same song. For a radio
-//! listen that's the song the station had on, which is what the listen's
-//! snapshot holds.
-//!
-//! The song check matters: different songs share a second often enough
-//! across two imported accounts that the time alone would eat real plays.
-
 use rox_library::listens::{ORIGIN_LOCAL, ORIGIN_SCROBBLE};
 use rox_library::rusqlite::{self, Connection, params};
 
 use crate::names;
 
-/// Whether rox already holds this scrobble as a listen of its own.
 pub fn is_echo(
     conn: &Connection,
     artist: &str,
@@ -32,8 +22,6 @@ pub fn is_echo(
     Ok(false)
 }
 
-/// Deletes the imported listens that echo one of rox's own, then the
-/// Unknown rows left with none. Answers the listens deleted.
 pub fn prune(conn: &mut Connection) -> rusqlite::Result<usize> {
     let tx = conn.transaction()?;
 
@@ -97,8 +85,6 @@ mod tests {
         let mut conn = Connection::open_in_memory().unwrap();
         store::init_schema(&conn).unwrap();
 
-        // Rox's own play of a streaming plugin's track, and the scrobbling
-        // service handing it back with its own casing, unmatched.
         listen(&conn, 7, 100, "KATSEYE", "Hootie Frutti", ORIGIN_LOCAL);
         let echo = rox_library::unknown::row(&conn, "KATSEYE", "HOOTIE FRUTTI", "").unwrap();
         listen(
@@ -110,7 +96,6 @@ mod tests {
             ORIGIN_SCROBBLE,
         );
 
-        // Another account's scrobble of a different song on the same second.
         listen(&conn, 8, 200, "Muse", "Mercy", ORIGIN_LOCAL);
         let other = rox_library::unknown::row(&conn, "Incubus", "Absolution Calling", "").unwrap();
         listen(

@@ -1,9 +1,3 @@
-//! The table a remote track's request is authorized through. A library row
-//! stores a bare URL; the live source finishes it per request (a salted
-//! Subsonic token, a bearer that expires), because credentials never belong
-//! in a database file. The binary fills this at startup, like
-//! `rox-panel-api`'s `openers`, so the lower layer never calls up.
-//!
 //! Headers and signed URLs are credentials: never log them or write them to
 //! disk, here or anywhere downstream.
 
@@ -13,8 +7,6 @@ use std::sync::OnceLock;
 
 use rox_library::locator::Remote;
 
-/// Sets headers, finishes the URL, or both. Called on whatever thread is
-/// resolving a queue, possibly several at once, so it has to be cheap.
 pub type AuthorizeFn = Box<dyn Fn(&mut Remote) + Send + Sync>;
 
 fn table() -> &'static Mutex<HashMap<String, AuthorizeFn>> {
@@ -29,14 +21,12 @@ pub fn install(source: &str, f: AuthorizeFn) {
     }
 }
 
-/// A locator resolved after this goes out bare and the server refuses it.
 pub fn forget(source: &str) {
     if let Ok(mut table) = table().lock() {
         table.remove(source);
     }
 }
 
-/// A no-op for a source nothing registered.
 pub fn authorize(source: &str, remote: &mut Remote) {
     // A row pruned under a queued track has no URL. Leave it empty so the
     // open fails on that rather than on a signed request to nowhere.
@@ -44,7 +34,6 @@ pub fn authorize(source: &str, remote: &mut Remote) {
         return;
     }
 
-    // A poisoned lock means a source's builder panicked; send it bare.
     if let Ok(table) = table().lock()
         && let Some(f) = table.get(source)
     {

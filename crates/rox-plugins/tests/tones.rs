@@ -1,7 +1,3 @@
-//! The tones example (`examples/plugins/tones`) against the real host, so the
-//! plugin rox publishes for authors to copy keeps working. Skipped with a
-//! note when no interpreter resolves, like the echo fixture's tests.
-
 use std::path::{Path, PathBuf};
 
 use rox_plugins::{Host, HostConfig, Kind, Options, Stream, hash, loader, manifest, wire};
@@ -230,7 +226,6 @@ fn export_runs_as_a_job_and_reveals_its_folder() {
     let declared = &manifest.capabilities.source.unwrap().actions[0];
     assert!(declared.offered_on("track") && declared.offered_on("node"));
 
-    // A collection's id stands for every tone in it.
     let started = call(
         &host,
         "source.action",
@@ -264,8 +259,6 @@ fn export_runs_as_a_job_and_reveals_its_folder() {
     std::fs::remove_dir_all(folder.parent().unwrap()).ok();
 }
 
-/// Probes and decodes the bytes, answering the sample rate and the frames
-/// actually decoded.
 fn decode(bytes: Vec<u8>) -> (u32, u64) {
     let source = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
     let mut hint = Hint::new();

@@ -1,17 +1,3 @@
-//! Last.fm scrobbling. The scrobbler rides the player's pump, accumulates
-//! how much of the track has actually sounded (seeks don't count), and
-//! emits two separate signals: [`Crossed`] at the user's threshold, which
-//! every scrobble destination sends on, and [`Listened`] at the fixed listen
-//! rule history records. The threshold never moves the listen rule.
-//!
-//! Sessions are filed under the api key that minted them (ADR 26), since
-//! each release channel signs with its own key. A refusal (error 9) drops
-//! the session on screen rather than failing quietly in the log.
-//!
-//! The favourites mirror pushes hearts as loves through a retrying queue,
-//! diffing the library's favourite set. It never reads Last.fm's loved list
-//! back.
-
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -29,36 +15,23 @@ use crate::radio::{Radio, TitleChanged, live_tags};
 
 pub use rox_net::lastfm::{ApiError, AuthPhase, call, has_builtin_keys, keys};
 
-/// Last.fm rejects scrobbles this short. A file's listen has no floor, since
-/// a short track is still a play, but a stream's turnover keeps it for idents.
 const MIN_TRACK_SECS: f64 = 30.0;
 
-/// A track counts once half of it has sounded. Not the user's threshold.
 const LISTEN_FRACTION: f64 = 0.5;
 
-/// Four minutes counts even when that's less than half a long track.
 const LISTEN_CAP_SECS: f64 = 240.0;
 
-/// The fixed listen rule crossed: the one "real listen" signal history
-/// records, whatever the threshold or accounts.
 pub struct Listened {
-    /// Path and subsong: a path alone can't name one track of a cue rip.
     pub key: TrackKey,
-    /// Carried in the event: the recorder only has a path to look up with,
-    /// which is wrong for a cue rip.
     pub track_id: Option<i64>,
     pub title: String,
     pub artist: String,
     pub album: String,
     pub genre: String,
     pub started: u64,
-    /// None for a stream that never reported a duration.
     pub duration_secs: Option<f64>,
 }
 
-/// The user's threshold crossed: the one signal every scrobble destination
-/// sends on. Fires whether or not any account is connected, but never while
-/// the shared switch is off.
 pub struct Crossed {
     pub key: TrackKey,
     pub title: String,
@@ -68,8 +41,6 @@ pub struct Crossed {
     pub duration_secs: Option<f64>,
 }
 
-/// A new track under watch, before any threshold or account gate. Only
-/// tracks the library holds tags for are announced.
 pub struct Started {
     pub key: TrackKey,
     pub title: String,
@@ -93,7 +64,6 @@ fn started_event(
     })
 }
 
-/// Filed by both the threshold crossing and a station's turnover.
 fn listened_event(watch: &Watch) -> Listened {
     Listened {
         key: watch.key.clone(),
@@ -118,19 +88,12 @@ fn crossed_event(watch: &Watch) -> Crossed {
     }
 }
 
-/// About an hour of radio. The live buffer can be set longer, and a song
-/// stepped back to past the oldest remembered one files again.
 const FILED_SONGS: usize = 16;
 
-/// Only a stream's watch closes here: a file crosses the ordinary rules on
-/// its own clock, and closing it here too would file it twice.
 fn closes_on_turnover(watch: &Watch) -> bool {
     watch.duration.is_none() && watch.played >= MIN_TRACK_SECS
 }
 
-/// Stepping back through the buffer re-crosses title marks, and each
-/// crossing is a turnover. Without this the songs around the rewind get a
-/// second listen apiece. Remembered by title, not timed against the buffer.
 fn already_filed(filed: &VecDeque<(TrackKey, IcyTitle)>, key: &TrackKey, title: &IcyTitle) -> bool {
     filed
         .iter()
@@ -149,9 +112,6 @@ fn remember_filed(filed: &mut VecDeque<(TrackKey, IcyTitle)>, song: (TrackKey, I
     filed.push_back(song);
 }
 
-/// ADR 30: a plugin row scrobbles only when its manifest declares it and its
-/// record leaves it on. One with no record, or not loaded, never does. Only a
-/// plugin row pays for the settings read.
 fn may_scrobble(key: &TrackKey) -> bool {
     if key.origin() != Origin::Plugin {
         return true;
@@ -178,8 +138,6 @@ fn unix_now() -> u64 {
         .unwrap_or(0)
 }
 
-/// One entry per retry. A push that runs out is dropped, with its reason
-/// kept on the settings page.
 const LOVE_BACKOFF: [Duration; 3] = [
     Duration::from_secs(5),
     Duration::from_secs(30),
@@ -189,26 +147,17 @@ const LOVE_BACKOFF: [Duration; 3] = [
 struct Watch {
     key: TrackKey,
     id: Option<i64>,
-    /// Last.fm needs an artist and a title, so untagged tracks watch silently.
     meta: Option<TrackMeta>,
     duration: Option<f64>,
-    /// Zero until playback is observed, so a restored paused track doesn't
-    /// backdate its scrobble.
     started: u64,
-    /// Position deltas at playback speed; seeks don't count.
     played: f64,
     last_pos: f64,
     now_playing_sent: bool,
-    /// Off keeps the row away from every destination. The listen rule still
-    /// runs, so history hears it.
     may_scrobble: bool,
-    /// Set on the listen-rule crossing whether or not scrobbling is armed.
     listened: bool,
     crossed: bool,
     scrobbled: bool,
-    /// Kept so closing the watch can say which song was filed.
     live_title: Option<IcyTitle>,
-    /// Stamped once, so the marker stays put instead of trailing later seeks.
     scrobble_at: Option<f32>,
 }
 
@@ -217,8 +166,6 @@ impl Watch {
         self.meta.as_ref().map(pick).cloned().unwrap_or_default()
     }
 
-    /// The current position plus the listening still owed. None once a seek
-    /// puts the threshold out of reach.
     fn marker(&self, threshold: f32) -> Option<f32> {
         if let Some(at) = self.scrobble_at {
             return Some(at);
@@ -233,32 +180,24 @@ impl Watch {
 }
 
 struct Love {
-    /// Where the heart ended up, not how many times it was clicked.
     on: bool,
     tries: usize,
 }
 
-/// Keyed per track, so a heart flipped twice while offline reaches Last.fm
-/// once.
 #[derive(Default)]
 struct LoveQueue(BTreeMap<(String, String), Love>);
 
 impl LoveQueue {
-    /// Replaces whatever was waiting for that track, tries and all.
     fn push(&mut self, key: (String, String), on: bool) {
         self.0.insert(key, Love { on, tries: 0 });
     }
 
-    /// Taken out, not borrowed, so a heart flipped mid-flight queues behind
-    /// it cleanly.
     fn take(&mut self) -> Option<((String, String), Love)> {
         let key = self.0.keys().next().cloned()?;
         let love = self.0.remove(&key)?;
         Some((key, love))
     }
 
-    /// Never over a newer heart, or it would send the state the user just
-    /// left.
     fn retry(&mut self, key: (String, String), love: Love) {
         self.0.entry(key).or_insert(love);
     }
@@ -284,8 +223,6 @@ struct LoveSend {
     params: BTreeMap<String, String>,
 }
 
-/// Holds the live config and shared threshold, so the panels' markers never
-/// read the settings file per frame.
 pub struct Scrobbler {
     library: Entity<Library>,
     config: Lastfm,
@@ -293,16 +230,11 @@ pub struct Scrobbler {
     threshold: f32,
     phase: AuthPhase,
     watch: Option<Watch>,
-    /// Station songs already filed, newest last. See [`already_filed`].
     filed: VecDeque<(TrackKey, IcyTitle)>,
-    /// None until there's a set worth trusting: a snapshot before the library
-    /// loaded would read as every favourite just taken back.
     favourites: Option<HashSet<i64>>,
     loves: LoveQueue,
     sending: bool,
     love_error: Option<SharedString>,
-    /// Shared with the app: two live-title services over one player would
-    /// each announce every song.
     radio: Entity<Radio>,
     _player_changed: Subscription,
     _library_changed: Subscription,
@@ -324,18 +256,16 @@ impl Scrobbler {
             crate::player::observe_clock(player, cx, |this: &mut Self, player, cx| {
                 this.tick(&player, cx);
             });
-        // Every path that moves a heart ends in a playlist change, so diffing
-        // the set catches all of them.
+
         let _library_changed = cx.subscribe(
             library,
             |this: &mut Self, _, event: &LibraryEvent, cx| match event {
                 LibraryEvent::PlaylistsChanged => this.mirror_favourites(cx),
-                // A rescan can rewrite the ids, so reseed without sending.
                 LibraryEvent::Updated => this.seed_favourites(cx),
                 _ => {}
             },
         );
-        // A stream's only end-of-song signal.
+
         let _radio_changed = cx.subscribe(radio, |this: &mut Self, _, event: &TitleChanged, cx| {
             this.on_turnover(&event.key, &event.title, cx);
         });
@@ -388,9 +318,6 @@ impl Scrobbler {
         self.love_error.clone()
     }
 
-    /// None once the play has seeked past any chance of crossing, or for a
-    /// row that never scrobbles. Whether a line shows at all is
-    /// `AppState::scrobble_marker`'s call.
     pub fn marker(&self) -> Option<f32> {
         match &self.watch {
             Some(watch) if !watch.may_scrobble => None,
@@ -399,7 +326,6 @@ impl Scrobbler {
         }
     }
 
-    /// The settings override when one was entered, the build's own otherwise.
     fn api_key(&self) -> &str {
         if self.config.api_key.is_empty() {
             keys::API_KEY
@@ -416,7 +342,6 @@ impl Scrobbler {
         }
     }
 
-    /// Sessions are filed by the api key that minted them.
     fn session(&self) -> Option<&LastfmSession> {
         self.config.session(self.api_key())
     }
@@ -441,8 +366,6 @@ impl Scrobbler {
         self.scrobbling && self.connected()
     }
 
-    /// Its own switch: turning scrobbling off for an evening doesn't stop
-    /// the hearts.
     fn loves_armed(&self) -> bool {
         self.config.love_favourites && self.connected()
     }
@@ -458,7 +381,6 @@ impl Scrobbler {
         });
     }
 
-    /// A settings write reserializes every shard; per scrub tick that stutters.
     fn persist_soon(&self, cx: &mut Context<Self>) {
         static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let mine = GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
@@ -492,8 +414,6 @@ impl Scrobbler {
         cx.notify();
     }
 
-    /// Arming snapshots the set, so it mirrors from now on rather than firing
-    /// a library's worth of hearts.
     pub fn set_love_favourites(&mut self, on: bool, cx: &mut Context<Self>) {
         self.config.love_favourites = on;
         self.persist();
@@ -509,7 +429,7 @@ impl Scrobbler {
 
     pub fn set_threshold(&mut self, threshold: f32, cx: &mut Context<Self>) {
         self.threshold = clamp_threshold(threshold);
-        // Settled: a slider scrub fires this per mouse move.
+
         self.persist_soon(cx);
         cx.notify();
     }
@@ -596,8 +516,7 @@ impl Scrobbler {
                         this.config.connect(&api_key, session_key, username);
                         this.phase = AuthPhase::Idle;
                         this.persist();
-                        // Start the mirror's line here, not pushing the
-                        // favourites already on the shelf.
+
                         this.seed_favourites(cx);
                     }
                     Err(e) => this.phase = AuthPhase::Failed(format!("confirming: {e}")),
@@ -609,12 +528,10 @@ impl Scrobbler {
         .detach();
     }
 
-    /// Only this build's session goes; Last.fm keeps its side until revoked.
     pub fn disconnect(&mut self, cx: &mut Context<Self>) {
         self.drop_session(AuthPhase::Idle, cx);
     }
 
-    /// Revoked on the site, or minted under another install's key.
     fn session_rejected(&mut self, cx: &mut Context<Self>) {
         log::warn!("lastfm: the session was rejected, reconnecting is the fix");
         self.drop_session(AuthPhase::Rejected, cx);
@@ -624,7 +541,7 @@ impl Scrobbler {
         let api_key = self.api_key().to_string();
         self.config.clear_session(&api_key);
         self.phase = phase;
-        // Queued hearts would otherwise flush at whatever account connects next.
+
         self.favourites = None;
         self.loves.clear();
         self.love_error = None;
@@ -632,7 +549,6 @@ impl Scrobbler {
         cx.notify();
     }
 
-    /// A successful call proves who minted the unattributed session.
     fn call_landed(&mut self, cx: &mut Context<Self>) {
         let api_key = self.api_key().to_string();
         if self.config.attribute(&api_key) {
@@ -641,9 +557,6 @@ impl Scrobbler {
         }
     }
 
-    /// Hearts the import just wrote came from Last.fm, so they join the
-    /// snapshot unsent. Called in the same update as the write, ahead of the
-    /// library event.
     pub fn absorb_favourites(&mut self, cx: &mut Context<Self>) {
         self.seed_favourites(cx);
     }
@@ -664,7 +577,6 @@ impl Scrobbler {
         }
         let now = self.library.read(cx).favourite_ids();
         let Some(before) = self.favourites.replace(now.clone()) else {
-            // First look since arming: the starting line, not a backlog.
             return;
         };
         let loved: Vec<i64> = now.difference(&before).copied().collect();
@@ -672,7 +584,7 @@ impl Scrobbler {
         if loved.is_empty() && unloved.is_empty() {
             return;
         }
-        // Names, not ids: library ids mean nothing to Last.fm.
+
         let (loved, unloved) = {
             let library = self.library.read(cx);
             (library.names_for(&loved), library.names_for(&unloved))
@@ -726,7 +638,7 @@ impl Scrobbler {
             }
             Err(error) => error,
         };
-        // A refused session fails every call, so stop rather than back off.
+
         if error.session_rejected() {
             self.session_rejected(cx);
             return None;
@@ -755,7 +667,6 @@ impl Scrobbler {
         }
     }
 
-    /// One drain at a time, or two walkers race over the queue.
     fn drain_loves(&mut self, cx: &mut Context<Self>) {
         if self.sending || self.loves.is_empty() {
             return;
@@ -813,7 +724,6 @@ impl Scrobbler {
             if counts_as_listening(playing, delta) {
                 watch.played += delta;
             } else if watch.listened && back_to_the_top(delta, now.position_secs, watch.duration) {
-                // Back to the top after a counted listen is a fresh play.
                 self.begin_watch(
                     now.key.clone(),
                     now.duration_secs,
@@ -826,8 +736,8 @@ impl Scrobbler {
             watch.last_pos = now.position_secs;
         }
 
-        // Stamp the start when audio first moves: a restored track starts
-        // paused, and Last.fm reads this as when it started playing.
+        // Stamp the start when audio first moves: a restored track starts paused, and
+        // Last.fm reads this as when it started playing.
         if let Some(watch) = self.watch.as_mut()
             && watch.started == 0
             && playing
@@ -848,15 +758,14 @@ impl Scrobbler {
                 let event = listened_event(watch);
                 cx.emit(event);
             }
-            // Pin the marker at the crossing, armed or not.
+
             if scrobbles && watch.scrobble_at.is_none() {
                 watch.scrobble_at = watch
                     .duration
                     .filter(|d| *d > 0.0)
                     .map(|d| (watch.last_pos / d).clamp(0.0, 1.0) as f32);
             }
-            // The shared switch is the one gate every destination shares,
-            // kept here so none of them has to ask.
+
             if scrobbles && !watch.crossed {
                 watch.crossed = true;
                 if scrobbling {
@@ -874,7 +783,7 @@ impl Scrobbler {
         let Some(watch) = self.watch.as_mut() else {
             return;
         };
-        // Waits for audio to move, so a restored paused track announces nothing.
+
         if !watch.now_playing_sent && playing {
             watch.now_playing_sent = true;
             self.submit("track.updateNowPlaying", cx);
@@ -896,7 +805,6 @@ impl Scrobbler {
             .is_some_and(|d| watch.played >= (d * LISTEN_FRACTION).min(LISTEN_CAP_SECS))
     }
 
-    /// Deliberately its own line, not the fixed listen rule.
     fn qualifies_scrobble(&self, watch: &Watch) -> bool {
         watch
             .duration
@@ -904,8 +812,6 @@ impl Scrobbler {
             .is_some_and(|d| watch.played >= d * self.threshold as f64)
     }
 
-    /// The listened clock starts empty wherever the position is. `live` is a
-    /// station's in-band title on a turnover; the row stays the station's.
     fn begin_watch(
         &mut self,
         key: TrackKey,
@@ -928,9 +834,6 @@ impl Scrobbler {
         };
         let may_scrobble = may_scrobble(&key);
 
-        // Emitted here so a loop back to the top announces like a track
-        // change. Before any account gate; only the shared switch stands
-        // ahead of it.
         if self.scrobbling
             && may_scrobble
             && let Some(event) = started_event(&key, meta.as_ref(), duration)
@@ -947,8 +850,6 @@ impl Scrobbler {
             last_pos: position,
             now_playing_sent: false,
             may_scrobble,
-            // A song already filed once is armed as filed, so a rewind
-            // doesn't file it twice.
             listened: refiled,
             crossed: refiled,
             scrobbled: refiled,
@@ -957,8 +858,6 @@ impl Scrobbler {
         });
     }
 
-    /// Guarded on the key, so a turnover published a tick after a skip away
-    /// doesn't land on whatever plays now.
     fn on_turnover(&mut self, key: &TrackKey, title: &IcyTitle, cx: &mut Context<Self>) {
         let Some(watch) = self.watch.as_ref() else {
             return;
@@ -972,8 +871,6 @@ impl Scrobbler {
         self.begin_watch(key.clone(), None, position, Some(title), cx);
     }
 
-    /// A stream's watch never crosses the threshold rules, which divide by a
-    /// duration it doesn't have, so the turnover files it.
     fn close_stream_watch(&mut self, cx: &mut Context<Self>) {
         let scrobbling = self.scrobbling;
         let armed = self.armed();
@@ -1020,8 +917,6 @@ impl Scrobbler {
         }
     }
 
-    /// Nothing retries, but a rejected session is surfaced: otherwise the
-    /// connection reads as fine while every scrobble fails in the log.
     fn submit(&self, method: &'static str, cx: &mut Context<Self>) {
         let Some(watch) = &self.watch else {
             return;
@@ -1066,15 +961,10 @@ impl Scrobbler {
     }
 }
 
-/// Anything bigger than a tick is a seek, and anything while paused doesn't
-/// count however small: otherwise the step keys could walk a track to its
-/// scrobble line without anyone listening.
 fn counts_as_listening(playing: bool, delta: f64) -> bool {
     playing && delta > 0.0 && delta <= 1.0
 }
 
-/// A jump back into the opening five seconds. The window shrinks to half a
-/// short track, or a repeat-one loop under five seconds would never refile.
 fn back_to_the_top(delta: f64, position: f64, duration: Option<f64>) -> bool {
     let top = duration
         .filter(|d| *d > 0.0)
@@ -1186,19 +1076,16 @@ mod tests {
 
     #[test]
     fn a_seek_forward_pushes_the_crossing_out() {
-        // 50s sounded, then a jump to 120s: 50s still owed, crossing at 170s.
         assert_eq!(watch(200.0, 50.0, 120.0).marker(0.5), Some(0.85));
     }
 
     #[test]
     fn a_seek_back_pulls_the_crossing_in() {
-        // 80s sounded, rewound to 30s: 20s owed, the line falls at 50s.
         assert_eq!(watch(200.0, 80.0, 30.0).marker(0.5), Some(0.25));
     }
 
     #[test]
     fn seeked_past_reach_the_marker_disappears() {
-        // 10s sounded, jumped to 150s: 90s owed with 50s left in the track.
         assert_eq!(watch(200.0, 10.0, 150.0).marker(0.5), None);
     }
 

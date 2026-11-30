@@ -1,19 +1,3 @@
-//! Signals on canvas items (ADR 33): the canvas's route targets and what a
-//! route's factor does to an item this frame. A target is
-//! `<item id>.<property>`. Opacity and scale take a share of the item's own
-//! setting, the way every route knob does. Position and rotation take a
-//! share of the item's sway, so a sway of zero leaves that axis still.
-//! Every route on a target counts: sway shares add and setting shares
-//! multiply.
-//!
-//! Nothing here touches the saved items. The offsets live in one [`Live`]
-//! per routed item, built fresh each frame and handed to the projection.
-//! While playback isn't running a canvas's [`Idle`] setting decides what
-//! they are: none at all (Rest), or the last ones drawn (Hold). A time
-//! route follows the canvas's own clock instead and ignores playback, so a
-//! canvas with one keeps drawing while it shows, paced by
-//! [`crate::canvas::pace`]. Reduce Motion holds time routes at rest.
-
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -22,16 +6,10 @@ use rox_canvas::{CanvasItem, CanvasState, Idle, Live};
 use rox_panel_api::signal_ui::{self, RouteTargets};
 use rox_viz::signal::{Route, SignalHub};
 
-/// The properties a route can drive on every item, in display order.
 pub(crate) const PROPERTIES: [&str; 8] = ["opacity", "scale", "x", "y", "z", "rx", "ry", "rz"];
 
-/// How long routed items take to ease to their own settings when playback
-/// stops, and back when it starts. Close to how long a band signal at the
-/// default smoothing takes to fall most of the way once the feed goes quiet.
 const REST_EASE: Duration = Duration::from_millis(600);
 
-/// What a new position or rotation route starts its axis at when the sway
-/// there is zero, so a fresh binding visibly does something.
 const NEW_SWAY_UNITS: f32 = 40.;
 const NEW_SWAY_DEGREES: f32 = 15.;
 
@@ -77,14 +55,12 @@ impl Property {
     }
 }
 
-/// The item id and property a target names. Ids may hold dots, so the
-/// property is whatever follows the last one.
+/// Ids may hold dots, so the property is whatever follows the last one.
 fn split(target: &str) -> Option<(&str, Property)> {
     let (id, property) = target.rsplit_once('.')?;
     Some((id, Property::parse(property)?))
 }
 
-/// This frame's offsets, by item id. Items no route reaches have no entry.
 pub(crate) struct Lives<'a> {
     canvas: &'a CanvasState,
     pub live: HashMap<String, Live>,
@@ -126,10 +102,6 @@ impl RouteTargets for Lives<'_> {
         targets
     }
 
-    /// Every route on a field counts. A sway's shares add, so a time route
-    /// and a music route on one axis move it by both. Opacity and scale
-    /// shares multiply, the way a case's opacity composes with a route's,
-    /// and hold at zero, since a share below it has no meaning there.
     fn apply(&mut self, id: &str, value: f32) {
         let Some((item_id, property)) = split(id) else {
             return;
@@ -149,9 +121,6 @@ impl RouteTargets for Lives<'_> {
 }
 
 impl Lives<'_> {
-    /// Past full an item can't get more opaque, so its opacity share stops
-    /// where the product reaches one. Run once every route has applied, so
-    /// the order the routes are listed in doesn't change the picture.
     pub(crate) fn finish(&mut self) {
         for (id, live) in self.live.iter_mut() {
             if let Some(item) = self.canvas.find(id)
@@ -163,29 +132,21 @@ impl Lives<'_> {
     }
 }
 
-/// Whether a target's span is a share of its item's sway: a position or
-/// rotation axis. Its span is signed, so a sway can swing both ways round
-/// home.
 pub(crate) fn sways(target: &str) -> bool {
     split(target).is_some_and(|(_, property)| {
         matches!(property, Property::Position(_) | Property::Rotation(_))
     })
 }
 
-/// Whether any route is switched on, which is what keeps a canvas listening.
 pub(crate) fn running(routes: &[Route]) -> bool {
     routes.iter().any(|route| route.enabled)
 }
 
-/// Whether playback counts as running for a canvas's routes. Paused,
-/// stopped and nothing loaded all read as not playing. A played-out queue
-/// can still read as playing, so the end of the queue is checked too.
+/// A played-out queue can still read as playing, so the queue's end is checked too.
 pub(crate) fn playback_running(playing: bool, ended: bool) -> bool {
     playing && !ended
 }
 
-/// Every routed item's offsets from these route outputs, eased `weight` of
-/// the way from its own settings.
 fn lives_from(
     canvas: &CanvasState,
     factors: &[(String, f32)],
@@ -209,7 +170,6 @@ fn lives_from(
     lives.live
 }
 
-/// `from` carried `weight` of the way to `to`.
 fn blend(from: &Live, to: &Live, weight: f32) -> Live {
     let mix = |a: f32, b: f32| a + (b - a) * weight;
 
@@ -221,8 +181,6 @@ fn blend(from: &Live, to: &Live, weight: f32) -> Live {
     }
 }
 
-/// Every pair of offsets eased `weight` of the way from `from` to `to`. An
-/// item missing from either side sits at its own settings there.
 fn blend_all(
     from: &HashMap<String, Live>,
     to: HashMap<String, Live>,
@@ -239,8 +197,7 @@ fn blend_all(
     out
 }
 
-/// What each route puts out this frame, by target. Reading them advances
-/// the hub.
+/// Reading them advances the hub.
 fn factors(routes: &[Route], hub: &SignalHub) -> Vec<(String, f32)> {
     struct Collect(Vec<(String, f32)>);
 
@@ -259,34 +216,21 @@ fn factors(routes: &[Route], hub: &SignalHub) -> Vec<(String, f32)> {
     out.0
 }
 
-/// A canvas's routes against playback across frames: the ease between
-/// routed and at rest, and what Hold keeps.
 #[derive(Default)]
 pub(crate) struct Motion {
-    /// Playback as the last frame saw it, none before the first.
     running: Option<bool>,
-    /// When playback last started or stopped, and how much of the routes
-    /// showed at that moment.
     edge: Option<(Instant, f32)>,
-    /// The offsets last drawn while playing. Empty until something plays,
-    /// so a held canvas starts at rest.
     held: HashMap<String, Live>,
-    /// When the canvas first posed: the zero of the clock time routes read.
     born: Option<Instant>,
 }
 
-/// One frame's offsets, and whether the canvas needs another frame.
 pub(crate) struct Pose {
     pub lives: HashMap<String, Live>,
-    /// A music route moves or eases: the next frame, as soon as it can.
     pub more: bool,
-    /// A time route moves: a frame once the motion has gone far enough to
-    /// show.
     pub drifts: bool,
 }
 
 impl Motion {
-    /// How much of the routes shows at `now`: 0 at rest, 1 playing.
     fn weight(&self, now: Instant) -> f32 {
         let target = if self.running == Some(true) { 1. } else { 0. };
         let Some((at, from)) = self.edge else {
@@ -302,7 +246,6 @@ impl Motion {
         from + (target - from) * eased
     }
 
-    /// Starts an ease from wherever the last one stood when playback flips.
     fn note(&mut self, running: bool, now: Instant) {
         match self.running {
             Some(was) if was != running => {
@@ -315,15 +258,10 @@ impl Motion {
         }
     }
 
-    /// Whether a player tick has anything to show: playback runs, or it
-    /// flipped since the last frame.
     pub(crate) fn wants(&self, running: bool) -> bool {
         running || self.running != Some(running)
     }
 
-    /// Every routed item's offsets this frame. `live` gives the route
-    /// outputs and whether the signals are still moving, and is only called
-    /// when the frame needs them, since reading the hub advances it.
     pub(crate) fn pose(
         &mut self,
         canvas: &CanvasState,
@@ -333,7 +271,6 @@ impl Motion {
     ) -> Pose {
         self.note(running, now);
 
-        // Hold stops at once: the next start eases out of the held pose.
         if !running && canvas.idle == Idle::Hold {
             self.edge = None;
             return Pose {
@@ -371,8 +308,6 @@ impl Motion {
     }
 }
 
-/// [`Motion::pose`] against the hub, with the time routes laid over it.
-/// `still` holds them at rest, for Reduce Motion.
 pub(crate) fn pose(
     motion: &mut Motion,
     canvas: &CanvasState,
@@ -383,7 +318,6 @@ pub(crate) fn pose(
 ) -> Pose {
     let now = Instant::now();
 
-    // A canvas with only time routes never reads the hub.
     let music = routes
         .iter()
         .any(|route| route.enabled && route.time.is_none());
@@ -405,24 +339,18 @@ pub(crate) fn pose(
 }
 
 thread_local! {
-    /// `debug.canvas_clock`: every canvas's clock held at these seconds, so
-    /// two builds can be compared on the same frame.
     static CLOCK_HELD: Cell<Option<f64>> = const { Cell::new(None) };
 }
 
-/// Holds every canvas's clock at `seconds`, or lets it run again.
 pub(crate) fn hold_clock(seconds: Option<f64>) {
     CLOCK_HELD.set(seconds);
 }
 
-/// The seconds every canvas's clock is held at, if `debug.canvas_clock`
-/// holds them.
 pub(crate) fn held_clock() -> Option<f64> {
     CLOCK_HELD.get()
 }
 
 impl Motion {
-    /// Seconds on this canvas's own clock, which starts at its first pose.
     fn clock(&mut self, now: Instant) -> f64 {
         let born = *self.born.get_or_insert(now);
         if let Some(held) = CLOCK_HELD.get() {
@@ -432,11 +360,6 @@ impl Motion {
     }
 }
 
-/// `pose` with every time route applied at `seconds`, at full weight
-/// whatever playback does. On a field a music route also drives, the time
-/// route composes with the music's eased offsets as any two routes do. One
-/// switched on keeps the frames coming. No `seconds` holds them at rest and
-/// asks for no frames.
 fn over_time(canvas: &CanvasState, routes: &[Route], seconds: Option<f64>, pose: Pose) -> Pose {
     if !signal_ui::timed(routes) {
         return pose;
@@ -457,12 +380,6 @@ fn over_time(canvas: &CanvasState, routes: &[Route], seconds: Option<f64>, pose:
     }
 }
 
-/// Every time route held still. Each wave sits where its cycle starts, at
-/// its own phase, so the picture is the one the canvas opens on, staggered
-/// as its author set the phases. An opacity takes the brighter of that and
-/// its wave's middle, so nothing a fade carries is held invisible: Aero's
-/// bubbles pair a rising saw with a triangle fade, and a bubble whose phase
-/// sits near the start of its cycle would otherwise rest unseen.
 fn at_rest(routes: &[Route], lives: &mut Lives) {
     for route in routes {
         let Some(wave) = route.time.filter(|_| route.enabled) else {
@@ -481,13 +398,10 @@ fn fades(target: &str) -> bool {
     split(target).is_some_and(|(_, property)| property == Property::Opacity)
 }
 
-/// The offsets for one item, none when no route reaches it.
 pub(crate) fn live_for(lives: &HashMap<String, Live>, item: &CanvasItem) -> Live {
     lives.get(&item.id).copied().unwrap_or_default()
 }
 
-/// Drops the routes whose item is gone. Every edit runs this, so deleting an
-/// item takes its routes and its children's in the same undo step.
 pub(crate) fn prune(routes: &mut Vec<Route>, canvas: &CanvasState) {
     routes.retain(|route| match route.target.rsplit_once('.') {
         Some((id, _)) => canvas.find(id).is_some(),
@@ -495,8 +409,6 @@ pub(crate) fn prune(routes: &mut Vec<Route>, canvas: &CanvasState) {
     });
 }
 
-/// Gives each position or rotation route new since `before` a sway on its
-/// axis, where that axis has none.
 pub(crate) fn sway_new(before: &[Route], after: &[Route], canvas: &mut CanvasState) {
     for route in after {
         if before.iter().any(|old| old.target == route.target) {
@@ -521,12 +433,10 @@ pub(crate) fn sway_new(before: &[Route], after: &[Route], canvas: &mut CanvasSta
     }
 }
 
-/// Whether two route lists say the same thing.
 pub(crate) fn same(a: &[Route], b: &[Route]) -> bool {
     a == b
 }
 
-/// One undo step's worth of a canvas: the items and the routes aimed at them.
 #[derive(Clone)]
 pub(crate) struct Snapshot {
     pub canvas: CanvasState,
@@ -582,7 +492,6 @@ mod tests {
         lives.finish();
         assert_eq!(lives.live["logo"].opacity, 0.5);
 
-        // Overshoot stops where the item is fully opaque.
         let mut lives = Lives::new(&canvas);
         lives.apply("logo.opacity", 3.);
         lives.finish();
@@ -657,7 +566,6 @@ mod tests {
         assert_eq!(live.rotation[2], 60.);
         assert_eq!(live.opacity, 1., "the product is capped, not each share");
 
-        // Listed the other way round, the picture is the same.
         let mut lives = Lives::new(&canvas);
         lives.apply("logo.opacity", 0.25);
         lives.apply("logo.opacity", 4.);
@@ -708,7 +616,6 @@ mod tests {
         assert_eq!(targets.len(), 5 * PROPERTIES.len());
         assert_eq!(targets[1].0, "a.scale");
 
-        // A dotted id still resolves to its item.
         let mut lives = Lives::new(&canvas);
         lives.apply("b.1.opacity", 0.5);
         assert_eq!(lives.live["b.1"].opacity, 0.5);
@@ -730,7 +637,6 @@ mod tests {
         };
         let mut history = History::default();
 
-        // The way the panel's one edit path runs a delete.
         let before = now.clone();
         edit::remove(&mut now.canvas, "group").expect("present");
         prune(&mut now.routes, &now.canvas);
@@ -771,8 +677,6 @@ mod tests {
         assert_eq!(canvas.find("b").expect("present").sway.position[0], 5.);
     }
 
-    /// A logo with an opacity route at the default Quiet, silent, and a
-    /// position route halfway up its sway.
     fn routed(idle: Idle) -> (CanvasState, Vec<(String, f32)>) {
         let canvas = CanvasState {
             idle,
@@ -801,7 +705,6 @@ mod tests {
         assert_eq!(playing.lives["logo"].opacity, 0.);
         assert_eq!(playing.lives["logo"].position[0], 20.);
 
-        // Partway: on its way back to its own settings, and asking for more.
         let paused = start + Duration::from_millis(10);
         motion.pose(&canvas, false, paused, || (factors.clone(), false));
         let easing = motion.pose(&canvas, false, paused + REST_EASE / 2, || {
@@ -966,7 +869,6 @@ mod tests {
         let half = over_time(&canvas, &routes, Some(1.), still());
         assert_eq!(half.lives["logo"].position[1], 20.);
 
-        // A curve bends a time route as it does a music one.
         routes[0].curve = Curve::EaseIn;
         let bent = over_time(&canvas, &routes, Some(1.), still());
         assert_eq!(bent.lives["logo"].position[1], 10.);
@@ -988,7 +890,6 @@ mod tests {
             drifts: false,
         };
 
-        // A saw a quarter in, 10 of the 40 unit sway, on top of the music's 8.
         let both = over_time(&canvas, &routes, Some(0.5), music());
         assert_eq!(both.lives["logo"].position[1], 18.);
         assert_eq!(both.lives["logo"].opacity, 0.5, "the time route leaves it");
@@ -997,13 +898,10 @@ mod tests {
             "music asks every frame, time paces"
         );
 
-        // Held still, the time route rests at its phase and the music's
-        // offset is still there under it.
         let rested = over_time(&canvas, &routes, None, music());
         assert_eq!(rested.lives["logo"].position[1], 8.);
         assert!(rested.more && !rested.drifts);
 
-        // A fade multiplies the music's share.
         let fade = Route {
             from: 0.5,
             time: Some(Wave {
@@ -1027,8 +925,6 @@ mod tests {
             phase: 0.,
         });
 
-        // A sine over a 40 unit sway: -40 at the start, home a quarter in,
-        // 40 halfway, home again three quarters in.
         let at = |seconds: f64| over_time(&canvas, &routes, Some(seconds), still()).lives["logo"];
         let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
         assert!(near(at(0.).position[1], -40.));
@@ -1055,7 +951,6 @@ mod tests {
             }
         }
 
-        // Switched off, it asks for nothing, so the canvas rests again.
         let (canvas, routes) = drifting(false);
         let posed = pose(&mut Motion::default(), &canvas, &routes, false, false, &hub);
         assert!(!posed.more && !posed.drifts);
@@ -1075,7 +970,7 @@ mod tests {
         for _ in 0..2 {
             let posed = pose(&mut motion, &canvas, &routes, false, true, &hub);
             assert!(!posed.more && !posed.drifts);
-            // A saw a quarter in, of a 40 unit sway, wherever the clock is.
+
             assert_eq!(posed.lives["logo"].position[1], 10.);
         }
     }
@@ -1092,16 +987,13 @@ mod tests {
             ..route("bubble.opacity")
         };
 
-        // At the start of its cycle a triangle reads 0, which would hide it.
         let rested = over_time(&canvas, &[fade(0.)], None, still());
         assert_eq!(rested.lives["bubble"].opacity, 0.5);
         assert!(!rested.drifts);
 
-        // Brighter than the middle already, it keeps its own reading.
         let lit = over_time(&canvas, &[fade(0.4)], None, still());
         assert!((lit.lives["bubble"].opacity - 0.8).abs() < 1e-6);
 
-        // A position is never pulled to the middle: it rests at its phase.
         let (canvas, routes) = drifting(true);
         let rested = over_time(&canvas, &routes, None, still());
         assert_eq!(rested.lives["logo"].position[1], 0.);

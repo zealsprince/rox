@@ -1,25 +1,17 @@
-//! The MP4 box walk rox does for itself, where lofty leaves nothing to read:
-//! a fragmented file's length, and the structure questions the tag writer
-//! asks ([`stream_spans`], [`has_absolute_fragment_offsets`]).
-//!
-//! A fragmented MP4 (anything assembled from DASH segments) leaves the
-//! `moov` sample tables empty and states its length in `mehd` or `sidx`.
-//! lofty reads neither and reports 0ms; symphonia (through 0.6) reads `sidx`
-//! but falls back to the zero `mdhd` without one. This reads `mehd` directly.
+//! lofty reports 0ms for a fragmented MP4, and symphonia (through 0.6) falls back to the zero mdhd
+//! without a sidx, so this reads mehd itself.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::ops::{ControlFlow, Range};
 use std::path::Path;
 
-/// None where the file isn't a fragmented MP4 or never says how long its
-/// fragments run.
 pub fn fragment_duration_secs(path: &Path) -> Option<f64> {
     let mut file = File::open(path).ok()?;
     let end = file.seek(SeekFrom::End(0)).ok()?;
 
     let moov = find(&mut file, 0..end, b"moov")?;
-    // `mehd` counts in movie ticks; only `mvhd` says how many go in a second.
+
     let mvhd = find(&mut file, moov.clone(), b"mvhd")?;
     let timescale = mvhd_timescale(&mut file, mvhd)?;
     let mvex = find(&mut file, moov, b"mvex")?;
@@ -29,9 +21,6 @@ pub fn fragment_duration_secs(path: &Path) -> Option<f64> {
     (duration > 0 && timescale > 0).then(|| duration as f64 / f64::from(timescale))
 }
 
-/// Every top-level `mdat` and `moof` payload, in file order. Hashing only
-/// the first `mdat` would rubber-stamp most of a fragmented file. The
-/// `moof`s are included because a write may shift one but never patch it.
 pub(crate) fn stream_spans(path: &Path) -> Option<Vec<Range<u64>>> {
     let mut file = File::open(path).ok()?;
     let end = file.seek(SeekFrom::End(0)).ok()?;
@@ -47,10 +36,6 @@ pub(crate) fn stream_spans(path: &Path) -> Option<Vec<Range<u64>>> {
     audio.then_some(spans)
 }
 
-/// Whether any fragment locates its samples by absolute file position (a
-/// `tfhd` base-data-offset flag, or a `sidx`), which a resized `moov` would
-/// leave stale. The tag writer refuses such files. A walk that stops partway
-/// says no; the writer's own checks refuse those.
 pub(crate) fn has_absolute_fragment_offsets(path: &Path) -> bool {
     let Ok(mut file) = File::open(path) else {
         return false;
@@ -58,8 +43,7 @@ pub(crate) fn has_absolute_fragment_offsets(path: &Path) -> bool {
     let Ok(end) = file.seek(SeekFrom::End(0)) else {
         return false;
     };
-    // Collect first, inspect after: a seek inside the visit would lose the
-    // walk's place.
+
     let mut sidx = false;
     let mut moofs = Vec::new();
     let _ = walk(&mut file, 0..end, |kind, body| {
@@ -79,7 +63,6 @@ pub(crate) fn has_absolute_fragment_offsets(path: &Path) -> bool {
         .any(|moof| moof_has_base_offset(&mut file, moof))
 }
 
-/// The base-data-offset flag is the low bit of the flag bytes.
 fn moof_has_base_offset(file: &mut File, moof: Range<u64>) -> bool {
     let mut trafs = Vec::new();
     let _ = walk(file, moof, |kind, body| {
@@ -114,9 +97,6 @@ fn find(file: &mut File, within: Range<u64>, want: &[u8; 4]) -> Option<Range<u64
     found
 }
 
-/// Hand every box directly inside `within` to `visit` as (type, payload).
-/// None for a box that doesn't fit its parent. A `visit` that breaks returns
-/// Some, so an early answer never fails on bytes further down.
 fn walk(
     file: &mut File,
     within: Range<u64>,
@@ -135,14 +115,13 @@ fn walk(
                 file.read_exact(&mut large).ok()?;
                 (u64::from_be_bytes(large), at + 16)
             }
-            // A 0 size runs to the parent's end.
+
             0 => (within.end - at, at + 8),
             size => (u64::from(size), at + 8),
         };
 
-        // Box sizes come from the file and aren't trusted. One that doesn't
-        // cover its header or overruns its parent ends the walk, so junk
-        // bytes can't loop it or read past the parent.
+        // Box sizes come from the file and aren't trusted: one that doesn't cover its header or
+        // overruns its parent ends the walk.
         let box_end = at.checked_add(size)?;
         if body > box_end || box_end > within.end {
             return None;
@@ -156,7 +135,6 @@ fn walk(
     Some(())
 }
 
-/// Version 1 widens the times either side of it, which moves it.
 fn mvhd_timescale(file: &mut File, at: Range<u64>) -> Option<u32> {
     let buf = head(file, at, 24)?;
     let off = match *buf.first()? {
@@ -224,7 +202,6 @@ mod tests {
         atom(b"mehd", &payload)
     }
 
-    /// Flag 1 is a base data offset, followed by eight bytes of position.
     fn moof(tfhd_flags: u32) -> Vec<u8> {
         let mut tfhd = tfhd_flags.to_be_bytes().to_vec();
         tfhd.extend_from_slice(&1u32.to_be_bytes());

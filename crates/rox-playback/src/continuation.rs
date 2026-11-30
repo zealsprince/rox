@@ -1,13 +1,3 @@
-//! Queue continuation (ADR 17): what plays when the queue runs dry.
-//!
-//! A provider is a selection strategy: it returns an ordered batch of library
-//! ids, and the player appends it through the ordinary queue commands (ADR
-//! 16). Nothing here opens a file or knows the engine exists.
-//!
-//! One provider at a time. An empty batch ends playback and never means "ask
-//! another one"; unlike the online providers (ADR 14), tastes don't fall back
-//! to each other. Blocking store queries, run on the background executor.
-
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -18,34 +8,25 @@ use rox_library::{embeddings, listens, song, store};
 
 use crate::engine::{reservoir, shuffle_head, shuffle_slice};
 
-/// Big enough to ask once an album, small enough to stay a readable stretch
-/// of the queue.
 pub const BATCH: usize = 20;
 
-/// ADR 17's floor: one track of slack for the query, one for the gapless
-/// boundary already opened.
+/// One track of slack for the query, one for the gapless boundary already opened.
 pub const FLOOR: usize = 2;
 
-/// Draws come from this many times the count, shuffled, so two sessions off
-/// one seed differ while the ranking still decides what's in the running.
 const BAND: usize = 4;
 
-/// Which strategy fills the queue when it runs dry. Read leniently below.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     Off,
-    /// The view play started in, then the rest of the library. The default (ADR 17).
+
     #[default]
     Continue,
-    /// Never-played first, recent listens last (ADR 11).
     Weighted,
 }
 
-/// Unknown words read as the default: a settings shard that won't parse is
-/// reset whole, taking the volume and saved queue with it. "radio" lands here
-/// too; radio is what Similar shuffle does (see [`provider`]). By hand because
-/// `serde(other)` only covers tagged enums.
+/// Unknown words read as the default: a settings shard that won't parse is reset whole,
+/// taking the volume and saved queue with it. By hand because `serde(other)` only covers tagged enums.
 impl<'de> Deserialize<'de> for Mode {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Mode, D::Error> {
         let raw = serde_json::Value::deserialize(deserializer)?;
@@ -69,36 +50,23 @@ impl Mode {
     pub const ALL: [Mode; 3] = [Mode::Off, Mode::Continue, Mode::Weighted];
 }
 
-/// Where the playing context came from. Set when playback starts.
 #[derive(Clone, Default)]
 pub enum Scope {
-    /// No list: a file open, a drop, a restored queue, the random button.
     #[default]
     Library,
-    /// A browse view's ids in order. The library panel windows big views, so this
-    /// is how continuation finds the rows below the window.
     View(Arc<Vec<i64>>),
-    /// A context that brought its own provider, like a source's radio. It
-    /// takes the draw over the mode and the order, and Off still ends it.
     Provided(Arc<dyn Provider + Sync>),
 }
 
 pub struct Seed {
-    /// None when the file isn't in the library.
     pub track: Option<i64>,
     pub scope: Scope,
-    /// Every track this session has held, oldest first, queued by hand
-    /// included: queue metal over a country context and the pool should follow
-    /// the metal.
     pub recent: Vec<i64>,
     pub count: usize,
-    /// The model an acoustic draw scores against, fixed when the batch was asked
-    /// for so it matches the model the queue was ordered by.
     pub model: String,
 }
 
 impl Seed {
-    /// Nothing in here comes back while the pool holds anything else.
     fn seen(&self) -> HashSet<i64> {
         self.recent.iter().copied().collect()
     }
@@ -107,7 +75,6 @@ impl Seed {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pick {
     pub id: i64,
-    /// None lets the player fill it from the library at insert time.
     pub group: Option<u64>,
 }
 
@@ -117,21 +84,14 @@ impl Pick {
     }
 }
 
-/// One implementation active at a time, per [`Mode`].
 pub trait Provider: Send {
-    /// Blocking; called on the background executor.
     fn next(&self, conn: &Connection, seed: &Seed) -> Vec<Pick>;
 
-    /// What a context's own provider saves with the queue, so a restart can
-    /// pick it back up. Opaque here: whoever built it reads it back. None for
-    /// one that can't.
     fn saved(&self) -> Option<String> {
         None
     }
 }
 
-/// How the queue is ordered when a refill is asked for. Checked again on
-/// landing: a batch drawn for one order is wrong for another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
     Browse,
@@ -140,12 +100,6 @@ pub enum Order {
     Albums,
 }
 
-/// The strategy for a mode, None while off. Built at the point of use so a
-/// mode switched mid-query can't leave a live provider behind.
-///
-/// `order` takes the draw over the mode: Similar shuffle refills with radio,
-/// Random shuffle under Continue refills with a shuffle of the rest, and
-/// album shuffle with whole albums. Weighted is already a shuffle and stays.
 pub fn provider(mode: Mode, order: Order) -> Option<Box<dyn Provider>> {
     match (mode, order) {
         (Mode::Off, _) => None,
@@ -157,8 +111,6 @@ pub fn provider(mode: Mode, order: Order) -> Option<Box<dyn Provider>> {
     }
 }
 
-/// The batch for a dry-out: the context's own provider when it brought one,
-/// otherwise the mode's for the order. Off ends the queue either way.
 pub fn draw(mode: Mode, order: Order, conn: &Connection, seed: &Seed) -> Vec<Pick> {
     if mode == Mode::Off {
         return Vec::new();
@@ -173,9 +125,6 @@ pub fn draw(mode: Mode, order: Order, conn: &Connection, seed: &Seed) -> Vec<Pic
         .unwrap_or_default()
 }
 
-/// Resume `order` after the *last* seen position, skipping anything seen. The
-/// last, so a window that started mid-view carries on below it rather than
-/// back into rows the listener skipped.
 fn resume(order: &[i64], seen: &HashSet<i64>, count: usize) -> Vec<i64> {
     let from = order
         .iter()
@@ -190,8 +139,6 @@ fn resume(order: &[i64], seen: &HashSet<i64>, count: usize) -> Vec<i64> {
         .collect()
 }
 
-/// Resume the browse order (#37): the view, then the rest of the library.
-/// Widening past the view is the same taste asked twice, not a fallback.
 struct Browse;
 
 impl Provider for Browse {
@@ -207,11 +154,11 @@ impl Provider for Browse {
         let Ok(all) = store::all_ids(conn) else {
             return out.into_iter().map(Pick::ungrouped).collect();
         };
-        // The view's picks count as seen, or a track in both lists comes back twice.
+
         let mut seen = seen;
         seen.extend(out.iter().copied());
         out.extend(resume(&all, &seen, seed.count - out.len()));
-        // The whole library played: go round again rather than fall silent.
+
         if out.is_empty() {
             out.extend(all.into_iter().take(seed.count));
         }
@@ -219,9 +166,6 @@ impl Provider for Browse {
     }
 }
 
-/// The browse order's shuffled twin, for Random shuffle: uniform draws from
-/// the view's unplayed rows, then the library, nothing heard until both are
-/// exhausted.
 struct Shuffled;
 
 impl Provider for Shuffled {
@@ -245,7 +189,7 @@ impl Provider for Shuffled {
             all.iter().copied().filter(|id| !seen.contains(id)),
             seed.count - out.len(),
         ));
-        // Everything heard: go round again, shuffled.
+
         if out.is_empty() {
             out = reservoir(all, seed.count);
         }
@@ -253,10 +197,6 @@ impl Provider for Shuffled {
     }
 }
 
-/// Whole albums, for album shuffle: albums drawn at random, each in track
-/// order, from the view first and then the library. Only an album's unheard
-/// tracks are drawn, so the rest of one the session started still comes
-/// round, and nothing is heard twice until both are spent.
 struct Albums;
 
 impl Provider for Albums {
@@ -285,7 +225,7 @@ impl Provider for Albums {
         if out.is_empty() {
             out = whole_albums(unheard(&|_| true), seed.count);
         }
-        // Everything heard: go round again, album by album.
+
         if out.is_empty() {
             out = whole_albums(runs, seed.count);
         }
@@ -294,8 +234,6 @@ impl Provider for Albums {
     }
 }
 
-/// Shuffled, then taken whole until `count` tracks are in. An album is never
-/// cut to fit, so the batch runs over rather than stop mid-record.
 fn whole_albums(mut albums: Vec<Vec<i64>>, count: usize) -> Vec<i64> {
     shuffle_slice(&mut albums);
 
@@ -309,8 +247,6 @@ fn whole_albums(mut albums: Vec<Vec<i64>>, count: usize) -> Vec<i64> {
     out
 }
 
-/// History-weighted draws (#38): never-played first, then longest unplayed.
-/// With no history it's plain uniform random, not a special case.
 struct Weighted;
 
 impl Provider for Weighted {
@@ -322,7 +258,6 @@ impl Provider for Weighted {
     }
 }
 
-/// Bare ids, so the radio can top up its own batch.
 fn weighted_ids(conn: &Connection, seen: &HashSet<i64>, count: usize) -> Vec<i64> {
     let Ok(all) = store::all_ids(conn) else {
         return Vec::new();
@@ -334,7 +269,7 @@ fn weighted_ids(conn: &Connection, seen: &HashSet<i64>, count: usize) -> Vec<i64
         .copied()
         .filter(|id| !seen.contains(id))
         .collect();
-    // Everything heard this session: play on rather than stop.
+
     if pool.is_empty() {
         pool = all;
     }
@@ -347,10 +282,9 @@ fn weighted_ids(conn: &Connection, seen: &HashSet<i64>, count: usize) -> Vec<i64
             fresh.push(id);
         }
     }
-    // Shuffled whole: the ids arrive in browse order, and the head of an
-    // unshuffled tier would start every session on the same artist.
+
     shuffle_slice(&mut fresh);
-    // Longest ago first, ties to the one played least.
+
     played.sort_by_key(|id| {
         (
             last.get(id).copied().unwrap_or(0),
@@ -360,8 +294,6 @@ fn weighted_ids(conn: &Connection, seen: &HashSet<i64>, count: usize) -> Vec<i64
     fresh.truncate(count.max(1) * BAND);
     let mut out = fresh;
     if out.len() < count {
-        // The unplayed tier ran short; fill from the played ranking, banded so a
-        // thin library doesn't replay the same order every wrap.
         let want = (count - out.len()) * BAND;
         let mut rest: Vec<i64> = played.into_iter().take(want.max(1)).collect();
         shuffle_slice(&mut rest);
@@ -371,11 +303,6 @@ fn weighted_ids(conn: &Connection, seen: &HashSet<i64>, count: usize) -> Vec<i64
     out
 }
 
-/// Radio (#39): keep drawing what sounds like the seed, library-wide, off
-/// `embeddings::ranked`, which also marks down tracks at another tempo.
-///
-/// Selection only; Similar shuffle is the ordering. [`provider`] hands the
-/// draw to radio whenever the queue is ordered by sound.
 struct Radio;
 
 impl Provider for Radio {
@@ -383,7 +310,6 @@ impl Provider for Radio {
         let seen = seed.seen();
         let mut out = radio_ids(conn, seed, &seen);
         if out.len() < seed.count {
-            // A thin pool widens into the weighted draw instead of ending playback.
             let mut seen = seen;
             seen.extend(out.iter().copied());
             out.extend(weighted_ids(conn, &seen, seed.count - out.len()));
@@ -392,8 +318,6 @@ impl Provider for Radio {
     }
 }
 
-/// Bounds the song guard's walk down the ranking; that far down nothing
-/// sounds like the seed anyway.
 const LOOKAHEAD: usize = 8;
 
 fn radio_ids(conn: &Connection, seed: &Seed, seen: &HashSet<i64>) -> Vec<i64> {
@@ -403,7 +327,7 @@ fn radio_ids(conn: &Connection, seed: &Seed, seen: &HashSet<i64>) -> Vec<i64> {
     let Ok(mut scored) = embeddings::ranked(conn, track, &seed.model) else {
         return Vec::new();
     };
-    // Ties by id so the ranking is stable; the variety comes from the band.
+
     scored.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     let mut ids: Vec<i64> = scored
         .into_iter()
@@ -412,7 +336,7 @@ fn radio_ids(conn: &Connection, seed: &Seed, seen: &HashSet<i64>) -> Vec<i64> {
         .collect();
     let band = seed.count * BAND;
     let mut band_ids = one_per_song(conn, seed, &ids[..ids.len().min(band * LOOKAHEAD)], band);
-    // The whole neighbourhood is one song: play it rather than end the session.
+
     if band_ids.is_empty() {
         ids.truncate(band);
         band_ids = ids;
@@ -422,9 +346,6 @@ fn radio_ids(conn: &Connection, seed: &Seed, seen: &HashSet<i64>) -> Vec<i64> {
     band_ids
 }
 
-/// One track per song (see [`rox_library::song`]), minus songs already
-/// played. Without it seventeen rips of one song fill the band, since by sound
-/// they really are the same track.
 fn one_per_song(conn: &Connection, seed: &Seed, candidates: &[i64], want: usize) -> Vec<i64> {
     let mut lookup: Vec<i64> = candidates.to_vec();
     lookup.extend(seed.recent.iter().copied());
@@ -439,13 +360,10 @@ fn one_per_song(conn: &Connection, seed: &Seed, candidates: &[i64], want: usize)
 mod tests {
     use super::*;
 
-    /// Not the built-in model: the draw must follow the model the seed names.
     const MODEL: &str = "test-vectors-1";
 
-    /// The same library under another model, which a draw must not wander into.
     const OTHER_MODEL: &str = "test-vectors-2";
 
-    /// One track per album, so the ids come back in a predictable order.
     fn library(n: usize) -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         store::init_schema(&conn).unwrap();
@@ -558,7 +476,6 @@ mod tests {
         assert_eq!(unique.len(), 5, "a batch never repeats a track");
     }
 
-    /// Excluded even when the history table has never heard of them.
     #[test]
     fn weighted_skips_what_the_session_already_holds() {
         let conn = library(6);
@@ -579,19 +496,16 @@ mod tests {
         assert!(!batch.contains(&all[0]));
     }
 
-    /// Picks come from the band nearest the seed, and from the model the seed
-    /// names: the library is described twice here.
     #[test]
     fn radio_picks_out_of_the_band_nearest_the_seed() {
         const N: usize = 40;
         let conn = library(N);
         let all = ids(&conn);
-        // Vectors around a circle: after standardization the dot product reads as
-        // the angle. Track 0 is the seed.
+
         for (step, id) in all.iter().enumerate() {
             let angle = step as f32 / N as f32 * std::f32::consts::TAU;
             embeddings::upsert(&conn, *id, MODEL, &[angle.cos(), angle.sin()]).unwrap();
-            // The other model steps seven at a time, so every neighbour is elsewhere.
+
             let angle = (step * 7 % N) as f32 / N as f32 * std::f32::consts::TAU;
             embeddings::upsert(&conn, *id, OTHER_MODEL, &[angle.cos(), angle.sin()]).unwrap();
         }
@@ -613,8 +527,6 @@ mod tests {
         }
     }
 
-    /// The nearest tracks by vector sit half an octave off the seed's tempo, so
-    /// a band of one passes over them to the nearest pair at the seed's tempo.
     #[test]
     fn radio_passes_over_the_nearest_track_at_the_wrong_tempo() {
         const N: usize = 40;
@@ -634,7 +546,7 @@ mod tests {
         bpm(all[0], 140.0);
         bpm(all[1], 198.0);
         bpm(all[N - 1], 198.0);
-        // Everything further out is unmeasured, itself a mismatch.
+
         for id in [all[2], all[3], all[N - 2], all[N - 3]] {
             bpm(id, 140.0);
         }
@@ -657,8 +569,6 @@ mod tests {
         }
     }
 
-    /// The version pile: every copy is every other copy's nearest neighbour. The
-    /// draw takes none of them past the seed.
     #[test]
     fn radio_takes_one_copy_of_a_song_the_library_holds_many_times() {
         const N: usize = 40;
@@ -696,7 +606,6 @@ mod tests {
         assert_eq!(copies, 0, "the draw came back with the seed's own song");
     }
 
-    /// A library of nothing but versions of one song still plays.
     #[test]
     fn radio_plays_a_library_of_one_song_rather_than_falling_silent() {
         let conn = library(6);
@@ -714,7 +623,6 @@ mod tests {
         assert!(!batch.contains(&all[0]));
     }
 
-    /// Unknown modes degrade to the default instead of taking the shard down.
     #[test]
     fn a_mode_the_build_doesnt_know_reads_as_the_default() {
         for mode in Mode::ALL {
@@ -730,8 +638,6 @@ mod tests {
         }
     }
 
-    /// "radio" degrades to the default, Similar takes the draw whatever the mode,
-    /// and Off still means off even with shuffle on.
     #[test]
     fn similar_order_takes_the_draw_rather_than_a_mode_of_its_own() {
         assert_eq!(
@@ -740,8 +646,6 @@ mod tests {
         );
         assert!(provider(Mode::Off, Order::Similar).is_none());
 
-        // Same mode and seed, two orders: browse carries on down the view, radio
-        // (here the weighted fallback) doesn't.
         let conn = library(10);
         let all = ids(&conn);
         let view = Arc::new(all.clone());
@@ -798,7 +702,6 @@ mod tests {
         assert_eq!(plain.len(), 3, "without one, the mode's provider draws");
     }
 
-    /// Four albums of three tracks each.
     fn album_library() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         store::init_schema(&conn).unwrap();
@@ -830,7 +733,6 @@ mod tests {
         let albums: Vec<&[i64]> = all.chunks(3).collect();
         let draw = provider(Mode::Continue, Order::Albums).expect("continuation is on");
 
-        // The first album played, and one track of the second.
         let mut played = albums[0].to_vec();
         played.push(albums[1][0]);
         let batch = picked(draw.next(&conn, &seed(Scope::Library, played.clone(), 4)));
@@ -839,7 +741,7 @@ mod tests {
         for id in &batch {
             assert!(!played.contains(id), "replayed the session");
         }
-        // Every album in the batch is all of what's unheard of it, in order.
+
         for album in &albums[1..] {
             let unheard: Vec<i64> = album
                 .iter()
@@ -913,8 +815,7 @@ mod tests {
         }
         let distinct: HashSet<i64> = batch.iter().copied().collect();
         assert_eq!(distinct.len(), batch.len(), "a pick came back twice");
-        // Asked often enough, the draw covers the view's remainder, not just the
-        // next rows.
+
         let mut landed: HashSet<i64> = HashSet::new();
         for _ in 0..64 {
             landed.extend(picked(
@@ -935,7 +836,7 @@ mod tests {
         assert_eq!(resume(&order, &mid, 9), vec![4, 5]);
         let last: HashSet<i64> = [5].into_iter().collect();
         assert!(resume(&order, &last, 3).is_empty());
-        // A gap in the middle is skipped, not replayed.
+
         let gappy: HashSet<i64> = [1, 4].into_iter().collect();
         assert_eq!(resume(&order, &gappy, 9), vec![5]);
     }

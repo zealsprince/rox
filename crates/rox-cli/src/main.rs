@@ -1,6 +1,4 @@
-//! roxctl: the control socket's reference client (ADR 22), one call per
-//! invocation. No rox listening exits 2; a refused method exits 1. `--json`
-//! prints raw results for scripts.
+//! Exit codes: 2 when no rox is listening, 1 when a method is refused.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -9,23 +7,19 @@ use serde_json::{Value, json};
 
 use rox_ipc::client::Client;
 
-/// `print!` through stdout, ending the run quietly once the reader has gone.
 macro_rules! out {
     ($($arg:tt)*) => {
         write_out(format_args!($($arg)*))
     };
 }
 
-/// `println!` the same way.
 macro_rules! outln {
     ($($arg:tt)*) => {
         write_out(format_args!("{}\n", format_args!($($arg)*)))
     };
 }
 
-/// std ignores SIGPIPE, so a closed pipe (`roxctl status | head -1`) comes
-/// back as a BrokenPipe write error, which `println!` turns into a panic.
-/// Here it exits 0, and `watch` ends at its next line.
+/// std ignores SIGPIPE, so a closed pipe is a BrokenPipe error `println!` would panic on.
 fn write_out(args: std::fmt::Arguments) {
     use std::io::Write;
 
@@ -181,7 +175,6 @@ fn main() -> ExitCode {
     let args = &args[1..];
 
     let socket = socket.unwrap_or_else(|| {
-        // A portable or --fresh rox hashes a different folder; use --data-dir.
         let data_dir = data_dir.unwrap_or_else(|| {
             dirs::data_dir()
                 .unwrap_or_else(|| PathBuf::from("."))
@@ -225,8 +218,7 @@ fn run(
             let arg = args
                 .first()
                 .ok_or("seek takes seconds, signed for relative, or live")?;
-            // A station's seek counts back from the live edge, so `live` makes
-            // a script say which it meant.
+
             if arg == "live" {
                 let behind: f64 = match args.get(1) {
                     Some(secs) => secs.parse().map_err(|_| format!("not seconds: {secs}"))?,
@@ -630,7 +622,6 @@ fn run(
     Ok(())
 }
 
-/// The human view leads with the current status; `--json` prints frames only.
 fn watch(client: &mut Client, as_json: bool) -> Result<(), String> {
     client
         .call("subscribe", json!({}))
@@ -692,7 +683,6 @@ fn ids(args: &[String]) -> Result<Vec<u64>, String> {
         .collect()
 }
 
-/// The running rox has its own working directory, so paths go absolute.
 fn absolute(path: &str) -> String {
     resolve(std::path::Path::new(path))
         .map(|p| p.to_string_lossy().into_owned())
@@ -704,26 +694,18 @@ fn resolve(path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
     std::fs::canonicalize(path)
 }
 
-/// Windows canonicalize answers in the `\\?\C:\...` verbatim form, and the
-/// library stores paths as the scanner walked them, without that prefix, so
-/// a canonical path would match no row. `absolute` joins onto the working
-/// directory without touching the disk, the same as the single-instance
-/// handoff does.
+/// Not canonicalize: on Windows it answers `\\?\C:\...`, which matches no library row.
 #[cfg(not(unix))]
 fn resolve(path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
     std::path::absolute(path)
 }
 
-/// A file that doesn't exist yet can't be canonicalized, so an export's
-/// target joins onto the working directory instead.
 fn out_path(path: &str) -> String {
     std::path::absolute(path)
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| path.to_owned())
 }
 
-/// `true`, `16` and `"de"` read as JSON; a bare word goes as a string, so
-/// `set theme dark` needs no quotes.
 fn setting_value(arg: &str) -> Value {
     serde_json::from_str(arg).unwrap_or_else(|_| json!(arg))
 }
@@ -791,7 +773,6 @@ fn print_library(args: &[String], result: &Value) {
     }
 }
 
-/// `list` answers a row per key; `get` and `set` answer the one.
 fn print_settings(result: &Value) {
     let rows = match result["settings"].as_array() {
         Some(rows) => rows.clone(),
@@ -823,8 +804,6 @@ fn print_settings(result: &Value) {
     }
 }
 
-/// Stream URLs and `source|path` keys pass through: they name rows, not
-/// files on this machine.
 fn add_arg(what: &str) -> String {
     if what.starts_with("http://") || what.starts_with("https://") {
         return what.to_owned();
@@ -860,8 +839,7 @@ fn print_status(status: &Value) {
                 clock(status["duration_secs"].as_f64()),
                 status["volume"].as_f64().unwrap_or_default(),
             );
-            // A station's `position_secs` is a listen clock, not a position;
-            // the tape line says where it really is.
+
             print_shift(&status["shift"], "        ");
             let ab = &status["ab"];
             match (ab["a"].as_f64(), ab["b"].as_f64()) {
@@ -971,8 +949,7 @@ fn print_search(result: &Value) {
     };
     for track in tracks {
         let source = track["source"].as_str();
-        // Stations and Subsonic songs have no typeable path, so print the key
-        // that queues them.
+
         let key = match source {
             Some("local") | None => String::new(),
             Some(_) => match track["key"].as_str() {
@@ -1082,7 +1059,6 @@ fn history_params(args: &[String]) -> Result<Value, String> {
     Ok(params)
 }
 
-/// The row's fields as `now` prints them, then each section asked for.
 fn print_track(result: &Value) {
     let track = &result["track"];
     for field in [
@@ -1226,7 +1202,6 @@ fn print_track(result: &Value) {
     }
 }
 
-/// One line per listen: when, what was heard, and the key that names it.
 fn print_history(result: &Value) {
     let Some(entries) = result["entries"].as_array().filter(|e| !e.is_empty()) else {
         outln!("nothing played");
@@ -1251,7 +1226,7 @@ fn print_tasks(result: &Value) {
     for pass in ["acoustic", "replaygain", "tempo", "sortnames", "romanize"] {
         let task = &result[pass];
         let missing = task["missing"].as_u64().unwrap_or_default();
-        // sortnames counts artists and romanize counts values.
+
         let unit = task["unit"].as_str().unwrap_or("tracks");
         if task["running"].as_bool().unwrap_or(false) {
             outln!(

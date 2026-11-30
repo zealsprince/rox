@@ -1,20 +1,5 @@
-//! Zip in and out for rox's package files, with every safety rule an archive
-//! has to pass kept here and nowhere else. The workspace, object, plugin and
-//! renderer formats sit on top and decide what an entry means. This crate
-//! knows nothing of what a workspace or a plugin holds: it lists, reads,
-//! unpacks and packs, and [`kind`] names the files a plugin and a renderer
-//! ship as.
-//!
-//! An archive is untrusted input, so every refusal below is a trust boundary.
-//! Names are checked on the raw bytes the archive stores, sizes are counted
-//! on the bytes actually read, and an unpack lands in a fresh folder that is
-//! renamed into place only once every entry is out.
-//!
-//! It also holds [`fresh`], the exclusive create every staged write in rox
-//! goes through, since this is the lowest crate those writes share,
-//! [`preview`], the rules a package's screenshots are held to in every
-//! format, and [`text`], the one cleaning every format's words get before
-//! rox shows them.
+//! An archive is untrusted input: names are checked on the raw stored bytes, sizes on the bytes
+//! read.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -32,26 +17,18 @@ pub mod text;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
-    /// Forward slashes, relative, every component normal.
     pub name: String,
     pub bytes: u64,
-    /// Unix permission bits when the archive carries them.
     pub mode: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub max_entries: usize,
-    /// Uncompressed, summed over every entry. `u64::MAX` for a format
-    /// that warns instead of refusing.
     pub max_total: u64,
-    /// Unpacked bytes over the archive's own size. 0 is unchecked.
     pub max_ratio: u32,
 }
 
-/// Entries in archive order. Refuses an unsafe path (absolute, `..`, a
-/// backslash, not UTF-8, a component Windows reserves), a symlink entry,
-/// a duplicate name, and two names that differ only by case.
 pub fn list(archive: &Path, limits: &Limits) -> Result<Vec<Entry>, String> {
     let (mut zip, size) = open(archive)?;
     let entries = check(&mut zip, size, limits)?;
@@ -59,15 +36,15 @@ pub fn list(archive: &Path, limits: &Limits) -> Result<Vec<Entry>, String> {
     Ok(entries.into_iter().map(|(_, entry)| entry).collect())
 }
 
-/// One entry's bytes. Stops at `max` rather than trusting the stated size.
+/// Stops at `max` rather than trusting the stated size.
 pub fn read(archive: &Path, name: &str, max: u64) -> Result<Vec<u8>, String> {
     let (mut zip, _) = open(archive)?;
     if zip.has_duplicate_names() {
         return Err("the archive holds a duplicate name".to_string());
     }
 
-    // Looked up on the raw name, since `by_name` falls back to matching a
-    // CP437 decode. `by_name_raw` would hand back the compressed bytes.
+    // `by_name` falls back to a CP437 decode, and `by_name_raw` would hand back the compressed
+    // bytes.
     let index = zip
         .index_for_name_raw(name.as_bytes())
         .ok_or_else(|| format!("the archive holds no {name}"))?;
@@ -87,10 +64,7 @@ pub fn read(archive: &Path, name: &str, max: u64) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Every entry `keep` accepts, into `dest`. Extracts into `dest` with a
-/// `.incoming` suffix and renames, so a failed unpack leaves nothing.
-/// With `exec` set, applies `mode & 0o755` on unix. Without it every file
-/// is plain data.
+/// Without `exec` every file is plain data.
 pub fn unpack(
     archive: &Path,
     dest: &Path,
@@ -101,7 +75,6 @@ pub fn unpack(
     let (mut zip, size) = open(archive)?;
     let entries = check(&mut zip, size, limits)?;
 
-    // The caller decides what replacing an existing folder means.
     if dest.symlink_metadata().is_ok() {
         return Err(format!("{} already exists", dest.display()));
     }
@@ -120,9 +93,6 @@ pub fn unpack(
     result
 }
 
-/// `files` as `(entry name, source path)`. Entries are written sorted by
-/// name with a fixed timestamp, so the same input packs to the same bytes.
-/// Temp then rename.
 pub fn pack(archive: &Path, files: &[(String, PathBuf)]) -> Result<(), String> {
     let mut sorted: Vec<&(String, PathBuf)> = files.iter().collect();
     sorted.sort_by(|a, b| a.0.cmp(&b.0));
@@ -147,9 +117,6 @@ pub fn pack(archive: &Path, files: &[(String, PathBuf)]) -> Result<(), String> {
     result
 }
 
-/// What reading a file that isn't a zip archive at all answers. It names no
-/// path and no zip term: a person sees it, and the file's name is already
-/// in the title over it.
 pub const NOT_A_PACKAGE: &str = "it isn't a package rox can read";
 
 fn open(archive: &Path) -> Result<(ZipArchive<BufReader<File>>, u64), String> {
@@ -162,15 +129,12 @@ fn open(archive: &Path) -> Result<(ZipArchive<BufReader<File>>, u64), String> {
     Ok((zip, size))
 }
 
-/// The walk `list` and `unpack` share, so the two can't disagree on what
-/// passes. Each file entry comes back with its index in the archive.
 fn check<R: Read + Seek>(
     zip: &mut ZipArchive<R>,
     size: u64,
     limits: &Limits,
 ) -> Result<Vec<(usize, Entry)>, String> {
-    // zip keys its entries by name, so a duplicate has already collapsed
-    // into one entry by now and the walk below can't see it.
+    // zip keys its entries by name, so a duplicate has already collapsed into one entry by now.
     if zip.has_duplicate_names() {
         return Err("the archive holds a duplicate name".to_string());
     }
@@ -191,8 +155,8 @@ fn check<R: Read + Seek>(
             .by_index(index)
             .map_err(|e| format!("entry {index}: {e}"))?;
 
-        // `name()` falls back to CP437 and `enclosed_name()` quietly repairs
-        // the very paths refused here, so the raw bytes are what get checked.
+        // `name()` falls back to CP437 and `enclosed_name()` quietly repairs the very paths refused
+        // here.
         let raw = std::str::from_utf8(file.name_raw())
             .map_err(|_| format!("entry {index} has a name that isn't UTF-8"))?;
         if file.is_dir() {
@@ -238,7 +202,6 @@ fn extract<R: Read + Seek>(
     entries: Vec<(usize, Entry)>,
     incoming: &Path,
 ) -> Result<Vec<Entry>, String> {
-    // Replaces a leftover from an unpack that died part way through.
     fresh::dir(incoming).map_err(|e| format!("{}: {e}", incoming.display()))?;
 
     let budget = budget(size, limits);
@@ -266,8 +229,7 @@ fn extract<R: Read + Seek>(
             .map_err(|e| fail(&e))?;
         let mut file = zip.by_index(index).map_err(|e| fail(&e))?;
 
-        // The stated size is never trusted: read at most one byte past what
-        // the limits leave, and count what actually came out.
+        // The stated size is never trusted: read at most one byte past what the limits leave.
         let room = (budget - total).saturating_add(1);
         let written =
             std::io::copy(&mut (&mut file).take(room), &mut sink).map_err(|e| fail(&e))?;
@@ -336,8 +298,6 @@ fn write_archive(tmp: &Path, files: &[&(String, PathBuf)]) -> Result<(), String>
     Ok(())
 }
 
-/// The same rules on every platform, so a package made on Linux opens the
-/// same way on Windows.
 fn safe_name(raw: &str) -> Result<String, String> {
     if raw.is_empty() {
         return Err("the archive holds an empty name".to_string());
@@ -356,8 +316,8 @@ fn safe_name(raw: &str) -> Result<String, String> {
         return Err(format!("{raw} is an absolute path"));
     }
 
-    // A colon is a drive prefix or an NTFS stream, and joining a drive
-    // relative name like `C:x` onto a folder on Windows escapes it.
+    // A colon is a drive prefix or an NTFS stream: `C:x` joined onto a folder on Windows escapes
+    // it.
     if raw.contains(':') {
         return Err(format!("{raw} holds a colon"));
     }
@@ -458,7 +418,6 @@ mod tests {
             path
         }
 
-        /// Writes `files` under `src/` and packs them as `name`.
         fn pack(&self, name: &str, files: &[(&str, &[u8])]) -> PathBuf {
             let pairs: Vec<(String, PathBuf)> = files
                 .iter()
@@ -499,8 +458,6 @@ mod tests {
         true
     }
 
-    /// `ZipWriter::start_file` stores a name exactly as given, which is
-    /// what lets these tests write names `pack` would refuse.
     fn raw_zip(path: &Path, method: CompressionMethod, entries: &[(&str, &[u8])]) {
         let mut zip = ZipWriter::new(File::create(path).unwrap());
         let options = SimpleFileOptions::default().compression_method(method);
@@ -596,7 +553,6 @@ mod tests {
         )
         .unwrap();
 
-        // Fresh mtimes and the reverse order still pack to the same bytes.
         std::fs::write(&a, b"alpha").unwrap();
         let second = scratch.path("second.zip");
         pack(&second, &[("b/b.txt".into(), b), ("a.txt".into(), a)]).unwrap();
@@ -675,8 +631,6 @@ mod tests {
             &[("a.txt", b"one"), ("b.txt", b"two")],
         );
 
-        // Same length, so every offset in the local headers and the central
-        // directory still holds.
         let bytes = std::fs::read(&archive).unwrap();
         let mut patched = Vec::with_capacity(bytes.len());
         let mut rest = bytes.as_slice();
@@ -720,8 +674,6 @@ mod tests {
             &[("big.bin", &[0u8; 64 * 1024])],
         );
 
-        // State 16 bytes in both the local header and the central directory,
-        // so the archive opens and only the data says otherwise.
         let mut bytes = std::fs::read(&archive).unwrap();
         bytes[22..26].copy_from_slice(&16u32.to_le_bytes());
         let central = bytes.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
@@ -746,7 +698,6 @@ mod tests {
         let scratch = Scratch::new("failed");
         let archive = scratch.path("clash.zip");
 
-        // `a` lands as a file, then `a/b.txt` needs it to be a folder.
         raw_zip(
             &archive,
             CompressionMethod::Stored,
@@ -860,7 +811,6 @@ mod tests {
             );
         }
 
-        // Near misses stay legal.
         for name in ["console.txt", "com0.txt", "lpt10", "nullable.json"] {
             let archive = scratch.path("ok.zip");
             raw_zip(&archive, CompressionMethod::Stored, &[(name, b"x")]);

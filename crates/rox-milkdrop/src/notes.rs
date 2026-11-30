@@ -1,33 +1,17 @@
-//! What projectM says went wrong with a preset it ran anyway.
-//!
-//! A shader that doesn't compile and a texture that isn't found are only
-//! log lines in libprojectM: the preset loads, on a stand-in. This module
-//! reads those lines back into a small typed set and works out which preset
-//! each belongs to.
-//!
-//! projectM calls its log callback on the thread that called into it, before
-//! that call returns. Every engine has a thread of its own, so each worker
-//! keeps a [`Ledger`] and reads only what its own calls produced. Nothing
-//! here is shared between engines.
+//! projectM calls its log callback on the thread that called into it, before that call returns,
+//! so each worker keeps a [`Ledger`] and reads only what its own calls produced.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-/// What a loaded preset is running without.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum NoteKind {
-    /// The warp shader didn't compile. projectM drops it and warps the mesh
-    /// without one.
     WarpShader,
-    /// The composite shader didn't compile. projectM's plain one stands in.
     CompositeShader,
-    /// No file by this name in the texture folders, or none that decodes.
-    /// A placeholder is sampled instead.
     Texture(String),
 }
 
-/// For rox's own log, beside the preset's path.
 impl std::fmt::Display for NoteKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -40,18 +24,14 @@ impl std::fmt::Display for NoteKind {
     }
 }
 
-/// One line of projectM's log, as far as a preset's notes go.
 #[derive(Debug, PartialEq, Eq)]
 enum Line {
-    /// The GLSL compiler's or linker's own message. It comes just before
-    /// the line that says which shader it was.
     Compiler(String),
     Note(NoteKind, String),
 }
 
-/// The wording is libprojectM's at the pinned commit: `PerPixelMesh.cpp`,
-/// `FinalComposite.cpp`, `TextureManager.cpp` and `Shader.cpp`. Matched on
-/// the tag and a phrase, so a reworded tail still reads.
+/// The wording is libprojectM's at the pinned commit: `PerPixelMesh.cpp`, `FinalComposite.cpp`,
+/// `TextureManager.cpp` and `Shader.cpp`. Matched on the tag and a phrase, so a reworded tail still reads.
 fn parse(message: &str) -> Option<Line> {
     let message = message.trim();
 
@@ -89,8 +69,7 @@ fn parse(message: &str) -> Option<Line> {
     if let Some(rest) = message.strip_prefix("[TextureManager] Failed to find requested texture \"")
     {
         let name = rest.strip_suffix('"').unwrap_or(rest);
-        // An empty name is a random pick that had nothing to pick from, and
-        // names no file anybody could add.
+
         if name.is_empty() {
             return None;
         }
@@ -103,37 +82,22 @@ fn parse(message: &str) -> Option<Line> {
     None
 }
 
-/// The preset on screen and what has been reported about it.
 struct Shown {
     path: PathBuf,
-    /// A soft cut draws the outgoing preset beside this one until here, and
-    /// a line from a frame in between could be either one's.
     settled: Instant,
     reported: HashSet<NoteKind>,
 }
 
-/// One worker's reading of projectM's log, between its own calls.
-///
-/// A load compiles the preset's shaders and looks its textures up before the
-/// load call returns, so what's logged inside the call is that preset's. A
-/// shape's image is looked up on every frame it draws, so those lines come
-/// from the render call, and during a soft cut two presets render. Lines
-/// from a frame inside a blend are dropped: a missing image is asked for
-/// again on the first frame after it.
 #[derive(Default)]
 pub(crate) struct Ledger {
     loading: Option<PathBuf>,
     shown: Option<Shown>,
     compiler: Option<String>,
     pending: Vec<(NoteKind, String)>,
-    /// Raw lines since the last load began, so a line projectM repeats on
-    /// every frame reaches rox's log once.
     logged: HashSet<String>,
 }
 
 impl Ledger {
-    /// A load call is about to start. Whatever is unread came from frames of
-    /// an earlier preset, and is dropped instead of landing on this one.
     pub(crate) fn begin(&mut self, path: PathBuf) {
         self.pending.clear();
         self.compiler = None;
@@ -141,16 +105,12 @@ impl Ledger {
         self.loading = Some(path);
     }
 
-    /// Takes a line from the log callback. False for a line already taken
-    /// since the last load began, which doesn't need logging again.
     pub(crate) fn take_line(&mut self, message: &str) -> bool {
         let fresh = self.logged.insert(message.to_string());
 
         match parse(message) {
             Some(Line::Compiler(detail)) => self.compiler = Some(detail),
             Some(Line::Note(kind, detail)) => {
-                // The compiler's message is the detail of the shader line
-                // that follows it.
                 let detail = match kind {
                     NoteKind::Texture(_) => detail,
                     _ if detail.is_empty() => self.compiler.take().unwrap_or_default(),
@@ -176,9 +136,6 @@ impl Ledger {
         fresh
     }
 
-    /// The load call returned. On a load that went up, what was logged inside
-    /// the call is that preset's, and frames count for it once `blend` has
-    /// passed. A refused load leaves the preset that was up where it was.
     pub(crate) fn loaded(
         &mut self,
         up: bool,
@@ -202,8 +159,6 @@ impl Ledger {
         notes
     }
 
-    /// A frame rendered. What it logged belongs to the preset on screen
-    /// when that preset is the only one drawing.
     pub(crate) fn rendered(&mut self, now: Instant) -> Option<(PathBuf, Vec<(NoteKind, String)>)> {
         if self.pending.is_empty() {
             return None;
@@ -238,7 +193,6 @@ mod tests {
         );
     }
 
-    /// A random pick with no texture to pick from asks for the empty name.
     #[test]
     fn a_texture_with_no_name_is_no_note() {
         assert_eq!(
@@ -372,7 +326,6 @@ mod tests {
         );
     }
 
-    /// Both shaders can sample one texture, and each asks for it.
     #[test]
     fn a_texture_two_shaders_ask_for_is_one_note() {
         let now = Instant::now();
@@ -406,8 +359,6 @@ mod tests {
         );
     }
 
-    /// The shape of a missing shape image: asked for on every frame, the
-    /// frames after the next load began included.
     #[test]
     fn a_line_from_a_frame_after_the_next_load_began_stays_off_both_presets() {
         let start = Instant::now();
@@ -420,19 +371,15 @@ mod tests {
         assert_eq!(path, PathBuf::from("/p/a.milk"));
         assert_eq!(kinds(notes), vec![NoteKind::Texture("stamp".into())]);
 
-        // A frame of a's logs, and b's load begins before the worker reads it.
         ledger.take_line(TEXTURE_CLOUDS);
         ledger.begin(PathBuf::from("/p/b.milk"));
         assert_eq!(ledger.loaded(true, blend, start), vec![]);
 
-        // Both presets draw until the blend is over, and a's image is still
-        // missing on each of those frames.
         ledger.take_line(TEXTURE_STAMP);
         assert_eq!(ledger.rendered(start + Duration::from_secs(1)), None);
         ledger.take_line(TEXTURE_STAMP);
         assert_eq!(ledger.rendered(start + Duration::from_secs(2)), None);
 
-        // Past the blend only b draws, so a line from here is b's.
         assert_eq!(ledger.rendered(start + Duration::from_secs(4)), None);
         ledger.take_line(TEXTURE_CLOUDS);
         let (path, notes) = ledger
@@ -455,7 +402,6 @@ mod tests {
             assert_eq!(ledger.rendered(now), None);
         }
 
-        // The same preset loaded again is a new load, and says it again.
         assert_eq!(load(&mut ledger, "/p/a.milk", &[], now), vec![]);
         assert!(ledger.take_line(TEXTURE_STAMP));
         assert!(ledger.rendered(now).is_some());
@@ -472,7 +418,6 @@ mod tests {
         assert_eq!(ledger.loaded(false, Duration::ZERO, now), vec![]);
         assert_eq!(ledger.rendered(now), None);
 
-        // a is still the one drawing, and its frames still count for it.
         ledger.take_line(TEXTURE_STAMP);
         let (path, _) = ledger.rendered(now).expect("a's own frame");
         assert_eq!(path, PathBuf::from("/p/a.milk"));

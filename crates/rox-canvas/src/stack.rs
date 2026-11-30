@@ -1,40 +1,3 @@
-//! A group that lays its children out one after another along x or y, with
-//! a gap, the way a column of a cover and two lines of text sits centred in
-//! whatever space a window leaves.
-//!
-//! The stack decides where each child's box goes: along the axis in list
-//! order, and across it by `align` or the child's own `align_self`. Each
-//! child keeps its own size, limits and aspect, measured against the box
-//! inside the group's padding as anywhere else, so a fraction along the axis
-//! is a fraction of that box and not of what's left. A child's margins add
-//! to the gap on their side. A run longer than the box runs past it, since
-//! nothing shrinks.
-//!
-//! A child with `grow` takes a share of the room left along the axis once
-//! the fixed lengths, margins and gaps are counted, by its weight among the
-//! others that grow. Its own size is the base it grows from, and its limits
-//! still hold: one that stops at its maximum, or a locked shape that runs
-//! out of room across, hands the rest to the others, and whatever none of
-//! them takes goes to `justify`. Nothing grows while the run already
-//! overflows.
-//!
-//! A child's own x and y then move it from where the stack put it, as do
-//! its routes and sway. Depth, turns and scale are left alone, since the
-//! stack lays out the flat boxes before anything is projected; like a CSS
-//! transform, a child's turn and scale don't take room.
-//!
-//! Each child takes room by its presence, 0 to 1: a hidden one none, its
-//! margins included, and one easing in or out a share, so its neighbours
-//! close up as it fades.
-//!
-//! A stack that hugs sizes its group to what it holds: along the axis to
-//! the run of its children, their lengths, margins and gaps, and across it
-//! to its widest child, each plus the padding and held to the group's own
-//! limits. Its size follows its children's presence, so it shrinks as a
-//! hidden one fades. A child measured as a fraction of a hugging group along
-//! a hugged axis would size the group by itself, so that fraction counts as
-//! nothing there.
-
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -43,29 +6,19 @@ use crate::place::fitted;
 use crate::project::Frame;
 use crate::state::{CanvasItem, Content, Place};
 
-/// A grown box that ends this close to what it was offered took all of it.
 const SLACK: f32 = 1e-3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Stack {
     pub axis: StackAxis,
-    /// Units between one child and the next.
     pub gap: f32,
-    /// Where each child sits across the axis.
     pub align: StackAlign,
-    /// Where the run of children sits along the axis, or `between` to share
-    /// the room left over out between them.
     pub justify: StackJustify,
-    /// Units the children keep in from the group's box: left, top, right,
-    /// bottom.
     #[serde(skip_serializing_if = "no_padding")]
     pub padding: [f32; 4],
-    /// Runs the children from the far end: the first one sits there, and
-    /// `justify`'s start is that end.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub reverse: bool,
-    /// Which of the group's sides follow what it holds instead of its size.
     #[serde(skip_serializing_if = "StackHug::is_none")]
     pub hug: StackHug,
 }
@@ -85,14 +38,11 @@ impl Default for Stack {
 }
 
 impl Stack {
-    /// The padding as it lays out: a negative or broken side reads as none.
     pub fn pads(&self) -> [f32; 4] {
         self.padding
             .map(|p| if p.is_finite() { p.max(0.) } else { 0. })
     }
 
-    /// The box inside the padding of a group box of `group`, which the
-    /// children are laid out in and measured against.
     pub fn inner(&self, group: [f32; 2]) -> [f32; 2] {
         let [left, top, right, bottom] = self.pads();
         [
@@ -101,7 +51,6 @@ impl Stack {
         ]
     }
 
-    /// Whether the group's side along `axis`, 0 for x, follows its children.
     pub fn hugs(&self, axis: usize) -> bool {
         match self.hug {
             StackHug::None => false,
@@ -111,8 +60,6 @@ impl Stack {
         }
     }
 
-    /// The box the children are measured against: the one inside the
-    /// padding, with no room along a hugged side.
     fn measure(&self, group: [f32; 2]) -> [f32; 2] {
         let mut inner = self.inner(group);
         for (axis, side) in inner.iter_mut().enumerate() {
@@ -123,8 +70,6 @@ impl Stack {
         inner
     }
 
-    /// The frame a group hands its children, moved in to the box inside the
-    /// padding.
     pub fn inner_frame(&self, frame: &Frame) -> Frame {
         let [left, top, ..] = self.pads();
         Frame {
@@ -148,7 +93,6 @@ pub enum StackAxis {
 }
 
 impl StackAxis {
-    /// The index of the axis the children run along, 0 for x.
     pub fn along(self) -> usize {
         match self {
             StackAxis::X => 0,
@@ -161,16 +105,12 @@ impl StackAxis {
     }
 }
 
-/// Which sides of a stacking group follow its children, named against the
-/// stack's own axis.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StackHug {
     #[default]
     None,
-    /// The side along the axis takes the run of the children.
     Along,
-    /// The side across takes the widest child.
     Across,
     Both,
 }
@@ -200,7 +140,6 @@ impl StackAlign {
     }
 }
 
-/// Where the run sits along the axis.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StackJustify {
@@ -208,14 +147,10 @@ pub enum StackJustify {
     Start,
     Center,
     End,
-    /// The room left over shared out into the gaps, the first child at the
-    /// start and the last at the end. With one child, or none left over,
-    /// it reads as start.
     Between,
 }
 
 impl StackJustify {
-    /// The share of the room left over that goes ahead of the run.
     fn share(self) -> f32 {
         match self {
             StackJustify::Start | StackJustify::Between => 0.,
@@ -225,38 +160,25 @@ impl StackJustify {
     }
 }
 
-/// Where the stack puts one child's box: its top-left in the units of the
-/// box inside the padding, and its size, its own or what it grew to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StackCell {
     pub at: [f32; 2],
     pub size: [f32; 2],
 }
 
-/// A child as the stack sees it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Entry {
-    /// Its box as its own sizes, limits and aspect give it: what it grows
-    /// from.
     pub size: [f32; 2],
-    /// How much room it takes, 0 to 1.
     pub presence: f32,
-    /// Its weight in the room left along the axis, 0 for none.
     pub grow: f32,
-    /// Units before and after it along the axis, on top of the gap.
     pub margin: [f32; 2],
-    /// Where it sits across, in place of the stack's align.
     pub align: Option<StackAlign>,
-    /// The box its sizes and limits give before its aspect, which a locked
-    /// shape that grows fits inside across the axis.
     pub space: [f32; 2],
-    /// The longest it grows to along the axis.
     pub most: f32,
     pub aspect: Option<f32>,
 }
 
 impl Entry {
-    /// A child of a fixed size that takes all its room and nothing more.
     pub fn sized(size: [f32; 2]) -> Entry {
         Entry {
             size,
@@ -270,9 +192,6 @@ impl Entry {
         }
     }
 
-    /// Its box when offered `length` along `along`: never under its own size
-    /// nor past its maximum, and for a locked shape the largest of it inside
-    /// the length and its space across.
     fn grown(&self, along: usize, length: f32) -> [f32; 2] {
         let length = length.min(self.most).max(self.size[along]);
         let Some(aspect) = self.aspect else {
@@ -296,14 +215,6 @@ impl Entry {
     }
 }
 
-/// Each entry's cell, and how long the run is along the axis, margins and
-/// gaps included, which overflows the box inside the padding when it's
-/// longer.
-///
-/// An entry easing in or out keeps its size and sits in the middle of the
-/// share of room it has, so it shrinks away in place. A gap counts before
-/// each entry after the first, by that entry's presence, and only once
-/// something is showing ahead of it.
 pub fn cells(stack: &Stack, group: [f32; 2], entries: &[Entry]) -> (Vec<StackCell>, f32) {
     let along = stack.axis.along();
     let across = stack.axis.across();
@@ -313,7 +224,6 @@ pub fn cells(stack: &Stack, group: [f32; 2], entries: &[Entry]) -> (Vec<StackCel
     let presences: Vec<f32> = entries.iter().map(|e| presence(e.presence)).collect();
     let margins: Vec<[f32; 2]> = entries.iter().map(|e| e.margin.map(finite)).collect();
 
-    // How much of a gap goes before each entry.
     let mut ahead = 0f32;
     let gap_count: f32 = presences
         .iter()
@@ -337,9 +247,7 @@ pub fn cells(stack: &Stack, group: [f32; 2], entries: &[Entry]) -> (Vec<StackCel
         grow(entries, &presences, along, inner[along] - fixed, &mut sizes);
     }
 
-    // Laid out from zero first, since justify needs the run's length. The
-    // sums go in the order the stack has always added them, so a stack with
-    // no margins, growth or spread lands on exactly the same numbers.
+    // Keep this summing order: a plain stack must land on exactly the same floats.
     let lay = |spread: f32| {
         let mut starts = Vec::with_capacity(entries.len());
         let mut cursor = 0f32;
@@ -361,7 +269,6 @@ pub fn cells(stack: &Stack, group: [f32; 2], entries: &[Entry]) -> (Vec<StackCel
         (starts, cursor)
     };
 
-    // Growth takes the room first, so `between` shares only what it leaves.
     let (mut starts, mut run) = lay(0.);
     let left = inner[along] - run;
     let lead = match stack.justify {
@@ -396,10 +303,6 @@ pub fn cells(stack: &Stack, group: [f32; 2], entries: &[Entry]) -> (Vec<StackCel
     (cells, run)
 }
 
-/// Shares `room` units along the axis among the entries that grow, by
-/// weight, writing each grown box into `sizes`. One that stops short of its
-/// offer, at its maximum or out of room across for its shape, keeps what it
-/// reached and the rest goes round the others again.
 fn grow(entries: &[Entry], presences: &[f32], along: usize, room: f32, sizes: &mut [[f32; 2]]) {
     let weight = |ix: usize| {
         let grow = entries[ix].grow;
@@ -422,8 +325,6 @@ fn grow(entries: &[Entry], presences: &[f32], along: usize, room: f32, sizes: &m
             break;
         }
 
-        // A share past the whole pool would only matter while every grower
-        // is mostly faded, where it would run off without end.
         let offers: Vec<(usize, f32, [f32; 2])> = open
             .iter()
             .map(|&ix| {
@@ -451,9 +352,6 @@ fn grow(entries: &[Entry], presences: &[f32], along: usize, room: f32, sizes: &m
     }
 }
 
-/// The stack's entries for `children` in a group box of `group`, each sized
-/// as it lays out in the box inside the padding, with `presence` saying how
-/// much room each takes.
 pub fn entries(
     stack: &Stack,
     children: &[CanvasItem],
@@ -490,9 +388,6 @@ fn entries_with(
         .collect()
 }
 
-/// `item`'s box of `size` with each side its stack hugs taken from what it
-/// holds (see [`hugged_with`]). Anything but a hugging group comes back as
-/// it was.
 pub fn hugged(
     item: &CanvasItem,
     size: [f32; 2],
@@ -506,9 +401,6 @@ pub fn hugged(
     }
 }
 
-/// A group box of `size` with each side `stack` hugs taken from `children`:
-/// the run along the axis, the widest child across, each plus the padding
-/// and held to `place`'s limits.
 pub fn hugged_with(
     stack: &Stack,
     place: &Place,
@@ -525,8 +417,6 @@ pub fn hugged_with(
     let [left, top, right, bottom] = stack.pads();
     let pads = [left + right, top + bottom];
 
-    // Measured with no room along a hugged side, so nothing grows into it
-    // and a fraction of it counts as nothing.
     let mut probe = size;
     for (axis, side) in probe.iter_mut().enumerate() {
         if stack.hugs(axis) {
@@ -550,9 +440,6 @@ pub fn hugged_with(
     out
 }
 
-/// The frame a hugging group is placed in when its parent doesn't stack
-/// it: `parent` with a cell at the spot its anchor would put a box of its
-/// hugged size, so it lays out as an anchored box of that size would.
 pub fn hug_frame(
     stack: &Stack,
     place: &Place,
@@ -573,24 +460,18 @@ pub fn hug_frame(
     parent.at_cell(StackCell { at, size })
 }
 
-/// What a child takes in the editor and anywhere no case is read: all of
-/// its room while it shows, none while it's switched off.
 pub fn shown(child: &CanvasItem) -> f32 {
     if child.visible { 1. } else { 0. }
 }
 
-/// Held to 0 to 1, a NaN reading as hidden.
 fn presence(p: f32) -> f32 {
     if p.is_nan() { 0. } else { p.clamp(0., 1.) }
 }
 
-/// A broken number reads as none.
 fn finite(n: f32) -> f32 {
     if n.is_finite() { n } else { 0. }
 }
 
-/// A stack that doesn't parse reads as none, so it costs the stack and not
-/// the item.
 pub(crate) fn lenient_stack<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Stack>, D::Error> {
@@ -628,7 +509,6 @@ mod tests {
         Entry::sized([w, h])
     }
 
-    /// An entry that grows by `weight` from `h` high.
     fn growing(w: f32, h: f32, weight: f32) -> Entry {
         Entry {
             grow: weight,
@@ -668,7 +548,6 @@ mod tests {
         let (cells, run) =
             super::cells(&stack, [400., 600.], &[entry(100., 50.), entry(200., 20.)]);
 
-        // 80 long in 600 leaves 260 above, and each is centred across.
         assert_eq!(run, 80.);
         assert_eq!(ats(&cells), [[150., 260.], [100., 320.]]);
     }
@@ -694,12 +573,10 @@ mod tests {
         let mut hidden = entry(100., 50.);
         hidden.presence = 0.;
 
-        // Hidden first: the next one starts at the top with no gap before it.
         let (cells, run) = super::cells(&stack, [400., 600.], &[hidden, entry(80., 20.)]);
         assert_eq!(cells[1].at, [0., 0.]);
         assert_eq!(run, 20.);
 
-        // Hidden between two: one gap, not two.
         let (cells, run) = super::cells(
             &stack,
             [400., 600.],
@@ -721,12 +598,10 @@ mod tests {
             &[entry(80., 20.), fading, entry(80., 20.)],
         );
 
-        // Half its room and half a gap: centred on a 20-long share.
         assert!(near(cells[1].at, [0., 15.]), "{cells:?}");
         assert!(near(cells[2].at, [0., 55.]), "{cells:?}");
         assert_eq!(run, 75.);
 
-        // Junk presence reads as hidden or whole, never past either.
         fading.presence = f32::NAN;
         let (_, run) = super::cells(&stack, [400., 600.], &[entry(80., 20.), fading]);
         assert_eq!(run, 20.);
@@ -740,7 +615,6 @@ mod tests {
         let stack = column(0., StackAlign::Start, StackJustify::Center);
         let (cells, run) = super::cells(&stack, [100., 100.], &[entry(10., 80.), entry(10., 80.)]);
 
-        // 160 in 100 overflows 30 at each end.
         assert_eq!(run, 160.);
         assert_eq!(ats(&cells), [[0., -30.], [0., 50.]]);
     }
@@ -754,8 +628,6 @@ mod tests {
             &[entry(100., 50.), growing(100., 40., 1.), entry(100., 30.)],
         );
 
-        // 50 + 40 + 30 + two gaps leaves 460, all of it for the middle one,
-        // which grows from its own 40. Nothing's left to centre.
         assert_eq!(cells[1].size, [100., 500.]);
         assert_eq!(ats(&cells), [[0., 0.], [0., 60.], [0., 570.]]);
         assert_eq!(run, 600.);
@@ -779,7 +651,6 @@ mod tests {
         assert!(near(cells[2].at, [0., 300.]), "{cells:?}");
         assert!((run - 600.).abs() < 1e-3);
 
-        // Each grows from its own size, sharing only what's left.
         let (cells, _) = super::cells(
             &stack,
             [400., 600.],
@@ -806,13 +677,10 @@ mod tests {
             &[capped, growing(100., 20., 1.), entry(100., 60.)],
         );
 
-        // 500 left: half each would be 270, so the capped one stops at 120
-        // and the other takes the 400 it leaves on top of its own 20.
         assert!(near(cells[0].size, [100., 120.]), "{cells:?}");
         assert!(near(cells[1].size, [100., 420.]), "{cells:?}");
         assert!((run - 600.).abs() < 1e-3);
 
-        // Alone and capped, what it doesn't take goes back to justify.
         let (cells, run) = super::cells(&stack, [400., 600.], &[capped, entry(100., 60.)]);
         assert_eq!(cells[0].size, [100., 120.]);
         assert_eq!(run, 180.);
@@ -821,8 +689,6 @@ mod tests {
 
     #[test]
     fn a_locked_shape_grows_into_the_largest_box_the_room_allows() {
-        // The cover: square, its space across the card's width less 20 and
-        // capped at 540, no base height.
         let cover = |width: f32| Entry {
             size: [width, 0.],
             space: [width, 0.],
@@ -832,23 +698,18 @@ mod tests {
         };
         let stack = column(0., StackAlign::Center, StackJustify::Center);
 
-        // A short card: the room along is the limit, so it's 300 square.
         let (cells, _) = super::cells(&stack, [500., 500.], &[cover(480.), entry(400., 200.)]);
         assert!(near(cells[0].size, [300., 300.]), "{cells:?}");
         assert!(near(cells[0].at, [100., 0.]), "{cells:?}");
 
-        // A tall one: the width is, and what it can't use goes back to
-        // justify, so the block sits centred.
         let (cells, run) = super::cells(&stack, [500., 1200.], &[cover(480.), entry(400., 200.)]);
         assert!(near(cells[0].size, [480., 480.]), "{cells:?}");
         assert!((run - 680.).abs() < 1e-3);
         assert!(near(cells[0].at, [10., 260.]), "{cells:?}");
 
-        // A huge one: its maximum.
         let (cells, _) = super::cells(&stack, [2000., 2000.], &[cover(1900.), entry(400., 200.)]);
         assert!(near(cells[0].size, [540., 540.]), "{cells:?}");
 
-        // A shape that stops short across hands the rest to another grower.
         let (cells, _) = super::cells(
             &stack,
             [500., 1200.],
@@ -883,8 +744,6 @@ mod tests {
         );
         assert!(near(cells[1].size, [100., 400.]), "{cells:?}");
 
-        // Half there, it's still offered the whole room and takes half of it,
-        // so it shrinks away in place.
         hidden.presence = 0.5;
         let (cells, run) = super::cells(&stack, [400., 600.], &[hidden, entry(100., 200.)]);
         assert!(near(cells[0].size, [100., 400.]), "{cells:?}");
@@ -902,12 +761,9 @@ mod tests {
             &[entry(100., 30.), spaced, entry(100., 30.)],
         );
 
-        // 30, a gap of 10 and 12 more, 40, 20 and a gap, then the last.
         assert_eq!(ats(&cells), [[0., 0.], [0., 52.], [0., 122.]]);
         assert_eq!(run, 152.);
 
-        // The same layout with the air baked into a padded height, the old
-        // way, puts the neighbours in the same places.
         let padded = entry(100., 72.);
         let (baked, baked_run) = super::cells(
             &stack,
@@ -917,7 +773,6 @@ mod tests {
         assert_eq!(baked[2].at, cells[2].at);
         assert_eq!(baked_run, run);
 
-        // Hidden, its margins go too.
         spaced.presence = 0.;
         let (cells, run) = super::cells(
             &stack,
@@ -927,7 +782,6 @@ mod tests {
         assert_eq!(cells[2].at, [0., 40.]);
         assert_eq!(run, 70.);
 
-        // A margin on the first child counts even with no gap ahead of it.
         let mut first = entry(100., 30.);
         first.margin = [8., 0.];
         let (cells, _) = super::cells(&stack, [400., 600.], &[first]);
@@ -952,7 +806,6 @@ mod tests {
         );
         assert_eq!(ats(&cells), [[0., 0.], [0., 60.], [0., 550.]]);
 
-        // One child sits at the start, and an overflowing run too.
         let (cells, _) = super::cells(&stack, [400., 600.], &[entry(100., 50.)]);
         assert_eq!(cells[0].at, [0., 0.]);
         let (cells, _) = super::cells(&stack, [400., 60.], &[entry(100., 50.), entry(100., 50.)]);
@@ -977,12 +830,10 @@ mod tests {
         };
         assert_eq!(stack.inner([400., 600.]), [360., 540.]);
 
-        // Cells are in the box inside the padding.
         let (cells, run) = super::cells(&stack, [400., 600.], &[entry(100., 40.)]);
         assert_eq!(cells[0].at, [260., 500.]);
         assert_eq!(run, 40.);
 
-        // Fractions measure against the inner box too.
         let half = child(Place {
             size: [Length::Stage(0.5), Length::Stage(0.5)],
             ..Place::default()
@@ -990,8 +841,6 @@ mod tests {
         let entries = super::entries(&stack, &[half], [400., 600.], shown);
         assert_eq!(entries[0].size, [180., 270.]);
 
-        // Junk or negative padding reads as none, and padding past the box
-        // leaves an empty one.
         let odd = Stack {
             padding: [-5., f32::NAN, 500., 0.],
             ..Stack::default()
@@ -1071,7 +920,6 @@ mod tests {
         off.visible = false;
         let children = [square, capped, off, line];
 
-        // A wide group: the square is held by the height's 60%.
         let stack = column(10., StackAlign::Center, StackJustify::Center);
         let wide = entries(&stack, &children, [1000., 500.], shown);
         let sizes: Vec<[f32; 2]> = wide.iter().map(|e| e.size).collect();
@@ -1084,8 +932,6 @@ mod tests {
         assert!(near(cells[1].at, [375., 373.]), "{cells:?}");
         assert!(near(cells[3].at, [240., 413.]), "{cells:?}");
 
-        // A tall one: the square is held by the width, and the fraction along
-        // the axis is of the group, not of what's left.
         let tall = entries(&stack, &children, [400., 1000.], shown);
         assert_eq!(tall[0].size, [400., 400.]);
         assert_eq!(tall[1].size, [250., 30.]);
@@ -1112,7 +958,6 @@ mod tests {
         assert_eq!(entry.space, [400., 0.]);
         assert_eq!(entry.most, 540.);
 
-        // It saves its stack fields, and a place without them saves none.
         let saved = serde_json::to_value(item.place).unwrap();
         assert_eq!(saved["grow"], json!(1.0));
         assert_eq!(saved["margin"], json!([12.0, 20.0]));
@@ -1146,7 +991,6 @@ mod tests {
             json!({ "axis": "y", "gap": 22.0, "align": "center", "justify": "center" })
         );
 
-        // The newer fields write only when set.
         let full: CanvasItem = serde_json::from_value(json!({
             "id": "card",
             "stack": { "justify": "between", "padding": [1, 2, 3, 4], "reverse": true },
@@ -1160,7 +1004,6 @@ mod tests {
         assert_eq!(saved["stack"]["padding"], json!([1.0, 2.0, 3.0, 4.0]));
         assert_eq!(saved["stack"]["reverse"], json!(true));
 
-        // Fields left out take their defaults, and junk costs only the stack.
         let short: CanvasItem =
             serde_json::from_value(json!({ "id": "r", "stack": { "axis": "x" } })).unwrap();
         assert_eq!(
@@ -1173,13 +1016,11 @@ mod tests {
                 .unwrap();
         assert_eq!((odd.stack, odd.opacity), (None, 0.5));
 
-        // Between is a justify, not an align.
         let wrong: CanvasItem =
             serde_json::from_value(json!({ "id": "w", "stack": { "align": "between" } })).unwrap();
         assert_eq!(wrong.stack, None);
     }
 
-    /// A group stacking `children` down, centred, hugging as `hug` says.
     fn hugging(hug: StackHug, padding: [f32; 4], children: Vec<CanvasItem>) -> CanvasItem {
         CanvasItem {
             id: "column".into(),
@@ -1218,12 +1059,9 @@ mod tests {
         lines[1].place.margin = [2., 4.];
         let group = hugging(StackHug::Along, [5., 6., 5., 8.], lines);
 
-        // 36 + 2 + 28 + 4 + 24, two gaps of 10, and 6 + 8 of padding.
         let size = hugged(&group, [400., 264.], &mut shown);
         assert_eq!(size, [400., 36. + 2. + 28. + 4. + 24. + 20. + 14.]);
 
-        // A hidden line gives its room up, margins and its gap with it, and
-        // one halfway through its fade gives half.
         let mut presence = |child: &CanvasItem| match child.id.as_str() {
             "b" => 0.,
             "c" => 0.5,
@@ -1246,7 +1084,6 @@ mod tests {
         group.place.min_size = [None, Some(100.)];
         assert_eq!(hugged(&group, [400., 264.], &mut shown), [180., 100.]);
 
-        // A group that doesn't hug, and anything but a group, keep their box.
         let plain = hugging(StackHug::None, [0.; 4], vec![line("a", 200., 36.)]);
         assert_eq!(hugged(&plain, [400., 264.], &mut shown), [400., 264.]);
         assert_eq!(hugged(&line("x", 1., 1.), [9., 9.], &mut shown), [9., 9.]);
@@ -1276,8 +1113,6 @@ mod tests {
         };
         let group = hugging(StackHug::Along, [0.; 4], vec![tall, mixed]);
 
-        // Along y the fraction is nothing and the mixed length keeps its
-        // units; across, the group isn't hugged, so half of 400 holds.
         let size = hugged(&group, [400., 264.], &mut shown);
         assert_eq!(size[1], 0. + 10. + 12.);
 
@@ -1297,8 +1132,6 @@ mod tests {
         assert_eq!(entries[0].size, [200., 0.]);
         assert_eq!(entries[1].size, [80., 12.]);
 
-        // Laid out at its hugged size it runs exactly to its end: nothing
-        // grows into the side it hugs and nothing overflows it.
         let (_, run) = cells(&stack, frame.size, &entries);
         assert_eq!(run, size[1]);
     }

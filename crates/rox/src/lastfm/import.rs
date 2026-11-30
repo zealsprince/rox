@@ -1,14 +1,3 @@
-//! The loved-tracks import: Last.fm's loved list pulled into the library as
-//! hearts. A dynamic task, shown in the tasks window only while running or
-//! just finished.
-//!
-//! It only adds, and nothing ever takes a heart back, which also makes a
-//! rerun free. An unresolved name is hearted on its Unknown row
-//! ([`rox_library::unknown`]), so the heart moves to the song once a scan
-//! finds a copy or a plugin plays it. Matching follows
-//! [`rox_library::playlists::reattach`]: exact after folding, a bracketed
-//! qualifier gets a second look, and anything ambiguous is left for a human.
-
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -23,20 +12,16 @@ use rox_services::catalog::Library;
 use rox_services::lastfm::Scrobbler;
 use rox_services::names::Index;
 
-/// The API caps this itself; paging reads the page count the response gives.
 const PAGE: usize = 200;
 
-/// Last.fm asks callers to stay under a handful of requests a second.
 const PAGE_PAUSE: Duration = Duration::from_millis(250);
 
-/// Reaching this means the pagination is lying, not that the list is that long.
 const MAX_PAGES: usize = 500;
 
 #[derive(Default)]
 pub struct Progress {
     done: AtomicUsize,
     total: AtomicUsize,
-    /// A track name while fetching, a phase name otherwise.
     current: Mutex<String>,
     cancel: AtomicBool,
     pace: rox_core::pace::Pace,
@@ -47,7 +32,6 @@ impl Progress {
         self.done.load(Ordering::Relaxed)
     }
 
-    /// Zero until the first page returns.
     pub fn total(&self) -> usize {
         self.total.load(Ordering::Relaxed)
     }
@@ -76,11 +60,8 @@ impl Progress {
 #[derive(Clone, Copy, Default)]
 pub struct Summary {
     pub fetched: usize,
-    /// Loved tracks that named at least one library track.
     pub matched: usize,
-    /// Hearts this run turned on, Unknown rows included.
     pub added: usize,
-    /// Loved tracks that named none, hearted on their Unknown rows.
     pub unknown: usize,
     pub stopped: bool,
 }
@@ -111,7 +92,6 @@ impl Summary {
     }
 }
 
-/// App-global so it outlives the settings window that started it.
 #[derive(Default)]
 struct Running(Option<Arc<Progress>>);
 
@@ -134,7 +114,6 @@ pub fn dismiss(cx: &mut App) {
     cx.set_global(Last(None));
 }
 
-/// Stops at the next page. What already matched is still applied.
 pub fn stop(cx: &mut App) {
     if let Some(progress) = progress(cx) {
         progress.cancel.store(true, Ordering::Relaxed);
@@ -154,8 +133,6 @@ pub fn blocked_reason(cx: &App) -> Option<&'static str> {
     None
 }
 
-/// Sessions are filed by the api key that minted them, so this is the account
-/// under the key the reads sign with, not whatever connected last.
 pub(crate) fn username() -> String {
     Settings::load()
         .accounts
@@ -164,7 +141,6 @@ pub(crate) fn username() -> String {
         .to_string()
 }
 
-/// The scrobbler's fallback order: the settings override, then the build's key.
 pub(crate) fn api_key() -> String {
     let key = Settings::load().accounts.lastfm.api_key;
     if key.is_empty() {
@@ -184,7 +160,7 @@ pub fn start(library: Entity<Library>, scrobbler: Entity<Scrobbler>, cx: &mut Ap
     let progress = Arc::new(Progress::default());
     cx.set_global(Running(Some(progress.clone())));
     cx.set_global(Last(None));
-    // Nothing observes an app-global pass on its own.
+
     crate::tasks_window::repaint_while_running(cx);
     crate::tasks_window::open(cx);
     cx.spawn(async move |cx| {
@@ -225,15 +201,12 @@ fn apply(
     scrobbler: &Entity<Scrobbler>,
     cx: &mut App,
 ) -> Summary {
-    // Counted before the write, after which they all read as favourites.
     let already = library.read(cx).favourite_ids();
     let added = found.ids.iter().filter(|id| !already.contains(id)).count();
     library.update(cx, |library, cx| {
         library.set_favourites(&found.ids, true, cx);
     });
-    // These came from Last.fm: the mirrors absorb them rather than pushing them
-    // back out. Same update pass, so it lands before the library event reaches
-    // the mirrors' diffs.
+
     scrobbler.update(cx, |scrobbler, cx| {
         scrobbler.absorb_favourites(cx);
     });
@@ -282,7 +255,6 @@ fn run(
     for track in &loved {
         let found = index.resolve(&track.artist, &track.title);
         if found.is_empty() {
-            // The loved list has no album to give the row.
             let row =
                 unknown::row(&conn, &track.artist, &track.title, "").map_err(|e| e.to_string())?;
             ids.push(row);
@@ -304,7 +276,6 @@ fn run(
     })
 }
 
-/// No album: the loved list doesn't include one.
 struct Loved {
     artist: String,
     title: String,
@@ -315,7 +286,6 @@ struct Pages {
     total: usize,
 }
 
-/// Unsigned: a public read of a named account needs an api key, no session.
 fn fetch_page(key: &str, user: &str, page: usize) -> Result<(Vec<Loved>, Pages), String> {
     let query = BTreeMap::from([
         ("method", "user.getlovedtracks".to_string()),
@@ -345,7 +315,6 @@ fn parse_page(text: &str) -> Result<(Vec<Loved>, Pages), String> {
     let number = |field: &str| -> usize {
         attr.and_then(|a| a.get(field))
             .map(|v| match v {
-                // Strings today, but take numbers too.
                 serde_json::Value::String(s) => s.parse().unwrap_or(0),
                 other => other.as_u64().unwrap_or(0) as usize,
             })

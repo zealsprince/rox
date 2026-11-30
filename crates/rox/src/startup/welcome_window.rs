@@ -1,8 +1,3 @@
-//! The welcome window, opened on the first launch and from the Application
-//! menu. Two stages: cards pointing at what's worth knowing, then the quick
-//! start, the shipped workspaces as picture tiles that apply a whole look in
-//! one click.
-
 use std::time::Duration;
 
 use gpui::{
@@ -35,7 +30,7 @@ pub fn open(state: AppState, cx: &mut App) {
             return;
         }
     }
-    // Wide enough for three cards across without squeezing their copy.
+
     let bounds = Bounds::centered(None, size(px(1240.), px(660.)), cx);
     let handle = rox_panel_api::panel::open_child_window(
         cx,
@@ -74,23 +69,16 @@ impl Stage {
 struct WelcomeWindow {
     state: AppState,
     backdrop: WindowBackdrop,
-    /// Read once on open, so render never reparses the embedded bundles.
     workspaces: Vec<Tile>,
     hovered_tile: Option<usize>,
-    /// Measured by a probe canvas each paint, for the hover pan's pixel math.
-    /// The seed is corrected by the first paint.
     tiles_width: f32,
     stage: usize,
     language: Option<String>,
-    /// Read on open and again once the offer is answered.
     menu: MenuStatus,
     menu_error: Option<String>,
     check_updates: bool,
-    /// One handle for every stage, reset on each step.
     scroll: ScrollHandle,
-    /// Nothing here takes typing; this puts the arrow keys on the dispatch path.
     focus: FocusHandle,
-    /// This window pumps its own frames, so the backdrop needs its own wake.
     _backdrop_changed: Subscription,
 }
 
@@ -100,8 +88,7 @@ impl WelcomeWindow {
         let _backdrop_changed = cx.observe(&state.now_art, |_, _, cx| cx.notify());
         let focus = cx.focus_handle();
         window.focus(&focus);
-        // An unparseable header falls back to the frame's aspect, which renders
-        // the picture static.
+
         fn sized(path: SharedString) -> (SharedString, f32) {
             let aspect = rox_design::assets::png_aspect(&path).unwrap_or(FRAME_ASPECT);
             (path, aspect)
@@ -226,26 +213,18 @@ fn line(text: impl Into<SharedString>) -> Div {
     div().text_color(palette::text_muted()).child(text.into())
 }
 
-/// The card's copy is measured at this basis, which keeps a card as tall as
-/// its own text.
 const CARD_BASIS: f32 = 300.0;
 
 const MIN_TILE_W: f32 = 400.0;
 
-/// Past three the shelf reads as a contact sheet; more room goes to bigger
-/// pictures instead.
 const MAX_TILE_COLUMNS: f32 = 3.0;
 
-/// The shipped previews are about 1400px across, so this is roughly where a
-/// fullscreen shelf starts upscaling them on a 2x display.
 const MAX_TILE_W: f32 = 900.0;
 
 fn card(icon: &'static str, title: impl Into<SharedString>, body: impl IntoElement) -> Div {
     div()
         .flex()
         .flex_col()
-        // Grow from a real basis rather than zero, so a card comes out as tall as
-        // its own text and a long line can't set its width.
         .flex_grow()
         .flex_shrink()
         .flex_basis(px(CARD_BASIS))
@@ -274,8 +253,6 @@ fn card(icon: &'static str, title: impl Into<SharedString>, body: impl IntoEleme
         .child(body)
 }
 
-/// A row rather than a wrapping grid: a wrapped flex line takes its height
-/// from the container, which stretches the first row to half the page.
 fn cards(cards: impl IntoIterator<Item = Div>) -> Div {
     div()
         .flex()
@@ -286,7 +263,6 @@ fn cards(cards: impl IntoIterator<Item = Div>) -> Div {
 
 const SCROLL_LANE: f32 = 16.0;
 
-/// The caller keeps [`SCROLL_LANE`] clear inside the column.
 fn scroll_lane(column: impl IntoElement, scroll: &ScrollHandle) -> Div {
     div().relative().child(column).child(
         div()
@@ -317,8 +293,6 @@ impl TilePreviews {
     }
 }
 
-/// Every preview crops to 16:9 of the column's width, so the shelf reads as
-/// a uniform reel.
 const FRAME_ASPECT: f32 = 16. / 9.;
 
 fn workspace_tile(
@@ -339,15 +313,10 @@ fn workspace_tile(
         .overflow_hidden()
         .bg(palette::bg_control())
         .map(|d| match preview {
-            // The picture renders at its real height and the hover pans down and back.
-            // The raised-cosine easing starts and ends at the top, so the loop never
-            // jumps.
             Some((path, aspect)) if width / aspect > frame_height => {
                 let height = (width / aspect).round();
                 let pan = height - frame_height;
-                // Fill at the picture's exact aspect, not Cover: Cover's ratio check sits
-                // on a knife edge here and jitters horizontally while panning. The offset
-                // rounds to whole pixels for the same reason.
+                // Exact aspect, whole pixels: Cover's ratio check jitters while panning.
                 let frame = move |offset: f32| {
                     img(path.clone())
                         .absolute()
@@ -360,7 +329,6 @@ fn workspace_tile(
                         .rounded(tokens::RADIUS)
                 };
                 if hovered {
-                    // Sweep time scales with distance, so every shot drifts at the same pace.
                     let duration = Duration::from_secs_f32((pan / 12.).clamp(4., 16.));
                     d.child(
                         frame(0.).with_animation(
@@ -541,11 +509,7 @@ impl WelcomeWindow {
         }
     }
 
-    /// Applying goes through the frontmost workspace, since this window has
-    /// none of its own.
     fn shelf(&self, cx: &mut Context<Self>) -> AnyElement {
-        // The pan math needs pixels, so a probe measures the laid-out width every
-        // paint and wakes the view when it moves. One frame of lag during a drag.
         let tiles_width = self.tiles_width;
         let entity = cx.entity().downgrade();
         let probe = canvas(
@@ -573,8 +537,7 @@ impl WelcomeWindow {
             .floor()
             .clamp(1., MAX_TILE_COLUMNS);
         let tile_width = (((tiles_width - gap * (columns - 1.)) / columns).min(MAX_TILE_W)).floor();
-        // Size the grid to its columns, or flex would wrap a fourth tile in past
-        // the cap.
+
         let grid_width = tile_width * columns + gap * (columns - 1.);
 
         div()
@@ -684,9 +647,6 @@ impl Render for WelcomeWindow {
                 .child(div().text_lg().child(stage.title()))
                 .child(line(stage.lead()));
 
-            // The language switch sits on the first page: nobody should have to find
-            // the settings window in a language that isn't theirs. The update check
-            // sits beside it, so it's offered before the first launch check runs.
             let heading = div()
                 .flex()
                 .flex_row()
@@ -797,7 +757,6 @@ impl Render for WelcomeWindow {
                 .flex()
                 .flex_col()
                 .track_focus(&self.focus)
-                // Modified keystrokes pass through so the app's chords keep working.
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                     if event.keystroke.modifiers.modified() {
                         return;

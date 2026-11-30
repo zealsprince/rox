@@ -34,25 +34,15 @@ struct TabState {
     active_panel: Option<Arc<dyn PanelView>>,
 }
 
-/// A panel move driven by the middle mouse button, or Alt+Left where gpui's
-/// built-in drag isn't listening: the hand-rolled twin of that built-in
-/// left-button drag. The source TabPanel starts it past the drag threshold,
-/// the DockArea tracks the pointer and hosts the chip, and the TabPanel
-/// under the release finishes it through the same drop path as the
-/// built-in drag.
 pub(crate) struct MiddleDrag {
     pub(crate) panel: Arc<dyn PanelView>,
     pub(crate) source: WeakEntity<TabPanel>,
-    /// The chip drawn at the pointer, prebuilt at drag start.
     pub(crate) chip: Entity<DragPanel>,
     pub(crate) position: Point<Pixels>,
-    /// The button holding the drag; only its release ends it. Middle, or
-    /// Left when Alt was held at the press.
     pub(crate) button: MouseButton,
 }
 
-/// Movement below this is a middle click, past it a middle drag. Same value
-/// as gpui's private DRAG_THRESHOLD.
+/// Same value as gpui's private DRAG_THRESHOLD.
 const MIDDLE_DRAG_THRESHOLD: f64 = 2.;
 
 #[derive(Clone)]
@@ -90,38 +80,20 @@ impl Render for DragPanel {
 pub struct TabPanel {
     focus_handle: FocusHandle,
     dock_area: WeakEntity<DockArea>,
-    /// The stock_panel can be None, if is None, that means the panels can't be split or move
     stack_panel: Option<WeakEntity<StackPanel>>,
     pub(crate) panels: Vec<Arc<dyn PanelView>>,
     pub(crate) active_ix: usize,
-    /// If this is true, the Panel closable will follow the active panel's closable,
-    /// otherwise this TabPanel will not able to close
-    ///
-    /// This is used for Dock to limit the last TabPanel not able to close, see [`super::Dock::new`].
     pub(crate) closable: bool,
 
     tab_bar_scroll_handle: ScrollHandle,
     zoomed: bool,
     collapsed: bool,
-    /// When drag move, will get the placement of the panel to be split
     will_split_placement: Option<Placement>,
-    /// Is TabPanel used in Tiles.
     in_tiles: bool,
-    /// The open right-click menu: its anchor position, the menu, and the
-    /// dismiss subscription that clears it.
     context_menu: Option<(Point<Pixels>, Entity<PopupMenu>, Subscription)>,
-    /// Where an arming button (middle, or left with Alt held) went down and
-    /// on which panel: a tab arms its own panel, the body arms the active
-    /// one. Becomes a [`MiddleDrag`] once the pointer moves past the
-    /// threshold; released in place on a tab, a middle press stays a
-    /// middle-click close.
     pending_middle_drag: Option<(Point<Pixels>, Arc<dyn PanelView>, MouseButton)>,
-    /// The panel body's bounds, recorded at paint: mouse listeners don't
-    /// include element bounds the way DragMoveEvent does, and the middle-drag
-    /// placement math needs them.
+    /// Recorded at paint: mouse events carry no element bounds, unlike DragMoveEvent.
     content_bounds: Rc<Cell<Bounds<Pixels>>>,
-    /// rox addition: this group renders cached, so it subscribes to what its
-    /// tab bar reads from outside its own subtree.
     watch: Watch,
 }
 
@@ -151,10 +123,6 @@ impl Panel for TabPanel {
     }
 
     fn min_size(&self, cx: &App) -> Size<Pixels> {
-        // As demanding as the most demanding visible tab; any of them can
-        // become the active one. Seed at zero, not the global floor, so a
-        // panel that opts into a smaller min (the search bar) is honored;
-        // panels keep the 40px floor by default through `Panel::min_size`.
         self.visible_panels(cx)
             .fold(gpui::size(px(0.), px(0.)), |acc, panel| {
                 let min = panel.min_size(cx);
@@ -163,9 +131,6 @@ impl Panel for TabPanel {
     }
 
     fn max_size(&self, cx: &App) -> Size<Pixels> {
-        // A tab shows one panel at a time in the same slot, so the most
-        // permissive cap wins: a capped panel tabbed with an unbounded one
-        // stays unbounded. No visible panel means no slot to cap.
         let mut any = false;
         let max = self
             .visible_panels(cx)
@@ -205,10 +170,8 @@ impl Panel for TabPanel {
 
     fn dump(&self, cx: &App) -> PanelState {
         let mut state = PanelState::new(self);
-        // Set the tabs info up front, not inside the loop: an empty tab panel
-        // still has to dump as tabs. Left on the PanelState default of
-        // `Panel(Null)`, restore routes "TabPanel" through the registry, which
-        // has no builder for it, and the window comes back as an InvalidPanel.
+        // Set up front: an empty tab panel left on the `Panel(Null)` default restores as
+        // InvalidPanel.
         state.info = PanelInfo::tabs(self.active_ix);
         for panel in self.panels.iter() {
             state.add_child(panel.dump(cx));
@@ -248,7 +211,6 @@ impl TabPanel {
         }
     }
 
-    /// Mark the TabPanel as being used in Tiles.
     pub(super) fn set_in_tiles(&mut self, in_tiles: bool) {
         self.in_tiles = in_tiles;
     }
@@ -257,7 +219,6 @@ impl TabPanel {
         self.stack_panel = Some(view);
     }
 
-    /// Return current active_panel View
     pub fn active_panel(&self, cx: &App) -> Option<Arc<dyn PanelView>> {
         let panel = self.panels.get(self.active_ix);
 
@@ -265,7 +226,6 @@ impl TabPanel {
             if panel.visible(cx) {
                 Some(panel.clone())
             } else {
-                // Return the first visible panel
                 self.visible_panels(cx).next()
             }
         } else {
@@ -273,17 +233,10 @@ impl TabPanel {
         }
     }
 
-    /// Rox addition: the panel body's bounds as of the last paint. Empty
-    /// until this group has painted once, so a caller reading it during the
-    /// first frame gets a miss rather than a wrong hit.
     pub fn content_bounds(&self) -> Bounds<Pixels> {
         self.content_bounds.get()
     }
 
-    /// Rox addition: make a specific panel the active tab and hand it the
-    /// keyboard, whether or not it was already the active one. Used by the
-    /// dock's focus-by-name so a shortcut can jump straight to a panel that
-    /// is behind other tabs. No-op if the panel isn't in this group.
     pub fn focus_panel(
         &mut self,
         panel: &Arc<dyn PanelView>,
@@ -293,8 +246,7 @@ impl TabPanel {
         let Some(ix) = self.panels.iter().position(|p| p == panel) else {
             return false;
         };
-        // set_active_ix focuses when the index changes; do it here too so an
-        // already-active tab still takes focus.
+
         self.set_active_ix(ix, window, cx);
         panel.focus_handle(cx).focus(window);
         true
@@ -311,7 +263,6 @@ impl TabPanel {
         self.tab_bar_scroll_handle.scroll_to_item(ix);
         self.focus_active_panel(window, cx);
 
-        // Sync the active state to all panels
         cx.spawn_in(window, async move |view, cx| {
             _ = cx.update(|window, cx| {
                 _ = view.update(cx, |view, cx| {
@@ -330,7 +281,6 @@ impl TabPanel {
         cx.notify();
     }
 
-    /// Add a panel to the end of the tabs
     pub fn add_panel(
         &mut self,
         panel: Arc<dyn PanelView>,
@@ -363,7 +313,7 @@ impl TabPanel {
 
         panel.on_added_to(cx.entity().downgrade(), window, cx);
         self.panels.push(panel);
-        // set the active panel to the new panel
+
         if active {
             self.set_active_ix(self.panels.len() - 1, window, cx);
         }
@@ -371,7 +321,6 @@ impl TabPanel {
         cx.notify();
     }
 
-    /// Add panel to try to split
     pub fn add_panel_at(
         &mut self,
         panel: Arc<dyn PanelView>,
@@ -395,8 +344,6 @@ impl TabPanel {
         cx.notify();
     }
 
-    /// rox addition: public so applying a preset can rebuild a panel in its
-    /// own tab slot.
     pub fn insert_panel_at(
         &mut self,
         panel: Arc<dyn PanelView>,
@@ -419,25 +366,17 @@ impl TabPanel {
         cx.notify();
     }
 
-    /// Whether a specific panel in this group may close: the same guards as
-    /// [`Panel::closable`], but for any panel rather than the active one.
-    ///
-    /// Deliberately looser than upstream, which also refused the last panel
-    /// of a section: the workspace recovers an empty center through the
-    /// View menu, so being last is no reason to stay.
+    /// Looser than upstream, which refused a section's last panel: the View menu recovers an empty
+    /// center.
     fn can_close_panel(&self, panel: &Arc<dyn PanelView>, cx: &App) -> bool {
         if !self.closable {
             return false;
         }
 
-        // rox addition: closing a panel is a layout edit. Checked here as
-        // well as through the lock below, since Tiles waives that one.
         if !crate::design_mode() {
             return false;
         }
 
-        // Locked groups (zoomed, or detached from any stack) keep their
-        // panels, except in Tiles, where panels always may close.
         if self.is_locked(cx) && !self.in_tiles {
             return false;
         }
@@ -445,10 +384,6 @@ impl TabPanel {
         panel.closable(cx)
     }
 
-    /// Move a tab to another index, the app-level reorder route (the
-    /// settings window's layout tree). The active index follows its
-    /// panel, so the shown surface and focus never change. Out-of-range
-    /// indices do nothing.
     pub fn move_panel(&mut self, from_ix: usize, to_ix: usize, cx: &mut Context<Self>) {
         if from_ix == to_ix || from_ix >= self.panels.len() || to_ix >= self.panels.len() {
             return;
@@ -466,10 +401,6 @@ impl TabPanel {
         cx.notify();
     }
 
-    /// Lift the tab at `ix` out of this group into a group of its own,
-    /// inserted right after this one in the parent stack (the settings
-    /// window's layout tree route). A solo tab already is its own group,
-    /// so that and out-of-range indices do nothing.
     pub fn lift_panel(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.panels.len() <= 1 {
             return;
@@ -495,9 +426,6 @@ impl TabPanel {
         cx.notify();
     }
 
-    /// rox: takes a panel out to show it in another window. Its `on_removed`
-    /// runs with [`panel_moving`] true, so it can keep what a move carries
-    /// over instead of tearing it down.
     pub fn move_panel_out(
         &mut self,
         panel: Arc<dyn PanelView>,
@@ -507,7 +435,6 @@ impl TabPanel {
         while_moving(|| self.remove_panel(panel, window, cx));
     }
 
-    /// Remove a panel from the tab panel
     pub fn remove_panel(
         &mut self,
         panel: Arc<dyn PanelView>,
@@ -516,17 +443,14 @@ impl TabPanel {
     ) {
         self.detach_panel(panel, window, cx);
         self.remove_self_if_empty(window, cx);
-        // Only unzoom when this group holds the zoom; an unconditional
-        // ZoomOut would make DockArea drop another group's zoomed view.
-        // The flag has to follow the event or the zoom menu label lags one
-        // click behind after a pop-out.
+        // Only unzoom when this group holds the zoom, or DockArea drops another group's zoomed
+        // view. The flag has to follow the event or the zoom menu label lags a click behind.
         if self.zoomed {
             self.zoomed = false;
             cx.emit(PanelEvent::ZoomOut);
         }
         cx.emit(PanelEvent::LayoutChanged);
-        // Wake observers: remaining panels watch the group to know when
-        // they become solo.
+
         cx.notify();
     }
 
@@ -540,9 +464,7 @@ impl TabPanel {
         let panel_view = panel.view();
         let removed_ix = self.panels.iter().position(|p| p.view() == panel_view);
         self.panels.retain(|p| p.view() != panel_view);
-        // Removing a tab left of the active one shifts the vec, so the
-        // active index has to shift with it or the shown tab jumps. The
-        // active panel itself doesn't change, so no activation round-trip.
+
         if let Some(removed_ix) = removed_ix {
             if removed_ix < self.active_ix {
                 self.active_ix -= 1;
@@ -553,14 +475,11 @@ impl TabPanel {
         }
     }
 
-    /// Check to remove self from the parent StackPanel, if there is no panel left
     pub(crate) fn remove_self_if_empty(&self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.panels.is_empty() {
             return;
         }
 
-        // rox: a nested area keeps its last group, so a tab can be dropped
-        // back in.
         if self.keeps_place(cx) {
             return;
         }
@@ -587,7 +506,6 @@ impl TabPanel {
     }
 
     fn is_locked(&self, cx: &App) -> bool {
-        // rox addition: out of design mode the whole layout is furniture.
         if !crate::design_mode() {
             return true;
         }
@@ -604,10 +522,6 @@ impl TabPanel {
             return true;
         }
 
-        // A panel that asked to be pinned locks its group: no dragging it
-        // out, no rearranging, nothing dropped in. rox builds one panel
-        // per group, so this reads as per-panel; a mixed group locks as a
-        // whole, the conservative call.
         if self.panels.iter().any(|panel| panel.locked(cx)) {
             return true;
         }
@@ -615,7 +529,6 @@ impl TabPanel {
         self.stack_panel.is_none()
     }
 
-    /// Return true if self or parent only have last panel.
     fn is_last_panel(&self, cx: &App) -> bool {
         if let Some(parent) = &self.stack_panel {
             if let Some(stack_panel) = parent.upgrade() {
@@ -628,41 +541,28 @@ impl TabPanel {
         self.panels.len() <= 1
     }
 
-    /// rox addition: an empty group that is the last one in a nested area.
-    /// It stays, so the area keeps a place to drop a tab into. Public so the
-    /// app can aim Add Panel at it.
     pub fn keeps_place(&self, cx: &App) -> bool {
         self.empty_in_nested_area(cx) && self.is_last_panel(cx)
     }
 
-    /// rox addition: the half of [`Self::keeps_place`] that doesn't read the
-    /// parent split.
     pub(crate) fn empty_in_nested_area(&self, cx: &App) -> bool {
         self.panels.is_empty() && crate::is_nested_area(self.dock_area.entity_id(), cx)
     }
 
-    /// Number of panels in the group. A panel can use this (with an observe
-    /// on its hosting tab panel) to tell whether it is alone in its group -
-    /// the dock draws no header then, so solo panels host their own
-    /// controls. Deliberately the raw count, no visibility filter: checking
-    /// visibility reads every panel entity, and a panel asking from inside
-    /// its own render would deadlock on itself.
+    /// The raw count: a visibility filter reads every panel entity, and a panel asking from its own
+    /// render would deadlock on itself.
     pub fn panels_count(&self) -> usize {
         self.panels.len()
     }
 
-    /// The tabs in order, for app-level traversal of the live layout, the
-    /// same entities `dump` serializes.
     pub fn panels(&self) -> &[Arc<dyn PanelView>] {
         &self.panels
     }
 
-    /// The active tab's index.
     pub fn active_index(&self) -> usize {
         self.active_ix
     }
 
-    /// Return all visible panels
     fn visible_panels<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = Arc<dyn PanelView>> + 'a {
         self.panels.iter().filter_map(|panel| {
             if panel.visible(cx) {
@@ -673,12 +573,7 @@ impl TabPanel {
         })
     }
 
-    /// Return true if the tab panel is draggable.
-    ///
-    /// E.g. if the parent and self only have one panel, it is not draggable.
     fn draggable(&self, cx: &App) -> bool {
-        // rox: the last-panel guard keeps the window from being emptied. A
-        // nested area may empty: the canvas keeps it as an item.
         let nested = self
             .dock_area
             .upgrade()
@@ -687,19 +582,10 @@ impl TabPanel {
         !self.is_locked(cx) && (nested || !self.is_last_panel(cx))
     }
 
-    /// Return true if the tab panel is droppable.
-    ///
-    /// E.g. if the tab panel is locked, it is not droppable.
     fn droppable(&self, cx: &App) -> bool {
         !self.is_locked(cx)
     }
 
-    /// Open the right-click menu for a panel: the panel's own dropdown
-    /// items (which include their own close), then zoom, all acting on that
-    /// panel rather than the active one. One menu per tab panel; opening
-    /// replaces any open one. Public so a composition host inside the tab
-    /// can serve the same fallback menu for a hosted child the dock never
-    /// sees.
     pub fn open_panel_menu(
         &mut self,
         panel: Arc<dyn PanelView>,
@@ -710,7 +596,7 @@ impl TabPanel {
         let view = cx.entity().clone();
         let zoomed = self.zoomed;
         let zoomable = self.zoomable(cx).map_or(false, |v| v.menu_visible());
-        // Hands focus back to the panel when the menu dismisses.
+
         let focus_handle = self.focus_handle(cx);
 
         let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
@@ -724,9 +610,8 @@ impl TabPanel {
                         rox_i18n::t!("dock-zoom-in")
                     })
                     .disabled(!zoomable)
-                    // The action is set only so the row shows its chord;
-                    // the on_click below does the work (a menu item with
-                    // a handler ignores the action on click).
+                    // Set only so the row shows its chord: a menu item with a handler ignores the
+                    // action on click.
                     .action(Box::new(ToggleZoom))
                     .on_click({
                         let view = view.clone();
@@ -748,9 +633,6 @@ impl TabPanel {
         cx.notify();
     }
 
-    /// Tears down the open context menu and hands focus back to the panel,
-    /// the same way the menu's own dismiss would. Wired to the occluding
-    /// backdrop so an outside press always closes the menu.
     fn dismiss_context_menu(
         &mut self,
         _: &MouseDownEvent,
@@ -780,8 +662,6 @@ impl TabPanel {
         h_flex()
             .gap_1()
             .occlude()
-            // rox addition: the occlusion hides this press from the group's
-            // own handler, so the toolbar reports it.
             .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
                 this.note_press(true, window, cx);
             }))
@@ -831,12 +711,8 @@ impl TabPanel {
                     .dropdown_menu({
                         let zoomable = state.zoomable.map_or(false, |v| v.menu_visible());
 
-                        // The panel's own dropdown already ends with close,
-                        // so only zoom joins it here.
                         move |menu, window, cx| {
                             view.update(cx, |this, cx| {
-                                // Hands focus back to the panel when the menu
-                                // closes, as the right-click menu does.
                                 let focus_handle = this.focus_handle(cx);
                                 this.dropdown_menu(menu.action_context(focus_handle), window, cx)
                                     .separator()
@@ -877,7 +753,6 @@ impl TabPanel {
         let view_entity_id = cx.entity().entity_id();
         let toggle_button_panels = dock_area.toggle_button_panels;
 
-        // Check if current TabPanel's entity_id matches the one stored in DockArea for this placement
         if !match placement {
             DockPlacement::Left => {
                 dock_area.left_dock.is_some() && toggle_button_panels.left == Some(view_entity_id)
@@ -954,8 +829,6 @@ impl TabPanel {
             return div().into_any_element();
         };
 
-        // rox: the group a nested area keeps has no tabs to show; its body
-        // takes the drop.
         if self.keeps_place(cx) {
             return div().into_any_element();
         }
@@ -977,10 +850,6 @@ impl TabPanel {
                 return div().into_any_element();
             }
 
-            // A lone panel gets no tab chrome at all: its management is
-            // in the right-click menu, and panels host their own controls
-            // when solo (see `panels_count`). Only dock toggle buttons
-            // still force a bar.
             if !has_extend_dock_button && right_dock_button.is_none() {
                 return div().into_any_element();
             }
@@ -1051,8 +920,6 @@ impl TabPanel {
                                 }
                             }),
                         )
-                        // The solo title reads as the panel's tab, so it
-                        // arms a middle-button move like one.
                         .when(state.droppable, |this| {
                             this.on_mouse_down(
                                 MouseButton::Middle,
@@ -1068,9 +935,6 @@ impl TabPanel {
                                     }
                                 }),
                             )
-                            // Alt+Left arms the same move, but only when the
-                            // built-in drag above isn't using the left
-                            // button; two drags off one press would fight.
                             .when(!state.draggable, |this| {
                                 this.on_mouse_down(
                                     MouseButton::Left,
@@ -1107,7 +971,6 @@ impl TabPanel {
                     h_flex()
                         .items_center()
                         .top_0()
-                        // Right -1 for avoid border overlap with the first tab
                         .right(-px(1.))
                         .border_r_1()
                         .border_b_1()
@@ -1127,7 +990,6 @@ impl TabPanel {
                     return None;
                 }
 
-                // Always not show active tab style, if the panel is collapsed
                 if self.collapsed {
                     active = false;
                 }
@@ -1135,7 +997,6 @@ impl TabPanel {
                 Some(
                     Tab::default()
                         .when(!has_extend_dock_button && ix == 0, |this| {
-                            // Right 1px for avoid border overlap with the first tab
                             this.right(px(1.))
                         })
                         .map(|this| {
@@ -1146,9 +1007,6 @@ impl TabPanel {
                             }
                         })
                         .selected(active)
-                        // Middle button, anywhere on the tab: a click closes
-                        // it, dragging past the threshold moves the panel
-                        // (the root's mouse-move handler takes it from here).
                         .on_mouse_down(
                             MouseButton::Middle,
                             cx.listener({
@@ -1163,10 +1021,6 @@ impl TabPanel {
                                 }
                             }),
                         )
-                        // Alt+Left arms the same move, but only when the
-                        // built-in drag below isn't using the left button
-                        // (a collapsed dock's tabs, or a tab that can't
-                        // drag); two drags off one press would fight.
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener({
@@ -1202,15 +1056,12 @@ impl TabPanel {
                             cx.listener({
                                 let panel = panel.clone();
                                 move |this, _: &MouseUpEvent, window, cx| {
-                                    // Still armed means no drag started.
                                     let Some((_, pending, button)) =
                                         this.pending_middle_drag.take()
                                     else {
                                         return;
                                     };
-                                    // Only a middle press closes; a stray
-                                    // middle release over an Alt+Left arm
-                                    // just disarms.
+
                                     if button != MouseButton::Middle {
                                         return;
                                     }
@@ -1260,7 +1111,6 @@ impl TabPanel {
                 )
             }))
             .last_empty_space(
-                // empty space to allow move to last tab right
                 div()
                     .id("tab-bar-empty-space")
                     .h_full()
@@ -1320,7 +1170,6 @@ impl TabPanel {
         }
 
         let Some(active_panel) = state.active_panel.as_ref() else {
-            // rox: the group a nested area keeps is all drop target.
             if self.keeps_place(cx) {
                 return self.render_kept_place(state, cx);
             }
@@ -1329,18 +1178,8 @@ impl TabPanel {
 
         let is_render_in_tabs = self.panels.len() > 1 && self.inner_padding(cx);
 
-        // rox: a body holding dock areas of its own (a canvas's grids) hands
-        // every drag gesture to them. The innermost drop target already
-        // takes a drop, but this group's preview would cover theirs, its
-        // capture-phase Alt+Left would arm a move of the whole host, and a
-        // release between the inner areas would land here unpreviewed.
         let droppable = state.droppable && !crate::hosts_docks(active_panel.view().entity_id(), cx);
 
-        // A middle drag in flight with the pointer over this panel: the
-        // placement its release would use, for the same split preview the
-        // built-in drag gets. The root edge bands outrank the group, so
-        // no preview here while one of them claims the pointer.
-        // rox: the drag may be held by another area, a grid's or the window's.
         let middle_target = DockArea::middle_drag_holder(cx).and_then(|dock| {
             let dock = dock.read(cx);
             let drag = dock.middle_drag.as_ref()?;
@@ -1367,12 +1206,6 @@ impl TabPanel {
                 .absolute()
                 .size_full()
             })
-            // The panel body opens the same menu as its tab on right-click,
-            // so a lone chrome-less panel stays manageable. A panel
-            // whose content serves context menus of its own opts out: the
-            // content's menu opens on the same bubble-phase right-click
-            // without stopping it, so opening one here too would stack the
-            // panel dropdown on top of it.
             .when(!active_panel.content_context_menu(cx), |this| {
                 this.on_mouse_down(
                     MouseButton::Right,
@@ -1397,10 +1230,6 @@ impl TabPanel {
                             .cached(StyleRefinement::default().absolute().size_full()),
                     ),
             )
-            // A middle-button press on the body arms a move of the active
-            // panel; the root's mouse-move handler starts the drag past the
-            // threshold. Gated on droppable (= not locked) rather than
-            // draggable, so a section's last panel can still move out.
             .when(droppable, |this| {
                 this.on_mouse_down(
                     MouseButton::Middle,
@@ -1410,11 +1239,8 @@ impl TabPanel {
                         }
                     }),
                 )
-                // Alt+Left arms the same move, and it is the rearrange
-                // gesture on the body, so claim the press in the capture
-                // phase: panel content must not react to a grab (an
-                // empty-state's click-to-open, say), and without the down
-                // event no click fires on the release either.
+                // Capture phase: panel content must not react to a grab, and without the down event
+                // no click fires on release.
                 .capture_any_mouse_down(cx.listener(
                     |this, event: &MouseDownEvent, _, cx| {
                         if event.button != MouseButton::Left || !event.modifiers.alt {
@@ -1429,8 +1255,6 @@ impl TabPanel {
             })
             .when(droppable, |this| {
                 this.on_drag_move(cx.listener(Self::on_panel_drag_move))
-                    // A release of the drag's own button over this panel
-                    // lands the drag here.
                     .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_move_release))
                     .on_mouse_up(MouseButton::Left, cx.listener(Self::on_move_release))
                     .on_drop(cx.listener(|this, drag: &DragPanel, window, cx| {
@@ -1464,9 +1288,6 @@ impl TabPanel {
             .into_any_element()
     }
 
-    /// rox addition: the body of the group a nested area keeps. Nothing but
-    /// the drop target, lit while a drag is over it, so it draws nothing
-    /// otherwise.
     fn render_kept_place(&self, state: &TabState, cx: &mut Context<Self>) -> gpui::AnyElement {
         let middle_over = DockArea::middle_drag_holder(cx).is_some_and(|dock| {
             let dock = dock.read(cx);
@@ -1477,9 +1298,8 @@ impl TabPanel {
         });
         let content_bounds = self.content_bounds.clone();
 
-        // drag_over rather than the body's group_drag_over: a cached group
-        // repaints on the hover change it reports, and there is no drag-move
-        // placement here to do that.
+        // drag_over, not the body's group_drag_over: a cached group repaints on the hover change it
+        // reports.
         v_flex()
             .id("active-panel")
             .flex_1()
@@ -1503,15 +1323,6 @@ impl TabPanel {
             .into_any_element()
     }
 
-    /// The split direction for a pointer inside bounds. A central rectangle
-    /// merges into the tabs (None). The top and bottom claim a band that hugs
-    /// the real edge, capped so a tall panel doesn't hand its whole upper or
-    /// lower half to a vertical split; the interior height between the bands
-    /// splits left or right. The old envelope style compared normalized
-    /// distances, so the top and bottom wedges widened toward the vertical
-    /// center and pinched side-by-side into a sliver right before the edge
-    /// took over, worst of all on thin panels where that sliver was the
-    /// whole panel.
     fn placement_for(position: Point<Pixels>, bounds: Bounds<Pixels>) -> Option<Placement> {
         if bounds.size.width <= px(0.) || bounds.size.height <= px(0.) {
             return None;
@@ -1543,7 +1354,6 @@ impl TabPanel {
         })
     }
 
-    /// Calculate the split direction based on the current mouse position
     fn on_panel_drag_move(
         &mut self,
         drag: &DragMoveEvent<DragPanel>,
@@ -1557,8 +1367,6 @@ impl TabPanel {
         }
     }
 
-    /// rox addition: arm a move. The render after this is what puts the
-    /// window-wide move listener up.
     fn arm_move(
         &mut self,
         at: Point<Pixels>,
@@ -1570,16 +1378,12 @@ impl TabPanel {
         cx.notify();
     }
 
-    /// rox addition: drop an armed move, and its listener with the next
-    /// render.
     fn disarm_move(&mut self, cx: &mut Context<Self>) {
         if self.pending_middle_drag.take().is_some() {
             cx.notify();
         }
     }
 
-    /// An armed move turns into a drag once the pointer is past the threshold,
-    /// wherever it is by then.
     fn armed_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some((start, _, button)) = self.pending_middle_drag.as_ref() else {
             return;
@@ -1591,10 +1395,7 @@ impl TabPanel {
         if (event.position - *start).magnitude() <= MIDDLE_DRAG_THRESHOLD {
             return;
         }
-        // Deliberately looser than draggable: a section's last panel
-        // (the lone center panel, say) may still move to another
-        // section. Dropping it on itself is a no-op, so this can't
-        // strand anything the built-in drag's guard protects.
+
         if self.is_locked(cx) {
             self.disarm_move(cx);
             return;
@@ -1618,8 +1419,6 @@ impl TabPanel {
         window.refresh();
     }
 
-    /// A release over the panel body: if a hand-rolled drag is using the
-    /// released button, take it from the dock and drop it here.
     fn on_move_release(
         &mut self,
         event: &MouseUpEvent,
@@ -1627,7 +1426,7 @@ impl TabPanel {
         cx: &mut Context<Self>,
     ) {
         self.pending_middle_drag = None;
-        // rox: the holder, which may be another area than this group's.
+
         let Some(dock) = DockArea::middle_drag_holder(cx) else {
             return;
         };
@@ -1643,8 +1442,6 @@ impl TabPanel {
         self.on_middle_drop(drag, event.position, window, cx);
     }
 
-    /// Complete a hand-rolled drag released over this panel: the same
-    /// placement math and drop path as the built-in drag.
     fn on_middle_drop(
         &mut self,
         drag: MiddleDrag,
@@ -1660,9 +1457,6 @@ impl TabPanel {
         self.on_drop(&drag, None, true, window, cx);
     }
 
-    /// Handle the drop event when dragging a panel
-    ///
-    /// - `active` - When true, the panel will be active after the drop
     fn on_drop(
         &mut self,
         drag: &DragPanel,
@@ -1674,7 +1468,6 @@ impl TabPanel {
         let panel = drag.panel.clone();
         let is_same_tab = drag.tab_panel == cx.entity();
 
-        // If target is same tab, and it is only one panel, do nothing.
         if is_same_tab
             && ix.is_none()
             && (self.will_split_placement.is_none() || self.panels.len() == 1)
@@ -1682,19 +1475,12 @@ impl TabPanel {
             return;
         }
 
-        // rox: an empty group has nothing to split beside, so a drop fills it.
         if self.panels.is_empty() {
             self.will_split_placement = None;
         }
 
-        // Here is looks like remove_panel on a same item, but it difference.
-        //
-        // We must to split it to remove_panel, unless it will be crash by error:
-        // Cannot update ui::dock::tab_panel::TabPanel while it is already being updated
-        //
-        // `ix` was computed at render time, before the detach below shifts
-        // the vec; capture the panel's index first so a rightward same-group
-        // drag doesn't land one slot past the indicator.
+        // Split from remove_panel, or gpui panics: TabPanel is already being updated. `ix` predates
+        // the detach shifting the vec, so capture the panel's index first.
         let same_tab_from_ix = if is_same_tab {
             let panel_view = panel.view();
             self.panels.iter().position(|p| p.view() == panel_view)
@@ -1707,18 +1493,13 @@ impl TabPanel {
             let _ = drag.tab_panel.update(cx, |view, cx| {
                 view.detach_panel(panel.clone(), window, cx);
                 view.remove_self_if_empty(window, cx);
-                // rox: the source may sit in another area, which hears of
-                // the move only from its own groups.
+
                 cx.emit(PanelEvent::LayoutChanged);
                 cx.notify();
             });
         }
 
-        // Insert into new tabs
         if let Some(placement) = self.will_split_placement {
-            // rox: the split's new group holds the panel alone, so it's that
-            // group's active one. Its add finds the index already 0 and
-            // focuses nothing.
             self.split_panel(panel.clone(), placement, None, window, cx);
             panel.focus_handle(cx).focus(window);
         } else if let Some(mut ix) = ix {
@@ -1726,12 +1507,11 @@ impl TabPanel {
                 ix -= 1;
             }
             self.insert_panel_at(panel, ix, window, cx);
-            // rox: a reorder can land on the index already active, which
-            // focuses nothing, and the drag left keys with no panel.
+
             self.focus_active_panel(window, cx);
         } else {
             self.add_panel_with_active(panel, active, window, cx);
-            // rox: as above, for a tab dropped at the end of the strip.
+
             self.focus_active_panel(window, cx);
         }
 
@@ -1739,7 +1519,6 @@ impl TabPanel {
         cx.emit(PanelEvent::LayoutChanged);
     }
 
-    /// Add panel with split placement
     fn split_panel(
         &self,
         panel: Arc<dyn PanelView>,
@@ -1749,7 +1528,7 @@ impl TabPanel {
         cx: &mut Context<Self>,
     ) {
         let dock_area = self.dock_area.clone();
-        // wrap the panel in a TabPanel
+
         let new_tab_panel = cx.new(|cx| Self::new(None, dock_area.clone(), window, cx));
         new_tab_panel.update(cx, |view, cx| {
             view.add_panel(panel, window, cx);
@@ -1792,13 +1571,8 @@ impl TabPanel {
                 );
             });
         } else {
-            // 1. Create new StackPanel with new axis
-            // 2. Move cx.entity() from parent StackPanel to the new StackPanel
-            // 3. Add the new TabPanel to the new StackPanel at the correct index
-            // 4. Add new StackPanel to the parent StackPanel at the correct index
             let tab_panel = cx.entity().clone();
 
-            // Try to use the old stack panel, not just create a new one, to avoid too many nested stack panels
             let new_stack_panel = if stack_panel.read(cx).panels_len() <= 1 {
                 stack_panel.update(cx, |view, cx| {
                     view.remove_all_panels(window, cx);
@@ -1864,16 +1638,8 @@ impl TabPanel {
         }
     }
 
-    /// rox addition: a press anywhere in this group, heard in the capture
-    /// phase. It records the group as the last one clicked, which the dock's
-    /// keyboard zoom targets. A press on the chrome (tabs, title, toolbar)
-    /// also focuses the panel shown, as a press in its content does: buttons
-    /// refuse focus on press, so a toolbar click would leave the keys with
-    /// another panel. Capture runs first, so a text input in the title still
-    /// takes focus itself afterwards.
+    /// Buttons refuse focus on press, so a press on the chrome focuses the shown panel here.
     fn note_press(&mut self, chrome: bool, window: &mut Window, cx: &mut Context<Self>) {
-        // The other half of the focus-ring story: a press means the ring
-        // goes, since it answers the keyboard only.
         if crate::focus_visible() {
             crate::set_focus_visible(false);
             cx.refresh_windows();
@@ -1889,13 +1655,10 @@ impl TabPanel {
         }
     }
 
-    /// The keyboard path into zoom; same behavior as the menu item.
     pub(crate) fn toggle_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.on_action_toggle_zoom(&ToggleZoom, window, cx);
     }
 
-    /// Zoom out only; a no-op when not zoomed, so callers can fire it
-    /// blindly without flipping an unzoomed group in.
     pub(crate) fn zoom_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.zoomed {
             self.on_action_toggle_zoom(&ToggleZoom, window, cx);
@@ -1932,10 +1695,6 @@ impl TabPanel {
         .detach();
     }
 
-    /// rox addition: step to the next visible tab of this group, wrapping
-    /// at the end. `step` is +1 or -1. Only visible panels are candidates,
-    /// the same set the tab bar draws, so a hidden panel can't be cycled
-    /// onto a screen it isn't on.
     fn cycle_tab(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
         let shown: Vec<usize> = (0..self.panels.len())
             .filter(|&ix| self.panels[ix].visible(cx))
@@ -1943,9 +1702,7 @@ impl TabPanel {
         if shown.len() < 2 {
             return;
         }
-        // The active index can point at a hidden panel, in which case
-        // active_panel falls through to the first visible one; start the
-        // step from where the tab bar actually shows the highlight.
+
         let at = shown
             .iter()
             .position(|&ix| ix == self.active_ix)
@@ -1962,10 +1719,6 @@ impl TabPanel {
         self.cycle_tab(-1, window, cx);
     }
 
-    /// rox addition: hand the chord to whichever panel this group is
-    /// showing. A panel with no settings ignores it, and the action stops
-    /// there rather than falling through to the group outside, which would
-    /// open the wrong panel's window.
     fn on_action_panel_settings(
         &mut self,
         _: &OpenPanelSettings,
@@ -1990,8 +1743,6 @@ impl TabPanel {
             self.remove_panel(panel, window, cx);
         }
 
-        // Remove self from the parent DockArea.
-        // This is ensure to remove from Tiles
         if self.panels.is_empty() && self.in_tiles {
             let tab_panel = Arc::new(cx.entity());
             window.defer(cx, {
@@ -2005,19 +1756,11 @@ impl TabPanel {
         }
     }
 
-    // Bind actions to the tab panel, only when the tab panel is not collapsed.
-    //
-    // ToggleZoom deliberately isn't bound here: rox routes the zoom chord
-    // through the dock's toggle_zoom_active so it acts on the last-clicked
-    // group, not the focused one. Handling it here too would double-toggle
-    // it back to a no-op. The zoom button and menu items call
-    // on_action_toggle_zoom directly, so they don't need the binding.
+    // ToggleZoom isn't bound here: the dock's toggle_zoom_active handles the chord, and a second
+    // handler double-toggles it.
     fn bind_actions(&self, cx: &mut Context<Self>) -> Div {
         v_flex().when(!self.collapsed, |this| {
             this.on_action(cx.listener(Self::on_action_close_panel))
-                // The tab step acts on the innermost group holding focus:
-                // action dispatch bubbles from the focused node outward, so
-                // a nested group answers before the one it sits in.
                 .on_action(cx.listener(Self::on_action_next_tab))
                 .on_action(cx.listener(Self::on_action_prev_tab))
                 .on_action(cx.listener(Self::on_action_panel_settings))
@@ -2038,9 +1781,6 @@ impl EventEmitter<DismissEvent> for TabPanel {}
 impl EventEmitter<PanelEvent> for TabPanel {}
 impl Render for TabPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
-        // The dock area holds the lock and panel style, the parent split
-        // answers whether this is the last group, and every tab's title shows
-        // whether or not it's the one rendered.
         let dock_area = self.dock_area.upgrade();
         let stack_panel = self.stack_panel.as_ref().and_then(|stack| stack.upgrade());
         let mut watched: Vec<&dyn Watched> =
@@ -2065,20 +1805,11 @@ impl Render for TabPanel {
             .size_full()
             .overflow_hidden()
             .bg(cx.theme().background)
-            // Record this group as the last one clicked; the dock's
-            // keyboard zoom targets it. Capture phase, so tabs and panel
-            // content that stop mouse events can't hide the click.
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
                 let chrome = !this.content_bounds.get().contains(&event.position);
                 this.note_press(chrome, window, cx);
             }))
-            // An armed press (middle or Alt+Left, on a tab or the body)
-            // becomes a panel move once the pointer travels past the
-            // threshold.
             .on_mouse_move(cx.listener(Self::armed_move))
-            // rox: the same, window-wide, for as long as a move is armed.
-            // The root's handler only hears the pointer over this group, and
-            // a quick first pull off a short strip leaves it in one event.
             .when(self.pending_middle_drag.is_some(), |this| {
                 let tabs = cx.entity();
                 this.child(
@@ -2099,8 +1830,6 @@ impl Render for TabPanel {
                     .size_0(),
                 )
             })
-            // Any unclaimed release of an arming button disarms; runs after
-            // the tab and body handlers since bubble goes children first.
             .on_mouse_up(
                 MouseButton::Middle,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| {
@@ -2115,12 +1844,6 @@ impl Render for TabPanel {
             )
             .child(self.render_title_bar(&state, window, cx))
             .child(self.render_active_panel(&state, window, cx))
-            // The focus ring, drawn once the keyboard put focus in this
-            // group. An overlay rather than a border on the root: a real
-            // border would take a pixel off the content and shift the
-            // whole panel every time focus arrived. Plain and
-            // uninteractive, so it registers no hitbox and nothing under
-            // it loses a click.
             .when(
                 crate::focus_visible() && focus_handle.contains_focused(window, cx),
                 |this| {
@@ -2134,15 +1857,8 @@ impl Render for TabPanel {
                     )
                 },
             )
-            // Same structure as gpui-component's ContextMenu element: a
-            // window-sized occluding layer swallows the dismissing click,
-            // the inner anchored pins the menu to the pointer. The layer also
-            // dismisses on its own press: the menu's on_mouse_down_out is
-            // unreliable through the deferred overlay (and the root menu skips
-            // its own dismiss while a submenu is open), so an outside click
-            // would otherwise leave the menu stuck open, holding focus. A
-            // press on the menu or an open submenu hits their occluding
-            // hitbox first, so only genuine outside presses reach this.
+            // The layer dismisses on its own press: on_mouse_down_out is unreliable through the
+            // deferred overlay, and the root menu skips its dismiss while a submenu is open.
             .when_some(self.context_menu.as_ref(), |this, (position, menu, _)| {
                 this.child(
                     deferred(
@@ -2178,12 +1894,9 @@ impl Render for TabPanel {
 }
 
 thread_local! {
-    /// rox: set while [`TabPanel::move_panel_out`] runs.
     static MOVING: Cell<bool> = const { Cell::new(false) };
 }
 
-/// rox: whether the panel being removed is moving to another window, as a
-/// Pop Out moves it, rather than closing. Read from `on_removed`.
 pub fn panel_moving() -> bool {
     MOVING.with(Cell::get)
 }
@@ -2216,21 +1929,17 @@ mod tests {
         }
     }
 
-    // placement_for is the pure split-direction math the drop preview and the
-    // middle-drag drop both rely on. Bounds plus a pointer in, a placement out,
-    // no Window or App needed.
-
     #[test]
     fn placement_center_merges_into_tabs() {
         let b = bounds(0., 0., 400., 400.);
-        // Dead center falls in the merge rectangle, so no split.
+
         assert_eq!(TabPanel::placement_for(point(px(200.), px(200.)), b), None);
     }
 
     #[test]
     fn placement_edges_pick_their_side() {
         let b = bounds(0., 0., 400., 400.);
-        // Left/right come from the interior height, between the top/bottom bands.
+
         assert_eq!(
             TabPanel::placement_for(point(px(20.), px(200.)), b),
             Some(Placement::Left)
@@ -2239,7 +1948,7 @@ mod tests {
             TabPanel::placement_for(point(px(380.), px(200.)), b),
             Some(Placement::Right)
         );
-        // Top and bottom bands hug the real edges.
+
         assert_eq!(
             TabPanel::placement_for(point(px(200.), px(5.)), b),
             Some(Placement::Top)
@@ -2252,12 +1961,10 @@ mod tests {
 
     #[test]
     fn placement_band_is_capped_on_tall_panels() {
-        // On a very tall panel the top/bottom band caps at 64px rather than a
-        // full quarter, so a point at 100px down is interior, not Top.
         let b = bounds(0., 0., 400., 2000.);
         let p = TabPanel::placement_for(point(px(200.), px(100.)), b);
         assert!(p == Some(Placement::Left) || p == Some(Placement::Right));
-        // Inside the 64px band it is still Top.
+
         assert_eq!(
             TabPanel::placement_for(point(px(200.), px(30.)), b),
             Some(Placement::Top)
@@ -2266,8 +1973,6 @@ mod tests {
 
     #[test]
     fn placement_uses_a_quarter_band_on_short_panels() {
-        // Short panel: the band is a quarter of the height (well under 64px),
-        // so 30px down on a 120px-tall panel is Top (quarter = 30px).
         let b = bounds(0., 0., 400., 120.);
         assert_eq!(
             TabPanel::placement_for(point(px(200.), px(10.)), b),
@@ -2277,7 +1982,6 @@ mod tests {
 
     #[test]
     fn placement_degenerate_bounds_never_split() {
-        // Zero-area bounds can't be divided; guard against a divide-by-zero.
         assert_eq!(
             TabPanel::placement_for(point(px(0.), px(0.)), bounds(0., 0., 0., 0.)),
             None
@@ -2318,7 +2022,6 @@ mod tests {
         }
     }
 
-    // An area of one tab group holding `leaves` panels, and that group.
     fn area_of(
         leaves: usize,
         window: &mut Window,
@@ -2328,8 +2031,6 @@ mod tests {
         (area, groups.remove(0))
     }
 
-    // An area whose root split holds one tab group per count, each with that
-    // many panels, and the groups.
     fn area_with(
         counts: &[usize],
         window: &mut Window,
@@ -2357,13 +2058,11 @@ mod tests {
         (area, groups)
     }
 
-    // Mark `area` as nested in a panel's body, the way a canvas's grid is.
     fn nest(area: &Entity<DockArea>, cx: &mut App) {
         let host = cx.new(|_| Host).entity_id();
         area.update(cx, |area, cx| area.set_nested(host, cx));
     }
 
-    // The children of an area's root split.
     fn root_children(area: &Entity<DockArea>, cx: &App) -> Vec<Arc<dyn PanelView>> {
         let DockItem::Split { view, .. } = area.read(cx).items() else {
             unreachable!("the test areas have a split at the root");
@@ -2406,7 +2105,6 @@ mod tests {
                 assert!(holds(&root_children(&grid, cx), &from));
                 assert_eq!(to.read(cx).panels.len(), 2);
 
-                // The saved form: a root split holding one empty tab group.
                 let dump = grid.read(cx).dump(cx);
                 assert!(matches!(dump.center.info, PanelInfo::Stack { .. }));
                 assert_eq!(dump.center.children.len(), 1);
@@ -2430,8 +2128,6 @@ mod tests {
             .unwrap();
         cx.run_until_parked();
 
-        // A split preview left over from an earlier hover can't split an
-        // empty group: the tab fills it.
         window
             .update(cx, |_, window, cx| {
                 let panel = other.read(cx).panels[0].clone();
@@ -2605,7 +2301,7 @@ mod tests {
 
         let window = cx.add_window(|_, _| Host);
         let seen: Rc<RefCell<Vec<&'static str>>> = Rc::default();
-        // The areas are held here: their groups only hold them weakly.
+
         let (_areas, from, to, _subscriptions) = window
             .update(cx, |_, window, cx| {
                 let (a, from) = area_of(2, window, cx);
@@ -2650,8 +2346,6 @@ mod tests {
         );
     }
 
-    // A panel the tree was built with goes when it closes, a panel moved to
-    // another group lives on there, and the group the move emptied goes too.
     #[gpui::test]
     fn a_panel_the_tree_was_built_with_is_dropped_when_it_closes(cx: &mut gpui::TestAppContext) {
         let window = cx.add_window(|_, _| Host);
@@ -2697,7 +2391,6 @@ mod tests {
         );
     }
 
-    // The same through a saved layout, the path every launch restores by.
     #[gpui::test]
     fn a_restored_panel_is_dropped_when_it_closes(cx: &mut gpui::TestAppContext) {
         let window = cx.add_window(|_, _| Host);

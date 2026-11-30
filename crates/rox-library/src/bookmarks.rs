@@ -1,12 +1,6 @@
-//! Playback bookmarks: a saved position inside a track, with an optional
-//! name and color. Keyed by track id with the key fragment snapshotted
-//! beside it, so a file or plugin track that returns under a fresh id gets
-//! its marks back through [`reattach`]. Positions are on a cue track's own
-//! clock.
-
 use rusqlite::{Connection, OptionalExtension, params};
 
-/// No foreign key: a deleted track's marks wait for [`reattach`].
+/// No foreign key: a deleted track's marks wait for reattach.
 pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS bookmarks (
@@ -27,14 +21,11 @@ pub struct Bookmark {
     pub id: i64,
     pub track_id: i64,
     pub position_ms: u32,
-    /// Empty for an unnamed mark; views show the time instead.
     pub name: String,
-    /// `#rrggbb`, or None for the theme accent.
     pub color: Option<String>,
     pub created: i64,
 }
 
-/// A mark whose track is gone doesn't list until [`reattach`] brings it back.
 #[derive(Clone, Debug)]
 pub struct BookmarkRow {
     pub bookmark: Bookmark,
@@ -52,10 +43,6 @@ pub struct BookmarkRow {
     pub rating: u8,
 }
 
-/// A track row's key fragment over a `t` alias, the form
-/// [`TrackKey::to_fragment`](crate::cue::TrackKey::to_fragment) writes. The
-/// source prefix keeps a plugin key that reads like a path on disk from
-/// relinking to the local file.
 const FRAGMENT: &str = "CASE WHEN t.source = 'local' THEN '' ELSE t.source || '|' END
      || CASE WHEN t.sub = 0 THEN t.path ELSE t.path || '#' || t.sub END";
 
@@ -71,7 +58,6 @@ fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
-/// `path` is the key's fragment form, which [`reattach`] matches on.
 pub fn add(
     conn: &Connection,
     track_id: i64,
@@ -124,7 +110,6 @@ pub fn get(conn: &Connection, id: i64) -> rusqlite::Result<Option<Bookmark>> {
     .optional()
 }
 
-/// Every mark with a live track, in browse order.
 pub fn all(conn: &Connection) -> rusqlite::Result<Vec<BookmarkRow>> {
     let mut stmt = conn.prepare_cached(
         "SELECT b.id, b.track_id, b.position_ms, b.name, b.color, b.created,
@@ -207,9 +192,6 @@ pub fn remove_for_tracks(conn: &Connection, track_ids: &[i64]) -> rusqlite::Resu
     Ok(gone)
 }
 
-/// Relink marks whose track was pruned and returned under a fresh id, by
-/// their key fragment, each within the source it snapshotted. None when
-/// nothing was dangling.
 pub fn reattach(conn: &Connection) -> rusqlite::Result<Option<usize>> {
     conn.execute(
         &format!(
@@ -376,7 +358,6 @@ mod tests {
         add(&conn, 1, "plugin:demo|/a.flac", 5_000, "", None).unwrap();
         assert_eq!(reattach(&conn).unwrap(), None);
 
-        // A local file at the same path must not claim the plugin's mark.
         conn.execute("DELETE FROM tracks", []).unwrap();
         track(&conn, 11, "/a.flac", 0);
         assert_eq!(reattach(&conn).unwrap(), Some(0));

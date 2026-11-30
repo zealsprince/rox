@@ -1,22 +1,7 @@
-//! The desktop's reduced-motion preference, which Reduce Motion's System
-//! choice follows ([`settings::reduce_motion`]).
-//!
-//! Linux asks the desktop portal's Settings interface, on the session bus rox
-//! already talks to, with `ReadOne`, a plain read that never raises a dialog:
-//! `org.freedesktop.appearance` `reduced-motion` where the portal's backend
-//! offers it, else GNOME's `enable-animations`. Windows reads the Show
-//! Animations switch. macOS isn't read, so there the setting is On or Off.
-//!
-//! A missing bus, a missing portal or a key no backend offers all read as no
-//! preference, quietly. The read runs at startup and again whenever a
-//! workspace window comes to the front, so a change made in the desktop's
-//! settings lands when the user comes back.
-
 use gpui::App;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 use rox_core::settings;
 
-/// Read the preference again and hand it to the settings static.
 pub(crate) fn reread(cx: &mut App) {
     platform::read(cx);
 }
@@ -34,7 +19,6 @@ mod platform {
     const PATH: &str = "/org/freedesktop/portal/desktop";
     const SETTINGS: &str = "org.freedesktop.portal.Settings";
 
-    /// One connection for every read, opened on the first.
     static BUS: Mutex<Option<zbus::Connection>> = Mutex::new(None);
 
     pub(super) fn read(cx: &mut App) {
@@ -92,8 +76,6 @@ mod platform {
         reply.body().deserialize::<OwnedValue>().ok()
     }
 
-    /// A value can arrive wrapped in a second variant, as the portal's older
-    /// `Read` answers.
     fn inner<'a>(value: &'a Value<'a>) -> &'a Value<'a> {
         match value {
             Value::Value(boxed) => inner(boxed),
@@ -101,7 +83,6 @@ mod platform {
         }
     }
 
-    /// `1` asks for reduced motion. `0` and anything unknown is no preference.
     pub(super) fn reduced_motion(value: &Value<'_>) -> Option<bool> {
         match inner(value) {
             Value::U32(n) => Some(*n == 1),
@@ -153,8 +134,7 @@ mod platform {
 
     pub(super) fn read(cx: &mut App) {
         let mut on: BOOL = 1;
-        // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL through pvParam,
-        // which points at `on` for the length of the call.
+        // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL through pvParam, which points at `on`.
         let read = unsafe {
             SystemParametersInfoW(
                 SPI_GETCLIENTAREAANIMATION,

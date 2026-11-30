@@ -1,7 +1,3 @@
-//! One rating, three shapes: the app's 0-100 value, a whole-star POPM/RATING
-//! for star-only players, and an exact FMPS_Rating so half points survive.
-//! Every conversion lives here, on lofty's MusicBee thresholds.
-
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
@@ -13,15 +9,12 @@ use lofty::mpeg::MpegFile;
 use lofty::ogg::{OpusFile, VorbisComments};
 use lofty::probe::Probe;
 
-/// FreeDesktop's 0.0-1.0 fraction: a TXXX description on ID3v2, a Vorbis key.
 pub const FMPS_KEY: &str = "FMPS_Rating";
 
-/// 1-5 stars. A set value never rounds to zero, so half a star writes as one.
 pub fn stars(value: u8) -> u8 {
     ((value + 10) / 20).clamp(1, 5)
 }
 
-/// The 0-10 display form `Field::Rating` speaks ("8", "7.5").
 pub fn display(value: u8) -> String {
     if value.is_multiple_of(10) {
         (value / 10).to_string()
@@ -30,7 +23,6 @@ pub fn display(value: u8) -> String {
     }
 }
 
-/// "0" parses to Some(0), the explicit clear.
 pub fn parse_display(s: &str) -> Option<u8> {
     let n: f32 = s.trim().parse().ok()?;
     if !n.is_finite() || !(0.0..=10.0).contains(&n) {
@@ -51,8 +43,6 @@ pub fn parse_fmps(s: &str) -> Option<u8> {
     Some((n * 100.0).round() as u8)
 }
 
-/// Parse lofty's "email|stars|counter" popularimeter text, or a bare Vorbis
-/// RATING number (small values read as stars, the rest as 0-100).
 pub fn parse_popm_text(s: &str) -> Option<u8> {
     let parts: Vec<&str> = s.split('|').collect();
     if parts.len() == 3 {
@@ -67,8 +57,6 @@ pub fn parse_popm_text(s: &str) -> Option<u8> {
     })
 }
 
-/// An empty email merges to a bare POPM frame or RATING key, the forms other
-/// players read.
 pub fn popm_text(value: u8) -> String {
     format!("|{}|0", stars(value))
 }
@@ -86,8 +74,6 @@ pub fn from_popm_byte(byte: u8) -> u8 {
     stars * 20
 }
 
-/// FMPS first, then the star forms. Never an error: a scan must not lose a
-/// file over its rating.
 pub fn read(path: &Path, kind: FileType) -> Option<u8> {
     catch_unwind(AssertUnwindSafe(|| read_inner(path, kind)))
         .ok()
@@ -131,7 +117,6 @@ fn read_inner(path: &Path, kind: FileType) -> Option<u8> {
     }
 }
 
-/// FMPS first, then POPM, off the native frames the generic tag hides.
 pub fn from_id3v2(tag: &Id3v2Tag) -> Option<u8> {
     let mut popm = None;
     for frame in tag {
@@ -150,7 +135,6 @@ pub fn from_id3v2(tag: &Id3v2Tag) -> Option<u8> {
     popm
 }
 
-/// FMPS first, then a bare RATING or RATING:email key.
 pub fn from_vorbis(tag: &VorbisComments) -> Option<u8> {
     let mut popm = None;
     for (key, value) in tag.items() {
@@ -159,7 +143,7 @@ pub fn from_vorbis(tag: &VorbisComments) -> Option<u8> {
         {
             return Some(value);
         }
-        // Provider email scales (Picard's 0-25) are read as 0-100.
+
         if popm.is_none()
             && (key.eq_ignore_ascii_case("RATING")
                 || key
@@ -172,8 +156,8 @@ pub fn from_vorbis(tag: &VorbisComments) -> Option<u8> {
     popm
 }
 
-/// FMPS freeform atom only. `rate` holds no stars and `rtng` is Apple's
-/// content advisory, so reading either would invent a rating.
+/// FMPS atom only: `rate` holds no stars and `rtng` is Apple's content advisory, so reading either
+/// would invent a rating.
 pub fn from_ilst(tag: &Ilst) -> Option<u8> {
     tag.into_iter()
         .filter(|atom| match atom.ident() {

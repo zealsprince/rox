@@ -1,19 +1,4 @@
-//! Converting tracks to another format by spawning ffmpeg. rox encodes
-//! nothing itself, so the feature only exists when the binary does:
-//! [`available`] probes once per session and gates every surface.
-//!
-//! The interesting case is a cue track: a span of a shared image, trimmed
-//! with `-ss`/`-to` as input options for an exact cut, its album-level tags
-//! dropped for the library row's own.
-//!
-//! Nothing ever overwrites. An existing destination is skipped, with no flag
-//! to turn that off, because the alternative is a pattern typo eating a
-//! library.
-//!
-//! A [`Custom`] format's arguments go to ffmpeg as a vector, never a shell.
-//! [`parse_args`] refuses anything this module owns, and [`check`] encodes a
-//! tenth of a second of silence before a run, so a bad encoder fails in the
-//! dialog rather than on every file.
+//! Nothing overwrites a destination, and a [`Custom`]'s arguments go as a vector, never a shell.
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -30,24 +15,20 @@ use rox_library::writer::Field;
 
 use crate::tags::guess;
 
-/// Flat, one file per track: what filling a phone or USB stick wants.
 pub const DEFAULT_PATTERN: &str = "%artist% - %title%";
 
 pub const MIRROR_PATTERN: &str = "%albumartist%/%album%/%track% - %title%";
 
-/// Each worker is a whole encoder; past four the machine is the job.
 const MAX_WORKERS: usize = 4;
 
 const POLL: Duration = Duration::from_millis(100);
 
-/// The reason is in the last few lines; the rest is banner and progress.
 const STDERR_TAIL: usize = 400;
 
 /// Without it every conversion pops a console window in front of the app.
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Every spawn in this module goes through here.
 fn command(binary: &str) -> Command {
     let mut command = Command::new(binary);
     command
@@ -63,9 +44,6 @@ fn command(binary: &str) -> Command {
     command
 }
 
-/// The settings path, else `ffmpeg` in the data folder, else the program
-/// folders and PATH. The data folder works on every channel: a Flatpak can't
-/// run the host's ffmpeg, but a static build dropped there runs.
 pub fn binary() -> String {
     let setting = Settings::load().convert.ffmpeg;
     resolve(&setting, &rox_core::settings::data_dir(), |program| {
@@ -73,16 +51,12 @@ pub fn binary() -> String {
     })
 }
 
-/// Split out for tests, with the program lookup passed in so they never read
-/// the process-wide program folders. [`PROBED`] keys on the result, so a
-/// newly dropped build or a changed folder list re-probes.
 fn resolve(setting: &str, data_dir: &Path, find: impl FnOnce(&str) -> Option<PathBuf>) -> String {
     let custom = setting.trim();
     if !custom.is_empty() {
         return custom.to_string();
     }
 
-    // `is_file`: a folder named ffmpeg would fail with a baffling permissions error.
     let dropped = data_dir.join("ffmpeg");
     if dropped.is_file() {
         return dropped.to_string_lossy().into_owned();
@@ -94,10 +68,8 @@ fn resolve(setting: &str, data_dir: &Path, find: impl FnOnce(&str) -> Option<Pat
     }
 }
 
-/// One spawn per binary per session, keyed so a changed setting re-probes.
 static PROBED: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
 
-/// Without ffmpeg there's no menu item, dialog, or settings search hit at all.
 pub fn available() -> bool {
     let binary = binary();
     let probed = PROBED.get_or_init(|| Mutex::new(HashMap::new()));
@@ -109,12 +81,10 @@ pub fn available() -> bool {
     found
 }
 
-/// Anything but a clean exit reads as not there.
 fn probe(binary: &str) -> bool {
     version(binary).is_ok()
 }
 
-/// Keeps the failure's reason for the settings test button.
 fn version(binary: &str) -> Result<String, String> {
     let mut ask = command(binary);
     ask.stdout(Stdio::piped());
@@ -143,8 +113,6 @@ fn version(binary: &str) -> Result<String, String> {
     }
 }
 
-/// Fresh on every press, and cached too, so a pass enables every Convert
-/// surface without a restart.
 pub fn test() -> Result<String, String> {
     let binary = binary();
     let answer = version(&binary);
@@ -156,7 +124,6 @@ pub fn test() -> Result<String, String> {
     answer
 }
 
-/// No format knobs: a preset means "a good FLAC", not a compression level.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum Preset {
     #[default]
@@ -168,7 +135,6 @@ pub enum Preset {
 }
 
 impl Preset {
-    /// Dropdown order: lossless, lossy by commonness, then WAV.
     pub const ALL: [Preset; 5] = [
         Preset::Flac,
         Preset::Mp3320,
@@ -177,7 +143,6 @@ impl Preset {
         Preset::Wav,
     ];
 
-    /// A name rather than an index, so adding a preset doesn't renumber the rest.
     pub fn key(self) -> &'static str {
         match self {
             Preset::Flac => "flac",
@@ -202,7 +167,6 @@ impl Preset {
         }
     }
 
-    /// Also tells ffmpeg which container to write.
     pub fn ext(self) -> &'static str {
         match self {
             Preset::Flac => "flac",
@@ -222,13 +186,11 @@ impl Preset {
         }
     }
 
-    /// Opus in Ogg and WAV have nowhere for a picture, so those drop it.
     fn keeps_art(self) -> bool {
         matches!(self, Preset::Flac | Preset::Mp3320 | Preset::Mp3V0)
     }
 }
 
-/// Built only through [`Custom::parse`], where every refusal happens.
 #[derive(Clone, Default, PartialEq, Eq, Hash, Debug)]
 pub struct Custom {
     pub ext: String,
@@ -253,7 +215,6 @@ impl Custom {
     }
 }
 
-/// Refused, never stripped: someone who typed `-y` meant it.
 fn owned_flags() -> [(&'static str, gpui::SharedString); 5] {
     [
         ("-y", rox_i18n::t!("convert-flag-y")),
@@ -264,7 +225,6 @@ fn owned_flags() -> [(&'static str, gpui::SharedString); 5] {
     ]
 }
 
-/// A value with `=` is a setting however many dots it has (`-af volume=0.5`).
 fn looks_like_a_file(token: &str) -> bool {
     if token.contains('=') {
         return false;
@@ -283,8 +243,6 @@ fn looks_like_a_file(token: &str) -> bool {
     }
 }
 
-/// Plain whitespace, no quoting. Refuses the flags [`args`] owns and any bare
-/// token that reads as a file, which here could only be a second output.
 pub fn parse_args(text: &str) -> Result<Vec<String>, String> {
     let mut tokens: Vec<String> = Vec::new();
     let mut after_flag = false;
@@ -293,7 +251,7 @@ pub fn parse_args(text: &str) -> Result<Vec<String>, String> {
         if let Some((_, reason)) = owned_flags.iter().find(|(flag, _)| *flag == token) {
             return Err(reason.to_string());
         }
-        // A negative number is a value (-1 after -map_metadata), not a flag.
+
         let flag = token.starts_with('-')
             && token.len() > 1
             && !token[1..].starts_with(|c: char| c.is_ascii_digit());
@@ -326,7 +284,6 @@ impl Default for Format {
 }
 
 impl Format {
-    /// No preset key can collide with this.
     pub const CUSTOM_KEY: &'static str = "custom";
 
     pub fn key(&self) -> &str {
@@ -336,7 +293,6 @@ impl Format {
         }
     }
 
-    /// Also tells ffmpeg which container to write.
     pub fn ext(&self) -> &str {
         match self {
             Format::Preset(preset) => preset.ext(),
@@ -351,8 +307,6 @@ impl Format {
         }
     }
 
-    /// Never for a custom: mapping a picture into a muxer that won't take it
-    /// fails the whole encode.
     fn keeps_art(&self) -> bool {
         match self {
             Format::Preset(preset) => preset.keeps_art(),
@@ -363,7 +317,6 @@ impl Format {
 
 const CHECK_SECONDS: &str = "0.1";
 
-/// Keyed by the whole pair, so any edit is a fresh question.
 static CHECKED: OnceLock<Mutex<HashMap<Custom, Result<(), String>>>> = OnceLock::new();
 
 fn checks() -> &'static Mutex<HashMap<Custom, Result<(), String>>> {
@@ -374,9 +327,6 @@ pub fn checked(custom: &Custom) -> Option<Result<(), String>> {
     checks().lock().unwrap().get(custom).cloned()
 }
 
-/// Encode silence with the pair into a temp file, removed either way.
-/// Blocking and cached. Only the binary on this machine can answer whether a
-/// container takes an encoder.
 pub fn check(custom: &Custom) -> Result<(), String> {
     if let Some(known) = checked(custom) {
         return known;
@@ -427,21 +377,19 @@ fn run_check(custom: &Custom, binary: &str) -> Result<(), String> {
     if !out.status.success() {
         return Err(tail(&String::from_utf8_lossy(&out.stderr)));
     }
-    // A clean exit with nothing written: `-n` refused a taken name.
+
     if !wrote {
         return Err(rox_i18n::t!("convert-check-wrote-nothing").to_string());
     }
     Ok(())
 }
 
-/// `end_ms` is None on a sheet's last track, which runs to the file's end.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Span {
     pub start_ms: u32,
     pub end_ms: Option<u32>,
 }
 
-/// `span` makes it a trim; `tags` is what a trim writes instead of the image's.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Item {
     pub src: PathBuf,
@@ -450,12 +398,10 @@ pub struct Item {
     pub tags: Vec<(Field, String)>,
 }
 
-/// Three decimals is exactly milliseconds, so nothing rounds.
 fn secs(ms: u32) -> String {
     format!("{}.{:03}", ms / 1000, ms % 1000)
 }
 
-/// Empty values are skipped rather than written as empty tags.
 fn value<'a>(tags: &'a [(Field, String)], field: &Field) -> Option<&'a str> {
     tags.iter()
         .find(|(f, _)| f == field)
@@ -463,17 +409,13 @@ fn value<'a>(tags: &'a [(Field, String)], field: &Field) -> Option<&'a str> {
         .filter(|v| !v.is_empty())
 }
 
-/// The command line for one item, minus the binary. Pure, for tests.
-///
-/// `-n` on every invocation, never `-y`: with stdin closed ffmpeg 8 answers
-/// its own overwrite prompt with yes, so relying on the absent `-y` isn't
-/// enough.
+/// `-n` always: with stdin closed ffmpeg 8 answers its own overwrite prompt with yes.
 pub fn args(item: &Item, format: &Format) -> Vec<String> {
     let mut args: Vec<String> = ["-nostdin", "-n", "-hide_banner", "-loglevel", "error"]
         .iter()
         .map(|a| (*a).to_owned())
         .collect();
-    // Input options, so the cut lands exactly where the sheet says.
+
     if let Some(span) = item.span {
         args.push("-ss".into());
         args.push(secs(span.start_ms));
@@ -502,7 +444,7 @@ pub fn args(item: &Item, format: &Format) -> Vec<String> {
                 }
             }
         }
-        // The cover is a video stream: map and copy it where the container holds one.
+
         None => {
             if format.keeps_art() {
                 args.push("-map".into());
@@ -518,7 +460,7 @@ pub fn args(item: &Item, format: &Format) -> Vec<String> {
             args.push("0".into());
         }
     }
-    // The encoder slot, and the only place a custom's arguments go.
+
     args.extend(format.encoder());
     args.push(item.dest.to_string_lossy().into_owned());
     args
@@ -527,7 +469,6 @@ pub fn args(item: &Item, format: &Format) -> Vec<String> {
 pub struct Row {
     pub src: PathBuf,
     pub span: Option<Span>,
-    /// What the pattern renders from, and what a span writes.
     pub values: Vec<(Field, String)>,
 }
 
@@ -567,7 +508,6 @@ fn with_extension(path: PathBuf, ext: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// `exists` is injected so the plan tests without a filesystem.
 pub fn plan(
     rows: &[Row],
     dest: &Path,
@@ -591,7 +531,7 @@ pub fn plan(
             skip,
         });
     }
-    // Two rows onto one name: neither runs.
+
     let mut wanted: HashMap<PathBuf, usize> = HashMap::new();
     for entry in entries.iter().filter(|e| e.converts()) {
         *wanted.entry(entry.item.dest.clone()).or_default() += 1;
@@ -614,9 +554,7 @@ pub struct Progress {
     done: AtomicUsize,
     total: AtomicUsize,
     failed: AtomicUsize,
-    /// Seeded with the plan's skips, plus the check each worker makes before spawning.
     skipped: AtomicUsize,
-    /// Lower than `done` after a cancel.
     wrote: AtomicUsize,
     current: Mutex<String>,
     cancel: AtomicBool,
@@ -705,7 +643,6 @@ impl Summary {
     }
 }
 
-/// App-global so it outlives the dialog that started it.
 #[derive(Default)]
 struct Running(Option<Arc<Progress>>);
 
@@ -716,7 +653,6 @@ struct Last(Option<Summary>);
 
 impl Global for Last {}
 
-/// ffmpeg's last line is usually the whole answer ("Unknown encoder 'libopus'").
 #[derive(Default)]
 struct LastFailure(Option<String>);
 
@@ -739,14 +675,12 @@ pub fn dismiss(cx: &mut App) {
     cx.set_global(LastFailure(None));
 }
 
-/// Unlike the passes, the children are killed and their partial outputs removed.
 pub fn stop(cx: &mut App) {
     if let Some(progress) = progress(cx) {
         progress.cancel.store(true, Ordering::Relaxed);
     }
 }
 
-/// A no-op while a run is going: one at a time.
 pub fn start(items: Vec<Item>, format: Format, dest: PathBuf, skipped: usize, cx: &mut App) {
     if progress(cx).is_some() || items.is_empty() {
         return;
@@ -758,10 +692,10 @@ pub fn start(items: Vec<Item>, format: Format, dest: PathBuf, skipped: usize, cx
     cx.set_global(Running(Some(progress.clone())));
     cx.set_global(Last(None));
     cx.set_global(LastFailure(None));
-    // Nothing observes an app-global job on its own.
+
     crate::tasks_window::repaint_while_running(cx);
     crate::tasks_window::open(cx);
-    // Quit kills the children, or they'd keep writing after the app is gone.
+
     cx.on_app_quit({
         let progress = progress.clone();
         move |_| {
@@ -798,7 +732,6 @@ pub fn start(items: Vec<Item>, format: Format, dest: PathBuf, skipped: usize, cx
     .detach();
 }
 
-/// Returns the first failure's stderr tail; they're nearly always the same.
 fn run(items: &[Item], format: &Format, binary: &str, progress: &Progress) -> Option<String> {
     progress.pace.begin();
     let cursor = AtomicUsize::new(0);
@@ -851,16 +784,13 @@ enum Outcome {
     Cancelled,
 }
 
-/// The output is removed on anything short of a clean exit: a killed encode
-/// plays partway and looks like a real file.
 fn convert(
     item: &Item,
     format: &Format,
     binary: &str,
     progress: &Progress,
 ) -> Result<Outcome, String> {
-    // Checked again here: the folder can change after planning, and `-n` exits
-    // 0 on an existing file, so the exit status can't tell a skip apart.
+    // Checked again: `-n` exits 0 on an existing file, so the exit status can't tell a skip.
     if item.dest.exists() {
         return Ok(Outcome::Skipped);
     }
@@ -883,7 +813,6 @@ fn convert(
     let status = wait(&mut child, progress);
     let stderr = reader.join().unwrap_or_default();
     match status {
-        // Clean but nothing written: the file appeared after the check and `-n` refused it.
         Some(status) if status.success() => {
             if item.dest.exists() {
                 Ok(Outcome::Wrote)
@@ -902,7 +831,6 @@ fn convert(
     }
 }
 
-/// None means the run was cancelled and the child killed.
 fn wait(child: &mut Child, progress: &Progress) -> Option<std::process::ExitStatus> {
     loop {
         match child.try_wait() {
@@ -919,7 +847,6 @@ fn wait(child: &mut Child, progress: &Progress) -> Option<std::process::ExitStat
     }
 }
 
-/// An empty one still gets a sentence, so the readout doesn't look broken.
 fn tail(stderr: &str) -> String {
     let text = stderr.trim();
     if text.is_empty() {
@@ -948,7 +875,6 @@ fn custom(ext: &str, args: &str) -> Format {
 mod tests {
     use super::*;
 
-    /// Per test so parallel tests never share one; removed on drop.
     struct Scratch(PathBuf);
 
     impl Scratch {
@@ -1441,7 +1367,6 @@ mod tests {
     }
 }
 
-/// Tests that spawn ffmpeg. They skip, with a note, on a machine without it.
 #[cfg(test)]
 mod runtime {
     use super::*;
@@ -1544,13 +1469,12 @@ mod runtime {
             Ok(Outcome::Wrote)
         );
         assert!(item.dest.is_file());
-        // Opus packets round out, so this checks length, not samples.
+
         let got = duration(&item.dest);
         assert!((got - 4.0).abs() < 0.2, "{got}s out of a 4s file");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The check is what the dialog gates Convert on, so pin it against the real binary.
     #[test]
     fn a_custom_format_checks_and_then_converts() {
         if !ffmpeg_here("the custom format") {
@@ -1587,8 +1511,6 @@ mod runtime {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The optional video map: wrong one way loses every cover, wrong the other
-    /// fails every source without art.
     #[test]
     fn a_cover_rides_along_where_the_container_takes_one() {
         if !ffmpeg_here("the cover art") {
@@ -1761,7 +1683,6 @@ mod runtime {
                 "the killed encode left {} behind",
                 item.dest.display()
             ),
-            // Finished before the cancel; nothing to check.
             Ok(_) => {}
             Err(e) => panic!("the cancelled conversion failed instead: {e}"),
         }

@@ -1,9 +1,3 @@
-//! The settings window: a sidebar of pages and the picked page's sections. This
-//! file is the frame: the window's state and constructor, the sidebar, search,
-//! and the row helpers more than one page draws with. Each page is a child
-//! module; a helper lives with the page that draws it, and moves here once two
-//! pages do.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -104,15 +98,12 @@ const ALBUMS_COL_W: Pixels = px(56.);
 const SIZE_COL_W: Pixels = px(72.);
 const ACTION_COL_W: Pixels = px(48.);
 
-/// Slower than the scan badge: a file takes seconds to decode.
 const RG_POLL: Duration = Duration::from_millis(250);
 
 struct OpenSettings(WindowHandle<Root>);
 
 impl Global for OpenSettings {}
 
-/// The dock comes in as its own handle because this runs inside a workspace
-/// update, where the workspace entity can't be read.
 pub fn open(
     state: AppState,
     workspace: WeakEntity<Workspace>,
@@ -122,7 +113,7 @@ pub fn open(
 ) {
     if let Some(open) = cx.try_global::<OpenSettings>() {
         let handle = open.0;
-        // Refresh so the window reads a page a caller asked for.
+
         if handle
             .update(cx, |_, window, _| {
                 window.activate_window();
@@ -174,8 +165,6 @@ enum Page {
     Development,
 }
 
-/// A-Z by label, with Development pinned last beside the raw file and data
-/// folder. Nothing keys off a page's position.
 const PAGES: &[(Page, &str, &str)] = &[
     (Page::Appearance, "settings-page-appearance", icons::PALETTE),
     (
@@ -215,57 +204,33 @@ const PAGES: &[(Page, &str, &str)] = &[
 enum Pending {
     OverwritePreset(String),
     OverwriteWorkspace(String),
-    /// Holds the card the dialog reads out, built once so the bundle isn't
-    /// reparsed per frame.
     ApplyWorkspace {
         card: crate::workspaces::ApplyCard,
-        /// An import has already saved the bundle, so the dialog offers to
-        /// apply it rather than replace.
         imported: bool,
     },
-    /// Asked for because it's expensive to undo: getting the vectors back is
-    /// the analysis pass over every file.
     ClearEmbeddings(String),
-    /// Asked for too: the numbers only come back by decoding every track again.
-    /// Clearing is how a better beat estimator reaches numbers already written.
     ClearMeasuredBpm,
-    /// Asked for because nothing can rebuild it. Splits its yes: the imported
-    /// rows, or the whole table.
     ClearListens,
-    /// Asked for because the catalog only comes back by syncing again; the
-    /// switch is the non-destructive way to stop using a server.
     RemoveSubsonic(u64),
-    /// The enable card: switching a plugin or a renderer on is the approving
-    /// act, and this is the one dialog in front of it (ADR 30).
     EnablePlugin(Box<plugins_page::EnableCard>),
-    /// The signals a renderer just switched on asks for that the pool
-    /// lacks, by the renderer's id and name, worded when it opened.
-    /// Additive: nothing goes in the pool until Add.
     AddSignals {
         id: String,
         name: String,
         words: Vec<String>,
     },
-    /// Asked for for the same reason as a server: rows and synced
-    /// collections only come back by syncing again.
     RemovePlugin(String),
-    /// The folder's tracks leave the library; its files stay.
     RemoveFolder(PathBuf),
     RemoveStation {
         url: String,
         name: String,
     },
     DeleteWorkspace(String),
-    /// An export that can take a screenshot of the look along. Splits its
-    /// yes: without one, or with one in this theme, and in both with `both`.
     ExportWorkspace {
         name: String,
         both: bool,
-        /// A caption for each picture, by the theme it's taken in.
         light: Entity<InputState>,
         dark: Entity<InputState>,
     },
-    /// A saved layout, by name.
     DeletePreset(String),
     DeletePanelPreset {
         scope: rox_core::settings::panel_presets::SaveScope,
@@ -280,10 +245,6 @@ enum Pending {
 }
 
 impl Pending {
-    /// Whether the yes deletes or replaces something, or switches on a
-    /// package that reaches past a calm sandbox. Such a confirm defaults to
-    /// Cancel: Enter backs out, Cancel wears the accent, and the yes takes a
-    /// click.
     fn destructive(&self) -> bool {
         match self {
             Pending::OverwritePreset(_)
@@ -314,18 +275,12 @@ impl Pending {
 struct SettingsWindow {
     page: Page,
     search: Entity<SearchBox>,
-    /// Scopes the search to the open page.
     search_scoped: bool,
-    /// A copy of the active theme's palette side; `editor_mode` tracks which.
     base: Palette,
-    /// Render re-seeds the copy when the live mode moves off it: a theme
-    /// switch, the OS flipping under System, a workspace apply.
     editor_mode: palette::Mode,
     keep_theme: bool,
     surface_opacity: f32,
     backdrop_strength: f32,
-    /// The Milkdrop backdrop's sliders. The config itself lives in a live
-    /// cache, with the file write debounced behind it.
     backdrop_visual_strength_scrub: ScrubState,
     backdrop_visual_scale_scrub: ScrubState,
     backdrop_visual_duration_scrub: ScrubState,
@@ -333,39 +288,26 @@ struct SettingsWindow {
     backdrop_visual_sensitivity_scrub: ScrubState,
     backdrop_visual_fade_scrub: ScrubState,
     backdrop_visual_persist_gen: u64,
-    /// The renderer backdrop's strength, and its renderer's number strips
-    /// by setting key. Its file writes are debounced the same way.
     backdrop_renderer_strength_scrub: ScrubState,
     backdrop_renderer_scrubs: std::cell::RefCell<std::collections::HashMap<String, ScrubState>>,
     backdrop_renderer_persist_gen: u64,
     font_size: f32,
     frame: Frame,
     restore_last_track: bool,
-    /// Flipping it reloads the projection so the symbol tables re-intern.
     fold_case: bool,
     split_genre_compounds: bool,
-    /// The separator toggle as of the last full scan. While the live value
-    /// differs the page shows the rescan note: stored genre lists keep their
-    /// old shape until a rescan.
     split_genre_compounds_scanned: bool,
     library_exclude: Vec<String>,
-    /// The exclusion list as of the last full scan, for its rescan note.
     library_exclude_scanned: Vec<String>,
     exclude_input: Entity<InputState>,
     exclude_notice: Option<SharedString>,
-    /// What the running scan started under. A finished scan makes these the
-    /// values the rescan notes compare against; taken at the start, since a
-    /// mid-scan change still needs another scan.
     scan_started_with: Option<(bool, Vec<String>)>,
-    /// The marker's presence; a flip only takes effect on the next launch.
     portable: bool,
-    /// Probed once on open: install dirs are often read-only.
     portable_writable: bool,
     portable_busy: bool,
     rating_style: RatingStyle,
     rating_dots: bool,
     providers: Providers,
-    /// Written through per keystroke. Empty on a build with a baked key.
     acoustid_key: Entity<InputState>,
     pickers: Vec<Entity<ColorPickerState>>,
     surface_scrub: ScrubState,
@@ -376,8 +318,6 @@ struct SettingsWindow {
     rounding_scrub: ScrubState,
     slider_rounding_scrub: ScrubState,
     border_scrub: SidesScrub,
-    /// Window state rather than settings, seeded from the knobs whose sides
-    /// already differ.
     margin_split: bool,
     padding_split: bool,
     border_split: bool,
@@ -385,33 +325,23 @@ struct SettingsWindow {
     scroll: ScrollHandle,
     nav_scroll: ScrollHandle,
     library: Entity<Library>,
-    /// Kept whole because the windows this one opens take the bundle.
     state: AppState,
     signals: Arc<rox_viz::signal::SignalHub>,
     /// Weak, so this window never keeps a closed workspace alive.
     workspace: WeakEntity<Workspace>,
-    /// For the `Window` an imported layout rebuilds the dock in.
     workspace_window: AnyWindowHandle,
-    /// The Workspace page's Composition section, the Composition window's
-    /// own view.
     composition: Entity<crate::composition_window::CompositionView>,
     now_art: Entity<NowPlayingArt>,
     backdrop: WindowBackdrop,
-    /// Just the id: the workspace owns the player.
     player: EntityId,
     playback: Entity<Player>,
     crossfade_scrub: ScrubState,
     step_scrub: ScrubState,
     step_preview_scrub: ScrubState,
-    /// No working copy: the player owns the number.
     live_buffer_scrub: ScrubState,
     preamp_scrub: ScrubState,
     fallback_scrub: ScrubState,
-    /// What was asked for; the readout shows what runs, which differs when a
-    /// claim failed.
     output_exclusive: bool,
-    /// Listed at open and on rescan, never per frame: enumerating talks to the
-    /// sound system.
     output_devices: Vec<output::Device>,
     thumbs: Entity<Thumbs>,
     scrobbler: Entity<Scrobbler>,
@@ -421,20 +351,13 @@ struct SettingsWindow {
     discord_show_lastfm_button: bool,
     discord_show_youtube_button: bool,
     discord_status_line: DiscordStatusLine,
-    /// Written through per keystroke, and presence re-reads them on every
-    /// write.
     discord_first_line: Entity<InputState>,
     discord_second_line: Entity<InputState>,
     discord_hover_line: Entity<InputState>,
     lastfm_key: Entity<InputState>,
     lastfm_secret: Entity<InputState>,
-    /// The ListenBrainz API Endpoint
     listenbrainz_api_url: Entity<InputState>,
-    /// Not written through: storing a token starts a check, so it waits for
-    /// Connect.
     listenbrainz_token: Entity<InputState>,
-    /// Written through per keystroke; the sink re-applies on blur or enter,
-    /// never mid-type.
     broadcast_host: Entity<InputState>,
     broadcast_port: Entity<InputState>,
     broadcast_mount: Entity<InputState>,
@@ -442,74 +365,46 @@ struct SettingsWindow {
     broadcast_password: Entity<InputState>,
     broadcast_name: Entity<InputState>,
     broadcast_bitrate: u32,
-    /// An Icecast field changed since the sink last re-applied, so the commit
-    /// can run wherever the edit ends and an untouched blur never drops a live
-    /// connection.
     broadcast_dirty: bool,
     capture_folder: PathBuf,
     capture_pattern: Entity<InputState>,
     capture_album: Entity<InputState>,
-    /// In accounts.json order, so a block's position is its account's index.
     subsonic: Vec<subsonic::SubsonicForm>,
     subsonic_next_id: u64,
-    /// One sync runs at a time across all servers.
     subsonic_syncing: bool,
     subsonic_editing: Option<u64>,
-    /// Held so the work survives its callback, and a second one replaces the
-    /// first rather than racing it.
     subsonic_follow: Option<Task<()>>,
-    /// The Sources table's plugin rows, read at open and whenever the plugin
-    /// host moves.
     plugins: Vec<(PluginRecord, Stats)>,
     plugin_page: plugins_page::PluginsPage,
-    /// Re-read at open and on every catalog write.
     stations: Vec<Station>,
     station_url: Entity<InputState>,
     station_name: Entity<InputState>,
-    /// Also carries the "checking" line while an add probes the stream.
     station_notice: Option<SharedString>,
-    /// Holds the Add button: a second press would add the station twice.
     station_probing: bool,
     ffmpeg_path: Entity<InputState>,
-    /// Cleared by an edit to the path or the program folders.
     ffmpeg_test: Option<Result<String, String>>,
     program_folders: plugins_page::ProgramFolders,
     catalog_address: application_page::CatalogAddress,
-    /// CJK text this machine's fonts can only draw through the slow fallback
-    /// (see [`crate::cjk_fonts`]). Checked once at open, off the UI thread.
     cjk_fonts_missing: bool,
     threshold_scrub: ScrubState,
     storage: Option<StorageInfo>,
-    /// One walk at a time.
     storage_measuring: bool,
-    /// Something asked mid-walk, so one more walk follows.
     storage_remeasure: bool,
     root_stats: Vec<(PathBuf, Stats)>,
-    /// Checked with the stats, off the UI thread: a hung mount blocks the
-    /// listing.
     unreachable_roots: Vec<PathBuf>,
-    /// Counted on library events, never in a paint.
     rg_coverage: GainCoverage,
     rg_job: Option<Arc<replaygain_job::Progress>>,
     layout_name: Entity<InputState>,
     workspace_name: Entity<InputState>,
     workspace_card: Option<workspace_page::CardEditor>,
-    /// Read once: pulling an author out parses a bundle. Refreshed by this
-    /// page's own writes.
     workspace_authors: BTreeMap<String, String>,
-    /// Mirrors the settings file so the badges update without a reload; pushed
-    /// to the workspace so its button follows.
     primary_layout: Option<String>,
     mini_layout: Option<String>,
     pending: Option<Pending>,
-    /// Keys only reach the focus path, so a dialog wanting Enter and Escape
-    /// holds this.
     dialog_focus: FocusHandle,
-    /// Not a tab stop. A window with focus nowhere gets no keys at all.
+    /// A window with focus nowhere gets no keys at all.
     focus: FocusHandle,
     keymap: BTreeMap<String, Vec<String>>,
-    /// The override map before the last reset, for Undo. One level deep,
-    /// cleared by any other keymap edit.
     keymap_undo: Option<BTreeMap<String, Vec<String>>>,
     recording: Option<&'static str>,
     check_updates: bool,
@@ -527,12 +422,9 @@ struct SettingsWindow {
     tempo_auto: bool,
     acoustic_save: AcousticSave,
     prompt: Option<pass_prompt::Prompt>,
-    /// Copied from settings so the coverage notes price a pass per render
-    /// without reading the file.
     acoustic_workers: usize,
     rg_workers: usize,
     tempo_workers: usize,
-    /// Worker-seconds per track by model id. Refreshed when a pass ends.
     acoustic_pace: std::collections::HashMap<String, f32>,
     rg_pace: f32,
     tempo_pace: f32,
@@ -540,59 +432,35 @@ struct SettingsWindow {
     acoustic_job: Option<Arc<rox_acoustic::Progress>>,
     bpm_coverage: BpmCoverage,
     tempo_job: Option<Arc<tempo_job::Progress>>,
-    /// The extractor the library runs now; the coverage is counted against it.
     acoustic_source: rox_acoustic::Source,
-    /// The ML Models page's pick. Differs from `acoustic_source` while the
-    /// Library page's switch is on Built-in.
     acoustic_ml_source: rox_acoustic::Source,
-    /// View state, not a setting: flipping it doesn't change what the library
-    /// runs.
     models_kind: ModelKind,
-    /// The error stays on the row that caused it; browsing to the wrong
-    /// `.safetensors` is the ordinary case.
     acoustic_local: Option<settings::LocalModel>,
     acoustic_local_error: Option<String>,
     acoustic_local_checking: bool,
     model_job: Option<Arc<rox_acoustic::models::Progress>>,
-    /// Measured on open, after a download or delete, and when a model's file
-    /// comes or goes from outside.
     model_sizes: Vec<(&'static str, u64)>,
-    /// Its own field, not an arm of `model_job`, so one Stop button can't
-    /// cancel the wrong download.
     dictionary_job: Option<Arc<rox_romanize::dictionary::Progress>>,
     language: Option<String>,
-    /// Copied so the Shader page doesn't read the file per render. The enable
-    /// switch and compile error aren't copied: the hotkey and hot reload change
-    /// them from outside, so those rows read the workspace's live statics.
     post_shader_path: Option<PathBuf>,
     post_shader_name: Option<String>,
     post_shader_source: String,
-    /// The apply generation the copies were seeded from. Render re-seeds them
-    /// when a workspace apply moves the counter.
     post_shader_gen: u64,
     post_shader_save_name: ShaderNameField,
     post_shader_all_windows: bool,
     post_shader_run_idle: bool,
-    /// Edits write here, into the workspace's live feed, and into the file on a
-    /// debounce.
     post_shader_routes: Vec<Route>,
     post_shader_route_ui: RouteEditState,
     post_shader_manual: Vec<(u8, f32)>,
     post_shader_slot_scrubs: Vec<panel::ScrubState>,
-    /// The config lives in the look's bundle behind a cache, so only per-render
-    /// editor state is kept here.
     backdrop_route_ui: RouteEditState,
     backdrop_slot_scrubs: Vec<panel::ScrubState>,
     backdrop_save_name: ShaderNameField,
     backdrop_route_persist_gen: u64,
     backdrop_manual_persist_gen: u64,
-    /// Separate debounce generations per write, so one burst never cancels
-    /// another's write.
     route_persist_gen: u64,
     manual_persist_gen: u64,
     persist_gen: u64,
-    /// Reset clears it: stock persists as an empty map a later write must not
-    /// refill.
     persist_palette: bool,
     _picker_changes: Vec<Subscription>,
     _lastfm_changes: Vec<Subscription>,
@@ -608,27 +476,16 @@ struct SettingsWindow {
     _listenbrainz_changed: Subscription,
     _librefm_changed: Subscription,
     _library_changed: Subscription,
-    /// Scan progress notifies without emitting Updated.
     _library_repaint: Subscription,
     _library_jobs: Subscription,
     _backdrop_changed: Subscription,
-    /// A switch from elsewhere, the socket's `settings.set` among them,
-    /// leaves `language` behind.
     _language_changed: Subscription,
-    /// Layout events catch drags; the observe catches an import's set_center,
-    /// which notifies without an event.
     _dock_changes: Vec<Subscription>,
     _search_changes: Subscription,
-    /// Gated on the output state alone: a playing session notifies sixty times
-    /// a second.
     _player_changed: Subscription,
-    /// Gated on [`rox_services::player::PlayerView`], so it wakes on a
-    /// transport press, not the position clock.
     _player_view: Subscription,
-    /// Live for the window's lifetime and gated on `recording`: a subscription
-    /// must not be dropped from inside its own callback.
+    /// A subscription must not be dropped from inside its own callback.
     _record_keys: Subscription,
-    /// See [`SettingsWindow::flush_pending_edits`].
     _flush_on_close: Subscription,
     _flush_on_quit: Subscription,
 }
@@ -649,7 +506,7 @@ impl SettingsWindow {
         let playback = state.player;
         let _player_changed = rox_services::player::observe_output(&playback, cx);
         let _player_view = rox_services::player::observe_view(&playback, cx);
-        // Off the player, which holds the live copy.
+
         let output_exclusive = playback.read(cx).exclusive_output();
         let output_devices = output::devices(output_mode(output_exclusive));
         let library = state.library;
@@ -663,7 +520,7 @@ impl SettingsWindow {
         Self::measure_root_stats(&library, cx);
         Self::check_cjk_fonts(&library, cx);
         let rg_coverage = library.read(cx).replaygain_breakdown();
-        // A pass started from an earlier settings window may still be running.
+
         let rg_job = replaygain_job::progress(cx);
         if rg_job.is_some() {
             Self::poll_measuring(cx);
@@ -700,7 +557,7 @@ impl SettingsWindow {
                 if this.page == Page::Storage {
                     this.refresh_storage(cx);
                 }
-                // Stations are rows in the same catalog.
+
                 this.stations = read_stations(&library, cx);
                 cx.notify();
             },
@@ -732,8 +589,7 @@ impl SettingsWindow {
             this.language = Settings::load().language;
             cx.notify();
         });
-        // The OS close button never runs our teardown, so save the frame
-        // through the should-close hook.
+        // The OS close button never runs our teardown, so the should-close hook saves the frame.
         window.on_window_should_close(cx, move |window, _| {
             let frame = window.window_bounds().get_bounds();
             Settings::update(move |s| {
@@ -744,30 +600,24 @@ impl SettingsWindow {
             });
             true
         });
-        // Release is the one point the OS close button, rox::CloseWindow and a
-        // quit all pass through, so the commit runs there.
+
         let weak = cx.weak_entity();
         let _flush_on_close = cx.on_release({
             let this = weak.clone();
             move |window: &mut Self, cx: &mut App| window.flush_pending_edits(this, cx).detach()
         });
-        // `App::shutdown` runs the quit hooks before clearing the windows, so
-        // the quit flush happens here.
+
         let _flush_on_quit = cx.on_app_quit({
             let this = weak.clone();
             move |window: &mut Self, cx: &mut Context<Self>| {
-                // The Subsonic prune is dropped, not awaited: gpui parks the
-                // main thread on the quit futures and never polls the
-                // foreground executor the prune is spawned on, so it would burn
-                // the whole 100 ms budget. Measured under the harness. The rows
-                // wait for the next Sync Now.
+                // Dropped, not awaited: gpui never polls the foreground executor during quit,
+                // so awaiting would burn the whole 100 ms budget. Measured.
                 drop(window.flush_pending_edits(this.clone(), cx));
 
                 async {}
             }
         });
-        // Subscribe to the dock handed in: this runs inside the workspace
-        // update that opened the window, so the workspace entity can't be read.
+
         let _dock_changes = vec![
             cx.subscribe(&dock, |_, _, event: &DockEvent, cx| {
                 if matches!(event, DockEvent::LayoutChanged) {
@@ -881,7 +731,6 @@ impl SettingsWindow {
                     as fn(&mut Settings, String),
             ),
             (&broadcast_port, |s, value| {
-                // A half-typed port falls back to Icecast's stock one.
                 s.broadcast.port = value.parse().unwrap_or(8000);
             }),
             (&broadcast_mount, |s, value| s.broadcast.mount = value),
@@ -897,16 +746,13 @@ impl SettingsWindow {
                         this.broadcast_dirty = true;
                     }
 
-                    // Leaving the field is the commit; the flush runs the same
-                    // one.
                     InputEvent::Blur | InputEvent::PressEnter { .. } => this.broadcast_moved(),
 
                     InputEvent::Focus => {}
                 }
             }));
         }
-        // Into accounts.json, not the settings file: a server password is a
-        // real credential. Nothing dials on a keystroke.
+        // Into accounts.json, not the settings file: a server password is a real credential.
         let subsonic: Vec<subsonic::SubsonicForm> = settings
             .accounts
             .subsonic_servers
@@ -983,8 +829,7 @@ impl SettingsWindow {
             plugins_page::ProgramFolders::new(&settings.program_folders, window, cx);
         let catalog_address =
             application_page::CatalogAddress::new(&settings.catalog_origin, window, cx);
-        // Plus a reload, so the card on someone else's screen follows the
-        // typing.
+
         let discord_first_line = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(DEFAULT_PRESENCE_FIRST_LINE)
@@ -1035,8 +880,7 @@ impl SettingsWindow {
                 },
             ),
         ];
-        // Nothing re-applies: the service reads the pattern when a song
-        // finishes.
+
         let capture_pattern = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(settings::DEFAULT_CAPTURE_PATTERN)
@@ -1050,7 +894,7 @@ impl SettingsWindow {
                     cx.notify();
                 }
             });
-        // Blank means no album tag.
+
         let capture_album = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder_key("settings-playback-capture-album-placeholder", window, cx)
@@ -1064,8 +908,7 @@ impl SettingsWindow {
                     cx.notify();
                 }
             });
-        // Into the working copy too, so a toggle that saves the whole providers
-        // struct doesn't put the old key back.
+
         let acoustid_key = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder_key("settings-providers-acoustid-key-placeholder", window, cx)
@@ -1080,8 +923,7 @@ impl SettingsWindow {
                     cx.notify();
                 }
             });
-        // The first search measures storage, so the Storage rows have numbers
-        // without a page visit.
+
         let search = cx.new(|cx| {
             SearchBox::new("query-search", "", window, cx)
                 .small()
@@ -1287,7 +1129,6 @@ impl SettingsWindow {
             acoustic_job,
             bpm_coverage,
             tempo_job,
-            // Open on the half holding the offered model.
             models_kind: match &settings.acoustic_local_model {
                 Some(local) if local.id == acoustic_ml_source.id() => ModelKind::Custom,
                 _ => ModelKind::Recommended,
@@ -1356,10 +1197,6 @@ impl SettingsWindow {
         }
     }
 
-    /// Run the commit every dirty field would have run on its way out. Closing
-    /// the window, switching page and quitting all end an edit without a blur.
-    ///
-    /// Returns the Subsonic prune; the quit hook drops it (see there).
     fn flush_pending_edits(&mut self, this: WeakEntity<Self>, cx: &mut App) -> Task<()> {
         self.broadcast_moved();
         self.commit_plugin_config(cx);
@@ -1381,11 +1218,7 @@ impl SettingsWindow {
             .unwrap_or_else(|| fallback.to_string())
     }
 
-    /// A window-wide search ends here; a page-bound one carries over, since the
-    /// sidebar is how it picks its page.
     fn open_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
-        // The broadcast and Subsonic rows leave the screen, so whatever was
-        // typed commits now.
         let this = cx.weak_entity();
         self.flush_pending_edits(this, cx).detach();
 
@@ -1400,8 +1233,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// The request is a nav key, since the panels are a crate below this one
-    /// and can't name [`Page`].
     fn sync_requested_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((key, search)) = rox_panel_api::panel_settings::requested_app_page(cx) else {
             return;
@@ -1413,8 +1244,6 @@ impl SettingsWindow {
 
         self.open_page(page, window, cx);
 
-        // A Switch On on a line naming what a look needs: the card comes up
-        // here, and its own Switch On is still the only yes.
         let card = crate::needs::requested_card(cx)
             .and_then(|id| plugins_page::EnableCard::for_package(&id));
         if let Some(card) = card {
@@ -1422,7 +1251,6 @@ impl SettingsWindow {
             cx.notify();
         }
 
-        // After the page: opening one clears a window-wide search.
         if let Some(search) = search {
             self.search
                 .update(cx, |box_, cx| box_.set_value(&search, window, cx));
@@ -1518,7 +1346,6 @@ impl SettingsWindow {
             .into_any_element()
     }
 
-    /// Inside the box because the sidebar is 160px wide.
     fn scope_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let color = if self.search_scoped {
             palette::accent()
@@ -1612,39 +1439,27 @@ impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let columns = grid_columns(window);
 
-        // The Appearance swatches still edit the base palette underneath the
-        // tint.
         let player = self.player;
         palette::note_focus(player, window.is_window_active(), cx);
 
-        // Follow a theme switch; every switch path repaints all windows.
         self.sync_editor_side(window, cx);
 
-        // The zoom shortcuts step the font size from outside.
         self.sync_font_size();
 
-        // A workspace apply replaces the shader config from outside; the route
-        // sync below runs over what this brings in.
         self.sync_post_shader();
 
-        // Read at render so a window that was already up jumps too.
         self.sync_requested_page(window, cx);
 
-        // A rescan or a switch elsewhere moves what the Plugins and Renderers
-        // pages show.
         self.sync_plugins(window, cx);
 
-        // A model's file can land or go without a download from this window.
         self.sync_model_sizes();
 
-        // Here rather than in the page: the Shader page builds from `&self`,
-        // and search builds every page per keystroke.
         self.post_shader_route_ui.sync(&self.post_shader_routes);
 
         let text = self.search.read(cx).query().trim().to_string();
         let q = Query::parse(&text);
         let scoped = self.search_scoped;
-        // The AI toggle hides the MCP and ML Models pages from search too.
+
         let pages: Vec<(Page, &str, &str)> = PAGES
             .iter()
             .copied()
@@ -1663,7 +1478,7 @@ impl Render for SettingsWindow {
                 })
                 .collect()
         });
-        // Built out here: the button listens on this window's context.
+
         let scope = self.scope_button(cx).into_any_element();
         let search = self
             .search
@@ -1673,8 +1488,6 @@ impl Render for SettingsWindow {
             let sidebar = sidebar()
                 .child(
                     div()
-                        // Only while the box holds focus, so an outside click
-                        // never blurs another input mid-edit.
                         .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                             if this.search.read(cx).is_focused(window, cx) {
                                 window.blur();
@@ -1691,8 +1504,7 @@ impl Render for SettingsWindow {
                                 let empty = results
                                     .as_ref()
                                     .is_some_and(|results| results[index].3.hits() == 0);
-                                // Development breaks off from the pages and reads back a
-                                // shade.
+
                                 let apart = matches!(page, Page::Development);
                                 let picked = self.page == page;
                                 let pick =
@@ -1756,7 +1568,6 @@ impl Render for SettingsWindow {
             div()
                 .size_full()
                 .track_focus(&self.focus)
-                // L too: it's Focus Search in a workspace window.
                 .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                     if !event.keystroke.modifiers.secondary() {
                         return;
@@ -1790,7 +1601,6 @@ impl Render for SettingsWindow {
                                 .p(tokens::SPACE_MD)
                                 .child(page),
                         )
-                        // The absolute wrapper gives the scrollbar its bounds.
                         .child(
                             div()
                                 .absolute()
@@ -1798,10 +1608,8 @@ impl Render for SettingsWindow {
                                 .child(Scrollbar::vertical(&self.scroll)),
                         ),
                 )
-                // Under the confirm, so Remove Server's question lands on top.
                 .children(self.subsonic_dialog(window, cx))
                 .children(self.confirm_overlay(window, cx))
-                // Shares the confirm's layer; nothing raises both.
                 .children(pass_prompt::overlay(self, window, cx))
                 .into_any_element()
         })
@@ -1813,7 +1621,6 @@ mod tests {
     use super::{PAGES, Page};
     use rox_design::assets::icons;
 
-    /// Exhaustive, so a new variant doesn't compile until it's named here.
     fn label(page: Page) -> &'static str {
         match page {
             Page::Appearance => "settings-page-appearance",
@@ -1878,8 +1685,6 @@ mod tests {
         assert_eq!(labels, want, "the sidebar is out of alphabetical order");
     }
 
-    /// The panels dispatch this action by name from two crates below, so the
-    /// string is held to the real one here.
     #[test]
     fn the_panels_name_the_action_that_opens_this_window() {
         use gpui::Action as _;
@@ -1899,8 +1704,6 @@ mod tests {
         assert_eq!(entry.2, icons::BLEND);
     }
 
-    /// The match in `destructive` is exhaustive, so a new variant has to
-    /// pick a side; this pins the ones that delete or replace.
     #[test]
     fn destructive_confirms() {
         use super::Pending;

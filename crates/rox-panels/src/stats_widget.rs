@@ -1,7 +1,3 @@
-//! The stats widget: the listen count over one trailing window for a
-//! transport row, and the stats window's front door. The counts are the
-//! stats page's indexed reads (ADR 11), cached rather than run per frame.
-
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{
@@ -22,11 +18,8 @@ use rox_services::history::HistoryEvent;
 
 const DAY: i64 = 86400;
 
-/// Re-count on a timer: the windows trail the clock, so an idle widget
-/// would keep yesterday's "today". Nine indexed counts a minute cost nothing.
 const TICK: Duration = Duration::from_secs(60);
 
-/// Trailing, no calendar math: "today" is the last 24 hours.
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ListenRange {
@@ -53,7 +46,6 @@ impl ListenRange {
         self.span().map_or(0, |span| now - span)
     }
 
-    /// The settings picker uses shorter labels so five segments fit its row.
     fn label(self) -> &'static str {
         match self {
             ListenRange::Day => rox_i18n::t_static("stats-range-today"),
@@ -102,8 +94,6 @@ struct Tally {
     before: u64,
 }
 
-/// Every window counted at once, so neither the tooltip nor the chip
-/// queries at hover.
 #[derive(Default, PartialEq)]
 struct Counts {
     day: Tally,
@@ -143,8 +133,6 @@ pub struct StatsWidgetPanel {
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
     _history_changed: Subscription,
-    /// A rescan drops tracks the events point at, and a play-count import
-    /// writes listens directly.
     _library_changed: Subscription,
 }
 
@@ -162,7 +150,7 @@ impl StatsWidgetPanel {
                 }
             },
         );
-        // The windows slide whether or not anything plays.
+
         cx.spawn(async move |view, cx| {
             loop {
                 cx.background_executor().timer(TICK).await;
@@ -185,15 +173,13 @@ impl StatsWidgetPanel {
         this
     }
 
-    /// Repaint only when a number moved: the tick fires far more often than a
-    /// listen.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
         let library = self.state.library.read(cx);
-        // Two reads a window; the second minus the first is the window before it.
+
         let tally = |range: ListenRange| {
             let span = range.span().unwrap_or(0);
             let count = library.listens_since(range.since(now));
@@ -225,7 +211,7 @@ impl StatsWidgetPanel {
         let menu = menu
             .separator()
             .label(rox_i18n::t!("stats-readout-section"));
-        // Live ticks through follow_panel, since the flyout stays open on a pick.
+
         let panel = cx.entity();
         let submenu = PopupMenu::build(window, cx, move |mut submenu, _, cx| {
             panel::follow_panel(&panel, cx);
@@ -248,8 +234,7 @@ impl StatsWidgetPanel {
             rox_i18n::t!("stats-count-menu"),
             submenu,
         ));
-        // The booleans sit at the top level, where the menu closes on click and
-        // a plain check is enough.
+
         let menu = self.toggle_item(
             menu,
             rox_i18n::t!("stats-show-number"),
@@ -317,8 +302,6 @@ impl StatsWidgetPanel {
     }
 }
 
-/// Up takes the accent; a dip or a flat window stays muted rather than
-/// reading as a fault.
 fn change_look(delta: i64) -> (&'static str, gpui::Rgba) {
     match delta.signum() {
         1 => (icons::ARROW_UP, palette::accent()),
@@ -344,7 +327,6 @@ struct TooltipRow {
     picked: bool,
 }
 
-/// Opaque fill, since it floats over panel content with no backdrop.
 struct StatsTooltip {
     rows: Vec<TooltipRow>,
 }
@@ -531,7 +513,6 @@ impl Panel for StatsWidgetPanel {
     }
 
     fn min_size(&self, _cx: &App) -> gpui::Size<gpui::Pixels> {
-        // Room for a four-digit count, and for the chip.
         let mut width = rox_dock::resizable::PANEL_MIN_SIZE;
         if self.config.show_count {
             width += px(24.);
@@ -695,7 +676,6 @@ impl Render for StatsWidgetPanel {
                                             .flex_none()
                                             .text_color(color),
                                     )
-                                    // The dash covers a flat window, so no zero beside it.
                                     .when(delta != 0, |d| {
                                         d.child(SharedString::from(rox_i18n::format::format_int(
                                             delta.unsigned_abs() as i64,

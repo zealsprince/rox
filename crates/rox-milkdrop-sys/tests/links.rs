@@ -1,6 +1,3 @@
-//! Proves the static libraries linked. The version string is the one call
-//! that needs no GL context, which CI doesn't have.
-
 use std::ffi::CStr;
 
 #[test]

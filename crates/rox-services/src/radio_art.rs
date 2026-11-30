@@ -1,23 +1,10 @@
-//! A guessed cover for the song a station is playing, searched on the
-//! announced artist and title per turnover. Never written anywhere: it's a
-//! guess from two strings shown behind a blur, unlike the cover picker's
-//! confirmed match. A candidate has to score against the title to show;
-//! otherwise the station's own picture stands. [`StationArt`] holds that
-//! precedence and the staleness rule, apart from the entity so both test
-//! without a clock.
-
 use rox_net::providers::{self, TrackQuery};
 use rox_playback::IcyTitle;
 
-/// The same bar the Discord presence uses.
 const ART_MATCH_BAR: f32 = 0.5;
 
-/// The bytes are blurred to a thumbnail on arrival, so anything bigger is
-/// wasted bandwidth.
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 
-/// None when either half is missing: half a name can't tell a right cover
-/// from a wrong one.
 pub fn query(title: &IcyTitle) -> Option<TrackQuery> {
     let artist = title.artist.trim();
     let name = title.title.trim();
@@ -33,7 +20,6 @@ pub fn query(title: &IcyTitle) -> Option<TrackQuery> {
     })
 }
 
-/// Blocking, bounded by the provider agent's ten second timeout.
 pub fn lookup(query: &TrackQuery) -> Option<Vec<u8>> {
     if !providers::art_online() {
         return None;
@@ -47,8 +33,6 @@ pub fn lookup(query: &TrackQuery) -> Option<Vec<u8>> {
         }
     };
 
-    // Provider order is by pixel size, which says nothing about the match.
-    // Ties fall to the largest.
     let chosen = candidates
         .iter()
         .map(|candidate| (candidate, providers::art_confidence(query, candidate)))
@@ -72,15 +56,10 @@ pub fn lookup(query: &TrackQuery) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// The song on air's cover wins when found; the row's own picture falls in
-/// behind.
 #[derive(Default)]
 pub struct StationArt {
     title: Option<Vec<u8>>,
-    /// A station's favicon, a Subsonic song's stored cover.
     station: Option<Vec<u8>>,
-    /// Stamps the lookups: a slow reply can land after several turnovers,
-    /// and the wrong song's cover is worse than none.
     generation: u64,
 }
 
@@ -90,7 +69,6 @@ impl StationArt {
         self.generation
     }
 
-    /// False when the stamp is old: the song is no longer on air.
     pub fn land(&mut self, generation: u64, bytes: Option<Vec<u8>>) -> bool {
         if generation != self.generation {
             return false;
@@ -108,7 +86,6 @@ impl StationArt {
         self.title.as_deref().or(self.station.as_deref())
     }
 
-    /// Bumps the stamp, so a lookup for the last station can't land here.
     pub fn clear(&mut self) {
         self.generation += 1;
         self.title = None;

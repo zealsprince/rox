@@ -1,15 +1,4 @@
-//! The catalog window (ADR 36): the index in tabs by kind, searched
-//! locally, with a package's card beside the list and an Install button
-//! that hands it to [`crate::catalog::install`]. It also takes the
-//! `rox://install/<id>` link, which only ever opens this window on a package.
-//!
-//! Everything shown here is a stranger's text and a stranger's pictures.
-//! Text is plain, stripped of control and bidi characters and cut to a
-//! length, so one entry can't forge a line or swamp the layout. A preview
-//! comes only through the client's capped fetch and is decoded under the
-//! canvas's pixel cap. A homepage opens only as an `https://` link to a
-//! plain host, named beside it. Every fetch and decode runs on the
-//! background executor.
+//! Every entry is a stranger's text and pictures: text is cleaned and capped, pictures capped.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -48,23 +37,16 @@ const MIN_SIZE: gpui::Size<Pixels> = gpui::Size {
     height: px(420.),
 };
 
-/// A preview is decoded no larger than this on its longer side: twice the
-/// banner's width on a HiDPI screen.
 const BANNER_SIDE: u32 = 1280;
 
-/// Past this a list stops being browsed and starts being searched.
 const RESULT_LIMIT: usize = 200;
 
-/// Previews fetched at once, so a long list doesn't open dozens of
-/// requests and decodes together.
 const PREVIEW_JOBS: usize = 4;
 
-/// A record's previews shown on its card: as many as a package may carry.
 const RECORD_PREVIEWS: usize = rox_package::preview::MAX_COUNT;
 
 const POLL: Duration = Duration::from_millis(200);
 
-// Caps on catalog text, in characters. Placeholders.
 const NAME_MAX: usize = 80;
 const AUTHOR_MAX: usize = 60;
 const SUMMARY_MAX: usize = 200;
@@ -82,7 +64,6 @@ const SOURCE_MAX: usize = 200;
 const PROGRAM_MAX: usize = 64;
 const HOST_MAX: usize = 253;
 
-/// Hosts shown before the rest fold into a count.
 const HOSTS_SHOWN: usize = 3;
 
 // ── Opening ──
@@ -98,13 +79,10 @@ pub(crate) fn open(cx: &mut App) {
     open_on(None, false, cx);
 }
 
-/// The updates chip: open on the Updates tab once the listing shows one.
 pub(crate) fn open_updates(cx: &mut App) {
     open_on(None, true, cx);
 }
 
-/// A refresh or an install this window may not have started landed, so
-/// the listing reloads from the saved index and the record.
 pub(crate) fn refreshed(cx: &mut App) {
     let Some(open) = cx.try_global::<OpenCatalog>() else {
         return;
@@ -118,8 +96,6 @@ pub(crate) fn refreshed(cx: &mut App) {
     });
 }
 
-/// The catalog address moved: an open window drops what it showed, which
-/// was another catalog's, and fetches the new one's index.
 pub(crate) fn origin_moved(cx: &mut App) {
     let Some(open) = cx.try_global::<OpenCatalog>() else {
         return;
@@ -133,17 +109,13 @@ pub(crate) fn origin_moved(cx: &mut App) {
     });
 }
 
-/// Opens the window on package `id`, as an install link does, for a line
-/// that names something a look needs.
 pub(crate) fn open_package(id: &str, cx: &mut App) {
     if is_slug(id) {
         open_on(Some(id.to_string()), false, cx);
     }
 }
 
-/// The link handler. Any web page can make one of these, so a link only
-/// ever opens this window and selects a package rox's own index names. It
-/// starts no download, installs nothing and switches nothing on.
+/// Any web page can make one of these, so a link only selects a package and installs nothing.
 pub(crate) fn open_link(link: &str, cx: &mut App) {
     let Some(id) = install_id(link) else {
         log::info!(
@@ -156,11 +128,6 @@ pub(crate) fn open_link(link: &str, cx: &mut App) {
     open_on(Some(id.to_string()), false, cx);
 }
 
-/// `rox://install/<id>`, with one optional trailing slash, and nothing else.
-/// The scheme folds case, as the OS may hand it over; the rest is exact, so
-/// a query, a fragment, another path or another action is no match. The id
-/// is the client's own slug rule, which is `[a-z0-9-]{1,64}` with no
-/// leading hyphen.
 fn install_id(link: &str) -> Option<&str> {
     let scheme = link.get(..6)?;
     if !scheme.eq_ignore_ascii_case("rox://") {
@@ -172,8 +139,7 @@ fn install_id(link: &str) -> Option<&str> {
     is_slug(id).then_some(id)
 }
 
-/// Deferred: the opening action runs inside another window's update, and
-/// reading the front workspace for the tint mid-update would panic.
+/// Deferred: reading the front workspace for the tint mid-update would panic.
 fn open_on(select: Option<String>, updates: bool, cx: &mut App) {
     cx.defer(move |cx| open_now(select, updates, cx));
 }
@@ -244,7 +210,6 @@ impl Tab {
     }
 }
 
-/// Updates only shows while there is one.
 fn tabs(updates: usize) -> Vec<Tab> {
     let mut tabs = vec![Tab::Workspaces, Tab::Renderers, Tab::Plugins, Tab::Objects];
     if updates > 0 {
@@ -254,8 +219,6 @@ fn tabs(updates: usize) -> Vec<Tab> {
     tabs
 }
 
-/// One package as the window shows it, every field made plain once, off
-/// the main thread.
 #[derive(Clone, Debug)]
 struct Entry {
     id: String,
@@ -270,13 +233,11 @@ struct Entry {
     sha256: String,
     requires: Vec<String>,
     preview: Option<String>,
-    /// How it runs as the index lists it, for what runs code.
     tier: Option<Tier>,
     programs: Vec<String>,
     platforms: Option<Vec<String>>,
     source: String,
     source_url: Option<Link>,
-    /// Name, author, summary and tags, lowercased, for the search.
     haystack: String,
 }
 
@@ -331,8 +292,6 @@ fn entry(summary: &Summary) -> Entry {
     }
 }
 
-/// The index's hosts and folder names through the cleaning every outside
-/// text gets, on top of the wire's own rules.
 fn plain_tier(tier: Tier) -> Tier {
     match tier {
         Tier::Asks(asks) => Tier::Asks(wire::Asks {
@@ -348,8 +307,6 @@ fn plain_tier(tier: Tier) -> Tier {
     }
 }
 
-/// Listed behind the filter on its tab: it runs code, and either the
-/// catalog doesn't place it in the sandbox or this system has none.
 fn loose(entry: &Entry, sandbox_here: bool) -> bool {
     entry
         .tier
@@ -364,7 +321,6 @@ fn builds_here(entry: &Entry, platform: &str) -> bool {
         .is_none_or(|keys| keys.iter().any(|key| key == platform))
 }
 
-/// Every word of the query has to turn up in one of the fields.
 fn matches(entry: &Entry, query: &str) -> bool {
     query
         .split_whitespace()
@@ -378,7 +334,6 @@ fn in_tab(entry: &Entry, tab: Tab, updates: &HashSet<String>) -> bool {
     }
 }
 
-/// Whether the selected package lists in `tab`.
 fn selection_in_tab(listing: &Listing, selected: Option<&str>, tab: Tab) -> bool {
     selected
         .and_then(|id| listing.entries.iter().find(|entry| entry.id == id))
@@ -388,34 +343,17 @@ fn selection_in_tab(listing: &Listing, selected: Option<&str>, tab: Tab) -> bool
 #[derive(Default)]
 struct Listing {
     entries: Vec<Entry>,
-    /// Left out because this build is too old for them, with their names,
-    /// so a link to one can say why it shows nothing.
     too_new: HashMap<String, String>,
-    /// On record with its file still there. A record whose file was deleted
-    /// shows Update when the index moved, and Install when it didn't.
     installed: HashSet<String>,
     updates: HashSet<String>,
-    /// Updates whose Update asks Replace or Keep Both.
     asking: HashSet<String>,
-    /// Plugins and renderers whose package file a user installed by hand is
-    /// the very file the index lists, by id and by hash.
     from_file: HashSet<String>,
-    /// Why this system can't sandbox, when it can't. Then everything that
-    /// runs code runs with the user's permissions here, whatever the
-    /// catalog says.
     unavailable: Option<Unavailable>,
-    /// This computer's platform key, for the builds an entry lists.
     platform: String,
-    /// The programs entries name that are found on this computer.
     found: HashSet<String>,
-    /// For an update to something that runs code, how the version installed
-    /// runs, or None when nothing on this computer says.
     was: HashMap<String, Option<Tier>>,
 }
 
-/// Whether the package its kind's folder holds under this entry's id is the
-/// file the index lists. Its size is checked before it's hashed, so a
-/// different package costs a stat. Blocking.
 fn from_a_file(entry: &Entry) -> bool {
     use sha2::{Digest, Sha256};
 
@@ -448,7 +386,6 @@ fn from_a_file(entry: &Entry) -> bool {
     hex == entry.sha256
 }
 
-/// Reads the record of installs, so it's for the background executor.
 fn listing(index: Index) -> Listing {
     let mut listing = Listing::default();
 
@@ -488,8 +425,6 @@ fn listing(index: Index) -> Listing {
     };
     listing.platform = catalog::platform();
 
-    // Looked up by name on the search path rox gives a package: nothing is
-    // run, only stat'ed.
     listing.found = listing
         .entries
         .iter()
@@ -501,23 +436,14 @@ fn listing(index: Index) -> Listing {
     listing
 }
 
-/// What a tab lists for a search, in its order, and the counts the list's
-/// own lines give.
 #[derive(Debug, Default, PartialEq)]
 struct View {
     hits: Vec<usize>,
-    /// Matches the filter holds back.
     held: usize,
-    /// Everything on the tab the filter holds back, whatever the search.
     loose: usize,
-    /// Hits with no build for this computer.
     no_build: usize,
 }
 
-/// Renderers and Plugins hold back what runs with the user's permissions
-/// unless `show_loose`. The entry `selected` lists whatever the filter
-/// says, since a link or a Needs row asked for it by name. Updates holds
-/// nothing back: it's for what's already installed.
 fn view(
     listing: &Listing,
     tab: Tab,
@@ -552,15 +478,12 @@ fn view(
         hits.push((unbuilt, loose, ix));
     }
 
-    // Sandboxed first, then what runs with the user's permissions, then
-    // what has no build here, each in the index's order.
     hits.sort_by_key(|(unbuilt, loose, _)| (*unbuilt, *loose));
     view.hits = hits.into_iter().map(|(_, _, ix)| ix).collect();
 
     view
 }
 
-/// The part of a record the card shows, made plain.
 #[derive(Clone, Debug)]
 struct Detail {
     description: String,
@@ -570,9 +493,6 @@ struct Detail {
     notes: String,
 }
 
-/// The version the index points at is the one whose notes show: a record
-/// that disagrees with its index gets no notes rather than another
-/// version's.
 fn detail(record: Record, sha256: &str) -> Detail {
     let latest = record
         .versions
@@ -592,14 +512,10 @@ fn detail(record: Record, sha256: &str) -> Detail {
     }
 }
 
-/// One line of catalog text, through the cleaning every outside text gets.
 fn line(text: &str, max: usize) -> String {
     rox_package::text::plain(text, max, false)
 }
 
-/// A failure as a person reads it, in their language. Only what's open-ended
-/// (a parser's complaint, an OS error, a path) stays English, as detail. The
-/// log keeps the English `Display`.
 fn why(problem: &catalog::Problem) -> SharedString {
     use catalog::Problem;
     use rox_net::download::Failure;
@@ -642,8 +558,6 @@ fn why(problem: &catalog::Problem) -> SharedString {
     }
 }
 
-/// Several lines with their breaks kept, one blank line at most, capped in
-/// lines and in characters.
 fn block(text: &str, max: usize, max_lines: usize) -> String {
     let text = rox_package::text::plain(text, max, true);
     let mut lines: Vec<&str> = text.lines().collect();
@@ -676,7 +590,6 @@ pub(crate) fn kind_label(kind: Kind) -> SharedString {
 enum Shot {
     Loading,
     Ready(Arc<RenderImage>),
-    /// Missing, not an image, over a cap, or broken: the kind's icon shows.
     Failed,
 }
 
@@ -688,9 +601,7 @@ enum Card {
 
 enum Outcome {
     Failed(SharedString),
-    /// Installed with no workspace window up, so there was no confirm to show.
     Quiet,
-    /// An object's update, stored and offered to a canvas like an install.
     ObjectUpdated,
 }
 
@@ -698,32 +609,24 @@ enum Outcome {
 
 struct CatalogWindow {
     player: Option<EntityId>,
-    /// What paints under the surfaces, as in the Settings window: a look can
-    /// make every window's surfaces see-through.
     art: Option<Entity<NowPlayingArt>>,
     backdrop: WindowBackdrop,
     find: Entity<InputState>,
     listing: Option<Listing>,
-    /// The listing came from this open's own refresh, not the saved copy.
     fresh: bool,
     refreshing: bool,
-    /// Bumped per refresh, so a slow earlier answer can't land over a newer one.
     generation: u64,
     failed: Option<SharedString>,
     tab: Tab,
     query: String,
     shown: Vec<usize>,
     matched: usize,
-    /// The tabs whose filter shows what runs with the user's permissions.
-    /// Off at every open: the sandboxed view is the one rox starts on.
     show_loose: HashSet<Tab>,
     held: usize,
     loose: usize,
     no_build: usize,
     selected: Option<String>,
-    /// A link's id, waiting for an index to look it up in.
     link: Option<String>,
-    /// Opened from the updates chip, waiting for a listing with updates.
     updates_wanted: bool,
     cards: HashMap<String, Card>,
     previews: HashMap<String, Shot>,
@@ -732,11 +635,9 @@ struct CatalogWindow {
     outcome: Option<(String, Outcome)>,
     cancelled: Option<String>,
     polling: bool,
-    /// The host of the catalog shown when it isn't rox's own.
     elsewhere: Option<String>,
     focus: FocusHandle,
     _find_events: Subscription,
-    /// This window pumps its own frames, so the backdrop needs its own wake.
     _art_changed: Option<Subscription>,
 }
 
@@ -811,7 +712,6 @@ impl CatalogWindow {
         this.load_saved(window, cx);
         this.refresh(window, cx);
 
-        // An install started before this window opened is still running.
         if catalog::running(cx).is_some() {
             this.poll_install(cx);
         }
@@ -821,8 +721,6 @@ impl CatalogWindow {
 
     // ── Loading ──
 
-    /// The saved copy, shown while the refresh is out. A refresh that
-    /// already landed is newer, so this one stands down.
     fn load_saved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
             let saved = cx
@@ -869,8 +767,6 @@ impl CatalogWindow {
                     Ok(fresh) => {
                         this.fresh = true;
 
-                        // A record that failed while the catalog was out of
-                        // reach gets another go.
                         this.cards
                             .retain(|_, card| !matches!(card, Card::Failed(_)));
                         this.take(fresh, true, window, cx);
@@ -891,8 +787,6 @@ impl CatalogWindow {
         .detach();
     }
 
-    /// `settled` once this open's refresh has answered, either way: only
-    /// then does a link that isn't listed say so.
     fn take(
         &mut self,
         listing: Listing,
@@ -913,8 +807,6 @@ impl CatalogWindow {
         self.settle_link(settled, window, cx);
     }
 
-    /// A refresh or an install landed. A refresh of this window's own that's
-    /// still out brings its own answer, so this stands down for it.
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.refreshing {
             return;
@@ -991,8 +883,6 @@ impl CatalogWindow {
                 self.tab = tab;
             }
 
-            // Selected before the filter runs, so one it would hold back
-            // still lists: the link named it.
             self.selected = Some(id.clone());
             self.find
                 .update(cx, |find, cx| find.set_value("", window, cx));
@@ -1001,7 +891,6 @@ impl CatalogWindow {
             return;
         }
 
-        // The saved copy may be older than the package.
         if !settled {
             return;
         }
@@ -1063,8 +952,6 @@ impl CatalogWindow {
     fn pick_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.tab = tab;
 
-        // A card left open from another tab reads as this tab's, and a
-        // workspace and its renderer can share a name.
         let kept = self
             .listing
             .as_ref()
@@ -1076,9 +963,6 @@ impl CatalogWindow {
         self.refilter(cx);
     }
 
-    /// Back to Workspaces when the tab shown went away, as Updates does once
-    /// the last one installs, through [`pick_tab`](Self::pick_tab) so a card
-    /// from the old tab doesn't stay open under the new one.
     fn keep_tab(&mut self, cx: &mut Context<Self>) {
         match self.tabs().contains(&self.tab) {
             true => self.refilter(cx),
@@ -1154,8 +1038,6 @@ impl CatalogWindow {
         self.pump(cx);
     }
 
-    /// The bytes come only through the client's capped fetch, and they
-    /// decode under the preview rules before gpui sees them.
     fn pump(&mut self, cx: &mut Context<Self>) {
         while self.fetching < PREVIEW_JOBS {
             let Some(path) = self.queue.pop_front() else {
@@ -1235,11 +1117,8 @@ impl CatalogWindow {
                         }
                     }
 
-                    // The user's own Cancel isn't a failure to report.
                     Err(_) if this.cancelled.as_deref() == Some(id.as_str()) => {}
 
-                    // Every failure on a Replace lands before the old file is
-                    // touched, so the line can say it's unchanged.
                     Err(reason) => {
                         let reason = why(&reason).to_string();
                         let said = match choice {
@@ -1274,8 +1153,6 @@ impl CatalogWindow {
         cx.notify();
     }
 
-    /// The progress lives in atomics, so the window only needs frames until
-    /// the install settles.
     fn poll_install(&mut self, cx: &mut Context<Self>) {
         if self.polling {
             return;
@@ -1347,7 +1224,6 @@ impl CatalogWindow {
             ))
     }
 
-    /// Only once there's a list to keep showing: the saved copy's line.
     fn status_row(&self, cx: &mut Context<Self>) -> Option<Div> {
         self.failed.as_ref()?;
         self.listing.as_ref()?;
@@ -1400,7 +1276,6 @@ impl CatalogWindow {
             .child(line)
     }
 
-    /// With no list at all: loading, or the failure with Retry.
     fn nothing_yet(&self, cx: &mut Context<Self>) -> Div {
         if let Some(reason) = self.failed.clone() {
             return Self::centered(rox_i18n::t!("catalog-unreachable"))
@@ -1500,9 +1375,6 @@ impl CatalogWindow {
         )
     }
 
-    /// The one control that shows what runs with the user's permissions on
-    /// this tab, saying how many there are, or how many more a search
-    /// matches. Never hidden while there are any.
     fn loose_control(&self, cx: &mut Context<Self>) -> Option<Div> {
         if self.loose == 0 {
             return None;
@@ -1648,7 +1520,6 @@ impl CatalogWindow {
             .into_any_element()
     }
 
-    /// A preview, or the kind's icon while there's none to show.
     fn picture(&self, path: Option<&str>, kind: Kind, fit: ObjectFit) -> Div {
         let frame = div()
             .flex_none()
@@ -1684,7 +1555,6 @@ impl CatalogWindow {
             _ => None,
         };
 
-        // The record's previews, or the index's one until the record lands.
         let previews: Vec<Preview> = match detail {
             Some(detail) if !detail.previews.is_empty() => detail.previews.clone(),
             _ => entry
@@ -1795,10 +1665,6 @@ impl CatalogWindow {
         .into_any_element()
     }
 
-    /// The preview that suits the theme large and whole with its caption,
-    /// the rest small beneath it, under a label that says whose pictures
-    /// they are, and no box at all for a package that names none. A click
-    /// on any of them opens the viewer.
     fn banner(&self, previews: &[Preview], entry: &Entry) -> Option<Div> {
         let set = crate::previews::Set::of_catalog(&entry.name, previews)?;
         let first = set.first();
@@ -1935,8 +1801,6 @@ impl CatalogWindow {
                         }))
                 };
 
-                // Objects already placed are the canvas's own items, which a
-                // user would otherwise expect to follow the update.
                 let explained = match entry.kind {
                     Kind::Object => rox_i18n::t!("catalog-update-choice-object"),
                     _ => rox_i18n::t!("catalog-update-choice-workspace"),
@@ -2056,7 +1920,6 @@ impl CatalogWindow {
         }
     }
 
-    /// One install at a time: say whose is holding this one up.
     fn busy_line(&self, column: Div, running: Option<&str>) -> Div {
         match running.and_then(|id| self.entry(id)) {
             Some(other) => column.child(
@@ -2069,10 +1932,6 @@ impl CatalogWindow {
         }
     }
 
-    /// One package an entry needs: what it is and whether it's ready here,
-    /// with Install when this catalog lists it, which runs the same install
-    /// as its own card's button, and Switch On when it's installed and off,
-    /// which raises its own enable card.
     fn needed(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
         let listed = self.entry(id).cloned();
         let need = crate::needs::for_catalog(id, listed.as_ref().map(|entry| entry.kind));
@@ -2110,15 +1969,11 @@ impl CatalogWindow {
                 )
             }
 
-            // Not in this listing: the line says so, and the window it
-            // would open is this one.
             (Some(crate::needs::Act::Catalog(_)), None) | (None, _) => None,
 
             (Some(act), _) => Some(crate::needs::button(act, id)),
         };
 
-        // An install from here runs what the line names, so it says how that
-        // runs when it isn't in the sandbox.
         let sandbox_here = self
             .listing
             .as_ref()
@@ -2144,8 +1999,6 @@ impl CatalogWindow {
             .into_any_element()
     }
 
-    /// The repository as text with Copy beside it, and as a link only under
-    /// the rules a homepage opens under.
     fn source(&self, entry: &Entry, cx: &mut Context<Self>) -> AnyElement {
         let copied = entry.source.clone();
 
@@ -2189,8 +2042,6 @@ impl CatalogWindow {
             facts.push((rox_i18n::t!("catalog-tags"), text(entry.tags.join(", "))));
         }
 
-        // Read per draw, so a package installed or switched on meanwhile
-        // stops showing as needed.
         if !entry.requires.is_empty() {
             let needs: Vec<AnyElement> = entry
                 .requires
@@ -2271,8 +2122,6 @@ impl CatalogWindow {
     }
 }
 
-/// The line a card keeps after an install lands. With no workspace window
-/// up, nothing was offered anywhere, an object's update included.
 fn settled(object_update: bool, quiet: bool) -> Option<Outcome> {
     if quiet {
         Some(Outcome::Quiet)
@@ -2299,7 +2148,6 @@ fn installed_mark() -> Div {
     row_mark(icons::CHECK, rox_i18n::t!("catalog-installed"))
 }
 
-/// Filled like the menubar's update chips, so it reads as the same news.
 fn update_mark() -> Div {
     row_mark(icons::ARROW_UP, rox_i18n::t!("catalog-update-available"))
         .px(tokens::SPACE_XS)
@@ -2310,7 +2158,6 @@ fn update_mark() -> Div {
 
 // ── How an entry runs ──
 
-/// The enable card's tone for a tier as the catalog lists it.
 fn tier_tone(tier: &Tier, sandbox_here: bool) -> Tone {
     match tier {
         Tier::Sandboxed | Tier::Asks(_) if !sandbox_here => Tone::Strong,
@@ -2320,8 +2167,6 @@ fn tier_tone(tier: &Tier, sandbox_here: bool) -> Tone {
     }
 }
 
-/// A tier in a few words, with the icon and tone the enable card's banner
-/// gives the same tier, for a row and the card.
 fn tier_words(tier: &Tier, sandbox_here: bool) -> (&'static str, SharedString, Rgba) {
     let said = match tier {
         Tier::Sandboxed | Tier::Asks(_) if !sandbox_here => rox_i18n::t!("catalog-tier-here"),
@@ -2351,8 +2196,6 @@ fn mark(icon: &'static str, said: SharedString, color: Rgba) -> Div {
         .child(div().truncate().child(said))
 }
 
-/// The row's line of marks for what runs code: its tier, a missing build,
-/// an update that reaches more.
 fn row_marks(entry: &Entry, listing: &Listing) -> Option<Div> {
     let tier = entry.tier.as_ref()?;
     let (icon, said, color) = tier_words(tier, listing.unavailable.is_none());
@@ -2382,15 +2225,9 @@ fn row_marks(entry: &Entry, listing: &Listing) -> Option<Div> {
     Some(marks)
 }
 
-/// How an update to something installed runs against the version there.
 enum Moved {
-    /// It reaches what the installed one doesn't.
     Wider(Vec<wire::Wider>),
-    /// Its tier moved and it reaches nothing new: what the installed one ran
-    /// as.
     Changed(Tier),
-    /// Nothing on this computer says how the installed one runs, or the
-    /// index doesn't say how this one does.
     Unknown,
 }
 
@@ -2411,8 +2248,6 @@ fn moved(entry: &Entry, listing: &Listing) -> Option<Moved> {
     }
 }
 
-/// A folder by the enable card's name for it, or the index's own word for
-/// one this build can't name.
 fn folder_name(key: &str) -> SharedString {
     match key {
         "music" => rox_i18n::t!("settings-plugins-folder-music"),
@@ -2424,7 +2259,6 @@ fn folder_name(key: &str) -> SharedString {
     }
 }
 
-/// An ask as the enable card words it: its icon, its line and its note.
 fn ask_rows(asks: &wire::Asks) -> Vec<(&'static str, SharedString, SharedString)> {
     let mut rows = Vec::new();
 
@@ -2509,9 +2343,6 @@ fn ask_row(icon: &'static str, text: SharedString, note: SharedString, tint: Rgb
         )
 }
 
-/// How it runs, as the catalog lists it, drawn as the enable card draws its
-/// banner and in its words, so the two read alike. Headed as the catalog's
-/// claim: the card built from the package is what decides.
 fn runs_block(entry: &Entry, listing: &Listing) -> Option<Div> {
     let tier = entry.tier.as_ref()?;
     let renderer = entry.kind == Kind::Renderer;
@@ -2618,7 +2449,6 @@ fn runs_block(entry: &Entry, listing: &Listing) -> Option<Div> {
     )
 }
 
-/// What an update changes about how it runs, against the version installed.
 fn moved_block(moved: Moved) -> Div {
     let warn = palette::tone_warn();
     let line = |said: SharedString| div().text_xs().text_color(palette::text()).child(said);
@@ -2679,7 +2509,6 @@ fn moved_block(moved: Moved) -> Div {
     }
 }
 
-/// A platform key as people read it. The names are the systems' own.
 fn platform_name(key: &str) -> String {
     let (os, arch) = key.split_once('-').unwrap_or((key, ""));
     let os = match os {
@@ -2715,8 +2544,6 @@ fn bar(fraction: f32) -> Div {
         )
 }
 
-/// Labelled with the host it goes to, so the place a click lands is never
-/// text the catalog chose.
 fn link_view(link: Link) -> AnyElement {
     let url = link.url;
 
@@ -2738,7 +2565,6 @@ fn link_view(link: Link) -> AnyElement {
 
 impl Render for CatalogWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // No workspace player: this window's own id reads the base palette.
         let player = self.player.unwrap_or_else(|| cx.entity().entity_id());
         palette::note_focus(player, window.is_window_active(), cx);
 
@@ -2769,7 +2595,6 @@ impl Render for CatalogWindow {
                 .text_sm()
                 .children(backdrop)
                 .track_focus(&self.focus)
-                // The box passes an idle escape through, so this catches it anywhere.
                 .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, _| {
                     if event.keystroke.key == "escape" {
                         window.remove_window();
@@ -2792,10 +2617,8 @@ mod tests {
     fn an_object_update_says_it_was_offered_like_an_install() {
         assert!(matches!(settled(true, false), Some(Outcome::ObjectUpdated)));
 
-        // A first install says nothing: its confirm or its place is the answer.
         assert!(settled(false, false).is_none());
 
-        // With no window up nothing was offered, so neither line claims it was.
         assert!(matches!(settled(true, true), Some(Outcome::Quiet)));
         assert!(matches!(settled(false, true), Some(Outcome::Quiet)));
     }
@@ -2841,11 +2664,9 @@ mod tests {
             assert!(matches(&aurora, query), "{query:?}");
         }
 
-        // Every word has to land somewhere, in any field.
         assert!(matches(&aurora, "owl minimal"));
         assert!(!matches(&aurora, "owl sunrise"));
 
-        // The id and the file aren't searched.
         assert!(!matches(&aurora, "roxw"));
     }
 
@@ -2946,27 +2767,22 @@ mod tests {
 
     #[test]
     fn catalog_text_is_plain_and_bounded() {
-        // Control and bidi characters go, and breaks fold on one line.
         assert_eq!(
             line("A\u{202E}gnp.exe\u{202C}\tname\r\nhere\u{0007}", 80),
             "Agnp.exe name here"
         );
         assert_eq!(line("  \u{200B}  ", 80), "");
 
-        // Markup is just text.
         assert_eq!(line("<b>bold</b> **x**", 80), "<b>bold</b> **x**");
 
-        // Cut by characters, not bytes.
         assert_eq!(line(&"ü".repeat(100), 10), format!("{}...", "ü".repeat(7)));
 
-        // A block keeps its breaks, one blank line at most, and its cap.
         assert_eq!(
             block("one\n\n\n\ntwo\r\nthree\n\n", 100, 10),
             "one\n\ntwo\nthree"
         );
         assert_eq!(block(&"x\n".repeat(50), 1000, 3), "x\nx\nx\n...");
 
-        // An empty name falls back to the id.
         let bare = entry(&summary(
             "bare",
             "plugin",
@@ -2990,7 +2806,6 @@ mod tests {
         assert!(!selection_in_tab(&listing, Some("aero"), Tab::Plugins));
         assert!(selection_in_tab(&listing, Some("roxr-aero"), Tab::Plugins));
 
-        // Updates holds every kind that has one.
         assert!(selection_in_tab(&listing, Some("aero"), Tab::Updates));
         assert!(!selection_in_tab(&listing, Some("roxr-aero"), Tab::Updates));
 
@@ -3115,10 +2930,8 @@ mod tests {
         assert_eq!(ids(&listing, &shown), vec!["tones", "radio", "far"]);
         assert_eq!((shown.held, shown.loose, shown.no_build), (2, 2, 1));
 
-        // A tier the index doesn't give gets no benefit of the doubt.
         assert!(listing.entries[1].tier == Some(Tier::Unknown));
 
-        // The filter on: the rest after the sandboxed, a missing build last.
         let all = view(&listing, Tab::Plugins, "", true, None);
         assert_eq!(
             ids(&listing, &all),
@@ -3126,7 +2939,6 @@ mod tests {
         );
         assert_eq!((all.held, all.loose), (0, 2));
 
-        // Each tab counts its own.
         let renderers = view(&listing, Tab::Renderers, "", false, None);
         assert!(renderers.hits.is_empty());
         assert_eq!((renderers.held, renderers.loose), (1, 1));
@@ -3175,7 +2987,6 @@ mod tests {
         assert!(shown.hits.is_empty());
         assert_eq!(shown.loose, 5);
 
-        // A workspace runs nothing, so it's never held back.
         let looks = listed(&[("aurora", "workspace", serde_json::json!({}))]);
         assert!(!loose(&looks.entries[0], false));
     }

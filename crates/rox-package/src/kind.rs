@@ -1,12 +1,3 @@
-//! The two kinds of package that carry a program, a plugin and a renderer,
-//! and the names an author and a user meet for each: the file's extension,
-//! the manifest's file name and the folder under the data dir. Every other
-//! crate asks here, so no call site spells one out.
-//!
-//! Underneath, both are one format (ADR 32, ADR 37): one archive reader, one
-//! hash, one approval. Only these names differ, and a package under the other
-//! kind's names is refused with a line saying where it belongs.
-
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -15,17 +6,10 @@ pub enum Kind {
     Renderer,
 }
 
-/// What a package under the wrong names got wrong, which picks the line
-/// that says how to fix it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wrong {
-    /// A file under the other kind's extension, or holding the other kind's
-    /// manifest.
     File,
-    /// A folder in the other kind's data folder, or holding the other kind's
-    /// manifest.
     Folder,
-    /// A file that's right in itself, in the other kind's data folder.
     Place,
 }
 
@@ -46,7 +30,6 @@ impl Kind {
         }
     }
 
-    /// Its folder under the data dir.
     pub const fn folder(self) -> &'static str {
         match self {
             Kind::Plugin => "plugins",
@@ -68,7 +51,6 @@ impl Kind {
         }
     }
 
-    /// Case folded, as every file type rox opens is.
     pub fn of_ext(ext: &str) -> Option<Kind> {
         Kind::ALL
             .into_iter()
@@ -79,10 +61,6 @@ impl Kind {
         Kind::of_ext(path.extension()?.to_str()?)
     }
 
-    /// The refusal for a package of this kind under the wrong names. A person
-    /// reads it under the file's name, so it names no path. The app words it
-    /// in their language through [`refused`]; the log and the socket keep
-    /// this English.
     pub fn wrong(self, wrong: Wrong) -> String {
         let (noun, ext, manifest, folder) =
             (self.noun(), self.ext(), self.manifest(), self.folder());
@@ -101,8 +79,6 @@ impl Kind {
     }
 }
 
-/// Which kind and which mistake a refusal names, when it's one of
-/// [`Kind::wrong`]'s lines.
 pub fn refused(why: &str) -> Option<(Kind, Wrong)> {
     Kind::ALL.into_iter().find_map(|kind| {
         [Wrong::File, Wrong::Folder, Wrong::Place]
@@ -112,9 +88,6 @@ pub fn refused(why: &str) -> Option<(Kind, Wrong)> {
     })
 }
 
-/// The kind a manifest declares, by whether it carries the renderer
-/// capability, read before the manifest is checked so a mismatch is the
-/// first thing said. None when the text isn't JSON.
 pub fn declared(text: &str) -> Option<Kind> {
     let document: serde_json::Value = serde_json::from_str(text).ok()?;
 

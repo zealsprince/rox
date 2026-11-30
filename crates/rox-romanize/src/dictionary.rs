@@ -1,16 +1,5 @@
-//! The Japanese dictionary: what it is, whether it's installed, and the
-//! download that installs it.
-//!
-//! Kanji needs a morphological dictionary, and IPADIC is ten megabytes on the
-//! wire and forty on disk. The feature exists on the condition that it never
-//! ships in the binary, so it downloads like the PANNs weights
-//! (`rox_acoustic::models`, which this module is shaped after), into
-//! `models/lindera-ipadic/` inside [`rox_core::settings::data_dir`].
-//!
-//! Size and SHA-256 are checked as the bytes arrive, before anything unpacks:
-//! Lindera would open a truncated dictionary and read wrong entries. The hash
-//! also pins the release asset, which can be replaced under a tag. The archive
-//! is checked once and deleted after it unpacks.
+//! Never ships in the binary. Size and SHA-256 are checked as bytes arrive, before anything unpacks:
+//! Lindera would open a truncated dictionary, and the hash pins an asset replaceable under a tag.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -20,30 +9,21 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
-/// Static data: the checksum is the security boundary, and one fetched with
-/// the thing it checks isn't one.
+/// Static data: the checksum is the security boundary, and one fetched with the thing it checks isn't one.
 pub struct Dictionary {
-    /// Stable forever once shipped: the settings row and logs name it.
     pub id: &'static str,
     pub label: &'static str,
     pub summary: &'static str,
     pub url: &'static str,
-    /// Inside `models/`, and also the archive's top-level directory.
     pub folder: &'static str,
-    /// The archive on the wire, not the unpacked directory.
     pub bytes: u64,
     pub sha256: &'static str,
-    /// Stated because the user is the one fetching it.
     pub licence: &'static str,
     pub source: &'static str,
 }
 
 /// Pinned to Lindera's v5.3.0 release: the binary format is Lindera's own.
-/// Bumping `lindera` means bumping this asset, size and hash together, and
-/// nothing checks them against each other but care.
-///
-/// IPADIC over NEologd (140 MB) or UniDic (46 MB): both read modern titles
-/// better, not by enough to justify the download by default.
+/// Bumping `lindera` means bumping this asset, size and hash together.
 pub static IPADIC: Dictionary = Dictionary {
     id: "lindera-ipadic",
     label: "IPADIC",
@@ -53,18 +33,15 @@ pub static IPADIC: Dictionary = Dictionary {
     folder: "lindera-ipadic",
     bytes: 10_519_545,
     sha256: "6c361500b091abc1143c1d5abdd66a69463ab911685daf6ba74d6aeee7e180fe",
-    // mecab-ipadic-2.7.0-20070801 (NAIST), redistributed by Lindera; the
-    // archive's NOTICE.txt stays beside the data.
+    // mecab-ipadic-2.7.0-20070801 (NAIST), redistributed by Lindera; the archive's NOTICE.txt stays beside the data.
     licence: "Dictionary mecab-ipadic-2.7.0-20070801 (NAIST, BSD-3-Clause), engine MIT (Lindera)",
     source: "https://github.com/lindera/lindera",
 };
 
-/// Shared with the acoustic weights: one folder to delete to get the disk back.
 pub fn dir() -> PathBuf {
     rox_core::settings::data_dir().join("models")
 }
 
-/// Checked instead of the directory, so an interrupted unpack isn't installed.
 const MARKERS: [&str; 2] = ["metadata.json", "dict.trie"];
 
 impl Dictionary {
@@ -77,7 +54,6 @@ impl Dictionary {
         MARKERS.iter().all(|file| path.join(file).is_file())
     }
 
-    /// One directory read: Lindera's layout is flat.
     pub fn size_on_disk(&self) -> u64 {
         let Ok(entries) = std::fs::read_dir(self.path()) else {
             return 0;
@@ -90,8 +66,6 @@ impl Dictionary {
             .sum()
     }
 
-    /// What it already romanized stays in the library: still the best answer,
-    /// and a delete shouldn't cost a re-run.
     pub fn delete(&self) -> Result<(), String> {
         let path = self.path();
         match std::fs::remove_dir_all(&path) {
@@ -102,14 +76,11 @@ impl Dictionary {
     }
 }
 
-/// The same shape as `rox_acoustic::models::Progress`, so the settings row
-/// can sample either.
 #[derive(Default)]
 pub struct Progress {
     dictionary: Mutex<String>,
     done: AtomicU64,
     total: AtomicU64,
-    /// Raised by [`Progress::cancel`] and by app quit.
     cancel: AtomicBool,
 }
 
@@ -121,7 +92,6 @@ impl Progress {
         progress
     }
 
-    /// The part file goes with it.
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
@@ -134,8 +104,7 @@ impl Progress {
         self.done.load(Ordering::Relaxed)
     }
 
-    /// From the descriptor, never the response: a lying Content-Length must
-    /// not move the bar's denominator.
+    /// From the descriptor, never the response: a lying Content-Length must not move the bar's denominator.
     pub fn total(&self) -> u64 {
         self.total.load(Ordering::Relaxed)
     }
@@ -157,8 +126,6 @@ impl Progress {
     }
 }
 
-/// Its own agent: rox-net caps a whole request at ten seconds, a sure failure
-/// on ten megabytes. Connect and each read are bounded instead.
 fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
@@ -174,8 +141,6 @@ fn agent() -> &'static ureq::Agent {
     })
 }
 
-/// Hashed as the bytes go by, so a mismatch is caught before anything
-/// unpacks.
 pub fn fetch(dictionary: &Dictionary, progress: &Progress) -> Result<(), String> {
     let dir = dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -186,8 +151,6 @@ pub fn fetch(dictionary: &Dictionary, progress: &Progress) -> Result<(), String>
         .call()
         .map_err(|e| e.to_string())?;
 
-    // A replaced asset or an error page shows as a different size; refuse
-    // before streaming megabytes.
     if let Some(claimed) = response
         .header("Content-Length")
         .and_then(|v| v.parse::<u64>().ok())
@@ -201,10 +164,9 @@ pub fn fetch(dictionary: &Dictionary, progress: &Progress) -> Result<(), String>
 
     let outcome = stream(response.into_reader(), &part_path, dictionary, progress)
         .and_then(|()| unpack(&part_path, &dir, dictionary));
-    // The archive is scratch either way; never mistake it for a resumable download.
+
     let _ = std::fs::remove_file(&part_path);
     if outcome.is_err() {
-        // A failed unpack can leave a half-written directory.
         let _ = dictionary.delete();
     }
     outcome
@@ -259,8 +221,7 @@ fn stream(
     Ok(())
 }
 
-/// Every entry has to sit under the descriptor's folder. The checksum rules
-/// out a hostile zip; this guards a future descriptor laid out differently.
+/// Every entry has to sit under the descriptor's folder.
 fn unpack(archive_path: &Path, dir: &Path, dictionary: &Dictionary) -> Result<(), String> {
     let file = std::fs::File::open(archive_path).map_err(|e| e.to_string())?;
     let mut archive =
@@ -302,8 +263,6 @@ fn hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
 
-    /// The half of the descriptor checkable offline: release URL, hash shape,
-    /// and a folder that can't escape `models/`.
     #[test]
     fn the_descriptor_is_well_formed() {
         assert!(
@@ -345,7 +304,6 @@ mod tests {
             url: "https://example.invalid/x",
             folder: "test",
             bytes: 3,
-            // sha256("abc")
             sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
             licence: "",
             source: "https://example.invalid",
@@ -384,8 +342,6 @@ mod tests {
         assert_eq!(progress.fraction(), 1.0);
     }
 
-    /// Ignored: hits the network and writes forty megabytes. Run by hand when
-    /// the descriptor changes.
     #[test]
     #[ignore = "hits the network and writes into the data folder"]
     fn fetches_the_dictionary_it_describes() {

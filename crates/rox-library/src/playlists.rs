@@ -1,12 +1,3 @@
-//! Custom playlists in the library database (ADR 16). A member holds the
-//! track id, its position, and a tag snapshot (the ADR 11 deletion hedge):
-//! reads resolve live while the track exists, from the snapshot after.
-//! Members are addressed by their own row id, since a playlist may hold a
-//! track twice.
-//!
-//! A prune kills the track id, so members also snapshot the source and path,
-//! and [`reattach`] relinks them after every scan.
-
 use std::sync::Arc;
 
 use rusqlite::{Connection, OptionalExtension};
@@ -14,8 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::projection::{FilterSet, Filterable, Projection, SortKey, TrackFields};
 
-/// No foreign key and no uniqueness on (playlist, track): deleted tracks
-/// keep their rows, and duplicates are allowed.
+/// No foreign key or uniqueness on (playlist, track): dead tracks keep rows, repeats are allowed.
 pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS playlists (
@@ -37,8 +27,7 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
         CREATE INDEX IF NOT EXISTS playlist_tracks_list
             ON playlist_tracks (playlist_id, position);",
     )?;
-    // Rebuild an older table that had UNIQUE (playlist_id, track_id); SQLite
-    // can't drop a constraint in place.
+
     let sql: Option<String> = conn
         .query_row(
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'playlist_tracks'",
@@ -66,8 +55,7 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
                 ON playlist_tracks (playlist_id, position);",
         )?;
     }
-    // Pre-favourites tables get the column; ensure_favourites makes the marked
-    // playlist on next open.
+
     let has_favourite = conn
         .prepare("SELECT 1 FROM pragma_table_info('playlists') WHERE name = 'favourite'")?
         .exists([])?;
@@ -79,8 +67,6 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// The store ladder's snapshot-paths step, playlist half. Live members
-/// backfill from the catalog; dangling ones rely on the tag fallback.
 pub(crate) fn add_path_snapshot(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "ALTER TABLE playlist_tracks ADD COLUMN path TEXT NOT NULL DEFAULT '';
@@ -90,8 +76,6 @@ pub(crate) fn add_path_snapshot(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-/// The store ladder's plugin-membership step, playlist half. Live members
-/// backfill from the catalog; a dangling one reads as local.
 pub(crate) fn add_source_snapshot(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "ALTER TABLE playlist_tracks ADD COLUMN source TEXT NOT NULL DEFAULT 'local';
@@ -100,8 +84,6 @@ pub(crate) fn add_source_snapshot(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-/// The store ladder's smart-playlists step. Existing rows default to static
-/// with a NULL definition.
 pub(crate) fn add_smart_columns(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "ALTER TABLE playlists ADD COLUMN kind INTEGER NOT NULL DEFAULT 0;
@@ -109,11 +91,6 @@ pub(crate) fn add_smart_columns(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-/// Relink dangling members after a scan or a membership write: by path
-/// snapshot first (source and path for a non-local member), then by tag
-/// snapshot only when it names exactly one local track, so an ambiguous match
-/// never guesses. Live members just refresh their path. None when nothing
-/// dangled.
 pub fn reattach(conn: &Connection) -> rusqlite::Result<Option<usize>> {
     conn.execute(
         "UPDATE playlist_tracks SET path = t.path FROM tracks t
@@ -121,13 +98,11 @@ pub fn reattach(conn: &Connection) -> rusqlite::Result<Option<usize>> {
            AND playlist_tracks.path <> t.path",
         [],
     )?;
-    // The matchers are expensive and this runs after every scan and reindex;
-    // one indexed probe gates them.
+
     if !has_dangling(conn)? {
         return Ok(None);
     }
-    // A plugin's track key can read like a path on disk, so each member only
-    // relinks within the source it snapshotted.
+    // A plugin key can read like a path on disk, so a member only relinks within its own source.
     let by_path = conn.execute(
         "UPDATE playlist_tracks SET track_id = t.id FROM tracks t
          WHERE playlist_tracks.path <> '' AND playlist_tracks.source = 'local'
@@ -143,9 +118,6 @@ pub fn reattach(conn: &Connection) -> rusqlite::Result<Option<usize>> {
         [],
     )?;
 
-    // Takes the local track's source too: a plugin member that lands here
-    // belongs to the local file from now on. Driven from the dangling
-    // members for the reason `listens::reattach` gives.
     let by_tags = conn.execute(
         "UPDATE playlist_tracks SET (track_id, path, source) = (
              SELECT t.id, t.path, t.source FROM tracks t WHERE t.source = 'local'
@@ -172,7 +144,6 @@ fn has_dangling(conn: &Connection) -> rusqlite::Result<bool> {
     .map(|found| found == 1)
 }
 
-/// A smart playlist owns a query and no members, materialized on demand.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PlaylistKind {
     #[default]
@@ -181,7 +152,6 @@ pub enum PlaylistKind {
 }
 
 impl PlaylistKind {
-    /// Anything unknown reads as static, so an older binary still shows the row.
     fn from_column(value: i64) -> PlaylistKind {
         match value {
             1 => PlaylistKind::Smart,
@@ -197,8 +167,6 @@ impl PlaylistKind {
     }
 }
 
-/// A smart playlist: query, filter, sort and cap, stored as JSON and
-/// evaluated live, so it never goes stale. `limit` applies after the sort.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SmartDef {
@@ -209,9 +177,6 @@ pub struct SmartDef {
 }
 
 impl SmartDef {
-    /// Runs the same [`crate::view::view_for`] as the library table, so a saved
-    /// query means what the typed one does. Uncached: a cache would need
-    /// invalidating on every rating, play and scan.
     pub fn ids(&self, projection: &Projection, order: Arc<Vec<u32>>) -> Vec<i64> {
         self.rows(projection, order)
             .iter()
@@ -219,7 +184,6 @@ impl SmartDef {
             .collect()
     }
 
-    /// [`SmartDef::ids`] one step earlier, for a caller that draws the rows.
     pub fn rows(&self, projection: &Projection, order: Arc<Vec<u32>>) -> Vec<u32> {
         let (rows, _) = crate::view::view_for(
             projection,
@@ -246,8 +210,6 @@ impl SmartDef {
     }
 }
 
-/// `favourite` marks the one default playlist behind the heart column.
-/// `tracks` counts member rows, so a smart playlist reports 0.
 #[derive(Clone)]
 pub struct Playlist {
     pub id: i64,
@@ -257,8 +219,6 @@ pub struct Playlist {
     pub kind: PlaylistKind,
 }
 
-/// `member_id` addresses this exact occurrence. Tags resolve live, snapshot
-/// after deletion.
 #[derive(Clone)]
 pub struct PlaylistTrack {
     pub member_id: i64,
@@ -266,7 +226,6 @@ pub struct PlaylistTrack {
     pub title: String,
     pub artist: String,
     pub album: String,
-    /// Live-catalog only from here on; empty or zero once the track is gone.
     pub album_artist: String,
     pub year: u16,
     pub genre: String,
@@ -275,11 +234,8 @@ pub struct PlaylistTrack {
     pub bitrate_kbps: u16,
     pub sample_rate_hz: u32,
     pub bit_depth: u8,
-    /// 0-100, 0 when unrated.
     pub rating: u8,
-    /// Falls back to the snapshot, so a pruned file on disk keeps its cover.
     pub path: String,
-    /// Empty once the track is gone: the snapshot never kept it.
     pub source: String,
 }
 
@@ -322,7 +278,6 @@ pub fn create_smart(
     Ok(conn.last_insert_rowid())
 }
 
-/// Also flips the row to smart.
 pub fn set_definition(
     conn: &Connection,
     id: i64,
@@ -336,7 +291,6 @@ pub fn set_definition(
     Ok(())
 }
 
-/// None when static or when the JSON no longer parses.
 pub fn definition(conn: &Connection, id: i64) -> rusqlite::Result<Option<SmartDef>> {
     let stored: Option<String> = conn
         .query_row(
@@ -368,7 +322,6 @@ pub fn delete(conn: &mut Connection, id: i64) -> rusqlite::Result<()> {
     tx.commit()
 }
 
-/// Favourites first, then newest updated.
 pub fn list(conn: &Connection) -> rusqlite::Result<Vec<Playlist>> {
     let mut stmt = conn.prepare_cached(
         "SELECT p.id, p.name,
@@ -389,8 +342,6 @@ pub fn list(conn: &Connection) -> rusqlite::Result<Vec<Playlist>> {
     rows.collect()
 }
 
-/// Called at startup and by the favourite toggles, so the toggles never race
-/// a missing row.
 pub fn ensure_favourites(conn: &Connection, now: i64) -> rusqlite::Result<i64> {
     if let Some(id) = favourites_id(conn)? {
         return Ok(id);
@@ -422,9 +373,6 @@ pub fn favourite_track_ids(conn: &Connection) -> rusqlite::Result<Vec<i64>> {
     rows.collect()
 }
 
-/// Keep the first row per track. A menu add or drag is a plain write and
-/// would duplicate; a second row would make the heart's off switch need two
-/// clicks.
 fn dedupe_favourite_members(conn: &Connection, fav: i64) -> rusqlite::Result<usize> {
     conn.execute(
         "DELETE FROM playlist_tracks
@@ -435,7 +383,6 @@ fn dedupe_favourite_members(conn: &Connection, fav: i64) -> rusqlite::Result<usi
     )
 }
 
-/// Startup sweep for duplicates an older build left behind.
 pub fn dedupe_favourites(conn: &Connection, now: i64) -> rusqlite::Result<usize> {
     let Some(fav) = favourites_id(conn)? else {
         return Ok(0);
@@ -464,7 +411,6 @@ pub fn is_favourite(conn: &Connection, track_id: i64) -> rusqlite::Result<bool> 
         .is_some())
 }
 
-/// Never duplicates, unlike a plain add.
 pub fn set_favourite(
     conn: &mut Connection,
     track_id: i64,
@@ -497,10 +443,6 @@ pub fn set_favourite(
     }
 }
 
-/// Append in order, snapshotting tags. Duplicates are kept except on
-/// favourites. An Unknown row ([`crate::unknown`]) only joins favourites,
-/// where a love the library has no copy of waits for one. Returns the member
-/// ids that survived, which a drop hands to [`place_members`].
 pub fn add(
     conn: &mut Connection,
     playlist_id: i64,
@@ -530,7 +472,7 @@ pub fn add(
         )?;
         for &track_id in track_ids {
             let added = insert.execute(rusqlite::params![playlist_id, track_id, next])?;
-            // Advance only when a row landed, so a missing track leaves no gap.
+
             if added > 0 {
                 added_ids.push(tx.last_insert_rowid());
                 next += 1;
@@ -540,7 +482,6 @@ pub fn add(
     if favourites_id(&tx)? == Some(playlist_id) {
         dedupe_favourite_members(&tx, playlist_id)?;
 
-        // The dedupe kept the older row; ask which new ids survived.
         let alive: std::collections::HashSet<i64> = {
             let mut stmt = tx.prepare("SELECT id FROM playlist_tracks WHERE playlist_id = ?1")?;
             let rows = stmt.query_map([playlist_id], |row| row.get::<_, i64>(0))?;
@@ -557,7 +498,6 @@ pub fn add(
     Ok(added_ids)
 }
 
-/// Leaves a position gap the next reorder closes.
 pub fn remove_member(conn: &Connection, member_id: i64, now: i64) -> rusqlite::Result<()> {
     let playlist_id: Option<i64> = conn
         .query_row(
@@ -576,7 +516,6 @@ pub fn remove_member(conn: &Connection, member_id: i64, now: i64) -> rusqlite::R
     Ok(())
 }
 
-/// A no-op when the member is already there.
 pub fn move_member(
     conn: &mut Connection,
     member_id: i64,
@@ -613,7 +552,6 @@ pub fn move_member(
     tx.commit()
 }
 
-/// Ids not in `member_ids` keep their old position and sort after.
 pub fn reorder(
     conn: &mut Connection,
     playlist_id: i64,
@@ -636,9 +574,6 @@ pub fn reorder(
     tx.commit()
 }
 
-/// The one primitive behind every playlist drag: move `members` in as a
-/// contiguous block before `before` (or at the end), pulling in members from
-/// other playlists. `before` must not be one of `members`.
 pub fn place_members(
     conn: &mut Connection,
     playlist_id: i64,
@@ -699,7 +634,6 @@ pub fn place_members(
     tx.commit()
 }
 
-/// Positions keep their gaps until the next reorder.
 pub fn remove_members(conn: &mut Connection, member_ids: &[i64], now: i64) -> rusqlite::Result<()> {
     if member_ids.is_empty() {
         return Ok(());
@@ -771,7 +705,6 @@ pub fn tracks(conn: &Connection, playlist_id: i64) -> rusqlite::Result<Vec<Playl
     rows.collect()
 }
 
-/// Live tracks only; a snapshot has no file to play.
 pub fn ids(conn: &Connection, playlist_id: i64) -> rusqlite::Result<Vec<i64>> {
     let mut stmt = conn.prepare_cached(
         "SELECT m.track_id FROM playlist_tracks m JOIN tracks t ON t.id = m.track_id
@@ -788,7 +721,6 @@ pub struct ExportTrack {
     pub duration_secs: i64,
 }
 
-/// Local, live tracks only.
 pub fn export_rows(conn: &Connection, playlist_id: i64) -> rusqlite::Result<Vec<ExportTrack>> {
     let mut stmt = conn.prepare_cached(
         "SELECT t.path, t.title, t.artist, t.duration_ms
@@ -873,7 +805,6 @@ mod tests {
         .unwrap()
     }
 
-    /// The older file has to converge by running the ladder's tail.
     #[test]
     fn the_smart_columns_land_on_a_fresh_db_and_an_older_one() {
         let fresh = Connection::open_in_memory().unwrap();
@@ -881,8 +812,6 @@ mod tests {
         assert!(has_column(&fresh, "playlists", "kind"));
         assert!(has_column(&fresh, "playlists", "definition"));
 
-        // Run the ladder up to the rung: a current file wound back would keep the
-        // later rungs' columns and trip the rerun.
         let conn = Connection::open_in_memory().unwrap();
         store::run_ladder_before(&conn, "smart-playlists").unwrap();
         assert!(!has_column(&conn, "playlists", "kind"));
@@ -996,8 +925,6 @@ mod tests {
         assert_eq!(everything.ids(&projection, order).len(), 1);
     }
 
-    /// Nothing invalidates between materializations, so a stale panel until
-    /// refresh is the known cost.
     #[test]
     fn a_never_played_list_drops_a_track_once_it_plays() {
         let mut conn = Connection::open_in_memory().unwrap();
@@ -1267,8 +1194,8 @@ mod tests {
         let b = create(&conn, "B", 100).unwrap();
         add(&mut conn, a, &[1, 2], 100).unwrap();
         add(&mut conn, b, &[3], 100).unwrap();
-        let from_a = tracks(&conn, a).unwrap()[0].member_id; // track 1
-        let target_b = tracks(&conn, b).unwrap()[0].member_id; // track 3
+        let from_a = tracks(&conn, a).unwrap()[0].member_id;
+        let target_b = tracks(&conn, b).unwrap()[0].member_id;
         place_members(&mut conn, b, &[from_a], Some(target_b), 110).unwrap();
         assert_eq!(ids(&conn, a).unwrap(), [2], "it leaves A");
         assert_eq!(
@@ -1285,8 +1212,8 @@ mod tests {
         let b = create(&conn, "B", 100).unwrap();
         add(&mut conn, a, &[1, 2], 100).unwrap();
         add(&mut conn, b, &[3], 100).unwrap();
-        let drop_a = tracks(&conn, a).unwrap()[0].member_id; // track 1
-        let drop_b = tracks(&conn, b).unwrap()[0].member_id; // track 3
+        let drop_a = tracks(&conn, a).unwrap()[0].member_id;
+        let drop_b = tracks(&conn, b).unwrap()[0].member_id;
         remove_members(&mut conn, &[drop_a, drop_b], 110).unwrap();
         assert_eq!(ids(&conn, a).unwrap(), [2]);
         assert!(ids(&conn, b).unwrap().is_empty());
@@ -1466,8 +1393,6 @@ mod tests {
         let pl = create(&conn, "Mix", 100).unwrap();
         add(&mut conn, pl, &[id], 100).unwrap();
 
-        // SQLite hands a deleted top rowid straight back, so a row above it
-        // makes the return land under a fresh id.
         crate::members::pick(&mut conn, demo, &[streamed("k2")]).unwrap();
 
         assert_eq!(
@@ -1514,7 +1439,6 @@ mod tests {
         store::run_ladder_before(&conn, "plugin-membership").unwrap();
         assert!(!has_column(&conn, "playlist_tracks", "source"));
 
-        // Not insert_batch, which writes columns later rungs add.
         store::upsert_source_rows(
             &mut conn,
             crate::cue::LOCAL,
@@ -1530,7 +1454,6 @@ mod tests {
             .unwrap()
             .unwrap();
 
-        // The old build's insert, which had no source column to write.
         let pl = create(&conn, "From The Old Build", 100).unwrap();
         for (position, track_id) in [local, remote, 999].into_iter().enumerate() {
             conn.execute(

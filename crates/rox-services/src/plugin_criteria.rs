@@ -1,19 +1,8 @@
-//! Criteria typed into a plugin search (ADR 30, amended 2026-10-07):
-//! `artist:`, `title:` and `album:` terms, and "quoted phrases". A service's
-//! search matches loosely and ranks by its own idea of popularity, so a rare
-//! song can sit pages under famous ones that share a word. rox holds every
-//! result to the criteria itself, so they work on any plugin, and passes them
-//! along for a plugin that can ask its service more precisely.
-//!
-//! Bare words only steer the service: they go out in the query and filter
-//! nothing, so a plain search lists exactly what it did before.
-
 use serde_json::{Map, Value, json};
 
 use rox_library::fold::fold;
 use rox_plugins::wire::{Entry, Node, NodeKind, Track};
 
-/// The fields a search can pin, as typed before the colon.
 pub const FIELDS: &[&str] = &["artist", "title", "album"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,8 +31,6 @@ impl Field {
     }
 }
 
-/// One condition every kept row meets. `field: None` is a phrase, which any
-/// of the row's names can hold.
 #[derive(Clone, Debug, PartialEq)]
 struct Term {
     field: Option<Field>,
@@ -53,15 +40,11 @@ struct Term {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Criteria {
-    /// What the service searches for: every word typed, criteria included,
-    /// with the syntax taken off.
     pub text: String,
     terms: Vec<Term>,
 }
 
 impl Criteria {
-    /// Never fails: an unclosed quote runs to the end, and a word with a
-    /// colon that isn't a known field ("Re:Stacks") is just a word.
     pub fn parse(typed: &str) -> Criteria {
         let mut words: Vec<String> = Vec::new();
         let mut terms = Vec::new();
@@ -111,15 +94,10 @@ impl Criteria {
         }
     }
 
-    /// Whether anything typed filters results. A plain search has nothing to
-    /// hold rows to and never pages past what the plugin sent.
     pub fn filters(&self) -> bool {
         !self.terms.is_empty()
     }
 
-    /// The `criteria` param: each field's terms and the phrases, as typed.
-    /// None for a plain search, so a plugin that never heard of criteria
-    /// never sees the key.
     pub fn wire(&self) -> Option<Value> {
         if !self.filters() {
             return None;
@@ -137,8 +115,6 @@ impl Criteria {
         Some(Value::Object(out))
     }
 
-    /// The rows that meet every term. A heading goes with its rows, so one
-    /// whose rows all dropped out goes too.
     pub fn keep(&self, entries: Vec<Entry>) -> Vec<Entry> {
         if !self.filters() {
             return entries;
@@ -167,7 +143,6 @@ impl Criteria {
         kept
     }
 
-    /// Whether any row in the entries counts, headings aside.
     pub fn any_rows(entries: &[Entry]) -> bool {
         entries
             .iter()
@@ -191,9 +166,6 @@ impl Criteria {
         })
     }
 
-    /// A node has a title and a subtitle, and its kind says what they name.
-    /// A field it can't speak to fails it: an artist node has no song title,
-    /// and a playlist names none of the three.
     fn node_meets(&self, node: &Node) -> bool {
         self.terms.iter().all(|term| {
             let names: &[&str] = match (term.field, node.kind) {
@@ -218,14 +190,12 @@ enum Token<'a> {
     FieldPhrase(Field, String),
 }
 
-/// One token off the front of `rest`, which starts on a non-space.
 fn next_token(rest: &str) -> (Token<'_>, &str) {
     if let Some(quoted) = rest.strip_prefix('"') {
         let (phrase, after) = until_quote(quoted);
         return (Token::Phrase(phrase.to_string()), after);
     }
 
-    // `artist:"two words"` keeps its space inside the quotes.
     if let Some((name, quoted)) = rest.split_once(":\"")
         && !name.contains(char::is_whitespace)
         && let Some(field) = Field::named(name)
@@ -238,8 +208,6 @@ fn next_token(rest: &str) -> (Token<'_>, &str) {
     (Token::Word(&rest[..end]), &rest[end..])
 }
 
-/// The text up to the closing quote, and what follows it. No closing quote
-/// takes the rest.
 fn until_quote(quoted: &str) -> (&str, &str) {
     match quoted.find('"') {
         Some(end) => (&quoted[..end], &quoted[end + 1..]),
@@ -296,7 +264,6 @@ mod tests {
         );
     }
 
-    /// The source browser's search completions are drawn from [`FIELDS`].
     #[test]
     fn every_hinted_field_parses() {
         for field in FIELDS {
@@ -319,8 +286,6 @@ mod tests {
         assert_eq!(criteria.wire(), Some(json!({ "title": ["ma version"] })));
     }
 
-    /// The case this exists for: the song credits its second act in the
-    /// title, so an artist filter would miss it and a phrase finds it.
     #[test]
     fn a_phrase_finds_a_name_credited_in_the_title() {
         let entries = vec![

@@ -1,27 +1,3 @@
-//! The control socket (ADR 22): rox's one machine interface, newline-delimited
-//! JSON-RPC over a Unix domain socket. Everything external goes through this
-//! surface, with MPRIS staying the standard desktop shim in front of it.
-//!
-//! This crate owns the wire: the frame and error types, the listener with the
-//! same staging-and-rename bind discipline as the single-instance guard, the
-//! per-connection threads that parse frames and hold the version handshake,
-//! the [`Events`] registry that pushes id-less frames to connections that
-//! subscribed, and a small blocking client for the CLI and tests. What it
-//! never owns is an answer: every method past `hello` and `subscribe` crosses
-//! to the app as a [`Request`] on an async channel and comes back through the
-//! request's responder, so the app side stays the single place that touches
-//! the player and the library. Events flow the other way through the same
-//! division: the app decides what happened and emits, the crate carries it.
-//!
-//! Unix speaks std's domain sockets; Windows speaks named pipes through
-//! interprocess, behind the same frame discipline and the same generic
-//! connection loop, so the two backends can't drift on the protocol.
-//!
-//! The Windows half of the single-instance guard lives here too, in
-//! [`instance`]. It has nothing to do with the protocol, but it's the same
-//! transport and the same pipe naming, and this is the crate that can be
-//! cross-checked for Windows without dragging the app's native build along.
-
 mod events;
 mod protocol;
 mod server;
@@ -36,26 +12,15 @@ pub use server::{Cleanup, Request, Responder, Server};
 
 use std::path::{Path, PathBuf};
 
-/// Where the control socket lives for a data directory. Keyed to the data
-/// dir the same way the single-instance guard's socket is, so a `--portable`
-/// or `--fresh` run gets its own control surface instead of steering the
-/// daily driver. Sockets belong in the runtime dir; the data dir stands in
-/// only where there is none.
 pub fn socket_path(data_dir: &Path) -> PathBuf {
     let hash = data_dir_hash(data_dir);
     if cfg!(windows) {
-        // Named pipes are in their own flat namespace, not the
-        // filesystem; this is the canonical spelling of ours, and the
-        // backends peel the prefix back off to name the pipe.
         return PathBuf::from(format!(r"\\.\pipe\rox-ipc-{hash:016x}"));
     }
     socket_in(data_dir, &format!("rox-ipc-{hash:016x}.sock"))
 }
 
-/// Where a per-data-dir socket file goes: the runtime dir, else beside the
-/// data dir, else the user's cache dir when the data dir's path is too long
-/// to bind. Never a shared temp dir, where another user could squat the
-/// name.
+/// Never a shared temp dir, where another user could squat the name.
 pub fn socket_in(data_dir: &Path, name: &str) -> PathBuf {
     choose_socket_dir(dirs::runtime_dir(), data_dir, dirs::cache_dir(), name)
 }
@@ -81,20 +46,18 @@ fn choose_socket_dir(
         .unwrap_or(beside)
 }
 
-/// `sun_path` is 108 bytes on Linux and 104 on macOS and the BSDs, NUL
-/// included.
+/// `sun_path` is 108 bytes on Linux and 104 on macOS and the BSDs, NUL included.
 const SUN_PATH: usize = if cfg!(target_os = "linux") { 108 } else { 104 };
 
-/// Both binds stage under `<name>.<pid>.sock` first: the dot, a pid of up to
-/// seven digits, and the NUL.
+/// Both binds stage under `<name>.<pid>.sock` first: the dot, a pid of up to seven digits, and the
+/// NUL.
 const STAGING_HEADROOM: usize = 9;
 
 fn fits(path: &Path) -> bool {
     path.as_os_str().len() + STAGING_HEADROOM <= SUN_PATH
 }
 
-/// Creates the socket's folder if it's missing, user-only, since the cache
-/// dir fallback may not exist yet.
+/// User-only, since the cache dir fallback may not exist yet.
 #[cfg(unix)]
 pub fn ensure_socket_dir(path: &Path) {
     use std::os::unix::fs::DirBuilderExt as _;
@@ -107,10 +70,6 @@ pub fn ensure_socket_dir(path: &Path) {
     }
 }
 
-/// The key every per-data-dir name hangs off: the control socket here, the
-/// single-instance pipe in [`instance`]. It only has to agree with itself
-/// across two runs of the same binary, which is well inside what
-/// `DefaultHasher` guarantees.
 fn data_dir_hash(data_dir: &Path) -> u64 {
     use std::hash::{Hash as _, Hasher as _};
 
@@ -119,10 +78,6 @@ fn data_dir_hash(data_dir: &Path) -> u64 {
     hasher.finish()
 }
 
-/// A socket path as interprocess requires it: the bare pipe name in the
-/// named-pipe namespace. Accepts the canonical `\\.\pipe\` spelling from
-/// [`socket_path`] and a bare name alike, so a hand-typed `--socket` works
-/// either way.
 #[cfg(windows)]
 pub(crate) fn pipe_name(path: &Path) -> std::io::Result<interprocess::local_socket::Name<'static>> {
     use interprocess::local_socket::{GenericNamespaced, ToNsName as _};
@@ -132,12 +87,7 @@ pub(crate) fn pipe_name(path: &Path) -> std::io::Result<interprocess::local_sock
     bare.to_ns_name::<GenericNamespaced>()
 }
 
-/// Whether a pipe create failed because the name is already served. The
-/// listener's first instance carries `FILE_FLAG_FIRST_PIPE_INSTANCE`, and
-/// Windows answers a second process asking for the same name with
-/// `ERROR_ACCESS_DENIED`, which std reads as a permission problem rather
-/// than an address in use. `ERROR_PIPE_BUSY` is what a pipe that someone
-/// created with an instance limit answers instead.
+/// Windows answers a second create of a first-instance pipe name with `ERROR_ACCESS_DENIED`.
 #[cfg(windows)]
 pub(crate) fn pipe_taken(err: &std::io::Error) -> bool {
     const ERROR_ACCESS_DENIED: i32 = 5;

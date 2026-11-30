@@ -1,5 +1,4 @@
 fn main() {
-    // Windows reads its icon from the exe; packaging supplies it elsewhere.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         embed_windows_icon();
     }

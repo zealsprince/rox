@@ -1,9 +1,3 @@
-//! The metadata match window: an online lookup verified field by field
-//! before it writes. Candidates list best first; the selected one shows as a
-//! compare table where each field arms separately. Apply writes only the
-//! armed fields through the tag editor's atomic commit. One window per track
-//! and opening editor.
-
 use gpui::{
     AnyWindowHandle, App, Bounds, Context, Div, Entity, EntityId, Global, ScrollHandle,
     SharedString, Subscription, Task, WeakEntity, Window, WindowHandle, div, prelude::*, px, size,
@@ -27,12 +21,8 @@ use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
 use rox_services::catalog::Library;
 use rox_services::player::fmt_time;
 
-/// The fill keeps an open tag editor the single writer, so the compare never
-/// writes behind its back and leaves its baselines stale.
 enum Sink {
     Commit,
-    /// `track` names the editor row this ran on, so a fill lands in that row
-    /// rather than over the batch.
     Fill {
         editor: WeakEntity<TagEditor>,
         window: AnyWindowHandle,
@@ -40,8 +30,6 @@ enum Sink {
     },
 }
 
-/// Rating and lyrics stay out: a release lookup doesn't return them. Nor do
-/// title and album sort, since MusicBrainz only has sort names for artists.
 type Pull = fn(&MetadataCandidate) -> String;
 const FIELDS: &[(Field, &str, Pull)] = &[
     (Field::Title, "title", |c| c.title.clone()),
@@ -63,9 +51,6 @@ const DEFAULT_SIZE: (f32, f32) = (760., 560.);
 
 const SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(350);
 
-/// A fill binds its Apply to the editor that opened it, so two editors on
-/// one track need their own windows. Keyed on the whole track, so cue
-/// subsongs get a window each.
 type MatchKey = (TrackKey, Option<EntityId>);
 
 #[derive(Default)]
@@ -135,20 +120,15 @@ struct TagMatch {
     sink: Sink,
     key: TrackKey,
     line: SharedString,
-    /// Seeded from the tags; both the search and the score read them.
     artist_input: Entity<InputState>,
     title_input: Entity<InputState>,
     album: String,
     duration_secs: Option<f64>,
-    /// Read once at open: the availability check may load the settings file,
-    /// which has no place in a paint.
     can_identify: bool,
-    /// Replacing it cancels the pending timer and any in-flight request.
     search_task: Option<Task<()>>,
     current: Vec<String>,
     phase: Phase<MetadataCandidate>,
     selected: Option<usize>,
-    /// Reset on selection: on where the fetched value is non-empty and differs.
     armed: Vec<bool>,
     saving: bool,
     error: Option<SharedString>,
@@ -246,7 +226,6 @@ impl TagMatch {
         }
     }
 
-    /// A file that won't read leaves the current values empty.
     fn read_current(&self, cx: &mut Context<Self>) {
         let path = self.key.path.clone();
         cx.spawn(async move |this, cx| {
@@ -289,9 +268,6 @@ impl TagMatch {
         }));
     }
 
-    /// Fingerprint the file and ask AcoustID which recording it is. Stored in
-    /// `search_task` so it cancels a pending debounce instead of racing it.
-    /// A container with no length falls back to the library's duration.
     fn identify(&mut self, cx: &mut Context<Self>) {
         let query = self.query(cx);
         let path = self.key.path.clone();
@@ -418,8 +394,6 @@ impl TagMatch {
                     let (edit, result) = cx
                         .background_executor()
                         .spawn(async move {
-                            // Through the key, so a cue track's pick goes to the library instead of
-                            // stamping the shared image.
                             let result =
                                 writer::commit_key(&edit.path, sub, &edit.changes, &edit.pictures);
                             (edit, result)
@@ -592,7 +566,6 @@ impl TagMatch {
     }
 }
 
-/// Off the projection, so the score doesn't depend on what's playing.
 fn duration_secs_for(library: &Entity<Library>, id: i64, cx: &App) -> Option<f64> {
     let library = library.read(cx);
     let projection = library.projection()?;
@@ -712,7 +685,6 @@ impl Render for TagMatch {
 }
 
 impl TagMatch {
-    /// Ordered the way a lookup clears them, so the footer names the next step.
     fn blocker(&self) -> Option<SharedString> {
         if !matches!(self.phase, Phase::Ready(ref f) if !f.is_empty()) {
             return Some(match self.phase {
@@ -732,8 +704,6 @@ impl TagMatch {
         None
     }
 
-    /// No enter shortcut: the query boxes own the key as "search now", and a
-    /// window binding would apply against results about to be replaced.
     fn footer(&self, can_apply: bool, cx: &mut Context<Self>) -> Div {
         let blocker = self.blocker();
         div()
@@ -791,8 +761,7 @@ impl TagMatch {
                 )
                 .child(Input::new(input).small())
         };
-        // A fingerprint covers the whole file, so on a cue image it would identify
-        // the disc, not the subsong. Settled at open in `can_identify`.
+        // A fingerprint covers the whole file: on a cue image it identifies the disc.
         let can_identify = self.can_identify;
         let busy = self.saving || matches!(self.phase, Phase::Searching);
         div()

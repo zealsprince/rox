@@ -1,16 +1,4 @@
-//! A remote track downloaded whole while it plays: a plugin's stream or a
-//! file off a server. Seeks inside what's here cost nothing, the seekbar
-//! shows what's here ([`Buffered`]), and the waveform decodes these same
-//! bytes once they're all in, so the track is fetched once.
-//!
-//! A thread reads the stream front to back, one read at a time. A read the
-//! download hasn't reached moves it there, and what it jumped over fills in
-//! after. Only a seekable stream of known length up to [`CAP`] is downloaded
-//! whole; the opener decides, and anything else reads as it did.
-//!
-//! Dropping the [`Download`] stops the thread and closes the stream beneath
-//! it. The bytes live until the last [`Buffered`] handle to them goes, and
-//! the engine only ever publishes weak ones.
+//! The bytes live until the last [`Buffered`] handle goes, so the engine only ever publishes weak ones.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -18,39 +6,26 @@ use std::time::{Duration, Instant};
 
 use crate::plugin::ReadAt;
 
-/// The most one track holds in memory.
 pub const CAP: u64 = 64 * 1024 * 1024;
 
-/// Asked of the stream per read.
 const CHUNK: usize = 256 * 1024;
 
-/// How long a read waits for the download to bring its bytes.
 const READ_WAIT: Duration = Duration::from_secs(10);
 
-/// How often a trailing reader looks up from its wait to check it's still
-/// wanted.
 const TRAIL_POLL: Duration = Duration::from_millis(200);
 
-/// What the seekbar and the waveform read of a download.
 pub trait Buffered: Send + Sync {
     fn length(&self) -> u64;
 
-    /// What's here, as sorted half-open byte ranges.
     fn ranges(&self) -> Vec<(u64, u64)>;
 
-    /// Every byte, once all of them are here.
     fn bytes(&self) -> Option<Arc<[u8]>>;
 
-    /// The container's extension, empty when unknown.
     fn hint(&self) -> &str;
 
-    /// Up to `len` bytes at `offset` once they're here, empty past the end.
-    /// Never moves the download, so a reader trailing it can't pull it away
-    /// from what's playing. None once it failed, stopped, or `stop` is set.
     fn trail(&self, offset: u64, len: usize, stop: &AtomicBool) -> Option<Vec<u8>>;
 }
 
-/// The [`ReadAt`] the decoder reads through. Dropping it stops the download.
 pub struct Download {
     inner: Arc<Inner>,
 }
@@ -63,13 +38,10 @@ struct Inner {
 }
 
 struct State {
-    /// Filled as the download goes; handed over to `whole` once complete.
     data: Vec<u8>,
     whole: Option<Arc<[u8]>>,
     filled: Vec<(u64, u64)>,
-    /// Where a waiting read needs the download to go next.
     want: Option<u64>,
-    /// The read on its way.
     flight: Option<(u64, u64)>,
     failed: Option<String>,
     stopped: bool,
@@ -98,8 +70,6 @@ impl State {
         self.filled = merged;
     }
 
-    /// The first missing byte at or after `from`, wrapping to the top once,
-    /// and where that gap ends.
     fn gap(&self, from: u64, length: u64) -> Option<(u64, u64)> {
         let after = |from: u64| {
             let mut at = from;
@@ -130,8 +100,6 @@ impl State {
 }
 
 impl Download {
-    /// Starts downloading `reader` on its own thread. `length` must be the
-    /// stream's real length, at most [`CAP`].
     pub fn start(
         reader: Box<dyn ReadAt>,
         length: u64,
@@ -241,7 +209,6 @@ impl Inner {
                 }
             };
 
-            // A stream that answers more than it was asked for is cut to fit.
             let n = bytes.len().min(len);
             let end = at + n as u64;
             state.data[at as usize..end as usize].copy_from_slice(&bytes[..n]);
@@ -255,9 +222,6 @@ impl Inner {
 }
 
 impl ReadAt for Download {
-    /// Waits for the download to bring `offset`, moving it there if its next
-    /// read won't. A failed download fails the read, which is what starts
-    /// the caller's recovery.
     fn read_at(&self, offset: u64, len: usize) -> Result<Vec<u8>, String> {
         let inner = &self.inner;
         if offset >= inner.length || len == 0 {
@@ -340,8 +304,6 @@ impl Buffered for Inner {
     }
 }
 
-/// A download read from behind, for a decode that trails it: every read
-/// waits for its bytes instead of asking for them.
 pub(crate) struct Trailing {
     buffered: Arc<dyn Buffered>,
     pos: u64,
@@ -390,14 +352,11 @@ impl symphonia::core::io::MediaSource for Trailing {
         true
     }
 
-    /// Unstated, so the probe skips its scan for tags at the end: that read
-    /// would wait out the whole download. A seek to the end still answers.
     fn byte_len(&self) -> Option<u64> {
         None
     }
 }
 
-/// Whether a stream this shape is downloaded whole.
 pub fn whole(length: Option<u64>, seekable: bool) -> Option<u64> {
     length.filter(|len| seekable && (1..=CAP).contains(len))
 }
@@ -411,8 +370,6 @@ mod tests {
         (0..len).map(|i| (i % 251) as u8).collect()
     }
 
-    /// Serves `bytes`, counting reads, failing every read once `fail_after`
-    /// reads have gone by.
     struct Memory {
         bytes: Vec<u8>,
         reads: Arc<AtomicUsize>,
@@ -535,8 +492,6 @@ mod tests {
             pattern(len)[far as usize..][..10]
         );
 
-        // The download went front to back: the bytes before the trailing read
-        // all came first, since it never asked for a jump.
         let ranges = buffered.ranges();
         assert_eq!(ranges.first().map(|r| r.0), Some(0));
         assert!(ranges.len() == 1, "no gap was jumped: {ranges:?}");
@@ -562,7 +517,6 @@ mod tests {
         let len = CHUNK * 4;
         let (download, buffered, _) = download(len, 2);
 
-        // Two reads land, then the stream dies.
         let deadline = Instant::now() + Duration::from_secs(5);
         while buffered.ranges() != vec![(0, (CHUNK * 2) as u64)] {
             assert!(Instant::now() < deadline);

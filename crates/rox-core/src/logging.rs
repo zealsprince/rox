@@ -1,8 +1,3 @@
-//! The logging backend behind the `log` facade: every line fans to stderr,
-//! a rolling file under the data dir, and an in-memory ring the console
-//! window reads. Writes take one mutex; logging never happens on the sample
-//! callback, so the lock is never on a realtime deadline.
-
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -16,13 +11,10 @@ use crate::settings::data_dir;
 
 const RING_CAP: usize = 4000;
 
-/// Past this the file rolls to `.1`. One back file is kept.
 const FILE_CAP: u64 = 2 * 1024 * 1024;
 
 static LOGGER: OnceLock<Logger> = OnceLock::new();
 
-/// The area is part of the message text ("history: ..."), so there's no
-/// separate target column.
 #[derive(Clone)]
 pub struct Line {
     pub time: String,
@@ -39,8 +31,6 @@ struct Sink {
 
 struct Logger {
     sink: Mutex<Sink>,
-    /// Bumps on every line and on a clear, so the console's poll can skip
-    /// unchanged frames without diffing the ring.
     seq: AtomicU64,
 }
 
@@ -60,16 +50,13 @@ impl Logger {
     }
 }
 
-/// Sources whose info lines are debug noise, held to warnings and errors.
-/// blade-graphics logs every buffer and texture made or freed and every
-/// swapchain it reconfigures, about six lines for each step of a window
-/// resize. Its Vulkan backend is the module `hal`.
+/// blade-graphics logs every buffer, texture and swapchain change at info. Its Vulkan backend is
+/// `hal`.
 const QUIET_INFO: &[&str] = &[
     "blade_graphics::hal::resource",
     "blade_graphics::hal::surface",
 ];
 
-/// Whether a line from `target` at `level` reaches the log.
 fn passes(level: Level, target: &str) -> bool {
     match level {
         Level::Info => !QUIET_INFO.iter().any(|quiet| target.starts_with(quiet)),
@@ -120,7 +107,6 @@ impl Log for Logger {
     }
 }
 
-/// Idempotent. Info and above pass.
 pub fn init() {
     let logger = LOGGER.get_or_init(Logger::new);
     if log::set_logger(logger).is_ok() {
@@ -151,7 +137,6 @@ pub fn seq() -> u64 {
         .unwrap_or(0)
 }
 
-/// The file on disk is untouched.
 pub fn clear() {
     if let Some(logger) = LOGGER.get() {
         logger
@@ -164,7 +149,6 @@ pub fn clear() {
     }
 }
 
-/// Valid before [`init`] too.
 pub fn log_path() -> PathBuf {
     LOGGER
         .get()
@@ -192,8 +176,6 @@ fn open_file(path: &Path) -> (Option<File>, u64) {
     }
 }
 
-/// A rename that fails leaves the current file in place and the next write
-/// tries again, so a locked back file never loses lines.
 fn roll(sink: &mut Sink) {
     sink.file = None;
     let back = sink.path.with_extension("log.1");

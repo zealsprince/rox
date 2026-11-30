@@ -1,13 +1,5 @@
-//! User exclusion patterns: folders and files kept out of the library while
-//! their parent stays in. One compiled list, applied by the scan walks and
-//! the watcher's sync.
-//!
-//! Deliberately kept out of `scanner::is_audio`/`is_junk`: those answer for
-//! explicit opens too, and a file handed to rox by name plays anyway.
-//!
-//! Without a `/` a pattern matches a name anywhere; with one it matches the
-//! path relative to the root. A trailing `/` is dropped. Matching folds case,
-//! like the volumes these trees live on.
+//! Kept out of scanner::is_audio and is_junk, which also gate explicit opens: a file handed to rox
+//! by name plays anyway.
 
 use std::path::Path;
 
@@ -25,9 +17,6 @@ enum Shape {
 }
 
 impl Exclusions {
-    /// A pattern that won't parse is logged and skipped, not fatal: the settings
-    /// page refuses bad ones, so this is a hand-edit, and one typo shouldn't
-    /// cost the rest.
     pub fn new(patterns: &[String]) -> Exclusions {
         let mut names = GlobSetBuilder::new();
         let mut paths = GlobSetBuilder::new();
@@ -51,7 +40,6 @@ impl Exclusions {
             }
         }
 
-        // Nothing excluded beats nothing scanned.
         let build = |any: bool, builder: GlobSetBuilder| {
             any.then(|| builder.build()).and_then(|built| {
                 built
@@ -69,8 +57,6 @@ impl Exclusions {
         self.names.is_none() && self.paths.is_none()
     }
 
-    /// Whether `path` itself matches, ignoring its ancestors (a walk never
-    /// descends past an excluded folder). The root never matches.
     pub fn matches(&self, root: &Path, path: &Path) -> bool {
         if self.is_empty() {
             return false;
@@ -79,8 +65,6 @@ impl Exclusions {
         below(root, path).is_some_and(|rel| self.hit(rel))
     }
 
-    /// Whether `path` or any folder between it and `root` matches, for paths
-    /// that arrive without a walk, like watch events.
     pub fn covers(&self, root: &Path, path: &Path) -> bool {
         if self.is_empty() {
             return false;
@@ -127,7 +111,6 @@ fn parse(pattern: &str) -> Result<Option<(Shape, Glob)>, globset::Error> {
         return Ok(None);
     }
 
-    // Keeps `*` inside one component: `Live/*` is only Live's direct children.
     let glob = GlobBuilder::new(glob)
         .case_insensitive(true)
         .literal_separator(true)

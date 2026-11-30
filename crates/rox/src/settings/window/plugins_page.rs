@@ -1,20 +1,3 @@
-//! The Plugins settings page (ADR 30): every plugin in the plugins folder,
-//! a folder or a `.roxp`, and every plugin record, each with its switch, and
-//! Developer mode beside a switched-on folder. A switched-on plugin's row
-//! unfolds to its config, how many of its tracks are in the library, its
-//! synced collections and, when it asks for it, scrobbling. The Plugins
-//! switch at the head of the page lets any of them run, and the list shows
-//! only while it's on.
-//!
-//! The switch is the approving act. Turning on a plugin this machine hasn't
-//! approved opens the enable card first, and confirming it is the only way
-//! an approval gets written. Installing a package only lists it.
-//!
-//! Renderers (ADR 37) are the same format underneath, a `.roxr` or a folder
-//! in the renderers folder, and list on a page of their own
-//! ([`super::renderers_page`]), which draws its rows with the row code here
-//! and raises the same card.
-
 use std::collections::{HashMap, HashSet};
 
 use gpui_component::tooltip::Tooltip;
@@ -31,51 +14,35 @@ use super::*;
 
 pub(crate) use crate::enable_card::EnableCard;
 
-/// The action cell here holds Developer mode, Pack and Remove beside the
-/// switch.
 const PLUGIN_ACTION_W: Pixels = px(120.);
 
-/// Where a long tooltip wraps. gpui sizes a tooltip to its text on one line,
-/// so a sentence runs off the window without a cap.
+/// gpui sizes a tooltip to its text on one line, so a sentence runs off the window without a cap.
 const TIP_MAX_W: Pixels = px(360.);
 
-/// The tooltip's own margin, on each side.
 const TIP_MARGIN: Pixels = px(12.);
 
-/// The guide as of this build's release, so it describes the host that's
-/// running rather than whatever main has moved on to.
 const GUIDE_URL: &str = concat!(
     "https://github.com/zealsprince/rox/blob/v",
     env!("CARGO_PKG_VERSION"),
     "/README_PLUGINS.md"
 );
 
-/// The page's own state, re-read when the host's generation moves.
 #[derive(Default)]
 pub(super) struct PluginsPage {
     generation: Option<u64>,
     pub(super) folders: Vec<Loaded>,
-    /// Member counts per synced collection, by plugin id.
     collections: HashMap<String, Vec<(String, usize)>>,
     in_library: HashMap<String, InLibrary>,
-    /// The library projection the counts were read against.
     library_gen: Option<u64>,
-    /// Text and number fields of switched-on plugins, by plugin id and key.
     inputs: HashMap<(String, String), ConfigInput>,
     syncing: HashSet<String>,
-    /// A failed Sync Now, shown under its plugin until the next one.
     errors: HashMap<String, String>,
-    /// A field changed since the hosts last picked up config.
     config_dirty: bool,
-    /// Plugins whose details are unfolded, by id.
     open: HashSet<String>,
 }
 
-/// The Program Folders row's label and description, the same on every page
-/// that shows the row.
 pub(super) const PROGRAM_FOLDERS_KEY: &str = "settings-common-program-folders";
 
-/// Search terms for the Program Folders row on every page it sits on.
 pub(super) const PROGRAM_FOLDERS_KEYWORDS: &[&str] = &[
     "program",
     "folder",
@@ -89,14 +56,11 @@ pub(super) const PROGRAM_FOLDERS_KEYWORDS: &[&str] = &[
     "renderer",
 ];
 
-/// The Program Folders field, on this page, the Renderers page and beside
-/// Convert's ffmpeg row. One input per page, since search shows every row at
-/// once and an input drawn twice keeps only the last one's layout for clicks.
+/// One input per page: an input drawn twice keeps only the last one's layout for clicks.
 pub(super) struct ProgramFolders {
     pub(super) plugins: Entity<InputState>,
     pub(super) renderers: Entity<InputState>,
     pub(super) convert: Entity<InputState>,
-    /// Edited since the plugins folder was last rescanned for it.
     dirty: bool,
     _changes: [Subscription; 3],
 }
@@ -128,13 +92,10 @@ impl ProgramFolders {
         }
     }
 
-    /// The row's field over one page's input.
     pub(super) fn field(input: &Entity<InputState>) -> Input {
         Input::new(input).w(px(240.))
     }
 
-    /// Every keystroke saves and reaches the program lookup, which is cheap.
-    /// The rescan hashes every plugin folder, so it waits for the edit to end.
     fn follow(
         input: &Entity<InputState>,
         twins: [Entity<InputState>; 2],
@@ -148,7 +109,6 @@ impl ProgramFolders {
                 InputEvent::Change => {
                     let text = input.read(cx).value().to_string();
 
-                    // `set_value` is silent, so a twin doesn't echo back.
                     for twin in &twins {
                         if twin.read(cx).value().as_ref() != text.as_str() {
                             twin.update(cx, |twin, cx| twin.set_value(text.clone(), window, cx));
@@ -177,8 +137,6 @@ pub(super) struct ConfigInput {
     _changes: Subscription,
 }
 
-/// How a config property draws: the contract's subset of JSON Schema, and
-/// raw JSON for anything outside it.
 #[derive(Debug, PartialEq)]
 enum Field {
     Text { secret: bool },
@@ -204,8 +162,6 @@ fn field(schema: &Value) -> Field {
     }
 }
 
-/// `(key, schema)` for each config property, in the manifest's key order as
-/// serde_json keeps it.
 fn properties(folder: &Loaded) -> Vec<(String, Value)> {
     folder
         .manifest
@@ -215,7 +171,6 @@ fn properties(folder: &Loaded) -> Vec<(String, Value)> {
         .unwrap_or_default()
 }
 
-/// What a value reads as in a field or a menu.
 fn plain(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
@@ -224,29 +179,20 @@ fn plain(value: &Value) -> String {
     }
 }
 
-/// The one line a row shows about itself, most urgent first.
 #[derive(Debug, PartialEq)]
 enum Standing {
     Missing,
     Failed(String),
     Changed,
-    /// A renderer's files are the ones approved, and what this system's
-    /// sandbox enforces for it isn't: its card asks again.
     SandboxChanged,
     Stopped(String),
     Needs(Vec<String>),
-    /// A renderer that quit five times inside ten minutes and isn't started
-    /// again until it's switched off and on, or a target's Start Again.
     Quit,
-    /// A renderer that quit and is waiting out its restart.
     Restarting,
     On,
     Off,
 }
 
-/// A switched-on renderer's standing from what its sessions did: what its
-/// render targets say, in the row's few words. Programs are looked up as its
-/// start looks them up, so the row and the pane agree.
 fn renderer_standing(folder: &Loaded, standing: Standing) -> Standing {
     use rox_services::renderers;
 
@@ -273,9 +219,6 @@ fn renderer_standing(folder: &Loaded, standing: Standing) -> Standing {
     }
 }
 
-/// Each picked file installs on its own and toasts its own outcome. The row
-/// shows up through the rescan that follows, switched off, on the Plugins
-/// page or the Renderers page by what the package declares.
 pub(super) fn install_plugins(window: &mut Window, cx: &mut App) {
     let rx = rox_core::desktop::prompt_for_paths(
         cx,
@@ -295,8 +238,6 @@ pub(super) fn install_plugins(window: &mut Window, cx: &mut App) {
         };
 
         for path in paths {
-            // The hash and the copy both scale with the archive, which can
-            // run to a gigabyte, so neither happens on the UI thread.
             let archive = path.clone();
             let installed = cx
                 .background_executor()
@@ -380,10 +321,6 @@ fn standing(
     }
 }
 
-/// A renderer's tier on its row, only where it differs from the line over
-/// the list, which says what every renderer runs as on this system: one that
-/// asks to run unconfined, or for the network or folders, named. The card
-/// says the rest.
 fn tier_mark(tier: &rox_plugins::sandbox::Tier) -> Option<SharedString> {
     use rox_plugins::sandbox::Tier;
 
@@ -397,13 +334,10 @@ fn tier_mark(tier: &rox_plugins::sandbox::Tier) -> Option<SharedString> {
 
         Tier::Unconfined => Some(rox_i18n::t!("settings-plugins-tier-unconfined")),
 
-        // Every renderer runs so here, and the line over the list says why.
         Tier::Permissions(_) => None,
     }
 }
 
-/// A plugin's tier on its row (ADR 39). No line over the plugin list says
-/// what they run as, since most ask for nothing, so each tier is named.
 fn plugin_tier_mark(tier: &rox_plugins::sandbox::Tier) -> SharedString {
     use rox_plugins::sandbox::Tier;
 
@@ -423,9 +357,6 @@ fn plugin_tier_mark(tier: &rox_plugins::sandbox::Tier) -> SharedString {
     }
 }
 
-/// A sandboxed tier's asks, as a row names them: the network, how many
-/// hosts it lists, its folders and one the user picks. None when it asks
-/// for nothing.
 fn asks_words(
     network: bool,
     hosts: usize,
@@ -452,8 +383,6 @@ fn asks_words(
     (!asks.is_empty()).then(|| asks.join(", "))
 }
 
-/// One refusal by a plugin's proxy, as its row says it. The host is the
-/// plugin's own choice, shown plain and capped by the proxy.
 fn refusal_words(refusal: &rox_plugins::hosts::Refusal) -> SharedString {
     use rox_plugins::hosts::{Class, Why};
 
@@ -469,8 +398,6 @@ fn refusal_words(refusal: &rox_plugins::hosts::Refusal) -> SharedString {
     }
 }
 
-/// What a folder a plugin reads from its config field is, under the field:
-/// the folder it's granted, or why it isn't one.
 fn picked_words(written: &str) -> SharedString {
     use rox_plugins::sandbox::NotGranted;
 
@@ -486,8 +413,6 @@ fn picked_words(written: &str) -> SharedString {
     }
 }
 
-/// The line over the renderer list: what every renderer runs as on this
-/// system, so a row only marks where it differs.
 pub(super) fn sandbox_line(support: &rox_plugins::sandbox::Support) -> SharedString {
     use rox_plugins::sandbox::{Support, Unavailable};
 
@@ -538,32 +463,22 @@ impl Standing {
     }
 }
 
-/// A tooltip that wraps at [`TIP_MAX_W`], or narrower in a window too small
-/// for that, so it never runs past the window's edge.
 pub(super) fn wrapped_tip(text: SharedString, window: &mut Window, cx: &mut App) -> gpui::AnyView {
     let room = window.viewport_size().width - TIP_MARGIN * 2.;
     let width = if room < TIP_MAX_W { room } else { TIP_MAX_W };
 
-    // The cap goes on a block of its own: the tooltip lays its text out in
-    // a row, where a cap on the row clips the line instead of wrapping it.
+    // Capped on its own block: a cap on the tooltip's text row clips instead of wrapping.
     Tooltip::element(move |_, _| div().max_w(width).child(text.clone())).build(window, cx)
 }
 
-/// Whether a scanned package lists on the Renderers page: one that loads
-/// as a renderer, or one that doesn't load and was found in the renderers
-/// folder or refused as a renderer.
 pub(super) fn is_renderer(folder: &Loaded) -> bool {
     folder.kind == Kind::Renderer
 }
 
-/// Whether a record whose package is gone was a renderer, by the manifest it
-/// was last approved under, so its Missing row stays on its own page.
 pub(super) fn was_renderer(record: &PluginRecord) -> bool {
     record.approved_manifest["capabilities"]["renderer"].is_object()
 }
 
-/// Member counts per collection, on its own connection like the Sources
-/// table's stats.
 fn read_collections(library: &Entity<Library>, id: &str, cx: &App) -> Vec<(String, usize)> {
     let db = library.read(cx).db_path();
     if !db.exists() {
@@ -577,14 +492,11 @@ fn read_collections(library: &Entity<Library>, id: &str, cx: &App) -> Vec<(Strin
 }
 
 impl SettingsWindow {
-    /// Off stops every plugin; each keeps its own switch for when this comes
-    /// back on.
     fn set_plugins_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
         self.plugins_enabled = on;
         Settings::update(move |s| s.plugins_enabled = on);
         settings::set_plugins_enabled(on, cx);
-        // The folder watch starts only once plugins are on, so whatever
-        // landed before that is found here.
+
         if on {
             host::rescan(cx);
         }
@@ -599,8 +511,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Read off the global each render: a Play From pick in a panel sets it
-    /// too.
     fn lookup_field(&self, cx: &mut Context<Self>) -> AnyElement {
         let sources = host::searchable_sources();
         let current = settings::unknown_plugin();
@@ -641,16 +551,11 @@ impl SettingsWindow {
         .into_any_element()
     }
 
-    /// From render: re-read when the host moved, and give every text field a
-    /// switched-on plugin's config shows an input to hold it. The Renderers
-    /// page reads the same folders, with plugins on or off.
     pub(super) fn sync_plugins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.plugin_page.generation != Some(host::generation()) {
             self.refresh_plugins(cx);
         }
 
-        // Open, the Renderers page follows the folder so a renderer copied
-        // in lists without a Rescan. The watch only rescans.
         if self.page == Page::Renderers {
             host::watch_folder(cx);
         }
@@ -659,7 +564,6 @@ impl SettingsWindow {
             return;
         }
 
-        // A Remove from Library elsewhere moves the counts without moving the host.
         if self.plugin_page.library_gen != Some(self.library.read(cx).projection_gen()) {
             self.read_plugin_counts(cx);
         }
@@ -668,7 +572,6 @@ impl SettingsWindow {
     }
 
     fn refresh_plugins(&mut self, cx: &mut Context<Self>) {
-        // Read first, so a change landing mid-refresh moves it again.
         self.plugin_page.generation = Some(host::generation());
 
         let records = Settings::load().accounts.plugins;
@@ -731,26 +634,27 @@ impl SettingsWindow {
             });
 
             let (plugin, name) = (id.clone(), key.clone());
-            let _changes = cx.subscribe(&input, move |this, input, event: &InputEvent, cx| {
-                match event {
-                    InputEvent::Change => {
-                        let text = input.read(cx).value().to_string();
-                        let Some(value) = parse(&kind, &text) else {
-                            return;
-                        };
+            let _changes =
+                cx.subscribe(
+                    &input,
+                    move |this, input, event: &InputEvent, cx| match event {
+                        InputEvent::Change => {
+                            let text = input.read(cx).value().to_string();
+                            let Some(value) = parse(&kind, &text) else {
+                                return;
+                            };
 
-                        host::set_config(&plugin, &name, value);
-                        this.plugin_page.config_dirty = true;
-                    }
+                            host::set_config(&plugin, &name, value);
+                            this.plugin_page.config_dirty = true;
+                        }
 
-                    // The host restarts with its new config once the edit ends.
-                    InputEvent::Blur | InputEvent::PressEnter { .. } => {
-                        this.commit_plugin_config(cx);
-                    }
+                        InputEvent::Blur | InputEvent::PressEnter { .. } => {
+                            this.commit_plugin_config(cx);
+                        }
 
-                    _ => {}
-                }
-            });
+                        _ => {}
+                    },
+                );
 
             self.plugin_page
                 .inputs
@@ -758,17 +662,12 @@ impl SettingsWindow {
         }
     }
 
-    /// Rescans so each plugin's Needs line follows the folders. Running
-    /// plugins keep the PATH they started with. Also run when the page is
-    /// left or the window closes.
     pub(super) fn commit_program_folders(&mut self, cx: &mut App) {
         if std::mem::take(&mut self.program_folders.dirty) {
             host::rescan(cx);
         }
     }
 
-    /// Restarts any host whose config moved. Also run when the page is left
-    /// or the window closes, since those end an edit without a blur.
     pub(super) fn commit_plugin_config(&mut self, cx: &mut App) {
         if std::mem::take(&mut self.plugin_page.config_dirty) {
             host::apply(cx);
@@ -793,8 +692,6 @@ impl SettingsWindow {
             return;
         };
 
-        // This exact folder was approved before, as the tier it runs as
-        // now when it's a renderer: switching on asks nothing.
         let approved = settings::plugin_approved(id, &folder.hash)
             && rox_services::renderers::sandbox_approved(&folder, self.record(id));
         if approved {
@@ -809,7 +706,7 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Only ever called from the enable card's Switch On.
+    /// Writes an approval: only the enable card's Switch On may call this.
     pub(super) fn confirm_enable_plugin(&mut self, card: Box<EnableCard>, cx: &mut Context<Self>) {
         let id = card.folder().id.clone();
         card.accept(cx);
@@ -819,8 +716,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// The signals renderer `id` asks for that the pool lacks, once it's
-    /// switched on as it stands, for the offer and its Add.
     fn renderer_signals_missing(&self, id: &str) -> (String, Vec<rox_viz::signal::Signal>) {
         let renderer = rox_services::renderers::all()
             .into_iter()
@@ -835,8 +730,6 @@ impl SettingsWindow {
         }
     }
 
-    /// Offers what a renderer just switched on here asks for, as a canvas
-    /// and a Renderer panel offer it. Nothing goes in the pool until Add.
     pub(super) fn offer_renderer_signals(&mut self, id: &str) {
         let (name, missing) = self.renderer_signals_missing(id);
         if missing.is_empty() {
@@ -851,7 +744,6 @@ impl SettingsWindow {
         });
     }
 
-    /// The offer's Add, read again, since the pool can move while it's up.
     pub(super) fn add_renderer_signals(&mut self, id: &str, cx: &mut Context<Self>) {
         let (_, adding) = self.renderer_signals_missing(id);
         if adding.is_empty() {
@@ -871,8 +763,6 @@ impl SettingsWindow {
     }
 
     pub(super) fn remove_plugin(&mut self, id: String, cx: &mut Context<Self>) {
-        // The file the catalog would have stored it as, which is where the
-        // install put it.
         let kind = self.plugin_kind(&id);
         let stored = settings::package_dir(kind).join(format!("{id}.{}", kind.ext()));
 
@@ -901,8 +791,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Whether the plugin's folder is still in the plugins folder, loadable
-    /// or not.
     pub(super) fn plugin_folder_present(&self, id: &str) -> bool {
         self.plugin_page
             .folders
@@ -910,14 +798,10 @@ impl SettingsWindow {
             .any(|folder| folder.id == id)
     }
 
-    /// Whether the package holding `id` is a renderer, so its rows and its
-    /// confirms say so.
     pub(super) fn plugin_is_renderer(&self, id: &str) -> bool {
         self.plugin_kind(id) == Kind::Renderer
     }
 
-    /// What the package holding `id` is, or for a record whose package is
-    /// gone, what it was last approved as.
     fn plugin_kind(&self, id: &str) -> Kind {
         let found = self
             .plugin_page
@@ -933,9 +817,6 @@ impl SettingsWindow {
         found.or(was).unwrap_or(Kind::Plugin)
     }
 
-    /// Whether the package holding `id` came from a `.roxp` or a `.roxr`, so
-    /// removing it deletes the file. The first row for an id is the holder, the one
-    /// `host::remove` acts on.
     pub(super) fn plugin_is_package(&self, id: &str) -> bool {
         self.plugin_page
             .folders
@@ -944,8 +825,6 @@ impl SettingsWindow {
             .is_some_and(|folder| matches!(folder.origin, Origin::Package(_)))
     }
 
-    /// Packing hashes and compresses the whole folder, so it runs off the UI
-    /// thread.
     fn pack_plugin(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let home = dirs::home_dir().unwrap_or_default();
         let file = format!("{id}.{}", self.plugin_kind(id).ext());
@@ -1045,8 +924,6 @@ impl SettingsWindow {
             GUIDE_URL,
         );
 
-        // One row per plugin the scan found, then one per record whose plugin
-        // is gone. Renderers list on their own page.
         let (rows, missing) = self.package_rows(false, cx);
         let empty = rows.is_empty();
 
@@ -1115,17 +992,11 @@ impl SettingsWindow {
         ))
     }
 
-    /// The rows of one page: the renderers, or everything else. Each package
-    /// the scan found, then each record whose package is gone, with the ids
-    /// of those for the page's search words.
     pub(super) fn package_rows(
         &self,
         renderers: bool,
         cx: &mut Context<Self>,
     ) -> (Vec<AnyElement>, Vec<&str>) {
-        // The scan puts the plugin holding an id ahead of every package it
-        // refused, and those share its id, so each refused one draws as its
-        // own row under its own key.
         let mut seen: HashMap<&str, usize> = HashMap::new();
         let mut rows: Vec<AnyElement> = Vec::new();
         for folder in &self.plugin_page.folders {
@@ -1153,10 +1024,6 @@ impl SettingsWindow {
         (rows, missing)
     }
 
-    /// `refused` is a package the scan turned away because another plugin
-    /// holds its id, with how many rows for that id came before it. It has
-    /// no record of its own: the one under its id is the holder's. A
-    /// renderer's row is drawn here too, for the Renderers page.
     fn plugin_row(
         &self,
         id: &str,
@@ -1164,7 +1031,6 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let (folder, record, key) = match refused {
-            // A valid id has no colon, so this key can't be another plugin's.
             Some((folder, before)) => (Some(folder), None, format!("{id}:refused-{before}")),
             None => (
                 self.plugin_page.folders.iter().find(|f| f.id == id),
@@ -1181,7 +1047,6 @@ impl SettingsWindow {
             files_approved && sandbox_holds,
             host::status(id),
         ) {
-            // The files didn't change, so "changed on disk" would be wrong.
             Standing::Changed if files_approved => Standing::SandboxChanged,
             standing => standing,
         };
@@ -1190,7 +1055,7 @@ impl SettingsWindow {
             None => standing,
         };
         let on = record.is_some_and(|r| r.enabled) && folder.is_some_and(Loaded::runs);
-        // A renderer has no source, providers or config rows to unfold.
+
         let renderer = folder.is_some_and(is_renderer);
         let foldable = on && !renderer;
         let open = foldable && self.plugin_page.open.contains(id);
@@ -1200,8 +1065,6 @@ impl SettingsWindow {
             .map(|m| m.version.clone())
             .unwrap_or_default();
 
-        // What a renderer runs as here, beside its version (ADR 38), and a
-        // plugin that asks for a tier (ADR 39).
         let tier = folder.and_then(
             |f| match f.manifest.as_ref()?.capabilities.renderer.as_ref() {
                 Some(cap) => tier_mark(&rox_services::renderers::tier(f, cap)),
@@ -1209,8 +1072,6 @@ impl SettingsWindow {
             },
         );
 
-        // Only a switched-on plugin has details to fold. The rest keep the
-        // chevron's width so every name lines up.
         let fold = match foldable {
             true => {
                 let plugin = id.to_string();
@@ -1298,8 +1159,6 @@ impl SettingsWindow {
             .keyed(key)
         });
 
-        // A package isn't edited in place, so Developer mode and Pack are a
-        // folder's alone.
         let is_folder = folder.is_some_and(|f| f.origin == Origin::Folder);
         let developing = host::developing(id);
 
@@ -1399,24 +1258,19 @@ impl SettingsWindow {
             }
             _ => None,
         };
-        // What a renderer that quit last wrote to stderr, behind the reason.
+
         let said = match &standing {
             Standing::Quit | Standing::Restarting => {
                 Some(rox_services::renderers::last_words(id)).filter(|said| !said.is_empty())
             }
             _ => None,
         };
-        // A refused package shares the holder's id, and the error is the
-        // holder's.
+
         let sync_error = match refused {
             Some(_) => None,
             None => self.plugin_page.errors.get(id).cloned(),
         };
 
-        // Approved when a plugin that asked for nothing ran with the user's
-        // permissions, and sandboxed now (ADR 39). Said on its row until a
-        // new approval, louder once it has stopped. The user can hide the
-        // quiet form; a stop brings it back, since the note may say why.
         let upgraded = (on && refused.is_none())
             .then_some(folder)
             .flatten()
@@ -1462,7 +1316,6 @@ impl SettingsWindow {
                 Some(banner.children(hide))
             });
 
-        // What its proxy turned away, for the user and the plugin's author.
         let turned_away = match refused {
             Some(_) => Vec::new(),
             None => host::refused(id),
@@ -1487,7 +1340,6 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap(tokens::SPACE_XS)
-            // Whatever hangs under the line keeps clear of the next row's.
             .when(below, |d| d.pb(tokens::SPACE_MD))
             .child(line)
             .when_some(failure, |d, reason| {
@@ -1521,8 +1373,6 @@ impl SettingsWindow {
             })
     }
 
-    /// Under a switched-on plugin: scrobbling and lyrics if it asks, its
-    /// config, what it has in the library, and its synced collections.
     fn plugin_details(&self, folder: &Loaded, cx: &mut Context<Self>) -> Div {
         let id = folder.id.clone();
         let record = self.record(&id);
@@ -1535,7 +1385,7 @@ impl SettingsWindow {
             .unwrap_or_default();
 
         let mut body = div().flex().flex_col().gap(tokens::SPACE_SM);
-        // Each row under its own name, so its switch keeps its own focus.
+
         let row = |name: &str| div().id(SharedString::from(format!("plugin-{id}-{name}")));
 
         if cap.is_some_and(|cap| cap.scrobble) {
@@ -1549,8 +1399,6 @@ impl SettingsWindow {
             )));
         }
 
-        // One switch covers both lyrics roles, so its line says which ones
-        // this plugin declares.
         let lyrics_line = match (cap.is_some_and(|cap| cap.lyrics), providers.lyrics) {
             (true, true) => Some("settings-plugins-lyrics-both"),
             (true, false) => Some("settings-plugins-lyrics-own"),
@@ -1590,7 +1438,6 @@ impl SettingsWindow {
             )));
         }
 
-        // The config fields whose folder the sandbox lets it read.
         let picked: Vec<String> = match rox_services::renderers::plugin_tier(folder) {
             Some(rox_plugins::sandbox::Tier::Sandboxed { picked, .. }) => picked,
             _ => Vec::new(),
@@ -1608,8 +1455,6 @@ impl SettingsWindow {
                 .map(|text| SharedString::from(text.to_string()));
             let current = &config[key.as_str()];
 
-            // Whatever the plugin's own description says, rox says what the
-            // sandbox grants from this field.
             let description = match picked.contains(&key) {
                 true => {
                     let grant = picked_words(current.as_str().unwrap_or_default());
@@ -1629,7 +1474,6 @@ impl SettingsWindow {
             )));
         }
 
-        // Library counts and synced collections only exist for a source.
         if cap.is_none() {
             return body;
         }
@@ -1638,7 +1482,6 @@ impl SettingsWindow {
             .child(self.synced_block(&id, record, cx))
     }
 
-    /// One of a plugin's switches. `set` writes its record, then the page re-reads.
     fn plugin_switch(
         id: &str,
         title: SharedString,
@@ -1663,8 +1506,6 @@ impl SettingsWindow {
         )
     }
 
-    /// How many of the plugin's tracks are in the library, with a way to see
-    /// them there.
     fn library_block(&self, id: &str) -> Div {
         let counts = self
             .plugin_page
@@ -1740,7 +1581,6 @@ impl SettingsWindow {
                     .get(&(id.to_string(), key.to_string()))
                 {
                     Some(field) => Input::new(&field.input).w(px(240.)).into_any_element(),
-                    // Made on the next render.
                     None => div().into_any_element(),
                 }
             }
@@ -1867,9 +1707,6 @@ impl SettingsWindow {
     }
 }
 
-/// Install, Reveal Folder, Rescan and a guide, at the head of the Plugins
-/// and the Renderers pages. Install on either takes either kind and puts it
-/// in its own folder, and Reveal Folder opens the page's own.
 pub(super) fn package_controls(kind: Kind, guide: SharedString, url: &'static str) -> Div {
     let dir = settings::package_dir(kind);
     let key = kind.folder();
@@ -1893,8 +1730,6 @@ pub(super) fn package_controls(kind: Kind, guide: SharedString, url: &'static st
             icons::FOLDER,
             false,
             move |_, _, cx| {
-                // rox never makes the folder on its own; this is where
-                // the user asks for it. The watch picks it up.
                 if let Err(e) = std::fs::create_dir_all(&dir) {
                     log::warn!("plugins: creating {}: {e}", dir.display());
                 }
@@ -1915,8 +1750,6 @@ pub(super) fn package_controls(kind: Kind, guide: SharedString, url: &'static st
         ))
 }
 
-/// Narrow the shared search to the plugin's source alone and raise the
-/// workspace, where every panel following that search shows what it has.
 fn show_in_library(state: &AppState, source: &str, workspace: AnyWindowHandle, cx: &mut App) {
     let mut filter = FilterSet::default();
     filter.toggle(FilterField::Source, source);
@@ -1931,8 +1764,6 @@ fn show_in_library(state: &AppState, source: &str, workspace: AnyWindowHandle, c
         .ok();
 }
 
-/// None leaves the stored value alone: a number field mid-edit ("1.") that
-/// doesn't parse yet.
 fn parse(kind: &Field, text: &str) -> Option<Value> {
     match kind {
         Field::Number { .. } if text.trim().is_empty() => Some(Value::Null),
@@ -2165,7 +1996,6 @@ mod tests {
             gaps: Gaps::default(),
         };
 
-        // The line over the list says this much for every row.
         assert_eq!(tier_mark(&sandboxed(false, Vec::new())), None);
         assert_eq!(tier_mark(&Tier::Permissions(Unavailable::Platform)), None);
 
@@ -2174,7 +2004,6 @@ mod tests {
             Some(rox_i18n::t!("settings-plugins-tier-unconfined"))
         );
 
-        // What it asks for is named, the network first, in the folders' order.
         let what = [
             rox_i18n::t!("settings-plugins-tier-network"),
             rox_i18n::t!("settings-plugins-tier-library"),
@@ -2209,7 +2038,6 @@ mod tests {
             rox_i18n::t!("settings-plugins-renderers-unsandboxed-kernel")
         );
 
-        // A failed apply names its reason.
         let failed = sandbox_line(&Support::Unavailable(Unavailable::Failed("EPERM".into())));
         assert!(failed.contains("EPERM"), "{failed}");
     }

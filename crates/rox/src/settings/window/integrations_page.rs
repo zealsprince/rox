@@ -1,29 +1,17 @@
-//! The Integrations settings page: the scrobble destinations (Last.fm,
-//! ListenBrainz, Libre.fm) in one shared shape, the Last.fm imports, Discord
-//! Rich Presence, the Icecast sink, and the ffmpeg check Convert runs.
-
 use super::*;
 
-/// Last.fm and Libre.fm both authorize in the browser, so one strip serves
-/// both.
 struct BrowserAuth {
     phase: AuthPhase,
     connected: bool,
     username: String,
-    /// A session under another build's api key, which only Last.fm files
-    /// sessions by. The fix is a connect here.
     elsewhere: bool,
-    /// A Last.fm build without its own api identity waits for the user's pair.
     ready: bool,
     begin: fn(&mut SettingsWindow, &mut Context<SettingsWindow>),
     finish: fn(&mut SettingsWindow, &mut Context<SettingsWindow>),
     disconnect: fn(&mut SettingsWindow, &mut Context<SettingsWindow>),
 }
 
-/// What each service hands [`SettingsWindow::destination_section`]: the
-/// services connect differently, but the section around that is the same.
 struct Destination {
-    /// Also the `$service` every shared line takes.
     name: SharedString,
     icon: &'static str,
     keywords: &'static [&'static str],
@@ -79,8 +67,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Inert with its reason on the line below, so a disconnected account reads
-    /// as a state rather than a dead button.
     fn import_control(&self, cx: &mut Context<Self>) -> AnyElement {
         if let Some(job) = import::progress(cx) {
             let stopping = job.stopping();
@@ -158,7 +144,6 @@ impl SettingsWindow {
                             cx,
                         ),
                     )
-                    // The threshold only shows while scrobbling is on.
                     .when(scrobbling, |rows| {
                         rows.keyed(
                             "settings-integrations-scrobble-threshold",
@@ -207,8 +192,6 @@ impl SettingsWindow {
                             presence.preview_line(hover.read(cx).value().trim()),
                         );
 
-                        // Discord only takes an image URL, so the card's cover
-                        // never matches the art in rox one for one.
                         rows.custom(
                             &[
                                 "discord",
@@ -325,8 +308,6 @@ impl SettingsWindow {
                 },
             ))
             .section(self.icecast_section(q, cx))
-            // Stays put when ffmpeg is missing, unlike every other Convert
-            // surface: it's the one place that can fix it.
             .section(Section::new(
                 q,
                 icons::AUDIO_LINES,
@@ -375,14 +356,11 @@ impl SettingsWindow {
                             .into_any_element()
                         })
                     })
-                    // The passive note covers the case where nothing was
-                    // tested. Warn rather than Bad: nothing failed.
                     .when(
                         !convert::available() && self.ffmpeg_test.is_none(),
                         |rows| {
-                            // Inside a Flatpak the host's binary can't run, so the
-                            // note points at the data folder, which
-                            // `convert::binary()` checks.
+                            // In a Flatpak the host's binary can't run; `convert::binary()`
+                            // checks the data folder.
                             let note = if flatpak {
                                 rox_i18n::t!("settings-integrations-ffmpeg-missing-note-flatpak")
                             } else {
@@ -398,9 +376,6 @@ impl SettingsWindow {
                             })
                         },
                     )
-                    // Flatpak only: elsewhere PATH is the answer. gpui's Linux
-                    // reveal goes through the OpenURI portal, so it works from
-                    // the sandbox.
                     .when(flatpak, |rows| {
                         rows.custom(
                             &["ffmpeg", "convert", "flatpak", "data", "folder", "reveal"],
@@ -445,8 +420,7 @@ impl SettingsWindow {
             actions,
             trailing,
         } = destination;
-        // Fields come first, so a token or api pair sits above the line that
-        // says what pasting it does.
+
         let account = div()
             .flex()
             .flex_col()
@@ -511,7 +485,7 @@ impl SettingsWindow {
                         cx.listener(move |this, _, _, cx| finish(this, cx)),
                     )
                 }
-                // Reconnect where a session was lost rather than never held.
+
                 phase => {
                     let begin = auth.begin;
                     small_button(
@@ -544,7 +518,7 @@ impl SettingsWindow {
                 s.love_error(),
             )
         };
-        // A build with its own api identity needs no pair from the user.
+
         let builtin = has_builtin_keys();
         let (status, actions) = self.browser_auth_strip(
             &name,
@@ -579,8 +553,6 @@ impl SettingsWindow {
             ]
         };
 
-        // A failed love leaves both sides out of sync, so the queue keeps its
-        // reason for this line.
         let hearts = |n: usize| {
             rox_i18n::t!("settings-integrations-lastfm-hearts", n = n as u64).to_string()
         };
@@ -691,7 +663,7 @@ impl SettingsWindow {
                 error = reason
             ),
         };
-        // Inert until there's a token to check.
+
         let token_empty = self.listenbrainz_token.read(cx).value().trim().is_empty();
         let mut actions = Vec::with_capacity(2);
         if connected {
@@ -744,8 +716,6 @@ impl SettingsWindow {
                 .flex_row()
                 .items_center()
                 .gap(tokens::SPACE_MD)
-                // The link to fetch the token sits ahead of the field in
-                // reading order.
                 .child(
                     div()
                         .id("listenbrainz-get-token")
@@ -828,9 +798,6 @@ impl SettingsWindow {
         )
     }
 
-    /// The Icecast section (ADR 22): the source client, the audio half of the
-    /// refused web server. Everything under the switch only appears once it's
-    /// on.
     fn icecast_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
         let enabled = rox_playback::broadcast::enabled();
         Section::new(
@@ -886,8 +853,6 @@ impl SettingsWindow {
         )
     }
 
-    /// Gated on the dirty flag so a blur through an untouched field doesn't
-    /// drop a live connection.
     pub(super) fn broadcast_moved(&mut self) {
         if !self.broadcast_dirty {
             return;
@@ -906,8 +871,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// A change while streaming reconnects: a stream can't change bitrate under
-    /// a listener.
     fn broadcast_bitrate_row(&self, cx: &mut Context<Self>) -> Div {
         let options: Vec<(u32, SharedString)> = [96u32, 112, 128, 160, 192, 224, 256, 320]
             .into_iter()
@@ -939,8 +902,6 @@ impl SettingsWindow {
         )
     }
 
-    /// Off the UI thread since it spawns a process. The probe cache records the
-    /// result too, so a pass flips the Convert surfaces on.
     fn test_ffmpeg(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let answer = cx
@@ -959,7 +920,6 @@ impl SettingsWindow {
 
 fn presence_line_note(preview: Result<String, String>) -> PatternNote {
     match preview {
-        // Not an error, but the card goes out without the line.
         Ok(line) if line.is_empty() => {
             PatternNote::Quiet(rox_i18n::t!("settings-integrations-discord-line-off"))
         }
@@ -991,7 +951,6 @@ fn presence_line_block(
             Vec::new(),
             Some(note),
         )
-        // Fill the block, like the capture pattern's column.
         .flex_1()
         .min_w_0(),
     )

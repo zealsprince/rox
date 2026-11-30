@@ -1,18 +1,5 @@
-//! A tag read source working around ID3v2 shapes lofty (through 0.24) reads
-//! mangled or not at all, by handing it a corrected in-memory copy. A commit
-//! through the writer rewrites the tag clean. Drop the module once lofty
-//! handles these itself.
-//!
-//! - Double de-unsynchronisation: with the v2.4 header unsync flag set,
-//!   lofty de-syncs the stream and then each flagged frame again, so the
-//!   bytes shift and the read aborts. Frames are only ever unsynced once, so
-//!   clearing the header flag reads clean.
-//! - A stray null after a UTF-16 frame's terminator: lofty rejects the odd
-//!   length and aborts the tag, even in Relaxed mode. Trimming it fixes it.
-//! - Junk between the declared tag end and the first MPEG frame (a download
-//!   store's leftover LAME frame): reads fine, but lofty's write path gives up past
-//!   1024 junk bytes. [`needs_repair`] flags it and the writer folds the
-//!   junk into the tag.
+//! Works around ID3v2 shapes lofty (through 0.24) misreads: double de-unsync, a stray null after a
+//! UTF-16 terminator, and junk past 1024 bytes before the first MPEG frame.
 
 use std::fs::File;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
@@ -26,10 +13,9 @@ const HEADER_FOOTER: u8 = 0x10;
 const FRAME_UNSYNC: u8 = 0x02;
 /// lofty's DEFAULT_MAX_JUNK_BYTES: past this a write can't find the audio.
 const GAP_FLAG: u64 = 1024;
-/// Past this the "gap" is a corrupt file, not slack.
+
 pub(crate) const GAP_SCAN_CAP: u64 = 1 << 24;
 
-/// The file untouched, or a corrected in-memory copy.
 pub(crate) enum TagSource {
     File(File),
     Patched(Cursor<Vec<u8>>),
@@ -53,7 +39,6 @@ impl Seek for TagSource {
     }
 }
 
-/// Reads only the tag region, which lofty reads right after anyway.
 pub(crate) fn open(path: &Path) -> io::Result<TagSource> {
     let mut file = File::open(path)?;
     let mut header = [0u8; 10];
@@ -70,12 +55,10 @@ pub(crate) fn open(path: &Path) -> io::Result<TagSource> {
     };
     let mut tag = vec![0u8; size as usize];
     if file.read_exact(&mut tag).is_err() {
-        // A declared size past EOF: let lofty report it.
         file.rewind()?;
         return Ok(TagSource::File(file));
     }
-    // The header flag alone reads fine; only a flagged frame triggers the
-    // second pass.
+
     let unsync =
         header[3] == 4 && header[5] & HEADER_UNSYNC != 0 && frames_flagged(header[5], &tag);
     let trimmed = trim_odd_utf16(header[3], header[5], &mut tag);
@@ -93,9 +76,6 @@ pub(crate) fn open(path: &Path) -> io::Result<TagSource> {
     Ok(TagSource::Patched(Cursor::new(buf)))
 }
 
-/// Whether a rewrite through the writer would repair this file: the two
-/// shapes [`open`] corrects, or a junk gap past lofty's limit. Errors read
-/// as "no repair needed".
 pub fn needs_repair(path: &Path) -> bool {
     needs_repair_inner(path).unwrap_or(false)
 }
@@ -131,7 +111,6 @@ pub(crate) struct TagGap {
     pub sync: bool,
 }
 
-/// `None` when the file isn't ID3v2.3/4 or has a footer. Seeks freely.
 pub(crate) fn tag_gap(file: &mut File) -> io::Result<Option<TagGap>> {
     let mut header = [0u8; 10];
     file.seek(SeekFrom::Start(0))?;
@@ -150,8 +129,6 @@ pub(crate) fn tag_gap(file: &mut File) -> io::Result<Option<TagGap>> {
     Ok(Some(TagGap { size, junk, sync }))
 }
 
-/// Shared by the gap probe and the writer's audio span, so the two agree on
-/// where audio starts.
 pub(crate) fn scan_to_sync(file: &mut File, cap: u64) -> io::Result<(u64, bool)> {
     let mut skipped = 0u64;
     let mut prev = 0u8;
@@ -172,14 +149,13 @@ pub(crate) fn scan_to_sync(file: &mut File, cap: u64) -> io::Result<(u64, bool)>
     Ok((skipped, false))
 }
 
-/// v2.4 frame sizes count the stuffing, so this walks the raw bytes aligned.
 fn frames_flagged(flags: u8, tag: &[u8]) -> bool {
     frames_flagged_inner(flags, tag).unwrap_or(false)
 }
 
 fn frames_flagged_inner(flags: u8, tag: &[u8]) -> Option<bool> {
     let mut pos = 0;
-    // The extended header counts itself in its own size.
+
     if flags & HEADER_EXTENDED != 0 {
         pos = synchsafe(tag.get(..4)?)? as usize;
     }
@@ -189,7 +165,7 @@ fn frames_flagged_inner(flags: u8, tag: &[u8]) -> Option<bool> {
             .iter()
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
         {
-            break; // padding or junk: the frames are over
+            break;
         }
         let fsize = synchsafe(&tag[pos + 4..pos + 8])? as usize;
         if tag[pos + 9] & FRAME_UNSYNC != 0 {
@@ -200,12 +176,9 @@ fn frames_flagged_inner(flags: u8, tag: &[u8]) -> Option<bool> {
     Some(false)
 }
 
-/// Fires only on the exact shape: a `T...` frame, no format flags, odd
-/// UTF-16 content ending in null. The slack becomes trailing padding, so the
-/// declared tag size stays put.
 fn trim_odd_utf16(version: u8, flags: u8, tag: &mut [u8]) -> bool {
     if flags & HEADER_EXTENDED != 0 {
-        return false; // rare enough not to be worth walking past
+        return false;
     }
     let mut changed = false;
     let mut read = 0usize;
@@ -215,7 +188,7 @@ fn trim_odd_utf16(version: u8, flags: u8, tag: &mut [u8]) -> bool {
             .iter()
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
         {
-            break; // padding or junk: the frames are over
+            break;
         }
         let Some(fsize) = frame_size(version, &tag[read + 4..read + 8]) else {
             break;
@@ -225,7 +198,7 @@ fn trim_odd_utf16(version: u8, flags: u8, tag: &mut [u8]) -> bool {
             break;
         }
         let content = &tag[read + 10..read + 10 + fsize];
-        // An odd text length means an even frame size, after the encoding byte.
+
         let stray = tag[read] == b'T'
             && tag[read + 9] == 0
             && fsize >= 2
@@ -295,15 +268,15 @@ mod tests {
     }
 
     fn utf16_text_frame(id: &[u8; 4], text: &str) -> Vec<u8> {
-        let mut body = vec![0x01]; // utf16 encoding byte
-        body.extend([0xFF, 0xFE]); // little-endian BOM
+        let mut body = vec![0x01];
+        body.extend([0xFF, 0xFE]);
         for ch in text.encode_utf16() {
             body.extend(ch.to_le_bytes());
         }
         let stored = stuff(&body);
         let mut frame = id.to_vec();
-        frame.extend(synch(stored.len() as u32 + 4)); // content plus the indicator
-        frame.extend([0x00, 0x03]); // unsynchronised, data length indicator
+        frame.extend(synch(stored.len() as u32 + 4));
+        frame.extend([0x00, 0x03]);
         frame.extend(synch(body.len() as u32));
         frame.extend(&stored);
         frame
@@ -311,11 +284,10 @@ mod tests {
 
     fn mpeg_audio() -> Vec<u8> {
         let mut frame = vec![0xFF, 0xFB, 0x90, 0x64];
-        frame.extend(std::iter::repeat_n(0u8, 413)); // 417-byte frame
+        frame.extend(std::iter::repeat_n(0u8, 413));
         frame.repeat(4)
     }
 
-    /// Vide Noir's shape: header unsync flag set, every text frame flagged too.
     fn vide_noir_file(title: &str) -> Vec<u8> {
         let mut frames = utf16_text_frame(b"TIT2", title);
         frames.extend(utf16_text_frame(b"TPE1", "Lord Huron"));
@@ -371,12 +343,12 @@ mod tests {
     }
 
     fn v23_text_frame(id: &[u8; 4], text: &str, stray: bool) -> Vec<u8> {
-        let mut body = vec![0x01]; // utf16 encoding byte
-        body.extend([0xFF, 0xFE]); // little-endian BOM
+        let mut body = vec![0x01];
+        body.extend([0xFF, 0xFE]);
         for ch in text.encode_utf16() {
             body.extend(ch.to_le_bytes());
         }
-        body.extend([0x00, 0x00]); // terminator
+        body.extend([0x00, 0x00]);
         if stray {
             body.push(0x00);
         }

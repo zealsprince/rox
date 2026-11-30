@@ -1,12 +1,3 @@
-//! Quit to tray: the app resident with zero windows, music playing, and a
-//! way back in. Linux uses an SNI icon via ksni, Windows a notification area
-//! icon via tray-icon, and on macOS the dock is the tray, so this only holds
-//! the kept state. Findings in docs/0R-research/03-quit-to-tray.md.
-//!
-//! The tray's callbacks only send commands over a channel; a drain on the
-//! foreground executor does the work. When the last window closes with the
-//! setting on, [`hold`] keeps the player alive until a reopen adopts it.
-
 use gpui::{App, Entity, Global, Subscription};
 
 use crate::integrations::media_controls::MediaSession;
@@ -20,7 +11,7 @@ struct TrayService {
     handle: Option<ksni::blocking::Handle<RoxTray>>,
     #[cfg(target_os = "windows")]
     icon: Option<WindowsTray>,
-    /// The last pushed (has_track, playing), so writes happen only on change.
+
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     pushed: Option<(bool, bool)>,
 }
@@ -29,10 +20,7 @@ impl Global for TrayService {}
 
 struct Held {
     state: AppState,
-    /// The media service, still answering the hardware keys. `None` on Windows,
-    /// where SMTC is bound to the window handle and can't outlive it.
     media: Option<Entity<MediaSession>>,
-    /// Keeps the Play/Pause label honest with no workspace publishing.
     _observer: Subscription,
 }
 
@@ -44,8 +32,6 @@ pub(crate) fn supported() -> bool {
     ))
 }
 
-/// Whether closing the last window leaves the app reachable. With no SNI host
-/// the close quits rather than stranding a headless process.
 #[cfg(target_os = "linux")]
 pub(crate) fn resident(cx: &mut App) -> bool {
     cx.default_global::<TrayService>().handle.is_some()
@@ -81,7 +67,6 @@ pub(crate) fn hold(state: AppState, media: Option<Entity<MediaSession>>, cx: &mu
     });
 }
 
-/// Adopts the held state, or opens cold when no hold formed.
 pub(crate) fn reopen(cx: &mut App) {
     let held = cx.default_global::<TrayService>().hold.take();
     match held {
@@ -103,7 +88,6 @@ enum TrayCommand {
     Quit,
 }
 
-/// Thumbnailed once: the 2048 px source is 16 MB, and on Linux it travels the bus.
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 static ICON: std::sync::LazyLock<(u32, u32, Vec<u8>)> = std::sync::LazyLock::new(|| {
     let img = image::load_from_memory(include_bytes!("../../assets/app/rox.png"))
@@ -201,8 +185,6 @@ impl ksni::Tray for RoxTray {
     }
 }
 
-/// Put the icon up or take it down to match the setting. No SNI host leaves
-/// the handle empty, and the close path quits as if the setting were off.
 #[cfg(target_os = "linux")]
 pub(crate) fn sync(cx: &mut App) {
     use ksni::blocking::TrayMethods as _;
@@ -228,15 +210,11 @@ pub(crate) fn sync(cx: &mut App) {
         let service = cx.default_global::<TrayService>();
         service.pushed = None;
         if let Some(handle) = service.handle.take() {
-            // Dropping the awaiter lets the service thread wind down; the closed
-            // channel ends the drain.
             let _ = handle.shutdown();
         }
     }
 }
 
-/// The icon and menu are Rc-backed and pinned to their pump thread, so this
-/// side holds only the thread id to post to and the join.
 #[cfg(target_os = "windows")]
 struct WindowsTray {
     thread: u32,
@@ -261,7 +239,6 @@ impl WindowsTray {
         }
     }
 
-    /// Waits: returning early leaves a dead icon until the shell sweeps it.
     fn shutdown(self) {
         self.post(WM_ROX_TRAY_QUIT, 0);
         let _ = self.join.join();
@@ -284,9 +261,6 @@ fn spawn_windows_tray(tx: async_channel::Sender<TrayCommand>) -> Option<WindowsT
     }
 }
 
-/// tray-icon needs a thread running a win32 message loop, and muda's menu
-/// items are Rc-backed, so the menu lives here; the app pokes it with
-/// [`WM_ROX_TRAY_STATE`].
 #[cfg(target_os = "windows")]
 fn windows_tray_thread(
     tx: async_channel::Sender<TrayCommand>,
@@ -299,8 +273,7 @@ fn windows_tray_thread(
         DispatchMessageW, GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, TranslateMessage, WM_USER,
     };
 
-    // PostThreadMessage drops messages for a thread with no queue yet, so force
-    // one into being before the id goes out.
+    // PostThreadMessage drops messages for a thread with no queue yet, so force one first.
     let mut probe = MSG::default();
     unsafe {
         PeekMessageW(
@@ -349,8 +322,7 @@ fn windows_tray_thread(
         }
     };
 
-    // Both crates use process-wide channels, so a previous icon's clicks may
-    // still be queued. Drain them.
+    // Both crates use process-wide channels, so a previous icon's clicks may still be queued.
     while TrayIconEvent::receiver().try_recv().is_ok() {}
     while MenuEvent::receiver().try_recv().is_ok() {}
 
@@ -366,8 +338,6 @@ fn windows_tray_thread(
         if msg.hwnd.is_null() {
             match msg.message {
                 WM_ROX_TRAY_STATE => {
-                    // Every state push re-words the menu, which is how a
-                    // language switch reaches it.
                     open.set_text(rox_i18n::t!("tray-open"));
                     quit.set_text(rox_i18n::t!("tray-quit"));
                     toggle.set_text(if msg.wParam & 2 != 0 {
@@ -435,7 +405,6 @@ pub(crate) fn sync(cx: &mut App) {
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 pub(crate) fn sync(_cx: &mut App) {}
 
-/// Wait for the icon to be gone so the slot is released before the loop stops.
 #[cfg(target_os = "linux")]
 fn shutdown(cx: &mut App) {
     if let Some(handle) = cx.default_global::<TrayService>().handle.take() {
@@ -450,7 +419,6 @@ fn shutdown(cx: &mut App) {
     }
 }
 
-/// Returns true when the app is quitting.
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 fn apply(command: TrayCommand, cx: &mut App) -> bool {
     match command {
@@ -497,8 +465,6 @@ fn apply(command: TrayCommand, cx: &mut App) -> bool {
     }
 }
 
-/// Blocks until the tray thread acks. The menu closures never call into gpui,
-/// so the two threads can't deadlock.
 #[cfg(target_os = "linux")]
 pub(crate) fn set_playing(has_track: bool, playing: bool, cx: &mut App) {
     let service = cx.default_global::<TrayService>();
@@ -515,7 +481,6 @@ pub(crate) fn set_playing(has_track: bool, playing: bool, cx: &mut App) {
     });
 }
 
-/// A posted thread message, so this never waits.
 #[cfg(target_os = "windows")]
 pub(crate) fn set_playing(has_track: bool, playing: bool, cx: &mut App) {
     let service = cx.default_global::<TrayService>();
@@ -535,9 +500,6 @@ pub(crate) fn set_playing(has_track: bool, playing: bool, cx: &mut App) {
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 pub(crate) fn set_playing(_has_track: bool, _playing: bool, _cx: &mut App) {}
 
-/// Re-word the menu after a language switch by pushing the last state again:
-/// the push is what makes either tray rebuild its labels. Nothing pushed yet
-/// means the icon still shows the idle state it was spawned with.
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub(crate) fn relabel(cx: &mut App) {
     let (has_track, playing) = cx

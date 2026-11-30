@@ -1,16 +1,4 @@
-//! The shader editor window: one window over one surface's WGSL, opened from
-//! the Edit button every shader picker carries. Modest on purpose: the
-//! eject-and-watch loop serves real editors, and this is for quick tweaks and
-//! the hints a file can't offer (uniforms, named slots, the signal pool with
-//! live meters).
-//!
-//! The buffer validates a beat after each edit but never registers, since
-//! registration keeps a pipeline per check. Apply registers, writes the text
-//! where the target says, and approves its hash. The surface keeps its last
-//! good registration through a broken apply.
-//!
-//! An unapproved source opens here to be read, and nothing runs it until the
-//! first edit vouches for it. One window per target.
+//! Nothing compiles an unapproved source until the first edit vouches for it.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -37,27 +25,21 @@ const DEFAULT_SIZE: (f32, f32) = (940., 660.);
 
 const HINTS_W: f32 = 250.;
 
-/// A verdict per keystroke would flicker through every half-typed line.
 const CHECK_AFTER: Duration = Duration::from_millis(350);
 
-/// naga's caret line is the useful part.
 const ERROR_LINES: usize = 12;
 
 actions!(shader_editor, [Apply]);
 
 const CONTEXT: &str = "ShaderEditor";
 
-// A multi-line input takes plain enter as a newline, so apply uses the primary
-// modifier.
 #[cfg(target_os = "macos")]
 const APPLY_CHORD: &str = "cmd-enter";
 
 #[cfg(not(target_os = "macos"))]
 const APPLY_CHORD: &str = "ctrl-enter";
 
-/// Bound on the input, not the window: the input binds the same chord itself
-/// and the focused element's bindings win. At the same depth the later binding
-/// wins, and the keymap lays this one down after the component library's.
+/// Bound on the input, which binds the same chord itself and wins while focused.
 pub fn bindings() -> Vec<KeyBinding> {
     vec![KeyBinding::new(
         APPLY_CHORD,
@@ -97,7 +79,6 @@ pub fn open(state: AppState, target: ShaderEditTarget, cx: &mut App) {
 
 enum Check {
     Unchecked,
-    /// Unapproved and not vouched for, so nothing has compiled it.
     Pending,
     Ok,
     Err(String),
@@ -110,8 +91,6 @@ struct Uniform {
     blurb: &'static str,
 }
 
-/// The `meta` meanings are rox's convention (see `meta_slots` in the surface
-/// module); the block only calls them user_meta.
 const UNIFORMS: &[Uniform] = &[
     Uniform {
         insert: "params.time",
@@ -161,14 +140,10 @@ const TEXTURES: &[Uniform] = &[
 struct ShaderEditor {
     target: ShaderEditTarget,
     input: Entity<InputState>,
-    /// What Revert restores and a clean buffer is compared against.
     applied: String,
     check: Check,
     check_gen: u64,
-    /// An edit vouches for the text, the same act as picking a file.
     vouched: bool,
-    /// Sticky: only a registration finds this out, and later checks don't
-    /// register.
     no_pipeline: bool,
     warning: Option<SharedString>,
     hub: Arc<SignalHub>,
@@ -196,15 +171,11 @@ impl ShaderEditor {
         let mut subscriptions = vec![
             cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Change) {
-                    // A source that opened pending starts being checked from
-                    // the first keystroke.
                     this.vouched = true;
                     this.check_soon(window, cx);
                 }
             }),
             cx.observe(&state.now_art, |_, _, cx| cx.notify()),
-            // The meters move with the music, and this window pumps its own
-            // frames.
             rox_services::player::observe_clock(&state.player, cx, |_, _, cx| cx.notify()),
         ];
         subscriptions.shrink_to_fit();
@@ -225,8 +196,7 @@ impl ShaderEditor {
             backdrop: WindowBackdrop::default(),
             _subscriptions: subscriptions,
         };
-        // An unapproved source gets no upfront verdict: checking compiles it,
-        // which is what the approval gate exists to stop.
+        // An unapproved source gets no upfront verdict: checking compiles it.
         if surface::approved(&this.target.source) {
             this.check(true, window, cx);
         } else {
@@ -239,7 +209,6 @@ impl ShaderEditor {
         self.input.read(cx).value().to_string()
     }
 
-    /// Trimmed like the approval hash, so a trailing newline isn't an edit.
     fn dirty(&self, cx: &App) -> bool {
         self.text(cx).trim() != self.applied.trim()
     }
@@ -259,12 +228,9 @@ impl ShaderEditor {
         .detach();
     }
 
-    /// `register` compiles into this window, the surface's own path, for apply.
-    /// The debounced check validates instead: registration never evicts, so it
-    /// would leave a pipeline per pause.
     fn check(&mut self, register: bool, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.text(cx);
-        // Nothing has vouched for this text, so nothing compiles it.
+
         if !self.vouched && !surface::approved(&text) {
             self.check = Check::Pending;
             cx.notify();
@@ -273,8 +239,6 @@ impl ShaderEditor {
         self.check = if text.trim().is_empty() {
             Check::Unchecked
         } else if self.no_pipeline {
-            // Validation can't reach this verdict: it lives in the renderer,
-            // not the WGSL.
             Check::Unsupported
         } else {
             let checked = if register {
@@ -294,8 +258,6 @@ impl ShaderEditor {
         cx.notify();
     }
 
-    /// A broken buffer applies too: the surface keeps its last good
-    /// registration and shows the error itself.
     fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.text(cx);
         if text.trim().is_empty() {
@@ -303,8 +265,7 @@ impl ShaderEditor {
         }
         self.warning = self.target.apply(text.clone(), cx).map(Into::into);
         self.applied = text;
-        // The one check that registers, so the status describes what the
-        // surface got.
+
         self.vouched = true;
         self.check(true, window, cx);
     }
@@ -407,7 +368,6 @@ impl ShaderEditor {
                 )
             }));
 
-        // Each slot is one lane of a vec4.
         let slots = div()
             .flex()
             .flex_col()
@@ -428,8 +388,6 @@ impl ShaderEditor {
                 )
             }));
 
-        // Clicking a signal declares it on the first unnamed slot with an
-        // `@slot` line; the route itself is made on the Bindings page.
         let pool = self.hub.pool();
         let next_free = labels.iter().position(Option::is_none);
         let signals = if pool.is_empty() {
@@ -497,7 +455,6 @@ impl ShaderEditor {
                 palette::text_muted(),
                 rox_i18n::t!("shader-editor-status-unchecked"),
             ),
-            // The panel's own wording for the same state.
             Check::Pending => div()
                 .flex()
                 .flex_col()
@@ -518,7 +475,6 @@ impl ShaderEditor {
                 .flex_col()
                 .child(line(palette::tone_warn(), surface::no_pipeline_title()))
                 .child(line(palette::text_muted(), surface::no_pipeline_note())),
-            // naga's lines stay left-aligned: the caret points at a column.
             Check::Err(error) => div()
                 .flex()
                 .flex_col()
@@ -643,13 +599,9 @@ impl Render for ShaderEditor {
             .bg(palette::bg_elevated())
             .text_color(palette::text_bright())
             .text_sm()
-            // SearchInput scopes playback bindings out; ShaderEditor scopes the
-            // apply in.
             .key_context("SearchInput ShaderEditor")
             .on_action(cx.listener(|this, _: &Apply, window, cx| this.apply(window, cx)))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                // Escape only closes a clean window: a dirty buffer isn't saved
-                // anywhere yet.
                 if event.keystroke.key != "escape" || this.dirty(cx) {
                     return;
                 }
@@ -674,8 +626,6 @@ impl Render for ShaderEditor {
                             .flex_row()
                             .gap(tokens::SPACE_MD)
                             .child(
-                                // The input frames itself transparent, so the buffer gets
-                                // its own card.
                                 div()
                                     .flex_1()
                                     .min_w_0()

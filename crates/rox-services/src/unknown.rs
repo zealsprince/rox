@@ -1,9 +1,3 @@
-//! Moving an Unknown row's listens and heart ([`rox_library::unknown`]) onto
-//! the track that turns out to be the song: a local copy a scan found
-//! ([`relink`]), a plugin track the library holds ([`relink_hearts`]), a
-//! plugin track that just played ([`claim`]), or the row a plugin search
-//! played ([`adopt`]).
-
 use gpui::{App, Entity, Task};
 
 use rox_library::cue::{PLUGIN_PREFIX, TrackKey};
@@ -13,12 +7,7 @@ use rox_library::{listens, members, playlists, store};
 use crate::catalog::{Library, LibraryEvent};
 use crate::names::{self, Index};
 
-/// Moves the listens of every Unknown row whose song now has a local copy
-/// onto that copy, ties going to the copy already played most. Answers
-/// listens moved. Blocking.
 pub fn relink(conn: &mut Connection) -> rusqlite::Result<usize> {
-    // Runs after every scan and reindex, and most libraries hold no Unknown
-    // row at all, so one indexed probe gates the matcher.
     if !rox_library::unknown::any(conn)? {
         return Ok(0);
     }
@@ -36,13 +25,7 @@ pub fn relink(conn: &mut Connection) -> rusqlite::Result<usize> {
     Ok(moved)
 }
 
-/// Hands every hearted Unknown row to a plugin track the library holds for
-/// that song, synced, saved or picked, ties going to the one played most.
-/// After a scan it runs behind [`relink`], so a local copy wins. Answers
-/// listens moved. Blocking.
 pub fn relink_hearts(conn: &mut Connection) -> rusqlite::Result<usize> {
-    // Runs on every load. The hearted rows are a handful, so they gate
-    // building the plugin index.
     let songs = rox_library::unknown::hearted(conn)?;
     if songs.is_empty() {
         return Ok(0);
@@ -60,9 +43,6 @@ pub fn relink_hearts(conn: &mut Connection) -> rusqlite::Result<usize> {
     Ok(moved)
 }
 
-/// A listen just landed on `track_id`. When that's a plugin track, every
-/// hearted Unknown row naming its song hands over to it: playing it is the
-/// user choosing this copy. Answers whether any did. Blocking.
 pub fn claim(conn: &mut Connection, track_id: i64) -> rusqlite::Result<bool> {
     let plugin =
         store::key_for_id(conn, track_id)?.is_some_and(|key| key.source.starts_with(PLUGIN_PREFIX));
@@ -81,7 +61,6 @@ pub fn claim(conn: &mut Connection, track_id: i64) -> rusqlite::Result<bool> {
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
 
-    // The album artist is a second name, as the library pass files it.
     let mut claimed = false;
     for (unknown_id, loved_artist, loved_title) in songs {
         let named = |by: &str| names::same_song(&loved_artist, &loved_title, by, &title);
@@ -93,10 +72,6 @@ pub fn claim(conn: &mut Connection, track_id: i64) -> rusqlite::Result<bool> {
     Ok(claimed)
 }
 
-/// After a plugin search found the song: resolves `key` to its row and
-/// hands the Unknown row's listens and heart to it on a background
-/// connection, then has the Library re-read plays so open history views
-/// refresh.
 pub fn adopt(
     library: Entity<Library>,
     unknown_id: i64,
@@ -126,9 +101,7 @@ pub fn adopt(
         cx.update(|cx| {
             library.update(cx, |library, cx| {
                 library.reload_plays(cx);
-                // The heart changed rows behind the Library's back. The
-                // favourites mirrors diff on this, so Sync Favourites sends
-                // the plugin row's add now.
+
                 if hearted {
                     cx.emit(LibraryEvent::PlaylistsChanged);
                 }
@@ -203,7 +176,6 @@ mod tests {
 
         assert_eq!(relink(&mut conn).unwrap(), 0, "no copy yet");
 
-        // Two copies of the song: the one already played takes the history.
         store::insert_batch(
             &mut conn,
             &[
@@ -256,7 +228,7 @@ mod tests {
         store::init_schema(&conn).unwrap();
         hearted_unknown(&mut conn, "Lemaitre", "Trip Sitter");
         hearted_unknown(&mut conn, "Boards of Canada", "Roygbiv");
-        // Scrobbled, never loved: the plugin pass is only for hearts.
+
         let scrobbled = rox_library::unknown::row(&conn, "Aphex Twin", "Xtal", "").unwrap();
 
         members::pick(

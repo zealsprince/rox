@@ -1,7 +1,5 @@
-//! radio-browser.info, the community station directory. Its maintainers ask
-//! for a real User-Agent and that clients not hammer the `all.` round-robin
-//! name, so the first search picks one mirror for the session. Broken and HLS
-//! stations are dropped: the transport reads one byte stream.
+//! Its maintainers ask that clients not hammer the `all.` round-robin name, so
+//! the first search picks one mirror for the session.
 
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -16,19 +14,16 @@ const ANY_MIRROR: &str = "all.api.radio-browser.info";
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Found {
     pub name: String,
-    /// Past any `.pls`; the directory resolves those.
     pub url: String,
     pub homepage: String,
     pub favicon: String,
     pub tags: String,
     pub country: String,
     pub codec: String,
-    /// Zero when unknown.
     pub bitrate_kbps: u16,
     pub votes: u64,
 }
 
-/// Most voted first.
 pub fn search(text: &str, limit: usize) -> Result<Vec<Found>, String> {
     let text = text.trim();
     if text.is_empty() {
@@ -50,7 +45,6 @@ pub fn search(text: &str, limit: usize) -> Result<Vec<Found>, String> {
     parse(&body)
 }
 
-/// Picked once per session, so paging doesn't hit three different caches.
 fn mirror() -> &'static str {
     static MIRROR: OnceLock<String> = OnceLock::new();
 
@@ -67,7 +61,6 @@ fn mirror() -> &'static str {
     })
 }
 
-/// Deduplicated: a dual-stack mirror is listed once per address.
 fn mirrors(body: &str) -> Vec<String> {
     let Ok(Value::Array(servers)) = serde_json::from_str::<Value>(body) else {
         return Vec::new();
@@ -84,7 +77,6 @@ fn mirrors(body: &str) -> Vec<String> {
     names
 }
 
-/// Spread by the clock, to avoid an RNG dependency.
 fn pick(names: &[String]) -> Option<String> {
     if names.is_empty() {
         return None;
@@ -112,7 +104,6 @@ fn found(station: &Value) -> Option<Found> {
         return None;
     }
 
-    // Fall back to the plain URL when the directory hasn't resolved it.
     let mut url = text(station, "url_resolved");
     if url.is_empty() {
         url = text(station, "url");

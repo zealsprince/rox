@@ -1,11 +1,3 @@
-//! The equalizer window: a ten-band parametric curve dragged on a plot over
-//! a live analyzer, with presets. A window rather than a settings page
-//! because it's worked while the music plays.
-//!
-//! The curve is one set of process-wide atomics (ADR 19,
-//! [`rox_services::player::eq_gain`]), so the EQ spans every workspace and
-//! the window holds no player of its own.
-
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -38,47 +30,34 @@ use rox_panel_kit::PlaceholderKey as _;
 
 const NAME_W: f32 = 140.0;
 
-/// Per-band tolerance for the picker's label: a file written to a hundredth
-/// of a dB comes back a hair off what was saved.
 const SAME_CURVE: f32 = 0.01;
 
-/// Wider than one band's ceiling: stacked boosts sum past 12 dB.
 const PLOT_DB: f32 = 18.0;
 
-/// Enough that a narrow band still draws as a bell, cheap enough per drag frame.
 const CURVE_POINTS: usize = 192;
 
-/// The grab reaches past the dot: a 14px target is a fiddle on a trackpad.
 const NODE_R: f32 = 7.0;
 const NODE_GRAB: f32 = 20.0;
 
-/// The box is centered on the gridline, since an element can't offset by its own width.
 const AXIS_LABEL_W: f32 = 40.0;
 
 const SPECTRUM_BARS: usize = 96;
 
-/// The label columns at their narrowest, and roughly what a character of
-/// their small text takes, so a long translation widens a column's rows alike.
 const READOUT_LABEL_W: f32 = 44.0;
 const SPATIAL_LABEL_W: f32 = 64.0;
 const LABEL_CHAR_W: f32 = 7.0;
 
-/// Long windows resolve the bottom octaves, where a short FFT smears a whole
-/// band into one bin; short ones keep up with the music.
 const FFT_CHOICES: [usize; 6] = [512, 1024, 2048, 4096, 8192, 16384];
 
 const SPECTRUM_FLOOR_DB: f32 = -78.0;
 const SPECTRUM_CEIL_DB: f32 = -6.0;
 
-/// Full scale per second. Rising is instant; only the decay smooths.
 const SPECTRUM_FALL: f32 = 1.6;
 
 const WAVE_SMOOTH: usize = 3;
 
-/// At full height the analyzer reads as the subject instead of context.
 const SPECTRUM_HEIGHT: f32 = 0.62;
 
-/// A triangular kernel, so a real peak still stands while bin noise settles.
 fn smoothed(bars: &[f32]) -> Vec<f32> {
     (0..bars.len())
         .map(|i| {
@@ -99,7 +78,6 @@ fn smoothed(bars: &[f32]) -> Vec<f32> {
         .collect()
 }
 
-/// 0 at the left edge, 1 at the right, on a log scale.
 fn freq_frac(hz: f32) -> f32 {
     let (lo, hi) = (FREQ_MIN.log10(), FREQ_MAX.log10());
     ((hz.max(FREQ_MIN).log10() - lo) / (hi - lo)).clamp(0.0, 1.0)
@@ -110,7 +88,6 @@ fn frac_freq(frac: f32) -> f32 {
     10f32.powf(lo + frac.clamp(0.0, 1.0) * (hi - lo))
 }
 
-/// (hz, position, labelled): the same ladder the spectrum panel rules.
 fn axis_marks() -> Vec<(f32, f32, bool)> {
     analysis::hz_ladder(FREQ_MIN, FREQ_MAX)
 }
@@ -123,13 +100,11 @@ fn fmt_fft(size: usize) -> String {
     }
 }
 
-/// So a hand-edited settings file can't hand the analyzer a size it panics on.
 fn fft_size(size: usize) -> usize {
     size.next_power_of_two()
         .clamp(analysis::MIN_FFT_SIZE, analysis::MAX_FFT_SIZE)
 }
 
-/// 0 at the top, 1 at the bottom.
 fn gain_frac(db: f32) -> f32 {
     (0.5 - db / (2.0 * PLOT_DB)).clamp(0.0, 1.0)
 }
@@ -142,8 +117,7 @@ struct OpenEq(WindowHandle<Root>);
 
 impl Global for OpenEq {}
 
-/// Deferred: the menu action runs inside the workspace's update, and reading
-/// the front workspace for the tint mid-update would panic.
+/// Deferred: reading the front workspace for the tint mid-update would panic.
 pub fn open(cx: &mut App) {
     cx.defer(open_now);
 }
@@ -178,52 +152,36 @@ fn open_now(cx: &mut App) {
 }
 
 struct EqWindow {
-    /// For the tint and the transport strip; None leaves the strip out.
     state: Option<AppState>,
     scrubs: [ScrubState; BANDS],
     value_edit: panel::ValueEdit,
-    /// From the layout: the drag maps pointer positions through it.
     plot: Arc<Mutex<Option<Bounds<Pixels>>>>,
-    /// A drag that leaves the plot keeps its grip, so a band pulls like a fader.
     grabbed: Option<usize>,
-    /// Kept through the drag so a band grabbed by its rim doesn't snap under the pointer.
     grab_offset: Point<Pixels>,
-    /// Persists past the drag so the readouts stay put to type into.
     selected: usize,
     bars: Vec<f32>,
     bins: Vec<(usize, usize)>,
-    /// A device switch remaps rather than drawing the old layout against new audio.
     bin_rate: u32,
     fft: usize,
-    /// Tells new audio from a repaint between pump ticks.
     last_written: u64,
     last_tick: Instant,
     analyzer_style: AnalyzerStyle,
     preset_name: Entity<InputState>,
-    /// Read on open and after writes, never per frame: this repaints at the pump's clock.
     presets: Vec<String>,
-    /// Last frame's focus, to catch the moment the window comes forward.
     active: bool,
-    /// The preset's name and the curve it applied. The picker names it only while
-    /// the live curve still matches.
     picked: Option<(String, Vec<BandSetting>)>,
-    /// The confirm that's up, naming its preset.
     asking: Option<Ask>,
     dialog_focus: FocusHandle,
     _player_changed: Option<Subscription>,
     _eq_changed: Subscription,
     _name_changed: Subscription,
     _presets_changed: Subscription,
-    /// Keeps the sample ring shallow while open (ADR 19), so a band follows the
-    /// drag at about a tenth of a second instead of half.
     _latency: LatencyHold,
     tab: EqTab,
-    /// Scrub states for convolver sliders: wet, width, crossfeed, gain, and 7 speaker levels.
     convolver_scrubs: [ScrubState; 11],
     convolver_error: Option<SharedString>,
 }
 
-/// What a confirm over the window asks about.
 enum Ask {
     Delete(String),
     Overwrite(String),
@@ -241,7 +199,7 @@ impl EqWindow {
             });
             true
         });
-        // Or the play/pause face goes stale when a track ends on its own.
+
         let _player_changed = state.as_ref().map(|state| {
             rox_services::player::observe_clock(&state.player, cx, |_, _, cx| cx.notify())
         });
@@ -304,9 +262,6 @@ impl EqWindow {
         cx.notify();
     }
 
-    /// Returns whether anything still moves, which decides the next frame.
-    /// Pausing mid-track freezes the bars, the spectrum panel's behavior; a queue
-    /// that played out decays instead.
     fn step_spectrum(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(state) = self.state.as_ref() else {
             return false;
@@ -331,7 +286,7 @@ impl EqWindow {
         if hold && !fresh {
             return false;
         }
-        // Only analyze new audio; between ticks the decay keeps the bars alive.
+
         if let Some(mags) = fresh.then(|| feed.magnitudes(self.fft)).flatten() {
             for (bar, &(lo, hi)) in self.bins.iter().enumerate() {
                 let peak = mags[lo..hi].iter().copied().fold(0.0f32, f32::max);
@@ -352,7 +307,6 @@ impl EqWindow {
         self.bars.iter().any(|level| *level > 0.001)
     }
 
-    /// Clamps outside the plot, so a drag pins to the edge instead of stalling.
     fn plot_frac(&self, at: Point<Pixels>) -> Option<(f32, f32)> {
         let bounds = (*self.plot.lock().unwrap())?;
         let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
@@ -372,7 +326,6 @@ impl EqWindow {
         ))
     }
 
-    /// Measured in plot pixels, so grabs feel the same where the log axis is dense.
     fn band_at(&self, at: Point<Pixels>) -> Option<usize> {
         (0..BANDS)
             .filter_map(|band| {
@@ -398,7 +351,6 @@ impl EqWindow {
         }
     }
 
-    /// Center and gain at once. The grab offset comes off first so the band doesn't jump.
     fn drag_to(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(band) = self.grabbed else { return };
         let Some((x, y)) = self.plot_frac(at - self.grab_offset) else {
@@ -418,7 +370,6 @@ impl EqWindow {
         ))
     }
 
-    /// Compared band for band: nothing else in the window knows the picker exists.
     fn picked_name(&self) -> Option<SharedString> {
         let (name, applied) = self.picked.as_ref()?;
         let live = eq_presets::live_bands();
@@ -431,7 +382,6 @@ impl EqWindow {
         same.then(|| SharedString::from(name.clone()))
     }
 
-    /// Typed, else the preset the curve came from.
     fn name(&self, cx: &App) -> String {
         let typed = self.preset_name.read(cx).value().trim().to_string();
         if typed.is_empty() {
@@ -443,7 +393,6 @@ impl EqWindow {
         }
     }
 
-    /// Asks first when the name is taken.
     fn save_preset(&mut self, cx: &mut Context<Self>) {
         let name = self.name(cx);
         if name.is_empty() {
@@ -466,14 +415,12 @@ impl EqWindow {
         };
 
         self.presets = eq_presets::list();
-        // Read back so the label survives whatever the engine clamped.
+
         self.picked = Some((saved, eq_presets::live_bands()));
         cx.notify();
     }
 
-    /// Turns the EQ on too: a preset picked and not heard looks broken.
     fn apply_preset(&mut self, name: String, cx: &mut Context<Self>) {
-        // The picker's leading group row names no preset.
         if name.is_empty() {
             return;
         }
@@ -500,7 +447,6 @@ impl EqWindow {
         cx.notify();
     }
 
-    /// The same text a preset is, readable by Equalizer APO and the rest.
     fn export_preset(&mut self, cx: &mut Context<Self>) {
         let name = {
             let typed = self.name(cx);
@@ -568,7 +514,7 @@ impl EqWindow {
 
     fn presets(&self, cx: &mut Context<Self>) -> Div {
         let picked = self.picked_name();
-        // A leading group row, so the menu never ticks a preset that isn't applied.
+
         let mut options = vec![(String::new(), rox_i18n::t!("eq-presets"))];
         options.extend(
             self.presets
@@ -635,7 +581,6 @@ impl EqWindow {
             ))
     }
 
-    /// Over the plot's top-left corner: what changes the curve.
     fn curve_buttons(&self, cx: &mut Context<Self>) -> Div {
         plot_corner()
             .left(tokens::SPACE_SM)
@@ -653,7 +598,6 @@ impl EqWindow {
             ))
     }
 
-    /// Over the plot's top-right corner: how the analyzer behind the curve draws.
     fn analyzer_pickers(&self, cx: &mut Context<Self>) -> Div {
         plot_corner()
             .right(tokens::SPACE_SM)
@@ -688,10 +632,9 @@ impl EqWindow {
             })
     }
 
-    /// The response comes from the same coefficients the node runs.
     fn plot(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let player = self.state.as_ref().map(|state| state.player.clone());
-        // Sampled here: paint has no cx to read the entity with.
+
         let curve: Vec<f32> = (0..CURVE_POINTS)
             .map(|i| {
                 let hz = frac_freq(i as f32 / (CURVE_POINTS - 1) as f32);
@@ -722,7 +665,7 @@ impl EqWindow {
                 let line = |a: Point<Pixels>, b: Point<Pixels>| {
                     Bounds::from_corners(a, point(b.x.max(a.x + px(1.)), b.y.max(a.y + px(1.))))
                 };
-                // The analyzer first, rising off the floor: it's level, not gain.
+
                 let top = |level: f32| 1.0 - level * SPECTRUM_HEIGHT;
                 match analyzer {
                     AnalyzerStyle::Off => {}
@@ -779,7 +722,6 @@ impl EqWindow {
                 let flat = gain_frac(0.0);
                 window.paint_quad(fill(line(at(0.0, flat), at(1.0, flat)), zero_line));
 
-                // Triangles because that's what gpui's path takes.
                 let solid = (point(0., 1.), point(0., 1.), point(0., 1.));
                 let fy = |db: f32| gain_frac(db);
                 let mut area = Path::new(at(0.0, flat));
@@ -792,7 +734,7 @@ impl EqWindow {
                     let (d0, d1) = (fy(curve[i]), fy(curve[i + 1]));
                     area.push_triangle((at(fx0, d0), at(fx1, d1), at(fx1, flat)), solid);
                     area.push_triangle((at(fx0, d0), at(fx1, flat), at(fx0, flat)), solid);
-                    // A path has no pen width, so the stroke is a 1.5px ribbon.
+
                     let thick = 1.5 / h;
                     stroke.push_triangle((at(fx0, d0), at(fx1, d1), at(fx1, d1 + thick)), solid);
                     stroke.push_triangle(
@@ -831,7 +773,6 @@ impl EqWindow {
             .child(self.curve_buttons(cx))
             .child(self.analyzer_pickers(cx));
 
-        // The press lands on the plot so NODE_GRAB's reach catches a band.
         face.on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -839,8 +780,7 @@ impl EqWindow {
                     return;
                 };
                 this.selected = band;
-                // Double-click resets the band and takes no grip, or the second press would
-                // drag it straight back off home.
+
                 if event.click_count > 1 {
                     this.grabbed = None;
                     player::reset_eq_band(band, cx);
@@ -862,16 +802,12 @@ impl EqWindow {
                 return;
             }
 
-            // A wheel notch is 3 lines and one 1.12 step. Touch and trackpad
-            // pixels arrive as a stream of small deltas, so they scale in
-            // proportion instead of stepping once per event.
             player::set_eq_q(band, player::eq_q(band) * 1.12f32.powf(lines / 3.0), cx);
             this.selected = band;
             cx.notify();
         }))
     }
 
-    /// Its own strip below the plot: labels over the analyzer bars are hard to find.
     fn axis(&self) -> Div {
         let mut strip = div()
             .relative()
@@ -883,8 +819,7 @@ impl EqWindow {
                 continue;
             }
             let mark = div().whitespace_nowrap().child(fmt_axis_hz(hz));
-            // The ends pin to their edge instead of centering. The left one stays in
-            // flow, so the strip is as tall as its text at any app font.
+
             strip = strip.child(if frac <= 0.005 {
                 mark
             } else if frac >= 0.995 {
@@ -902,7 +837,6 @@ impl EqWindow {
         strip
     }
 
-    /// Decoration only: the press is the plot's job.
     fn handle(&self, band: usize) -> impl IntoElement + use<> {
         let gain = player::eq_gain(band);
         let held = self.grabbed == Some(band);
@@ -984,7 +918,6 @@ impl EqWindow {
             ))
     }
 
-    /// Log-mapped like the axis: linear would put everything under 500 Hz in the first fortieth.
     fn freq_row(
         &self,
         label: SharedString,
@@ -1015,7 +948,6 @@ impl EqWindow {
         )
     }
 
-    /// `slot` picks the scrub state, so the rows keep their drags apart.
     #[allow(clippy::too_many_arguments)]
     fn readout_row(
         &self,
@@ -1080,7 +1012,6 @@ impl EqWindow {
     }
 
     fn pick_ir(&mut self, choice: IrChoice, cx: &mut Context<Self>) {
-        // The file entry only marks what's loaded. Loading another goes through the button.
         let IrChoice::Profile(profile) = choice else {
             return;
         };
@@ -1093,7 +1024,6 @@ impl EqWindow {
         cx.notify();
     }
 
-    /// The bundled profiles, plus the user's file while one is loaded.
     fn ir_choices(ir_name: Option<&String>) -> (IrChoice, Vec<(IrChoice, SharedString)>) {
         let profile = player::convolver_profile();
         let mut options: Vec<(IrChoice, SharedString)> = BuiltinHesuviProfile::all()
@@ -1154,7 +1084,6 @@ impl EqWindow {
         ("eq-convolver-br", player::POINT_BR),
     ];
 
-    /// The loaded IR's layout and the convolver's switch, for the header.
     fn spatial_controls(&self, cx: &mut Context<Self>) -> Div {
         let badge = player::convolver_ir_layout().map(|layout| match layout {
             IrLayout::Hesuvi14 => rox_i18n::t!("eq-convolver-layout-hesuvi"),
@@ -1198,8 +1127,6 @@ impl EqWindow {
         let gain_db = player::convolver_gain_db();
         let (ir_choice, ir_options) = Self::ir_choices(ir_name.as_ref());
 
-        // Every label the tab can show, the speakers' too, so the sliders
-        // start in one line whichever rows are up.
         let labels: Vec<SharedString> = [
             "eq-convolver-profile-label",
             "eq-convolver-mode-label",
@@ -1384,8 +1311,6 @@ impl EqWindow {
     }
 }
 
-/// A row of buttons pinned over a top corner of the plot. The press stops
-/// here, or it would also grab a band sitting under the button.
 fn plot_corner() -> Div {
     div()
         .absolute()
@@ -1397,24 +1322,18 @@ fn plot_corner() -> Div {
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
-/// The window's tabs, one per stage of the chain.
 #[derive(Clone, Copy, PartialEq)]
 enum EqTab {
     Equalizer,
     Spatial,
 }
 
-/// An entry in the convolver's IR picker.
 #[derive(Clone, Copy, PartialEq)]
 enum IrChoice {
-    /// A bundled profile, or `None` for no IR at all.
     Profile(BuiltinHesuviProfile),
-    /// The file the user loaded.
     File,
 }
 
-/// Wide enough for the longest of `labels` by [`LABEL_CHAR_W`], and never
-/// under `min`.
 fn label_column_w(labels: &[SharedString], min: f32) -> Pixels {
     px(labels
         .iter()
@@ -1423,8 +1342,6 @@ fn label_column_w(labels: &[SharedString], min: f32) -> Pixels {
         .ceil())
 }
 
-/// `label_w` is the label's narrowest. A label never wraps: a word that
-/// doesn't fit widens its row instead of breaking mid-word.
 fn labelled(label: impl Into<SharedString>, label_w: Pixels, control: Div) -> Div {
     div()
         .flex()
@@ -1444,9 +1361,6 @@ fn labelled(label: impl Into<SharedString>, label_w: Pixels, control: Div) -> Di
         .child(div().flex_1().min_w_0().child(control))
 }
 
-/// Window handlers, so a drag past the edge keeps tracking and a release
-/// outside the window lands. They last one frame, so the plot's paint re-arms
-/// them: the [`panel::scrub_on_paint`] idiom.
 fn drag_on_paint(this: WeakEntity<EqWindow>, window: &mut Window) {
     window.on_mouse_event({
         let this = this.clone();
@@ -1479,13 +1393,12 @@ impl Render for EqWindow {
             .unwrap_or_else(|| cx.entity().entity_id());
         let active = window.is_window_active();
         palette::note_focus(player, active, cx);
-        // Re-read the folder on coming forward, so an AutoEq save shows up without polling.
+
         if active && !self.active {
             self.presets = eq_presets::list();
         }
         self.active = active;
-        // Frame polling only for the falling bars after playback stops; while audio
-        // moves, the clock observe already re-renders per pump tick.
+
         let playing = self
             .state
             .as_ref()

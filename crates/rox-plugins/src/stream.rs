@@ -1,19 +1,4 @@
-//! A plugin's open stream, read by offset. Each read asks the plugin for a
-//! whole chunk and serves the caller from it, and after a read the next
-//! chunk is already on its way, so the decode thread mostly reads memory.
-//!
-//! The host never sends overlapping ranges on one stream. A seekable stream
-//! can have up to `depth` reads in flight at consecutive offsets; a stream
-//! that can't seek (live, or a server that ignores ranges) has one at a
-//! time, each starting where the last answer ended, which is the only offset
-//! such a plugin can serve.
-//!
-//! Downloading a whole track is the engine's, which reads through this one
-//! read at a time; `buffer_whole` carries the plugin's say in it.
-//!
-//! A stream belongs to the process that opened it. Once that process exits
-//! every read fails at once, without starting a new one: the caller's
-//! recovery reopens through the opener, which does.
+//! The host never sends overlapping ranges on one stream.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -26,9 +11,7 @@ use crate::wire::{self, MAX_READ};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
-    /// Asked of the plugin per read, whatever the caller asked for.
     pub chunk: u32,
-    /// Chunks kept fetched or on their way beyond the one being read.
     pub depth: usize,
 }
 
@@ -41,14 +24,10 @@ impl Default for Options {
     }
 }
 
-/// How each read was answered, for the prototype's measurements.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
-    /// From a chunk already in memory.
     pub memory: u64,
-    /// From a read-ahead still in flight when the read came.
     pub waited: u64,
-    /// Nothing fetched or asked for covered it: a cold read.
     pub cold: u64,
 }
 
@@ -60,11 +39,8 @@ pub struct Stream {
     pub length: Option<u64>,
     pub seekable: bool,
     pub live: bool,
-    /// False when the plugin asked for read-ahead only.
     pub buffer_whole: bool,
-    /// What the plugin says the stream runs, for a container that doesn't.
     pub duration_ms: Option<u64>,
-    /// As the plugin sent them, the `chapters` feature.
     pub chapters: Vec<wire::Chapter>,
     options: Options,
     ahead: Mutex<Ahead>,
@@ -77,7 +53,6 @@ pub struct Stream {
 struct Ahead {
     ready: VecDeque<Chunk>,
     flight: VecDeque<Flight>,
-    /// Where an empty answer said the stream ends.
     end: Option<u64>,
 }
 
@@ -117,7 +92,6 @@ impl Ahead {
         Some(chunk.bytes[from..to].to_vec())
     }
 
-    /// Where the next read-ahead starts: past everything asked for.
     fn next(&self, served_to: u64) -> u64 {
         let asked = self.flight.back().map(|f| f.at + f.len as u64);
         let fetched = self.ready.back().map(Chunk::end);
@@ -133,7 +107,6 @@ impl Ahead {
 }
 
 impl Stream {
-    /// `source.open`, starting the plugin if it isn't running.
     pub fn open(host: &Host, key: &str, options: Options) -> Result<Stream, String> {
         let conn = host.conn()?;
         let value = host
@@ -168,7 +141,6 @@ impl Stream {
         })
     }
 
-    /// False once the process it was opened on has exited.
     pub fn alive(&self) -> bool {
         self.conn.alive()
     }
@@ -181,8 +153,6 @@ impl Stream {
         }
     }
 
-    /// At most `len` bytes from `offset`, empty at the end. Blocks for as
-    /// long as the plugin takes, up to the read timeout.
     pub fn read_at(&self, offset: u64, len: usize) -> Result<Vec<u8>, String> {
         if !self.conn.alive() {
             return Err("the plugin exited".into());
@@ -197,7 +167,6 @@ impl Stream {
             return Ok(Vec::new());
         }
 
-        // Nothing reads behind itself here: the caller keeps its own window.
         ahead.ready.retain(|c| c.end() > offset);
 
         let mut first = true;
@@ -214,8 +183,6 @@ impl Stream {
             }
 
             match ahead.flight.iter().position(|f| f.covers(offset)) {
-                // Land everything up to it in order, so an unseekable stream's
-                // answers stay in sequence.
                 Some(at) => {
                     if first {
                         self.waited.fetch_add(1, Ordering::Relaxed);
@@ -227,7 +194,6 @@ impl Stream {
                     }
                 }
 
-                // Whatever is queued was for somewhere else.
                 None => {
                     if first {
                         self.cold.fetch_add(1, Ordering::Relaxed);
@@ -276,16 +242,12 @@ impl Stream {
         Ok(())
     }
 
-    /// Keeps `depth` chunks fetched or asked for beyond what was served. A
-    /// failed ask is left for the next read to find.
     fn top_up(&self, ahead: &mut Ahead, served_to: u64) {
         if ahead.end.is_some() || !self.conn.alive() {
             return;
         }
 
         while ahead.beyond(served_to) < self.options.depth {
-            // One at a time where the next offset isn't known until the last
-            // answer is in.
             if !self.seekable && !ahead.flight.is_empty() {
                 return;
             }
@@ -309,7 +271,6 @@ impl Drop for Stream {
             return;
         }
 
-        // Nobody waits on the answer; the reader throws it away.
         let _ = self.host.send_on(
             &self.conn,
             "source.close",

@@ -11,7 +11,6 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::{ActiveTheme, IconName, Selectable, Sizable, Size, StyledExt, h_flex};
 
-/// A TabBar element that contains multiple [`Tab`] items.
 #[derive(IntoElement)]
 pub struct TabBar {
     base: Stateful<Div>,
@@ -26,12 +25,10 @@ pub struct TabBar {
     size: Size,
     menu: bool,
     on_click: Option<Rc<dyn Fn(&usize, &mut Window, &mut App) + 'static>>,
-    /// Special for internal TabPanel to remove the top border.
     tab_item_top_offset: Pixels,
 }
 
 impl TabBar {
-    /// Create a new TabBar.
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
             base: div().id(id).px(px(-1.)),
@@ -50,87 +47,71 @@ impl TabBar {
         }
     }
 
-    /// Set the Tab variant, all children will inherit the variant.
     pub fn with_variant(mut self, variant: TabVariant) -> Self {
         self.variant = variant;
         self
     }
 
-    /// Set the Tab variant to Pill, all children will inherit the variant.
     pub fn pill(mut self) -> Self {
         self.variant = TabVariant::Pill;
         self
     }
 
-    /// Set the Tab variant to Outline, all children will inherit the variant.
     pub fn outline(mut self) -> Self {
         self.variant = TabVariant::Outline;
         self
     }
 
-    /// Set the Tab variant to Segmented, all children will inherit the variant.
     pub fn segmented(mut self) -> Self {
         self.variant = TabVariant::Segmented;
         self
     }
 
-    /// Set the Tab variant to Underline, all children will inherit the variant.
     pub fn underline(mut self) -> Self {
         self.variant = TabVariant::Underline;
         self
     }
 
-    /// Set whether to show the menu button when tabs overflow, default is false.
     pub fn menu(mut self, menu: bool) -> Self {
         self.menu = menu;
         self
     }
 
-    /// Track the scroll of the TabBar.
     pub fn track_scroll(mut self, scroll_handle: &ScrollHandle) -> Self {
         self.scroll_handle = Some(scroll_handle.clone());
         self
     }
 
-    /// Set the prefix element of the TabBar
     pub fn prefix(mut self, prefix: impl IntoElement) -> Self {
         self.prefix = Some(prefix.into_any_element());
         self
     }
 
-    /// Set the suffix element of the TabBar
     pub fn suffix(mut self, suffix: impl IntoElement) -> Self {
         self.suffix = Some(suffix.into_any_element());
         self
     }
 
-    /// Add children of the TabBar, all children will inherit the variant.
     pub fn children(mut self, children: impl IntoIterator<Item = impl Into<Tab>>) -> Self {
         self.children.extend(children.into_iter().map(Into::into));
         self
     }
 
-    /// Add child of the TabBar, tab will inherit the variant.
     pub fn child(mut self, child: impl Into<Tab>) -> Self {
         self.children.push(child.into());
         self
     }
 
-    /// Set the selected index of the TabBar.
     pub fn selected_index(mut self, index: usize) -> Self {
         self.selected_index = Some(index);
         self
     }
 
-    /// Set the last empty space element of the TabBar.
     pub fn last_empty_space(mut self, last_empty_space: impl IntoElement) -> Self {
         self.last_empty_space = last_empty_space.into_any_element();
         self
     }
 
-    /// Set the on_click callback of the TabBar, the first parameter is the index of the clicked tab.
-    ///
-    /// When this is set, the children's on_click will be ignored.
     pub fn on_click<F>(mut self, on_click: F) -> Self
     where
         F: Fn(&usize, &mut Window, &mut App) + 'static,
@@ -194,7 +175,7 @@ impl RenderOnce for TabBar {
                 (cx.theme().tab_bar_segmented, padding, px(2.))
             }
             TabVariant::Underline => {
-                // This gap is same as the tab inner_paddings
+                // Same as the tab inner paddings.
                 let gap = match self.size {
                     Size::XSmall => px(10.),
                     Size::Small => px(12.),

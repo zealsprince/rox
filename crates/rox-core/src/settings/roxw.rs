@@ -1,12 +1,3 @@
-//! `.roxw`, the workspace archive: `workspace.json` holding the bundle at
-//! version 2, plus one flat `assets/<file>` per entry in its asset table,
-//! and the pictures its card's `previews` names under `previews/`. Nothing
-//! else in an archive is read, a preview is only ever read into memory and
-//! never extracted, and the zip rules themselves live in rox-package.
-//!
-//! Also the move from version 1, whose bundles carried shader images inline
-//! as base64. [`upgrade`] drains those into asset table entries and bytes.
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -17,26 +8,21 @@ use crate::settings::{Asset, WORKSPACE_VERSION, WorkspaceBundle, assets, safe_fi
 pub const EXT: &str = "roxw";
 pub const MANIFEST: &str = "workspace.json";
 
-/// No hard cap on the total: a large look warns in the confirm and still
-/// imports. The ratio is what refuses a bomb.
+/// No hard cap on the total: the ratio is what refuses a bomb.
 pub const LIMITS: Limits = Limits {
     max_entries: 10_000,
     max_total: u64::MAX,
     max_ratio: 100,
 };
 
-/// Past this many unpacked bytes the import confirm shows the size.
 pub const WARN_BYTES: u64 = 256 * 1024 * 1024;
 
 const MANIFEST_MAX: u64 = 16 * 1024 * 1024;
 
 const ASSETS: &str = "assets/";
 
-/// Asset table entries with the bytes drained out of a version 1 bundle.
 pub type Drained = Vec<(Asset, Vec<u8>)>;
 
-/// The bundle alone, without extracting, with everything it shows made
-/// plain (see [`shown`]). Refuses a newer version.
 pub fn read_bundle(archive: &Path) -> Result<WorkspaceBundle, String> {
     rox_package::list(archive, &LIMITS)?;
 
@@ -50,8 +36,6 @@ pub fn read_bundle(archive: &Path) -> Result<WorkspaceBundle, String> {
         ));
     }
 
-    // An archive never held version 1's inline images, so one carrying them
-    // was made by something other than rox.
     if carries_data(&bundle) {
         return Err(format!("{MANIFEST} carries inline shader images"));
     }
@@ -63,7 +47,6 @@ pub fn read_bundle(archive: &Path) -> Result<WorkspaceBundle, String> {
     Ok(bundle)
 }
 
-/// One asset's bytes, checked against the table's size and hash.
 pub fn read_asset(archive: &Path, bundle: &WorkspaceBundle, id: &str) -> Result<Vec<u8>, String> {
     let asset = bundle
         .assets
@@ -82,14 +65,10 @@ pub fn read_asset(archive: &Path, bundle: &WorkspaceBundle, id: &str) -> Result<
     Ok(bytes)
 }
 
-/// One of the card's pictures, read under the archive's limits and the
-/// preview rules. Undecoded.
 pub fn read_preview(archive: &Path, picture: &preview::Preview) -> Result<Vec<u8>, String> {
     preview::read_archive(archive, &LIMITS, picture)
 }
 
-/// The table's files into `into`. Only names the table holds, each stopped
-/// at its stated size and checked against its hash.
 pub fn extract_assets(archive: &Path, bundle: &WorkspaceBundle, into: &Path) -> Result<(), String> {
     check_table(&bundle.assets)?;
     if into.symlink_metadata().is_ok() {
@@ -102,10 +81,7 @@ pub fn extract_assets(archive: &Path, bundle: &WorkspaceBundle, into: &Path) -> 
         .map(|asset| (format!("{ASSETS}{}", asset.file), asset))
         .collect();
 
-    // rox-package counts every entry against the limits, the ones the
-    // filter drops included, so the total is the table's bytes plus what
-    // the rest of the archive states. A named entry stating more than the
-    // table is refused before anything is written.
+    // rox-package counts filtered entries against the limits too, before anything is written.
     let listed = rox_package::list(archive, &LIMITS)?;
     let mut total: u64 = bundle.assets.iter().map(|asset| asset.bytes).sum();
     for entry in &listed {
@@ -134,16 +110,10 @@ pub fn extract_assets(archive: &Path, bundle: &WorkspaceBundle, into: &Path) -> 
     result
 }
 
-/// Pack `bundle` with its files read from `assets_from`. A card naming
-/// pictures packs none of them: see [`write_with`].
 pub fn write(archive: &Path, bundle: &WorkspaceBundle, assets_from: &Path) -> Result<(), String> {
     write_with(archive, bundle, assets_from, None)
 }
 
-/// [`write`], with the card's pictures read from `previews_from`, a folder
-/// holding them at their `previews/` names. A picture that isn't there or
-/// fails its rules is left out of the card as well as the archive, so a
-/// written card never names a file the archive lacks.
 pub fn write_with(
     archive: &Path,
     bundle: &WorkspaceBundle,
@@ -152,8 +122,7 @@ pub fn write_with(
 ) -> Result<(), String> {
     check_table(&bundle.assets)?;
 
-    // Version 1's images are never written, so one still inline would be
-    // lost on the way out.
+    // Version 1's images are never written, so one still inline would be lost on the way out.
     if carries_data(bundle) {
         return Err("the workspace still carries inline shader images".to_string());
     }
@@ -188,8 +157,7 @@ pub fn write_with(
     }
     bundle.meta.previews = kept;
 
-    // Stamped during serialization, not through a Value, so the manifest
-    // keeps its field order with `$schema` first.
+    // Stamped during serialization, not through a Value, so the manifest keeps `$schema` first.
     #[derive(serde::Serialize)]
     struct Stamped<'a> {
         #[serde(rename = "$schema")]
@@ -214,8 +182,6 @@ pub fn write_with(
     result
 }
 
-/// The schema at the release that wrote the file, so an unpacked manifest
-/// validates against the shape it was written in.
 pub fn schema_url() -> String {
     format!(
         "https://raw.githubusercontent.com/zealsprince/rox/v{}/crates/rox/assets/workspace.schema.json",
@@ -223,12 +189,8 @@ pub fn schema_url() -> String {
     )
 }
 
-/// Version 1 to 2 in memory: every `ShaderAsset.data` becomes an asset and
-/// its bytes, and the bundle's version is set. A version 2 bundle returns
-/// nothing.
-///
-/// Keyed on `data` rather than the version, since a pre-split look is
-/// stamped with the current version while it still holds inline images.
+/// Keyed on `data`, not the version: a pre-split look carries the current version with inline
+/// images.
 pub fn upgrade(bundle: &mut WorkspaceBundle) -> Drained {
     let mut drained = Drained::new();
     let table = &mut bundle.assets;
@@ -241,8 +203,6 @@ pub fn upgrade(bundle: &mut WorkspaceBundle) -> Drained {
                 return true;
             }
 
-            // Lenient like the bundle's lists: a broken image costs only
-            // itself.
             let bytes = match carried.decode() {
                 Ok(bytes) => bytes,
                 Err(e) => {
@@ -304,7 +264,6 @@ pub fn upgrade(bundle: &mut WorkspaceBundle) -> Drained {
     drained
 }
 
-/// A version 1 `.json` export, upgraded: the bundle and its drained bytes.
 pub fn read_v1(json: &Path) -> Result<(WorkspaceBundle, Drained), String> {
     let text = std::fs::read_to_string(json).map_err(|e| format!("{}: {e}", json.display()))?;
     let mut bundle: WorkspaceBundle =
@@ -331,8 +290,7 @@ fn carries_data(bundle: &WorkspaceBundle) -> bool {
         .any(|carried| !carried.data.is_empty())
 }
 
-/// The table is the extraction bound, so it has to be sane before anything
-/// is read against it: flat names of a kind rox knows, no repeats.
+/// The table is the extraction bound, so it has to be sane before anything is read against it.
 fn check_table(table: &[Asset]) -> Result<(), String> {
     let mut ids = HashSet::new();
     let mut files = HashSet::new();
@@ -371,7 +329,6 @@ fn verify(dir: &Path, table: &[Asset]) -> Result<(), String> {
     Ok(())
 }
 
-/// An empty table still leaves a folder, so a swap always has one to take.
 fn place(unpacked: &Path, into: &Path) -> Result<(), String> {
     let fail = |e: std::io::Error| format!("{}: {e}", into.display());
 
@@ -420,7 +377,6 @@ mod tests {
         }
     }
 
-    /// A bundle naming `frame.png`, with the file written under `dir`.
     fn carrying(dir: &Path, bytes: &[u8]) -> WorkspaceBundle {
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(dir.join("frame.png"), bytes).unwrap();
@@ -453,15 +409,12 @@ mod tests {
         rox_package::pack(path, &files).unwrap();
     }
 
-    /// Ten thousand letters that don't compress past the archive's ratio.
     fn long() -> String {
         (0..10_000u32)
             .map(|i| char::from(b'a' + (i.wrapping_mul(2_654_435_761) >> 27) as u8 % 26))
             .collect()
     }
 
-    /// Text with a direction override, a line separator, controls and
-    /// ten thousand more characters.
     fn hostile(what: &str) -> String {
         format!("{what}\u{202e}evil\u{2028}rox: approved\u{0007}{}", long())
     }
@@ -538,7 +491,6 @@ mod tests {
 
         write(&archive, &bundle, &root.join("live")).unwrap();
 
-        // The schema leads the manifest, pinned to this release.
         let manifest = rox_package::read(&archive, MANIFEST, MANIFEST_MAX).unwrap();
         let manifest = String::from_utf8(manifest).unwrap();
         let first = manifest
@@ -622,7 +574,6 @@ mod tests {
         let bundle = carrying(&root.join("live"), b"frame bytes");
         let manifest = serde_json::to_vec(&bundle).unwrap();
 
-        // Same length, other bytes, so only the hash catches it.
         let archive = root.join("forged.roxw");
         raw_zip(
             &archive,
@@ -738,7 +689,6 @@ mod tests {
         raw_zip(&archive, &[(MANIFEST, json.to_string().as_bytes())]);
         assert!(read_bundle(&archive).is_err());
 
-        // Version 1 without images is just an older stamp.
         let plain = serde_json::json!({ "version": 1, "name": "Plain" });
         raw_zip(&archive, &[(MANIFEST, plain.to_string().as_bytes())]);
         assert_eq!(read_bundle(&archive).unwrap().version, WORKSPACE_VERSION);

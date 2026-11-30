@@ -1,10 +1,5 @@
-//! PLS read and write for playlist interop (ADR 16). Import only reads the
-//! `File` keys; the rest is display metadata the catalog already holds.
-
 use crate::playlists::ExportTrack;
 
-/// A PLS document with the same `Title` and `-1` duration rules as
-/// [`crate::m3u`].
 pub fn to_pls(rows: &[ExportTrack]) -> String {
     let mut out = String::from("[playlist]\n");
     for (i, row) in rows.iter().enumerate() {
@@ -28,10 +23,7 @@ pub fn to_pls(rows: &[ExportTrack]) -> String {
     out
 }
 
-/// The path entries ordered by entry number rather than line, since that's
-/// what the format says to trust. Keys match case-insensitively.
 pub fn parse(text: &str) -> Vec<String> {
-    // A leading BOM would cling to the first key.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut entries: Vec<(u32, String)> = Vec::new();
     for line in text.lines() {

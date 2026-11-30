@@ -1,8 +1,3 @@
-//! The about window: the build's identity, a link back to the project, and
-//! the update check with the updater behind it. Where the install can replace
-//! itself the check offers a download and a restart; everywhere else it's a
-//! link to the release page.
-
 use gpui::{
     App, Bounds, Context, Div, Global, MouseButton, Pixels, ScrollHandle, SharedString, Size,
     Subscription, Window, WindowHandle, div, prelude::*, px, size, svg,
@@ -26,14 +21,11 @@ const SITE: &str = "https://zealsprince.com";
 const PROFILE: &str = "https://github.com/zealsprince";
 const LICENSE_URL: &str = "https://www.gnu.org/licenses/";
 
-/// Tuned on the stock 16px rem.
 const WINDOW_WIDTH: f32 = 960.;
 const WINDOW_HEIGHT: f32 = 240.;
-/// A major's note is one more row, and two in the locales that wrap it.
-/// Without the room it pushes the update buttons under the fold.
+
 const MAJOR_NOTE_ROOM: f32 = 58.;
 
-/// Sized against the app font: a larger font would push the copy offscreen.
 fn window_size(major: bool) -> Size<Pixels> {
     let scale = palette::font_scale();
     let height = WINDOW_HEIGHT + if major { MAJOR_NOTE_ROOM } else { 0. };
@@ -102,16 +94,14 @@ struct AboutWindow {
     state: AppState,
     backdrop: WindowBackdrop,
     update_check: UpdateCheck,
-    /// A fallback for fonts large enough to outgrow the sized window.
     scroll: ScrollHandle,
-    /// This window pumps its own frames, so the backdrop needs its own wake.
     _backdrop_changed: Subscription,
 }
 
 impl AboutWindow {
     fn new(state: AppState, cx: &mut Context<Self>) -> Self {
         let _backdrop_changed = cx.observe(&state.now_art, |_, _, cx| cx.notify());
-        // A launch-check auto-download may already be running.
+
         if matches!(updater::status(), updater::Status::Downloading(_)) {
             Self::poll_update(cx);
         }
@@ -124,7 +114,6 @@ impl AboutWindow {
         }
     }
 
-    /// Also refreshes the cache so a launch treats this check as recent.
     fn check_for_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.update_check, UpdateCheck::Checking) {
             return;
@@ -140,7 +129,7 @@ impl AboutWindow {
                     Ok(release) => {
                         let entry = updates::cache(&release);
                         Settings::update(move |s| s.session.update_cache = Some(entry));
-                        // The menubar chip reads a static off this cache, so recompute and repaint.
+
                         updates::refresh_available(&Settings::load());
                         cx.refresh_windows();
                         if release.is_new() {
@@ -155,7 +144,6 @@ impl AboutWindow {
                     }
                 };
 
-                // The window was sized before this check found a major.
                 if this.update_check.is_major() {
                     window.resize(window_size(true));
                 }
@@ -218,8 +206,6 @@ impl AboutWindow {
         )
     }
 
-    /// The progress lives in atomics, so the window only needs frames until the
-    /// updater settles.
     fn poll_update(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -255,7 +241,6 @@ fn link(text: impl Into<SharedString>, url: &'static str) -> Div {
         .child(text.into())
 }
 
-/// The period sits in a gapless row with the link, so no space opens before it.
 fn link_end(text: impl Into<SharedString>, url: &'static str) -> Div {
     div().flex().flex_row().child(link(text, url)).child(".")
 }
@@ -276,8 +261,6 @@ impl Render for AboutWindow {
         palette::note_focus(player, window.is_window_active(), cx);
 
         panel::window_body(player, || {
-            // The updater's state outranks the check's: once a download runs or lands,
-            // that's what the row says.
             let (note, buttons): (Option<SharedString>, Vec<SmallButton>) = match updater::status()
             {
                 updater::Status::Applied { version } => (
@@ -405,7 +388,6 @@ impl Render for AboutWindow {
                 .child(
                     svg()
                         .path(icons::LOGO)
-                        // Fixed px, so scale it with the font to keep pace with the copy.
                         .size(px(192. * palette::font_scale()))
                         .flex_none()
                         .text_color(palette::text_bright()),

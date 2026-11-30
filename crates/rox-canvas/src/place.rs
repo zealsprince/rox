@@ -1,15 +1,4 @@
-//! An item's position and the limits on its size: the parts of a [`Place`]
-//! that resolve against the parent's box.
-//!
-//! Each of x and y is units from the anchor's point, or a fraction of the
-//! parent's box along that axis, which reads in JSON as a size does:
-//! `{"stage": 0.25}`, or both at once: `{"stage": -0.44, "units": -17}`. A
-//! position in units saves as a bare number, as every position did before
-//! fractions, so an old canvas reads and writes the same bytes. z is units
-//! only: the parent's box has no depth to take a fraction of.
-//!
-//! A mixed length is its own form, kept even while its units are zero, so a
-//! drag through zero never turns it into a bare fraction.
+//! A position in units saves as a bare number, so an old canvas round-trips to the same bytes.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -17,9 +6,7 @@ use crate::state::{Anchor, Length, Place};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Position {
-    /// x then y.
     pub xy: [Length; 2],
-    /// Units toward the viewer.
     pub z: f32,
 }
 
@@ -37,7 +24,6 @@ impl Position {
         }
     }
 
-    /// Units from the anchor's point against a parent box of `parent`.
     pub fn resolve(&self, parent: [f32; 2]) -> [f32; 3] {
         [
             self.xy[0].resolve(parent[0]),
@@ -46,7 +32,6 @@ impl Position {
         ]
     }
 
-    /// Moved by `by` units on x and y, each axis kept in its own unit.
     pub fn shifted(self, by: [f32; 2], parent: [f32; 2]) -> Position {
         Position {
             xy: [
@@ -58,7 +43,6 @@ impl Position {
     }
 }
 
-/// Which of the three forms a [`Length`] takes, for the inspector's choice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LengthKind {
     Units,
@@ -67,10 +51,6 @@ pub enum LengthKind {
 }
 
 impl Length {
-    /// `units` long against `parent_axis`, in this length's own unit. A
-    /// fraction of a parent with no length has nothing to divide by and stays
-    /// as it was. A mixed length keeps its fraction and its units take the
-    /// difference, so it goes on following the parent the same way.
     pub fn with_units(self, units: f32, parent_axis: f32) -> Length {
         match self {
             Length::Units(_) => Length::Units(units),
@@ -83,12 +63,10 @@ impl Length {
         }
     }
 
-    /// Longer by `by` units, in its own unit.
     pub fn shifted(self, by: f32, parent_axis: f32) -> Length {
         self.with_units(self.resolve(parent_axis) + by, parent_axis)
     }
 
-    /// Zero in its own form: units or a fraction of none.
     pub fn zeroed(self) -> Length {
         match self {
             Length::Units(_) => Length::Units(0.),
@@ -100,7 +78,6 @@ impl Length {
         }
     }
 
-    /// Whether it grows with the parent: a fraction, alone or with units.
     pub fn is_fraction(self) -> bool {
         matches!(self, Length::Stage(_) | Length::Mixed { .. })
     }
@@ -113,10 +90,6 @@ impl Length {
         }
     }
 
-    /// The same length against `parent_axis` in another form. A fraction or
-    /// units gaining the other term starts it at zero, so nothing moves and
-    /// what it had stays as typed. A parent with no length has no fraction
-    /// to give, so a switch to a bare fraction there leaves it as it was.
     pub fn with_kind(self, kind: LengthKind, parent_axis: f32) -> Length {
         let resolved = self.resolve(parent_axis);
 
@@ -198,9 +171,6 @@ impl<'de> serde::de::Visitor<'de> for LengthVisitor {
 }
 
 impl Place {
-    /// The size against a parent box of `parent`, each side held to its
-    /// limits. A minimum over its maximum wins, the way CSS settles it. With
-    /// an aspect the box is then the largest of that shape inside it.
     pub fn size_in(&self, parent: [f32; 2]) -> [f32; 2] {
         let space = self.space_in(parent);
         match self.aspect() {
@@ -209,19 +179,15 @@ impl Place {
         }
     }
 
-    /// The box the sizes and limits give, before any aspect: the space a
-    /// locked shape fits inside.
     pub fn space_in(&self, parent: [f32; 2]) -> [f32; 2] {
         [0, 1].map(|axis| self.limited(axis, self.size[axis].resolve(parent[axis])))
     }
 
-    /// The locked width over height, if there's one that can be drawn. A
-    /// hand-edited zero, a negative or a NaN reads as no lock.
     pub fn aspect(&self) -> Option<f32> {
         self.aspect.filter(|a| a.is_finite() && *a > 0.)
     }
 
-    /// `units` held to side `axis`'s limits.
+    /// Max then min, so a minimum over its maximum wins as in CSS. `clamp` would panic there.
     pub fn limited(&self, axis: usize, units: f32) -> f32 {
         let mut units = units;
         if let Some(max) = self.max_size[axis] {
@@ -233,16 +199,11 @@ impl Place {
         units
     }
 
-    /// Units from the anchor's point against a parent box of `parent`.
     pub fn offset_in(&self, parent: [f32; 2]) -> [f32; 3] {
         self.position.resolve(parent)
     }
 }
 
-/// The largest box `aspect` wide over high that fits inside `space`. Since
-/// the anchor places a box by its own matching point, the fitted box sits at
-/// the anchor's spot inside the space: a corner anchor keeps that corner, a
-/// centred one centres it. A space with no area stays as it is.
 pub fn fitted(space: [f32; 2], aspect: f32) -> [f32; 2] {
     let [width, height] = space;
     if !(width > 0. && height > 0.) {
@@ -256,12 +217,10 @@ pub fn fitted(space: [f32; 2], aspect: f32) -> [f32; 2] {
     }
 }
 
-/// No limit on either side, which is what a size saved before limits holds.
 pub(crate) fn no_limits(limits: &[Option<f32>; 2]) -> bool {
     limits.iter().all(Option::is_none)
 }
 
-/// No growth, which is what a place saved before stacks could grow holds.
 pub(crate) fn no_growth(grow: &f32) -> bool {
     *grow == 0.
 }
@@ -270,9 +229,6 @@ pub(crate) fn no_margin(margin: &[f32; 2]) -> bool {
     *margin == [0.; 2]
 }
 
-/// A case's own place for its item: each field it sets stands in for the
-/// item's, and each it leaves out keeps the item's. An `aspect` of 0 unlocks
-/// a locked item in that case, since a lock that can't be drawn reads as none.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlaceOverride {
@@ -295,7 +251,6 @@ pub struct PlaceOverride {
 }
 
 impl PlaceOverride {
-    /// `place` with every field this sets taken from it.
     pub fn over(&self, place: Place) -> Place {
         Place {
             anchor: self.anchor.unwrap_or(place.anchor),
@@ -306,14 +261,10 @@ impl PlaceOverride {
             aspect: self.aspect.or(place.aspect),
             rotation: self.rotation.unwrap_or(place.rotation),
             scale: self.scale.unwrap_or(place.scale),
-            // How an item sits in a stack is the item's own in every case.
             ..place
         }
     }
 
-    /// Takes every field an edit changed from `was` to `now`, keeping what
-    /// it already set, so an edit in a case lands in that case and only
-    /// there.
     pub fn take(&mut self, was: &Place, now: &Place) {
         if now.anchor != was.anchor {
             self.anchor = Some(now.anchor);
@@ -331,7 +282,7 @@ impl PlaceOverride {
             self.max_size = Some(now.max_size);
         }
         if now.aspect != was.aspect {
-            // A lock taken off saves as 0, which reads as none.
+            // None would mean the item's own lock, so an unlock saves as 0.
             self.aspect = Some(now.aspect.unwrap_or(0.));
         }
         if now.rotation != was.rotation {
@@ -343,7 +294,6 @@ impl PlaceOverride {
     }
 }
 
-/// One of x and y as JSON: a bare number of units, or a tagged length.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Axis {
@@ -446,7 +396,6 @@ mod tests {
         assert_eq!(moved.xy, [Length::Stage(0.6), Length::Units(15.)]);
         assert_eq!(moved.z, 3.);
 
-        // No box to measure a fraction against leaves it where it was.
         assert_eq!(
             Length::Stage(0.3).shifted(40., 0.),
             Length::Stage(0.3),
@@ -495,17 +444,14 @@ mod tests {
             ..Place::default()
         };
 
-        // Wide, square and tall windows: always square, as big as fits.
         assert_eq!(place.size_in([1600., 900.]), [450., 450.]);
         assert_eq!(place.size_in([1000., 1000.]), [500., 500.]);
         assert_eq!(place.size_in([600., 1200.]), [300., 300.]);
         assert_eq!(place.space_in([600., 1200.]), [300., 600.]);
 
-        // Wider than high.
         assert_eq!(fitted([400., 400.], 2.), [400., 200.]);
         assert_eq!(fitted([1000., 100.], 2.), [200., 100.]);
 
-        // No area to fit inside stays as it is.
         assert_eq!(fitted([0., 300.], 1.), [0., 300.]);
     }
 
@@ -519,11 +465,8 @@ mod tests {
             ..Place::default()
         };
 
-        // The height's maximum holds the space to 460 high.
         assert_eq!(place.size_in([2000., 1000.]), [460., 460.]);
 
-        // A minimum widens the space, and the square fits the narrower side,
-        // so the minimum bounds the space, not the drawn side.
         assert_eq!(place.space_in([400., 200.]), [300., 180.]);
         assert_eq!(place.size_in([400., 200.]), [180., 180.]);
     }
@@ -581,7 +524,6 @@ mod tests {
         );
         assert_eq!(serde_json::to_string(&item).unwrap(), saved);
 
-        // Units first or bare integers read the same, and zero units stay.
         let back: Length = serde_json::from_str(r#"{"units":0,"stage":1}"#).unwrap();
         assert_eq!(
             back,
@@ -619,12 +561,10 @@ mod tests {
             units: 48.,
         };
 
-        // The margin past the parent holds at any size.
         for parent in [1100., 1920., 900.] {
             assert_eq!(frame.resolve(parent) - parent, 48.);
         }
 
-        // A move lands on the units, so it goes on following the same way.
         let moved = frame.shifted(-8., 1000.);
         assert_eq!(
             moved,
@@ -642,7 +582,6 @@ mod tests {
             "zero units keep the form"
         );
 
-        // A parent with no length: only the units can move.
         assert_eq!(
             frame.with_units(30., 0.),
             Length::Mixed {
@@ -676,7 +615,6 @@ mod tests {
             }
         }
 
-        // Gaining a term starts it at zero and keeps what was typed.
         assert_eq!(
             Length::Units(48.).with_kind(LengthKind::Mixed, parent),
             Length::Mixed {
@@ -692,7 +630,6 @@ mod tests {
             }
         );
 
-        // No length to divide by: a bare fraction can't be made.
         assert_eq!(
             Length::Units(5.).with_kind(LengthKind::Stage, 0.),
             Length::Units(5.)

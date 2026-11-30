@@ -1,36 +1,22 @@
-//! Session cue points: throwaway marks dropped on a strip, gone when rox
-//! closes. Never write them to SQLite: persisted cues would just be
-//! bookmarks with a worse editor. Keyed by [`TrackKey`], so two cue subsongs
-//! of one image keep their own sets.
-
 use std::collections::HashMap;
 
 use gpui::{Context, EventEmitter};
 use rox_library::cue::TrackKey;
 
-/// Carries the track so a strip drawing one song can ignore the rest.
 pub struct CuesChanged {
     pub key: TrackKey,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cue {
-    /// Unique for the run, so a mark isn't named by a position another drop
-    /// could match.
     pub id: u64,
     pub position_ms: u32,
 }
 
-/// A drop this close to an existing mark is that mark, so a double-click
-/// doesn't stack two where only the front one is clickable.
 const DUPLICATE_MS: u32 = 250;
 
-/// A step skips marks this close to the playhead in either direction. A seek
-/// onto a mark lands a few ms short, and without the grace Next would find
-/// the same mark again on every press.
 const STEP_GRACE_MS: u32 = 1_000;
 
-/// Sets stay sorted by position.
 #[derive(Default)]
 pub struct Cues {
     marks: HashMap<TrackKey, Vec<Cue>>,
@@ -40,7 +26,6 @@ pub struct Cues {
 impl EventEmitter<CuesChanged> for Cues {}
 
 impl Cues {
-    /// Returns the id of the new mark, or of the existing one a near miss hit.
     pub fn add(&mut self, key: &TrackKey, position_ms: u32, cx: &mut Context<Self>) -> u64 {
         let set = self.marks.entry(key.clone()).or_default();
 
@@ -64,7 +49,6 @@ impl Cues {
         cue.id
     }
 
-    /// An id that isn't there is a no-op: a menu can outlive its mark.
     pub fn remove(&mut self, key: &TrackKey, id: u64, cx: &mut Context<Self>) {
         let Some(set) = self.marks.get_mut(key) else {
             return;
@@ -75,7 +59,6 @@ impl Cues {
             return;
         }
 
-        // Drop empty sets, or the map grows with every track ever marked.
         if set.is_empty() {
             self.marks.remove(key);
         }
@@ -160,7 +143,7 @@ mod tests {
             let next = |at| cues.next_after(&track, at).map(|c| c.position_ms);
             assert_eq!(next(0), Some(10_000));
             assert_eq!(next(40_000), Some(70_000));
-            // A seek onto the 40s mark lands a hair short of it.
+
             assert_eq!(next(39_917), Some(70_000));
             assert_eq!(next(70_000), None);
 

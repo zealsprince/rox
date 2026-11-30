@@ -1,16 +1,5 @@
-//! Windowed-sinc resampler from the track rate to the device rate, interleaved
-//! stereo, over rubato. Runs on the decode thread (ADR 19), never the callback.
-//!
-//! Three properties the engine relies on:
-//! - Same-rate is a bit-exact passthrough, which keeps ADR 19's bypass rule.
-//! - The frame count is exact: N input frames give `round(N * dst / src)` out
-//!   once flushed, in integer arithmetic. A resampler that ran short would
-//!   shift every gapless seam by a filter length.
-//! - Flush is idempotent and resets.
-//!
-//! The exact count takes two corrections: the first `output_delay()` frames
-//! (group delay) are dropped, and flush pushes silence until the tail is out,
-//! then truncates the surplus.
+//! Same-rate is a bit-exact passthrough, and N frames give exactly `round(N * dst / src)` once
+//! flushed, or every gapless seam shifts by a filter length.
 
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{
@@ -18,13 +7,10 @@ use rubato::{
     SincInterpolationType, WindowFunction,
 };
 
-/// Input frames per rubato call. Fixed input, variable output.
 const CHUNK: usize = 1024;
 
-/// 128 taps at Blackman-Harris is past transparent for 44.1-to-48.
 const SINC_LEN: usize = 128;
 
-/// Cap on silence chunks in a flush, so a stalled rubato can't spin the decode thread.
 const FLUSH_CHUNK_LIMIT: usize = 64;
 
 pub struct Resampler {
@@ -34,19 +20,16 @@ pub struct Resampler {
 }
 
 enum Inner {
-    /// Rates match, or the filter couldn't be built.
     Passthrough,
     Sinc(Box<Sinc>),
 }
 
 struct Sinc {
     rs: Async<f32>,
-    /// Input held back short of a chunk. Never over `CHUNK` frames, so it never reallocates.
     chunk: Vec<f32>,
     scratch: Vec<f32>,
     consumed: u64,
     emitted: u64,
-    /// Group delay still to drop off the front.
     skip: usize,
 }
 
@@ -67,13 +50,12 @@ impl Resampler {
     fn build(src_rate: u32, dst_rate: u32) -> Inner {
         let params = SincInterpolationParameters {
             sinc_len: SINC_LEN,
-            // Rubato picks the highest cutoff that keeps aliasing under the sidelobes.
             f_cutoff: None,
             oversampling_factor: 256,
             interpolation: SincInterpolationType::Cubic,
             window: WindowFunction::BlackmanHarris2,
         };
-        // Relative ratio fixed at 1.0: a rate change builds a new resampler.
+
         let rs = match Async::<f32>::new_sinc(
             f64::from(dst_rate) / f64::from(src_rate),
             1.0,
@@ -84,7 +66,6 @@ impl Resampler {
         ) {
             Ok(rs) => rs,
             Err(e) => {
-                // Only on a nonsense rate. Wrong-speed audio beats panicking on the decode thread.
                 log::error!("resampler {src_rate} -> {dst_rate} could not be built: {e}");
                 return Inner::Passthrough;
             }
@@ -117,7 +98,6 @@ impl Resampler {
         }
         s.consumed += n_in as u64;
 
-        // Whole chunks straight off the caller's slice; only ragged ends touch `chunk`.
         let mut pos = 0;
         loop {
             let held = s.chunk.len() / 2;
@@ -141,8 +121,6 @@ impl Resampler {
         s.chunk.extend_from_slice(&input[pos * 2..]);
     }
 
-    /// End of stream: push the tail out, land on the exact frame count, and
-    /// reset. Idempotent. Without it every gapless boundary drifts by a filter length.
     pub fn flush(&mut self, out: &mut Vec<f32>) {
         let Inner::Sinc(s) = &mut self.inner else {
             return;
@@ -152,7 +130,6 @@ impl Resampler {
             return;
         }
 
-        // Round half up in integers: 44100 frames at 44.1k into 48k is 48000.
         let src = u128::from(self.src_rate);
         let target = ((u128::from(s.consumed) * u128::from(self.dst_rate) + src / 2) / src) as u64;
         let start = out.len();
@@ -161,7 +138,6 @@ impl Resampler {
         s.feed(&tail, Some(tail.len() / 2), out);
         s.chunk = tail;
 
-        // `chunk` already has CHUNK frames of capacity, so zeroing it doesn't allocate.
         s.chunk.clear();
         s.chunk.resize(CHUNK * 2, 0.0);
         let zeros = std::mem::take(&mut s.chunk);
@@ -179,7 +155,6 @@ impl Resampler {
         s.chunk = zeros;
         s.chunk.clear();
 
-        // Trim the overshoot, never past what this flush appended.
         if s.emitted > target {
             let surplus = (((s.emitted - target) as usize) * 2).min(out.len() - start);
             out.truncate(out.len() - surplus);
@@ -188,7 +163,6 @@ impl Resampler {
         s.reset_state();
     }
 
-    /// Re-arm for a seek at the same rates: clears history, keeps the sinc table.
     pub fn reset(&mut self) {
         if let Inner::Sinc(s) = &mut self.inner {
             s.reset_state();
@@ -197,7 +171,6 @@ impl Resampler {
 }
 
 impl Sinc {
-    /// `partial` is the count of real frames in a short chunk; rubato pads the rest.
     fn feed(&mut self, input: &[f32], partial: Option<usize>, out: &mut Vec<f32>) {
         let Sinc {
             rs,
@@ -236,7 +209,6 @@ impl Sinc {
             }
         };
 
-        // Drop the group delay so output lines up with input.
         let dropped = (*skip).min(written);
         *skip -= dropped;
         out.extend_from_slice(&scratch[dropped * 2..written * 2]);
@@ -266,7 +238,6 @@ mod tests {
         v
     }
 
-    /// Fixed seed, so a failing chunking is reproducible.
     struct Lcg(u64);
 
     impl Lcg {
@@ -297,8 +268,6 @@ mod tests {
         assert!(out.is_empty());
     }
 
-    /// Before flush the 2x upsample is short by the filter tail; flush makes up
-    /// the exact count.
     #[test]
     fn flush_emits_final_frame_on_upsample() {
         let mut r = Resampler::new(24000, 48000);
@@ -315,7 +284,6 @@ mod tests {
         assert_eq!(out.len() / 2, 4, "flush must land on the exact frame count");
     }
 
-    /// round(N * ratio) is what the gapless boundary is measured against.
     #[test]
     fn upsample_frame_count_is_exact() {
         let mut r = Resampler::new(24000, 48000);
@@ -342,7 +310,6 @@ mod tests {
         assert_eq!(out.len(), after_first, "second flush emits nothing");
     }
 
-    /// Exact at 44.1-to-48 over a real-length run, however the input is chopped.
     #[test]
     fn ratio_is_exact_over_a_long_run() {
         let input = sine(44100, 1000.0, 44100.0);
@@ -385,7 +352,6 @@ mod tests {
         );
     }
 
-    /// Chunking changes nothing, bit for bit: rubato sees the same full chunks either way.
     #[test]
     fn chunking_does_not_change_the_output() {
         let input = sine(3000, 440.0, 44100.0);

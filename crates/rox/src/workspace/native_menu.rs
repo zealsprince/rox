@@ -1,19 +1,10 @@
-//! The macOS system menu bar, built from the same [`MENUS`] table the
-//! in-window bar renders. gpui only has `set_menus` on macOS, so this is a
-//! no-op elsewhere.
-//!
-//! The native bar is a snapshot AppKit never re-reads, so labels and saved
-//! lists are baked in at [`rebuild`] time, and everything that changes one
-//! calls [`rebuild`] again.
+//! AppKit never re-reads the native bar, so anything that changes a label calls [`rebuild`] again.
 
 use super::*;
 
-/// Pushed in by the player through [`sync_playback`]: most rebuilds run
-/// inside a workspace update, where reading the player's workspace panics.
 #[cfg(target_os = "macos")]
 static MENU_PLAYING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Rebuilds only on a flip; the player notifies on every state change.
 #[cfg(target_os = "macos")]
 pub(crate) fn sync_playback(playing: bool, cx: &mut App) {
     if MENU_PLAYING.swap(playing, std::sync::atomic::Ordering::Relaxed) != playing {
@@ -24,7 +15,6 @@ pub(crate) fn sync_playback(playing: bool, cx: &mut App) {
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn sync_playback(_playing: bool, _cx: &mut App) {}
 
-/// Reads no entities, so it's safe inside any update.
 #[cfg(target_os = "macos")]
 pub(crate) fn rebuild(cx: &mut App) {
     let playing = MENU_PLAYING.load(std::sync::atomic::Ordering::Relaxed);
@@ -46,10 +36,6 @@ pub(crate) fn rebuild(cx: &mut App) {
     cx.set_menus(menus);
 }
 
-/// The Panels menu out of design mode. It stays on the system bar, which
-/// can't come and go by state, and AppKit can't grey a [`MenuCommand`] row,
-/// so the rows that add panels are left out and the switch that brings them
-/// back takes their place.
 #[cfg(target_os = "macos")]
 fn gated_items(menu: &'static Menu, playing: bool) -> Vec<gpui::MenuItem> {
     let switch = MenuItem {
@@ -133,8 +119,6 @@ fn entry_items(entry: &'static MenuEntry, playing: bool) -> Vec<gpui::MenuItem> 
     }
 }
 
-/// The rows with a keybinding emit their own action so AppKit draws the
-/// shortcut; the rest go through the [`MenuCommand`] bridge.
 #[cfg(target_os = "macos")]
 fn action_item(item: MenuItem, playing: bool) -> Option<gpui::MenuItem> {
     let label = native_label(item, playing);
@@ -153,8 +137,6 @@ fn action_item(item: MenuItem, playing: bool) -> Option<gpui::MenuItem> {
     Some(native)
 }
 
-/// Native items have no checkmark, so toggle rows name what picking them
-/// does.
 #[cfg(target_os = "macos")]
 fn native_label(item: MenuItem, playing: bool) -> String {
     match item.action {
@@ -187,7 +169,6 @@ fn native_label(item: MenuItem, playing: bool) -> String {
             settings::quit_to_tray(),
             rox_i18n::t!("menu-remain-in-tray"),
         ),
-        // `item.label` is an i18n key, not display text.
         _ => rox_i18n::t_static(item.label).into(),
     }
 }
@@ -291,8 +272,6 @@ fn workspace_items(target: WorkspaceTarget, with_new: bool) -> Vec<gpui::MenuIte
     items
 }
 
-/// A row per running plugin, or a submenu for one that declares panels,
-/// keyed `<plugin>/<entry>` for [`run_menu_command`].
 #[cfg(target_os = "macos")]
 fn plugin_items(target: PanelTarget) -> Vec<gpui::MenuItem> {
     let kind = match target {
@@ -389,8 +368,6 @@ fn panel_window_items() -> Vec<gpui::MenuItem> {
     items
 }
 
-/// Picking it does nothing. It can't be greyed: enablement goes by action
-/// type, and [`MenuCommand`] has a handler.
 #[cfg(target_os = "macos")]
 fn placeholder(label: impl Into<SharedString>) -> gpui::MenuItem {
     gpui::MenuItem::action(
@@ -413,8 +390,6 @@ mod tests {
         cx.default_global::<MenuStates>().0 > before
     }
 
-    /// Each set writes back what the static already holds, so the flags other
-    /// tests read don't move.
     #[gpui::test]
     fn every_toggle_the_bar_shows_moves_the_menu_states(cx: &mut TestAppContext) {
         cx.update(|cx| {

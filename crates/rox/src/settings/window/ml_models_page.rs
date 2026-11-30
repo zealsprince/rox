@@ -1,9 +1,5 @@
-//! The ML Models settings page: the models a job can run, recommended ones rox
-//! fetches or a file the user supplies, and which one the acoustic pass uses.
-
 use super::*;
 
-/// Every model category has these two halves.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum ModelKind {
     Recommended,
@@ -24,12 +20,6 @@ fn model_kinds() -> Vec<(SharedString, ModelKind)> {
 }
 
 impl SettingsWindow {
-    /// Its own page rather than part of Library because a model has a
-    /// lifecycle: downloaded, sized, replaceable by a user file. The Library
-    /// page picks the extractor off this shelf.
-    ///
-    /// One section per job; the Recommended/Custom split is a control on the
-    /// section so a custom file stays tied to its job.
     pub(super) fn ml_models_page(&self, q: &Query, cx: &mut Context<Self>) -> PageBody {
         PageBody::new().section(self.acoustic_models_section(q, cx))
     }
@@ -46,8 +36,7 @@ impl SettingsWindow {
             cx,
         )
         .into_any_element();
-        // Download progress and pass failures show under either half; a refused
-        // file only under Custom.
+
         let note = match kind {
             ModelKind::Custom => self
                 .acoustic_local_error
@@ -55,7 +44,7 @@ impl SettingsWindow {
                 .or_else(|| self.model_note(cx)),
             ModelKind::Recommended => self.model_note(cx),
         };
-        // A search shows both halves, so no row hides behind the picker.
+
         let searching = q.active();
         Section::new(
             q,
@@ -79,18 +68,13 @@ impl SettingsWindow {
         )
     }
 
-    /// The licence is on the row because the user is the one accepting it:
-    /// nothing here is bundled.
     fn recommended_model_rows<'a>(&self, mut rows: Rows<'a>, cx: &mut Context<Self>) -> Rows<'a> {
-        // Only models with weights. The built-in extractor lives on the Library
-        // page's switch.
         for model in rox_acoustic::models::CATALOG
             .iter()
             .filter(|model| model.weights.is_some())
         {
             let size = self.model_size(model.id);
-            // The catalog crate stays English; the summary maps to a message
-            // key here, falling back to its own prose.
+
             let summary = rox_i18n::try_translate(&format!("model-summary-{}", model.id))
                 .map(|s| s.to_string())
                 .unwrap_or_else(|| model.summary.to_string());
@@ -122,7 +106,6 @@ impl SettingsWindow {
         rows
     }
 
-    /// No download, size or licence to state: the file is the user's own.
     fn custom_model_row<'a>(&self, rows: Rows<'a>, cx: &mut Context<Self>) -> Rows<'a> {
         let busy = self.model_job.is_some() || self.acoustic_job.is_some();
         let checking = self.acoustic_local_checking;
@@ -178,8 +161,6 @@ impl SettingsWindow {
         )
     }
 
-    /// Whether the library runs this model now. Being the page's pick isn't
-    /// shown: with Library on Built-in nothing here runs.
     fn model_running(&self, id: &str) -> bool {
         self.acoustic_source.id() == id
     }
@@ -209,8 +190,6 @@ impl SettingsWindow {
         .detach();
     }
 
-    /// Hashed and loaded off the UI thread. Loading is the validation: candle
-    /// fails with the missing tensor's name when the file isn't this network.
     fn check_local_model(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.acoustic_local_checking = true;
         self.acoustic_local_error = None;
@@ -221,9 +200,7 @@ impl SettingsWindow {
                 .spawn({
                     let path = path.clone();
                     async move {
-                        // Stamped before the read, so a file rewritten mid-hash
-                        // reads as changed rather than vouching for bytes nobody
-                        // hashed.
+                        // Stamped before the read, so a file rewritten mid-hash reads as changed.
                         let stamp = settings::file_stamp(&path).unwrap_or_default();
                         let digest = rox_acoustic::models::hash_file(&path)?;
                         rox_acoustic::panns::Cnn10::load_from(&path)?;
@@ -252,11 +229,10 @@ impl SettingsWindow {
         .detach();
     }
 
-    /// Browsing to a file makes it the page's offer.
     fn adopt_local_model(&mut self, local: settings::LocalModel, cx: &mut Context<Self>) {
         self.acoustic_local = Some(local.clone());
         let stored = local.clone();
-        // Before the pick below, which reads this back out of the file.
+
         Settings::update(move |s| s.acoustic_local_model = Some(stored.clone()));
         self.set_acoustic_model(
             rox_acoustic::Source::Local(Arc::new(rox_acoustic::Local {
@@ -267,8 +243,6 @@ impl SettingsWindow {
         );
     }
 
-    /// A file whose bytes changed goes back through the check: the id is the
-    /// hash, so a retrained checkpoint is a different model.
     fn use_local_model(&mut self, cx: &mut Context<Self>) {
         let Some(local) = self.acoustic_local.clone() else {
             return;
@@ -286,14 +260,11 @@ impl SettingsWindow {
         );
     }
 
-    /// What it described stays in the database, so the same file picks up its
-    /// old work.
     fn clear_local_model(&mut self, cx: &mut Context<Self>) {
         let was = self.acoustic_local.take();
         self.acoustic_local_error = None;
         Settings::update(|s| s.acoustic_local_model = None);
-        // A library running the file moves back to the built-in extractor
-        // rather than failing at the next pass.
+
         if was.is_some_and(|local| self.acoustic_source.id() == local.id) {
             self.use_extractor(rox_acoustic::MODEL, cx);
         }
@@ -308,9 +279,6 @@ impl SettingsWindow {
             .collect()
     }
 
-    /// From render, on the ML Models page only: re-measure when whether a
-    /// model is installed no longer agrees with the size measured for it.
-    /// That's a stat per model with weights, the same the rows already pay.
     pub(super) fn sync_model_sizes(&mut self) {
         if self.page != Page::MlModels {
             return;
@@ -334,14 +302,11 @@ impl SettingsWindow {
             .unwrap_or(0)
     }
 
-    /// An uninstalled model can't be offered: the pass would fail with nothing
-    /// on the row to say why.
     fn model_controls(
         &self,
         model: &'static rox_acoustic::models::Model,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // The running model holds its weights until something else is picked.
         let running = self.model_running(model.id);
         let installed = model.installed();
         let downloading = self
@@ -399,8 +364,7 @@ impl SettingsWindow {
                 )
             });
         }
-        // Only the running extractor gets a mark; the Extractor row names the
-        // page's pick.
+
         row = row.child(if running {
             readout(rox_i18n::t!("settings-common-active").to_string()).into_any_element()
         } else {
@@ -450,14 +414,12 @@ impl SettingsWindow {
                 .to_string(),
             );
         }
-        // A pass that failed to start is nearly always the model's fault.
+
         embeddings::last_failure(cx).map(|reason| {
             rox_i18n::t!("settings-mlmodels-pass-stopped", reason = reason).to_string()
         })
     }
 
-    /// Following straight away only when the library already runs a model; on
-    /// Built-in this only changes what Model means.
     fn set_acoustic_model(&mut self, source: rox_acoustic::Source, cx: &mut Context<Self>) {
         let id = source.id().to_string();
         self.acoustic_ml_source = source;
@@ -469,8 +431,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Set from the id and read back, so this window never shows a model the
-    /// rest of the app refused to resolve.
     pub(super) fn use_extractor(&mut self, id: &str, cx: &mut Context<Self>) {
         let owned = id.to_string();
         Settings::update(move |s| s.acoustic_model = owned.clone());
@@ -480,7 +440,7 @@ impl SettingsWindow {
             .library
             .read(cx)
             .acoustic_coverage(self.acoustic_source.id());
-        // Switching models can turn ordering by sound on or off.
+
         let described = self.library.read(cx).analyzed(self.acoustic_source.id());
         settings::set_acoustic_described(described, cx);
     }

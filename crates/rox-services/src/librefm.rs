@@ -1,9 +1,3 @@
-//! Libre.fm scrobbling. It speaks Last.fm's protocol at its own host, with
-//! no api identity to file sessions under. Like ListenBrainz it owns no
-//! clock: it rides [`Started`] and [`Crossed`], so the shared threshold
-//! decides. Sends are fire and forget; a refused session (error 9) is
-//! dropped and shown rather than retried.
-
 use std::collections::BTreeMap;
 
 use gpui::{Context, Entity, Subscription};
@@ -49,8 +43,6 @@ impl LibreFm {
         &self.config.username
     }
 
-    /// The scrobble switch isn't asked here: nothing rides the scrobbler's
-    /// events while it's off.
     pub fn connected(&self) -> bool {
         !self.config.session_key.is_empty()
     }
@@ -193,8 +185,6 @@ impl LibreFm {
         self.submit("track.scrobble", params, cx);
     }
 
-    /// Nothing is retried. A refused session drops the connection where the
-    /// user can see it, since every later call would fail the same way.
     fn submit(
         &self,
         method: &'static str,
@@ -219,7 +209,6 @@ impl LibreFm {
     }
 }
 
-/// None for a track with no artist or title, which the service can't take.
 fn track_params(
     session_key: &str,
     artist: &str,

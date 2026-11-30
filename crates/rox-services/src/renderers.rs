@@ -1,25 +1,5 @@
-//! Renderers (ADR 37): packages whose manifest declares `renderer`, run one
-//! process per render target and handed the frame mapping that target made.
-//! Underneath a renderer is ADR 30's package. It installs, hashes, approves
-//! and switches on through [`crate::plugins`], and nothing here writes an
-//! approval or a switch.
-//!
-//! A renderer is never a plugin host. It gets no `Host` and no plugin wire,
-//! answers no requests, and is started only when a render target asks, never
-//! with the plugins at launch. What it gets is its pipes, the plugin
-//! environment with `ROX_RENDER_API`, the frame size and a variable for each
-//! handle lent, the `hello` line and one lent handle (fd 3 on Unix), then the
-//! cover's when its approved manifest asks for one, then a GPU texture's when
-//! it asks for that and the render target could make one, then the
-//! spectrum's when it asks for the music's spectrum. Restarting is the render
-//! target's job, on the plugin host's schedule through [`due`] and
-//! [`note_exit`].
-//!
-//! A renderer runs in the sandbox unless its manifest asks to run unconfined
-//! (ADR 38). What it runs as is its [`Tier`], and the gate holds it to the
-//! tier its approval recorded: one approved as sandboxed never runs when
-//! the sandbox can't be applied, and stays off until the user says yes to
-//! what this system can give it.
+//! A renderer is never a plugin host, and nothing here writes an approval or
+//! a switch: that's [`crate::plugins`].
 
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
@@ -40,23 +20,16 @@ use rox_plugins::sandbox::{self, Support, Tier};
 use rox_plugins::{Loaded, manifest};
 use rox_viz::signal::{Signal, Source};
 
-/// What `ROX_RENDER_API` and the `hello` line say.
 pub const API: u32 = 1;
 
-/// Where a session's picture is shown, named in `hello` as `host`. A session
-/// never moves between them: each host starts sessions of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HostKind {
-    /// A Renderer panel's body.
     Panel,
-    /// A render target on a canvas.
     Target,
-    /// A window's backdrop, behind every panel.
     Backdrop,
 }
 
 impl HostKind {
-    /// The word `hello` carries.
     pub fn key(self) -> &'static str {
         match self {
             HostKind::Panel => "panel",
@@ -66,65 +39,35 @@ impl HostKind {
     }
 }
 
-/// The sizes a render target can ask for.
 pub const WIDTHS: std::ops::RangeInclusive<u32> = 16..=3840;
 pub const HEIGHTS: std::ops::RangeInclusive<u32> = 16..=2160;
 
-/// How long [`Session::stop`] waits for a renderer to leave once its stdin
-/// closes.
 const GRACE: Duration = Duration::from_millis(200);
 
-/// A renderer as the Renderers page lists it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Renderer {
     pub id: String,
-    /// The manifest's display name.
     pub name: String,
-    /// The manifest's renderer label.
     pub label: String,
-    /// This exact folder was approved.
     pub approved: bool,
-    /// Its record is switched on.
     pub enabled: bool,
-    /// The signals its manifest asks for.
     pub signals: Vec<WantedSignal>,
-    /// Its manifest suggests pausing while the music is paused or stopped.
-    /// Only a new render target's starting value; the user's setting wins.
     pub rests: bool,
-    /// It reads sizes on the wire, so a target following its pane needn't
-    /// restart it.
     pub resizes: bool,
-    /// The settings a target shows rows for.
     pub settings: Vec<RendererSetting>,
 }
 
-/// Why [`start`] won't run a renderer. The page and the toast word it; the
-/// `Display` text is for logs and the socket.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refused {
-    /// No package has the id.
     Missing,
-    /// The package is there and doesn't load, with the scan's reason.
     Broken(String),
-    /// The package doesn't declare `renderer`.
     NotRenderer,
-    /// Never approved, or changed on disk since.
     NotApproved,
-    /// Approved to run as another tier than its manifest and this system
-    /// give it now: the sandbox couldn't be applied, or the kernel's
-    /// Landlock moved, since the user's yes.
     Tier,
-    /// Approved and switched off.
     Off,
-    /// Five exits inside ten minutes; switching it off and on clears it.
     Stopped,
-    /// Programs its manifest declares aren't found on its search path. It
-    /// isn't started, so it never runs into the exit count, and it starts
-    /// once they're found.
     NoProgram(Vec<String>),
-    /// A size outside [`WIDTHS`] by [`HEIGHTS`].
     Size,
-    /// It was allowed to run and didn't start.
     Start(String),
 }
 
@@ -161,7 +104,6 @@ impl std::fmt::Display for Refused {
     }
 }
 
-/// Every loaded package that declares `renderer`, by id.
 pub fn all() -> Vec<Renderer> {
     let records = Settings::load().accounts.plugins;
 
@@ -198,8 +140,6 @@ fn listed(
         .collect()
 }
 
-/// What the renderer in `folder`, with these asks, runs as on this system
-/// now. Resolving its interpreter may probe one, as the scan already has.
 pub fn tier(folder: &Loaded, cap: &RendererCap) -> Tier {
     tier_in(folder, cap, &sandbox::support())
 }
@@ -210,10 +150,6 @@ fn tier_in(folder: &Loaded, cap: &RendererCap, support: &Support) -> Tier {
     })
 }
 
-/// What the plugin in `folder` runs as on this system now (ADR 39): a tier
-/// when its manifest asks for the sandbox or for unconfined, None when it
-/// asks for neither and runs with the user's permissions, as every plugin
-/// did before it could ask. None for a renderer, whose tier is [`tier`].
 pub fn plugin_tier(folder: &Loaded) -> Option<Tier> {
     plugin_tier_in(folder, &sandbox::support())
 }
@@ -226,7 +162,6 @@ fn plugin_tier_in(folder: &Loaded, support: &Support) -> Option<Tier> {
     }))
 }
 
-/// Either kind's tier: a renderer's always, a plugin's when it has one.
 pub fn package_tier(folder: &Loaded) -> Option<Tier> {
     match folder
         .manifest
@@ -238,15 +173,8 @@ pub fn package_tier(folder: &Loaded) -> Option<Tier> {
     }
 }
 
-/// The sandbox a plugin's host starts it in, from the tier its approval
-/// recorded and the gate just passed: a profile for a sandboxed tier, None
-/// for one that runs with the user's permissions. A sandboxed tier on a
-/// system that can't apply it now is an error, never an unconfined start.
-///
-/// A folder the user set in a config field the tier picks is read from
-/// `config` as it is now, so changing it restarts the plugin with the new
-/// one. A host list puts the plugin behind its proxy, and a system that
-/// can't hold one is an error too, since the tier says it's held.
+/// A sandboxed tier on a system that can't apply it now is an error, never an
+/// unconfined start. So is a host list on a system that can't hold the proxy.
 #[cfg(target_os = "linux")]
 pub(crate) fn plugin_confinement(
     folder: &Loaded,
@@ -298,8 +226,6 @@ pub(crate) fn plugin_confinement(
     Ok(Some((profile, abi)))
 }
 
-/// The folder a user set in a plugin's config field, as the read grant it
-/// becomes, or why it isn't one (ADR 39 as amended).
 pub fn chosen_folder(written: &str) -> Result<std::path::PathBuf, sandbox::NotGranted> {
     let home = dirs::home_dir().and_then(|home| home.canonicalize().ok());
     let data = settings::data_dir().canonicalize().ok();
@@ -307,11 +233,6 @@ pub fn chosen_folder(written: &str) -> Result<std::path::PathBuf, sandbox::NotGr
     sandbox::chosen_folder(written, home.as_deref(), data.as_deref())
 }
 
-/// Whether the plugin was switched on before plugins ran sandboxed by
-/// default and runs in the sandbox now: its approval was given for a card
-/// that said it runs with the user's permissions. It stays on, since it
-/// runs with less than it was approved for, and its row and next card say
-/// so (ADR 39).
 pub fn sandboxed_since_approval(folder: &Loaded, record: Option<&PluginRecord>) -> bool {
     let Some(record) = record else {
         return false;
@@ -327,11 +248,8 @@ fn is_renderer_folder(folder: &Loaded) -> bool {
     folder.manifest.as_ref().is_some_and(|m| m.is_renderer())
 }
 
-/// What the interpreter the package's entry resolves to, and each program
-/// its manifest declares, need from outside the system's folders (ADR 38 as
-/// amended). The Program Folders as a whole are never granted: only the
-/// install of each program the manifest names, resolved here before the
-/// sandbox goes up. A program it doesn't declare gets nothing.
+/// The Program Folders as a whole are never granted: only the install of each
+/// program the manifest names. A program it doesn't declare gets nothing.
 #[cfg(target_os = "linux")]
 fn interpreter_install(folder: &Loaded) -> Vec<std::path::PathBuf> {
     let Some(manifest) = folder.manifest.as_ref() else {
@@ -359,10 +277,6 @@ fn interpreter_install(_folder: &Loaded) -> Vec<std::path::PathBuf> {
     Vec::new()
 }
 
-/// Whether `record`'s approval covers the tier the renderer in `folder`
-/// runs as now. An approval from before the sandbox recorded none: it was
-/// given for a renderer running with the user's permissions, and whatever
-/// this system gives it now is at most that.
 fn sandbox_holds(
     record: &PluginRecord,
     folder: &Loaded,
@@ -372,9 +286,6 @@ fn sandbox_holds(
     record.sandbox.is_empty() || record.sandbox == tier_in(folder, cap, support).key()
 }
 
-/// [`sandbox_holds`] for the settings page and the switch, which raise the
-/// card when it doesn't. A plugin's tier is held the same way (ADR 39), and
-/// a plugin with no tier always passes.
 pub fn sandbox_approved(folder: &Loaded, record: Option<&PluginRecord>) -> bool {
     let Some(cap) = folder
         .manifest
@@ -389,21 +300,12 @@ pub fn sandbox_approved(folder: &Loaded, record: Option<&PluginRecord>) -> bool 
     record.is_none_or(|record| sandbox_holds(record, folder, cap, &sandbox::support()))
 }
 
-/// [`sandbox_holds`] for a plugin: an approval from before it recorded a
-/// tier stands, as a renderer's does, and one that recorded a tier holds
-/// only for that tier.
 fn plugin_holds(record: &PluginRecord, tier: Option<Tier>) -> bool {
     record.sandbox.is_empty() || tier.is_some_and(|tier| tier.key() == record.sandbox)
 }
 
-/// The gate, read from what's on disk and in the records now. Every start
-/// passes through it, and so does every running session when the plugins
-/// apply.
-///
-/// The Plugins switch isn't part of it (ADR 37, amended 2026-11-26): a
-/// renderer runs on its own switch and its approval of these exact files,
-/// and a package that declares `renderer` can't declare anything that would
-/// give it a plugin host, so nothing here can start a plugin.
+/// Every start passes through it, and so does every running session when the
+/// plugins apply.
 fn check<'a>(
     id: &str,
     folders: &'a [Loaded],
@@ -411,7 +313,6 @@ fn check<'a>(
     approved: &dyn Fn(&str, &str) -> bool,
     support: &Support,
 ) -> Result<&'a Loaded, Refused> {
-    // The first row for an id is the one that holds it, as in the scan.
     let folder = folders
         .iter()
         .find(|folder| folder.id == id)
@@ -431,8 +332,6 @@ fn check<'a>(
         return Err(Refused::Off);
     };
 
-    // Approved as sandboxed and the sandbox can't be applied here now, or
-    // the other way round: the user's yes was for another tier.
     if !sandbox_holds(record, folder, cap, support) {
         return Err(Refused::Tier);
     }
@@ -440,8 +339,6 @@ fn check<'a>(
     Ok(folder)
 }
 
-/// Why [`start`] would turn renderer `id` away now, read through the same
-/// gate and exit count without starting anything. None when it would run.
 pub fn refusal(id: &str) -> Option<Refused> {
     let folders = crate::plugins::loaded();
     let records = Settings::load().accounts.plugins;
@@ -463,10 +360,6 @@ pub fn refusal(id: &str) -> Option<Refused> {
     }
 }
 
-/// The programs `folder`'s manifest declares that aren't on its search
-/// path now: the package's `bin`, the Program Folders, then PATH, the same
-/// lookup the renderer's own PATH gets. Looked up live, so a program
-/// installed since the last scan is found.
 pub fn missing_programs(folder: &Loaded) -> Vec<String> {
     let Some(manifest) = folder.manifest.as_ref() else {
         return Vec::new();
@@ -480,9 +373,6 @@ pub fn missing_programs(folder: &Loaded) -> Vec<String> {
         .collect()
 }
 
-/// What renderer `id` last wrote to its stderr before it quit on its own,
-/// cleaned and capped, for its stopped line and its row. Empty when it
-/// hasn't quit, or said nothing.
 pub fn last_words(id: &str) -> Vec<String> {
     WORDS
         .lock()
@@ -491,8 +381,6 @@ pub fn last_words(id: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Keeps what renderer `id` said on its way out. An exit with nothing on
-/// stderr keeps what an earlier one said.
 pub fn note_words(id: &str, said: Vec<String>) {
     if said.is_empty() {
         return;
@@ -503,7 +391,6 @@ pub fn note_words(id: &str, said: Vec<String>) {
     }
 }
 
-/// How many times renderer `id` has quit inside [`CRASH_WINDOW`].
 pub fn exits(id: &str) -> usize {
     let mut exits = EXITS.lock().unwrap_or_else(|e| e.into_inner());
     let times = exits.entry(id.to_string()).or_default();
@@ -513,9 +400,6 @@ pub fn exits(id: &str) -> usize {
     times.len()
 }
 
-/// Whether renderer `id` has never been switched on here: its record holds
-/// no approval at any hash, or there's no record. Only words a refusal; the
-/// gate never reads it.
 pub fn never_approved(id: &str) -> bool {
     never_approved_in(id, &Settings::load().accounts.plugins)
 }
@@ -527,14 +411,10 @@ fn never_approved_in(id: &str, records: &[PluginRecord]) -> bool {
         .is_none_or(|record| record.hash.is_empty() && record.approved_manifest.is_null())
 }
 
-/// Forgets renderer `id`'s exits, as switching it off and on does. A render
-/// target's Start Again, which approves and switches on nothing.
 pub fn forgive(id: &str) {
     forget_exits(&|kept| kept != id);
 }
 
-/// What renderer `id`'s manifest asks for, read through the gate as
-/// [`start`] reads it. None when the gate would turn it away.
 pub fn asks(id: &str) -> Option<RendererCap> {
     let folders = crate::plugins::loaded();
     let records = Settings::load().accounts.plugins;
@@ -550,35 +430,23 @@ pub fn asks(id: &str) -> Option<RendererCap> {
     folder.manifest.as_ref()?.capabilities.renderer.clone()
 }
 
-/// One run of a renderer. Dropping it stops the renderer.
 pub struct Session {
     id: String,
-    /// What the approved manifest asks for, as this session got it: the
-    /// cover only when it was lent one.
     asks: RendererCap,
-    /// The sizes `hello` named.
     sizes: Sizes,
-    /// The settings `hello` carried, held to the manifest.
     settings: serde_json::Map<String, serde_json::Value>,
-    /// rox's lines to the renderer, `hello` already sent. Closing it is the
-    /// signal to exit.
     pub stdin: Option<ChildStdin>,
-    /// The renderer's announce lines.
     pub stdout: Option<ChildStdout>,
     run: Arc<Run>,
 }
 
-/// What the session and the live list share, so a switch-off or a quit
-/// can end a session nobody is asking about.
 struct Run {
     id: String,
     process: Mutex<Process>,
-    /// rox ended it, so its exit isn't the renderer's doing.
     stopped: AtomicBool,
 }
 
 impl Run {
-    /// The renderer and its process group, reaped. Safe to call twice.
     fn halt(&self) {
         self.stopped.store(true, Ordering::Release);
 
@@ -588,20 +456,14 @@ impl Run {
     }
 }
 
-/// Every session that may still run, for [`enforce`] and [`stop_all`].
 static LIVE: Mutex<Vec<Weak<Run>>> = Mutex::new(Vec::new());
 
-/// Exit times per id inside [`CRASH_WINDOW`].
 static EXITS: LazyLock<Mutex<HashMap<String, VecDeque<Instant>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// The last stderr lines per id, from its last exit that said anything.
 static WORDS: LazyLock<Mutex<HashMap<String, Vec<String>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// A session's sizes: the one it draws at first, and the frame mapping's,
-/// which a renderer that resizes can draw anything up to. For one that
-/// doesn't, the two are the same.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Sizes {
     pub draw: [u32; 2],
@@ -609,7 +471,6 @@ pub struct Sizes {
 }
 
 impl Sizes {
-    /// One size for the whole session.
     pub fn fixed(width: u32, height: u32) -> Sizes {
         Sizes {
             draw: [width, height],
@@ -626,14 +487,8 @@ impl Sizes {
     }
 }
 
-/// Starts renderer `id` drawing at `sizes.draw` into the mapping behind
-/// `handle`, after the gate and the exit count agree. `cover` is lent only
-/// to a renderer whose approved manifest asks for the cover, `spectrum`
-/// only to one that asks for the spectrum, and `texture` only to one whose
-/// approved manifest says `gpu`. `stored` is the target's own settings for
-/// it, held to what the approved manifest declares before `hello` carries
-/// them, and `host` where the picture is shown. Blocking: it may probe an
-/// interpreter, so never on the UI thread.
+/// `cover`, `spectrum` and `texture` are lent only when the approved manifest
+/// asks for them. Never on the UI thread: it may probe an interpreter.
 #[allow(clippy::too_many_arguments)]
 pub fn start(
     id: &str,
@@ -677,8 +532,6 @@ pub fn start(
     let texture = texture.filter(|_| asks.gpu);
     asks.gpu = texture.is_some();
 
-    // One that doesn't read sizes draws at the mapping's for the whole
-    // session, whatever the target would like.
     let sizes = match asks.resizes {
         true => sizes,
         false => Sizes::fixed(sizes.frames[0], sizes.frames[1]),
@@ -692,8 +545,6 @@ pub fn start(
         );
     }
 
-    // A renderer that can't start counts as one that exits, as a plugin's
-    // failed start does, so a broken one stops rather than looping.
     let tier = tier_in(folder, &asks, &support);
     let hello = Hello {
         sizes,
@@ -743,20 +594,15 @@ pub fn start(
     })
 }
 
-/// What `hello` says past the handles.
 struct Hello<'a> {
     sizes: Sizes,
-    /// The renderer reads sizes, so `hello` names the mapping's too.
     resizes: bool,
-    /// The settings' values, for a renderer that declares any.
     settings: Option<&'a serde_json::Map<String, serde_json::Value>>,
     host: HostKind,
 }
 
 type Launched = (Process, ChildStdin, ChildStdout);
 
-/// Spawn and `hello`. The command is the plugin entry's own: the same
-/// interpreter lookup, the same folder checks.
 fn launch(
     folder: &Loaded,
     tier: &Tier,
@@ -772,12 +618,9 @@ fn launch(
 
     let mut command = manifest::entry_for(manifest, &folder.dir)?;
 
-    // Every renderer gets the folder, sandboxed or not, so one written for
-    // the sandbox runs the same outside it.
     let cache = settings::renderer_cache_dir(&folder.id);
     std::fs::create_dir_all(&cache).map_err(|e| format!("cache folder: {e}"))?;
 
-    // The mapping's size. A renderer that doesn't read sizes draws at it.
     let [frames_w, frames_h] = said.sizes.frames;
     command
         .env("ROX_CACHE_DIR", &cache)
@@ -843,9 +686,7 @@ fn launch(
     Ok((process, stdin, pipes.stdout))
 }
 
-/// Starts the renderer as `tier` says: confined by its profile, or as a
-/// program with the user's permissions when its approval says so. A
-/// sandboxed tier is never started any other way.
+/// A sandboxed tier is never started any other way.
 #[cfg(target_os = "linux")]
 fn spawn(
     folder: &Loaded,
@@ -884,8 +725,6 @@ fn spawn(
     )
 }
 
-/// No sandbox off Linux: [`sandbox::support`] answers Platform there, so
-/// every tier but Unconfined is Permissions and runs as today.
 #[cfg(not(target_os = "linux"))]
 fn spawn(
     folder: &Loaded,
@@ -901,12 +740,8 @@ fn spawn(
     process::spawn_with("renderer", &folder.id, command, &folder.dir, extra)
 }
 
-/// The folders a renderer's or a plugin's read asks name, as this system
-/// has them when it starts: the library's folders from the settings, the
-/// rest from the user's XDG folders. A running one keeps what it started with; a
-/// folder added to the library reaches it at its next start, and one
-/// removed stays readable until then, since Landlock adds rules and never
-/// takes one back.
+/// Landlock adds rules and never takes one back, so a folder removed from the
+/// library stays readable until the next start.
 #[cfg(target_os = "linux")]
 fn read_folders(folders: &[sandbox::Folder]) -> Vec<std::path::PathBuf> {
     use sandbox::Folder;
@@ -940,15 +775,10 @@ fn read_folders(folders: &[sandbox::Folder]) -> Vec<std::path::PathBuf> {
     reads
 }
 
-/// Where each lent handle lands in a renderer on Unix. The order is fixed:
-/// the frames always, then the cover when it's lent, then the texture when
-/// it's lent, then the spectrum when it's lent. Each is named in the
-/// environment and in `hello`, so a renderer never works one out by
-/// position. On Windows the lending order is the same and `hello` carries
-/// the values.
+/// The order is fixed: the frames, then the cover, texture and spectrum when
+/// lent. Each is named in the environment and in `hello`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Places {
-    // Read where the environment names it, which Windows has no use for.
     #[cfg_attr(windows, allow(dead_code))]
     frames: u32,
     cover: Option<u32>,
@@ -956,7 +786,6 @@ struct Places {
     spectrum: Option<u32>,
 }
 
-/// The fd the first lent handle arrives as on Unix.
 const FIRST_FD: u32 = 3;
 
 fn places(cover: bool, texture: bool, spectrum: bool) -> Places {
@@ -973,33 +802,29 @@ fn places(cover: bool, texture: bool, spectrum: bool) -> Places {
     }
 }
 
-/// The cover's side in pixels: `rox_frames::cover::SIZE`, which this crate
-/// doesn't link. A test in the render target pins the two equal.
+/// `rox_frames::cover::SIZE`, which this crate doesn't link. A test in the
+/// render target pins the two equal.
 pub const COVER_SIDE: u32 = 256;
 
-/// Where the cover is and its size, for `hello`.
 #[cfg(unix)]
 fn cover_hello(_process: &Process, fd: u32) -> serde_json::Value {
     json!({ "fd": fd, "width": COVER_SIDE, "height": COVER_SIDE })
 }
 
-/// Never compiled: no Windows target builds here. The cover's handle is
-/// the second one lent.
+/// Never compiled: no Windows target builds here.
 #[cfg(windows)]
 fn cover_hello(process: &Process, _fd: u32) -> serde_json::Value {
     let handle = process.handles().get(1).copied().unwrap_or(0);
     json!({ "handle": handle, "width": COVER_SIDE, "height": COVER_SIDE })
 }
 
-/// The spectrum mapping's size and rows, for `hello`: the constants of
-/// `rox_frames::spectrum`, which this crate doesn't link. A test in the
-/// render target pins them equal.
+/// The constants of `rox_frames::spectrum`, which this crate doesn't link. A
+/// test in the render target pins them equal.
 pub const SPECTRUM_BYTES: u32 = 4096;
 pub const SPECTRUM_LOG_BINS: u32 = 128;
 pub const SPECTRUM_LINEAR_BINS: u32 = 512;
 pub const SPECTRUM_RATE: f32 = 62.5;
 
-/// Where the spectrum is and what it holds, for `hello`.
 #[cfg(unix)]
 fn spectrum_hello(_process: &Process, fd: u32) -> serde_json::Value {
     json!({
@@ -1011,9 +836,7 @@ fn spectrum_hello(_process: &Process, fd: u32) -> serde_json::Value {
     })
 }
 
-/// Never compiled: no Windows target builds here. The handles are lent in
-/// the order [`places`] gives, so the spectrum's is at its place past the
-/// first fd.
+/// Never compiled: no Windows target builds here.
 #[cfg(windows)]
 fn spectrum_hello(process: &Process, fd: u32) -> serde_json::Value {
     let at = (fd - FIRST_FD) as usize;
@@ -1027,7 +850,6 @@ fn spectrum_hello(process: &Process, fd: u32) -> serde_json::Value {
     })
 }
 
-/// The texture's memory, borrowed for the spawn.
 #[cfg(unix)]
 fn lent_texture(texture: &gpui::ExternalTexture) -> Option<Lent<'_>> {
     use std::os::fd::AsFd;
@@ -1041,10 +863,6 @@ fn lent_texture(_texture: &gpui::ExternalTexture) -> Option<Lent<'_>> {
     None
 }
 
-/// What a renderer needs to import the texture, for `hello`: the image's
-/// create info as raw Vulkan values, the allocation it repeats, and the
-/// device it has to be on. rox describes its own allocation here and reads
-/// nothing back about it.
 fn texture_hello(texture: &gpui::ExternalTexture, fd: u32) -> serde_json::Value {
     json!({
         "fd": fd,
@@ -1073,29 +891,22 @@ impl Session {
         &self.id
     }
 
-    /// What this session was granted.
     pub fn asks(&self) -> &RendererCap {
         &self.asks
     }
 
-    /// The sizes `hello` named: the mapping's, and the one it draws at
-    /// first.
     pub fn sizes(&self) -> Sizes {
         self.sizes
     }
 
-    /// The settings `hello` carried.
     pub fn settings(&self) -> &serde_json::Map<String, serde_json::Value> {
         &self.settings
     }
 
-    /// The pid while it runs, for a test or a person killing it by hand.
     pub fn pid(&self) -> Option<u32> {
         self.run.process.lock().ok().map(|process| process.pid())
     }
 
-    /// Whether the process is gone. Asking reaps it, so a renderer that
-    /// died leaves no zombie behind for long.
     pub fn exited(&self) -> bool {
         self.run
             .process
@@ -1103,8 +914,6 @@ impl Session {
             .is_ok_and(|mut process| process.exited().is_some())
     }
 
-    /// The last lines it wrote to stderr, waiting a moment for the reader to
-    /// reach the end once it's gone.
     pub fn last_words(&self) -> Vec<String> {
         self.run
             .process
@@ -1113,14 +922,10 @@ impl Session {
             .unwrap_or_default()
     }
 
-    /// Whether rox ended it: [`stop`](Self::stop), a switch-off or a quit.
-    /// An exit that isn't is the one [`note_exit`] counts.
     pub fn stopped(&self) -> bool {
         self.run.stopped.load(Ordering::Acquire)
     }
 
-    /// Closes stdin, gives the renderer a moment to leave, then kills it and
-    /// its process group. Safe to call twice.
     pub fn stop(&mut self) {
         let asked = self.stdin.take().is_some();
 
@@ -1141,8 +946,6 @@ impl Drop for Session {
     }
 }
 
-/// When renderer `id` may start again: now, after a wait, or None once it
-/// exited five times inside ten minutes. The plugin host's schedule.
 pub fn due(id: &str) -> Option<Duration> {
     let mut exits = EXITS.lock().unwrap_or_else(|e| e.into_inner());
     let times = exits.entry(id.to_string()).or_default();
@@ -1150,7 +953,6 @@ pub fn due(id: &str) -> Option<Duration> {
     wait_after(times, Instant::now())
 }
 
-/// Counts an exit rox didn't ask for.
 pub fn note_exit(id: &str) {
     let mut exits = EXITS.lock().unwrap_or_else(|e| e.into_inner());
     let times = exits.entry(id.to_string()).or_default();
@@ -1167,7 +969,6 @@ pub fn note_exit(id: &str) {
     }
 }
 
-/// Drops the exit count of every renderer `passes` turns away.
 fn forget_exits(passes: &dyn Fn(&str) -> bool) {
     if let Ok(mut exits) = EXITS.lock() {
         exits.retain(|id, _| passes(id));
@@ -1187,9 +988,6 @@ fn wait_after(times: &mut VecDeque<Instant>, now: Instant) -> Option<Duration> {
     }
 }
 
-/// Ends every session the gate no longer passes, and forgets the exits of
-/// every renderer it doesn't, so switching one off and on starts it fresh.
-/// The plugins' apply runs it, after anything that moves the gate.
 pub(crate) fn enforce(cx: &mut App) {
     let folders = crate::plugins::loaded();
     let records = Settings::load().accounts.plugins;
@@ -1224,8 +1022,6 @@ pub(crate) fn enforce(cx: &mut App) {
         .detach();
 }
 
-/// Every session, for rox quitting and for the re-exec after a lost GPU,
-/// which would otherwise leave them running outside it.
 pub fn stop_all() {
     let running: Vec<Arc<Run>> = LIVE
         .lock()
@@ -1238,13 +1034,7 @@ pub fn stop_all() {
 }
 
 // ── The signals a renderer asks for ──
-//
-// Pure: the canvas offers what [`signals_to_add`] answers and adds it only
-// on the user's yes, the way an object's signals are merged.
 
-/// The pool signal a wanted one would read, worded as the pool words it.
-/// None for a kind this rox doesn't know, and for an aggregate, whose
-/// input is another entry.
 fn wanted_source(wanted: &WantedSignal) -> Option<Source> {
     let band = || Some((wanted.low?, wanted.high?));
 
@@ -1258,8 +1048,6 @@ fn wanted_source(wanted: &WantedSignal) -> Option<Source> {
     }
 }
 
-/// A source's kind and its band in whole hertz, as the hub hears it, so a
-/// wanted 30 to 120 matches a pool band saved as 30.2 to 119.8.
 fn heard(source: &Source) -> (std::mem::Discriminant<Source>, Option<(u32, u32)>) {
     let band = source
         .band()
@@ -1268,9 +1056,6 @@ fn heard(source: &Source) -> (std::mem::Discriminant<Source>, Option<(u32, u32)>
     (std::mem::discriminant(source), band)
 }
 
-/// Which pool signal answers each wanted one, by kind and band and never
-/// by name. An aggregate is answered by a total of whatever answers its
-/// input.
 fn answered(wanted: &[WantedSignal], pool: &[Signal]) -> Vec<Option<u64>> {
     let mut found: Vec<Option<u64>> = wanted
         .iter()
@@ -1298,8 +1083,6 @@ fn answered(wanted: &[WantedSignal], pool: &[Signal]) -> Vec<Option<u64>> {
     found
 }
 
-/// Whether rox could add this entry: a kind it knows, and for an aggregate
-/// an input it knows too.
 fn addable(wanted: &[WantedSignal], at: usize) -> bool {
     let Some(want) = wanted.get(at) else {
         return false;
@@ -1316,7 +1099,6 @@ fn addable(wanted: &[WantedSignal], at: usize) -> bool {
     }
 }
 
-/// The wanted signals the pool has nothing for, by index in the list.
 pub fn missing_signals(wanted: &[WantedSignal], pool: &[Signal]) -> Vec<usize> {
     answered(wanted, pool)
         .into_iter()
@@ -1326,10 +1108,6 @@ pub fn missing_signals(wanted: &[WantedSignal], pool: &[Signal]) -> Vec<usize> {
         .collect()
 }
 
-/// The signals that fill those gaps, in list order, with the renderer's
-/// names and suggested Response and Threshold. Their ids are numbered past
-/// every pool id, and an aggregate over another added one names that one's
-/// id, so the pool's merge renumbers them as it does an object's.
 pub fn signals_to_add(wanted: &[WantedSignal], pool: &[Signal]) -> Vec<Signal> {
     let found = answered(wanted, pool);
     let missing = missing_signals(wanted, pool);
@@ -1352,8 +1130,7 @@ pub fn signals_to_add(wanted: &[WantedSignal], pool: &[Signal]) -> Vec<Signal> {
             };
 
             let defaults = Signal::default();
-            // A trigger at threshold 0 never fires, so the Signals window
-            // seeds one the same way.
+
             let threshold = match (want.threshold, source) {
                 (Some(n), _) => f32::from(n) / 100.,
                 (None, Source::Trigger { .. }) => TRIGGER_SEED,
@@ -1374,15 +1151,12 @@ pub fn signals_to_add(wanted: &[WantedSignal], pool: &[Signal]) -> Vec<Signal> {
         .collect()
 }
 
-/// The Signals window's threshold for a new trigger.
 const TRIGGER_SEED: f32 = 0.5;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// `NAME = value` from the stand-in host, which keeps its own copy of
-    /// these numbers.
     fn stand_in(name: &str) -> u64 {
         let source = include_str!("../../../examples/renderers/standin.py");
         source
@@ -1399,7 +1173,6 @@ mod tests {
         assert_eq!(stand_in("FIRST_FD"), u64::from(FIRST_FD));
         assert_eq!(stand_in("GRACE_MS"), GRACE.as_millis() as u64);
 
-        // Its --host takes exactly the words hello carries.
         let source = include_str!("../../../examples/renderers/standin.py");
         let hosts: Vec<String> = source
             .lines()
@@ -1464,7 +1237,6 @@ mod tests {
         note_words("words-k1", vec!["sh: 1: tool: not found".into()]);
         assert_eq!(last_words("words-k1"), ["sh: 1: tool: not found"]);
 
-        // An exit that said nothing keeps the earlier words.
         note_words("words-k1", Vec::new());
         assert_eq!(last_words("words-k1"), ["sh: 1: tool: not found"]);
 
@@ -1509,7 +1281,6 @@ mod tests {
 
     use rox_plugins::sandbox::{Gaps, Unavailable};
 
-    /// A system that sandboxes with every rule.
     fn full() -> Support {
         Support::Sandbox {
             abi: 7,
@@ -1517,9 +1288,6 @@ mod tests {
         }
     }
 
-    /// A plugin's tier (ADR 39): sandboxed unless it asks to run unconfined,
-    /// its asks in the key, and an approval that recorded a tier holding
-    /// for that tier alone.
     #[test]
     fn a_plugins_tier_follows_its_asks_and_its_approval_holds_it() {
         let plugin = |extra: serde_json::Value| {
@@ -1554,7 +1322,6 @@ mod tests {
         let without = plugin_tier_in(&plugin(json!({ "sandbox": {} })), &lost);
         assert_eq!(without, Some(Tier::Permissions(Unavailable::NoLandlock)));
 
-        // Never a renderer: its tier is its own.
         assert_eq!(plugin_tier_in(&renderer("bars"), &full()), None);
 
         let approved_as = |sandbox: &str| PluginRecord {
@@ -1604,12 +1371,9 @@ mod tests {
 
         assert_eq!(gate(approved_as("sandboxed"), &full()), Ok(()));
 
-        // Approved as sandboxed, and the sandbox is gone or failed: it
-        // stays off rather than run with the user's permissions.
         assert_eq!(gate(approved_as("sandboxed"), &lost), Err(Refused::Tier));
         assert_eq!(gate(approved_as("sandboxed"), &failed), Err(Refused::Tier));
 
-        // What the kernel can stop moved, either way: a fresh yes.
         assert_eq!(gate(approved_as("sandboxed"), &older), Err(Refused::Tier));
         assert_eq!(
             gate(approved_as("permissions"), &full()),
@@ -1617,7 +1381,6 @@ mod tests {
         );
         assert_eq!(gate(approved_as("permissions"), &lost), Ok(()));
 
-        // An approval from before the sandbox runs as whatever it gets now.
         for support in [full(), lost, older] {
             assert_eq!(gate(approved_as(""), &support), Ok(()));
         }
@@ -1710,7 +1473,6 @@ mod tests {
         );
         assert_eq!(gate("gone", &on, &all_approved), Err(Refused::Missing));
 
-        // Approval is for one exact folder.
         let other_hash = |_: &str, hash: &str| hash == "an-older-hash";
         assert_eq!(gate("bars", &on, &other_hash), Err(Refused::NotApproved));
 
@@ -1722,8 +1484,6 @@ mod tests {
         );
     }
 
-    /// The gate a session starts through and stays running through, with the
-    /// Plugins switch off as it is for every test in this process.
     #[test]
     fn a_renderer_starts_with_plugins_off() {
         assert!(
@@ -1739,7 +1499,6 @@ mod tests {
             "its own switch and its approval are the whole gate"
         );
 
-        // Still nothing runs without both.
         assert_eq!(
             check("bars", &folders, &on, &none_approved, &full()).map(|_| ()),
             Err(Refused::NotApproved)
@@ -1757,8 +1516,6 @@ mod tests {
         );
     }
 
-    /// A package that would be both is refused at the manifest, so the gate
-    /// above never meets one: a renderer can't bring a plugin host with it.
     #[test]
     fn a_package_cant_be_a_renderer_and_a_plugin() {
         let document = |capabilities: serde_json::Value| {
@@ -1823,7 +1580,6 @@ mod tests {
             "exits past ten minutes don't count"
         );
 
-        // Through the shared count, under an id no other test uses.
         for _ in 0..5 {
             note_exit("renderers-test-fifth");
         }
@@ -1838,7 +1594,6 @@ mod tests {
         }
         assert_eq!(due(id), None);
 
-        // Switched on, enforce keeps the count.
         let folders = [renderer(id)];
         let on = [record(id, true)];
         let off = [record(id, false)];
@@ -1849,8 +1604,6 @@ mod tests {
         forget_exits(&|kept| passes(kept, &on));
         assert_eq!(due(id), None, "still on, still stopped");
 
-        // Switched off, the gate turns it away and its count goes, so the
-        // next switch on starts it fresh. Other tests' ids pass untouched.
         forget_exits(&|kept| passes(kept, &off));
         assert_eq!(due(id), Some(Duration::ZERO));
     }
@@ -1877,7 +1630,6 @@ mod tests {
             { "kind": "sparkle" },
         ]));
 
-        // A renamed band, saved a hair off whole hertz, still answers.
         let mut bass = pool_signal(
             4,
             Source::Band {
@@ -1893,11 +1645,9 @@ mod tests {
             "the onset and the total are missing; an unknown kind never is"
         );
 
-        // The same band as another kind isn't the same signal.
         let only_band = vec![pool_signal(1, Source::Onset { lo: 30., hi: 121. })];
         assert_eq!(missing_signals(&asks, &only_band), [0, 1, 2, 3]);
 
-        // A total over the band that answers is the total wanted.
         let all = vec![
             bass,
             pool_signal(9, Source::Level),
@@ -1906,7 +1656,6 @@ mod tests {
         ];
         assert!(missing_signals(&asks, &all).is_empty());
 
-        // A total over another signal isn't.
         let other_total = vec![
             all[0].clone(),
             all[1].clone(),
@@ -1942,7 +1691,6 @@ mod tests {
             "a total over the band added with it"
         );
 
-        // Over a band the pool already has, the total adds up that one.
         let with_band = vec![pool_signal(3, Source::Band { lo: 40., hi: 90. })];
         let added = signals_to_add(&asks, &with_band);
         assert!(
@@ -1953,7 +1701,6 @@ mod tests {
         assert!(signals_to_add(&[], &pool).is_empty());
     }
 
-    /// A texture as gpui describes one, its memory the file at `path`.
     #[cfg(unix)]
     fn external(path: &std::path::Path) -> gpui::ExternalTexture {
         gpui::ExternalTexture {
@@ -2014,17 +1761,12 @@ mod tests {
         assert_eq!(at(false, true, false), (3, None, Some(4), None));
         assert_eq!(at(true, true, false), (3, Some(4), Some(5), None));
 
-        // The spectrum goes after every handle there was before it.
         assert_eq!(at(false, false, true), (3, None, None, Some(4)));
         assert_eq!(at(true, false, true), (3, Some(4), None, Some(5)));
         assert_eq!(at(false, true, true), (3, None, Some(4), Some(5)));
         assert_eq!(at(true, true, true), (3, Some(4), Some(5), Some(6)));
     }
 
-    /// Starts a renderer package whose script prints `hello`, the four fd
-    /// variables and what each lent fd holds, with the frames, and the
-    /// cover, the texture and the spectrum when asked, each a file holding
-    /// its own name.
     #[cfg(unix)]
     fn spawned(
         tag: &str,
@@ -2041,7 +1783,6 @@ mod tests {
         spawned_with(tag, cover, texture, spectrum, &fixed)
     }
 
-    /// [`spawned`], saying `said` past the handles.
     #[cfg(unix)]
     fn spawned_with(
         tag: &str,

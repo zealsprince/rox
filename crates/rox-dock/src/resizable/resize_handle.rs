@@ -17,23 +17,16 @@ use gpui_component::{ActiveTheme as _, AxisExt as _};
 pub(crate) const HANDLE_PADDING: Pixels = px(4.);
 pub(crate) const HANDLE_SIZE: Pixels = px(1.);
 
-/// rox addition: whether the resting 1px seam between panel tiles paints.
-/// Off leaves the handles invisible but still draggable, for a look with
-/// panels flush against each other; an active drag still shows its line. A
-/// static like the host app's own appearance flags, since the handle render has
-/// no path to app settings; the host seeds it and repaints.
 static SEAMS: AtomicBool = AtomicBool::new(true);
 
 pub fn seams() -> bool {
     SEAMS.load(Ordering::Relaxed)
 }
 
-/// Set seam visibility. Repainting open windows is the caller's.
 pub fn set_seams(on: bool) {
     SEAMS.store(on, Ordering::Relaxed);
 }
 
-/// Create a resize handle for a resizable panel.
 pub(crate) fn resize_handle<T: 'static, E: 'static + Render>(
     id: impl Into<ElementId>,
     axis: Axis,
@@ -47,10 +40,6 @@ pub(crate) struct ResizeHandle<T: 'static, E: 'static + Render> {
     drag_value: Option<Rc<T>>,
     placement: Option<DockPlacement>,
     on_drag: Option<Rc<dyn Fn(&Point<Pixels>, &mut Window, &mut App) -> Entity<E>>>,
-    /// rox addition: this handle's own say over the resting seam, over
-    /// the app-wide flag. None follows [`seams`]; a split with an
-    /// override passes it down so one area can sit flush while the rest
-    /// keeps its lines. An active drag still shows either way.
     seams_override: Option<bool>,
 }
 
@@ -135,10 +124,6 @@ impl<T: 'static, E: 'static + Render> Element for ResizeHandle<T, E> {
         let neg_offset = -HANDLE_PADDING;
         let axis = self.axis;
 
-        // rox addition: while the resize lock holds, the handle is only
-        // the seam. No cursor, no drag, no occluding hit strip, so a
-        // pointer crossing a panel edge neither flickers nor grabs the
-        // layout.
         let live = !crate::resize_locked();
 
         window.with_element_state(id.unwrap(), |state, window| {
@@ -167,16 +152,13 @@ impl<T: 'static, E: 'static + Render> Element for ResizeHandle<T, E> {
                     })
                 })
                 .map(|this| match self.placement {
-                    Some(DockPlacement::Left) => {
-                        // Special for Left Dock
-                        //  FIXME: Improve this to let the scroll bar have px(HANDLE_PADDING)
-                        this.when(live, |this| this.cursor_col_resize())
-                            .top_0()
-                            .right(px(1.))
-                            .h_full()
-                            .w(HANDLE_SIZE)
-                            .pl(HANDLE_PADDING)
-                    }
+                    Some(DockPlacement::Left) => this
+                        .when(live, |this| this.cursor_col_resize())
+                        .top_0()
+                        .right(px(1.))
+                        .h_full()
+                        .w(HANDLE_SIZE)
+                        .pl(HANDLE_PADDING),
                     _ => this
                         .when(axis.is_horizontal(), |this| {
                             this.when(live, |this| this.cursor_col_resize())
@@ -234,9 +216,6 @@ impl<T: 'static, E: 'static + Render> Element for ResizeHandle<T, E> {
     ) {
         request_layout.paint(window, cx);
 
-        // rox addition: a locked handle takes no part in the mouse, so a
-        // click where the strip would be doesn't flash the seam
-        // into its drag color.
         if crate::resize_locked() {
             return;
         }

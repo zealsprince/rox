@@ -1,9 +1,3 @@
-//! Keeps `examples/renderers/standin.py` honest. The stand-in is what an
-//! outside renderer author tests against, so a layout it gets wrong is a
-//! renderer that works there and fails in rox. Its constants are read out of
-//! the file and held to this crate's, and a run against the bars example has
-//! to come back with frames and nothing refused.
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
@@ -14,8 +8,6 @@ fn examples() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/renderers")
 }
 
-/// Every `NAME = value` line at the top level of the stand-in, the value as
-/// written with any comment dropped.
 fn constants() -> HashMap<String, String> {
     let source = std::fs::read_to_string(examples().join("standin.py")).expect("standin.py");
 
@@ -149,13 +141,6 @@ fn python3() -> Option<&'static str> {
         .map(|_| "python3")
 }
 
-/// A renderer that draws nothing and watches the spectrum and the cover the
-/// way the guide reads them, until stdin closes. What it sees goes to the
-/// file named in its argument as it sees it, a line for each change:
-/// `spectrum <seq> <flags> <nonzero>`, `square <seq> <nonzero>` for the cover
-/// mapping, and `cover <counter or null>` for each cover line. It prints
-/// `ready` once it has looked, which starts the stand-in's drive, and looks
-/// once more after stdin closes.
 #[cfg(unix)]
 const WATCHER: &str = r#"
 import json, mmap, os, select, struct, sys
@@ -217,12 +202,6 @@ look()
 out.close()
 "#;
 
-/// The stand-in writes the spectrum as rox does: zeros once when it's made,
-/// rows with the playing bit while its drive plays, zeros once when it
-/// stops, and nothing between. Its cover mapping follows the track the same
-/// way, the transparent square named `null`. The drive waits for the
-/// watcher's first look and the stand-in for its last, so nothing here
-/// depends on how fast the machine is.
 #[cfg(unix)]
 #[test]
 fn the_stand_in_writes_the_spectrum_and_the_cover_as_rox_does() {
@@ -234,7 +213,6 @@ fn the_stand_in_writes_the_spectrum_and_the_cover_as_rox_does() {
     let seen_at = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("standin-watcher.txt");
     let _ = std::fs::remove_file(&seen_at);
 
-    // A rest to 0.48 s, music to 3.6 s, a pause from 2.4 s to 2.9 s.
     let out = Command::new(python)
         .arg(examples().join("standin.py"))
         .args([
@@ -259,18 +237,14 @@ fn the_stand_in_writes_the_spectrum_and_the_cover_as_rox_does() {
     });
     let lines: Vec<Vec<&str>> = seen.lines().map(|line| line.split(' ').collect()).collect();
 
-    // (seq, playing, nonzero) for each spectrum the watcher saw change.
     let spectrum: Vec<(u64, bool, bool)> = lines
         .iter()
         .filter(|words| words[0] == "spectrum")
         .map(|w| (w[1].parse().unwrap(), w[2] == "1", w[3] == "1"))
         .collect();
 
-    // The rest: zeros written once, the counter stopped.
     assert_eq!(spectrum[0], (2, false, false), "{seen}");
 
-    // The music: the counter moves with the playing bit set, by more than
-    // 50 writes whichever of them the watcher caught.
     let played: Vec<u64> = spectrum
         .iter()
         .filter(|&&(_, playing, _)| playing)
@@ -286,7 +260,6 @@ fn the_stand_in_writes_the_spectrum_and_the_cover_as_rox_does() {
         "rows only while it plays: {seen}"
     );
 
-    // The stop: zeros once, the counter stopped again.
     let after = spectrum
         .iter()
         .rposition(|&(_, playing, _)| playing)
@@ -295,8 +268,6 @@ fn the_stand_in_writes_the_spectrum_and_the_cover_as_rox_does() {
     assert_eq!(rest.len(), 1, "{seen}");
     assert!(rest[0].0 > last, "{seen}");
 
-    // The cover: transparent and null before the music, the picture while
-    // it plays, then transparent and null again.
     let said = |what: &str| -> Vec<String> {
         lines
             .iter()
@@ -331,7 +302,6 @@ fn the_bars_example_runs_against_the_stand_in() {
         .output()
         .expect("the stand-in starts");
 
-    // The report is one `name: value` line each.
     let stdout = String::from_utf8_lossy(&out.stdout);
     let report: HashMap<&str, &str> = stdout
         .lines()
@@ -356,7 +326,6 @@ fn the_bars_example_runs_against_the_stand_in() {
     assert!(out.status.success(), "{stdout}");
 }
 
-/// The stand-in's report, one `name: value` line each.
 #[cfg(unix)]
 fn report(out: &std::process::Output) -> HashMap<String, String> {
     String::from_utf8_lossy(&out.stdout)
@@ -366,9 +335,6 @@ fn report(out: &std::process::Output) -> HashMap<String, String> {
         .collect()
 }
 
-/// A renderer written before sizes: it draws at the mapping's size from the
-/// environment and reads nothing rox sends. It must go on working whatever
-/// a target does.
 #[cfg(unix)]
 const FIXED: &str = r#"
 import mmap, os, select, struct, sys, time
@@ -390,9 +356,6 @@ while True:
     n += 1
 "#;
 
-/// Bars reads sizes: told three across the run, it draws at each, and
-/// nothing it draws is refused. A renderer that doesn't is sent no size
-/// line and draws at its one size throughout.
 #[cfg(unix)]
 #[test]
 fn a_renderer_that_resizes_follows_and_one_that_doesnt_is_left_alone() {
@@ -450,8 +413,6 @@ fn a_renderer_that_resizes_follows_and_one_that_doesnt_is_left_alone() {
     assert!(out.status.success(), "{said:?}");
 }
 
-/// A renderer that draws nothing and writes every line it's sent to the file
-/// named in its argument, until stdin closes.
 #[cfg(unix)]
 const LISTENER: &str = r#"
 import os, sys
@@ -465,9 +426,6 @@ while True:
     out.flush()
 "#;
 
-/// `--host` puts the host in `hello`, panel when it's left out. A backdrop
-/// gets no pointer, as in rox, and a host rox never names is refused. The
-/// stand-in writes its lines compact, `"key":value`.
 #[cfg(unix)]
 #[test]
 fn the_stand_in_says_where_the_picture_is_shown() {

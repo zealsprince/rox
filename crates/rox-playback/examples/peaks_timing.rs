@@ -1,13 +1,7 @@
-//! Decode diagnostics:
-//!
-//!   peaks_timing <file>...            time decode_peaks, then a full decode
-//!   peaks_timing --probe-scan < paths probe every path on stdin, log failures
-
 use std::io::BufRead;
 use std::path::PathBuf;
 use std::time::Instant;
 
-/// Mirrors the hint construction in engine::Source::open.
 fn probe_scan() {
     use symphonia::core::formats::FormatOptions;
     use symphonia::core::formats::probe::Hint;

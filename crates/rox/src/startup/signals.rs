@@ -1,15 +1,3 @@
-//! SIGTERM, SIGINT and SIGHUP quit the way the Quit action does, so a
-//! logout or a `kill` runs every quit hook: the pending layout save, the
-//! settings flush, the plugin and renderer teardown. The default action
-//! would end the process on the spot and skip them all.
-//!
-//! The handler only writes a byte to a pipe. A thread waits on the other
-//! end and hands the request to the foreground, which dispatches `Quit`.
-//! The first signal puts all three back to their default action, so a
-//! second one still ends a rox whose quit hangs. A signal ignored at launch
-//! (`nohup`, a background job) stays ignored. Windows has none of these
-//! signals and gets nothing here.
-
 use gpui::App;
 
 #[cfg(unix)]
@@ -32,7 +20,6 @@ mod unix {
 
     const SIGNALS: [c_int; 3] = [libc::SIGTERM, libc::SIGINT, libc::SIGHUP];
 
-    /// The pipe's write end, for the handler. Negative until installed.
     static WAKE: AtomicI32 = AtomicI32::new(-1);
 
     pub(super) fn install(cx: &mut App) {
@@ -80,9 +67,7 @@ mod unix {
         }
 
         let byte = 1u8;
-        // SAFETY: errno's slot is this thread's own and always valid, and
-        // write(2) is async-signal-safe. The byte lives in this frame. errno
-        // goes back as it was so the code this interrupted doesn't read ours.
+        // SAFETY: write(2) is async-signal-safe and errno's slot is this thread's own.
         unsafe {
             let errno = errno_slot();
             let saved = *errno;
@@ -103,8 +88,6 @@ mod unix {
         unsafe { libc::__errno_location() }
     }
 
-    /// A close-on-exec pipe, so no child inherits it, with a write end that
-    /// never blocks the handler.
     fn pipe() -> Option<(c_int, c_int)> {
         let mut fds = [0 as c_int; 2];
         // SAFETY: pipe(2) writes two descriptors into the array it's given.
@@ -124,12 +107,8 @@ mod unix {
         Some((fds[0], fds[1]))
     }
 
-    /// Point `signal` at the handler unless it was ignored at launch. True
-    /// when it now runs the handler.
     fn catch(signal: c_int) -> bool {
-        // SAFETY: sigaction(2) with a zeroed struct for the query, which it
-        // only writes, then a filled one it only reads. A zeroed sigaction
-        // is a valid value: no flags, empty mask, SIG_DFL.
+        // SAFETY: a zeroed sigaction is a valid value: no flags, empty mask, SIG_DFL.
         unsafe {
             let mut previous: libc::sigaction = std::mem::zeroed();
             if libc::sigaction(signal, std::ptr::null(), &mut previous) != 0 {
@@ -141,8 +120,7 @@ mod unix {
 
             let mut action: libc::sigaction = std::mem::zeroed();
             action.sa_sigaction = on_signal as extern "C" fn(c_int) as libc::sighandler_t;
-            // RESETHAND: the kernel puts the default back before the handler
-            // runs, so a second signal of the same kind kills outright.
+            // RESETHAND: the kernel restores the default first, so a second signal kills outright.
             action.sa_flags = libc::SA_RESETHAND | libc::SA_RESTART;
             libc::sigemptyset(&mut action.sa_mask);
             libc::sigaction(signal, &action, std::ptr::null_mut()) == 0
@@ -171,8 +149,6 @@ mod unix {
             return;
         }
 
-        // The signal that came reset itself; the other two follow, so any
-        // second signal ends a quit that hangs.
         caught.iter().for_each(|&signal| restore(signal));
         let _ = tx.send_blocking(());
     }

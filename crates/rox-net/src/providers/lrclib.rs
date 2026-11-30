@@ -1,7 +1,3 @@
-//! LRCLIB (lrclib.net): keyless synced and plain lyrics by artist and
-//! title. Album stays off the query: a mistagged one would drop good
-//! candidates the confidence score can rank instead.
-
 use std::borrow::Cow;
 
 use super::{LyricsCandidate, LyricsProvider, TrackQuery, agent, net_reason};
@@ -38,7 +34,7 @@ impl LyricsProvider for Lrclib {
                     .map(str::to_string)
             };
             let synced = str_field("syncedLyrics");
-            // Skip instrumental and metadata-only rows.
+
             let Some((text, is_synced)) = synced
                 .map(|s| (s, true))
                 .or_else(|| str_field("plainLyrics").map(|s| (s, false)))

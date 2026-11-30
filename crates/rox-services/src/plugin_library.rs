@@ -1,12 +1,3 @@
-//! What a plugin has put in the library, and taking it back out (ADR 29's
-//! second amendment, ADR 30). The reads open their own connection, the way
-//! the source browser's do; the writes go through `plugins`, so taking a
-//! row out here is the same act as in the source browser.
-//!
-//! A row a kept collection holds is never taken out on its own: the next
-//! sync would put it back. Letting go of it means letting go of the
-//! collection.
-
 use std::collections::BTreeMap;
 
 use gpui::{App, Entity, Task};
@@ -18,19 +9,15 @@ use rox_library::store;
 use crate::catalog::Library;
 use crate::plugins;
 
-/// A collection the user keeps, as a menu names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Kept {
     pub source: String,
-    /// The plugin's node id.
     pub id: String,
     pub title: String,
 }
 
-/// What can take a set of rows back out of the library.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Removable {
-    /// The paths added one at a time, by source.
     pub saved: Vec<(String, Vec<String>)>,
     pub kept: Vec<Kept>,
 }
@@ -41,8 +28,6 @@ impl Removable {
     }
 }
 
-/// The saved rows among `ids` and the kept collections holding any of them.
-/// Empty when the library has no database yet or the read fails.
 pub fn removable(library: &Library, ids: &[i64]) -> Removable {
     if ids.is_empty() {
         return Removable::default();
@@ -66,7 +51,6 @@ pub fn removable(library: &Library, ids: &[i64]) -> Removable {
         saved.entry(source).or_default().push(path);
     }
 
-    // Read only when there's a collection to name, since it's a file read.
     let records = match holds.kept.is_empty() {
         true => Vec::new(),
         false => Settings::load().accounts.plugins,
@@ -94,9 +78,6 @@ pub fn removable(library: &Library, ids: &[i64]) -> Removable {
     }
 }
 
-/// Remove from Library, the same write the source browser makes: each
-/// source's saved rows go back to being only played, or go altogether if
-/// nothing else holds them. Answers the rows that went.
 pub fn remove(
     library: Entity<Library>,
     saved: Vec<(String, Vec<String>)>,
@@ -117,8 +98,6 @@ pub fn remove(
     })
 }
 
-/// Stop keeping a collection, exactly as the source browser's keep switch
-/// does. Every row only it held leaves the library.
 pub fn stop_keeping(
     library: Entity<Library>,
     kept: &Kept,
@@ -133,8 +112,6 @@ pub fn stop_keeping(
     plugins::set_synced(library, &kept.source, collection, false, cx)
 }
 
-/// How many of the plugin's rows are in the library. Zero when the library
-/// has no database yet or the read fails.
 pub fn in_library(library: &Library, source: &str) -> InLibrary {
     let db = library.db_path();
     if !db.exists() {

@@ -1,7 +1,3 @@
-//! The playback controls panel: prev, the seek nudges around play/pause,
-//! next, and the loop and shuffle modes, plus the opt-in buttons the
-//! arrange editor offers.
-
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -46,30 +42,20 @@ pub enum PlaybackItem {
     SeekForward,
     Next,
     Stop,
-    /// The speaker button: a click mutes, the wheel nudges the level, and a
-    /// right-click opens the slider. The volume strip without the strip,
-    /// for a transport that only has room for the one button.
     Volume,
     Repeat,
     Shuffle,
-    /// Whether a queue that runs out keeps playing (ADR 17).
     Continue,
-    /// Whether track boundaries overlap, and for how long (ADR 19).
     Crossfade,
     Random,
-    /// Armed, the playing track ends the motion and the next cues up paused.
     StopAfter,
-    /// Mark A, mark B, and a third press clears the repeat.
     AbRepeat,
     Favourite,
     Rating,
-    /// A flexible gap; the strip holds as many as the layout needs.
     Spacer,
-    /// A spacer with a hairline across its gap.
     Divider,
 }
 
-/// Stock order: where a menu toggle slots a re-shown button back in.
 const ITEMS: &[panel::ArrangeSpec<PlaybackItem>] = &[
     panel::ArrangeSpec {
         key: "playback-item-previous",
@@ -199,8 +185,6 @@ const ITEMS: &[panel::ArrangeSpec<PlaybackItem>] = &[
     },
 ];
 
-/// Reads through [`TransportConfigDump`] so layouts from before the
-/// ordered list still load.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(from = "TransportConfigDump")]
 pub struct TransportConfig {
@@ -208,16 +192,12 @@ pub struct TransportConfig {
     pub chrome: PanelChrome,
     pub align: Align,
     pub play_highlight: PlayHighlight,
-    /// Display order; one not listed is hidden.
     pub items: Vec<PlaybackItem>,
     pub random_mode: RandomMode,
 }
 
 impl Default for TransportConfig {
     fn default() -> Self {
-        // Continue is opt-in even though continuation ships on (ADR 17): its
-        // strategy is picked on the Behavior page, and a stock button for every
-        // quiet mode turns a transport into a dashboard.
         TransportConfig {
             chrome: PanelChrome::default(),
             align: Align::default(),
@@ -236,8 +216,6 @@ impl Default for TransportConfig {
     }
 }
 
-/// The presets every Playback panel can take, keyed by their i18n name.
-/// Chrome stays default: a built-in carries no title, theme or shader.
 pub fn builtin_presets() -> Vec<(&'static str, TransportConfig)> {
     use PlaybackItem::*;
 
@@ -268,8 +246,6 @@ pub fn builtin_presets() -> Vec<(&'static str, TransportConfig)> {
             },
         ),
         (
-            // Similar falls back to a plain random draw until the library is
-            // analyzed, so this is safe to ship on a fresh install.
             "playback-preset-discovery",
             TransportConfig {
                 random_mode: RandomMode::Similar,
@@ -282,9 +258,6 @@ pub fn builtin_presets() -> Vec<(&'static str, TransportConfig)> {
     ]
 }
 
-/// Newer layouts write the ordered list. Older ones had per-button
-/// toggles, folded back in the order the strip used to render; the one
-/// `seek` toggle was both nudges.
 #[derive(Deserialize)]
 struct TransportConfigDump {
     #[serde(flatten)]
@@ -334,8 +307,7 @@ impl From<TransportConfigDump> for TransportConfig {
                 on(dump.stop, PlaybackItem::Stop);
                 on(dump.repeat, PlaybackItem::Repeat);
                 on(dump.shuffle, PlaybackItem::Shuffle);
-                // Continue, crossfade, volume and the heart aren't in the stock strip,
-                // so an old layout comes back looking like a fresh install.
+
                 on(dump.random, PlaybackItem::Random);
                 items
             }
@@ -350,14 +322,11 @@ impl From<TransportConfigDump> for TransportConfig {
     }
 }
 
-/// A layout from before the dropdown reads as Random, the only draw it
-/// ever did.
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RandomMode {
     #[default]
     Random,
-    /// Off the acoustic vectors; needs the library analyzed.
     Similar,
 }
 
@@ -377,49 +346,30 @@ impl RandomMode {
 pub enum PlayHighlight {
     #[default]
     Circle,
-    /// The same radius every other control uses.
     Square,
     None,
 }
 
-/// What's playing belongs to the track info panel.
 pub struct TransportPanel {
     state: AppState,
     config: TransportConfig,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
-    /// The row before a menu toggle hid a control, so re-showing it restores
-    /// its place. Panel state, not config.
     items_stash: Option<Vec<PlaybackItem>>,
-    /// Lets the frame where the fade disappears tell a finished fade (glow
-    /// out) from a cancelled one (vanish).
     last_fade: Option<crate::player::FadeView>,
-    /// When a finished fade ended and which button drew it. The gated
-    /// observer goes quiet at the end, so the render drives these frames.
     outro: Option<(Instant, bool)>,
-    /// When the A-B cycle took its first mark. Nothing else wakes the panel
-    /// for the pulse, so the render drives it.
     ab_waiting: Option<Instant>,
-    /// Bumped per mode press, so a stale hold check knows its press is over.
     press_seq: u64,
-    /// Taken on release, so a press that turned into a hold doesn't also
-    /// toggle.
     press: Option<ModePress>,
-    /// The `PopoutHost` dock menu's shape: a gpui-component context menu only
-    /// opens on right-click.
+    /// A gpui-component context menu only opens on right-click.
     mode_menu: Option<(Point<Pixels>, Entity<PopupMenu>, Subscription)>,
-    /// Where the right-click on the speaker hit, while the slider is open.
     volume_at: Option<Point<Pixels>>,
     volume_scrub: ScrubState,
-    /// Cached so a frame never turns into a database lookup.
     marks: MarkCache,
     _player_changed: Subscription,
     _library_changed: Subscription,
 }
 
-/// A click does something and a hold opens its shades: shuffle order,
-/// crossfade length, and the draw. Continue isn't one: its strategies
-/// differ in kind and need a sentence each on the Behavior page.
 #[derive(Clone, Copy, PartialEq)]
 enum ModeButton {
     Shuffle,
@@ -428,15 +378,11 @@ enum ModeButton {
 }
 
 struct ModePress {
-    /// The delayed hold check compares against the panel's counter, so a
-    /// replaced press can't open a menu for the one after it.
     seq: u64,
     button: ModeButton,
-    /// Set by the delayed check, so the release knows not to toggle.
     opened: bool,
 }
 
-/// The names the Playback page gives the orders.
 fn shuffle_label(mode: ShuffleMode) -> gpui::SharedString {
     match mode {
         ShuffleMode::Random => rox_i18n::t!("settings-playback-shuffle-random"),
@@ -445,8 +391,6 @@ fn shuffle_label(mode: ShuffleMode) -> gpui::SharedString {
     }
 }
 
-/// Random keeps the crossed arrows. Similar takes the radio, the metaphor
-/// people already have for "more of this", and Albums the record.
 fn mode_icon(mode: ShuffleMode) -> &'static str {
     match mode {
         ShuffleMode::Random => icons::SHUFFLE,
@@ -455,8 +399,6 @@ fn mode_icon(mode: ShuffleMode) -> &'static str {
     }
 }
 
-/// Similar takes the waveform, not the shuffle's radio: two buttons in one
-/// strip with the same glyph would read as the same switch twice.
 fn draw_icon(mode: RandomMode) -> &'static str {
     match mode {
         RandomMode::Random => icons::DICE,
@@ -464,16 +406,12 @@ fn draw_icon(mode: RandomMode) -> &'static str {
     }
 }
 
-/// Zero is off. Round numbers only: the Audio page's scrub sets anything
-/// between.
 const CROSSFADE_LENGTHS: [f32; 5] = [0.0, 2.0, 4.0, 6.0, 10.0];
 
-/// The scrub writes tenths, so equal at the readout's resolution.
 fn is_length(a: f32, b: f32) -> bool {
     (a - b).abs() < 0.05
 }
 
-/// Whole seconds, or a tenth where the scrub left it between.
 fn length_label(secs: f32) -> String {
     if secs <= 0.0 {
         rox_i18n::t!("panel-size-off").to_string()
@@ -484,28 +422,17 @@ fn length_label(secs: f32) -> String {
     }
 }
 
-/// Long enough that a click never hits it, short enough that the hold
-/// doesn't feel broken.
 const SHUFFLE_HOLD: Duration = Duration::from_millis(350);
 
-/// Short of the volume strip's cap: this hangs over the transport and only
-/// has to be long enough to aim at.
 const VOLUME_POP_W: Pixels = px(120.);
 
-/// A fade that got this far before disappearing finished; earlier was a
-/// stop or a seek. Short of 1.0 because the observer wakes per quantized
-/// step and may miss the last one.
 const OUTRO_FROM: f32 = 0.85;
 
-/// One breath of the A-B waiting dot.
 const AB_PULSE_SECS: f32 = 1.6;
-/// Never out: a dot that vanishes reads as the mark being dropped.
+
 const AB_PULSE_FLOOR: f32 = 0.35;
 const AB_DOT: Pixels = px(5.);
 
-/// Window-sized so any press off the flyout hits it and closes it.
-/// `size_full` would only span this short strip, leaving the flyout stuck
-/// open after a click elsewhere in the app.
 fn overlay_layer(window: &Window) -> Div {
     div()
         .w(window.bounds().size.width)
@@ -515,8 +442,6 @@ fn overlay_layer(window: &Window) -> Div {
 
 impl TransportPanel {
     pub fn new(state: AppState, config: TransportConfig, cx: &mut Context<Self>) -> Self {
-        // Play state, loop and shuffle change on a user action, never on the
-        // position tick, so the gated observe does.
         let _player_changed = observe_view(&state.player, cx);
         let _library_changed = cx.subscribe(
             &state.library,
@@ -546,8 +471,6 @@ impl TransportPanel {
         }
     }
 
-    /// A re-shown button goes back where it was; order changes in the
-    /// arrange editor.
     fn config_menu(
         &self,
         menu: PopupMenu,
@@ -602,9 +525,8 @@ impl TransportPanel {
         menu
     }
 
-    /// Its own control rather than [`panel::icon_control`]: that one fires on
-    /// mouse down, and a hold has to swallow the click it started. The corner
-    /// arrow also needs a positioned child.
+    /// Not [`panel::icon_control`]: that fires on mouse down, and a hold has to swallow the click
+    /// it started.
     fn mode_control(
         &self,
         button: ModeButton,
@@ -618,9 +540,7 @@ impl TransportPanel {
             ModeButton::Crossfade => "crossfade",
             ModeButton::Random => "random",
         };
-        // A button whose menu would hold one row isn't a button with a menu.
-        // Until something is described the draw loses its hold. Shuffle keeps
-        // it: Random and Albums need nothing described.
+
         if button == ModeButton::Random && !crate::player::similar_ready() {
             return panel::icon_control(
                 icon,
@@ -630,7 +550,7 @@ impl TransportPanel {
                 cx,
             );
         }
-        // The chevron only hints at the hold; the tooltip says it.
+
         let tip = panel::Tip::keyed(
             key,
             match button {
@@ -659,7 +579,6 @@ impl TransportPanel {
                     cx.listener(|this, _, _, cx| this.release_mode(cx)),
                 )
                 .child(svg().path(icon).size(px(16.)).text_color(color))
-                // Without the corner mark nobody knows to hold.
                 .child(
                     div().absolute().top(px(0.)).right(px(0.)).child(
                         svg()
@@ -671,7 +590,6 @@ impl TransportPanel {
         )
     }
 
-    /// Remembers where it went down so the menu can hang from there.
     fn press_mode(
         &mut self,
         button: ModeButton,
@@ -689,8 +607,6 @@ impl TransportPanel {
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(SHUFFLE_HOLD).await;
             this.update_in(cx, |this, window, cx| {
-                // Only if this exact press is still down: a release or a second press
-                // makes this stale.
                 let held = this
                     .press
                     .as_ref()
@@ -708,7 +624,6 @@ impl TransportPanel {
         .detach();
     }
 
-    /// A hold already did its work and swallows the click.
     fn release_mode(&mut self, cx: &mut Context<Self>) {
         let Some(press) = self.press.take() else {
             return;
@@ -725,8 +640,6 @@ impl TransportPanel {
                 .state
                 .player
                 .update(cx, |player, cx| player.toggle_crossfade(cx)),
-            // The draw isn't a toggle: a press does whichever draw the dropdown last
-            // picked.
             ModeButton::Random => self.play_draw(cx),
         }
     }
@@ -752,16 +665,13 @@ impl TransportPanel {
         cx.notify();
     }
 
-    /// The same orders the Behavior page lists and explains.
     fn shuffle_menu(&self, window: &mut Window, cx: &mut Context<Self>) -> Entity<PopupMenu> {
         let current = self.state.player.read(cx).shuffle_mode();
         let player = self.state.player.clone();
         PopupMenu::build(window, cx, move |menu, _, _| {
-            // The check goes on the right: a left check replaces the row's icon
-            // (`render_icon`) instead of joining it.
+            // A left check replaces the row's icon instead of joining it.
             let mut menu = menu.check_side(Side::Right);
-            // Similar is left off while it has nothing to sort by, so there's
-            // no disabled row here.
+
             let similar = crate::player::similar_ready();
             for mode in ShuffleMode::ALL {
                 if mode == ShuffleMode::Similar && !similar {
@@ -782,13 +692,10 @@ impl TransportPanel {
         })
     }
 
-    /// The pick belongs to the panel, unlike shuffle's order: nothing else
-    /// reads it, and a strip with two draw buttons can have one of each.
     fn random_menu(&self, window: &mut Window, cx: &mut Context<Self>) -> Entity<PopupMenu> {
         let current = self.random_mode();
         let weak = cx.entity().downgrade();
         PopupMenu::build(window, cx, move |menu, _, _| {
-            // On the right; see `shuffle_menu`.
             let mut menu = menu.check_side(Side::Right);
             for mode in RandomMode::ALL {
                 let weak = weak.clone();
@@ -809,22 +716,18 @@ impl TransportPanel {
         })
     }
 
-    /// Lengths rather than a free number: the scrub lives on the Audio page.
-    /// The album row is a switch, since a check would read as a sixth length.
     fn crossfade_menu(&self, window: &mut Window, cx: &mut Context<Self>) -> Entity<PopupMenu> {
         let player = self.state.player.read(cx);
         let current = player.crossfade_secs();
         let albums = player.crossfade_albums();
         let entity = self.state.player.clone();
-        // Plus the current length when the scrub left it between presets.
-        // Rounding 4.3 onto 4 would mark a row that isn't what's playing.
+
         let mut lengths = CROSSFADE_LENGTHS.to_vec();
         if !lengths.iter().any(|secs| is_length(*secs, current)) {
             lengths.push(current);
             lengths.sort_by(f32::total_cmp);
         }
         PopupMenu::build(window, cx, move |menu, _, _| {
-            // On the right; see `shuffle_menu`.
             let mut menu = menu.check_side(Side::Right);
             for secs in lengths.iter().copied() {
                 let player = entity.clone();
@@ -837,8 +740,7 @@ impl TransportPanel {
                         }),
                 );
             }
-            // With the length off there are no boundaries, so the album switch would
-            // change nothing.
+
             if current <= 0.0 {
                 return menu;
             }
@@ -853,8 +755,6 @@ impl TransportPanel {
                         .gap(tokens::SPACE_MD)
                         .w_full()
                         .child(rox_i18n::t!("playback-crossfade-inside-albums"))
-                        // The switch is the row's face: the menu item takes the click anywhere
-                        // along the row.
                         .child(panel::toggle_face(albums))
                 })
                 .on_click(move |_, _, cx| {
@@ -864,9 +764,6 @@ impl TransportPanel {
         })
     }
 
-    /// The glyph matches the volume strip's, crossed out while muted and one
-    /// wave low. Its own control since [`panel::icon_control`] only handles a
-    /// left click.
     fn volume_control(&self, volume: f32, muted: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let (speaker, color) = if muted {
             (icons::VOLUME_X, palette::text_faint())
@@ -875,8 +772,7 @@ impl TransportPanel {
         } else {
             (icons::VOLUME_2, palette::text())
         };
-        // Nothing beside this button shows the level, so the tip carries it and
-        // names the right-click.
+
         let percent = (volume * 100.0).round() as u64;
         let tip = if muted {
             rox_i18n::t!("playback-volume-tip-muted", percent = percent).to_string()
@@ -901,8 +797,8 @@ impl TransportPanel {
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(|this: &mut Self, event: &gpui::MouseDownEvent, _, cx| {
-                        // The tab panel opens its dropdown on a body right-click; swallow this
-                        // or the slider opens under a menu.
+                        // The tab panel opens its dropdown on a body right-click; swallow this or
+                        // the slider opens under a menu.
                         cx.stop_propagation();
                         this.volume_at = Some(event.position);
                         cx.notify();
@@ -917,8 +813,6 @@ impl TransportPanel {
         )
     }
 
-    /// Drawn by hand over the occluding layer rather than built as a menu: a
-    /// slider isn't a list of picks.
     fn volume_slider(
         &self,
         at: Point<Pixels>,
@@ -931,8 +825,6 @@ impl TransportPanel {
         let player = self.state.player.clone();
         let look = tokens::slider_look();
         let card = div()
-            // The card takes its own clicks, so a press on the slider doesn't close
-            // it.
             .occlude()
             .flex()
             .items_center()
@@ -945,7 +837,6 @@ impl TransportPanel {
             .shadow_md()
             .child(
                 div()
-                    // Fixed: this hangs over the strip, so there's no width to fill.
                     .w(VOLUME_POP_W)
                     .flex_none()
                     .h(tokens::CONTROL_H)
@@ -1021,8 +912,6 @@ impl TransportPanel {
         cx.notify();
     }
 
-    /// Resolves and caches on a track change. No id while nothing plays or
-    /// the library doesn't know the file.
     fn current_marks(&mut self, cx: &App) -> Marks {
         let Some(key) = TrackSource::Playing.resolve(&self.state, cx) else {
             self.marks.clear();
@@ -1032,9 +921,6 @@ impl TransportPanel {
         self.marks.resolve(&key, self.state.library.read(cx))
     }
 
-    /// Similar reads as Random while there's nothing to draw it from, the
-    /// same fallback shuffle has. The pick itself stays, so analyzing later
-    /// brings it back.
     fn random_mode(&self) -> RandomMode {
         if self.config.random_mode == RandomMode::Similar && !crate::player::similar_ready() {
             return RandomMode::Random;
@@ -1042,8 +928,6 @@ impl TransportPanel {
         self.config.random_mode
     }
 
-    /// The player does both library draws; this hands over the library. A
-    /// plugin track playing draws Similar from its plugin's radio instead.
     fn play_draw(&mut self, cx: &mut Context<Self>) {
         let library = self.state.library.clone();
         let mut mode = self.random_mode();
@@ -1061,8 +945,6 @@ impl TransportPanel {
                 return;
             }
 
-            // Similar open only through a plugin has nothing to draw a local
-            // track's neighbours from.
             if !crate::settings::similarity_ready() {
                 mode = RandomMode::Random;
             }
@@ -1168,8 +1050,7 @@ impl Render for TransportPanel {
         let chrome = self.config.chrome.clone();
         let focus = self.focus.clone();
         let body = panel::themed(&chrome, || self.body(window, cx).track_focus(&focus));
-        // The afterglow and the A-B pulse outlast what the observer watches, so
-        // the panel asks for its own frames.
+
         if self.outro.is_some() || self.ab_waiting.is_some() {
             window.request_animation_frame();
         }
@@ -1182,18 +1063,15 @@ impl TransportPanel {
         let player = self.state.player.read(cx);
         let playing = player.is_playing();
         let active = player.is_active();
-        // A station dialling or redialling: the one wait that outlasts a frame,
-        // shown on the play button that started it. A file answers None.
+
         let waiting = player
             .stream_state()
             .filter(|state| matches!(state, StreamState::Opening | StreamState::Reconnecting));
-        // A skip or jump to a track that takes a while to open: a plugin's,
-        // or a server's. The old track still holds the clock meanwhile.
+
         let opening = player.opening().is_some();
         let volume = player.volume();
         let muted = player.muted();
-        // Loop reads through the button: dim off, the accent on, the one-track
-        // glyph for single-track loop. The tooltip says it in words too.
+
         let (loop_icon, loop_color, loop_tip) = match player.loop_mode() {
             LoopMode::Off => (
                 icons::REPEAT,
@@ -1211,8 +1089,7 @@ impl TransportPanel {
                 rox_i18n::t!("playback-loop-track"),
             ),
         };
-        // Shuffle's glyph follows the mode, so it says what a press would do;
-        // the colour says whether it's on.
+
         let shuffle_mode = player.shuffle_mode();
         let shuffle_color = if player.shuffle() {
             palette::accent()
@@ -1234,8 +1111,7 @@ impl TransportPanel {
         } else {
             palette::accent()
         };
-        // The one glyph can't show which strategy is refilling, so the tooltip
-        // names it.
+
         let continue_tip = match player.continuation_mode() {
             continuation::Mode::Off => rox_i18n::t!("playback-continue-off"),
             continuation::Mode::Continue => rox_i18n::t!("playback-continue-down-list"),
@@ -1256,8 +1132,7 @@ impl TransportPanel {
         } else {
             rox_i18n::t!("playback-crossfade-off").to_string()
         };
-        // The draw has no on/off state, so it's never dim; the glyph and the
-        // words follow the pick.
+
         let random_mode = self.random_mode();
         let random_tip = match random_mode {
             RandomMode::Random => rox_i18n::t!("playback-random-tip-random"),
@@ -1273,15 +1148,14 @@ impl TransportPanel {
         } else {
             rox_i18n::t!("playback-stop-after-tip")
         };
-        // Off, waiting on one mark, or the accent while a section repeats.
+
         let ab = player.ab_state();
         let ab_color = match ab {
             AbState::Off => palette::text_faint(),
             AbState::ASet(_) => palette::text(),
             AbState::Looping(..) => palette::accent(),
         };
-        // The wait for B needs a sign: the first press changed nothing audible.
-        // A corner dot breathes until the second mark lands or the cycle drops.
+
         match ab {
             AbState::ASet(_) => {
                 if self.ab_waiting.is_none() {
@@ -1302,11 +1176,9 @@ impl TransportPanel {
                     .to_string()
             }
         };
-        // A crossfade in flight sweeps across the button that started it, in the
-        // direction the queue moved. A boundary fade shows on Next.
+
         let fade = player.crossfade();
-        // Finished means the afterglow; cancelled means gone, since glowing over
-        // a stop would celebrate an interruption.
+
         if fade.is_some() {
             self.outro = None;
             self.last_fade = fade;
@@ -1315,8 +1187,7 @@ impl TransportPanel {
         {
             self.outro = Some((Instant::now(), last.back));
         }
-        // Starts at full and falls off with the square, most of the dissolve in
-        // the front half.
+
         let outro = self.outro.and_then(|(at, back)| {
             let t = at.elapsed().as_secs_f32() / tokens::EASE_SECS;
             (t < 1.0).then_some((back, (1.0 - t) * (1.0 - t)))
@@ -1324,7 +1195,7 @@ impl TransportPanel {
         if outro.is_none() {
             self.outro = None;
         }
-        // Resolving costs a lookup, so only while the heart is shown.
+
         let heart = if self.config.items.contains(&PlaybackItem::Favourite) {
             self.current_marks(cx)
         } else {
@@ -1366,13 +1237,9 @@ impl TransportPanel {
                     cx,
                 )
                 .into_any_element(),
-                // The accent fill marks the primary action; the config picks its shape
-                // or drops it. The only button with its own key, so its tip trails the
-                // shortcut.
                 PlaybackItem::Play => panel::Tip::keyed(
                     "play",
                     match waiting {
-                        // The same sentences the strip's LIVE mark carries.
                         Some(StreamState::Reconnecting) => {
                             rox_i18n::t!("transport-live-reconnecting")
                         }
@@ -1411,9 +1278,6 @@ impl TransportPanel {
                             }),
                         )
                         .child(match waiting.is_some() || opening {
-                            // A pause glyph while a station answers says the press did something it
-                            // hasn't yet. The spinner is the app's standard wait, at the glyph's
-                            // size.
                             true => Spinner::new().color(play_ink.into()).into_any_element(),
 
                             false => svg()
@@ -1444,8 +1308,6 @@ impl TransportPanel {
                     cx,
                 )
                 .into_any_element(),
-                // Stop ejects the track and every view over the session goes idle. Dim
-                // while nothing is loaded.
                 PlaybackItem::Stop => panel::icon_control(
                     icons::STOP,
                     if active {
@@ -1462,8 +1324,6 @@ impl TransportPanel {
                 PlaybackItem::Repeat => panel::icon_control(
                     loop_icon,
                     loop_color,
-                    // Keyed: the glyph and the words follow the mode, and the id has to
-                    // stay fixed under them.
                     panel::Tip::keyed("loop", loop_tip.clone()),
                     |this: &mut Self, cx| this.state.player.update(cx, |p, _| p.cycle_loop()),
                     cx,
@@ -1478,8 +1338,6 @@ impl TransportPanel {
                         cx,
                     )
                     .into_any_element(),
-                // A plain toggle: the strategy is the Behavior page's business. One
-                // glyph, since to the ear the strategies differ only in taste.
                 PlaybackItem::Continue => panel::icon_control(
                     icons::INFINITY,
                     continue_color,
@@ -1492,8 +1350,6 @@ impl TransportPanel {
                     cx,
                 )
                 .into_any_element(),
-                // One glyph whatever the length: the colour already says whether
-                // anything fades.
                 PlaybackItem::Crossfade => self
                     .mode_control(
                         ModeButton::Crossfade,
@@ -1524,8 +1380,6 @@ impl TransportPanel {
                     cx,
                 )
                 .into_any_element(),
-                // One button for mark, mark, clear: these controls have no secondary
-                // click.
                 PlaybackItem::AbRepeat => panel::icon_control(
                     icons::MOVE_HORIZONTAL,
                     ab_color,
@@ -1561,8 +1415,6 @@ impl TransportPanel {
                                 } else {
                                     palette::text_faint()
                                 }))
-                                // Stays up dimmed so the strip holds its shape while the queue turns
-                                // over.
                                 .when(heart.id.is_none(), |d| d.opacity(0.4))
                                 .when_some(heart.id, |d, id| {
                                     d.cursor_pointer()
@@ -1583,8 +1435,7 @@ impl TransportPanel {
                 }
                 PlaybackItem::Rating => {
                     let state = self.state.clone();
-                    // Keyed by the shown track so the hover preview matches every other
-                    // surface rating it.
+
                     let key = rating_id.unwrap_or(-1) as u64;
                     let control = rating_ui::control(key, rating_value, move |rating, _, cx| {
                         let Some(id) = rating_id else { return };
@@ -1597,7 +1448,6 @@ impl TransportPanel {
                         .flex()
                         .items_center()
                         .p(tokens::ICON_PAD)
-                        // Stays up dimmed so the strip holds its shape.
                         .when(rating_id.is_none(), |d| d.opacity(0.4))
                         .child(control)
                         .into_any_element()
@@ -1620,8 +1470,6 @@ impl TransportPanel {
             .gap(tokens::SPACE_XS)
             .px(tokens::SPACE_SM)
             .children(controls)
-            // The occluding layer under it closes the menu on an outside click,
-            // `PopoutHost`'s arrangement in panel.rs.
             .when_some(self.mode_menu.as_ref(), |strip, (at, menu, _)| {
                 strip.child(
                     deferred(
@@ -1643,8 +1491,6 @@ impl TransportPanel {
     }
 }
 
-// The playback row is fully composable, so it uses the app's own panel
-// floor instead of pinning a width.
 transport_panel!(
     TransportPanel,
     "playback",
@@ -1658,15 +1504,13 @@ mod tests {
         CROSSFADE_LENGTHS, PlaybackItem, RandomMode, TransportConfig, is_length, length_label,
     };
 
-    /// A 4.3 from the scrub isn't the 4: marking the wrong row is worse than
-    /// marking none.
     #[test]
     fn a_length_between_the_presets_reads_as_itself() {
         assert_eq!(length_label(0.0), "Off");
         assert_eq!(length_label(4.0), "4 s");
         assert_eq!(length_label(10.0), "10 s");
         assert_eq!(length_label(4.3), "4.3 s");
-        // The scrub snaps to tenths, so anything closer is the whole number.
+
         assert_eq!(length_label(3.999), "4 s");
 
         assert!(is_length(4.0, 4.0));
@@ -1776,7 +1620,6 @@ mod tests {
         assert!(back.items == config.items);
     }
 
-    /// Dividers repeat like spacers, so dedup keeps both of them.
     #[test]
     fn dividers_repeat_and_round_trip() {
         let config: TransportConfig =

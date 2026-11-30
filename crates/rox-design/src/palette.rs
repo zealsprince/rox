@@ -1,19 +1,3 @@
-//! The app palette per ADR 10: every color the UI draws, one token per role,
-//! behind plain accessors. Panels never inline hex values.
-//!
-//! The base palettes (one per theme) and the transparency scalars are
-//! app-wide. The art tint is per playback, keyed by player, so a second
-//! window's track tints only its own windows. With song theming on,
-//! [`set_seed`] moves every role's hue and chroma toward the cover while
-//! lightness holds, so the contrast ladder survives any album; a bright
-//! cover swaps in the light palette first. The one gpui-component widget
-//! theme is a global, so it follows the focused window's playback.
-//!
-//! Changes ease from wherever the palette visibly is. The statics sit
-//! outside gpui's reactivity, so every setter repaints explicitly. Per ADR
-//! 13 a panel can carry a [`PanelTheme`], a sparse override the accessors
-//! read inside [`scoped`].
-
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -33,16 +17,13 @@ pub fn alpha(color: Rgba, a: u8) -> Rgba {
     }
 }
 
-/// Deterministic off the alias-resolved, folded name, so a genre keeps its
-/// hue everywhere and as the library grows (an index-spaced scheme would
-/// reshuffle on every addition). Saturation and lightness pin per theme.
 pub fn genre_color(name: &str) -> Rgba {
     match genre_hash(name) {
         Some(hash) => {
             let dark = matches!(mode(), Mode::Dark);
             let (saturation, lightness): (f32, f32) =
                 if dark { (0.42, 0.34) } else { (0.52, 0.74) };
-            // A tone step so two genres in one hue family still split.
+
             let jitter = ((hash >> 9) % 16) as f32 / 16.0 * 0.12 - 0.06;
             Rgba::from(gpui::hsla(
                 hue_of(hash),
@@ -55,8 +36,6 @@ pub fn genre_color(name: &str) -> Rgba {
     }
 }
 
-/// The genre color and a partner drifted 25 to 60 degrees along the wheel,
-/// so every gradient leans its own way.
 pub fn genre_color_pair(name: &str) -> (Rgba, Rgba) {
     let base = genre_color(name);
     let Some(hash) = genre_hash(name) else {
@@ -64,11 +43,11 @@ pub fn genre_color_pair(name: &str) -> (Rgba, Rgba) {
     };
     let dark = matches!(mode(), Mode::Dark);
     let (saturation, lightness): (f32, f32) = if dark { (0.42, 0.34) } else { (0.52, 0.74) };
-    // Independent hash bits, so genres sharing a hue still differ.
+
     let drift = 0.07 + ((hash >> 17) % 64) as f32 / 64.0 * 0.10;
     let signed = if (hash >> 23) & 1 == 0 { drift } else { -drift };
     let partner_hue = (hue_of(hash) + signed).rem_euclid(1.0);
-    // Off the base's jittered tone, so the lean stays the same size.
+
     let jitter = ((hash >> 9) % 16) as f32 / 16.0 * 0.12 - 0.06;
     let step = if (hash >> 29) & 1 == 0 { 0.07 } else { -0.07 };
     let partner = Rgba::from(gpui::hsla(
@@ -80,19 +59,13 @@ pub fn genre_color_pair(name: &str) -> (Rgba, Rgba) {
     (base, partner)
 }
 
-/// For derived looks beyond color (the genre grid's motifs). 0 for untagged.
 pub fn genre_seed(name: &str) -> u64 {
     genre_hash(name).unwrap_or(0)
 }
 
-/// FNV-1a finished with splitmix64, since raw FNV mixes its low bits poorly
-/// on short keys. None for the untagged bucket.
-///
-/// Consumers slice disjoint fields off this hash; keep the map here: hue
-/// `% 360` over the whole word, lightness jitter bits 9-12, motif 13-16,
-/// drift 17-29, placement and scale 33-41, symmetry 42-44, gradient angle
-/// 45-53, arrangement rotation 55-59. Never take `% 8` or `% 16` of the raw
-/// value: both divide 360, so the field would track the hue.
+/// Bits: lightness 9-12, motif 13-16, drift 17-29, placement 33-41, symmetry 42-44, angle 45-53,
+/// rotation 55-59. Never `% 8` or `% 16` of the raw value: both divide 360, so it would track the
+/// hue.
 fn genre_hash(name: &str) -> Option<u64> {
     let key = rox_library::genre::resolve(name).to_lowercase();
     if key.is_empty() {
@@ -119,8 +92,6 @@ fn untagged_color() -> Rgba {
     }
 }
 
-/// By the color's own luminance rather than the theme, so a dim light
-/// palette still gets legible cards.
 pub fn text_on(color: Rgba) -> Rgba {
     if reads_light(color) {
         rgb(0x1c1c1e)
@@ -129,7 +100,6 @@ pub fn text_on(color: Rgba) -> Rgba {
     }
 }
 
-/// Whether text on this color wants to be dark: [`text_on`]'s cut.
 pub fn reads_light(color: Rgba) -> bool {
     0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b > 0.55
 }
@@ -149,9 +119,6 @@ fn scaled(color: Rgba, opacity: f32) -> Rgba {
         ..color
     }
 }
-
-// Oklch, hand-rolled from Ottosson's reference so tinting can hold a
-// token's lightness exactly, which sRGB or HSL math can't.
 
 fn srgb_to_linear(c: f32) -> f32 {
     if c <= 0.04045 {
@@ -204,8 +171,7 @@ fn in_gamut((r, g, b): (f32, f32, f32)) -> bool {
     fits(r) && fits(g) && fits(b)
 }
 
-/// Out of gamut, chroma shrinks until the color fits: clipping channels
-/// would shift lightness, and lightness and hue are the promise.
+/// Out of gamut the chroma shrinks: clipping channels would shift lightness.
 pub fn oklch_to_rgba(lightness: f32, chroma: f32, hue: f32, a: f32) -> Rgba {
     let mut linear = oklch_to_linear(lightness, chroma, hue);
     if !in_gamut(linear) {
@@ -228,12 +194,9 @@ pub fn oklch_to_rgba(lightness: f32, chroma: f32, hue: f32, a: f32) -> Rgba {
     }
 }
 
-/// `name` keys the settings map and stays stable. The editor names a role and
-/// its group through the `palette-role-*` and `palette-group-*` messages,
-/// derived by [`role_key`] and [`group_key`].
+/// `name` keys the settings map and stays stable.
 pub struct Role {
     pub name: &'static str,
-    /// One of `core`, `surfaces`, `tints` or `ink`.
     pub group: &'static str,
     pub get: fn(&Palette) -> Rgba,
     pub set: fn(&mut Palette, Rgba),
@@ -261,13 +224,6 @@ const GROUND: Rgba = Rgba {
     a: 1.0,
 };
 
-/// One line per role defines its [`Palette`] field, default, accessor, and
-/// [`ROLES`] entry. `surfaces` read out at surface opacity; `tints` draw on
-/// a surface that already has the wash, so they read at its square; `ink`
-/// lifts toward `text_bright` as surfaces thin, so contrast holds. The rest
-/// read plain. Across a theme switch `surfaces` and `tints` are the ground,
-/// easing the whole length, and every other role is ink, which turns over in
-/// a short span once the ground has crossed it ([`Tint`]).
 macro_rules! tokens {
     (
         $( $(#[$doc:meta])* $role:ident: $default:literal; )*
@@ -281,7 +237,6 @@ macro_rules! tokens {
             $( $(#[$idoc:meta])* $irole:ident: $idefault:literal; )*
         }
     ) => {
-        /// The default is the stock dark look.
         #[derive(Clone, Copy)]
         pub struct Palette {
             $( $(#[$doc])* pub $role: Rgba, )*
@@ -301,8 +256,6 @@ macro_rules! tokens {
             }
         }
 
-        /// White on every ink role and black on every ground one, so a bare
-        /// field pick can tell [`Tint::role`] which curve its role rides.
         const INK_MASK: Palette = Palette {
             $( $role: INK, )*
             $( $srole: GROUND, )*
@@ -311,7 +264,6 @@ macro_rules! tokens {
         };
 
         impl Palette {
-            /// The surfaces and tints at `ground`, every other role at `ink`.
             fn blended(from: &Palette, to: &Palette, ground: f32, ink: f32) -> Palette {
                 Palette {
                     $( $role: mix(from.$role, to.$role, ink), )*
@@ -331,8 +283,6 @@ macro_rules! tokens {
             }
         }
 
-        // An accessor can go uncalled while its role is still read through
-        // the field. Each checks the panel scope first.
         $(
             $(#[$doc])*
             #[allow(dead_code)]
@@ -388,26 +338,23 @@ macro_rules! tokens {
 
 tokens! {
     accent: 0xffb300;
-    /// The accent lifted toward white, for hover.
+
     accent_hover: 0xfed840;
-    /// The mark over accent fills: playheads, knobs, peak caps. Song theming
-    /// gives it the cover's runner-up color.
+
     highlight: 0xfacc15;
 
     border: 0x333333;
     border_light: 0x3a3a3a;
 
-    // Fixed text roles: the top of the ladder ink lifts toward, and text on
-    // opaque accent fills.
     text_bright: 0xe0e0e0;
-    /// Text over accent-filled controls.
+
     text_on_accent: 0x121212;
 
     @surfaces {
         bg_root: 0x121212;
         bg_panel: 0x181818;
         bg_elevated: 0x1c1c1c;
-        /// The grouped lists' heading strips.
+
         bg_header: 0x1c1c1c;
         bg_menubar: 0x242424;
         bg_menu: 0x262626;
@@ -417,7 +364,6 @@ tokens! {
         bg_control_hover: 0x3a3a3a;
     }
 
-    // Fills that always draw on one of the surfaces above.
     @tints {
         bg_input: 0x141414;
         bg_toolbar: 0x1f1f1f;
@@ -433,7 +379,6 @@ tokens! {
     }
 }
 
-/// Tolerates a missing `#` from a hand edit.
 pub fn parse_hex(hex: &str) -> Option<Rgba> {
     let hex = hex.trim().trim_start_matches('#');
     if hex.len() != 6 {
@@ -459,13 +404,10 @@ impl Palette {
             .collect()
     }
 
-    /// Unknown keys and bad values fall away, so the file stays valid across
-    /// role changes in both directions.
     pub fn from_map(map: &BTreeMap<String, String>) -> Palette {
         Palette::from_map_over(Palette::default(), map)
     }
 
-    /// The light theme's read, over [`Palette::light`].
     pub fn from_map_over(anchor: Palette, map: &BTreeMap<String, String>) -> Palette {
         let mut palette = anchor;
         for role in ROLES {
@@ -473,8 +415,7 @@ impl Palette {
                 (role.set)(&mut palette, color);
             }
         }
-        // bg_header used to be bg_elevated, so a palette naming only the
-        // latter keeps its look. [compat]
+        // A palette naming only `bg_elevated`, `bg_header`'s old name, keeps its look.
         if !map.contains_key("bg_header")
             && let Some(color) = map.get("bg_elevated").and_then(|hex| parse_hex(hex))
         {
@@ -484,12 +425,6 @@ impl Palette {
     }
 }
 
-/// A panel's sparse palette override, stored in its config in the layout
-/// dump. An overridden role reads as written; the rest follow the app
-/// palette. A value may name another app role instead of a hex color, and
-/// then follows it live. References only ever point into the app palette,
-/// so there's nothing to recurse through. The frame knobs are geometry, so
-/// the themed wrapper applies them directly rather than through the scope.
 #[derive(Clone, Default, PartialEq, Serialize)]
 pub struct PanelTheme {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -498,35 +433,24 @@ pub struct PanelTheme {
     pub surface_opacity: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub margin: Option<Sides>,
-    /// Kept in the panel's own background: the content pulls in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub padding: Option<Sides>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rounding: Option<f32>,
-    /// A side at zero draws nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub border: Option<Sides>,
-    /// An older config's edge mask, folded over whichever width wins by
-    /// [`border_sides`](PanelTheme::border_sides). Editing the border bakes it
-    /// in and clears this. [compat]
     #[serde(skip_serializing)]
     pub legacy_border_edges: Option<BorderEdges>,
-    /// A name that isn't installed falls back at render.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font: Option<String>,
-    /// A multiplier over the app font size, clamped to
-    /// [`PANEL_FONT_SCALE_MIN`]..=[`PANEL_FONT_SCALE_MAX`] at render.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_scale: Option<f32>,
-    /// The panel's own [`SliderLook`](crate::tokens::SliderLook) rounding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slider_rounding: Option<f32>,
-    /// Whether the panel's sliders draw their knob.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slider_knob: Option<bool>,
 }
 
-/// Hand-written on the reading side so the legacy border mask has a field.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct PanelThemeRepr {
@@ -571,7 +495,6 @@ impl PanelTheme {
         }
     }
 
-    /// Empty themes skip the scope and serialize away.
     pub fn is_empty(&self) -> bool {
         self.colors.is_empty()
             && self.surface_opacity.is_none()
@@ -586,8 +509,6 @@ impl PanelTheme {
             && self.slider_knob.is_none()
     }
 
-    /// Seeds the settings pickers; the live read path goes through
-    /// [`PanelTheme::scope`], where a reference stays attached.
     pub fn color(&self, role: &str) -> Option<Rgba> {
         let value = self.colors.get(role)?;
         if let Some(color) = parse_hex(value) {
@@ -623,8 +544,6 @@ impl PanelTheme {
         self.colors.insert(role.to_string(), target.to_string());
     }
 
-    /// Unknown and unparsable entries are dropped. None while no color or
-    /// opacity overrides, so renders skip the scope push.
     pub fn scope(&self) -> Option<Scope> {
         if self.colors.is_empty()
             && self.surface_opacity.is_none()
@@ -670,12 +589,9 @@ pub enum Side {
 }
 
 impl Side {
-    /// Clockwise from the top, the order the editors stack them.
     pub const ALL: [Side; 4] = [Side::Top, Side::Right, Side::Bottom, Side::Left];
 }
 
-/// Serializes as a bare number while every side matches, so configs from
-/// before the split read straight through.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Sides {
     pub top: f32,
@@ -728,8 +644,6 @@ impl Sides {
         self
     }
 
-    /// A hand-edited config can hold anything, and a negative inset would push
-    /// a panel out of its cell.
     pub fn positive(self) -> Sides {
         self.clamped(f32::INFINITY)
     }
@@ -741,7 +655,6 @@ impl Sides {
         }
     }
 
-    /// Relinks at the widest side, so what's on screen stays.
     pub fn linked(self) -> Sides {
         Sides::all(self.max())
     }
@@ -817,9 +730,8 @@ impl<'de> Deserialize<'de> for Sides {
     }
 }
 
-/// Hand-written because the serde above is: the derive would miss the
-/// bare-number form, and the workspace schema (ADR 22) would flag every
-/// file whose knobs were never split.
+/// Hand-written: the derive would miss the bare-number form, so the schema would flag unsplit
+/// knobs.
 impl schemars::JsonSchema for Sides {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         "Sides".into()
@@ -844,8 +756,6 @@ impl schemars::JsonSchema for Sides {
     }
 }
 
-/// Read from old configs and folded onto per-side widths; never written.
-/// [compat]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BorderEdges {
     #[serde(default = "edge_on")]
@@ -871,15 +781,12 @@ impl BorderEdges {
     };
 }
 
-/// A reference holds its target's accessor into the app palette, never
-/// another override, so resolution is one hop.
 #[derive(Clone, Copy)]
 enum ScopeColor {
     Literal(Rgba),
     Reference(fn(&Palette) -> Rgba),
 }
 
-/// Cheap to clone, so the themed wrapper can pass it into every render phase.
 #[derive(Clone)]
 pub struct Scope {
     colors: Arc<[(&'static str, ScopeColor)]>,
@@ -889,12 +796,9 @@ pub struct Scope {
 }
 
 thread_local! {
-    /// Innermost last, so nested themed subtrees stack. Thread-local is
-    /// enough: rendering and the paint closures run on the UI thread.
     static SCOPES: RefCell<Vec<Scope>> = const { RefCell::new(Vec::new()) };
 }
 
-/// The innermost panel's slider overrides, rounding then knob.
 pub(crate) fn scope_slider() -> (Option<f32>, Option<bool>) {
     SCOPES.with(|scopes| {
         scopes.borrow().last().map_or((None, None), |scope| {
@@ -903,7 +807,6 @@ pub(crate) fn scope_slider() -> (Option<f32>, Option<bool>) {
     })
 }
 
-/// A reference samples the live app palette at read time, so it eases.
 fn scope_color(role: &str) -> Option<Rgba> {
     SCOPES.with(|scopes| {
         scopes.borrow().last().and_then(|scope| {
@@ -920,9 +823,6 @@ fn scope_color(role: &str) -> Option<Rgba> {
 }
 
 thread_local! {
-    /// Set by workspaces, which always paint the cover backdrop. Other
-    /// windows follow the All Windows switch, and read opaque without it,
-    /// since transparency over a bare root makes a settings page illegible.
     static BACKDROPPED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -935,10 +835,6 @@ pub fn backdropped<R>(on: bool, f: impl FnOnce() -> R) -> R {
     })
 }
 
-/// The least the look's surface opacity gives a child window under the All
-/// Windows switch. Its backdrop is the cover wash alone, and a settings page
-/// drawn straight on a busy cover can't be read; a workspace has its own
-/// layout behind. A panel's own opacity still goes as set.
 const CHILD_SURFACE_FLOOR: f32 = 0.75;
 
 fn effective_opacity() -> f32 {
@@ -970,8 +866,6 @@ fn scope_opacity() -> Option<f32> {
 }
 
 thread_local! {
-    /// A panel font override's rem multiplier, innermost last. The twin of
-    /// [`SCOPES`], so [`scaled_px`] reads what the window rem uses.
     static REM_SCALES: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -979,8 +873,6 @@ fn panel_rem_scale() -> f32 {
     REM_SCALES.with(|scales| scales.borrow().last().copied().unwrap_or(1.0))
 }
 
-/// The pop happens in a drop guard, so an unwinding `f` can't leave the
-/// scale stuck.
 pub fn rem_scaled<R>(scale: f32, f: impl FnOnce() -> R) -> R {
     REM_SCALES.with(|scales| scales.borrow_mut().push(scale));
     struct Pop;
@@ -995,8 +887,6 @@ pub fn rem_scaled<R>(scale: f32, f: impl FnOnce() -> R) -> R {
     f()
 }
 
-/// The pop happens in a drop guard, so an unwinding `f` can't leave the
-/// scope stuck.
 pub fn scoped<R>(scope: &Scope, f: impl FnOnce() -> R) -> R {
     SCOPES.with(|scopes| scopes.borrow_mut().push(scope.clone()));
     struct Pop;
@@ -1011,10 +901,6 @@ pub fn scoped<R>(scope: &Scope, f: impl FnOnce() -> R) -> R {
     f()
 }
 
-/// `f` with the surfaces at least as solid as a child window's under a
-/// see-through look ([`CHILD_SURFACE_FLOOR`]): for chrome that floats over a
-/// look's own drawing, like the menubar a hidden bar reveals, which can't be
-/// read at the look's own opacity. The innermost scope's colours still hold.
 pub fn floored<R>(f: impl FnOnce() -> R) -> R {
     let opacity = effective_opacity().max(CHILD_SURFACE_FLOOR);
     let scope = SCOPES.with(|scopes| match scopes.borrow().last() {
@@ -1033,15 +919,10 @@ pub fn floored<R>(f: impl FnOnce() -> R) -> R {
     scoped(&scope, f)
 }
 
-/// What a cover contributes to derivation. The backdrop bake extracts one
-/// per track.
 #[derive(Clone, Copy)]
 pub struct Seed {
-    /// None for an achromatic cover, which still picks the ladder by lightness.
     pub primary: Option<Rgba>,
-    /// Far enough from the primary in hue to read as a second color.
     pub secondary: Option<Rgba>,
-    /// Mean perceptual lightness over the whole cover, gray mass and all.
     pub lightness: f32,
 }
 
@@ -1054,8 +935,6 @@ impl Seed {
     }
 }
 
-/// System is resolved against the OS in the settings layer, so only a
-/// concrete side gets here.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Dark,
@@ -1064,21 +943,14 @@ pub enum Mode {
 
 #[derive(Clone, Copy)]
 struct Base {
-    /// [`set`] writes the active side; derivation layers on top without
-    /// touching it.
     dark: Palette,
     light: Palette,
     mode: Mode,
-    /// Off, each tint's seed is only remembered for a later enable.
     art_theming: bool,
-    /// Song theming still tints, but a cover's brightness never swaps the
-    /// theme.
     keep_theme: bool,
     surface_opacity: f32,
     backdrop_strength: f32,
     backdrop_all_windows: bool,
-    /// [`apply`] projects it into the widget theme, whose root pushes it to
-    /// each window's rem per frame.
     font_size: f32,
 }
 
@@ -1091,43 +963,27 @@ impl Base {
     }
 }
 
-/// One playback's easing run toward its seed, per player. The seed is kept
-/// so a base or song-theming change can re-derive without the caller.
 #[derive(Clone, Copy)]
 pub struct Tint {
     seed: Option<Seed>,
     from: Palette,
     target: Palette,
     eased_at: Instant,
-    /// Seconds the run takes. Zero lands at once.
     length: f32,
-    /// The ink's own turn, its start and length in seconds into the run,
-    /// when the ink and the ground pass each other on the way. None moves
-    /// every role on the run's one curve.
     ink: Option<(f32, f32)>,
 }
 
-/// How long the ink takes to turn over across a theme switch at the usual
-/// paces. Long enough to read as a quick fade rather than a pop, short
-/// enough that the moment the text matches its ground is a frame or two.
 const INK_SPAN: f32 = 0.12;
 
-/// The least of a run the turn takes, so a slow switch turns its text at a
-/// pace that belongs to it: 120 ms in a 5 s fade reads as a flick against a
-/// ground that has barely moved.
 const INK_SLOW_SHARE: f32 = 0.06;
 
-/// The most of a run the ink's turn may take, so a short ease still has a
-/// ground that moves round it.
 const INK_SHARE: f32 = 0.4;
 
-/// Smoothstepped, so changes ease out instead of stopping dead.
 fn smooth(u: f32) -> f32 {
     let u = u.clamp(0.0, 1.0);
     u * u * (3.0 - 2.0 * u)
 }
 
-/// The `u` that [`smooth`] takes to `y`.
 fn unsmooth(y: f32) -> f32 {
     0.5 - ((1.0 - 2.0 * y.clamp(0.0, 1.0)).asin() / 3.0).sin()
 }
@@ -1148,7 +1004,6 @@ impl Tint {
         self.eased_at.elapsed().as_secs_f32()
     }
 
-    /// The ground's progress and the ink's, `at` seconds into the run.
     fn progress_at(&self, at: f32) -> (f32, f32) {
         if self.length <= 0.0 {
             return (1.0, 1.0);
@@ -1162,7 +1017,6 @@ impl Tint {
         (ground, ink)
     }
 
-    /// The ground's, which lands last.
     fn progress(&self) -> f32 {
         self.progress_at(self.elapsed()).0
     }
@@ -1173,8 +1027,6 @@ impl Tint {
         self.picked(pick, u)
     }
 
-    /// `pick` on the ink's curve whatever its role, for a choice that has
-    /// to turn with the text.
     fn ink_paced(&self, pick: impl Fn(&Palette) -> Rgba) -> Rgba {
         let (_, ink) = self.progress_at(self.elapsed());
         self.picked(pick, ink)
@@ -1201,9 +1053,6 @@ impl Tint {
         self.snapshot_at(self.elapsed())
     }
 
-    /// Whether the widget theme starts from the stock light set: the
-    /// palette's own surfaces decide, read at the ink's pace so the stock
-    /// tokens turn with the text.
     fn stock_light(&self) -> bool {
         self.stock_light_at(self.elapsed())
     }
@@ -1213,7 +1062,6 @@ impl Tint {
         Palette::blended(&self.from, &self.target, ink, ink).mean_surface_lightness() > LIGHT_COVER
     }
 
-    /// Starts from wherever each role visibly is, so nothing snaps.
     fn retarget(&mut self, base: &Base, length: Duration) {
         let at = self.elapsed();
         let (_, ink) = self.progress_at(at);
@@ -1228,14 +1076,12 @@ impl Tint {
     }
 }
 
-/// WCAG relative luminance.
 fn luminance(color: Rgba) -> f32 {
     0.2126 * srgb_to_linear(color.r)
         + 0.7152 * srgb_to_linear(color.g)
         + 0.0722 * srgb_to_linear(color.b)
 }
 
-/// WCAG contrast ratio, 1 to 21.
 fn contrast(a: Rgba, b: Rgba) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
@@ -1245,18 +1091,6 @@ fn dark_on_light(palette: &Palette) -> bool {
     luminance(palette.text) < luminance(palette.bg_panel)
 }
 
-/// Where the ink turns in a run from `from` to `to` over `length` seconds.
-///
-/// A run that takes dark text on a light ground to light text on a dark one
-/// (or back) can't ease the two together: they'd meet halfway and hold there
-/// for a third of the run. The ground eases the whole length and the ink
-/// holds, then turns over [`INK_SPAN`], more in a slow run, centred where the
-/// ground reads as well under the new ink as under the old. Any continuous
-/// path still passes the ground's luminance once; this keeps that to the
-/// span's middle frames.
-/// An ink caught mid-turn (`turning`) turns on at once, so a second switch
-/// never parks it on the ground. A run that crosses nothing, like a song's
-/// tint within one theme, keeps the one curve.
 fn ink_turn(from: &Palette, to: &Palette, length: f32, turning: bool) -> Option<(f32, f32)> {
     if length <= 0.0 {
         return None;
@@ -1272,8 +1106,6 @@ fn ink_turn(from: &Palette, to: &Palette, length: f32, turning: bool) -> Option<
         return None;
     }
 
-    // The old ink's contrast falls as the ground moves and the new one's
-    // rises, so the ground where they meet bisects.
     let edge = |g: f32| {
         let ground = mix(from.bg_panel, to.bg_panel, g);
         contrast(from.text, ground) - contrast(to.text, ground)
@@ -1292,9 +1124,6 @@ fn ink_turn(from: &Palette, to: &Palette, length: f32, turning: bool) -> Option<
     Some(((centre - span / 2.0).clamp(0.0, length - span), span))
 }
 
-/// What a window with no art tint of its own draws: the base palette, eased
-/// only across a theme switch, so every window fades together whether a
-/// cover tints it or not.
 static BASE_TINT: LazyLock<RwLock<Tint>> =
     LazyLock::new(|| RwLock::new(Tint::settled(Palette::default())));
 
@@ -1302,15 +1131,12 @@ fn base_tint() -> Tint {
     *BASE_TINT.read().unwrap()
 }
 
-/// The longest a theme switch eases, whatever a look says.
 pub const THEME_EASE_MAX_MS: u32 = 5000;
 
-/// How long a theme switch takes when the look doesn't say: the one pace.
 pub const THEME_EASE_DEFAULT: Duration = Duration::from_millis((EASE_SECS * 1000.0) as u64);
 
 static THEME_EASE: RwLock<Duration> = RwLock::new(THEME_EASE_DEFAULT);
 
-/// A look's `theme_ease` in milliseconds, None for the default.
 pub fn set_theme_ease(ms: Option<u32>) {
     let ease = match ms {
         Some(ms) => Duration::from_millis(u64::from(ms.min(THEME_EASE_MAX_MS))),
@@ -1319,14 +1145,10 @@ pub fn set_theme_ease(ms: Option<u32>) {
     *THEME_EASE.write().unwrap() = ease;
 }
 
-/// How long a theme switch eases, before Reduce Motion, which is the
-/// caller's to apply.
 pub fn theme_ease() -> Duration {
     *THEME_EASE.read().unwrap()
 }
 
-/// A static rather than a gpui global so the accessors keep their plain
-/// signatures and paint closures can read them without a context.
 static BASE: LazyLock<RwLock<Base>> = LazyLock::new(|| {
     RwLock::new(Base {
         dark: Palette::default(),
@@ -1341,22 +1163,16 @@ static BASE: LazyLock<RwLock<Base>> = LazyLock::new(|| {
     })
 });
 
-/// A window pushes [`window_tint`] before it renders.
 static TINTS: LazyLock<RwLock<HashMap<EntityId, Tint>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
-/// The gpui-component theme is one global, so it follows one tint: the
-/// focused window's.
 static FOCUSED: LazyLock<RwLock<Option<EntityId>>> = LazyLock::new(|| RwLock::new(None));
 
-/// The player whose window last took focus, for a surface that can't name
-/// its own.
 pub fn focused_player() -> Option<EntityId> {
     *FOCUSED.read().unwrap()
 }
 
 thread_local! {
-    /// Innermost last, matching [`SCOPES`].
     static TINT_STACK: RefCell<Vec<Tint>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -1367,8 +1183,6 @@ fn active_role(pick: impl Fn(&Palette) -> Rgba) -> Rgba {
     })
 }
 
-/// The palette as it paints this frame, mid-ease included: what the role
-/// accessors read, for a surface that looks a role up by name.
 pub fn eased() -> Palette {
     TINT_STACK.with(|stack| match stack.borrow().last() {
         Some(tint) => tint.snapshot(),
@@ -1380,8 +1194,6 @@ fn base_surface_opacity() -> f32 {
     BASE.read().unwrap().surface_opacity
 }
 
-/// The floor color, solid: what a window shows under see-through surfaces
-/// when it has no cover or shader to put there.
 pub fn backdrop_floor() -> Rgba {
     Rgba {
         a: 1.0,
@@ -1389,7 +1201,6 @@ pub fn backdrop_floor() -> Rgba {
     }
 }
 
-/// The floor color at the inverse of backdrop strength.
 pub fn backdrop_wash() -> Rgba {
     Rgba {
         a: 1.0 - BASE.read().unwrap().backdrop_strength,
@@ -1397,16 +1208,10 @@ pub fn backdrop_wash() -> Rgba {
     }
 }
 
-// Status tones, outside the user palette and the art tint: a warning that
-// turns the album's color stops reading as a warning. Here rather than in
-// tokens because ADR 12 keeps every color on this side.
-
-/// Bit-perfect, matched, claimed.
 pub fn tone_good() -> Rgba {
     tone(0x4ade80, 0x15803d)
 }
 
-/// A fallback, a resample, a setting the hardware rejected.
 pub fn tone_warn() -> Rgba {
     tone(0xfbbf24, 0xb45309)
 }
@@ -1415,11 +1220,7 @@ pub fn tone_bad() -> Rgba {
     tone(0xf87171, 0xb91c1c)
 }
 
-/// `bright` over a dark panel, `deep` over a light one: the bright amber
-/// measures 1.35:1 on the stock light panel, the deep one 4.06:1. Picked by
-/// the panel's own color like [`text_on`], so a tinted panel chooses for
-/// itself. Across a theme switch the panel is read at the ink's pace, so the
-/// tones turn with the text they sit among.
+/// The bright amber measures 1.35:1 on the stock light panel, the deep one 4.06:1.
 fn tone(bright: u32, deep: u32) -> Rgba {
     let panel = TINT_STACK.with(|stack| match stack.borrow().last() {
         Some(tint) => tint.ink_paced(|p| p.bg_panel),
@@ -1432,8 +1233,6 @@ fn tone(bright: u32, deep: u32) -> Rgba {
     }
 }
 
-/// The choke point for an app-wide change, so callers never replay seeds.
-/// The art tints run over `tinted`, the base over `untinted`.
 fn retarget_all(tinted: Duration, untinted: Duration) {
     let base = *BASE.read().unwrap();
     let mut tints = TINTS.write().unwrap();
@@ -1443,13 +1242,10 @@ fn retarget_all(tinted: Duration, untinted: Duration) {
     BASE_TINT.write().unwrap().retarget(&base, untinted);
 }
 
-/// A song or a palette edit eases an art tint at the one pace and lands the
-/// base at once.
 fn retarget_edit() {
     retarget_all(Duration::from_secs_f32(EASE_SECS), Duration::ZERO);
 }
 
-/// The one setter every palette edit goes through.
 pub fn set(palette: Palette, cx: &mut App) {
     {
         let mut base = BASE.write().unwrap();
@@ -1462,8 +1258,6 @@ pub fn set(palette: Palette, cx: &mut App) {
     drive(cx);
 }
 
-/// Startup and workspace apply, so the inactive side is set without a
-/// second ease.
 pub fn set_palettes(dark: Palette, light: Palette, cx: &mut App) {
     {
         let mut base = BASE.write().unwrap();
@@ -1474,9 +1268,6 @@ pub fn set_palettes(dark: Palette, light: Palette, cx: &mut App) {
     drive(cx);
 }
 
-/// A no-op resolution returns early instead of restarting every ease. Every
-/// window eases over `ease`, a tinted one or not; before any window is open
-/// it lands at once, so the first frame is already the theme.
 pub fn set_mode(mode: Mode, ease: Duration, cx: &mut App) {
     {
         let mut base = BASE.write().unwrap();
@@ -1506,8 +1297,6 @@ pub fn theme_palette(mode: Mode) -> Palette {
     }
 }
 
-/// No easing: the scalars are knobs, not palette colors. Persisting is the
-/// settings' writers' job.
 pub fn set_scalars(surface_opacity: f32, backdrop_strength: f32, cx: &mut App) {
     {
         let mut base = BASE.write().unwrap();
@@ -1526,8 +1315,6 @@ pub fn set_backdrop_all_windows(on: bool, cx: &mut App) {
     apply(cx);
 }
 
-/// Modest: the rem text classes scale while the px chrome holds, and past
-/// this the fixed chrome crowds the text.
 pub const FONT_SIZE_MIN: f32 = 12.0;
 pub const FONT_SIZE_MAX: f32 = 20.0;
 pub const FONT_SIZE_DEFAULT: f32 = 16.0;
@@ -1548,7 +1335,6 @@ pub fn set_app_font_size(size: f32, cx: &mut App) {
     apply(cx);
 }
 
-/// For fixed px heights where no `Window` is at hand to read the rem.
 pub fn font_scale() -> f32 {
     BASE.read().unwrap().font_size / FONT_SIZE_DEFAULT
 }
@@ -1557,14 +1343,11 @@ pub fn app_font_size() -> f32 {
     BASE.read().unwrap().font_size
 }
 
-/// The app size times any panel override in scope, which is the window rem
-/// over 16, so sizes derived here match the vendored table's.
+/// The window rem over 16, so sizes derived here match the vendored table's.
 pub fn row_scale() -> f32 {
     font_scale() * panel_rem_scale()
 }
 
-/// For the hand-rolled `uniform_list` rows, so they track the text the way
-/// the library table's rows do.
 pub fn scaled_px(length: f32) -> gpui::Pixels {
     px(length * row_scale())
 }
@@ -1572,13 +1355,12 @@ pub fn scaled_px(length: f32) -> gpui::Pixels {
 pub const PANEL_FONT_SCALE_MIN: f32 = 0.75;
 pub const PANEL_FONT_SCALE_MAX: f32 = 1.5;
 
-/// Keyed by player, so a track change tints only that player's windows.
 pub fn set_seed(player: EntityId, seed: Option<Seed>, cx: &mut App) {
     let base = *BASE.read().unwrap();
     {
         let mut tints = TINTS.write().unwrap();
         let tint = tints.entry(player).or_insert_with(base_tint);
-        // Consecutive tracks off one album have identical art.
+
         let unchanged = match (&tint.seed, &seed) {
             (None, None) => true,
             (Some(a), Some(b)) => a.same(b),
@@ -1588,7 +1370,7 @@ pub fn set_seed(player: EntityId, seed: Option<Seed>, cx: &mut App) {
             return;
         }
         tint.seed = seed;
-        // With song theming off the seed is only remembered.
+
         if !base.art_theming {
             return;
         }
@@ -1629,8 +1411,6 @@ pub fn app_surface_opacity() -> f32 {
     BASE.read().unwrap().surface_opacity
 }
 
-/// The active window tint's target, else the focused window's, else the
-/// base. What the locked editor swatches show and what export saves.
 pub fn resolved() -> Palette {
     if let Some(tint) = TINT_STACK.with(|stack| stack.borrow().last().copied()) {
         return tint.target;
@@ -1646,10 +1426,6 @@ pub fn resolved() -> Palette {
     *BASE.read().unwrap().active()
 }
 
-/// The palette the window being drawn settles on once any ease lands: its
-/// own tint's target, with the innermost panel's colours over it. It never
-/// falls back to the focused window, so a window that isn't focused reads
-/// its own colours.
 pub fn settled() -> Palette {
     let tint = TINT_STACK
         .with(|stack| stack.borrow().last().copied())
@@ -1676,13 +1452,10 @@ pub fn settled() -> Palette {
     palette
 }
 
-/// Whether the surfaces the window being drawn paints are solid: its
-/// opacity after the panel's own, the backdrop and the All Windows switch.
 pub fn surfaces_opaque() -> bool {
     effective_opacity() >= 1.0
 }
 
-/// Snapshotted per frame; the easing reads live off `eased_at`.
 pub fn window_tint(player: EntityId) -> Tint {
     match TINTS.read().unwrap().get(&player) {
         Some(tint) => *tint,
@@ -1690,8 +1463,6 @@ pub fn window_tint(player: EntityId) -> Tint {
     }
 }
 
-/// Kept whatever the song-theming switch says, for surfaces that color
-/// themselves off the art directly.
 pub fn seed(player: EntityId) -> Option<Seed> {
     TINTS
         .read()
@@ -1700,8 +1471,6 @@ pub fn seed(player: EntityId) -> Option<Seed> {
         .and_then(|tint| tint.seed)
 }
 
-/// The pop happens in a drop guard, so an unwinding `f` can't leave the
-/// tint stuck.
 pub fn tinted<R>(tint: Tint, f: impl FnOnce() -> R) -> R {
     TINT_STACK.with(|stack| stack.borrow_mut().push(tint));
     struct Pop;
@@ -1716,7 +1485,6 @@ pub fn tinted<R>(tint: Tint, f: impl FnOnce() -> R) -> R {
     f()
 }
 
-/// The theme change is deferred out of the render pass.
 pub fn note_focus(player: EntityId, active: bool, cx: &mut App) {
     if !active {
         return;
@@ -1751,15 +1519,10 @@ pub fn forget(player: EntityId, cx: &mut App) {
     }
 }
 
-// The menu overlays read opaque: a floating dropdown has no backdrop
-// behind it.
-
 pub fn bg_menu_opaque() -> Rgba {
     active_role(|p| p.bg_menu)
 }
 
-/// For a panel that lays text over its own image: the floor must hide the
-/// window backdrop, or two images fight under the words.
 pub fn bg_root_opaque() -> Rgba {
     active_role(|p| p.bg_root)
 }
@@ -1768,33 +1531,24 @@ pub fn bg_control_hover_opaque() -> Rgba {
     active_role(|p| p.bg_control_hover)
 }
 
-/// Enough for surfaces and text to pick up the album's cast, never enough
-/// to become it.
 const TINT_STRENGTH: f32 = 0.35;
 const TINT_CAP: f32 = 0.045;
-/// A colorful role keeps its chroma and swings only its hue.
+
 const CHROMATIC: f32 = 0.05;
-/// Borders sit on surfaces the backdrop saturates past the capped tint, so
-/// they take a share of the seed's chroma to stay a darker shade of the
-/// field.
+
 const BORDER_TINT: f32 = 0.6;
-/// The same cut [`apply`] makes to pick the widget baseline.
+
 const LIGHT_COVER: f32 = 0.70;
-/// One band per ladder. Pinning it to the ladder's own mark lightness would
-/// crush a vivid red to maroon on a light album.
+
 const HIGHLIGHT_DARK_BAND: (f32, f32) = (0.60, 0.85);
 const HIGHLIGHT_LIGHT_BAND: (f32, f32) = (0.30, 0.55);
 
 impl Palette {
-    /// The dark defaults' designed counterpart, and the far anchor
-    /// [`Palette::inverse`] applies edits to.
     pub fn light() -> Palette {
         Palette {
             accent: rgb(0xb07d00),
             accent_hover: rgb(0x976a00),
             highlight: rgb(0x1f1f1f),
-            // Deeper than a mirror of the dark deltas: the backdrop eats
-            // hairline contrast on translucent surfaces.
             border: rgb(0xb3b3b3),
             border_light: rgb(0xa9a9a9),
             text_bright: rgb(0x1a1a1a),
@@ -1831,10 +1585,6 @@ impl Palette {
         sum / count.max(1) as f32
     }
 
-    /// Not a raw lightness mirror: each role's oklch distance from the nearer
-    /// designed ladder is re-applied over the far one, so an untouched
-    /// palette returns the hand-tuned counterpart exactly and pinned pairs
-    /// like text on accent stay readable.
     pub fn inverse(&self) -> Palette {
         let dark = Palette::default();
         let light = Palette::light();
@@ -1859,9 +1609,6 @@ impl Palette {
     }
 }
 
-/// A bright cover derives over the light palette unless keep-theme pins
-/// the active side. An achromatic cover strips the colorful roles, so a
-/// black-and-white album gets a black-and-white app.
 fn derive(base: &Base, seed: Option<Seed>) -> Palette {
     let Some(seed) = seed else {
         return *base.active();
@@ -1879,8 +1626,6 @@ fn derive(base: &Base, seed: Option<Seed>) -> Palette {
         Mode::Light => base.light,
     };
     let Some(primary) = seed.primary else {
-        // No hue: drop the colorful roles' chroma, or the accent stays a lone
-        // spot of color against a gray cover.
         return ladder.map(|color| {
             let (lightness, chroma, hue) = rgba_to_oklch(color);
             if chroma > CHROMATIC {
@@ -1912,8 +1657,7 @@ fn derive(base: &Base, seed: Option<Seed>) -> Palette {
             ladder_border.a,
         );
     }
-    // The runner-up takes the highlight as itself, its lightness clamped into
-    // the mark band.
+
     if let Some(secondary) = seed.secondary {
         let (lightness, chroma, hue) = rgba_to_oklch(secondary);
         let (lo, hi) = if light {
@@ -1926,7 +1670,6 @@ fn derive(base: &Base, seed: Option<Seed>) -> Palette {
     derived
 }
 
-/// A newer change takes the loop over and the old pump dies on its tick.
 static PUMP: AtomicU64 = AtomicU64::new(0);
 
 fn any_tint_easing() -> bool {
@@ -1948,7 +1691,7 @@ fn drive(cx: &mut App) {
             if cx.update(apply).is_err() {
                 return;
             }
-            // Checked before the apply, so the final frame paints the target.
+
             if settled {
                 return;
             }
@@ -1957,11 +1700,9 @@ fn drive(cx: &mut App) {
     .detach();
 }
 
-/// Per ADR 10 the widget theme is a projection of our tokens, never the
-/// source; what isn't projected keeps the stock set.
 fn apply(cx: &mut App) {
     let base = *BASE.read().unwrap();
-    // Drop settled seedless tints, so idle windows don't accumulate slots.
+
     TINTS
         .write()
         .unwrap()
@@ -1975,8 +1716,7 @@ fn apply(cx: &mut App) {
     };
     let tint = focused_tint.unwrap_or_else(base_tint);
     let (palette, opacity) = (tint.snapshot(), base.surface_opacity);
-    // Start from the stock baseline, chosen by the palette's own lightness
-    // rather than the theme pick, so unprojected tokens read on it.
+
     let light = tint.stock_light();
     let mode = if light {
         ThemeMode::Light
@@ -1991,7 +1731,7 @@ fn apply(cx: &mut App) {
     theme.table_active_border = palette.accent.into();
     theme.list_active = alpha(palette.accent, 0x26).into();
     theme.list_active_border = palette.accent.into();
-    // Stock hairlines read near-white against the tinted light ladder.
+
     theme.border = palette.border.into();
     theme.sidebar_border = palette.border.into();
     theme.title_bar_border = palette.border.into();
@@ -2000,12 +1740,9 @@ fn apply(cx: &mut App) {
     theme.scrollbar_thumb_hover = palette.text_faint.into();
     theme.input = palette.border.into();
     theme.ring = palette.accent.into();
-    // One deref up front: field borrows through the Theme wrapper would
-    // each re-borrow it.
+
     let colors: &mut ThemeColor = theme;
-    // Floating menus have no backdrop behind them, so they read the raw
-    // fields. gpui-component's `accent` is its highlight surface, not our
-    // brand accent.
+    // gpui-component's `accent` is its highlight surface, not our brand accent.
     colors.popover = palette.bg_menu.into();
     colors.popover_foreground = palette.text.into();
     colors.foreground = palette.text.into();
@@ -2013,9 +1750,7 @@ fn apply(cx: &mut App) {
     colors.accent_foreground = palette.text_bright.into();
     // The completion menu highlights matches with the stock `blue`.
     colors.blue = palette.accent.into();
-    // Stock tokens a theme fade can see swap at once halfway: the active
-    // tab's label, the primary fill on linked swatches, a selected or hovered
-    // button, a focused field's caret, a disabled field and a link.
+
     colors.tab_active_foreground = palette.text_bright.into();
     colors.primary = palette.accent.into();
     colors.primary_hover = palette.accent_hover.into();
@@ -2032,18 +1767,15 @@ fn apply(cx: &mut App) {
     colors.tab_active = scaled(palette.bg_root, opacity).into();
     colors.secondary = scaled(palette.bg_panel, opacity).into();
     colors.table_hover = scaled(palette.bg_menu, opacity).into();
-    // Striping must be a step above the panel. The tint rule cancels out on
-    // a translucent skin, so use the elevated surface at a fixed half alpha.
+
     let stripe = alpha(palette.bg_elevated, 0x80);
     colors.table_even = stripe.into();
     colors.table_head = stripe.into();
-    // Structural backstops sit under a surface that already has the wash;
-    // scaling them would stack fog, so translucency drops them.
+
     let structural = if opacity < 1.0 { 0.0 } else { 1.0 };
     colors.background = scaled(palette.bg_root, structural).into();
     colors.table = scaled(palette.bg_root, structural).into();
-    // Chrome labels lift toward text_bright as surfaces thin. Left stock they
-    // stay gray, which reads as a bug on a high-chroma skin like Phosphor.
+
     colors.tab_foreground = palette.text.into();
     colors.muted_foreground = palette.text_muted.into();
     colors.secondary_foreground = palette.text_bright.into();
@@ -2082,17 +1814,13 @@ mod tests {
 
     #[test]
     fn a_child_window_keeps_its_surfaces_under_a_see_through_look() {
-        // A workspace takes the look as it is.
         assert_eq!(window_opacity(true, true, None, 0.0), 0.0);
         assert_eq!(window_opacity(true, false, None, 0.5), 0.5);
 
-        // A child window under the switch lifts the look to the floor and no
-        // further, and leaves a panel's own opacity alone.
         assert_eq!(window_opacity(false, true, None, 0.0), CHILD_SURFACE_FLOOR);
         assert_eq!(window_opacity(false, true, None, 0.9), 0.9);
         assert_eq!(window_opacity(false, true, Some(0.2), 0.0), 0.2);
 
-        // Without the switch it paints no backdrop, so it reads opaque.
         assert_eq!(window_opacity(false, false, Some(0.2), 0.0), 1.0);
     }
 
@@ -2105,15 +1833,11 @@ mod tests {
         assert_eq!(tint.snapshot().bg_root, Palette::default().bg_root);
         assert_eq!(tint.target.bg_root, Palette::light().bg_root);
 
-        // Turned back with no length, it lands at once.
         tint.retarget(&base(Mode::Dark), Duration::ZERO);
         assert_eq!(tint.progress(), 1.0);
         assert_eq!(tint.snapshot().bg_root, Palette::default().bg_root);
     }
 
-    /// Title, body and dim text against the panel through `tint`'s run,
-    /// sampled every 0.2 ms: the least contrast outside the ink's turn, and
-    /// the milliseconds under 3:1 and under 4.5:1.
     fn read_through(tint: &Tint, pick: fn(&Palette) -> Rgba) -> (f32, f32, f32) {
         let step = 0.0002;
         let turn = tint.ink.unwrap_or((0.0, 0.0));
@@ -2154,15 +1878,11 @@ mod tests {
                 let (start, span) = tint.ink.expect("dark on light turns to light on dark");
                 assert!(span <= INK_SPAN.max(length * INK_SLOW_SHARE) && start + span <= length);
 
-                // Outside the turn the title reads at 3:1 or better, and
-                // body text never sits on its ground.
                 let (title, title_3, _) = read_through(&tint, |p| p.text_bright);
                 let (body, body_3, _) = read_through(&tint, |p| p.text);
                 assert!(title >= 3.0, "{length}: title {title}");
                 assert!(body >= 2.0, "{length}: body {body}");
 
-                // Titles go under 3:1 for under two thirds of the turn, and
-                // titles and body text far less than on one curve.
                 let mut plain = tint;
                 plain.ink = None;
                 let (_, plain_3, _) = read_through(&plain, |p| p.text_bright);
@@ -2222,8 +1942,6 @@ mod tests {
                 assert!(off < 0.01, "{at}: {} jumped {off}", role.name);
             }
 
-            // An ink caught mid-turn keeps going, rather than holding on
-            // the ground until a turn of its own.
             if (start..start + span).contains(&at) {
                 assert_eq!(tint.ink.map(|(start, _)| start), Some(0.0));
             }
@@ -2308,7 +2026,7 @@ mod tests {
         assert_eq!(theme.margin, Some(Sides::all(4.0)));
         let padding = theme.padding.unwrap();
         assert_eq!((padding.top, padding.left), (2.0, 8.0));
-        // Sides an object leaves out are off, not inherited.
+
         assert_eq!((padding.right, padding.bottom), (0.0, 0.0));
 
         let json = serde_json::to_string(&theme).unwrap();
@@ -2514,7 +2232,6 @@ mod tests {
         let light = Palette::light();
         let flipped = dark.inverse();
 
-        // Compared in sRGB: the near-gray roles have no meaningful hue.
         for role in ROLES {
             let flip = (role.get)(&flipped);
             let want = (role.get)(&light);
@@ -2646,9 +2363,6 @@ mod tests {
 
     #[test]
     fn a_tinted_window_settles_on_its_own_colours_with_no_window_focused() {
-        // A navy cover tints this window, and nothing here has focus: the
-        // colours come from the tint the window pushes, never the focused
-        // window's, which with none focused is the untinted base.
         let mut base = base(Mode::Dark);
         base.art_theming = true;
         let seed = Seed {
@@ -2666,14 +2380,11 @@ mod tests {
         tint.retarget(&base, Duration::from_secs(10));
         assert!(focused_player().is_none());
 
-        // Mid-ease the window still paints near the old colour, and settles
-        // on the cover's.
         let (painted, landed) = tinted(tint, || (bg_root(), settled()));
         assert_ne!(to_hex(painted), to_hex(navy.bg_root));
         assert_eq!(to_hex(landed.bg_root), to_hex(navy.bg_root));
         assert_eq!(to_hex(landed.bg_elevated), to_hex(navy.bg_elevated));
 
-        // A panel's own colour goes over the window's.
         let mut theme = PanelTheme::default();
         theme.set_color("bg_root", Some(rgb(0x336699)));
         let scope = theme.scope().unwrap();

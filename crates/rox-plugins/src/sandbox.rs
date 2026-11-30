@@ -1,31 +1,11 @@
-//! The renderer sandbox (ADR 38). A renderer runs confined unless its
-//! manifest asks to run unconfined: it reads its own package, writes a cache
-//! folder rox makes for it, uses the system's libraries and the GPU, and
-//! reaches nothing else unless it asks and the user said yes on its card.
-//! A plugin runs in the same sandbox when its manifest asks for it (ADR
-//! 39), with its data folder in place of the GPU and the cache, and as it
-//! always has otherwise.
-//!
-//! On Linux the sandbox is Landlock for files, TCP and signals, a seccomp
-//! filter on `socket(2)` for what Landlock leaves open, and no_new_privs,
-//! applied in the child between fork and exec, so nothing the renderer runs
-//! ever had more. Every path is opened, every rule added and the filter
-//! built in the parent. The child makes three syscalls on what the parent
-//! made, which is all `pre_exec` allows. macOS and Windows have no sandbox
-//! here yet, and [`support`] says so.
-//!
-//! What the kernel can enforce is probed once. An older kernel gets the
-//! rules it knows, and [`Gaps`] names what it can't stop, so the enable card
-//! never promises more than the system holds to.
+//! Everything is built in the parent; the child makes the three syscalls `pre_exec` allows.
 
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-/// A folder of the user's a renderer can ask to read (`access.read`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Folder {
-    /// Every folder in rox's library when the renderer starts.
     Library,
     Music,
     Pictures,
@@ -44,7 +24,6 @@ impl Folder {
         Folder::Downloads,
     ];
 
-    /// The manifest's name for it, which the approval also records.
     pub fn key(self) -> &'static str {
         match self {
             Folder::Library => "library",
@@ -61,24 +40,14 @@ impl Folder {
     }
 }
 
-/// `capabilities.renderer.access`, or a plugin's `capabilities.sandbox`:
-/// what a sandboxed package asks for past its own folders. Each ask is a
-/// grant the card names.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Access {
-    /// `"network": true`: TCP and UDP to any address. Never a unix socket,
-    /// so never the session bus or the display server.
+    /// Never a unix socket, so never the session bus or the display server.
     pub network: bool,
-    /// `"network": [...]`, a plugin's alone: only these hosts, through
-    /// rox's proxy ([`crate::hosts`]). Checked at load, so a loaded
-    /// manifest's list parses.
     pub hosts: Option<Vec<String>>,
-    /// Folders to read, by [`Folder::key`], and a plugin's `config:<key>`
-    /// for the folder the user sets in that config field.
     pub read: Vec<String>,
 }
 
-/// How a `read` entry names a folder the user picks in a config field.
 pub const PICKED: &str = "config:";
 
 impl<'de> Deserialize<'de> for Access {
@@ -122,8 +91,6 @@ impl<'de> Deserialize<'de> for Access {
 }
 
 impl Access {
-    /// The config keys whose folder a plugin asks to read, once each, in
-    /// the manifest's order.
     pub fn picked(&self) -> Vec<String> {
         let mut keys: Vec<String> = Vec::new();
         for key in self
@@ -138,15 +105,10 @@ impl Access {
         keys
     }
 
-    /// The hosts it lists, empty when it lists none.
     pub fn host_list(&self) -> &[String] {
         self.hosts.as_deref().unwrap_or_default()
     }
 
-    /// The folders asked for that this rox knows, once each, in
-    /// [`Folder::ALL`]'s order. A name it doesn't know is skipped, so a
-    /// renderer written for a later rox loads with nothing this one can't
-    /// name, and the approval records only what was granted.
     pub fn folders(&self) -> Vec<Folder> {
         Folder::ALL
             .into_iter()
@@ -155,31 +117,23 @@ impl Access {
     }
 }
 
-/// What this system's kernel can't stop a sandboxed renderer doing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Gaps {
-    /// Landlock before ABI 6 doesn't scope signals: a renderer can signal
-    /// rox and the user's other programs.
+    /// Landlock before ABI 6 doesn't scope signals: a renderer can signal rox and the user's other
+    /// programs.
     pub signals: bool,
-    /// Landlock before ABI 3 doesn't handle truncate(2): a renderer can
-    /// empty any file the user can write, by path.
+    /// Landlock before ABI 3 doesn't handle truncate(2): a renderer can empty any file the user can
+    /// write.
     pub truncate: bool,
-    /// The system won't make a network namespace for a plugin (no user
-    /// namespaces for an unprivileged process), so a host list isn't held
-    /// and the plugin reaches any computer. Only in a tier that lists hosts.
     pub hosts: bool,
 }
 
 impl Gaps {
-    /// Whether Landlock leaves anything open here, which every sandboxed
-    /// package shares. [`Gaps::hosts`] is one plugin's and isn't counted.
     pub fn any(self) -> bool {
         self.signals || self.truncate
     }
 
-    /// What Landlock at `abi` leaves open that the card would mention.
-    /// Network and unix sockets aren't here: the seccomp filter holds those
-    /// on every ABI.
+    /// Network and unix sockets aren't here: the seccomp filter holds those on every ABI.
     pub fn of_abi(abi: u32) -> Gaps {
         Gaps {
             signals: abi < 6,
@@ -189,63 +143,36 @@ impl Gaps {
     }
 }
 
-/// Whether rox can sandbox a renderer here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Support {
-    /// Landlock at `abi` and the seccomp filter. `gaps.hosts` says the
-    /// system makes no network namespace for a plugin.
-    Sandbox {
-        abi: u32,
-        gaps: Gaps,
-    },
+    Sandbox { abi: u32, gaps: Gaps },
     Unavailable(Unavailable),
 }
 
-/// Why rox can't sandbox here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unavailable {
-    /// Not Linux: there's no sandbox for this platform yet.
     Platform,
-    /// The kernel was built without Landlock.
     NoLandlock,
-    /// Landlock is built in and switched off at boot.
     LandlockOff,
-    /// The kernel can't install a seccomp filter.
     NoSeccomp,
-    /// Applying it failed this session, with the reason.
     Failed(String),
 }
 
-/// What a renderer runs as, from its manifest and this system. The card
-/// words it, and the approval records its [`key`](Tier::key), so a change in
-/// either asks the user again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Tier {
     Sandboxed {
         network: bool,
-        /// A plugin's host list as written, which only rox's proxy reaches.
         hosts: Vec<String>,
         folders: Vec<Folder>,
-        /// The config fields whose folder, as the user sets it, a plugin
-        /// reads. The folder isn't part of the tier: setting it in rox's
-        /// settings is the user's own act.
         picked: Vec<String>,
-        /// What its interpreter and the programs its manifest declares need
-        /// from outside the system's folders, read and run
-        /// ([`interpreter_install`], [`program_installs`]). Empty when the
-        /// system or the package holds them all.
         interpreter: Vec<PathBuf>,
         gaps: Gaps,
     },
-    /// The manifest asks for `"unconfined": true`.
     Unconfined,
-    /// It would be sandboxed, and this system can't.
     Permissions(Unavailable),
 }
 
 impl Tier {
-    /// `interpreter` is what [`interpreter_install`] grants the program the
-    /// entry resolved to, read only when the tier is sandboxed.
     pub fn of(
         unconfined: bool,
         access: &Access,
@@ -277,11 +204,7 @@ impl Tier {
         }
     }
 
-    /// What an approval records. Every grant and every gap is in it, so an
-    /// approval stands for exactly what the card said, and an interpreter at
-    /// another path asks again. Why a system can't sandbox isn't: the
-    /// renderer runs the same with the user's permissions whatever the
-    /// reason.
+    /// Every grant and every gap is in it, so an approval stands for exactly what the card said.
     pub fn key(&self) -> String {
         match self {
             Tier::Sandboxed {
@@ -330,15 +253,8 @@ impl Tier {
     }
 }
 
-/// Whether a plugin that declares neither `capabilities.sandbox` nor
-/// `capabilities.unconfined` runs in the sandbox (ADR 39). On for 2.0, as
-/// for a renderer: a plugin that asks for nothing runs confined with no
-/// asks, and one that needs the user's permissions asks for `unconfined`.
 pub const PLUGINS_SANDBOXED_BY_DEFAULT: bool = true;
 
-/// What a plugin's manifest asks to run as: `(unconfined, access)` for
-/// [`Tier::of`]. None for a renderer, whose asks are its own, and, were
-/// the default off, for a plugin that asked for nothing.
 pub fn plugin_asks(caps: &crate::manifest::Capabilities) -> Option<(bool, Access)> {
     if caps.renderer.is_some() {
         return None;
@@ -351,9 +267,6 @@ pub fn plugin_asks(caps: &crate::manifest::Capabilities) -> Option<(bool, Access
     }
 }
 
-/// Whether rox can sandbox a renderer here, probed once per session. A
-/// failure to apply it since ([`note_failure`]) answers that failure until
-/// rox restarts.
 pub fn support() -> Support {
     if let Some(why) = failure() {
         return Support::Unavailable(Unavailable::Failed(why));
@@ -377,12 +290,7 @@ pub fn support() -> Support {
     }
 }
 
-/// `path` as a grant, or None when granting it would hand over more than
-/// the folder the card names: the user's home itself or anything above it,
-/// which would be every file they have, and anything holding or inside
-/// rox's data folder, which holds their accounts and approvals. A read ask
-/// and an interpreter's install are both held to it. `home` and `data` are
-/// canonical.
+/// None for home or above it, and for anything holding or inside rox's data folder.
 pub fn grantable(path: &Path, home: Option<&Path>, data: Option<&Path>) -> Option<PathBuf> {
     let path = path.canonicalize().ok()?;
 
@@ -395,25 +303,16 @@ pub fn grantable(path: &Path, home: Option<&Path>, data: Option<&Path>) -> Optio
     Some(path)
 }
 
-/// Why a folder the user set in a plugin's config field isn't granted.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NotGranted {
-    /// The field is empty.
     Unset,
     NotAbsolute,
-    /// It isn't there, or isn't a folder.
     NotAFolder,
-    /// It's the home folder or above it, or holds or is inside rox's data
-    /// folder, which no grant ever is ([`grantable`]).
     TooWide,
 }
 
-/// The folder a user set in a plugin's config field, as the read grant it
-/// becomes. Choosing it in rox's settings is the user's consent, so this
-/// only holds it to what any grant is held to, and to one thing more: no
-/// step on the way to it may lead into rox's data folder. A plugin writes
-/// its own data and home folders there, so a link it planted could
-/// otherwise turn a path the user chose into one it chose.
+/// No step may lead into rox's data folder, where a link the plugin planted could redirect the
+/// grant.
 pub fn chosen_folder(
     written: &str,
     home: Option<&Path>,
@@ -447,9 +346,7 @@ pub fn chosen_folder(
 
 static FAILED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
-/// Records that applying the sandbox failed, so every renderer approved as
-/// sandboxed stays off and asks again for the rest of the session. A
-/// renderer is never started unconfined in its place.
+/// A renderer approved as sandboxed is never started unconfined in its place.
 pub fn note_failure(why: &str) {
     log::warn!("sandbox: couldn't be applied, renderers stay off until approved again: {why}");
     *FAILED.lock().unwrap_or_else(|e| e.into_inner()) = Some(why.to_string());
@@ -461,9 +358,6 @@ fn failure() -> Option<String> {
 
 static NETWORK_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Records that a plugin's network namespace couldn't be made, so every
-/// plugin approved with a host list stays off and asks again, its card
-/// saying the list isn't held here. The rest of the sandbox stands.
 pub fn note_network_failure(why: &str) {
     log::warn!(
         "sandbox: a plugin's network namespace couldn't be made, host lists aren't held: {why}"
@@ -517,12 +411,11 @@ mod linux {
 
     const RULE_NET_PORT: libc::c_int = 2;
 
-    /// ABI 6: no connecting to an abstract unix socket made outside the
-    /// sandbox, and no signal to a process outside it.
+    /// ABI 6: no connecting to an abstract unix socket made outside the sandbox, and no signal to a
+    /// process outside it.
     const SCOPE_ABSTRACT_UNIX: u64 = 1 << 0;
     const SCOPE_SIGNAL: u64 = 1 << 1;
 
-    /// The rights a rule on a file, not a directory, may carry.
     const FILE_RIGHTS: u64 = EXECUTE | WRITE_FILE | READ_FILE | TRUNCATE | IOCTL_DEV;
 
     #[repr(C)]
@@ -544,9 +437,7 @@ mod linux {
         port: u64,
     }
 
-    /// Every filesystem right Landlock at `abi` knows. A right it doesn't
-    /// know can't be handled, so it stays allowed: that's what [`Gaps`]
-    /// reports.
+    /// A right Landlock at `abi` doesn't know can't be handled, so it stays allowed.
     fn handled_fs(abi: u32) -> u64 {
         let mut fs = (1 << 13) - 1;
         if abi >= 2 {
@@ -561,9 +452,6 @@ mod linux {
         fs
     }
 
-    /// The ABI the kernel answers, or why it has none. ENOSYS is a kernel
-    /// built without Landlock, EOPNOTSUPP one with it switched off at boot
-    /// (`lsm=` without `landlock`).
     fn landlock_abi() -> Result<u32, Unavailable> {
         // SAFETY: the version query takes no pointer and makes no fd.
         let abi = unsafe {
@@ -584,8 +472,6 @@ mod linux {
         }
     }
 
-    /// Whether a filter returning an errno can be installed. Any kernel with
-    /// Landlock has it unless it was built without seccomp.
     fn seccomp_works() -> bool {
         let action: u32 = libc::SECCOMP_RET_ERRNO;
 
@@ -634,8 +520,6 @@ mod linux {
         }
     }
 
-    /// The uid and gid maps a plugin's user namespace is written, made
-    /// before the fork: the user stays who they are inside it.
     struct IdMaps {
         uid: Vec<u8>,
         gid: Vec<u8>,
@@ -652,15 +536,11 @@ mod linux {
         }
     }
 
-    /// Whether an unprivileged process here can make the user and network
-    /// namespace a plugin with a host list runs in, tried once in a child
-    /// that does exactly what a plugin's start does and exits.
     fn private_network_works() -> bool {
         let maps = IdMaps::new();
 
-        // SAFETY: the child makes only raw syscalls on memory made before
-        // the fork, then leaves with _exit, so the threads rox has running
-        // and the locks they hold never matter to it.
+        // SAFETY: raw syscalls on memory made before the fork, then _exit, so rox's locks never
+        // matter.
         unsafe {
             match libc::fork() {
                 -1 => false,
@@ -678,13 +558,8 @@ mod linux {
         }
     }
 
-    /// Moves this process into a user namespace of its own and a network
-    /// namespace with only loopback, up, and answers a socket listening on
-    /// loopback at the proxy's port there. Nothing else in that namespace
-    /// can reach the network, and nothing outside it can reach this socket.
-    ///
-    /// SAFETY: for a forked child before exec. Only async-signal-safe raw
-    /// syscalls, on `maps` made before the fork; nothing allocates.
+    /// SAFETY: for a forked child before exec. Async-signal-safe raw syscalls on `maps` made before
+    /// the fork.
     unsafe fn enter_private_network(maps: &IdMaps) -> Result<RawFd, ()> {
         // SAFETY: see the function's contract.
         unsafe {
@@ -704,8 +579,7 @@ mod linux {
                     false => Err(()),
                 }
             };
-            // A process may map only its own ids, and its gid only once
-            // setgroups is denied.
+            // A process may map only its own ids, and its gid only once setgroups is denied.
             write(b"/proc/self/setgroups\0", b"deny")?;
             write(b"/proc/self/uid_map\0", &maps.uid)?;
             write(b"/proc/self/gid_map\0", &maps.gid)?;
@@ -750,12 +624,9 @@ mod linux {
         }
     }
 
-    /// Room for one fd's control message, aligned as cmsghdr wants.
     #[repr(C, align(8))]
     struct FdMessage([u8; 32]);
 
-    /// Hands `fd` over `channel` as SCM_RIGHTS.
-    ///
     /// SAFETY: async-signal-safe: sendmsg on a stack buffer.
     unsafe fn send_fd(channel: RawFd, fd: RawFd) -> bool {
         // SAFETY: see the function's contract; the buffer outlives the call.
@@ -789,7 +660,6 @@ mod linux {
         }
     }
 
-    /// The fd a child sent with [`send_fd`], if it sent one.
     fn receive_fd(channel: &OwnedFd) -> Option<OwnedFd> {
         let mut byte = [0u8; 1];
         let mut iov = libc::iovec {
@@ -798,8 +668,8 @@ mod linux {
         };
         let mut room = FdMessage([0; 32]);
 
-        // SAFETY: recvmsg into stack buffers that outlive the call; the fd
-        // it hands back is fresh and owned here.
+        // SAFETY: recvmsg into stack buffers that outlive the call; the fd it hands back is owned
+        // here.
         unsafe {
             let mut message: libc::msghdr = std::mem::zeroed();
             message.msg_iov = &mut iov;
@@ -834,12 +704,7 @@ mod linux {
         }
     }
 
-    /// `ROX_SANDBOX_SIMULATE`, for showing what a lesser system gets
-    /// without one: `no-landlock`, `landlock-off`, `no-seccomp`, `no-netns`
-    /// (no network namespace for a plugin's host list), `abi=N` (a real
-    /// sandbox at that ABI's rules) or `apply-fails` (the apply fails for
-    /// real in the child). Debug builds and tests only: a release build
-    /// never reads it, so nothing outside the code can loosen the sandbox.
+    /// A release build never reads it, so nothing outside the code can loosen the sandbox.
     #[cfg(debug_assertions)]
     fn simulated() -> Option<Support> {
         let value = std::env::var("ROX_SANDBOX_SIMULATE").ok()?;
@@ -857,8 +722,7 @@ mod linux {
                     ..Gaps::of_abi(real.max(1))
                 },
             }),
-            // Never above what the kernel has: that would claim rules it
-            // can't hold.
+            // Never above what the kernel has: that would claim rules it can't hold.
             other => {
                 let abi = other.strip_prefix("abi=")?.parse::<u32>().ok()?;
                 let abi = abi.clamp(1, real.max(1));
@@ -885,39 +749,18 @@ mod linux {
         false
     }
 
-    /// What a confined process may reach, by path. A path that isn't there
-    /// on this system is skipped. A rule follows symlinks, so it lands on
-    /// what the path names: `/run/opengl-driver` on NixOS is a rule on its
-    /// store path.
     #[derive(Clone, Debug, Default, PartialEq)]
     pub struct Profile {
-        /// Read and run.
         pub run: Vec<PathBuf>,
-        /// Read only.
         pub read: Vec<PathBuf>,
-        /// Folders it may list, with nothing under them readable.
         pub list: Vec<PathBuf>,
-        /// Read and write, never run: its cache folder.
         pub write: Vec<PathBuf>,
-        /// Device nodes it may open for reading and writing and drive with
-        /// ioctl(2): the GPU's, and the null devices.
         pub devices: Vec<PathBuf>,
-        /// TCP and UDP sockets. Never unix ones.
         pub network: bool,
-        /// A plugin's host list: it runs in a network namespace of its own
-        /// whose one way out is rox's proxy, which holds it to these. Empty
-        /// for every other package.
         pub hosts: Vec<crate::hosts::Target>,
-        /// The cache folder, which [`Profile::environment`] points the
-        /// renderer's caches, temp files and home at.
         pub cache: PathBuf,
     }
 
-    /// The system's libraries and programs, read and run. NixOS keeps them
-    /// all in the store, and `/run/opengl-driver` names the GPU driver
-    /// there. Other distros keep them under `/usr` and the `/lib` family,
-    /// GPU drivers outside the distro's packages under `/opt`, and a
-    /// Flatpak's extensions under `/app` and `/usr`.
     const SYSTEM_RUN: &[&str] = &[
         "/nix/store",
         "/run/opengl-driver",
@@ -933,9 +776,7 @@ mod linux {
         "/app",
     ];
 
-    /// What the loader, the Vulkan loader, Mesa and fontconfig read under
-    /// `/etc`. Nothing that names the user or their machine: no passwd, no
-    /// machine-id, no hostname.
+    /// Nothing that names the user or their machine: no passwd, no machine-id, no hostname.
     const SYSTEM_READ: &[&str] = &[
         "/etc/ld.so.cache",
         "/etc/ld.so.preload",
@@ -948,13 +789,11 @@ mod linux {
         "/etc/drirc",
         "/etc/OpenCL",
         "/etc/fonts",
-        // Core counts and topology, which thread pools and V8 read.
         "/sys/devices/system/cpu",
         "/dev/urandom",
         "/dev/random",
     ];
 
-    /// Name lookups and TLS, for a renderer granted the network.
     const NETWORK_READ: &[&str] = &[
         "/etc/resolv.conf",
         "/etc/hosts",
@@ -969,28 +808,12 @@ mod linux {
         "/etc/crypto-policies",
     ];
 
-    /// A shell redirect and many runtimes open these.
     const NULL_DEVICES: &[&str] = &["/dev/null", "/dev/zero", "/dev/full"];
 
-    /// How many symlinks [`interpreter_install`] follows before it stops,
-    /// so a loop ends.
     const LINKS_MAX: usize = 16;
 
-    /// What the interpreter at `program` needs to start, when the system's
-    /// folders and the package don't already hold it: the file it resolves
-    /// to, and its install's `bin` and `lib` when it has one. A Program
-    /// Folder as a whole is never granted, since one can be any folder the
-    /// user has, home included.
-    ///
-    /// The path as found and every path its symlinks lead through are each
-    /// looked at, since a venv's `bin/python` is a link to the Python it
-    /// was made from and its packages are beside the link, not the target.
-    /// An install is the folder above a `bin` holding the program, only when
-    /// that folder's `lib` has something named for the program, as
-    /// `lib/python3.12` is for `bin/python3`. A single binary like deno's
-    /// gets its file alone. Every folder granted is held to [`grantable`],
-    /// and so is the install as a whole, so this can never reach home, a
-    /// folder above it or rox's data folder.
+    /// A Program Folder as a whole is never granted: it can be any folder the user has, home
+    /// included.
     pub fn interpreter_install(
         program: &Path,
         package: &Path,
@@ -1004,7 +827,7 @@ mod linux {
             .iter()
             .filter_map(|root| Path::new(root).canonicalize().ok())
             .collect();
-        // Already reachable: the profile grants these whole.
+
         let reached = |path: &Path| {
             path.starts_with(&package) || system.iter().any(|root| path.starts_with(root))
         };
@@ -1026,8 +849,6 @@ mod linux {
                 continue;
             }
 
-            // A venv says where its packages are in pyvenv.cfg, beside its
-            // bin, and Python reads it before anything else.
             for part in ["bin", "lib", "pyvenv.cfg"] {
                 let Some(path) = grantable(&install.join(part), home, data) else {
                     continue;
@@ -1056,12 +877,7 @@ mod linux {
         grants
     }
 
-    /// [`interpreter_install`] for each of `programs`, as found on the
-    /// package's search path, in order and once each. A renderer's entry
-    /// often runs a program its manifest declares in `programs` rather than
-    /// naming it as the interpreter, and that program gets the same grant
-    /// the interpreter does, on the same card line. A program it runs and
-    /// doesn't declare gets nothing.
+    /// A program the entry runs and doesn't declare gets nothing.
     pub fn program_installs(
         programs: &[PathBuf],
         package: &Path,
@@ -1080,7 +896,6 @@ mod linux {
         grants
     }
 
-    /// `program` and each path its symlinks lead through, in order.
     fn chain(program: &Path) -> Vec<PathBuf> {
         let mut links = Vec::new();
         let Ok(mut at) = std::path::absolute(program) else {
@@ -1092,8 +907,7 @@ mod linux {
             let Ok(target) = std::fs::read_link(&at) else {
                 break;
             };
-            // A relative target is from the link's folder; an absolute one
-            // replaces the path.
+
             at = match at.parent() {
                 Some(dir) => dir.join(target),
                 None => target,
@@ -1103,9 +917,6 @@ mod linux {
         links
     }
 
-    /// The install `link` belongs to: the folder above the `bin` it's in,
-    /// when that folder's `lib` holds an entry named for it, its name with
-    /// any version digits dropped (`python3.12` is `python`).
     fn install_of(link: &Path) -> Option<PathBuf> {
         let bin = link.parent()?;
         if bin.file_name()? != "bin" {
@@ -1132,10 +943,6 @@ mod linux {
     }
 
     impl Profile {
-        /// A renderer's: its package folder, `interpreter` as its approved
-        /// tier names it, the system's libraries, the GPU, `cache`
-        /// writable, and `reads` read-only. `reads` are the folders its
-        /// approved asks resolved to.
         pub fn renderer(
             package: &Path,
             interpreter: &[PathBuf],
@@ -1173,12 +980,6 @@ mod linux {
             }
         }
 
-        /// A plugin's (ADR 39): its package folder, `interpreter` as its
-        /// approved tier names it, the system's libraries, `home` and
-        /// `data` writable, and `reads` read-only. No GPU: a plugin draws
-        /// nothing. `home` is a folder rox makes for it, which
-        /// [`Profile::environment`] points its home, caches and temp files
-        /// at, and `data` the folder `hello` hands it.
         pub fn plugin(
             package: &Path,
             interpreter: &[PathBuf],
@@ -1211,10 +1012,6 @@ mod linux {
             }
         }
 
-        /// This plugin's profile, reaching `hosts` and nothing else through
-        /// rox's proxy: the internet families for its own namespace, the
-        /// name and certificate files TLS reads, and every proxy variable
-        /// naming the proxy.
         pub fn through_proxy(mut self, hosts: Vec<crate::hosts::Target>) -> Profile {
             if !self.network {
                 self.read.extend(NETWORK_READ.iter().map(PathBuf::from));
@@ -1224,11 +1021,6 @@ mod linux {
             self
         }
 
-        /// Points what a renderer writes at its cache folder: home, the
-        /// XDG folders, temp files and the shader caches. Drops the
-        /// variables that name the display, the session bus and the runtime
-        /// folder holding both, which the sandbox keeps it from reaching
-        /// anyway. Creates the folders, emptying `tmp`.
         pub fn environment(&self, command: &mut Command) -> Result<(), String> {
             let cache = &self.cache;
             let tmp = cache.join("tmp");
@@ -1265,9 +1057,6 @@ mod linux {
                 command.env_remove(name);
             }
 
-            // Every client that reads a proxy variable goes to rox's, the
-            // one way out of its namespace. A bypass list would only name
-            // hosts that can't be reached from there.
             if !self.hosts.is_empty() {
                 let url = crate::proxy::url();
                 for name in [
@@ -1291,8 +1080,6 @@ mod linux {
         }
     }
 
-    /// The GPU's device nodes, the sysfs folders its driver reads, and the
-    /// folder listed to find it.
     struct Gpu {
         nodes: Vec<PathBuf>,
         sysfs: Vec<PathBuf>,
@@ -1300,11 +1087,8 @@ mod linux {
     }
 
     impl Gpu {
-        /// Every DRM render node, each with its PCI device's folder in
-        /// sysfs, where Mesa and libdrm read the vendor and bus. Without the
-        /// ioctl right on the node or the sysfs folder, a Vulkan driver falls
-        /// back to software. NVIDIA's proprietary nodes and its proc folder
-        /// when they exist, untested.
+        /// Without the ioctl right on the render node or its sysfs folder, a Vulkan driver falls
+        /// back to software.
         fn find() -> Gpu {
             let mut gpu = Gpu {
                 nodes: Vec::new(),
@@ -1324,8 +1108,6 @@ mod linux {
             for name in names {
                 gpu.nodes.push(Path::new("/dev/dri").join(&name));
 
-                // /sys/class/drm/renderD128 is a link to
-                // /sys/devices/<pci path>/drm/renderD128.
                 let class = Path::new("/sys/class/drm").join(&name);
                 let device = class
                     .canonicalize()
@@ -1367,8 +1149,6 @@ mod linux {
                 Rights::Run => READ_FILE | READ_DIR | EXECUTE,
                 Rights::Read => READ_FILE | READ_DIR,
                 Rights::List => READ_DIR,
-                // Everything but running what it writes, making device
-                // nodes, and ioctl on a device it makes.
                 Rights::Write => {
                     READ_FILE
                         | READ_DIR
@@ -1390,30 +1170,21 @@ mod linux {
 
     const _: () = assert!(Rights::Write.bits() & (EXECUTE | MAKE_CHAR | MAKE_BLOCK) == 0);
 
-    /// The ruleset, the filter and the report pipe, made before the fork.
-    /// Held until the spawn returns.
     pub struct Prepared {
         ruleset: OwnedFd,
         filter: Vec<libc::sock_filter>,
         report: OwnedFd,
         report_write: OwnedFd,
-        /// For a host list: the channel the child sends its proxy listener
-        /// back on, rox's end and the child's, and the maps it writes.
         private: Option<(OwnedFd, OwnedFd, IdMaps)>,
-        /// What it granted, for the log.
         pub granted: Vec<String>,
         abi: u32,
     }
 
-    /// Builds the ruleset for `profile` at Landlock `abi` and the filter.
-    /// Every fd it keeps open is numbered `above` or higher, past where a
-    /// lent handle's dup2 in the child lands.
+    /// Every fd it keeps open is numbered `above` or higher, past where a lent handle's dup2 lands.
     pub fn prepare(profile: &Profile, abi: u32, above: RawFd) -> Result<Prepared, String> {
         let fs = handled_fs(abi);
-        // Network is denied by default and allowed by no rule. A renderer
-        // granted it gets TCP unhandled; the filter still keeps it off unix
-        // sockets. A plugin with a host list connects to the proxy's port
-        // and no other, which in its own namespace is the proxy alone.
+        // A renderer granted the network gets TCP unhandled; the filter still keeps it off unix
+        // sockets.
         let proxied = !profile.hosts.is_empty();
         let net = match (abi >= 4, profile.network, proxied) {
             (true, false, _) | (true, true, true) => NET_BIND_TCP | NET_CONNECT_TCP,
@@ -1429,10 +1200,8 @@ mod linux {
             scoped,
         };
 
-        // SAFETY: `attr` is a live struct of the size passed. A kernel that
-        // knows a smaller struct accepts this one while the extra fields
-        // are zero, which the masks above make sure of. The answer is a
-        // fresh close-on-exec fd this function owns.
+        // SAFETY: `attr` is a live struct of the size passed, with any field an older kernel lacks
+        // zeroed.
         let raw = unsafe {
             libc::syscall(
                 libc::SYS_landlock_create_ruleset,
@@ -1470,8 +1239,7 @@ mod linux {
                 allowed_access: NET_CONNECT_TCP,
                 port: u64::from(crate::proxy::PORT),
             };
-            // SAFETY: `rule` is a live struct of the kernel's layout, and the
-            // ruleset fd is open.
+            // SAFETY: `rule` is a live struct of the kernel's layout, and the ruleset fd is open.
             let added = unsafe {
                 libc::syscall(
                     libc::SYS_landlock_add_rule,
@@ -1534,7 +1302,6 @@ mod linux {
         })
     }
 
-    /// `fd` moved to `above` or higher, close-on-exec.
     fn above_fd(fd: OwnedFd, above: RawFd) -> Result<OwnedFd, String> {
         // SAFETY: fcntl on an fd `fd` holds open; the answer is a fresh fd.
         let moved = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_DUPFD_CLOEXEC, above) };
@@ -1546,14 +1313,12 @@ mod linux {
         Ok(unsafe { OwnedFd::from_raw_fd(moved) })
     }
 
-    /// One path's rule. False when the path isn't on this system.
     fn add_rule(ruleset: &OwnedFd, rights: Rights, path: &Path, fs: u64) -> Result<bool, String> {
         let Ok(name) = CString::new(path.as_os_str().as_bytes()) else {
             return Ok(false);
         };
 
-        // O_PATH follows a symlink, so the rule lands on what it names.
-        // SAFETY: `name` is NUL-terminated; the fd is owned below.
+        // SAFETY: `name` is NUL-terminated; the fd is owned below. O_PATH follows a symlink.
         let fd = unsafe { libc::open(name.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
         if fd < 0 {
             return Ok(false);
@@ -1572,7 +1337,7 @@ mod linux {
         if !dir {
             allowed &= FILE_RIGHTS;
         }
-        // A folder only listed has no right a file can hold.
+
         if allowed == 0 {
             return Ok(false);
         }
@@ -1582,8 +1347,8 @@ mod linux {
             parent_fd: fd.as_raw_fd(),
         };
 
-        // SAFETY: `rule` is a live packed struct; both fds are open. The
-        // rule holds its own reference to the path, so `fd` closes after.
+        // SAFETY: `rule` is a live packed struct and both fds are open; the rule holds its own
+        // reference.
         let added = unsafe {
             libc::syscall(
                 libc::SYS_landlock_add_rule,
@@ -1604,16 +1369,13 @@ mod linux {
         Ok(true)
     }
 
-    /// Which step failed in the child, as the report carries it.
     const STEP_NO_NEW_PRIVS: u32 = 1;
     const STEP_SECCOMP: u32 = 2;
     const STEP_LANDLOCK: u32 = 3;
     const STEP_NETWORK: u32 = 4;
 
     impl Prepared {
-        /// Sets `command` up to confine its child before exec. Register it
-        /// after the lend closure, which has to dup the lent handles into
-        /// place first.
+        /// Register it after the lend closure, which has to dup the lent handles into place first.
         pub fn install(&self, command: &mut Command) {
             let filter = self.filter.clone();
             let report = self.report_write.as_raw_fd();
@@ -1626,19 +1388,14 @@ mod linux {
                     },
                 )
             });
-            // The simulated failure hands restrict_self a closed fd, so the
-            // real failure path runs in the child.
+
             let ruleset = match simulate_apply_failure() {
                 true => -1,
                 false => self.ruleset.as_raw_fd(),
             };
 
-            // SAFETY: the closure runs in the forked child before exec and
-            // only makes async-signal-safe raw syscalls: the namespace and
-            // socket calls for a host list, prctl, seccomp,
-            // landlock_restrict_self and write. It reads `filter`, `report`,
-            // `ruleset` and `private`, all made before the fork, and
-            // allocates nothing: an io::Error from an errno is a plain value.
+            // SAFETY: the forked child makes only async-signal-safe raw syscalls on what was made
+            // before the fork.
             unsafe {
                 command.pre_exec(move || {
                     let failed = |step: u32| {
@@ -1650,9 +1407,7 @@ mod linux {
                         Err(io::Error::from_raw_os_error(errno))
                     };
 
-                    // First, while nothing restricts it: the namespace the
-                    // proxy is its only way out of, and the listener rox
-                    // serves the proxy on, sent back before exec.
+                    // First, while nothing restricts it.
                     if let Some((channel, maps)) = &private {
                         let Ok(listener) = enter_private_network(maps) else {
                             return failed(STEP_NETWORK);
@@ -1664,8 +1419,7 @@ mod linux {
                         }
                     }
 
-                    // Unprivileged seccomp and Landlock both need it, and it
-                    // keeps a setuid program from running with more.
+                    // It keeps a setuid program from running with more.
                     if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
                         return failed(STEP_NO_NEW_PRIVS);
                     }
@@ -1693,8 +1447,6 @@ mod linux {
             }
         }
 
-        /// After a failed spawn: why the sandbox didn't apply, if that's
-        /// what failed. None when the child got past it.
         pub fn failure(&self) -> Option<String> {
             let mut note = [0u8; 8];
 
@@ -1730,15 +1482,10 @@ mod linux {
             self.abi
         }
 
-        /// After the spawn: the socket the child listens on for the proxy
-        /// in its own namespace. None without a host list.
         pub fn listener(&self) -> Option<OwnedFd> {
             receive_fd(&self.private.as_ref()?.0)
         }
 
-        /// Whether the failure [`failure`](Self::failure) read was the
-        /// network namespace's alone, which leaves every other sandbox
-        /// standing.
         pub fn failed_network(why: &str) -> bool {
             why.starts_with("the plugin's network namespace")
         }
@@ -1746,21 +1493,16 @@ mod linux {
 
     // ── The seccomp filter ──
 
-    // Classic BPF opcodes, from linux/bpf_common.h.
     const LD_W_ABS: u16 = 0x20;
     const JEQ_K: u16 = 0x15;
     const JSET_K: u16 = 0x45;
     const RET_K: u16 = 0x06;
 
-    /// seccomp_data's fields: the syscall number, the architecture, and the
-    /// first argument's low word (both architectures are little-endian).
     const DATA_NR: u32 = 0;
     const DATA_ARCH: u32 = 4;
     const DATA_ARG0: u32 = 16;
 
-    /// AUDIT_ARCH_X86_64 and AUDIT_ARCH_AARCH64 from linux/audit.h. The
-    /// filter is written for those two, so another architecture has no
-    /// sandbox.
+    /// The filter is written for these two, so another architecture has no sandbox.
     #[cfg(target_arch = "x86_64")]
     const ARCH: Option<u32> = Some(0xc000_003e);
     #[cfg(target_arch = "aarch64")]
@@ -1768,8 +1510,7 @@ mod linux {
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     const ARCH: Option<u32> = None;
 
-    /// The x32 ABI's syscalls carry this bit on an x86_64 kernel and reach
-    /// the same handlers under other numbers.
+    /// The x32 ABI's syscalls carry this bit and reach the same handlers under other numbers.
     #[cfg(target_arch = "x86_64")]
     const X32_BIT: u32 = 0x4000_0000;
 
@@ -1777,14 +1518,7 @@ mod linux {
         libc::SECCOMP_RET_ERRNO | code as u32
     }
 
-    /// The filter a confined renderer runs under. socket(2) answers EACCES,
-    /// except for AF_INET and AF_INET6 when it's granted the network: no
-    /// unix socket by path or abstract name, so no session bus or display
-    /// server, and no netlink. io_uring answers EPERM, since it makes
-    /// sockets past this filter. The keyring calls answer EPERM, since
-    /// Landlock doesn't cover the user's session keyring. A syscall from
-    /// another architecture's table, which an x86_64 process can reach
-    /// with `int 0x80`, kills the process.
+    /// io_uring makes sockets past this filter, and Landlock doesn't cover the session keyring.
     pub(super) fn socket_filter(network: bool) -> Vec<libc::sock_filter> {
         let op = |code, jt, jf, k| libc::sock_filter { code, jt, jf, k };
         let deny_socket = errno(libc::EACCES);
@@ -1824,7 +1558,6 @@ mod linux {
             ]),
 
             true => filter.extend([
-                // Not socket(2): allow. Otherwise its family decides.
                 op(JEQ_K, 1, 0, libc::SYS_socket as u32),
                 op(RET_K, 0, 0, libc::SECCOMP_RET_ALLOW),
                 op(LD_W_ABS, 0, 0, DATA_ARG0),
@@ -1904,19 +1637,15 @@ mod tests {
             "sandboxed gap:signals"
         );
 
-        // Unconfined is the manifest's call, whatever the system can do.
         assert_eq!(Tier::of(true, &asks, &full, Vec::new), Tier::Unconfined);
         assert_eq!(Tier::of(true, &asks, &full, Vec::new).key(), "unconfined");
 
-        // An interpreter from outside the system's folders is part of the
-        // yes: another path asks again.
         let deno = || vec![PathBuf::from("/home/u/.deno/bin/deno")];
         assert_eq!(
             Tier::of(false, &Access::default(), &full, deno).key(),
             "sandboxed run:/home/u/.deno/bin/deno"
         );
 
-        // Why a system can't sandbox doesn't change what it runs as.
         for why in [Unavailable::NoLandlock, Unavailable::Failed("x".into())] {
             let tier = Tier::of(false, &asks, &Support::Unavailable(why.clone()), || {
                 panic!("no install is looked for outside the sandbox")
@@ -1929,8 +1658,6 @@ mod tests {
 
     #[test]
     fn a_failure_is_answered_until_restart() {
-        // The probe's own answer, whatever this machine has, then the
-        // failure on top of it. Other tests in this binary don't read it.
         let before = support();
         assert!(!matches!(
             before,
@@ -2002,8 +1729,6 @@ mod tests {
             "sandboxed hosts:api.example.org,*.cdn.example.org read:music pick:folder gap:hosts"
         );
 
-        // The namespace's gap is one plugin's: a tier without a list never
-        // carries it, so a renderer's key is what it was.
         let renderer = Access {
             network: true,
             hosts: None,
@@ -2032,8 +1757,7 @@ mod tests {
         let own = dir("home/.local/share/rox/plugin-data/lyrics");
         let lyrics = dir("home/lyrics");
         let secrets = dir("home/.ssh");
-        // The plugin's own folder holds a link it made to the user's secrets,
-        // and the user once linked a folder of theirs into it.
+
         symlink(&secrets, own.join("lrc")).unwrap();
         symlink(&own, home.join("from-plugin")).unwrap();
 
@@ -2065,8 +1789,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A fake home with a deno, a pyenv Python, a venv over it, a Python
-    /// under `~/.local` beside rox's data folder, and one in `~/bin`.
     #[cfg(target_os = "linux")]
     #[test]
     fn an_interpreter_gets_its_install_and_nothing_around_it() {
@@ -2130,13 +1852,10 @@ mod tests {
             "the venv and what it's over"
         );
 
-        // `~/.local` holds rox's data folder, so it's never an install.
         assert_eq!(install(&home.join(".local/bin/python3")), pyenv_grants);
 
-        // `~/bin` with a `~/lib` would make home the install.
         assert_eq!(install(&loose), [canon(&loose)]);
 
-        // The system's and the package's own need nothing more.
         assert!(install(Path::new("/bin/sh")).is_empty());
         let own = package.join("run");
         std::fs::write(&own, "").unwrap();

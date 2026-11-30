@@ -1,11 +1,3 @@
-//! Weight (ADR 33): what a workspace, a canvas or an object asks of the
-//! renderer, counted from its saved JSON without building anything, and the
-//! lines a confirm or the inspector shows when a count is past what drew
-//! smoothly when it was measured. A warning never blocks anything.
-//!
-//! The counts are a guess at frame cost, not a reading of it. A count with
-//! no measured crossing gets no threshold and says nothing.
-
 use std::collections::HashSet;
 
 use gpui::SharedString;
@@ -18,78 +10,23 @@ use serde_json::{Value, json};
 
 use crate::panels::canvas::PANEL_NAME;
 
-// Measured 2026-11-16 on a Ryzen 9 5950X with a Radeon RX 6800 XT, Vulkan
-// through RADV, release build, a 1920x1080 window in a headless sway, music
-// playing and a route keeping every frame drawn. Mean `debug.frames` cost
-// per frame in ms, which is main-thread time; the GPU kept up at 60 Hz in
-// every case, so its own time doesn't show here. Each grid held the
-// transport panel, each panel shader was a Shader panel in its own tab group,
-// and each shader item ran Plasma:
-//
-//   count               4     8     16    32     64     96
-//   grid items          1.5   1.9   2.4   4.0    7.4    12.3
-//   shader items        0.6   0.7   0.7   0.7    1.0
-//   panel shaders                   2.6   4.2    7.9    11.6
-//   moving grids        1.2         3.4                        (1: 0.7)
-//   animated images                 0.7
-//   nesting 1, 2, 3 and 4: 1.0, 1.2, 1.5 and 1.8
-//
-// A threshold sits where the line crosses 8.3 ms, half a 60 Hz frame, read
-// between the two points around it. Shader items, moving grids and nesting
-// never got there, so they warn about nothing. A moving grid is a grid too.
+// Mean main-thread cost crossed 8.3 ms, half a 60 Hz frame, here on a 5950X + RX 6800 XT.
 const GRIDS: usize = 70;
 const SHADER_SURFACES: usize = 68;
 
-// Render targets, measured 2026-11-24 on the same Ryzen 9 5950X and RX 6800 XT,
-// RADV (Mesa 26.1.8), Linux 6.18, release build, the same headless sway at
-// 1920x1080, design mode off. Each target ran the Rust Plasma example, which
-// published 60 fps on 14% of a core at 1920x1080 and 51% at 3840x2160. Mean
-// `debug.frames` ms over three runs of 3 s. The first five rows are 1920x1080
-// targets, the rest 3840x2160 ones, with a third target at whatever size
-// makes up the megapixels:
-//
-//   megapixels   targets   mean ms   worst ms   fps
-//   2.1          1         1.1       2.0        60
-//   4.1          2         1.8       3.0        62
-//   6.2          3         2.5       6.4        62
-//   8.3          4         3.2       5.1        62
-//   12.4         6         5.0       8.8        61
-//   8.3          1         3.0       4.8        60
-//   16.6         2         6.6       11.6       62
-//   17.5         3         7.1       11.1       62
-//   18.7         3         8.3       12.0       62
-//   19.4         3         8.7       13.3       62
-//   20.3         3         9.7       16.6       62
-//   22.3         3         17.5      29.2       55
-//   24.9         3         20.6      28.8       47
-//   33.2         4         28.0      75.3       31
-//
-// At 33.2 the renderers fell short of 60 on nearly a core each, so that row
-// is partly theirs. Six more runs at 18.7 and three at 19.4 put the means at
-// 8.2 and 8.8, and the threshold is read between them.
+// Measured on the same machine: 8.2 ms at 18.7 megapixels of targets, 8.8 ms at 19.4.
 const TARGET_PIXELS: u64 = 18_800_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Weight {
-    /// Summed over every canvas in the dump. `depth` is the deepest canvas in
-    /// a canvas plus the groups at that level.
     pub cost: Cost,
-    /// Panels, canvases and the window's own passes that wear a shader. A
-    /// canvas's shader items are `cost.shaders`, not these.
     pub shader_surfaces: usize,
-    /// Grid items a route moves, a routed group's grids included.
     pub moving_grids: usize,
-    /// Switched-on time routes. One is enough to keep a canvas drawing every
-    /// frame while it shows.
     pub time_routes: usize,
-    /// Render targets that follow their item, counted in `cost.targets` but
-    /// not in `cost.target_pixels`: their size is their box's on screen, so
-    /// nothing saved says what they'll draw. [`drawing`] counts a live one.
     pub following: usize,
 }
 
 impl Weight {
-    /// Each count at the larger of the two.
     fn max(self, other: Weight) -> Weight {
         Weight {
             cost: Cost {
@@ -108,7 +45,6 @@ impl Weight {
     }
 }
 
-/// One layout dump, with the bundle's window passes.
 pub(crate) fn weigh(dump: &Value, bundle: &WorkspaceBundle) -> Weight {
     let mut weight = weigh_dump(dump);
 
@@ -119,9 +55,6 @@ pub(crate) fn weigh(dump: &Value, bundle: &WorkspaceBundle) -> Weight {
     weight
 }
 
-/// Every layout in the bundle, each count at its heaviest. Counts from
-/// different layouts can meet here, which only matters to a count that's
-/// over on its own anyway.
 pub(crate) fn heaviest(bundle: &WorkspaceBundle) -> Weight {
     bundle
         .layouts
@@ -130,7 +63,6 @@ pub(crate) fn heaviest(bundle: &WorkspaceBundle) -> Weight {
         .fold(weigh(&Value::Null, bundle), Weight::max)
 }
 
-/// An object's item, weighed as a canvas holding only it and its routes.
 pub(crate) fn weigh_object(bundle: &ObjectBundle) -> Weight {
     weigh_dump(&canvas_node(json!({
         "items": [bundle.item],
@@ -138,7 +70,6 @@ pub(crate) fn weigh_object(bundle: &ObjectBundle) -> Weight {
     })))
 }
 
-/// A canvas panel's own config, nested canvases included.
 pub(crate) fn weigh_canvas(config: Value) -> Weight {
     weigh_dump(&canvas_node(config))
 }
@@ -151,8 +82,6 @@ fn weigh_dump(dump: &Value) -> Weight {
     let mut tally = Tally::default();
     find_canvases(dump, 0, &mut tally);
 
-    // The dump walker counts a shader item's source too, and those are
-    // counted as shader items.
     let sources = settings::dump_shader_sources(dump).len();
     tally.weight.shader_surfaces = sources.saturating_sub(tally.item_sources);
 
@@ -162,12 +91,9 @@ fn weigh_dump(dump: &Value) -> Weight {
 #[derive(Default)]
 struct Tally {
     weight: Weight,
-    /// Shader items carrying inline source.
     item_sources: usize,
 }
 
-/// Every canvas panel in a dump, at the level the dump sits at, the way the
-/// dump walkers recurse.
 fn find_canvases(value: &Value, level: usize, tally: &mut Tally) {
     match value {
         Value::Object(map) => {
@@ -226,8 +152,6 @@ fn canvas(config: &Value, level: usize, tally: &mut Tally) {
     items(&state.items, &routed, false, level, tally);
 }
 
-/// `level` counts the canvases and groups these items sit inside, so a canvas
-/// in a grid here opens the next one, as it does when built.
 fn items(
     items: &[CanvasItem],
     routed: &HashSet<&str>,
@@ -262,8 +186,6 @@ fn pixels([width, height]: [u32; 2]) -> u64 {
     u64::from(width) * u64::from(height)
 }
 
-/// How many of `canvas`'s targets follow their item, at any depth of its
-/// groups, and the pixels their saved width and height would have counted.
 fn following(canvas: &CanvasState) -> (usize, u64) {
     let mut out = (0, 0u64);
     canvas.walk(&mut |item, _| {
@@ -282,10 +204,6 @@ fn following(canvas: &CanvasState) -> (usize, u64) {
     out
 }
 
-/// `weight` with each target of `canvas` that follows its item counted at
-/// the pixels its session draws at, `drawn` by item id. One not drawing
-/// counts nothing. Only the canvas's own items: a canvas in one of its grids
-/// has sessions of its own, and its following targets stay uncounted.
 pub(crate) fn drawing(
     mut weight: Weight,
     canvas: &CanvasState,
@@ -307,7 +225,6 @@ pub(crate) fn drawing(
     weight
 }
 
-/// The inspector's line: the counts always, over or not.
 pub(crate) fn counts(weight: &Weight) -> SharedString {
     rox_i18n::t!(
         "canvas-weight-counts",
@@ -320,7 +237,6 @@ pub(crate) fn counts(weight: &Weight) -> SharedString {
     )
 }
 
-/// The render targets' line under the counts, for a canvas that has any.
 pub(crate) fn target_counts(weight: &Weight) -> Option<SharedString> {
     if weight.cost.targets == 0 {
         return None;
@@ -333,9 +249,6 @@ pub(crate) fn target_counts(weight: &Weight) -> Option<SharedString> {
     ))
 }
 
-/// The line saying a canvas animates for as long as it shows, for one with
-/// a time route, or that Reduce Motion is holding it still. Not a warning:
-/// nothing is over, it only never rests.
 pub(crate) fn animates(weight: &Weight, still: bool) -> Option<SharedString> {
     let key = if still {
         "canvas-weight-held-still"
@@ -345,7 +258,6 @@ pub(crate) fn animates(weight: &Weight, still: bool) -> Option<SharedString> {
     (weight.time_routes > 0).then(|| rox_i18n::t!(key, count = weight.time_routes as u64))
 }
 
-/// The lines to show, empty when nothing is over.
 pub(crate) fn warnings(weight: &Weight) -> Vec<SharedString> {
     let over = [
         (weight.cost.grids, GRIDS, "canvas-weight-many-grids"),
@@ -362,8 +274,6 @@ pub(crate) fn warnings(weight: &Weight) -> Vec<SharedString> {
         .map(|(count, _, key)| rox_i18n::t!(key, count = count as u64))
         .collect();
 
-    // Only the targets of a known size can go over. One that follows its
-    // item is named beside them, since the line's number leaves it out.
     if weight.cost.target_pixels >= TARGET_PIXELS {
         let megapixels = megapixels(weight.cost.target_pixels);
         lines.push(match weight.following {
@@ -395,7 +305,6 @@ mod tests {
         json!({ "version": 1, "center": { "panel_name": "StackPanel", "children": [] } })
     }
 
-    /// A dock holding one canvas panel with these items and routes.
     fn dock_with_canvas(items: Value, routes: Value) -> Value {
         json!({
             "version": 1,
@@ -466,14 +375,12 @@ mod tests {
             json!({ "id": id, "content": content })
         };
 
-        // Huge saved sizes on following targets say nothing.
         let follows = weigh_canvas(json!({ "items": [
             target("a", 3840, true), target("b", 3840, true), target("c", 3840, true)
         ] }));
         assert_eq!(follows.cost.target_pixels, 0);
         assert!(warnings(&follows).is_empty());
 
-        // Fixed ones over the line warn, with the following one named.
         let mixed = weigh_canvas(json!({ "items": [
             target("a", 3840, false), target("b", 3840, false), target("c", 3840, false),
             target("d", 3840, true)
@@ -687,8 +594,6 @@ mod tests {
         assert_eq!(target_counts(&Weight::default()), None);
         assert!(warnings(&weight).is_empty(), "under the threshold");
 
-        // Two 4K targets and a 1080p one drew under half a frame. With
-        // 2240x1260 in place of the 1080p one they didn't.
         let mut heavy = weight;
         heavy.cost.target_pixels = 2 * 3840 * 2160 + 1920 * 1080;
         assert!(warnings(&heavy).is_empty());

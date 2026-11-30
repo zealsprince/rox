@@ -7,15 +7,12 @@ fn main() {
     load_identities();
 }
 
-/// Cargo watches neither env vars nor stray files on its own, so both need
-/// declaring or a rotated key comes back cached.
 fn load_identities() {
     for key in identities::IDENTITY_KEYS {
         println!("cargo:rerun-if-env-changed={key}");
     }
 
-    // Declared even when absent, so cargo rebuilds when a .env first
-    // appears.
+    // Declared even when absent, so cargo rebuilds when a .env first appears.
     let env_file = workspace_root().join(".env");
     println!("cargo:rerun-if-changed={}", env_file.display());
 

@@ -1,7 +1,3 @@
-//! The shared library catalog: the `Library` entity over [`rox_library`].
-//! It owns the database, hands out the in-memory projection, and drives
-//! scanning, watching, and playlist mutations. UI-free.
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -32,27 +28,16 @@ use crate::undo::{self, History};
 
 pub enum LibraryEvent {
     Updated,
-    /// One rating moved in place, so panels that rebuild on Updated can
-    /// ignore a star click.
     Rated,
-    /// One play count bumped in place: cells repaint, nothing rebuilds.
     Played,
-    /// Counts moved for an unnamed set of tracks (a Last.fm backfill).
-    /// Updated would reset the selection, cursor, and scroll.
     PlaysReloaded,
     PlaylistsChanged,
     BookmarksChanged,
 }
 
-/// Background job milestones. Separate from [`LibraryEvent`] so panels that
-/// rebuild on catalog changes don't wake for these.
 pub enum LibraryJob {
-    /// The app hangs the taskbar sampler off this.
     ScanStarted,
-    /// A scan over every folder ran to the end. A one-folder or stopped scan
-    /// doesn't count.
     ScanFinished,
-    /// The app follows this with the acoustic pass when the switch is on.
     WatchSettled,
 }
 
@@ -63,8 +48,6 @@ fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
-/// Off the projection row: its rating and play count are the live atomics,
-/// not whatever the last write put on disk.
 fn meta_from_row(row: &RowView<'_>) -> store::TrackMeta {
     store::TrackMeta {
         title: row.title.to_string(),
@@ -96,10 +79,6 @@ pub struct LocalCopy {
     pub path: PathBuf,
 }
 
-/// The other half of [`Library::playlist_export_rows`]. A `path#N` entry is
-/// a cue track unless the library holds a file by that literal name
-/// ([`TrackKey::from_fragment`]). Relative names resolve against the sheet's
-/// folder.
 fn resolve_m3u_entry(conn: &Connection, base_dir: &Path, entry: &str) -> Option<i64> {
     let resolve = |name: &str| {
         let path = Path::new(name);
@@ -121,7 +100,6 @@ fn resolve_m3u_entry(conn: &Connection, base_dir: &Path, entry: &str) -> Option<
     };
     let key = TrackKey::from_fragment(entry, exists);
 
-    // Only a local entry joins onto the sheet's folder.
     let path = if key.is_local() {
         resolve(key.path.to_str()?).to_string_lossy().into_owned()
     } else {
@@ -135,28 +113,18 @@ fn resolve_m3u_entry(conn: &Connection, base_dir: &Path, entry: &str) -> Option<
 
 const SCAN_POLL: Duration = Duration::from_millis(100);
 
-/// Interim projection swaps while a scan runs. An empty library polls fast
-/// so the first scan paints tracks right away.
 const SCAN_REFRESH_EMPTY: Duration = Duration::from_secs(1);
 const SCAN_REFRESH_FIRST: Duration = Duration::from_secs(15);
 const SCAN_REFRESH_STEADY: Duration = Duration::from_secs(30);
 
-/// Past this tombstoned fraction a sync rebuilds instead of patching:
-/// patches append, and the arenas only grow between rebuilds.
 const COMPACT_DEAD_FRACTION: f64 = 0.10;
 
-/// A patch reads rows back one lookup at a time, cheap for a watch batch's
-/// handful but not for a renamed root holding the whole library.
 const PATCH_MAX_ROWS: usize = 5_000;
 
-/// A restart within this of the last scan trusts the stored projection and
-/// the watch, so a quick relaunch never re-walks the library.
 const CATCH_UP_STALE: i64 = 24 * 60 * 60;
 
-/// Only Linux prices watches per directory: inotify's per-user
-/// `max_user_watches` budget is shared with every watching app, so the
-/// library claims at most half. The half also covers intermediate folders
-/// that [`store::Stats::dirs`] doesn't count. None elsewhere.
+/// inotify's per-user `max_user_watches` is shared with every watching app,
+/// so the library claims at most half. None off Linux.
 pub fn watch_limit_dirs() -> Option<u64> {
     if !cfg!(target_os = "linux") {
         return None;
@@ -166,24 +134,18 @@ pub fn watch_limit_dirs() -> Option<u64> {
         std::fs::read_to_string("/proc/sys/fs/inotify/max_user_watches")
             .ok()
             .and_then(|s| s.trim().parse::<u64>().ok())
-            // The kernel's long-standing default when /proc is unreadable;
-            // 5.11+ scales the real value with memory.
             .unwrap_or(65_536)
             / 2
     }))
 }
 
-/// Zero total means the folder walk hasn't finished.
 #[derive(Default)]
 struct ScanProgress {
     scanned: AtomicUsize,
     total: AtomicUsize,
     current: Mutex<String>,
     cancel: AtomicBool,
-    /// Started on the first file, so the directory walk before it doesn't
-    /// price the whole scan.
     pace: rox_core::pace::Pace,
-    /// Atomic: the tick runs on the scanner's worker threads.
     timing: AtomicBool,
 }
 
@@ -211,14 +173,8 @@ enum Refresh {
     Load,
     Scan(Vec<PathBuf>),
     Remove(PathBuf),
-    /// The tag editor's write-back: rows converge to what's on disk, not just
-    /// the columns the edit named.
     Reindex(Vec<PathBuf>),
-    /// The duplicates window's delete: the files are already trashed.
     Prune(Vec<PathBuf>),
-    /// The watcher's per-change sync, proportional to what changed. The roots
-    /// are passed so a prune or rename stays strictly inside them and never
-    /// wipes a root that momentarily reads gone.
     Watch {
         paths: Vec<PathBuf>,
         renames: Vec<(PathBuf, PathBuf)>,
@@ -235,53 +191,30 @@ struct WatchSummary {
 
 pub struct Library {
     db_path: PathBuf,
-    /// UI-side lookups only; background work opens its own connections.
     conn: Option<Connection>,
     projection: Option<Arc<Projection>>,
-    /// Bumped on every whole swap. A rebuild renumbers every row, so anything
-    /// holding row indices across an event stamps them with this and checks
-    /// before reading. A patch appends and tombstones, so it leaves this alone.
     projection_gen: u64,
     order: Arc<Vec<u32>>,
-    /// Rebuilt on every projection swap.
     row_by_id: HashMap<i64, u32>,
     scan_roots: Vec<PathBuf>,
-    /// Swapped whole on change, so a running scan keeps the list it started
-    /// with.
     exclude: Arc<Exclusions>,
     busy: Option<SharedString>,
-    /// Skips the next interim tick while one load is in flight: a big
-    /// library's load outlasts the cadence, and racing loads only waste cores.
     interim_loading: bool,
-    /// A load asked for while the library was busy, owed once it frees up.
-    /// Dropping it would leave, say, a finished server sync out of every list.
     load_owed: bool,
     scan: Option<Arc<ScanProgress>>,
-    /// Newest value per track; one drain writes them at a time.
     pending_ratings: HashMap<i64, u8>,
     rating_write_running: bool,
     status: StatusLine,
-    /// Apart from `watcher`, which is also None with no roots yet, so adding
-    /// the first folder arms it.
     watch_on: bool,
     watcher: Option<LibraryWatcher>,
     watch_task: Option<Task<()>>,
-    /// Deduped burst of paths, drained into one `Refresh::Watch` once no other
-    /// refresh runs.
     pending: HashSet<PathBuf>,
-    /// Kept apart: a rename pair keeps the row's id.
     pending_renames: Vec<(PathBuf, PathBuf)>,
-    /// The app's own writes, filtered out of watch batches so they don't
-    /// bounce back as a reindex.
     self_writes: HashMap<PathBuf, std::time::Instant>,
-    /// The same for the app's own renames: the row already moved with the file.
     self_renames: HashMap<(PathBuf, PathBuf), std::time::Instant>,
-    /// Every playlist edit's undo, in the order they were made, whichever
-    /// playlist they touched. Session-only.
     playlist_undo: History<PlaylistStep>,
 }
 
-/// A playlist undo step on the shared stack.
 struct PlaylistStep(playlist_undo::Step);
 
 impl undo::Step for PlaylistStep {
@@ -290,9 +223,6 @@ impl undo::Step for PlaylistStep {
     }
 }
 
-/// The menubar's library line. A scan's summary is held as counts and worded
-/// on read, so a language switch rewords it; anything else is a line as
-/// written.
 enum StatusLine {
     Text(SharedString),
     Scan {
@@ -319,22 +249,18 @@ impl Library {
                 Ok(conn) => (Some(conn), SharedString::default()),
                 Err(e) => (None, SharedString::from(format!("library db: {e}"))),
             };
-        // Favourites is the one default playlist, so the heart always has
-        // somewhere to write.
+
         if let Some(conn) = &mut conn {
-            // Before the first load, so a source removed while rox was closed
-            // never shows.
             crate::sources::depart_at_startup(conn);
             let _ = playlists::ensure_favourites(conn, now_secs());
-            // Older builds could leave double rows in favourites.
+
             let _ = playlists::dedupe_favourites(conn, now_secs());
-            // Before the first load, so merged genres match from the first paint.
+
             if let Ok(aliases) = rox_library::genre_meta::aliases(conn) {
                 rox_library::genre::set_aliases(aliases);
             }
         }
 
-        // Apply add_root's never-nests rule to the loaded list too.
         let loaded = rox_core::settings::Settings::load().library_roots;
         let before = loaded.len();
         let mut scan_roots: Vec<PathBuf> = Vec::with_capacity(before);
@@ -350,8 +276,6 @@ impl Library {
             rox_core::settings::Settings::update(move |s| s.library_roots = roots);
         }
 
-        // A library indexed before roots were persisted: use the deepest
-        // shared directory for this session.
         if scan_roots.is_empty()
             && let Some(root) = conn
                 .as_ref()
@@ -387,8 +311,7 @@ impl Library {
             self_renames: HashMap::new(),
             playlist_undo: History::default(),
         };
-        // The watch only sees changes while the app runs, so a stale last
-        // scan opens on a catch-up scan instead of a plain load.
+
         let last_scan = rox_core::settings::Settings::load().session.last_scan;
         let stale = now_secs().saturating_sub(last_scan) > CATCH_UP_STALE;
         let catch_up = this.watch_on && !this.scan_roots.is_empty() && stale;
@@ -413,16 +336,10 @@ impl Library {
         self.order.clone()
     }
 
-    /// Anything caching row indices checks this before use: a change means the
-    /// rows were renumbered.
     pub fn projection_gen(&self) -> u64 {
         self.projection_gen
     }
 
-    /// The only place `projection` and `order` change wholesale, so the index
-    /// and [`Library::projection_gen`] move here and nowhere else. The index
-    /// arrives prebuilt by [`load_projection`]: a million hash inserts don't
-    /// belong on the UI thread.
     fn swap_projection(
         &mut self,
         projection: Projection,
@@ -435,9 +352,6 @@ impl Library {
         self.projection_gen = self.projection_gen.wrapping_add(1);
     }
 
-    /// The tombstone-and-append path. False means the caller owes a full
-    /// reload: someone else holds a clone of the projection (a tag editor
-    /// does while open), or it refused the patch at the arena ceiling.
     fn apply_patch(
         &mut self,
         shard: Builder,
@@ -451,8 +365,6 @@ impl Library {
         let mut projection = match Arc::try_unwrap(shared) {
             Ok(projection) => projection,
             Err(shared) => {
-                // Logged with a count because the answer should be nobody:
-                // every holder costs the incremental sync.
                 log::debug!(
                     "catalog: {} other holders of the projection, rebuilding instead of patching",
                     Arc::strong_count(&shared) - 1
@@ -466,7 +378,7 @@ impl Library {
             self.projection = Some(Arc::new(projection));
             return false;
         };
-        // One patch for both halves, so the order is walked once.
+
         let removed = projection.remove_ids(gone, &self.row_by_id);
         patch.dropped.extend(removed.dropped);
         patch.gone = removed.gone;
@@ -474,11 +386,8 @@ impl Library {
         true
     }
 
-    /// Leaves [`Library::projection_gen`] alone: a patch renumbers nothing.
     fn install_patch(&mut self, projection: Projection, patch: Patch) {
         if !patch.is_empty() {
-            // A patch that moved a value the projection already knew (a new
-            // sort name) reordered rows it never saw, so it needs a full sort.
             self.order = Arc::new(if patch.reordered {
                 projection.sort_canonical()
             } else {
@@ -513,7 +422,6 @@ impl Library {
         !self.scan_roots.is_empty()
     }
 
-    /// Only scans can be aborted.
     pub fn scanning(&self) -> bool {
         self.scan.is_some()
     }
@@ -531,7 +439,6 @@ impl Library {
         })
     }
 
-    /// What it already indexed stays; the reload still follows.
     pub fn abort_scan(&mut self, cx: &mut Context<Self>) {
         let Some(scan) = &self.scan else {
             return;
@@ -541,8 +448,6 @@ impl Library {
         cx.notify();
     }
 
-    /// While another job holds the library, the load is owed rather than
-    /// dropped: the database may have moved after the running load read it.
     pub fn reload_projection(&mut self, cx: &mut Context<Self>) {
         if self.busy.is_some() {
             self.load_owed = true;
@@ -559,7 +464,6 @@ impl Library {
         }
     }
 
-    /// Merges are an opinion in the genre_meta table; the files keep their tags.
     pub fn merge_genres(&mut self, sources: &[String], target: &str, cx: &mut Context<Self>) {
         let Some(conn) = &self.conn else {
             return;
@@ -627,8 +531,6 @@ impl Library {
         self.exclude.clone()
     }
 
-    /// Nothing is rescanned: the watcher picks the list up on its next batch,
-    /// and existing rows answer to it on the next Rescan.
     pub fn set_exclusions(&mut self, patterns: Vec<String>) {
         self.exclude = Arc::new(Exclusions::new(&patterns));
         rox_core::settings::Settings::update(move |s| s.library_exclude = patterns);
@@ -655,8 +557,6 @@ impl Library {
             .unwrap_or_default()
     }
 
-    /// The switch only permits vectors; until a pass has run there's nothing
-    /// to rank by.
     pub fn analyzed(&self, model: &str) -> bool {
         self.conn
             .as_ref()
@@ -664,8 +564,6 @@ impl Library {
             .unwrap_or(false)
     }
 
-    /// Whether the analysis pass described this track, so it has neighbours
-    /// to draw from.
     pub fn described(&self, track_id: i64, model: &str) -> bool {
         self.conn
             .as_ref()
@@ -680,8 +578,6 @@ impl Library {
             .unwrap_or_default()
     }
 
-    /// On the UI connection: a tenth of a second on a big library, on a page
-    /// somebody just opened.
     pub fn storage_breakdown(&self) -> store::Storage {
         self.conn
             .as_ref()
@@ -689,8 +585,6 @@ impl Library {
             .unwrap_or_default()
     }
 
-    /// Includes models other than this build's, whose rows a renamed extractor
-    /// leaves behind.
     pub fn embedding_models(&self) -> Vec<embeddings::ModelRows> {
         self.conn
             .as_ref()
@@ -698,10 +592,8 @@ impl Library {
             .unwrap_or_default()
     }
 
-    /// The VACUUM rewrites the whole file, so this runs on its own connection
-    /// and holds the busy badge like a rescan. It can't gate the analysis
-    /// pass, which opens the library by path: the caller must refuse while a
-    /// pass runs. No reload needed; the projection holds no vectors.
+    /// The caller must refuse while an analysis pass runs: it opens the library
+    /// by path and this VACUUM rewrites the whole file.
     pub fn clear_embeddings(&mut self, model: &str, cx: &mut Context<Self>) {
         if self.busy.is_some() {
             return;
@@ -735,10 +627,7 @@ impl Library {
         cx.notify();
     }
 
-    /// Forget every tempo rox measured, keeping tagged ones, so an improved
-    /// estimator gets to re-measure. Unlike [`Library::clear_embeddings`] it
-    /// reloads the projection, which holds the BPM column. The caller must
-    /// refuse while the tempo pass runs.
+    /// The caller must refuse while the tempo pass runs.
     pub fn clear_measured_bpm(&mut self, cx: &mut Context<Self>) {
         if self.busy.is_some() {
             return;
@@ -769,9 +658,6 @@ impl Library {
         cx.notify();
     }
 
-    /// The one path that removes a listen event, behind the caller's confirm.
-    /// The Last.fm import bounds go too, or the next import would fetch
-    /// nothing past a history that no longer exists.
     pub fn clear_listens(&mut self, what: listens::Clear, cx: &mut Context<Self>) {
         if self.busy.is_some() {
             return;
@@ -808,14 +694,11 @@ impl Library {
         self.db_path.clone()
     }
 
-    /// No reload needed: the projection holds no gain columns this changes.
     pub fn note_gain_written(&mut self, cx: &mut Context<Self>) {
         cx.emit(LibraryEvent::Updated);
         cx.notify();
     }
 
-    /// Note the writes, then reindex, like [`Library::apply_edits`] minus the
-    /// optimistic column patch.
     pub fn reindex_written(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         if paths.is_empty() {
             self.note_gain_written(cx);
@@ -825,8 +708,6 @@ impl Library {
         self.reload(Refresh::Reindex(paths), cx);
     }
 
-    /// The list never nests: a covered folder is rescanned, not added, and one
-    /// that covers listed folders absorbs them. A no-op while a scan runs.
     pub fn add_root(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         if self.busy.is_some() {
             return;
@@ -840,7 +721,6 @@ impl Library {
         self.reload(Refresh::Scan(vec![root]), cx);
     }
 
-    /// The files are untouched. A no-op while a scan runs.
     pub fn remove_root(&mut self, root: &Path, cx: &mut Context<Self>) {
         if self.busy.is_some() {
             return;
@@ -863,26 +743,18 @@ impl Library {
         self.watcher.is_some()
     }
 
-    /// The preference, which holds past the watch ceiling where
-    /// [`watching`](Self::watching) stays false.
     pub fn watch_on(&self) -> bool {
         self.watch_on
     }
 
-    /// Past [`watch_limit_dirs`] the watcher doesn't arm and the toggle grays
-    /// out.
     pub fn watch_limited(&self) -> bool {
         watch_limit_dirs().is_some_and(|limit| self.stats().dirs > limit)
     }
 
-    /// Covered roots versus asked-for. Nothing in the settings UI reads this
-    /// yet.
     pub fn watch_coverage(&self) -> Option<(usize, usize)> {
         self.watcher.as_ref().map(|w| w.coverage())
     }
 
-    /// Call before every file write the app initiates, so the watch batch it
-    /// triggers is dropped.
     pub fn note_self_write<I>(&mut self, paths: I)
     where
         I: IntoIterator<Item = PathBuf>,
@@ -893,10 +765,6 @@ impl Library {
         }
     }
 
-    /// The echo would be harmless (the second `rename_within` finds nothing),
-    /// but renames arrive by the hundred and each echo reloads the whole
-    /// projection. Both endpoints go into `self_writes` too, for when the
-    /// watcher can't correlate the pair.
     pub fn note_self_rename<I>(&mut self, moves: I)
     where
         I: IntoIterator<Item = (PathBuf, PathBuf)>,
@@ -923,9 +791,6 @@ impl Library {
         cx.notify();
     }
 
-    /// Replaces any live watcher. Arming walks the whole tree adding one OS
-    /// watch per directory, so the build runs off the UI thread; dropping the
-    /// prior task cancels an in-flight build.
     fn arm_watch(&mut self, cx: &mut Context<Self>) {
         self.watcher = None;
         self.watch_task = None;
@@ -935,9 +800,6 @@ impl Library {
         let roots = self.scan_roots.clone();
         let db_path = self.db_path.clone();
         self.watch_task = Some(cx.spawn(async move |this, cx| {
-            // The ceiling check is a full table scan, so it rides the same
-            // background hop. A library past the ceiling never arms; the
-            // preference stays, so dropping back under lets it watch again.
             let Some(watcher) = cx
                 .background_executor()
                 .spawn(async move {
@@ -957,7 +819,7 @@ impl Library {
                 return;
             };
             let events = watcher.events();
-            // A toggle-off or a newer re-arm that raced this build wins.
+
             let stored = this.update(cx, |this, _| {
                 if !this.watch_on {
                     return false;
@@ -979,18 +841,15 @@ impl Library {
         }));
     }
 
-    /// Only while watching is on, so a folder change never re-enables it.
     fn rearm_watch(&mut self, cx: &mut Context<Self>) {
         if self.watch_on {
             self.arm_watch(cx);
         }
     }
 
-    /// Cheap: no disk touched; sorting the batch happens in the sync.
     fn note_changes(&mut self, batch: WatchBatch, cx: &mut Context<Self>) {
-        // A few seconds past the 1s debounce covers the write, flush, and
-        // deliver round trip. A missed suppression only costs one reindex, so
-        // the window errs short rather than eat a real edit.
+        // A few seconds past the 1s debounce covers the write, flush and deliver
+        // round trip.
         let now = std::time::Instant::now();
         let window = std::time::Duration::from_secs(5);
         self.self_writes
@@ -1012,8 +871,6 @@ impl Library {
         self.pump_watch(cx);
     }
 
-    /// Re-run after every reload, which picks up changes that arrived
-    /// mid-refresh.
     fn pump_watch(&mut self, cx: &mut Context<Self>) {
         if self.busy.is_some() || (self.pending.is_empty() && self.pending_renames.is_empty()) {
             return;
@@ -1040,7 +897,6 @@ impl Library {
             .map_err(|e| e.to_string())
     }
 
-    /// What the Last.fm mirror names a track by. Untaggable ids drop out.
     pub fn names_for(&self, ids: &[i64]) -> Vec<(String, String)> {
         self.conn
             .as_ref()
@@ -1048,9 +904,6 @@ impl Library {
             .unwrap_or_default()
     }
 
-    /// The local file behind each named song, for surfaces holding a song's
-    /// names with no file (every radio listen). One projection walk for the
-    /// whole list.
     pub fn local_copies(&self, names: &[(&str, &str)]) -> Vec<Option<LocalCopy>> {
         let Some(projection) = self.projection() else {
             return vec![None; names.len()];
@@ -1079,9 +932,6 @@ impl Library {
             .collect()
     }
 
-    /// Anything that plays what it resolved uses this, not
-    /// [`paths_for`](Self::paths_for): a cue track's key points at its own span.
-    /// Unknown rows drop out like deleted ids: they have nothing to play.
     pub fn keys_for(&self, ids: &[i64]) -> Result<Vec<TrackKey>, String> {
         let Some(conn) = &self.conn else {
             return Ok(Vec::new());
@@ -1089,9 +939,6 @@ impl Library {
         keys_from(conn, ids, false, |id| self.sub_for_id(id))
     }
 
-    /// [`keys_for`](Self::keys_for) for a play context: an Unknown row stays
-    /// in as its own key, which the player queues as a placeholder for a
-    /// plugin search to fill.
     pub fn queue_keys_for(&self, ids: &[i64]) -> Result<Vec<TrackKey>, String> {
         let Some(conn) = &self.conn else {
             return Ok(Vec::new());
@@ -1099,9 +946,6 @@ impl Library {
         keys_from(conn, ids, true, |id| self.sub_for_id(id))
     }
 
-    /// A remote locator is finished here off the registry, so the engine
-    /// never asks a remote source anything. A plugin locator goes out as is:
-    /// the engine opens it through the plugin.
     pub fn locators_for(&self, ids: &[i64]) -> Result<Vec<Locator>, String> {
         let Some(conn) = &self.conn else {
             return Ok(Vec::new());
@@ -1109,7 +953,6 @@ impl Library {
 
         let mut out = Vec::with_capacity(ids.len());
         for &id in ids {
-            // One id at a time, for [`keys_for`](Self::keys_for)'s reason.
             let Some(mut locator) = store::locators_for(conn, &[id])
                 .map_err(|e| e.to_string())?
                 .pop()
@@ -1133,7 +976,6 @@ impl Library {
         Ok(out)
     }
 
-    /// Zero when the projection has no row, the safe answer mid-scan.
     pub fn sub_for_id(&self, id: i64) -> u16 {
         let (Some(projection), Some(&row)) = (&self.projection, self.row_by_id.get(&id)) else {
             return 0;
@@ -1141,9 +983,6 @@ impl Library {
         projection.sub.get(row as usize).copied().unwrap_or(0)
     }
 
-    /// What file actions (editors, rename, convert, reveal) take: a server
-    /// song or a station has no file. An id with no projection row yet stays
-    /// in, unless it's an Unknown row, which the projection never holds.
     pub fn local_ids(&self, ids: &[i64]) -> Vec<i64> {
         let Some(projection) = &self.projection else {
             return ids.to_vec();
@@ -1163,8 +1002,6 @@ impl Library {
             .collect()
     }
 
-    /// An Unknown row ([`unknown`]), read off the store since the projection
-    /// never holds one.
     pub fn is_unknown(&self, id: i64) -> bool {
         self.conn
             .as_ref()
@@ -1172,8 +1009,6 @@ impl Library {
             .is_some_and(|key| &*key.source == unknown::SOURCE)
     }
 
-    /// Off the projection, so the readings are the interned ones. All empty
-    /// for an id with no row.
     pub fn sort_names_for_id(&self, id: i64) -> SortNames {
         let (Some(projection), Some(&row)) = (&self.projection, self.row_by_id.get(&id)) else {
             return SortNames::default();
@@ -1193,8 +1028,6 @@ impl Library {
         self.resolve_key(key).map(|(_, meta)| meta)
     }
 
-    /// Whether the row shows in the library views. False for a station, a
-    /// switched-off source, and a plugin track that was only played.
     pub fn in_library(&self, id: i64) -> bool {
         let (Some(projection), Some(&row)) = (&self.projection, self.row_by_id.get(&id)) else {
             return false;
@@ -1203,8 +1036,6 @@ impl Library {
         projection.is_browsable(row)
     }
 
-    /// A plugin track added to the library on its own, which Remove from
-    /// Library can take back out.
     pub fn is_saved(&self, id: i64) -> bool {
         let (Some(projection), Some(&row)) = (&self.projection, self.row_by_id.get(&id)) else {
             return false;
@@ -1220,9 +1051,6 @@ impl Library {
             .id
     }
 
-    /// Keyed on (source, path, sub): a path-only lookup returns whichever cue
-    /// track sorts first. Tags come off the projection row, falling back to
-    /// the store when there's none.
     pub fn resolve_key(&self, key: &TrackKey) -> Option<(i64, store::TrackMeta)> {
         let conn = self.conn.as_ref()?;
         let path = key.path.to_str()?;
@@ -1231,14 +1059,11 @@ impl Library {
             .id;
         if let Some(id) = id
             && let (Some(projection), Some(&row)) = (&self.projection, self.row_by_id.get(&id))
+            && projection.db_id.get(row as usize) == Some(&id)
         {
-            // Guard against a projection swapped between paint and lookup.
-            if projection.db_id.get(row as usize) == Some(&id) {
-                return Some((id, meta_from_row(&projection.resolve(row))));
-            }
+            return Some((id, meta_from_row(&projection.resolve(row))));
         }
-        // Only a sub 0 key resolves from the store, which can't tell cue
-        // tracks apart.
+
         (key.sub == 0)
             .then(|| {
                 store::meta_row_for_path(conn, &key.source, path)
@@ -1248,19 +1073,14 @@ impl Library {
             .flatten()
     }
 
-    /// The whole stored row for one key, for the control socket's playing
-    /// track. One keyed read; anything listing many rows opens its own
-    /// connection off the UI thread instead.
     pub fn stored_row(&self, key: &TrackKey) -> Option<track_row::StoredTrack> {
         track_row::by_key(self.conn.as_ref()?, key).ok().flatten()
     }
 
-    /// Panel-open and listen-append cadence only, per ADR 11.
     pub fn recent_listens(&self, since: i64, until: i64, limit: usize) -> Vec<listens::TrackPlays> {
         self.listen_query(|conn| listens::recent(conn, since, until, limit))
     }
 
-    /// A failed read ends the record rather than retrying the same page forever.
     pub fn recent_page(
         &self,
         after: listens::Cursor,
@@ -1303,7 +1123,6 @@ impl Library {
         self.listen_query(|conn| listens::never_played(conn, order, descending, limit))
     }
 
-    /// `since` 0 counts every event.
     pub fn listen_rollup(
         &self,
         by: listens::Rollup,
@@ -1373,8 +1192,6 @@ impl Library {
             .unwrap_or_default()
     }
 
-    /// A smart playlist materializes here, so play, export, and continuation
-    /// all take one route.
     pub fn playlist_ids(&self, id: i64) -> Vec<i64> {
         if let Some(def) = self.playlist_definition(id) {
             return self.smart_ids(&def);
@@ -1385,20 +1202,14 @@ impl Library {
             .unwrap_or_default()
     }
 
-    /// Paths are [`TrackKey`] fragments, so a cue rip exports as `disc.flac#N`
-    /// lines. Without a projection this falls back to the store's path-only
-    /// rows, wrong only for cue tracks.
     pub fn playlist_export_rows(&self, id: i64) -> Vec<playlists::ExportTrack> {
         let Some(conn) = &self.conn else {
             return Vec::new();
         };
         let Some(projection) = &self.projection else {
-            // Without a projection, only static members can be written.
             return playlists::export_rows(conn, id).unwrap_or_default();
         };
-        // An export of a smart playlist writes what it holds right now,
-        // the same materialization the panel is showing. The definition
-        // itself doesn't travel; an M3U has nowhere to put it.
+
         let ids = self.playlist_ids(id);
         ids.iter()
             .filter_map(|&track_id| {
@@ -1417,14 +1228,12 @@ impl Library {
                     path: key.to_fragment(),
                     title: view.title.to_string(),
                     artist: view.artist.to_string(),
-                    // Nearest second, the resolution #EXTINF uses.
                     duration_secs: (view.duration_ms as i64 + 500) / 1000,
                 })
             })
             .collect()
     }
 
-    /// One playlist's saved query, None for a static playlist.
     pub fn playlist_definition(&self, id: i64) -> Option<playlists::SmartDef> {
         self.conn
             .as_ref()
@@ -1432,10 +1241,6 @@ impl Library {
             .flatten()
     }
 
-    /// Evaluate a smart playlist against the loaded projection: the track
-    /// ids its query, filter, and sort name, capped by its limit. Nothing
-    /// to evaluate against before the first projection loads, so that
-    /// reads as an empty list.
     pub fn smart_ids(&self, def: &playlists::SmartDef) -> Vec<i64> {
         match &self.projection {
             Some(projection) => def.ids(projection, self.order.clone()),
@@ -1443,10 +1248,6 @@ impl Library {
         }
     }
 
-    /// A smart definition's projection rows, [`Library::smart_ids`] one
-    /// step earlier. The editor's preview reads these: it resolves the
-    /// handful of rows on screen straight off the projection, so a query
-    /// that takes the whole library costs one pass and nothing per row.
     pub fn smart_rows(&self, def: &playlists::SmartDef) -> Vec<u32> {
         match &self.projection {
             Some(projection) => def.rows(projection, self.order.clone()),
@@ -1454,17 +1255,12 @@ impl Library {
         }
     }
 
-    /// A smart playlist's tracks as the display rows the panel draws,
-    /// resolved off the projection rather than member rows. Only the path
-    /// comes from the store, for the cover cell.
     pub fn smart_tracks(&self, def: &playlists::SmartDef) -> Vec<playlists::PlaylistTrack> {
         let Some(projection) = &self.projection else {
             return Vec::new();
         };
         let ids = self.smart_ids(def);
-        // One read for the whole list rather than one per row: a smart
-        // playlist can be the size of the library, and this runs on every
-        // panel refresh.
+
         let paths = self
             .conn
             .as_ref()
@@ -1479,10 +1275,6 @@ impl Library {
                 let view = projection.resolve(row);
                 let path = paths.get(&track_id).cloned().unwrap_or_default();
                 Some(playlists::PlaylistTrack {
-                    // A smart playlist has no member rows, so there is no
-                    // rowid to address one by. The panel keys its own
-                    // selection off the pair instead; nothing that edits
-                    // members ever touches these rows.
                     member_id: 0,
                     track_id,
                     title: view.title.to_string(),
@@ -1519,7 +1311,6 @@ impl Library {
             .unwrap_or(false)
     }
 
-    /// One event for the whole batch.
     pub fn set_favourites(&mut self, track_ids: &[i64], on: bool, cx: &mut Context<Self>) {
         let Some(conn) = self.conn.as_mut() else {
             return;
@@ -1536,7 +1327,6 @@ impl Library {
         }
     }
 
-    /// Empty for a key the library doesn't hold: a bookmark needs a row.
     pub fn bookmarks_for(&self, key: &TrackKey) -> Vec<Bookmark> {
         let Some(conn) = &self.conn else {
             return Vec::new();
@@ -1559,7 +1349,6 @@ impl Library {
         bookmarks::get(conn, id).ok().flatten()
     }
 
-    /// `color` is `#rrggbb`; None follows the theme accent.
     pub fn add_bookmark(
         &mut self,
         key: &TrackKey,
@@ -1651,7 +1440,6 @@ impl Library {
         let Some(conn) = &self.conn else { return };
         let was = playlist_undo::name(conn, id).ok().flatten();
         if playlists::rename(conn, id, name, now_secs()).is_ok() {
-            // The smart dialog saves the name with its rules, changed or not.
             if let Some(was) = was.filter(|was| was != name) {
                 self.record_playlists(vec![Change::Rename {
                     playlist_id: id,
@@ -1662,7 +1450,6 @@ impl Library {
         }
     }
 
-    /// Not undoable: the delete asks first instead.
     pub fn delete_playlist(&mut self, id: i64, cx: &mut Context<Self>) {
         let Some(conn) = self.conn.as_mut() else {
             return;
@@ -1683,7 +1470,6 @@ impl Library {
         }
     }
 
-    /// `before` is a member id, or None for the end.
     pub fn add_to_playlist_at(
         &mut self,
         id: i64,
@@ -1711,8 +1497,6 @@ impl Library {
         cx.emit(LibraryEvent::PlaylistsChanged);
     }
 
-    /// The one call behind every playlist drag: single or multi, reorder or
-    /// cross-playlist move.
     pub fn place_playlist_members(
         &mut self,
         playlist_id: i64,
@@ -1724,8 +1508,6 @@ impl Library {
             return;
         };
 
-        // The target's members and every one moved in, whole: a drop into
-        // favourites can delete a duplicate on either side.
         let mut ids: Vec<i64> = playlist_undo::placements(conn, playlist_id)
             .unwrap_or_default()
             .iter()
@@ -1758,7 +1540,6 @@ impl Library {
                 .filter(|row| !kept.contains(&row.id))
                 .collect();
 
-            // Back in first, so the placement finds every row.
             self.record_playlists(vec![Change::Insert(deduped), Change::Place(placed)]);
             cx.emit(LibraryEvent::PlaylistsChanged);
         }
@@ -1776,8 +1557,6 @@ impl Library {
         }
     }
 
-    /// Take the last playlist edit back, whichever playlist it touched.
-    /// False when there was none.
     pub fn undo_playlists(&mut self, cx: &mut Context<Self>) -> bool {
         self.step_playlists(true, cx)
     }
@@ -1786,8 +1565,6 @@ impl Library {
         self.step_playlists(false, cx)
     }
 
-    /// A step made stale by an edit outside the stack is dropped and the
-    /// one under it runs instead.
     fn step_playlists(&mut self, back: bool, cx: &mut Context<Self>) -> bool {
         let Some(conn) = self.conn.as_mut() else {
             return false;
@@ -1816,7 +1593,6 @@ impl Library {
     }
 
     fn record_playlists(&mut self, changes: Vec<Change>) {
-        // An edit that touched nothing has nothing to undo.
         let changes: Vec<Change> = changes
             .into_iter()
             .filter(|change| match change {
@@ -1837,8 +1613,6 @@ impl Library {
         );
     }
 
-    /// Relative paths resolve against `base_dir`; entries the library never
-    /// scanned fall away.
     pub fn import_playlist(
         &mut self,
         name: &str,
@@ -1859,9 +1633,6 @@ impl Library {
         Some(id)
     }
 
-    /// The named columns are written first, so the edit shows even if a busy
-    /// library drops the reload; then the file is reindexed so duration and
-    /// codec converge too.
     pub fn apply_edit(
         &mut self,
         key: &TrackKey,
@@ -1878,8 +1649,6 @@ impl Library {
         self.reload(Refresh::Reindex(vec![key.path.clone()]), cx);
     }
 
-    /// The tag editor's save. `subs` runs parallel to `edits` (padding with
-    /// 0): an edit names a file, and one cue image is many tracks.
     pub fn apply_edits(&mut self, edits: &[writer::Edit], subs: &[u16], cx: &mut Context<Self>) {
         for (i, edit) in edits.iter().enumerate() {
             let key = TrackKey {
@@ -1901,8 +1670,6 @@ impl Library {
         self.reload(Refresh::Reindex(paths), cx);
     }
 
-    /// Deliberately not noted as self-writes: if this reload is dropped, the
-    /// watcher still prunes the same rows.
     pub fn remove_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         if paths.is_empty() {
             return;
@@ -1910,10 +1677,6 @@ impl Library {
         self.reload(Refresh::Prune(paths), cx);
     }
 
-    /// Ids stay put through [`store::rename_within`], so ratings and joins stay
-    /// attached. The reattach passes refresh the path snapshots playlist
-    /// members, listens and bookmarks keep for when a row is pruned; the watch
-    /// path never runs them.
     pub fn rename_files(&mut self, moves: Vec<(PathBuf, PathBuf)>, cx: &mut Context<Self>) {
         if moves.is_empty() {
             return;
@@ -1942,13 +1705,9 @@ impl Library {
         self.reload(Refresh::Reindex(paths), cx);
     }
 
-    /// Written to the row and into the projection's rating atomics in place,
-    /// so it needs no reload and works mid-scan. The `db_id` guard catches a
-    /// projection swapped between paint and click. The file's tags follow
-    /// through the write queue.
     pub fn rate(&mut self, id: i64, rating: u8, cx: &mut Context<Self>) {
         let Some(conn) = &self.conn else { return };
-        // A rating belongs to a track, and an Unknown row has none behind it.
+
         if self.is_unknown(id) {
             return;
         }
@@ -1967,23 +1726,17 @@ impl Library {
         cx.notify();
     }
 
-    /// The event row is already on disk (ADR 11); this only bumps the cached
-    /// column.
     pub fn record_play(&mut self, id: i64, cx: &mut Context<Self>) {
         let Some(projection) = &self.projection else {
             return;
         };
-        // Through the id map: after a patch the id also sits on a tombstoned
-        // row.
+
         if let Some(&row) = self.row_by_id.get(&id) {
             projection.plays[row as usize].fetch_add(1, Ordering::Relaxed);
             cx.emit(LibraryEvent::Played);
         }
     }
 
-    /// After an external import (a Last.fm backfill). Raises
-    /// [`LibraryEvent::PlaysReloaded`], since the counts moved for tracks
-    /// nobody named.
     pub fn reload_plays(&mut self, cx: &mut Context<Self>) {
         let (Some(projection), Some(conn)) = (&self.projection, &self.conn) else {
             return;
@@ -2010,7 +1763,6 @@ impl Library {
             .collect()
     }
 
-    /// Panels caching ratings re-read here on `Rated` instead of rebuilding.
     pub fn ratings_for(&self, ids: &[i64]) -> HashMap<i64, u8> {
         let Some(projection) = &self.projection else {
             return HashMap::new();
@@ -2023,8 +1775,6 @@ impl Library {
             .collect()
     }
 
-    /// Newest value per track, one drain at a time, so rapid clicks don't race
-    /// the writer's clone-and-rename on one file.
     fn queue_rating_write(&mut self, id: i64, rating: u8, cx: &mut Context<Self>) {
         self.pending_ratings.insert(id, rating);
         if self.rating_write_running {
@@ -2054,8 +1804,7 @@ impl Library {
                             field: writer::Field::Rating,
                             value: (rating > 0).then(|| rox_library::rating::display(rating)),
                         };
-                        // Through the key: stamping a cue image's file would
-                        // rate every track of the disc.
+
                         writer::commit_key(&key.path, key.sub, &[change], &[])
                             .map_err(|e| (key.path, e))
                     })
@@ -2078,8 +1827,6 @@ impl Library {
         .detach();
     }
 
-    /// One refresh at a time: while one runs, another is dropped here, so two
-    /// never race on the database or the badge.
     fn reload(&mut self, refresh: Refresh, cx: &mut Context<Self>) {
         if self.busy.is_some() {
             return;
@@ -2096,21 +1843,20 @@ impl Library {
         if matches!(refresh, Refresh::Scan(_)) {
             self.scan = Some(progress.clone());
             self.poll_scan(progress.clone(), cx);
-            // The scan is the one job the tasks window's ticker doesn't see.
+
             cx.emit(LibraryJob::ScanStarted);
             self.refresh_during_scan(cx);
         }
-        // A failed watch sync re-queues its drained batch.
+
         let retry = match &refresh {
             Refresh::Watch { paths, renames, .. } => Some((paths.clone(), renames.clone())),
             _ => None,
         };
-        // Only a full scan stamps the catch-up clock.
+
         let was_scan = matches!(refresh, Refresh::Scan(_));
         let full_scan = matches!(&refresh, Refresh::Scan(roots) if *roots == self.scan_roots);
         let was_watch = matches!(refresh, Refresh::Watch { .. });
-        // Only a sync may patch; past the dead-weight ceiling it rebuilds,
-        // which is where compaction happens.
+
         let patch = matches!(refresh, Refresh::Watch { .. } | Refresh::Reindex(_))
             .then_some(self.projection.as_ref())
             .flatten()
@@ -2127,8 +1873,7 @@ impl Library {
                 this.busy = None;
                 this.scan = None;
                 let ok = result.is_ok();
-                // A refused patch leaves the library where it was, so the
-                // reload is owed.
+
                 let mut owed = false;
                 let mut hearts = false;
                 match result {
@@ -2161,14 +1906,12 @@ impl Library {
                                 };
                             }
                         }
-                        // A patch only re-reads the counts of rows it touched,
-                        // and the copy that took the listens may not be one.
+
                         if relinked.listens > 0 {
                             this.reload_plays(cx);
                         }
                         hearts = relinked.hearts;
-                        // An aborted walk never finished, so it doesn't stamp
-                        // last_scan.
+
                         let aborted = summary.as_ref().is_some_and(|s| s.aborted);
                         if was_scan && !aborted {
                             let now = now_secs();
@@ -2188,20 +1931,16 @@ impl Library {
                         }
                     }
                 }
-                // A refresh is when "anything to rank by sound" can change.
+
                 let described = this.analyzed(crate::acoustic::acoustic_source().id());
                 rox_core::settings::set_acoustic_described(described, cx);
-                // A relinked heart changed rows behind the Library's back.
-                // Ahead of Updated, which reseeds the favourites mirrors, so
-                // Sync Favourites sends the plugin row's add as it does after
-                // a search adopts one.
+
                 if hearts {
                     cx.emit(LibraryEvent::PlaylistsChanged);
                 }
                 cx.emit(LibraryEvent::Updated);
                 cx.notify();
-                // An owed rebuild goes first. On error, hold the batch rather
-                // than re-pump it into a busy loop against whatever is failing.
+
                 if owed {
                     this.reload(Refresh::Load, cx);
                 }
@@ -2209,10 +1948,7 @@ impl Library {
                 if ok {
                     this.pump_watch(cx);
                 }
-                // Only after a watch sync, once the pump has nothing left, so a
-                // burst of arrivals is analyzed once. A full scan is an import,
-                // where a library's worth of decoding should be asked for. The
-                // pass is idempotent and no-ops while off or already running.
+
                 if ok && was_watch && this.busy.is_none() {
                     cx.emit(LibraryJob::WatchSettled);
                 }
@@ -2224,7 +1960,6 @@ impl Library {
         cx.notify();
     }
 
-    /// Stops itself once the reload clears `busy`; panels see no event.
     fn poll_scan(&self, progress: Arc<ScanProgress>, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -2234,7 +1969,7 @@ impl Library {
                         return false;
                     }
                     let total = progress.total.load(Ordering::Relaxed);
-                    // A pending stop owns the badge.
+
                     if total > 0 && !progress.cancel.load(Ordering::Relaxed) {
                         let scanned = progress.scanned.load(Ordering::Relaxed);
                         this.busy = Some(rox_i18n::t!(
@@ -2255,8 +1990,6 @@ impl Library {
         .detach();
     }
 
-    /// The store is WAL, so a reader sees each committed batch. The final
-    /// reload swaps the authoritative result.
     fn refresh_during_scan(&self, cx: &mut Context<Self>) {
         let db_path = self.db_path.clone();
         let mut delay = if self.projection.as_ref().is_none_or(|p| p.is_empty()) {
@@ -2302,7 +2035,7 @@ impl Library {
                 };
                 let live = this.update(cx, |this, cx| {
                     this.interim_loading = false;
-                    // The final reload's swap is newer; keep it.
+
                     if this.scan.is_none() {
                         return false;
                     }
@@ -2320,39 +2053,26 @@ impl Library {
     }
 }
 
-/// Patch or full load is decided before the refresh runs (see
-/// [`Library::reload`]): only the UI thread knows whether the projection can
-/// be patched.
 enum Loaded {
     Full {
-        /// Boxed, or every field added to `Projection` trips clippy's
-        /// large-variant lint here.
         projection: Box<Projection>,
         order: Vec<u32>,
         row_by_id: HashMap<i64, u32>,
     },
     Patch {
-        /// Boxed for the same reason.
         shard: Box<Builder>,
         gone: Vec<i64>,
-        /// The two columns a row can't read off its own `tracks` row.
         plays: HashMap<i64, u32>,
         spans: HashMap<i64, rox_library::cue::Span>,
     },
 }
 
-/// Ids, not paths: only the database can translate, while the connection is
-/// open.
 #[derive(Default)]
 struct Touched {
-    /// An id whose row is gone on re-read joins `removed`, which is how a cue
-    /// track a re-cut sheet dropped leaves the projection.
     changed: Vec<i64>,
     removed: Vec<i64>,
 }
 
-/// The last element is what the relink handed from Unknown rows to real
-/// tracks.
 #[allow(clippy::type_complexity)]
 fn load(
     db_path: &std::path::Path,
@@ -2368,8 +2088,6 @@ fn load(
     let mut touched = Touched::default();
     let mut relinked = Relinked::default();
     let summary = match refresh {
-        // A plugin sync ends in a load, and its new rows can be a hearted
-        // Unknown row's song. A failure costs the relink, never the load.
         Refresh::Load => {
             if let Ok(mut conn) = store::open(db_path) {
                 relinked = relinking(&mut conn, relink_hearts);
@@ -2382,7 +2100,6 @@ fn load(
             let mut summary = ScanSummary::default();
             let mut done = 0;
             for root in roots {
-                // Ticked from worker threads, so atomics, not &mut.
                 let root_total = AtomicUsize::new(0);
                 let s = scanner::scan(&mut conn, &root, exclude, |scanned, total, path| {
                     root_total.store(total, Ordering::Relaxed);
@@ -2411,8 +2128,7 @@ fn load(
         Refresh::Reindex(paths) => {
             let mut conn = store::open(db_path)?;
             store::init_schema(&conn)?;
-            // Ids before and after: a row the reindex dropped only shows in
-            // the difference.
+
             touched.changed = store::ids_for_paths(&conn, &paths)?;
             touched.changed.extend(cue_neighbours(&conn, &paths)?);
             scanner::reindex(&mut conn, &paths)?;
@@ -2460,8 +2176,6 @@ fn load(
         changed.sort_unstable();
         changed.dedup();
         if changed.len() + removed.len() <= PATCH_MAX_ROWS {
-            // The same shard builder the full load fills, so both read a row
-            // alike.
             let shard = projection::shard_for_ids(&conn, &changed, fold)?;
             let present: HashSet<i64> = shard.ids().iter().copied().collect();
             let mut gone = touched.removed;
@@ -2494,9 +2208,6 @@ fn load(
     ))
 }
 
-/// [`crate::unknown::relink`] once files arrived, then the plugin pass for
-/// the hearts no local copy took. A failure costs the relink, never the
-/// refresh: the next scan tries again.
 fn relink_unknown(conn: &mut Connection) -> usize {
     let local = crate::unknown::relink(conn).unwrap_or_else(|e| {
         log::warn!("library: moving unknown listens onto local copies: {e}");
@@ -2519,8 +2230,6 @@ struct Relinked {
     hearts: bool,
 }
 
-/// Runs a relink pass and notes whether it moved a heart. A hearted Unknown
-/// row only goes by handing its heart over, so fewer of them is the tell.
 fn relinking(conn: &mut Connection, pass: fn(&mut Connection) -> usize) -> Relinked {
     let before = hearted_unknown(conn);
     let listens = pass(conn);
@@ -2535,10 +2244,6 @@ fn hearted_unknown(conn: &Connection) -> usize {
     rox_library::unknown::hearted(conn).map_or(0, |rows| rows.len())
 }
 
-/// Every row in a directory where one of these paths is a cue sheet. A new
-/// sheet retires the image's plain sub-0 row, whose id is in neither the
-/// before nor the after list, so ask the directory instead: coarse but
-/// cheap.
 fn cue_neighbours(conn: &Connection, paths: &[PathBuf]) -> Result<Vec<i64>, rusqlite::Error> {
     let mut dirs: Vec<&Path> = paths
         .iter()
@@ -2554,8 +2259,6 @@ fn cue_neighbours(conn: &Connection, paths: &[PathBuf]) -> Result<Vec<i64>, rusq
     Ok(out)
 }
 
-/// A vanished sheet only cut images in its own directory, so no recursive
-/// walk.
 fn siblings(path: &Path) -> Vec<PathBuf> {
     let Some(dir) = path.parent() else {
         return Vec::new();
@@ -2570,11 +2273,8 @@ fn siblings(path: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Renames first: moving the row keeps its id, the `to` path then re-reads,
-/// and the `from` prune finds nothing. Present paths reindex, gone ones
-/// prune their subtree. Renames and prunes only touch endpoints strictly
-/// inside a root, so a root that momentarily reads gone never wipes the
-/// library. Excluded paths prune whether or not they're on disk. Blocking.
+/// Renames first, so a moved row keeps its id. Renames and prunes only touch
+/// paths strictly inside a root, so a root that reads gone never wipes the library.
 fn watch_sync(
     conn: &mut Connection,
     mut paths: Vec<PathBuf>,
@@ -2583,30 +2283,25 @@ fn watch_sync(
     exclude: &Exclusions,
     touched: &mut Touched,
 ) -> Result<WatchSummary, rox_library::rusqlite::Error> {
-    // The list never nests, so at most one root.
     let root_of = |path: &Path| {
         roots
             .iter()
             .find(|root| path.starts_with(root) && path != root.as_path())
     };
     let under_root = |path: &Path| root_of(path).is_some();
-    // An event names the file, not the excluded folder above it.
+
     let excluded = |path: &Path| root_of(path).is_some_and(|root| exclude.covers(root, path));
 
     let mut summary = WatchSummary::default();
-    // A rename crossing a root boundary falls through to a plain create and
-    // delete.
+
     for (from, to) in renames {
         if under_root(&from) && under_root(&to) {
-            // A rename across a pattern (Album to Album.bak under `*.bak`)
-            // is rows leaving or arriving, not a move.
             if excluded(&from) || excluded(&to) {
                 paths.push(from);
                 paths.push(to);
                 continue;
             }
 
-            // Read the ids before the move; they're changes, not removals.
             touched.changed.extend(store::ids_under(conn, &from)?);
             summary.renamed += store::rename_within(conn, &from, &to)?;
         }
@@ -2621,21 +2316,16 @@ fn watch_sync(
 
         if path.exists() {
             if path.is_dir() {
-                // A dir moved in arrives as one event, so walk it, skipping
-                // junk folders like .Trashes as the full scan does.
                 if let Some(root) = root_of(&path)
                     && !scanner::is_junk_dir(&path)
                 {
                     changed.extend(scanner::audio_files_in(root, &path, exclude));
                 }
             } else if scanner::is_relevant(&path) {
-                // Sheets too: a .cue edit re-cuts the image beside it.
                 changed.push(path);
             }
         } else if under_root(&path) {
             if scanner::is_cue(&path) {
-                // A vanished sheet has no row to prune: reindex its images so
-                // they go back to one plain row each.
                 changed.extend(siblings(&path).into_iter().filter(|p| !excluded(p)));
             } else {
                 removed.push(path);
@@ -2654,15 +2344,12 @@ fn watch_sync(
         touched.changed.extend(cue_neighbours(conn, &changed)?);
     }
     for path in &removed {
-        // Before the delete: afterwards there is nothing left to ask.
         touched.removed.extend(store::ids_under(conn, path)?);
         summary.removed += store::remove_subtree(conn, path)?;
     }
     Ok(summary)
 }
 
-/// Builds the id index here, off the UI thread (see
-/// [`Library::swap_projection`]). Blocking.
 #[allow(clippy::type_complexity)]
 fn load_projection(
     db_path: &std::path::Path,
@@ -2672,7 +2359,7 @@ fn load_projection(
         .unwrap_or(4);
     let mut projection =
         Projection::load_parallel(db_path, shards, rox_core::settings::fold_case())?;
-    // Before the order, which is built off the browse mask these rewrite.
+
     crate::sources::publish_labels();
     projection.hide_sources(crate::sources::hidden_sources());
     let row_by_id: HashMap<i64, u32> = projection
@@ -2692,8 +2379,6 @@ fn load_projection(
     Ok((projection, order, row_by_id))
 }
 
-/// Plugin tracks that were only played, which stay out of the library, and
-/// those added one at a time (ADR 29).
 fn plugin_holds(
     db_path: &std::path::Path,
 ) -> Result<(Vec<i64>, Vec<i64>), rox_library::rusqlite::Error> {
@@ -2709,7 +2394,6 @@ fn status_line(
     summary: Option<&ScanSummary>,
     watch: Option<&WatchSummary>,
 ) -> String {
-    // Zero counts stay out, so the line fits the menubar.
     let mut parts = Vec::new();
     fn part(parts: &mut Vec<String>, key: &str, n: usize) {
         if n > 0 {
@@ -2753,7 +2437,6 @@ fn keys_from(
 ) -> Result<Vec<TrackKey>, String> {
     let mut keys = Vec::with_capacity(ids.len());
     for &id in ids {
-        // One query per id: a dropped id would misalign a batch.
         let row = store::key_for_id(conn, id).map_err(|e| e.to_string())?;
         if let Some(row) = row.filter(|row| unknown || &*row.source != unknown::SOURCE) {
             keys.push(TrackKey {
@@ -2831,7 +2514,6 @@ mod tests {
         let mut conn = store::open(&dir.join("library.db")).unwrap();
         store::init_schema(&conn).unwrap();
 
-        // Dummy bytes index under the filename, enough to make a row.
         let one = dir.join("Album/1.mp3");
         let two = dir.join("Album/2.mp3");
         std::fs::write(&one, b"not audio").unwrap();
@@ -2914,7 +2596,6 @@ mod tests {
         .unwrap();
         assert_eq!(store::count(&conn).unwrap(), 0);
 
-        // Hand the sync the root itself as if it vanished: it must not prune.
         std::fs::create_dir_all(dir.join("Album")).unwrap();
         std::fs::write(&one, b"not audio").unwrap();
         watch_sync(
@@ -2944,8 +2625,6 @@ mod tests {
         );
     }
 
-    /// The batches carry the rename alone, so the rename handling has to do
-    /// it by itself.
     #[test]
     fn watch_sync_renames_across_an_exclusion() {
         let dir = std::env::temp_dir().join(format!("rox-watch-exclude-{}", std::process::id()));
@@ -3044,7 +2723,6 @@ mod tests {
                 cue_row(image, 2, 180_000, Some(400_000)),
                 cue_row(image, 3, 400_000, None),
                 plain_row("/m/Album/loose.mp3"),
-                // A file whose name really ends in `#2`.
                 plain_row("/m/Album/track#2"),
             ],
         )
@@ -3105,8 +2783,6 @@ mod tests {
         );
     }
 
-    /// XSPF locations are URIs: the subsong rides in a real fragment and the
-    /// path is percent-encoded.
     #[test]
     fn xspf_fragments_round_trip_a_cue_rip() {
         use rox_library::cue::TrackKey;

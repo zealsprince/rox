@@ -1,13 +1,3 @@
-//! The shader route editor, shared by every surface that fills slots.
-//!
-//! Hosts differ only in where routes are stored and how a write lands, so
-//! [`RouteEditor`] reads a borrowed slice and writes back through one
-//! [`RouteMutate`] closure. No trait: the settings window can't satisfy one
-//! without duplicating state it doesn't own.
-//!
-//! The row fold lives in [`RouteEditState`] on the host window, never in
-//! config: which row you left open isn't a setting.
-
 use std::sync::Arc;
 
 use gpui::{Context, Div, MouseButton, SharedString, div, prelude::*, px, svg};
@@ -23,23 +13,16 @@ use rox_panel_kit::ui::{self as settings_ui, OVER};
 
 use super::{RowStates, gate_mark, meter};
 
-/// How a host takes one edit to its route list. The editor never touches
-/// the routes it renders. Its own listeners notify, so a plain write is
-/// enough.
 pub type RouteMutate<P> = Arc<dyn Fn(&mut P, &mut dyn FnMut(&mut Vec<Route>), &mut Context<P>)>;
 
-/// The editor's ephemeral state, embedded in the hosting view. Call
-/// [`sync`](Self::sync) at the top of a render.
 #[derive(Default)]
 pub struct RouteEditState {
     rows: RowStates<RowState>,
-    /// A row just added, opened on the next sync once the list holds it.
     open_next: Option<usize>,
 }
 
 #[derive(Default)]
 struct RowState {
-    /// Quiet, Loud and the curve's exponent.
     scrubs: (ScrubState, ScrubState, ScrubState),
     open: bool,
 }
@@ -72,8 +55,6 @@ impl RouteEditState {
     }
 }
 
-/// The field's label, and whether it's a placeholder: a signal the pool no
-/// longer has reads as a prompt.
 fn pick_label(route: &Route, pool: &[Signal]) -> (String, bool) {
     match pool.iter().find(|signal| signal.id == route.signal) {
         Some(signal) => (super::signal_label(signal), false),
@@ -88,8 +69,6 @@ fn ride_summary(route: &Route, pool: &[Signal]) -> String {
     }
 }
 
-/// The lowest slot no route fills yet, where a fresh route starts.
-/// Duplicates stay legal through the slot picker, and add up.
 pub fn next_free_slot(routes: &[Route]) -> Option<usize> {
     let taken: Vec<usize> = routes
         .iter()
@@ -98,9 +77,6 @@ pub fn next_free_slot(routes: &[Route]) -> Option<usize> {
     (0..SLOTS).find(|slot| !taken.contains(slot))
 }
 
-/// `id` scopes the rows' element ids, so two editors in one window never
-/// share a dropdown's state. `labels` are the shader's `// @slot 0: bass`
-/// names; empty reads by number.
 pub struct RouteEditor<'a, P: 'static> {
     pub id: &'static str,
     pub hub: &'a Arc<SignalHub>,
@@ -171,8 +147,6 @@ impl<P: 'static> RouteEditor<'_, P> {
         let ui_mut = self.ui_mut;
         let mutate = self.mutate.clone();
 
-        // Only the summary takes the fold's click, or a press on its way to
-        // the trash would fold the row shut under it.
         let summary = div()
             .flex()
             .flex_row()
@@ -323,8 +297,6 @@ impl<P: 'static> RouteEditor<'_, P> {
         )
     }
 
-    /// An empty pool gets no dead control, just a pointer to the Signals
-    /// window.
     fn signal_row(&self, index: usize, pool: &[Signal], cx: &mut Context<P>) -> Div {
         let Some(route) = self.routes.get(index) else {
             return div();
@@ -406,8 +378,6 @@ impl<P: 'static> RouteEditor<'_, P> {
     }
 }
 
-/// The span this route sweeps between silence and full signal. Per route,
-/// so one signal can pull a slot all the way and nudge another.
 fn spans<P: 'static>(
     editor: &RouteEditor<P>,
     index: usize,
@@ -555,12 +525,12 @@ mod tests {
             next_free_slot(&[route("slot0"), route("slot2"), route("slot1")]),
             Some(3)
         );
-        // Targets that name no slot at all don't take one.
+
         assert_eq!(
             next_free_slot(&[route("nowhere"), route("slot16")]),
             Some(0)
         );
-        // Duplicates take one slot between them, not two.
+
         assert_eq!(next_free_slot(&[route("slot0"), route("slot0")]), Some(1));
     }
 
@@ -592,13 +562,11 @@ mod tests {
         ui.toggle(0);
         assert!(!ui.is_open(0));
 
-        // The middle row goes: the open one below moves up with its route.
         ui.sync(&slots(&[0, 2]));
         assert!(ui.is_open(1) && !ui.is_open(0));
         ui.sync(&slots(&[0]));
         assert!(!ui.is_open(0) && !ui.is_open(1));
 
-        // An added row opens once the list holds it.
         ui.open_next = Some(1);
         ui.sync(&slots(&[0, 5]));
         assert!(ui.is_open(1) && !ui.is_open(0));
@@ -614,19 +582,16 @@ mod tests {
             |ui: &RouteEditState, index: usize| ui.rows.get(index).map(|row| row.scrubs.0.id());
         let below = id(&ui, 2);
 
-        // A drag in flight on the last row stays on it.
         ui.rows.get(2).unwrap().scrubs.0.begin();
         ui.sync(&slots(&[0, 2]));
         assert_eq!(id(&ui, 1), below);
         assert!(ui.rows.get(1).unwrap().scrubs.0.is_dragging());
         assert!(id(&ui, 2).is_none());
 
-        // Undone, the row comes back fresh and the moved one goes home.
         ui.sync(&slots(&[0, 1, 2]));
         assert_eq!(id(&ui, 2), below);
         assert!(!ui.rows.get(1).unwrap().scrubs.0.is_dragging());
 
-        // An edit to a route's fields keeps every row where it was.
         let mut edited = slots(&[0, 1, 2]);
         edited[2].from = 0.5;
         ui.sync(&edited);

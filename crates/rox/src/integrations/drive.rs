@@ -1,9 +1,3 @@
-//! The debug scope's drive half (ADR 22): synthetic input and action
-//! dispatch over the control socket. Everything goes through gpui's own event
-//! pipeline, so it works on any platform and compositor.
-//!
-//! Coordinates are window-local logical pixels, from `debug.windows`.
-
 use gpui::{
     App, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta, ScrollWheelEvent, TouchPhase, point,
@@ -49,7 +43,6 @@ fn windows(cx: &mut App) -> Result<Value, RpcError> {
     Ok(json!({ "windows": rows }))
 }
 
-/// The window named by `window`, else the active one, else the first.
 fn target(params: &Value, cx: &mut App) -> Result<gpui::AnyWindowHandle, RpcError> {
     if let Some(id) = params.get("window").and_then(Value::as_u64) {
         return cx
@@ -63,11 +56,7 @@ fn target(params: &Value, cx: &mut App) -> Result<gpui::AnyWindowHandle, RpcErro
         .ok_or_else(|| RpcError::app("no window open"))
 }
 
-/// [`target`] for input a person only gives in the window they're in. A
-/// compositor with no keyboard on its seat never activates a window, and the
-/// frontmost-workspace lookups behind the app-wide actions would then stay on
-/// whichever opened last, so this notes the window as in front the way
-/// activation does.
+/// A compositor with no keyboard on its seat never activates a window.
 fn target_in_front(params: &Value, cx: &mut App) -> Result<gpui::AnyWindowHandle, RpcError> {
     let window = target(params, cx)?;
     rox_panel_api::windows::note_activated(window, cx);
@@ -75,7 +64,6 @@ fn target_in_front(params: &Value, cx: &mut App) -> Result<gpui::AnyWindowHandle
     Ok(window)
 }
 
-/// Registration only says the name builds, not that anything is bound.
 fn actions(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     let filter = params
         .get("filter")
@@ -107,8 +95,6 @@ fn action(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     Ok(Value::Null)
 }
 
-/// Keystrokes in gpui keymap syntax, space separated. Returns per stroke
-/// whether anything handled it.
 fn key(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     let keys = params
         .get("keys")
@@ -134,8 +120,6 @@ fn key(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     Ok(json!({ "handled": handled }))
 }
 
-/// One keystroke per character over the simulated-IME path; newlines go as
-/// enter.
 fn type_text(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     let text = params
         .get("text")
@@ -164,9 +148,6 @@ fn type_text(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     Ok(json!({ "typed": text.chars().count() }))
 }
 
-/// A move first so hover state is right; `count` climbs `click_count`.
-/// `phase` "down" or "up" sends only that half, so a drag is a down, moves
-/// with `hover`'s `button`, and an up.
 fn click(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     let position = position(params)?;
     let modifiers = modifiers(params);
@@ -219,9 +200,6 @@ fn click(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     Ok(Value::Null)
 }
 
-/// `button` moves with that button held, the middle of a drag.
-/// With `leave`, the pointer leaves the window from there instead, as a
-/// compositor reports it: an exit and no move.
 fn hover(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     let position = position(params)?;
     let modifiers = modifiers(params);
@@ -249,7 +227,6 @@ fn hover(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     Ok(Value::Null)
 }
 
-/// `dx`/`dy` in wheel lines; positive y scrolls content up.
 fn scroll(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     let position = position(params)?;
     let modifiers = modifiers(params);
@@ -300,7 +277,6 @@ fn position(params: &Value) -> Result<Point<Pixels>, RpcError> {
     }
 }
 
-/// `cmd` is the platform key.
 fn modifiers(params: &Value) -> Modifiers {
     let flags = &params["modifiers"];
     let on = |name: &str| flags.get(name).and_then(Value::as_bool).unwrap_or(false);

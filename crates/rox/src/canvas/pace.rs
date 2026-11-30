@@ -1,11 +1,3 @@
-//! Frames for motion only time drives (ADR 33). A canvas whose time routes
-//! are all that moves doesn't need a frame on every vsync: Aero's drift moves
-//! its fastest bubble under thirty pixels a second. After each frame the
-//! canvas measures how far every item moved on screen since the one before,
-//! and wakes for the next when the fastest will have gone [`STEP`] at that
-//! speed. A music route, a hover ease and the pointer's parallax still ask
-//! for every frame as they always did; this paces only what's left.
-
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -13,22 +5,14 @@ use gpui::{Context, Task};
 
 use crate::panels::canvas::CanvasPanel;
 
-/// The furthest an item's corner travels between two paced frames, in
-/// pixels. A step this small keeps slow drift reading as continuous.
 pub(crate) const STEP: f32 = 1.0;
 
-/// The most an item's opacity changes between two paced frames: two of the
-/// 255 levels a colour channel has.
 pub(crate) const FADE_STEP: f32 = 2. / 255.;
 
-/// The longest a drifting canvas waits, so a route turning slowly at the top
-/// of a sine is looked at again before it picks up speed.
 const LONGEST: Duration = Duration::from_millis(250);
 
-/// The wait after a first frame, with nothing yet to measure against.
 const FIRST: Duration = Duration::from_millis(16);
 
-/// One item as a frame drew it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Seen {
     pub corners: [[f32; 2]; 4],
@@ -37,15 +21,11 @@ pub(crate) struct Seen {
 
 #[derive(Default)]
 pub(crate) struct Pace {
-    /// The last frame that drifted: when, and every item in it.
     last: Option<(Instant, HashMap<String, Seen>)>,
     wake: Option<Task<()>>,
 }
 
 impl Pace {
-    /// After a frame that drew drifting items: wake the canvas once the
-    /// fastest of them will have moved a step. A frame asked for sooner, by
-    /// anything, replaces the wake.
     pub(crate) fn follow(
         &mut self,
         seen: HashMap<String, Seen>,
@@ -64,15 +44,12 @@ impl Pace {
         }));
     }
 
-    /// Nothing drifts: no wake, and the next drift measures afresh.
     pub(crate) fn stop(&mut self) {
         self.last = None;
         self.wake = None;
     }
 }
 
-/// How long until the fastest item has moved a step, from how far every item
-/// moved in `elapsed`. An item new since `before` has no speed yet.
 fn wait(
     before: &HashMap<String, Seen>,
     now: &HashMap<String, Seen>,
@@ -96,8 +73,6 @@ fn wait(
         faded = faded.max((seen.opacity - was.opacity).abs());
     }
 
-    // Steps a second the motion needs, for the furthest corner and the
-    // biggest fade.
     let rate = (moved / STEP).max(faded / FADE_STEP) / secs;
     if !rate.is_finite() {
         return Duration::ZERO;
@@ -128,16 +103,13 @@ mod tests {
 
     #[test]
     fn the_wait_is_how_long_a_step_takes_at_the_speed_measured() {
-        // Half a pixel in 20 ms is 25 px/s, so a pixel takes 40 ms.
         assert!(close(wait(&at(0., 1.), &at(0.5, 1.), ms(20)), ms(40)));
 
-        // Twice as fast, half the wait.
         assert!(close(wait(&at(0., 1.), &at(1., 1.), ms(20)), ms(20)));
     }
 
     #[test]
     fn a_fade_paces_by_colour_levels() {
-        // One level in 20 ms: two levels take 40 ms.
         let level = 1. / 255.;
         let waited = wait(&at(0., 0.5), &at(0., 0.5 + level), ms(20));
         assert!(close(waited, ms(40)));
@@ -148,7 +120,6 @@ mod tests {
         assert_eq!(wait(&at(0., 1.), &at(0., 1.), ms(20)), LONGEST);
         assert_eq!(wait(&at(0., 1.), &at(0.001, 1.), ms(20)), LONGEST);
 
-        // A saw wrapping from the top back to the bottom.
         assert!(wait(&at(0., 1.), &at(900., 1.), ms(30)) < ms(1));
     }
 

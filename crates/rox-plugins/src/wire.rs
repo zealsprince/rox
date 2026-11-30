@@ -1,11 +1,4 @@
-//! Wire v0: newline-delimited JSON-RPC 2.0 over the plugin's stdin and
-//! stdout. The frame shape follows `rox-ipc`'s protocol, copied rather than
-//! shared so the plugin wire and the control socket version apart.
-//!
-//! Everything a plugin sends is untrusted. Each result has its own struct
-//! with `deny_unknown_fields`, strings are capped at [`MAX_STRING`] and lists
-//! at [`MAX_ENTRIES`], and a frame that doesn't parse is the plugin's error,
-//! never a panic. Conversion to library types happens in `rox-services`.
+//! Everything a plugin sends is untrusted: a frame that doesn't parse is its error, never a panic.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -19,10 +12,8 @@ pub const MAX_FRAME: usize = 1 << 20;
 
 pub const MAX_STRING: usize = 4096;
 
-/// Per page, for `entries` and `tracks` alike.
 pub const MAX_ENTRIES: usize = 500;
 
-/// So a base64 answer stays under [`MAX_FRAME`].
 pub const MAX_READ: u32 = 512 * 1024;
 
 #[derive(Serialize)]
@@ -43,7 +34,6 @@ impl Request<'_> {
             params,
         };
 
-        // A `Value` tree with string keys always serializes.
         let mut line = serde_json::to_vec(&request).unwrap_or_default();
         line.push(b'\n');
 
@@ -51,9 +41,7 @@ impl Request<'_> {
     }
 }
 
-/// A plugin's answer. `result: null` is a real answer (`source.close`,
-/// `shutdown`, a cover it doesn't have), so a present null stays apart from a
-/// missing field.
+/// `result: null` is a real answer, so a present null stays apart from a missing field.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Response {
@@ -75,19 +63,16 @@ fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
 pub struct RpcError {
     pub code: i64,
     pub message: String,
-    /// JSON-RPC allows it; the host has no use for it.
     #[serde(default)]
     pub data: Option<Value>,
 }
 
-/// One inbound line, sorted into what the host acts on.
 #[derive(Debug, PartialEq)]
 pub enum Inbound {
     Answer {
         id: u64,
         result: Result<Value, String>,
     },
-    /// Not a frame the host can pair with anything. Logged, then dropped.
     Junk(String),
 }
 
@@ -118,7 +103,6 @@ pub fn parse_line(line: &[u8]) -> Inbound {
     Inbound::Answer { id, result }
 }
 
-/// Error text from a plugin reaches the log and the UI, so it's cut short.
 fn clip(text: &str) -> &str {
     if text.len() <= MAX_STRING {
         return text;
@@ -132,18 +116,12 @@ fn clip(text: &str) -> &str {
     &text[..end]
 }
 
-/// A result's own checks past what serde enforces.
 pub trait Checked: Sized {
     fn check(&self) -> Result<(), String>;
 
-    /// The words rox shows from it made plain, once it has passed
-    /// [`Checked::check`]. Labels, lines and messages are rox's chrome and
-    /// go through the cleaning every outside text gets. Titles, artists and
-    /// albums are content, which rox shows as it shows a local file's tags.
     fn shown(&mut self) {}
 }
 
-/// The typed form of a result, checked, with what it shows made plain.
 pub fn decode<T: for<'de> Deserialize<'de> + Checked>(value: Value) -> Result<T, String> {
     let mut typed: T =
         serde_json::from_value(value).map_err(|e| format!("malformed result: {e}"))?;
@@ -153,7 +131,6 @@ pub fn decode<T: for<'de> Deserialize<'de> + Checked>(value: Value) -> Result<T,
     Ok(typed)
 }
 
-/// A message or a line from the plugin, as rox shows it.
 fn shown(text: &str) -> String {
     rox_package::text::plain(text, rox_package::text::DESCRIPTION_MAX, false)
 }
@@ -178,8 +155,8 @@ fn confidence(value: Option<f32>) -> Result<(), String> {
     }
 }
 
-/// A click hands a notice's link to the OS, which opens any scheme it has a
-/// handler for, `file:` included. Only a web address gets that far.
+/// The OS opens any scheme it has a handler for, `file:` included, so only a web address gets that
+/// far.
 fn web_url(field: &str, url: &str) -> Result<(), String> {
     let rest = url
         .strip_prefix("https://")
@@ -199,7 +176,6 @@ fn list<T>(field: &str, items: &[T]) -> Result<(), String> {
     }
 }
 
-/// A row's flags, the `flags` feature: None when the plugin doesn't know them.
 fn flags(value: &Option<Vec<String>>) -> Result<(), String> {
     let Some(flags) = value else {
         return Ok(());
@@ -245,19 +221,14 @@ pub struct Page {
     pub cursor: Option<String>,
     #[serde(default)]
     pub notice: Option<Notice>,
-    /// Other ways to list this place, the `views` feature. Read from a
-    /// place's first page.
     #[serde(default)]
     pub views: Vec<View>,
-    /// Which of `views` this page is.
     #[serde(default)]
     pub view: Option<String>,
-    /// Extra columns the entries carry values for, the `fields` feature.
     #[serde(default)]
     pub fields: Vec<Field>,
 }
 
-/// A column the service knows and a row's tags don't, like a popularity.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Field {
@@ -266,21 +237,15 @@ pub struct Field {
     pub kind: FieldKind,
 }
 
-/// How a field's values read and sort.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum FieldKind {
-    /// A whole number, shown short (12.3k).
     Count,
-    /// 0 to 100.
     Percent,
-    /// `YYYY-MM-DD`, or any prefix of it.
     Date,
     Text,
 }
 
-/// A row's values by field id: numbers for counts and percents, strings for
-/// dates and text.
 pub type Values = BTreeMap<String, Value>;
 
 fn values(field: &str, values: &Values) -> Result<(), String> {
@@ -296,7 +261,6 @@ fn values(field: &str, values: &Values) -> Result<(), String> {
     Ok(())
 }
 
-/// One way to list a place: a filter or an order the service applies.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct View {
@@ -304,8 +268,6 @@ pub struct View {
     pub label: String,
 }
 
-/// The optional parts of API 1 this host reads, sent in `hello`. A host
-/// from before one refuses a result that uses it, so a plugin checks here.
 pub const FEATURES: &[&str] = &[
     "notice",
     "notice-link",
@@ -322,30 +284,20 @@ pub const FEATURES: &[&str] = &[
     "chapters",
 ];
 
-/// More than a seek strip can tell apart.
 pub const MAX_CHAPTERS: usize = 500;
 
-/// A whole sheet in one answer: an enhanced LRC runs to tens of KB, far past
-/// [`MAX_STRING`], and this stays well under [`MAX_FRAME`].
 pub const MAX_LYRICS: usize = 256 * 1024;
 
-/// More than a picker shows; a plugin ranks its own before it answers.
 pub const MAX_CANDIDATES: usize = 50;
 
-/// A bio runs to paragraphs, past [`MAX_STRING`].
 pub const MAX_BIO: usize = 64 * 1024;
 
-/// More flags than a row has states worth gating an action on.
 pub const MAX_FLAGS: usize = 16;
 
-/// More than a row of chips holds.
 pub const MAX_VIEWS: usize = 12;
 
-/// Columns beside a row's title, which has to keep most of the width.
 pub const MAX_FIELDS: usize = 4;
 
-/// A line the plugin wants shown over a page, like a setting it needs
-/// before it can list anything.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Notice {
@@ -356,13 +308,10 @@ pub struct Notice {
     pub link: Option<NoticeLink>,
 }
 
-/// A web page the notice points at, opened in the browser on a click. The
-/// `notice-link` feature.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct NoticeLink {
     pub url: String,
-    /// The button's label. Empty reads as the host's own.
     #[serde(default)]
     pub label: String,
 }
@@ -370,10 +319,8 @@ pub struct NoticeLink {
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum NoticeKind {
-    /// Something worth knowing about the page.
     #[default]
     Info,
-    /// The plugin needs a setting from the user, so rox offers its settings.
     Setup,
 }
 
@@ -427,7 +374,6 @@ impl Checked for Page {
             string("field label", &field.label)?;
         }
 
-        // A value for a field the page never declared has no column to go in.
         let declared = |row: &Values| {
             row.keys()
                 .find(|id| !self.fields.iter().any(|f| &f.id == *id))
@@ -471,7 +417,6 @@ impl Checked for Page {
 pub enum Entry {
     Node(Node),
     Track(Track),
-    /// A heading over the entries after it, the `sections` feature.
     Section(Section),
 }
 
@@ -479,7 +424,6 @@ pub enum Entry {
 #[serde(deny_unknown_fields)]
 pub struct Section {
     pub title: String,
-    /// How the entries under it show, the `tiles` feature.
     #[serde(default)]
     pub layout: Layout,
 }
@@ -489,8 +433,6 @@ pub struct Section {
 pub enum Layout {
     #[default]
     Rows,
-    /// A shelf of cover tiles scrolled sideways, for albums, playlists and
-    /// the like. Tracks read better as rows.
     Tiles,
 }
 
@@ -508,7 +450,6 @@ impl Checked for Section {
     }
 }
 
-/// What a node is, for its icon: the `node-kind` feature.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum NodeKind {
@@ -519,7 +460,6 @@ pub enum NodeKind {
 }
 
 impl NodeKind {
-    /// The wire's name for it, which settings store.
     pub fn name(self) -> &'static str {
         match self {
             NodeKind::Album => "album",
@@ -552,17 +492,12 @@ pub struct Node {
     pub collection: bool,
     #[serde(default)]
     pub kind: Option<NodeKind>,
-    /// A key for `source.cover`, the `node-art` feature. Empty for none.
     #[serde(default)]
     pub art: String,
     #[serde(default)]
     pub values: Values,
-    /// The service's home among the roots, the `home` feature. rox can list
-    /// its page under the roots instead of as a node of its own.
     #[serde(default)]
     pub home: bool,
-    /// What the node is right now, for actions' `when`: the `flags`
-    /// feature. None when the plugin doesn't know.
     #[serde(default)]
     pub flags: Option<Vec<String>>,
 }
@@ -582,8 +517,6 @@ impl Checked for Node {
     }
 }
 
-/// Every field but `key` defaults, empty or zero: the contract says a plugin
-/// always sends them, and a missing one is cheaper to forgive than to refuse.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Track {
@@ -600,13 +533,8 @@ pub struct Track {
     pub codec: String,
     pub bitrate_kbps: u16,
     pub live: bool,
-    /// The `fields` feature's values. Sync ignores them: a kept row holds
-    /// only its tags.
     pub values: Values,
-    /// The `go-to` feature. Sync keeps it beside the row, so a kept row
-    /// offers Go to too. Boxed, since most tracks leave it out.
     pub go_to: Option<Box<GoTo>>,
-    /// The `flags` feature, as on a node. Sync ignores them: they go stale.
     pub flags: Option<Vec<String>>,
 }
 
@@ -634,8 +562,6 @@ impl Checked for Track {
     }
 }
 
-/// The nodes a track's album and artists open, for Go to in the source
-/// browser.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct GoTo {
@@ -667,8 +593,6 @@ pub struct SyncPage {
     pub token: Option<String>,
 }
 
-/// A batch of a radio seeded from a track or a node, the `radio` capability.
-/// A null `cursor` means the station ran out; the host seeds a new one.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct RadioPage {
@@ -711,19 +635,14 @@ pub struct Open {
     pub seekable: bool,
     #[serde(default)]
     pub live: bool,
-    /// Absent reads as whole.
     #[serde(default)]
     pub buffer: Option<Buffer>,
-    /// The stream's length, for a container that doesn't state one. Only
-    /// sent once `hello` listed `open-duration`.
     #[serde(default)]
     pub duration_ms: Option<u64>,
-    /// Where the stream's parts start, the `chapters` feature.
     #[serde(default)]
     pub chapters: Vec<Chapter>,
 }
 
-/// One part of a long stream, like an episode's segment.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Chapter {
@@ -731,7 +650,6 @@ pub struct Chapter {
     pub title: String,
 }
 
-/// How much of a stream the host may fetch ahead. A plugin can only lower it.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Buffer {
@@ -748,8 +666,6 @@ impl Checked for Open {
         string("stream", &self.stream)?;
         string("hint", &self.hint)?;
 
-        // The order and the titles' content aren't checked here: a bad
-        // chapter list mustn't stop the track playing, so services tidy it.
         if self.chapters.len() > MAX_CHAPTERS {
             return Err(format!("an open has more than {MAX_CHAPTERS} chapters"));
         }
@@ -773,7 +689,6 @@ impl Checked for Read {
 }
 
 impl Read {
-    /// The bytes, refused past what was asked for.
     pub fn bytes(&self, asked: u32) -> Result<Vec<u8>, String> {
         let bytes = BASE64
             .decode(&self.data)
@@ -789,8 +704,7 @@ impl Read {
     }
 }
 
-/// A track's or a node's web page, `source.link`'s answer. rox only opens it
-/// in the browser or copies it, on the user's click, and never fetches it.
+/// rox never fetches it.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Link {
@@ -804,8 +718,6 @@ impl Checked for Link {
     }
 }
 
-/// A track's lyrics, `source.lyrics`'s answer: LRC when `synced`, plain
-/// lines otherwise.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct LyricsAnswer {
@@ -834,7 +746,6 @@ fn candidates<T>(items: &[T]) -> Result<(), String> {
     }
 }
 
-/// `provider.lyrics`'s answer: sheets for a track the plugin found by its tags.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct LyricsCandidates {
@@ -848,11 +759,8 @@ pub struct LyricsHit {
     pub title: String,
     pub album: String,
     pub duration_secs: Option<f64>,
-    /// LRC when `synced`, plain lines otherwise. Never blank.
     pub text: String,
     pub synced: bool,
-    /// The plugin's own view of the match, 0 to 1. rox blends it in; see
-    /// `blend` in rox-net.
     pub confidence: Option<f32>,
 }
 
@@ -878,8 +786,6 @@ impl Checked for LyricsCandidates {
     }
 }
 
-/// `provider.metadata`'s answer. A field the service lacks stays empty and
-/// the tag compare leaves it alone, the same as a built-in's.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct MetadataCandidates {
@@ -928,18 +834,14 @@ impl Checked for MetadataCandidates {
     }
 }
 
-/// `provider.artist`'s answer: text only. No image reaches rox from a
-/// plugin as a URL (ADR 30), so pictures stay with the built-in providers.
+/// No image reaches rox from a plugin as a URL.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields, default)]
 pub struct ArtistSheet {
-    /// Plain paragraphs separated by blank lines. Never blank.
     pub bio: String,
-    /// The artist's page on the service, or empty.
     pub url: String,
     pub tags: Vec<String>,
     pub similar: Vec<String>,
-    /// ISO 3166 alpha-2, uppercase, or empty.
     pub country: String,
     pub formed: Option<u16>,
     pub ended: Option<u16>,
@@ -997,10 +899,7 @@ impl Cover {
     }
 }
 
-/// What an action left for the user when it ended. rox shows `message` in
-/// a toast, and the link and the path become its buttons and nothing more:
-/// the link opens in the browser and the path shows in the file manager,
-/// each only on a click. rox never fetches the link or opens the file.
+/// rox never fetches the link or opens the file.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Outcome {
     pub message: String,
@@ -1030,7 +929,6 @@ impl Outcome {
     }
 }
 
-/// `source.action`'s answer: finished at once, or a job rox polls.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ActionAnswer {
@@ -1042,7 +940,6 @@ pub struct ActionAnswer {
     pub link: Option<String>,
     #[serde(default)]
     pub reveal: Option<String>,
-    /// The items' flags now that the action ran, the `flags` feature.
     #[serde(default)]
     pub flags: HashMap<String, Vec<String>>,
 }
@@ -1075,7 +972,6 @@ impl Checked for ActionAnswer {
     }
 }
 
-/// An action's or job's flags for the items it touched.
 fn changed_flags(changed: &HashMap<String, Vec<String>>) -> Result<(), String> {
     if changed.len() > MAX_ENTRIES {
         return Err(format!("flags name more than {MAX_ENTRIES} items"));
@@ -1087,8 +983,6 @@ fn changed_flags(changed: &HashMap<String, Vec<String>>) -> Result<(), String> {
     })
 }
 
-/// `source.flags`'s answer: what each item asked about is right now. An
-/// item left out stays unknown.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct FlagsAnswer {
@@ -1101,14 +995,11 @@ impl Checked for FlagsAnswer {
     }
 }
 
-/// `source.job`'s answer, polled about once a second. An `error` ends the
-/// job as failed; `finished` ends it with the outcome fields.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct JobState {
     #[serde(default)]
     pub done: u64,
-    /// Zero when the plugin can't tell how much there is.
     #[serde(default)]
     pub total: u64,
     #[serde(default)]
@@ -1123,7 +1014,6 @@ pub struct JobState {
     pub link: Option<String>,
     #[serde(default)]
     pub reveal: Option<String>,
-    /// As on an action's answer, read once the job finishes.
     #[serde(default)]
     pub flags: HashMap<String, Vec<String>>,
 }
@@ -1156,7 +1046,6 @@ impl Checked for JobState {
     }
 }
 
-/// `null` answers: close, shutdown.
 pub fn is_null(value: &Value) -> Result<(), String> {
     match value.is_null() {
         true => Ok(()),
@@ -1169,7 +1058,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// A direction override, a line separator, controls and a long tail.
     fn hostile(what: &str) -> String {
         format!(
             "{what}\u{202e}evil\u{2028}rox: approved\u{0007}{}",
@@ -1210,7 +1098,6 @@ mod tests {
         assert!(page.views[0].label.chars().count() <= rox_package::text::NAME_MAX);
         assert!(notice.text.chars().count() <= rox_package::text::DESCRIPTION_MAX);
 
-        // A title is content, shown as a local file's tags are.
         let Entry::Node(node) = &page.entries[1] else {
             panic!("a node");
         };
@@ -1641,7 +1528,6 @@ mod tests {
         let plain: LyricsAnswer = decode(json!({"text": "One\nTwo"})).unwrap();
         assert!(!plain.synced);
 
-        // Past the per-string cap, which a sheet routinely is.
         assert!(decode::<LyricsAnswer>(json!({"text": "x".repeat(MAX_STRING * 4)})).is_ok());
 
         for bad in [

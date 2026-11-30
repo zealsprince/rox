@@ -1,10 +1,4 @@
-//! The output seam (ADR 9, ADR 19) and cpal's shared-mode backend. A backend
-//! gets the shared atomics, hands back the ring's producer end and the PCM
-//! tap's consumer end, and reports what the device accepted.
-//!
-//! The hard line is in [`fill`], which every backend calls: pop a
-//! pre-allocated ring, read atomics, write the device buffer. No allocation,
-//! no lock, no logging, no I/O.
+//! The hard line is [`fill`], which every backend calls: no allocation, no lock, no logging, no I/O.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -20,17 +14,15 @@ use crate::shared::Shared;
 mod alsa;
 #[cfg(target_os = "macos")]
 mod coreaudio;
-// Not cfg-gated: the format ladder and period math are plain Rust with tests
-// that should run on every platform.
+
 mod wasapi;
 
 const RING_SECS: f64 = 0.5;
-/// Right after exclusive releases a device, CoreAudio refuses queries while
-/// it relocks the clock (OSStatus 56), so a shared open retries for a second
-/// instead of failing the session on a transient.
+/// Right after exclusive releases a device, CoreAudio refuses queries while it relocks the clock
+/// (OSStatus 56), so a shared open retries for a second instead of failing on a transient.
 const OPEN_TRIES: u32 = 20;
 const OPEN_STEP: Duration = Duration::from_millis(50);
-/// Small, so a slow tap consumer loses samples rather than backpressuring.
+
 const TAP_SAMPLES: usize = 16384;
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
@@ -38,58 +30,41 @@ const NO_EXCLUSIVE: &str = "exclusive output isn't built for this platform yet";
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum Mode {
-    /// Through the system mixer, which owns the rate.
     #[default]
     Shared,
-    /// The device claimed for rox alone, at the file's rate where it takes one.
     Exclusive,
 }
 
-/// Ids are backend-scoped (a cpal name in shared, a platform id in
-/// exclusive) and never interchangeable.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Device {
     pub id: String,
     pub name: String,
 }
 
-/// Nothing here is a promise; [`Negotiated`] is what came back.
-// No `Eq`: the period is a float.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Request {
     pub mode: Mode,
-    /// None, or an id that's gone, means the system default.
     pub device: Option<String>,
-    /// Exclusive only; shared runs at the mixer's rate.
     pub rate: Option<u32>,
-    /// `f32`, `s32`, `s16`, or None for the widest. A name the device won't take
-    /// falls back to the widest. Exclusive only.
     pub format: Option<String>,
-    /// Milliseconds, or None for the backend default. Exclusive only.
     pub period_ms: Option<f64>,
 }
 
-/// What the device actually accepted, for the UI to state (ADR 19: an
-/// unchecked bit-perfect claim is decoration).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Negotiated {
     pub mode: Mode,
     pub device: String,
     pub sample_rate: u32,
     pub channels: u16,
-    /// cpal's spelling for shared, the [`Request::format`] names for exclusive.
     pub format: String,
-    /// Some: shared is standing in, and this is why exclusive failed.
     pub fallback: Option<String>,
 }
 
-/// Held to keep audio running; dropping it releases the device.
 pub trait OutputStream {}
 
 impl OutputStream for Stream {}
 
 pub struct OpenOutput {
-    /// Dropping it stops audio.
     pub stream: Box<dyn OutputStream>,
     pub negotiated: Negotiated,
     pub sample_rate: u32,
@@ -98,7 +73,6 @@ pub struct OpenOutput {
     pub tap: Consumer<f32>,
 }
 
-/// Separate lists per mode because the ids don't cross.
 pub fn devices(mode: Mode) -> Vec<Device> {
     match mode {
         Mode::Shared => shared_devices(),
@@ -106,8 +80,6 @@ pub fn devices(mode: Mode) -> Vec<Device> {
     }
 }
 
-/// Open output per the request. Exclusive that can't claim its device comes
-/// back as shared with the reason recorded, never as silence (ADR 19).
 pub fn open(request: &Request, shared: &Arc<Shared>) -> Result<OpenOutput, String> {
     if request.mode == Mode::Exclusive {
         match open_exclusive(request, shared) {
@@ -140,7 +112,6 @@ fn open_shared_settled(request: &Request, shared: &Arc<Shared>) -> Result<OpenOu
     }
 }
 
-/// Shared by every backend so the ring depth is one rule.
 fn rings(
     rate: u32,
 ) -> (
@@ -204,8 +175,8 @@ pub fn exclusive_supported() -> bool {
     ))
 }
 
-/// Never through Display: cpal 0.18's Display turns a failed query into a
-/// `to_string` panic, and on macOS a device mid-transition fails it.
+/// Never through Display: cpal 0.18's Display turns a failed query into a `to_string` panic,
+/// and on macOS a device mid-transition fails it.
 fn device_name(device: &cpal::Device) -> Option<String> {
     device
         .description()
@@ -213,7 +184,6 @@ fn device_name(device: &cpal::Device) -> Option<String> {
         .map(|desc| desc.name().to_string())
 }
 
-/// cpal has no stable id, so the name is the id; identical cards collapse.
 fn shared_devices() -> Vec<Device> {
     let host = cpal::default_host();
     let Ok(devices) = host.output_devices() else {
@@ -235,11 +205,9 @@ fn shared_devices() -> Vec<Device> {
     out
 }
 
-/// The mixer owns the rate, so `request.rate` is ignored; the decode thread resamples.
 fn open_shared(request: &Request, shared: &Arc<Shared>) -> Result<OpenOutput, String> {
     let host = cpal::default_host();
-    // A saved device that's gone falls back to the default: unplugged
-    // headphones shouldn't mean no audio.
+
     let picked = request.device.as_deref().and_then(|want| {
         host.output_devices()
             .ok()?
@@ -266,8 +234,7 @@ fn open_shared(request: &Request, shared: &Arc<Shared>) -> Result<OpenOutput, St
         other => return Err(format!("unsupported device sample format {other}")),
     }?;
     stream.play().map_err(|e| format!("stream play: {e}"))?;
-    // cpal's worker is up once play returns. It promotes itself only behind a
-    // libdbus-backed feature, so ask RTKit for it by name.
+
     #[cfg(target_os = "linux")]
     crate::rt::promote_named("cpal_alsa_out");
 
@@ -307,9 +274,8 @@ where
     };
 
     let err_fn = move |err: cpal::Error| {
-        // The stream is dead. Flag it so the app reopens; otherwise the ring fills,
-        // the engine parks, and the UI freezes on "playing". Logging is fine: this
-        // is the error thread, not the data path.
+        // The stream is dead. Flag it so the app reopens, or the ring fills and the UI freezes on "playing".
+        // Logging is fine: this is the error thread, not the data path.
         log::error!("stream error: {err}");
         err_shared.device_lost.store(true, Ordering::Release);
     };
@@ -319,11 +285,8 @@ where
         .map_err(|e| format!("build_output_stream: {e}"))
 }
 
-/// One device buffer's worth of work, and all a backend may do to samples.
-/// Every backend calls this, so "bit-perfect" means one thing (ADR 19).
-///
-/// Runs on the real-time thread: no allocation, no lock, no logging, no I/O
-/// (ADR 2). A trailing partial frame is filled with silence, never a panic.
+/// Runs on the real-time thread: no allocation, no lock, no logging, no I/O.
+/// Every backend calls this, so "bit-perfect" means one thing.
 pub(crate) fn fill<T>(
     data: &mut [T],
     device_channels: usize,
@@ -333,9 +296,8 @@ pub(crate) fn fill<T>(
 ) where
     T: SizedSample + FromSample<f32>,
 {
-    // A seek or skip is in flight: discard what was queued before it, play
-    // silence, and don't advance the clock. Exactly once per epoch; the ack is
-    // this side's own record, and tells the decode thread the ring is clear.
+    // A seek or skip is in flight: discard what was queued, play silence, don't advance the clock.
+    // Exactly once per epoch; the ack tells the decode thread the ring is clear.
     let seq = shared.flush_seq.load(Ordering::Acquire);
     if seq != shared.flush_ack.load(Ordering::Relaxed) {
         if let Ok(stale) = ring.read_chunk(ring.slots()) {
@@ -346,9 +308,6 @@ pub(crate) fn fill<T>(
         return;
     }
 
-    // An audition blip plays this many frames through a pause without touching
-    // `playing`, so nothing watching the pause reacts. Only frames actually
-    // played count, so an underrun during the seek's refill doesn't spend it.
     let mut blip = shared.audition_left.load(Ordering::Relaxed);
     let auditioning = blip > 0;
 
@@ -360,10 +319,8 @@ pub(crate) fn fill<T>(
     let volume = f32::from_bits(shared.volume_bits.load(Ordering::Relaxed));
     let silence = T::from_sample(0.0f32);
 
-    // Frames this call may play: the blip's remainder while auditioning, else the
-    // buffer. Whole frames only, so interleaving can't slip; a dry ring is an
-    // underrun, silence and not counted. One chunk off the ring rather than a
-    // pop per sample: a fence per callback, not two per frame.
+    // Whole frames only, so interleaving can't slip; a dry ring is an underrun, silence and not counted.
+    // One chunk off the ring rather than a pop per sample: a fence per callback, not two per frame.
     let mut frames = data.chunks_exact_mut(device_channels);
     let want = if auditioning {
         frames
@@ -374,16 +331,14 @@ pub(crate) fn fill<T>(
     };
     let take = want.min(ring.slots() / 2);
     let Ok(chunk) = ring.read_chunk(take * 2) else {
-        // Sized off `slots`, so this can't fail; silence beats a panic here.
         data.fill(silence);
         return;
     };
     let (head, tail) = chunk.as_slices();
     let mut samples = head.iter().chain(tail).copied();
 
-    // Lossy tap: drop, never wait. Whole frames, or a single free slot would
-    // misalign the tap for good. Pre-volume, so the visualizers read the program,
-    // chain DSP included.
+    // Lossy tap: drop, never wait. Whole frames, or a single free slot would misalign the tap for good.
+    // Pre-volume, so the visualizers read the program, chain DSP included.
     let tapped = take.min(tap.slots() / 2);
     if let Ok(room) = tap.write_chunk_uninit(tapped * 2) {
         room.fill_from_iter(samples.clone().take(tapped * 2));
@@ -395,8 +350,6 @@ pub(crate) fn fill<T>(
             break;
         };
 
-        // Unity short-circuits (ADR 19's bypass rule): chain off, volume 100%, and
-        // equal rates deliver the decoder's output bit-identically.
         let (l, r) = if volume == 1.0 {
             (l, r)
         } else {
@@ -415,7 +368,6 @@ pub(crate) fn fill<T>(
     }
     chunk.commit_all();
 
-    // Underrun, or the blip's end: silence for what's left.
     for frame in frames.by_ref() {
         frame.fill(silence);
     }
@@ -520,7 +472,6 @@ mod tests {
         assert_eq!(shared.audition_left.load(Ordering::Relaxed), 0);
     }
 
-    /// A dry ring is the seek's refill in flight; it mustn't spend the blip.
     #[test]
     fn an_underrun_doesnt_spend_the_blip() {
         let (shared, mut ring, mut tap_tx, _tap) = primed(0);
@@ -550,7 +501,7 @@ mod tests {
         shared.flush_seq.store(1, Ordering::Release);
         let mut data = [9.0f32; 2];
         fill(&mut data, 2, &shared, &mut ring, &mut tap_tx);
-        // Samples after the discard belong to the new track and must play.
+
         let (mut producer, mut ring) = RingBuffer::<f32>::new(4);
         producer.push(0.25).unwrap();
         producer.push(-0.25).unwrap();
@@ -596,14 +547,13 @@ mod tests {
     #[test]
     fn a_full_tap_drops_frames_without_slipping_interleave() {
         let (shared, mut ring, _wide, _unused) = primed(4);
-        // One frame of room: the first pair goes in whole, never a lone L.
+
         let (mut tap_tx, mut tap) = RingBuffer::<f32>::new(3);
         let mut data = [0.0f32; 8];
         fill(&mut data, 2, &shared, &mut ring, &mut tap_tx);
         assert_eq!(drain(&mut tap), vec![1.0, -1.0]);
     }
 
-    /// Without an exclusive backend the error must say so, not blame the device.
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     #[test]
     fn exclusive_where_it_is_not_built_says_so() {
@@ -620,12 +570,8 @@ mod tests {
         );
     }
 
-    /// Both hardware tests claim the same device, so they take turns. Poison
-    /// is ignored.
     static HARDWARE: Mutex<()> = Mutex::new(());
 
-    /// Claims real hardware, so opt-in: `cargo test -p rox-playback -- --ignored`.
-    /// Covers claim, negotiate, writer thread, and ring drain.
     #[test]
     #[ignore = "claims a real audio device"]
     fn exclusive_claims_a_device_and_runs_its_clock() {
@@ -656,7 +602,6 @@ mod tests {
         drop(out.stream);
     }
 
-    /// A busy device must fall back to shared with a reason, not fail silent.
     #[test]
     #[ignore = "claims a real audio device"]
     fn a_device_that_is_busy_falls_back_to_shared() {

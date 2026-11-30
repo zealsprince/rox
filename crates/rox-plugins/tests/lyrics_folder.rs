@@ -1,8 +1,3 @@
-//! The lyrics-folder example (`examples/plugins/lyrics-folder`) against the
-//! real host: a plugin that only provides, answering `provider.lyrics` from a
-//! scratch folder of `.lrc` files. Skipped with a note when no interpreter
-//! resolves, like the tones tests.
-
 use std::path::{Path, PathBuf};
 
 use rox_plugins::{Host, HostConfig, Kind, hash, manifest, wire};
@@ -12,7 +7,6 @@ const SHEET: &str = "[ar:Some Artist]\n[ti:Some Song]\n\
 [00:12.00]<00:12.00>Bring <00:12.40>me <00:12.80>home\n\
 [00:15.00]<00:15.00>One <00:15.50>more\n";
 
-/// No tags, so the plugin goes by the file's name.
 const PLAIN: &str = "First line\nSecond line\n";
 
 fn examples() -> PathBuf {
@@ -23,8 +17,6 @@ fn plugin_dir() -> PathBuf {
     examples().join("lyrics-folder")
 }
 
-/// The test's own folder under the temp dir: the sheets the plugin reads and
-/// its data dir. Gone when the test ends, pass or fail.
 struct Scratch(PathBuf);
 
 impl Drop for Scratch {
@@ -106,7 +98,6 @@ fn a_tagged_file_answers_with_a_hint() {
         return;
     };
 
-    // Case and punctuation fold away, the way rox compares names.
     let found = ask(&host, "some artist", "Some Song!");
     host.stop("test over");
 

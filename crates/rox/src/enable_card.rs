@@ -1,22 +1,4 @@
-//! The enable card (ADR 30, ADR 37): what a package is and what it's given,
-//! read out before it runs for the first time or again after it changed.
-//! Switching a package on is the approving act, and this card is the one
-//! dialog in front of it. The Plugins and Renderers settings pages and the
-//! backdrop's picker raise it over the settings window, and a canvas or a
-//! Renderer panel raises the same card over its own window when a renderer
-//! that isn't ready is picked there.
-//!
-//! Only [`EnableCard::accept`] approves, and only a Switch On press on a card
-//! calls it. Building a card approves nothing.
-//!
-//! The words come from a [`Model`] the view draws in [`ORDER`]: the package
-//! and what it's for, what changed since the last yes, the package's own
-//! description, how it runs with each ask past the sandbox, then what it
-//! will have access to or what it adds. A renderer's tier (ADR 38), or a
-//! plugin's when it asks for one (ADR 39), sets the banner's tone, and the
-//! approval records exactly that tier. Only detail is
-//! ever folded away. Every grant and every ask is a row of its own, shown
-//! open.
+//! Only [`EnableCard::accept`] approves, and only a Switch On press calls it.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -35,45 +17,25 @@ use rox_plugins::sandbox::{Folder, Tier, Unavailable};
 use rox_plugins::shown::{DESCRIPTION_MAX, NAME_MAX, VERSION_MAX, plain};
 use rox_services::plugins::{self as host, Change, Grant, Since};
 
-/// How wide the card asks to be on every host. A host caps it at its own
-/// window, so a small window gets a narrower card.
 pub(crate) const WIDTH: f32 = 560.;
 
-/// Past this many hosts, a host list folds behind its count.
 const HOSTS_OPEN: usize = 5;
 
-/// Past this many characters, or this many lines, the description folds to
-/// [`DESCRIPTION_LINES`] behind More.
 const DESCRIPTION_FOLD: usize = 160;
 const DESCRIPTION_LINES: usize = 3;
 
-/// How tall an unfolded description grows before it scrolls inside itself,
-/// so the banner under it stays on the card.
 const DESCRIPTION_OPEN_H: f32 = 160.;
 
-/// What the confirm reads out. The package and what changed are read once,
-/// when the switch is pressed, and the words are made at each render so the
-/// card follows a language switch while it's up.
 pub(crate) struct EnableCard {
     pub(crate) name: String,
-    /// The folder as scanned when the card opened: its hash is what gets
-    /// approved, not whatever is on disk by the time Switch On is pressed.
+    /// Its hash is what gets approved, not whatever is on disk when Switch On is pressed.
     folder: Loaded,
     manifest: Manifest,
-    /// What moved since the last approval. None for a first one.
     since: Option<Since>,
-    /// The grants the last approval had that the manifest no longer asks
-    /// for.
     dropped: Vec<Grant>,
-    /// The grants the last approval had, to tell a new ask from a changed one.
     had: Vec<Grant>,
-    /// What a renderer, or a plugin that asks for the sandbox or for
-    /// unconfined, runs as here, read when the card opened: what Switch On
-    /// approves. None for a plugin that asks for neither.
     tier: Option<Tier>,
-    /// The tier its last approval recorded, when it recorded one.
     approved_tier: Option<String>,
-    /// Which details are unfolded. Only detail folds, never a grant.
     open: Rc<Open>,
 }
 
@@ -83,16 +45,10 @@ struct Open {
     signals: Cell<bool>,
 }
 
-/// How strongly the banner reads, from what the package can do here and
-/// never from who made it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tone {
-    /// Sandboxed, asking for nothing past it, on a kernel that holds it all.
     Calm,
-    /// Sandboxed, with asks past it or gaps this kernel can't close.
     Caution,
-    /// Nothing confines it: a plugin, an unconfined renderer, or a system
-    /// rox can't sandbox.
     Strong,
 }
 
@@ -113,8 +69,6 @@ impl Tone {
     }
 }
 
-/// Why rox can't sandbox a package on this system, as the banner's second
-/// line says it. The Catalog says it in the same words.
 pub(crate) fn no_sandbox(why: &Unavailable, renderer: bool) -> SharedString {
     match why {
         Unavailable::Platform if renderer => rox_i18n::t!("settings-plugins-card-host"),
@@ -129,7 +83,6 @@ pub(crate) fn no_sandbox(why: &Unavailable, renderer: bool) -> SharedString {
     }
 }
 
-/// Whether a change list's item is asked for, given up, or moved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mark {
     New,
@@ -137,27 +90,16 @@ pub(crate) enum Mark {
     Changed,
 }
 
-/// The card's parts, top to bottom.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Part {
-    /// The title, the kind, the byline and what it's for.
     Head,
-    /// What changed since the last approval.
     Why,
-    /// The package's own words.
     Description,
-    /// The package's screenshots.
     Previews,
-    /// The banner: how it runs, with its asks and this system's gaps.
     Runs,
-    /// What it will have access to or adds, and the programs it uses.
     Sections,
 }
 
-/// The order every host draws the card in. What the package is comes
-/// first, then the change list on a re-ask, since that's the news to
-/// someone who said yes before. The package's own words come before rox's
-/// banner, set apart so they never read as rox's.
 pub(crate) const ORDER: [Part; 6] = [
     Part::Head,
     Part::Why,
@@ -167,22 +109,14 @@ pub(crate) const ORDER: [Part; 6] = [
     Part::Sections,
 ];
 
-/// The card's words, built without a window.
 pub(crate) struct Model {
     pub(crate) title: SharedString,
-    /// Renderer, or Plugin with what it declares.
     pub(crate) kind: SharedString,
     pub(crate) byline: SharedString,
-    /// What it's for, in rox's words. None for a plugin, whose kind and
-    /// sections say it.
     pub(crate) purpose: Option<SharedString>,
-    /// Why the card is up again. Empty on a first approval.
     pub(crate) why: Vec<Item>,
-    /// The package's own words, cleaned and capped.
     pub(crate) description: Option<SharedString>,
     pub(crate) runs: Runs,
-    /// What it will have access to, or what it adds to rox, then the
-    /// programs it uses. A section with no rows isn't here.
     pub(crate) sections: Vec<Section>,
 }
 
@@ -191,41 +125,30 @@ pub(crate) struct Item {
     pub(crate) text: SharedString,
 }
 
-/// How it runs: the banner, each ask past the sandbox, and each thing this
-/// system's kernel can't stop.
 pub(crate) struct Runs {
     pub(crate) tone: Tone,
-    /// The first is the banner's sentence. Any after it add to it.
     pub(crate) lines: Vec<SharedString>,
     pub(crate) asks: Option<Section>,
     pub(crate) gaps: Option<Section>,
 }
 
 pub(crate) struct Section {
-    /// What the rows are, like "It will have access to".
     pub(crate) heading: SharedString,
     pub(crate) rows: Vec<Row>,
 }
 
 pub(crate) struct Row {
     pub(crate) icon: &'static str,
-    /// The grant the row states, when it states one. Only the tests read
-    /// it, to hold every grant to a row of its own whatever the words say.
+
     #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) grant: Option<Grant>,
-    /// The statement, leading with the thing. Always rox's words.
     pub(crate) text: SharedString,
-    /// What it means exactly, where that needs saying. Package text, like
-    /// a label or a program's name, only ever goes here.
     pub(crate) note: Option<SharedString>,
-    /// Detail, folded until it's opened. The text and note always show.
     pub(crate) detail: Option<Detail>,
-    /// Under a network ask: what the package could send to what it reaches.
     pub(crate) sends: Option<SharedString>,
 }
 
 pub(crate) struct Detail {
-    /// What the fold says while it's shut, like "5 signals".
     pub(crate) summary: SharedString,
     pub(crate) lines: Vec<SharedString>,
 }
@@ -244,7 +167,6 @@ impl Row {
 }
 
 impl Section {
-    /// None when there's nothing under the heading.
     fn of(heading: SharedString, rows: Vec<Row>) -> Option<Section> {
         (!rows.is_empty()).then_some(Section { heading, rows })
     }
@@ -264,9 +186,6 @@ impl EnableCard {
         EnableCard::with_tier(folder, record, tier)
     }
 
-    /// The card with the tier given rather than read off this system, for
-    /// `rox --check`, which words a package for a system other than the one
-    /// it runs on. Approving goes through [`accept`](Self::accept) as ever.
     pub(crate) fn with_tier(
         folder: Loaded,
         record: Option<&PluginRecord>,
@@ -274,7 +193,6 @@ impl EnableCard {
     ) -> Option<EnableCard> {
         let manifest = folder.manifest.clone()?;
 
-        // Only a re-approval has something to diff against.
         let approved = record
             .map(|record| &record.approved_manifest)
             .filter(|approved| !approved.is_null());
@@ -311,9 +229,6 @@ impl EnableCard {
         })
     }
 
-    /// The card for renderer `id` as the plugins folder holds it now, with
-    /// its record's last approval to diff against. None when no loadable
-    /// renderer has the id.
     pub(crate) fn for_renderer(id: &str) -> Option<EnableCard> {
         let folder = host::loaded()
             .into_iter()
@@ -324,8 +239,6 @@ impl EnableCard {
         EnableCard::of(folder, record)
     }
 
-    /// [`for_renderer`](Self::for_renderer) for any package, plugin or
-    /// renderer.
     pub(crate) fn for_package(id: &str) -> Option<EnableCard> {
         let folder = host::loaded()
             .into_iter()
@@ -347,8 +260,6 @@ impl EnableCard {
         )
     }
 
-    /// Anything past the calm tier: Enter backs out, Cancel takes the
-    /// accent and Switch On takes a click, as on a destructive confirm.
     pub(crate) fn cautious(&self) -> bool {
         self.tone() != Tone::Calm
     }
@@ -367,8 +278,6 @@ impl EnableCard {
         }
     }
 
-    /// Whether a grant is worth a row: the asks past the sandbox mean
-    /// nothing to a renderer that runs outside it.
     fn says(&self, grant: Grant) -> bool {
         !is_ask(grant) || self.tier.as_ref().is_some_and(Tier::sandboxed)
     }
@@ -376,8 +285,6 @@ impl EnableCard {
     pub(crate) fn model(&self) -> Model {
         let renderer = self.manifest.is_renderer();
 
-        // Outside the sandbox it reaches everything the banner says, so its
-        // rows can't read as the whole of what it can reach.
         let gets = match self.tier.as_ref().is_some_and(Tier::sandboxed) {
             true => rox_i18n::t!("settings-plugins-card-gets"),
             false => rox_i18n::t!("settings-plugins-card-gets-loose"),
@@ -446,8 +353,6 @@ impl EnableCard {
             .to_string(),
         );
 
-        // The pickers list a renderer by its label, so the card names it too
-        // when it isn't the name.
         let label = manifest
             .capabilities
             .renderer
@@ -466,8 +371,6 @@ impl EnableCard {
         (!text.is_empty()).then(|| text.into())
     }
 
-    /// Why the card is up again, with what moved in a list. Empty on a
-    /// first approval.
     fn why(&self) -> Vec<Item> {
         let manifest = &self.manifest;
         let mut items = Vec::new();
@@ -494,9 +397,6 @@ impl EnableCard {
                 }),
         );
 
-        // The same files, approved for another tier than this system gives
-        // them now, or for an interpreter at another path. A declared change
-        // already says why the tier moved.
         let moved = match (&self.approved_tier, &self.tier) {
             (Some(was), Some(now)) if !declared && *was != now.key() => Some(
                 match without_interpreter(was) == without_interpreter(&now.key()) {
@@ -514,8 +414,6 @@ impl EnableCard {
             });
         }
 
-        // Approved when a plugin that asked for nothing ran with the user's
-        // permissions, and sandboxed now (ADR 39).
         let upgraded = self.since.is_some()
             && self.approved_tier.is_none()
             && !manifest.is_renderer()
@@ -592,8 +490,6 @@ impl EnableCard {
                     domain = domain_name(*domain).to_string()
                 ),
             ),
-            // Other signals or folders than it asked for before is a change
-            // to a grant it had.
             Change::Grant(grant) => (
                 match self.had.contains(grant) {
                     true => Mark::Changed,
@@ -613,9 +509,6 @@ impl EnableCard {
         }
     }
 
-    /// How it runs, with each ask past the sandbox as a row of its own.
-    /// Only what this system enforces is promised: an older kernel's gaps
-    /// get a row each.
     fn runs(&self) -> Runs {
         let loose = || rox_i18n::t!("settings-plugins-card-not-sandboxed");
         let renderer = self.manifest.is_renderer();
@@ -659,14 +552,12 @@ impl EnableCard {
             ..
         } = tier
         {
-            // The paths themselves, since only they say whose program it is.
             if !interpreter.is_empty() {
                 let paths: Vec<String> = interpreter
                     .iter()
                     .map(|path| path.display().to_string())
                     .collect();
-                // One that declares programs may have them in the list too,
-                // so the line names programs, the interpreter among them.
+
                 let key = match self.manifest.programs.is_empty() {
                     true => "settings-plugins-card-ask-interpreter",
                     false => "settings-plugins-card-ask-programs",
@@ -701,8 +592,6 @@ impl EnableCard {
         }
     }
 
-    /// What rox sends a renderer, from the grants the host hands it, so the
-    /// card can't promise less than it gets.
     fn access_rows(&self) -> Vec<Row> {
         host::grants(&self.manifest)
             .into_iter()
@@ -711,8 +600,6 @@ impl EnableCard {
             .collect()
     }
 
-    /// A grant as its row. A new grant needs an arm here, and the compiler
-    /// asks for one in [`grant_name`] too.
     fn grant_row(&self, grant: Grant) -> Row {
         let t = |key: &str| Some(rox_i18n::t!(key));
         let read_only = || t("settings-plugins-card-ask-read-note");
@@ -753,8 +640,6 @@ impl EnableCard {
                 rox_i18n::t!("settings-plugins-card-ask-network"),
                 t("settings-plugins-card-ask-network-note"),
             ),
-            // Each host as the manifest wrote it, with what it means where
-            // that isn't a plain name over HTTPS.
             Grant::Hosts => {
                 let hosts = host_lines(&self.manifest);
                 let note = (hosts.len() <= HOSTS_OPEN).then(|| hosts.join("\n").into());
@@ -769,7 +654,6 @@ impl EnableCard {
                 rox_i18n::t!("settings-plugins-card-ask-library"),
                 read_only(),
             ),
-            // The folders themselves, in the row: they're the ask.
             Grant::ReadFolders => (
                 icons::FOLDER,
                 rox_i18n::t!(
@@ -778,8 +662,6 @@ impl EnableCard {
                 ),
                 read_only(),
             ),
-            // The fields' titles are the package's words, so they're the
-            // note; the folder itself is the user's, set on the Plugins page.
             Grant::PickedFolder => (
                 icons::FOLDER,
                 rox_i18n::t!("settings-plugins-card-ask-picked"),
@@ -801,7 +683,7 @@ impl EnableCard {
                     lines: signals.into_iter().map(Into::into).collect(),
                 })
             }
-            // A long list folds behind its count, which always shows.
+
             Grant::Hosts => {
                 let hosts = host_lines(&self.manifest);
                 (hosts.len() > HOSTS_OPEN).then(|| Detail {
@@ -812,8 +694,6 @@ impl EnableCard {
             _ => None,
         };
 
-        // Where the kernel can't give it a network of its own, a host list
-        // reaches any computer, as the gap row says.
         let unheld = matches!(&self.tier, Some(Tier::Sandboxed { gaps, .. }) if gaps.hosts);
         let reach = match grant {
             Grant::Network => Some(Reach::Any),
@@ -832,8 +712,6 @@ impl EnableCard {
         }
     }
 
-    /// What a plugin adds to rox, from what its manifest declares. The
-    /// package's own labels and names go in the notes.
     fn adds_rows(&self) -> Vec<Row> {
         let caps = &self.manifest.capabilities;
         let t = |key: &str| rox_i18n::t!(key);
@@ -919,8 +797,6 @@ impl EnableCard {
         rows
     }
 
-    /// The programs its manifest names, as found on this computer or not.
-    /// The list informs and grants nothing.
     fn program_rows(&self) -> Vec<Row> {
         self.folder
             .programs
@@ -938,9 +814,6 @@ impl EnableCard {
             .collect()
     }
 
-    /// The card's words, in [`ORDER`]. The head, the change list, the
-    /// description and the banner stay put and the sections scroll, so a
-    /// long card never pushes the buttons or the banner out of view.
     pub(crate) fn body(&self) -> Div {
         div().flex().flex_col().min_h_0().child(CardView {
             model: self.model(),
@@ -949,18 +822,12 @@ impl EnableCard {
         })
     }
 
-    /// Switch On's press: approves exactly the files the card read out and
-    /// switches the package on, as the settings switch does. Never called
-    /// but from that press.
     pub(crate) fn accept(self, cx: &mut App) {
         let tier = self.tier.as_ref().map(Tier::key);
         host::approve_as(&self.folder, tier, cx);
     }
 }
 
-/// The asks a sandboxed package makes past its package, its own folders
-/// and, for a renderer, the GPU. They go under the banner; every other
-/// grant is something rox sends.
 pub(crate) fn is_ask(grant: Grant) -> bool {
     matches!(
         grant,
@@ -972,7 +839,6 @@ pub(crate) fn is_ask(grant: Grant) -> bool {
     )
 }
 
-/// Whether a sandboxed tier asks for anything past its own folders.
 fn asks_past(tier: &Tier) -> bool {
     match tier {
         Tier::Sandboxed {
@@ -986,55 +852,31 @@ fn asks_past(tier: &Tier) -> bool {
     }
 }
 
-/// What a package with the network can reach.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reach {
-    /// The computers its host list names, held there by the proxy.
     Listed,
     Any,
 }
 
-/// Something rox hands a package, or lets it read, that it could pass on
-/// to what it reaches. Each traces to a call or a grant in the host, which
-/// the tests hold the manifest kinds to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Given {
-    /// Every folder in the library, read.
     Library,
-    /// The user's standard folders it reads, as the card names them.
-    Folders {
-        names: String,
-        count: usize,
-    },
-    /// The folder set in one of its config fields, read.
+    Folders { names: String, count: usize },
     Picked,
-    /// Its config in `hello`. `secret` when a field is a password field.
-    Settings {
-        secret: bool,
-    },
-    /// A source's browse, search, open, sync and flags calls, and the
-    /// artist and title of an Unknown row played from it.
+    Settings { secret: bool },
     Browsing,
-    /// What the user fills in for an action that declares params.
     ActionParams,
-    /// `provider.lyrics`, while its Lyrics switch is on.
     Lyrics,
-    /// `provider.metadata`, while its Tag Lookup switch is on.
     Tags,
-    /// `provider.artist`, while its Artist Info switch is on.
     Artists,
     Cover,
-    /// The signals line, with the playing position.
     Signals,
     Spectrum,
     Palette,
     Pointer,
-    /// The paths of its data, home or cache folders, under the user's.
     Paths,
 }
 
-/// What rox hands a package by its manifest, most revealing first: what it
-/// reads, then what the user types or does, then what a renderer is sent.
 pub(crate) fn given(manifest: &Manifest) -> Vec<Given> {
     let caps = &manifest.capabilities;
     let grants = host::grants(manifest);
@@ -1064,8 +906,6 @@ pub(crate) fn given(manifest: &Manifest) -> Vec<Given> {
         given.push(Given::Picked);
     }
 
-    // A renderer has no config: its settings are values picked from the
-    // choices it declared.
     let fields = manifest.config_schema["properties"].as_object();
     if !manifest.is_renderer() && fields.is_some_and(|fields| !fields.is_empty()) {
         let secret = fields
@@ -1114,8 +954,6 @@ pub(crate) fn given(manifest: &Manifest) -> Vec<Given> {
     given
 }
 
-/// The one line under a network ask, a plugin's or a renderer's: what it
-/// could send to what it reaches, from what it's given.
 pub(crate) fn sends(given: &[Given], reach: Reach) -> SharedString {
     let what: Vec<SharedString> = given
         .iter()
@@ -1154,9 +992,6 @@ pub(crate) fn sends(given: &[Given], reach: Reach) -> SharedString {
     }
 }
 
-/// Each host a plugin's manifest lists, worded for the card: as written,
-/// then what it means when it's a wildcard, plain HTTP or a computer on the
-/// user's own network.
 pub(crate) fn host_lines(manifest: &Manifest) -> Vec<SharedString> {
     let hosts = manifest
         .capabilities
@@ -1200,7 +1035,6 @@ pub(crate) fn host_line(written: &str) -> SharedString {
     }
 }
 
-/// The titles of the config fields whose folder a plugin asks to read.
 fn picked_titles(manifest: &Manifest) -> String {
     let keys = manifest
         .capabilities
@@ -1228,8 +1062,6 @@ fn on_off(on: bool) -> Mark {
     }
 }
 
-/// A tier key with its interpreter's paths left out, the `run:` words a
-/// [`Tier::key`] puts between its reads and its gaps.
 fn without_interpreter(key: &str) -> String {
     let mut parts = key.split(" run:");
     let mut kept = parts.next().unwrap_or_default().to_string();
@@ -1241,7 +1073,6 @@ fn without_interpreter(key: &str) -> String {
     kept
 }
 
-/// A grant's two or three words, as the change list names it.
 fn grant_name(grant: Grant) -> SharedString {
     rox_i18n::t!(match grant {
         Grant::MusicSignals => "settings-plugins-card-grant-signals",
@@ -1258,8 +1089,6 @@ fn grant_name(grant: Grant) -> SharedString {
     })
 }
 
-/// The user's folders a package asks to read, past the library, named as
-/// the card names them.
 fn folder_list(manifest: &Manifest) -> String {
     let caps = &manifest.capabilities;
     let folders = match &caps.renderer {
@@ -1285,9 +1114,6 @@ fn folder_list(manifest: &Manifest) -> String {
         .join(", ")
 }
 
-/// The signals a renderer asks for, worded as the pool would list them
-/// once added. The names are the renderer's, capped and plain by the
-/// manifest check.
 fn wanted_signals(manifest: &Manifest) -> Vec<String> {
     let wanted = manifest
         .capabilities
@@ -1303,7 +1129,6 @@ fn wanted_signals(manifest: &Manifest) -> Vec<String> {
         .collect()
 }
 
-/// A provider domain as the card and the change lines name it, mid-sentence.
 fn domain_name(domain: ProviderDomain) -> SharedString {
     match domain {
         ProviderDomain::Lyrics => rox_i18n::t!("settings-plugins-domain-lyrics"),
@@ -1314,13 +1139,10 @@ fn domain_name(domain: ProviderDomain) -> SharedString {
 
 // ── The view ──
 
-/// The model drawn. A component, so it can read which view hosts it and
-/// redraw that view when a fold opens, whichever window it's raised in.
 #[derive(IntoElement)]
 struct CardView {
     model: Model,
     open: Rc<Open>,
-    /// The package's own screenshots, after its description.
     previews: Option<crate::previews::Strip>,
 }
 
@@ -1387,7 +1209,6 @@ fn chip(text: SharedString, color: Rgba, bg: Rgba) -> Div {
         .child(text)
 }
 
-/// The title with its kind, the byline, and what a renderer is for.
 fn head_view(
     title: SharedString,
     kind: SharedString,
@@ -1424,7 +1245,6 @@ fn head_view(
         .children(purpose.map(|purpose| div().text_xs().text_color(palette::text()).child(purpose)))
 }
 
-/// Why the card is up again, with what moved marked.
 fn why_view(items: Vec<Item>) -> Div {
     let accent = palette::accent();
 
@@ -1488,10 +1308,6 @@ fn why_view(items: Vec<Item>) -> Div {
         }))
 }
 
-/// A workspace's or an object's description on its apply or place card, set
-/// apart as the enable card sets a package's: under the caption that says
-/// whose words they are, muted and italic, scrolling past a few lines so
-/// the card's buttons stay on screen.
 pub(crate) fn authors_words(text: SharedString, id: &'static str) -> Div {
     div()
         .flex_none()
@@ -1521,9 +1337,6 @@ pub(crate) fn authors_words(text: SharedString, id: &'static str) -> Div {
         )
 }
 
-/// The package's own words, under a caption that says whose they are, in
-/// a muted italic with no icon, tone or weight, so nothing in them reads as
-/// rox's banner or a row. Unfolded, a long one scrolls inside itself.
 fn description_view(text: SharedString, open: &Rc<Open>, host: EntityId) -> Div {
     let folds = text.chars().count() > DESCRIPTION_FOLD || text.lines().count() > DESCRIPTION_LINES;
     let shown = open.description.get();
@@ -1585,10 +1398,7 @@ fn description_view(text: SharedString, open: &Rc<Open>, host: EntityId) -> Div 
         .children(toggle)
 }
 
-/// A folded description: its first lines, cut to [`DESCRIPTION_FOLD`]
-/// characters, always ending in "..." since more follows. gpui's own clamp
-/// measures the ellipsis against unwrapped width and then drops the wrapped
-/// line it landed on, which left the fold cut mid-word with no ellipsis.
+/// gpui's clamp measures the ellipsis against unwrapped width and drops the line it lands on.
 fn folded(text: &str) -> String {
     let head = text
         .lines()
@@ -1603,8 +1413,6 @@ fn folded(text: &str) -> String {
     }
 }
 
-/// The banner: how it runs, in a tone that says how much it can reach, with
-/// each ask and each gap as its own row under a heading of its own.
 fn runs_view(runs: Runs, open: &Rc<Open>, host: EntityId) -> Div {
     let color = runs.tone.color();
     let strong = runs.tone == Tone::Strong;
@@ -1663,7 +1471,6 @@ fn runs_view(runs: Runs, open: &Rc<Open>, host: EntityId) -> Div {
         )
 }
 
-/// The sections after the banner, which scroll when the card runs long.
 fn sections_view(sections: Vec<Section>, open: &Rc<Open>, host: EntityId) -> impl IntoElement {
     div()
         .id("enable-card-list")
@@ -1679,7 +1486,6 @@ fn sections_view(sections: Vec<Section>, open: &Rc<Open>, host: EntityId) -> imp
         )
 }
 
-/// A heading that says what its rows are, then the rows.
 fn section_view(section: Section, tint: Rgba, open: &Rc<Open>, host: EntityId) -> Div {
     div()
         .flex()
@@ -1700,8 +1506,6 @@ fn section_view(section: Section, tint: Rgba, open: &Rc<Open>, host: EntityId) -
         )
 }
 
-/// A row: its icon, the statement, and what it means exactly. Detail
-/// folds under it; the row itself never does.
 fn row_view(row: Row, tint: Rgba, open: &Rc<Open>, host: EntityId) -> Div {
     let detail = row.detail.map(|detail| {
         let shown = open.signals.get();
@@ -1775,7 +1579,6 @@ fn row_view(row: Row, tint: Rgba, open: &Rc<Open>, host: EntityId) -> Div {
         )
 }
 
-/// The line under a network ask: what it could send there.
 fn sends_view(sends: SharedString) -> Div {
     div()
         .flex()
@@ -1808,13 +1611,11 @@ mod tests {
 
     #[test]
     fn a_folded_description_always_ends_in_an_ellipsis() {
-        // One long paragraph is cut at the fold's length, with the mark.
         let long = "word ".repeat(80);
         let cut = folded(long.trim());
         assert!(cut.ends_with("..."), "{cut}");
         assert!(cut.chars().count() <= DESCRIPTION_FOLD + 3, "{cut}");
 
-        // Short lines past the fold's count keep the first ones, marked too.
         let lines = "one\ntwo\nthree\nfour";
         assert_eq!(folded(lines), "one\ntwo\nthree...");
     }
@@ -1896,8 +1697,6 @@ mod tests {
         }
     }
 
-    /// The card with its tier set, since the one this machine gives
-    /// depends on its kernel.
     fn card(loaded: Loaded, record: Option<&PluginRecord>, tier: Option<Tier>) -> EnableCard {
         let mut card = EnableCard::of(loaded, record).unwrap();
         if card.tier.is_some() {
@@ -1914,8 +1713,6 @@ mod tests {
         rows(&model.runs.gaps)
     }
 
-    /// The first section's rows: what a renderer will have access to, or
-    /// what a plugin adds.
     fn access(model: &Model) -> &[Row] {
         match model.sections.first() {
             Some(section) => &section.rows,
@@ -1946,7 +1743,6 @@ mod tests {
         }
     }
 
-    /// Every word the card says, rox's and the package's.
     fn words(model: &Model) -> Vec<String> {
         let row_words = |row: &Row| {
             let mut words = vec![row.text.to_string()];
@@ -2013,7 +1809,6 @@ mod tests {
             );
         }
 
-        // Nothing but the grants under the heading, and each says something.
         assert_eq!(access(&model).len(), 6);
         assert!(access(&model).iter().all(|row| row.grant.is_some()));
         assert!(
@@ -2038,8 +1833,6 @@ mod tests {
         }
         let model = card(renderer_with(everything()), None, Some(tier)).model();
 
-        // Network, the library, the folders and the interpreter; then the
-        // two things this kernel can't stop, under their own heading.
         assert_eq!(asks(&model).len(), 4, "{:?}", texts(asks(&model)));
         assert_eq!(gaps(&model).len(), 2, "{:?}", texts(gaps(&model)));
         assert!(
@@ -2067,7 +1860,6 @@ mod tests {
             "{notes:?}"
         );
 
-        // Only the list of signals folds, under a row that says it's asked.
         let folded: Vec<&Row> = access(&model)
             .iter()
             .filter(|row| row.detail.is_some())
@@ -2091,7 +1883,7 @@ mod tests {
             tone(sandboxed(false, vec![Folder::Music], 7)),
             Tone::Caution
         );
-        // An older kernel's gaps are worth the caution with nothing asked.
+
         assert_eq!(tone(sandboxed(false, Vec::new(), 5)), Tone::Caution);
         assert_eq!(tone(Tier::Unconfined), Tone::Strong);
         for why in [
@@ -2112,7 +1904,6 @@ mod tests {
         assert_eq!(plugin.model().runs.tone, Tone::Strong);
         assert!(plugin.cautious());
 
-        // What it can't reach comes first.
         let calm = card(bare.clone(), None, Some(sandboxed(false, Vec::new(), 7)));
         assert!(!calm.cautious());
         assert_eq!(
@@ -2123,7 +1914,6 @@ mod tests {
             ]
         );
 
-        // Nothing confines it, so the banner says what it can reach, then why.
         let failed = card(
             bare,
             None,
@@ -2271,7 +2061,6 @@ mod tests {
             model.why.iter().map(|i| i.text.to_string()).collect::<Vec<_>>()
         );
 
-        // One approved with its tier recorded says nothing of the sort.
         let recorded = PluginRecord {
             sandbox: "sandboxed".into(),
             ..approved
@@ -2347,7 +2136,6 @@ mod tests {
             ]
         );
 
-        // The rows say every grant it has now, whatever moved.
         assert!(grants_of(asks(&model)).contains(&Grant::Network));
         assert!(!grants_of(access(&model)).contains(&Grant::Cover));
     }
@@ -2365,7 +2153,6 @@ mod tests {
                 .collect()
         };
 
-        // Other files, the same manifest.
         let same = record("old", renderer.document.clone());
         assert_eq!(
             texts(&card(renderer.clone(), Some(&same), calm())),
@@ -2375,7 +2162,6 @@ mod tests {
             )]
         );
 
-        // Only the description moved.
         let mut described = renderer.clone();
         described.document["meta"]["description"] = json!("Louder.");
         assert_eq!(
@@ -2383,7 +2169,6 @@ mod tests {
             [(None, rox_i18n::t!("settings-plugins-card-why-manifest"))]
         );
 
-        // The same files, approved for another tier than this system gives.
         let tiered = PluginRecord {
             sandbox: "sandboxed".into(),
             ..record("beef", renderer.document.clone())
@@ -2401,7 +2186,6 @@ mod tests {
         );
         assert!(texts(&card(renderer.clone(), Some(&tiered), calm())).is_empty());
 
-        // Approved with its interpreter at another path.
         let moved = PluginRecord {
             sandbox: "sandboxed run:/home/u/.pyenv/versions/3.12.1/bin gap:signals".into(),
             ..tiered.clone()
@@ -2426,7 +2210,6 @@ mod tests {
             "sandboxed read:music gap:signals"
         );
 
-        // A manifest that now asks to run unconfined says so, marked new.
         let loose = renderer_with(json!({ "label": "Bars", "unconfined": true }));
         let loose = card(loose, Some(&tiered), Some(Tier::Unconfined));
         assert_eq!(
@@ -2501,9 +2284,6 @@ mod tests {
         );
     }
 
-    /// A plugin that asks for the sandbox (ADR 39) reads the renderer's
-    /// banner, with its own folder in place of the GPU and the cache, and
-    /// its asks under it. One that asks for neither reads as it always has.
     #[test]
     fn a_sandboxed_plugins_card_says_what_is_enforced() {
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
@@ -2543,7 +2323,6 @@ mod tests {
         assert_eq!(model.runs.tone, Tone::Calm);
         assert!(asks(&model).is_empty());
 
-        // On a system rox can't sandbox, it says so in a plugin's words.
         let model = {
             let mut card = EnableCard::of(closed, None).unwrap();
             card.tier = Some(Tier::Permissions(Unavailable::Platform));
@@ -2558,7 +2337,6 @@ mod tests {
         );
         assert_eq!(model.runs.tone, Tone::Strong);
 
-        // Asking for nothing is the sandbox with no asks (ADR 39).
         let mut plain = EnableCard::of(plugin_with(json!({ "source": source })), None).unwrap();
         assert!(plain.tier.is_some(), "every plugin has a tier");
         plain.tier = Some(sandboxed(false, Vec::new(), 7));
@@ -2621,7 +2399,6 @@ mod tests {
             ]
         );
 
-        // A program it names is listed under its own heading.
         let named = with_document(
             folder(&[("ffmpeg", true)]),
             renderer_with(json!({ "label": "Bars" })).document,
@@ -2641,10 +2418,10 @@ mod tests {
         let at = |part: Part| ORDER.iter().position(|p| *p == part).unwrap();
 
         assert_eq!(ORDER[0], Part::Head);
-        // On a re-ask what changed is the news, ahead of the package's words.
+
         assert!(at(Part::Why) < at(Part::Description));
         assert_eq!(at(Part::Description), at(Part::Why) + 1);
-        // Screenshots go with the package's words, before rox's banner.
+
         assert_eq!(at(Part::Previews), at(Part::Description) + 1);
         assert_eq!(at(Part::Runs), at(Part::Previews) + 1);
         assert_eq!(*ORDER.last().unwrap(), Part::Sections);
@@ -2697,7 +2474,6 @@ mod tests {
             Some("First.\nRuns in a sandbox. Third\nline")
         );
 
-        // A label equal to the name isn't said twice.
         let same = with_document(
             folder(&[]),
             renderer_with(json!({ "label": "Bars" })).document,
@@ -2723,8 +2499,6 @@ mod tests {
         let tier = sandboxed(true, vec![Folder::Library, Folder::Pictures], 7);
         let model = card(with_document(folder(&[]), document), None, Some(tier)).model();
 
-        // Its words are only ever the description, and rox's banner still
-        // says what this renderer really asks for.
         assert_eq!(text(&model.description), Some(spoof.as_str()));
         let others: Vec<String> = words(&model)
             .into_iter()
@@ -2759,7 +2533,6 @@ mod tests {
         }
     }
 
-    /// What the line under the network ask says, or None when no row has one.
     fn sends_of(model: &Model) -> Option<String> {
         let mut lines = rows(&model.runs.asks)
             .iter()
@@ -2781,7 +2554,6 @@ mod tests {
         }));
         let model = card(loaded, None, Some(hosts_tier(&hosts, false))).model();
 
-        // Under the hosts row, the ask it follows from.
         let row = &asks(&model)[0];
         assert_eq!(row.grant, Some(Grant::Hosts));
         assert_eq!(
@@ -2912,8 +2684,6 @@ mod tests {
             )
         );
 
-        // Its settings are values picked from its own choices, so they aren't
-        // named, and a renderer has no providers to be asked as.
         let words = text(&row.sends).unwrap();
         assert!(
             !words.contains("settings") && !words.contains("plugin"),
@@ -2925,7 +2695,6 @@ mod tests {
     fn without_the_network_or_outside_the_sandbox_there_is_no_line() {
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
 
-        // Folders and a source, but no network.
         let quiet = plugin_with(json!({
             "source": { "label": "T" },
             "sandbox": { "read": ["music"] },
@@ -2933,7 +2702,6 @@ mod tests {
         let model = card(quiet, None, Some(sandboxed(false, vec![Folder::Music], 7))).model();
         assert_eq!(sends_of(&model), None);
 
-        // The network asked for, but nothing confines it, so no ask is a row.
         let loose = card(
             renderer_with(everything()),
             None,
@@ -2961,8 +2729,6 @@ mod tests {
         );
     }
 
-    /// The line follows from grants already recorded, so a card that gains
-    /// it moves no tier key, grant or change.
     #[test]
     fn the_line_moves_nothing_an_approval_records() {
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
@@ -3009,7 +2775,6 @@ mod tests {
         }
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
 
-        // One folder takes the singular in Russian and Ukrainian.
         assert!(seen[6].contains("вашей папки"), "{}", seen[6]);
         assert!(seen[7].contains("вашої папки"), "{}", seen[7]);
     }

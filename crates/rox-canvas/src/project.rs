@@ -1,12 +1,7 @@
-//! Where a canvas's items land on screen. World space is viewport pixels, x
-//! right, y down, z toward the viewer. A frame's box runs from its origin to
-//! `size`, so an anchor is a fraction of that box.
-
 use crate::mat::Mat4;
 use crate::stack::StackCell;
 use crate::state::{Camera, CanvasItem, Fit, Stage};
 
-/// `focal - z` at or under this is behind the camera.
 const BEHIND: f32 = 1e-3;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,21 +16,13 @@ impl Viewport {
     }
 }
 
-/// Where a parent leaves its children.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
     pub transform: Mat4,
-    /// The box anchors and `Length::Stage` measure against, in units.
     pub size: [f32; 2],
     pub opacity: f32,
-    /// Pixels per unit.
     pub k: f32,
-    /// Pixels per unit at rest: `k` times the own scale of each group the
-    /// frame is inside, which a render target's rest size counts.
     pub rest: f32,
-    /// Set by a stacking group on the frame for one of its children: where
-    /// that child's box goes, its top-left in the group's units before its
-    /// own x and y, and its size there. None places a child by its anchor.
     pub cell: Option<StackCell>,
 }
 
@@ -50,8 +37,6 @@ impl Frame {
             cell: None,
         };
 
-        // A stage with no area has nothing to scale by, so it lays out as
-        // anchored rather than dividing by zero.
         if stage.width <= 0. || stage.height <= 0. {
             return anchored;
         }
@@ -79,7 +64,6 @@ impl Frame {
         }
     }
 
-    /// This frame for a child the stack puts at `cell`.
     pub fn at_cell(self, cell: StackCell) -> Frame {
         Frame {
             cell: Some(cell),
@@ -87,21 +71,16 @@ impl Frame {
         }
     }
 
-    /// This frame as its parent hands it to every child, with no child's
-    /// cell: the box snapping and aligning measure against.
     pub fn without_cell(self) -> Frame {
         Frame { cell: None, ..self }
     }
 }
 
-/// This frame's route offsets for one item. `Default` moves nothing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Live {
     pub position: [f32; 3],
     pub rotation: [f32; 3],
-    /// Multiplies.
     pub scale: f32,
-    /// Multiplies.
     pub opacity: f32,
 }
 
@@ -118,15 +97,12 @@ impl Default for Live {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Projected {
-    /// Clockwise from the item's top-left.
     pub corners: [[f32; 2]; 4],
     pub depth: f32,
-    /// The depth scale at the item's center. Text sizes by it.
     pub scale: f32,
     pub opacity: f32,
 }
 
-/// None when any corner falls behind the camera.
 pub fn project(
     item: &CanvasItem,
     parent: &Frame,
@@ -174,7 +150,6 @@ pub fn project(
     })
 }
 
-/// The frame a group hands its children.
 pub fn child_frame(item: &CanvasItem, parent: &Frame, live: &Live) -> Frame {
     let size = box_size(item, parent);
     let [left, top] = box_origin(item, size);
@@ -191,10 +166,6 @@ pub fn child_frame(item: &CanvasItem, parent: &Frame, live: &Live) -> Frame {
     }
 }
 
-/// The frame each child of `group` is placed in, given the frame the group
-/// hands them all: that one again, or for a stacking group each child's own
-/// with its cell, inside the stack's padding. `presence` is how much room
-/// each child takes.
 pub fn child_frames(
     group: &CanvasItem,
     frame: &Frame,
@@ -211,10 +182,6 @@ pub fn child_frames(
     cells.into_iter().map(|cell| inner.at_cell(cell)).collect()
 }
 
-/// Points on a frame's own box, in its units from its top-left, to pixels:
-/// the corners of patches cut from one face, each projected once so two
-/// patches sharing a corner share it exactly. None when any falls behind
-/// the camera.
 pub fn project_points<const N: usize>(
     frame: &Frame,
     camera: &Camera,
@@ -232,15 +199,12 @@ pub fn project_points<const N: usize>(
     Some(out)
 }
 
-/// Indices, back to front, stable.
 pub fn paint_order(depths: &[f32]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..depths.len()).collect();
     order.sort_by(|&a, &b| depths[a].total_cmp(&depths[b]));
     order
 }
 
-/// Point in a convex quad, corners in order. A point on an edge counts as
-/// in, so a click on the seam between two items lands.
 pub fn inside(corners: &[[f32; 2]; 4], point: [f32; 2]) -> bool {
     let (mut left, mut right) = (false, false);
 
@@ -255,14 +219,7 @@ pub fn inside(corners: &[[f32; 2]; 4], point: [f32; 2]) -> bool {
     !(left && right)
 }
 
-/// Where `point` falls across a quad as the unit square: 0, 0 at the first
-/// corner and 1, 1 at the third, so a tilted item maps the way it's drawn.
-/// The inverse of the unit square onto the quad, after Heckbert. A point off
-/// the quad maps outside 0 to 1. None for a degenerate quad, or a point past
-/// its horizon.
 pub fn unit_point(corners: &[[f32; 2]; 4], point: [f32; 2]) -> Option<[f32; 2]> {
-    // Moved to the first corner and scaled to the quad's reach, so the
-    // degeneracy checks hold the same at any place and size.
     let origin = corners[0].map(f64::from);
     let reach = corners
         .iter()
@@ -290,10 +247,6 @@ pub fn unit_point(corners: &[[f32; 2]; 4], point: [f32; 2]) -> Option<[f32; 2]> 
     Some([u as f32, v as f32])
 }
 
-/// The point at `unit` across a quad, 0, 0 at its first corner and 1, 1 at
-/// its third: [`unit_point`] the other way, so a part of a tilted face lands
-/// where the face's own perspective puts it. None for a degenerate quad, or
-/// a point past its horizon.
 pub fn quad_point(corners: &[[f32; 2]; 4], unit: [f32; 2]) -> Option<[f32; 2]> {
     let origin = corners[0].map(f64::from);
     let reach = corners
@@ -325,11 +278,6 @@ pub fn quad_point(corners: &[[f32; 2]; 4], unit: [f32; 2]) -> Option<[f32; 2]> {
     ])
 }
 
-/// An item's size on screen at rest, in the pixels the canvas lays out in:
-/// its box and its own scale, and the scale of each group around it,
-/// through the stage's pixels per unit. Tilt, the camera's perspective and
-/// what routes and sway do to it don't count, so a render target sized from
-/// it holds still while its item moves.
 pub fn rest_size(item: &CanvasItem, parent: &Frame) -> [f32; 2] {
     let [width, height] = box_size(item, parent);
     let k = parent.rest * item.place.scale;
@@ -337,10 +285,8 @@ pub fn rest_size(item: &CanvasItem, parent: &Frame) -> [f32; 2] {
     [width * k, height * k]
 }
 
-/// Below this a quad scaled to unit reach has no area.
 const DEGENERATE: f64 = 1e-9;
 
-/// The unit square onto a quad, (u, v, 1) to (x, y, w).
 fn square_to_quad([p0, p1, p2, p3]: [[f64; 2]; 4]) -> Option<[[f64; 3]; 3]> {
     let sx = p0[0] - p1[0] + p2[0] - p3[0];
     let sy = p0[1] - p1[1] + p2[1] - p3[1];
@@ -380,8 +326,6 @@ fn invert(m: [[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
     Some(adjugate.map(|row| row.map(|v| v / det)))
 }
 
-/// The move in the parent's units that shifts the item by `screen_delta`
-/// pixels at its depth.
 pub fn unproject_delta(
     item: &CanvasItem,
     parent: &Frame,
@@ -400,15 +344,9 @@ pub fn unproject_delta(
     };
     let target = [from[0] + screen_delta[0], from[1] + screen_delta[1]];
 
-    // A step of one unit along the parent's x and y, in world space. The
-    // position enters the transform linearly, so the moved center is
-    // `center + u * ax + v * ay`.
     let ax = parent.transform.vector([1., 0., 0.]);
     let ay = parent.transform.vector([0., 1., 0.]);
 
-    // Projecting `center + u * ax + v * ay` onto `target` is linear in u and
-    // v once both sides are multiplied by the depth term, so the solve is
-    // exact, not a linearization.
     let (columns, rhs) = match view.focal {
         None => ([[ax[0], ax[1]], [ay[0], ay[1]]], screen_delta),
 
@@ -426,7 +364,6 @@ pub fn unproject_delta(
     let [a, b] = columns;
     let det = a[0] * b[1] - b[0] * a[1];
 
-    // The parent is turned edge-on, so no move in its plane shows on screen.
     if det.abs() <= f32::EPSILON {
         return [0., 0.];
     }
@@ -437,10 +374,8 @@ pub fn unproject_delta(
     ]
 }
 
-/// The camera for one frame: where it looks and how depth scales.
 struct View {
     center: [f32; 2],
-    /// None for an orthographic camera.
     focal: Option<f32>,
 }
 
@@ -460,8 +395,7 @@ impl View {
             }
         }
 
-        // Past 180 degrees the tangent turns over, so the widest view is held
-        // just short of it.
+        // The tangent turns over past 180 degrees, so the widest view stops just short.
         let focal = (camera.fov > 0.).then(|| {
             let half_fov = camera.fov.min(179.).to_radians() / 2.;
             (viewport.height / 2.) / half_fov.tan()
@@ -470,8 +404,6 @@ impl View {
         View { center, focal }
     }
 
-    /// A world point to pixels, with its depth scale. None behind the
-    /// camera.
     fn project(&self, p: [f32; 3]) -> Option<([f32; 2], f32)> {
         let scale = match self.focal {
             None => 1.,
@@ -489,13 +421,10 @@ impl View {
     }
 }
 
-/// An item's box in its parent's units: its own size, or in a stack the
-/// size its cell gives it, which a child that grows takes. A group that
-/// hugs takes its children's size.
 pub fn box_size(item: &CanvasItem, parent: &Frame) -> [f32; 2] {
     match parent.cell {
         Some(cell) => cell.size,
-        // Each child that's switched on takes its room, as in the editor.
+
         None => crate::stack::hugged(
             item,
             item.place.size_in(parent.size),
@@ -504,7 +433,6 @@ pub fn box_size(item: &CanvasItem, parent: &Frame) -> [f32; 2] {
     }
 }
 
-/// The item's top-left in its own space. Its anchor point is the origin.
 fn box_origin(item: &CanvasItem, size: [f32; 2]) -> [f32; 2] {
     let [fx, fy] = item.place.anchor.fraction();
     [-fx * size[0], -fy * size[1]]
@@ -515,11 +443,6 @@ fn center_offset(item: &CanvasItem, size: [f32; 2]) -> [f32; 3] {
     [left + size[0] / 2., top + size[1] / 2., 0.]
 }
 
-/// Translate to the anchor's point plus the position, then rotate x then y
-/// then z and scale about the item's centre. The anchor only places an item:
-/// a corner-anchored one still turns about its middle. In a stack's cell
-/// the box's top-left goes to the cell, whatever the anchor. A flat item
-/// stops after the translation.
 fn local(item: &CanvasItem, parent: &Frame, live: &Live, flat: bool) -> Mat4 {
     let place = &item.place;
     let [fx, fy] = place.anchor.fraction();
@@ -615,8 +538,6 @@ mod tests {
         p.corners[1][0] - p.corners[0][0]
     }
 
-    /// The projected center: where the quad's diagonals cross, which a
-    /// perspective projection keeps.
     fn center(corners: [[f32; 2]; 4]) -> [f32; 2] {
         let [p, _, r, _] = corners;
         let [_, q, _, s] = corners;
@@ -645,7 +566,6 @@ mod tests {
             "the centre stays put: {tx} {ty}"
         );
 
-        // Half the size, upside down, about the same middle.
         assert!(
             same(after.corners, rect(115., 67.5, 65., 42.5)),
             "{:?}",
@@ -729,7 +649,6 @@ mod tests {
                 false,
             );
 
-            // The item's own anchor point, read off its top-left corner.
             let [left, top] = p.corners[0];
             let at = [left + fx * 100., top + fy * 50.];
 
@@ -832,7 +751,6 @@ mod tests {
             p.corners
         );
 
-        // In a group, the fraction is of the group's box.
         let frame = child_frame(
             &group([0.; 3], [0.; 3], [400., 200.]),
             &stage_frame(),
@@ -855,7 +773,6 @@ mod tests {
             item
         };
 
-        // The sizes give 400 by 600 on the 800 by 600 stage.
         let middle = put(&locked(Anchor::Center), &stage_frame(), &ORTHO, false);
         assert!(same(middle.corners, rect(200., 100., 600., 500.)));
         let corner = put(&locked(Anchor::TopLeft), &stage_frame(), &ORTHO, false);
@@ -863,13 +780,11 @@ mod tests {
         let far = put(&locked(Anchor::BottomRight), &stage_frame(), &ORTHO, false);
         assert!(same(far.corners, rect(400., 200., 800., 600.)));
 
-        // A render target that follows its box takes the locked one.
         assert_eq!(
             rest_size(&locked(Anchor::Center), &stage_frame()),
             [400., 400.]
         );
 
-        // And a locked group hands its children the locked box.
         let mut boxed = locked(Anchor::Center);
         boxed.content = Content::Group { items: Vec::new() };
         let frame = child_frame(&boxed, &stage_frame(), &Live::default());
@@ -936,8 +851,6 @@ mod tests {
             false,
         );
 
-        // A quarter turn about z takes the group's x to the screen's y, and
-        // the child's own box turns with it.
         assert!(same(
             p.corners,
             [[410., 330.], [410., 370.], [390., 370.], [390., 330.]]
@@ -1024,7 +937,6 @@ mod tests {
             );
         }
 
-        // The near edge of a turned item can cross the camera on its own.
         let focal = 300. / 17.5_f32.to_radians().tan();
         let mut crossing = item(Anchor::Center, [0., 0., focal - 50.], [400., 100.]);
         crossing.place.rotation = [0., 90., 0.];
@@ -1121,7 +1033,6 @@ mod tests {
         assert!(!inside(&diamond, [8., 8.]));
     }
 
-    /// An item turned on y and projected, so its quad is a real trapezoid.
     fn tilted_quad() -> [[f32; 2]; 4] {
         let mut tilted = item(Anchor::Center, [0., 0., 0.], [400., 240.]);
         tilted.place.rotation = [0., 35., 0.];
@@ -1142,7 +1053,6 @@ mod tests {
             assert!(near_point(mapped, unit), "{corner:?} -> {mapped:?}");
         }
 
-        // Flat, it's a plain scale.
         let flat = [[100., 50.], [300., 50.], [300., 150.], [100., 150.]];
         let mapped = unit_point(&flat, [150., 125.]).expect("a real quad");
         assert!(near_point(mapped, [0.25, 0.75]), "{mapped:?}");
@@ -1157,8 +1067,6 @@ mod tests {
             "the tilt foreshortens one side: {quad:?}"
         );
 
-        // The diagonals cross at the item's own centre, which perspective
-        // keeps off the quad's average of corners.
         let [a, b, c, d] = quad;
         let (r, s) = ([c[0] - a[0], c[1] - a[1]], [d[0] - b[0], d[1] - b[1]]);
         let t = ((b[0] - a[0]) * s[1] - (b[1] - a[1]) * s[0]) / (r[0] * s[1] - r[1] * s[0]);
@@ -1301,7 +1209,6 @@ mod tests {
         assert_eq!(frames[0].cell.map(|c| c.at), Some([150., 115.]));
         assert_eq!(frames[1].cell.map(|c| c.at), Some([100., 165.]));
 
-        // The first sits in its cell, the second there plus its own x and y.
         let first = put(&children[0], &frames[0], &ORTHO, false);
         assert!(
             same(first.corners, rect(150., 115., 250., 155.)),
@@ -1313,13 +1220,11 @@ mod tests {
             "{second:?}"
         );
 
-        // Its children's own frame takes no cell from it.
         assert_eq!(
             child_frame(&children[0], &frames[0], &Live::default()).cell,
             None
         );
 
-        // A group that doesn't stack hands every child the same frame.
         stacked.stack = None;
         let plain = child_frames(&stacked, &frame, &children, crate::stack::shown);
         assert!(plain.iter().all(|f| *f == frame));
@@ -1340,12 +1245,10 @@ mod tests {
         let frame = child_frame(&stacked, &stage_frame(), &Live::default());
         let frames = child_frames(&stacked, &frame, &children, crate::stack::shown);
 
-        // 280 high inside the padding, 80 fixed: the grower is 200 high.
         assert_eq!(box_size(&children[1], &frames[1]), [100., 200.]);
         let drawn = put(&children[1], &frames[1], &ORTHO, false);
         assert!(same(drawn.corners, rect(20., 90., 120., 290.)), "{drawn:?}");
 
-        // Its own children measure against the grown box.
         assert_eq!(
             child_frame(&children[1], &frames[1], &Live::default()).size,
             [100., 200.]

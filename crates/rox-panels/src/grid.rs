@@ -1,11 +1,3 @@
-//! The album grid panel: the catalog as a wall of square cover tiles in the
-//! library's canonical order, the lanes splitting the panel's cross extent
-//! evenly. Scrolls vertically by default, horizontally by a setting. Lines
-//! virtualize through a virtual_list, so a huge library costs only the tiles
-//! on screen.
-//! Deliberately not the library's table: per the workspace rule, browsing
-//! surfaces are panels of their own, never library view modes.
-
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -46,15 +38,12 @@ use crate::selection::SelectionEvent;
 use crate::settings::ui as settings_ui;
 use crate::thumbs::Thumb;
 
-/// The tile size knob's range, in px. The top is the stored thumbnail's long
-/// side, so scrubbing never upscales past what the store keeps.
+/// The top is the stored thumbnail's long side, so scrubbing never upscales.
 const TILE_MIN: f32 = 96.;
 const TILE_MAX: f32 = 256.;
 
-/// The tile rounding knob's ceiling, in percent of circular.
 const TILE_ROUNDING_MAX: f32 = 100.;
 
-/// The tile gap knob's ceiling, the panel frame sliders' scale.
 const TILE_GAP_MAX: f32 = 24.;
 
 fn default_tile() -> f32 {
@@ -85,8 +74,6 @@ pub enum TitleAlign {
     Right,
 }
 
-/// Which edge the letter rail's gutter hangs on: Start is top or left, End is
-/// bottom or right.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LetterSide {
@@ -95,19 +82,14 @@ pub enum LetterSide {
     End,
 }
 
-/// Tile order. Every sort but Artist breaks ties by canonical artist order, so
-/// equal keys never shuffle.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum GridSort {
     #[default]
     Artist,
     Album,
-    /// Oldest first, the unknown years at the end.
     Year,
-    /// Newest arrival first, by the album's most recently added track.
     Added,
-    /// Most played first, the album's tracks summed.
     Plays,
 }
 
@@ -117,7 +99,7 @@ pub struct GridConfig {
     pub chrome: PanelChrome,
     #[serde(default)]
     pub query: String,
-    /// Show the search box; the query only applies while it shows.
+
     #[serde(default)]
     pub search: bool,
     #[serde(default)]
@@ -126,45 +108,44 @@ pub struct GridConfig {
     pub vertical: bool,
     #[serde(default)]
     pub sort: GridSort,
-    /// The letter index rail. Only shows under the artist and album sorts.
+
     #[serde(default)]
     pub letters: bool,
-    /// Keep the rail to one scrolling line instead of wrapping.
+
     #[serde(default)]
     pub letters_compact: bool,
     #[serde(default)]
     pub letters_side: LetterSide,
-    /// The preferred tile edge in px. The strip picks inside
-    /// [`TILE_MIN`]..[`TILE_MAX`]; a typed size can go past the top.
+
     #[serde(default = "default_tile")]
     pub tile: f32,
     #[serde(default)]
     pub follow_playing: bool,
-    /// Slide back to the playing album once the wall sits idle.
+
     #[serde(default)]
     pub resume_playing: bool,
-    /// Glide there instead of jumping.
+
     #[serde(default)]
     pub smooth_follow: bool,
-    /// Fade every cover but the playing album's while a track plays.
+
     #[serde(default)]
     pub dim_playing: bool,
-    /// Drain every cover but the playing album's to grayscale while a track plays.
+
     #[serde(default)]
     pub desaturate_playing: bool,
-    /// Keep the dim and desaturate effects on even when nothing plays.
+
     #[serde(default)]
     pub dim_always: bool,
-    /// How far the dimmed covers fade, in percent of fully hidden.
+
     #[serde(default = "default_dim")]
     pub dim: f32,
-    /// Corner rounding, in percent of circular.
+
     #[serde(default)]
     pub rounding: f32,
-    /// Space between tiles, in px.
+
     #[serde(default)]
     pub gap: f32,
-    /// Show the caption under every cover, not only on hover.
+
     #[serde(default)]
     pub labels: bool,
     #[serde(default)]
@@ -183,8 +164,7 @@ pub struct GridConfig {
     pub label_duration: bool,
     #[serde(default)]
     pub label_tracks: bool,
-    /// The top-left album at save time. A cell index, so it survives a tile
-    /// size or width change.
+
     #[serde(default, skip_serializing_if = "is_zero")]
     pub scroll: usize,
 }
@@ -225,8 +205,6 @@ impl Default for GridConfig {
     }
 }
 
-/// The presets every Album Grid panel can take, keyed by their i18n name.
-/// Chrome stays default: a built-in carries no title, theme or shader.
 pub fn builtin_presets() -> Vec<(&'static str, GridConfig)> {
     vec![
         (
@@ -364,26 +342,20 @@ const METADATA_FIELDS: &[MetadataField] = &[
     },
 ];
 
-/// One album's run in the current view. `art` is the first track's path once
-/// a paint resolved it; the inner None is a track the store no longer knows.
 struct Cell {
     start: usize,
     len: u32,
     art: Option<Option<PathBuf>>,
-    /// The eased opacity under the dim mode. None until first paint, which
-    /// starts at the target, so a tile scrolled into a dimmed wall arrives dimmed.
     dim: Option<f32>,
 }
 
-/// The tile whose run holds a view position. A scan, not a binary search on
-/// `start`: every sort but Artist reorders the tiles away from view order.
+/// A scan, not a binary search on `start`: every sort but Artist reorders the tiles.
 fn cell_at(cells: &[Cell], view_ix: usize) -> Option<usize> {
     cells
         .iter()
         .position(|cell| (cell.start..cell.start + cell.len as usize).contains(&view_ix))
 }
 
-/// A tile's caption. The `_reading` fields are sort names drawn after each.
 #[derive(Default)]
 struct TileLabels {
     album: SharedString,
@@ -398,54 +370,34 @@ struct TileLabels {
     tracks: u32,
 }
 
-/// Columns to assume before the first paint has measured a width.
 const FALLBACK_COLS: usize = 4;
 
-/// Rows of covers asked for past each viewport edge, so a scroll reveals loaded tiles.
 const PREFETCH_ROWS: usize = 2;
 
 pub struct GridPanel {
     state: AppState,
     config: GridConfig,
-    /// Canonical order while the query is empty, otherwise the hits re-ordered
-    /// canonically so an album's tracks stay one contiguous run.
     view: Arc<Vec<u32>>,
     cells: Vec<Cell>,
-    /// Each initial under the active sort and its first cell. Empty under the
-    /// year, added, and plays sorts.
     letters: Vec<(SharedString, usize)>,
     search: Entity<SearchBox>,
     selected: HashSet<usize>,
-    /// Where a shift-extend grows from: the last plain or toggle click.
     anchor: Option<usize>,
-    /// The tile the arrow keys move and a shift-extend runs to. A click sets it too.
     cursor: Option<usize>,
     hovered: Option<usize>,
-    /// The cross extent last laid out for. The dock caches panels, so a resize
-    /// repaints without re-rendering; the list closure notifies on drift.
+    /// The dock caches panels, so a resize repaints without re-rendering.
     cross: Pixels,
-    /// The font scale the captions last laid out at, caught in `body` where the
-    /// panel's own scale is in scope, so the event paths share its pitch.
     caption_scale: f32,
     scroll: VirtualListScrollHandle,
-    /// Drag-to-scroll. A drag past its dead zone swallows the tile click.
     flick: FlickState,
     glide_to: Option<usize>,
-    /// The saved top-left cell, applied once in `body` when the wall has albums
-    /// and a measured width. A user drag clears it.
     restore: Option<usize>,
-    /// The just-clicked rail letter, held until a scroll or another jump.
-    /// `first_cell` alone can name the letter above when the target is too
-    /// short to reach the viewport top.
     letter_hold: Option<usize>,
     last_tick: Instant,
     resume_idle: ResumeIdle,
     playing_key: Option<TrackKey>,
-    /// Kept fresh by `sync_playing` and `rebuild` so per-frame dimming never rescans.
     playing_ix: Option<usize>,
     playing: bool,
-    /// A dim fade is in flight. Cleared once every tile settles, so idle
-    /// renders skip the per-frame cell scan.
     dim_fading: bool,
     tile_scrub: ScrubState,
     rounding_scrub: ScrubState,
@@ -453,18 +405,12 @@ pub struct GridPanel {
     dim_scrub: ScrubState,
     value_edit: panel::ValueEdit,
     error: Option<SharedString>,
-    /// A pending box reset, applied on the next render where a window exists.
     resync_box: bool,
-    /// The tracks pinned while following the selection. Runtime only.
     selection_ids: Vec<i64>,
-    /// The type-ahead phrase and its last keystroke, so a quick run of keys
-    /// grows one phrase instead of restarting.
     type_ahead: String,
     type_ahead_at: Option<Instant>,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
-    /// Latest listen per track id, loaded outside the paint path while the
-    /// last-played label is on.
     last_played: Option<HashMap<i64, i64>>,
     _library_changed: Subscription,
     _thumbs_changed: Subscription,
@@ -472,7 +418,6 @@ pub struct GridPanel {
     _query_changed: Subscription,
     _selection_changed: Subscription,
     _player_changed: Subscription,
-    /// Drops the phrase on blur, so tab goes back to walking panels.
     _type_ahead_blur: Subscription,
 }
 
@@ -485,40 +430,35 @@ impl GridPanel {
     ) -> Self {
         let _library_changed = cx.subscribe(
             &state.library,
-            |this: &mut Self, _, event: &LibraryEvent, cx| {
-                match event {
-                    LibraryEvent::Updated => {
-                        if this.config.labels && this.config.label_last_played {
-                            this.warm_last_played(cx);
-                        } else {
-                            this.last_played = None;
-                        }
-                        let was = this.playing_ix;
-                        this.rebuild(cx);
-                        // The catalog loads after a restored track starts, so the launch's
-                        // follow waits for this first rebuild. One that leaves the playing
-                        // tile in place doesn't re-follow, so an add can't yank the view.
-                        if this.config.follow_playing && this.playing_ix != was {
-                            this.follow_playing(cx);
-                        }
-                    }
-                    LibraryEvent::Played if this.config.labels && this.config.label_last_played => {
+            |this: &mut Self, _, event: &LibraryEvent, cx| match event {
+                LibraryEvent::Updated => {
+                    if this.config.labels && this.config.label_last_played {
                         this.warm_last_played(cx);
-                        cx.notify();
+                    } else {
+                        this.last_played = None;
                     }
-                    // Plays move the order and labels but not the album runs:
-                    // re-sort in place and keep the picks, which `rebuild` clears.
-                    LibraryEvent::PlaysReloaded => {
-                        if this.config.labels && this.config.label_last_played {
-                            this.warm_last_played(cx);
-                        }
-                        if this.config.sort == GridSort::Plays {
-                            this.resort_keeping_picks(cx);
-                        }
-                        cx.notify();
+                    let was = this.playing_ix;
+                    this.rebuild(cx);
+
+                    if this.config.follow_playing && this.playing_ix != was {
+                        this.follow_playing(cx);
                     }
-                    _ => {}
                 }
+                LibraryEvent::Played if this.config.labels && this.config.label_last_played => {
+                    this.warm_last_played(cx);
+                    cx.notify();
+                }
+
+                LibraryEvent::PlaysReloaded => {
+                    if this.config.labels && this.config.label_last_played {
+                        this.warm_last_played(cx);
+                    }
+                    if this.config.sort == GridSort::Plays {
+                        this.resort_keeping_picks(cx);
+                    }
+                    cx.notify();
+                }
+                _ => {}
             },
         );
         let _thumbs_changed = cx.observe(&state.thumbs, |_, _, cx| cx.notify());
@@ -544,7 +484,7 @@ impl GridPanel {
         let _player_changed = cx.observe(&state.player, |this: &mut Self, _, cx| {
             this.sync_playing(cx)
         });
-        // Follow-playing owns the launch position, so it skips the saved scroll.
+
         let restore = (!config.follow_playing && config.scroll > 0).then_some(config.scroll);
         let focus = cx.focus_handle().tab_stop(true);
         let panel = cx.weak_entity();
@@ -604,12 +544,11 @@ impl GridPanel {
             this.warm_last_played(cx);
         }
         this.rebuild(cx);
-        // A duplicate opens with a track already playing.
+
         this.sync_playing(cx);
         this
     }
 
-    /// Cheap on purpose: the player notifies this observer every pump.
     fn sync_playing(&mut self, cx: &mut Context<Self>) {
         let (playing, path) = {
             let player = self.state.player.read(cx);
@@ -649,13 +588,11 @@ impl GridPanel {
             return;
         };
         self.letter_hold = None;
-        // Both modes step toward the line in `body`. Its offset can still be
-        // settling on launch, so even the jump re-pins until the target holds.
+
         self.glide_to = Some(cell_ix / self.lanes());
         cx.notify();
     }
 
-    /// Unlike the automatic follow, the menu's jump also selects the album.
     fn jump_to_playing(&mut self, cx: &mut Context<Self>) {
         let Some(cell_ix) = self.playing_ix else {
             return;
@@ -687,8 +624,6 @@ impl GridPanel {
         cx.notify();
     }
 
-    /// Lanes and tile edge key off the cross extent, so drop the measured one
-    /// for the next paint to re-measure.
     fn set_orientation(&mut self, vertical: bool, cx: &mut Context<Self>) {
         if self.config.vertical == vertical {
             return;
@@ -700,9 +635,6 @@ impl GridPanel {
         cx.notify();
     }
 
-    /// Search hits come back in row order, so they filter the canonical order;
-    /// iterated directly they'd split an album into duplicate tiles. Runs break
-    /// on the album artist so a compilation stays one tile.
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.cells.clear();
         self.selected.clear();
@@ -763,8 +695,7 @@ impl GridPanel {
             }
         }
         self.sort_cells(cx);
-        // Only the artist and album sorts order by folded name, so only they
-        // have grouped initials to index.
+
         self.letters.clear();
         if let Some(projection) = self.state.library.read(cx).projection() {
             let table = match self.config.sort {
@@ -775,8 +706,7 @@ impl GridPanel {
             if let Some((column, table)) = table {
                 for (ix, cell) in self.cells.iter().enumerate() {
                     let row = self.view[cell.start] as usize;
-                    // The same key the ordering runs on, so a sort-tagged
-                    // name lands under the letter the rail names.
+
                     let name = table.sort_key(column[row] as usize);
                     let letter = panel::letter_initial(name);
                     if self.letters.last().map(|(l, _)| l.as_ref()) != Some(letter.as_str()) {
@@ -789,7 +719,6 @@ impl GridPanel {
         cx.notify();
     }
 
-    /// A strip beside the wall rather than an overlay, so letters never cover art.
     fn letter_rail(&self, cx: &mut Context<Self>) -> Option<Div> {
         if !self.config.letters {
             return None;
@@ -844,8 +773,6 @@ impl GridPanel {
         })
     }
 
-    /// Reorder the tiles, not the view's runs, so an album never splits.
-    /// Stable sorts, so ties keep canonical order.
     fn sort_cells(&mut self, cx: &App) {
         if self.config.sort == GridSort::Artist || self.cells.is_empty() {
             return;
@@ -858,7 +785,6 @@ impl GridPanel {
         match self.config.sort {
             GridSort::Artist => {}
             GridSort::Album => {
-                // The interner's pre-lowered names, so no per-comparison allocation.
                 let lower = &projection.albums.lower;
                 self.cells.sort_by(|a, b| {
                     let name = |cell: &Cell| {
@@ -877,8 +803,6 @@ impl GridPanel {
                 });
             }
             GridSort::Added => {
-                // The album's newest track stamps the album, so a fresh
-                // rip surfaces even when older tracks share the tag.
                 self.cells.sort_by_key(|cell| {
                     let rows = &self.view[cell.start..cell.start + cell.len as usize];
                     let added = rows
@@ -906,8 +830,6 @@ impl GridPanel {
         }
     }
 
-    /// Re-sort the built tiles and carry the picks across. Only tiles move, so
-    /// a cell's `start` is a stable identity to map the old indices through.
     fn resort_keeping_picks(&mut self, cx: &mut Context<Self>) {
         let start_of = |cells: &[Cell], ix: usize| cells.get(ix).map(|c| c.start);
         let selected: Vec<usize> = self
@@ -922,7 +844,6 @@ impl GridPanel {
 
         self.sort_cells(cx);
 
-        // One map rather than a scan per pick, which goes quadratic on select-all.
         let by_start: HashMap<usize, usize> = self
             .cells
             .iter()
@@ -963,8 +884,7 @@ impl GridPanel {
                 cx.notify();
                 self.refresh_title_bar(cx);
             }
-            // Escape on an empty query leaves the box, which hands the
-            // playback keys back to the workspace.
+
             SearchEvent::Dismissed => {
                 window.focus(&self.focus);
                 cx.notify();
@@ -995,7 +915,6 @@ impl GridPanel {
             .collect()
     }
 
-    /// A tile's first track's artist, the grid's stand-in for the album's shelf.
     fn cell_artist(&self, ix: usize, cx: &App) -> Option<String> {
         let cell = self.cells.get(ix)?;
         let row = *self.view.get(cell.start)?;
@@ -1013,8 +932,7 @@ impl GridPanel {
             let id = self.cells.get(ix).and_then(|cell| {
                 let projection = library.projection()?;
                 let row = *self.view.get(cell.start)?;
-                // No album tag is the unknown bucket: keep the placeholder over
-                // whichever loose track's art comes back first.
+
                 if projection.resolve(row).album.is_empty() {
                     return None;
                 }
@@ -1029,7 +947,6 @@ impl GridPanel {
         path
     }
 
-    /// The library's click rules, per tile.
     fn select(&mut self, ix: usize, modifiers: Modifiers, cx: &mut Context<Self>) {
         self.cursor = Some(ix);
         if modifiers.shift {
@@ -1066,11 +983,9 @@ impl GridPanel {
             .update(cx, |selection, cx| selection.set(ids, source, cx));
     }
 
-    /// Modifiers pass through so the workspace keeps its shortcuts, and a
-    /// leading space stays play/pause.
     fn on_panel_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
-        // Before the modifier bail, since select-all uses the platform chord.
+
         if keystroke.modifiers.secondary() && keystroke.key.as_str() == "a" {
             self.select_all(cx);
             return;
@@ -1086,7 +1001,6 @@ impl GridPanel {
             return;
         }
         match key {
-            // A phrase drops first, since it's holding tab, then the selection.
             "escape" => {
                 if !self.clear_type_ahead(cx) {
                     self.deselect(cx);
@@ -1107,8 +1021,7 @@ impl GridPanel {
                 if text == " " && !panel::type_ahead_live(self.type_ahead_at) {
                     return;
                 }
-                // Stop here so the text doesn't also fire the workspace's
-                // space-bound TogglePlayback, which the grid inherits unscoped.
+                // Stop here so the text doesn't also fire the workspace's space-bound TogglePlayback.
                 cx.stop_propagation();
                 self.type_to(text.clone(), cx);
             }
@@ -1143,7 +1056,6 @@ impl GridPanel {
         self.scroll_to_cell(ix, cx);
     }
 
-    /// With no cursor, the first press lands on the edge the step heads toward.
     fn move_cursor(&mut self, delta: isize, extend: bool, cx: &mut Context<Self>) {
         let len = self.cells.len();
         if len == 0 {
@@ -1178,8 +1090,6 @@ impl GridPanel {
         cx.notify();
     }
 
-    /// Split a leading `field:` pin off the phrase. True means the artist; a
-    /// field with no text on a tile gives None and the phrase reads literally.
     fn type_ahead_pin(phrase: &str) -> Option<(bool, &str)> {
         let (name, rest) = phrase.split_once(':')?;
         let (_, field) = QUERY_FIELDS
@@ -1192,11 +1102,9 @@ impl GridPanel {
         }
     }
 
-    /// A fresh phrase starts past the selection so the same letter steps to the
-    /// next match; a grown one re-tests the current album so refining stays put.
     fn type_to(&mut self, text: String, cx: &mut Context<Self>) {
         let grown = panel::type_ahead_grow(&mut self.type_ahead, &mut self.type_ahead_at, text);
-        // A miss still updated the badge, so repaint either way.
+
         panel::type_ahead_fade(cx);
         cx.notify();
         let len = self.cells.len();
@@ -1228,7 +1136,6 @@ impl GridPanel {
         }
     }
 
-    /// True when there was a phrase, for the escape ladder.
     fn clear_type_ahead(&mut self, cx: &mut Context<Self>) -> bool {
         if self.type_ahead.is_empty() {
             return false;
@@ -1239,8 +1146,6 @@ impl GridPanel {
         true
     }
 
-    /// Tab's cycle. Leaves the window stamp alone so a run of tabs doesn't
-    /// revive the badge.
     fn type_step(&mut self, back: bool, cx: &mut Context<Self>) {
         if self.type_ahead.is_empty() {
             return;
@@ -1303,8 +1208,6 @@ impl GridPanel {
         self.scroll_to_cell_with(ix, ScrollStrategy::Center, cx);
     }
 
-    /// Top-aligned, since centering a short letter would leave the previous
-    /// letter's tiles filling the top.
     fn scroll_to_letter(&mut self, ix: usize, cx: &mut Context<Self>) {
         self.letter_hold = Some(ix);
         self.scroll_to_cell_with(ix, ScrollStrategy::Top, cx);
@@ -1322,8 +1225,6 @@ impl GridPanel {
         self.play_many(vec![ix], cx);
     }
 
-    /// Plays as context like every other track list, so the queue keeps what
-    /// was hand-picked (ADR 16).
     fn play_many(&mut self, ixs: Vec<usize>, cx: &mut Context<Self>) {
         let ids: Vec<i64> = ixs
             .iter()
@@ -1404,8 +1305,6 @@ impl GridPanel {
         self.wall().desaturated(ix)
     }
 
-    /// Pending and missing art share one placeholder, so an arriving cover
-    /// fills the tile without a flash.
     fn tile(&mut self, ix: usize, side: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let dim = match self.cells.get(ix).and_then(|cell| cell.dim) {
             Some(dim) => dim,
@@ -1425,8 +1324,7 @@ impl GridPanel {
                 .update(cx, |thumbs, cx| thumbs.get(&path, cx)),
             None => Thumb::Missing,
         };
-        // Round the image itself, not just the tile: gpui content masks stay
-        // rectangular, so a square image would paint over rounded corners.
+        // Round the image itself, not just the tile: gpui content masks stay rectangular.
         let radius = side * (self.config.rounding / 200.);
         let desaturated = self.desaturated(ix);
         let content: AnyElement = match thumb {
@@ -1483,13 +1381,11 @@ impl GridPanel {
                 let target = hovered.then_some(ix);
                 if this.hovered != target && (this.hovered == Some(ix) || *hovered) {
                     this.hovered = target;
-                    // Re-arm the ease loop so the hovered tile fades back up.
+
                     this.dim_fading = true;
                     cx.notify();
                 }
             }))
-            // Actions run on release, not press: a press might be the
-            // start of a drag-scroll, and one that traveled isn't a click.
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseUpEvent, window, cx| {
@@ -1519,8 +1415,7 @@ impl GridPanel {
                 }
                 let first_row = rows[0];
                 let v = projection.resolve(first_row);
-                // Rows from before the album artist column have an
-                // empty one; the first track's artist stands in.
+
                 let (artist, artist_reading) = if v.album_artist.is_empty() {
                     (v.artist, v.artist_sort)
                 } else {
@@ -1631,7 +1526,6 @@ impl GridPanel {
             })
     }
 
-    /// A fixed-height block, so tile height stays predictable for the virtual list.
     fn caption(&self, ix: usize, side: Pixels, cx: &App) -> Div {
         let TileLabels {
             album,
@@ -1713,8 +1607,6 @@ impl GridPanel {
         base
     }
 
-    /// Solo or popped out there's no title bar to host the search, so it gets
-    /// a toolbar row.
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         div()
             .flex_none()
@@ -1733,8 +1625,6 @@ impl GridPanel {
             )
     }
 
-    /// Also where the painted extent reconciles with `cross`, since a cached
-    /// panel's resize repaints this closure without re-running render.
     fn lines(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
         let axis = self.axis();
         let measured = self.scroll.base_handle().bounds().size.along(axis.invert());
@@ -1749,8 +1639,6 @@ impl GridPanel {
         let lines = range
             .clone()
             .map(|line| {
-                // The cross gap goes between tiles; the list's own spacing
-                // puts the scroll gap between lines.
                 let mut lane = if vertical {
                     div().flex().flex_row().gap(gap)
                 } else {
@@ -1762,8 +1650,7 @@ impl GridPanel {
                 lane
             })
             .collect();
-        // Prefetch past both edges. Asked after the visible tiles, which keeps
-        // those first in line for the load pool.
+
         let above =
             (range.start * lanes).saturating_sub(PREFETCH_ROWS * lanes)..range.start * lanes;
         let below = range.end * lanes..((range.end + PREFETCH_ROWS) * lanes).min(self.cells.len());
@@ -1843,8 +1730,7 @@ impl PanelSettings for GridPanel {
                     self.config.search,
                     |this: &mut Self, on, cx| {
                         this.config.search = on;
-                        // The box keeps its text; the view snaps to the full
-                        // catalog while hidden.
+
                         this.rebuild(cx);
                         this.refresh_title_bar(cx);
                     },
@@ -1959,8 +1845,6 @@ impl PanelSettings for GridPanel {
         vec![search, tracking, dimming]
     }
 
-    /// Tile knobs live on the config rather than the theme because they shape
-    /// the covers, not the panel frame.
     fn appearance_section(
         &mut self,
         q: &Query,
@@ -2063,8 +1947,7 @@ impl PanelSettings for GridPanel {
                             cx,
                         ),
                     );
-                    // Each field toggles its own caption line, keyed on its own
-                    // i18n key so a search for "genre" or "duration" finds it.
+
                     METADATA_FIELDS.iter().fold(rows, |rows, field| {
                         let field = *field;
                         let on = (field.get)(&self.config);
@@ -2233,7 +2116,6 @@ impl Panel for GridPanel {
         false
     }
 
-    /// The wall serves its own context menus over the whole body.
     fn content_context_menu(&self, _cx: &App) -> bool {
         true
     }
@@ -2287,8 +2169,7 @@ impl Panel for GridPanel {
         let weak = cx.entity().downgrade();
         let weak_f = cx.entity().downgrade();
         let follow = self.config.follow_playing;
-        // Checks on the right, or the orientation pair's icons get swapped out
-        // for the checkmark.
+
         let menu = menu
             .check_side(Side::Right)
             .item(
@@ -2367,7 +2248,7 @@ impl Panel for GridPanel {
             rox_i18n::t!("grid-menu-sort"),
             submenu,
         ));
-        // The icon puts the tick on the right, like every other top-level check row.
+
         let menu = menu.item(panel::check_row(
             rox_i18n::t!("grid-letter-rail"),
             Some(icons::PANEL_RIGHT),
@@ -2481,15 +2362,12 @@ impl GridPanel {
             self.sync_query_box(window, cx);
         }
 
-        // The caption text is rem sized, so its px block has to grow with it.
         self.caption_scale = palette::row_scale();
         let axis = self.axis();
         let lanes = self.lanes();
         let line_count = self.cells.len().div_ceil(lanes);
         let side = self.tile_side();
 
-        // The flick coast and follow glide step here in render, requesting a
-        // frame only while something still moves.
         let dt = self.last_tick.elapsed().as_secs_f32().min(0.05);
         self.last_tick = Instant::now();
         if let Some(d) = self.flick.coast(dt) {
@@ -2505,7 +2383,6 @@ impl GridPanel {
                     !panel::glide_step_axis(&handle, axis, target, dt)
                 }
                 Some(target) => panel::glide_snap_axis(&handle, axis, target),
-                // Not laid out yet; wait for the list's first paint.
                 None => false,
             };
             if arrived {
@@ -2514,9 +2391,7 @@ impl GridPanel {
                 window.request_animation_frame();
             }
         }
-        // Restore only once the lanes are measured: the cell -> line map
-        // depends on them, so any earlier aims at the fallback grid. A running
-        // glide owns the position.
+
         if let Some(cell) = self.restore
             && self.glide_to.is_none()
             && !self.cells.is_empty()
@@ -2526,8 +2401,7 @@ impl GridPanel {
             self.scroll.scroll_to_item(line, ScrollStrategy::Top);
             self.restore = None;
         }
-        // Gated on `dim_fading` so a settled wall skips the full-cell scan on
-        // idle renders.
+
         if self.dim_fading {
             let step = 1.0 - (0.08_f32).powf(dt * 10.0);
             let mut fading = false;
@@ -2561,23 +2435,15 @@ impl GridPanel {
             .size_full()
             .bg(palette::bg_root())
             .track_focus(&self.focus)
-            // Bindings win over key listeners, so a workspace-bound key never
-            // reaches on_panel_key unless a context scopes it out. PanelNav takes
-            // back left and right from seek; the type-ahead pair takes back space
-            // while the phrase absorbs keystrokes, and tab while there's a phrase.
             .key_context(panel::panel_nav_context(
                 &self.type_ahead,
                 self.type_ahead_at,
             ))
-            // Any press ends the phrase. Capture phase, so rows and tiles that
-            // stop the press can't hide it.
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
                 this.clear_type_ahead(cx);
             }))
             .on_action(cx.listener(|this, _: &TypeAheadNext, _, cx| this.type_step(false, cx)))
             .on_action(cx.listener(|this, _: &TypeAheadPrev, _, cx| this.type_step(true, cx)))
-            // The guard keeps it off while the search box is focused, whose
-            // keys bubble up through the toolbar child.
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.focus.is_focused(window) {
                     this.on_panel_key(event, cx);
@@ -2586,8 +2452,7 @@ impl GridPanel {
             .when(headerless && self.config.search, |d| {
                 d.child(self.toolbar(cx))
             });
-        // Keyed off the loaded projection, never the view: a query hiding every
-        // album isn't an empty catalog.
+
         let busy = self.state.library.read(cx).busy().is_some();
         let catalog_empty = self
             .state
@@ -2636,8 +2501,7 @@ impl GridPanel {
                 .into_any_element()
         } else {
             let entity = cx.entity();
-            // A vertical wall's caption trails into the scroll; a horizontal one
-            // stacks it in the cross extent, so its pitch stays the bare cover.
+
             let line_extent = if self.config.vertical {
                 side + px(self.label_height())
             } else {
@@ -2681,15 +2545,12 @@ impl GridPanel {
                         cx.notify();
                     }),
                 )
-                // Only restarts the idle clock. The list and the gap-filler
-                // below do the scrolling, so nothing scrolls twice.
                 .on_scroll_wheel(cx.listener(|this, _: &ScrollWheelEvent, _, cx| {
                     this.letter_hold = None;
                     this.touch_resume(cx);
                 }))
-                // A plain wheel only sends y, and gpui never cross-maps y onto x
-                // while both overflow axes are Scroll. Fill that gap; a trackpad's
-                // real x deltas stay with the list's own handler.
+                // gpui never cross-maps a plain wheel's y onto x while both overflow axes are Scroll.
+                // A trackpad's real x deltas stay with the list's own handler.
                 .when(axis == Axis::Horizontal, |d| {
                     d.on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| {
                         let delta = event.delta.pixel_delta(window.line_height());
@@ -2706,8 +2567,7 @@ impl GridPanel {
                     }))
                 })
                 .child(list)
-                // The drag-scroll's window handlers arm in a paint pass, and
-                // this canvas is the paint hook. The lines closure can't arm
+                // The drag-scroll's window handlers arm in a paint pass. The lines closure can't arm
                 // them, since it also runs during layout.
                 .child(
                     canvas(|_, _, _| (), {
@@ -2735,8 +2595,6 @@ impl GridPanel {
                     &self.type_ahead,
                     self.type_ahead_at,
                 ))
-                // Keyed off the hovered tile since the builder gets no position.
-                // A click outside the selection reselects that tile first.
                 .context_menu({
                     let weak = cx.entity().downgrade();
                     move |menu, window, cx| {
@@ -2782,7 +2640,7 @@ impl GridPanel {
                                 }
                             },
                         );
-                        // Only a single tile has one artist to pin.
+
                         let menu = match this
                             .read(cx)
                             .cell_artist(ix, cx)
@@ -2873,7 +2731,6 @@ mod tests {
 
     #[test]
     fn cell_at_finds_the_run_after_a_resort() {
-        // An added or plays sort leaves the starts out of order.
         let cells = [run(5, 4), run(0, 3), run(3, 2)];
         assert_eq!(cell_at(&cells, 6), Some(0));
         assert_eq!(cell_at(&cells, 1), Some(1));
@@ -2905,7 +2762,7 @@ mod tests {
             labels: true,
             ..Default::default()
         };
-        // Default has only label_artist on: 24. + 16. = 40.
+
         assert_eq!(config.caption_height(), 40.);
         assert_eq!(config.caption_height(), rox_panel_kit::wall::TILE_LABEL_H);
     }
@@ -2925,7 +2782,6 @@ mod tests {
             assert_eq!(config.caption_height(), expected);
         }
 
-        // All 7 fields enabled: 24 + 7 * 16 = 136
         assert_eq!(config.caption_height(), 136.);
     }
 

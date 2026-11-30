@@ -1,7 +1,3 @@
-//! OS integration surfaces: media keys, the control socket and its debug
-//! drive and frame timer, the broadcast sink, the tray, taskbar progress,
-//! window placement, and the desktop's reduced-motion preference.
-
 pub mod broadcast;
 pub mod drive;
 pub(crate) mod frames;

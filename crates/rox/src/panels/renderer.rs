@@ -1,21 +1,3 @@
-//! The Renderer panel (ADR 37, amended 2026-11-26): one renderer drawing the
-//! whole panel, docked, tabbed and popped out like any other. It's a second
-//! host for the canvas's render target, through the same [`Shown`] session,
-//! supervisor, frame paths and grants, so a renderer can't tell the two
-//! apart.
-//!
-//! The renderer is named the way a plugin's panel names its plugin, as
-//! `plugin:<id>` in the chrome's `owner`, so a saved layout lists it in
-//! `requires`. Following the panel, the session draws at the panel's device
-//! pixels times its render scale, and a renderer that resizes hears a new
-//! size once a resize has held still, without starting again. One that
-//! doesn't keeps the size it started at, fitted into the panel. A fixed
-//! resolution is drawn the same way. The renderer's own settings are stored
-//! here, with the panel. The pointer goes to the renderer except the right
-//! button, which opens the panel's menu. Nothing here approves or switches
-//! anything on: a renderer that isn't ready raises its enable card, and only
-//! the card's Switch On approves.
-
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -49,33 +31,27 @@ use crate::canvas::target_settings::{self, fit_choices, scale_choices};
 use crate::enable_card::EnableCard;
 use crate::panels::canvas::{RENDERERS_PAGE, button_name, scroll_lines, suggests_rest};
 
-/// The registry name.
 pub const PANEL_NAME: &str = "renderer";
 
-/// A fixed resolution's starting value.
 const DEFAULT_SIZE: [u32; 2] = [1280, 720];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Sizing {
-    /// A resolution of the panel's own.
     Fixed,
-    /// The panel's size in device pixels, times the render scale.
+
     #[default]
     Panel,
 }
 
-/// How the picture fits the panel when their shapes differ. Saved under the
-/// names the panel first had for the first two.
+/// Saved under the names the panel first had for the first two.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Scaling {
-    /// All of the picture, with the panel's background in the bands.
     Fit,
-    /// The whole panel covered, the picture's overflow cropped.
+
     #[default]
     Fill,
-    /// The whole panel covered, the picture squeezed to it.
     Stretch,
 }
 
@@ -100,24 +76,16 @@ impl Scaling {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RendererConfig {
-    /// Its `owner` names the renderer, `plugin:<id>`, and is empty with
-    /// none picked.
     #[serde(flatten)]
     pub chrome: PanelChrome,
     pub sizing: Sizing,
-    /// The fixed resolution, clamped to the renderers' limits where a
-    /// session starts.
     pub width: u32,
     pub height: u32,
     pub scaling: Scaling,
-    /// Following the panel, its pixels as a percent of the panel's.
     pub scale: u32,
-    /// Pauses the renderer while the music is paused or stopped.
     pub rests: bool,
-    /// The renderer's settings by key, as its manifest declares them.
     pub settings: serde_json::Value,
-    /// The settings of each renderer the panel showed before, by its id,
-    /// so picking it again finds them.
+
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub aside: BTreeMap<String, serde_json::Value>,
 }
@@ -138,19 +106,13 @@ impl Default for RendererConfig {
     }
 }
 
-/// The width and height fields, each with its subscription, and the
-/// settings window they belong to.
 type SizeInputs = (AnyWindowHandle, [(Entity<InputState>, Subscription); 2]);
 
-/// What the panel has raised over its window.
 enum Prompt {
-    /// The renderer isn't switched on: its card, then the signals offer.
     Enable {
         card: Box<EnableCard>,
         focus: FocusHandle,
     },
-    /// What the renderer follows that the pool lacks, as a canvas asks on
-    /// placing a target.
     Signals {
         name: String,
         words: Vec<String>,
@@ -165,8 +127,6 @@ impl Prompt {
         }
     }
 
-    /// A card past the calm tier, which defaults to Cancel: Enter backs out,
-    /// Cancel takes the accent, and Switch On takes a click.
     fn cautious(&self) -> bool {
         match self {
             Prompt::Enable { card, .. } => card.cautious(),
@@ -180,21 +140,14 @@ pub struct RendererPanel {
     config: RendererConfig,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
-    /// The window it last drew in, for a card asked for from its settings.
     window: Option<AnyWindowHandle>,
     shown: Option<Shown>,
     reading: Reading,
-    /// The panel's box from the last paint, in window coordinates.
     bounds: Rc<Cell<Bounds<Pixels>>>,
-    /// A button held down over the window: a drag, which a following size
-    /// waits out.
     pressed: Rc<Cell<bool>>,
     menu: Option<(Point<Pixels>, Entity<PopupMenu>, Subscription)>,
     prompt: Option<Prompt>,
-    /// The fixed resolution's typed fields and the settings window they
-    /// were made in: another settings window makes its own.
     size_inputs: Option<SizeInputs>,
-    /// The settings' number strips, by setting key, and their typing.
     scrubs: HashMap<String, ScrubState>,
     value_edit: ValueEdit,
     _player: Subscription,
@@ -202,9 +155,6 @@ pub struct RendererPanel {
 
 impl RendererPanel {
     pub fn new(state: AppState, config: RendererConfig, cx: &mut Context<Self>) -> Self {
-        // The cover follows the playing track between frames, and playback
-        // going on wakes a renderer resting for the music, which draws
-        // nothing new while it rests.
         let mut was_running = None;
         let player = cx.observe(&state.player, move |this: &mut Self, player, cx| {
             if let Some(ask) = playing_cover(&this.state, cx)
@@ -245,7 +195,6 @@ impl RendererPanel {
         target::renderer_id(&self.config.chrome.owner)
     }
 
-    /// The renderer's name as the lists show it, for the tab.
     fn renderer_name(&self) -> Option<String> {
         let id = self.renderer()?;
         let named = rox_services::renderers::all()
@@ -256,9 +205,6 @@ impl RendererPanel {
         Some(named.unwrap_or_else(|| id.to_string()))
     }
 
-    /// Picks the renderer `owner` names, whose rest setting starts from its
-    /// suggestion, as a new canvas target's does. Answers whether it needs
-    /// its card first.
     fn choose(&mut self, owner: String, cx: &mut Context<Self>) -> bool {
         let off = target::renderer_id(&owner).map(Readiness::of) == Some(Readiness::Off);
         if owner != self.config.chrome.owner {
@@ -279,24 +225,18 @@ impl RendererPanel {
         off
     }
 
-    /// A setting moved: the layout is saved soon, as a dock change is. The
-    /// panel's own events never reach the dock, so it goes through the tab
-    /// panel, and a pick lands even if rox is killed a moment later.
     fn save_config(&self, cx: &mut Context<Self>) {
         if let Some(tabs) = self.tab_panel.as_ref().and_then(WeakEntity::upgrade) {
             tabs.update(cx, |_, cx| cx.emit(PanelEvent::LayoutChanged));
         }
     }
 
-    /// One edit of the config from the settings page, saved and shown.
     fn edit(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut RendererConfig)) {
         f(&mut self.config);
         self.save_config(cx);
         cx.notify();
     }
 
-    /// A pick from the panel's own menus: one that isn't switched on raises
-    /// its card here, and one that is offers what it follows.
     fn pick(&mut self, owner: String, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
 
@@ -306,8 +246,6 @@ impl RendererPanel {
         }
     }
 
-    /// The card for this panel's renderer, over this window. One with no
-    /// card to show, as when it doesn't load, opens the Renderers page.
     fn ask_enable(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(card) = self.renderer().and_then(EnableCard::for_renderer) else {
             panel_settings::open_app_page(RENDERERS_PAGE, window, cx);
@@ -323,8 +261,6 @@ impl RendererPanel {
         cx.notify();
     }
 
-    /// [`ask_enable`](Self::ask_enable) from the settings page, in the window
-    /// the panel draws in, which comes forward with it.
     fn ask_enable_later(&mut self, cx: &mut Context<Self>) {
         let Some(handle) = self.window else {
             return;
@@ -342,7 +278,6 @@ impl RendererPanel {
         });
     }
 
-    /// Switch On: the card's approval, then what it follows.
     fn confirm_enable(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Prompt::Enable { card, .. }) = self.prompt.take() else {
             return;
@@ -353,8 +288,6 @@ impl RendererPanel {
         cx.notify();
     }
 
-    /// The wanted signals the pool lacks, for a renderer approved as it
-    /// stands. Nothing goes in without Add.
     fn offer_signals(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let missing = self.missing_signals();
         if missing.is_empty() {
@@ -407,8 +340,6 @@ impl RendererPanel {
         cx.notify();
     }
 
-    /// The renderer list as a menu: every installed one, marked when it
-    /// isn't ready, the current one ticked.
     fn renderer_menu(&self, window: &mut Window, cx: &mut Context<Self>) -> Entity<PopupMenu> {
         let choices = target::renderer_choices(&rox_services::renderers::all());
         let current = self.config.chrome.owner.clone();
@@ -448,9 +379,6 @@ impl RendererPanel {
         cx.notify();
     }
 
-    /// This frame's reading for the renderer, as a canvas reads it for its
-    /// targets: the pool, the signals while music plays and a moment after,
-    /// the colours and the cover.
     fn read(&mut self, cx: &mut Context<Self>) {
         if let Some(ask) = playing_cover(&self.state, cx)
             && self.reading.follow_cover(&ask)
@@ -462,9 +390,7 @@ impl RendererPanel {
         let art = palette::art_theming()
             .then(|| palette::seed(self.state.player.entity_id()))
             .flatten();
-        // Read where the body reads its background, so `stage` is the colour
-        // painted around the picture in this window, solid only while its
-        // surfaces are opaque.
+
         let settled = palette::settled();
         let stage = palette::surfaces_opaque().then_some(settled.bg_root);
         let colours = target::palette_line(&settled, art.as_ref(), stage);
@@ -477,7 +403,6 @@ impl RendererPanel {
             .read(&self.state.signals, running, time, colours);
     }
 
-    /// The picture, with the session started, or moved to a new key first.
     fn picture(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let owner = self.config.chrome.owner.clone();
         if target::renderer_id(&owner).is_none() {
@@ -548,8 +473,6 @@ impl RendererPanel {
         )
     }
 
-    /// Sends the renderer a pointer event at a panel-relative point, and a
-    /// leave once the pointer leaves the picture.
     fn point(&mut self, at: [f32; 2], pointer: impl FnOnce([f32; 2]) -> Pointer) {
         let size = self.bounds.get().size;
         let room = [f32::from(size.width), f32::from(size.height)];
@@ -585,7 +508,6 @@ impl RendererPanel {
         ]
     }
 
-    /// The quiet line in place of a picture, with the button that fixes it.
     fn empty_state(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let status = self.status();
         let installed = status.is_some() || !rox_services::renderers::all().is_empty();
@@ -673,8 +595,6 @@ impl RendererPanel {
         );
 
         let (body, buttons, width) = match prompt {
-            // Switch On takes the accent only on the calm tier; past it
-            // Cancel does, as every host of the card has it.
             Prompt::Enable { card, .. } => {
                 let switch_on = settings_ui::dialog_button(
                     rox_i18n::t!("settings-plugins-switch-on"),
@@ -724,8 +644,6 @@ impl RendererPanel {
         };
 
         let keys = cx.listener(|this: &mut Self, event: &gpui::KeyDownEvent, window, cx| {
-            // Past the calm tier Enter backs out too, while the dialog itself
-            // holds focus: a focused button keeps its own Enter.
             let enter = event.keystroke.key == "enter"
                 && this
                     .prompt
@@ -748,8 +666,6 @@ impl RendererPanel {
         ))
     }
 
-    /// The fixed resolution's two fields, made with the settings window in
-    /// hand. A preset drops them, so the next page shows its numbers.
     fn size_inputs(
         &mut self,
         window: &mut Window,
@@ -763,7 +679,7 @@ impl RendererPanel {
 
         let mut field = |axis: usize, value: u32| {
             let input = cx.new(|cx| InputState::new(window, cx).default_value(value.to_string()));
-            // Applied when the edit ends: each new size is a new session.
+
             let events = cx.subscribe(
                 &input,
                 move |this: &mut Self, input, event: &InputEvent, cx| {
@@ -795,8 +711,6 @@ impl RendererPanel {
     }
 }
 
-/// The cover a session should hold now. None between two tracks, where the
-/// old cover holds, as a canvas target's does.
 pub(crate) fn playing_cover(state: &AppState, cx: &App) -> Option<CoverAsk> {
     let player = state.player.read(cx);
     let now = player.now_playing();
@@ -841,7 +755,6 @@ impl PanelSettings for RendererPanel {
     ) -> PageBody {
         let [width_input, height_input] = self.size_inputs(window, cx);
 
-        // A saved renderer this machine doesn't have stays picked, by its id.
         let mut rows: Vec<(String, SharedString)> =
             target::renderer_choices(&rox_services::renderers::all())
                 .into_iter()
@@ -856,8 +769,6 @@ impl PanelSettings for RendererPanel {
             rows.insert(0, (owner.clone(), shown));
         }
 
-        // One that isn't switched on raises its card in the panel's own
-        // window, where it draws, and that window comes forward.
         let renderer = picker(
             "renderer-panel-renderer",
             owner,
@@ -997,8 +908,6 @@ impl PanelSettings for RendererPanel {
 }
 
 impl RendererPanel {
-    /// A row for each setting the picked renderer declares, the values
-    /// stored with this panel.
     fn setting_rows(&mut self, cx: &mut Context<Self>) -> Vec<target_settings::SettingRow> {
         let Some(id) = self.renderer() else {
             return Vec::new();
@@ -1104,9 +1013,6 @@ impl Panel for RendererPanel {
         self.menu = None;
         self.leave();
 
-        // A Pop Out takes the session along, as a canvas's targets go: one on
-        // shared memory carries on, and one lent a GPU texture starts again
-        // with one made over there. Closed, it stops.
         match rox_dock::panel_moving() {
             true => {
                 if let Some(shown) = &self.shown {
@@ -1166,8 +1072,7 @@ impl Render for RendererPanel {
         let menu = self.menu_layer(window);
         let prompt = self.prompt_layer(window, cx);
 
-        // Bounds land a frame late, so a resize renders once more when they
-        // move. gpui drops a notify made while the window draws.
+        // Bounds land a frame late, and gpui drops a notify made while the window draws.
         let me = cx.entity_id();
         let captured = self.bounds.clone();
         let pressed = self.pressed.clone();
@@ -1187,7 +1092,6 @@ impl Render for RendererPanel {
                 }
             },
             move |_, _, window, _| {
-                // A button held anywhere over the window is a drag going on.
                 let down = pressed.clone();
                 window.on_mouse_event(move |_: &MouseDownEvent, phase, _, _| {
                     if phase.bubble() {
@@ -1227,8 +1131,6 @@ impl Render for RendererPanel {
                 this.point(at, |spot| Pointer::Scroll(spot, lines));
             }));
 
-        // The right button is the panel's: its menu opens through the tab
-        // group, and the renderer never sees that press.
         let buttons = [
             MouseButton::Left,
             MouseButton::Middle,
@@ -1344,7 +1246,6 @@ mod tests {
         assert_eq!(back.chrome.owner, "plugin:bars");
         assert!(back.rests);
 
-        // A layout holding one lists the renderer, and names it a renderer.
         let dump = serde_json::json!({
             "panel_name": PANEL_NAME,
             "children": [],

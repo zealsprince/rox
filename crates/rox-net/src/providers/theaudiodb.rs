@@ -1,31 +1,18 @@
-//! TheAudioDB (theaudiodb.com): the wide artist art the biography panel
-//! needs (banner, fanarts) plus country and years active, from one keyless
-//! search by name.
-
 use serde::{Deserialize, Serialize};
 
 use super::{agent, net_reason, normalize, string};
 
-/// The public test key: low rate limit, enough for one-artist lookups. The
-/// old key "2" was retired and now 404s.
 const API_KEY: &str = "123";
 
-/// Serialized into the artist store's cache; missing fields default so old
-/// entries still load.
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ArtistProfile {
-    /// Falls back to the wide thumb.
     pub banner: Option<String>,
-    /// The first real fanart, or the wide thumb.
     pub fanart: Option<String>,
     pub fanarts: Vec<String>,
-    /// ISO 3166 alpha-2, uppercase, empty when unknown.
     pub country: String,
-    /// The year the act formed or the person was born.
     pub formed: Option<u16>,
     pub ended: Option<u16>,
-    /// For an act that ended without a year on file.
     pub disbanded: bool,
 }
 
@@ -35,8 +22,6 @@ impl ArtistProfile {
     }
 }
 
-/// The result has to match the name once folded: a near-miss is the wrong
-/// band's banner.
 pub fn artist_profile(name: &str) -> Result<Option<ArtistProfile>, String> {
     if name.trim().is_empty() {
         return Ok(None);

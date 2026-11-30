@@ -1,15 +1,5 @@
-//! Undo for the queue: the steps the player records for every edit of the
-//! play order, and the plan that turns a step into engine commands.
-//!
-//! The engine owns the order (ADR 16/17), so a step never copies it or
-//! writes it back. It asks the engine for the same Insert, Remove and Move
-//! any edit sends, which touch `order` and only append to the pool. The plan
-//! runs against [`Order`], the snapshot as the player reads it, kept by the
-//! engine's own rules so each command sees what the ones before it left.
-//!
-//! The playing entry is never removed: the engine refuses to, and a step that
-//! would take it out keeps it where it is, so the playing track and its
-//! position stay as they are.
+//! The playing entry is never removed: the engine refuses to, so a step that
+//! would take it out keeps it where it is.
 
 use std::collections::{HashMap, HashSet};
 
@@ -17,10 +7,6 @@ use rox_library::cue::TrackKey;
 
 use crate::undo;
 
-/// An entry as a step names it. Entry ids are numbered per session and a
-/// re-added entry gets a new one, so a ref carries its session and a step
-/// only acts on refs the live order still holds. A re-add hands the step
-/// stack a remap from the old ref to the new.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct EntryRef {
     session: u64,
@@ -33,7 +19,6 @@ impl EntryRef {
     }
 }
 
-/// What an entry plays and how it was queued: enough to queue it again.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Item {
     pub key: TrackKey,
@@ -41,10 +26,8 @@ pub struct Item {
     pub group: Option<u64>,
 }
 
-/// An entry a restore puts back, after the entry that stood before it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Placed {
-    /// None for the front of the order.
     after: Option<EntryRef>,
     was: EntryRef,
     item: Item,
@@ -52,17 +35,12 @@ pub struct Placed {
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Op {
-    /// Take these entries out. The playing one stays.
     Remove(Vec<EntryRef>),
-    /// Put entries back where they stood, in order.
     Restore(Vec<Placed>),
-    /// Move an entry to just after another, or to the front when None.
     Move {
         entry: EntryRef,
         after: Option<EntryRef>,
     },
-    /// Make the order `before`, the playing entry, then `after`: a replaced
-    /// queue coming back around the track that plays now.
     Rebuild {
         before: Vec<(EntryRef, Item)>,
         after: Vec<(EntryRef, Item)>,
@@ -102,7 +80,6 @@ impl Op {
     }
 }
 
-/// One undo step: ops applied in order.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct QueueStep {
     ops: Vec<Op>,
@@ -135,25 +112,19 @@ impl undo::Step for QueueStep {
     }
 }
 
-/// A command for the engine, in its own terms.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Edit {
-    /// After `after`, or at the end when None or gone. One explicit flag for
-    /// the batch, the first item's.
     Insert {
         after: Option<u64>,
         items: Vec<Item>,
     },
     Remove(Vec<u64>),
-    /// To just after `after`, or the front when None.
     Move {
         id: u64,
         after: Option<u64>,
     },
 }
 
-/// What applying a step did: the commands to send, the step that takes it
-/// back, and every ref it re-added under a new id.
 #[derive(Debug, Default)]
 pub struct Applied {
     pub edits: Vec<Edit>,
@@ -161,17 +132,14 @@ pub struct Applied {
     pub remap: HashMap<EntryRef, EntryRef>,
 }
 
-/// The play order a step plans against, entry ids in engine order.
 #[derive(Clone, Debug)]
 pub struct Order {
     session: u64,
     entries: Vec<(u64, Item)>,
     playing: Option<u64>,
-    /// The id the engine gives the next inserted entry.
     next_id: u64,
 }
 
-/// Where a run of restored entries goes.
 enum Spot {
     Front,
     After(u64),
@@ -205,14 +173,10 @@ impl Order {
         EntryRef::new(self.session, id)
     }
 
-    /// The step that brings this order back around whatever plays later,
-    /// taken before a replace. The entry playing now stays in it, as the
-    /// history Prev reaches.
     pub fn rebuild_back(&self) -> Option<Op> {
         self.around_playing(true)
     }
 
-    /// The order split around the playing entry, with or without it.
     fn around_playing(&self, with_playing: bool) -> Option<Op> {
         let at = self.position(self.playing?)?;
         let held = |slice: &[(u64, Item)]| {
@@ -256,7 +220,6 @@ impl Order {
             undos.extend(undo);
         }
 
-        // Taken back newest first.
         undos.reverse();
         applied.undo = QueueStep::new(undos);
         applied
@@ -321,8 +284,6 @@ impl Order {
         while at < placed.len() {
             let first = &placed[at];
 
-            // An anchor gone since is replaced by the last entry put back,
-            // then the playing one, so the rest of the step still lands.
             let spot = match first.after {
                 None => Spot::Front,
                 Some(anchor) => match landed.get(&anchor).copied().or(self.live(anchor)) {
@@ -334,8 +295,6 @@ impl Order {
                 },
             };
 
-            // A run chains each entry after the one before it, all of one
-            // flag, so it goes in as one insert.
             let mut end = at + 1;
             while end < placed.len()
                 && placed[end].after == Some(placed[end - 1].was)
@@ -433,8 +392,6 @@ impl Order {
         (Some(undo), remap)
     }
 
-    /// The front takes two commands: the engine only inserts after an entry
-    /// or at the end, and only a move reaches the front.
     fn insert_at(&mut self, spot: Spot, items: Vec<Item>, edits: &mut Vec<Edit>) -> Vec<u64> {
         if items.is_empty() {
             return Vec::new();
@@ -520,8 +477,6 @@ impl Order {
         self.entries.iter().position(|(entry, _)| *entry == id)
     }
 
-    /// The id a ref names in this order, None for another session's or one
-    /// that's gone.
     fn live(&self, entry: EntryRef) -> Option<u64> {
         (entry.session == self.session && self.position(entry.id).is_some()).then_some(entry.id)
     }
@@ -554,7 +509,6 @@ mod tests {
         }
     }
 
-    /// An order of `names` numbered from zero, playing the one named.
     fn order(session: u64, names: &[&str], playing: &str) -> Order {
         let entries: Vec<(u64, Item)> = names
             .iter()
@@ -587,7 +541,6 @@ mod tests {
         order.entry(*id)
     }
 
-    /// An edit as the player records it: applied, and its undo kept.
     fn edit(order: &mut Order, op: Op) -> QueueStep {
         order.apply(QueueStep::new(vec![op])).undo
     }
@@ -605,7 +558,7 @@ mod tests {
 
         let back = queue.apply(undo);
         assert_eq!(names(&queue), start);
-        // Each came back under a new id, and the remap says which.
+
         assert_eq!(back.remap.len(), 2);
         assert!(!back.remap.contains_key(&id_of(&queue, "b")));
 
@@ -626,7 +579,7 @@ mod tests {
         let items: Vec<&Item> = queue.entries.iter().map(|(_, item)| item).collect();
         let want: Vec<&Item> = start.iter().map(|(_, item)| item).collect();
         assert_eq!(items, want);
-        // The front takes an insert and a move.
+
         assert!(matches!(
             back.edits.as_slice(),
             [
@@ -641,7 +594,6 @@ mod tests {
         let mut queue = order(1, &["p", "a", "b"], "p");
         let start = names(&queue);
 
-        // Play Next: the player inserts, then records the removal of what it added.
         let mut edits = Vec::new();
         let p = queue.playing().expect("playing");
         let ids = queue.insert(Some(p), vec![item("x"), item("y")], &mut edits);
@@ -712,7 +664,6 @@ mod tests {
 
     #[test]
     fn a_replace_comes_back_around_the_track_that_plays_now() {
-        // A queue, then an album played over it in a fresh session.
         let old = order(1, &["h", "x", "u1", "u2"], "x");
         let undo = QueueStep::new(vec![old.rebuild_back().expect("playing")]);
 
@@ -723,7 +674,7 @@ mod tests {
         assert_eq!(names(&album), ["h", "x", "a1", "u1", "u2"]);
         assert_eq!(album.playing(), playing);
         assert_eq!(album.position(playing.expect("playing")), Some(2));
-        // Every entry of the old session maps onto its new id.
+
         assert_eq!(back.remap.len(), 4);
 
         album.apply(back.undo);
@@ -768,11 +719,9 @@ mod tests {
         let a = id_of(&queue, "a");
         let removed = edit(&mut queue, Op::Remove(vec![a]));
 
-        // Undo the removal: `a` is back under a new id.
         let back = queue.apply(removed);
         assert_ne!(id_of(&queue, "a"), a);
 
-        // Without the remap the move would name an entry that's gone.
         let mut unmapped = queue.clone();
         assert!(unmapped.apply(moved.clone()).edits.is_empty());
 
@@ -788,11 +737,9 @@ mod tests {
         let a = id_of(&queue, "a");
         let b = id_of(&queue, "b");
 
-        // Undoing a Play Now that added `a`, `p` and `b`: `p` plays on.
         let undo = edit(&mut queue, Op::Remove(vec![a, p, b]));
         assert_eq!(names(&queue), ["p"]);
 
-        // The redo puts back only what went.
         let back = queue.apply(undo);
         assert_eq!(names(&queue), ["a", "p", "b"]);
         assert_eq!(
@@ -810,7 +757,6 @@ mod tests {
         let b = id_of(&queue, "b");
         let undo = edit(&mut queue, Op::Remove(vec![b]));
 
-        // Something outside the stack took `a`, the anchor, away.
         let a = id_of(&queue, "a");
         let mut edits = Vec::new();
         queue.remove(vec![a.id], &mut edits);

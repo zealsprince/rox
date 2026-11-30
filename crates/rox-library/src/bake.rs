@@ -1,14 +1,3 @@
-//! Put what rox already holds about a track into its file: lyrics from the
-//! store or a sidecar, measured ReplayGain and tempo, acoustic vectors. The catch-up
-//! for a library described before its settings were turned to Tags. Nothing
-//! is computed here.
-//!
-//! [`candidates`] is cheap (database and stats); [`examine`] reads a tag per
-//! candidate and is separate so the caller can run it across a pool.
-//!
-//! Refused: formats [`crate::embed_tag::writable`] rejects, and cue subsongs,
-//! since writing one track's lyrics into a shared image captions the disc.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -19,7 +8,6 @@ use crate::lyrics;
 use crate::replaygain::ReplayGain;
 use crate::writer::{self, Change, Field};
 
-/// Also how the dialog groups its checkboxes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Lyrics,
@@ -48,22 +36,16 @@ impl Source {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Skip {
-    /// A cue track: no file means this track alone.
     Subsong,
     Format,
-    /// The tag already has this value.
     Present,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
-    /// The sheet as its home holds it, timestamps and all.
     Lyrics(String),
-    /// Missing numbers stay missing: see [`writer::replay_gain_additions`].
     Gain(ReplayGain),
-    /// One model's vector, under that model's own key.
     Acoustic { model: String, vec: Vec<f32> },
-    /// A measured BPM, written as whole beats.
     Tempo(f32),
 }
 
@@ -82,8 +64,6 @@ impl Value {
 pub struct Candidate {
     pub path: PathBuf,
     pub value: Value,
-    /// None while writable. [`candidates`] fills the two cheap refusals,
-    /// [`examine`] the third.
     pub skip: Option<Skip>,
 }
 
@@ -133,7 +113,6 @@ pub fn counts(candidates: &[Candidate], source: Source) -> Counts {
         })
 }
 
-/// Everything the picked sources have for one file, in one commit.
 #[derive(Clone, Debug)]
 pub struct Item {
     pub path: PathBuf,
@@ -166,8 +145,6 @@ pub fn apply(item: &Item) -> Result<(), String> {
     writer::commit(&item.path, &item.changes)
 }
 
-/// Every candidate still owes an [`examine`] before its count means
-/// anything.
 pub fn candidates(
     conn: &Connection,
     model: &str,
@@ -176,7 +153,7 @@ pub fn candidates(
     let mut out = Vec::new();
     for (path, sub) in crate::store::local_paths(conn)? {
         let file = PathBuf::from(&path);
-        // Stat first: skips a tag read on every file without a stored sheet.
+
         if !has_stored_sheet(&file, lyrics_dir) {
             continue;
         }
@@ -222,25 +199,20 @@ pub fn candidates(
     Ok(out)
 }
 
-/// One file open per candidate, so it's separate from [`candidates`] and
-/// safe to parallelize.
 pub fn examine(candidate: &mut Candidate) {
     if candidate.skip.is_some() {
         return;
     }
     let present = match &candidate.value {
-        // Trimmed: a trailing newline isn't a different sheet.
         Value::Lyrics(text) => {
             lyrics::tag_lyrics(&candidate.path).is_some_and(|tag| tag.trim() == text.trim())
         }
-        // A measured row means the file had no gain, so there's nothing to compare.
+
         Value::Gain(_) => false,
-        // The value names model and width, so any hit is this model's.
         Value::Acoustic { model, vec } => {
             embed_tag::read(&candidate.path, model, vec.len()).is_some()
         }
-        // Read rather than trusted: a tag that arrived since the last scan is the
-        // file's own number, and the estimate must not overwrite it.
+
         Value::Tempo(_) => {
             crate::scanner::read_one(&candidate.path).is_some_and(|row| row.bpm.is_some())
         }
@@ -257,8 +229,6 @@ fn refusal(path: &Path, sub: u16) -> Option<Skip> {
     (!embed_tag::writable(path)).then_some(Skip::Format)
 }
 
-/// Stats only: keeps a survey off the tags of a library with no fetched
-/// lyrics.
 fn has_stored_sheet(path: &Path, lyrics_dir: Option<&Path>) -> bool {
     lyrics::sidecar_candidates(path)
         .iter()
@@ -464,7 +434,7 @@ mod tests {
             ],
         )
         .unwrap();
-        // A tag the database hasn't seen yet: the file's number wins.
+
         writer::commit(
             &tagged,
             &[Change {

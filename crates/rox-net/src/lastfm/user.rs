@@ -1,12 +1,5 @@
-//! Unsigned public reads against a named account: the scrobble history
-//! behind the play-count import, and the registration date that floors its
-//! invented timestamps. [`get`] is the one retrying read both Last.fm imports
-//! go through. Errors go through [`crate::providers::net_reason`] so the api
-//! key in the URL never reaches a log.
-//!
-//! `user.getRecentTracks` is the only Last.fm method that dates a play.
-//! The now-playing row, and the odd entry Last.fm has no time for, come
-//! back with `played_at: None` for the caller to handle.
+//! Errors go through [`crate::providers::net_reason`] so the api key in the
+//! URL never reaches a log.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -18,27 +11,19 @@ use crate::providers::{agent, net_reason};
 pub struct Scrobble {
     pub artist: String,
     pub title: String,
-    /// Whatever the submitting client sent, empty when it sent none. Display
-    /// only: the import matches on artist and title.
     pub album: String,
-    /// Unix seconds. None for the now-playing row.
     pub played_at: Option<i64>,
 }
 
 #[derive(Debug, Default)]
 pub struct RecentPage {
     pub scrobbles: Vec<Scrobble>,
-    /// At least 1.
     pub pages: usize,
     pub total: usize,
 }
 
-/// The API's own page-size ceiling.
 pub const MAX_LIMIT: usize = 200;
 
-/// One page of scrobble history, newest first. `from` bounds the range at
-/// the bottom so a re-import only pulls what's new; the page count comes back
-/// scoped to that bound.
 pub fn recent_tracks(
     key: &str,
     user: &str,
@@ -60,8 +45,6 @@ pub fn recent_tracks(
     parse_recent(&get(&query)?)
 }
 
-/// When the account was registered, unix seconds: the floor for invented
-/// history.
 pub fn registered_at(key: &str, user: &str) -> Result<Option<i64>, String> {
     let mut query: BTreeMap<&str, String> = BTreeMap::new();
     query.insert("method", "user.getinfo".into());
@@ -72,23 +55,14 @@ pub fn registered_at(key: &str, user: &str) -> Result<Option<i64>, String> {
     parse_info(&get(&query)?)
 }
 
-/// Error codes Last.fm means as "try again": operation failed (8), service
-/// offline (11), temporarily unavailable (16) and rate limited (29).
 const TRANSIENT: [usize; 4] = [8, 11, 16, 29];
 
-/// Between attempts at one request. A history import walks hundreds of pages
-/// and a failed page ends the run before its bound is saved, so a code 8 a
-/// retry would clear costs the whole import.
 const RETRY_WAITS: [Duration; 3] = [
     Duration::from_secs(1),
     Duration::from_secs(4),
     Duration::from_secs(15),
 ];
 
-/// One unsigned read of the API, retried while Last.fm answers a transient
-/// error. A status failure still carries a JSON error body, so it reads like
-/// a success and the caller's parse reports it. Blocking, and up to 20 s
-/// longer than the request when Last.fm keeps failing.
 pub fn get(query: &BTreeMap<&str, String>) -> Result<String, String> {
     let mut waits = RETRY_WAITS.iter();
 
@@ -133,7 +107,7 @@ fn parse_recent(text: &str) -> Result<RecentPage, String> {
     let attr = recent.get("@attr");
     let number =
         |field: &str| -> usize { attr.and_then(|a| a.get(field)).map(number_of).unwrap_or(0) };
-    // A single scrobble arrives as a bare object instead of an array.
+
     let rows: Vec<&serde_json::Value> = match recent.get("track") {
         Some(serde_json::Value::Array(rows)) => rows.iter().collect(),
         Some(one @ serde_json::Value::Object(_)) => vec![one],
@@ -149,10 +123,9 @@ fn parse_recent(text: &str) -> Result<RecentPage, String> {
     })
 }
 
-/// An entry missing either name can't be matched, so it's dropped.
 fn scrobble(row: &serde_json::Value) -> Option<Scrobble> {
     let title = string(row.get("name"))?;
-    // Plain calls put the name under "#text", `extended=1` under "name".
+
     let artist = row
         .get("artist")
         .and_then(|artist| match artist {
@@ -160,7 +133,7 @@ fn scrobble(row: &serde_json::Value) -> Option<Scrobble> {
             _ => string(artist.get("#text")).or_else(|| string(artist.get("name"))),
         })
         .filter(|artist| !artist.is_empty())?;
-    // The album takes the artist's two shapes.
+
     let album = row
         .get("album")
         .and_then(|album| match album {
@@ -184,8 +157,6 @@ fn scrobble(row: &serde_json::Value) -> Option<Scrobble> {
     })
 }
 
-/// The unix second lives on the attribute; the element's text is a human
-/// date in some API versions.
 fn parse_info(text: &str) -> Result<Option<i64>, String> {
     let body: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     if let Some(message) = api_error(&body) {

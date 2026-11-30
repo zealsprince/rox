@@ -1,14 +1,3 @@
-//! A current OpenGL context with no window under it, which is all
-//! libprojectM needs: it draws into an FBO we read back.
-//!
-//! Linux tries the X11 display (a null display pointer) and an EGL device
-//! display on a render node for machines with no X server. CGL does
-//! surfaceless natively. WGL needs a device context, so the worker makes a
-//! hidden 1x1 window. Where a driver refuses surfaceless, a 1x1 pbuffer is made
-//! current and ignored.
-//!
-//! Errors name the platform and step; they end up as the panel's body text.
-
 use std::ffi::{CStr, c_void};
 use std::num::NonZeroU32;
 use std::sync::OnceLock;
@@ -23,36 +12,24 @@ use glutin::prelude::*;
 use glutin::surface::{PbufferSurface, Surface, SurfaceAttributesBuilder};
 use raw_window_handle::RawWindowHandle;
 
-/// libprojectM's floor is 3.3 core; macOS's CGL core profile only advertises
-/// 4.1.
+/// libprojectM's floor is 3.3 core; macOS's CGL core profile only advertises 4.1.
 #[cfg(target_os = "macos")]
 const GL_VERSION: Version = Version { major: 4, minor: 1 };
 #[cfg(not(target_os = "macos"))]
 const GL_VERSION: Version = Version { major: 3, minor: 3 };
 
-/// Not `Send`: created, used and dropped on the worker thread.
 pub struct HeadlessGl {
     context: PossiblyCurrentContext,
-    /// Only when surfaceless was refused; the context is current on it.
     _surface: Option<Surface<PbufferSurface>>,
     display: Display,
     #[cfg(windows)]
     _window: windows_helper::HiddenWindow,
 }
 
-/// The display projectM resolves symbols through, for the life of the
-/// process.
-///
-/// libprojectM's `GLResolver` is a process singleton that latches the first
-/// callback and user pointer it's handed (`Renderer/Platform/GLResolver.cpp`,
-/// `if (m_loaded) return true;`). Handing it a pointer to one engine's
-/// `HeadlessGl` segfaults in `projectm_create_with_opengl_load_proc` once that
-/// engine is dropped and another opens. A display clone is safe forever:
-/// glutin refcounts it, EGL's display is itself a process singleton, and
-/// symbol resolution reads no per-context state.
+/// libprojectM's `GLResolver` latches the first callback and user pointer it's handed, so a pointer
+/// into one engine segfaults once it drops. A display clone is safe forever: glutin refcounts it.
 static RESOLVER: OnceLock<Display> = OnceLock::new();
 
-/// Null before any context exists, which can't happen from inside projectM.
 pub fn resolve(name: &CStr) -> *const c_void {
     match RESOLVER.get() {
         Some(display) => display.get_proc_address(name),
@@ -61,7 +38,6 @@ pub fn resolve(name: &CStr) -> *const c_void {
 }
 
 impl HeadlessGl {
-    /// For our own GL table; projectM goes through [`resolve`] instead.
     pub fn get_proc_address(&self, name: &CStr) -> *const c_void {
         self.display.get_proc_address(name)
     }
@@ -81,7 +57,7 @@ pub fn create() -> Result<HeadlessGl, String> {
     let window_handle: Option<RawWindowHandle> = None;
 
     let display = create_display(window_handle)?;
-    // First engine wins; see RESOLVER.
+
     let _ = RESOLVER.set(display.clone());
     let config = find_config(&display)?;
 
@@ -121,11 +97,8 @@ pub fn create() -> Result<HeadlessGl, String> {
     }
 }
 
-/// 3.3 core first, then the driver's default compatibility context. Haswell
-/// era Intel Windows drivers refuse the versioned request with
-/// `0xC007000D` from `wglCreateContextAttribsARB` but hand out a usable
-/// default; projectM probes the version itself and logs a refusal. Not on
-/// macOS, where the compatibility profile is stuck at 2.1.
+/// Haswell-era Intel Windows drivers refuse the versioned request with `0xC007000D` but hand out
+/// a usable default. Not on macOS, where the compatibility profile is stuck at 2.1.
 fn create_context(
     display: &Display,
     config: &Config,
@@ -183,8 +156,7 @@ fn create_display(window_handle: Option<RawWindowHandle>) -> Result<Display, Str
             .map_err(|e| step_error("opening the graphics display", &e))
     }
 
-    // WGL takes the window's device context from this handle, not the one on
-    // the context attributes.
+    // WGL takes the window's device context from this handle, not the one on the context attributes.
     #[cfg(windows)]
     {
         let handle = raw_window_handle::RawDisplayHandle::Windows(
@@ -203,17 +175,11 @@ fn create_display(window_handle: Option<RawWindowHandle>) -> Result<Display, Str
 #[cfg(not(any(target_os = "macos", windows)))]
 #[derive(Clone, Copy)]
 enum EglPlatform {
-    /// Maps to `EGL_DEFAULT_DISPLAY`, which Mesa resolves through X11, so it
-    /// fails with `EGL_NOT_INITIALIZED` without a reachable X server.
+    /// Maps to `EGL_DEFAULT_DISPLAY`, which Mesa resolves through X11, so it fails without a reachable X server.
     X11,
-    /// `EGL_PLATFORM_DEVICE_EXT` on a render node: works in Flatpak, over SSH,
-    /// and on headless CI.
     Device,
 }
 
-/// X11 first when `DISPLAY` names a server, the path desktops already take;
-/// device first otherwise, with X11 behind it for drivers without device
-/// extensions.
 #[cfg(not(any(target_os = "macos", windows)))]
 fn create_egl_display() -> Result<Display, String> {
     let has_x11 = std::env::var_os("DISPLAY").is_some_and(|display| !display.is_empty());
@@ -234,7 +200,6 @@ fn create_egl_display() -> Result<Display, String> {
         }
     }
 
-    // The failure the machine was expected to succeed at leads.
     Err(failures.join(", and "))
 }
 
@@ -252,9 +217,7 @@ fn open_egl_display(platform: EglPlatform) -> Result<Display, String> {
     }
 }
 
-/// Hardware devices sort ahead of llvmpipe (`EGL_MESA_device_software`).
-/// glutin 0.32 can't reach `EGL_PLATFORM_SURFACELESS_MESA`, which behaves the
-/// same for our purposes.
+/// Hardware devices sort ahead of llvmpipe. glutin 0.32 can't reach `EGL_PLATFORM_SURFACELESS_MESA`.
 #[cfg(not(any(target_os = "macos", windows)))]
 fn open_device_display() -> Result<Display, String> {
     use glutin::api::egl::device::Device;
@@ -276,8 +239,6 @@ fn open_device_display() -> Result<Display, String> {
     Err(failure)
 }
 
-/// Once per process: which platform answered is the first thing a black
-/// panel bug report needs.
 #[cfg(not(any(target_os = "macos", windows)))]
 fn announce(platform: EglPlatform) {
     static ANNOUNCED: std::sync::Once = std::sync::Once::new();
@@ -292,8 +253,6 @@ fn announce(platform: EglPlatform) {
 }
 
 fn find_config(display: &Display) -> Result<Config, String> {
-    // Pbuffer-capable first, to keep the fallback open; surfaceless-only
-    // otherwise.
     for surface_types in [ConfigSurfaceTypes::PBUFFER, ConfigSurfaceTypes::empty()] {
         let template = ConfigTemplateBuilder::new()
             .with_alpha_size(8)
@@ -302,11 +261,10 @@ fn find_config(display: &Display) -> Result<Config, String> {
             .with_surface_type(surface_types)
             .build();
         let found = unsafe { display.find_configs(template) };
-        if let Ok(configs) = found {
-            // Hardware first; llvmpipe is a fine last resort.
-            if let Some(config) = configs.max_by_key(|c| c.hardware_accelerated() as u8) {
-                return Ok(config);
-            }
+        if let Ok(configs) = found
+            && let Some(config) = configs.max_by_key(|c| c.hardware_accelerated() as u8)
+        {
+            return Ok(config);
         }
     }
     Err(format!(
@@ -315,8 +273,7 @@ fn find_config(display: &Display) -> Result<Config, String> {
     ))
 }
 
-/// glutin exposes `make_current_surfaceless` per backend but not on the
-/// wrapping enum.
+/// glutin exposes `make_current_surfaceless` per backend but not on the wrapping enum.
 fn make_current_surfaceless(context: NotCurrentContext) -> Result<PossiblyCurrentContext, String> {
     match context {
         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
@@ -352,8 +309,6 @@ fn step_error(step: &str, error: &impl std::fmt::Display) -> String {
     format!("{PLATFORM} failed at {step}: {error}")
 }
 
-/// WGL needs an HDC, which needs a window: the smallest one Windows gives,
-/// never shown.
 #[cfg(windows)]
 mod windows_helper {
     use std::num::NonZeroIsize;
@@ -399,7 +354,6 @@ mod windows_helper {
                     ));
                 }
 
-                // CS_OWNDC keeps the DC WGL takes valid for the window's life.
                 let class = WNDCLASSW {
                     style: CS_OWNDC,
                     lpfnWndProc: Some(DefWindowProcW),
@@ -412,8 +366,7 @@ mod windows_helper {
                     lpszMenuName: std::ptr::null(),
                     lpszClassName: CLASS_NAME.as_ptr(),
                 };
-                // A second engine gets ERROR_CLASS_ALREADY_EXISTS, which is
-                // fine, so the result isn't checked.
+
                 RegisterClassW(&class);
 
                 let hwnd = CreateWindowExW(

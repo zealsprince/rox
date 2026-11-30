@@ -1,10 +1,3 @@
-//! The album metadata table: sort names for album titles, sharing
-//! [`crate::artist_meta`]'s ranking. MusicBrainz has no release sort name, so
-//! rows here are nearly all `romanized`.
-//!
-//! Keyed by title alone, not (album artist, album): same-titled albums
-//! already share a projection symbol, so a finer key could never be found.
-
 use std::collections::{HashMap, HashSet};
 
 use rusqlite::Connection;
@@ -20,8 +13,6 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-/// Record an album's sort name, landing only over a source that ranks no
-/// higher. An empty name or sort name writes nothing.
 pub fn set(conn: &Connection, name: &str, sort_name: &str, source: &str) -> rusqlite::Result<()> {
     let name = name.trim();
     let sort_name = sort_name.trim();
@@ -52,7 +43,6 @@ pub fn clear(conn: &Connection, name: &str) -> rusqlite::Result<usize> {
     conn.execute("DELETE FROM album_meta WHERE name = ?1", [name.trim()])
 }
 
-/// See [`crate::artist_meta::stale_romanized`].
 pub fn stale_romanized(conn: &Connection, current: &str) -> rusqlite::Result<HashSet<String>> {
     let mut stmt = conn.prepare_cached(
         "SELECT name FROM album_meta

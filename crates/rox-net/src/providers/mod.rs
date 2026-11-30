@@ -1,10 +1,3 @@
-//! Online enrichment providers per ADR 14: per-domain traits implemented
-//! by per-service modules, blocking calls, plain data out. A provider never
-//! touches a file; what it fetches goes through the existing write paths.
-//! Lookups return ranked candidates for the user to confirm. The lyrics and
-//! metadata aggregates also take outside providers from the caller; the
-//! online flags cover the built-ins only.
-
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,7 +19,6 @@ pub(crate) const USER_AGENT: &str = concat!(
     " (https://github.com/zealsprince/rox)"
 );
 
-/// Short timeouts, so a dead network never parks a background task for long.
 pub fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
@@ -37,9 +29,8 @@ pub fn agent() -> &'static ureq::Agent {
     })
 }
 
-/// The only sanctioned way to stringify a provider's ureq error; never call
-/// `.to_string()` on one. ureq's Display prints the full URL, and Last.fm's
-/// carries the api key.
+/// The only sanctioned way to stringify a provider's ureq error. ureq's
+/// Display prints the full URL, and Last.fm's carries the api key.
 pub fn net_reason(e: &ureq::Error) -> String {
     match e {
         ureq::Error::Status(code, _) => format!("service returned {code}"),
@@ -52,8 +43,6 @@ pub fn net_reason(e: &ureq::Error) -> String {
     }
 }
 
-/// Static so render and menu paths can check it without a settings load.
-/// Seeded at startup, flipped by the Providers page. Same for the flags below.
 static LYRICS_ONLINE: AtomicBool = AtomicBool::new(true);
 
 pub fn lyrics_online() -> bool {
@@ -84,9 +73,6 @@ pub fn set_acoustid_online(on: bool) {
     ACOUSTID_ONLINE.store(on, Ordering::Relaxed);
 }
 
-/// AcoustID refuses anonymous callers, so the identify is offered only when
-/// some key exists. Reads settings when the build has none, so call it on a
-/// click, not in a paint.
 pub fn acoustid_available() -> bool {
     acoustid_online() && (!acoustid::CLIENT_KEY.is_empty() || !acoustid::client_key().is_empty())
 }
@@ -123,7 +109,6 @@ pub fn art_online() -> bool {
     itunes_online() || deezer_online() || lastfm_art_online()
 }
 
-/// The biography panel's domain: Last.fm text and stats plus the deezer portrait.
 static ARTIST_ONLINE: AtomicBool = AtomicBool::new(true);
 
 pub fn artist_online() -> bool {
@@ -134,10 +119,6 @@ pub fn set_artist_online(on: bool) {
     ARTIST_ONLINE.store(on, Ordering::Relaxed);
 }
 
-/// The per-session lookup cache, per ADR 14: keyed by query, empty results
-/// included, nothing persisted. Errors aren't stored. Concurrent asks for one
-/// key share a single compute, so they don't both hit MusicBrainz's ~1.1s
-/// throttle.
 struct SessionCache<T> {
     entries: Mutex<HashMap<String, T>>,
     inflight: Mutex<HashMap<String, Arc<Mutex<()>>>>,
@@ -178,8 +159,6 @@ impl<T: Clone> SessionCache<T> {
     }
 }
 
-/// Keep every candidate, skipping providers that error. The error surfaces
-/// only when nothing came back at all.
 fn collect_candidates<T>(
     searches: impl IntoIterator<Item = Result<Vec<T>, String>>,
 ) -> Result<Vec<T>, String> {
@@ -201,8 +180,6 @@ fn collect_candidates<T>(
     Ok(found)
 }
 
-/// Fields folded and joined with the unit separator; duration rounds to
-/// whole seconds so a hair of drift still hits.
 fn query_key(query: &TrackQuery) -> String {
     format!(
         "{}\u{1f}{}\u{1f}{}\u{1f}{}",
@@ -221,10 +198,8 @@ pub struct TrackQuery {
     pub duration_secs: Option<f64>,
 }
 
-/// `text` is LRC when synced, plain lines otherwise.
 #[derive(Clone)]
 pub struct LyricsCandidate {
-    /// A built-in provider's name, or the plugin's label.
     pub provider: Cow<'static, str>,
     pub artist: String,
     pub title: String,
@@ -233,19 +208,14 @@ pub struct LyricsCandidate {
     pub synced: bool,
     pub text: String,
     pub confidence: f32,
-    /// The provider's own view of the match, blended by the aggregate.
-    /// Built-ins leave it None.
     pub hint: Option<f32>,
 }
 
-/// Returns candidates unscored; the aggregate ranks across providers with one scorer.
 pub trait LyricsProvider {
     fn name(&self) -> Cow<'static, str>;
     fn search(&self, query: &TrackQuery) -> Result<Vec<LyricsCandidate>, String>;
 }
 
-/// The session cache key for an aggregate. Which providers answer is part of
-/// the answer, so the built-ins' flag and every extra's name are in it.
 fn providers_key(
     query: &TrackQuery,
     online: bool,
@@ -259,8 +229,6 @@ fn providers_key(
     )
 }
 
-/// Built-ins when the lyrics flag is on, plus `extra`, ranked together by
-/// confidence, not by which service answered (ADR 14).
 pub fn search_lyrics(
     query: &TrackQuery,
     extra: &[&dyn LyricsProvider],
@@ -292,8 +260,6 @@ pub fn search_lyrics(
     })
 }
 
-/// A field the service lacks comes back empty and the compare leaves it
-/// alone. Year, track, and disc are strings, the shape the writer takes.
 #[derive(Clone)]
 pub struct MetadataCandidate {
     pub provider: Cow<'static, str>,
@@ -301,8 +267,6 @@ pub struct MetadataCandidate {
     pub artist: String,
     pub album: String,
     pub album_artist: String,
-    /// Only these two sorts: no service rox queries serves a title or album
-    /// sort.
     pub artist_sort: String,
     pub album_artist_sort: String,
     pub year: String,
@@ -310,8 +274,6 @@ pub struct MetadataCandidate {
     pub disc_no: String,
     pub duration_secs: Option<f64>,
     pub confidence: f32,
-    /// The provider's own view of the match, blended by the aggregate.
-    /// Built-ins leave it None.
     pub hint: Option<f32>,
 }
 
@@ -320,7 +282,6 @@ pub trait MetadataProvider {
     fn search(&self, query: &TrackQuery) -> Result<Vec<MetadataCandidate>, String>;
 }
 
-/// Built-ins when the metadata flag is on, plus `extra`, ranked together.
 pub fn search_metadata(
     query: &TrackQuery,
     extra: &[&dyn MetadataProvider],
@@ -359,16 +320,8 @@ pub fn search_metadata(
     })
 }
 
-/// MusicBrainz's one-a-second throttle makes every hit past this another
-/// second at the button.
 const IDENTIFY_HITS: usize = 5;
 
-/// Identify a track by its sound: AcoustID maps the fingerprint to
-/// MusicBrainz recordings, then each is fetched for its tags.
-///
-/// Confidence is AcoustID's score, never the text scorer's: the tags may be
-/// the very thing that's wrong. `query` only picks which release the track
-/// and disc numbers come from.
 pub fn identify(
     fingerprint: &str,
     duration_secs: u32,
@@ -379,8 +332,7 @@ pub fn identify(
     }
     static CACHE: OnceLock<SessionCache<Vec<MetadataCandidate>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
-    // Keyed on the fingerprint, not the tags: same audio, same answer. An
-    // edited query re-asked keeps the first run's release pick.
+
     let key = format!("{fingerprint}\u{1f}{duration_secs}");
     cache.get_or_compute(key, || {
         let hits = acoustid::lookup(fingerprint, duration_secs)?;
@@ -399,8 +351,6 @@ pub fn identify(
     })
 }
 
-/// No stored confidence: the grid judges by eye, and unattended callers use
-/// [`art_confidence`].
 #[derive(Clone)]
 pub struct ArtCandidate {
     pub provider: &'static str,
@@ -417,10 +367,9 @@ pub trait ArtProvider {
     fn search(&self, query: &TrackQuery) -> Result<Vec<ArtCandidate>, String>;
 }
 
-/// Largest first. A provider that errors is skipped.
 pub fn search_art(query: &TrackQuery) -> Result<Vec<ArtCandidate>, String> {
     let (itunes, deezer, lastfm_art) = (itunes_online(), deezer_online(), lastfm_art_online());
-    // Which services are on is part of the answer, so it's in the key.
+
     let key = format!(
         "{}\u{1f}{itunes}\u{1f}{deezer}\u{1f}{lastfm_art}",
         query_key(query)
@@ -444,9 +393,6 @@ pub fn search_art(query: &TrackQuery) -> Result<Vec<ArtCandidate>, String> {
     })
 }
 
-/// 0 to 1: the release title against the album (or the title when there's
-/// no album), with the artist weighed in when named. Callers picking without
-/// a human filter on this, since a wrong cover reads worse than none.
 pub fn art_confidence(query: &TrackQuery, candidate: &ArtCandidate) -> f32 {
     let subject = if query.album.is_empty() {
         &query.title
@@ -461,7 +407,6 @@ pub fn art_confidence(query: &TrackQuery, candidate: &ArtCandidate) -> f32 {
     }
 }
 
-/// Cap on an image download, well past a high-resolution album scan.
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 
 pub fn fetch_image(url: &str) -> Result<Vec<u8>, String> {
@@ -481,8 +426,6 @@ pub fn fetch_image(url: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Title weighs most, album least (reissues rename it freely); an unknown
-/// field scores neutral.
 fn confidence(query: &TrackQuery, candidate: &LyricsCandidate) -> f32 {
     score_fields(
         query,
@@ -493,12 +436,10 @@ fn confidence(query: &TrackQuery, candidate: &LyricsCandidate) -> f32 {
     )
 }
 
-/// Weight of a provider's hint in the final score. rox's own text score keeps
-/// the rest, so a hint lifts a differently spelled match but a hinted junk
-/// match (text 0.6, hint 1.0) lands at 0.76, under the lyrics auto-save bar.
+/// A hinted junk match (text 0.6, hint 1.0) lands at 0.76, under the lyrics
+/// auto-save bar.
 pub const HINT_WEIGHT: f32 = 0.4;
 
-/// `scored` is rox's text score; a hint outside 0..1 is clamped.
 pub fn blend(scored: f32, hint: Option<f32>) -> f32 {
     let blended = match hint {
         Some(hint) => (1.0 - HINT_WEIGHT) * scored + HINT_WEIGHT * hint.clamp(0.0, 1.0),
@@ -507,7 +448,6 @@ pub fn blend(scored: f32, hint: Option<f32>) -> f32 {
     blended.clamp(0.0, 1.0)
 }
 
-/// Field-based so lyrics and metadata candidates share one scorer.
 fn score_fields(
     query: &TrackQuery,
     title: &str,
@@ -525,7 +465,7 @@ fn score_fields(
     let duration = match (query.duration_secs, duration_secs) {
         (Some(a), Some(b)) => {
             let delta = (a - b).abs();
-            // Dead on within a couple seconds, nothing past a dozen.
+
             (1.0 - ((delta - 2.0).max(0.0) / 10.0)).clamp(0.0, 1.0) as f32
         }
         _ => 0.5,
@@ -533,8 +473,6 @@ fn score_fields(
     (0.45 * title + 0.30 * artist + 0.10 * album + 0.15 * duration).clamp(0.0, 1.0)
 }
 
-/// 1 when equal after normalizing, else Jaccard overlap of the word sets.
-/// Empty on either side scores 0.
 fn similarity(a: &str, b: &str) -> f32 {
     let (a, b) = (normalize(a), normalize(b));
     if a.is_empty() || b.is_empty() {
@@ -554,8 +492,6 @@ fn similarity(a: &str, b: &str) -> f32 {
     }
 }
 
-/// Lowercase, runs of non-alphanumerics to one space, trimmed. The artist
-/// store keys its cache files on this too.
 pub fn normalize(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut last_space = true;
@@ -574,9 +510,6 @@ pub fn normalize(s: &str) -> String {
     out
 }
 
-/// [`normalize`] with accents stripped, for exact-name gates ("Beyoncé" vs
-/// "Beyonce"). A table rather than ICU: rox-net is a leaf crate, and only
-/// Latin-1 Supplement and Latin Extended-A carry marks tags use.
 pub fn normalize_folded(s: &str) -> String {
     let normalized = normalize(s);
     if normalized.is_ascii() {
@@ -633,10 +566,6 @@ fn unaccent(c: char) -> Option<&'static str> {
     })
 }
 
-/// A JSON string field trimmed to an owned String, empty when the value is
-/// absent or not a string. The literal "null" some services hand back for a
-/// missing field (theaudiodb does this) folds to empty too, so a caller
-/// never has to special-case it. Every provider parses its JSON through this.
 fn string(value: Option<&serde_json::Value>) -> String {
     let s = value.and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
     if s.eq_ignore_ascii_case("null") {
@@ -690,8 +619,6 @@ mod tests {
         assert_eq!(normalize("Blink-182"), "blink 182");
     }
 
-    /// Symbol-only names fold to empty, and `similarity` scores an empty side
-    /// 0, so "!!!" and "+/-" never collide.
     #[test]
     fn punctuation_only_names_fold_empty_and_do_not_collide() {
         assert_eq!(normalize("!!!"), "");
@@ -861,8 +788,6 @@ mod tests {
         }
     }
 
-    /// The wrong album by the right artist (issue #79) has to score under the
-    /// presence's 0.5 bar.
     #[test]
     fn art_confidence_prefers_the_right_album() {
         let query = TrackQuery {
@@ -920,11 +845,8 @@ mod tests {
         assert_eq!(blend(0.5, Some(2.0)), blend(0.5, Some(1.0)));
     }
 
-    /// The online flags are process-global, so the tests that flip them hold
-    /// this for their whole run. Each uses its own query: the caches are global too.
     static FLAGS: Mutex<()> = Mutex::new(());
 
-    /// Turns the built-ins off for the test and puts the flags back after.
     struct OfflineBuiltins {
         _flags: std::sync::MutexGuard<'static, ()>,
     }
@@ -1029,8 +951,6 @@ mod tests {
         let _offline = OfflineBuiltins::hold();
         let q = query("Kelly Watch the Stars");
 
-        // The same text match on both; only the hint separates them, and the
-        // hinted one answers second.
         let plain = FakeLyrics::new(
             "plain",
             vec![hinted("plain", "Kelly Watch the Stars", "Air", None)],

@@ -1,13 +1,3 @@
-//! Run the engine for ten seconds with no UI and print frames per second,
-//! the average readback cost, and the libprojectM version: the baseline the
-//! zero-copy follow-up gets judged against.
-//!
-//! ```text
-//! cargo run -p rox-milkdrop --release --example headless -- /path/to/presets
-//! ```
-//!
-//! Without a preset directory it runs projectM's light built-in idle preset.
-
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -34,7 +24,6 @@ fn main() {
         height: HEIGHT,
     });
 
-    // Several presets draw nothing on silence, so feed a sine.
     let mut phase = 0.0f32;
     let mut tone = |samples: usize| {
         let mut buffer = Vec::with_capacity(samples * 2);

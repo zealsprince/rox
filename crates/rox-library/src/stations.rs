@@ -1,12 +1,3 @@
-//! Web radio stations as ordinary track rows under `source = 'radio'`, stream
-//! URL in both `path` and `remote_url`, `remote_live` set. That gets the
-//! queue, playlists, history and search for free; a side table would have
-//! meant a second play path.
-//!
-//! No duration, gapless boundary or ReplayGain. Codec and bitrate come off
-//! the response headers, so they stay empty until [`fill_empty`] writes
-//! them. The URL is the identity.
-
 use std::collections::HashSet;
 
 use rusqlite::Connection;
@@ -16,7 +7,6 @@ use crate::locator::{Locator, Remote};
 use crate::playlist_file::Format;
 use crate::store;
 
-/// One source for every station: there's no account to tell them apart.
 pub const SOURCE: &str = "radio";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -26,7 +16,6 @@ pub struct Station {
     pub genre: String,
 }
 
-/// The columns [`fill_empty`] writes once something has connected.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Heard {
     pub genre: String,
@@ -34,20 +23,16 @@ pub struct Heard {
     pub bitrate_kbps: u32,
 }
 
-/// Add or update stations. A nameless one takes the URL's last segment, via
-/// [`Locator::label`].
 pub fn put(conn: &mut Connection, stations: &[Station]) -> rusqlite::Result<()> {
     let rows: Vec<TrackRow> = stations.iter().map(row_for).collect();
 
-    // A station removed and added back gets its history back with the row.
     let tx = conn.transaction()?;
     store::upsert_source_rows_in(&tx, SOURCE, &rows)?;
     crate::listens::reattach(&tx)?;
     tx.commit()
 }
 
-/// Through [`store::prune_source`], which is scoped to the source, so a URL
-/// that reads like a local path can't reach a local row.
+/// Scoped to the source, so a URL that reads like a local path can't reach a local row.
 pub fn remove(conn: &mut Connection, url: &str) -> rusqlite::Result<()> {
     let keep: HashSet<String> = all(conn)?
         .into_iter()
@@ -59,7 +44,6 @@ pub fn remove(conn: &mut Connection, url: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// By name, URL breaking ties.
 pub fn all(conn: &Connection) -> rusqlite::Result<Vec<Station>> {
     let mut stmt = conn.prepare(
         "SELECT path, title, genre FROM tracks
@@ -77,7 +61,6 @@ pub fn all(conn: &Connection) -> rusqlite::Result<Vec<Station>> {
     rows.collect()
 }
 
-/// [`all`] plus what's known about each stream.
 pub fn detailed(conn: &Connection) -> rusqlite::Result<Vec<(Station, Heard)>> {
     let mut stmt = conn.prepare(
         "SELECT path, title, genre, codec, bitrate FROM tracks
@@ -102,8 +85,6 @@ pub fn detailed(conn: &Connection) -> rusqlite::Result<Vec<(Station, Heard)>> {
     rows.collect()
 }
 
-/// Fill only the empty columns: a typed name or chosen genre must survive a
-/// station announcing "Various" on every connect. True when something landed.
 pub fn fill_empty(conn: &Connection, url: &str, heard: &Heard) -> rusqlite::Result<bool> {
     let changed = conn.execute(
         "UPDATE tracks
@@ -120,21 +101,16 @@ pub fn fill_empty(conn: &Connection, url: &str, heard: &Heard) -> rusqlite::Resu
     Ok(changed > 0)
 }
 
-/// One reason per thing a person pastes, so the add box can say what to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     /// Stations open over HTTP and nothing else.
     Scheme,
 
-    /// HLS: a manifest of segments, while the transport reads one byte stream.
     Hls,
 
-    /// A list of stations; the answer is [`import`].
     Playlist,
 }
 
-/// About the string alone; whether the far end serves audio is `rox-net`'s
-/// question. The suffix is read off the path, never the query.
 pub fn refusal(url: &str) -> Option<Refusal> {
     let lower = url.trim().to_ascii_lowercase();
     if !lower.starts_with("http://") && !lower.starts_with("https://") {
@@ -154,11 +130,8 @@ pub fn refusal(url: &str) -> Option<Refusal> {
     None
 }
 
-/// Stations from a `.pls` or `.m3u`. Its own walk, since the shared readers
-/// drop the names. Anything [`refusal`] rejects is dropped, so a playlist of
-/// local files imports as nothing.
+/// Anything refusal rejects is dropped, so a playlist of local files imports as nothing.
 pub fn import(text: &str) -> Vec<Station> {
-    // A leading BOM would cling to the first line.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
 
     match Format::sniff(text) {
@@ -166,7 +139,6 @@ pub fn import(text: &str) -> Vec<Station> {
 
         Format::M3u => from_m3u(text),
 
-        // XSPF titles live in the XML; take the shared reader's URLs.
         Format::Xspf => crate::xspf::parse(text)
             .iter()
             .filter_map(|url| station(url, ""))
@@ -174,8 +146,6 @@ pub fn import(text: &str) -> Vec<Station> {
     }
 }
 
-/// A title only counts for the next entry, so a dropped local path never
-/// lends its name onward.
 fn from_m3u(text: &str) -> Vec<Station> {
     let mut out = Vec::new();
     let mut pending = String::new();
@@ -204,7 +174,6 @@ fn from_m3u(text: &str) -> Vec<Station> {
     out
 }
 
-/// In entry-number order, which the format says to trust over line order.
 fn from_pls(text: &str) -> Vec<Station> {
     let mut urls: Vec<(u32, String)> = Vec::new();
     let mut names: Vec<(u32, String)> = Vec::new();
@@ -220,7 +189,6 @@ fn from_pls(text: &str) -> Vec<Station> {
             continue;
         }
 
-        // Winamp-era files mix File1, file1 and FILE1.
         if let Some(index) = numbered(key, "file") {
             urls.push((index, value.to_string()));
         } else if let Some(index) = numbered(key, "title") {
@@ -252,8 +220,6 @@ fn numbered(key: &str, prefix: &str) -> Option<u32> {
     key[prefix.len()..].trim().parse().ok()
 }
 
-/// Drops the refusal reason: a forty-line file can't explain each, and the
-/// import notice reports the count.
 fn station(url: &str, name: &str) -> Option<Station> {
     if refusal(url).is_some() {
         return None;
@@ -266,7 +232,6 @@ fn station(url: &str, name: &str) -> Option<Station> {
     })
 }
 
-/// An empty album keeps stations out of the distinct-album rollups.
 fn row_for(station: &Station) -> TrackRow {
     let title = if station.name.trim().is_empty() {
         label_of(&station.url)
@@ -431,9 +396,6 @@ mod tests {
         assert_eq!(duration, 0);
     }
 
-    /// Pins where stations land in the rollups: the folder counts are local
-    /// only, the whole-library counts include them. Scoping those is store.rs's
-    /// call.
     #[test]
     fn a_station_in_the_library_rollups() {
         let mut conn = db();
@@ -529,7 +491,6 @@ mod tests {
         assert!(import(pls_local).is_empty());
     }
 
-    /// Plenty of mounts carry a listener token in the query.
     #[test]
     fn an_ordinary_stream_url_is_not_refused() {
         assert_eq!(refusal("https://host/jazz"), None);
@@ -616,7 +577,6 @@ mod tests {
         assert_eq!(station.genre, "Jazz");
         assert_eq!(filled, heard);
 
-        // Nothing left to fill, so no projection rebuild.
         assert!(!fill_empty(&conn, "https://host/jazz", &heard).unwrap());
     }
 

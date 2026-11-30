@@ -1,13 +1,3 @@
-//! The canvas inspector (ADR 33): a panel floating over the canvas in design
-//! mode, along its right or left edge, with the item tree and every number
-//! the selected item has. With nothing selected it holds the stage and the
-//! camera. The panel's own chrome stays in its settings window; this holds
-//! only the canvas.
-//!
-//! Every edit here goes through [`CanvasPanel::change`], so it shows live,
-//! lands in undo and saves. Each kind of content adds its rows in a
-//! function of its own below [`content_rows`].
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -53,11 +43,8 @@ mod target_rows;
 
 const WIDTH: f32 = 340.;
 
-/// Each level of the item tree steps in this far.
 const INDENT: f32 = 12.;
 
-/// Rotation sliders run a half turn each way; a typed value past that
-/// clamps.
 const TURN_RANGE: f32 = 180.;
 
 const SCALE_MIN: f32 = 0.1;
@@ -65,34 +52,22 @@ const SCALE_MAX: f32 = 4.;
 const FOV_MAX: f32 = 120.;
 const PARALLAX_MAX: f32 = 200.;
 
-/// A compile message shows this many of its lines.
 const ERROR_LINES: usize = 6;
 
 #[derive(Default)]
 pub(crate) struct Inspector {
     left: bool,
-    /// The one number or name being typed, by field.
     typing: Option<Typing>,
     edit: ValueEdit,
     scrubs: Scrubs,
     shader: RowState,
-    /// The selected text item's pattern box.
     pattern: Option<PatternField>,
-    /// The weight line, dropped by every edit and worked out again on the
-    /// next render.
     weighed: Option<Weighed>,
-    /// The item and the case of its state drawn in place of the live one.
-    /// Editor state only, never saved.
     preview: Option<(String, String)>,
-    /// The case opacity sliders, by case id.
     case_scrubs: RefCell<HashMap<String, ScrubState>>,
-    /// The renderer picker's rows and the renderers behind them, as of a
-    /// plugin host generation. Reading the list goes to disk, and a running
-    /// target redraws the inspector with every frame it shows.
     renderers: Option<RendererRows>,
 }
 
-/// A generation, the picker's rows, and the renderers.
 type RendererRows = (
     u64,
     Vec<target::Choice>,
@@ -118,8 +93,6 @@ impl Inspector {
         self.weighed = None;
     }
 
-    /// Shows `case` on item `id` in place of the live one, or stops if it
-    /// already does.
     pub(crate) fn toggle_preview(&mut self, id: String, case: &str) {
         let pick = (id, case.to_string());
         self.preview = if self.preview.as_ref() == Some(&pick) {
@@ -129,7 +102,6 @@ impl Inspector {
         };
     }
 
-    /// The slider state kept under `key`, made on first ask.
     pub(crate) fn scrub(&self, key: &str) -> ScrubState {
         self.case_scrubs
             .borrow_mut()
@@ -139,8 +111,6 @@ impl Inspector {
     }
 }
 
-/// The words are worded per render from the held tally, so a language
-/// switch reaches them; only the walk over the config is cached.
 struct Weighed {
     weight: cost::Weight,
 }
@@ -154,7 +124,6 @@ struct Typing {
 struct PatternField {
     id: String,
     input: Entity<InputState>,
-    /// The item's text as the box last saw it.
     held: String,
     _events: Subscription,
 }
@@ -168,7 +137,6 @@ struct Scrubs {
     parallax: ScrubState,
 }
 
-/// A tree row on its way onto a group.
 #[derive(Clone)]
 struct RowDrag {
     id: String,
@@ -189,8 +157,6 @@ impl Render for RowDragView {
     }
 }
 
-/// The inspector, absolutely placed over the canvas. It takes every press,
-/// wheel and hover over it, so nothing reaches the stage underneath.
 pub(crate) fn render(
     panel: &mut CanvasPanel,
     window: &mut Window,
@@ -200,9 +166,6 @@ pub(crate) fn render(
     sync_pattern(panel, window, cx);
     let left = panel.inspector.left;
 
-    // A press on one of these controls takes focus off the canvas, so the
-    // inspector carries the canvas's keys too. A field typing here sits deeper
-    // and keeps its own.
     let mut context = KeyContext::default();
     context.add(canvas::KEY_CONTEXT);
     if !panel.selected.is_empty() {
@@ -230,9 +193,9 @@ pub(crate) fn render(
 
     let height = (f32::from(panel_height(panel)) - 16.).max(120.);
     let weight = weight(panel);
-    // Several selected show the set's rows, not the primary's.
+
     let several = panel.selected.several();
-    // As its case draws it, so the rows show and edit the place on screen.
+
     let selected = panel
         .selected
         .primary()
@@ -367,7 +330,6 @@ fn tree(panel: &CanvasPanel, cx: &mut Context<CanvasPanel>) -> AnyElement {
         .canvas
         .walk(&mut |item, level| rows.push((item.clone(), level)));
 
-    // The heading takes a row dropped on it back to the top level.
     let heading = div()
         .id("canvas-tree-top")
         .px(tokens::SPACE_XS)
@@ -394,8 +356,6 @@ fn tree(panel: &CanvasPanel, cx: &mut Context<CanvasPanel>) -> AnyElement {
         .into_any_element()
 }
 
-/// The canvas's counts under the tree, then a line for each count that's
-/// over. Grid docks are read as last saved, which every edit refreshes.
 fn weight(panel: &mut CanvasPanel) -> AnyElement {
     let weighed = panel.inspector.weighed.get_or_insert_with(|| {
         let weight = serde_json::to_value(&panel.config)
@@ -403,8 +363,7 @@ fn weight(panel: &mut CanvasPanel) -> AnyElement {
             .unwrap_or_default();
         Weighed { weight }
     });
-    // The sessions' sizes move with every resize, which edits nothing, so
-    // they're read each time rather than kept with the rest.
+
     let weight = weighed.weight;
     let weight = cost::drawing(weight, &panel.config.canvas, |id| panel.target_drawn(id));
     let counts = cost::counts(&weight);
@@ -412,8 +371,6 @@ fn weight(panel: &mut CanvasPanel) -> AnyElement {
     let animates = cost::animates(&weight, rox_core::settings::reduce_motion());
     let lines = cost::warnings(&weight);
 
-    // The tone is a fixed yellow that washes out on a light theme, so it
-    // marks the line and the words keep the theme's own text color.
     let warnings = lines.into_iter().map(|line| {
         div()
             .flex()
@@ -792,8 +749,6 @@ fn item_rows(
             .child(stack_rows::child_rows(panel, item, cx));
     }
 
-    // A side the group's own stack fits to its items has no size to set,
-    // and a fraction of a parent that fits its items counts as nothing.
     let hugged = item
         .stack
         .map_or([false; 2], |stack| [0, 1].map(|axis| stack.hugs(axis)));
@@ -808,7 +763,6 @@ fn item_rows(
             }
         }
 
-        // The limits still hold a side that fits its items.
         let limits = [place.min_size[axis], place.max_size[axis]];
         if hugged[axis] || place.size[axis].is_fraction() || limits.iter().any(Option::is_some) {
             rows = rows.child(place_rows::limit_rows(panel, &id, axis, limits, cx));
@@ -816,8 +770,6 @@ fn item_rows(
     }
     rows = rows.child(place_rows::aspect_row(panel, item, viewport, cx));
 
-    // A flat item stores its turn and scale and draws neither, so those rows
-    // stay inert and take no route.
     let axes = [
         rox_i18n::t!("canvas-item-rotation-x"),
         rox_i18n::t!("canvas-item-rotation-y"),
@@ -911,7 +863,6 @@ fn item_rows(
     });
 
     if flat {
-        // A shader is flat only because of what its program reads.
         let note = match item.content {
             Content::Shader { .. } => rox_i18n::t!("canvas-shader-flat-note"),
             Content::Text { .. } => rox_i18n::t!("canvas-text-flat-note"),
@@ -968,8 +919,6 @@ fn item_rows(
         .into_any_element()
 }
 
-/// Custom Controls' command list, headed by a row that clears the command.
-/// Held per language, like the list under it.
 fn command_choices() -> Arc<Vec<PickRow>> {
     static ROWS: rox_i18n::LocaleCache<Arc<Vec<PickRow>>> = rox_i18n::LocaleCache::new();
 
@@ -985,11 +934,7 @@ fn command_choices() -> Arc<Vec<PickRow>> {
     })
 }
 
-/// What a click on the item runs off design mode. A grid has no row: its
-/// panels own their input.
 fn command_row(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement {
-    // A saved id this build can't run reads as none, and a click on it
-    // does nothing.
     let command = keymap::global_commands().find(|command| command.id == item.action);
     let label = command.map_or_else(
         || rox_i18n::t!("canvas-item-on-click-none"),
@@ -1028,9 +973,6 @@ fn command_row(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement {
     .into_any_element()
 }
 
-/// Custom Controls' state picker, then one block per case of the picked
-/// state. A state this build doesn't have shows as Nothing and keeps its
-/// cases as saved.
 fn state_rows(panel: &CanvasPanel, item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement {
     let picker = state_picker(item, cx);
 
@@ -1047,8 +989,6 @@ fn state_rows(panel: &CanvasPanel, item: &CanvasItem, cx: &mut Context<CanvasPan
     if let Some(spec) = states::followed(item) {
         rows = rows.child(motion_rows::ease_row(item, cx));
 
-        // How a case gets a place is said once, under the first case that
-        // shows, until one has a place of its own.
         let shown = |case: &&StateCase| {
             item.cases
                 .iter()
@@ -1075,8 +1015,6 @@ fn state_rows(panel: &CanvasPanel, item: &CanvasItem, cx: &mut Context<CanvasPan
     rows.into_any_element()
 }
 
-/// Custom Controls' states and the canvas's own, under a heading each. A
-/// state this build doesn't have labels the button as None.
 fn state_picker(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement {
     let followed = states::followed(item);
     let label = followed.map_or_else(
@@ -1118,7 +1056,6 @@ fn state_picker(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement 
                     .on_click(pick("")),
             );
 
-            // A muted heading over a rule, so it doesn't read as a state.
             for (heading, specs) in states::picker_groups() {
                 let heading = rox_i18n::t!(heading);
                 menu = menu.item(PopupMenuItem::separator()).item(
@@ -1143,8 +1080,6 @@ fn state_picker(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement 
         .into_any_element()
 }
 
-/// One case: whether the item shows, and while it does, its opacity and the
-/// image or color its kind takes. A case left alone reads as the item's own.
 fn case_block(
     panel: &CanvasPanel,
     item: &CanvasItem,
@@ -1161,7 +1096,6 @@ fn case_block(
         .unwrap_or_default();
     let previewing = panel.previewing(item, case.id);
 
-    // A shape case previewed from another item stops here too.
     let me = cx.entity().downgrade();
     let preview_id = item.id.clone();
     let mut eye = settings_ui::icon_button(icons::EYE, false, move |_, _, cx| {
@@ -1213,7 +1147,6 @@ fn case_block(
         .child(header)
         .child(setting_row(rox_i18n::t!("canvas-case-show"), None, show));
 
-    // Hidden, nothing else about the case can be seen.
     if entry.visible {
         body = body.child(case_opacity(panel, item, case.id, entry.opacity, cx));
 
@@ -1232,9 +1165,6 @@ fn case_block(
         .into_any_element()
 }
 
-/// Whether the case gives the item a place of its own, and a group a stack
-/// of its own, each with a reset back to the item's. A place is set by
-/// moving the item while the case is previewed, which `hint` says.
 fn case_moves(
     item: &CanvasItem,
     when: &'static str,
@@ -1302,7 +1232,6 @@ fn case_moves(
     rows
 }
 
-/// Through `change`, so every case edit is an undo step and a save.
 fn edit_case(
     this: &mut CanvasPanel,
     id: &str,
@@ -1362,8 +1291,6 @@ fn case_opacity(
         cx,
     );
 
-    // The slider takes what the label leaves: nested a step in, the fixed
-    // column runs its readout off the edge in a long language.
     div()
         .flex()
         .flex_row()
@@ -1374,7 +1301,6 @@ fn case_opacity(
         .into_any_element()
 }
 
-/// The image row's own picker, headed by the item's own image.
 fn case_image(
     id: &str,
     when: &'static str,
@@ -1435,7 +1361,6 @@ fn case_image(
     setting_row(rox_i18n::t!("canvas-image-asset"), None, pick).into_any_element()
 }
 
-/// The text row's color picker, headed by the item's own color.
 fn case_color(
     id: &str,
     when: &'static str,
@@ -1460,7 +1385,6 @@ fn case_color(
     setting_row(rox_i18n::t!("canvas-text-color"), None, picker).into_any_element()
 }
 
-/// Depth, grouping and delete, as buttons.
 fn actions(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement {
     let me = cx.entity().downgrade();
     let button =
@@ -1516,10 +1440,8 @@ fn actions(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement {
         .into_any_element()
 }
 
-/// What an arrange tool does when it's pressed.
 type ToolPress = Rc<dyn Fn(&mut CanvasPanel, &mut Window, &mut Context<CanvasPanel>)>;
 
-/// An arrange tool: an icon with a tooltip.
 pub(super) fn tool(
     icon: &'static str,
     tip: SharedString,
@@ -1543,7 +1465,6 @@ pub(super) fn tool(
         })
 }
 
-/// An align's icon, its name's key, and its id's tail.
 pub(super) fn line_face(
     line: crate::canvas::align::Line,
 ) -> (&'static str, &'static str, &'static str) {
@@ -1567,7 +1488,6 @@ pub(super) fn line_face(
     }
 }
 
-/// The paint order tools, on the selected item or on the set.
 pub(super) fn order_tools(cx: &mut Context<CanvasPanel>) -> Vec<gpui::Stateful<Div>> {
     [
         (icons::BRING_TO_FRONT, "canvas-bring-to-front", "front"),
@@ -1605,10 +1525,6 @@ pub(super) fn tool_row(tools: Vec<gpui::Stateful<Div>>) -> Div {
         .children(tools)
 }
 
-/// The arrange tools beside the anchor: the six aligns, fill and fit
-/// against the parent's box, and the paint order, each an icon with a
-/// tooltip and each one undo step. With one item selected, its parent's box
-/// is the stage, or the group it's in, and each tooltip says which.
 fn arrange_rows(
     panel: &CanvasPanel,
     item: &CanvasItem,
@@ -1710,8 +1626,6 @@ enum SwayAxis {
     Rotation(usize),
 }
 
-/// Under a bound position or rotation row: how far a full signal carries
-/// the item on that axis.
 fn sway_row(
     panel: &CanvasPanel,
     id: &str,
@@ -1749,7 +1663,6 @@ fn sway_row(
         cx,
     );
 
-    // Every sway row shares its label, so the id keeps their controls apart.
     div()
         .id(SharedString::from(format!("canvas-{field}")))
         .child(settings_ui::nested(setting_row(
@@ -1760,7 +1673,6 @@ fn sway_row(
         .into_any_element()
 }
 
-/// The content's own rows. A grid and a group have none.
 fn content_rows(
     panel: &CanvasPanel,
     item: &CanvasItem,
@@ -1791,7 +1703,6 @@ fn content_rows(
     }
 }
 
-/// `drawn` is the picture its case shows now, which the slice preview shows.
 fn image_rows(
     panel: &CanvasPanel,
     id: &str,
@@ -1893,16 +1804,12 @@ fn image_rows(
         .into_any_element()
 }
 
-/// The resolution chips, width by height.
 pub(crate) const TARGET_PRESETS: [(&str, [u32; 2]); 3] = [
     ("720p", [1280, 720]),
     ("1080p", [1920, 1080]),
     ("4K", [3840, 2160]),
 ];
 
-/// A render target's renderer, its resolution and how its session stands.
-/// A new renderer or size is a new session, which the canvas starts when it
-/// sees the edit.
 fn target_rows(
     panel: &CanvasPanel,
     item: &CanvasItem,
@@ -1932,7 +1839,6 @@ fn target_rows(
         }
     }
 
-    // A saved renderer this machine doesn't have stays picked, by its id.
     let rows = panel
         .inspector
         .renderers
@@ -1963,11 +1869,10 @@ fn target_rows(
         choices,
         false,
         move |this: &mut CanvasPanel, picked: String, cx| {
-            // One that isn't switched on asks right here, after the pick.
             if off.contains(&picked) {
                 this.ask_enable_later(picked.clone(), cx);
             }
-            // Each renderer keeps its own settings, in one undo step.
+
             let id = owner_id.clone();
             this.change_later(
                 "target.owner",
@@ -2133,8 +2038,6 @@ fn target_rows(
         .into_any_element()
 }
 
-/// The offer the prompt made when the target was placed, kept here while
-/// any of what its renderer asks for is missing from the pool.
 fn target_signals(
     panel: &CanvasPanel,
     owner: &str,
@@ -2173,8 +2076,6 @@ fn target_signals(
     )
 }
 
-/// The session's line, read from what the target holds. It moves when the
-/// supervisor wakes the canvas, never on a timer.
 fn target_status(
     panel: &CanvasPanel,
     item: &CanvasItem,
@@ -2220,8 +2121,6 @@ fn target_status(
     )
 }
 
-/// The palette roles a text color picks from. A hex color typed into the
-/// file shows as its own head row.
 pub(crate) fn text_roles(color: &str) -> Vec<(String, SharedString)> {
     let mut roles: Vec<(String, SharedString)> = Vec::new();
     if !color.is_empty() && !palette::ROLES.iter().any(|role| role.name == color) {
@@ -2236,10 +2135,6 @@ pub(crate) fn text_roles(color: &str) -> Vec<(String, SharedString)> {
     roles
 }
 
-/// Keeps the pattern box on the selected text item. An undo that changes the
-/// text puts the new text in the box. Only a change to the item does: a
-/// render can land between a keystroke and its event, and comparing against
-/// the box then would throw the keystroke away.
 fn sync_pattern(panel: &mut CanvasPanel, window: &mut Window, cx: &mut Context<CanvasPanel>) {
     let selected = panel
         .selected
@@ -2283,7 +2178,6 @@ fn sync_pattern(panel: &mut CanvasPanel, window: &mut Window, cx: &mut Context<C
                 field.held = typed.clone();
             }
 
-            // The box echoes what an undo put in it, which is no edit.
             let same = this.config.canvas.find(&target).is_some_and(
                 |item| matches!(&item.content, Content::Text { text, .. } if *text == typed),
             );
@@ -2317,7 +2211,6 @@ fn sync_pattern(panel: &mut CanvasPanel, window: &mut Window, cx: &mut Context<C
     });
 }
 
-/// The pattern, its font, size, color and alignment.
 fn text_rows(
     panel: &CanvasPanel,
     id: &str,
@@ -2450,10 +2343,6 @@ fn text_rows(
         .into_any_element()
 }
 
-/// The parts of a panel's Shader page, as the Shader panel composes them:
-/// the approval gate, the source picker, the switches, the routes and the
-/// slots. The gate is the shared one, so a shader that came in with a canvas
-/// is read here before it runs.
 fn shader_rows(
     panel: &CanvasPanel,
     item: &CanvasItem,
@@ -2464,8 +2353,6 @@ fn shader_rows(
         return div().into_any_element();
     };
 
-    // What runs, so a pool shader is read before it runs and its slot names
-    // show.
     let resolved = surface::resolve_source(shader.name.as_deref(), &shader.source);
     let running = resolved.clone().unwrap_or_default();
     let labels = surface::slot_labels(&running);
@@ -2481,7 +2368,6 @@ fn shader_rows(
         )
     });
 
-    // A compile message from before the switch went off is noise.
     let error = (shader.enabled && shader.runnable())
         .then(|| view.and_then(surface::error))
         .flatten();
@@ -2513,7 +2399,6 @@ fn shader_rows(
         path: shader.path.as_deref(),
         resolved: resolved.as_deref(),
         clear: Some(shader_item::clear),
-        // The item's whole body is the shader, as on the Shader panel.
         overlays_only: false,
         use_example: shader_item::use_example,
         use_named: shader_item::use_named,
@@ -2626,8 +2511,6 @@ fn inert_readout(text: String) -> AnyElement {
         .into_any_element()
 }
 
-/// The nine anchors as a three by three grid. Switching keeps every item in
-/// `ids` where it is. None lights no anchor, for items on different ones.
 pub(super) fn anchor_picker(
     ids: Vec<String>,
     current: Option<Anchor>,
@@ -2684,8 +2567,6 @@ pub(super) fn anchor_picker(
         .into_any_element()
 }
 
-/// Width or height: the number in its unit, and the unit. A stage length
-/// reads as a percentage of the parent's box.
 fn length_row(
     panel: &CanvasPanel,
     id: &str,
@@ -2706,8 +2587,6 @@ fn length_row(
     setting_block(label, None, Some(unit.into_any_element()), value).into_any_element()
 }
 
-/// A number that turns into a field on a press: Enter applies it, leaving
-/// the field drops it.
 fn number(
     panel: &CanvasPanel,
     field: &str,
@@ -2804,8 +2683,7 @@ fn begin_typing(
     cx.notify();
 }
 
-/// The playback chords bind bare letters workspace-wide, and a binding beats
-/// typing, so the field scopes them out the way the search box does.
+/// Playback chords bind bare letters and a binding beats typing, so the field scopes them out.
 fn typing_field(input: &Entity<InputState>) -> AnyElement {
     div()
         .key_context("SearchInput")
@@ -2822,12 +2700,10 @@ fn typing_input(panel: &CanvasPanel, field: &str) -> Option<Entity<InputState>> 
         .map(|typing| typing.input.clone())
 }
 
-/// Rounded, without a negative zero.
 fn whole(value: f32) -> f32 {
     value.round() + 0.
 }
 
-/// Up to two decimals, without trailing zeros.
 fn trimmed(value: f32) -> String {
     let text = format!("{value:.2}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
@@ -2840,8 +2716,6 @@ fn trimmed(value: f32) -> String {
 
 // ── Objects ──
 
-/// The Add menu's Objects list: each installed object, with Remove on its
-/// row, then Add File.
 pub(crate) fn objects_menu(
     window: &mut Window,
     cx: &mut Context<CanvasPanel>,
@@ -2867,8 +2741,6 @@ pub(crate) fn objects_menu(
                 let file = file.clone();
                 let gone = gone.clone();
 
-                // Taken on the press, which stops there, so the row's own
-                // click doesn't place what's being removed.
                 let remove = div()
                     .id(SharedString::from(format!(
                         "canvas-object-remove-{removing}"
@@ -2925,8 +2797,6 @@ pub(crate) fn objects_menu(
     })
 }
 
-/// The export card or the place confirm, centered over the whole window on
-/// a scrim, the way a menu sits over it.
 pub(crate) fn object_dialog(
     panel: &CanvasPanel,
     window: &Window,
@@ -3009,8 +2879,6 @@ pub(crate) fn object_dialog(
                 .children(card.weight.iter().cloned().map(line))
                 .child(line(rox_i18n::t!("canvas-object-place-body")))
                 .children(shaders.clone().map(line))
-                // A stranger's shaders are code, so the yes that runs them
-                // says so, and the yes that doesn't sits beside it.
                 .children(
                     shaders
                         .is_some()
@@ -3060,8 +2928,6 @@ pub(crate) fn object_dialog(
             (body, vec![cancel, remove], 320.)
         }
 
-        // Additive, as a place is: Add wears the accent, and Escape or Not
-        // Now leaves the pool as it was.
         Dialog::Signals { name, words, .. } => {
             let body = div()
                 .flex()
@@ -3092,9 +2958,6 @@ pub(crate) fn object_dialog(
             (body, vec![not_now, add], 360.)
         }
 
-        // The enable card a settings page shows, raised here. Switch On is
-        // the approving act and nothing else approves. It takes the accent
-        // only on the calm tier; past it Cancel does.
         Dialog::Enable { card, .. } => {
             let switch_on = settings_ui::dialog_button(
                 rox_i18n::t!("settings-plugins-switch-on"),
@@ -3112,8 +2975,6 @@ pub(crate) fn object_dialog(
 
     let keys = cx.listener(
         |this: &mut CanvasPanel, event: &gpui::KeyDownEvent, window, cx| {
-            // On a destructive confirm Enter backs out too, while the dialog
-            // itself holds focus: a focused button keeps its own Enter.
             let enter = event.keystroke.key == "enter"
                 && this.object_dialog.as_ref().is_some_and(|dialog| {
                     dialog.destructive() && dialog.focus().is_some_and(|f| f.is_focused(window))
@@ -3136,9 +2997,6 @@ pub(crate) fn object_dialog(
     ))
 }
 
-/// A dialog card centered over the whole window on a scrim, the way a menu
-/// sits over it: the canvas's prompts and the Renderer panel's enable card.
-/// Only the buttons, Escape and what `keys` does close it.
 pub(crate) fn dialog_layer(
     id: &'static str,
     focus: Option<&gpui::FocusHandle>,
@@ -3157,8 +3015,6 @@ pub(crate) fn dialog_layer(
         .children(buttons);
 
     deferred(
-        // Pinned to the window's corner: left at the panel's origin, the
-        // scrim would stop short of the window's top edge.
         anchored().position(gpui::point(px(0.), px(0.))).child(
             div()
                 .id(id)

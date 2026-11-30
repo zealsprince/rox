@@ -1,17 +1,8 @@
-//! The Appearance settings page: theme, language, window chrome, transparency
-//! (ADR 10), the frame, fonts, the Milkdrop and renderer backdrops and the
-//! palette editor.
-//!
-//! The editor works on a copy of the user palette and locks while song theming
-//! drives the colors. Palettes import and export as the settings map's
-//! role-to-hex JSON.
-
 use super::*;
 use crate::canvas::{target, target_settings};
 use crate::enable_card::EnableCard;
 
 impl SettingsWindow {
-    /// Clearing the hex field resets the role to its default.
     pub(super) fn role_edited(
         &mut self,
         index: usize,
@@ -30,20 +21,17 @@ impl SettingsWindow {
             }
         }
         palette::set(self.base, cx);
-        // Debounced: a picker drag fires a change per tick.
+
         self.persist_palette = true;
         self.persist_appearance_soon(cx);
     }
 
-    /// Reads the palette static, not a cached field, so it matches the Window
-    /// menu toggle.
     fn set_art_theming(&mut self, on: bool, cx: &mut Context<Self>) {
         palette::set_art_theming(on, cx);
         Settings::update(move |s| s.look.bundle.appearance.art_theming = on);
         cx.notify();
     }
 
-    /// None keeps following the OS.
     fn set_language(&mut self, language: Option<String>, cx: &mut Context<Self>) {
         settings::set_language(language.as_deref(), cx);
         self.language = language.clone();
@@ -51,8 +39,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// The radio reads the settings static, so it matches the theme toggle
-    /// panel.
     fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
         settings::set_theme(theme, cx);
         Settings::update(move |s| s.theme = theme);
@@ -79,8 +65,6 @@ impl SettingsWindow {
         Settings::update(move |s| *s.palette_map_mut(mode) = map);
     }
 
-    /// Runs from render: every switch path, including the OS flipping under
-    /// System and a workspace apply, repaints all windows.
     pub(super) fn sync_editor_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.editor_mode == palette::mode() {
             return;
@@ -93,13 +77,10 @@ impl SettingsWindow {
         }
     }
 
-    /// The zoom shortcuts step this value from anywhere, so catch the slider up
-    /// at render.
     pub(super) fn sync_font_size(&mut self) {
         self.font_size = palette::app_font_size();
     }
 
-    /// Reads the static, so it matches the Window menu toggle.
     fn set_hide_menubar(&mut self, on: bool, cx: &mut Context<Self>) {
         settings::set_hide_menubar(on, cx);
         Settings::update(move |s| s.look.bundle.appearance.hide_menubar = on);
@@ -138,7 +119,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// The strip is decided at render, so a repaint is all it takes.
     fn set_child_titlebar(&mut self, on: bool, cx: &mut Context<Self>) {
         settings::set_child_titlebar(on);
         Settings::update(move |s| s.look.bundle.appearance.child_titlebar = on);
@@ -146,8 +126,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Repaints every window, not just the workspaces: the fallback titlebar
-    /// draws in child windows too.
     fn set_chrome_style(&mut self, style: ChromeStyle, cx: &mut Context<Self>) {
         settings::set_chrome_style(style);
         Settings::update(move |s| s.look.bundle.appearance.chrome_style = style);
@@ -175,8 +153,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Off the UI thread: it walks the library and reads every installed font's
-    /// header.
     pub(super) fn check_cjk_fonts(library: &Entity<Library>, cx: &mut Context<Self>) {
         let Some(projection) = library.read(cx).projection().cloned() else {
             return;
@@ -221,8 +197,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Wakes every window: a parked layer renders nothing that would ask for
-    /// the next frame.
     fn set_backdrop_visual_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
         let mut config = settings::backdrop_visual();
         config.enabled = on;
@@ -306,8 +280,6 @@ impl SettingsWindow {
         }
     }
 
-    /// The live cache is the working copy, so an edit starts from whatever a
-    /// workspace apply put there.
     fn backdrop_visual_switched(
         &mut self,
         config: settings::BackdropVisualConfig,
@@ -329,8 +301,6 @@ impl SettingsWindow {
         self.backdrop_visual_edited(config, cx);
     }
 
-    /// Live into the cache, file write debounced: a drag would otherwise
-    /// rewrite the settings file per tick.
     fn backdrop_visual_edited(
         &mut self,
         config: settings::BackdropVisualConfig,
@@ -355,7 +325,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// One edit of the renderer backdrop, written now.
     fn backdrop_renderer_edit(
         &mut self,
         cx: &mut Context<Self>,
@@ -367,8 +336,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Live into the cache, the file written once a drag rests. The write
-    /// takes the cache as it is then, so a switch flipped meanwhile stays.
     fn backdrop_renderer_soon(
         &mut self,
         cx: &mut Context<Self>,
@@ -400,9 +367,6 @@ impl SettingsWindow {
         self.backdrop_renderer_edit(cx, |config| config.enabled = on);
     }
 
-    /// A renderer that isn't switched on raises its enable card over this
-    /// window, the one the pick was made in, and only the card's Switch On
-    /// approves it. One that is offers the signals it asks for.
     fn pick_backdrop_renderer(&mut self, owner: String, cx: &mut Context<Self>) {
         let card = crate::backdrop_renderer::needs_card(&owner);
         self.backdrop_renderer_edit(cx, |config| {
@@ -456,8 +420,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Debounced: every tick would otherwise rewrite the whole settings file,
-    /// dock dumps and all.
     fn persist_appearance_soon(&mut self, cx: &mut Context<Self>) {
         self.persist_gen += 1;
         let generation = self.persist_gen;
@@ -469,8 +431,7 @@ impl SettingsWindow {
             cx.background_executor()
                 .timer(Duration::from_millis(200))
                 .await;
-            // Only the last edit in a burst writes. The palette rereads at fire
-            // time so a reset or import inside the wait isn't undone.
+
             let (latest, palette) = this
                 .update(cx, |this, _| {
                     (
@@ -481,8 +442,6 @@ impl SettingsWindow {
                 })
                 .unwrap_or((generation, palette));
             if latest == generation {
-                // Off the live static: the zoom shortcuts may have written it
-                // during the wait.
                 let font_size = palette::app_font_size();
                 let slider = tokens::app_slider_look();
                 Settings::update(move |s| {
@@ -500,8 +459,6 @@ impl SettingsWindow {
         .detach();
     }
 
-    // A side of None comes off the linked strip and moves all four.
-
     fn set_margin(&mut self, side: Option<Side>, value: f32, cx: &mut Context<Self>) {
         self.frame.margin = self.frame.margin.edited(side, value);
         self.frame_edited(cx);
@@ -516,9 +473,6 @@ impl SettingsWindow {
         self.frame.rounding = value;
         self.frame_edited(cx);
     }
-
-    // The slider look reads and writes the token static, so a workspace
-    // apply shows up here without a cached copy to resync.
 
     fn set_slider_rounding(&mut self, rounding: f32, cx: &mut Context<Self>) {
         let look = tokens::SliderLook {
@@ -544,9 +498,6 @@ impl SettingsWindow {
         self.frame.border = self.frame.border.edited(side, value);
         self.frame_edited(cx);
     }
-
-    // Linking flattens the sides onto the widest, so nothing on screen
-    // disappears.
 
     fn split_margin(&mut self, split: bool, cx: &mut Context<Self>) {
         self.margin_split = split;
@@ -578,7 +529,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Typed values may run past the strip's top; the setters accept them.
     fn frame_row(
         &self,
         scrub: &ScrubState,
@@ -620,8 +570,6 @@ impl SettingsWindow {
         )
     }
 
-    /// Persisting is the caller's: reset writes an empty map, import a full
-    /// one.
     pub(super) fn apply_palette(
         &mut self,
         palette: Palette,
@@ -638,7 +586,7 @@ impl SettingsWindow {
 
     fn reset_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.apply_palette(self.side_anchor(), window, cx);
-        // Or a settling picker burst would refill the map this just emptied.
+
         self.persist_palette = false;
         let mode = self.editor_mode;
         Settings::update(move |s| s.palette_map_mut(mode).clear());
@@ -653,8 +601,6 @@ impl SettingsWindow {
         self.persist_palette_now();
     }
 
-    /// Read the resolved palette before theming goes off, which retargets the
-    /// tint to the base.
     fn apply_song_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let themed = palette::resolved();
         self.set_art_theming(false, cx);
@@ -662,8 +608,6 @@ impl SettingsWindow {
         self.persist_palette_now();
     }
 
-    /// Unknown roles and bad values fall away; a file that isn't a map is
-    /// ignored.
     fn import_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rx = rox_core::desktop::prompt_for_paths(
             cx,
@@ -698,7 +642,6 @@ impl SettingsWindow {
         .detach();
     }
 
-    /// The derived palette while song theming drives the colors.
     fn export_palette(&mut self, cx: &mut Context<Self>) {
         let map = if palette::art_theming() {
             palette::resolved().to_map()
@@ -723,9 +666,6 @@ impl SettingsWindow {
         .detach();
     }
 
-    /// Reduce Motion's row key and switch: three ways where the platform
-    /// reports a preference, On and Off where it can't, with System read as
-    /// Off there.
     fn reduce_motion_control(&self, cx: &mut Context<Self>) -> (&'static str, Div) {
         let on = (
             rox_i18n::t!("settings-appearance-reduce-motion-on"),
@@ -816,9 +756,6 @@ impl SettingsWindow {
                             panel::toggle(settings::child_titlebar(), Self::set_child_titlebar, cx),
                         )
                     })
-                    // The stand-in titlebar only draws on Linux when the
-                    // compositor refuses the OS frame, or anywhere once child
-                    // windows go bare with it.
                     .when(
                         cfg!(target_os = "linux")
                             || (settings::bare_child_windows() && settings::child_titlebar()),
@@ -863,8 +800,6 @@ impl SettingsWindow {
                             )
                         },
                     )
-                    // Windows only: elsewhere the borderless window has no edge
-                    // resize to take away.
                     .when(cfg!(target_os = "windows"), |rows| {
                         rows.keyed(
                             "settings-appearance-resize-border",
@@ -928,8 +863,6 @@ impl SettingsWindow {
                             cx,
                         ),
                     )
-                    // Under the font row because that's where somebody looks,
-                    // though the fix is a font package.
                     .when(self.cjk_fonts_missing, |rows| {
                         rows.custom(
                             &[
@@ -1087,9 +1020,6 @@ impl SettingsWindow {
             .section(self.colors_section(q, columns, cx))
     }
 
-    /// The folders every Milkdrop surface reads presets from: the list a
-    /// Milkdrop panel's Presets page draws, here for someone who only runs
-    /// the backdrop.
     fn milkdrop_folders<'a>(
         rows: settings_ui::Rows<'a>,
         cx: &mut Context<Self>,
@@ -1113,7 +1043,6 @@ impl SettingsWindow {
         )
     }
 
-    /// Right after Transparency, whose backdrop strength it composites with.
     fn backdrop_visual_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
         let config = settings::backdrop_visual();
         let error = crate::backdrop_visual::error();
@@ -1140,13 +1069,11 @@ impl SettingsWindow {
                     &["milkdrop", "visual", "visualizer", "background"],
                     panel::toggle(config.enabled, Self::set_backdrop_visual_enabled, cx),
                 );
-                // App-wide, so it stays up with the backdrop off: a Milkdrop
-                // panel reads the same folders, and the picker sends its
-                // Manage Folders here.
+
                 if !config.enabled {
                     return Self::milkdrop_folders(rows, cx);
                 }
-                // Straight under the switch that didn't do anything.
+
                 if let Some(error) = error {
                     rows = rows.custom(&["milkdrop", "visual", "error"], || {
                         match panel::shader::unsupported(&error) {
@@ -1165,8 +1092,6 @@ impl SettingsWindow {
                     });
                 }
                 rows = rows
-                    // Works with nothing playing: the worker takes a load while
-                    // parked.
                     .keyed(
                         "settings-appearance-milkdrop-preset",
                         &[
@@ -1327,8 +1252,6 @@ impl SettingsWindow {
                             )
                         },
                     )
-                    // Favorites with nothing starred doesn't do what it says,
-                    // so say so.
                     .when(config.favorites_only && favorites == 0, |rows| {
                         rows.custom(&["milkdrop", "favorites"], || {
                             div()
@@ -1338,8 +1261,6 @@ impl SettingsWindow {
                                 .into_any_element()
                         })
                     })
-                    // From here, the panel's Tuning page in its order, so the
-                    // two visuals tune alike.
                     .keyed(
                         "settings-appearance-milkdrop-beat-sensitivity",
                         &["milkdrop", "beat", "sensitivity", "detect"],
@@ -1476,14 +1397,10 @@ impl SettingsWindow {
         )
     }
 
-    /// After the Milkdrop backdrop, the other live backdrop. The picker and
-    /// its empty and not-installed states are the Renderer panel's, and the
-    /// renderer's own settings follow as rows, kept with the backdrop.
     fn backdrop_renderer_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
         let config = crate::backdrop_renderer::config();
         let installed = rox_services::renderers::all();
 
-        // A saved renderer this machine doesn't have stays picked, by its id.
         let mut choices: Vec<(String, SharedString)> = target::renderer_choices(&installed)
             .into_iter()
             .map(|choice| (choice.owner.clone(), choice.shown()))
@@ -1497,8 +1414,6 @@ impl SettingsWindow {
             choices.insert(0, (owner.clone(), shown));
         }
 
-        // Before any window runs a session, the gate says what one would
-        // meet, so a renderer switched off reads as that straight away.
         let status = config.renderer().map(|id| {
             crate::backdrop_renderer::status(cx).unwrap_or_else(|| {
                 match rox_services::renderers::refusal(id) {
@@ -1510,7 +1425,7 @@ impl SettingsWindow {
         let status_row = status.map(|status| {
             let fix = target::status_fix(config.renderer(), &status)
                 .map(|fix| target::fix_button(fix, Self::fix_backdrop_renderer, cx));
-            // One line: a wrapped button would spill over the row below.
+
             div()
                 .flex()
                 .flex_row()
@@ -1670,7 +1585,6 @@ impl SettingsWindow {
         )
     }
 
-    /// The locked swatch shows the derived color, the same one export saves.
     fn color_cell(&self, role: &Role, picker: &Entity<ColorPickerState>, locked: bool) -> Div {
         let control: AnyElement = if locked {
             div()
@@ -1682,8 +1596,6 @@ impl SettingsWindow {
                 .opacity(0.5)
                 .into_any_element()
         } else {
-            // Counter-margin for the picker's 4px pad, so the live cell matches
-            // the locked one's 20px.
             ColorPicker::new(picker)
                 .small()
                 .m(px(-4.))
@@ -1695,8 +1607,6 @@ impl SettingsWindow {
     fn colors_section(&self, q: &Query, columns: usize, cx: &mut Context<Self>) -> Section {
         let locked = palette::art_theming();
 
-        // Import, inverse and reset lock with the editor; Apply Song Theme is
-        // live only while theming is on. Export always works.
         let inverse_label = match self.editor_mode {
             palette::Mode::Dark => rox_i18n::t!("settings-appearance-inverse-from-light"),
             palette::Mode::Light => rox_i18n::t!("settings-appearance-inverse-from-dark"),

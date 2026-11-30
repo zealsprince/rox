@@ -1,21 +1,3 @@
-//! Canvas items that follow state (ADR 33's amendment of 2026-11-16). An item
-//! names a piece of state from the table Custom Controls picks from
-//! ([`buttons::STATES`]), and for each of that state's cases it can hide, fade,
-//! show another image or take another color. Nothing is an expression: the
-//! state id and the case ids are only ever looked up in that fixed table, so
-//! an id it doesn't have changes nothing, and a canvas from a newer build or
-//! from someone else draws as if that item followed nothing.
-//!
-//! The state is read once per render into [`Cases`]. The panel's observers
-//! read it again and ask for a render only when a case moved.
-//!
-//! The canvas adds states of its own to that table, ones only it can read
-//! ([`CANVAS_STATES`]): whether each of the playing track's fields is empty,
-//! whether it has a cover, and the canvas's own shape. A case can also give
-//! its item a place of its own and a group a stack of its own, which is how a
-//! look rearranges for a tall canvas. Those cut, whatever the ease: a place
-//! that glided would trail a window being dragged.
-
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::time::Duration;
@@ -28,29 +10,18 @@ use crate::canvas::fades;
 use crate::canvas::text::{self, Values};
 use crate::panels::controls;
 
-/// The opacity an item its case hides draws at in design mode, so it can
-/// still be found and picked.
 pub(crate) const GHOST: f32 = 0.25;
 
-/// The case each followed state is in, by state id.
 pub(crate) type Cases = HashMap<&'static str, &'static str>;
 
-/// The canvas's own box, tall or wide.
 pub(crate) const SHAPE: &str = "canvas.shape";
 
 const ART: &str = "player.art";
 
-/// The playing track's fields: `track.` and a placeholder's name, so
-/// `track.album` is empty exactly when `%album%` renders nothing.
 const TRACK: &str = "track.";
 
-/// The width over height where a canvas turns from tall to wide.
 const SHAPE_SPLIT: f32 = 1.0;
 
-/// How far past the split, as a factor, a canvas has to go before it turns:
-/// tall below 0.943, wide above 1.06, and between them whichever it was. A
-/// window dragged slowly across the split turns once, and a few pixels from a
-/// scrollbar or a snap never flip it.
 const SHAPE_BAND: f32 = 1.06;
 
 const FIELD_CASES: &[StateCase] = &[
@@ -78,10 +49,7 @@ const fn field(id: &'static str, label_key: &'static str) -> StateSpec {
     }
 }
 
-/// The states only a canvas can read, in the order its picker lists them.
-/// Custom Controls doesn't offer them: a button has no track text, cover or
-/// box of its own to follow. Their ids are saved in layouts forever, like
-/// [`buttons::STATES`]'s.
+/// Their ids are saved in layouts forever, like [`buttons::STATES`]'s.
 pub(crate) static CANVAS_STATES: &[StateSpec] = &[
     field("track.title", "canvas-state-track-title"),
     field("track.artist", "canvas-state-track-artist"),
@@ -135,21 +103,16 @@ pub(crate) static CANVAS_STATES: &[StateSpec] = &[
     },
 ];
 
-/// Never called: [`read`] answers the canvas's own states from [`Sense`].
 fn read_by_canvas(_: &buttons::Live) -> &'static str {
     ""
 }
 
-/// The state `id` names, from either table.
 pub(crate) fn spec(id: &str) -> Option<&'static StateSpec> {
     controls::state_spec(id).or_else(|| CANVAS_STATES.iter().find(|spec| spec.id == id))
 }
 
-/// What only the canvas can say, for the states it reads itself.
 pub(crate) struct Sense<'a> {
-    /// The playing track's fields, as its text items fill them.
     pub values: &'a Values,
-    /// Whether the playing track has a cover, held while the next loads.
     pub art: bool,
     pub shape: Option<Shape>,
 }
@@ -161,8 +124,6 @@ pub(crate) enum Shape {
 }
 
 impl Shape {
-    /// The shape a canvas of `viewport` takes, having held `held`. A box
-    /// with no area keeps what it had.
     pub(crate) fn next(held: Option<Shape>, viewport: Viewport) -> Option<Shape> {
         if !(viewport.width > 0. && viewport.height > 0.) {
             return held;
@@ -185,7 +146,6 @@ impl Shape {
     }
 }
 
-/// The case a canvas state is in, None for a state that isn't the canvas's.
 fn read_canvas(id: &str, sense: &Sense) -> Option<&'static str> {
     if id == ART {
         return Some(if sense.art { "present" } else { "none" });
@@ -199,15 +159,12 @@ fn read_canvas(id: &str, sense: &Sense) -> Option<&'static str> {
     Some(if empty { "empty" } else { "present" })
 }
 
-/// What an item's case does to it this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Applied<'a> {
     pub visible: bool,
     pub opacity: f32,
     pub asset: Option<&'a str>,
     pub color: Option<&'a str>,
-    /// The entry drawn, whose hover and pressed looks stand in for the
-    /// item's own.
     pub case: Option<&'a Case>,
 }
 
@@ -223,9 +180,7 @@ impl Default for Applied<'_> {
     }
 }
 
-/// The state `item` follows, when the table has it.
 pub(crate) fn followed(item: &CanvasItem) -> Option<&'static StateSpec> {
-    // Every item asks every frame, and most follow nothing.
     if item.state.is_empty() {
         return None;
     }
@@ -233,24 +188,18 @@ pub(crate) fn followed(item: &CanvasItem) -> Option<&'static StateSpec> {
     spec(&item.state)
 }
 
-/// Whether any item follows one of the playing track's fields, which the
-/// canvas then holds the track's values for, text or no text.
 pub(crate) fn needs_values(canvas: &CanvasState) -> bool {
     let mut found = false;
     canvas.walk(&mut |item, _| found |= item.state.starts_with(TRACK));
     found
 }
 
-/// Whether any item, inside groups too, follows a state the table has. A
-/// canvas where none does reads nothing and observes nothing more.
 pub(crate) fn follows(canvas: &CanvasState) -> bool {
     let mut found = false;
     canvas.walk(&mut |item, _| found |= followed(item).is_some());
     found
 }
 
-/// Whether a followed state reads the playing track's marks, which cost
-/// queries.
 pub(crate) fn needs_marks(canvas: &CanvasState) -> bool {
     let mut found = false;
     canvas.walk(&mut |item, _| {
@@ -259,7 +208,6 @@ pub(crate) fn needs_marks(canvas: &CanvasState) -> bool {
     found
 }
 
-/// Every followed state's case, each state read once.
 pub(crate) fn read(canvas: &CanvasState, live: &buttons::Live, sense: &Sense) -> Cases {
     let mut cases = Cases::new();
     canvas.walk(&mut |item, _| {
@@ -277,9 +225,6 @@ pub(crate) fn read(canvas: &CanvasState, live: &buttons::Live, sense: &Sense) ->
     cases
 }
 
-/// The case `item` draws: `preview` when it names one of its state's cases,
-/// a look's preview after a colon left off, or else the state's live case.
-/// The flag says whether it came from the preview.
 fn current_case(
     item: &CanvasItem,
     cases: &Cases,
@@ -294,10 +239,6 @@ fn current_case(
     previewed.or_else(|| cases.get(spec.id).map(|case| (*case, false)))
 }
 
-/// What `item` looks like in the case its state is in, or in `preview` when
-/// the inspector names one, a look's preview after a colon left off. An
-/// empty or unknown state, a case the state doesn't have, and a case with no
-/// entry all give the default, which changes nothing.
 pub(crate) fn resolve<'a>(
     item: &'a CanvasItem,
     cases: &Cases,
@@ -311,7 +252,6 @@ pub(crate) fn resolve<'a>(
         return Applied::default();
     };
 
-    // A hand-edited file can hold any number here.
     let opacity = if entry.opacity.is_finite() {
         entry.opacity.clamp(0., 1.)
     } else {
@@ -328,18 +268,11 @@ pub(crate) fn resolve<'a>(
     }
 }
 
-/// The item's live offsets with its case's opacity folded in, eased and with
-/// its looks: it rides the same product a route's does, so a group's case
-/// reaches its children.
 pub(crate) fn fold(mut live: Live, opacity: f32) -> Live {
     live.opacity *= opacity;
     live
 }
 
-/// Points `item` at `state`. Cases the new state doesn't have go, so picking
-/// None clears them all. An empty On Click takes the state's own command, as
-/// a Custom Controls button does, except on a grid, whose panels own the
-/// click.
 pub(crate) fn set_state(item: &mut CanvasItem, state: String) {
     let spec = spec(&state);
     item.cases.retain(|case| {
@@ -352,9 +285,6 @@ pub(crate) fn set_state(item: &mut CanvasItem, state: String) {
     }
 }
 
-/// Edits the entry for case `when`, making it first if there's none. An entry
-/// edited back to changing nothing goes, so an untouched case saves as no
-/// entry at all.
 pub(crate) fn edit_case(item: &mut CanvasItem, when: &str, edit: impl FnOnce(&mut Case)) {
     let index = match item.cases.iter().position(|case| case.when == when) {
         Some(index) => index,
@@ -374,8 +304,6 @@ pub(crate) fn edit_case(item: &mut CanvasItem, when: &str, edit: impl FnOnce(&mu
     }
 }
 
-/// How long a change of case eases on `item`. The shape cuts unless the item
-/// asks for an ease, since its cases move things while a window is dragged.
 pub(crate) fn ease_length(item: &CanvasItem, still: bool) -> Duration {
     if item.ease.is_none() && item.state == SHAPE {
         return Duration::ZERO;
@@ -384,7 +312,6 @@ pub(crate) fn ease_length(item: &CanvasItem, still: bool) -> Duration {
     fades::length(item, still)
 }
 
-/// The picker's headings and the states under each, in order.
 pub(crate) fn picker_groups() -> [(&'static str, Vec<&'static StateSpec>); 4] {
     let table = |prefix: &str| {
         buttons::STATES
@@ -414,17 +341,12 @@ pub(crate) fn picker_groups() -> [(&'static str, Vec<&'static StateSpec>); 4] {
 
 // ── A case's place and stack ──
 
-/// Whether any item has a case that moves it or restacks its children.
 pub(crate) fn moves_any(canvas: &CanvasState) -> bool {
     let mut found = false;
     canvas.walk(&mut |item, _| found |= item.cases.iter().any(Case::moves));
     found
 }
 
-/// `item` as its case places it: a copy with the case's place and stack laid
-/// over its own when the case has either, or the item itself. The copy is
-/// shallow, a group's children and a grid's dock left behind, so it's for
-/// placing and drawing only: read those from the item.
 pub(crate) fn placed<'a>(item: &'a CanvasItem, case: Option<&Case>) -> Cow<'a, CanvasItem> {
     let Some(case) = case.filter(|case| case.moves()) else {
         return Cow::Borrowed(item);
@@ -444,8 +366,6 @@ fn moved(item: &mut CanvasItem, case: &Case) {
     }
 }
 
-/// Everything but what a group holds and a grid's dock, which can run to
-/// many items and a whole layout tree.
 fn shallow(item: &CanvasItem) -> CanvasItem {
     let content = match &item.content {
         Content::Group { .. } => Content::Group { items: Vec::new() },
@@ -475,8 +395,6 @@ fn shallow(item: &CanvasItem) -> CanvasItem {
     }
 }
 
-/// A stack's children as their cases place them, for laying it out. The
-/// list itself when none of them moves.
 pub(crate) fn placed_children<'a>(
     children: &'a [CanvasItem],
     cases: &Cases,
@@ -509,17 +427,10 @@ pub(crate) fn placed_children<'a>(
     )
 }
 
-/// What the canvas draws for the editor: the live cases, and what the
-/// inspector previews in place of them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct View {
-    /// Every followed state's case, a state previewed across the canvas
-    /// already standing in for its live one.
     pub cases: Cases,
-    /// The selected item and the case the inspector previews on it.
     pub preview: Option<(String, String)>,
-    /// The state previewed on every item that follows it. Only the shape
-    /// previews this way, since a layout is the whole canvas's.
     pub across: Option<&'static str>,
 }
 
@@ -531,9 +442,6 @@ impl View {
             .map(|(_, case)| case.as_str())
     }
 
-    /// The case an edit to `item`'s place or stack lands in: the one it
-    /// draws, when that case already moves it or the inspector previews it.
-    /// None for the item's own.
     fn routed(&self, item: &CanvasItem) -> Option<&'static str> {
         let (when, previewed) = current_case(item, &self.cases, self.preview_for(item))?;
         let across = self.across.is_some_and(|state| state == item.state);
@@ -545,7 +453,6 @@ impl View {
         (previewed || across || moves).then_some(when)
     }
 
-    /// Whether any item's edits land in a case.
     fn routes_any(&self, canvas: &CanvasState) -> bool {
         let mut found = false;
         canvas.walk(&mut |item, _| found |= self.routed(item).is_some());
@@ -557,8 +464,6 @@ impl View {
     }
 }
 
-/// Every item where its case puts it, whole: what the editor's arithmetic
-/// measures and its edits change. The canvas itself when nothing moves.
 pub(crate) fn drawn<'a>(canvas: &'a CanvasState, view: &View) -> Cow<'a, CanvasState> {
     let mut moves = false;
     canvas.walk(&mut |item, _| moves |= view.entry(item).is_some_and(Case::moves));
@@ -575,11 +480,6 @@ pub(crate) fn drawn<'a>(canvas: &'a CanvasState, view: &View) -> Cow<'a, CanvasS
     Cow::Owned(out)
 }
 
-/// Runs `edit` on the canvas as it's drawn, then writes it back: a changed
-/// place or stack lands in the case it was drawn in when [`View::routed`]
-/// says so, and on the item otherwise. Everything else the edit changed is
-/// kept as it made it. With no case to land in, `edit` runs on the canvas
-/// straight.
 pub(crate) fn edit_drawn(
     canvas: &mut CanvasState,
     view: &View,
@@ -645,8 +545,6 @@ mod tests {
         serde_json::from_value(value).expect("an item parses")
     }
 
-    /// An image following playback: a pause glyph while playing, hidden while
-    /// paused.
     fn play_button() -> CanvasItem {
         item(json!({
             "id": "play",
@@ -681,7 +579,6 @@ mod tests {
         let mut newer = play_button();
         newer.state = "player.from_a_newer_build".to_string();
 
-        // Whatever the cases say, and whatever the map holds under the id.
         let mut held = Cases::new();
         held.insert("player.from_a_newer_build", "paused");
         assert_eq!(resolve(&newer, &held, None), Applied::default());
@@ -705,7 +602,6 @@ mod tests {
             Applied::default()
         );
 
-        // A case id the state doesn't have is never the one drawn.
         button.cases[0].when = "sideways".to_string();
         assert_eq!(
             resolve(&button, &cases(&[("player.playback", "playing")]), None),
@@ -733,7 +629,6 @@ mod tests {
         assert_eq!(playing.asset, Some("pause"));
         assert_eq!(playing.color, None);
 
-        // The inspector's preview stands in for the live case.
         let previewed = resolve(
             &button,
             &cases(&[("player.playback", "paused")]),
@@ -755,7 +650,6 @@ mod tests {
             Some("playing")
         );
 
-        // The item's own look names no case, so the live one draws under it.
         assert!(!resolve(&button, &paused, Some(":hover")).visible);
     }
 
@@ -766,7 +660,6 @@ mod tests {
         let applied = resolve(&button, &cases(&[("player.playback", "playing")]), None);
         assert_eq!(applied.opacity, 0.5);
 
-        // A route's share and the case's both ride the item's own.
         let routed = Live {
             opacity: 0.5,
             ..Live::default()
@@ -792,7 +685,6 @@ mod tests {
         .expect("in front of the camera");
         assert!((projected.opacity - 0.8 * 0.5 * 0.5).abs() < 1e-6);
 
-        // A file can say anything; what draws stays in range.
         button.cases[0].opacity = f32::NAN;
         let odd = resolve(&button, &cases(&[("player.playback", "playing")]), None);
         assert_eq!(odd.opacity, 1.);
@@ -874,7 +766,6 @@ mod tests {
         assert!(follows(&canvas));
         assert!(!needs_marks(&canvas));
 
-        // Inside a group too.
         let canvas = CanvasState {
             items: vec![item(json!({
                 "id": "g",
@@ -893,21 +784,17 @@ mod tests {
     fn the_shape_turns_only_past_the_band_either_side_of_square() {
         let next = |held, width| Shape::next(held, viewport(width, 1000.));
 
-        // A first reading splits at square.
         assert_eq!(next(None, 1001.), Some(Shape::Wide));
         assert_eq!(next(None, 999.), Some(Shape::Tall));
 
-        // Narrowing, wide holds down to 0.943.
         assert_eq!(next(Some(Shape::Wide), 970.), Some(Shape::Wide));
         assert_eq!(next(Some(Shape::Wide), 944.), Some(Shape::Wide));
         assert_eq!(next(Some(Shape::Wide), 940.), Some(Shape::Tall));
 
-        // Widening, tall holds up to 1.06.
         assert_eq!(next(Some(Shape::Tall), 1030.), Some(Shape::Tall));
         assert_eq!(next(Some(Shape::Tall), 1060.), Some(Shape::Tall));
         assert_eq!(next(Some(Shape::Tall), 1061.), Some(Shape::Wide));
 
-        // A box with no area keeps what it had.
         assert_eq!(
             Shape::next(Some(Shape::Tall), viewport(0., 1000.)),
             Some(Shape::Tall)
@@ -936,12 +823,11 @@ mod tests {
 
         assert_eq!(read("track.title"), Some("present"));
         assert_eq!(read("track.year"), Some("present"));
-        // A tag of spaces trims away, as a text item's hole does.
+
         assert_eq!(read("track.album"), Some("empty"));
         assert_eq!(read("track.artist"), Some("empty"));
         assert_eq!(read("track.nonsense"), None);
 
-        // Nothing playing leaves every field empty.
         let none = Values::new();
         assert_eq!(read_canvas("track.title", &sense(&none)), Some("empty"));
     }
@@ -958,7 +844,6 @@ mod tests {
         assert_eq!(read_canvas(ART, &held), Some("present"));
         assert_eq!(read_canvas(SHAPE, &held), Some("tall"));
 
-        // Custom Controls' states aren't the canvas's to answer.
         assert_eq!(read_canvas("player.playback", &held), None);
     }
 
@@ -1006,8 +891,6 @@ mod tests {
         assert_eq!(ease_length(&playing, false), fades::EASE);
     }
 
-    /// A deck that sits on the left as a column, and across the top as a
-    /// row when tall.
     fn deck() -> CanvasItem {
         item(json!({
             "id": "deck",
@@ -1045,7 +928,7 @@ mod tests {
         let as_tall = placed(&deck, resolve(&deck, &tall, None).case);
         assert_eq!(as_tall.place.anchor, rox_canvas::Anchor::Top);
         assert_eq!(as_tall.stack.map(|stack| stack.gap), Some(20.));
-        // What the group holds is left behind, to be read from the item.
+
         assert!(matches!(&as_tall.content, Content::Group { items } if items.is_empty()));
     }
 
@@ -1071,7 +954,7 @@ mod tests {
         }];
         let laid = placed_children(&moving, &cases(&[(SHAPE, "tall")]), None);
         assert_eq!(laid[1].place.size[0], rox_canvas::Length::Units(5.));
-        // A grid's dock isn't copied for it.
+
         assert!(matches!(&laid[1].content, Content::Grid { dock } if dock.is_null()));
     }
 
@@ -1088,7 +971,6 @@ mod tests {
         let mut held = canvas(vec![deck()]);
         let own = held.items[0].place;
 
-        // Previewing tall from a wide canvas: the drag lands in tall.
         edit_drawn(&mut held, &view("wide", Some("tall")), |drawn| {
             let deck = drawn.find_mut("deck").unwrap();
             assert_eq!(
@@ -1108,7 +990,6 @@ mod tests {
         );
         assert_eq!(tall.anchor, Some(rox_canvas::Anchor::Top));
 
-        // The children's things are kept as they were: the grid's dock too.
         let Content::Group { items } = &deck.content else {
             unreachable!()
         };
@@ -1120,14 +1001,12 @@ mod tests {
         let mut held = canvas(vec![deck()]);
         let tall = held.items[0].cases[0].clone();
 
-        // Live and wide, no preview: wide has no place, so the item's own.
         edit_drawn(&mut held, &view("wide", None), |drawn| {
             drawn.find_mut("deck").unwrap().place.scale = 2.;
         });
         assert_eq!(held.items[0].place.scale, 2.);
         assert_eq!(held.items[0].cases[0], tall);
 
-        // Live and tall, which moves it: the edit lands in tall.
         edit_drawn(&mut held, &view("tall", None), |drawn| {
             let deck = drawn.find_mut("deck").unwrap();
             deck.stack = deck
@@ -1188,7 +1067,6 @@ mod tests {
             drawn.find_mut("other").unwrap().place.scale = 3.;
         });
 
-        // Previewed with no place yet, it gets one in that case.
         let other = &held.items[1];
         assert_eq!(other.place.scale, 1.);
         assert_eq!(other.cases[0].when, "tall");

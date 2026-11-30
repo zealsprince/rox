@@ -1,9 +1,3 @@
-//! The app's own panel layer per ADR 7. The dock, tabs, splits and resize
-//! come from gpui-component. Panels are views over the shared entities in
-//! [`AppState`], so a duplicate is a second view with its own config over
-//! the same state, and a popped-out panel is the same entity rehosted in
-//! its own OS window.
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -49,7 +43,6 @@ pub use arrange::*;
 pub mod shader;
 pub use shader::PanelShader;
 
-// Panels reach the rox-panel-kit widget layer through crate::panel.
 pub use rox_panel_kit::ui::{PageBody, Query, Rows, Section};
 pub use rox_panel_kit::{
     Align, FlickState, ModeSpec, PANEL_NAV_CONTEXT, PatternNote, ResumeIdle, SLIDER_STEP,
@@ -66,41 +59,28 @@ pub use rox_panel_kit::{
     value_slider_edit_over, value_slider_edit_sized, window_body, workspace_body,
 };
 
-/// The shared entities every panel renders over. Cloning shares the
-/// handles, not the state.
 #[derive(Clone)]
 pub struct AppState {
     pub library: Entity<Library>,
     pub player: Entity<Player>,
     pub selection: Entity<Selection>,
-    /// This run's cue points, never written down. One per workspace so a strip,
-    /// its duplicate and the key commands all mark the same song.
     pub cues: Entity<Cues>,
     pub query: Entity<SharedQuery>,
     pub tab_hosts: Entity<TabHosts>,
-    /// One bake shared by every window over this player.
     pub now_art: Entity<NowPlayingArt>,
     pub thumbs: Entity<Thumbs>,
     pub portraits: Entity<Portraits>,
-    /// One per player: a second copy would fire the scrobble and the cover
-    /// lookup twice per song.
+    /// One per player: a second copy would fire the scrobble and the cover lookup twice per song.
     pub radio: Entity<Radio>,
-    /// Also holds the live scrobble config, for the panels' threshold markers.
     pub scrobbler: Entity<Scrobbler>,
-    /// Also holds its live config, for the settings page.
     pub listenbrainz: Entity<ListenBrainz>,
     pub librefm: Entity<LibreFm>,
     pub history: Entity<History>,
     pub discord: Entity<DiscordPresence>,
-    /// The shared modulation pool. Panels tick it from their paint and read
-    /// values; edits persist through settings.
     pub signals: Arc<rox_viz::signal::SignalHub>,
 }
 
 impl AppState {
-    /// Where the scrobble threshold line goes, 0 to 1, or None while no
-    /// destination would send on it. It depends on the switch and all three
-    /// accounts, which is why it's asked here.
     pub fn scrobble_marker(&self, cx: &gpui::App) -> Option<f32> {
         let scrobbler = self.scrobbler.read(cx);
         let armed = scrobbler.scrobbling()
@@ -111,10 +91,7 @@ impl AppState {
     }
 }
 
-/// Every tab panel that has hosted one of our panels, reported from
-/// `on_added_to`. The dock creates tab panels on its own when a tab is
-/// dragged into a split and announces none of them, so this is how the
-/// Panels menu finds a live one.
+/// The dock makes tab panels on its own when a tab is dragged into a split, and announces none.
 #[derive(Default)]
 pub struct TabHosts {
     hosts: Vec<WeakEntity<TabPanel>>,
@@ -128,7 +105,6 @@ impl TabHosts {
         self.hosts.push(tabs);
     }
 
-    /// Every tab group still alive, oldest first.
     pub fn groups(&self) -> Vec<Entity<TabPanel>> {
         self.hosts
             .iter()
@@ -144,8 +120,6 @@ impl TabHosts {
     }
 }
 
-/// Focus the first open panel with this built-in name across every tab
-/// group. Popped-out panels live in their own windows, so they never match.
 pub fn focus_panel_named(
     hosts: &Entity<TabHosts>,
     name: &str,
@@ -169,9 +143,6 @@ pub fn focus_panel_named(
     false
 }
 
-/// [`icon_control`] with a crossfade running through it: an accent wash
-/// sweeps across in the skip's direction, its soft edge at the fade's
-/// progress. None is the plain button.
 pub fn icon_control_fading<V: 'static>(
     icon: &'static str,
     color: Rgba,
@@ -183,19 +154,15 @@ pub fn icon_control_fading<V: 'static>(
 ) -> Stateful<Div> {
     icon_control_sized(icon, px(16.), color, tip, on_click, cx)
         .when_some(fade, |d, fade| {
-            // Soft-edged, since a moving hard line reads as a progress bar.
             let wash = palette::alpha(palette::accent(), 0x66);
             let clear = palette::alpha(palette::accent(), 0x00);
             let at = fade.progress();
             d.bg(linear_gradient(
-                // 270 runs right to left, so a Previous sweeps back.
                 if fade.back { 270. } else { 90. },
                 linear_color_stop(wash, (at - EDGE).max(0.0)),
                 linear_color_stop(clear, (at + EDGE).min(1.0)),
             ))
         })
-        // A completed fade leaves the button washed, and cutting that to nothing
-        // reads as a glitch, so it flashes one notch brighter and dissolves.
         .when_some(outro, |d, strength| {
             d.bg(palette::alpha(
                 palette::accent(),
@@ -204,11 +171,8 @@ pub fn icon_control_fading<V: 'static>(
         })
 }
 
-/// The sweep edge's blur either side of the fade position, as a fraction of the button.
 const EDGE: f32 = 0.2;
 
-/// A's fraction of the track, and B's once marked. None while nothing is
-/// marked or the duration hasn't resolved.
 pub fn ab_fractions(ab: AbState, duration_secs: Option<f64>) -> Option<(f32, Option<f32>)> {
     let duration = duration_secs.filter(|d| *d > 0.0)?;
     let frac = |secs: f64| (secs / duration) as f32;
@@ -219,9 +183,6 @@ pub fn ab_fractions(ab: AbState, duration_secs: Option<f64>) -> Option<(f32, Opt
     }
 }
 
-/// Paint the A-B section over a strip: a line at each end and an accent
-/// wash between them. With only A down the line stands alone. `weight`
-/// scales every alpha, for a strip fading its shape in or out.
 pub fn paint_ab(
     ab: Option<(f32, Option<f32>)>,
     weight: f32,
@@ -269,10 +230,9 @@ pub fn paint_ab(
     }
 }
 
-/// Light enough that the played side's own fill reads through.
 const AB_WASH: u8 = 0x30;
 const AB_LINE: u8 = 0xcc;
-/// A touch under the playhead, so the head stands out when it crosses one.
+
 const AB_LINE_W: f32 = 1.5;
 
 pub fn seek_fraction(player: &Entity<Player>, fraction: f32, cx: &App) {
@@ -286,9 +246,6 @@ pub fn seek_fraction(player: &Entity<Player>, fraction: f32, cx: &App) {
     player.seek_to(fraction as f64 * duration);
 }
 
-/// The time under the pointer as a pill that follows the cursor. Drop it
-/// over the strip's relative container: it covers the strip to catch every
-/// move, and a click bubbles through to the strip's own seek handler.
 pub fn seek_hover<V: 'static>(
     scrub: &ScrubState,
     duration: f64,
@@ -321,13 +278,10 @@ pub fn seek_hover<V: 'static>(
         })
 }
 
-/// A strip shorter than this can't hold the pill clear of the pointer on it.
 const PILL_INSIDE_MIN_H: f32 = 56.0;
 
-/// The pill's own height and its gap, the room it needs over a strip.
 const PILL_ROOM: f32 = 36.0;
 
-/// A pointer's body hangs about this far under its hot spot.
 const POINTER_DROP: Pixels = px(24.);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -337,9 +291,6 @@ enum PillSide {
     Below,
 }
 
-/// A short strip puts its pill outside itself, where the pointer on the
-/// strip can't cover it: above, or below when the window ends too soon
-/// over the strip. None is a strip not laid out yet.
 fn pill_side(strip: Option<Bounds<Pixels>>, scale: f32) -> PillSide {
     let Some(strip) = strip else {
         return PillSide::Inside;
@@ -354,8 +305,6 @@ fn pill_side(strip: Option<Bounds<Pixels>>, scale: f32) -> PillSide {
     }
 }
 
-/// A readout pill centered on the pointer's place along a strip, by a
-/// zero-width column at the fraction. Drop it into the strip's hover layer.
 pub fn hover_pill(scrub: &ScrubState, fraction: f32, text: String) -> AnyElement {
     let column = div()
         .absolute()
@@ -367,7 +316,6 @@ pub fn hover_pill(scrub: &ScrubState, fraction: f32, text: String) -> AnyElement
         .child(
             div()
                 .flex_none()
-                // The zero-width column gives the text no room, so a time would wrap per glyph.
                 .whitespace_nowrap()
                 .px(tokens::SPACE_SM)
                 .py(px(2.))
@@ -380,8 +328,6 @@ pub fn hover_pill(scrub: &ScrubState, fraction: f32, text: String) -> AnyElement
                 .child(text),
         );
 
-    // Outside the strip the pill is deferred: that takes it past the panel's
-    // clip and draws it over the neighbour it lands on.
     match pill_side(scrub.bounds(), palette::row_scale()) {
         PillSide::Inside => column.top(tokens::SPACE_XS).into_any_element(),
 
@@ -393,8 +339,7 @@ pub fn hover_pill(scrub: &ScrubState, fraction: f32, text: String) -> AnyElement
     }
 }
 
-/// Repaint the tab panel hosting a renamed panel. The tab bar only repaints
-/// when the tab panel itself is notified.
+/// The tab bar only repaints when the tab panel itself is notified.
 pub fn refresh_tab_panel(tab_panel: &Option<WeakEntity<TabPanel>>, cx: &mut App) {
     if let Some(tabs) = tab_panel.as_ref().and_then(|tabs| tabs.upgrade()) {
         tabs.update(cx, |_, cx| cx.notify());
@@ -406,8 +351,6 @@ pub fn config_from_info<C: Default + serde::de::DeserializeOwned>(info: &PanelIn
         return C::default();
     };
 
-    // The default is still the right answer, but a silent one hides a
-    // preset or layout that stopped matching its config.
     serde_json::from_value(value.clone()).unwrap_or_else(|e| {
         log::warn!(
             "panel config: {} did not decode, using defaults: {e}",
@@ -417,10 +360,8 @@ pub fn config_from_info<C: Default + serde::de::DeserializeOwned>(info: &PanelIn
     })
 }
 
-/// The Dock Back entry: moves a popped-out panel into the newest live tab
-/// group and closes its window. Cross-window drags can't bring a panel home
-/// (a held button pins pointer events to its window, and Wayland hides
-/// window positions), so this menu is the way back.
+/// Cross-window drags can't bring a panel home: a held button pins pointer events to its window,
+/// and Wayland hides window positions.
 pub fn dock_back_item(menu: PopupMenu, panel: Arc<dyn PanelView>, state: AppState) -> PopupMenu {
     let hosts = state.tab_hosts.clone();
     menu.item(
@@ -432,7 +373,6 @@ pub fn dock_back_item(menu: PopupMenu, panel: Arc<dyn PanelView>, state: AppStat
                         tabs.add_panel(panel.clone(), window, cx);
                     }),
 
-                    // An emptied main window shows no group to join.
                     None => crate::openers::dock_back_home(panel.clone(), cx),
                 }
                 window.remove_window();
@@ -440,10 +380,6 @@ pub fn dock_back_item(menu: PopupMenu, panel: Arc<dyn PanelView>, state: AppStat
     )
 }
 
-/// The Pop Out and Close tail of a panel's menu. Pass the tab panel it's
-/// in, from `on_added_to`. Close lives here so every panel has it wherever
-/// its menu shows; for a solo content panel it's the only close there is.
-/// Popped out there's no Close, since closing the window is the close.
 pub fn popout_item<P: Panel>(
     menu: PopupMenu,
     panel: &Entity<P>,
@@ -451,14 +387,11 @@ pub fn popout_item<P: Panel>(
     state: AppState,
     window: &Window,
 ) -> PopupMenu {
-    // No tab strip: either popped out, where the way home belongs, or in a
-    // composite's slot, where the tail ends.
     let Some(tabs) = tab_panel.clone() else {
         if !dock_back_offered(window) {
             return menu;
         }
-        // Kept out of design mode, unlike the rows below: a popped-out window has
-        // no other way back into the layout.
+
         return dock_back_item(menu, Arc::new(panel.clone()), state);
     };
     if !settings::design_mode() {
@@ -485,8 +418,6 @@ pub fn popout_item<P: Panel>(
             .icon(Icon::default().path(icons::CLOSE))
             .on_click(move |_, window, cx| {
                 if panel.read(cx).locked(cx) {
-                    // The pin absorbs a stray click, so route it to a confirm. With no
-                    // workspace behind the window, the pin just holds.
                     let view: Arc<dyn PanelView> = Arc::new(panel.clone());
                     crate::openers::confirm_close_locked(view, tabs.clone(), window, cx);
                     return;
@@ -501,9 +432,6 @@ pub fn popout_item<P: Panel>(
     )
 }
 
-/// The Duplicate entry: a second panel of the same type in this one's tab
-/// strip, config copied. `make` builds the copy from the source, since each
-/// panel's `new` takes a different shape. No tab strip, no entry.
 pub fn duplicate_item<P: Panel>(
     menu: PopupMenu,
     panel: &Entity<P>,
@@ -528,8 +456,6 @@ pub fn duplicate_item<P: Panel>(
     )
 }
 
-/// Reveal a track's file in the platform file manager. The id resolves to
-/// its path at click time, so a re-scanned file is still found.
 pub fn reveal_item(menu: PopupMenu, state: AppState, id: Option<i64>) -> PopupMenu {
     let Some(id) = id else {
         return menu;
@@ -551,9 +477,7 @@ pub fn reveal_item(menu: PopupMenu, state: AppState, id: Option<i64>) -> PopupMe
     )
 }
 
-/// Whether every one of these tracks is a file of its own on disk. A cue
-/// track isn't: its file is the whole disc, so trashing one track would take
-/// the rest of the image with it.
+/// A cue track's file is the whole disc, so trashing one track would take the whole image.
 pub fn trashable(state: &AppState, ids: &[i64], cx: &App) -> bool {
     let library = state.library.read(cx);
 
@@ -564,9 +488,6 @@ pub fn trashable(state: &AppState, ids: &[i64], cx: &App) -> bool {
             .is_ok_and(|keys| keys.len() == ids.len() && keys.iter().all(|key| key.sub == 0))
 }
 
-/// Move to Trash, the last of the track actions and behind a rule of its
-/// own. Left out unless the whole selection is [`trashable`], and the click
-/// only asks: the workspace confirms before a file moves.
 pub fn trash_item(menu: PopupMenu, state: AppState, ids: Vec<i64>, cx: &App) -> PopupMenu {
     if !trashable(&state, &ids, cx) {
         return menu;
@@ -581,8 +502,6 @@ pub fn trash_item(menu: PopupMenu, state: AppState, ids: Vec<i64>, cx: &App) -> 
     )
 }
 
-/// A plugin row's source and item, the plugin's own key being the row's
-/// path. None for anything else.
 pub fn plugin_item(key: &rox_library::cue::TrackKey) -> Option<(String, String)> {
     (key.origin() == rox_library::cue::Origin::Plugin).then(|| {
         (
@@ -592,9 +511,6 @@ pub fn plugin_item(key: &rox_library::cue::TrackKey) -> Option<(String, String)>
     })
 }
 
-/// Open in Browser and Copy Link for one plugin track or node, when its
-/// plugin offers links. The plugin names the page at click time
-/// (`source.link`), so the link is never stale.
 pub fn link_items(menu: PopupMenu, source: &str, item: String) -> PopupMenu {
     if !rox_services::plugins::has_links(source) {
         return menu;
@@ -621,10 +537,7 @@ pub fn link_items(menu: PopupMenu, source: &str, item: String) -> PopupMenu {
     )
 }
 
-/// The URL comes from a plugin, so it only ever reaches the user's browser
-/// or clipboard, and only an http or https one gets that far (the wire
-/// checks it). The answer lands after the menu has closed, so it reports
-/// in a toast on the window the menu was in.
+/// The URL comes from a plugin, so it only reaches the browser or clipboard, and only http(s).
 fn follow_link(source: String, item: String, open: bool, origin: AnyWindowHandle, cx: &mut App) {
     let task = rox_services::plugins::link(&source, item.clone(), cx);
 
@@ -644,8 +557,6 @@ fn follow_link(source: String, item: String, open: bool, origin: AnyWindowHandle
                 Toast::new(Tone::Info, rox_i18n::t!("panel-link-missing")).post(origin, cx);
             }
 
-            // The click was the user's, so the plugin's own message is
-            // theirs to read, the rule browse and sync errors follow.
             Err(e) => {
                 log::warn!("{source}: link for {item}: {e}");
                 Toast::new(Tone::Bad, e)
@@ -658,8 +569,6 @@ fn follow_link(source: String, item: String, open: bool, origin: AnyWindowHandle
     .detach();
 }
 
-/// What the Copy submenu can put on the clipboard for one track. Resolved
-/// at click time, so a copy after a rescan reads the file where it is now.
 pub struct CopyText {
     pub path: PathBuf,
     pub title: String,
@@ -668,13 +577,10 @@ pub struct CopyText {
 }
 
 impl CopyText {
-    /// A file the library doesn't know still copies its path.
     pub fn from_key(key: &rox_library::cue::TrackKey, library: &Library) -> Self {
         CopyText::from_tags(key, library.meta_for_key(key).as_ref())
     }
 
-    /// The playing track's fields, with a station's current song laid over the
-    /// row so a copy gets the song rather than the station. None while idle.
     pub fn playing(state: &AppState, cx: &App) -> Option<Self> {
         let player = state.player.read(cx);
         let key = player.now_playing()?.key;
@@ -696,14 +602,8 @@ impl CopyText {
     }
 }
 
-/// Names the tracks a Copy entry acts on, run at click time.
 pub type CopyResolver = Rc<dyn Fn(&App) -> Vec<CopyText>>;
 
-/// The Copy submenu shared by every track surface. `resolve` runs on click.
-/// A multi-row selection copies one line per track with empty fields
-/// dropped, and nothing is written when no track has the field. Text only:
-/// gpui's clipboard carries strings and images, so handing a file manager
-/// the file itself would take a platform patch.
 pub fn copy_submenu(
     menu: PopupMenu,
     window: &mut Window,
@@ -757,8 +657,6 @@ pub fn copy_submenu(
     )
 }
 
-/// [`copy_submenu`] over library ids, resolved at click time. Ids the
-/// library has since dropped fall out.
 pub fn copy_ids_submenu(
     menu: PopupMenu,
     state: AppState,
@@ -785,7 +683,6 @@ pub fn copy_ids_submenu(
     )
 }
 
-/// Queue tracks after the playing one when `next`, at the tail otherwise.
 pub fn queue_tracks(state: &AppState, ids: &[i64], next: bool, cx: &mut App) {
     let keys = match state.library.read(cx).keys_for(ids) {
         Ok(keys) if !keys.is_empty() => keys,
@@ -800,9 +697,6 @@ pub fn queue_tracks(state: &AppState, ids: &[i64], next: bool, cx: &mut App) {
     });
 }
 
-/// Add to Playlist: Create New, then every static list, built at open time.
-/// Split out of [`track_actions`] because a station can join a list but has
-/// nothing to tag, rename or convert.
 pub fn playlist_item(
     menu: PopupMenu,
     state: AppState,
@@ -815,14 +709,10 @@ pub fn playlist_item(
     playlist_item_deferred(menu, state, with_ids, window, cx)
 }
 
-/// Hands a menu action its ids once they exist: a plugin's browsed tracks
-/// only become rows when the click picks them.
 pub type WithIds = Rc<dyn Fn(Then, &mut App)>;
 
-/// What a [`WithIds`] hands the ids to.
 pub type Then = Box<dyn FnOnce(Vec<i64>, &mut App)>;
 
-/// [`playlist_item`] for tracks that aren't rows yet when the menu opens.
 pub fn playlist_item_deferred(
     menu: PopupMenu,
     state: AppState,
@@ -844,7 +734,7 @@ pub fn playlist_item_deferred(
                     );
                 }),
         );
-        // Static lists only: a smart playlist holds what its query returns.
+
         let playlists: Vec<_> = state
             .library
             .read(cx)
@@ -882,12 +772,6 @@ pub fn playlist_item_deferred(
     )
 }
 
-/// The track actions every song surface's right-click shares. Play differs
-/// per panel, so the caller hands the click over. The ids resolve at build
-/// time, so the editors get this set even if another panel publishes over
-/// the shared selection first. File actions (the editors, rename, convert,
-/// reveal) take only the ids that are files and hide when there are none,
-/// so a server's song or a station never reaches an editor.
 pub fn track_actions(
     menu: PopupMenu,
     state: AppState,
@@ -901,19 +785,13 @@ pub fn track_actions(
     track_actions_with(menu, state, ids, play_label, extras, window, cx, on_play)
 }
 
-/// What a surface adds to the shared track menu.
 #[derive(Default)]
 pub struct Extras {
-    /// Right under Play Next, like Play Similar.
     pub after_next: Option<PopupMenuItem>,
-    /// The surface's own Go to, in place of a plugin row's kept one.
     pub go_to: Option<PopupMenuItem>,
-    /// The end of the plugin section, like the source browser's Add to
-    /// Library.
     pub plugin: Vec<PopupMenuItem>,
 }
 
-/// [`track_actions`] with a surface's own items.
 #[allow(clippy::too_many_arguments)]
 pub fn track_actions_with(
     menu: PopupMenu,
@@ -1001,30 +879,27 @@ pub fn track_actions_with(
     });
     let has_files = !files.is_empty();
     let menu = menu.when(has_files, |menu| {
-        menu
-            // The tag editor is the primary editing flow; the metadata
-            // panel's inline pencil stays the quick path.
-            .item(
-                PopupMenuItem::new(rox_i18n::t!("panel-edit-tags"))
-                    .icon(Icon::default().path(icons::PENCIL))
-                    .on_click(move |_, _, cx| {
-                        crate::openers::tags_editor(tag_state.clone(), tag_ids.clone(), cx);
-                    }),
-            )
-            .item(
-                PopupMenuItem::new(rox_i18n::t!("panel-edit-cover"))
-                    .icon(Icon::default().path(icons::IMAGE))
-                    .on_click(move |_, _, cx| {
-                        crate::openers::cover_editor(cover_state.clone(), cover_ids.clone(), cx);
-                    }),
-            )
-            .item(
-                PopupMenuItem::new(rox_i18n::t!("panel-rename-files"))
-                    .icon(Icon::default().path(icons::FOLDER))
-                    .on_click(move |_, _, cx| {
-                        crate::openers::rename_dialog(rename_state.clone(), rename_ids.clone(), cx);
-                    }),
-            )
+        menu.item(
+            PopupMenuItem::new(rox_i18n::t!("panel-edit-tags"))
+                .icon(Icon::default().path(icons::PENCIL))
+                .on_click(move |_, _, cx| {
+                    crate::openers::tags_editor(tag_state.clone(), tag_ids.clone(), cx);
+                }),
+        )
+        .item(
+            PopupMenuItem::new(rox_i18n::t!("panel-edit-cover"))
+                .icon(Icon::default().path(icons::IMAGE))
+                .on_click(move |_, _, cx| {
+                    crate::openers::cover_editor(cover_state.clone(), cover_ids.clone(), cx);
+                }),
+        )
+        .item(
+            PopupMenuItem::new(rox_i18n::t!("panel-rename-files"))
+                .icon(Icon::default().path(icons::FOLDER))
+                .on_click(move |_, _, cx| {
+                    crate::openers::rename_dialog(rename_state.clone(), rename_ids.clone(), cx);
+                }),
+        )
     });
     let menu = if has_files && crate::openers::convert_available() {
         menu.item(
@@ -1037,7 +912,7 @@ pub fn track_actions_with(
     } else {
         menu
     };
-    // One plugin row gets its page on the service, when the plugin has one.
+
     let plugin = match ids.as_slice() {
         [id] => state
             .library
@@ -1048,8 +923,6 @@ pub fn track_actions_with(
         _ => None,
     };
 
-    // A plugin row's page, the plugin's actions and what holds the row in
-    // the library are a section of their own, apart from rox's items.
     let plugin_rows = !extras.plugin.is_empty()
         || state
             .library
@@ -1089,8 +962,6 @@ pub fn track_actions_with(
     trash_item(menu, state, ids, cx)
 }
 
-/// Go to for one plugin row outside the External Sources panel: its album
-/// and artists, opened in a panel on that plugin.
 fn go_to_submenu(
     state: AppState,
     source: String,
@@ -1135,7 +1006,6 @@ fn go_to_submenu(
                 submenu = submenu.item(item(label, artist.clone(), state.clone(), source.clone()));
             }
 
-            // Several artists get one entry each, by name.
             several => {
                 let several = several.to_vec();
                 let (state, source) = (state.clone(), source.clone());
@@ -1161,8 +1031,6 @@ fn go_to_submenu(
     )
 }
 
-/// Move a docked panel into its own OS window. The entity itself moves, so
-/// it keeps rendering the same shared state.
 pub fn pop_out<P: Panel>(
     panel: Entity<P>,
     tab_panel: Option<WeakEntity<TabPanel>>,
@@ -1178,25 +1046,16 @@ pub fn pop_out<P: Panel>(
     pop_out_view(Arc::new(panel), state, cx);
 }
 
-/// Open an OS window hosting a detached panel. Also the dock's drag-out hook.
 pub fn pop_out_view(panel: Arc<dyn PanelView>, state: AppState, cx: &mut App) {
     panel_window(panel, state, false, cx);
 }
 
-/// Open a panel straight into a window of its own (New Window from Panel).
-/// It never came out of a dock, so it gets no way back.
 pub fn open_panel_window(panel: Arc<dyn PanelView>, state: AppState, cx: &mut App) {
     panel_window(panel, state, true, cx);
 }
 
-/// Single-panel windows: true for a pop-out, false for one opened straight
-/// into a window. A static rather than a gpui global because menu builders
-/// read it with a window and no `App`.
 static PANEL_WINDOWS: RwLock<BTreeMap<u64, bool>> = RwLock::new(BTreeMap::new());
 
-/// Only a window a panel popped out into offers Dock Back. Anywhere else, a
-/// panel with no tab strip is a composite's child, and Dock Back would close
-/// the window out from under its siblings.
 fn dock_back_offered(window: &Window) -> bool {
     PANEL_WINDOWS
         .read()
@@ -1207,8 +1066,6 @@ fn dock_back_offered(window: &Window) -> bool {
 }
 
 fn panel_window(panel: Arc<dyn PanelView>, state: AppState, fresh: bool, cx: &mut App) {
-    // A name the user gave stays as typed; the kind's name is worded again
-    // after a language switch.
     let custom = panel.tab_name(cx);
     let kind = panel.panel_name(cx);
     let title = move || {
@@ -1227,13 +1084,11 @@ fn panel_window(panel: Arc<dyn PanelView>, state: AppState, fresh: bool, cx: &mu
         // Wayland ignores the creation-time title; only set_window_title gets through.
         crate::windows::set_window_title_with(window, title, cx);
         settle_child_chrome(window, cx);
-        // A popped-out panel keeps its surface shader, so this window needs the hub
-        // and player its slots read from.
+
         shader::note_window(window, &state, cx);
         let window_id = window.window_handle().window_id().as_u64();
         PANEL_WINDOWS.write().unwrap().insert(window_id, !fresh);
         let host = cx.new(|cx| {
-            // A popped-out window pumps its own frames, so the backdrop needs its own wake.
             let _backdrop_changed = cx.observe(&state.now_art, |_, _, cx| cx.notify());
             PopoutHost {
                 panel_view: panel,
@@ -1252,11 +1107,6 @@ fn panel_window(panel: Arc<dyn PanelView>, state: AppState, fresh: bool, cx: &mu
     .expect("failed to open the panel window");
 }
 
-/// Open a child window hosting `build`'s view in a Root, with the app id so
-/// the compositor groups it with the main window. `min_size` floors an
-/// interactive resize. The caller keeps its own singleton bookkeeping.
-/// `title` runs again after a language switch, so it words the title rather
-/// than holding one.
 pub fn open_child_window<V: 'static + Render>(
     cx: &mut App,
     title: impl Fn() -> SharedString + 'static,
@@ -1267,7 +1117,6 @@ pub fn open_child_window<V: 'static + Render>(
     open_window(cx, title, bounds, min_size, true, build)
 }
 
-/// [`open_child_window`] the user can't resize, for a dialog with one set layout.
 pub fn open_fixed_window<V: 'static + Render>(
     cx: &mut App,
     title: impl Fn() -> SharedString + 'static,
@@ -1297,9 +1146,7 @@ fn open_window<V: 'static + Render>(
     cx.open_window(options, move |window, cx| {
         crate::windows::set_window_title_with(window, title, cx);
         settle_child_chrome(window, cx);
-        // `WindowOptions::focus` is already true, but some window managers grant
-        // the map and deny the raise, so keys keep going to the old window until a
-        // click. Ask explicitly.
+        // Some window managers grant the map and deny the raise, so ask explicitly.
         window.activate_window();
         let view = build(window, cx);
         let framed = crate::fallback_chrome::wrap(view, cx);
@@ -1308,9 +1155,7 @@ fn open_window<V: 'static + Render>(
     .expect("failed to open child window")
 }
 
-/// On Windows and macOS the caption follows `appears_transparent`, not
-/// `window_decorations`, so a bare child window asks here too and never
-/// flashes the OS frame.
+/// On Windows and macOS the caption follows `appears_transparent`, not `window_decorations`.
 fn child_titlebar(title: SharedString) -> TitlebarOptions {
     let bare = matches!(
         rox_core::settings::child_window_decorations(),
@@ -1324,14 +1169,11 @@ fn child_titlebar(title: SharedString) -> TitlebarOptions {
     }
 }
 
-/// The frame settings a child window can only take once it's open.
 fn settle_child_chrome(window: &mut Window, cx: &mut App) {
-    // No WindowOptions field for this one. It only bites on a bare window.
     window.set_resize_border(rox_core::settings::resize_border());
 
-    // macOS still shows native traffic lights under a transparent titlebar, so
-    // a bare window asks again to hide them. Deferred: the style mask change
-    // can fire a resize back into the window this closure is building.
+    // macOS still shows traffic lights under a transparent titlebar. Deferred: the style mask
+    // change can fire a resize back into the window this closure is building.
     let mode = rox_core::settings::child_window_decorations();
     if cfg!(target_os = "macos") && matches!(mode, gpui::WindowDecorations::Client) {
         let handle = window.window_handle();
@@ -1343,62 +1185,39 @@ fn settle_child_chrome(window: &mut Window, cx: &mut App) {
     }
 }
 
-/// The frame-level config every panel stores, flattened into its own config
-/// with `#[serde(flatten)]`: the knobs that mean the same thing on any
-/// panel. Panel-specific fields stay on the panel's config.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct PanelChrome {
-    /// The tab and title rename; None shows the built-in name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "PanelTheme::is_empty")]
     pub theme: PanelTheme,
-    /// Pin the panel so the dock won't drag or rearrange it. Resizing is
-    /// handled at the split level.
     #[serde(default, skip_serializing_if = "is_false")]
     pub locked: bool,
-    /// Make the body a window-move handle, so a decorations-off layout can be
-    /// moved by a toolbar strip. Meant for quiet panels.
     #[serde(default, skip_serializing_if = "is_false")]
     pub anchor: bool,
-    /// Drop the controls a panel floats over its content (a composition host's
-    /// slot buttons, the metadata panel's edit toolbar) for a finished look.
     #[serde(default, skip_serializing_if = "is_false")]
     pub hide_controls: bool,
-    /// Width cap in px. A growing window hands the extra room to neighbors, so
-    /// a toolbar pinned narrow stays narrow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_width: Option<f32>,
-    /// Height cap in px, which keeps a menu bar or footer from stretching.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_height: Option<f32>,
-    /// Width floor in px, taken as written even under the panel's built-in floor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_width: Option<f32>,
-    /// The vertical twin of [`min_width`](Self::min_width).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_height: Option<f32>,
-    /// A WGSL shader over the panel's surface, run after its body paints.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shader: Option<PanelShader>,
-    /// `plugin:<id>` for a panel added from a plugin's Add Panel entry,
-    /// which is how a saved workspace knows the plugins it needs.
+    /// `plugin:<id>` for a panel added from a plugin: how a saved workspace knows its plugins.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub owner: String,
 }
 
 impl PanelChrome {
-    /// Its own [`hide_controls`](Self::hide_controls), or design mode off.
-    /// Panels call this rather than reading the field; the metadata panel's
-    /// edit toolbar is the deliberate exception.
     pub fn controls_hidden(&self) -> bool {
         self.hide_controls || !settings::design_mode()
     }
 }
 
-/// Every panel's `Panel::max_size`: the chrome's caps, floored at
-/// [`chrome_min_size`] because a settings file can ask for min > max and
-/// the dock can't do anything sane with that. An unset axis is unbounded.
 pub fn chrome_max_size(chrome: &PanelChrome, floor: gpui::Size<Pixels>) -> gpui::Size<Pixels> {
     let min = chrome_min_size(chrome, floor);
     let axis = |cap: Option<f32>, min: Pixels| match cap {
@@ -1411,10 +1230,6 @@ pub fn chrome_max_size(chrome: &PanelChrome, floor: gpui::Size<Pixels>) -> gpui:
     )
 }
 
-/// Every panel's `Panel::min_size`: the chrome's floors over `floor`, the
-/// panel's built-in minimum. A set axis is taken as written, below the
-/// built-in floor included, so a compact layout can go smaller. Zero is
-/// the bottom.
 pub fn chrome_min_size(chrome: &PanelChrome, floor: gpui::Size<Pixels>) -> gpui::Size<Pixels> {
     let axis = |min: Option<f32>, floor: Pixels| match min {
         Some(px_value) => px(px_value.max(0.)),
@@ -1430,9 +1245,6 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
-/// What the settings sidebar shows for a [`PanelSettings::pages`] name. The
-/// names are a small closed set, so they resolve here rather than at each
-/// declaration. An unknown name shows as written.
 pub fn page_label(name: &str) -> SharedString {
     let key = match name {
         "Layout" => "panel-page-layout",
@@ -1448,10 +1260,7 @@ pub fn page_label(name: &str) -> SharedString {
     rox_i18n::t!(key)
 }
 
-/// Whether a name gets its reading drawn beside it. The last test is the
-/// fold rather than `is_ascii`, because Beyoncé and Straße fold back to
-/// Latin letters and never get a reading; the `is_ascii` in front spares
-/// the Latin library the fold's allocation. The tests run in cost order.
+/// The fold, not `is_ascii`, decides: Beyoncé and Straße fold back to Latin letters.
 pub fn shows_reading(name: &str, reading: &str, show: bool) -> bool {
     show && !reading.is_empty()
         && reading != name
@@ -1459,9 +1268,6 @@ pub fn shows_reading(name: &str, reading: &str, show: bool) -> bool {
         && !rox_library::fold::fold(name).is_ascii()
 }
 
-/// A name with its reading after it, "秋ノ風 (Aki no kaze)". One text
-/// element, so the pair truncates as one line and the parenthesis can't
-/// wrap alone; the reading is a faint highlight over the trailing span.
 pub fn named(name: &str, reading: &str, show: bool) -> impl IntoElement + use<> {
     if !shows_reading(name, reading, show) {
         return StyledText::new(SharedString::from(name.to_owned()));
@@ -1471,7 +1277,7 @@ pub fn named(name: &str, reading: &str, show: bool) -> impl IntoElement + use<> 
     text.push_str(" (");
     text.push_str(reading);
     text.push(')');
-    // One step below muted: at muted the reading still reads as part of the title.
+
     let faint = name.len()..text.len();
     StyledText::new(SharedString::from(text)).with_highlights([(
         faint,
@@ -1482,27 +1288,17 @@ pub fn named(name: &str, reading: &str, show: bool) -> impl IntoElement + use<> 
     )])
 }
 
-/// A panel whose per-view config is edited in the panel settings window:
-/// the shared Appearance, Behavior and Shader pages, then its own pages.
 pub trait PanelSettings: Panel {
-    /// So the settings window can back itself with the playing track's art.
     fn state(&self) -> AppState;
 
-    /// The panel's own pages as (name, sidebar icon), below the shared ones.
-    /// The name is an identifier [`page_body`](Self::page_body) dispatches on; the
-    /// sidebar shows [`page_label`] of it.
     fn pages(&self) -> &'static [(&'static str, &'static str)] {
         &[]
     }
 
-    /// Whether the shared surface-shader page shows. A panel whose body
-    /// already is a shader opts out.
     fn surface_shader(&self) -> bool {
         true
     }
 
-    /// One of the panel's own pages, filtered by `q`. Changes apply live; the
-    /// layout dump persists them.
     fn page_body(
         &mut self,
         page: &'static str,
@@ -1514,7 +1310,6 @@ pub trait PanelSettings: Panel {
         PageBody::new()
     }
 
-    /// The shared knobs read and write through here rather than a method per field.
     fn chrome(&self) -> &PanelChrome;
 
     fn chrome_mut(&mut self) -> &mut PanelChrome;
@@ -1523,18 +1318,13 @@ pub trait PanelSettings: Panel {
         self.chrome().title.as_deref()
     }
 
-    /// None goes back to the built-in name. Implementations must repaint their
-    /// hosting tab panel ([`refresh_tab_panel`]), which draws the title.
+    /// Implementations must repaint their hosting tab panel ([`refresh_tab_panel`]).
     fn set_custom_title(&mut self, title: Option<String>, cx: &mut Context<Self>);
 
-    /// Whether the panel draws its own font control, so the Appearance page
-    /// leaves off the generic font row. The lyrics panel does.
     fn has_own_font(&self) -> bool {
         false
     }
 
-    /// Whether the panel draws a value slider, so the Appearance page offers
-    /// the slider overrides.
     fn has_slider(&self) -> bool {
         false
     }
@@ -1548,9 +1338,7 @@ pub trait PanelSettings: Panel {
         cx.notify();
     }
 
-    /// The dock reads the flag through [`Panel::locked`] on its next paint.
-    /// Read the current value off `chrome().locked`, which sidesteps the name
-    /// clash with the dock trait's `locked`.
+    /// Read the value off `chrome().locked`, which sidesteps the dock trait's `locked`.
     fn set_locked(&mut self, on: bool, cx: &mut Context<Self>) {
         self.chrome_mut().locked = on;
         cx.notify();
@@ -1561,8 +1349,6 @@ pub trait PanelSettings: Panel {
         cx.notify();
     }
 
-    /// Whether this panel hosts others and so draws corner slot controls. It
-    /// gates the row that hides them.
     fn composite(&self) -> bool {
         false
     }
@@ -1572,8 +1358,6 @@ pub trait PanelSettings: Panel {
         cx.notify();
     }
 
-    /// The dock re-reads the cap when it rebuilds the split's size range, so a
-    /// repaint settles it. The other size setters work the same way.
     fn set_max_width(&mut self, px: Option<f32>, cx: &mut Context<Self>) {
         self.chrome_mut().max_width = px;
         cx.notify();
@@ -1594,8 +1378,6 @@ pub trait PanelSettings: Panel {
         cx.notify();
     }
 
-    /// The panel's sections on the shared Appearance page, between the frame
-    /// and the colors: looks stored on its config rather than its theme.
     fn appearance_section(
         &mut self,
         q: &Query,
@@ -1606,8 +1388,6 @@ pub trait PanelSettings: Panel {
         Vec::new()
     }
 
-    /// The panel's sections on the shared Behavior page, under the placement
-    /// and size rows.
     fn behavior_section(
         &mut self,
         q: &Query,
@@ -1619,21 +1399,13 @@ pub trait PanelSettings: Panel {
     }
 }
 
-/// How far a press drags before an anchored panel starts a window move.
-/// Under it the press stays a click, so an anchor over controls works like
-/// a hidden macOS titlebar.
 const ANCHOR_SLOP: Pixels = px(6.);
 
 thread_local! {
-    /// The pending anchor drag's window and press point. One pointer and one
-    /// UI thread, so a thread local holds it.
     static ANCHOR_ARM: std::cell::Cell<Option<(gpui::WindowId, Point<Pixels>)>> =
         const { std::cell::Cell::new(None) };
 }
 
-/// The press passes through in capture phase, so the click still lands on
-/// the control under it. The move starts once the pointer clears
-/// [`ANCHOR_SLOP`].
 fn arm_window_move(root: Div) -> Div {
     root.cursor_grab()
         .capture_any_mouse_down(|event, window, _| {
@@ -1646,8 +1418,7 @@ fn arm_window_move(root: Div) -> Div {
             let Some((id, start)) = ANCHOR_ARM.get() else {
                 return;
             };
-            // An arm from another window, or one whose release this panel never saw,
-            // dies here instead of hijacking a passing drag.
+
             if id != window.window_handle().window_id()
                 || event.pressed_button != Some(MouseButton::Left)
             {
@@ -1655,8 +1426,6 @@ fn arm_window_move(root: Div) -> Div {
                 return;
             }
 
-            // A slider under the anchor took the press. Moving the window now would
-            // hand the pointer to the compositor and leave the slider stuck mid-drag.
             if rox_panel_kit::press_scrubs() {
                 ANCHOR_ARM.set(None);
                 return;
@@ -1668,7 +1437,7 @@ fn arm_window_move(root: Div) -> Div {
                 return;
             }
             ANCHOR_ARM.set(None);
-            // Keep the move from doubling as a text-selection drag underneath.
+
             cx.stop_propagation();
             window.start_window_move();
         })
@@ -1676,14 +1445,8 @@ fn arm_window_move(root: Div) -> Div {
         .on_mouse_up_out(MouseButton::Left, |_, _, _| ANCHOR_ARM.set(None))
 }
 
-/// Tallest band a window-chrome panel (menu, window controls, theme toggle)
-/// centres its buttons in. Above it they stay pinned to the top, so a
-/// taller neighbour in the same dock row can't drag them down the middle.
-/// Clears every built-in preset's chrome row, so those look the same.
 const CHROME_BAR_MAX: Pixels = px(48.);
 
-/// A chrome panel's body: `bar` holds the buttons and their alignment, and
-/// sits in the top [`CHROME_BAR_MAX`] of a root-coloured panel.
 pub fn chrome_bar(bar: Div) -> Div {
     div()
         .size_full()
@@ -1693,26 +1456,19 @@ pub fn chrome_bar(bar: Div) -> Div {
         .child(bar.w_full().h_full().max_h(CHROME_BAR_MAX))
 }
 
-/// Build a panel body under its palette override and keep the override
-/// active through every element phase. Building under the scope covers the
-/// eager style reads (`.bg(palette::x())`); the wrapper re-enters it for
-/// layout, prepaint and paint, when hover styles and canvas closures read
-/// the palette. Padding, rounding and border style the body's root div,
-/// and margin wraps outside it so the backdrop shows through. The radius
-/// sits on the body's own quad because gpui content masks stay rectangular.
+/// Building under the scope covers eager style reads; the wrapper re-enters it for layout, prepaint
+/// and paint. The radius sits on the body's quad: gpui content masks are rectangular.
 pub fn themed(chrome: &PanelChrome, build: impl FnOnce() -> Div) -> AnyElement {
     let theme = &chrome.theme;
     let anchor = chrome.anchor;
-    // Zero reads as no knob, so an explicit zero squares one panel off a
-    // rounded app default.
+
     let app = rox_core::settings::app_frame();
-    // Every knob goes through `positive`: a panel's knobs come from a layout
-    // dump nobody sanitizes, and a negative inset would push it out of its cell.
+    // Through `positive`: layout dumps aren't sanitized, and a negative inset escapes the cell.
     let margin = theme.margin.unwrap_or(app.margin).positive();
     let frame = {
         let padding = theme.padding.unwrap_or(app.padding).positive();
         let rounding = theme.rounding.unwrap_or(app.rounding);
-        // Per side, an older config's edge mask folded in on the way.
+
         let border = theme.border_sides(app.border).positive();
         let font = theme.font.clone();
         move || {
@@ -1762,19 +1518,17 @@ pub fn themed(chrome: &PanelChrome, build: impl FnOnce() -> Div) -> AnyElement {
         }
     };
     let scope = theme.scope();
-    // Anything that rounds to no change reads as follow-app.
+
     let rem_scale = theme
         .font_scale
         .map(|s| s.clamp(palette::PANEL_FONT_SCALE_MIN, palette::PANEL_FONT_SCALE_MAX))
         .filter(|s| (s - 1.0).abs() > 0.001);
-    // A surface shader rides the same wrapper: it needs the element's bounds
-    // and a paint hook after the body.
+
     let surface = shader::PanelSurface::build(chrome, margin);
     if scope.is_none() && rem_scale.is_none() && surface.is_none() {
         return frame();
     }
-    // Build under both channels so scoped colors and `scaled_px` bake in at
-    // construction; the wrapper re-applies them in each render phase.
+
     let child = panel_env(scope.as_ref(), rem_scale, frame);
     Themed {
         scope,
@@ -1785,8 +1539,6 @@ pub fn themed(chrome: &PanelChrome, build: impl FnOnce() -> Div) -> AnyElement {
     .into_any_element()
 }
 
-/// Run `f` under a panel's palette scope and rem scale. The build and all
-/// three render phases go through here so they read the same values.
 fn panel_env<R>(
     scope: Option<&palette::Scope>,
     rem_scale: Option<f32>,
@@ -1802,11 +1554,6 @@ fn panel_env<R>(
     }
 }
 
-/// Keeps a panel's palette scope and font scale active through the render
-/// phases. The scope re-applies through its thread-local channel. The font
-/// scale goes down two rails: the window rem (text and the vendored table)
-/// and [`palette::rem_scaled`] (hand-rolled rows built without a `Window`),
-/// both off the same multiplier so they stay in step.
 struct Themed {
     scope: Option<palette::Scope>,
     rem_scale: Option<f32>,
@@ -1833,9 +1580,7 @@ impl Element for Themed {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        // Layout resolves the rem, but `with_rem_size` is paint-only, so override
-        // the base the way the window root does and put it back after. No override
-        // is active here, so the base is the app size.
+        // `with_rem_size` is paint-only, so override the base the way the window root does.
         let base = window.rem_size();
         if let Some(scale) = self.rem_scale {
             window.set_rem_size(base * scale);
@@ -1861,7 +1606,7 @@ impl Element for Themed {
         let scope = self.scope.as_ref();
         let rem_scale = self.rem_scale;
         let child = &mut self.child;
-        // `with_rem_size` no-ops on None, so the unscaled panel pays nothing.
+
         let rem = rem_scale.map(|scale| window.rem_size() * scale);
         window.with_rem_size(rem, |window| {
             panel_env(scope, rem_scale, || {
@@ -1884,9 +1629,7 @@ impl Element for Themed {
         let rem_scale = self.rem_scale;
         let child = &mut self.child;
         let rem = rem_scale.map(|scale| window.rem_size() * scale);
-        // A surface that reads `mask` gets the body's paint bracketed as its span,
-        // keyed by the panel entity like the region, so the renderer replays exactly
-        // what this panel drew.
+
         if self
             .surface
             .as_ref()
@@ -1903,8 +1646,8 @@ impl Element for Themed {
                 panel_env(scope, rem_scale, || child.paint(window, cx));
             });
         }
-        // Post-order: the body is in the scene before the shader records, so a
-        // screen pass samples it. A shaded child in a shaded host composes first.
+        // Post-order: the body is in the scene before the shader records, so a screen pass samples
+        // it.
         if let Some(surface) = &self.surface {
             surface.paint(bounds, window, cx);
         }
@@ -1919,18 +1662,9 @@ impl IntoElement for Themed {
     }
 }
 
-/// Longer than the transport panel's ten: fifteen is about how long it
-/// takes to hear whether a band or a curve did what was wanted.
 const STRIP_SEEK: f64 = 15.0;
 
-/// Back fifteen, play/pause, forward fifteen, random, for the windows that
-/// aren't the workspace but still need playback in reach (EQ, signals,
-/// output). Nudges replace the track buttons because a skip would throw
-/// away the passage being judged. No title either: one that grows with the
-/// track would shift the buttons out from under the pointer.
-///
-/// The caller has to keep the view awake with a `cx.observe(&player, ...)`,
-/// or the play/pause face goes stale when a track ends on its own.
+/// The caller must keep the view awake with `cx.observe(&player, ...)`, or play/pause goes stale.
 pub fn transport_strip<P: 'static>(
     player: &Entity<Player>,
     library: &Entity<Library>,
@@ -1946,8 +1680,6 @@ pub fn transport_strip<P: 'static>(
     transport_nudges(player, cx).child(random)
 }
 
-/// The strip without the die, for a window that already chose what plays
-/// (the genre tagger), where a random draw would swap the track out.
 pub fn transport_nudges<P: 'static>(player: &Entity<Player>, cx: &mut Context<P>) -> Div {
     let playing = player.read(cx).is_playing();
     let button = |icon: &'static str,
@@ -1973,16 +1705,11 @@ pub fn transport_nudges<P: 'static>(player: &Entity<Player>, cx: &mut Context<P>
         }))
 }
 
-/// A panel in a window of its own. Right-click serves the panel's own menu,
-/// the one its tab drops down in the dock.
 struct PopoutHost {
     panel_view: Arc<dyn PanelView>,
     state: AppState,
     backdrop: WindowBackdrop,
-    /// The anchor, the menu, and the dismiss subscription that clears it.
     context_menu: Option<(Point<Pixels>, Entity<PopupMenu>, Subscription)>,
-    /// Fallback focus, so the Workspace-scoped playback bindings have a
-    /// dispatch path before the panel takes focus.
     focus: FocusHandle,
     window_id: u64,
     _backdrop_changed: Subscription,
@@ -1995,7 +1722,6 @@ impl Drop for PopoutHost {
 }
 
 impl PopoutHost {
-    /// The panel's own dropdown, everything its tab offers in the dock.
     fn open_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let panel = self.panel_view.clone();
         let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
@@ -2013,8 +1739,6 @@ impl PopoutHost {
 
 impl Render for PopoutHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Renders under the parent player's tint, and claims the widget theme
-        // while it holds focus.
         let player = self.state.player.entity_id();
         palette::note_focus(player, window.is_window_active(), cx);
         window_body(player, || {
@@ -2022,8 +1746,6 @@ impl Render for PopoutHost {
                 .flex()
                 .flex_col()
                 .size_full()
-                // Same Workspace context and playback actions as the main window. The
-                // panel's own SearchInput context still carves the keys back.
                 .track_focus(&self.focus)
                 .key_context("Workspace")
                 .on_action(cx.listener(|this, _: &TogglePlayback, _, cx| {
@@ -2041,15 +1763,12 @@ impl Render for PopoutHost {
                         .player
                         .update(cx, |player, _| player.seek_by(5.0));
                 }))
-                // No tab group here to answer the Panel Settings chord, so the host does.
                 .on_action(cx.listener(|this, _: &OpenPanelSettings, window, cx| {
                     this.panel_view.open_settings(window, cx);
                 }))
                 .bg(palette::bg_elevated())
                 .text_color(palette::text_bright())
                 .text_sm()
-                // A panel with its own content menu already ends it with the panel tail,
-                // so only panels without one get the window's right-click.
                 .when(!self.panel_view.content_context_menu(cx), |body| {
                     body.on_mouse_down(
                         MouseButton::Right,
@@ -2058,11 +1777,8 @@ impl Render for PopoutHost {
                         }),
                     )
                 })
-                // Under the panel; how much shows through is the surfaces' call (ADR 10).
                 .children(self.backdrop.layer(&self.state.now_art, window, cx))
                 .child(self.panel_view.view())
-                // Same overlay as the dock's context menu: an occluding layer swallows the
-                // dismissing click.
                 .when_some(self.context_menu.as_ref(), |this, (position, menu, _)| {
                     this.child(
                         deferred(
@@ -2153,7 +1869,6 @@ mod chrome_tests {
 
     #[test]
     fn an_old_dump_loads_clean() {
-        // A layout written before panel shaders existed.
         let dumped = serde_json::json!({
             "tile": 120.0,
             "title": "Grid",
@@ -2185,7 +1900,6 @@ mod chrome_tests {
         assert_eq!(max.width, px(500.));
         assert_eq!(max.height, px(400.));
 
-        // A sane pair is left as written, and an unset cap stays unbounded.
         let sane = PanelChrome {
             min_width: Some(200.),
             max_width: Some(600.),
@@ -2268,20 +1982,16 @@ mod tests {
 
     #[test]
     fn a_short_strip_keeps_its_pill_off_the_pointer() {
-        // A seek strip's bar is about one control tall: the pill goes over it.
         assert_eq!(pill_side(strip(700., 24.), 1.0), PillSide::Above);
 
-        // At the top of the window there's nothing over it to draw on.
         assert_eq!(pill_side(strip(4., 24.), 1.0), PillSide::Below);
 
-        // A waveform has the room, and so does a strip before its first layout.
         assert_eq!(pill_side(strip(700., 120.), 1.0), PillSide::Inside);
         assert_eq!(pill_side(None, 1.0), PillSide::Inside);
     }
 
     #[test]
     fn the_pill_placement_follows_the_font_scale() {
-        // A strip that holds the pill at the stock size is short at twice it.
         assert_eq!(pill_side(strip(700., 60.), 1.0), PillSide::Inside);
         assert_eq!(pill_side(strip(700., 60.), 2.0), PillSide::Above);
 

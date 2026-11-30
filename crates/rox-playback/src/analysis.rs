@@ -1,15 +1,5 @@
-//! ReplayGain measurement for files that have none (ADR 19): EBU R128
-//! integrated loudness and true peak, in the [`crate::gain::ReplayGain`]
-//! shape the tag side reads. Blocking; streams a packet at a time.
-//!
-//! It decodes for itself rather than through the engine's `Source`, which
-//! resamples and folds to stereo: BS.1770 weights channels by position, so a
-//! mono file duplicated into L and R measures 3 dB loud and a 5.1 mix loses
-//! four channels.
-//!
-//! Album gain is the gated loudness of the whole record as one program, not
-//! the mean of track gains. [`AlbumAnalysis`] keeps each track's meter and
-//! merges block histories with `loudness_global_multiple`, so no second decode.
+//! Decodes for itself, not through `Source`: BS.1770 weights channels by position, so a mono file
+//! duplicated into L and R measures 3 dB loud and a 5.1 mix loses four channels.
 
 use std::path::Path;
 
@@ -25,37 +15,27 @@ use symphonia::core::units::{Time, Timestamp};
 use crate::engine::guard_decode;
 use crate::gain::ReplayGain;
 
-/// ReplayGain 2's reference, which every current tagger writes against.
 pub const REFERENCE_LUFS: f64 = -18.0;
 
-/// Between cancel checks and progress ticks: instant cancel, closures not
-/// called per packet.
 const TICK_SECS: f64 = 0.25;
 
-/// Keeps its meter so the measurement can join an album without a second decode.
 #[derive(Debug)]
 pub struct TrackAnalysis {
-    /// Gated per BS.1770. None when nothing clears the absolute gate: ebur128
-    /// returns -inf, which would be an infinite boost.
+    /// None when nothing clears the absolute gate: ebur128 returns -inf, which would be an infinite boost.
     pub loudness_lufs: Option<f64>,
-    /// Loudest true peak across channels, 1.0 full scale. None for all-zero samples.
     pub peak: Option<f32>,
-    /// Short of the container's claim means the decode gave up partway.
     pub frames: u64,
-    /// As the meter finished, in case the file changed them mid-stream.
     pub sample_rate: u32,
     pub channels: u32,
     meter: EbuR128,
 }
 
 impl TrackAnalysis {
-    /// Negative for a loud master.
     pub fn gain_db(&self) -> Option<f32> {
         self.loudness_lufs.and_then(gain_db)
     }
 
-    /// Album fields stay None: writing a track's own gain there would level a
-    /// compilation track by itself.
+    /// Album fields stay None: writing a track's own gain there would level a compilation track by itself.
     pub fn replay_gain(&self) -> ReplayGain {
         ReplayGain {
             track_db: self.gain_db(),
@@ -75,7 +55,6 @@ impl AlbumAnalysis {
         AlbumAnalysis::default()
     }
 
-    /// Push order is the order [`AlbumAnalysis::replay_gains`] returns.
     pub fn push(&mut self, track: TrackAnalysis) {
         self.tracks.push(track);
     }
@@ -92,8 +71,6 @@ impl AlbumAnalysis {
         self.tracks.is_empty()
     }
 
-    /// Gated loudness over every track's blocks at once. Not an average: the
-    /// relative gate runs against the record's mean. None when empty or all gated.
     pub fn loudness_lufs(&self) -> Option<f64> {
         if self.tracks.is_empty() {
             return None;
@@ -106,7 +83,6 @@ impl AlbumAnalysis {
         self.loudness_lufs().and_then(gain_db)
     }
 
-    /// The loudest track peak: a boost has to clear the loudest moment on the record.
     pub fn peak(&self) -> Option<f32> {
         self.tracks
             .iter()
@@ -131,16 +107,10 @@ impl AlbumAnalysis {
     }
 }
 
-/// None for a non-finite measurement, so silence stays untagged.
 pub fn gain_db(lufs: f64) -> Option<f32> {
     lufs.is_finite().then_some((REFERENCE_LUFS - lufs) as f32)
 }
 
-/// Decode `path` end to end and measure it. Blocking.
-///
-/// A cancel is `Ok(None)`. `progress` gets (frames fed, frames claimed).
-/// `Err` means the file couldn't be read at all; a decode that fails partway
-/// measures what it got.
 pub fn measure(
     path: &Path,
     should_continue: impl Fn() -> bool,
@@ -156,8 +126,6 @@ pub fn measure(
         hint.with_extension(ext);
     }
 
-    // Probe and decoder setup parse file bytes, so a panic there is a file this
-    // can't measure, not a dead worker.
     let mut format = guard_decode("probe", &origin, || {
         symphonia::default::get_probe().probe(
             &hint,
@@ -182,8 +150,6 @@ pub fn measure(
     let mut rate = params.sample_rate.ok_or("unknown sample rate")?;
     let mut channels = params.channels.as_ref().map(|c| c.count()).unwrap_or(2) as u32;
 
-    // The progress denominator. A zero from either field means unknown; a
-    // fragmented MP4 states its length only in the movie header.
     let total_frames = track
         .num_frames
         .filter(|n| *n > 0)
@@ -215,7 +181,6 @@ pub fn measure(
     let mut tick = tick_frames(rate);
 
     loop {
-        // A panic ends the measurement for good; the decoder is never re-entered.
         let packet = match guard_decode("packet read", &origin, || format.next_packet())? {
             Ok(Some(p)) => p,
             Ok(None) => break,
@@ -231,7 +196,6 @@ pub fn measure(
             continue;
         }
 
-        // The copy is inside the guard: the decoded audio is borrowed from the codec.
         let decoded = guard_decode("decode", &origin, || {
             decoder.decode(&packet).map(|decoded| {
                 let frames = decoded.frames();
@@ -249,7 +213,6 @@ pub fn measure(
         let (packet_frames, packet_rate, packet_channels) = match decoded {
             Ok(Some(got)) => got,
             Ok(None) => continue,
-            // Skip a corrupt packet, as playback does.
             Err(Error::DecodeError(e)) => {
                 log::warn!("decode error, skipping packet: {e}");
                 continue;
@@ -265,8 +228,6 @@ pub fn measure(
         };
 
         if (packet_rate, packet_channels) != (rate, channels) {
-            // Format changed mid-file: reconfigure and keep the block history. Only the
-            // unfinished 100 ms block at the seam is lost.
             peak = peak.max(meter_peak(&meter, channels));
             meter
                 .change_parameters(packet_channels, packet_rate)
@@ -311,16 +272,8 @@ pub fn measure(
     }))
 }
 
-/// Decode one span of a file to mono at the file's own rate, for
-/// `rox_acoustic::panns`. Not through `Source`, which resamples and folds to
-/// stereo: the caller band-limits down to the model's rate itself, or content
-/// above the new Nyquist folds into the band the model reads.
-///
-/// Mono is the plain channel mean, the fold these models were trained on.
-/// Never BS.1770's weighted fold, which would attenuate 5.1 surrounds.
-///
-/// The seek is coarse: an embedding spans seconds, so a frame or two doesn't
-/// matter. `max_secs` bounds one call. A cancel returns what was decoded.
+/// Not through `Source`: the caller band-limits to the model's rate itself, or content above the new
+/// Nyquist folds in. Mono is the plain channel mean the models were trained on, never BS.1770's fold.
 pub fn decode_mono(
     path: &Path,
     from_secs: f64,
@@ -365,8 +318,7 @@ pub fn decode_mono(
 
     if from_secs > 0.0 {
         let time = Time::try_from_secs_f64(from_secs).unwrap_or(Time::ZERO);
-        // A failed seek decodes the head of the track instead: a worse excerpt, not
-        // a broken one.
+
         let seeked = guard_decode("seek", &origin, || {
             format.seek(
                 SeekMode::Coarse,
@@ -389,7 +341,6 @@ pub fn decode_mono(
     let mut since_tick = 0usize;
 
     while mono.len() < want {
-        // A panic is this excerpt failing, not the worker. The decoder is never re-entered.
         let packet = match guard_decode("packet read", &origin, || format.next_packet())? {
             Ok(Some(p)) => p,
             Ok(None) => break,
@@ -429,7 +380,7 @@ pub fn decode_mono(
                 break;
             }
         };
-        // Stop at a rate change: the caller resamples the whole buffer as one rate.
+
         if packet_rate != rate {
             log::warn!(
                 "{} changes sample rate mid-file, ending the excerpt at the seam",
@@ -457,7 +408,6 @@ pub fn decode_mono(
     Ok((rate, mono))
 }
 
-/// TRUE_PEAK includes SAMPLE_PEAK; `true_peak` returns the higher.
 fn new_meter(channels: u32, rate: u32) -> Result<EbuR128, String> {
     EbuR128::new(channels, rate, Mode::I | Mode::TRUE_PEAK)
         .map_err(|e| format!("meter for {channels} ch at {rate} Hz: {e}"))
@@ -487,7 +437,6 @@ mod tests {
             .expect("nothing cancelled it")
     }
 
-    /// Unique per call, so parallel tests never share one.
     struct Fixtures(PathBuf);
 
     impl Drop for Fixtures {
@@ -506,7 +455,6 @@ mod tests {
             Fixtures(dir)
         }
 
-        /// 16-bit quantization sits around -96 dBFS, far below anything asserted.
         fn wav(&self, name: &str, rate: u32, channels: u16, samples: &[f32]) -> PathBuf {
             let block_align = channels * 2;
             let data_len = (samples.len() * 2) as u32;
@@ -515,7 +463,7 @@ mod tests {
             out.extend_from_slice(&(36 + data_len).to_le_bytes());
             out.extend_from_slice(b"WAVEfmt ");
             out.extend_from_slice(&16u32.to_le_bytes());
-            out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+            out.extend_from_slice(&1u16.to_le_bytes());
             out.extend_from_slice(&channels.to_le_bytes());
             out.extend_from_slice(&rate.to_le_bytes());
             out.extend_from_slice(&(rate * block_align as u32).to_le_bytes());
@@ -564,8 +512,6 @@ mod tests {
         num.0.hypot(num.1) / den.0.hypot(den.1)
     }
 
-    /// K-weighting magnitude from BS.1770-4's own constants. Independent
-    /// arithmetic from there, so this checks the meter rather than restating it.
     fn k_weight_magnitude(rate: f64, freq: f64) -> f64 {
         let shelf = {
             let f0 = 1681.974450955533;
@@ -599,8 +545,6 @@ mod tests {
         shelf * highpass
     }
 
-    /// BS.1770's value for a steady sine on every channel. 1 or 2 channels only,
-    /// where every weight is 1.0.
     fn analytic_lufs(rate: u32, channels: u32, freq: f64, amp: f64) -> f64 {
         let h = k_weight_magnitude(rate as f64, freq);
         let mean_square = amp * amp / 2.0 * h * h;
@@ -649,7 +593,6 @@ mod tests {
 
     #[test]
     fn a_mono_file_is_not_folded_up_into_stereo() {
-        // Playback duplicates mono into both channels, which would read 3 dB out.
         let fx = Fixtures::new("mono");
         let mono = fx.wav(
             "mono.wav",
@@ -690,8 +633,6 @@ mod tests {
 
     #[test]
     fn true_peak_catches_what_lands_between_two_samples() {
-        // A quarter-rate sine an eighth of a cycle off: every sample sits at
-        // 1/sqrt(2) of the crest. Sample peak 0.636, real peak 0.9.
         let fx = Fixtures::new("true-peak");
         let samples = sine(48_000, 2, 1.0, 12_000.0, 0.9, PI / 4.0);
         let sample_peak = samples.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
@@ -749,7 +690,7 @@ mod tests {
             quiet_lufs < album_lufs && album_lufs < loud_lufs,
             "album {album_lufs:.3} isn't between {quiet_lufs:.3} and {loud_lufs:.3}"
         );
-        // Not the mean either: the relative gate drops the quiet track's blocks.
+
         assert!(album_lufs > (loud_lufs + quiet_lufs) / 2.0);
     }
 
@@ -769,8 +710,7 @@ mod tests {
 
         let album_lufs = album.loudness_lufs().unwrap();
         let whole_lufs = measured(&whole).loudness_lufs.unwrap();
-        // Not bit-identical: each file restarts the K-weighting filter and the joined
-        // file has gating blocks straddling the seam.
+
         assert!(
             (album_lufs - whole_lufs).abs() < 0.1,
             "album {album_lufs:.3} against the same audio as one file {whole_lufs:.3}"
@@ -939,7 +879,6 @@ mod tests {
         assert!(stopped.len() <= all.len());
     }
 
-    /// Opposed channels cancel: the plain mean, not BS.1770's weighted fold.
     #[test]
     fn the_mono_fold_is_the_plain_channel_mean() {
         let fx = Fixtures::new("decode-mono-fold");
@@ -967,8 +906,6 @@ mod tests {
         assert!(decode_mono(&fx.wav("empty.wav", 48_000, 2, &[]), 0.0, 1.0, || true).is_err());
     }
 
-    /// The Opus fixture through the shared registry: analysis and playback agree
-    /// about what decodes.
     #[test]
     fn an_opus_file_measures_a_finite_gain() {
         let path =

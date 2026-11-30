@@ -1,12 +1,3 @@
-//! Per-panel surface shaders: a WGSL fragment stage over a panel's body
-//! rect, layered under the app-wide post shader. The config lives on
-//! [`PanelChrome`](super::PanelChrome), so persistence and bundles come
-//! free; the render side is [`PanelSurface`], recorded by the
-//! [`Themed`](super::themed) wrapper after the body paints.
-//!
-//! Also shared with the Shader panel: slot targets, the `// @slot n:`
-//! labels, and the eight `meta` floats.
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
@@ -34,12 +25,10 @@ pub use chain::{
 };
 pub use cursor::{CURSOR_FADE, CURSOR_HOLD, cursor_presence, reads_cursor, watch_cursor};
 
-/// The uniform block's width.
 pub const SLOTS: usize = 16;
 
-/// The builtins, trusted by the approval gate by construction. Each shows a
-/// different part of the contract, so together they're the authoring
-/// reference.
+/// Approved by exact text and copied inline when picked, so editing one, comments included,
+/// unapproves every saved layout using it.
 pub const PLASMA: &str = include_str!("shader/plasma.wgsl");
 pub const TRAILS: &str = include_str!("shader/trails.wgsl");
 pub const SHEEN: &str = include_str!("shader/sheen.wgsl");
@@ -51,13 +40,8 @@ pub const CUBE: &str = include_str!("shader/cube.wgsl");
 pub const BLOOM: &str = include_str!("shader/bloom.wgsl");
 pub const TUBE: &str = include_str!("shader/tube.wgsl");
 
-/// One shipped example. Overlay-ness isn't a field: it's an `// @overlay`
-/// line in the source, read by [`overlay`], because a pool shader has no
-/// struct to hold a flag.
 pub struct Preset {
-    /// Untranslated: these read as product names.
     pub label: &'static str,
-    /// A message key, resolved by [`pick_blurb`].
     pub blurb: &'static str,
     pub source: &'static str,
 }
@@ -115,29 +99,19 @@ pub const PRESETS: &[Preset] = &[
     },
 ];
 
-/// How often a watched source file gets stat'd while its surface draws.
 pub const RELOAD_EVERY: Duration = Duration::from_millis(500);
 
-/// A panel's surface shader as it persists. The source is stored inline,
-/// since a bundle holding only an absolute path would import dead on
-/// anyone else's machine. The path is only a bookmark for reloads.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PanelShader {
     pub enabled: bool,
-    /// A `fs_user(uv)` definition, plus whatever it calls.
     pub source: String,
-    /// A pool name. Set, the pool's copy runs and the inline source is
-    /// ignored; see [`resolve_source`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     pub path: Option<PathBuf>,
     pub routes: Vec<Route>,
-    /// Hand-set slot values. A route on the same slot wins while it's there.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub manual: Vec<(u8, f32)>,
-    /// Keep requesting frames with the hub silent. Off, a paused player's
-    /// shader freezes, bar a cursor reader's own fade frames.
     pub run_when_idle: bool,
 }
 
@@ -156,20 +130,13 @@ impl Default for PanelShader {
 }
 
 impl PanelShader {
-    /// A name counts even if the pool doesn't hold it; that's for
-    /// [`resolve_source`] to answer at registration.
     pub fn runnable(&self) -> bool {
         self.enabled && (self.name.is_some() || !self.source.trim().is_empty())
     }
 }
 
-/// The WGSL a shader config actually runs. A name wins outright, and a name
-/// the pool doesn't hold gives None. Never fall through to the inline copy:
-/// stale text running under the name is worse than a blank panel.
-///
-/// Not per frame: it takes a lock and copies a page of text. A cached
-/// answer goes stale when
-/// [`shader_pool_rev`](rox_core::settings::shader_pool_rev) moves.
+/// Never fall through to the inline copy: stale text running under the name is worse than a blank
+/// panel. Not per frame: it takes a lock and copies a page of text.
 pub fn resolve_source(name: Option<&str>, inline: &str) -> Option<String> {
     match name {
         Some(name) => rox_core::settings::shader_pool_get(name).map(|shader| shader.source),
@@ -177,24 +144,15 @@ pub fn resolve_source(name: Option<&str>, inline: &str) -> Option<String> {
     }
 }
 
-/// Which entry of a shader picker a config currently matches.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pick {
-    /// Nothing to run.
     Empty,
-    /// `missing` when the workspace doesn't hold that name anymore.
     Named { name: String, missing: bool },
-    /// A file on this machine, watched for saves.
     File(PathBuf),
-    /// An index into [`PRESETS`].
     Example(usize),
-    /// A source of its own that matches nothing else.
     Custom,
 }
 
-/// `resolved` is what actually runs. A file bookmark beats an example
-/// match: an ejected example is text-identical until the first edit, and
-/// the picker has to offer Reload rather than a second eject.
 pub fn pick(name: Option<&str>, path: Option<&Path>, resolved: Option<&str>) -> Pick {
     if let Some(name) = name {
         return Pick::Named {
@@ -218,7 +176,6 @@ pub fn pick(name: Option<&str>, path: Option<&Path>, resolved: Option<&str>) -> 
     }
 }
 
-/// A file shows its stem; the note under the row spells out the path.
 pub fn pick_label(pick: &Pick) -> String {
     match pick {
         Pick::Empty => rox_i18n::t!("shader-pick-none").to_string(),
@@ -247,8 +204,7 @@ pub fn pick_blurb(index: usize) -> gpui::SharedString {
         .unwrap_or_default()
 }
 
-/// A source's identity in the approved list: hex SHA-256 of the trimmed
-/// text, so an editor's trailing newline isn't a different program.
+/// Hex SHA-256 of the trimmed text, so an editor's trailing newline isn't a different program.
 pub fn fingerprint(source: &str) -> String {
     use sha2::{Digest as _, Sha256};
 
@@ -257,26 +213,20 @@ pub fn fingerprint(source: &str) -> String {
     format!("{:x}", hasher.finalize())
 }
 
-/// Builtins are approved by construction: they came with the binary.
 pub fn builtin(source: &str) -> bool {
     let source = source.trim();
     PRESETS.iter().any(|preset| preset.source.trim() == source)
 }
 
-/// Whether this source may run on this machine.
-///
-/// Shaders travel in layouts and bundles as inline WGSL, so applying
-/// somebody else's look hands rox somebody else's code. Nothing registers
-/// until its hash is in the machine-local approved list, and only a direct
-/// user action writes to it: a file pick, a reload, a preset, or Approve.
+/// Layouts and bundles carry WGSL, so applying someone's look runs their code. Nothing registers
+/// until its hash is in the machine-local approved list, which only a user action writes.
 pub fn approved(source: &str) -> bool {
     source.trim().is_empty()
         || builtin(source)
         || rox_core::settings::shader_approved(&fingerprint(source))
 }
 
-/// Only call where the user themselves put the source there. Never from
-/// the layout apply or restore side.
+/// Only call where the user put the source there. Never from the layout apply or restore side.
 pub fn approve(source: &str) {
     if source.trim().is_empty() || builtin(source) {
         return;
@@ -286,16 +236,10 @@ pub fn approve(source: &str) {
 
 const EJECT_VARIANTS: u32 = 99;
 
-/// The live look's name, the folder ejected shaders go into. Unsaved looks
-/// have none; the path helper turns that into `_local`, so pass it as is.
 pub fn live_workspace() -> String {
     rox_core::settings::Settings::load().look.bundle.name
 }
 
-/// Write a shader out under the live workspace's folder for an external
-/// editor. An existing file is only overwritten when it holds the same
-/// shader, hash for hash; otherwise the eject slides down to `name-2` and
-/// on, so diverged edits never get clobbered.
 pub fn eject(name: &str, source: &str) -> std::io::Result<PathBuf> {
     eject_in(
         &rox_core::settings::shaders_dir(),
@@ -305,9 +249,6 @@ pub fn eject(name: &str, source: &str) -> std::io::Result<PathBuf> {
     )
 }
 
-/// [`eject`] under a given root. Only the source goes out: a pool entry's
-/// images stay in the workspace's asset store, and the ejected file still
-/// resolves them through the entry.
 pub fn eject_in(
     root: &Path,
     workspace: &str,
@@ -322,8 +263,7 @@ pub fn eject_in(
             format!("{name}-{variant}")
         };
         let path = rox_core::settings::shader_eject_path_in(root, workspace, &stem);
-        // Only a file holding a different shader is skipped. A failed read
-        // falls through so the write reports the real error.
+
         if std::fs::read_to_string(&path).is_ok_and(|text| fingerprint(&text) != print) {
             continue;
         }
@@ -344,8 +284,6 @@ pub fn eject_in(
     ))
 }
 
-/// Eject a pool entry and bookmark the file on it, so [`poll_pool`] brings
-/// edits back to every panel using the name.
 pub fn eject_pool_entry(name: &str) -> std::io::Result<PathBuf> {
     let Some(entry) = rox_core::settings::shader_pool_get(name) else {
         return Err(std::io::Error::new(
@@ -367,7 +305,6 @@ pub fn eject_pool_entry(name: &str) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-/// The panel's label, or a short source hash when it has none.
 pub fn eject_name(label: &str, source: &str) -> String {
     let label = label.trim();
     if label.is_empty() {
@@ -377,13 +314,7 @@ pub fn eject_name(label: &str, source: &str) -> String {
     }
 }
 
-/// Put an inline shader into the pool under `name`, returning whether it
-/// replaced an entry. Promoting approves, the same as picking a file.
-///
-/// `path` replaces the entry's bookmark. Never keep a replaced entry's old
-/// one: that file holds the old shader and the pool watch would pull it
-/// back over the save. Images beside `path` are imported into the asset
-/// store and travel with the entry.
+/// Never keep a replaced entry's old bookmark: the pool watch would pull the old shader back.
 pub fn save_to_pool(name: &str, source: &str, path: Option<PathBuf>) -> bool {
     approve(source);
     let captured = sibling_assets(source, path.as_deref());
@@ -392,8 +323,7 @@ pub fn save_to_pool(name: &str, source: &str, path: Option<PathBuf>) -> bool {
         Some(entry) => {
             entry.source = source.to_string();
             entry.path = path;
-            // Additive: disk wins per file, and held plates stay while
-            // their `@asset` line is being edited.
+
             for asset in captured {
                 match entry.assets.iter_mut().find(|held| held.file == asset.file) {
                     Some(held) => *held = asset,
@@ -448,30 +378,16 @@ fn sibling_assets(source: &str, path: Option<&Path>) -> Vec<rox_core::settings::
         .collect()
 }
 
-/// The pool's hot reload, one for the app: a per-panel watch would stat
-/// the same file per panel and race itself writing back. Taken with
-/// `try_lock` since it's called from paint and the second panel through in
-/// a frame has nothing to add.
+/// One for the app: a per-panel watch races itself writing back. `try_lock`: paint calls it.
 static POOL_WATCH: LazyLock<Mutex<PoolWatch>> = LazyLock::new(|| Mutex::new(PoolWatch::default()));
 
 #[derive(Default)]
 struct PoolWatch {
     checked: Option<Instant>,
-    /// Size and mtime of each entry's `.wgsl`. An entry with no stamp yet
-    /// reads its file once, so an edit made while rox was closed is picked
-    /// up on open.
     stamps: HashMap<String, (u64, i64)>,
-    /// Size and mtime of each file in the asset store, by file name.
     assets: HashMap<String, (u64, i64)>,
 }
 
-/// Stat the pool's bookmarked files and pull edits into their entries.
-/// A changed source is approved: the user pointed rox at the file and
-/// edited it. Writing the pool re-registers every panel using it. An edit
-/// to a file in the asset store bumps [`assets::rev`] instead, which
-/// re-registers the programs without touching the pool.
-///
-/// [`assets::rev`]: rox_core::settings::assets::rev
 pub fn poll_pool() {
     let Ok(mut watch) = POOL_WATCH.try_lock() else {
         return;
@@ -493,13 +409,9 @@ pub fn poll_pool() {
     let mut pool = rox_core::settings::shader_pool();
     let fresh = pool_reload(&mut watch.stamps, &mut pool);
 
-    // Release before touching settings files, so no other panel's paint
-    // waits on the write.
     drop(watch);
 
-    // The table takes an edited file's new hash, or the next save would
-    // refuse it. That bumps the rev itself. A file that vanished changes no
-    // entry, and the programs still have to hear about it.
+    // The table takes the edited file's new hash, or the next save would refuse it.
     if !moved.is_empty() && !rox_core::settings::assets::refresh(&moved) {
         rox_core::settings::assets::note_changed();
     }
@@ -512,9 +424,6 @@ pub fn poll_pool() {
     rox_core::settings::set_shader_pool(pool);
 }
 
-/// The stat-and-read half of the pool watch, over a pool handed in for
-/// tests. Returns the sources that came back changed, for the caller to
-/// approve.
 fn pool_reload(
     stamps: &mut HashMap<String, (u64, i64)>,
     pool: &mut [rox_core::settings::NamedShader],
@@ -524,8 +433,7 @@ fn pool_reload(
         let Some(path) = entry.path.clone() else {
             continue;
         };
-        // A vanished file leaves the entry alone. The stamp stays put, so
-        // the file coming back reads as news.
+
         let Some(stamp) = rox_core::settings::file_stamp(&path) else {
             continue;
         };
@@ -539,17 +447,11 @@ fn pool_reload(
             fresh.push(text);
         }
     }
-    // Drop departed entries' stamps, or the name coming back would treat
-    // its file's next edit as old news.
+
     stamps.retain(|name, _| pool.iter().any(|entry| entry.name == *name));
     fresh
 }
 
-/// The files the asset table names that changed on disk since the last
-/// look. One that vanished counts, so a program holding its old pixels
-/// re-registers and reports it. A file seen for the first time counts only
-/// when its size isn't the table's, which is how an edit made while rox was
-/// closed is caught without hashing every file at each start.
 fn assets_moved(
     stamps: &mut HashMap<String, (u64, i64)>,
     dir: &Path,
@@ -578,21 +480,14 @@ fn assets_moved(
     moved
 }
 
-/// The mtime watch behind hot reload, for both shader surfaces. Never
-/// requests a frame of its own; it rides the paint the shader already asked
-/// for.
 #[derive(Default)]
 pub struct SourceWatch {
     stamp: Option<(u64, i64)>,
-    /// Unseeded, the first check reads the file whatever the stamp says, so
-    /// an edit made while rox was closed is picked up on open.
     seeded: bool,
     checked: Option<Instant>,
 }
 
 impl SourceWatch {
-    /// A watch for a source that was just read from `path`, so only the
-    /// next edit wakes it.
     pub fn seeded(path: Option<&Path>) -> SourceWatch {
         SourceWatch {
             stamp: path.and_then(rox_core::settings::file_stamp),
@@ -601,8 +496,6 @@ impl SourceWatch {
         }
     }
 
-    /// The file's contents when it has moved since the last look. A file
-    /// that disappears leaves the running source alone and the watch armed.
     pub fn poll(&mut self, path: &Path) -> Option<String> {
         let now = Instant::now();
         if self
@@ -631,19 +524,12 @@ pub fn target_slot(id: &str) -> Option<usize> {
     (slot < SLOTS).then_some(slot)
 }
 
-/// Whether a shader declares, with a bare `// @overlay` line, that the app
-/// stays usable under it (transparent, or printing `screen` through).
-///
-/// Declared because it can't be derived: binding `screen` doesn't prove the
-/// frame gets through, and alpha is computed per pixel. A shader that
-/// declares nothing is taken at its most disruptive.
 pub fn overlay(source: &str) -> bool {
     source
         .lines()
         .any(|line| chain::directive(line, "@overlay").is_some())
 }
 
-/// The slot names a shader declares with `// @slot n: name` comments.
 pub fn slot_labels(source: &str) -> Vec<Option<String>> {
     let mut labels = vec![None; SLOTS];
     for line in source.lines() {
@@ -673,13 +559,9 @@ pub fn slot_label(labels: &[Option<String>], slot: usize) -> String {
     }
 }
 
-/// The shader's side of [`RouteTargets`]. The paint path builds these
-/// unlabelled.
 pub struct SlotTargets {
     pub slots: [f32; SLOTS],
     labels: Vec<Option<String>>,
-    /// The slots a route has written this pass. The first route on a slot
-    /// replaces its hand-set value; the rest add to it.
     routed: [bool; SLOTS],
 }
 
@@ -702,7 +584,6 @@ impl SlotTargets {
     }
 }
 
-/// The WGSL accessor a slot arrives on, for the settings pages to show.
 pub fn slot_accessor(slot: usize) -> String {
     let lane = ["x", "y", "z", "w"][slot % 4];
     format!("params.signals[{}].{lane}", slot / 4)
@@ -723,7 +604,6 @@ pub fn set_manual_value(manual: &mut Vec<(u8, f32)>, slot: usize, value: f32) {
     }
 }
 
-/// Run before the routes resolve, so a route wins over a hand-set value.
 pub fn seed_manual(targets: &mut SlotTargets, manual: &[(u8, f32)]) {
     for (slot, value) in manual {
         if let Some(entry) = targets.slots.get_mut(*slot as usize) {
@@ -739,7 +619,6 @@ impl RouteTargets for SlotTargets {
             .collect()
     }
 
-    /// A slot reads 0 up, so a span below zero holds at zero.
     fn apply(&mut self, id: &str, value: f32) {
         let Some(slot) = target_slot(id) else {
             return;
@@ -755,8 +634,6 @@ impl RouteTargets for SlotTargets {
     }
 }
 
-/// Each window's hub and player. Panels paint far from any `AppState`, so
-/// the wrapper looks these up by window.
 #[derive(Default)]
 struct ShaderFeeds(HashMap<WindowId, Feed>);
 
@@ -767,9 +644,7 @@ struct Feed {
     player: WeakEntity<Player>,
 }
 
-/// Register a window's hub and player, once as it opens. Also prunes closed
-/// windows. Prune on window liveness, not the player's: a closed popout's
-/// player is its parent's and stays alive.
+/// Prune on window liveness, not the player's: a closed popout's player is its parent's.
 pub fn note_window(window: &Window, state: &AppState, cx: &mut App) {
     let id = window.window_handle().window_id();
     let live: HashSet<WindowId> = cx.windows().iter().map(|h| h.window_id()).collect();
@@ -790,14 +665,8 @@ pub fn note_window(window: &Window, state: &AppState, cx: &mut App) {
     );
 }
 
-/// The playing track's cover, per window: two windows on different tracks
-/// sharing one slot would re-register each other's programs every frame.
 struct CoverFeed {
-    /// The path is the right identity here: cue tracks of one image share
-    /// their art.
     path: Option<PathBuf>,
-    /// Hashed into the program keys, so only cover-binding programs
-    /// re-register on a track change.
     rev: u64,
     image: Option<Arc<AssetImage>>,
 }
@@ -805,13 +674,10 @@ struct CoverFeed {
 static COVERS: LazyLock<RwLock<HashMap<u64, CoverFeed>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
-/// The registered cover's long-edge cap. Registered textures live until
-/// the window closes (the patch never evicts), so each album costs a
-/// megabyte here instead of sixteen.
+/// Registered textures live until the window closes (the patch never evicts), so each album costs 1
+/// MB here instead of 16.
 const COVER_EDGE: u32 = 512;
 
-/// Point a window's cover feed at the playing file, decoding its art when
-/// the path turns over. Returns the feed's revision for the program key.
 pub fn note_cover(window: u64, path: Option<&Path>) -> u64 {
     {
         let covers = COVERS.read().unwrap();
@@ -820,12 +686,10 @@ pub fn note_cover(window: u64, path: Option<&Path>) -> u64 {
                 return feed.rev;
             }
         } else if path.is_none() {
-            // The fresh-window steady state; don't grow the map for it.
             return 0;
         }
     }
-    // Decode outside the lock. Paint is main-thread, so nobody races the
-    // write below.
+
     let image = path.and_then(load_cover).map(Arc::new);
     let mut covers = COVERS.write().unwrap();
     let feed = covers.entry(window).or_insert(CoverFeed {
@@ -841,8 +705,6 @@ pub fn note_cover(window: u64, path: Option<&Path>) -> u64 {
     feed.rev
 }
 
-/// [`note_cover`] fed from the window's own player. A window with no feed
-/// registered is left alone; [`adopt_cover`] fills those.
 pub fn poll_cover(window: &Window, cx: &App) -> u64 {
     let id = window.window_handle().window_id().as_u64();
     let Some((_, player)) = window_feed(window, cx) else {
@@ -855,8 +717,6 @@ pub fn poll_cover(window: &Window, cx: &App) -> u64 {
     note_cover(id, path.as_deref())
 }
 
-/// For the child-window sweep: a child runs the primary's program, so it
-/// takes its art too.
 pub fn adopt_cover(from: u64, to: u64) {
     let mut covers = COVERS.write().unwrap();
     let Some(source) = covers
@@ -900,29 +760,22 @@ fn load_cover(path: &Path) -> Option<AssetImage> {
     })
 }
 
-/// What gpui returns on a renderer with no shader pipeline: a Mac build
-/// without `macos-blade`, or a DirectX device below shader model 5.0.
+/// What gpui returns with no shader pipeline: a Mac build without `macos-blade`, or DirectX below
+/// shader model 5.0.
 const NO_PIPELINE: &str = "unsupported";
 
-/// Whether a registration failure is the backend rather than the shader.
-/// The asset step fails first when a program declares an image, so the
-/// word can arrive prefixed.
 pub fn unsupported(error: &str) -> bool {
     error == NO_PIPELINE || error.ends_with(&format!(": {NO_PIPELINE}"))
 }
 
-/// Shown instead of a bare "unsupported", which sends people hunting
-/// through WGSL that's fine.
 pub fn no_pipeline_note() -> gpui::SharedString {
     rox_i18n::t!("shader-no-pipeline-note")
 }
 
-/// No full stop: it's a banner headline first.
 pub fn no_pipeline_title() -> gpui::SharedString {
     rox_i18n::t!("shader-no-pipeline-title")
 }
 
-/// The last compile message per panel, for its settings window's readout.
 static ERRORS: LazyLock<RwLock<HashMap<EntityId, String>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
@@ -942,8 +795,7 @@ pub fn note_error(panel: EntityId, message: Option<String>) {
     }
 }
 
-/// Failed registrations by program key. gpui caches successes but re-runs
-/// naga on every rejection, and the wrapper registers from paint.
+/// gpui caches successes but re-runs naga on every rejection, and the wrapper registers from paint.
 static FAILED: LazyLock<RwLock<HashMap<(u64, u64), String>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
@@ -955,10 +807,6 @@ fn source_hash(source: &str) -> u64 {
     hasher.finish()
 }
 
-/// The pool and asset store generations are in the key because a program
-/// can fail over an image, and fixing one changes no source text. Without
-/// them the error could only be cleared by editing the shader. `cover` is
-/// zero for programs that don't bind [`COVER_SOURCE`].
 fn program_key(window: u64, source: &str, ctx: &ProgramCtx, cover: u64) -> (u64, u64) {
     use std::hash::{Hash as _, Hasher as _};
 
@@ -972,19 +820,11 @@ fn program_key(window: u64, source: &str, ctx: &ProgramCtx, cover: u64) -> (u64,
     (window, hasher.finish())
 }
 
-/// What a panel's surface is running, kept out here because the wrapper
-/// paints with only the entity id. Keyed by window too: a popped-out panel
-/// draws in two, and a `UserShaderId` belongs to the window that made it.
+/// Keyed by window too: a popped-out panel draws in two, and a `UserShaderId` is per window.
 struct Live {
-    /// The config source this entry was armed for. A settings edit moves
-    /// it and re-arms the watch, so the file can't pull old text back.
     config: u64,
     watch: SourceWatch,
-    /// The file's text, once a reload has moved past the config's copy.
     hot: Option<String>,
-    /// The last clean registration and its program key. Keeps painting
-    /// while an edit is broken, and short-circuits registration while the
-    /// key holds.
     good: Option<(u64, UserShaderId)>,
     touched: Instant,
 }
@@ -992,18 +832,13 @@ struct Live {
 static LIVE: LazyLock<RwLock<HashMap<(u64, EntityId), Live>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
-/// What each publishing panel drew in its body rect, for `meta[7]`, so a
-/// frame shader can hug a letterboxed picture.
 static CONTENT: LazyLock<RwLock<HashMap<EntityId, f32>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
-/// Width over height for content letterboxed centered in the rect,
-/// negative for content filling it, zero for no claim. Cheap per render.
 pub fn note_content_shape(panel: EntityId, shape: f32) {
     CONTENT.write().unwrap().insert(panel, shape);
 }
 
-/// The publisher's job on release.
 pub fn forget_content_shape(panel: EntityId) {
     CONTENT.write().unwrap().remove(&panel);
 }
@@ -1012,11 +847,8 @@ fn content_shape(panel: EntityId) -> f32 {
     CONTENT.read().unwrap().get(&panel).copied().unwrap_or(0.0)
 }
 
-/// Long enough that a panel in a background window keeps its state.
 const LIVE_TTL: Duration = Duration::from_secs(300);
 
-/// The source a panel is running when a hot reload has moved past its
-/// config. The settings window folds this back into the config.
 pub fn hot_source(panel: EntityId) -> Option<String> {
     LIVE.read()
         .unwrap()
@@ -1025,8 +857,6 @@ pub fn hot_source(panel: EntityId) -> Option<String> {
         .and_then(|(_, live)| live.hot.clone())
 }
 
-/// The render side of a panel's shader, built fresh each render from the
-/// chrome and held by the [`Themed`](super::themed) wrapper.
 pub struct PanelSurface {
     source: String,
     name: Option<String>,
@@ -1034,19 +864,13 @@ pub struct PanelSurface {
     routes: Vec<Route>,
     manual: Vec<(u8, f32)>,
     run_when_idle: bool,
-    /// The chrome margin, so the shader leaves the backdrop gutter alone.
     inset: Sides,
-    /// Read at build, since the wrapper brackets the mask span before
-    /// registration has reported anything.
     wants_mask: bool,
 }
 
 impl PanelSurface {
-    /// None when there's no runnable shader, including one waiting on
-    /// approval: the panel renders as if the shader were off.
-    ///
-    /// Pool names resolve here, once per render and off the frame loop, so
-    /// the pool's copy goes through the same approval gate as inline text.
+    /// Pool names resolve here, so the pool's copy goes through the same approval gate as inline
+    /// text.
     pub fn build(chrome: &PanelChrome, margin: Sides) -> Option<PanelSurface> {
         let shader = chrome.shader.as_ref().filter(|s| s.runnable())?;
         let source = resolve_source(shader.name.as_deref(), &shader.source)?;
@@ -1058,9 +882,8 @@ impl PanelSurface {
             wants_mask,
             source,
             name: shader.name.clone(),
-            // Never watch the panel's bookmark on a named surface: it points
-            // at pre-name inline text and would pull it over the pool's
-            // source. The pool entry keeps its own bookmark.
+            // Never watch the panel's bookmark on a named surface: it points at pre-name inline
+            // text.
             path: shader.name.is_none().then(|| shader.path.clone()).flatten(),
             routes: shader.routes.clone(),
             manual: shader.manual.clone(),
@@ -1073,15 +896,10 @@ impl PanelSurface {
         self.wants_mask
     }
 
-    /// Record the shader over the panel's body, after the body has painted.
-    /// A source that won't compile keeps the last good one on screen.
     pub fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         self.paint_on(None, bounds, window, cx);
     }
 
-    /// [`paint`](Self::paint) for a canvas item: on the four corners when the
-    /// program can run as the in-scene primitive, flat over `bounds` when it
-    /// can't. Some(true) when it painted flat, None while nothing compiled.
     pub fn paint_face(
         &self,
         corners: [gpui::Point<Pixels>; 4],
@@ -1136,19 +954,16 @@ impl PanelSurface {
         let shader = shader?;
         let (signals, live) = self.signals(window, cx);
         let mut meta = meta_slots(window, cx);
-        // Only panel surfaces fill this; the Shader panel and backdrop read
-        // zero.
+
         meta[7] = content_shape(panel);
-        // A cursor reader keeps its own frames coming until presence fades
-        // out, and the watch wakes it when the hand returns.
+
         let cursor = reads_cursor(&source);
         if cursor {
             watch_cursor(window);
         }
         let bounds = body_rect(bounds, self.inset);
-        // Caps decide the path: screen, last frame, images or multiple
-        // passes need the region pass; uniforms-only is an in-scene quad.
-        // Getting this backwards paints nothing.
+        // Screen, last frame, images or multiple passes need the region pass; uniforms-only is an
+        // in-scene quad. Getting this backwards paints nothing.
         let screen = window
             .user_shader_caps(shader)
             .is_some_and(|caps| caps.screen_pass_only());
@@ -1159,10 +974,8 @@ impl PanelSurface {
             Some(corners) => window.paint_user_shader_quad(corners, shader, signals, meta),
             None => window.paint_user_shader(bounds, shader, signals, meta),
         }
-        // Docked panels render cached, so an animating shader must dirty its
-        // panel every frame. Use `request_animation_frame`, which notifies
-        // only this view; a window `refresh` rebuilds every view uncached
-        // and stalls the frame loop.
+        // Cached panels need `request_animation_frame` to animate. A window `refresh` rebuilds
+        // every view uncached and stalls the frame loop.
         if live || self.run_when_idle || (cursor && meta[6] > 0.0) {
             window.request_animation_frame();
         }
@@ -1170,15 +983,9 @@ impl PanelSurface {
         Some(screen)
     }
 
-    /// The source to run this frame and the last one that compiled, with
-    /// hot reload applied.
-    ///
-    /// Only reached by an approved surface. A pending source never gets
-    /// here, so a bundle can't have rox read a path of its choosing and
-    /// trust what comes back.
+    /// Only reached by an approved surface, so a bundle can't have rox read and trust a path of its
+    /// choosing.
     fn current(&self, window: u64, panel: EntityId) -> (String, Option<(u64, UserShaderId)>) {
-        // Throttled and app-wide, so the first surface in a frame pays and
-        // the rest cost an elapsed check.
         poll_pool();
         let config = source_hash(&self.source);
         let mut fresh = None;
@@ -1186,19 +993,15 @@ impl PanelSurface {
             let mut live = LIVE.write().unwrap();
             let entry = match live.entry((window, panel)) {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    // Unseeded: a restored snapshot may not match its file.
-                    entry.insert(Live {
-                        config,
-                        watch: SourceWatch::default(),
-                        hot: None,
-                        good: None,
-                        touched: Instant::now(),
-                    })
-                }
+                std::collections::hash_map::Entry::Vacant(entry) => entry.insert(Live {
+                    config,
+                    watch: SourceWatch::default(),
+                    hot: None,
+                    good: None,
+                    touched: Instant::now(),
+                }),
             };
             if entry.config != config {
-                // A settings edit wins over the file; re-arm from it.
                 entry.config = config;
                 entry.hot = None;
                 entry.watch = SourceWatch::seeded(self.path.as_deref());
@@ -1209,8 +1012,8 @@ impl PanelSurface {
             {
                 let running = entry.hot.as_deref().unwrap_or(&self.source);
                 if text.trim() != running.trim() {
-                    // The user pointed rox at this file, so approve what
-                    // comes out of it, or the gate trips on restart.
+                    // The user pointed rox at this file, so approve what comes out, or the gate
+                    // trips on restart.
                     fresh = Some(text.clone());
                     entry.hot = Some(text);
                 }
@@ -1220,14 +1023,13 @@ impl PanelSurface {
                 entry.good,
             )
         };
-        // Outside the lock: approving writes the settings file.
+
         if let Some(text) = fresh {
             approve(&text);
         }
         (source, good)
     }
 
-    /// Remember a clean registration, and sweep stale entries.
     fn note_good(&self, window: u64, panel: EntityId, key: u64, shader: UserShaderId) {
         let mut live = LIVE.write().unwrap();
         if let Some(entry) = live.get_mut(&(window, panel)) {
@@ -1240,10 +1042,6 @@ impl PanelSurface {
         }
     }
 
-    /// This frame's slot values, and whether the hub is moving, settling
-    /// included, or a parked surface would hold a fade halfway down. This
-    /// ticks the hub, since a panel shader can be the only audio watcher;
-    /// the hub dedupes ticks.
     fn signals(&self, window: &Window, cx: &App) -> ([f32; SLOTS], bool) {
         let mut targets = SlotTargets::default();
         seed_manual(&mut targets, &self.manual);
@@ -1255,8 +1053,6 @@ impl PanelSurface {
     }
 }
 
-/// The bounds pulled in by the chrome margin. Each inset stops at half its
-/// axis, so an oversized margin closes the rect instead of inverting it.
 fn body_rect(bounds: Bounds<Pixels>, inset: Sides) -> Bounds<Pixels> {
     let hold = |value: f32, axis: Pixels| gpui::px(value.max(0.0)).min(axis / 2.0);
     let (width, height) = (bounds.size.width, bounds.size.height);
@@ -1268,8 +1064,6 @@ fn body_rect(bounds: Bounds<Pixels>, inset: Sides) -> Bounds<Pixels> {
     }
 }
 
-/// The player behind a window, off the [`note_window`] registry. Public
-/// for the backdrop layers, which paint from a hook with only a window.
 pub fn window_player(window: &Window, cx: &App) -> Option<gpui::Entity<Player>> {
     window_feed(window, cx).map(|(_, player)| player)
 }
@@ -1280,19 +1074,15 @@ fn window_feed(window: &Window, cx: &App) -> Option<(Arc<SignalHub>, gpui::Entit
     Some((feed.hub.clone(), feed.player.upgrade()?))
 }
 
-/// The eight `meta` floats every rox shader can count on. Slot 7, the
-/// content shape, reads zero here; a panel surface fills it (see
-/// [`note_content_shape`]).
+/// Slot 7, the content shape, reads zero here; a panel surface fills it.
 pub fn meta_slots(window: &Window, cx: &App) -> [f32; 8] {
     let mut meta = [0.0f32; 8];
-    // Cursor and theme slots go before the feed check: a window with no
-    // player registered still has both.
+
     meta[6] = cursor_presence(window);
     // Root background luma, 0 black to 1 white.
     let bg = rox_design::palette::bg_root_opaque();
     meta[4] = (0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b).clamp(0.0, 1.0);
-    // The theme pick, 1 light. Not derivable from slot 4: song theming can
-    // swap the rendered side and moves luma within a side.
+
     meta[5] = match rox_design::palette::mode() {
         rox_design::palette::Mode::Light => 1.0,
         rox_design::palette::Mode::Dark => 0.0,
@@ -1318,8 +1108,6 @@ pub fn meta_slots(window: &Window, cx: &App) -> [f32; 8] {
     meta
 }
 
-/// The shader pool is app-global. Any test here or in [`chain`] that
-/// swaps it takes this first.
 #[cfg(test)]
 static POOL_GUARD: Mutex<()> = Mutex::new(());
 
@@ -1369,7 +1157,6 @@ mod tests {
         assert_eq!(pick_label(&Pick::Example(0)), "Plasma");
         assert_eq!(pick_label(&Pick::Example(1)), "Trails");
 
-        // A file beats the example match.
         let path = PathBuf::from("/home/someone/shaders/grain.wgsl");
         assert_eq!(pick(None, Some(&path), Some(PLASMA)), Pick::File(path));
         assert_eq!(
@@ -1384,7 +1171,6 @@ mod tests {
             rox_i18n::t!("shader-pick-custom")
         );
 
-        // A name wins over everything inline.
         assert_eq!(
             pick(
                 Some("Grain"),
@@ -1421,7 +1207,6 @@ mod tests {
 
     #[test]
     fn the_cover_feed_revs_only_when_the_track_turns_over() {
-        // Ids no real window takes, since the feed map is app-global.
         let window = u64::MAX - 7;
         let child = u64::MAX - 8;
         assert_eq!(
@@ -1450,7 +1235,6 @@ mod tests {
     #[test]
     fn every_example_brings_its_own_blurb() {
         for (index, preset) in PRESETS.iter().enumerate() {
-            // An unwritten message renders as the missing marker.
             let blurb = pick_blurb(index);
             assert!(
                 !blurb.trim().is_empty() && !blurb.contains('⟦'),
@@ -1551,8 +1335,6 @@ mod tests {
         assert_eq!(slot_label(&labels, 7), "slot 7");
     }
 
-    /// A hub with one band signal driven to full by a real tone. The tick
-    /// throttles, so the attack takes wall clock.
     fn loud_hub() -> (SignalHub, u64) {
         let feed = Arc::new(AudioFeed::new());
         let hub = SignalHub::with_feed(Vec::new(), feed.clone());
@@ -1572,7 +1354,7 @@ mod tests {
                 frame[1] = frame[0];
             }
             feed.push(&samples);
-            // The read advances the engine.
+
             hub.value(id);
             std::thread::sleep(std::time::Duration::from_millis(4));
         }
@@ -1626,7 +1408,6 @@ mod tests {
         assert_eq!(listed[4], ("slot4".to_string(), "slot 4".to_string()));
     }
 
-    /// Unique per call, so parallel tests can't see each other's approvals.
     fn novel_source(tag: &str) -> String {
         format!(
             "// {tag} {:?}\nfn fs_user(uv: vec2<f32>) -> vec4<f32> {{ return vec4<f32>(uv, 0.0, 1.0); }}",
@@ -1641,8 +1422,7 @@ mod tests {
             !approved(&source),
             "a source nobody has agreed to must not run"
         );
-        // The Approve button minus the settings write, which would land in
-        // the machine's real session file.
+
         let print = fingerprint(&source);
         assert!(rox_core::settings::note_approved(&print));
         assert!(approved(&source), "an approved hash runs");
@@ -1683,8 +1463,6 @@ mod tests {
 
     #[test]
     fn a_builtin_survives_a_round_trip_through_a_layout() {
-        // Serde's string round trip is where a trailing newline would go
-        // missing.
         let dumped = serde_json::to_string(&PLASMA.to_string()).expect("dump");
         let read: String = serde_json::from_str(&dumped).expect("read");
         assert!(approved(&read));
@@ -1702,11 +1480,11 @@ mod tests {
         std::fs::write(&path, "one").expect("write");
         let mut watch = SourceWatch::default();
         assert_eq!(watch.poll(&path).as_deref(), Some("one"));
-        // Throttled.
+
         assert_eq!(watch.poll(&path), None);
         watch.checked = None;
         assert_eq!(watch.poll(&path), None, "nothing moved");
-        // mtime only resolves to the second, so the change is a length.
+
         watch.checked = None;
         std::fs::write(&path, "one two three").expect("rewrite");
         assert_eq!(watch.poll(&path).as_deref(), Some("one two three"));
@@ -1846,7 +1624,6 @@ mod tests {
         );
         assert!(assets_moved(&mut stamps, &dir, &table).is_empty());
 
-        // mtime only resolves to the second, so the change is a length.
         std::fs::write(dir.join("plate.png"), b"one and two").expect("rewrite");
         assert_eq!(assets_moved(&mut stamps, &dir, &table), moved);
         assert!(assets_moved(&mut stamps, &dir, &table).is_empty());
@@ -1858,8 +1635,6 @@ mod tests {
             "a vanished file moved"
         );
 
-        // Edited while rox was closed: nothing is stamped yet, and the size
-        // on disk isn't the table's.
         std::fs::write(dir.join("plate.png"), b"one and two").expect("rewrite");
         assert_eq!(assets_moved(&mut HashMap::new(), &dir, &table), moved);
 
@@ -1869,7 +1644,6 @@ mod tests {
             "a file the table dropped loses its stamp"
         );
 
-        // What the watch does with the answer, and what the program keys read.
         let before = rox_core::settings::assets::rev();
         rox_core::settings::assets::note_changed();
         assert!(rox_core::settings::assets::rev() > before);

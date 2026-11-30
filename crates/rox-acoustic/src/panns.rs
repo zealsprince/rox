@@ -1,29 +1,3 @@
-//! PANNs CNN10 in candle, the network behind the `panns-cnn10` model (Kong et
-//! al., trained on AudioSet's 527 classes). rox keeps the 512 values before
-//! the classifier. Chosen because it's plain convolutions candle-nn already
-//! has, a 24 MB download, and CC BY 4.0 weights with MIT code.
-//!
-//! The architecture, from `pytorch/models.py`:
-//!
-//! ```text
-//! log-mel (1, 1, T, 64)
-//!   transpose -> BatchNorm2d(64) over the mel axis -> transpose back
-//!   ConvBlock(1   -> 64)  avg pool 2x2
-//!   ConvBlock(64  -> 128) avg pool 2x2
-//!   ConvBlock(128 -> 256) avg pool 2x2
-//!   ConvBlock(256 -> 512) avg pool 2x2
-//!   mean over the mel axis            -> (1, 512, T/16)
-//!   max over time + mean over time    -> (1, 512)
-//!   Linear(512, 512) -> relu          -> the embedding
-//! ```
-//!
-//! `ConvBlock` is conv 3x3 (no bias), batch norm, relu, twice, then the pool.
-//! Dropout is a no-op in eval mode.
-//!
-//! The recipe is [`crate::models::PANNS_MEL`]. The weights file ships the
-//! filterbank it was trained with, which the load uses and checks against
-//! the recipe's, logging loudly on a mismatch.
-
 use std::path::Path;
 
 use candle_core::{D, DType, Device, Tensor};
@@ -35,8 +9,6 @@ use crate::resample;
 
 pub const DIM: usize = 512;
 
-/// The two banks agree to ~1e-7 in practice; this still catches a wrong mel
-/// scale, which moves weights by tens of percent.
 const BANK_TOLERANCE: f32 = 1e-3;
 
 struct ConvBlock {
@@ -48,7 +20,6 @@ struct ConvBlock {
 
 impl ConvBlock {
     fn load(inputs: usize, outputs: usize, vb: VarBuilder) -> candle_core::Result<Self> {
-        // Padding 1 keeps the axes' sizes; only the pools shrink them.
         let conv = Conv2dConfig {
             padding: 1,
             ..Default::default()
@@ -62,7 +33,6 @@ impl ConvBlock {
     }
 
     fn forward(&self, xs: &Tensor) -> candle_core::Result<Tensor> {
-        // Eval mode: batch norm uses the file's running statistics.
         let xs = self.conv1.forward(xs)?;
         let xs = self.bn1.forward_t(&xs, false)?.relu()?;
         let xs = self.conv2.forward(&xs)?;
@@ -80,18 +50,12 @@ pub struct Cnn10 {
 }
 
 impl Cnn10 {
-    /// Check the catalog checksum, then load. Tries Metal and falls back to the
-    /// CPU if the device won't open or a probe forward pass fails, rather than
-    /// failing once per track.
     pub fn load(model: &Model) -> Result<Self, String> {
         model.verify()?;
         let path = model.path().ok_or("this model has no weights to load")?;
         Self::load_from(&path)
     }
 
-    /// Load any safetensors at `path`, no checksum: a user's own checkpoint.
-    /// [`Self::build`] fails with the tensor name on a different network, and
-    /// the stored filterbank check catches other spectrogram settings.
     pub fn load_from(path: &Path) -> Result<Self, String> {
         let mut fell_back = None;
         if candle_core::utils::metal_is_available() {
@@ -121,7 +85,6 @@ impl Cnn10 {
         };
         let vb = vb.pp("backbone");
 
-        // Stored transposed for torchlibrosa's matmul: rows are FFT bins.
         let stored = vb
             .get(
                 (PANNS_MEL.bins(), PANNS_MEL.n_mels),
@@ -132,8 +95,7 @@ impl Cnn10 {
             .and_then(|t| t.to_vec2::<f32>())
             .map_err(|e| e.to_string())?;
         let mel = Mel::with_bank(PANNS_MEL, stored)?;
-        // If the recipe and the shipped bank disagree, every embedding is wrong
-        // with no visible sign, so say so here.
+
         let deviation = mel.bank_deviation();
         if deviation > BANK_TOLERANCE {
             log::error!(
@@ -167,13 +129,11 @@ impl Cnn10 {
         })
     }
 
-    /// Proves the device can run the graph before a pass depends on it.
     fn probe(&self) -> Result<(), String> {
         let frames = vec![vec![0.0f32; PANNS_MEL.n_mels]; MIN_FRAMES];
         self.forward(&frames).map(|_| ())
     }
 
-    /// For the pass's opening log line.
     pub fn device(&self) -> &'static str {
         if matches!(self.device, Device::Cpu) {
             "the CPU"
@@ -182,13 +142,9 @@ impl Cnn10 {
         }
     }
 
-    /// One track's vector over the built-in extractor's windows. Each window is
-    /// scaled to unit length before averaging, so the loudest window doesn't
-    /// dominate. The mean stays unscaled; the query standardizes per dimension.
     pub fn extract(&self, path: &Path, duration_ms: u32) -> Result<Vec<f32>, String> {
         let duration = duration_ms as f64 / 1000.0;
-        // The built-in extractor's probe positions, so both models describe the
-        // same parts of a record.
+
         let single = duration <= super::WINDOW_SECS;
         let span = (duration - super::WINDOW_SECS).max(0.0);
 
@@ -207,7 +163,7 @@ impl Cnn10 {
                     continue;
                 }
             };
-            // Band-limit on the way down; see the resample module.
+
             let clip = resample::convert(&mono, rate, PANNS_MEL.sample_rate);
             match self.embed(&clip)? {
                 Some(vector) => {
@@ -241,8 +197,6 @@ impl Cnn10 {
         Ok(sum.iter().map(|v| (v / taken as f64) as f32).collect())
     }
 
-    /// Audio at [`PANNS_MEL`]'s rate. Too short for four pools is None, never
-    /// padded into seconds of silence.
     pub fn embed(&self, samples: &[f32]) -> Result<Option<Vec<f32>>, String> {
         let frames = self.mel.spectrogram(samples);
         if frames.len() < MIN_FRAMES {
@@ -259,11 +213,9 @@ impl Cnn10 {
         let time = frames.len();
         let mels = PANNS_MEL.n_mels;
         let flat: Vec<f32> = frames.iter().flatten().copied().collect();
-        // (batch, channel, time, mel), as the original.
+
         let xs = Tensor::from_vec(flat, (1, 1, time, mels), &self.device)?;
 
-        // bn0 normalizes per mel band, so the mel axis is the channel axis while it
-        // runs; contiguous() because a convolution follows.
         let xs = xs.transpose(1, 3)?.contiguous()?;
         let xs = self.bn0.forward_t(&xs, false)?;
         let mut xs = xs.transpose(1, 3)?.contiguous()?;
@@ -272,7 +224,6 @@ impl Cnn10 {
             xs = block.forward(&xs)?;
         }
 
-        // Fold the mels, then sum time's max and mean, as the original does.
         let xs = xs.mean(D::Minus1)?;
         let peak = xs.max(D::Minus1)?;
         let average = xs.mean(D::Minus1)?;
@@ -282,7 +233,6 @@ impl Cnn10 {
     }
 }
 
-/// Four 2x2 pools: under sixteen frames (160 ms) pools to nothing.
 pub const MIN_FRAMES: usize = 16;
 
 #[cfg(test)]
@@ -304,19 +254,16 @@ mod tests {
         assert_eq!(frames, 1, "the shortest allowed clip pools to one frame");
     }
 
-    /// Too few frames is refused, checked at the mel front end.
     #[test]
     fn a_clip_shorter_than_the_pooling_stack_makes_too_few_frames() {
         let mel = Mel::new(PANNS_MEL).unwrap();
-        // Centered framing: 1 + samples/hop frames.
+
         let short = vec![0.0f32; PANNS_MEL.hop_length * 10];
         assert!(mel.spectrogram(&short).len() < MIN_FRAMES);
         let long = vec![0.0f32; PANNS_MEL.hop_length * 40];
         assert!(mel.spectrogram(&long).len() >= MIN_FRAMES);
     }
 
-    /// These need the 24 MB weights, so they skip when not installed, and say
-    /// so: a silent skip is how a test stops being run.
     fn installed() -> Option<&'static Model> {
         let model = crate::models::find(crate::models::PANNS_CNN10)?;
         if model.installed() {
@@ -337,8 +284,6 @@ mod tests {
             .collect()
     }
 
-    /// The catalog recipe against the file's filterbank. A wrong mel scale or a
-    /// missing area norm is orders of magnitude past the tolerance.
     #[test]
     fn the_catalog_recipe_matches_the_filterbank_the_weights_ship() {
         let Some(model) = installed() else { return };
@@ -350,9 +295,6 @@ mod tests {
         );
     }
 
-    /// The whole chain against AudioSet's own classifier head, which must name
-    /// three sounds it was trained on. Any wrong step turns the predictions to
-    /// noise. Class indices from `class_labels_indices.csv`.
     #[test]
     fn the_classifier_head_names_sounds_it_was_trained_to_name() {
         const SINE_WAVE: usize = 501;
@@ -369,7 +311,6 @@ mod tests {
         let head = candle_nn::linear(DIM, 527, vb.pp("backbone").pp("fc_audioset"))
             .expect("the classifier head loads");
 
-        // Rank, not probability: the model was scored on ordering.
         let rank_of = |samples: &[f32], class: usize| -> usize {
             let embedding = net
                 .embed(samples)
@@ -404,7 +345,6 @@ mod tests {
         );
     }
 
-    /// Deterministic and discriminating.
     #[test]
     fn the_embedding_is_stable_and_discriminating() {
         let Some(model) = installed() else { return };
@@ -416,7 +356,7 @@ mod tests {
         let a = net.embed(&low).unwrap().unwrap();
         assert_eq!(a.len(), DIM);
         assert!(a.iter().all(|v| v.is_finite()));
-        // All zeros would mean the forward pass collapsed.
+
         assert!(a.iter().any(|&v| v > 0.0), "the embedding is all zeros");
         assert_eq!(net.embed(&low).unwrap().unwrap(), a, "not deterministic");
 

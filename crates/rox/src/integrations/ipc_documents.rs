@@ -1,9 +1,4 @@
-//! The control socket's document verbs: the imports and installs, and the
-//! exports that stand in for a save prompt. Each ends in the function the
-//! window runs once its picker has a path, so a file a script hands over is
-//! stored or listed and nothing more, and a file it asks for is written
-//! where it says and nowhere else. None applies a look, places an object or
-//! switches a plugin or a renderer on (ADR 35).
+//! A file a script hands over is only stored or listed. None applies, places or switches on.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -15,8 +10,6 @@ use rox_ipc::{Request, RpcError};
 use rox_plugins::Kind;
 use rox_services::plugins as host;
 
-/// Stored under a deduped name and offered through the apply confirm in the
-/// front window, the same as a double-click. Answers the stored name.
 pub fn import_workspace(request: Request, cx: &mut App) {
     let (_, params, responder) = request.into_parts();
     let path = match path_param(&params) {
@@ -48,8 +41,6 @@ pub fn import_workspace(request: Request, cx: &mut App) {
     .detach();
 }
 
-/// A package of `kind` listed on its page, never switched on. Answers its
-/// id. `plugins.install` takes a `.roxp` and `renderers.install` a `.roxr`.
 pub fn install_package(request: Request, kind: Kind, cx: &mut App) {
     let (_, params, responder) = request.into_parts();
     let path = match path_param(&params) {
@@ -58,8 +49,6 @@ pub fn install_package(request: Request, kind: Kind, cx: &mut App) {
     };
 
     cx.spawn(async move |cx| {
-        // The hash and the copy scale with the archive, so neither runs on
-        // the UI thread.
         let installed = cx
             .background_executor()
             .spawn(async move { host::install_file_as(&path, kind) })
@@ -77,8 +66,6 @@ pub fn install_package(request: Request, kind: Kind, cx: &mut App) {
     .detach();
 }
 
-/// A file into the live workspace's assets, through the checks the
-/// Workspace page's Add runs. Answers the asset's id.
 pub fn import_asset(request: Request, cx: &mut App) {
     let (_, params, responder) = request.into_parts();
     let path = match file_param(&params, "path") {
@@ -103,7 +90,6 @@ pub fn import_asset(request: Request, cx: &mut App) {
             .spawn(async move { assets::stage(&path, max_bytes) })
             .await;
 
-        // The table write belongs on the UI thread, where an apply swaps it.
         let result = cx
             .update(|cx| staged.and_then(|staged| crate::asset_import::commit(staged, cx)))
             .map_err(RpcError::app)
@@ -124,9 +110,6 @@ pub fn import_asset(request: Request, cx: &mut App) {
     .detach();
 }
 
-/// Saves the live look under `name`, as the Workspace page's Save does. A
-/// name already saved is refused: the page asks before it overwrites one,
-/// and a script has no one to ask.
 pub fn save_workspace(request: Request, cx: &mut App) {
     let (_, params, responder) = request.into_parts();
     let name = match name_param(&params) {
@@ -149,8 +132,6 @@ pub fn save_workspace(request: Request, cx: &mut App) {
         }
     };
 
-    // Panel config like the library's columns reaches disk on the next dump,
-    // so the front window persists first, as the page flushes before a save.
     if rox_panel_api::windows::front_workspace(cx).is_none() {
         return responder.respond(store());
     }
@@ -160,11 +141,6 @@ pub fn save_workspace(request: Request, cx: &mut App) {
     });
 }
 
-/// A saved or shipped workspace written out as its `.roxw`, the Workspace
-/// page's Export without the save prompt. `capture` takes a screenshot of
-/// the front window into the file's card, in this theme (`current`) or in
-/// both (`both`), as the export confirm does. It writes a picture of rox's
-/// own window into a file the caller named, and approves nothing.
 pub fn export_workspace(request: Request, cx: &mut App) {
     let (_, params, responder) = request.into_parts();
     let parsed = name_param(&params).and_then(|name| Ok((name, out_param(&params, "path")?)));
@@ -212,9 +188,6 @@ pub fn export_workspace(request: Request, cx: &mut App) {
     .detach();
 }
 
-/// A canvas item lifted out as a `.roxo`, the inspector's Export Object
-/// card and its save prompt in one call. The item's id names the canvas: the
-/// first canvas in each of the window's docks that holds it.
 pub fn export_object(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     let item = params
         .get("item")
@@ -251,7 +224,6 @@ pub fn export_object(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
         .find(|canvas| canvas.read(cx).saved(cx).canvas.find(item).is_some())
         .ok_or_else(|| RpcError::app(format!("no canvas in that window holds an item {item:?}")))?;
 
-    // The card's name field starts as the item's name, or its id.
     let name = match text("name") {
         name if !name.is_empty() => name,
         _ => {
@@ -281,9 +253,6 @@ pub fn export_object(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     Ok(json!({ "path": out, "name": name }))
 }
 
-/// An installed plugin's folder packed as a `.roxp`, or a renderer's as a
-/// `.roxr`, the settings page's Pack without the save prompt. Neither the
-/// folder nor its switch changes.
 pub fn pack_package(request: Request, kind: Kind, cx: &mut App) {
     let (_, params, responder) = request.into_parts();
     let id = params
@@ -301,7 +270,6 @@ pub fn pack_package(request: Request, kind: Kind, cx: &mut App) {
     };
 
     cx.spawn(async move |cx| {
-        // Packing hashes and compresses the whole folder.
         let target = out.clone();
         let packed = cx
             .background_executor()
@@ -340,8 +308,7 @@ fn name_param(params: &Value) -> Result<String, RpcError> {
         .ok_or_else(|| RpcError::invalid_params("takes {\"name\": a workspace name}"))
 }
 
-/// rox runs in its own working directory, so a relative path would name a
-/// different file from the one the caller meant.
+/// rox runs in its own working directory, so a relative path would name another file.
 pub(super) fn path_param(params: &Value) -> Result<PathBuf, RpcError> {
     absolute_param(params, "path")
 }
@@ -365,7 +332,6 @@ fn absolute_param(params: &Value, key: &str) -> Result<PathBuf, RpcError> {
     Ok(path)
 }
 
-/// A file to read in: there, and a file.
 pub(super) fn file_param(params: &Value, key: &str) -> Result<PathBuf, RpcError> {
     let path = absolute_param(params, key)?;
 
@@ -376,8 +342,6 @@ pub(super) fn file_param(params: &Value, key: &str) -> Result<PathBuf, RpcError>
     }
 }
 
-/// A folder to read: there, a folder, and spelled without `.` or `..`, so
-/// comparing it against the folders already listed means what it says.
 pub(super) fn dir_param(params: &Value, key: &str) -> Result<PathBuf, RpcError> {
     let path = absolute_param(params, key)?;
 
@@ -397,9 +361,6 @@ pub(super) fn dir_param(params: &Value, key: &str) -> Result<PathBuf, RpcError> 
     }
 }
 
-/// Where an export goes: a new file in a folder that exists. Nothing is
-/// written over. The window's save prompt asks before it replaces a file,
-/// and a socket call has no one to ask.
 pub(super) fn out_param(params: &Value, key: &str) -> Result<PathBuf, RpcError> {
     let path = absolute_param(params, key)?;
 
@@ -422,7 +383,6 @@ pub(super) fn out_param(params: &Value, key: &str) -> Result<PathBuf, RpcError> 
 mod tests {
     use super::*;
 
-    /// A folder of its own under the temp dir, holding one file.
     fn scratch(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("rox-ipc-docs-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

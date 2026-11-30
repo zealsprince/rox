@@ -1,16 +1,7 @@
-//! XSPF read and write for playlist interop (ADR 16). Locations are URIs, so
-//! spaces and non-ASCII survive the trip. The writer is hand-rolled; the
-//! reader uses `roxmltree`.
-//!
-//! Deliberately excluded: `<extension>`, per-track `<image>`/`<info>`, and
-//! playlist-level metadata. The catalog holds all of that.
-
 use std::path::Path;
 
 use crate::playlists::ExportTrack;
 
-/// `file:` URIs, empty fields omitted, and no duration element when it's
-/// unknown. A cue subsong's `#N` rides as the URI fragment.
 pub fn to_xspf(rows: &[ExportTrack]) -> String {
     let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     out.push_str("<playlist version=\"1\" xmlns=\"http://xspf.org/ns/0/\">\n");
@@ -43,9 +34,6 @@ pub fn to_xspf(rows: &[ExportTrack]) -> String {
     out
 }
 
-/// Track locations in document order. A `file:` URI decodes to a path;
-/// anything else passes through for the resolver. Matching ignores the
-/// namespace, which files in the wild often drop.
 pub fn parse(text: &str) -> Vec<String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let Ok(doc) = roxmltree::Document::parse(text) else {
@@ -65,7 +53,6 @@ pub fn parse(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Falls back to the raw string for a relative path, which XSPF allows.
 fn location(path: &str) -> String {
     let (base, fragment) = split_fragment(path);
     match url::Url::from_file_path(Path::new(base)) {
@@ -94,8 +81,6 @@ fn from_location(text: &str) -> String {
     }
 }
 
-/// Only a positive integer counts as a fragment, so a name ending in `#hits`
-/// keeps it.
 fn split_fragment(path: &str) -> (&str, Option<u16>) {
     match path.rsplit_once('#') {
         Some((base, sub)) => match sub.parse::<u16>() {
@@ -106,7 +91,6 @@ fn split_fragment(path: &str) -> (&str, Option<u16>) {
     }
 }
 
-/// Quotes are left alone: nothing here writes an attribute.
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {

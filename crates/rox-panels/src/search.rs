@@ -1,8 +1,3 @@
-//! The search panel: a dockable box that drives the shared app-wide query
-//! ([`crate::query::shared_query`]). The query lives in the shared entity
-//! rather than this panel's config, so every search panel edits and shows
-//! the same value.
-
 use gpui::{
     App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription,
     WeakEntity, Window, div, prelude::*,
@@ -39,16 +34,12 @@ pub struct SearchPanel {
     state: AppState,
     config: SearchConfig,
     search: Entity<SearchBox>,
-    /// The escape ladder's target: a bare escape hands the playback keys back
-    /// to the workspace.
     focus: FocusHandle,
-    /// Applied on the next render, where a window exists to set the input.
     resync_box: bool,
     tab_panel: Option<WeakEntity<TabPanel>>,
     _search_events: Subscription,
     _query_changed: Subscription,
     _library_changed: Subscription,
-    /// Drops the panel's entry from the shared query's box count on release.
     _query_boxes: Subscription,
 }
 
@@ -60,7 +51,7 @@ impl SearchPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let initial = state.query.read(cx).text().to_string();
-        // Bare and one line tall: the panel frames the box itself.
+
         let search = cx.new(|cx| {
             SearchBox::new("search-placeholder", &initial, window, cx)
                 .bare()
@@ -68,8 +59,7 @@ impl SearchPanel {
                 .icon()
         });
         let _search_events = cx.subscribe_in(&search, window, Self::on_search_event);
-        // Mirror another box's edits. The reset needs a window, so it waits for
-        // the next render.
+
         let _query_changed = cx.subscribe(
             &state.query,
             |this: &mut Self, _, _: &SharedQueryEvent, cx| {
@@ -86,7 +76,7 @@ impl SearchPanel {
                 }
             },
         );
-        // Counted so a follower's jump-to knows a box exists to show it.
+
         state.query.update(cx, |q, _| q.register_box());
         let query = state.query.clone();
         let _query_boxes = cx.on_release(move |_, cx| {
@@ -114,8 +104,6 @@ impl SearchPanel {
             .update(cx, |search, cx| search.set_completions(provider, cx));
     }
 
-    /// Guarded on drift, so the box being typed in keeps its cursor and
-    /// doesn't echo.
     fn sync_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.state.query.read(cx).text().to_string();
         self.search.update(cx, |search, cx| {
@@ -188,7 +176,6 @@ impl SearchPanel {
 impl EventEmitter<PanelEvent> for SearchPanel {}
 
 impl Focusable for SearchPanel {
-    /// Activating the tab focuses the box.
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.search.read(cx).focus_handle(cx)
     }
@@ -236,8 +223,6 @@ impl Panel for SearchPanel {
         self.config.chrome.locked
     }
 
-    /// Shrinks to about a tab's height instead of the 40px floor; the width
-    /// keeps the floor.
     fn min_size(&self, _cx: &App) -> gpui::Size<gpui::Pixels> {
         crate::panel::chrome_min_size(
             &self.config.chrome,

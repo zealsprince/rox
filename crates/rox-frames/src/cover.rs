@@ -1,15 +1,5 @@
-//! The cover mapping: the playing track's cover as pixels, for a renderer
-//! whose approved manifest asks for it (ADR 37). The trust direction is the
-//! frame mapping's reversed. rox makes it, rox writes it, and the renderer
-//! only reads. On Linux the memfd carries the future-write seal once rox's
-//! own view is mapped, so the renderer's fd maps read-only and can't be
-//! written through. rox never reads the mapping back: the counter it bumps
-//! is kept in rox, so nothing the renderer could do to the bytes reaches it.
-//!
-//! The square is a fixed [`SIZE`] by [`SIZE`], RGBA8, straight alpha, sRGB,
-//! top row first. A cover that isn't square is scaled to fit and centred,
-//! with the rest transparent. A torn read shows the way a frame slot's does:
-//! the counter is odd while rox writes, and moves when a write lands.
+//! rox writes and the renderer only reads. rox never reads it back, so nothing the renderer does to the bytes reaches it.
+//! The square is [`SIZE`] by [`SIZE`] RGBA8, straight alpha, sRGB, top row first, centred with transparent margins.
 
 use std::ptr;
 use std::sync::atomic::{Ordering, fence};
@@ -18,24 +8,20 @@ use crate::Error;
 use crate::layout::{PAGE, PIXEL, store_u32, store_u64};
 use crate::map::{Handle, os};
 
-/// The header's first four bytes.
 pub const MAGIC: [u8; 4] = *b"RXC1";
-/// The layout version in the header.
+
 pub const VERSION: u32 = 1;
-/// Pixels across and down.
+
 pub const SIZE: u32 = 256;
-/// Bytes per row, `SIZE * 4`.
+
 pub const STRIDE: u32 = SIZE * PIXEL;
-/// Bytes of pixels.
+
 pub const PIXEL_BYTES: usize = (STRIDE * SIZE) as usize;
-/// The whole mapping: the header and the pixels, rounded up to the layout's
-/// page.
+
 pub const BYTES: usize = (HEADER_BYTES as u64 + PIXEL_BYTES as u64).next_multiple_of(PAGE) as usize;
 
-/// Where the pixels start.
 pub const HEADER_BYTES: usize = 64;
 
-/// Header field offsets.
 pub mod header {
     pub const MAGIC: usize = 0;
     pub const VERSION: usize = 4;
@@ -46,13 +32,10 @@ pub mod header {
     pub const PIXELS: usize = super::HEADER_BYTES;
 }
 
-/// The rights the renderer's copy of the section gets on Windows: map read,
-/// and nothing else.
+/// Map read, and nothing else.
 #[cfg(windows)]
 pub const CHILD_ACCESS: u32 = os::COVER_CHILD_ACCESS;
 
-/// Where a picture of this size lands scaled to fit the square, as
-/// `[x, y, width, height]`. None for an empty picture.
 pub fn fit(width: u32, height: u32) -> Option<[u32; 4]> {
     if width == 0 || height == 0 {
         return None;
@@ -65,9 +48,6 @@ pub fn fit(width: u32, height: u32) -> Option<[u32; 4]> {
     Some([(SIZE - w) / 2, (SIZE - h) / 2, w, h])
 }
 
-/// The square's pixels with `rgba`, already scaled to `width` by `height`
-/// as [`fit`] says, placed where [`fit`] puts it, and transparent around
-/// it. None when `rgba` isn't that size or the size doesn't fit.
 pub fn letterbox(rgba: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
     if width == 0 || height == 0 || width > SIZE || height > SIZE {
         return None;
@@ -87,14 +67,11 @@ pub fn letterbox(rgba: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
     Some(square)
 }
 
-/// rox's side of one session's cover mapping: the handle the renderer
-/// gets, and the one writable view.
 pub struct Cover {
     // Field order is drop order: the view unmaps before the handle closes.
     view: os::WritableView,
     section: os::Section,
-    /// The counter as rox last wrote it. Kept here and never read from the
-    /// mapping.
+    /// Kept here and never read from the mapping.
     seq: u64,
     read_only: bool,
 }
@@ -104,8 +81,6 @@ pub struct Cover {
 unsafe impl Send for Cover {}
 
 impl Cover {
-    /// Makes the mapping with its header written and its pixels transparent,
-    /// counter 0.
     pub fn create() -> Result<Cover, Error> {
         let (section, mut view, read_only) = os::create_cover(BYTES)?;
         let base = view.base_mut();
@@ -128,28 +103,21 @@ impl Cover {
         })
     }
 
-    /// The handle to pass to the renderer. On Unix it's close-on-exec, so
-    /// the spawn puts it in place on purpose. On Windows it's not
-    /// inheritable, and the spawn duplicates it with [`CHILD_ACCESS`].
+    /// Close-on-exec on Unix and not inheritable on Windows, so a child only gets it when the
+    /// spawn hands it over, on Windows with [`CHILD_ACCESS`].
     pub fn child_handle(&self) -> Handle<'_> {
         self.section.borrow()
     }
 
-    /// Whether the renderer's handle can only read: true wherever the
-    /// platform can seal or open it so. False on a Linux before 5.1, whose
-    /// renderer could write the pixels it's sent and nothing more.
+    /// False on a Linux before 5.1, whose renderer could write the pixels it's sent and nothing more.
     pub fn read_only(&self) -> bool {
         self.read_only
     }
 
-    /// The counter of the last whole write, 0 before any.
     pub fn seq(&self) -> u64 {
         self.seq
     }
 
-    /// Writes a cover, or transparent pixels for None or for pixels that
-    /// aren't [`PIXEL_BYTES`] long, between an odd and an even counter.
-    /// Answers the even counter.
     pub fn write(&mut self, pixels: Option<&[u8]>) -> u64 {
         let pixels = pixels.filter(|pixels| pixels.len() == PIXEL_BYTES);
         let writing = self.seq.wrapping_add(1) | 1;
@@ -162,9 +130,8 @@ impl Cover {
         // Keeps the odd counter ahead of every pixel.
         fence(Ordering::Release);
 
-        // SAFETY: the pixels run PIXEL_BYTES from header::PIXELS, inside the
-        // BYTES the view maps. rox is the only writer: the renderer's handle
-        // is sealed or opened read-only where the platform can.
+        // SAFETY: the pixels run PIXEL_BYTES from header::PIXELS, inside the view. rox is the only
+        // writer: the renderer's handle is sealed or opened read-only where the platform can.
         unsafe {
             let at = base.add(header::PIXELS);
             match pixels {
@@ -187,9 +154,7 @@ impl Cover {
 #[cfg(any(test, feature = "cover-reader"))]
 pub use reader::{CoverRead, CoverReader};
 
-/// The renderer's side, behind the `cover-reader` feature, which rox's own
-/// build never turns on. A reader trusts rox no more than rox trusts it: it
-/// checks the size and header before it reads.
+/// Behind the `cover-reader` feature rox's own build never turns on. It checks the size and header before it reads.
 #[cfg(any(test, feature = "cover-reader"))]
 mod reader {
     use std::sync::atomic::{Ordering, fence};
@@ -199,7 +164,6 @@ mod reader {
     use crate::layout::{load_u32, load_u64};
     use crate::map::{Handle, os};
 
-    /// A read-only view of a cover mapping.
     pub struct CoverReader {
         view: os::View,
     }
@@ -207,25 +171,19 @@ mod reader {
     // SAFETY: the view is only read, through raw pointers.
     unsafe impl Send for CoverReader {}
 
-    /// What came of reading the cover.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum CoverRead {
-        /// The copy is one whole cover, at this counter.
         Whole(u64),
-        /// rox wrote it during the copy, or was writing when it began.
         Torn,
-        /// Nothing written yet.
         Empty,
     }
 
     impl CoverReader {
-        /// Maps `handle` read-only and checks it's a cover mapping.
         pub fn open(handle: Handle<'_>) -> Result<CoverReader, Error> {
             let view = os::map_readable(handle, BYTES)?;
             let base = view.base();
 
-            // SAFETY: the view is BYTES long, which holds the header. rox
-            // may write the counter meanwhile, never the header around it.
+            // SAFETY: the view is BYTES long, which holds the header. rox may write the counter meanwhile, never the header.
             let matches = unsafe {
                 std::ptr::read_volatile(base.add(header::MAGIC).cast::<[u8; 4]>()) == MAGIC
                     && load_u32(base, header::VERSION) == VERSION
@@ -239,19 +197,15 @@ mod reader {
             Ok(CoverReader { view })
         }
 
-        /// The counter now, without copying.
         pub fn seq(&self) -> u64 {
             // SAFETY: inside the header and 8-aligned.
             unsafe { load_u64(self.view.base(), header::SEQ) }
         }
 
-        /// Copies the pixels into `into`, which ends up [`PIXEL_BYTES`]
-        /// long. Its contents mean something only on [`CoverRead::Whole`].
         pub fn read(&self, into: &mut Vec<u8>) -> CoverRead {
             self.read_between(into, || {})
         }
 
-        /// `read` with a hook between the copy and the second counter read.
         pub(crate) fn read_between(&self, into: &mut Vec<u8>, between: impl FnOnce()) -> CoverRead {
             let base = self.view.base();
 
@@ -266,9 +220,8 @@ mod reader {
             fence(Ordering::Acquire);
 
             into.resize(PIXEL_BYTES, 0);
-            // SAFETY: PIXEL_BYTES from header::PIXELS is inside the view, and
-            // `into` was just sized to it. rox may write the source as this
-            // copies it; the counter check below throws such a copy away.
+            // SAFETY: PIXEL_BYTES from header::PIXELS is inside the view, and `into` was just sized to it.
+            // rox may write the source as this copies it; the counter check throws such a copy away.
             unsafe {
                 std::ptr::copy_nonoverlapping(
                     base.add(header::PIXELS),
@@ -402,8 +355,7 @@ mod tests {
         assert!(cover.read_only(), "a kernel from 5.1 on seals it");
         let fd = cover.child_handle().as_raw_fd();
 
-        // SAFETY: mmap, pwrite, ftruncate and fcntl on an fd the cover holds
-        // open. A mapping that succeeds is unmapped before the asserts.
+        // SAFETY: mmap, pwrite, ftruncate and fcntl on an fd the cover holds open.
         let (shared_write, write, shrink, seals) = unsafe {
             let map = libc::mmap(
                 std::ptr::null_mut(),
@@ -433,7 +385,6 @@ mod tests {
             libc::F_SEAL_FUTURE_WRITE | libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_SEAL;
         assert_eq!(seals & want, want);
 
-        // And a read-only one works.
         assert!(CoverReader::open(cover.child_handle()).is_ok());
     }
 

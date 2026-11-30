@@ -1,7 +1,3 @@
-//! The host against a real subprocess: the echo fixture, a Python plugin.
-//! Skipped with a note when no interpreter resolves, so the gate still runs
-//! on a machine without Python.
-
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -13,7 +9,6 @@ fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/echo")
 }
 
-/// None, with a line saying why, when this machine can't run the fixture.
 fn host(tag: &str, config: Value) -> Option<Host> {
     host_in(tag, config, "")
 }
@@ -160,7 +155,6 @@ fn a_crash_fails_the_call_and_the_next_call_restarts_it() {
         .unwrap_err();
     assert_eq!(err, "the plugin exited");
 
-    // The reader files the exit a moment after the pipe closes.
     let deadline = Instant::now() + Duration::from_secs(2);
     while host.status() == Status::Running && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
@@ -278,7 +272,6 @@ fn the_next_chunk_is_already_on_its_way() {
     };
     let stream = Stream::open(&host, "t2", options).unwrap();
 
-    // The first read is cold and asks for the second chunk behind it.
     let first = stream.read_at(0, 64 * 1024).unwrap();
     assert_eq!(first, pattern(0, 64 * 1024));
     assert_eq!(stream.stats().cold, 1);
@@ -291,7 +284,6 @@ fn the_next_chunk_is_already_on_its_way() {
     assert_eq!(stats.cold, 1, "the read-ahead covered it");
     assert_eq!(stats.memory + stats.waited, 1);
 
-    // The rest of that chunk is memory.
     stream.read_at(64 * 1024 + 1000, 1000).unwrap();
     assert_eq!(stream.stats().memory, stats.memory + 1);
 

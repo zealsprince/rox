@@ -8,7 +8,6 @@ use gpui::{
 };
 use gpui_component::{ActiveTheme, Icon, IconName, Selectable, Sizable, Size, StyledExt, h_flex};
 
-/// Tab variants.
 #[derive(Debug, Clone, Default, Copy, PartialEq, Eq, Hash)]
 pub enum TabVariant {
     #[default]
@@ -94,7 +93,7 @@ impl TabVariant {
         }
     }
 
-    /// Default px(12) to match panel px_3, See [`crate::TabPanel`]
+    /// px(12) to match the panel's px_3, see [`crate::TabPanel`].
     fn inner_paddings(&self, size: Size) -> Edges<Pixels> {
         let mut padding_x = match size {
             Size::XSmall => px(8.),
@@ -379,7 +378,6 @@ impl TabVariant {
     }
 }
 
-/// A Tab element for the [`super::TabBar`].
 #[derive(IntoElement)]
 pub struct Tab {
     id: ElementId,
@@ -446,72 +444,60 @@ impl Default for Tab {
 }
 
 impl Tab {
-    /// Create a new tab with a label.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Set label for the tab.
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
         self
     }
 
-    /// Set icon for the tab.
     pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
         self.icon = Some(icon.into());
         self
     }
 
-    /// Set Tab Variant.
     pub fn with_variant(mut self, variant: TabVariant) -> Self {
         self.variant = variant;
         self
     }
 
-    /// Use Pill variant.
     pub fn pill(mut self) -> Self {
         self.variant = TabVariant::Pill;
         self
     }
 
-    /// Use outline variant.
     pub fn outline(mut self) -> Self {
         self.variant = TabVariant::Outline;
         self
     }
 
-    /// Use Segmented variant.
     pub fn segmented(mut self) -> Self {
         self.variant = TabVariant::Segmented;
         self
     }
 
-    /// Use Underline variant.
     pub fn underline(mut self) -> Self {
         self.variant = TabVariant::Underline;
         self
     }
 
-    /// Set the left side of the tab
     pub fn prefix(mut self, prefix: impl IntoElement) -> Self {
         self.prefix = Some(prefix.into_any_element());
         self
     }
 
-    /// Set the right side of the tab
     pub fn suffix(mut self, suffix: impl IntoElement) -> Self {
         self.suffix = Some(suffix.into_any_element());
         self
     }
 
-    /// Set disabled state to the tab, default false.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
     }
 
-    /// Set the click handler for the tab.
     pub fn on_click(
         mut self,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -520,7 +506,6 @@ impl Tab {
         self
     }
 
-    /// Set id to the tab.
     pub(super) fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = id.into();
         self

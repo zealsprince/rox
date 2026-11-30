@@ -1,18 +1,3 @@
-//! The tasks window: the long library jobs, running or not, so the settings
-//! window doesn't have to stay open to watch one.
-//!
-//! Six standing rows, always there: the scan, which belongs to a workspace's
-//! catalog, and the app-global passes ([`crate::embeddings`],
-//! [`crate::replaygain_job`], [`crate::tempo_job`],
-//! [`crate::sortnames_job`], [`crate::romanize_job`]). Idle, a row says what
-//! it would cost, since that's what someone opens this with before starting
-//! anything.
-//!
-//! Dynamic rows are jobs started elsewhere (the Last.fm imports, a
-//! conversion, a bake). They appear when one runs, stay for the session to
-//! report what it did, and sit above the standing rows so they're never
-//! pushed off the bottom.
-
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -36,13 +21,8 @@ use rox_panel_kit::ui as settings_ui;
 use rox_services::catalog::{Library, LibraryEvent, ScanStatus};
 use rox_services::plugin_actions;
 
-/// Twice a second: this redraws every window, and a pass runs for hours.
 const TICK: Duration = Duration::from_millis(500);
 
-/// Repaint every window while a pass runs, and once more when it stops.
-/// The passes are app-global with nothing to observe, so without this the
-/// menubar chip would freeze at its first count. The scan doesn't need it:
-/// its catalog entity notifies as it counts.
 pub fn repaint_while_running(cx: &mut App) {
     crate::integrations::taskbar::watch(cx);
     if cx.try_global::<Ticking>().is_some_and(|t| t.0) {
@@ -53,7 +33,6 @@ pub fn repaint_while_running(cx: &mut App) {
         loop {
             cx.background_executor().timer(TICK).await;
             let live = cx.update(|cx| {
-                // The falling edge repaints too, so the chip clears and the bar finishes.
                 cx.refresh_windows();
                 embeddings::progress(cx).is_some()
                     || replaygain_job::progress(cx).is_some()
@@ -80,8 +59,6 @@ struct Ticking(bool);
 
 impl Global for Ticking {}
 
-/// The menubar's tasks control: a plain icon idle, a chip with the count
-/// while anything runs. The scan isn't counted here; it has its own badge.
 pub fn control<P: 'static>(cx: &mut Context<P>) -> Stateful<Div> {
     let mut live: Vec<(&'static str, String)> = Vec::new();
     if let Some(job) = embeddings::progress(cx) {
@@ -201,8 +178,6 @@ pub fn control<P: 'static>(cx: &mut Context<P>) -> Stateful<Div> {
     )
 }
 
-/// The worker count is part of the answer: the same library is four hours
-/// or one depending on what it may use.
 fn priced(pace: f32, missing: u64, workers: usize) -> Option<String> {
     let estimate = rox_core::pace::estimate(pace, missing, workers)?;
     Some(
@@ -231,8 +206,7 @@ struct OpenTasks(WindowHandle<Root>);
 
 impl Global for OpenTasks {}
 
-/// Deferred: callers are inside another entity's update, and reading the
-/// front workspace for the tint mid-update would panic.
+/// Deferred: callers are mid-update, and reading the front workspace then would panic.
 pub fn open(cx: &mut App) {
     cx.defer(open_now);
 }
@@ -247,8 +221,7 @@ fn open_now(cx: &mut App) {
             return;
         }
     }
-    // Held weakly, so a window that outlives its workspace goes inert rather
-    // than keeping a dead library alive.
+
     let front = rox_panel_api::windows::front_workspace(cx).map(|(_, state)| state);
     let player = front.as_ref().map(|state| state.player.entity_id());
     let library = front.map(|state| state.library);
@@ -281,12 +254,9 @@ enum Job {
     PlaysImport,
     Convert,
     Bake,
-    /// A plugin action's job, by its serial.
     Plugin(u64),
 }
 
-/// Cheapest first, and the passes read what the scan writes. Romanization
-/// sits after the sort-name fill it finishes, which should run first.
 const JOBS: [Job; 6] = [
     Job::Scan,
     Job::Acoustic,
@@ -331,7 +301,6 @@ impl Job {
         }
     }
 
-    /// None for a job this window only watches.
     fn start_label(self) -> Option<(SharedString, &'static str)> {
         match self {
             Job::Scan => Some((rox_i18n::t!("tasks-start-rescan"), icons::REFRESH_CW)),
@@ -381,8 +350,6 @@ struct Snapshot {
     current_is_path: bool,
     eta: Option<f64>,
     stopping: bool,
-    /// Counts in the job's own units, like a plugin's bytes, so it reads as a
-    /// share rather than "N of M".
     opaque: bool,
 }
 
@@ -400,7 +367,6 @@ impl Snapshot {
         }
     }
 
-    /// Nothing fails: a love with no track is kept on an Unknown row.
     fn import(job: &import::Progress) -> Snapshot {
         Snapshot {
             done: job.done(),
@@ -427,7 +393,6 @@ impl Snapshot {
         }
     }
 
-    /// Files the plan skipped never became work; the finished line reports them.
     fn convert(job: &convert::Progress) -> Snapshot {
         Snapshot {
             done: job.done(),
@@ -441,7 +406,6 @@ impl Snapshot {
         }
     }
 
-    /// A plugin counts in its own units, often bytes, so it has no failed tally.
     fn plugin(job: &plugin_actions::Job) -> Snapshot {
         Snapshot {
             done: job.done() as usize,
@@ -520,7 +484,6 @@ impl Snapshot {
         }
     }
 
-    /// An unreadable file stays in the library, so a scan has no failed count.
     fn scan(scan: ScanStatus) -> Snapshot {
         Snapshot {
             done: scan.done,
@@ -535,9 +498,6 @@ impl Snapshot {
     }
 }
 
-/// (done, total) summed over the running jobs, for the taskbar button.
-/// Summing rather than averaging, since every job counts files; a job with
-/// no total yet adds nothing.
 pub(crate) fn aggregate(cx: &mut App) -> Option<(usize, usize)> {
     let library = rox_panel_api::windows::front_workspace(cx).map(|(_, state)| state.library);
     let scan = library.and_then(|library| library.read(cx).scan_status());
@@ -600,10 +560,8 @@ impl Finished {
     }
 }
 
-/// None where the idle line already covers it.
 struct Blocked(Option<SharedString>);
 
-/// The scan isn't here: it's read off the catalog when a row draws.
 #[derive(Default)]
 struct Live {
     acoustic: Option<Arc<rox_acoustic::Progress>>,
@@ -613,13 +571,10 @@ struct Live {
     romanize: Option<Arc<romanize_job::Progress>>,
 }
 
-/// Each field is a pass over the tracks table or a settings read, so these
-/// are re-read on library events and pass ends, never per frame.
 #[derive(Default)]
 struct Facts {
     roots: usize,
     last_scan: i64,
-    /// Per model: each model describes the library separately.
     acoustic_label: String,
     acoustic: rox_library::embeddings::Coverage,
     acoustic_on: bool,
@@ -630,24 +585,18 @@ struct Facts {
     bpm: rox_library::store::BpmCoverage,
     tempo_on: bool,
     tempo_estimate: Option<String>,
-    /// Counted in artists, since one lookup fixes every row an artist is on.
     sort_missing: u64,
     sort_total: u64,
-    /// The prompt opens on this narrower scope, so the estimate prices it.
     sort_non_latin: u64,
     sort_estimate: Option<String>,
     romanize_missing: u64,
     romanize_total: u64,
-    /// Kanji only run with the Japanese dictionary installed; the rest of the
-    /// pass goes ahead either way.
     romanize_kanji: u64,
     romanize_estimate: Option<String>,
 }
 
 struct TasksWindow {
-    /// None themes to the base palette.
     player: Option<EntityId>,
-    /// Weak: the window outlives its workspace and goes inert without it.
     library: Option<WeakEntity<Library>>,
     _subs: Vec<Subscription>,
     live: Live,
@@ -656,13 +605,11 @@ struct TasksWindow {
     tempo_done: Option<Finished>,
     sortnames_done: Option<Finished>,
     romanize_done: Option<Finished>,
-    /// Kept beside `Finished` rather than in it: no other pass has one.
     romanize_skipped: usize,
     facts: Facts,
     prompt: Option<pass_prompt::Prompt>,
     value_edit: panel::ValueEdit,
     dialog_focus: FocusHandle,
-    /// A window holding focus nowhere never sees a key.
     focus: FocusHandle,
     scroll: ScrollHandle,
 }
@@ -708,8 +655,7 @@ impl TasksWindow {
             });
             true
         });
-        // No poll of its own: [`repaint_while_running`] redraws every window while
-        // a pass runs, and render resamples.
+
         let subs = library
             .as_ref()
             .map(|library| {
@@ -795,8 +741,6 @@ impl TasksWindow {
                 sort_missing: sort.missing,
                 sort_total: sort.total,
                 sort_non_latin: sort.non_latin,
-                // Priced off the rate limit: the service sets this pass's speed, so there's
-                // an estimate before it has ever run.
                 sort_estimate: priced(sortnames_job::PACE, sort.non_latin, 1),
                 romanize_missing: romanize.missing,
                 romanize_total: romanize.total,
@@ -863,7 +807,7 @@ impl TasksWindow {
         self.live.tempo = tempo_job::progress(cx);
         self.live.sortnames = sortnames_job::progress(cx);
         self.live.romanize = romanize_job::progress(cx);
-        // A restarted pass clears the last one's finished line.
+
         if self.live.acoustic.is_some() {
             self.acoustic_done = None;
         }
@@ -899,7 +843,6 @@ impl TasksWindow {
             Job::Tempo => self.live.tempo.as_ref().map(|j| Snapshot::tempo(j)),
             Job::SortNames => self.live.sortnames.as_ref().map(|j| Snapshot::sortnames(j)),
             Job::Romanize => self.live.romanize.as_ref().map(|j| Snapshot::romanize(j)),
-            // Read live rather than off the poll: the job is seconds long.
             Job::LovedImport => import::progress(cx).as_deref().map(Snapshot::import),
             Job::PlaysImport => plays_import::progress(cx)
                 .as_deref()
@@ -910,7 +853,6 @@ impl TasksWindow {
         }
     }
 
-    /// Started elsewhere; once run, the row stays for the session.
     fn dynamic(&self, cx: &App) -> Vec<Job> {
         let import = import::progress(cx).is_some() || import::last(cx).is_some();
         let plays_import = plays_import::progress(cx).is_some() || plays_import::last(cx).is_some();
@@ -1033,7 +975,6 @@ impl TasksWindow {
                 } else if bpm.total() == 0 {
                     lines.push(rox_i18n::t!("tasks-nothing-to-analyze").to_string());
                 } else if bpm.missing == 0 {
-                    // "All of them" only holds with no refused pile.
                     lines.push(if bpm.refused > 0 {
                         rox_i18n::t!("tasks-tempo-counted", count = bpm.covered()).to_string()
                     } else {
@@ -1054,7 +995,7 @@ impl TasksWindow {
                     }
                     lines.push(line);
                 }
-                // Retrying the refused ones lives on Settings > Library.
+
                 if self.facts.tempo_on && bpm.refused > 0 {
                     lines
                         .push(rox_i18n::t!("tasks-tempo-refused", count = bpm.refused).to_string());
@@ -1140,7 +1081,6 @@ impl TasksWindow {
                 Some(Ok(summary)) => lines.push(summary.line()),
                 Some(Err(e)) => lines
                     .push(rox_i18n::t!("tasks-import-failed", error = e.to_string()).to_string()),
-                // Only reachable for a frame, before the first progress arrives.
                 None => lines.push(rox_i18n::t!("tasks-import-reading").to_string()),
             },
             Job::PlaysImport => match plays_import::last(cx) {
@@ -1179,7 +1119,6 @@ impl TasksWindow {
                 }
             }
 
-            // Its row goes when it ends; the toast reports how it went.
             Job::Plugin(_) => {}
         }
         lines
@@ -1198,13 +1137,10 @@ impl TasksWindow {
         ))
     }
 
-    /// Only a reason that will pass earns a line; an empty backlog is already
-    /// what the idle line says.
     fn blocked(&self, job: Job, cx: &App) -> Option<Blocked> {
         job.start_label()?;
         let library = self.library()?;
-        // A scan rewrites the rows the passes read, and the catalog runs one
-        // refresh at a time.
+
         if library.read(cx).busy().is_some() {
             return Some(Blocked(Some(if library.read(cx).scanning() {
                 rox_i18n::t!("tasks-library-scanning")
@@ -1218,7 +1154,6 @@ impl TasksWindow {
                 if !self.facts.acoustic_on || self.facts.acoustic.missing() == 0 {
                     Some(Blocked(None))
                 } else {
-                    // The pass would load a half-written model file.
                     embeddings::models::progress(cx)
                         .map(|_| Blocked(Some(rox_i18n::t!("tasks-model-downloading"))))
                 }
@@ -1228,8 +1163,6 @@ impl TasksWindow {
                 (!self.facts.tempo_on || self.facts.bpm.missing == 0).then_some(Blocked(None))
             }
             Job::SortNames => (self.facts.sort_missing == 0).then_some(Blocked(None)),
-            // A missing Japanese dictionary only costs the kanji values, so it never
-            // blocks the button.
             Job::Romanize => (self.facts.romanize_missing == 0).then_some(Blocked(None)),
             Job::LovedImport | Job::PlaysImport | Job::Convert | Job::Bake | Job::Plugin(_) => None,
         }
@@ -1316,7 +1249,7 @@ impl TasksWindow {
         if let Some(snapshot) = running {
             let stopping = snapshot.stopping;
             let library = live.clone();
-            // Only the scan stops through the catalog.
+
             let inert = stopping || (library.is_none() && job == Job::Scan);
             return Some(
                 settings_ui::small_button(
@@ -1344,8 +1277,6 @@ impl TasksWindow {
         )
     }
 
-    /// Only on a finished dynamic row: a running one has Stop, and standing
-    /// rows have nothing to clear to.
     fn dismiss(&self, job: Job, running: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         if running || job.start_label().is_some() {
             return None;
@@ -1366,9 +1297,6 @@ impl TasksWindow {
         )
     }
 
-    /// The scan starts on the press. The passes go through the shared prompt,
-    /// where their worker count and estimate are set, the same decision as from
-    /// the settings page.
     fn start(&mut self, job: Job, cx: &mut Context<Self>) {
         let Some(library) = self.library() else {
             return;
@@ -1422,8 +1350,6 @@ impl TasksWindow {
 
 impl Render for TasksWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // With no workspace player, tint to this window's own id, which the
-        // palette map doesn't know, so it reads the base palette.
         let player = self.player.unwrap_or_else(|| cx.entity().entity_id());
         palette::note_focus(player, window.is_window_active(), cx);
         self.sample(cx);

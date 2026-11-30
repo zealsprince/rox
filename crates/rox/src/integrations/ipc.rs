@@ -1,14 +1,3 @@
-//! The control socket's app side (ADR 22): rox-ipc owns the wire, this
-//! module owns the answers. Requests drain on the foreground executor and
-//! drive the same player and library entities the panels do, so the socket
-//! can never say something the UI wouldn't.
-//!
-//! Surface, version 1: `transport.*`, `queue.*`, `library.*`, `tasks.*`,
-//! `plugins.*`, `workspace.*`, `assets.import`, `objects.*`, `settings.*`,
-//! `ai.status`, and `event.*` pushes after `subscribe`. `debug.*` is the
-//! runtime test surface; its input half is the sibling `drive` module and its
-//! frame timer is `frames`.
-
 use std::path::PathBuf;
 
 use gpui::{App, Entity};
@@ -22,11 +11,9 @@ use rox_playback::Shift;
 use rox_plugins::Kind;
 use rox_services::player::AbState;
 
-/// Each row costs a keyed read, so the cap bounds one greedy query.
 const SEARCH_LIMIT_DEFAULT: usize = 50;
 const SEARCH_LIMIT_MAX: usize = 500;
 
-/// A failed bind logs and returns; rox runs on without the surface.
 pub fn serve(state: &AppState, cx: &mut App) {
     let path = rox_ipc::socket_path(&rox_core::settings::data_dir());
     let server = match rox_ipc::Server::bind(&path) {
@@ -80,8 +67,6 @@ impl Snapshot {
     }
 }
 
-/// Diffs a small snapshot on every player notify and emits only what moved.
-/// The emit never blocks: rox-ipc cuts off a consumer that can't keep up.
 fn publish_events(state: &AppState, events: rox_ipc::Events, cx: &mut App) {
     let state = state.clone();
     let player = state.player.clone();
@@ -105,8 +90,6 @@ fn publish_events(state: &AppState, events: rox_ipc::Events, cx: &mut App) {
     .detach();
 }
 
-/// The blocking answers (art reads, search, track and history reads, the
-/// queue's rows, plugin calls) respond from the background executor.
 fn dispatch(state: &AppState, request: Request, cx: &mut App) {
     match request.method.as_str() {
         "library.search" => return search(state, request, cx),
@@ -132,7 +115,7 @@ fn dispatch(state: &AppState, request: Request, cx: &mut App) {
             return super::ipc_documents::pack_package(request, Kind::Renderer, cx);
         }
         "debug.frames" => return super::frames::request(request, cx),
-        // Debug builds only, like the origin override it drives.
+
         #[cfg(debug_assertions)]
         "debug.catalog" => return super::ipc_catalog::request(request, cx),
         _ => {}
@@ -181,9 +164,7 @@ fn route(state: &AppState, method: &str, params: &Value, cx: &mut App) -> Result
             state.player.update(cx, |player, cx| player.stop(cx));
             Ok(status(state, cx))
         }
-        // On a station there's no position, only the tape: `to` means seconds behind
-        // live and `by` keeps its direction. `behind` says so outright and refuses
-        // anything that isn't live.
+
         "transport.seek" => {
             let player = state.player.read(cx);
             let now = player.now_playing();
@@ -201,8 +182,6 @@ fn route(state: &AppState, method: &str, params: &Value, cx: &mut App) -> Result
                     false => player.seek_to(to),
                 }
             } else if let Some(by) = params.get("by").and_then(Value::as_f64) {
-                // The player knows which timeline is playing, and reads the distance off
-                // the tape, which keeps growing under a pause.
                 player.seek_by(by);
             } else {
                 return Err(RpcError::invalid_params(
@@ -222,8 +201,7 @@ fn route(state: &AppState, method: &str, params: &Value, cx: &mut App) -> Result
                 .update(cx, |player, cx| player.set_volume(volume as f32, cx));
             Ok(status(state, cx))
         }
-        // `mark` steps the button's three-press cycle, `clear` drops it, two
-        // positions set it outright. Nothing playing is a refusal.
+
         "transport.ab" => {
             let a = params.get("a").and_then(Value::as_f64);
             let b = params.get("b").and_then(Value::as_f64);
@@ -276,7 +254,7 @@ fn route(state: &AppState, method: &str, params: &Value, cx: &mut App) -> Result
             Ok(Value::Null)
         }
         "library.now_playing" => Ok(now_playing(state, cx)),
-        // Refused while the library is busy: rescan() would silently no-op.
+
         "library.rescan" => {
             let library = state.library.read(cx);
             if let Some(busy) = library.busy() {
@@ -300,8 +278,7 @@ fn route(state: &AppState, method: &str, params: &Value, cx: &mut App) -> Result
         "tasks.start" => tasks_start(state, params, cx),
         "tasks.stop" => tasks_stop(params, cx),
         "plugins.list" => Ok(super::ipc_plugins::list()),
-        // rox-mcp asks this before each tool call (ADR 22). The socket stays up
-        // either way; the toggles only gate AI tooling.
+
         "ai.status" => {
             let settings = rox_core::settings::Settings::load();
             Ok(json!({
@@ -316,12 +293,12 @@ fn route(state: &AppState, method: &str, params: &Value, cx: &mut App) -> Result
             redact(&mut dump);
             Ok(dump)
         }
-        // Cumulative, never reset: sample twice and diff for rates.
+
         "debug.thumbs" => {
             serde_json::to_value(state.thumbs.read(cx).stats()).map_err(RpcError::app)
         }
         "debug.panels" => panel_tree(cx),
-        // Step through looks by name without driving the settings dialog.
+
         "debug.workspace" => {
             let name = params
                 .get("name")
@@ -333,8 +310,7 @@ fn route(state: &AppState, method: &str, params: &Value, cx: &mut App) -> Result
             crate::workspace::apply_workspace_to_front(name, cx);
             Ok(Value::Null)
         }
-        // Every canvas drawn at one moment of its clock, to compare two builds'
-        // pixels. Null lets the clocks run on.
+
         "debug.canvas_clock" => {
             let seconds = match params.get("seconds") {
                 None | Some(Value::Null) => None,
@@ -346,10 +322,9 @@ fn route(state: &AppState, method: &str, params: &Value, cx: &mut App) -> Result
             cx.refresh_windows();
             Ok(Value::Null)
         }
-        // The preset-authoring loop. `frame` is the engine's own readback, free of
-        // the panel's tint and grade.
+
         "debug.milkdrop" => milkdrop(params, cx),
-        // Entity counts by type for leak hunting; rides the vendored entity-map accessor.
+
         "debug.entities" => {
             let counts = cx.entity_diagnostic_counts();
             let total: usize = counts.iter().map(|(_, n)| n).sum();
@@ -361,8 +336,7 @@ fn route(state: &AppState, method: &str, params: &Value, cx: &mut App) -> Result
                     .collect::<Vec<_>>(),
             }))
         }
-        // Fault the output the way an unplugged device would, so the recovery path
-        // can be exercised on purpose.
+
         "debug.device_lost" => {
             let faulted = state.player.read(cx).fault_output();
             if !faulted {
@@ -370,8 +344,7 @@ fn route(state: &AppState, method: &str, params: &Value, cx: &mut App) -> Result
             }
             Ok(json!({ "faulted": true }))
         }
-        // What a finished Last.fm backfill does, so a test can write listens straight
-        // into the database and publish them.
+
         "debug.reload_plays" => {
             state
                 .library
@@ -383,15 +356,11 @@ fn route(state: &AppState, method: &str, params: &Value, cx: &mut App) -> Result
     }
 }
 
-/// Credentials `debug.settings` blanks out, as dotted paths into the dump.
-/// A dump lands in every transcript of a harness run, so a secret field added
-/// to the settings goes here too; the test below fails on one named like a
-/// secret that isn't listed.
+/// A dump lands in harness transcripts, so every secret settings field goes here.
 const REDACTED: &[&str] = &["broadcast.user", "broadcast.password"];
 
 const REDACTION: &str = "<redacted>";
 
-/// An unset value stays as it was, so the dump still tells set from unset.
 fn redact(dump: &mut Value) {
     for path in REDACTED {
         let pointer = format!("/{}", path.replace('.', "/"));
@@ -429,17 +398,11 @@ fn library_folders(state: &AppState, cx: &App) -> Value {
     })
 }
 
-/// The folder a picker would hand the Library panel, the launcher and the
-/// Settings library page, given to the same `add_root` they end in, so it's
-/// scanned, watched and saved alike. The list never nests: a folder inside
-/// one already listed is rescanned rather than added, and one holding listed
-/// folders takes their place.
 fn add_folder(state: &AppState, params: &Value, cx: &mut App) -> Result<Value, RpcError> {
-    // A trust boundary: the scan reads whatever this names, so it has to
-    // be a real folder, absolute and spelled plainly.
+    // Trust boundary: the scan reads whatever this names.
     let folder = super::ipc_documents::dir_param(params, "path")?;
     let library = state.library.read(cx);
-    // add_root does nothing while the library is busy, so say so instead.
+
     if let Some(busy) = library.busy() {
         return Err(RpcError::app(format!("the library is busy: {busy}")));
     }
@@ -468,8 +431,6 @@ fn add_folder(state: &AppState, params: &Value, cx: &mut App) -> Result<Value, R
     }))
 }
 
-/// The Settings library page's remove: the folder leaves the list and its
-/// tracks leave the library. The files stay where they are.
 fn remove_folder(state: &AppState, params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     let folder = super::ipc_documents::path_param(params)?;
     let library = state.library.read(cx);
@@ -510,14 +471,13 @@ fn pass_json(enabled: bool, missing: u64, extra: Value, progress: Option<Value>)
         }
         _ => json!({ "running": false, "enabled": enabled, "missing": missing }),
     };
-    // Merged flat so a pass's own numbers sit at the same depth as `missing`.
+
     if let (Some(out), Value::Object(extra)) = (out.as_object_mut(), extra) {
         out.extend(extra);
     }
     out
 }
 
-/// The library scan isn't here: it has `library.rescan`.
 fn tasks_status(state: &AppState, cx: &App) -> Value {
     let settings = rox_core::settings::Settings::load();
     let source = rox_services::acoustic::acoustic_source();
@@ -550,7 +510,6 @@ fn tasks_status(state: &AppState, cx: &App) -> Value {
         "tempo": pass_json(
             settings.tempo_analysis,
             bpm.missing,
-            // Heard with no beat: neither missing nor measured.
             json!({ "refused": bpm.refused }),
             crate::tempo_job::progress(cx).map(|p| json!({
                 "done": p.done(), "total": p.total(), "failed": p.failed(),
@@ -560,7 +519,6 @@ fn tasks_status(state: &AppState, cx: &App) -> Value {
         "sortnames": pass_json(
             true,
             sort.missing,
-            // In artists, split by what the default (non-Latin) scope reaches.
             json!({ "unit": "artists", "non_latin": sort.non_latin, "total": sort.total }),
             crate::sortnames_job::progress(cx).map(|p| json!({
                 "done": p.done(), "total": p.total(), "failed": p.failed(),
@@ -570,8 +528,7 @@ fn tasks_status(state: &AppState, cx: &App) -> Value {
         "romanize": pass_json(
             true,
             romanize.missing,
-            // In values, not tracks. Without the dictionary the kanji values are
-            // skipped and the rest still runs.
+
             json!({
                 "unit": "values",
                 "total": romanize.total,
@@ -592,9 +549,6 @@ fn tasks_status(state: &AppState, cx: &App) -> Value {
     })
 }
 
-/// The tasks window's start button without its prompt, so the reply carries
-/// what the prompt would show, and the passes' silent no-ops become errors.
-/// The tempo pass takes an optional `retry_refused`.
 fn tasks_start(state: &AppState, params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     let pass = pass_param(params)?;
     let settings = rox_core::settings::Settings::load();
@@ -640,7 +594,7 @@ fn tasks_start(state: &AppState, params: &Value, cx: &mut App) -> Result<Value, 
             if crate::sortnames_job::progress(cx).is_some() {
                 return Err(RpcError::app("the sort-name pass is already running"));
             }
-            // The narrow scope: the wide one is an hour and a half.
+
             let scope = crate::sortnames_job::Scope::NonLatin;
             let missing =
                 crate::sortnames_job::coverage(library.read(cx).projection().map(|p| p.as_ref()))
@@ -718,8 +672,6 @@ fn tasks_start(state: &AppState, params: &Value, cx: &mut App) -> Result<Value, 
     Ok(reply)
 }
 
-/// Workers drop out at the next file, hence "stopping". `{"job": n}` stops a
-/// plugin action's job instead.
 fn tasks_stop(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     if let Some(serial) = params.get("job").and_then(Value::as_u64) {
         return super::ipc_plugins::stop_job(serial);
@@ -765,12 +717,10 @@ pub(super) fn workspace_for(
         .ok_or_else(|| RpcError::app("no workspace window open"))
 }
 
-/// Every op but `frame` answers with the panel's snapshot.
 fn milkdrop(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     let op = params.get("op").and_then(Value::as_str).unwrap_or("status");
     let workspace = workspace_for(params.get("window").and_then(Value::as_u64), cx)?;
-    // A Milkdrop inside a canvas's grid counts. One in a composite's slot
-    // doesn't: the dock's walk stops at the composite.
+
     let panel = workspace
         .read(cx)
         .docks(cx)
@@ -829,7 +779,6 @@ fn milkdrop(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     serde_json::to_value(snapshot).map_err(RpcError::app)
 }
 
-/// Every transport verb replies with this.
 fn status(state: &AppState, cx: &App) -> Value {
     let player = state.player.read(cx);
     let now = player.now_playing();
@@ -837,7 +786,6 @@ fn status(state: &AppState, cx: &App) -> Value {
     json!({
         "playing": player.is_playing(),
         "active": player.is_active(),
-        // Tells a null `duration_secs` still resolving from one that never will.
         "live": now.as_ref().is_some_and(|n| n.live),
         "position_secs": now.as_ref().map(|n| n.position_secs),
         "duration_secs": now.as_ref().and_then(|n| n.duration_secs),
@@ -845,14 +793,11 @@ fn status(state: &AppState, cx: &App) -> Value {
         "muted": player.muted(),
         "queue_rev": player.queue_rev(),
         "ab": ab_json(player.ab_state()),
-        // On a station `position_secs` counts the listen; this says where in the tape.
         "shift": now.as_ref().and_then(|now| now.shift).map(shift_json),
         "track": track,
     })
 }
 
-/// `timeshifted` is the seek strip's exact compare: the engine snaps to zero
-/// at the edge, so rounding here would add a second, flickering boundary.
 fn shift_json(shift: Shift) -> Value {
     json!({
         "behind_secs": shift.behind_secs,
@@ -862,7 +807,6 @@ fn shift_json(shift: Shift) -> Value {
     })
 }
 
-/// Seconds are track-relative, on the `position_secs` clock.
 fn ab_json(ab: AbState) -> Value {
     match ab {
         AbState::Off => Value::Null,
@@ -877,7 +821,7 @@ fn now_playing(state: &AppState, cx: &App) -> Value {
         return Value::Null;
     };
     let mut track = playing_row(state, &now.key, cx);
-    // Playback-scoped keys stay out of the shared row.
+
     track["position_secs"] = json!(now.position_secs);
     track["duration_secs"] = json!(now.duration_secs);
     track["live"] = json!(now.live);
@@ -885,8 +829,6 @@ fn now_playing(state: &AppState, cx: &App) -> Value {
     track
 }
 
-/// The playing track's row: one keyed read through the catalog, then the
-/// station's announced song over it, so a station reports what's on.
 fn playing_row(state: &AppState, key: &TrackKey, cx: &App) -> Value {
     let row = state.library.read(cx).stored_row(key);
     let mut track = super::ipc_track::row_json(key, row.as_ref());
@@ -896,18 +838,14 @@ fn playing_row(state: &AppState, key: &TrackKey, cx: &App) -> Value {
     track
 }
 
-/// Parsed apart from the library lookup so it tests without an app.
 #[derive(Debug, PartialEq)]
 enum AddTarget {
-    /// A [`TrackKey::to_fragment`] key, as `library.search` returns it.
     Row(TrackKey),
-    /// A bare stream URL, a station row's own identity.
     Station(TrackKey),
     Subsong(TrackKey),
     Path(PathBuf),
 }
 
-/// A real file whose name holds `|` or ends in `#2` beats the fragment reading.
 fn add_target(s: &str, is_file: impl Fn(&str) -> bool) -> AddTarget {
     let key = TrackKey::from_fragment(s, &is_file);
 
@@ -915,7 +853,6 @@ fn add_target(s: &str, is_file: impl Fn(&str) -> bool) -> AddTarget {
         return AddTarget::Row(key);
     }
 
-    // Only after the disk check: the callback knows what's really on this machine.
     if (s.starts_with("http://") || s.starts_with("https://")) && !is_file(s) {
         return AddTarget::Station(TrackKey {
             source: rox_library::cue::source_id(rox_library::stations::SOURCE),
@@ -930,9 +867,6 @@ fn add_target(s: &str, is_file: impl Fn(&str) -> bool) -> AddTarget {
     }
 }
 
-/// The track a `key` param names, read the way `queue.add` reads one. A
-/// folder or a missing file still comes back as a local key, which the
-/// caller's library lookup refuses.
 pub(super) fn key_for(s: &str) -> TrackKey {
     match add_target(s, |p| std::path::Path::new(p).is_file()) {
         AddTarget::Row(key) | AddTarget::Station(key) | AddTarget::Subsong(key) => key,
@@ -940,10 +874,6 @@ pub(super) fn key_for(s: &str) -> TrackKey {
     }
 }
 
-/// `mode`: "end" (default), "next", or "now". Paths filter to audio and
-/// folders walk; `path#N` is a cue track; `source|path` fragments and bare
-/// stream URLs name library rows and are refused when no such row exists,
-/// since nothing here can fetch a stream or a server's catalog.
 fn queue_add(state: &AppState, params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     let paths = params
         .get("paths")
@@ -978,7 +908,6 @@ fn queue_add(state: &AppState, params: &Value, cx: &mut App) -> Result<Value, Rp
                     keys.push(key);
                 }
 
-                // The engine resolves the span off the library at insert.
                 AddTarget::Subsong(key) => keys.push(key),
 
                 AddTarget::Path(path) => keys.extend(
@@ -1022,8 +951,6 @@ fn id_list(params: &Value) -> Result<Vec<u64>, RpcError> {
         .ok_or_else(|| RpcError::invalid_params("remove takes {\"ids\": [..]}"))
 }
 
-/// The panels' scan widened to stations, whose hits come after the tracks.
-/// The scan and the row reads both run on the background executor.
 fn search(state: &AppState, request: Request, cx: &mut App) {
     let (_, params, responder) = request.into_parts();
     let Some(query) = params.get("query").and_then(Value::as_str) else {
@@ -1132,7 +1059,6 @@ mod tests {
             || matches!(leaf.as_str(), "user" | "username" | "login")
     }
 
-    /// Fields that only serialize when set are filled, so their names show.
     fn full_dump() -> Value {
         let mut settings = Settings::default();
         settings.language = Some("de".into());

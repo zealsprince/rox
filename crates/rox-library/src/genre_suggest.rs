@@ -1,17 +1,5 @@
-//! What genre an untagged track probably is, voted on by the library the
-//! user already tagged: the rest of the album, the rest of the artist, and
-//! the acoustic neighbours, with the evidence kept beside each result. Pure
-//! over a projection snapshot; only [`suggest`] touches SQLite.
-//!
-//! The weights are lopsided on purpose. `examples/genreprobe.rs` hides known
-//! genres on a 53k-track library: album siblings alone score 98.6% top-1,
-//! artist siblings 87.7%, acoustic neighbours 58.4%. A seed can have
-//! hundreds of artist siblings, so at equal weights the artist outvotes the
-//! album; weighting a whole discography to roughly tie one album lifts the
-//! combination to 98.8% at full coverage. The lookup weight is unmeasured.
-//!
-//! The tally is per split, alias-resolved, case-folded value, and the
-//! winning spelling is the one most rows use.
+//! Weights from examples/genreprobe.rs on 53k tracks: album siblings alone score 98.6% top-1,
+//! artist 87.7%, acoustic 58.4%.
 
 use std::collections::{HashMap, HashSet};
 
@@ -21,21 +9,14 @@ use crate::projection::Projection;
 
 pub const NEIGHBOURS: usize = 24;
 
-/// The unit the other weights are priced against.
 pub const ALBUM_WEIGHT: f32 = 8.0;
 
-/// Per artist row outside the album: eighty tie one album.
 pub const ARTIST_WEIGHT: f32 = 0.1;
 
-/// Times the cosine: the whole neighbour set at full agreement is worth
-/// about half an album sibling.
 pub const ACOUSTIC_WEIGHT: f32 = 0.15;
 
-/// One and a half album siblings: beats one, loses to two.
 pub const LOOKUP_WEIGHT: f32 = ALBUM_WEIGHT * 1.5;
 
-/// A zero weight takes its source off the ballot entirely, so it can't
-/// sway tie-breaks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Weights {
     pub album: f32,
@@ -57,13 +38,9 @@ impl Default for Weights {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Suggestion {
-    /// One value, never a "; " list, alias-resolved.
     pub genre: String,
-    /// This candidate's share of the total weight.
     pub score: f32,
-    /// Same album symbol and same folder.
     pub album: usize,
-    /// Artist or album artist match, not already counted under album.
     pub artist: usize,
     pub acoustic: usize,
     pub lookup: bool,
@@ -89,7 +66,6 @@ impl Tally {
         }
     }
 
-    /// Ties go to the lexicographically smaller, so runs agree.
     fn display(&self) -> String {
         self.spellings
             .iter()
@@ -99,9 +75,7 @@ impl Tally {
     }
 }
 
-/// Live rows with an empty genre, in projection order.
 pub fn untagged(projection: &Projection) -> Vec<u32> {
-    // Per distinct value, not per row.
     let blank: Vec<bool> = projection
         .genres
         .strings
@@ -113,8 +87,6 @@ pub fn untagged(projection: &Projection) -> Vec<u32> {
         .collect()
 }
 
-/// `neighbours` is (db id, score), nearest first, as `embeddings::ranked`
-/// returns them. `lookup` may hold "; " lists. The seed never votes.
 pub fn vote(
     projection: &Projection,
     row: u32,
@@ -125,9 +97,6 @@ pub fn vote(
     vote_weighted(projection, row, neighbours, lookup, cap, Weights::default())
 }
 
-/// One pass over the columns, matching neighbours through a small id map:
-/// the projection has no db-id index, and building one costs a hash entry
-/// per track.
 pub fn vote_weighted(
     projection: &Projection,
     row: u32,
@@ -145,8 +114,6 @@ pub fn vote_weighted(
     let artist_on = weights.artist > 0.;
     let acoustic_on = weights.acoustic > 0. && !neighbours.is_empty();
 
-    // An empty artist would make every artistless row a sibling. The album is
-    // bounded by the folder already.
     let mut wanted: HashSet<&str> = HashSet::new();
     if artist_on {
         for name in [
@@ -158,7 +125,7 @@ pub fn vote_weighted(
             }
         }
     }
-    // The two tables intern separately, so match by name, not symbol.
+
     let artist_hit: Vec<bool> = symbol_hits(&projection.artists.lower, &wanted);
     let album_artist_hit: Vec<bool> = symbol_hits(&projection.album_artists.lower, &wanted);
 
@@ -192,8 +159,7 @@ pub fn vote_weighted(
         if !album && !artist && acoustic.is_none() {
             continue;
         }
-        // A row can be both sibling and neighbour and counts as both, so the
-        // evidence adds up to the score.
+
         let mut weight = 0.;
         if album {
             weight += weights.album;
@@ -236,7 +202,6 @@ pub fn vote_weighted(
         .values()
         .map(|tally| Suggestion {
             genre: tally.display(),
-            // All-negative neighbours still name their candidates, at zero.
             score: if total > 0. { tally.weight / total } else { 0. },
             album: tally.album,
             artist: tally.artist,
@@ -263,7 +228,6 @@ fn symbol_hits(lower: &[String], wanted: &HashSet<&str>) -> Vec<bool> {
         .collect()
 }
 
-/// Memoized per genre symbol: resolving takes the alias lock and allocates.
 fn row_values<'a>(
     projection: &Projection,
     row: usize,
@@ -275,7 +239,7 @@ fn row_values<'a>(
         for part in crate::genre::split(&projection.genres.strings[sym]) {
             let display = crate::genre::resolve(part);
             let key = display.to_lowercase();
-            // "Rock; rock" is one vote.
+
             if !values.iter().any(|(_, seen)| *seen == key) {
                 values.push((display, key));
             }
@@ -285,8 +249,6 @@ fn row_values<'a>(
     cache[sym].as_deref().unwrap_or(&[])
 }
 
-/// [`vote`] with the top NEIGHBOURS from `embeddings::ranked`. Errors and
-/// missing vectors degrade to no neighbours.
 pub fn suggest(
     conn: &Connection,
     model: &str,
@@ -304,8 +266,6 @@ pub fn suggest(
     vote(projection, row, &neighbours, lookup, cap)
 }
 
-/// The best `k`, nearest first, ties by id. Selects before sorting so the
-/// unread tail costs nothing.
 pub fn nearest(mut scored: Vec<(i64, f32)>, k: usize) -> Vec<(i64, f32)> {
     let cmp = |a: &(i64, f32), b: &(i64, f32)| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0));
     if scored.len() > k && k > 0 {
@@ -500,7 +460,6 @@ mod tests {
         assert_eq!(out[1].genre, "Dream Pop");
     }
 
-    /// The map is process-global, so the test clears it after.
     #[test]
     fn aliases_fold_into_one_candidate() {
         let mut seed = track("/m/a/1.mp3");

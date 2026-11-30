@@ -1,5 +1,3 @@
-//! The small readouts the whole app shares: durations, counts, and ages.
-
 use gpui::SharedString;
 
 pub fn fmt_ms(ms: u32) -> String {
@@ -7,7 +5,6 @@ pub fn fmt_ms(ms: u32) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
 }
 
-/// Blank when zero: the scanner stores a missing tag as 0.
 pub fn fmt_num(n: u16) -> SharedString {
     if n == 0 {
         SharedString::default()
@@ -20,7 +17,6 @@ pub fn fmt_time(secs: f64) -> String {
     fmt_time_padded(secs, 1)
 }
 
-/// Minutes zero-padded to `digits`, so a per-frame clock holds one width.
 pub fn fmt_time_padded(secs: f64, digits: usize) -> String {
     let m = (secs / 60.0).floor() as u64;
     format!(
@@ -29,8 +25,6 @@ pub fn fmt_time_padded(secs: f64, digits: usize) -> String {
     )
 }
 
-/// [`fmt_time_padded`] with milliseconds. Floored like it, so the seconds
-/// never run ahead of the plain clock's.
 pub fn fmt_time_precise(secs: f64, digits: usize) -> String {
     let ms = (secs.max(0.0) * 1000.0).floor() as u64;
     format!(
@@ -43,8 +37,7 @@ pub fn fmt_time_precise(secs: f64, digits: usize) -> String {
 
 pub fn fmt_ago(secs: i64) -> String {
     let secs = secs.max(0);
-    // One message per unit, not a shared "{value}{unit} ago" frame: German
-    // says "vor 2 Wo." and the number doesn't always lead.
+
     let (value, key) = match secs {
         s if s < 60 => return rox_i18n::t!("ago-just-now").to_string(),
         s if s < 3600 => (s / 60, "ago-minutes"),
@@ -56,7 +49,6 @@ pub fn fmt_ago(secs: i64) -> String {
     rox_i18n::t!(key, count = value as u64).to_string()
 }
 
-/// Decimal units like the file managers show.
 pub fn fmt_bytes(bytes: u64) -> String {
     let mut value = bytes as f64;
     let mut unit = "B";
@@ -103,9 +95,6 @@ pub fn fmt_total(ms: u64) -> String {
     }
 }
 
-/// The largest unit that fits and the one under it, "3 weeks, 2 days".
-/// Each unit and the joiner are their own messages, for the reason
-/// [`fmt_ago`]'s are.
 pub fn fmt_span(secs: u64) -> String {
     const UNITS: &[(u64, &str)] = &[
         (86_400 * 365, "span-years"),
@@ -143,8 +132,6 @@ mod tests {
         rox_i18n::t!("span-pair", first = first, second = second).to_string()
     }
 
-    /// Asserted as composition rather than English text, so the suite passes
-    /// on a machine whose OS locale isn't English.
     #[test]
     fn spans_read_in_two_units() {
         assert_eq!(fmt_span(0), unit("span-seconds", 0));

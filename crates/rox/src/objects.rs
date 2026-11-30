@@ -1,14 +1,5 @@
-//! Objects: one canvas item lifted out of a canvas with everything it uses,
-//! saved as a `.roxo`, and placed into another canvas. A multi-part object
-//! is a Group item. The archive's format and its read rules live in
-//! [`rox_core::settings::roxo`]; this is the app's half: the installed list,
-//! export, place and the place confirm.
-//!
-//! An object from outside is a stranger's file. Installing only copies it
-//! into the objects folder. Placing merges it into the live stores, never
-//! replacing anything there, and the shaders it brings arrive unapproved
-//! behind the same gate a workspace's do. Nothing it carries switches its
-//! own code on. Script associations wait on spike S4.
+//! An object is a stranger's file. Placing merges into the live stores and replaces nothing,
+//! and its shaders arrive unapproved behind the shared gate.
 
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -37,21 +28,17 @@ use crate::workspaces::{self, PendingShader};
 use rox_panel_kit::PlaceholderKey as _;
 
 thread_local! {
-    /// The canvas that last held focus, for a document opened from outside.
     static LAST_FOCUSED: Cell<Option<EntityId>> = const { Cell::new(None) };
 }
 
 // ── Installed objects ──
 
-/// Copy into `objects/`, name deduped. Places nothing and unpacks nothing.
-/// Returns the stored name.
 pub fn install(archive: &Path) -> Result<String, String> {
     install_in(&roxo::objects_dir(), archive)
 }
 
 pub(crate) fn install_in(dir: &Path, archive: &Path) -> Result<String, String> {
-    // Read through rox-package's rules before anything is copied, so a file
-    // that fails them never lands in the folder.
+    // Read through rox-package's rules first, so a file that fails them never lands in the folder.
     let bundle = roxo::read_bundle(archive)?;
 
     let base = if bundle.name.trim().is_empty() {
@@ -74,11 +61,6 @@ pub(crate) fn install_in(dir: &Path, archive: &Path) -> Result<String, String> {
     Ok(name)
 }
 
-/// A catalog update's Replace: the downloaded `.roxo` copied over `into`, the
-/// file an earlier install stored, which keeps its name. The download is
-/// read under the archive rules first and the copy lands by rename, so a
-/// failure leaves `into` as it was. The caller checks `into` is an
-/// installed object. Returns the kept name.
 pub(crate) fn replace(archive: &Path, into: &Path) -> Result<String, String> {
     roxo::read_bundle(archive)?;
 
@@ -91,7 +73,6 @@ pub(crate) fn replace(archive: &Path, into: &Path) -> Result<String, String> {
     Ok(name)
 }
 
-/// Through a dot-named file beside `to`, which the list skips, then renamed.
 fn copy_in(archive: &Path, to: &Path) -> Result<(), String> {
     let fail = |e: std::io::Error| format!("{}: {e}", to.display());
     let (Some(dir), Some(name)) = (to.parent(), to.file_name()) else {
@@ -109,8 +90,6 @@ fn copy_in(archive: &Path, to: &Path) -> Result<(), String> {
     copied
 }
 
-/// Installed objects by name, sorted. Named after the file, so the list is
-/// one directory read.
 pub fn all() -> Vec<(String, PathBuf)> {
     all_in(&roxo::objects_dir())
 }
@@ -128,8 +107,7 @@ fn all_in(dir: &Path) -> Vec<(String, PathBuf)> {
         .filter(|path| is_object(path))
         .filter_map(|path| {
             let stem = path.file_stem()?.to_str()?.to_string();
-            // A name rox stores is already plain; one copied in by hand that
-            // isn't can't be placed, so it isn't listed either.
+
             (!stem.starts_with('.') && assets::flat_name(&stem)).then_some((stem, path))
         })
         .collect();
@@ -138,7 +116,6 @@ fn all_in(dir: &Path) -> Vec<(String, PathBuf)> {
     found
 }
 
-/// A missing file is a success: the list can be one external delete stale.
 pub fn remove(name: &str) -> Result<(), String> {
     let path = path_in(&roxo::objects_dir(), name)?;
 
@@ -149,8 +126,7 @@ pub fn remove(name: &str) -> Result<(), String> {
     }
 }
 
-/// The file an installed name keeps. A name is only ever joined onto the
-/// folder as one plain component.
+/// A name is only ever joined onto the folder as one plain component.
 fn path_in(dir: &Path, name: &str) -> Result<PathBuf, String> {
     if !assets::flat_name(name) || name.starts_with('.') {
         return Err(format!("{name:?} isn't an object name"));
@@ -171,20 +147,16 @@ fn is_object(path: &Path) -> bool {
 
 // ── Export ──
 
-/// What [`export`] writes: the bundle, and each table entry's file.
 pub(crate) struct Lifted {
     pub bundle: ObjectBundle,
     pub files: Vec<(Asset, PathBuf)>,
 }
 
-/// The card filled in before an export.
 pub(crate) struct Card {
     pub name: String,
     pub meta: WorkspaceMeta,
 }
 
-/// Lift an item out of a live canvas: its tree, the assets it names, the
-/// pool shaders and signals it uses, the routes aimed at it.
 pub(crate) fn export(
     canvas: &CanvasPanel,
     item: &str,
@@ -192,7 +164,6 @@ pub(crate) fn export(
     out: &Path,
     cx: &App,
 ) -> Result<(), String> {
-    // Each grid's dock as it stands now, not as it was loaded.
     let config = canvas.saved(cx);
 
     let mut lifted = lift(
@@ -213,7 +184,6 @@ pub(crate) fn export(
     roxo::write(out, &lifted.bundle, &lifted.files)
 }
 
-/// The pure half of [`export`], against the pools and the store as given.
 pub(crate) fn lift(
     canvas: &CanvasState,
     routes: &[Route],
@@ -267,8 +237,6 @@ pub(crate) fn lift(
             .filter(|asset| !asset.is_empty()),
     );
 
-    // The canvas's routes and the item's own, then the signals any of those
-    // total, so an aggregate keeps the signal it follows.
     let mut wanted: BTreeSet<u64> = routes
         .iter()
         .filter(|route| route.time.is_none())
@@ -330,7 +298,6 @@ pub(crate) fn lift(
     Ok(Lifted { bundle, files })
 }
 
-/// The item and every item inside it, parents first.
 fn walk(item: &CanvasItem, f: &mut impl FnMut(&CanvasItem)) {
     f(item);
     if let Content::Group { items } = &item.content {
@@ -342,8 +309,6 @@ fn walk(item: &CanvasItem, f: &mut impl FnMut(&CanvasItem)) {
 
 // ── Place ──
 
-/// For each object asset whose bytes the store already holds, the store's
-/// id. The rest need importing.
 pub(crate) fn reused(incoming: &[Asset], store: &[Asset]) -> HashMap<String, String> {
     incoming
         .iter()
@@ -356,9 +321,6 @@ pub(crate) fn reused(incoming: &[Asset], store: &[Asset]) -> HashMap<String, Str
         .collect()
 }
 
-/// Adds the object's shaders to the pool, merging rather than replacing. A
-/// name already held with the same source is reused, one held with other
-/// source gets a numbered name. Returns the renames.
 pub(crate) fn merge_shaders(
     pool: &mut Vec<NamedShader>,
     incoming: Vec<NamedShader>,
@@ -373,7 +335,6 @@ pub(crate) fn merge_shaders(
         let print = shader::fingerprint(&shader.source);
         let same = |held: &NamedShader| shader::fingerprint(&held.source) == print;
 
-        // The same code placed before under a numbered name is that copy.
         let numbered = format!("{} (", shader.name);
         if let Some(held) = pool.iter().find(|held| {
             (held.name == shader.name || held.name.starts_with(&numbered)) && same(held)
@@ -401,9 +362,6 @@ pub(crate) fn merge_shaders(
     renamed
 }
 
-/// Adds the object's signals to the pool under fresh ids. A signal id in an
-/// object is local, so every one gets the pool's next. A name already taken
-/// gets a number. Returns the object's ids mapped to the pool's.
 pub(crate) fn merge_signals(pool: &mut Vec<Signal>, incoming: &[Signal]) -> HashMap<u64, u64> {
     let mut next = pool.iter().map(|signal| signal.id).max().unwrap_or(0) + 1;
     let mut ids = HashMap::new();
@@ -439,9 +397,6 @@ pub(crate) fn merge_signals(pool: &mut Vec<Signal>, incoming: &[Signal]) -> Hash
     ids
 }
 
-/// The object's item made to fit `canvas`: every id fresh, every asset the
-/// store's, and its routes re-aimed at the new ids and the pool's signals.
-/// A route whose item or signal didn't come along is dropped.
 pub(crate) fn rebase(
     mut item: CanvasItem,
     routes: &[Route],
@@ -462,8 +417,7 @@ pub(crate) fn rebase(
         .filter_map(|route| {
             let (id, property) = route.target.rsplit_once('.')?;
             let id = ids.get(id)?;
-            // A time route reads no signal, so none has to come along, and
-            // the id it kept from an earlier pick means nothing in this pool.
+
             let signal = match route.time {
                 Some(_) => 0,
                 None => *signals.get(&route.signal)?,
@@ -480,8 +434,6 @@ pub(crate) fn rebase(
     (item, routes)
 }
 
-/// `CanvasState::fresh_id`'s naming, counted against the ids handed out so
-/// far in this placement too, since they aren't in the canvas yet.
 fn renumber(
     item: &mut CanvasItem,
     taken: &mut HashSet<String>,
@@ -518,10 +470,6 @@ fn renumber(
     }
 }
 
-/// Add an installed object to a canvas: assets into the live store, shaders
-/// and signals into the pools, ids made fresh, routes re-aimed. One undo
-/// step takes the items and their routes back out. What it added to the
-/// store and the pools stays, as an image added and deleted again does.
 pub(crate) fn place(
     canvas: &mut CanvasPanel,
     name: &str,
@@ -531,8 +479,6 @@ pub(crate) fn place(
     let archive = path_in(&roxo::objects_dir(), name)?;
     let bundle = roxo::read_bundle(&archive)?;
 
-    // Parsed once up front so a broken item stops here, before anything is
-    // added to the stores.
     let item: CanvasItem =
         serde_json::from_value(bundle.item.clone()).map_err(|e| format!("{name}: {e}"))?;
     let alone = CanvasState {
@@ -543,8 +489,6 @@ pub(crate) fn place(
         return Err(format!("{name} nests deeper than this canvas has room for"));
     }
 
-    // Every file is read and checked against its hash before any goes into
-    // the store, so a bad one leaves the store as it was.
     let mut asset_ids = reused(&bundle.assets, &assets::all());
     let mut incoming = Vec::new();
     for asset in &bundle.assets {
@@ -557,9 +501,7 @@ pub(crate) fn place(
         asset_ids.insert(asset.id.clone(), stored.id);
     }
 
-    // A shader in the pool runs nowhere until a surface names it, and a
-    // stranger's source isn't approved, so it paints as off behind the
-    // shared gate until someone approves it there or in the confirm.
+    // A stranger's source isn't approved, so it paints as off behind the shared gate.
     let mut shaders = bundle.shaders.clone();
     for carried in shaders.iter_mut().flat_map(|shader| &mut shader.assets) {
         carried.asset = asset_ids.get(&carried.asset).cloned().unwrap_or_default();
@@ -583,8 +525,7 @@ pub(crate) fn place(
     roxo::remap_route_signals(&mut json, &signal_ids);
     let item: CanvasItem = serde_json::from_value(json).map_err(|e| format!("{name}: {e}"))?;
 
-    // An item's `action` is a command id and travels as plain data. It only
-    // ever reaches `keymap::dispatch`, which runs nothing outside its list.
+    // `action` is plain data that only reaches `keymap::dispatch`, which runs nothing off its list.
     let (mut item, routes) = rebase(
         item,
         &bundle.routes,
@@ -615,29 +556,21 @@ pub(crate) fn place(
 
 // ── The confirm ──
 
-/// What the place confirm reads out, built once when it opens.
 pub(crate) struct PlaceCard {
-    /// The installed name, what [`place`] takes.
     pub name: String,
     pub title: String,
     pub byline: Option<SharedString>,
     pub description: Option<SharedString>,
-    /// What it uses that won't run here, in the order it names them.
     pub requires: Vec<SharedString>,
-    /// The same, each with what gets it.
     pub needs: Vec<crate::needs::Need>,
-    /// The unpacked size, said only past [`roxo::WARN_BYTES`].
     pub heavy: Option<SharedString>,
     pub weight: Vec<SharedString>,
     pub shaders: Vec<PendingShader>,
-    /// The object's own screenshots, read from its installed file.
     pub previews: Option<crate::previews::Set>,
 }
 
 impl PlaceCard {
     pub(crate) fn of(name: &str, bundle: &ObjectBundle) -> PlaceCard {
-        // The workspace review's own walk, over a bundle holding just the
-        // object, so an object's code is listed exactly as a look's is.
         let look = WorkspaceBundle {
             shaders: bundle.shaders.clone(),
             layouts: vec![NamedLayout {
@@ -680,7 +613,6 @@ impl PlaceCard {
             requires: needs.iter().map(|need| need.words.clone()).collect(),
             needs,
             heavy: (unpacked > roxo::WARN_BYTES).then(|| {
-                // Decimal, since the string says MB.
                 let mb = unpacked as f64 / 1_000_000.0;
                 rox_i18n::t!("canvas-object-heavy", size = format!("{mb:.0}"))
             }),
@@ -698,9 +630,6 @@ impl PlaceCard {
         }
     }
 
-    /// Whether the confirm has anything to say: code to approve, a plugin
-    /// that isn't running, or a size or weight warning. The card's byline
-    /// and description are only the author's words, so they don't count.
     pub(crate) fn needs_review(&self) -> bool {
         !self.shaders.is_empty()
             || !self.requires.is_empty()
@@ -725,8 +654,7 @@ impl PlaceCard {
         ))
     }
 
-    /// The same approval the workspace review grants. Only ever called from
-    /// the confirm's Approve and Place.
+    /// Only ever called from the confirm's Approve and Place.
     pub(crate) fn approve_shaders(&self) {
         for pending in &self.shaders {
             shader::approve(&pending.source);
@@ -734,48 +662,34 @@ impl PlaceCard {
     }
 }
 
-/// The dialog a canvas shows over itself.
 pub(crate) enum Dialog {
-    /// The card filled in before an export, then the save prompt.
     Export {
         item: String,
         fields: Vec<Entity<InputState>>,
     },
-    /// The one confirm before an object goes in. It holds focus, so Escape
-    /// reaches it.
-    Place { card: PlaceCard, focus: FocusHandle },
-    /// Removing an installed object from the Objects menu.
+    Place {
+        card: PlaceCard,
+        focus: FocusHandle,
+    },
     Remove {
         name: String,
         file: PathBuf,
         focus: FocusHandle,
     },
-    /// Adding the signals a newly placed render target's renderer asks for
-    /// and the pool lacks. It holds focus, so Escape reaches it.
     Signals {
-        /// The renderer's name.
         name: String,
-        /// The target's owner, read again on the yes.
         owner: String,
-        /// What would be added, worded when it opened.
         words: Vec<String>,
         focus: FocusHandle,
     },
-    /// The enable card for a renderer that isn't switched on or approved,
-    /// raised where it was picked. Its Switch On is the approving act.
     Enable {
         card: Box<crate::enable_card::EnableCard>,
-        /// The owner placed with it, offered its wanted signals once it's
-        /// switched on: None when nothing new was placed.
         then_offer: Option<String>,
         focus: FocusHandle,
     },
 }
 
 impl Dialog {
-    /// Whether the yes deletes something, or switches on a renderer that
-    /// reaches past a calm sandbox. Such a confirm defaults to Cancel: Enter
-    /// backs out, Cancel wears the accent, and the yes takes a click.
     pub(crate) fn destructive(&self) -> bool {
         match self {
             Dialog::Remove { .. } => true,
@@ -795,7 +709,6 @@ impl Dialog {
     }
 }
 
-/// Asks before the Objects menu's Remove deletes an installed object.
 pub(crate) fn ask_remove(
     canvas: &mut CanvasPanel,
     name: String,
@@ -809,7 +722,6 @@ pub(crate) fn ask_remove(
     cx.notify();
 }
 
-/// The remove confirm's yes.
 pub(crate) fn confirm_remove(
     canvas: &mut CanvasPanel,
     window: &mut Window,
@@ -826,8 +738,6 @@ pub(crate) fn confirm_remove(
     }
 }
 
-/// The export card's fields in order: the name, then the workspace card's
-/// author, description and license. Label and placeholder are i18n keys.
 pub(crate) const EXPORT_FIELDS: [(&str, &str); 4] = [
     ("canvas-object-name", "canvas-object-name-placeholder"),
     (
@@ -844,7 +754,6 @@ pub(crate) const EXPORT_FIELDS: [(&str, &str); 4] = [
     ),
 ];
 
-/// Opens the export card for `item`, its name filled in.
 pub(crate) fn open_export(
     canvas: &mut CanvasPanel,
     item: &str,
@@ -872,8 +781,7 @@ pub(crate) fn open_export(
             })
         })
         .collect();
-    // Next turn: the button that opened the card takes focus on the same
-    // press, after this runs.
+
     if let Some(first) = fields.first().cloned() {
         cx.defer_in(window, move |_, window, cx| {
             first.update(cx, |input, cx| input.focus(window, cx));
@@ -887,7 +795,6 @@ pub(crate) fn open_export(
     cx.notify();
 }
 
-/// The export card's yes: the save prompt, then the write.
 pub(crate) fn confirm_export(
     canvas: &mut CanvasPanel,
     window: &mut Window,
@@ -946,9 +853,6 @@ pub(crate) fn confirm_export(
     .detach();
 }
 
-/// Places an installed object, through the place confirm when its card has
-/// something to review and straight away when it doesn't. A file that no
-/// longer reads, a newer one included, says why in a toast instead.
 pub(crate) fn offer(
     canvas: &mut CanvasPanel,
     name: &str,
@@ -978,17 +882,12 @@ pub(crate) fn offer(
 
     place_card(canvas, &card, window, cx);
 
-    // Next turn, for the same reason the confirm hands focus back late: the
-    // menu row or the window the place came from takes focus after this
-    // runs, and undo would go nowhere until a click.
     cx.defer_in(window, |this, window, cx| {
         window.focus(&this.focus_handle(cx));
         cx.notify();
     });
 }
 
-/// Install a file from outside, then offer it to `canvas`: a drop, or Add
-/// File in the Objects menu.
 pub(crate) fn offer_file(
     canvas: &mut CanvasPanel,
     path: &Path,
@@ -1009,8 +908,6 @@ pub(crate) fn offer_file(
     }
 }
 
-/// The confirm's yes. `approve` is Approve and Place, the one click on this
-/// path that may write the approved list.
 pub(crate) fn confirm_place(
     canvas: &mut CanvasPanel,
     approve: bool,
@@ -1029,7 +926,6 @@ pub(crate) fn confirm_place(
     place_card(canvas, &card, window, cx);
 }
 
-/// [`place`], with a failure said in a toast.
 fn place_card(
     canvas: &mut CanvasPanel,
     card: &PlaceCard,
@@ -1055,13 +951,10 @@ pub(crate) fn display_name(path: &Path) -> String {
 
 // ── Which canvas ──
 
-/// Called as a canvas renders holding focus, itself or inside a grid.
 pub(crate) fn note_focused(canvas: EntityId) {
     LAST_FOCUSED.set(Some(canvas));
 }
 
-/// Of every canvas in the workspace's window, nested ones included: the one
-/// that last held focus, or else the first.
 pub(crate) fn canvas_for(ws: &Workspace, cx: &App) -> Option<Entity<CanvasPanel>> {
     let found = canvases(ws, cx);
 
@@ -1073,7 +966,6 @@ pub(crate) fn canvas_for(ws: &Workspace, cx: &App) -> Option<Entity<CanvasPanel>
         .cloned()
 }
 
-/// Every canvas in the workspace's window, nested ones included.
 pub(crate) fn canvases(ws: &Workspace, cx: &App) -> Vec<Entity<CanvasPanel>> {
     fn canvases(node: &Arc<dyn PanelView>, cx: &App, out: &mut Vec<Entity<CanvasPanel>>) {
         let view = node.view();
@@ -1152,7 +1044,6 @@ mod tests {
         }
     }
 
-    /// A group of two images and a loose image beside it.
     fn stage() -> CanvasState {
         canvas(json!([
             group("pair", json!([image("left", "a"), image("right", "b")])),
@@ -1183,7 +1074,6 @@ mod tests {
         assert_eq!(out.files[0].1, Path::new("/store/a.png"));
         assert_eq!(out.bundle.name, "pair");
 
-        // A pool shader the item picks brings its own images along.
         let canvas = canvas(json!([{
             "id": "glow",
             "content": { "kind": "shader", "shader": { "name": "Glow", "path": "/home/me/g.wgsl" } },
@@ -1242,8 +1132,6 @@ mod tests {
         let ids: Vec<u64> = out.bundle.signals.iter().map(|s| s.id).collect();
         assert_eq!(ids, [1]);
 
-        // A shader item's own slot route reads a total, which brings the
-        // signal it follows.
         let canvas = canvas(json!([{
             "id": "glow",
             "content": { "kind": "shader", "shader": { "routes": [{ "signal": 4, "target": "0" }] } },
@@ -1291,9 +1179,7 @@ mod tests {
         let routes = [
             route("pair.y", 7),
             route("left.rz", 8),
-            // Its signal didn't come along, so it's dropped.
             route("right.x", 99),
-            // Nor did its item.
             route("elsewhere.x", 7),
         ];
         let signals = HashMap::from([(7, 21), (8, 22)]);
@@ -1313,7 +1199,6 @@ mod tests {
         let mut drift = route("left.y", 2);
         drift.time = Some(rox_viz::signal::Wave::default());
 
-        // The id it kept from an earlier pick isn't exported.
         let out = lifted(&stage(), &[drift.clone()], &[signal(2, "Kick")], "pair");
         assert!(out.bundle.signals.is_empty());
         assert_eq!(out.bundle.routes.len(), 1);
@@ -1344,13 +1229,11 @@ mod tests {
         assert_eq!(ids.get("plate").map(String::as_str), Some("frame"));
         assert!(!ids.contains_key("other"));
 
-        // The item's image follows the store's id.
         let object: CanvasItem = serde_json::from_value(image("pic", "plate")).unwrap();
         let (item, _) = rebase(object, &[], &stage(), &ids, &HashMap::new());
         assert_eq!(item.content.asset(), Some("frame"));
     }
 
-    /// A play button: its own image for paused, another for playing.
     fn play_button() -> serde_json::Value {
         json!({
             "id": "play",
@@ -1373,7 +1256,6 @@ mod tests {
         assert_eq!(ids, ["a", "b"]);
         assert_eq!(out.files[1].1, Path::new("/store/b.png"));
 
-        // The item carries its state and cases as they were.
         let play = &out.bundle.item["content"]["items"][0];
         assert_eq!(play["state"], "player.playback");
         assert_eq!(play["cases"][0]["asset"], "b");
@@ -1407,12 +1289,10 @@ mod tests {
         let names: Vec<&str> = pool.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["Glow", "Plasma", "Glow (2)"]);
 
-        // The same code placed again finds its numbered copy.
         let again = merge_shaders(&mut pool, vec![shader("Glow", "theirs")]);
         assert_eq!(again.get("Glow").map(String::as_str), Some("Glow (2)"));
         assert_eq!(pool.len(), 3);
 
-        // The item's pick follows the rename.
         let mut item =
             json!({ "id": "s", "content": { "kind": "shader", "shader": { "name": "Glow" } } });
         roxo::rename_shaders(&mut item, &renamed);
@@ -1489,7 +1369,6 @@ mod tests {
         );
         let stored = dir.join("Catalog Lamp.roxo");
 
-        // The author's new name doesn't move the file.
         lamp("Brighter Lamp", &root.join("second.roxo"));
         assert_eq!(
             replace(&root.join("second.roxo"), &stored).unwrap(),
@@ -1507,7 +1386,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A card with its author's words filled in and nothing to review.
     fn quiet_card() -> PlaceCard {
         PlaceCard {
             name: "Badge".to_string(),
@@ -1556,7 +1434,6 @@ mod tests {
         })
     }
 
-    /// A group holding a render target and a plugin's panel in a grid.
     fn target_stage() -> CanvasState {
         let dock = json!({ "version": 1, "center": {
             "panel_name": "plugin-panel", "children": [],

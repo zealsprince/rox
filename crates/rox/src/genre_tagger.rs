@@ -1,20 +1,3 @@
-//! The genre tagger: one track at a time, playing while it asks. Genre is
-//! the field a scanner can't infer, so this is a listening job: rank the
-//! likely answers with their evidence, take a typed one for the rest, write,
-//! move on. Nothing batches silently and nothing guesses for the user.
-//! Shift with a digit or a Shift-click collects genres into the box for a
-//! track that's more than one.
-//!
-//! Opened cold it watches the player and never touches the transport. "Begin
-//! queue" walks every untagged track instead, playing each in turn.
-//!
-//! Suggestions come from [`rox_library::genre_suggest`]'s vote over the
-//! album, the artist, and acoustic neighbours, plus Last.fm's artist tags
-//! when looked up. Writes go through the atomic tag layer (ADR 4); a cue
-//! subsong is refused, since nothing inside a shared image means "track 4".
-//! The album switch reaches rows sharing an album name and a folder. One
-//! level of undo restores every file the last write touched.
-
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -47,24 +30,19 @@ use rox_services::backdrop::WindowBackdrop;
 use rox_services::catalog::LibraryEvent;
 use rox_services::thumbs::Thumb;
 
-/// Eight because the digit row picks them.
 const ROW_CAP: usize = 8;
 
 const COVER: f32 = 88.;
 
-/// A third of the way in skips the intro, which says least about genre.
 const START_DIVISOR: u32 = 3;
 
-/// Caps the offset so a long mix doesn't start minutes in.
 const START_CAP_MS: u32 = 30_000;
 
 const BAR_W: f32 = 56.;
 const BAR_H: f32 = 3.;
 
-/// Past the first few, Last.fm's tags turn into "seen live" and "favourites".
 const LOOKUP_TAGS: usize = 5;
 
-/// One at a time: a walk with a write in flight isn't worth losing to a second copy.
 #[derive(Default)]
 struct OpenTagger(Option<WindowHandle<Root>>);
 
@@ -89,28 +67,21 @@ pub fn open(state: AppState, cx: &mut App) {
     cx.set_global(OpenTagger(Some(handle)));
 }
 
-/// `id` survives a projection swap; `row` is in the walk's projection.
-/// `album` is None for a row with no album name, so loose singles never
-/// group into one album.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Pending {
     id: i64,
     row: u32,
     album: Option<u32>,
     folder: u32,
-    /// Non-zero is a cue track, which has nowhere on disk to write to.
     sub: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
-    /// Retag whatever plays; the transport stays the user's.
     Watching,
     Queue,
 }
 
-/// Enough to take a write back exactly. `walk` marks a row the write took out
-/// of the untagged walk, which undo puts back.
 #[derive(Clone, Debug)]
 struct Written {
     walk: bool,
@@ -121,31 +92,24 @@ struct Written {
 
 pub struct GenreTagger {
     state: AppState,
-    /// Held whole so a swap mid-vote can't shift rows under a result on its way back.
     projection: Option<Arc<Projection>>,
     mode: Mode,
     items: Vec<Pending>,
     pos: usize,
-    /// The row at the cursor in the queue, or the playing track while watching.
     subject: Option<Pending>,
     key: Option<TrackKey>,
     before: String,
     suggestions: Vec<Suggestion>,
     loading: bool,
-    /// Bumped on every seat so a stale batch of suggestions drops.
     generation: u64,
     input: Entity<InputState>,
     typed: String,
     error: Option<SharedString>,
     applying: bool,
-    /// (done, total) for an album sweep's footer count.
     progress: (usize, usize),
-    /// Raised on close; the sweep checks it between files.
     cancel: Arc<AtomicBool>,
     undo: Option<Vec<Written>>,
-    /// Sticky across tracks; Ctrl with a digit overrides it per pick.
     album_too: bool,
-    /// The Last.fm tags fed to the vote. Empty until a lookup answers.
     lookup: Vec<String>,
     looking_up: bool,
     auto_lookup: bool,
@@ -155,7 +119,6 @@ pub struct GenreTagger {
     backdrop: WindowBackdrop,
     _backdrop_changed: Subscription,
     _library_changed: Subscription,
-    /// Also moves the subject onto whatever starts playing while watching.
     _player_changed: Subscription,
     _input_events: Vec<Subscription>,
 }
@@ -237,8 +200,6 @@ impl GenreTagger {
         this
     }
 
-    /// Rebuild the walk, keeping the cursor by database id. A row this window just
-    /// tagged is gone, so the index stays and lands on what slid into its place.
     fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(projection) = self.state.library.read(cx).projection().cloned() else {
             self.projection = None;
@@ -258,8 +219,6 @@ impl GenreTagger {
         self.pos = pos;
         match self.mode {
             Mode::Queue => {
-                // Re-seat only when the cursor moved: the catalog fires on every rating and
-                // scrobble, and restarting the track each time would make the walk unusable.
                 let moved = first || holding != self.items.get(pos).map(|p| p.id);
                 if moved {
                     self.seat(window, cx);
@@ -268,7 +227,6 @@ impl GenreTagger {
                 }
             }
             Mode::Watching => {
-                // Refresh the card without re-asking the vote or clearing the box.
                 let subject = self.playing_subject(cx);
                 if subject.map(|p| p.id) != self.subject.map(|p| p.id) {
                     self.seat(window, cx);
@@ -281,7 +239,6 @@ impl GenreTagger {
         }
     }
 
-    /// None for a stream or a file the library hasn't indexed.
     fn playing_subject(&self, cx: &App) -> Option<Pending> {
         let projection = self.projection.as_ref()?;
         let key = self.state.player.read(cx).now_playing()?.key;
@@ -297,7 +254,6 @@ impl GenreTagger {
         }
     }
 
-    /// Compared by id so position ticks don't re-seat the same track.
     fn follow_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.mode != Mode::Watching {
             return;
@@ -308,7 +264,6 @@ impl GenreTagger {
         }
     }
 
-    /// The album switch and focus are left alone: they belong to the user, not the track.
     fn seat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.generation = self.generation.wrapping_add(1);
         self.suggestions.clear();
@@ -350,7 +305,6 @@ impl GenreTagger {
         cx.notify();
     }
 
-    /// Resumes from the cursor rather than the top.
     fn begin_queue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.items.is_empty() {
             return;
@@ -365,8 +319,6 @@ impl GenreTagger {
         self.seat(window, cx);
     }
 
-    /// Spliced in after the playing track like Play Now, so the pass doesn't eat
-    /// the queue (ADR 16). The offset rides the insert, so the head is never heard.
     fn play(&mut self, cx: &mut Context<Self>) {
         let (Some(key), Some(item)) = (self.key.clone(), self.subject) else {
             return;
@@ -382,7 +334,6 @@ impl GenreTagger {
         });
     }
 
-    /// A connection per request: cheap beside the nearest-neighbour query.
     fn request(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(projection), Some(item)) = (self.projection.clone(), self.subject) else {
             return;
@@ -415,8 +366,6 @@ impl GenreTagger {
         .detach();
     }
 
-    /// Artist-level, the read Last.fm offers without an account. Honours the
-    /// provider switch, and says so when it's off.
     fn look_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.looking_up {
             return;
@@ -454,7 +403,6 @@ impl GenreTagger {
                 this.looking_up = false;
                 match result {
                     Ok(Some(info)) if !info.tags.is_empty() => {
-                        // Last.fm's tags are lowercase; the library capitalizes.
                         let tags: Vec<String> = info
                             .tags
                             .iter()
@@ -499,7 +447,6 @@ impl GenreTagger {
         self.apply(genre, album, window, cx);
     }
 
-    /// Joined in the library's "; " spelling, never doubled.
     fn add_to_box(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
         let value = value.trim();
         if value.is_empty() {
@@ -518,8 +465,6 @@ impl GenreTagger {
         cx.notify();
     }
 
-    /// With `album`: in the queue, the album's other untagged rows; watching, the
-    /// whole album.
     fn targets(&self, album: bool) -> Vec<(bool, Pending)> {
         let Some(subject) = self.subject else {
             return Vec::new();
@@ -560,7 +505,7 @@ impl GenreTagger {
             cx.notify();
             return;
         }
-        // A cue row drops out of an album sweep rather than stopping it.
+
         let targets: Vec<(bool, Pending)> = self
             .targets(album)
             .into_iter()
@@ -598,8 +543,6 @@ impl GenreTagger {
         self.commit(jobs, Some(genre), window, cx);
     }
 
-    /// Write `genre` to every job and fold the results back in. A None `genre`
-    /// is an undo: each file gets its own `before` back.
     fn commit(
         &mut self,
         jobs: Vec<Written>,
@@ -610,7 +553,7 @@ impl GenreTagger {
         let taking_back = genre.is_none();
         self.progress = (0, jobs.len());
         let cancel = self.cancel.clone();
-        // The library outlives the window, and must hear about files already written.
+
         let library = self.state.library.clone();
         cx.spawn_in(window, async move |this, cx| {
             let mut written: Vec<(Written, Change)> = Vec::new();
@@ -659,9 +602,7 @@ impl GenreTagger {
                     }
                 }
             }
-            // The library first, through the app: files are already changed on disk,
-            // and a closed window must not keep the database from hearing. One batch,
-            // one reindex: per-file folds would hit the catalog's busy gate.
+
             if !written.is_empty() {
                 let edits: Vec<writer::Edit> = written
                     .iter()
@@ -709,7 +650,6 @@ impl GenreTagger {
                     this.pos = after_apply(&mut this.items, &applied);
                     this.seat(window, cx);
                 } else {
-                    // A retag also takes its rows out of the walk, so Begin queue skips them.
                     let gone: HashSet<i64> = this
                         .undo
                         .iter()
@@ -737,8 +677,6 @@ impl GenreTagger {
         self.commit(jobs, None, window, cx);
     }
 
-    /// Handled on the root, not the keymap: binding digits app-wide would be
-    /// absurd. All but Escape need the root focused, so the box still types.
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         let mods = event.keystroke.modifiers;
@@ -774,13 +712,12 @@ impl GenreTagger {
             if (1..=ROW_CAP as u32).contains(&n) {
                 let i = n as usize - 1;
                 if shift {
-                    // Shift collects the row into the box for a list.
                     if let Some(value) = self.suggestions.get(i).map(|s| s.genre.clone()) {
                         self.add_to_box(&value, window, cx);
                     }
                     return;
                 }
-                // Ctrl forces the album; the plain digit follows the switch.
+
                 let album = mods.control || self.album_too;
                 self.pick(i, album, window, cx);
             }
@@ -789,7 +726,7 @@ impl GenreTagger {
         if mods.control {
             return;
         }
-        // Shift+digit fills the box without focusing it, so Enter works from the root too.
+
         if key == "enter" {
             let typed = self.typed.clone();
             let album = self.album_too;
@@ -805,7 +742,6 @@ impl GenreTagger {
         }
     }
 
-    /// The queue's nudges leave out the die: a random draw would swap the track mid-question.
     fn header(&self, cx: &mut Context<Self>) -> AnyElement {
         let total = self.items.len() as u64;
         let count = div()
@@ -999,7 +935,6 @@ impl GenreTagger {
             .child(head(rox_i18n::t!("tag-genres-col-why")).flex_1().min_w_0())
     }
 
-    /// Scrolls inside the space left, so the input stays reachable at minimum height.
     fn ranking(&self, cx: &mut Context<Self>) -> Div {
         let frame = div().flex_1().min_h_0().flex().flex_col();
         if self.loading {
@@ -1268,15 +1203,11 @@ impl GenreTagger {
 }
 
 impl Drop for GenreTagger {
-    /// The write task outlives this entity so written files reach the catalog,
-    /// but it stops before touching another file.
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
 }
 
-/// US layout. gpui on Linux drops the modifier and doesn't expose the
-/// physical key, so the symbol is all there is.
 fn shifted_digit(key: &str) -> Option<u32> {
     let n = match key {
         "!" => 1,
@@ -1314,8 +1245,6 @@ fn build_queue(projection: &Projection) -> Vec<Pending> {
         .collect()
 }
 
-/// Same album name and folder, so two artists' "Greatest Hits" stay apart.
-/// Includes `at`.
 fn album_peers(items: &[Pending], at: usize) -> Vec<usize> {
     let Some(here) = items.get(at) else {
         return Vec::new();
@@ -1331,7 +1260,6 @@ fn album_peers(items: &[Pending], at: usize) -> Vec<usize> {
         .collect()
 }
 
-/// Tagged or not, by the rule [`album_peers`] uses.
 fn album_rows(projection: &Projection, subject: Pending) -> Vec<u32> {
     let Some(album) = subject.album else {
         return vec![subject.row];
@@ -1346,8 +1274,6 @@ fn album_rows(projection: &Projection, subject: Pending) -> Vec<u32> {
         .collect()
 }
 
-/// Resumes at the first row at or after the earliest written one. By id and
-/// row, never index: the write triggers a rebuild that replaces the list.
 fn after_apply(items: &mut Vec<Pending>, applied: &[Pending]) -> usize {
     let gone: HashSet<i64> = applied.iter().map(|p| p.id).collect();
     let from = applied.iter().map(|p| p.row).min().unwrap_or(0);
@@ -1360,7 +1286,6 @@ fn after_apply(items: &mut Vec<Pending>, applied: &[Pending]) -> usize {
         .min(last)
 }
 
-/// Returns the cursor on the first of them. Rows the walk already holds stay single.
 fn reinsert(items: &mut Vec<Pending>, entries: &[Pending]) -> usize {
     let mut sorted: Vec<Pending> = entries.to_vec();
     sorted.sort_by_key(|p| p.row);
@@ -1394,7 +1319,6 @@ fn meter(score: f32) -> Div {
         )
 }
 
-/// Sources with nothing behind them are left out rather than shown as zero.
 fn why(suggestion: &Suggestion) -> String {
     let mut parts: Vec<String> = Vec::new();
     if suggestion.album > 0 {
@@ -1552,7 +1476,6 @@ mod tests {
 
     #[test]
     fn after_apply_survives_a_rebuild_that_already_dropped_the_rows() {
-        // A rebuild already dropped the rows, so remembered slots are off by one.
         let mut items = vec![
             pending(1, None, 0),
             pending(4, None, 0),

@@ -1,8 +1,3 @@
-//! The theme toggle panel: one button that flips between the dark and
-//! light palettes. The glyph shows the side a click switches to. A click
-//! always picks a concrete side, so a System pick becomes whichever side
-//! the OS wasn't showing.
-
 use gpui::{
     App, Context, Div, EventEmitter, FocusHandle, Focusable, MouseButton, Pixels, WeakEntity,
     Window, div, prelude::*, px, svg,
@@ -46,8 +41,6 @@ impl ThemeTogglePanel {
     }
 
     fn body(&self, cx: &mut Context<Self>) -> Div {
-        // Follows the palette in effect, so a System pick shows the side it
-        // resolved to.
         let (icon, next, tip) = match palette::mode() {
             palette::Mode::Dark => (
                 icons::SUN,
@@ -79,7 +72,6 @@ impl ThemeTogglePanel {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |_, _, _, cx| {
-                        // The settings pipe first so every window eases over, then the file.
                         settings::set_theme(next, cx);
                         Settings::update(move |s| s.theme = next);
                     }),

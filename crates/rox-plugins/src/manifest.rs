@@ -1,14 +1,5 @@
-//! The manifest, v0 (ADR 30): `plugin.json` for a plugin and `renderer.json`
-//! for a renderer, one shape for both. An unknown top-level key refuses
-//! the plugin, and so does one inside `entry`, since that's how the plugin
-//! runs: a manifest a newer host would read differently never half-loads
-//! here. Inside `meta` and `capabilities` unknown keys are ignored, so a
-//! field added there later stays additive for plugins built against it.
-//!
-//! The entry resolves to a [`Command`] and nothing else. The paths it names
-//! stay inside the plugin folder; an interpreter comes off the search path
-//! ([`crate::search`]) through a fixed alias table. A `python3` candidate
-//! only counts once it answers `--version` as Python 3.
+//! An unknown key at the top or in `entry` refuses the plugin, so a newer manifest never
+//! half-loads.
 
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::{OsStr, OsString};
@@ -22,17 +13,13 @@ use std::time::{Duration, Instant};
 use rox_package::kind::{self, Kind, Wrong};
 use serde::Deserialize;
 
-/// The `api` values this host speaks.
 pub const SUPPORTED_API: RangeInclusive<u32> = 1..=1;
 
-/// The checks that only one kind reaches name that kind's file.
 const PLUGIN: &str = Kind::Plugin.manifest();
 const RENDERER: &str = Kind::Renderer.manifest();
 
-/// A manifest is a few hundred bytes; this only stops a huge file being read.
 pub(crate) const MAX_BYTES: u64 = 256 * 1024;
 
-/// A logo is a few KiB.
 const MAX_ICON_BYTES: u64 = 64 * 1024;
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -47,20 +34,16 @@ pub struct Manifest {
     pub meta: Meta,
     #[serde(default)]
     pub capabilities: Capabilities,
-    /// Shown to the user as found or missing on the search path; rox
-    /// enforces nothing.
     #[serde(default)]
     pub programs: Vec<String>,
     #[serde(default)]
     pub config_schema: serde_json::Value,
 }
 
-/// Exactly one kind: serde refuses a map naming both or neither.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Entry {
     Script(Script),
-    /// `<os>-<arch>` to a path in the folder.
     Native(BTreeMap<String, String>),
 }
 
@@ -71,7 +54,6 @@ pub struct Script {
     pub interpreter: String,
 }
 
-/// `WorkspaceMeta`'s card minus its dates.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Meta {
@@ -80,8 +62,6 @@ pub struct Meta {
     pub website: String,
     pub version: String,
     pub license: String,
-    /// Screenshots of what it does, each under `previews/` in the folder and
-    /// hashed with it. A list that doesn't read costs only itself.
     #[serde(deserialize_with = "rox_package::preview::lenient")]
     pub previews: Vec<rox_package::preview::Preview>,
 }
@@ -91,94 +71,55 @@ pub struct Meta {
 pub struct Capabilities {
     pub source: Option<SourceCap>,
     pub panels: Vec<DeclaredPanel>,
-    /// Answers `provider.*` for any track in the library, not just its own.
     pub providers: ProvidersCap,
-    /// Draws a render target (ADR 37). A package that declares it declares
-    /// nothing else, and never runs as a plugin.
+    /// A package that declares it declares nothing else, and never runs as a plugin.
     pub renderer: Option<RendererCap>,
-    /// A plugin asks to run in the sandbox (ADR 39), with what it reaches
-    /// past its package and its data folder. Each ask is a grant the card
-    /// names. A renderer asks under `renderer.access` instead.
     pub sandbox: Option<crate::sandbox::Access>,
-    /// A plugin asks to run with the user's permissions, outside the
-    /// sandbox, and the card says so in stronger words.
     pub unconfined: bool,
 }
 
-/// Each field past the label but `gpu`, `rests`, `resizes` and `settings`
-/// is a grant: the enable card names it, and rox sends or offers it only to
-/// a renderer whose approved manifest asks.
+/// Each field but `gpu`, `rests`, `resizes` and `settings` is a grant the card names.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct RendererCap {
-    /// What rox lists the renderer as.
     pub label: String,
-    /// The signals it follows, which rox offers to add to the user's pool
-    /// when a render target for it is placed. Nothing is added unasked.
     #[serde(default)]
     pub signals: Vec<WantedSignal>,
-    /// Sent the theme's colours.
     #[serde(default)]
     pub palette: bool,
-    /// Sent the playing track's cover as pixels.
     #[serde(default)]
     pub cover: bool,
-    /// Sent the music's frequency magnitudes through the spectrum mapping.
     /// Never samples or phase, which would be the audio itself.
     #[serde(default)]
     pub spectrum: bool,
-    /// Can draw into a GPU texture rox lends it beside the frame mapping.
-    /// Not a grant: it tells the renderer nothing and reaches only the
-    /// target's own pixels, which every renderer already draws.
     #[serde(default)]
     pub gpu: bool,
-    /// Suggests that a new render target pause it while the music is paused
-    /// or stopped. Only the starting value of the target's own setting, so
-    /// it isn't a grant either.
     #[serde(default)]
     pub rests: bool,
-    /// What it reaches past the sandbox's defaults (ADR 38): the network,
-    /// folders to read. Each is a grant.
     #[serde(default)]
     pub access: crate::sandbox::Access,
-    /// Runs with the user's permissions, outside the sandbox, and the card
-    /// says so in stronger words.
     #[serde(default)]
     pub unconfined: bool,
-    /// Reads a size on the wire and draws at it, so rox follows its pane
-    /// without a restart. Not a grant: it's the target's own pixels.
     #[serde(default)]
     pub resizes: bool,
-    /// What a render target lets the user set for it. Not a grant either:
-    /// a value tells the renderer only what the user picked.
     #[serde(default)]
     pub settings: Vec<crate::renderer_settings::RendererSetting>,
 }
 
-/// One signal a renderer asks for. Matched against the pool by kind and
-/// band, never by name, since a name is the user's to change.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct WantedSignal {
-    /// `band`, `level`, `onset`, `beat`, `trigger` or `aggregate`. A kind this rox
-    /// doesn't know is skipped, so a renderer written for a later rox loads.
     pub kind: String,
-    /// The band in Hz, for the kinds that listen to one.
     #[serde(default)]
     pub low: Option<f32>,
     #[serde(default)]
     pub high: Option<f32>,
-    /// A name for the signal if it's added. Untrusted text.
     #[serde(default)]
     pub name: String,
-    /// The Signals window's Response, 0 to 100, for an added signal.
     #[serde(default)]
     pub response: Option<u8>,
-    /// The Signals window's Threshold, 0 to 100, for an added signal.
     #[serde(default)]
     pub threshold: Option<u8>,
-    /// An aggregate's input: the index of another entry in this list.
     #[serde(default)]
     pub of: Option<usize>,
-    /// An aggregate's rate, above 0 and at most 8.
     #[serde(default)]
     pub rate: Option<f32>,
 }
@@ -200,7 +141,6 @@ impl SignalKind {
 }
 
 impl WantedSignal {
-    /// None for a kind this rox doesn't know.
     pub fn kind(&self) -> Option<SignalKind> {
         match self.kind.as_str() {
             "band" => Some(SignalKind::Band),
@@ -213,23 +153,18 @@ impl WantedSignal {
         }
     }
 
-    /// The name as given, trimmed, or None.
     pub fn given_name(&self) -> Option<&str> {
         let name = self.name.trim();
         (!name.is_empty()).then_some(name)
     }
 }
 
-/// The most signals one renderer can ask for.
 pub const MAX_WANTED_SIGNALS: usize = 16;
 
-/// The longest name a renderer can give a signal, in characters.
 pub const WANTED_NAME_MAX: usize = 32;
 
-/// The band a wanted signal can name, the spectrum the hub hears.
 pub const WANTED_HZ: RangeInclusive<f32> = 20.0..=20_000.0;
 
-/// An aggregate's rate ceiling, the pool's own.
 pub const WANTED_RATE_MAX: f32 = 8.0;
 
 impl Manifest {
@@ -248,39 +183,23 @@ impl Manifest {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct SourceCap {
     pub label: String,
-    /// Off unless the plugin asks: plugin rows don't scrobble by default.
     #[serde(default)]
     pub scrobble: bool,
-    /// A square SVG in the plugin's folder, drawn as a mask in the theme's
-    /// text colour where the source's name would go. Empty for none.
     #[serde(default)]
     pub icon: String,
-    /// Answers `source.radio`: a station seeded from a track or a node,
-    /// which Play Similar starts and continuation draws from while its
-    /// context plays.
     #[serde(default)]
     pub radio: bool,
-    /// Answers `source.link`: the web page of a track or a node, which rox
-    /// opens or copies on a click.
     #[serde(default)]
     pub links: bool,
-    /// Answers `source.lyrics`: a track's words, which rox only asks for
-    /// once the user switches them on for this plugin.
     #[serde(default)]
     pub lyrics: bool,
-    /// Answers `source.action`: things the plugin does with its items,
-    /// listed in rox's own menus.
     #[serde(default)]
     pub actions: Vec<ActionDecl>,
-    /// The track actions that add to and take from the service's own
-    /// favourites, which a heart in rox runs while Sync Favourites is on.
     #[serde(default)]
     pub favourites: Option<FavouritesDecl>,
 }
 
-/// Each flag says the plugin answers that `provider.*` method. Every one
-/// waits on its own switch on the Plugins page; the declaration alone
-/// reaches no user.
+/// Each waits on its own switch on the Plugins page; the declaration alone reaches no user.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ProvidersCap {
@@ -299,7 +218,6 @@ pub enum ProviderDomain {
 impl ProviderDomain {
     pub const ALL: [ProviderDomain; 3] = [Self::Lyrics, Self::Metadata, Self::Artist];
 
-    /// The manifest key and the `changes` diff's name for it.
     pub fn key(self) -> &'static str {
         match self {
             Self::Lyrics => "lyrics",
@@ -325,38 +243,24 @@ impl ProvidersCap {
     }
 }
 
-/// Names two of the plugin's own track actions. Rows say they're in the
-/// service's favourites with the [`FAVOURITE_FLAG`] flag.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct FavouritesDecl {
     pub add: String,
     pub remove: String,
 }
 
-/// The row flag a heart reads for the service's side.
 pub const FAVOURITE_FLAG: &str = "favourite";
 
-/// One entry a plugin adds to rox's menus. Nothing in it runs in rox:
-/// picking it calls `source.action`, and the work happens in the plugin.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct ActionDecl {
     pub id: String,
     pub label: String,
-    /// Where it's offered: `track`, `node`, `source` (no item). A name this
-    /// rox doesn't know is skipped, so a later target doesn't refuse the
-    /// plugin.
     #[serde(default)]
     pub on: Vec<String>,
-    /// The choices rox asks for before the call, as a JSON Schema object in
-    /// the config page's subset. Null asks nothing.
     #[serde(default)]
     pub params: serde_json::Value,
-    /// An SVG in the plugin's folder, checked like the source icon. Empty
-    /// draws the plug.
     #[serde(default)]
     pub icon: String,
-    /// A flag the items' rows carry (`favourite`) or lack (`!favourite`) for
-    /// the action to be offered. Empty offers it on every row.
     #[serde(default)]
     pub when: String,
 }
@@ -366,8 +270,6 @@ impl ActionDecl {
         self.on.iter().any(|on| on == target)
     }
 
-    /// Whether a row with these flags can take the action. A row whose
-    /// flags are unknown can take any.
     pub fn applies_to(&self, flags: Option<&[String]>) -> bool {
         let Some(flags) = flags else {
             return true;
@@ -380,7 +282,6 @@ impl ActionDecl {
         }
     }
 
-    /// `(key, schema)` for each param, in key order as serde_json keeps it.
     pub fn param_fields(&self) -> Vec<(String, serde_json::Value)> {
         self.params["properties"]
             .as_object()
@@ -389,16 +290,12 @@ impl ActionDecl {
     }
 }
 
-/// A menu with more than this many of one plugin's entries stops being a menu.
 pub const MAX_ACTIONS: usize = 16;
 
-/// A preset of a core panel kind, listed under the plugin in Add Panel.
 /// Nothing in it executes: it's the same dump a saved panel preset holds.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct DeclaredPanel {
-    /// The Add Panel entry.
     pub name: String,
-    /// A dock `PanelState`: `panel_name`, and `info` as `{ "panel": config }`.
     pub preset: serde_json::Value,
 }
 
@@ -408,11 +305,8 @@ impl DeclaredPanel {
     }
 }
 
-/// What a panel's `source` has to be when it names one.
 pub const SOURCE_PREFIX: &str = "plugin:";
 
-/// `^[a-z0-9][a-z0-9-]{1,63}$`, spelled out rather than pulling in a regex
-/// engine for one pattern.
 pub fn valid_id(id: &str) -> bool {
     let bytes = id.as_bytes();
     let plain = |b: &u8| b.is_ascii_lowercase() || b.is_ascii_digit();
@@ -422,10 +316,6 @@ pub fn valid_id(id: &str) -> bool {
         && bytes[1..].iter().all(|b| plain(b) || *b == b'-')
 }
 
-/// Reads and checks the manifest a folder of `kind` holds. A folder that
-/// holds the other kind's manifest, or whose manifest declares the other
-/// kind, is refused with the line that says where it goes. The error is the
-/// reason the settings page shows.
 pub fn load(dir: &Path, kind: Kind) -> Result<Manifest, String> {
     let file = kind.manifest();
     let path = dir.join(file);
@@ -475,16 +365,12 @@ fn read_capped(path: &Path) -> Result<String, String> {
     Ok(text)
 }
 
-/// Checks a manifest's text, wherever it was read from, so a package's
-/// manifest is held to the same rules as a folder's. Its errors name the
-/// file the kind it declares keeps its manifest in.
 pub fn parse(text: &str) -> Result<Manifest, String> {
     let kind = kind::declared(text).unwrap_or(Kind::Plugin);
 
     parse_in(text, kind.manifest())
 }
 
-/// [`parse`], its errors naming `file`, the file the text was read from.
 pub(crate) fn parse_in(text: &str, file: &str) -> Result<Manifest, String> {
     if text.len() as u64 > MAX_BYTES {
         return Err(format!("{file} is larger than {MAX_BYTES} bytes"));
@@ -515,9 +401,7 @@ pub(crate) fn parse_in(text: &str, file: &str) -> Result<Manifest, String> {
     Ok(manifest)
 }
 
-/// One package, one job. A renderer that was also a source or a provider
-/// would get a host, and with it the plugin wire, which a renderer never
-/// speaks.
+/// A renderer that was also a source or provider would get a host and the plugin wire.
 fn check_renderer(manifest: &Manifest) -> Result<(), String> {
     let Some(renderer) = &manifest.capabilities.renderer else {
         return Ok(());
@@ -545,16 +429,13 @@ fn check_renderer(manifest: &Manifest) -> Result<(), String> {
         ));
     }
 
-    // Outside the sandbox it reaches everything, so an ask would be a card
-    // line that means nothing.
     let access = &renderer.access;
     if renderer.unconfined && (access.network || !access.read.is_empty()) {
         return Err(format!(
             "{RENDERER}: a renderer that runs unconfined asks for nothing under access"
         ));
     }
-    // Hosts are held by a proxy only a plugin's host runs, and a renderer
-    // has no config to pick a folder in.
+
     if access.hosts.is_some() {
         return Err(format!(
             "{RENDERER}: a renderer's network is true or false, never a list of hosts"
@@ -570,9 +451,6 @@ fn check_renderer(manifest: &Manifest) -> Result<(), String> {
     crate::renderer_settings::check(&renderer.settings)
 }
 
-/// A plugin's sandbox asks. Outside the sandbox it reaches everything, so
-/// an ask beside `unconfined` would be a card line that means nothing, and
-/// a renderer's asks have one place, under `renderer.access`.
 fn check_confinement(manifest: &Manifest) -> Result<(), String> {
     let caps = &manifest.capabilities;
     let asks = caps.sandbox.is_some() || caps.unconfined;
@@ -596,8 +474,6 @@ fn check_confinement(manifest: &Manifest) -> Result<(), String> {
         crate::hosts::parse_all(hosts).map_err(|why| format!("{PLUGIN}: sandbox.network {why}"))?;
     }
 
-    // A picked folder is a config field the user fills with a path, so
-    // the card can name the field and the page can show the path.
     for key in access.picked() {
         let property = &manifest.config_schema["properties"][key.as_str()];
         if property["type"] != "string" || property["format"] != "folder" {
@@ -610,10 +486,6 @@ fn check_confinement(manifest: &Manifest) -> Result<(), String> {
     Ok(())
 }
 
-/// The signals a renderer asks for. Each one lands in the user's pool if
-/// they say yes, and its name shows on the card and in the canvas editor,
-/// so the numbers have to be ones the pool can hold and the name plain
-/// text of a size those can show.
 fn check_wanted(signals: &[WantedSignal]) -> Result<(), String> {
     if signals.len() > MAX_WANTED_SIGNALS {
         return Err(format!(
@@ -627,8 +499,7 @@ fn check_wanted(signals: &[WantedSignal]) -> Result<(), String> {
         if signal.name.trim().chars().count() > WANTED_NAME_MAX {
             return refuse(&format!("has a name over {WANTED_NAME_MAX} characters"));
         }
-        // A control or direction character in a name could hide or reorder
-        // what the card and the prompt show around it.
+        // A control or direction character in a name could hide or reorder what the card shows.
         if signal.name.chars().any(misleads) {
             return refuse("has a control or direction character in its name");
         }
@@ -693,7 +564,6 @@ fn check_wanted(signals: &[WantedSignal]) -> Result<(), String> {
 
 pub use rox_package::text::misleads;
 
-/// Two entries of one kind that would match the same pool signal.
 fn same_ask(a: &WantedSignal, b: &WantedSignal) -> bool {
     let hz = |v: Option<f32>| v.map(|v| v.round() as u32);
 
@@ -764,10 +634,6 @@ fn check_actions(manifest: &Manifest) -> Result<(), String> {
     Ok(())
 }
 
-/// The shape a declared panel can take. Whether its kind exists is the
-/// app's call, since only the app has the catalog: a kind this rox doesn't
-/// know is skipped there, not refused here, so a plugin written for a
-/// later rox still runs.
 fn check_panels(manifest: &Manifest) -> Result<(), String> {
     let mut names = std::collections::HashSet::new();
     for panel in &manifest.capabilities.panels {
@@ -784,8 +650,8 @@ fn check_panels(manifest: &Manifest) -> Result<(), String> {
             return refuse("has no panel_name");
         };
 
-        // One panel, not an arrangement: a container would carry panels of
-        // any kind inside it, past the check below.
+        // One panel, not an arrangement: a container would carry panels of any kind past the check
+        // below.
         let no_children = match panel.preset.get("children") {
             None => true,
             Some(children) => children.as_array().is_some_and(|c| c.is_empty()),
@@ -815,21 +681,15 @@ fn check_panels(manifest: &Manifest) -> Result<(), String> {
     Ok(())
 }
 
-/// The key a native entry is looked up under, `<os>-<arch>`. Rust's own
-/// names for the three are the contract's.
 pub fn platform() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
-/// The command that starts this plugin: its own binary, or the interpreter
-/// with the script as its first argument. Nothing about cwd, pipes or
-/// environment; the process module sets those.
 pub fn entry_for(manifest: &Manifest, dir: &Path) -> Result<Command, String> {
     let path = crate::search::search_path(Some(dir));
     entry_with(manifest, dir, &platform(), &path, &probed)
 }
 
-/// Whether a candidate interpreter, run with its args, is the one it claims.
 type Probe<'a> = &'a dyn Fn(&Path, &[&str]) -> bool;
 
 fn entry_with(
@@ -861,7 +721,6 @@ fn entry_with(
     }
 }
 
-/// A plugin's own path, refused if it could name anything outside its folder.
 fn inside(dir: &Path, rel: &str, what: &str) -> Result<PathBuf, String> {
     let rel_path = Path::new(rel);
     let plain = rel_path
@@ -879,7 +738,6 @@ fn inside(dir: &Path, rel: &str, what: &str) -> Result<PathBuf, String> {
     Ok(full)
 }
 
-/// The source icon's bytes, None when the manifest names none.
 pub fn icon_for(manifest: &Manifest, dir: &Path) -> Result<Option<Vec<u8>>, String> {
     let Some(rel) = manifest
         .capabilities
@@ -894,7 +752,6 @@ pub fn icon_for(manifest: &Manifest, dir: &Path) -> Result<Option<Vec<u8>>, Stri
     svg_in(dir, rel).map(Some)
 }
 
-/// Each action's icon by action id, for the actions that name one.
 pub fn action_icons_for(manifest: &Manifest, dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
     let Some(source) = manifest.capabilities.source.as_ref() else {
         return Ok(Vec::new());
@@ -912,8 +769,6 @@ pub fn action_icons_for(manifest: &Manifest, dir: &Path) -> Result<Vec<(String, 
         .collect()
 }
 
-/// An icon's bytes: an SVG inside the folder, small, drawing nothing from
-/// outside itself.
 fn svg_in(dir: &Path, rel: &str) -> Result<Vec<u8>, String> {
     if !rel.to_ascii_lowercase().ends_with(".svg") {
         return Err(format!("icon {rel} isn't an .svg file"));
@@ -929,8 +784,7 @@ fn svg_in(dir: &Path, rel: &str) -> Result<Vec<u8>, String> {
 
     let bytes = std::fs::read(&path).map_err(|e| format!("icon {rel}: {e}"))?;
 
-    // The SVG renderer reads an image an <image> or <feImage> names from
-    // disk, so an icon that holds one could draw any file the user can read.
+    // The SVG renderer reads an <image> or <feImage> from disk, so an icon could draw any file.
     let text = String::from_utf8_lossy(&bytes).to_ascii_lowercase();
     if ["<image", "<feimage", "<foreignobject"]
         .iter()
@@ -942,7 +796,6 @@ fn svg_in(dir: &Path, rel: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// What a row flag and an action's `when` may be named.
 fn flag_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
@@ -951,12 +804,10 @@ fn flag_name(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
 }
 
-/// What to try, in order, for an interpreter name. Any other name is looked
-/// up as written.
 fn aliases(name: &str) -> Vec<(&str, &'static [&'static str])> {
     match name {
-        // The py launcher first on Windows: `python3` and `python` there are
-        // often the Store stub, and `python` can be Python 2 anywhere.
+        // `python3` and `python` on Windows are often the Store stub, and `python` can be Python 2
+        // anywhere.
         "python3" => {
             let mut tries: Vec<(&str, &'static [&'static str])> = Vec::new();
             if cfg!(windows) {
@@ -973,14 +824,10 @@ fn aliases(name: &str) -> Vec<(&str, &'static [&'static str])> {
     }
 }
 
-/// A program's full path, looked up the way a plugin's PATH is built: the
-/// plugin's `bin/` when there's a plugin, the user's extra folders, then PATH.
 pub fn find_program(program: &str, plugin_dir: Option<&Path>) -> Option<PathBuf> {
     on_path(program, &crate::search::search_path(plugin_dir))
 }
 
-/// Whether a program the manifest lists is on the plugin's search path.
-/// Information for the Plugins page; nothing is enforced with it.
 pub fn program_found(program: &str, plugin_dir: &Path) -> bool {
     find_program(program, Some(plugin_dir)).is_some()
 }
@@ -991,16 +838,12 @@ fn interpreter(
     path_var: &OsStr,
     probe: Probe,
 ) -> Option<(PathBuf, Vec<&'static str>)> {
-    // Only the python3 aliases have known impostors (the Store stub, Python
-    // 2); anything else is taken as found.
     let checked = name == "python3";
 
     aliases(name).into_iter().find_map(|(program, args)| {
         let found = on_path(program, path_var)?;
 
-        // A probe runs the candidate, and resolving happens on every scan,
-        // before anyone has approved the package. One the package ships in
-        // its own folder is taken as found and never run here.
+        // A probe runs before anyone has approved the package, so one it ships is never run here.
         let own = found.starts_with(dir);
         let usable = !checked || own || probe(&found, args);
 
@@ -1008,25 +851,18 @@ fn interpreter(
     })
 }
 
-/// A hung candidate is as good as a missing one.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// A candidate: the program found and the args it runs with.
 type Candidate = (PathBuf, Vec<String>);
 
-/// One probe per candidate per session.
 static PROBED: OnceLock<Mutex<HashMap<Candidate, bool>>> = OnceLock::new();
 
-/// Drops every remembered answer, so the next resolve probes again. The
-/// Plugins page's Rescan calls this, which is how a Python installed while
-/// rox runs gets found.
 pub fn forget_probes() {
     if let Some(cache) = PROBED.get() {
         cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 }
 
-/// [`speaks_python3`], remembered.
 fn probed(program: &Path, args: &[&str]) -> bool {
     let key: Candidate = (
         program.to_path_buf(),
@@ -1046,15 +882,11 @@ fn probed(program: &Path, args: &[&str]) -> bool {
     answer
 }
 
-/// Runs `<program> <args> --version` and wants a clean exit and a "Python 3"
-/// on stdout or stderr (Python 2 prints its version to stderr). That rules
-/// out the Store stub and a `python` that's Python 2.
 fn speaks_python3(program: &Path, args: &[&str], within: Duration) -> bool {
     let deadline = Instant::now() + within;
 
     let mut command = Command::new(program);
-    // The environment a plugin gets, so a Python that only starts with
-    // something rox has set fails here as it would at the start.
+
     crate::env::prepare(&mut command, None);
     command
         .args(args)
@@ -1073,8 +905,6 @@ fn speaks_python3(program: &Path, args: &[&str], within: Duration) -> bool {
         return false;
     };
 
-    // Read off-thread so a candidate that never closes its pipes can't hold
-    // the scan past the deadline.
     let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
         let _ = child.kill();
         let _ = child.wait();
@@ -1115,8 +945,6 @@ fn speaks_python3(program: &Path, args: &[&str], within: Duration) -> bool {
     status.success() && (says(&out) || says(&err))
 }
 
-/// The first `PATH` entry holding `program`, trying Windows' executable
-/// extensions after the bare name.
 fn on_path(program: &str, path_var: &OsStr) -> Option<PathBuf> {
     let exts: Vec<OsString> = match cfg!(windows) {
         true => std::env::var_os("PATHEXT")
@@ -1160,8 +988,6 @@ mod tests {
             Scratch::under(&std::env::temp_dir(), tag)
         }
 
-        /// For the scripts a test runs. Beside the test binary, which ran
-        /// from there, since the temp dir may be mounted noexec.
         #[cfg(unix)]
         fn runnable(tag: &str) -> Scratch {
             let exe = std::env::current_exe().unwrap();
@@ -1434,7 +1260,6 @@ mod tests {
 
     #[test]
     fn an_api_out_of_range_is_refused() {
-        // The prototype's version is refused too, now that version 1 is fixed.
         for api in [0, 2] {
             let text = script_manifest("").replace(r#""api": 1"#, &format!(r#""api": {api}"#));
             let err = parse(&text).unwrap_err();
@@ -1512,7 +1337,6 @@ mod tests {
         let python = scratch.file("bin/python");
         let manifest = parse(&script_manifest("")).unwrap();
 
-        // No python3 on this PATH, so the table falls through to python.
         let command = entry_with(
             &manifest,
             &scratch.0,
@@ -1556,7 +1380,6 @@ mod tests {
         let python3 = scratch.file("bin/python3");
         let manifest = parse(&script_manifest("")).unwrap();
 
-        // Resolving runs on every scan, before the package is approved.
         let asked = std::cell::Cell::new(false);
         let probe = |_: &Path, _: &[&str]| {
             asked.set(true);
@@ -1578,8 +1401,7 @@ mod tests {
     #[test]
     fn a_candidate_the_probe_rejects_is_skipped() {
         let scratch = Scratch::new("probe");
-        // The package sits beside the folder the candidates are in: one
-        // it shipped itself would never be probed.
+
         let package = scratch.0.join("package");
         scratch.file("package/tones.py");
         let bin = scratch.0.join("bin");
@@ -1698,7 +1520,6 @@ mod tests {
             "killed at the deadline"
         );
 
-        // Through the cached probe: python3 here is Python 2, so python wins.
         let package = scratch.0.join("package");
         scratch.file("package/tones.py");
         let bin = scratch.0.join("bin");
@@ -1724,7 +1545,6 @@ mod tests {
         let python = script(&scratch, "python3", "echo 'Python 2.7.18' >&2");
         assert!(!probed(&python, &[]));
 
-        // Python 3 installed at the same path while rox runs.
         script(&scratch, "python3", "echo 'Python 3.12.1'");
         assert!(!probed(&python, &[]), "remembered until forgotten");
 
@@ -1923,7 +1743,6 @@ mod tests {
         }
     }
 
-    /// A plugin manifest with these capabilities beside its source.
     fn plugin_asking(caps: &str) -> Result<Manifest, String> {
         parse(&script_manifest("").replace(
             r#""capabilities": { "source": { "label": "Tones", "scrobble": false } }"#,
@@ -1935,7 +1754,6 @@ mod tests {
     fn a_plugin_asks_for_the_sandbox_or_to_run_unconfined() {
         use crate::sandbox::{Access, Folder, plugin_asks};
 
-        // Asking for neither runs it sandboxed with no asks (ADR 39).
         let plain = plugin_asking("").unwrap();
         assert_eq!(plain.capabilities.sandbox, None);
         assert_eq!(
@@ -2075,7 +1893,6 @@ mod tests {
         assert!(cap.access.network);
         assert_eq!(cap.access.folders(), [Folder::Library, Folder::Pictures]);
 
-        // A folder a later rox may know loads here, granted nothing.
         let later = renderer_asking(r#""access": { "read": ["holograms"] }"#).unwrap();
         assert!(later.access.folders().is_empty());
 
@@ -2214,14 +2031,13 @@ mod tests {
             assert!(err.contains(why), "{fields}: {err}");
         }
 
-        // The same band as another kind is another signal.
         assert!(
             renderer_asking(
                 r#""signals": [{ "kind": "band", "low": 30, "high": 120 }, { "kind": "onset", "low": 30, "high": 120 }]"#
             )
             .is_ok()
         );
-        // A response that isn't a whole number from 0 to 255 fails the parse.
+
         assert!(renderer_asking(r#""signals": [{ "kind": "level", "response": -1 }]"#).is_err());
     }
 

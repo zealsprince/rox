@@ -1,11 +1,5 @@
-//! M3U8 read and write for playlist interop (ADR 16). Export writes extended
-//! M3U; import takes that or any bare path list. The store stays the source
-//! of truth, files are snapshots.
-
 use crate::playlists::ExportTrack;
 
-/// Extended M3U8: `#EXTINF:<secs>,<artist> - <title>` then the path, `-1` for
-/// an unknown duration.
 pub fn to_m3u8(rows: &[ExportTrack]) -> String {
     let mut out = String::from("#EXTM3U\n");
     for row in rows {
@@ -26,9 +20,7 @@ pub fn to_m3u8(rows: &[ExportTrack]) -> String {
     out
 }
 
-/// The path entries in order, directives and blanks dropped.
 pub fn parse(text: &str) -> Vec<String> {
-    // A leading BOM would hide `#EXTM3U` from the comment filter.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     text.lines()
         .map(str::trim)

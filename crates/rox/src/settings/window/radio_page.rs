@@ -1,8 +1,3 @@
-//! The Radio settings page: the stations the library holds, added by URL or
-//! imported from a `.pls` or `.m3u`, and capture. Not a Library source, since a
-//! station has no catalog behind it. Capture sits here because it only ever
-//! saves from radio: a plugin stream never reaches it (ADR 30).
-
 use super::*;
 
 impl SettingsWindow {
@@ -90,7 +85,6 @@ impl SettingsWindow {
         )
     }
 
-    /// Unnamed stations show the URL on both lines.
     fn station_row(&self, station: &Station, cx: &mut Context<Self>) -> Stateful<Div> {
         let url: SharedString = station.url.clone().into();
         let name = station.name.trim();
@@ -112,8 +106,6 @@ impl SettingsWindow {
         }));
 
         div()
-            // Named after the stream so its remove button is its own. See
-            // `rox_panel_kit::ui::control_focus`.
             .id(ElementId::Name(url.clone()))
             .flex()
             .flex_row()
@@ -141,7 +133,6 @@ impl SettingsWindow {
     }
 
     fn station_add_row(&self, cx: &mut Context<Self>) -> Div {
-        // Stretched, not centred, so Add stands as tall as the inputs.
         div()
             .flex()
             .flex_row()
@@ -179,17 +170,12 @@ impl SettingsWindow {
         true
     }
 
-    /// Two passes: the URL string first, which catches most mistakes instantly,
-    /// then the stream itself, since a station's web page looks like a mount
-    /// until something asks.
     pub(super) fn add_station(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let url = self.station_url.read(cx).value().trim().to_string();
         if url.is_empty() || self.station_probing {
             return;
         }
 
-        // The import reader's rule, so typing and importing agree. Each refusal
-        // says what to do instead.
         if let Some(refusal) = stations::refusal(&url) {
             self.station_notice = Some(match refusal {
                 Refusal::Scheme => rox_i18n::t!("stations-not-a-stream"),
@@ -223,9 +209,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Only a URL that positively serves a document stops the add. A station
-    /// that didn't answer still lands, since a sleeping Icecast mount answers
-    /// 404; the line says the check came back empty.
     fn finish_add_station(
         &mut self,
         url: String,
@@ -289,7 +272,6 @@ impl SettingsWindow {
 
             let found = stations::import(&text);
             this.update(cx, |this, cx| {
-                // A playlist of local files imports as nothing, so say so.
                 if found.is_empty() {
                     this.station_notice = Some(rox_i18n::t!("stations-import-empty"));
                     cx.notify();
@@ -322,8 +304,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// The warning matters: a station flips its title a few seconds off the
-    /// audio switch, so saved songs carry a little of their neighbours.
     fn capture_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
         Section::new(
             q,
@@ -350,8 +330,6 @@ impl SettingsWindow {
                             .into_any_element()
                     })
                 })
-                // Capture can't save a song longer than the buffer. Warn, not
-                // Bad: nothing failed.
                 .when(
                     enabled && buffer < settings::DEFAULT_LIVE_BUFFER_SECS,
                     |rows| {
@@ -374,9 +352,6 @@ impl SettingsWindow {
                 .when(enabled, |rows| {
                     let folder = self.capture_folder.clone();
 
-                    // The switch reads the source list, so there's no setting
-                    // to drift from it. A source above the capture folder
-                    // already holds it, and the switch can't take that away.
                     let library = self.library.read(cx);
                     let roots = library.roots();
                     let busy = library.busy().is_some();
@@ -388,8 +363,6 @@ impl SettingsWindow {
                     let held = holder.is_some();
                     let library_keywords = ["capture", "library", "source", "folder", "add"];
 
-                    // The renamer's vocabulary; the tip adds the three names a
-                    // broadcast reads its own way.
                     let notes = vec![
                         rox_i18n::t!("settings-playback-capture-pattern-station"),
                         rox_i18n::t!("settings-playback-capture-pattern-source"),
@@ -522,16 +495,12 @@ impl SettingsWindow {
         )
     }
 
-    /// The transport's tee reads the file, so write it and tell the service to
-    /// look again.
     fn set_capture_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
         Settings::update(move |s| s.capture.enabled = on);
         rox_services::capture::apply();
         cx.notify();
     }
 
-    /// Adds or removes the capture folder as a library folder. Removing drops
-    /// its tracks from the library, never the files.
     fn set_capture_in_library(&mut self, on: bool, cx: &mut Context<Self>) {
         let folder = self.capture_folder.clone();
         self.library.update(cx, |library, cx| {
@@ -540,8 +509,6 @@ impl SettingsWindow {
                 return;
             }
 
-            // Before any capture lands, or the scan reads the folder as
-            // unreachable.
             if let Err(e) = std::fs::create_dir_all(&folder) {
                 log::warn!("capture: creating the folder failed: {e}");
             }
@@ -581,8 +548,6 @@ impl SettingsWindow {
     }
 }
 
-/// Its own connection per read: a held one would sit through every scan. A
-/// missing database reads as no stations.
 pub(super) fn read_stations(library: &Entity<Library>, cx: &App) -> Vec<Station> {
     let db = library.read(cx).db_path();
     if !db.exists() {

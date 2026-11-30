@@ -1,21 +1,3 @@
-//! The arrangement editor the composable strips share: the shown items as
-//! chips in display order over a tray of the hidden ones. Drags and the
-//! chips' plus and x move items between them. The config is one ordered
-//! list per row, and an item off the list is hidden. Most items show at
-//! most once per row; one the catalog marks repeatable keeps its tray chip
-//! while shown.
-//!
-//! A catalog is either a static slice of [`ArrangeSpec`] or, for a panel
-//! whose items are user-made (the custom controls strip), a `Vec` of
-//! [`ArrangeEntry`] with labels already resolved. Both convert into
-//! [`Arrangement`], which everything below works over.
-//!
-//! An item may declare variants, each its own value of the item enum. A
-//! placed chip picks between them from a menu, and every rule here treats
-//! the variants of one item as that item. A saved list writes an item on
-//! its default as the bare name and any other variant as
-//! `{ "item": ..., "variant": ... }`, through [`SavedItem`].
-
 use std::rc::Rc;
 
 use gpui::{
@@ -31,41 +13,28 @@ use serde_json::Value;
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 
-/// One item of a strip's catalog. Catalogs are declared in stock order,
-/// which is where a re-shown item slots back in.
 pub struct ArrangeSpec<V: 'static> {
-    /// The message key for the chip label, and the chip's element id: a key is
-    /// stable across locales, so a drag survives a language change.
     pub key: &'static str,
     pub icon: Option<&'static str>,
-    /// The item on its default variant, which the tray places.
     pub value: V,
-    /// Whether one row may hold more than one (spacers, dividers). A repeatable
-    /// item keeps its tray chip while shown.
     pub repeats: bool,
-    /// Every way the item can draw, the default among them. Empty for an item
-    /// with one look, which gets no picker.
     pub variants: &'static [ArrangeVariant<V>],
 }
 
-/// One choice in a placed chip's variant menu.
 pub struct ArrangeVariant<V: 'static> {
-    /// The message key for the name the chip and its menu show.
     pub key: &'static str,
     pub value: V,
 }
 
-/// An item built at runtime, with its text resolved instead of a message key.
 #[derive(Clone)]
 pub struct ArrangeEntry<V> {
-    /// Stable across locales and registry rebuilds, or a drag loses its state
-    /// mid-gesture. Derive it from the item's identity, never its label.
+    /// Stable across locales and registry rebuilds, or a drag loses its state mid-gesture. Derive
+    /// it from the item's identity, never its label.
     pub id: SharedString,
     pub label: SharedString,
     pub icon: Option<&'static str>,
     pub value: V,
     pub repeats: bool,
-    /// Named like [`ArrangeSpec::variants`], with the labels resolved.
     pub variants: Vec<(SharedString, V)>,
 }
 
@@ -81,15 +50,12 @@ impl<V: PartialEq + Copy> ArrangeEntry<V> {
     }
 }
 
-/// The catalog in either form. The built side is refcounted because the
-/// drag and drop handlers outlive the render that made them.
 pub enum Arrangement<V: 'static> {
     Stock(&'static [ArrangeSpec<V>]),
     Built(Rc<[ArrangeEntry<V>]>),
 }
 
 impl<V: 'static> Clone for Arrangement<V> {
-    /// By hand so the item type doesn't have to be `Clone`.
     fn clone(&self) -> Self {
         match self {
             Arrangement::Stock(specs) => Arrangement::Stock(specs),
@@ -112,7 +78,6 @@ impl<V: 'static> From<Vec<ArrangeEntry<V>>> for Arrangement<V> {
 }
 
 impl<V: PartialEq + Copy + 'static> Arrangement<V> {
-    /// The catalog item `value` belongs to, on whichever variant.
     fn place(&self, value: V) -> Option<usize> {
         match self {
             Arrangement::Stock(specs) => specs.iter().position(|spec| spec.owns(value)),
@@ -121,8 +86,6 @@ impl<V: PartialEq + Copy + 'static> Arrangement<V> {
         }
     }
 
-    /// Two variants of one item are the same item. A value off the catalog is
-    /// only ever itself.
     fn same(&self, a: V, b: V) -> bool {
         a == b
             || self
@@ -173,17 +136,11 @@ impl<V: PartialEq + Copy + 'static> Arrangement<V> {
     }
 }
 
-/// A panel's item enum, tied to its stock catalog so a saved list can tell
-/// which variant a bare name means.
 pub trait ArrangeItem: Serialize + DeserializeOwned + PartialEq + Copy + 'static {
     fn catalog() -> &'static [ArrangeSpec<Self>];
 }
 
-/// One entry of a saved item list. The item enum keeps serde's derived
-/// shape, a unit variant as its name and a variant carrying a draw choice
-/// as `{ name: choice }`; this reshapes that so a list from before an item
-/// had variants still reads, and only a non-default variant writes the
-/// richer form.
+/// Reshapes serde's derived form so a list from before an item had variants still reads.
 pub struct SavedItem<V>(pub V);
 
 #[derive(Serialize, Deserialize)]
@@ -199,7 +156,6 @@ enum ItemWire {
     Rich(RichItem),
 }
 
-/// The name serde gives the item, whatever variant it's on.
 fn derived_name<V: Serialize>(value: V) -> Option<String> {
     match serde_json::to_value(value).ok()? {
         Value::String(name) => Some(name),
@@ -237,8 +193,7 @@ impl<V: ArrangeItem> Serialize for SavedItem<V> {
 impl<'de, V: ArrangeItem> Deserialize<'de> for SavedItem<V> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = match ItemWire::deserialize(deserializer)? {
-            // serde only reads a variant carrying a choice in its tagged form, so
-            // a bare name for one falls back to the catalog's default.
+            // serde only reads a variant carrying a choice in its tagged form.
             ItemWire::Bare(name) => match V::deserialize(Value::String(name.clone())) {
                 Ok(value) => value,
 
@@ -249,7 +204,6 @@ impl<'de, V: ArrangeItem> Deserialize<'de> for SavedItem<V> {
                     .ok_or_else(|| de::Error::custom(e))?,
             },
 
-            // An unknown variant name fails like an unknown item name does.
             ItemWire::Rich(RichItem { item, variant }) => {
                 let tagged = Value::Object([(item.clone(), variant)].into_iter().collect());
                 let value = V::deserialize(tagged).map_err(de::Error::custom)?;
@@ -266,7 +220,6 @@ impl<'de, V: ArrangeItem> Deserialize<'de> for SavedItem<V> {
     }
 }
 
-/// `serialize_with` for an item list, each entry written as a [`SavedItem`].
 pub fn serialize_items<V: ArrangeItem, S: Serializer>(
     items: &[V],
     serializer: S,
@@ -274,10 +227,6 @@ pub fn serialize_items<V: ArrangeItem, S: Serializer>(
     serializer.collect_seq(items.iter().map(|item| SavedItem(*item)))
 }
 
-/// Generic over the item enum, so a drop only reaches editors of the same
-/// panel kind; `editor` covers two windows of one kind. `from` is the
-/// (row, index) the drag left, None off the tray, since a repeated value
-/// alone isn't an identity.
 #[derive(Clone)]
 struct ArrangeDrag<V: Clone + 'static> {
     editor: &'static str,
@@ -302,19 +251,12 @@ impl Render for ChipPreview {
 
 type MenuBuild = Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
 
-/// The open variant menu: where it was asked for, the menu, and the dismiss
-/// subscription that clears it.
 #[derive(Default)]
 struct VariantMenu(Option<(Point<Pixels>, Entity<PopupMenu>, Subscription)>);
 
-/// A placed chip whose item has variants. A left or a right click opens the
-/// variant menu at the pointer. gpui-component's `context_menu` only answers
-/// the right button, so the chip holds its own menu the way `PopoutHost`
-/// does, with the same occluding layer that dismisses on an outside press.
+/// gpui-component's `context_menu` only answers the right button, so the chip holds its own.
 #[derive(IntoElement)]
 struct VariantChip {
-    /// The chip's own id, unique per place, so each chip keys its own menu
-    /// state instead of every chip sharing one.
     id: ElementId,
     chip: Stateful<Div>,
     menu: MenuBuild,
@@ -382,7 +324,6 @@ impl RenderOnce for VariantChip {
         let left = open.clone();
         self.chip
             .on_click(move |event, window, cx| left(event.position(), window, cx))
-            // Stopped so the press doesn't reach a right-click handler further up.
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 cx.stop_propagation();
                 open(event.position, window, cx);
@@ -436,7 +377,6 @@ fn chip_action(icon: &'static str) -> Div {
         )
 }
 
-/// Holds its height while empty so it stays a drop target.
 fn well() -> Div {
     div()
         .flex()
@@ -458,9 +398,6 @@ fn caption(text: gpui::SharedString) -> Div {
         .child(text)
 }
 
-/// Uniqueness is per row: a non-repeatable item already on the row leaves
-/// first, whatever its variant, pulling `at` along, so a drop replaces the
-/// row's copy.
 fn insert_row_unique<V: PartialEq + Copy>(
     registry: &Arrangement<V>,
     row: &mut Vec<V>,
@@ -483,7 +420,6 @@ fn insert_row_unique<V: PartialEq + Copy>(
     row.insert(at.min(row.len()), value);
 }
 
-/// `from` and `to` are places in the rows as they stand before the move.
 fn moved_at<V: PartialEq + Copy>(
     registry: &Arrangement<V>,
     rows: &[Vec<V>],
@@ -546,7 +482,6 @@ fn without<V: PartialEq + Copy>(registry: &Arrangement<V>, items: &[V], value: V
         .collect()
 }
 
-/// Slot `value` after every shown item that precedes it in the catalog.
 fn insert_stock<V: PartialEq + Copy>(registry: &Arrangement<V>, items: &[V], value: V) -> Vec<V> {
     let target = registry.rank(value);
     let at = items.iter().filter(|v| registry.rank(**v) < target).count();
@@ -555,8 +490,6 @@ fn insert_stock<V: PartialEq + Copy>(registry: &Arrangement<V>, items: &[V], val
     items
 }
 
-/// Show or hide `value`, slotting a re-shown item at its stock position.
-/// Hiding takes the item off on any variant.
 pub fn toggled<V: PartialEq + Copy + 'static>(
     registry: impl Into<Arrangement<V>>,
     items: &[V],
@@ -571,8 +504,6 @@ pub fn toggled<V: PartialEq + Copy + 'static>(
     }
 }
 
-/// The stash, if it still describes the row: minus `hidden`, it has to
-/// match the live list exactly, variants included.
 fn restored<V: PartialEq + Copy>(
     registry: &Arrangement<V>,
     stash: &[V],
@@ -587,10 +518,6 @@ fn restored<V: PartialEq + Copy>(
     (kept == items).then(|| stash.to_vec())
 }
 
-/// [`toggled`] that keeps a hand-arranged row: hiding stashes the row, so
-/// showing puts it back whole instead of at catalog rank. `values` moves as
-/// one group. There's one stash slot per toggle, and [`restored`] falls
-/// back to the stock insert when the row changed in between.
 pub fn toggled_stashed<V: PartialEq + Copy + 'static>(
     registry: impl Into<Arrangement<V>>,
     items: &[V],
@@ -622,8 +549,6 @@ pub fn toggled_stashed<V: PartialEq + Copy + 'static>(
     out
 }
 
-/// Drop repeats from a hand-edited dump, keeping first positions.
-/// Repeatable items pass through, and two variants of one item are a repeat.
 pub fn dedup<V: PartialEq + Copy + 'static>(
     registry: impl Into<Arrangement<V>>,
     items: Vec<V>,
@@ -639,7 +564,6 @@ pub fn dedup<V: PartialEq + Copy + 'static>(
     out
 }
 
-/// [`arrange_rows_editor`] capped at one well, handing `apply` the single row.
 pub fn arrange_editor<P: 'static, V: PartialEq + Copy + 'static>(
     id: &'static str,
     registry: impl Into<Arrangement<V>>,
@@ -657,10 +581,6 @@ pub fn arrange_editor<P: 'static, V: PartialEq + Copy + 'static>(
     )
 }
 
-/// One well per row over the hidden tray, plus an add-row button while
-/// `max_rows` allows. `id` keeps a drag from landing in another window's
-/// copy and scopes the subtree's element ids: chips key on catalog ids, so
-/// two editors on one page would otherwise share drag state.
 pub fn arrange_rows_editor<P: 'static, V: PartialEq + Copy + 'static>(
     id: &'static str,
     registry: impl Into<Arrangement<V>>,
@@ -669,7 +589,6 @@ pub fn arrange_rows_editor<P: 'static, V: PartialEq + Copy + 'static>(
     apply: impl Fn(&mut P, Vec<Vec<V>>, &mut Context<P>) + Clone + 'static,
     cx: &mut Context<P>,
 ) -> Stateful<Div> {
-    // At least one well, so an emptied config still has a drop target.
     let rows: Vec<Vec<V>> = if rows.is_empty() {
         vec![Vec::new()]
     } else {
@@ -679,7 +598,6 @@ pub fn arrange_rows_editor<P: 'static, V: PartialEq + Copy + 'static>(
     let registry = registry.into();
     let entries = registry.entries();
 
-    // A drop lands before the chip under it; the tail catches the row's end.
     let mut wells = div().flex().flex_col().gap(tokens::SPACE_XS);
     for (row_ix, row) in rows.iter().enumerate() {
         let mut bar = well();
@@ -700,7 +618,7 @@ pub fn arrange_rows_editor<P: 'static, V: PartialEq + Copy + 'static>(
                 .iter()
                 .find(|(_, variant)| *variant == value)
                 .map(|(label, _)| label.clone());
-            // Keyed by place too: two spacers sharing an id would share drag state.
+
             let chip_id = ElementId::from((entry.id.clone(), (row_ix << 16) | ix));
             let drop_registry = registry.clone();
             let drop_rows = rows.clone();
@@ -745,7 +663,6 @@ pub fn arrange_rows_editor<P: 'static, V: PartialEq + Copy + 'static>(
                 .child(chip_action(icons::CLOSE).on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
-                        // Kept off the chip, whose click would open the picker.
                         if picks {
                             cx.stop_propagation();
                         }
@@ -757,7 +674,6 @@ pub fn arrange_rows_editor<P: 'static, V: PartialEq + Copy + 'static>(
                 continue;
             }
 
-            // A pick swaps this place's value and keeps everything else.
             let weak = cx.entity().downgrade();
             let pick_rows = rows.clone();
             let pick_apply = apply.clone();
@@ -894,8 +810,6 @@ pub fn arrange_rows_editor<P: 'static, V: PartialEq + Copy + 'static>(
         );
     }
 
-    // The tray: chips some row still lacks, and the repeatable ones always. A
-    // plus shows the item at its stock position on the first row without it.
     let tray_rows = rows.clone();
     let tray_apply = apply.clone();
     let mut tray = well()
@@ -985,7 +899,6 @@ mod tests {
         insert_stock(&Arrangement::Stock(REGISTRY), items, value)
     }
 
-    /// Value 3 stands in for a spacer: the one repeatable entry.
     const REGISTRY: &[ArrangeSpec<u8>] = &[
         ArrangeSpec {
             key: "a",
@@ -1017,7 +930,6 @@ mod tests {
         },
     ];
 
-    /// Value 4 is one item drawn two ways: 4 its default, 5 the other look.
     const VARIED: &[ArrangeSpec<u8>] = &[
         ArrangeSpec {
             key: "a",
@@ -1056,7 +968,7 @@ mod tests {
         assert_eq!(moved(&[vec![0, 1, 2]], (0, 0), (0, 2)), [vec![1, 0, 2]]);
         assert_eq!(moved(&[vec![0, 1, 2]], (0, 2), (0, 0)), [vec![2, 0, 1]]);
         assert_eq!(moved(&[vec![0, 1, 2]], (0, 0), (0, 3)), [vec![1, 2, 0]]);
-        // Two copies keep their identities.
+
         assert_eq!(moved(&[vec![3, 0, 3]], (0, 2), (0, 0)), [vec![3, 3, 0]]);
         assert_eq!(insert(&[vec![0, 3]], 3, (0, 1)), [vec![0, 3, 3]]);
         assert_eq!(removed_at(&[vec![3, 0, 3]], (0, 2)), [vec![3, 0]]);
@@ -1175,9 +1087,8 @@ mod tests {
     fn variants_of_one_item_keep_a_row_unique() {
         let registry = Arrangement::Stock(VARIED);
 
-        // The tray's default lands over the row's badge, not beside it.
         assert_eq!(inserted(&registry, &[vec![0, 5]], 4, (0, 0)), [vec![4, 0]]);
-        // A move keeps the dragged item's variant.
+
         assert_eq!(
             moved_at(&registry, &[vec![5, 0], vec![4]], (0, 0), (1, 1)),
             [vec![0], vec![5]]
@@ -1196,7 +1107,6 @@ mod tests {
         assert_eq!(hidden, vec![1, 0]);
         assert_eq!(toggled_stashed(VARIED, &hidden, &mut stash, &[4]), row);
 
-        // A cold stash shows the default at stock rank.
         assert_eq!(
             toggled_stashed(VARIED, &[0, 1], &mut None, &[4]),
             vec![0, 4, 1]

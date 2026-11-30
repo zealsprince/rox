@@ -1,12 +1,5 @@
-//! `.roxo`, the object archive: `object.json` holding one canvas item and
-//! what it uses, plus one flat `assets/<file>` per entry in its asset table,
-//! and the pictures its card's `previews` names under `previews/`, read
-//! only into memory. Nothing else in an archive is read, and nothing is ever unpacked: an
-//! object's files are read one at a time, straight into the asset store,
-//! when it's placed. The zip rules themselves live in rox-package.
-//!
-//! The item is kept as JSON, since rox-core doesn't know canvases. The walks
-//! over it below match the dump walks in `settings.rs` key for key.
+//! Nothing is ever unpacked. The walks over the item match the dump walks in `settings.rs` key for
+//! key.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -24,53 +17,41 @@ pub const EXT: &str = "roxo";
 pub const MANIFEST: &str = "object.json";
 pub const OBJECT_VERSION: u32 = 1;
 
-/// No hard cap on the total: a heavy object warns in the confirm and still
-/// installs. The ratio is what refuses a bomb.
+/// No hard cap on the total: the ratio is what refuses a bomb.
 pub const LIMITS: Limits = Limits {
     max_entries: 2_000,
     max_total: u64::MAX,
     max_ratio: 100,
 };
 
-/// Past this many unpacked bytes the place confirm shows the size.
 pub const WARN_BYTES: u64 = 64 * 1024 * 1024;
 
-/// One item tree, grids' dock dumps included, runs to kilobytes. The cap
-/// stops a hostile manifest before it's parsed.
+/// The cap stops a hostile manifest before it's parsed.
 pub const MANIFEST_MAX: u64 = 4 * 1024 * 1024;
 
 const ASSETS: &str = "assets/";
 
-/// One item lifted out of a canvas, with everything it needs to work in
-/// another. Reads leniently field by field, so one broken entry costs only
-/// itself.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ObjectBundle {
     pub version: u32,
     pub name: String,
-    /// The same card a workspace carries.
     #[serde(
         skip_serializing_if = "WorkspaceMeta::is_empty",
         deserialize_with = "lenient::or_default"
     )]
     pub meta: WorkspaceMeta,
-    /// A `rox_canvas::CanvasItem`. Ids inside are local to the object.
     pub item: serde_json::Value,
-    /// Routes whose targets name the item or one of its children.
     #[serde(
         skip_serializing_if = "Vec::is_empty",
         deserialize_with = "lenient::vec"
     )]
     pub routes: Vec<Route>,
-    /// The pool signals those routes read, and the ones the item's own
-    /// routes read.
     #[serde(
         skip_serializing_if = "Vec::is_empty",
         deserialize_with = "lenient::vec"
     )]
     pub signals: Vec<Signal>,
-    /// The pool shaders the item's shader content names.
     #[serde(
         skip_serializing_if = "Vec::is_empty",
         deserialize_with = "lenient::vec"
@@ -81,7 +62,6 @@ pub struct ObjectBundle {
         deserialize_with = "lenient::vec"
     )]
     pub assets: Vec<Asset>,
-    /// Plugin ids, from the panels inside any grid it holds.
     #[serde(
         skip_serializing_if = "Vec::is_empty",
         deserialize_with = "lenient::vec"
@@ -106,22 +86,16 @@ impl Default for ObjectBundle {
 }
 
 impl ObjectBundle {
-    /// What its files unpack to, summed over the table.
     pub fn unpacked(&self) -> u64 {
         self.assets.iter().map(|asset| asset.bytes).sum()
     }
 }
 
-/// Installed objects, one `.roxo` each. Not created here.
 pub fn objects_dir() -> PathBuf {
     data_dir().join("objects")
 }
 
-/// The bundle alone, without extracting, with everything it shows made
-/// plain (see [`shown`]). Refuses a newer version, and an archive whose
-/// table names a file it doesn't hold at the stated size.
 pub fn read_bundle(archive: &Path) -> Result<ObjectBundle, String> {
-    // Every name, count and stated size passes rox-package's rules first.
     let listed = rox_package::list(archive, &LIMITS)?;
 
     let text = rox_package::read(archive, MANIFEST, MANIFEST_MAX)?;
@@ -137,7 +111,7 @@ pub fn read_bundle(archive: &Path) -> Result<ObjectBundle, String> {
     if !bundle.item.is_object() {
         return Err(format!("{MANIFEST} holds no item"));
     }
-    // An object never carried version 1's inline images.
+
     if bundle
         .shaders
         .iter()
@@ -166,9 +140,6 @@ pub fn read_bundle(archive: &Path) -> Result<ObjectBundle, String> {
     Ok(bundle)
 }
 
-/// One asset's bytes, stopped at the table's size and checked against its
-/// hash. Only a flat name of a kind rox knows is ever looked up, and only
-/// under `assets/`.
 pub fn read_asset(archive: &Path, asset: &Asset) -> Result<Vec<u8>, String> {
     check_table(std::slice::from_ref(asset))?;
 
@@ -180,8 +151,6 @@ pub fn read_asset(archive: &Path, asset: &Asset) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// One of the card's pictures, read under the archive's limits and the
-/// preview rules. Undecoded.
 pub fn read_preview(
     archive: &Path,
     picture: &rox_package::preview::Preview,
@@ -189,8 +158,6 @@ pub fn read_preview(
     rox_package::preview::read_archive(archive, &LIMITS, picture)
 }
 
-/// Pack `bundle` with each table entry's file from `files`. An export lifts
-/// the item from a canvas and takes no pictures, so the card names none.
 pub fn write(
     archive: &Path,
     bundle: &ObjectBundle,
@@ -229,21 +196,16 @@ pub fn write(
     result
 }
 
-/// The plugin ids an item's panels came from.
 pub fn requires(item: &serde_json::Value) -> Vec<String> {
     let mut ids = BTreeSet::new();
     collect_owners(item, &mut ids);
     ids.into_iter().collect()
 }
 
-/// Takes the shader file bookmarks out of an item, the way an export does
-/// for a workspace's layouts.
 pub fn scrub(item: &mut serde_json::Value) {
     scrub_dump_paths(item);
 }
 
-/// Every pool shader an item picks by name: a surface shader's `name`, and
-/// the Shader panel's config `name` inside a grid.
 pub fn shader_names(item: &serde_json::Value) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     visit_shader_names(item, &mut |name| {
@@ -252,7 +214,6 @@ pub fn shader_names(item: &serde_json::Value) -> BTreeSet<String> {
     names
 }
 
-/// Points each pick in `renamed` at its new pool name.
 pub fn rename_shaders(item: &mut serde_json::Value, renamed: &HashMap<String, String>) {
     visit_shader_names_mut(item, &mut |name| {
         if let Some(to) = renamed.get(name.as_str()) {
@@ -261,8 +222,6 @@ pub fn rename_shaders(item: &mut serde_json::Value, renamed: &HashMap<String, St
     });
 }
 
-/// Every signal a route inside the item reads: a surface shader's slot
-/// routes, and any panel's in a grid. The canvas's own routes aren't in here.
 pub fn route_signals(item: &serde_json::Value) -> BTreeSet<u64> {
     let mut ids = BTreeSet::new();
     visit_routes(item, &mut |route| {
@@ -273,7 +232,6 @@ pub fn route_signals(item: &serde_json::Value) -> BTreeSet<u64> {
     ids
 }
 
-/// Re-aims each route inside the item at the pool's id for its signal.
 pub fn remap_route_signals(item: &mut serde_json::Value, ids: &HashMap<u64, u64>) {
     visit_routes_mut(item, &mut |route| {
         let Some(id) = route.get("signal").and_then(|id| id.as_u64()) else {
@@ -335,7 +293,6 @@ fn visit_shader_names_mut(value: &mut serde_json::Value, f: &mut dyn FnMut(&mut 
     }
 }
 
-/// Every `Route`'s JSON: an entry of a `routes` list that names a signal.
 fn visit_routes(
     value: &serde_json::Value,
     f: &mut dyn FnMut(&serde_json::Map<String, serde_json::Value>),
@@ -377,8 +334,7 @@ fn visit_routes_mut(
     }
 }
 
-/// The table is the only thing that says which entries get read, so it has
-/// to be sane first: flat names of a kind rox knows, no repeats.
+/// The table decides which entries get read, so it has to be sane first.
 fn check_table(table: &[Asset]) -> Result<(), String> {
     let mut ids = HashSet::new();
     let mut files = HashSet::new();
@@ -434,7 +390,6 @@ mod tests {
         rox_package::pack(path, &files).unwrap();
     }
 
-    /// A bundle naming `frame.png`, with the file written under `dir`.
     fn carrying(dir: &Path, bytes: &[u8]) -> (ObjectBundle, Vec<(Asset, PathBuf)>) {
         std::fs::create_dir_all(dir).unwrap();
         let path = dir.join("frame.png");
@@ -464,7 +419,7 @@ mod tests {
     fn a_hostile_object_reads_plain() {
         let root = scratch("hostile");
         let archive = root.join("hostile.roxo");
-        // Letters that don't compress past the archive's ratio.
+
         let long: String = (0..10_000u32)
             .map(|i| char::from(b'a' + (i.wrapping_mul(2_654_435_761) >> 27) as u8 % 26))
             .collect();
@@ -487,7 +442,6 @@ mod tests {
             &back.requires[0],
             &item_name,
         ] {
-            // A description keeps its line breaks.
             let misleading = |c: char| c != '\n' && rox_package::text::misleads(c);
             assert!(!text.chars().any(misleading), "{text:?}");
             assert!(text.chars().count() <= rox_package::text::DESCRIPTION_MAX);
@@ -557,8 +511,6 @@ mod tests {
             b"frame bytes"
         );
 
-        // A table naming a path, or a kind rox doesn't read, is never looked
-        // up: the table is what decides which entries get read.
         for file in ["../frame.png", "assets/frame.png", "run.sh", "/frame.png"] {
             let mut sneaky = back.assets[0].clone();
             sneaky.file = file.to_string();
@@ -574,8 +526,6 @@ mod tests {
             assert!(read_bundle(&root.join("forged.roxo")).is_err(), "{file}");
         }
 
-        // An asset kept beside the manifest instead of under `assets/` is
-        // refused as missing.
         let archive = root.join("loose.roxo");
         raw_zip(
             &archive,
@@ -584,7 +534,6 @@ mod tests {
         let err = read_bundle(&archive).err().unwrap();
         assert!(err.contains("missing"), "{err}");
 
-        // Same length, other bytes, so only the hash catches it.
         let archive = root.join("swapped.roxo");
         raw_zip(
             &archive,
@@ -593,7 +542,6 @@ mod tests {
         let back = read_bundle(&archive).unwrap();
         assert!(read_asset(&archive, &back.assets[0]).is_err());
 
-        // A manifest past the cap is refused before it's parsed.
         let archive = root.join("huge.roxo");
         let huge = vec![b' '; MANIFEST_MAX as usize + 1];
         raw_zip(&archive, &[(MANIFEST, &huge)]);

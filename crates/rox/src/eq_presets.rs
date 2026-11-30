@@ -1,8 +1,3 @@
-//! Saved equalizer curves: one Equalizer APO text file per preset under
-//! [`settings::eq_presets_dir`], so a saved curve is already an exported one
-//! and a file dropped in the folder joins the picker. Applying one is
-//! [`rox_services::player::apply_eq_bands`]; this module is the folder.
-
 use std::path::Path;
 
 use gpui::{App, Context, Global, Subscription};
@@ -16,7 +11,6 @@ fn file_name(name: &str) -> String {
     format!("{}.txt", settings::safe_file_stem(name, "preset"))
 }
 
-/// Alphabetical. A directory read only: the picker lists these on every open.
 pub fn list() -> Vec<String> {
     list_in(&settings::eq_presets_dir())
 }
@@ -38,10 +32,6 @@ fn list_in(dir: &Path) -> Vec<String> {
     names
 }
 
-/// Write a curve under `name`, replacing whatever it held. `preamp_db` rides
-/// along for other players; rox has no preamp of its own.
-///
-/// Returns the name folded to a filename stem, which is what the picker lists.
 pub fn save(
     name: &str,
     bands: &[BandSetting],
@@ -77,8 +67,6 @@ fn save_in(
     }
 }
 
-/// Whether saving under `name` would write over a preset, folded the way a
-/// save folds it.
 pub fn exists(name: &str) -> bool {
     exists_in(&settings::eq_presets_dir(), name)
 }
@@ -95,9 +83,6 @@ fn load_in(dir: &Path, name: &str) -> Option<Vec<BandSetting>> {
     read_curve(&std::fs::read_to_string(dir.join(file_name(name))).ok()?)
 }
 
-/// The file's own bands when it has a full set, otherwise the profile parser's
-/// gains projected onto the ISO octaves at one octave wide, so a GraphicEQ
-/// line or a CSV dropped in the folder still applies.
 pub fn read_curve(text: &str) -> Option<Vec<BandSetting>> {
     if let Some(bands) = autoeq::parse_bands(text)
         && bands.len() == BANDS
@@ -133,8 +118,6 @@ fn remove_in(dir: &Path, name: &str) {
     }
 }
 
-/// Taken mutably whenever a preset is written or dropped, so listing windows
-/// re-read the folder on change instead of polling.
 #[derive(Default)]
 struct PresetsChanged;
 
@@ -183,7 +166,6 @@ mod tests {
             .collect()
     }
 
-    /// The folder round trip; the file format has its own test in rox-net.
     #[test]
     fn a_saved_curve_comes_back_by_name() {
         let dir = scratch("round-trip");

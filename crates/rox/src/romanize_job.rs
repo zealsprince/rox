@@ -1,19 +1,3 @@
-//! The romanization pass: read every non-Latin title, album and artist the
-//! library has no sort name for, and store what it says in Latin letters.
-//! [`crate::sortnames_job`] fills artists from MusicBrainz; nothing has sort
-//! names for titles or albums, so this reads the characters through
-//! [`rox_romanize`]. Nothing here writes a file or talks to a service.
-//!
-//! Deduplicated by value, applied by row: titles have no symbol in the
-//! projection, so their answers are written per track id.
-//!
-//! A Han-only value that appears anywhere alongside kana is read as Japanese,
-//! everything else as Mandarin. That's the one thing [`rox_romanize`] can't
-//! work out itself, and why it takes a [`Reading`].
-//!
-//! Kanji needs the IPADIC download ([`rox_romanize::dictionary`]). Without it
-//! those values are skipped and counted, and the rest still runs.
-
 pub mod dictionary;
 
 use std::collections::{HashMap, HashSet};
@@ -28,20 +12,14 @@ use rox_library::{album_meta, artist_meta, store, track_meta};
 use rox_romanize::{Japanese, Reading};
 use rox_services::catalog::Library;
 
-/// Values per transaction: one per row would fsync a thousand times, one over
-/// the whole backlog would hold the write lock for the pass and lose everything
-/// to a stop.
 const BATCH: usize = 1_000;
 
 const SAMPLE: usize = 100;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
-    /// Every track carrying this exact title and no sort title of its own;
-    /// titles aren't interned.
     Title(Vec<i64>),
     Album,
-    /// One [`artist_meta`] row serves both artist tables.
     Artist,
 }
 
@@ -67,14 +45,10 @@ impl Backlog {
     }
 }
 
-/// The fold test [`crate::sortnames_job::is_latin`] uses: Latin script folds to
-/// ASCII.
 fn worth_reading(value: &str) -> bool {
     !value.is_empty() && !rox_library::fold::fold(value).is_ascii()
 }
 
-/// Rows an older spelling of this pass wrote, read again: the projection shows
-/// them as filled.
 #[derive(Default, Clone, Debug)]
 pub struct Stale {
     pub titles: HashSet<i64>,
@@ -98,16 +72,12 @@ pub fn stale(db_path: &Path) -> Stale {
     })
 }
 
-/// Also works out which values appear beside kana, which is how a bare-kanji
-/// value gets its language. A value in `stale` counts as unfilled.
 pub fn backlog(projection: &Projection, stale: &Stale) -> Backlog {
-    // One set per interner: the tables number symbols independently, so pooling
-    // them marks the wrong names Japanese.
+    // One set per interner: the tables number symbols independently.
     let mut japanese_artists: HashSet<u32> = HashSet::new();
     let mut japanese_album_artists: HashSet<u32> = HashSet::new();
     let mut japanese_albums: HashSet<u32> = HashSet::new();
-    // By value, settled after the walk: the row that proves a title Japanese
-    // may be one this pass skips, or come later.
+
     let mut japanese_titles: HashSet<&str> = HashSet::new();
     let mut seen_titles: HashMap<&str, usize> = HashMap::new();
     let mut titles: Vec<Item> = Vec::new();
@@ -122,7 +92,7 @@ pub fn backlog(projection: &Projection, stale: &Stale) -> Backlog {
         let artist = projection.artist[row];
         let album_artist = projection.album_artist[row];
         let album = projection.album[row];
-        // Kana anywhere on the row settles the language for everything on it.
+
         let reads_japanese = rox_romanize::has_kana(title)
             || rox_romanize::has_kana(&projection.artists.strings[artist as usize])
             || rox_romanize::has_kana(&projection.album_artists.strings[album_artist as usize])
@@ -136,7 +106,7 @@ pub fn backlog(projection: &Projection, stale: &Stale) -> Backlog {
         if !title.is_empty() && title_values.insert(title) {
             considered += 1;
         }
-        // A sort title from an older spelling doesn't count as settled.
+
         let settled = !projection.title_sort(row).is_empty()
             && !stale.titles.contains(&projection.db_id[row]);
         if settled || !worth_reading(title) {
@@ -165,8 +135,7 @@ pub fn backlog(projection: &Projection, stale: &Stale) -> Backlog {
     }
 
     let mut items = titles;
-    // Both artist tables feed one list: the answer is for the value, not the
-    // column.
+
     let mut seen = HashSet::new();
     for (table, japanese) in [
         (&projection.artists, &japanese_artists),
@@ -209,8 +178,7 @@ fn collect(
         if name.is_empty() {
             continue;
         }
-        // Marked before the sort-name check, so the prompt's count matches the
-        // list the pass works through.
+
         if !seen.insert(name.clone()) {
             continue;
         }
@@ -254,8 +222,6 @@ pub fn dictionary_installed() -> bool {
     rox_romanize::dictionary::IPADIC.installed()
 }
 
-/// A measured pace rather than a constant: kana is a table lookup per
-/// character, kanji a Viterbi lattice per title.
 pub fn measure_pace(sample: Vec<Item>) -> Result<f32, String> {
     if sample.is_empty() {
         return Err(rox_i18n::t!("job-nothing-to-romanize").to_string());
@@ -270,9 +236,6 @@ pub fn measure_pace(sample: Vec<Item>) -> Result<f32, String> {
     Ok(started.elapsed().as_secs_f32() / read as f32)
 }
 
-/// None when nothing needs it or the download is missing.
-/// [`rox_romanize::japanese`] keeps one mapping per process, shared with the
-/// metadata panel's Romanize button.
 fn load_dictionary(items: &[Item]) -> Option<&'static Japanese> {
     items
         .iter()
@@ -285,10 +248,7 @@ fn load_dictionary(items: &[Item]) -> Option<&'static Japanese> {
 pub struct Progress {
     done: AtomicUsize,
     total: AtomicUsize,
-    /// Nothing is stored for these, so they come back on the next run.
     failed: AtomicUsize,
-    /// Kanji with no dictionary, a subset of `failed` counted apart because
-    /// installing the download fixes it.
     skipped: AtomicUsize,
     current: Mutex<String>,
     cancel: AtomicBool,
@@ -350,8 +310,7 @@ pub fn stop(cx: &mut App) {
     }
 }
 
-/// A no-op while a pass is already running. Safe inside the library's own
-/// update: the work list is read in the spawned task.
+/// Safe inside the library's own update: the work list is read in the spawned task.
 pub fn start(library: Entity<Library>, cx: &mut App) {
     if progress(cx).is_some() {
         return;
@@ -371,7 +330,7 @@ pub fn start(library: Entity<Library>, cx: &mut App) {
         let Ok((db_path, work)) = cx.update(|cx| {
             let library = library.read(cx);
             let db_path = library.db_path();
-            // The same stale set the prompt counted with.
+
             let stale = stale(&db_path);
             let work = library
                 .projection()
@@ -397,8 +356,7 @@ pub fn start(library: Entity<Library>, cx: &mut App) {
                 Ok(0) => {}
                 Ok(written) => {
                     log::info!("romanize: {written} values filled");
-                    // A reload is what moves the letter rails and teaches
-                    // search the Latin spellings.
+
                     library.update(cx, |library, cx| library.reload_projection(cx));
                 }
                 Err(e) => {
@@ -411,14 +369,12 @@ pub fn start(library: Entity<Library>, cx: &mut App) {
     .detach();
 }
 
-/// A value that reads as nothing stores nothing, so the next run looks again.
 fn run(db_path: &Path, work: Vec<Item>, progress: &Progress) -> Result<usize, String> {
     let mut conn = store::open(db_path).map_err(|e| e.to_string())?;
     progress.total.store(work.len(), Ordering::Relaxed);
     progress.pace.begin();
     let ja = load_dictionary(&work);
-    // Stamped with this build's spelling version, so a later build can find and
-    // redo them.
+
     let marker = artist_meta::romanized_marker(rox_romanize::VERSION);
 
     let mut written = 0usize;
@@ -454,7 +410,7 @@ fn run(db_path: &Path, work: Vec<Item>, progress: &Progress) -> Result<usize, St
                 }
                 None => {
                     progress.failed.fetch_add(1, Ordering::Relaxed);
-                    // Counted apart: installing the dictionary fixes these.
+
                     if ja.is_none() && rox_romanize::needs_dictionary(&item.value, item.reading) {
                         progress.skipped.fetch_add(1, Ordering::Relaxed);
                     }
@@ -633,8 +589,6 @@ mod tests {
             .map(|item| item.reading)
     }
 
-    /// The kana row already has a sort title, so the pass skips it, but its
-    /// language still has to reach the duplicate title.
     #[test]
     fn a_settled_row_still_says_what_language_its_title_is_in() {
         let projection = projection(&[
@@ -645,8 +599,6 @@ mod tests {
         assert_eq!(reading_of(&backlog, "東京"), Some(Reading::Japanese));
     }
 
-    /// The artist on the third row shares an album artist's symbol number and
-    /// must not be read as Japanese.
     #[test]
     fn each_symbol_table_keeps_its_own_idea_of_japanese() {
         let projection = projection(&[

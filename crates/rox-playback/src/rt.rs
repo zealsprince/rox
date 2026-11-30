@@ -1,16 +1,3 @@
-//! Real-time scheduling for the threads that write to a device (ADR 19). A
-//! writer held off by an ordinary scheduling delay longer than its buffer is
-//! an xrun, so each one asks for real-time priority as it starts. A refusal
-//! is logged and lived with: audio still plays, at normal priority.
-//!
-//! Linux asks RTKit over the system bus through zbus, pure Rust like the
-//! MPRIS side, so no libdbus enters the build. Windows joins the MMCSS "Pro
-//! Audio" class through `audio_thread_priority`. macOS needs nothing: the
-//! HAL owns the IO thread in both modes.
-
-/// Promote the calling thread. `period_frames` at `rate` is the slice the
-/// scheduler is told the thread works in. RTKit takes no slice, so only
-/// Windows reads them.
 #[cfg_attr(target_os = "linux", allow(unused_variables))]
 pub fn promote_current(period_frames: u32, rate: u32) {
     #[cfg(target_os = "linux")]
@@ -20,8 +7,7 @@ pub fn promote_current(period_frames: u32, rate: u32) {
     report(windows::promote_current(period_frames, rate));
 }
 
-/// Promote another thread of this process by its name. For the worker cpal
-/// spawns in shared mode and only promotes behind a libdbus-backed feature.
+/// For the worker cpal spawns in shared mode and only promotes behind a libdbus-backed feature.
 #[cfg(target_os = "linux")]
 pub fn promote_named(name: &str) {
     match linux::promote_named(name) {
@@ -45,7 +31,7 @@ mod linux {
 
     const RTKIT: &str = "org.freedesktop.RealtimeKit1";
     const RTKIT_PATH: &str = "/org/freedesktop/RealtimeKit1";
-    /// What PulseAudio and Firefox ask for. RTKit clamps to its own maximum.
+
     const PRIORITY: i32 = 10;
 
     pub fn promote_current() -> Result<(), String> {
@@ -93,11 +79,7 @@ mod linux {
             .get_property("RTTimeUSecMax")
             .map_err(|e| format!("rtkit limits: {e}"))?;
 
-        // RTKit refuses a process whose RLIMIT_RTTIME is unlimited: the limit is
-        // what stops a runaway real-time thread from taking the machine. Both
-        // bounds at its maximum, as PipeWire sets them. A writer that blocks every
-        // period never gets near it; one that spins past it is killed, which is
-        // the deal every real-time audio process on Linux takes.
+        // RTKit refuses a process whose RLIMIT_RTTIME is unlimited. Both bounds at its maximum, as PipeWire sets them.
         let max_rttime =
             libc::rlim_t::try_from(max_rttime).map_err(|_| "rtkit: bad RTTimeUSecMax")?;
         let limit = libc::rlimit {
@@ -121,8 +103,6 @@ mod linux {
 #[cfg(target_os = "windows")]
 mod windows {
     pub fn promote_current(period_frames: u32, rate: u32) -> Result<(), String> {
-        // The handle only matters for demotion, which a thread that lives as long
-        // as its stream never does.
         audio_thread_priority::promote_current_thread_to_real_time(period_frames, rate)
             .map(|_handle| ())
             .map_err(|e| e.to_string())

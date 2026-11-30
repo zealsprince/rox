@@ -1,20 +1,3 @@
-//! A renderer as the window's backdrop (ADR 37, amended 2026-11-27): a third
-//! host for a render target's session, beside the canvas item and the
-//! Renderer panel. It draws through the same [`Shown`] session, supervisor,
-//! frame paths and grants, over the cover wash and under the backdrop
-//! shader and every panel.
-//!
-//! Each window that shows it holds one session, at the window's device
-//! pixels times the render scale, followed through resizes the way a
-//! target follows its box, and always fitted by Cover. A window that isn't
-//! drawn takes no frames, so its renderer pauses as a hidden target's does.
-//! The backdrop sends no pointer: it sits under the panels, and what the
-//! pointer does there is theirs.
-//!
-//! Naming a renderer here switches nothing on. A renderer that isn't ready
-//! is refused by the gate, and only the Switch On of its enable card, raised
-//! from the Appearance page, approves it.
-
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -35,30 +18,22 @@ use crate::canvas::target_settings;
 use crate::panels::canvas::suggests_rest;
 use crate::panels::renderer::playing_cover;
 
-/// The backdrop's fade, the Milkdrop backdrop's: in once a session's first
-/// picture lands, out on a switch, and out when it stops.
 const FADE: Duration = Duration::from_millis(700);
 
-/// Each window's host, made the first time the window draws a renderer
-/// backdrop and dropped once it holds nothing, or the window closes.
 #[derive(Default)]
 struct Hosts(HashMap<WindowId, Entity<BackdropRenderer>>);
 
 impl Global for Hosts {}
 
-/// The live config, or the default for none.
 pub(crate) fn config() -> BackdropRendererConfig {
     settings::backdrop_renderer().unwrap_or_default()
 }
 
-/// Into the cache, the look and every window at once. A config back at the
-/// default collapses to None, so an export carries no empty block.
 pub(crate) fn write(config: BackdropRendererConfig, cx: &mut App) {
     note(config.clone(), cx);
     Settings::update(move |s| persist(s, config));
 }
 
-/// The cache and a repaint, for a slider whose file write waits.
 pub(crate) fn note(config: BackdropRendererConfig, cx: &mut App) {
     settings::note_backdrop_renderer(stored(config));
     cx.refresh_windows();
@@ -72,9 +47,6 @@ fn stored(config: BackdropRendererConfig) -> Option<BackdropRendererConfig> {
     (config != BackdropRendererConfig::default()).then_some(config)
 }
 
-/// Points the backdrop at `owner`. The settings it held go aside under the
-/// old renderer and the new one's come back, as a target's do, and its rest
-/// starts from the renderer's suggestion.
 pub(crate) fn choose(config: &mut BackdropRendererConfig, owner: String) {
     if owner == config.owner {
         return;
@@ -90,13 +62,10 @@ pub(crate) fn choose(config: &mut BackdropRendererConfig, owner: String) {
     config.owner = owner;
 }
 
-/// Whether picking `owner` has to raise its enable card first.
 pub(crate) fn needs_card(owner: &str) -> bool {
     target::renderer_id(owner).map(Readiness::of) == Some(Readiness::Off)
 }
 
-/// What the front workspace window's session says, for the settings line.
-/// None while no window runs one.
 pub(crate) fn status(cx: &App) -> Option<Status> {
     let hosts = cx.try_global::<Hosts>()?;
     let front = cx
@@ -107,7 +76,6 @@ pub(crate) fn status(cx: &App) -> Option<Status> {
         .and_then(|id| hosts.0.get(&id))
         .or_else(|| hosts.0.values().next())?;
 
-    // A session for another renderer or scale is on its way out.
     let current = host.read(cx).current.as_ref()?;
     let config = settings::backdrop_renderer()?;
     if current.shown.key().owner != config.owner {
@@ -116,7 +84,6 @@ pub(crate) fn status(cx: &App) -> Option<Status> {
     current.shown.target().map(Target::status)
 }
 
-/// Start Again for every window's session. The gate still decides.
 pub(crate) fn start_again(cx: &App) {
     let Some(hosts) = cx.try_global::<Hosts>() else {
         return;
@@ -129,8 +96,6 @@ pub(crate) fn start_again(cx: &App) {
     }
 }
 
-/// The config this window draws, when it draws one: switched on, naming a
-/// renderer, and a workspace window or All Windows on.
 fn wanted(window: &Window, cx: &App) -> Option<BackdropRendererConfig> {
     let config = settings::backdrop_renderer()?;
     let shows = config.all_windows || workspace_window(window, cx);
@@ -144,8 +109,6 @@ fn workspace_window(window: &Window, cx: &App) -> bool {
         .is_some_and(|windows| windows.open.iter().any(|w| w.handle.window_id() == id))
 }
 
-/// The state a window's backdrop reads: its own workspace's, else the one
-/// whose player the window follows, else the front one.
 fn state_for(window: &Window, cx: &App) -> Option<AppState> {
     let windows = cx.try_global::<WorkspaceWindows>()?;
     let id = window.window_handle().window_id();
@@ -166,15 +129,10 @@ fn state_for(window: &Window, cx: &App) -> Option<AppState> {
         .map(|w| w.state.clone())
 }
 
-/// The window's layer, from the backdrop's shade hook, `over_visual` when a
-/// Milkdrop visual is drawn under it. A host still fading a session out or
-/// holding a texture gets drawn after the backdrop is switched off, since
-/// only its own render can let them go.
 pub(crate) fn layer(window: &mut Window, over_visual: bool, cx: &mut App) -> Option<AnyElement> {
     let id = window.window_handle().window_id();
     let wanted = wanted(window, cx).is_some();
 
-    // A closed window's host goes with it, and its session stops.
     if cx
         .try_global::<Hosts>()
         .is_some_and(|hosts| !hosts.0.is_empty())
@@ -207,13 +165,10 @@ pub(crate) fn layer(window: &mut Window, over_visual: bool, cx: &mut App) -> Opt
     Some(host.into_any_element())
 }
 
-/// One session in a window, with its fade.
 struct Layer {
     shown: Shown,
     fade: Fade,
-    /// It's fading out after a switch, and never comes back up.
     leaving: bool,
-    /// What it last drew with, kept for the fade after it's left.
     strength: f32,
     settings: serde_json::Value,
 }
@@ -243,14 +198,10 @@ impl Layer {
         )
     }
 
-    /// Faded out after it left, or after it stopped.
     fn dark(&self) -> bool {
         self.fade.to == 0.0 && !self.fade.running(FADE)
     }
 
-    /// This frame's picture, filling `size`, the window's in layout pixels.
-    /// One that stops fades out rather than leave its last frame up, and
-    /// comes back up once a Start Again or the switch brings it back.
     fn paint(
         &mut self,
         size: [f32; 2],
@@ -288,23 +239,15 @@ impl Layer {
     }
 }
 
-/// The picture's alpha: the strength, scaled by the fade on the shaped ramp
-/// the Milkdrop backdrop uses. NaN lands on nothing drawn.
 fn opacity(strength: f32, fade: f32) -> f32 {
     let strength = strength.clamp(0.0, 1.0).max(0.0);
     (strength * fade::mix(fade)).clamp(0.0, 1.0).max(0.0)
 }
 
-/// Whether the window's backdrop under the picture is its bare floor: song
-/// theming off, so no cover is baked, and no Milkdrop visual under it. Only
-/// then is there one colour to name.
 fn bare(over_visual: bool) -> bool {
     !palette::art_theming() && !over_visual
 }
 
-/// The floor the host paints under the picture on a bare backdrop, and the
-/// colour it names as the stage: the window's `bg_elevated` once any ease
-/// lands, solid whatever the surfaces' opacity.
 fn stage(colours: &palette::Palette, bare: bool) -> Option<Rgba> {
     bare.then_some(Rgba {
         a: 1.0,
@@ -312,25 +255,18 @@ fn stage(colours: &palette::Palette, bare: bool) -> Option<Rgba> {
     })
 }
 
-/// One window's renderer backdrop.
 pub(crate) struct BackdropRenderer {
     state: AppState,
     current: Option<Layer>,
-    /// Sessions fading out after a switch, each let go once it's dark.
     leaving: Vec<Layer>,
     reading: Reading,
-    /// The status last drawn, so a change repaints the settings line.
     status: Option<Status>,
-    /// The backdrop under the picture is the bare floor, as of this frame.
     bare: bool,
     _player: Subscription,
 }
 
 impl BackdropRenderer {
     fn new(state: AppState, cx: &mut Context<Self>) -> Self {
-        // The cover follows the playing track between frames, and playback
-        // going on wakes a renderer resting for the music, which draws
-        // nothing new while it rests.
         let mut was_running = None;
         let player = cx.observe(&state.player, move |this: &mut Self, player, cx| {
             if let Some(ask) = playing_cover(&this.state, cx)
@@ -375,9 +311,6 @@ impl BackdropRenderer {
             .filter_map(|layer| layer.shown.target())
     }
 
-    /// This frame's reading, as a Renderer panel reads it: the pool, the
-    /// signals while music plays and a moment after, the colours and the
-    /// cover.
     fn read(&mut self, cx: &mut Context<Self>) {
         if let Some(ask) = playing_cover(&self.state, cx)
             && self.reading.follow_cover(&ask)
@@ -409,8 +342,6 @@ impl Render for BackdropRenderer {
             size: Sizing::Follow(config.scale),
         });
 
-        // Another renderer or scale is another session. The old one fades
-        // out still running while the new one starts.
         if self
             .current
             .as_ref()
@@ -463,8 +394,6 @@ impl Render for BackdropRenderer {
             window.request_animation_frame();
         }
 
-        // Only this render has the window in hand to free what a session
-        // that faded out held.
         let mut kept = Vec::new();
         for layer in std::mem::take(leaving) {
             match layer.dark() {
@@ -480,9 +409,6 @@ impl Render for BackdropRenderer {
             cx.defer(|cx| cx.refresh_windows());
         }
 
-        // The window's backdrop leaves its floor out once anything draws over
-        // it, this host included. Without one here a see-through picture
-        // shows the window's root at the surfaces' opacity, not the floor.
         let floor = self
             .bare
             .then(|| div().absolute().inset_0().bg(palette::backdrop_floor()));
@@ -535,8 +461,6 @@ mod tests {
 
     #[test]
     fn a_renderer_that_isnt_installed_raises_no_card() {
-        // The card is for one that's there and switched off; a missing one
-        // has nothing to approve, and nothing picked has no renderer at all.
         assert!(!needs_card("plugin:not-installed-anywhere"));
         assert!(!needs_card(""));
     }

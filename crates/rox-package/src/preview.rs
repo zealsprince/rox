@@ -1,20 +1,4 @@
-//! Previews: the screenshots a plugin, a renderer, a workspace or an object
-//! carries of itself, and the one set of rules every format holds them to.
-//! A package declares them in its card's `previews` list, each naming a
-//! picture under `previews/` inside the package. The catalog's record uses
-//! the same shape, with the path on its origin.
-//!
-//! A preview is the package's own claim about itself, like its description:
-//! it can show anything. These rules only bound what reading one costs. The
-//! bytes are a stranger's, so the count, the size and the pixel count are
-//! checked at pack time with an error the author reads, and again at every
-//! read, since a package from elsewhere can ignore the packer. A read that
-//! fails a rule skips that picture and nothing else.
-//!
-//! Decoding goes through the `image` crate, the decoder rox already runs on
-//! cover art from arbitrary music files, held to PNG, JPEG and WebP. The
-//! header is read first, and a picture past [`MAX_SIDE`] or [`MAX_PIXELS`]
-//! is refused before its body is decoded. Callers decode off the UI thread.
+//! A preview's bytes are a stranger's: checked at pack time and again at every read.
 
 use std::io::{Cursor, Read};
 use std::path::Path;
@@ -23,23 +7,16 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::Limits;
 
-/// The folder every preview sits in, inside its package.
 pub const DIR: &str = "previews/";
 
-/// More than this many and a strip stops being a glance.
 pub const MAX_COUNT: usize = 6;
 
-/// Per picture, the catalog's own cap on a preview it fetches. A 1440 by
-/// 900 PNG of a busy look runs to about 1.7 MB; a JPEG or WebP of the same
-/// is a fraction of that.
+/// A 1440 by 900 PNG of a busy look runs to about 1.7 MB.
 pub const MAX_BYTES: u64 = 2 << 20;
 
-/// A 4K frame. Decoded, the largest picture is about 33 MB, and only the
-/// viewer ever holds one at full size.
 pub const MAX_SIDE: u32 = 3840;
 pub const MAX_PIXELS: u64 = 3840 * 2160;
 
-/// How long a caption can run on screen, in characters.
 pub const CAPTION_MAX: usize = 120;
 
 /// One screenshot as a card declares it.
@@ -68,16 +45,12 @@ pub enum Theme {
     Dark,
 }
 
-/// A theme this build doesn't know costs only the hint.
 fn theme<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Theme>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
 
     Ok(serde_json::from_value(value).ok())
 }
 
-/// A `previews` list read leniently: an entry that doesn't read costs only
-/// itself, and a list that isn't one is no list. A card is free text
-/// throughout, so its pictures never refuse the package they're on.
 pub fn lenient<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Preview>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
     let serde_json::Value::Array(items) = value else {
@@ -104,7 +77,6 @@ pub enum Format {
 }
 
 impl Format {
-    /// By the name's extension, without case.
     pub fn of_name(file: &str) -> Option<Format> {
         let (_, ext) = file.rsplit_once('.')?;
 
@@ -125,7 +97,6 @@ impl Format {
     }
 }
 
-/// What a checked picture is, off its header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Picture {
     pub format: Format,
@@ -133,9 +104,6 @@ pub struct Picture {
     pub height: u32,
 }
 
-/// A declared file's name: `previews/` and one plain name of a format rox
-/// shows. The archive rules still apply on top, so this only has to keep
-/// a preview inside its folder.
 pub fn check_name(file: &str) -> Result<Format, String> {
     let Some(name) = file.strip_prefix(DIR) else {
         return Err(format!("{file} isn't inside {DIR}"));
@@ -154,8 +122,7 @@ pub fn check_name(file: &str) -> Result<Format, String> {
     Format::of_name(name).ok_or_else(|| format!("{file} isn't a .png, .jpg or .webp file"))
 }
 
-/// The format and size off the header alone, refused past the caps. Only
-/// the three formats count, whatever else the decoder could read.
+/// Only the three formats count, whatever else the decoder could read.
 pub fn sniff(bytes: &[u8]) -> Result<Picture, String> {
     let reader = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -193,8 +160,6 @@ fn fits(width: u32, height: u32) -> Result<(), String> {
     Ok(())
 }
 
-/// Every rule on one picture's bytes: the size, the name, the header, and
-/// a format that matches the name, so a file renamed to `.png` is refused.
 pub fn check(file: &str, bytes: &[u8]) -> Result<Picture, String> {
     if bytes.len() as u64 > MAX_BYTES {
         return Err(over(file, bytes.len() as u64));
@@ -220,19 +185,14 @@ fn over(file: &str, len: u64) -> String {
     )
 }
 
-/// One decimal place in MB, for messages an author reads.
 pub fn megabytes(bytes: u64) -> String {
     format!("{:.1} MB", bytes as f64 / 1_000_000.0)
 }
 
-/// What a reader shows: the first [`MAX_COUNT`] entries with a usable name,
-/// each file once. See [`sorted`] for why the rest were left out.
 pub fn usable(list: &[Preview]) -> Vec<Preview> {
     sorted(list).0
 }
 
-/// [`usable`], with a reason for each entry it left out, for a caller to
-/// log once rather than at every read.
 pub fn sorted(list: &[Preview]) -> (Vec<Preview>, Vec<String>) {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
@@ -261,8 +221,6 @@ pub fn sorted(list: &[Preview]) -> (Vec<Preview>, Vec<String>) {
     (out, skipped)
 }
 
-/// The one to show when there's room for one: the first taken in the theme
-/// asked for, else the first with no theme, else the first.
 pub fn pick(list: &[Preview], theme: Theme) -> Option<usize> {
     list.iter()
         .position(|preview| preview.theme == Some(theme))
@@ -270,8 +228,7 @@ pub fn pick(list: &[Preview], theme: Theme) -> Option<usize> {
         .or_else(|| (!list.is_empty()).then_some(0))
 }
 
-/// A picture from a folder: a plain file under the folder's `previews/`,
-/// never a link, read no further than [`MAX_BYTES`] and checked.
+/// Never a link, and read no further than [`MAX_BYTES`].
 pub fn read_file(dir: &Path, preview: &Preview) -> Result<Vec<u8>, String> {
     check_name(&preview.file)?;
     let path = dir.join(&preview.file);
@@ -303,7 +260,6 @@ pub fn read_file(dir: &Path, preview: &Preview) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// A picture from an archive, after the archive passes its format's limits.
 pub fn read_archive(archive: &Path, limits: &Limits, preview: &Preview) -> Result<Vec<u8>, String> {
     check_name(&preview.file)?;
     crate::list(archive, limits)?;
@@ -323,7 +279,6 @@ pub fn read_archive(archive: &Path, limits: &Limits, preview: &Preview) -> Resul
     Ok(bytes)
 }
 
-/// What a packer reports for each picture it took.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Packed {
     pub file: String,
@@ -331,9 +286,6 @@ pub struct Packed {
     pub picture: Picture,
 }
 
-/// The strict check an author's packer runs over a folder: every declared
-/// picture has to pass, or the pack stops with the reason. A reader is
-/// lenient where this isn't, since a reader can't ask anyone to fix it.
 pub fn check_folder(dir: &Path, list: &[Preview]) -> Result<Vec<Packed>, String> {
     if list.len() > MAX_COUNT {
         return Err(format!(
@@ -368,10 +320,7 @@ pub fn check_folder(dir: &Path, list: &[Preview]) -> Result<Vec<Packed>, String>
     Ok(out)
 }
 
-/// Decoded to RGBA under the caps, and shrunk to `fit` on its longer side
-/// when it's larger. The header is held to the caps before the body is
-/// read, and the decoder to the same sides and an allocation ceiling, in
-/// case the header lied.
+/// The decoder is held to the same sides and an allocation ceiling, in case the header lied.
 pub fn decode(bytes: &[u8], fit: Option<u32>) -> Result<image::RgbaImage, String> {
     if bytes.len() as u64 > MAX_BYTES {
         return Err(format!(
@@ -410,15 +359,11 @@ mod tests {
         out
     }
 
-    /// A real PNG whose header claims another size: the shape of a
-    /// decompression bomb, a few bytes declaring a picture no one can hold.
     fn claims(width: u32, height: u32) -> Vec<u8> {
         let mut bytes = png(1, 1);
         bytes[16..20].copy_from_slice(&width.to_be_bytes());
         bytes[20..24].copy_from_slice(&height.to_be_bytes());
 
-        // The chunk's CRC covers its type and data, so it's redone to keep
-        // the header itself well formed.
         let crc = crc32(&bytes[12..29]);
         bytes[29..33].copy_from_slice(&crc.to_be_bytes());
         bytes

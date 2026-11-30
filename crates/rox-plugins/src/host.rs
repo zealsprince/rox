@@ -1,13 +1,3 @@
-//! One plugin's process and the calls into it. A [`Host`] starts the plugin
-//! on first use, speaks `hello` before anything else, and keeps as many
-//! requests in flight as its callers send: one writer thread, one reader
-//! thread, and a map from request id to the caller waiting on it.
-//!
-//! A plugin that exits fails every request it had and is started again by
-//! the next call, after a backoff. Five exits inside ten minutes stop it for
-//! good, with a reason the Plugins page shows. Nothing here ever blocks rox
-//! for longer than a call's timeout, and nothing here runs on the UI thread.
-
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufReader, Write};
 use std::path::PathBuf;
@@ -22,7 +12,6 @@ use crate::manifest::{self, Manifest};
 use crate::process::{self, Line, Pipes, Process};
 use crate::wire::{self, Inbound, Request};
 
-/// Waits before each restart after a crash; the fifth crash stops the plugin.
 pub const BACKOFF: [Duration; 4] = [
     Duration::from_secs(0),
     Duration::from_secs(1),
@@ -30,20 +19,14 @@ pub const BACKOFF: [Duration; 4] = [
     Duration::from_secs(4),
 ];
 
-/// How far back [`BACKOFF`] counts exits.
 pub const CRASH_WINDOW: Duration = Duration::from_secs(10 * 60);
 
 pub const STOPPED_AFTER_CRASHES: &str = "Stopped after repeated crashes";
 
-/// The contract's, as the prototype's measurements left them.
 #[derive(Clone, Copy, Debug)]
 pub struct Timeouts {
-    /// Counted from the spawn, so it covers the interpreter starting and the
-    /// plugin's imports. Those run long on slow machines.
     pub hello: Duration,
     pub listing: Duration,
-    /// A sync's first page, where a plugin may list the whole collection to
-    /// know whether it changed.
     pub sync_first: Duration,
     pub open: Duration,
     pub read: Duration,
@@ -68,25 +51,15 @@ impl Default for Timeouts {
 pub struct HostConfig {
     pub dir: PathBuf,
     pub manifest: Manifest,
-    /// The record's config, handed over in `hello`.
     pub config: Value,
-    /// The plugin's own writable folder, outside its plugin folder so nothing
-    /// it writes changes its hash. Created on the first `hello`.
+    /// Outside its plugin folder, so nothing it writes changes its hash.
     pub data_dir: PathBuf,
-    /// The interface language as a BCP 47 tag, handed over in `hello`. Empty
-    /// leaves it out.
     pub locale: String,
     pub timeouts: Timeouts,
-    /// [`BACKOFF`] outside tests.
     pub backoff: [Duration; 4],
-    /// The sandbox its approved tier names (ADR 39), and the Landlock ABI
-    /// to build it at. Every start is confined by it, and one that can't be
-    /// fails rather than run unconfined. None runs it with the user's
-    /// permissions.
+    /// A start that can't be confined fails rather than run unconfined.
     #[cfg(target_os = "linux")]
     pub confine: Option<(crate::sandbox::Profile, u32)>,
-    /// How the proxy of a plugin with a host list resolves and dials, the
-    /// system's outside tests.
     #[cfg(target_os = "linux")]
     pub net: Arc<dyn crate::proxy::Net>,
 }
@@ -111,22 +84,18 @@ impl HostConfig {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
-    /// Not running; the next call starts it.
     Idle,
     Running,
     Stopped(String),
 }
 
-/// Cheap to clone; every clone drives the same process.
 #[derive(Clone)]
 pub struct Host(Arc<Shared>);
 
 struct Shared {
     config: HostConfig,
-    /// What its proxy refused, across restarts, for its row.
     refusals: Arc<crate::hosts::Refusals>,
     life: Mutex<Life>,
-    /// Woken when a start finishes, for callers that found one under way.
     started: Condvar,
     next_id: AtomicU64,
 }
@@ -143,20 +112,15 @@ enum Phase {
     Stopped(String),
 }
 
-/// One run of the plugin process.
 pub(crate) struct Conn {
     writer: Sender<Vec<u8>>,
     pending: Mutex<HashMap<u64, Sender<Result<Value, String>>>>,
     process: Mutex<Process>,
     dead: AtomicBool,
-    /// The proxy a plugin with a host list reaches the network through,
-    /// which goes when this run does.
     #[cfg(target_os = "linux")]
     proxy: Option<crate::proxy::Proxy>,
 }
 
-/// A request on its way. Waiting consumes it; dropping it abandons the
-/// answer, which the reader then throws away.
 pub struct Pending {
     rx: Receiver<Result<Value, String>>,
     id: u64,
@@ -168,8 +132,6 @@ pub struct Pending {
 
 impl Pending {
     pub fn wait(self) -> Result<Value, String> {
-        // An answer that landed while nobody was waiting counts, however long
-        // ago it was sent.
         if let Ok(result) = self.rx.try_recv() {
             return result;
         }
@@ -191,12 +153,10 @@ impl Pending {
                 ))
             }
 
-            // The reader drops every sender when the plugin exits.
             Err(RecvTimeoutError::Disconnected) => Err("the plugin exited".into()),
         }
     }
 
-    /// When it was sent, for timing a round trip.
     pub fn sent(&self) -> Instant {
         self.sent
     }
@@ -258,9 +218,6 @@ impl Host {
         self.0.config.timeouts
     }
 
-    /// The connections its proxy refused, newest last: what it tried to
-    /// reach that its manifest doesn't list, or that resolves to the user's
-    /// own network.
     pub fn refused(&self) -> Vec<crate::hosts::Refusal> {
         self.0.refusals.list()
     }
@@ -277,7 +234,6 @@ impl Host {
         }
     }
 
-    /// The pid while it runs, for a test or a person killing it by hand.
     pub fn pid(&self) -> Option<u32> {
         let conn = self.current()?;
         let process = conn.process.lock().ok()?;
@@ -285,7 +241,6 @@ impl Host {
         Some(process.pid())
     }
 
-    /// The running process, without starting one.
     pub(crate) fn current(&self) -> Option<Arc<Conn>> {
         let life = self.0.life.lock().unwrap();
 
@@ -295,8 +250,6 @@ impl Host {
         }
     }
 
-    /// Starts the plugin if it isn't running. Blocks for the backoff and the
-    /// `hello` round trip.
     pub fn ensure(&self) -> Result<(), String> {
         self.conn().map(|_| ())
     }
@@ -308,7 +261,6 @@ impl Host {
             match &life.phase {
                 Phase::Up(conn) if conn.alive() => return Ok(Arc::clone(conn)),
 
-                // Its reader hasn't filed the exit yet; do it here.
                 Phase::Up(_) => life.phase = Phase::Down,
 
                 Phase::Starting => life = self.0.started.wait(life).unwrap(),
@@ -340,7 +292,6 @@ impl Host {
 
         let mut life = self.0.life.lock().unwrap();
         let result = match (started, &life.phase) {
-            // Stopped while it was starting: the new process goes too.
             (Ok(conn), Phase::Stopped(reason)) => {
                 let reason = reason.clone();
                 drop(life);
@@ -357,8 +308,8 @@ impl Host {
             (Err(e), Phase::Stopped(reason)) => Err(format!("{reason} ({e})")),
 
             (Err(e), _) => {
-                // A plugin that can't start counts the same as one that crashes,
-                // so a broken one stops rather than being retried forever.
+                // A plugin that can't start counts as a crash, so a broken one stops rather than
+                // retry forever.
                 Self::crashed(&mut life, self.id());
                 Err(e)
             }
@@ -388,8 +339,7 @@ impl Host {
         };
     }
 
-    /// Spawn, wire up, `hello`. Nothing else goes out before `hello` answers:
-    /// every other caller is waiting in [`Host::conn`] until this returns.
+    /// Nothing else goes out before `hello` answers: every other caller waits in [`Host::conn`].
     fn start(&self) -> Result<Arc<Conn>, String> {
         let config = &self.0.config;
         let id = self.id().to_string();
@@ -472,7 +422,6 @@ impl Host {
         Ok(conn)
     }
 
-    /// Starts the process, in its sandbox when the config names one.
     #[cfg(target_os = "linux")]
     fn spawn(&self, id: &str, command: std::process::Command) -> Result<(Process, Pipes), String> {
         let config = &self.0.config;
@@ -500,8 +449,6 @@ impl Host {
         process::spawn(id, command, &self.0.config.dir)
     }
 
-    /// The proxy for a plugin whose sandbox lists hosts, on the socket its
-    /// child listens on. None for any other plugin.
     #[cfg(target_os = "linux")]
     fn serve_proxy(
         &self,
@@ -528,7 +475,6 @@ impl Host {
         .map_err(|e| format!("could not start its proxy: {e}"))
     }
 
-    /// Sends and returns at once; the answer arrives on the [`Pending`].
     pub(crate) fn send_on(
         &self,
         conn: &Arc<Conn>,
@@ -536,7 +482,6 @@ impl Host {
         params: Value,
         timeout: Duration,
     ) -> Result<Pending, String> {
-        // Nothing answers a dead process; failing now beats waiting out the timeout.
         if !conn.alive() {
             return Err("the plugin exited".into());
         }
@@ -564,7 +509,6 @@ impl Host {
         })
     }
 
-    /// Starts the plugin if it has to, then sends.
     pub fn send(
         &self,
         method: &'static str,
@@ -584,9 +528,6 @@ impl Host {
         self.send(method, params, timeout)?.wait()
     }
 
-    /// Asks the plugin to exit, waits out the grace, then kills it and
-    /// everything it started. Requests still in flight keep their chance to
-    /// answer inside the grace and fail after it. The host stays stopped.
     pub fn stop(&self, reason: &str) {
         let conn = {
             let mut life = self.0.life.lock().unwrap();
@@ -612,9 +553,6 @@ impl Host {
         }
     }
 
-    /// [`stop`](Self::stop) without the grace, for rox quitting: the app
-    /// won't wait two seconds per plugin. Closing stdin is the signal the
-    /// contract gives every plugin, and the group goes with it.
     pub fn hang_up_now(&self, reason: &str) {
         let conn = {
             let mut life = self.0.life.lock().unwrap();
@@ -630,8 +568,6 @@ impl Host {
         }
     }
 
-    /// Lets a stopped host start again on its next call, the crash count
-    /// cleared. What switching a plugin back on does.
     pub fn revive(&self) {
         let mut life = self.0.life.lock().unwrap();
         if matches!(life.phase, Phase::Stopped(_)) {
@@ -640,8 +576,6 @@ impl Host {
         }
     }
 
-    /// Waits up to `grace` for the process to leave on its own (it does after
-    /// answering `shutdown`), then kills it and its group.
     fn hang_up_within(&self, conn: &Arc<Conn>, grace: Duration) {
         conn.dead.store(true, Ordering::Release);
         conn.fail_all("the plugin stopped");
@@ -703,9 +637,7 @@ fn read_answers(id: &str, host: Weak<Shared>, conn: Arc<Conn>, stdout: std::proc
         }
     }
 
-    // Stdout closed: the plugin exited or was killed. The crash is filed
-    // before the connection reads as dead, so no caller can see a dead one
-    // still up and start over it without counting the crash.
+    // The crash is filed before the connection reads as dead, so no caller restarts it uncounted.
     let expected = conn.dead.load(Ordering::Acquire);
     if !expected && let Some(host) = host.upgrade() {
         let mut life = host.life.lock().unwrap();
@@ -724,7 +656,6 @@ fn read_answers(id: &str, host: Weak<Shared>, conn: Arc<Conn>, stdout: std::proc
             log::debug!("plugin {id}: exit status {:?}", process.exited());
         }
 
-        // Whatever it started goes with it.
         process.kill();
     }
 }

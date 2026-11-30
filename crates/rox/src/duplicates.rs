@@ -1,10 +1,4 @@
-//! The duplicates window: tracks the library holds more than once, matched
-//! on title and artist within a duration tolerance over the projection, with
-//! the spare copies moved to the OS trash.
-//!
-//! A group whose copies span albums is never auto-checked: trashing one would
-//! leave a hole in an album. No group can have every copy checked, so the
-//! tool can't take a track's last copy. Trash only, never a plain unlink.
+//! No group can have every copy checked, and files go to the OS trash, never an unlink.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -39,11 +33,8 @@ const COVER: f32 = 32.;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum KeepPolicy {
-    /// Highest bitrate, earliest added on a tie.
     Quality,
-    /// Earliest added, highest bitrate on a tie.
     Oldest,
-    /// Latest added, highest bitrate on a tie.
     Newest,
 }
 
@@ -60,7 +51,6 @@ impl KeepPolicy {
 struct DupMember {
     path: PathBuf,
     name: SharedString,
-    /// The full parent path: duplicates often sit in folders named alike.
     folder: SharedString,
     codec: SharedString,
     bitrate_kbps: u16,
@@ -81,7 +71,6 @@ enum RowKind {
     Member(usize, usize),
 }
 
-/// One at a time: a scan or delete in flight isn't worth losing to a second copy.
 #[derive(Default)]
 struct OpenDuplicates(Option<WindowHandle<Root>>);
 
@@ -119,14 +108,10 @@ pub struct Duplicates {
     groups: Vec<DupGroup>,
     checked: Vec<Vec<bool>>,
     policy: KeepPolicy,
-    /// `query` is kept lowercased.
     query_input: Entity<InputState>,
     query: String,
-    /// Rebuilt whenever `groups` or the filter changes.
     rows: Vec<RowKind>,
     trashing: bool,
-    /// The trash confirm is up. It occludes the list, so the marks it
-    /// counted can't change under it.
     confirming: bool,
     dialog_focus: FocusHandle,
     trash_done: usize,
@@ -225,8 +210,6 @@ impl Duplicates {
                 .spawn(async move { match_duplicates(&projection) })
                 .await;
             this.update(cx, |this, cx| {
-                // A member whose row vanished mid-scan drops out, and a group under two
-                // copies with it.
                 let library = this.library.read(cx);
                 for spec in specs {
                     let members: Vec<DupMember> = spec
@@ -295,7 +278,6 @@ impl Duplicates {
         self.auto_select();
     }
 
-    /// Held while a delete runs so the targets can't shift under it.
     fn set_policy(&mut self, policy: KeepPolicy, cx: &mut Context<Self>) {
         if self.trashing || policy == self.policy {
             return;
@@ -306,7 +288,6 @@ impl Duplicates {
         cx.notify();
     }
 
-    /// The keeper stays unchecked; groups spanning albums stay untouched.
     fn auto_select(&mut self) {
         self.checked = self
             .groups
@@ -330,8 +311,6 @@ impl Duplicates {
         }
     }
 
-    /// Checking a group's last unchecked copy swaps the keeper instead, so a
-    /// group always keeps one.
     fn toggle(&mut self, g: usize, m: usize, cx: &mut Context<Self>) {
         let Some(marks) = self.checked.get_mut(g) else {
             return;
@@ -355,7 +334,6 @@ impl Duplicates {
             .sum()
     }
 
-    /// Skips groups the filter hides, the same gate [`Self::trash`] applies.
     fn visible_checked_count(&self) -> usize {
         self.groups
             .iter()
@@ -370,15 +348,12 @@ impl Duplicates {
             .sum()
     }
 
-    /// One file per background hop so the count moves. Trashed files prune out
-    /// of the catalog; failures stay listed.
     fn trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.trashing || self.scanning {
             return;
         }
         let mut targets: Vec<(usize, usize, PathBuf)> = Vec::new();
         for (g, group) in self.groups.iter().enumerate() {
-            // Never trash marks the filter hides from view.
             if !self.query.is_empty() && !group_matches(group, &self.query) {
                 continue;
             }
@@ -522,7 +497,7 @@ impl Duplicates {
     fn footer(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.scanning || self.trashing;
         let count = self.visible_checked_count();
-        // Worst news first: a failure, then a run in flight, then the count.
+
         let warn: Option<SharedString> = if let Some(error) = self.error.clone() {
             Some(error)
         } else if self.trashing {
@@ -741,7 +716,6 @@ impl Duplicates {
                             )
                         }
                     })
-                    // Lock the list while a delete runs so no mark changes under it.
                     .when(self.trashing, |d| {
                         d.child(div().absolute().inset_0().occlude())
                     }),
@@ -888,8 +862,6 @@ impl Duplicates {
     }
 }
 
-/// Why a file didn't reach the trash, as "name: reason". The crate's own
-/// Display is a Debug dump of the variant, so the readable part is dug out.
 pub(crate) fn trash_failure(path: &Path, error: &trash::Error) -> String {
     let name = path
         .file_name()
@@ -901,7 +873,6 @@ pub(crate) fn trash_failure(path: &Path, error: &trash::Error) -> String {
             description.clone()
         }
 
-        // The variant only exists where the crate has it.
         #[cfg(all(
             unix,
             not(target_os = "macos"),
@@ -916,7 +887,6 @@ pub(crate) fn trash_failure(path: &Path, error: &trash::Error) -> String {
     rox_i18n::t!("duplicates-trash-error", name = name, error = reason).to_string()
 }
 
-/// Title, artist, or any copy's file name or folder, so a path fragment narrows.
 fn group_matches(group: &DupGroup, query: &str) -> bool {
     group.title.to_lowercase().contains(query)
         || group.artist.to_lowercase().contains(query)
@@ -972,7 +942,6 @@ impl Render for Duplicates {
             .flex()
             .flex_col()
             .p(tokens::SPACE_MD)
-            // Stops at the page so the footer composes against one layer, not two.
             .bg(palette::bg_elevated())
             .child(
                 section(

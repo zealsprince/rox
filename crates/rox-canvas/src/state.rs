@@ -1,7 +1,3 @@
-//! A canvas's saved shape. Every struct reads with defaults, so a canvas saved
-//! before a field existed still loads, and every item list reads leniently,
-//! so one broken item costs only itself.
-
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashSet};
 
@@ -13,14 +9,9 @@ use crate::stack::{Stack, StackAlign};
 
 pub const CANVAS_VERSION: u32 = 1;
 
-/// Canvases inside canvases and groups inside groups, counted together: the
-/// bound on how deep reading, building and drawing a hand-edited layout
-/// recurses, and on how deep its JSON nests.
+/// Bounds how deep reading, building and drawing a hand-edited layout recurses.
 pub const MAX_DEPTH: usize = 8;
 
-/// Canvases inside canvases alone, through the grids that hold them. Each
-/// one is a panel with docks of its own, so this is the bound on what a
-/// nested layout costs. A group only hands its children a frame.
 pub const MAX_CANVAS_DEPTH: usize = 4;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -31,7 +22,6 @@ pub struct CanvasState {
     pub camera: Camera,
     #[serde(skip_serializing_if = "Idle::is_rest")]
     pub idle: Idle,
-    /// Lenient: a broken item costs only itself.
     #[serde(deserialize_with = "lenient_items")]
     pub items: Vec<CanvasItem>,
 }
@@ -48,7 +38,6 @@ impl Default for CanvasState {
     }
 }
 
-/// The size the canvas was laid out at.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Stage {
@@ -70,24 +59,17 @@ impl Default for Stage {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Fit {
-    /// One unit is one pixel. Items hold to their anchors as the panel
-    /// resizes.
     #[default]
     Anchor,
-    /// The stage scales to sit inside the panel.
     Contain,
-    /// The stage scales to fill the panel.
     Cover,
 }
 
-/// What routed items do while playback isn't running.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Idle {
-    /// Each item at its own settings, as if no route reached it.
     #[default]
     Rest,
-    /// Each item where its routes last put it.
     Hold,
 }
 
@@ -100,9 +82,7 @@ impl Idle {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Camera {
-    /// Vertical, degrees. 0 is orthographic.
     pub fov: f32,
-    /// How far the view shifts with the pointer, stage units. 0 is off.
     pub parallax: f32,
 }
 
@@ -118,55 +98,37 @@ impl Default for Camera {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CanvasItem {
-    /// Unique in the whole canvas, groups included. Stable across saves.
     pub id: String,
     pub name: String,
     pub place: Place,
     pub visible: bool,
     pub locked: bool,
     pub opacity: f32,
-    /// How far a full signal carries the item. See Routes.
     #[serde(skip_serializing_if = "Sway::is_still")]
     pub sway: Sway,
-    /// A command id run on click, empty for none. Ignored on a Grid.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub action: String,
-    /// A `buttons::STATES` id. Empty means the item follows nothing, and an id
-    /// the app doesn't have reads the same.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub state: String,
-    /// What the item does in each case of `state`. A case with no entry draws
-    /// the item as it is. Lenient: a broken case costs only itself.
     #[serde(
         deserialize_with = "lenient_cases",
         skip_serializing_if = "Vec::is_empty"
     )]
     pub cases: Vec<Case>,
-    /// The look while the pointer is over the item, off design mode. Only
-    /// an item with a click command takes it. Lenient, like a case.
     #[serde(
         deserialize_with = "lenient_look",
         skip_serializing_if = "Option::is_none"
     )]
     pub hover: Option<Look>,
-    /// The look while it's pressed, over the hover look.
     #[serde(
         deserialize_with = "lenient_look",
         skip_serializing_if = "Option::is_none"
     )]
     pub pressed: Option<Look>,
-    /// Whether the item takes the pointer off design mode: `false` lets it
-    /// through to what's behind, and `"picture"` takes it only where its
-    /// image draws at least half opaque. Left out takes the whole box.
     #[serde(deserialize_with = "lenient_hit", skip_serializing_if = "Hit::is_box")]
     pub hit: Hit,
-    /// How long a change of case eases, in milliseconds. Left out takes the
-    /// app's default, and 0 cuts at once.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ease: Option<u32>,
-    /// On a group: its children laid out one after another along an axis.
-    /// Ignored on anything else. Lenient: one that doesn't parse reads as
-    /// none.
     #[serde(
         deserialize_with = "crate::stack::lenient_stack",
         skip_serializing_if = "Option::is_none"
@@ -199,10 +161,6 @@ impl Default for CanvasItem {
 }
 
 impl CanvasItem {
-    /// Every asset this item names, its cases' and looks' included, and not its
-    /// children's. Anything that collects or rewrites an item's assets goes
-    /// through here and [`assets_mut`](Self::assets_mut), so a case's image
-    /// is never left behind.
     pub fn assets(&self) -> impl Iterator<Item = &str> {
         let looks = [&self.hover, &self.pressed].into_iter().flatten();
         let case_looks = self
@@ -218,7 +176,6 @@ impl CanvasItem {
             .filter(|asset| !asset.is_empty())
     }
 
-    /// Each asset id [`assets`](Self::assets) yields, to rewrite in place.
     pub fn assets_mut(&mut self, f: &mut dyn FnMut(&mut String)) {
         if let Content::Image { asset, .. } = &mut self.content
             && !asset.is_empty()
@@ -248,17 +205,11 @@ impl CanvasItem {
     }
 }
 
-/// Where an item takes the pointer off design mode. Saved as `true`, `false`
-/// or `"picture"`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Hit {
-    /// Its whole box, as an item always has.
     #[default]
     Box,
-    /// Nowhere: the pointer goes on to whatever is behind it.
     Off,
-    /// Where its image draws at least half opaque. Anything but an image
-    /// reads this as its box.
     Picture,
 }
 
@@ -278,8 +229,6 @@ impl Serialize for Hit {
     }
 }
 
-/// A `hit` this build doesn't read takes the whole box, so it costs the
-/// setting and not the item.
 fn lenient_hit<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Hit, D::Error> {
     Ok(match Value::deserialize(deserializer)? {
         Value::Bool(true) | Value::Null => Hit::Box,
@@ -292,45 +241,31 @@ fn lenient_hit<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Hit, D::Err
     })
 }
 
-/// One case of the state an item follows: whether it shows, and its look.
-/// The app reads `when` against the state's own list, so an id it doesn't
-/// have is never drawn.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Case {
-    /// The `StateCase` id this applies in.
     pub when: String,
-    /// False hides the item, and everything inside a group, in this case.
     pub visible: bool,
-    /// Multiplies the item's opacity in this case.
     pub opacity: f32,
-    /// Image items: the asset shown in this case. Empty keeps the item's own.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub asset: String,
-    /// Text items: the color in this case. Empty keeps the item's own.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub color: String,
-    /// The item's hover look while in this case, in place of its own.
     #[serde(
         deserialize_with = "lenient_look",
         skip_serializing_if = "Option::is_none"
     )]
     pub hover: Option<Look>,
-    /// The item's pressed look while in this case, in place of its own.
     #[serde(
         deserialize_with = "lenient_look",
         skip_serializing_if = "Option::is_none"
     )]
     pub pressed: Option<Look>,
-    /// Where the item sits in this case: each field set here stands in for
-    /// the item's own. Lenient, like a look.
     #[serde(
         deserialize_with = "lenient_place",
         skip_serializing_if = "Option::is_none"
     )]
     pub place: Option<PlaceOverride>,
-    /// Groups: how the children stack in this case, in place of the group's
-    /// own stack or its lack of one.
     #[serde(
         deserialize_with = "crate::stack::lenient_stack",
         skip_serializing_if = "Option::is_none"
@@ -355,8 +290,6 @@ impl Default for Case {
 }
 
 impl Case {
-    /// Shown, at full opacity, with the item's own image, color, place and
-    /// stack: a case that changes nothing.
     pub fn is_plain(&self) -> bool {
         *self
             == Case {
@@ -365,14 +298,11 @@ impl Case {
             }
     }
 
-    /// Whether the case moves its item or restacks its children.
     pub fn moves(&self) -> bool {
         self.place.is_some() || self.stack.is_some()
     }
 }
 
-/// A case's place that doesn't parse reads as none, so it costs the place
-/// and not the case.
 fn lenient_place<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<PlaceOverride>, D::Error> {
@@ -390,18 +320,12 @@ fn lenient_place<'de, D: Deserializer<'de>>(
     }
 }
 
-/// How a click item looks while hovered or pressed: what a case can change
-/// but whether it shows, since a hover that hid its item would lose the
-/// pointer it came from.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Look {
-    /// Multiplies the item's opacity, its case's included.
     pub opacity: f32,
-    /// Image items: the asset shown. Empty keeps the one the case shows.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub asset: String,
-    /// Text items: the color. Empty keeps the one the case gives.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub color: String,
 }
@@ -417,14 +341,11 @@ impl Default for Look {
 }
 
 impl Look {
-    /// A look that changes nothing.
     pub fn is_plain(&self) -> bool {
         *self == Look::default()
     }
 }
 
-/// A look that doesn't parse reads as none, so it costs the look and not
-/// the item.
 fn lenient_look<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Look>, D::Error> {
     let value = Value::deserialize(deserializer)?;
     if value.is_null() {
@@ -443,37 +364,21 @@ fn lenient_look<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Loo
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Place {
-    /// Measured on the parent's box. The item's own matching point sits
-    /// there. It only places the item, which turns and scales about its
-    /// centre.
     pub anchor: Anchor,
-    /// From the anchor's point: x and y each in units or as a fraction of
-    /// the parent's box, and z in units.
     pub position: Position,
     pub size: [Length; 2],
-    /// The least each side resolves to, in units. Null for no limit.
     #[serde(skip_serializing_if = "no_limits")]
     pub min_size: [Option<f32>; 2],
-    /// The most each side resolves to, in units. Null for no limit.
     #[serde(skip_serializing_if = "no_limits")]
     pub max_size: [Option<f32>; 2],
-    /// Width over height. Set, the box is the largest of this shape inside
-    /// the one the sizes and limits give, placed by the anchor.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aspect: Option<f32>,
-    /// Degrees about x, y, z.
     pub rotation: [f32; 3],
     pub scale: f32,
-    /// In a stack: its weight in the room left along the axis, 0 for none.
-    /// Its own size is what it grows from.
     #[serde(skip_serializing_if = "no_growth")]
     pub grow: f32,
-    /// In a stack: units before and after it along the axis, on top of the
-    /// gap.
     #[serde(skip_serializing_if = "no_margin")]
     pub margin: [f32; 2],
-    /// In a stack: where it sits across the axis, in place of the stack's
-    /// align.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub align_self: Option<StackAlign>,
 }
@@ -509,23 +414,14 @@ impl Sway {
     }
 }
 
-/// Saved as `{"units": 48}`, `{"stage": 0.5}`, or both keys for a mixed
-/// length (see place.rs).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Length {
     Units(f32),
-    /// A fraction of the parent's box: the stage, or the group.
     Stage(f32),
-    /// A fraction of the parent's box plus units that don't stretch with
-    /// it, such as a pane and its fixed shadow margin.
-    Mixed {
-        stage: f32,
-        units: f32,
-    },
+    Mixed { stage: f32, units: f32 },
 }
 
 impl Length {
-    /// This length against the parent box's matching axis.
     pub fn resolve(self, parent_axis: f32) -> f32 {
         match self {
             Length::Units(n) => n,
@@ -551,7 +447,6 @@ pub enum Anchor {
 }
 
 impl Anchor {
-    /// The point as a fraction of a box, x then y, y down.
     pub fn fraction(self) -> [f32; 2] {
         match self {
             Anchor::TopLeft => [0., 0.],
@@ -585,9 +480,8 @@ pub enum Align {
     Right,
 }
 
-// `remote = "Self"` turns the derives into inherent `Content::serialize` and
-// `Content::deserialize`, which the trait impls below wrap to keep
-// `Unknown` as raw JSON.
+// `remote = "Self"` makes the derives inherent fns, which the trait impls wrap to keep `Unknown`
+// raw.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self", tag = "kind", rename_all = "snake_case")]
 pub enum Content {
@@ -602,8 +496,6 @@ pub enum Content {
         asset: String,
         #[serde(default)]
         fit: ImageFit,
-        /// Nine-slice insets in the image's own pixels: left, top, right,
-        /// bottom. Set, the image fills its box whatever its fit.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         slice: Option<[u32; 4]>,
     },
@@ -619,61 +511,35 @@ pub enum Content {
     Shader {
         shader: Value,
     },
-    /// A picture a renderer draws (ADR 37).
     Target {
-        /// The renderer, as `plugin:<package id>`. Named `owner` so the
-        /// dump walkers that already read that key list it in `requires`
-        /// with no change.
+        /// Named `owner` because the dump walkers read that key into `requires`.
         owner: String,
-        /// Pixels the renderer draws at while `sizing` is fixed. Clamped to
-        /// 16..=3840 by 16..=2160 where a session starts; saved as written.
         width: u32,
         height: u32,
-        /// Pauses the renderer while the music is paused or stopped, holding
-        /// its last frame. Left out reads as running on.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         rests: bool,
-        /// The renderer's settings by key, as its manifest declares them.
-        /// rox holds each to the declaration before the renderer sees it.
         #[serde(default)]
         config: Value,
-        /// The settings of each renderer the target named before, by its
-        /// id, so naming it again finds them and two renderers that share
-        /// a key never read each other's.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         aside: BTreeMap<String, Value>,
-        /// How the pixel size is chosen. Left out reads as fixed, so a
-        /// target saved before the choice keeps its pixels.
         #[serde(default, skip_serializing_if = "TargetSize::is_fixed")]
         sizing: TargetSize,
-        /// A following target's pixels as a percent of its box's.
         #[serde(default = "full_scale", skip_serializing_if = "is_full_scale")]
         scale: u32,
-        /// How the picture fits the box when their shapes differ. Left out
-        /// reads as stretch, the way a target drew before the choice.
         #[serde(default = "stretch", skip_serializing_if = "is_stretch")]
         fit: ImageFit,
-        /// Outside design mode, while it has no picture, it says why in its
-        /// box and offers the fix: a renderer to pick, or a stopped one's
-        /// button. Off leaves a target that's meant to vanish when empty
-        /// blank. Left out reads as on.
         #[serde(default = "prompts", skip_serializing_if = "is_prompting")]
         prompt: bool,
     },
-    /// A kind this build doesn't know, or a known kind whose body didn't
-    /// parse. Serializes back to the value it was read from.
     #[serde(skip)]
     Unknown(Value),
 }
 
-/// How a render target's pixel size is chosen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TargetSize {
-    /// Its own `width` by `height`, whatever its box.
     #[default]
     Fixed,
-    /// Its box's size on screen at rest, in device pixels, times its scale.
     Follow,
 }
 
@@ -716,7 +582,6 @@ impl Default for Content {
 }
 
 impl Content {
-    /// The asset this content names, if it names one.
     pub fn asset(&self) -> Option<&str> {
         match self {
             Content::Image { asset, .. } => Some(asset.as_str()).filter(|a| !a.is_empty()),
@@ -739,8 +604,7 @@ impl<'de> Deserialize<'de> for Content {
         let value = Value::deserialize(deserializer)?;
         let kind = value.get("kind").and_then(Value::as_str);
 
-        // The cap is checked while reading, so a hand-edited canvas can't
-        // nest without end, and the over-deep group stays exactly as saved.
+        // Checked while reading, so a hand-edited canvas can't nest without end.
         let _level = match kind {
             Some("group") => match GroupLevel::enter() {
                 Some(level) => Some(level),
@@ -774,8 +638,6 @@ thread_local! {
     static GROUP_LEVEL: Cell<usize> = const { Cell::new(0) };
 }
 
-/// How many groups the reader is inside on this thread. Held for the length
-/// of one group's parse and released on drop, a panic included.
 struct GroupLevel;
 
 impl GroupLevel {
@@ -812,8 +674,6 @@ fn lenient_items<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Canva
         .collect())
 }
 
-/// A `cases` that isn't a list reads as none, so it costs the cases and not
-/// the item.
 fn lenient_cases<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Case>, D::Error> {
     let Value::Array(raw) = Value::deserialize(deserializer)? else {
         log::warn!("canvas: dropping cases that aren't a list");
@@ -832,22 +692,17 @@ fn lenient_cases<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Case>
         .collect())
 }
 
-/// What a canvas asks of the renderer, counted without building it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Cost {
     pub items: usize,
     pub grids: usize,
     pub shaders: usize,
-    /// The deepest group nesting: 0 with no groups, 1 for a group at the
-    /// top level.
     pub depth: usize,
     pub targets: usize,
-    /// Every target's width times height, as saved.
     pub target_pixels: u64,
 }
 
 impl CanvasState {
-    /// Every item, parents before children, with its nesting level.
     pub fn walk(&self, f: &mut dyn FnMut(&CanvasItem, usize)) {
         walk_items(&self.items, 0, f);
     }
@@ -860,14 +715,12 @@ impl CanvasState {
         find_in_mut(&mut self.items, id)
     }
 
-    /// Each grid item's dock dump, groups included.
     pub fn grid_dumps(&self) -> Vec<&Value> {
         let mut dumps = Vec::new();
         collect_dumps(&self.items, &mut dumps);
         dumps
     }
 
-    /// `grid`, then `grid-2`. Unique across the whole tree.
     pub fn fresh_id(&self, stem: &str) -> String {
         let mut taken = HashSet::new();
         self.walk(&mut |item, _| {
@@ -896,7 +749,7 @@ impl CanvasState {
                 Content::Group { .. } => cost.depth = cost.depth.max(level + 1),
                 Content::Target { width, height, .. } => {
                     cost.targets += 1;
-                    // Two hand-written u32::MAX squares pass a u64.
+
                     cost.target_pixels = cost
                         .target_pixels
                         .saturating_add(u64::from(width) * u64::from(height));
@@ -982,7 +835,6 @@ mod tests {
         }
     }
 
-    /// Groups nested `levels` deep, a grid at the bottom.
     fn nested(levels: usize) -> CanvasItem {
         (0..levels).fold(grid("leaf"), |inner, n| {
             group(&format!("g{n}"), vec![inner])
@@ -1084,7 +936,6 @@ mod tests {
 
     #[test]
     fn an_unknown_kind_comes_back_byte_for_byte() {
-        // Keys sorted, so the bytes hold whichever map serde_json was built with.
         let raw = r#"{"extra":{"deep":[1,2.5,"x",null]},"kind":"hologram","z":true}"#;
         let item: CanvasItem =
             serde_json::from_str(&format!(r#"{{"id":"h","content":{raw}}}"#)).unwrap();
@@ -1211,7 +1062,6 @@ mod tests {
             levels.push((level, matches!(item.content, Content::Unknown(_))))
         });
 
-        // The groups that fit are read, and the one past them is held whole.
         let expected: Vec<_> = (0..=MAX_DEPTH)
             .map(|level| (level, level == MAX_DEPTH))
             .collect();
@@ -1294,7 +1144,6 @@ mod tests {
         assert_eq!(back, canvas);
         assert!(text.contains(r#""kind":"target""#));
 
-        // No config reads as none, and an empty owner still parses.
         let bare: CanvasItem = serde_json::from_value(json!({
             "id": "t",
             "content": { "kind": "target", "owner": "", "width": 64, "height": 32 },
@@ -1303,7 +1152,6 @@ mod tests {
         assert_eq!(bare.content, target("t", "", 64, 32).content);
         assert_eq!(bare.assets().count(), 0);
 
-        // Resting with the music is written only when it's on.
         assert!(!text.contains("rests"), "{text}");
         let mut calm = target("calm", "plugin:bars", 64, 32);
         if let Content::Target { rests, .. } = &mut calm.content {
@@ -1313,7 +1161,6 @@ mod tests {
         assert_eq!(written["content"]["rests"], json!(true));
         assert_eq!(serde_json::from_value::<CanvasItem>(written).unwrap(), calm);
 
-        // The empty prompt is on unless written off, and only off is written.
         assert!(!text.contains("prompt"), "{text}");
         let mut blank = target("blank", "", 64, 32);
         if let Content::Target { prompt, .. } = &mut blank.content {
@@ -1345,14 +1192,12 @@ mod tests {
             (TargetSize::Fixed, 100, ImageFit::Stretch)
         );
 
-        // Written back the way it was read.
         let written = serde_json::to_value(&old).unwrap();
         assert_eq!(
             written["content"],
             json!({ "kind": "target", "owner": "plugin:bars", "width": 1920, "height": 1080, "config": null })
         );
 
-        // A following one says so, and keeps what it set.
         let mut follows = old.clone();
         if let Content::Target {
             sizing, scale, fit, ..
@@ -1384,7 +1229,6 @@ mod tests {
         assert_eq!(cost.targets, 2);
         assert_eq!(cost.target_pixels, 1920 * 1080 + 1280 * 720);
 
-        // Sizes as large as a saved one can claim saturate the sum.
         let huge = CanvasState {
             items: vec![
                 target("x", "plugin:bars", u32::MAX, u32::MAX),
@@ -1402,7 +1246,6 @@ mod tests {
         assert_eq!(value["content"]["owner"], "plugin:bars");
         assert!(value["content"].get("renderer").is_none());
 
-        // A target missing its size is kept as saved, not dropped.
         let body = json!({ "kind": "target", "owner": "plugin:bars" });
         let item: CanvasItem =
             serde_json::from_value(json!({ "id": "t", "content": body.clone() })).unwrap();
@@ -1417,7 +1260,6 @@ mod tests {
         assert!(!object.contains_key("state"));
         assert!(!object.contains_key("cases"));
 
-        // And one saved before the fields existed reads with neither.
         let old: CanvasItem = serde_json::from_value(json!({ "id": "o" })).unwrap();
         assert!(old.state.is_empty() && old.cases.is_empty());
     }
@@ -1444,7 +1286,6 @@ mod tests {
         assert_eq!(item.cases[0].opacity, 1.);
         assert!(!item.cases[1].visible);
 
-        // Cases that aren't a list at all cost the cases, not the item.
         let item: CanvasItem =
             serde_json::from_value(json!({ "id": "x", "state": "player.mute", "cases": "no" }))
                 .unwrap();
@@ -1494,7 +1335,6 @@ mod tests {
         assert_eq!(item.assets().collect::<Vec<_>>(), ["play-2", "pause-2"]);
         assert!(item.cases[1].asset.is_empty(), "an empty case stays empty");
 
-        // A text item names no asset of its own, and a case's still counts.
         let text = CanvasItem {
             content: Content::Text {
                 text: "%title%".into(),
@@ -1535,7 +1375,6 @@ mod tests {
         let plain = serde_json::to_value(grid("g")).unwrap();
         assert!(plain.get("hover").is_none() && plain.get("pressed").is_none());
 
-        // A look that doesn't parse costs the look, not the item.
         let odd: CanvasItem = serde_json::from_value(json!({
             "id": "x",
             "hover": "glow",
@@ -1595,7 +1434,6 @@ mod tests {
             assert_eq!(again["ease"], json!(0));
         }
 
-        // A hit this build doesn't read costs the setting, not the item.
         let odd: CanvasItem =
             serde_json::from_value(json!({ "id": "x", "hit": "alpha", "opacity": 0.5 })).unwrap();
         assert_eq!((odd.hit, odd.opacity), (Hit::Box, 0.5));
@@ -1628,7 +1466,6 @@ mod tests {
         let hover = item.cases[0].hover.as_ref().unwrap();
         assert_eq!(hover.asset, "gel_green_lit-2");
 
-        // A case look that doesn't parse costs the look, not the case.
         let odd: CanvasItem = serde_json::from_value(json!({
             "id": "x",
             "cases": [{ "when": "on", "asset": "a", "hover": 7 }],
@@ -1699,7 +1536,6 @@ mod tests {
 
     #[test]
     fn a_case_without_a_place_or_stack_writes_back_as_it_was_read() {
-        // Every case saved before cases could move anything looks like this.
         let saved = json!({
             "when": "dark",
             "visible": false,
@@ -1734,7 +1570,6 @@ mod tests {
         assert_eq!(case.stack.map(|stack| stack.gap), Some(24.));
         assert!(case.moves() && !case.is_plain());
 
-        // Only the fields set are written.
         let saved = serde_json::to_value(&case).unwrap();
         assert_eq!(
             saved["place"],
@@ -1742,7 +1577,6 @@ mod tests {
         );
         assert_eq!(serde_json::from_value::<Case>(saved).unwrap(), case);
 
-        // A place that doesn't parse costs the place, not the case.
         let odd: Case = serde_json::from_value(json!({
             "when": "tall",
             "opacity": 0.5,
@@ -1773,7 +1607,6 @@ mod tests {
         assert_eq!((placed.aspect, placed.scale), (Some(1.), 1.));
         assert_eq!(PlaceOverride::default().over(own), own);
 
-        // An edit takes just what it changed, keeping what was already set.
         let mut taken = over;
         let mut moved = placed;
         moved.position = Position::units([0., 40., 0.]);
@@ -1783,7 +1616,6 @@ mod tests {
         assert_eq!(taken.position, Some(Position::units([0., 40., 0.])));
         assert_eq!(taken.rotation, None);
 
-        // A lock taken off in the case saves as 0, which draws as none.
         assert_eq!(taken.aspect, Some(0.));
         assert_eq!(taken.over(own).aspect(), None);
     }

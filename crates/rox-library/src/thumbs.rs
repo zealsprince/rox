@@ -1,8 +1,3 @@
-//! The artwork service's durable half: 256px thumbnails cached in their own
-//! SQLite DB. A track row is keyed by file identity (path, mtime, size); the
-//! JPEG bytes live in a content-addressed pool, so an album's tracks share
-//! one image and one decode. No-art answers are cached too. Blocking.
-
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
@@ -11,10 +6,8 @@ use rusqlite::{Connection, OptionalExtension};
 
 use crate::art;
 
-/// The longest side of a stored thumbnail, per the artwork service contract.
 pub const SIZE: u32 = 256;
 
-/// JPEG: covers are photographic, and lossless costs ten times the disk.
 const QUALITY: u8 = 85;
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
@@ -22,7 +15,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     crate::migrate::run(&conn, MIGRATIONS)?;
-    // Sweep images a re-keyed row left with nothing pointing at them.
+
     conn.execute(
         "DELETE FROM images WHERE hash NOT IN
              (SELECT art_hash FROM thumbs WHERE art_hash <> 0)",
@@ -31,8 +24,6 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-/// A cache, not a source of truth: a future step that can't cheaply ALTER
-/// may drop and let the next scan regenerate. See [`crate::migrate`].
 const MIGRATIONS: &[crate::migrate::Migration] = &[
     crate::migrate::Migration {
         name: "baseline",
@@ -46,9 +37,6 @@ const MIGRATIONS: &[crate::migrate::Migration] = &[
     },
 ];
 
-/// The pre-ladder schema. art_path/art_mtime/art_size pin a folder cover's
-/// own identity, re-statted on a hit. Embedded art has an empty art_path;
-/// a no-art row records the directory, so a new cover.jpg misses.
 fn baseline(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS thumbs (
@@ -61,8 +49,7 @@ fn baseline(conn: &Connection) -> rusqlite::Result<()> {
             image     BLOB NOT NULL
         );",
     )?;
-    // Add the art_* columns to a pre-art cache in place; on a fresh table the
-    // ALTER fails harmlessly.
+
     for column in [
         "ALTER TABLE thumbs ADD COLUMN art_path TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE thumbs ADD COLUMN art_mtime INTEGER NOT NULL DEFAULT 0",
@@ -73,8 +60,6 @@ fn baseline(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Move the image bytes into a content-hash pool. Migrated rows key on the
-/// encoded bytes, fresh ones on the source; a row only needs to find its own.
 fn dedup_images(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS images (
@@ -83,7 +68,7 @@ fn dedup_images(conn: &Connection) -> rusqlite::Result<()> {
         );
         ALTER TABLE thumbs ADD COLUMN art_hash INTEGER NOT NULL DEFAULT 0;",
     )?;
-    // Stream the blobs; only (path, hash) pairs are held.
+
     let mut keyed: Vec<(String, i64)> = Vec::new();
     {
         let mut read = conn.prepare("SELECT path, image FROM thumbs WHERE length(image) > 0")?;
@@ -108,7 +93,6 @@ fn dedup_images(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// FNV-1a forced nonzero: 0 marks a no-art row.
 fn content_hash(bytes: &[u8]) -> i64 {
     match crate::hash::fnv1a(bytes) {
         0 => 1,
@@ -116,13 +100,7 @@ fn content_hash(bytes: &[u8]) -> i64 {
     }
 }
 
-/// JPEG bytes, or None for no art anywhere. A path that doesn't stat answers
-/// from the pool (see [`stored`]). Only a cover's first sight pays the
-/// decode; a cover caught mid-write stores nothing. The lock is held for
-/// lookups only, never file reads or the encode.
 pub fn thumbnail(conn: &Mutex<Connection>, path: &Path) -> Option<Vec<u8>> {
-    // Not a file (a station URL, a server's song id), or a deleted one: the
-    // pooled answer is all there is.
     let Ok(meta) = std::fs::metadata(path) else {
         return stored(conn, &path.to_string_lossy());
     };
@@ -149,22 +127,19 @@ pub fn thumbnail(conn: &Mutex<Connection>, path: &Path) -> Option<Vec<u8>> {
             })
             .optional()
             .ok()?;
-        if let Some((art_path, art_mtime, art_size, image)) = cached {
-            // The row holds if its cover source is unchanged. Empty art_path is
-            // embedded art, covered by the audio identity above.
-            if art_path.is_empty() || art::identity(Path::new(&art_path)) == (art_mtime, art_size) {
-                return image.filter(|bytes| !bytes.is_empty());
-            }
+        if let Some((art_path, art_mtime, art_size, image)) = cached
+            && (art_path.is_empty() || art::identity(Path::new(&art_path)) == (art_mtime, art_size))
+        {
+            return image.filter(|bytes| !bytes.is_empty());
         }
     }
-    // Stat the directory before resolving, the same order the folder cover's
-    // stat runs in, so a cover dropped in between reads as unseen.
+
     let (dir, dir_mtime, dir_size) = no_art_identity(path);
     let (art_hash, thumb, art_path, art_mtime, art_size, whole) = match art::cover_art_source(path)
     {
         art::Cover::Found { bytes, source, .. } => {
             let hash = content_hash(&bytes);
-            // A cover short of its end marker is still downloading: serve, don't store.
+
             let whole = art::complete(&bytes);
             let pooled: Option<Vec<u8>> = {
                 let conn = conn.lock().unwrap();
@@ -178,7 +153,6 @@ pub fn thumbnail(conn: &Mutex<Connection>, path: &Path) -> Option<Vec<u8>> {
             let thumb = match pooled {
                 Some(image) => image,
                 None => {
-                    // Undecodable bytes pool an empty image, so failures cache too.
                     let encoded = encode(&bytes, false).unwrap_or_default();
                     if whole {
                         let conn = conn.lock().unwrap();
@@ -195,10 +169,9 @@ pub fn thumbnail(conn: &Mutex<Connection>, path: &Path) -> Option<Vec<u8>> {
             let (art_path, art_mtime, art_size) = source_identity(&source);
             (hash, thumb, art_path, art_mtime, art_size, whole)
         }
-        // A preallocated download: the folder mtime won't move again when the
-        // bytes land, so a negative entry now would stick forever. Store nothing.
+        // A preallocated download: the folder mtime won't move again when the bytes land, so a
+        // negative entry now would stick forever.
         art::Cover::Settling => (0, Vec::new(), dir, dir_mtime, dir_size, false),
-        // The negative entry keys on the directory, so a new cover misses.
         art::Cover::None => (0, Vec::new(), dir, dir_mtime, dir_size, true),
     };
     if whole {
@@ -217,7 +190,6 @@ pub fn thumbnail(conn: &Mutex<Connection>, path: &Path) -> Option<Vec<u8>> {
     (!thumb.is_empty()).then_some(thumb)
 }
 
-/// [`store_bytes`]'s read side: the key alone decides.
 fn stored(conn: &Mutex<Connection>, key: &str) -> Option<Vec<u8>> {
     let conn = conn.lock().unwrap();
 
@@ -234,22 +206,15 @@ fn stored(conn: &Mutex<Connection>, key: &str) -> Option<Vec<u8>> {
     (!image.is_empty()).then_some(image)
 }
 
-/// Store a thumbnail from bytes that aren't a file (a server cover, a
-/// station favicon), keyed by the row's own key with zero identity columns.
-/// Takes the connection directly: a source sync owns it outright.
 pub fn store_bytes(conn: &Connection, bytes: &[u8], key: &str) -> Option<Vec<u8>> {
     store(conn, bytes, key, false)
 }
 
-/// [`store_bytes`] cropped to the picture's centred square, for art that only
-/// ever fills square tiles. gpui clips to rectangles, so a picture that isn't
-/// square can't keep a tile's rounded corners.
+/// gpui clips to rectangles, so a picture that isn't square can't keep a tile's rounded corners.
 pub fn store_square(conn: &Connection, bytes: &[u8], key: &str) -> Option<Vec<u8>> {
     store(conn, bytes, key, true)
 }
 
-/// Marks a square crop's pool hash, so it never stands in for the whole
-/// picture of the same bytes, or the other way round.
 const SQUARE: i64 = 0x5351_5541_5245_0000;
 
 fn store(conn: &Connection, bytes: &[u8], key: &str, square: bool) -> Option<Vec<u8>> {
@@ -272,7 +237,6 @@ fn store(conn: &Connection, bytes: &[u8], key: &str, square: bool) -> Option<Vec
         Some(image) => image,
 
         None => {
-            // Undecodable bytes pool an empty image, so failures cache too.
             let encoded = encode(bytes, square).unwrap_or_default();
             conn.prepare_cached("INSERT OR IGNORE INTO images (hash, image) VALUES (?1, ?2)")
                 .ok()?
@@ -295,7 +259,6 @@ fn store(conn: &Connection, bytes: &[u8], key: &str, square: bool) -> Option<Vec
     (!thumb.is_empty()).then_some(thumb)
 }
 
-/// Delete every row and image, then VACUUM so the file shrinks. Blocking.
 pub fn clear(conn: &Mutex<Connection>) {
     let conn = conn.lock().unwrap();
     let _ = conn.execute("DELETE FROM thumbs", []);
@@ -303,7 +266,6 @@ pub fn clear(conn: &Mutex<Connection>) {
     let _ = conn.execute_batch("VACUUM;");
 }
 
-/// Empty path for embedded art; the pre-read identity for folder art.
 fn source_identity(source: &art::ArtSource) -> (String, i64, i64) {
     match source {
         art::ArtSource::Embedded => (String::new(), 0, 0),
@@ -313,7 +275,6 @@ fn source_identity(source: &art::ArtSource) -> (String, i64, i64) {
     }
 }
 
-/// The parent directory, stored the same way it re-stats.
 fn no_art_identity(path: &Path) -> (String, i64, i64) {
     match path.parent() {
         Some(dir) => {
@@ -629,7 +590,6 @@ mod tests {
         let conn = Mutex::new(open(&db).unwrap());
         let old = thumbnail(&conn, &track).expect("a thumbnail");
 
-        // A different size, so the identity misses inside the same mtime second.
         std::fs::write(dir.join("cover.jpg"), jpeg(16, 2)).unwrap();
         let new = thumbnail(&conn, &track).expect("a regenerated thumbnail");
         assert_ne!(old, new);

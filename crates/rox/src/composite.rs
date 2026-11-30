@@ -1,9 +1,3 @@
-//! Shared plumbing for the composition panels (group, overlay, slide,
-//! drawer), which host other panels inside one dock slot and render them
-//! themselves. Children serialize into [`PanelState::children`] and rebuild
-//! through the panel registry. The dock never sees a hosted child, so there's
-//! no tab drag, zoom, or pop-out per slot; the catalog menus fill slots.
-
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,9 +22,6 @@ use rox_panel_api::panel::{AppState, PanelSettings};
 
 pub type Slot = Option<Arc<dyn PanelView>>;
 
-/// Open the focused child's settings, or the host's own. The dock's chord
-/// only reaches the container, so every composite overrides
-/// `Panel::open_settings` with this.
 pub fn open_slot_settings<'a, P: PanelSettings>(
     slots: impl IntoIterator<Item = &'a Slot>,
     window: &mut Window,
@@ -47,9 +38,7 @@ pub fn open_slot_settings<'a, P: PanelSettings>(
     }
 }
 
-/// `on_added_to` only reaches panels the dock holds directly, so the host
-/// introduces its tab panel to its children from render, or their fallback
-/// right-click menu goes nowhere. `introduced` keeps it to once per change.
+/// `on_added_to` only reaches panels the dock holds directly, so the host introduces its own.
 pub fn introduce_slots<'a>(
     children: impl IntoIterator<Item = &'a Arc<dyn PanelView>>,
     tab_panel: &Option<WeakEntity<TabPanel>>,
@@ -69,7 +58,6 @@ pub fn introduce_slots<'a>(
     }
 }
 
-/// Right-click routes to the tab panel's fallback menu unless the child serves its own.
 pub fn menu_routed_slot(
     child: &Arc<dyn PanelView>,
     tab_panel: &Option<WeakEntity<TabPanel>>,
@@ -96,27 +84,20 @@ pub fn menu_routed_slot(
     )
 }
 
-/// Hosted panel to host, reported from each host's render, so a child's
-/// right-click can reach the host's settings even with its controls hidden.
 #[derive(Default)]
 struct Hosts(HashMap<EntityId, Host>);
 
 impl Global for Hosts {}
 
-/// Swap one child for another in its slot. False once the child is gone.
 type Replace = Rc<dyn Fn(EntityId, Arc<dyn PanelView>, &mut App) -> bool>;
 
 struct Host {
     id: EntityId,
     label: SharedString,
-    /// Weak, so an entry left behind by a removed child no-ops.
     open: Rc<dyn Fn(&mut App)>,
     replace: Replace,
 }
 
-/// A host that can swap a child in place. Picking a preset from a hosted
-/// panel's settings rebuilds it here, the way a tabbed panel rebuilds in
-/// its tab slot.
 pub trait Hosting: PanelSettings {
     fn replace_child(
         &mut self,
@@ -126,7 +107,6 @@ pub trait Hosting: PanelSettings {
     ) -> bool;
 }
 
-/// The slot holding the child with this id, if any.
 pub fn slot_of(slots: &[Slot], id: EntityId) -> Option<usize> {
     slots.iter().position(|slot| {
         slot.as_ref()
@@ -134,7 +114,6 @@ pub fn slot_of(slots: &[Slot], id: EntityId) -> Option<usize> {
     })
 }
 
-/// Settles to a couple of map lookups once the slots stop changing.
 pub fn report_hosted<'a, P: Hosting>(
     children: impl IntoIterator<Item = &'a Arc<dyn PanelView>>,
     label: &str,
@@ -183,15 +162,11 @@ pub fn report_hosted<'a, P: Hosting>(
     }
 }
 
-/// Whether a composite holds this panel, so its settings window can offer
-/// presets the way a tabbed panel's does.
 pub fn hosts(child: EntityId, cx: &App) -> bool {
     cx.try_global::<Hosts>()
         .is_some_and(|hosts| hosts.0.contains_key(&child))
 }
 
-/// Swap a hosted child for `new` in its host's slot. False when nothing
-/// holds `child` any more.
 pub fn replace_hosted(child: EntityId, new: Arc<dyn PanelView>, cx: &mut App) -> bool {
     let replace = cx
         .try_global::<Hosts>()
@@ -219,7 +194,6 @@ pub fn host_settings_item(menu: PopupMenu, child: EntityId, cx: &App) -> PopupMe
     )
 }
 
-/// An empty slot dumps as the default state, so slot positions survive.
 pub fn dump_slots(slots: &[Slot], cx: &App) -> Vec<PanelState> {
     slots
         .iter()
@@ -230,7 +204,6 @@ pub fn dump_slots(slots: &[Slot], cx: &App) -> Vec<PanelState> {
         .collect()
 }
 
-/// An unregistered name builds the invalid-panel placeholder, keeping the dump intact.
 pub fn restore_slots(
     dock_area: &WeakEntity<DockArea>,
     state: &PanelState,
@@ -257,7 +230,6 @@ pub fn restore_slots(
         .collect()
 }
 
-/// For the layout tree. Empty slots come back as None so the tree can name the hole.
 pub fn hosted_children(panel: &Arc<dyn PanelView>, cx: &App) -> Option<Vec<Slot>> {
     let view = panel.view();
     if let Ok(group) = view.clone().downcast::<crate::panels::group::GroupPanel>() {
@@ -281,8 +253,6 @@ pub fn hosted_children(panel: &Arc<dyn PanelView>, cx: &App) -> Option<Vec<Slot>
     None
 }
 
-/// The docks a panel hosts, for the layout tree. None for a panel that
-/// hosts none.
 pub fn hosted_docks(
     panel: &Arc<dyn PanelView>,
     cx: &App,
@@ -310,13 +280,11 @@ pub fn pick_items(
     cx: &mut Context<PopupMenu>,
     on_pick: impl Fn(Arc<dyn PanelView>, &mut Window, &mut App) + Clone + 'static,
 ) -> PopupMenu {
-    // Presets lead here too, grayed by the same no-nesting rule.
     let dock = workspace.upgrade().map(|ws| ws.read(cx).dock().downgrade());
     if let Some(dock) = dock.clone() {
         menu = crate::panel_presets::pick_submenu(menu, dock, true, window, cx, on_pick.clone());
     }
     for section in catalog::sections() {
-        // Composites stay listed but grayed: one level of nesting.
         let disabled = catalog::is_arrangement(section);
         match section.group {
             None => {
@@ -357,7 +325,7 @@ pub fn pick_items(
             }
         }
     }
-    // Plugin panels trail the catalog they're presets of.
+
     if let Some(dock) = dock {
         menu = crate::panel_presets::plugins_submenu(menu, dock, true, window, cx, on_pick);
     }
@@ -382,7 +350,6 @@ fn pick_item(
     }))
 }
 
-/// Out of design mode the add button hides; the Workspace page can still fill it.
 pub fn empty_slot(
     id: impl Into<gpui::ElementId>,
     state: AppState,
@@ -423,8 +390,6 @@ pub fn empty_slot(
         })
 }
 
-/// Apply the child's min and max to its cell, the numbers the dock's splits
-/// honor, since nothing else reads them for a hosted panel.
 pub fn clamp_to_panel(cell: Div, child: &Slot, cx: &App) -> Div {
     let Some(child) = child else { return cell };
     let (min, max) = (child.min_size(cx), child.max_size(cx));
@@ -446,7 +411,6 @@ pub fn clamp_to_panel(cell: Div, child: &Slot, cx: &App) -> Div {
         })
 }
 
-/// Top-right, faint until hovered. The parent grip takes the top-left.
 pub fn corner_controls() -> Div {
     div()
         .absolute()
@@ -468,8 +432,6 @@ pub fn parent_controls() -> Div {
         .hover(|style| style.opacity(1.))
 }
 
-/// The host's own [`Panel::dropdown_menu`]. Needed because children take the
-/// body right-click, and a solo composite gets no tab bar to hang it off.
 pub fn parent_button<P: Panel>(
     tooltip: impl Into<SharedString>,
     cx: &mut Context<P>,
@@ -486,8 +448,6 @@ pub fn parent_button<P: Panel>(
         })
 }
 
-/// Replace, the child's settings, and Remove, after any rows `extend` adds.
-/// A locked child keeps only its settings row.
 #[allow(clippy::too_many_arguments)]
 pub fn slot_button<P: 'static>(
     id: (&'static str, usize),
@@ -553,7 +513,6 @@ pub fn slot_button<P: 'static>(
         })
 }
 
-/// The [`rox_panel_kit::ScrubState`] idiom, made axis-generic.
 #[derive(Clone, Default)]
 pub struct DividerState {
     bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
@@ -577,7 +536,6 @@ impl DividerState {
         self.dragging.load(Ordering::Relaxed)
     }
 
-    /// 0 to 1; overshoot clamps so the drag never lets go.
     fn fraction(&self, position: Point<Pixels>, axis: Axis) -> Option<f32> {
         let bounds = (*self.bounds.lock().unwrap())?;
         let extent = f32::from(bounds.size.along(axis));
@@ -589,8 +547,6 @@ impl DividerState {
     }
 }
 
-/// Call from the host's paint: window handlers last one frame, the
-/// [`rox_panel_kit::scrub_on_paint`] idiom. `apply` must notify.
 pub fn divider_on_paint(
     divider: &DividerState,
     axis: Axis,

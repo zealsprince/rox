@@ -1,18 +1,5 @@
-//! Opus decode, which symphonia 0.6 lacks: its Ogg reader maps an Opus stream
-//! to a track but nothing claims `CODEC_ID_OPUS`. rox's own converter writes
-//! .opus, so this is needed to play its own output. Backed by `opus-pure`, no
-//! C (ADR 2), picked by measurement: -89 to -126 dB of error against libopus
-//! on real tracks (`tests/fixtures/README.md`).
-//!
-//! Multistream (mapping family 1 past stereo) is refused, not decoded;
-//! `OpusMSDecoder` exists if someone wires it.
-//!
-//! Gapless (ADR 3): end padding arrives as `trim_end` from the Ogg reader, but
-//! its `trim_start` is always zero for Opus, so the pre-skip is read from
-//! `OpusHead` and dropped here, keyed off `packet.pts` so a seek can't redo it.
-//!
-//! Known gap: RFC 7845's 80 ms pre-roll after a seek isn't done, so the first
-//! frames after a seek can be slightly off.
+//! Symphonia 0.6 has no Opus decoder, and its Ogg reader always gives Opus a zero `trim_start`,
+//! so the pre-skip comes from `OpusHead`, keyed off `packet.pts` so a seek can't redo it.
 
 use symphonia::core::audio::{
     AsGenericAudioBufferRef, AudioBuffer, AudioMut, AudioSpec, GenericAudioBufferRef,
@@ -30,16 +17,13 @@ use symphonia::core::support_audio_codec;
 /// 120 ms at 48 kHz, the longest packet. Buffers are sized to it at open and never grow.
 const MAX_FRAMES_PER_PACKET: usize = 5760;
 
-/// Opus always decodes at 48 kHz; the `OpusHead` rate is only what the encoder was fed.
 const OPUS_RATE: u32 = 48_000;
 
 pub struct OpusDecoder {
     params: AudioCodecParameters,
     inner: opus_pure::OpusDecoder,
-    /// `None` at 0 dB, so the common case is an exact passthrough.
     gain: Option<f32>,
     pre_skip: u64,
-    /// Part of the trait contract; rox never turns gapless off.
     gapless: bool,
     channels: usize,
     buf: AudioBuffer<f32>,
@@ -116,7 +100,6 @@ impl OpusDecoder {
         }
 
         if self.gapless {
-            // Pts counts from zero including the pre-skip, so after a seek this is zero.
             let pts = packet.pts.get().max(0) as u64;
             let skip = self.pre_skip.saturating_sub(pts).min(frames as u64) as usize;
             self.buf.trim(skip, packet.trim_end.get() as usize);
@@ -126,8 +109,7 @@ impl OpusDecoder {
     }
 }
 
-/// Pre-skip (u16 at byte 10) and output gain (Q7.8 dB i16 at byte 16) from
-/// `OpusHead`, RFC 7845 5.1. A short header reads as neither.
+/// Pre-skip (u16 at byte 10) and output gain (Q7.8 dB i16 at byte 16), RFC 7845 5.1.
 fn parse_head(head: &[u8]) -> (u64, Option<f32>) {
     let pre_skip = head
         .get(10..12)
@@ -142,10 +124,7 @@ fn parse_head(head: &[u8]) -> (u64, Option<f32>) {
 }
 
 impl AudioDecoder for OpusDecoder {
-    /// Opus packets decode independently, so there's no overlap to reconstruct.
     fn reset(&mut self) {
-        // Can't fail with the parameters that built it, but the trait can't report
-        // it either, so log rather than swallow.
         if let Err(e) = self.inner.reset_state() {
             log::warn!("opus: decoder reset failed ({e})");
         }
@@ -233,7 +212,6 @@ mod opus_tests {
         );
     }
 
-    /// 0 dB must not become a multiply by a rounded 1.0.
     #[test]
     fn a_zero_header_gain_is_no_gain_at_all() {
         let (_, gain) = parse_head(&head(2, 312, 0, 0));
@@ -276,7 +254,6 @@ mod opus_tests {
         assert_eq!(dec.channels, 2);
     }
 
-    /// One second of 440 Hz; the ffmpeg command is in the fixtures README.
     fn fixture() -> rox_library::locator::Locator {
         named("tone-440.opus")
     }
@@ -289,8 +266,7 @@ mod opus_tests {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
     }
 
-    /// 48960 decoded frames: 312 pre-skip, 48000 tone, 648 padding. A clean
-    /// second means both trims landed.
+    /// 48960 decoded frames: 312 pre-skip, 48000 tone, 648 padding.
     #[test]
     fn the_fixture_decodes_to_exactly_one_second() {
         let audio = crate::engine::decode_window(&fixture(), 0.0, OPUS_RATE, 1_000_000)
@@ -302,9 +278,6 @@ mod opus_tests {
         );
     }
 
-    /// The anti-collapse regression: a band at sixteen blocks, which overflowed
-    /// opus-decoder 0.1.1's `u8` mask (it panics here at packet 75 of 101). A
-    /// sine never reaches that path.
     #[test]
     fn the_transient_fixture_decodes_without_panicking() {
         let audio = crate::engine::decode_window(
@@ -321,8 +294,7 @@ mod opus_tests {
         );
     }
 
-    /// Right length isn't enough for a wrong mask. ffmpeg reads RMS 0.125/0.126,
-    /// peak 0.774.
+    /// ffmpeg reads RMS 0.125/0.126, peak 0.774.
     #[test]
     fn the_transient_fixture_decodes_to_the_level_libopus_reads() {
         let audio = crate::engine::decode_window(
@@ -344,8 +316,6 @@ mod opus_tests {
         );
     }
 
-    /// ffmpeg's volumedetect reads RMS 0.0624 (lavfi's sine is near -18 dBFS);
-    /// this decode reads 0.0626.
     #[test]
     fn the_fixture_decodes_to_a_440_hz_tone() {
         let audio = crate::engine::decode_window(&fixture(), 0.0, OPUS_RATE, 1_000_000)
@@ -357,7 +327,6 @@ mod opus_tests {
             "the level matches what ffmpeg reads out of the same file, RMS {rms}"
         );
 
-        // Skip 10 ms at each end so attack and release don't skew the count.
         let skip = 480;
         let body = &left[skip..left.len() - skip];
         let crossings = body

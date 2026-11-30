@@ -1,9 +1,3 @@
-//! The searchable dropdown the font, language and icon pickers share: a
-//! [`select_field`](crate::ui::select_field) over a popover with a search box,
-//! since a `PopupMenu` is built once and can't be filtered. It keeps rox's own
-//! menu chrome: the library's dropdown paints on the structural background,
-//! which vanishes once surfaces go translucent.
-
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -20,7 +14,6 @@ use rox_design::{palette, tokens};
 
 use crate::ui as settings_ui;
 
-/// Takes the value a row sets, None for the head row that clears to default.
 type Pick = Rc<dyn Fn(Option<String>, &mut App)>;
 
 type Commit = Rc<dyn Fn(Option<String>, &mut Window, &mut App)>;
@@ -29,24 +22,16 @@ const ROW_H: Pixels = px(22.);
 
 const ROWS: usize = 12;
 
-/// Wider than the field, which truncates a long label.
 const LIST_W: Pixels = px(240.);
 
-/// A `None` value is the head row that clears the override; an active query
-/// filters it out.
 #[derive(Clone, PartialEq)]
 pub struct PickRow {
     pub label: SharedString,
     pub value: Option<SharedString>,
-    /// Extra search terms, lowercase by contract: "canadian" finds English.
     pub terms: Vec<SharedString>,
     pub icon: Option<SharedString>,
 }
 
-/// The strings are the caller's because the caller knows whether they
-/// translate.
-// `use<..>` and the named `A` for the same reason as the crate root's
-// `picker`.
 #[allow(clippy::too_many_arguments)]
 pub fn search_picker<P, A>(
     id: &'static str,
@@ -78,8 +63,6 @@ where
     }
 }
 
-/// Kept in the element's keyed state, so a host builds a picker with one
-/// call and owns nothing.
 struct Search {
     input: Entity<InputState>,
     all: Arc<Vec<PickRow>>,
@@ -114,7 +97,6 @@ impl Search {
         }
     }
 
-    /// The state outlives a locale switch, so take a changed row set.
     fn retarget(
         &mut self,
         all: &Arc<Vec<PickRow>>,
@@ -152,7 +134,6 @@ impl Search {
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
     }
 
-    /// Opens on an empty query with the current value under the cursor.
     fn reset(
         &mut self,
         current: &Option<SharedString>,
@@ -182,7 +163,7 @@ impl Search {
             return;
         }
         self.selected = next;
-        // Non-strict, so a row already in view doesn't jerk to the top.
+
         self.scroll.scroll_to_item(next, ScrollStrategy::Top);
         cx.notify();
     }
@@ -222,7 +203,6 @@ impl RenderOnce for SearchPicker {
         let empty = self.empty;
 
         Popover::new((self.id, 0usize))
-            // rox draws the surface itself.
             .appearance(false)
             .track_focus(&focus)
             .trigger(settings_ui::select_field(self.id, self.label, false))
@@ -273,9 +253,6 @@ impl RenderOnce for SearchPicker {
                                     let commit = commit.clone();
                                     row_body(row.label, row.icon, picked, ix == state.selected)
                                         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                            // Left to bubble, the press focuses the
-                                            // popover it just closed, and the keys
-                                            // go with it.
                                             window.prevent_default();
                                             commit(value.clone(), window, cx)
                                         })
@@ -297,8 +274,7 @@ impl RenderOnce for SearchPicker {
                     .border_1()
                     .border_color(palette::border_light())
                     .shadow_md()
-                    // A one-line input never hands the arrows on, so take
-                    // them on the way down.
+                    // A one-line input never hands the arrows on, so take them on the way down.
                     .capture_action({
                         let search = search.clone();
                         cx.listener(move |_, _: &MoveUp, _, cx| {
@@ -314,9 +290,8 @@ impl RenderOnce for SearchPicker {
                     .capture_action({
                         let search = search.clone();
                         let pick = pick.clone();
-                        // Not through `commit`: this runs inside the popover's
-                        // update, and `commit`'s `popover.update` would nest
-                        // and panic.
+                        // Not through `commit`: this runs inside the popover's update, and `commit`
+                        // would nest it.
                         cx.listener(move |this, _: &Enter, window, cx| {
                             if let Some(value) = search.read(cx).picked() {
                                 pick(value, cx);
@@ -347,7 +322,6 @@ impl RenderOnce for SearchPicker {
     }
 }
 
-/// The tick trails rather than leads so unpicked rows don't all get its indent.
 fn row_body(
     label: SharedString,
     icon: Option<SharedString>,
@@ -366,7 +340,6 @@ fn row_body(
         .cursor_pointer()
         .when(selected, |d| d.bg(palette::bg_menu_hover()))
         .hover(|d| d.bg(palette::bg_menu_hover()))
-        // Menu-scale glyph, matching a panel settings menu item.
         .when_some(icon, |d, path| d.child(Icon::default().path(path)))
         .child(
             div()

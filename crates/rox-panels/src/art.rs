@@ -1,13 +1,3 @@
-//! The art view panel: the catalog as a cover carousel, NekoRoX's shelf.
-//! One album centered and square, its neighbors shrinking, turning, and
-//! tucking behind it toward both edges. A row by default, or a column by a
-//! setting. The turn is a real projection through the sprite pipeline,
-//! since gpui has no 3D of its own. It shares the album grid's model: one
-//! entry per album in canonical order, textures through the shared artwork
-//! service, the same search, follow-playing, dim, and play rules. Per the
-//! workspace rule, a browsing surface is a panel of its own, never a
-//! library view mode.
-
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -50,57 +40,40 @@ use crate::thumbs::Thumb;
 
 const TILE_ROUNDING_MAX: f32 = 100.;
 
-/// Covers drawn to each side of the centered one, and the setting's ceiling.
 const VIS: u8 = 5;
 const VIS_MAX: f32 = 16.;
 
-/// Scale per step out from center, floored at [`MIN_SCALE`].
 const SHRINK: f32 = 0.86;
 const MIN_SCALE: f32 = 0.5;
 
-/// The first flank's center, in percent of the hero's edge. Under 100 the
-/// neighbor tucks behind the hero.
 const SHIFT0: f32 = 56.;
 const SHIFT_MIN: f32 = 20.;
 const SHIFT_MAX: f32 = 140.;
-/// Each further cover's step past the first, same units. Also the drag
-/// mapping: how far the shelf travels per cover.
+
 const STEP: f32 = 30.;
 const STEP_MIN: f32 = 5.;
 const STEP_MAX: f32 = 100.;
 
-/// How dark a fully turned cover's shading goes, as a fraction of the
-/// panel's background.
 const TURN_SCRIM: f32 = 90. / 255.;
 
-/// The deepest cover's brightness, in percent. The covers between share the
-/// distance evenly.
 const RECEDE: f32 = 20.;
 
-/// How much of its step the last cover spends fading out, so covers arrive
-/// and leave instead of popping.
 const EDGE_FADE: f32 = 1.0;
-/// Below this opacity a cover stops taking clicks and hovers.
+
 const HIT_OP: f32 = 0.08;
 
-/// Covers past the shelf's depth whose artwork and disc bake start early.
 const WARM: i64 = 4;
 
 const LABEL_H: f32 = 40.;
 
-/// The mirror's length past a cover's lower edge, as a fraction of the
-/// cover, and its starting opacity.
 const REFL: f32 = 0.32;
 const REFL_OP: f32 = 0.45;
 const REFL_GAP: f32 = 2.;
 
-/// Flank turn in degrees, its ceiling, and the projection's focal length in
-/// hero edges. Past 85 a cover is edge-on. Negative turns the rack outward.
 const TILT: f32 = 55.;
 const TILT_MAX: f32 = 85.;
 const FOCAL: f32 = 2.8;
 
-/// Wheel travel, in px, that advances the carousel by one cover.
 const WHEEL_STEP: f32 = 40.;
 
 const FALLBACK_W: f32 = 600.;
@@ -112,20 +85,19 @@ pub struct ArtConfig {
     pub chrome: PanelChrome,
     #[serde(default)]
     pub query: String,
-    /// The query only applies while the search box shows.
+
     #[serde(default)]
     pub search: bool,
     #[serde(default)]
     pub query_source: QuerySource,
     #[serde(default)]
     pub vertical: bool,
-    /// Size the hero off the cross axis alone, letting the flanks run off
-    /// the panel edge.
+
     #[serde(default)]
     pub fill: bool,
     #[serde(default)]
     pub follow_playing: bool,
-    /// Glide the playing album back to center after the shelf sits idle.
+
     #[serde(default)]
     pub resume_playing: bool,
     #[serde(default)]
@@ -134,13 +106,13 @@ pub struct ArtConfig {
     pub dim_playing: bool,
     #[serde(default)]
     pub desaturate_playing: bool,
-    /// Dim and desaturate even when nothing plays.
+
     #[serde(default)]
     pub dim_always: bool,
-    /// How far the dimmed covers fade, in percent of fully hidden.
+
     #[serde(default = "default_dim")]
     pub dim: f32,
-    /// Corner rounding, in percent of circular.
+
     #[serde(default)]
     pub rounding: f32,
     #[serde(default = "default_true")]
@@ -149,26 +121,24 @@ pub struct ArtConfig {
     pub shadow: bool,
     #[serde(default)]
     pub glow: bool,
-    /// The rounding knob stands down while a style is on.
+
     #[serde(default)]
     pub disc_style: DiscStyle,
-    /// Art rounding only applies with this off.
+
     #[serde(default = "default_true")]
     pub perspective: bool,
-    /// Flank turn, in degrees.
+
     #[serde(default = "default_tilt")]
     pub tilt: f32,
-    /// The first flank's distance from the hero, in percent of its edge.
+
     #[serde(default = "default_spacing")]
     pub spacing: f32,
-    /// The gap between covers past the first flank, in percent of the hero's
-    /// edge. Also the drag mapping.
+
     #[serde(default = "default_stride")]
     pub stride: f32,
     #[serde(default = "default_visible")]
     pub visible: u8,
-    /// Painted as a wash toward the background, not transparency, since
-    /// see-through covers would show the whole overlapping stack.
+
     #[serde(default = "default_recede")]
     pub recede: f32,
     #[serde(default)]
@@ -179,7 +149,7 @@ pub struct ArtConfig {
     pub letters_side: LetterSide,
     #[serde(default)]
     pub label: LabelPos,
-    /// The centered cell index at save time, restored on relaunch.
+
     #[serde(default, skip_serializing_if = "is_zero")]
     pub center: usize,
 }
@@ -250,7 +220,6 @@ impl Default for ArtConfig {
     }
 }
 
-/// The built-in presets, keyed by their name's i18n key.
 pub fn builtin_presets() -> Vec<(&'static str, ArtConfig)> {
     vec![
         (
@@ -316,14 +285,10 @@ pub fn builtin_presets() -> Vec<(&'static str, ArtConfig)> {
     ]
 }
 
-/// One album's run in the current view. `art` resolves on first paint; the
-/// inner None is a track the store no longer knows.
 struct Cell {
     start: usize,
     len: u32,
     art: Option<Option<PathBuf>>,
-    /// Eased opacity under the dim mode. None until first paint, which starts
-    /// at the target so only changes fade.
     dim: Option<f32>,
 }
 
@@ -339,8 +304,6 @@ fn quad_aabb(quad: &[[f32; 2]; 4]) -> (f32, f32, f32, f32) {
     (min_x, min_y, max_x - min_x, max_y - min_y)
 }
 
-/// Point in a convex quad, corners in order. A point on an edge counts as
-/// in, so a click on the seam between two covers lands.
 fn inside(quad: &[[f32; 2]; 4], p: [f32; 2]) -> bool {
     let (mut left, mut right) = (false, false);
     for i in 0..4 {
@@ -353,8 +316,6 @@ fn inside(quad: &[[f32; 2]; 4], p: [f32; 2]) -> bool {
     !(left && right)
 }
 
-/// The centered square as a fractional source rect for `paint_image_quad`,
-/// matching `ObjectFit::Cover`, since thumbs aren't baked square.
 fn square_source(data: &RenderImage) -> Bounds<f32> {
     let size_px = data.size(0);
     let (iw, ih) = (size_px.width.0 as f32, size_px.height.0 as f32);
@@ -382,56 +343,37 @@ struct Placement {
     top: f32,
     w: f32,
     h: f32,
-    /// The window-edge fade, before the dim mode multiplies in.
     fade: f32,
     recede: f32,
-    /// 0 at the hero, 1 a full step out.
     turn: f32,
 }
 
 pub struct ArtPanel {
     state: AppState,
     config: ArtConfig,
-    /// The canonical order while the query is empty, otherwise the hits
-    /// re-sorted canonically so an album stays one contiguous run.
     view: Arc<Vec<u32>>,
     cells: Vec<Cell>,
-    /// Cells still easing their dim, so a frame doesn't scan every cover.
     dimming: HashSet<usize>,
-    /// Each distinct initial and its first cell.
     letters: Vec<(SharedString, usize)>,
     discs: DiscCache,
     search: Entity<SearchBox>,
-    /// A set of one, so the grid's context menu and publish path apply as is.
     selected: HashSet<usize>,
     hovered: Option<usize>,
-    /// The animated center, fractional while a move is in flight.
     pos: f32,
     goal: f32,
-    /// True while a drag or its coast owns `pos`. Clears once the ease takes
-    /// over.
     coasting: bool,
-    /// Set by a user move, spent on the next settle so a scrub publishes only
-    /// the album it lands on.
     publish_pending: bool,
     wheel: f32,
-    /// The dock caches panels, so a resize repaints without re-rendering. A
-    /// measuring canvas compares against this and notifies on drift.
+    /// The dock caches panels, so a resize repaints without re-rendering.
     size: Size<Pixels>,
     origin: gpui::Point<Pixels>,
-    /// Painted cover outlines in shelf space, nearest first. Clicks test the
-    /// shape, since a turned cover's box holds floor it doesn't cover.
     hits: Vec<(usize, [[f32; 2]; 4])>,
     flick: FlickState,
     last_tick: Instant,
     resume_idle: ResumeIdle,
     playing_key: Option<TrackKey>,
-    /// Kept fresh by `sync_playing` and `rebuild` so per-frame dimming never
-    /// rescans.
     playing_ix: Option<usize>,
     playing: bool,
-    /// The last published centered cell, so a settle republishes only on
-    /// change.
     centered: Option<usize>,
     rounding_scrub: ScrubState,
     dim_scrub: ScrubState,
@@ -442,9 +384,7 @@ pub struct ArtPanel {
     recede_scrub: ScrubState,
     value_edit: panel::ValueEdit,
     error: Option<SharedString>,
-    /// Applied on the next render, where a window exists to set the input.
     resync_box: bool,
-    /// Runtime only: a restore re-pins from whatever is picked then.
     selection_ids: Vec<i64>,
     type_ahead: String,
     type_ahead_at: Option<Instant>,
@@ -456,7 +396,6 @@ pub struct ArtPanel {
     _query_changed: Subscription,
     _selection_changed: Subscription,
     _player_changed: Subscription,
-    /// Drops the phrase on blur so tab goes back to walking panels.
     _type_ahead_blur: Subscription,
 }
 
@@ -475,9 +414,7 @@ impl ArtPanel {
                 }
                 let was = this.playing_ix;
                 this.rebuild(cx);
-                // The catalog loads after a restored track starts, so the launch's
-                // follow waits for this first rebuild. One that leaves the playing
-                // tile in place doesn't re-follow, so an add can't yank the view.
+
                 if this.config.follow_playing && this.playing_ix != was {
                     this.follow_playing(cx);
                 }
@@ -506,7 +443,7 @@ impl ArtPanel {
         let _player_changed = cx.observe(&state.player, |this: &mut Self, _, cx| {
             this.sync_playing(cx)
         });
-        // Follow-playing owns the center on launch, so it skips the saved one.
+
         let start = if config.follow_playing {
             0
         } else {
@@ -546,8 +483,6 @@ impl ArtPanel {
             playing_key: None,
             playing_ix: None,
             playing: false,
-            // Suppress the launch settle's publish: a restore doesn't
-            // reselect.
             centered: Some(start as usize),
             rounding_scrub: ScrubState::default(),
             dim_scrub: ScrubState::default(),
@@ -573,12 +508,11 @@ impl ArtPanel {
             _type_ahead_blur,
         };
         this.rebuild(cx);
-        // A duplicate opens with a track already playing.
+
         this.sync_playing(cx);
         this
     }
 
-    /// The player notifies every pump, so the compares keep this cheap.
     fn sync_playing(&mut self, cx: &mut Context<Self>) {
         let (playing, path) = {
             let player = self.state.player.read(cx);
@@ -615,7 +549,6 @@ impl ArtPanel {
         )
     }
 
-    /// The automatic follow never touches the selection.
     fn follow_playing(&mut self, cx: &mut Context<Self>) {
         let Some(cell_ix) = self.playing_ix else {
             return;
@@ -629,7 +562,6 @@ impl ArtPanel {
         cx.notify();
     }
 
-    /// Unlike the automatic follow, the menu's jump publishes the selection.
     fn jump_to_playing(&mut self, cx: &mut Context<Self>) {
         let Some(cell_ix) = self.playing_ix else {
             return;
@@ -644,8 +576,6 @@ impl ArtPanel {
         }
     }
 
-    /// The clock only fires after a full untouched window, so no idle check
-    /// here.
     fn resume_to_playing(&mut self, cx: &mut Context<Self>) {
         if self.config.resume_playing {
             self.follow_playing(cx);
@@ -667,8 +597,6 @@ impl ArtPanel {
         cx.notify();
     }
 
-    /// Measured off `goal` rather than `pos`, so a held arrow banks its steps
-    /// instead of fighting the ease.
     fn step_cover(&mut self, delta: i64, cx: &mut Context<Self>) {
         let last = self.max_index() as i64;
         let target = (self.goal.round() as i64 + delta).clamp(0, last) as usize;
@@ -683,7 +611,6 @@ impl ArtPanel {
         self.navigate(ix, cx);
     }
 
-    /// Modifiers pass through so the workspace keeps its shortcuts.
     fn on_panel_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         if keystroke.modifiers.control || keystroke.modifiers.platform || keystroke.modifiers.alt {
@@ -713,16 +640,13 @@ impl ArtPanel {
                 if text == " " && !panel::type_ahead_live(self.type_ahead_at) {
                     return;
                 }
-                // Stop here so space doesn't also fire the workspace's
-                // TogglePlayback binding.
+                // Stop here so space doesn't also fire the workspace's TogglePlayback binding.
                 cx.stop_propagation();
                 self.type_to(text.clone(), cx);
             }
         }
     }
 
-    /// Split a leading `field:` pin off the phrase. True means it pins the
-    /// artist, false the album; other fields read literally.
     fn type_ahead_pin(phrase: &str) -> Option<(bool, &str)> {
         let (name, rest) = phrase.split_once(':')?;
         let (_, field) = QUERY_FIELDS
@@ -735,11 +659,9 @@ impl ArtPanel {
         }
     }
 
-    /// A fresh phrase starts past the centered cover, so the same letter
-    /// steps to the next match. A grown one re-tests it so refining stays put.
     fn type_to(&mut self, text: String, cx: &mut Context<Self>) {
         let grown = panel::type_ahead_grow(&mut self.type_ahead, &mut self.type_ahead_at, text);
-        // Repaint even on a miss: the badge changed.
+
         panel::type_ahead_fade(cx);
         cx.notify();
         let len = self.cells.len();
@@ -765,7 +687,6 @@ impl ArtPanel {
         }
     }
 
-    /// True when there was a phrase, for the escape ladder.
     fn clear_type_ahead(&mut self, cx: &mut Context<Self>) -> bool {
         if self.type_ahead.is_empty() {
             return false;
@@ -776,8 +697,6 @@ impl ArtPanel {
         true
     }
 
-    /// Tab's cycle. Leaves the window stamp alone so a run of tabs doesn't
-    /// revive the badge.
     fn type_step(&mut self, back: bool, cx: &mut Context<Self>) {
         if self.type_ahead.is_empty() {
             return;
@@ -826,8 +745,6 @@ impl ArtPanel {
         }
     }
 
-    /// Drops the measured frame so the next paint re-measures the new cross
-    /// axis.
     fn set_orientation(&mut self, vertical: bool, cx: &mut Context<Self>) {
         if self.config.vertical == vertical {
             return;
@@ -837,15 +754,12 @@ impl ArtPanel {
         cx.notify();
     }
 
-    /// Hits filter the canonical order rather than being iterated, or an
-    /// album's scattered rows would split into duplicate covers. Breaks on
-    /// the album artist so a compilation stays one cover.
+    /// Iterating the hits instead would split an album's scattered rows into duplicate covers.
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.cells.clear();
         self.dimming.clear();
         self.selected.clear();
-        // The same index can now be a different album, so a settle there
-        // must publish.
+
         self.centered = None;
         self.hovered = None;
         self.view = {
@@ -906,8 +820,7 @@ impl ArtPanel {
         if let Some(projection) = self.state.library.read(cx).projection() {
             for (ix, cell) in self.cells.iter().enumerate() {
                 let row = self.view[cell.start] as usize;
-                // The ordering's key, so a sort-tagged name lands under the
-                // rail's letter.
+
                 let name = projection
                     .album_artists
                     .sort_key(projection.album_artist[row] as usize);
@@ -917,8 +830,7 @@ impl ArtPanel {
                 }
             }
         }
-        // Only clamp once the projection is loaded, or a cold start pins the
-        // restored center to 0.
+        // Only clamp once the projection is loaded, or a cold start pins the restored center to 0.
         if has_projection {
             let max = self.max_index();
             self.pos = self.pos.clamp(0., max);
@@ -976,7 +888,6 @@ impl ArtPanel {
             .collect()
     }
 
-    /// The first track's artist stands in for the album's.
     fn cell_artist(&self, ix: usize, cx: &App) -> Option<String> {
         let cell = self.cells.get(ix)?;
         let row = *self.view.get(cell.start)?;
@@ -994,8 +905,7 @@ impl ArtPanel {
             let id = self.cells.get(ix).and_then(|cell| {
                 let projection = library.projection()?;
                 let row = *self.view.get(cell.start)?;
-                // The untagged bucket keeps the placeholder instead of a
-                // loose track's art.
+
                 if projection.resolve(row).album.is_empty() {
                     return None;
                 }
@@ -1031,8 +941,6 @@ impl ArtPanel {
         self.play_many(vec![ix], cx);
     }
 
-    /// Plays as context, not queued entries, so the queue keeps what was
-    /// hand-picked (ADR 16).
     fn play_many(&mut self, ixs: Vec<usize>, cx: &mut Context<Self>) {
         let ids: Vec<i64> = ixs
             .iter()
@@ -1075,14 +983,13 @@ impl ArtPanel {
     fn hero_side(&self) -> f32 {
         let (w, h) = self.frame();
         let avail_h = h - LABEL_H;
-        // A row mirrors one floor below, a column both side edges.
+
         let (floor, sides) = if self.config.reflection {
             (1.0 + REFL, 1.0 + 2.0 * REFL)
         } else {
             (1.0, 1.0)
         };
-        // Fit keeps the first flanks inside the panel, trading hero size for
-        // wider spacing. Fill spends the whole axis and lets the flanks clip.
+
         let cap = if self.config.fill {
             1.0
         } else {
@@ -1122,8 +1029,6 @@ impl ArtPanel {
         self.config.desaturate_playing && self.receded(ix)
     }
 
-    /// A hit returns at once. A miss claims one off-thread bake and returns
-    /// None until it lands.
     fn disc_of(
         &mut self,
         path: PathBuf,
@@ -1159,8 +1064,6 @@ impl ArtPanel {
         None
     }
 
-    /// The quad arrives relative to the canvas' top-left, and the paint hook
-    /// re-anchors it to wherever the div ends up.
     fn quad_canvas(
         quad: [[f32; 2]; 4],
         image: Option<Arc<gpui::Image>>,
@@ -1192,8 +1095,7 @@ impl ArtPanel {
                 let Some((data, mut source)) = data else {
                     return;
                 };
-                // A mirror samples backwards instead of inverting its
-                // corners, so the vertex map stays orientation-true.
+
                 match flip {
                     Some(Axis::Horizontal) => {
                         source.origin.y += source.size.height;
@@ -1215,8 +1117,6 @@ impl ArtPanel {
         .into_any_element()
     }
 
-    /// Bake a few covers past the shelf, so a scroll doesn't show flat art
-    /// popping into discs.
     fn warm_discs(&mut self, cx: &mut Context<Self>) {
         if self.config.disc_style == DiscStyle::Off {
             return;
@@ -1226,8 +1126,7 @@ impl ArtPanel {
         let center = self.pos.round() as i64;
         let lo = (center - reach).clamp(0, last);
         let hi = (center + reach).clamp(0, last);
-        // Outward from the center, so a full pool spends its slots on the
-        // nearest covers.
+
         let mut window: Vec<i64> = (lo..=hi).collect();
         window.sort_by_key(|ix| (ix - center).abs());
         for ix in window {
@@ -1246,7 +1145,6 @@ impl ArtPanel {
         }
     }
 
-    /// Bakes are per style, so a change drops the cache.
     fn set_disc_style(&mut self, style: DiscStyle, cx: &mut Context<Self>) {
         if self.config.disc_style != style {
             self.config.disc_style = style;
@@ -1255,23 +1153,17 @@ impl ArtPanel {
         cx.notify();
     }
 
-    /// The only real transparency a cover gets. The window runs a cover
-    /// deeper than the count to make room for the ramp.
     fn edge_fade(&self, a: f32) -> f32 {
         let depth = self.visible() as f32;
         ((depth + EDGE_FADE - a) / EDGE_FADE).clamp(0., 1.)
     }
 
-    /// 0 at the center to 1 gone. The deepest cover lands on the setting
-    /// however deep the rack runs.
     fn recede(&self, a: f32) -> f32 {
         let depth = self.visible() as f32;
         let back = (self.config.recede / 100.).clamp(0., 1.);
         1.0 - (1.0 - (1.0 - back) * (a / depth)).clamp(back, 1.0)
     }
 
-    /// Corners wind the same way for the keystone and the flat rect, so the
-    /// containment test doesn't care which it got.
     fn outline(&self, d: f32, hero: f32, cx_px: f32, cy_px: f32) -> [[f32; 2]; 4] {
         if self.config.perspective {
             return self.quad(d, hero, cx_px, cy_px);
@@ -1285,7 +1177,6 @@ impl ArtPanel {
         ]
     }
 
-    /// `hits` is built nearest-first, so the first match is the cover on top.
     fn hit(&self, at: gpui::Point<Pixels>) -> Option<usize> {
         let p = [
             f32::from(at.x - self.origin.x),
@@ -1297,13 +1188,10 @@ impl ArtPanel {
             .map(|(ix, _)| *ix)
     }
 
-    /// The cover and its reflection both read this, which keeps the mirror
-    /// under its cover through every scrub frame.
     fn placement(&self, d: f32, hero: f32, cx_px: f32, cy_px: f32) -> Placement {
         let a = d.abs();
         let scale = SHRINK.powf(a).max(MIN_SCALE);
-        // Only the projection turns a cover. Squashing a flat face reads as
-        // squeezed, not turned.
+
         let turn = if self.config.perspective {
             a.clamp(0., 1.)
         } else {
@@ -1326,8 +1214,6 @@ impl ArtPanel {
         }
     }
 
-    /// Corners clockwise from the texture's top-left, in shelf coordinates.
-    /// The cover rotates about its cross axis, inner edge toward the viewer.
     fn quad(&self, d: f32, hero: f32, cx_px: f32, cy_px: f32) -> [[f32; 2]; 4] {
         let a = d.abs();
         let scale = SHRINK.powf(a).max(MIN_SCALE);
@@ -1336,11 +1222,10 @@ impl ArtPanel {
         let (sin, cos) = theta.sin_cos();
         let focal = hero * FOCAL;
         let off = self.offset_units(d) * hero;
-        // An edge at offset `u` along the scroll axis sits at depth u * sin.
+
         let edge = |u: f32| {
             let s = focal / (focal + u * sin);
-            // Cap the near edge to the hero's band so the floor seams hold
-            // one clean line.
+
             let s = s.min(hero / 2.0 / half);
             (u * cos * s, half * s)
         };
@@ -1368,8 +1253,6 @@ impl ArtPanel {
         }
     }
 
-    /// In hero edges. Covers past the first step by a fixed stride, so
-    /// widening the hero's gap doesn't pull the stack apart.
     fn offset_units(&self, d: f32) -> f32 {
         let s = d.signum();
         let a = d.abs();
@@ -1396,8 +1279,6 @@ impl ArtPanel {
             .into_any_element()
     }
 
-    /// Pending and missing art share the placeholder, so an arriving cover
-    /// fills in without a flash.
     fn cover(
         &mut self,
         ix: usize,
@@ -1427,21 +1308,18 @@ impl ArtPanel {
             turn,
         } = self.placement(d, hero, cx_px, cy_px);
         let opacity = fade * dim;
-        // The turn shading and the depth wash compose as two alphas over the
-        // same background, into one coat.
+
         let scrim = 1.0 - (1.0 - turn * TURN_SCRIM) * (1.0 - recede);
         let wash = palette::alpha(palette::bg_root(), (scrim * 255.) as u8);
         let disc_on = self.config.disc_style != DiscStyle::Off;
         let persp = self.config.perspective;
-        // With perspective the div spans the keystone's box and the canvas
-        // inside paints the real shape.
+
         let quad = persp.then(|| self.quad(d, hero, cx_px, cy_px));
         let (left, top, w, h) = match &quad {
             Some(quad) => quad_aabb(quad),
             None => (flat_left, flat_top, flat_w, flat_h),
         };
-        // A keystone can't clip rounded. A disc pins the radius to the bake's
-        // circle so the ring and shadow follow it.
+
         let radius = if persp {
             px(0.)
         } else if disc_on {
@@ -1459,8 +1337,7 @@ impl ArtPanel {
                 .update(cx, |thumbs, cx| thumbs.get(path, cx)),
             None => Thumb::Missing,
         };
-        // Short of its own bake, a disc cover shows the style's shared blank
-        // plate, never a flat square.
+
         let baked = if disc_on {
             match (&thumb, &path) {
                 (Thumb::Ready(image), Some(path)) => self.disc_of(path.clone(), image.clone(), cx),
@@ -1473,8 +1350,7 @@ impl ArtPanel {
         let fit = ObjectFit::Cover;
         let desaturated = self.desaturated(ix);
         let disc_shown = baked.is_some();
-        // The turn and depth wash shade art only. Over the placeholder
-        // they'd read as it fading with distance.
+
         let has_content = disc_shown || matches!(thumb, Thumb::Ready(_));
         let quad_painted = quad.is_some() && has_content;
         let content: AnyElement = match (quad, thumb, baked) {
@@ -1502,8 +1378,7 @@ impl ArtPanel {
                     None,
                 )
             }
-            // The bake is square and carries its own alpha, so Fill needs no
-            // clipping.
+
             (None, _, Some(disc)) => img(disc)
                 .size_full()
                 .object_fit(ObjectFit::Fill)
@@ -1511,8 +1386,6 @@ impl ArtPanel {
                 .into_any_element(),
             (None, Thumb::Ready(image), None) => img(image)
                 .size_full()
-                // Cover only crops under a mask, or the hero spills onto its
-                // neighbors.
                 .overflow_hidden()
                 .object_fit(fit)
                 .grayscale(desaturated)
@@ -1529,8 +1402,6 @@ impl ArtPanel {
             .h(px(h))
             .overflow_hidden()
             .rounded(radius)
-            // A disc face has its own alpha and a keystone leaves its box's
-            // corners bare, so neither gets a backdrop.
             .when(!disc_shown && !quad_painted, |el| {
                 el.bg(palette::bg_elevated())
             })
@@ -1543,11 +1414,9 @@ impl ArtPanel {
                     spread_radius: px(0.),
                 }])
             })
-            // Hover and click are the shelf's: gpui hands a turned cover's
-            // whole box the pointer, so the shelf tests outlines instead.
+            // gpui hands a turned cover's whole box the pointer, so the shelf tests outlines instead.
             .cursor_pointer()
             .child(content)
-            // The coat the keystone bakes in, as an overlay for the rest.
             .when(!quad_painted && has_content && scrim > 0.008, |d| {
                 d.child(div().absolute().inset_0().rounded(radius).bg(wash))
             })
@@ -1564,9 +1433,6 @@ impl ArtPanel {
             .into_any_element()
     }
 
-    /// The face flipped past the cover's edge with a true alpha fade, so the
-    /// glow shows through. A row gets one floor, a column mirrors both side
-    /// edges. Only real art reflects.
     fn reflection(
         &mut self,
         ix: usize,
@@ -1594,16 +1460,15 @@ impl ArtPanel {
             recede,
             turn: _,
         } = self.placement(d, hero, cx_px, cy_px);
-        // The depth wash but not the turn shading: a mirror is already dim.
+
         let wash = palette::alpha(palette::bg_root(), (recede * 255.) as u8).into();
-        // Read-only: before a first paint the target stands in, so the mirror
-        // never races the fade.
+
         let dim = self
             .cells
             .get(ix)
             .and_then(|cell| cell.dim)
             .unwrap_or_else(|| self.dim_target(ix));
-        // Read-only too: the cover claims the bakes.
+
         let disc_on = self.config.disc_style != DiscStyle::Off;
         let baked = if disc_on {
             self.discs
@@ -1625,12 +1490,10 @@ impl ArtPanel {
                 [left, top + h],
             ]
         };
-        // The fade runs 1 at the seam to 0 at REFL of the way out, and the
-        // shader clamps the rest of the face to nothing.
+
         let spent = 1.0 - 1.0 / REFL;
         let desaturated = self.desaturated(ix);
-        // Mirrors are see-through, so overlapping ones would double-expose.
-        // Each clips to the slice its nearer neighbor leaves visible.
+
         let axis = self.axis();
         let (clip_lo, clip_hi) = if d.abs() > 0.5 {
             let occluder = self.quad(d - d.signum(), hero, cx_px, cy_px);
@@ -1644,8 +1507,7 @@ impl ArtPanel {
         } else {
             (f32::NEG_INFINITY, f32::INFINITY)
         };
-        // The flip happens in the canvas' sampling, so the mask clips the
-        // mirror without touching the mapping.
+
         let mirror_el = |mirror: [[f32; 2]; 4], fade_corners: [f32; 4]| {
             let (rl, rt, rw, rh) = quad_aabb(&mirror);
             let (mut cl, mut ct, mut cw, mut ch) = (rl, rt, rw, rh);
@@ -1687,8 +1549,6 @@ impl ArtPanel {
             )
         };
         let element = match axis {
-            // Each column reflects across its own bottom edge, so the mirror
-            // meets its cover however the keystone leans.
             Axis::Horizontal => mirror_el(
                 [
                     [quad[3][0], quad[3][1] + REFL_GAP],
@@ -1743,8 +1603,6 @@ impl ArtPanel {
         )
     }
 
-    /// An unpainted circle whose blurred shadow is the glow, a cheap radial
-    /// gradient.
     fn glow(&self, hero: f32, cx_px: f32, cy_px: f32) -> AnyElement {
         let side = hero * 0.9;
         div()
@@ -1763,8 +1621,6 @@ impl ArtPanel {
             .into_any_element()
     }
 
-    /// `below` is the Center position's top edge. `rail` lifts the edge
-    /// positions clear of a horizontal letter rail.
     fn label(&self, ix: usize, pos: LabelPos, below: f32, rail: bool, cx: &App) -> Div {
         let (album, album_reading, artist, artist_reading) = {
             let library = self.state.library.read(cx);
@@ -1774,8 +1630,7 @@ impl ArtPanel {
                     .get(cell.start)
                     .map(|&row| {
                         let v = projection.resolve(row);
-                        // Rows from before the album artist column have it
-                        // empty, so the track artist stands in.
+
                         let (artist, artist_sort) = if v.album_artist.is_empty() {
                             (v.artist, v.artist_sort)
                         } else {
@@ -1802,8 +1657,6 @@ impl ArtPanel {
         };
         anchor.flex().flex_col().items_center().when(has_text, |d| {
             d.child(
-                // The scrim keeps the text readable over the covers a column
-                // stacks under the hero.
                 div()
                     .max_w(relative(0.9))
                     .px(tokens::SPACE_SM)
@@ -1836,7 +1689,6 @@ impl ArtPanel {
         })
     }
 
-    /// Solo or popped out there's no title bar to host the search.
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         div()
             .flex_none()
@@ -1952,8 +1804,7 @@ impl PanelSettings for ArtPanel {
                     self.config.search,
                     |this: &mut Self, on, cx| {
                         this.config.search = on;
-                        // The box keeps its text; the view shows the full
-                        // catalog while hidden.
+
                         this.rebuild(cx);
                         this.refresh_title_bar(cx);
                     },
@@ -2184,7 +2035,6 @@ impl PanelSettings for ArtPanel {
                     ),
                 )
                 .keyed("art-disc-style", &["cd", "vinyl", "disc"], {
-                    // DISC_STYLES holds i18n keys, so translate them first.
                     let styles: Vec<_> = discs::DISC_STYLES
                         .iter()
                         .map(|(key, style)| (rox_i18n::t!(*key), *style))
@@ -2196,7 +2046,6 @@ impl PanelSettings for ArtPanel {
                         cx,
                     )
                 })
-                // A disc is already round and a keystone can't clip rounded.
                 .when(disc_style == DiscStyle::Off && !perspective, |rows| {
                     rows.row(
                         rox_i18n::t!("library-art-rounding"),
@@ -2418,8 +2267,6 @@ impl Panel for ArtPanel {
         false
     }
 
-    /// The shelf serves its own cover menus, so the tab panel's body
-    /// right-click stays out.
     fn content_context_menu(&self, _cx: &App) -> bool {
         true
     }
@@ -2473,8 +2320,7 @@ impl Panel for ArtPanel {
         let weak = cx.entity().downgrade();
         let weak_f = cx.entity().downgrade();
         let follow = self.config.follow_playing;
-        // Checks on the right, or the default left side swaps icons out for
-        // the checkmark.
+
         let menu = menu
             .check_side(Side::Right)
             .item(
@@ -2546,8 +2392,7 @@ impl Panel for ArtPanel {
             |this, source, cx| this.pick_query_source(source, cx),
             |this, on, cx| {
                 this.config.search = on;
-                // The box keeps its text; the view shows the full catalog
-                // while hidden.
+
                 this.rebuild(cx);
                 this.refresh_title_bar(cx);
             },
@@ -2595,13 +2440,10 @@ impl ArtPanel {
         let max = self.max_index();
         let step = self.step_px();
 
-        // All motion steps here and requests the next frame only while
-        // something is still moving.
         let dt = self.last_tick.elapsed().as_secs_f32().min(0.05);
         self.last_tick = Instant::now();
         let mut moving = false;
         if self.flick.is_dragging() {
-            // `pos` is driven by the drag hook below; hold here.
             moving = true;
         } else if let Some(dx) = self.flick.coast(dt) {
             self.pos = (self.pos - dx / step).clamp(0., max);
@@ -2613,7 +2455,6 @@ impl ArtPanel {
             }
             let diff = self.goal - self.pos;
             if diff.abs() > 0.001 {
-                // Cover 92% of the remaining distance every tenth of a second.
                 let ease = 1.0 - (0.08_f32).powf(dt * 10.0);
                 self.pos += diff * ease.clamp(0., 1.);
                 moving = true;
@@ -2621,7 +2462,7 @@ impl ArtPanel {
                 self.pos = self.goal;
             }
         }
-        // Publish once, when a user move settles on a new album.
+
         if !moving {
             let c = self.pos.round().max(0.) as usize;
             if self.publish_pending && self.centered != Some(c) {
@@ -2674,17 +2515,12 @@ impl ArtPanel {
             .size_full()
             .bg(palette::bg_root())
             .track_focus(&self.focus)
-            // Bindings beat key listeners, so the workspace's left and right
-            // would seek instead of reaching the listener below. PanelNav
-            // takes the pair back while focused; TypeAhead adds space and tab
-            // while a phrase is up.
             .key_context(panel::panel_nav_context(
                 &self.type_ahead,
                 self.type_ahead_at,
             ))
             .on_action(cx.listener(|this, _: &TypeAheadNext, _, cx| this.type_step(false, cx)))
             .on_action(cx.listener(|this, _: &TypeAheadPrev, _, cx| this.type_step(true, cx)))
-            // The guard skips the search box's keys, which bubble up here.
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.focus.is_focused(window) {
                     this.on_panel_key(event, cx);
@@ -2714,8 +2550,7 @@ impl ArtPanel {
             let (w, h) = self.frame();
             let hero = self.hero_side();
             let axis = self.axis();
-            // A row's floor shifts the covers up by half its strip so cover
-            // and mirror center as one block.
+
             let refl_shift = if self.config.reflection && axis == Axis::Horizontal {
                 (hero * REFL + REFL_GAP) / 2.0
             } else {
@@ -2724,7 +2559,6 @@ impl ArtPanel {
             let (cx_px, cy_px) = (w / 2.0, (h - LABEL_H) / 2.0 - refl_shift);
             let center = self.pos.round().max(0.) as usize;
 
-            // Far covers first, so the nearer ones stack on top.
             let lo = (self.pos.floor() as i64 - self.visible()).max(0);
             let hi = (self.pos.ceil() as i64 + self.visible()).min(self.cells.len() as i64 - 1);
             let mut order: Vec<i64> = (lo..=hi).collect();
@@ -2733,8 +2567,7 @@ impl ArtPanel {
                 let db = (*a as f32 - self.pos).abs();
                 da.partial_cmp(&db).unwrap()
             });
-            // A cover fading out drops from the pointer map before it stops
-            // painting.
+
             self.hits = order
                 .iter()
                 .rev()
@@ -2745,8 +2578,6 @@ impl ArtPanel {
                 })
                 .collect();
 
-            // The id buys the hover state, the only signal the pointer left
-            // without a move event.
             let mut shelf = div()
                 .id("art-shelf")
                 .relative()
@@ -2756,8 +2587,7 @@ impl ArtPanel {
             if self.config.glow {
                 shelf = shelf.child(self.glow(hero, cx_px, cy_px));
             }
-            // Every mirror paints under every cover. Interleaved, a near
-            // mirror and a far cover would fight over the same pixels.
+            // Every mirror paints under every cover, or a near mirror and a far cover fight over pixels.
             if self.config.reflection {
                 for &ix in &order {
                     let d = ix as f32 - self.pos;
@@ -2790,8 +2620,6 @@ impl ArtPanel {
                 ))
             };
             shelf
-                // Any press might be a scrub, so the cover click waits for
-                // the release.
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -2829,14 +2657,12 @@ impl ArtPanel {
                         cx.notify();
                     }
                 }))
-                // Off the shelf entirely there's no move event to clear it.
                 .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                     if !*hovered && this.hovered.is_some() {
                         this.hovered = None;
                         cx.notify();
                     }
                 }))
-                // Banks sub-step travel so a trackpad's small deltas count.
                 .on_scroll_wheel(cx.listener(move |this, event: &ScrollWheelEvent, _, cx| {
                     this.touch_resume(cx);
                     // A notch arrives as 3 lines, so one notch moves one cover.
@@ -2866,8 +2692,6 @@ impl ArtPanel {
                         cx.notify();
                     }
                 }))
-                // The canvas measures the frame and arms the live scrub's
-                // window handlers in its paint hook.
                 .child(
                     canvas(
                         {
@@ -2875,8 +2699,6 @@ impl ArtPanel {
                             move |bounds: Bounds<Pixels>, _, cx| {
                                 if let Some(this) = weak.upgrade() {
                                     this.update(cx, |this, cx| {
-                                        // No notify on a move alone; the
-                                        // layout didn't change.
                                         this.origin = bounds.origin;
                                         if this.size != bounds.size {
                                             this.size = bounds.size;
@@ -2912,8 +2734,6 @@ impl ArtPanel {
                     &self.type_ahead,
                     self.type_ahead_at,
                 ))
-                // Keyed off the hovered cover, since the builder gets no
-                // position.
                 .context_menu({
                     let weak = cx.entity().downgrade();
                     move |menu, window, cx| {
@@ -2940,8 +2760,7 @@ impl ArtPanel {
                                     }
                                 }),
                         );
-                        // File actions take only local tracks, so a server's
-                        // album offers none of them.
+
                         let state = this.read(cx).state.clone();
                         let copy_ids = ids.clone();
                         let files = state.library.read(cx).local_ids(&ids);
@@ -2962,8 +2781,7 @@ impl ArtPanel {
                                     }),
                             )
                         });
-                        // This menu doesn't go through `track_actions`, so the
-                        // convert row is added here too. Gated on ffmpeg.
+
                         let menu = if has_files && rox_panel_api::openers::convert_available() {
                             menu.item(
                                 PopupMenuItem::new(rox_i18n::t!("art-convert"))

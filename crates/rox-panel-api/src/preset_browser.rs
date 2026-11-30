@@ -1,14 +1,3 @@
-//! The Milkdrop preset browser: the preset library as a folder tree or a
-//! thumbnail grid, with a filter box, a favorites switch, and a star on every
-//! row. The Milkdrop panel's Presets page draws it inline, and the preset
-//! picker window draws it as its whole body.
-//!
-//! The browser owns the browsing state and nothing else. The host supplies
-//! the presets and the current one, and decides what a [`BrowserEvent::Pick`]
-//! means. Stars are the one write the browser makes itself, straight to the
-//! app-wide favorites list. [`PresetHost`] is the picker window's side, a
-//! trait so the window can serve a panel it can't name.
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -35,22 +24,18 @@ use rox_library::folders::{Node, build_roots, sum_counts};
 use rox_panel_kit::PlaceholderKey as _;
 use rox_panel_kit::ui as settings_ui;
 
-/// The tests' row cap. The browser passes no bound, since its list only draws
-/// the rows on screen.
 #[cfg(test)]
 const PRESET_ROWS: usize = 200;
 
 /// Matches the folder tree panel's indent.
 const PRESET_INDENT: f32 = 14.;
 
-/// The folder tree panel's row height, folder or preset.
+/// The folder tree panel's row height.
 const ROW_H: Pixels = px(26.);
 
-/// The narrowest a 16:9 grid cell gets before the row loses a column. Cells
-/// share the measured width out between them.
 const CELL_MIN_W: Pixels = px(136.);
 const CELL_GAP: Pixels = px(8.);
-/// The cell's own inset, and the name line under the thumbnail.
+
 const CELL_PAD: Pixels = px(4.);
 const CELL_LABEL_H: Pixels = px(18.);
 
@@ -63,7 +48,6 @@ struct CellSize {
 }
 
 impl CellSize {
-    /// As many columns as fit at the minimum, widened to fill the box.
     fn fit(width: Pixels) -> CellSize {
         let gap = f32::from(CELL_GAP);
         let width = f32::from(width).max(f32::from(CELL_MIN_W));
@@ -83,37 +67,27 @@ impl CellSize {
     }
 }
 
-/// Thumbnails are only asked for in the grid, so the list costs no rendering.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
     Tree,
     Grid,
 }
 
-/// Wide enough for projectM's one-line reasons to wrap twice at most, and
-/// narrower than the picker at its smallest, so the tooltip stays in the window.
 const FAILED_TOOLTIP_W: Pixels = px(300.);
 
-/// A GLSL compiler's log runs to a screen of lines. The first of it names
-/// the error, and the rest is in rox's own log.
 const NOTE_DETAIL_CHARS: usize = 240;
 
-/// Polls only while thumbnails are pending.
 const THUMB_POLL: Duration = Duration::from_millis(300);
 
-/// Decoded thumbnails the grid keeps on the GPU. A window's own image cache
-/// keeps everything it loaded, and scrolling a hundred-thousand-preset pack
-/// through it runs the app out of texture memory.
+/// A window's own image cache keeps everything it loaded: a 100k-preset pack runs it out of texture
+/// memory.
 const THUMB_CACHE: usize = 240;
 
-/// The grid's image cache, evicting the least recently drawn.
 struct ThumbCache {
     me: WeakEntity<ThumbCache>,
     loaded: HashMap<u64, Arc<RenderImage>>,
     used: HashMap<u64, u64>,
     tick: u64,
-    /// Decoding or failed. Neither is asked for again, so a broken file
-    /// doesn't decode on every frame.
     pending: HashSet<u64>,
 }
 
@@ -176,8 +150,7 @@ impl ImageCache for ThumbCache {
                     cache.loaded.insert(key, image);
                     cache.evict(cx);
                 }
-                // Notify the view that drew the slot; the cache has no
-                // element of its own to repaint.
+
                 App::notify(cx, view);
             })
             .ok();
@@ -191,60 +164,45 @@ impl ImageCache for ThumbCache {
 pub enum Thumb {
     Ready(PathBuf),
     Pending,
-    /// Shown as a mark with the reason on hover, never asked for again.
     Failed(String),
 }
 
-/// Something a preset that loaded is running without. The engine's own type
-/// is a crate away, like [`Thumb`]'s.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PresetNote {
-    /// Holds projectM's reason, empty when it gave none.
     WarpShader(String),
     CompositeShader(String),
-    /// Holds the name the preset samples it under.
     Texture(String),
 }
 
-/// Implemented over the Milkdrop engine elsewhere, so this crate never names
-/// a renderer.
 pub trait Thumbnails: 'static {
-    /// Cheap: a set lookup.
     fn thumb(&self, preset: &Path) -> Thumb;
-    /// What the preset ran without the last time an engine loaded it this
-    /// run. Cheap: a map lookup.
+
     fn notes(&self, preset: &Path) -> Vec<PresetNote>;
-    /// Which presets are on screen, in order. Replaces the last ask.
+
     fn want(&self, presets: Vec<PathBuf>);
-    /// Moves when a thumbnail lands.
+
     fn generation(&self) -> u64;
-    /// The preset ran on a real engine, so forget a failure held against it.
+
     fn loaded(&self, preset: &Path);
 }
 
-/// The file stem, the one place every pack writes a preset's name.
 pub fn preset_label(path: &Path) -> String {
     path.file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
-/// A folder's path under whichever root holds it, since the absolute path is
-/// mostly the part every option shares. Falls back to the absolute path when
-/// a root was edited out from under a saved pick.
 pub fn folder_label(folder: &Path, roots: &[PathBuf]) -> String {
     roots
         .iter()
         .filter_map(|root| folder.strip_prefix(root).ok())
         .map(|relative| relative.to_string_lossy().into_owned())
         .filter(|relative| !relative.is_empty())
-        // Overlapping roots can both match; the shortest strips the most.
         .min_by_key(String::len)
         .unwrap_or_else(|| folder.to_string_lossy().into_owned())
 }
 
-/// Forward slashes on every platform, so the value matches on whichever
-/// machine the workspace lands on. None for a path under no root.
+/// Forward slashes on every platform, so the value matches on whichever machine it lands on.
 pub fn relative_to_roots(path: &Path, roots: &[PathBuf]) -> Option<String> {
     roots
         .iter()
@@ -260,8 +218,6 @@ pub fn relative_to_roots(path: &Path, roots: &[PathBuf]) -> Option<String> {
         .min_by_key(String::len)
 }
 
-/// The scanned folder a saved relative path names: the same path under
-/// any root, or failing that a folder of the same name at any depth.
 pub fn find_folder_by_relative(
     folders: &[PathBuf],
     roots: &[PathBuf],
@@ -284,25 +240,18 @@ pub fn find_folder_by_relative(
         .cloned()
 }
 
-/// Nothing else creates the folder, and the platform refuses a missing path.
 pub fn open_presets_folder(cx: &mut App) {
     let folder = core_settings::milkdrop_dir().join("presets");
     std::fs::create_dir_all(&folder).ok();
     rox_core::desktop::open_with_system(cx, "milkdrop: open presets folder", &folder);
 }
 
-/// The app's own textures folder, which projectM searches first. Created
-/// here for the same reason as the presets folder, and a host's next walk
-/// starts handing it to projectM.
 pub fn open_textures_folder(cx: &mut App) {
     let folder = core_settings::milkdrop_dir().join("textures");
     std::fs::create_dir_all(&folder).ok();
     rox_core::desktop::open_with_system(cx, "milkdrop: open textures folder", &folder);
 }
 
-/// Asks for a folder and adds it to the app-wide preset folders. Directories
-/// only: a pack is a folder, and a file would be a preset. The write moves
-/// the lists' generation, which is what every host and the picker follow.
 pub fn add_preset_folder<V: 'static>(window: &mut Window, cx: &mut Context<V>) {
     let rx = rox_core::desktop::prompt_for_paths(
         cx,
@@ -336,9 +285,6 @@ pub fn add_preset_folder<V: 'static>(window: &mut Window, cx: &mut Context<V>) {
     .detach();
 }
 
-/// Why a preset didn't load, for a tooltip or a toast. A file that's gone
-/// gets rox's own words. Anything else is projectM's reason, less the tag
-/// it opens with and with the file's name standing in for its whole path.
 pub fn failure_text(preset: &Path, message: &str) -> String {
     if !preset.is_file() {
         return rox_i18n::t!("milkdrop-preset-missing").to_string();
@@ -347,8 +293,6 @@ pub fn failure_text(preset: &Path, message: &str) -> String {
     clean_reason(preset, message)
 }
 
-/// projectM's line without the tag it opens with, and with the file's name
-/// in place of its whole path.
 fn clean_reason(preset: &Path, message: &str) -> String {
     let reason = match message.split_once("] ") {
         Some((tag, rest)) if tag.starts_with('[') => rest,
@@ -363,8 +307,6 @@ fn clean_reason(preset: &Path, message: &str) -> String {
     reason.replace(whole.as_ref(), name.as_ref())
 }
 
-/// The textures a preset samples that weren't found, each once, in the
-/// order projectM asked for them.
 fn missing_textures(notes: &[PresetNote]) -> Vec<&str> {
     let mut names: Vec<&str> = Vec::new();
     for note in notes {
@@ -377,14 +319,10 @@ fn missing_textures(notes: &[PresetNote]) -> Vec<&str> {
     names
 }
 
-/// Whether a missing texture is among the notes, which is the one a user
-/// can fix by adding a file.
 pub fn misses_texture(notes: &[PresetNote]) -> bool {
     !missing_textures(notes).is_empty()
 }
 
-/// What a preset runs without, a line per kind: rox's own words, never
-/// projectM's. Empty for a preset with nothing noted.
 pub fn note_lines(notes: &[PresetNote]) -> Vec<SharedString> {
     let mut lines = Vec::new();
     if notes
@@ -416,9 +354,6 @@ pub fn note_lines(notes: &[PresetNote]) -> Vec<SharedString> {
     lines
 }
 
-/// The quieter lines under [`note_lines`]: projectM's reason for each
-/// shader, cleaned the way [`failure_text`] cleans one and cut to its
-/// start, and where rox looks for a texture.
 pub fn note_details(preset: &Path, notes: &[PresetNote]) -> Vec<SharedString> {
     let mut details: Vec<SharedString> = notes
         .iter()
@@ -440,7 +375,6 @@ pub fn note_details(preset: &Path, notes: &[PresetNote]) -> Vec<SharedString> {
     details
 }
 
-/// One line of at most `max` characters, with runs of whitespace folded.
 fn clip(text: &str, max: usize) -> String {
     let folded = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if folded.chars().count() <= max {
@@ -452,8 +386,6 @@ fn clip(text: &str, max: usize) -> String {
     cut
 }
 
-/// The line that accounts for files a scan passed over, or None when it
-/// passed over nothing: how many, and their extensions with a count each.
 pub fn skipped_line(skipped: &[(String, usize)]) -> Option<SharedString> {
     if skipped.is_empty() {
         return None;
@@ -473,7 +405,6 @@ pub fn skipped_line(skipped: &[(String, usize)]) -> Option<SharedString> {
     ))
 }
 
-/// Whether a scan passed over an archive, which only needs unpacking.
 pub fn skipped_archive(skipped: &[(String, usize)]) -> bool {
     const ARCHIVES: &[&str] = &["7z", "bz2", "gz", "rar", "tar", "tgz", "xz", "zip"];
 
@@ -482,36 +413,20 @@ pub fn skipped_archive(skipped: &[(String, usize)]) -> bool {
         .any(|(kind, _)| ARCHIVES.contains(&kind.as_str()))
 }
 
-/// Where a host's walk of its preset folders stands.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Scan {
-    /// Moves when a walk changed the list.
     pub generation: u64,
-    /// The first walk hasn't come back, so an empty list isn't an answer yet.
     pub pending: bool,
-    /// Files the walk passed over: a lowercase extension and how many.
     pub skipped: Vec<(String, usize)>,
-    /// Each folder the walk read and the presets under it, None for one
-    /// that wasn't there.
     pub folders: Vec<(PathBuf, Option<usize>)>,
 }
 
-/// Takes a folder off the app-wide preset folders. Only the list changes:
-/// the folder and what's in it stay on disk.
 fn remove_preset_folder(path: &Path) {
     let mut roots = core_settings::milkdrop_roots();
     roots.retain(|root| root != path);
     core_settings::set_milkdrop_roots(roots);
 }
 
-/// The folders rox reads presets from, for a settings page: rox's own
-/// folder first, then the user's, each with its preset count and a way to
-/// open it, and Remove on the user's. Under them Add Folder, Rescan, and
-/// what the last walk passed over.
-///
-/// The list is app-wide, so a Milkdrop panel's Presets page and the
-/// backdrop's section on the Appearance page both draw this one. `scan` is
-/// the drawing host's own walk, and `rescan` asks it for another.
 pub fn preset_folders<V: 'static>(
     scan: &Scan,
     rescan: impl Fn(&mut V, &mut Context<V>) + 'static,
@@ -525,8 +440,6 @@ pub fn preset_folders<V: 'static>(
     );
 
     for (index, root) in core_settings::milkdrop_scan_roots().into_iter().enumerate() {
-        // The first is rox's own folder, which nothing creates until it's
-        // opened. It can't be missing and it can't be removed.
         let own = index == 0;
         let walked = scan
             .folders
@@ -648,7 +561,6 @@ pub fn preset_folders<V: 'static>(
                 false,
                 cx.listener(move |this, _, _, cx| rescan(this, cx)),
             ))
-            // Until the first walk is back there are no counts to show.
             .when(scan.pending, |row| {
                 row.child(
                     div()
@@ -671,28 +583,19 @@ pub fn preset_folders<V: 'static>(
     })
 }
 
-/// What the picker window needs from what it's picking for. The backdrop and
-/// a Milkdrop panel both answer this, and the window serves both without
-/// naming either.
 pub trait PresetHost: 'static {
-    /// The window header's name for the host.
     fn title(&self, cx: &App) -> SharedString;
-    /// Asked on open and when the scan or the favorites and folder lists
-    /// move, not per frame.
+
     fn presets(&self, cx: &mut App) -> Vec<PathBuf>;
-    /// Starts another walk of the preset folders, off the UI thread. Nothing
-    /// watches them, so this is how a file dropped in while rox runs gets
-    /// listed. The host repaints the picker when the walk comes back.
+
     fn rescan(&self, cx: &mut App);
-    /// Cheap enough to ask on every render.
+
     fn scan(&self, cx: &App) -> Scan;
     fn current(&self, cx: &App) -> Option<PathBuf>;
-    /// The host writes whatever it keeps of the choice.
+
     fn pick(&self, path: PathBuf, cx: &mut App);
     fn random(&self, cx: &mut App);
-    /// `wake` repaints for a change like the preset switching on its own;
-    /// `gone` closes the window when the host goes away. The backdrop wakes
-    /// every window itself and hooks nothing.
+
     fn watch(
         &self,
         wake: Rc<dyn Fn(&mut App)>,
@@ -707,19 +610,12 @@ pub trait PresetHost: 'static {
 pub struct PresetEntry {
     pub path: PathBuf,
     pub label: SharedString,
-    /// Folded once, so a keystroke is substring searches over borrowed
-    /// strings with no allocation.
     folded: String,
 }
 
-/// The preset list as a tree, built on a rescan rather than per render,
-/// since the page rebuilds on every keystroke. The hierarchy is
-/// [`rox_library::folders`], the trie the folder tree panel uses.
 #[derive(Default)]
 pub struct PresetTree {
     pub entries: Vec<PresetEntry>,
-    /// Mutated in place by [`sum_counts`] on every query; the folder rows
-    /// read those counts.
     pub roots: Vec<Node>,
     by_folder: HashMap<String, Vec<usize>>,
 }
@@ -729,20 +625,17 @@ pub enum PresetRow {
     Folder {
         path: String,
         label: SharedString,
-        /// The whole subtree count when nothing's typed.
         matched: u32,
         depth: usize,
         open: bool,
         has_children: bool,
     },
     Preset {
-        /// Index into [`PresetTree::entries`].
         entry: usize,
         depth: usize,
     },
 }
 
-/// `matched` counts the whole library, `shown` the matches that got a row.
 #[derive(Debug, PartialEq)]
 pub struct PresetRows {
     pub rows: Vec<PresetRow>,
@@ -780,10 +673,6 @@ impl PresetTree {
         }
     }
 
-    /// `query` arrives trimmed and case-folded, and empty matches everything.
-    /// `only` narrows to the favorites. A query or the favorites switch opens
-    /// every folder left standing, whatever the expand set says: searching a
-    /// collapsed tree and getting folder names back is the complaint.
     pub fn rows(
         &mut self,
         query: &str,
@@ -805,7 +694,6 @@ impl PresetTree {
         }
         impl Walk<'_> {
             fn folder(&mut self, node: &Node, depth: usize) {
-                // Drop a branch with no matches, or once the cap is full.
                 if node.matched == 0 || self.shown >= self.cap {
                     return;
                 }
@@ -857,8 +745,6 @@ impl PresetTree {
         }
     }
 
-    /// Every preset a query keeps, flat, for the grid. Returns the capped hits
-    /// and the whole count.
     pub fn flat(
         &self,
         query: &str,
@@ -881,8 +767,6 @@ impl PresetTree {
         (hits, matched)
     }
 
-    /// Test every preset and fold the counts up the folders. After this, each
-    /// node's `matched` is current.
     fn count(
         &mut self,
         query: &str,
@@ -895,7 +779,7 @@ impl PresetTree {
         } = self;
         let mut matched_total = 0usize;
         let mut counts: HashMap<&str, (u32, u32)> = HashMap::with_capacity(by_folder.len());
-        // Per-folder so a walk slices a folder's list without re-testing.
+
         let mut hits: HashMap<String, Vec<usize>> = HashMap::with_capacity(by_folder.len());
         for (folder, list) in by_folder.iter() {
             let matching: Vec<usize> = list
@@ -930,8 +814,6 @@ impl PresetTree {
         self.roots.iter().find_map(|root| find(root, path))
     }
 
-    /// A folder's child folders and its own presets. None is the top, whose
-    /// folders are the roots.
     fn contents(&self, folder: Option<&str>) -> (Vec<&Node>, Vec<usize>) {
         match folder {
             None => (self.roots.iter().collect(), Vec::new()),
@@ -945,8 +827,6 @@ impl PresetTree {
         }
     }
 
-    /// Every node on the way down to `folder`, for opening the tree onto one
-    /// preset.
     fn ancestors(&self, folder: &str) -> Vec<String> {
         fn walk(node: &Node, folder: &str, out: &mut Vec<String>) {
             let under = folder == node.path
@@ -970,9 +850,7 @@ impl PresetTree {
 }
 
 pub enum BrowserEvent {
-    /// A row was clicked: put this preset up.
     Pick(PathBuf),
-    /// For a host that brings the switches back on the next open.
     Switched { favorites_only: bool, nested: bool },
 }
 
@@ -992,8 +870,6 @@ enum MenuTarget {
     Folder(String),
 }
 
-/// A render that changed none of this keeps the last walk instead of redoing
-/// a hundred thousand rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct WalkKey {
     query: String,
@@ -1006,40 +882,22 @@ struct WalkKey {
     presets_gen: u64,
 }
 
-/// The list is a `uniform_list` with the folder tree panel's mechanics. In
-/// the grid each item is a row of cells at one height, which lets a hundred
-/// thousand presets scroll like a list.
 pub struct PresetBrowser {
-    /// For a host that lays the browser out on its own page. None fills the
-    /// host's box.
     height: Option<Pixels>,
     view: View,
-    /// In the list, the tree against one flat run. In the grid, stepping
-    /// through folders against every preset at once.
     nested: bool,
-    /// The nested grid's folder by node path. None is the top.
     folder: Option<String>,
-    /// From the last frame's layout. None until one has run, when the
-    /// window's width stands in.
     width: Option<Pixels>,
-    /// The grid cell for that width. The arrows step by its columns.
     cell: CellSize,
-    /// Kept so a hand-in that changed nothing doesn't rebuild the tree.
     presets: Vec<PathBuf>,
     presets_gen: u64,
     tree: PresetTree,
     expanded: HashSet<String>,
     expanded_gen: u64,
-    /// Whether the top folders were opened once, so the tree lands on the
-    /// pack's categories. After that the set is the user's.
     seeded: bool,
     favorites_only: bool,
     current: Option<PathBuf>,
-    /// Bring the current preset into view on the next render. Never set by the
-    /// preset merely changing: the rotation moves every half minute, and a
-    /// browser that jumped each time would be impossible to browse.
     reveal: bool,
-    /// The first current preset the host hands in is where the browser opens.
     shown_once: bool,
     filter: Entity<InputState>,
     _filter_events: Subscription,
@@ -1047,15 +905,10 @@ pub struct PresetBrowser {
     favorites: HashSet<PathBuf>,
     matched: usize,
     listed: Vec<PresetRow>,
-    /// The grid's cells, `cell.columns` per item.
     cells: Vec<Cell>,
-    /// None until a key or a reveal lands on one; the mouse never sets it.
     cursor: Option<usize>,
-    /// None off the rows, where the menu has nothing to act on.
     menu_target: Option<MenuTarget>,
-    /// None draws the cells without thumbnails.
     thumbs: Option<Arc<dyn Thumbnails>>,
-    /// So the poll only repaints when something landed.
     thumbs_gen: u64,
     cache: Entity<ThumbCache>,
     scroll: UniformListScrollHandle,
@@ -1106,8 +959,6 @@ impl PresetBrowser {
         }
     }
 
-    /// Starts the poll that repaints the cells as thumbnails land. It costs
-    /// one atomic read per tick when nothing's pending.
     pub fn set_thumbs(&mut self, thumbs: Arc<dyn Thumbnails>, cx: &mut Context<Self>) {
         self.thumbs_gen = thumbs.generation();
         self.thumbs = Some(thumbs);
@@ -1132,14 +983,11 @@ impl PresetBrowser {
         cx.notify();
     }
 
-    /// A list that matches the last one is a no-op, so a host can hand it in
-    /// on every render.
     pub fn set_presets(&mut self, presets: &[PathBuf], cx: &mut Context<Self>) {
         if self.presets.as_slice() == presets {
             return;
         }
-        // Only the first list reveals the current preset. A later one is no
-        // reason to leave where the user is.
+
         let first = self.presets.is_empty();
         self.presets = presets.to_vec();
         self.presets_gen += 1;
@@ -1163,8 +1011,6 @@ impl PresetBrowser {
         cx.notify();
     }
 
-    /// The highlight follows it. The view only goes to it the first time and
-    /// on Go to Active.
     pub fn set_current(&mut self, current: Option<PathBuf>, cx: &mut Context<Self>) {
         if self.current == current {
             return;
@@ -1193,8 +1039,6 @@ impl PresetBrowser {
         self.view
     }
 
-    /// Leaving the grid empties the thumbnail queue, so nothing renders for a
-    /// list nobody's looking at.
     pub fn set_view(&mut self, view: View, cx: &mut Context<Self>) {
         if self.view == view {
             return;
@@ -1250,7 +1094,6 @@ impl PresetBrowser {
         cx.notify();
     }
 
-    /// Writes the app-wide list; every host follows its generation.
     fn toggle_favorite(&mut self, path: &Path, cx: &mut Context<Self>) {
         let on = !core_settings::is_milkdrop_favorite(path);
         core_settings::set_milkdrop_favorite(path, on);
@@ -1264,7 +1107,6 @@ impl PresetBrowser {
         }
     }
 
-    /// The list item holding a cursor position: a row of cells in the grid.
     fn item_of(&self, index: usize) -> usize {
         match self.view {
             View::Tree => index,
@@ -1286,8 +1128,6 @@ impl PresetBrowser {
         Some(&self.tree.entries[entry].path)
     }
 
-    /// In the grid a step is a row of cells. A preset the cursor lands on
-    /// goes up straight away, so the arrows flip through presets.
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
         let len = self.len();
         if len == 0 {
@@ -1299,7 +1139,6 @@ impl PresetBrowser {
         };
         let from = match self.cursor {
             Some(at) => at as isize,
-            // The first press starts from the preset that's up.
             None => self.current_index().map(|at| at as isize).unwrap_or(-1),
         };
         let next = (from + delta).clamp(0, len as isize - 1) as usize;
@@ -1344,7 +1183,6 @@ impl PresetBrowser {
         (0..self.len()).find(|&index| self.preset_at(index) == Some(current))
     }
 
-    /// Unfold the tree to the current preset, or step the grid into its folder.
     fn open_to_current(&mut self) {
         let Some(folder) = self
             .current
@@ -1370,13 +1208,11 @@ impl PresetBrowser {
         }
     }
 
-    /// The Go to Active button.
     fn locate(&mut self, cx: &mut Context<Self>) {
         self.reveal = true;
         cx.notify();
     }
 
-    /// A change repaints, since the layout that measured it is already drawn.
     fn measured(&mut self, width: Pixels, cx: &mut Context<Self>) {
         let moved = self
             .width
@@ -1387,8 +1223,6 @@ impl PresetBrowser {
         }
     }
 
-    /// A canvas that reads its own bounds at layout and hands the width back
-    /// deferred, since the view can't be touched inside its own frame.
     fn ruler(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let view = cx.entity().downgrade();
         canvas(
@@ -1404,7 +1238,6 @@ impl PresetBrowser {
         .inset_0()
     }
 
-    /// A walk that's still good is kept, scroll position and all.
     fn rewalk(&mut self, query: &str) {
         let key = WalkKey {
             query: query.to_string(),
@@ -1421,8 +1254,7 @@ impl PresetBrowser {
         }
         self.favorites = core_settings::milkdrop_favorites().into_iter().collect();
         let only = self.favorites_only.then_some(&self.favorites);
-        // Matching the file stem, not the path: a pack's folder name is in
-        // every one of its paths, so a query would match the whole pack.
+
         match self.view {
             View::Tree => {
                 let listed = if self.nested {
@@ -1443,11 +1275,7 @@ impl PresetBrowser {
                 self.cells.clear();
             }
             View::Grid => {
-                // A query searches the whole library whatever folder the grid
-                // is in, the way a search opens the whole tree.
                 if self.nested && query.is_empty() {
-                    // Folder counts read the favorites switch, and an empty
-                    // folder drops out, like the tree.
                     let (matched, hits) = self.tree.count(query, only);
                     self.matched = matched;
                     let (folders, _) = self.tree.contents(self.folder.as_deref());
@@ -1504,8 +1332,6 @@ impl PresetBrowser {
             .hover(|row| row.bg(palette::bg_control()))
     }
 
-    /// Takes the press before the click, so starring a preset doesn't also
-    /// load it.
     fn star(&self, path: &Path, cx: &mut Context<Self>) -> Div {
         let starred = self.favorites.contains(path);
         let star = path.to_path_buf();
@@ -1535,9 +1361,6 @@ impl PresetBrowser {
             )
     }
 
-    /// A quiet mark on a preset that runs without something, with what on
-    /// hover. Fainter than the star and nothing like the failed tile's
-    /// warning: this preset plays.
     fn note_mark(&self, index: usize, preset: &Path) -> Option<Stateful<Div>> {
         let notes = self.thumbs.as_ref()?.notes(preset);
         let lines = note_lines(&notes);
@@ -1558,8 +1381,8 @@ impl PresetBrowser {
                 )
                 .tooltip(move |window, cx| {
                     let (lines, details) = (lines.clone(), details.clone());
-                    // A set width and a block per line: text that wraps inside
-                    // a flex column is measured a line tall and overlaps.
+                    // A set width and a block per line: text wrapping inside a flex column measures
+                    // a line tall.
                     Tooltip::element(move |_, _| {
                         div()
                             .w(FAILED_TOOLTIP_W)
@@ -1671,8 +1494,6 @@ impl PresetBrowser {
                             .small()
                             .text_color(palette::text_faint()),
                     )
-                    // A plain tooltip is one line however long, and projectM's
-                    // reasons run past the window's edge.
                     .tooltip(move |window, cx| {
                         let message = message.clone();
                         Tooltip::element(move |_, _| {
@@ -1826,8 +1647,6 @@ impl PresetBrowser {
         line
     }
 
-    /// Ask for the missing thumbnails of the grid rows in `range`, the ones
-    /// about to draw.
     fn want_thumbs(&self, range: std::ops::Range<usize>) {
         let Some(thumbs) = self.thumbs.as_ref() else {
             return;
@@ -1845,7 +1664,6 @@ impl PresetBrowser {
         thumbs.want(wanted);
     }
 
-    /// The crumbs over the nested grid, each a step back out.
     fn crumbs(&self, cx: &mut Context<Self>) -> Div {
         let mut chain: Vec<(Option<String>, SharedString)> =
             vec![(None, rox_i18n::t!("milkdrop-presets"))];
@@ -1930,8 +1748,6 @@ impl Render for PresetBrowser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let query = self.filter.read(cx).value().trim().to_lowercase();
 
-        // Measured last frame. Until then, the window's width less the host's
-        // inset stands in.
         let width = self.width.unwrap_or_else(|| {
             let inset = match self.height {
                 None => tokens::SPACE_MD * 2.,
@@ -1941,14 +1757,12 @@ impl Render for PresetBrowser {
         });
         self.cell = CellSize::fit(width);
 
-        // Open the way before the walk so the current preset gets a row now.
         let reveal = std::mem::take(&mut self.reveal);
         if reveal && self.nested {
             self.open_to_current();
         }
         self.rewalk(&query);
 
-        // Park the cursor on the revealed preset so the arrows carry on.
         if reveal && let Some(index) = self.current_index() {
             self.cursor = Some(index);
             self.scroll
@@ -2018,9 +1832,6 @@ impl Render for PresetBrowser {
                     .child(count),
             );
 
-        // The folder tree panel's shape: the ruler under the list and the
-        // scrollbar over it. The grid asks for thumbnails for the range the
-        // list is about to draw.
         let view = self.view;
         let columns = self.cell.columns.max(1);
         let items = match view {
@@ -2042,7 +1853,7 @@ impl Render for PresetBrowser {
         )
         .track_scroll(self.scroll.clone())
         .size_full();
-        // The bounded cache, since the window's never lets go of an image.
+
         let rows = image_cache(self.cache.clone()).size_full().child(rows);
         let list = div()
             .id("milkdrop-browser-list")
@@ -2060,7 +1871,7 @@ impl Render for PresetBrowser {
             None => list.flex_1().min_h_0(),
             Some(height) => list.h(height),
         };
-        // A right press off the rows clears the target, so the menu stays empty.
+
         let list = list
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, _| {
                 if event.button == MouseButton::Right {
@@ -2139,8 +1950,7 @@ impl Render for PresetBrowser {
                 }
             });
 
-        // The input only wires its arrow handlers on a multi-line box, so take
-        // them on the way down to reach the list.
+        // The input only wires arrow handlers on a multi-line box, so take them on the way down.
         div()
             .flex()
             .flex_col()
@@ -2186,7 +1996,6 @@ mod tests {
             .collect()
     }
 
-    /// Each folder counts its whole subtree, not just the files directly in it.
     #[test]
     fn the_tree_groups_presets_under_their_folders() {
         let mut tree = PresetTree::build(&preset_paths(&[
@@ -2196,7 +2005,7 @@ mod tests {
         ]));
 
         let listed = tree.rows("", &HashSet::new(), None, PRESET_ROWS);
-        // The chain above the pack collapses into one top row.
+
         assert_eq!(
             folder_rows(&listed.rows),
             vec![("cream".into(), 3, 0, false)]
@@ -2220,7 +2029,6 @@ mod tests {
         );
     }
 
-    /// A query reaches every preset, not just the ones an open folder shows.
     #[test]
     fn a_query_reaches_presets_inside_closed_folders() {
         let mut tree = PresetTree::build(&preset_paths(&[
@@ -2246,14 +2054,12 @@ mod tests {
             "the counts read the matches, and a search opens what it left"
         );
 
-        // A folder with nothing left drops out rather than sitting at zero.
         let listed = tree.rows("bloom", &HashSet::new(), None, PRESET_ROWS);
         assert_eq!(
             folder_rows(&listed.rows),
             vec![("cream".into(), 1, 0, true), ("Fractal".into(), 1, 1, true)]
         );
 
-        // Labels are folded at index time, so "Bloom" matches the folded query.
         assert_eq!(
             tree.rows("bloom", &HashSet::new(), None, PRESET_ROWS)
                 .matched,
@@ -2296,7 +2102,6 @@ mod tests {
         assert_eq!(listed.matched, 0);
     }
 
-    /// The cap limits rows drawn, never rows searched.
     #[test]
     fn the_row_cap_limits_the_drawing_and_not_the_search() {
         let paths: Vec<String> = (0..50)
@@ -2347,7 +2152,7 @@ mod tests {
                 "/packs/cream/Fractal/Deep".to_string(),
             ]
         );
-        // A sibling that merely shares a prefix string isn't on the way.
+
         assert!(tree.ancestors("/packs/creamy").is_empty());
     }
 
@@ -2411,7 +2216,7 @@ mod tests {
             ),
             "Could not compile per-frame code: syntax error(L3 C18)"
         );
-        // A bracket later in the line isn't a tag.
+
         assert_eq!(
             failure_text(&preset, "took too long [sic] to compile"),
             "took too long [sic] to compile"
@@ -2440,7 +2245,7 @@ mod tests {
             "0:12(3): error: syntax error"
         );
         assert_eq!(clip("abcdef", 3), "abc...");
-        // Cut on characters, since a compiler's log isn't all ASCII.
+
         assert_eq!(clip("\u{e4}\u{f6}\u{fc}\u{df}", 2), "\u{e4}\u{f6}...");
 
         let preset = Path::new("/packs/cream/Geiss - Bloom.milk");

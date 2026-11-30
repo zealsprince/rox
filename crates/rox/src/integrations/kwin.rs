@@ -1,15 +1,5 @@
-//! Window placement on KWin under Wayland, where a client can neither move
-//! itself nor ask to stay on top. rox loads `kwin.js` into KWin through its
-//! `/Scripting` D-Bus interface; the script reports where each workspace
-//! window sits and applies the moves and pins rox sends back.
-//!
-//! Trust: the script runs inside the compositor with reach over every window
-//! on the desktop, so it's a fixed template with nothing spliced in but rox's
-//! own bus name, pid, script name and bridge address. The bridge answers
-//! KWin's connection only. Outside a sandbox any process in the session can
-//! load a script the same way, so this grants nothing rox didn't already
-//! have. A Flatpak would need the `org.kde.KWin` talk grant, which hands the
-//! sandbox the compositor, so `placement` never starts this there.
+//! The script runs inside the compositor with reach over every window, so it's a fixed
+//! template. A Flatpak would need the compositor itself, so it never runs there.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,12 +10,9 @@ use gpui::{AnyWindowHandle, App, Global, Pixels, Point, Size, Window, point, px}
 use rox_panel_api::windows;
 use serde::{Deserialize, Serialize};
 
-/// The bridge's address on rox's own bus connection. A D-Bus object path,
-/// not a file.
 const OBJECT_PATH: &str = "/com/zealsprince/rox/KWin";
 
-/// zbus wants a literal in `#[interface]`, so the test below holds the two
-/// together.
+/// zbus wants a literal in `#[interface]`, so the test below holds the two together.
 const INTERFACE: &str = "com.zealsprince.rox.KWin";
 
 const KWIN: &str = "org.kde.KWin";
@@ -33,15 +20,11 @@ const KWIN: &str = "org.kde.KWin";
 /// A held Next is answered empty after this, inside D-Bus's 25 s call timeout.
 const KEEPALIVE: Duration = Duration::from_secs(15);
 
-/// How long a window's title carries its tag before rox gives up on the
-/// script finding it. The script drops its side of the bind after the same.
 const UNCLAIMED: Duration = Duration::from_secs(10);
 
-/// A window is keyed by its gpui id, which the script echoes back.
 #[derive(Serialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 enum Command {
-    /// Claim the window whose caption carries the tag, then place it.
     Bind(Bind),
     Place(Place),
 }
@@ -53,8 +36,6 @@ struct Bind {
     place: Place,
 }
 
-/// Unset fields are left as they are. `w` and `h` are the content size a
-/// resize just asked for, which KWin would otherwise undo.
 #[derive(Serialize)]
 struct Place {
     key: String,
@@ -70,7 +51,6 @@ struct Place {
     above: Option<bool>,
 }
 
-/// KWin's frame position, in its logical coordinates.
 #[derive(Deserialize)]
 struct Frame {
     key: String,
@@ -80,28 +60,21 @@ struct Frame {
 }
 
 enum Event {
-    /// The script polled, so it's running.
     Live,
     Frame(Frame),
 }
 
-/// `None` on the queue is the keepalive, answering a held Next empty.
 #[derive(Default)]
 struct Kwin {
     commands: Option<async_channel::Sender<Option<Command>>>,
     live: bool,
     frames: HashMap<u64, Frame>,
-    /// Binds held until the script is up. Tagging a title before then
-    /// would leave the tag showing on a compositor that never runs it.
     waiting: Vec<(AnyWindowHandle, Place)>,
-    /// Windows whose title carries a tag the script hasn't answered yet.
     tagged: HashMap<u64, AnyWindowHandle>,
 }
 
 impl Global for Kwin {}
 
-/// Connect, load the script, and keep it loaded until quit. Quietly does
-/// nothing when KWin isn't on the session bus.
 pub(crate) fn start(cx: &mut App) {
     let (commands, queue) = async_channel::unbounded();
     let (events, inbox) = async_channel::unbounded();
@@ -124,8 +97,6 @@ pub(crate) fn start(cx: &mut App) {
     })
     .detach();
 
-    // Only while the queue is empty, so a script that never came up can't
-    // make it grow.
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(KEEPALIVE).await;
@@ -139,7 +110,6 @@ pub(crate) fn start(cx: &mut App) {
     })
     .detach();
 
-    // KWin keeps a loaded script until it's told otherwise.
     cx.on_app_quit(move |_| {
         let quit = quit.clone();
         async move {
@@ -152,12 +122,10 @@ pub(crate) fn start(cx: &mut App) {
     .detach();
 }
 
-/// Whether the script is up, which is what makes moving and pinning work.
 pub(crate) fn live(cx: &App) -> bool {
     cx.try_global::<Kwin>().is_some_and(|kwin| kwin.live)
 }
 
-/// Where KWin last reported the window's frame.
 pub(crate) fn origin(window: &Window, cx: &App) -> Option<Point<Pixels>> {
     let frame = cx.try_global::<Kwin>()?.frames.get(&key(window))?;
     Some(point(px(frame.x), px(frame.y)))
@@ -168,7 +136,6 @@ pub(crate) fn above(window: &Window, cx: &App) -> Option<bool> {
     Some(frame.above)
 }
 
-/// Tie a just-opened window to its KWin counterpart, placing it on the way.
 pub(crate) fn bind(
     window: &mut Window,
     origin: Option<Point<Pixels>>,
@@ -184,8 +151,6 @@ pub(crate) fn bind(
     }
 }
 
-/// Every window of rox's pid looks alike to KWin, pop-outs and dialogs
-/// included, so the script tells this one apart by a tag on its caption.
 fn tag_and_bind(window: &mut Window, place: Place, cx: &mut App) {
     let key = key(window);
     let tag = format!(" [rox:{key}]");
@@ -202,8 +167,6 @@ fn tag_and_bind(window: &mut Window, place: Place, cx: &mut App) {
     .detach();
 }
 
-/// Put the plain title back once the script has the window, or has given
-/// up on it.
 fn untag(key: u64, cx: &mut App) {
     let Some(handle) = cx.default_global::<Kwin>().tagged.remove(&key) else {
         return;
@@ -284,14 +247,11 @@ fn handle(event: Event, cx: &mut App) {
             let above = frame.above;
             let was = kwin.frames.insert(key, frame).map(|old| old.above);
 
-            // A report means the script has the window, so the tag it was
-            // found by can go.
             untag(key, cx);
             was != Some(above)
         }
     };
 
-    // The pin button reads both, so it has to redraw when either moves.
     if repaint {
         cx.refresh_windows();
     }
@@ -368,8 +328,6 @@ async fn connect(
         include_str!("kwin.js"),
     );
 
-    // KWin reads the script from a file, so it goes in the per-user runtime
-    // dir and comes out once the script has run.
     let path = dirs::runtime_dir()
         .context("no runtime dir")?
         .join(format!("{plugin}.js"));
@@ -398,8 +356,7 @@ async fn load(conn: &zbus::Connection, path: &std::path::Path, plugin: &str) -> 
         Ok(id)
     };
 
-    // -1 is a script already loaded under this name: one left behind by a
-    // crashed rox that had the same pid.
+    // -1 is a script already loaded under this name, left by a crashed rox with the same pid.
     let mut id = load_script().await?;
     if id < 0 {
         conn.call_method(
@@ -430,14 +387,12 @@ async fn load(conn: &zbus::Connection, path: &std::path::Path, plugin: &str) -> 
 struct Bridge {
     queue: async_channel::Receiver<Option<Command>>,
     events: async_channel::Sender<Event>,
-    /// KWin's unique name, the only caller answered.
     kwin: String,
     polled: AtomicBool,
 }
 
 impl Bridge {
-    /// Next would hand rox's queue to anyone who asked, so everything but
-    /// KWin's own connection is turned away.
+    /// Next would hand rox's queue to anyone, so every connection but KWin's is turned away.
     fn check_caller(&self, header: &zbus::message::Header<'_>) -> zbus::fdo::Result<()> {
         if header
             .sender()
@@ -452,8 +407,6 @@ impl Bridge {
 
 #[zbus::interface(name = "com.zealsprince.rox.KWin")]
 impl Bridge {
-    /// Held until there's something to send, then answered with every
-    /// queued command as a JSON array.
     async fn next(
         &self,
         #[zbus(header)] header: zbus::message::Header<'_>,

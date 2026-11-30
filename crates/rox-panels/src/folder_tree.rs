@@ -1,11 +1,3 @@
-//! The folder tree panel: the library's folder hierarchy as an
-//! expand/collapse tree, rebuilt from the projection's interned folder
-//! strings, never a filesystem scan. The shared prefix above the music
-//! collapses away, so the top nodes are where the library starts. CUE images
-//! stay one physical-file row with their subsongs nested underneath. The
-//! active query narrows the tree, and the right-click menu adds a
-//! folder-scope filter that narrows the shared query to a whole subtree.
-
 use std::collections::{HashMap, HashSet};
 use std::path::{MAIN_SEPARATOR, PathBuf};
 use std::sync::Arc;
@@ -50,7 +42,6 @@ const INDENT: f32 = 14.;
 
 const DIM: f32 = 0.4;
 
-/// Where the tree shows cover art in place of the row icon.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CoverArt {
@@ -71,8 +62,6 @@ impl CoverArt {
     }
 }
 
-/// What the tree does with rows the active query leaves out: dim them in
-/// place or drop them. Folders and songs each pick their own.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FilterEffect {
@@ -81,45 +70,34 @@ pub enum FilterEffect {
     Hide,
 }
 
-/// How the songs inside a folder sort, and so the order they play in.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SongOrder {
-    /// Album artist, album, disc, then track number.
     #[default]
     Track,
     Filename,
 }
 
-/// The folder tree panel's per-view config. The folder scope is app state
-/// and isn't saved here.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FolderTreeConfig {
     #[serde(flatten)]
     pub chrome: PanelChrome,
     pub cover: CoverArt,
-    /// Tints every other visible row, folders and songs alike.
     pub stripes: bool,
-    /// What happens to folders with no match under the active query.
     pub folders: FilterEffect,
-    /// What happens to non-matching songs inside a folder that's shown.
     pub songs: FilterEffect,
     pub song_order: SongOrder,
     pub follow_playing: bool,
-    /// Scroll back to the playing track after browsing stops.
     pub resume_playing: bool,
     pub smooth_follow: bool,
-    /// Whether the search box shows; the query only filters while it does.
     pub search: bool,
     pub query_source: QuerySource,
-    /// The panel's own query, kept while following the shared one.
     pub query: String,
-    /// Folders left open when the layout was saved. Paths a rescan no longer
-    /// knows sit inert.
+
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expanded: Vec<String>,
-    /// CUE images left open, by full path so equal filenames stay distinct.
+
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expanded_cues: Vec<PathBuf>,
 }
@@ -130,8 +108,6 @@ impl Default for FolderTreeConfig {
             chrome: PanelChrome::default(),
             cover: CoverArt::default(),
             stripes: true,
-            // Hide folders that miss so a search narrows the tree; dim stray songs so
-            // a folder still shows its whole contents.
             folders: FilterEffect::Hide,
             songs: FilterEffect::Dim,
             song_order: SongOrder::default(),
@@ -147,8 +123,6 @@ impl Default for FolderTreeConfig {
     }
 }
 
-/// The presets every folder tree can take, keyed by their i18n name. Chrome
-/// stays default: a built-in carries no title, theme or shader.
 pub fn builtin_presets() -> Vec<(&'static str, FolderTreeConfig)> {
     vec![
         (
@@ -181,15 +155,11 @@ pub fn builtin_presets() -> Vec<(&'static str, FolderTreeConfig)> {
     ]
 }
 
-/// A directory, a CUE image, or a playable logical track.
 #[derive(Clone)]
 enum RowKind {
-    /// A physical image claimed by a CUE sheet; `ids` are its logical tracks.
     Cue {
-        /// Full backing-file path, also the expansion-state key.
         path: PathBuf,
         expanded: bool,
-        /// Drawn faint only when every currently listed child is dimmed.
         dimmed: bool,
         ids: Vec<i64>,
     },
@@ -203,7 +173,6 @@ enum RowKind {
     Track {
         row: u32,
         id: i64,
-        /// The owning folder and this song's index in its `folder_tracks` list.
         folder: String,
         pos: usize,
         dimmed: bool,
@@ -217,7 +186,6 @@ struct Row {
     kind: RowKind,
 }
 
-/// A projection row with its track key resolved once per flatten.
 struct SongRow {
     row: u32,
     id: i64,
@@ -226,8 +194,6 @@ struct SongRow {
     order: OrderKey,
 }
 
-/// The library's canonical album order, with unnumbered songs after the
-/// numbered ones on their disc instead of ahead of track 1.
 type OrderKey = (u32, u32, u16, bool, u16);
 
 fn order_key(projection: &Projection, row: u32) -> OrderKey {
@@ -235,22 +201,16 @@ fn order_key(projection: &Projection, row: u32) -> OrderKey {
     (album_artist, album, disc, track == 0, track)
 }
 
-/// Reorder grouped files by track number, a CUE image by its first subsong.
-/// Stable, so ties keep the filename order `group_songs` left them in.
 fn sort_by_track(groups: &mut [SongGroup]) {
     groups.sort_by_key(|group| group.songs.first().map(|song| song.order));
 }
 
-/// One file entry in a folder: a plain file with one song, or a CUE image
-/// with every subsong sharing its full path.
 struct SongGroup {
     label: SharedString,
     cue: Option<PathBuf>,
     songs: Vec<SongRow>,
 }
 
-/// Group rows into physical files, CUE tracks by full path whatever the
-/// scan order. Groups sort naturally by filename, subsongs by `TrackKey.sub`.
 fn group_songs(songs: Vec<SongRow>) -> Vec<SongGroup> {
     let mut groups: Vec<SongGroup> = Vec::new();
     let mut images: HashMap<PathBuf, usize> = HashMap::new();
@@ -285,7 +245,7 @@ fn group_songs(songs: Vec<SongRow>) -> Vec<SongGroup> {
             .songs
             .sort_by_key(|song| song.key.as_ref().map_or(0, |key| key.sub));
     }
-    // Cache the folded filename once; stable ties retain the ordinary-file order.
+
     let mut groups: Vec<_> = groups
         .into_iter()
         .map(|group| (group.label.to_lowercase(), group))
@@ -294,8 +254,6 @@ fn group_songs(songs: Vec<SongRow>) -> Vec<SongGroup> {
     groups.into_iter().map(|(_, group)| group).collect()
 }
 
-/// A folder's projection rows in the order its file entries list them, what
-/// `play_track` queues.
 fn play_order(groups: &[SongGroup]) -> Vec<u32> {
     groups
         .iter()
@@ -303,16 +261,13 @@ fn play_order(groups: &[SongGroup]) -> Vec<u32> {
         .collect()
 }
 
-/// Open the CUE image that owns `key`, if `key` is a subsong.
 fn reveal_cue(expanded: &mut HashSet<PathBuf>, key: &TrackKey) {
     if key.sub > 0 {
         expanded.insert(key.path.clone());
     }
 }
 
-/// Append one folder's file entries to the visible rows. `pos` counts
-/// children of collapsed images too: playback indexes `folder_tracks`, not
-/// visible rows, so folding must never shift where the next file starts.
+/// Playback indexes `folder_tracks`, not visible rows, so folding must never shift `pos`.
 fn append_songs(
     out: &mut Vec<Row>,
     groups: &[SongGroup],
@@ -372,40 +327,25 @@ pub struct FolderTreePanel {
     config: FolderTreeConfig,
     focus: FocusHandle,
     search: Entity<SearchBox>,
-    /// A pending box reset, consumed in render where a window exists.
     resync_box: bool,
     selection_ids: Vec<i64>,
-    /// Top-level folders after the shared prefix collapses.
     roots: Vec<Node>,
-    /// Each folder's own listed songs by path, in play order.
     folder_tracks: HashMap<String, Vec<u32>>,
-    /// Listed songs outside the active filter, drawn faint in Dim mode.
     dimmed_songs: HashSet<u32>,
     visible: Vec<Row>,
-    /// Kept across rescans; top-level nodes seed in expanded once.
     expanded: HashSet<String>,
     expanded_cues: HashSet<PathBuf>,
     seeded: bool,
     scroll: UniformListScrollHandle,
-    /// The keyboard-and-click cursor, an index into `visible`.
     cursor: Option<usize>,
-    /// Selected songs by library id. Folders aren't selectable.
     selected: HashSet<i64>,
-    /// The shift-range anchor, a `visible` index.
     anchor: Option<usize>,
-    /// The row under the last right press, what the context menu acts on.
     menu_row: Option<usize>,
-    /// The playing track's key and library id; the highlight matches on the id.
     playing_key: Option<TrackKey>,
     playing: Option<i64>,
-    /// Track keys by id, so a hover frame never repeats the store lookup.
     drag_keys: HashMap<i64, Option<TrackKey>>,
-    /// Bumped when the selection or visible order changes. Keys the drag-set
-    /// cache, so a big selection shares one Arc across its rows.
     drag_gen: u64,
     drag_set: Option<DragSet>,
-    /// The hovered folder row and its drag payload. Only that row carries a
-    /// drag, so the subtree walk runs on hover, not per folder row per frame.
     hover_folder: Option<String>,
     folder_drag: Option<FolderDrag>,
     resume_idle: ResumeIdle,
@@ -419,15 +359,11 @@ pub struct FolderTreePanel {
     _player_changed: Subscription,
     _search_events: Subscription,
     _selection_changed: Subscription,
-    /// Drops the phrase on blur, so tab goes back to walking panels.
     _type_ahead_blur: Subscription,
 }
 
-/// A cached multi-selection drag: generation, keys to play, catalog ids.
 type DragSet = (u64, Arc<[TrackKey]>, Arc<[i64]>);
 
-/// The hovered folder's cached drag payload. `drag` is None for an empty
-/// subtree, so a dead branch isn't re-walked every frame either.
 struct FolderDrag {
     path: String,
     generation: u64,
@@ -441,8 +377,6 @@ impl FolderTreePanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // A rescan rebuilds the structure. Counts follow the shared query, our own
-        // scope writes included; recount is idempotent, so the echo settles.
         let _library_changed = cx.subscribe(
             &state.library,
             |this: &mut Self, _, event: &LibraryEvent, cx| {
@@ -464,7 +398,7 @@ impl FolderTreePanel {
         };
         let search = cx.new(|cx| SearchBox::new("query-search", &initial, window, cx).small());
         let _search_events = cx.subscribe_in(&search, window, Self::on_search_event);
-        // Seed from the current pick so a restored selection-follower isn't blank.
+
         let selection_ids = state.selection.read(cx).tracks().to_vec();
         let _selection_changed = cx.subscribe(
             &state.selection,
@@ -472,7 +406,7 @@ impl FolderTreePanel {
                 this.on_selection_changed(event.source, cx);
             },
         );
-        // A restored layout's open folders skip the root seeding.
+
         let expanded: HashSet<String> = config.expanded.iter().cloned().collect();
         let seeded = !expanded.is_empty();
         let expanded_cues = config.expanded_cues.iter().cloned().collect();
@@ -525,13 +459,11 @@ impl FolderTreePanel {
             _type_ahead_blur,
         };
         this.rebuild(cx);
-        // A duplicate opens mid-track; pick the playing one up now.
+
         this.sync_playing(cx);
         this
     }
 
-    /// Rebuild the hierarchy from the projection's folder set, then count. The
-    /// structure never follows the query, so typing only hides empty branches.
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.roots = {
             let library = self.state.library.read(cx);
@@ -548,8 +480,6 @@ impl FolderTreePanel {
         self.recount(cx);
     }
 
-    /// Regroup the songs per folder, recount every subtree against the active
-    /// query, and reflatten. [`FilterEffect`] decides what happens to misses.
     fn recount(&mut self, cx: &mut Context<Self>) {
         {
             let song_hide = self.config.songs == FilterEffect::Hide;
@@ -560,7 +490,7 @@ impl FolderTreePanel {
             self.dimmed_songs.clear();
             if let Some(projection) = library.projection() {
                 let len = projection.len();
-                // None on either mask constrains nothing; a song matches when it passes both.
+
                 let text_hits: Option<Vec<bool>> = (!text.is_empty()).then(|| {
                     let mut hits = vec![false; len];
                     for row in projection.search(&text) {
@@ -576,10 +506,9 @@ impl FolderTreePanel {
                 let nsym = projection.folders.strings.len();
                 let mut total_sym = vec![0u32; nsym];
                 let mut matched_sym = vec![0u32; nsym];
-                // All songs listed in Dim, only matches in Hide; kept misses go faint.
+
                 let mut listed: Vec<Vec<u32>> = vec![Vec::new(); nsym];
                 for row in 0..len {
-                    // Skips tombstoned rows and radio stations alike.
                     if !projection.is_browsable(row as u32) {
                         continue;
                     }
@@ -598,15 +527,12 @@ impl FolderTreePanel {
                 }
                 let mut counts: HashMap<&str, (u32, u32)> = HashMap::with_capacity(nsym);
                 for (sym, mut list) in listed.into_iter().enumerate() {
-                    // Bare-filename tracks intern to the empty folder and never get a node.
                     if total_sym[sym] == 0 || projection.folders.strings[sym].is_empty() {
                         continue;
                     }
                     let path = &projection.folders.strings[sym];
                     counts.insert(path, (total_sym[sym], matched_sym[sym]));
                     if !list.is_empty() {
-                        // Collapsed folders skip flatten's grouping, and a folder play still
-                        // queues them. Stable, so ties keep scan order.
                         if by_track {
                             list.sort_by_key(|&row| order_key(projection, row));
                         }
@@ -621,15 +547,12 @@ impl FolderTreePanel {
         self.flatten(cx);
     }
 
-    /// Reflatten the visible rows: subfolders first, then files, CUE subsongs
-    /// nested under their image. Empty branches stay out.
     fn flatten(&mut self, cx: &mut Context<Self>) {
         struct Walk<'a> {
             expanded: &'a HashSet<String>,
             folder_tracks: &'a HashMap<String, Vec<u32>>,
             dimmed_songs: &'a HashSet<u32>,
             folder_hide: bool,
-            /// Built before the walk so it never resolves store keys.
             groups: HashMap<String, Vec<SongGroup>>,
             expanded_cues: &'a HashSet<PathBuf>,
             out: Vec<Row>,
@@ -650,7 +573,6 @@ impl FolderTreePanel {
                     depth,
                     kind: RowKind::Folder {
                         path: node.path.clone(),
-                        // The badge counts matches, so it lines up with what a search leaves lit.
                         count: node.matched,
                         has_children: !node.children.is_empty() || tracks.is_some(),
                         expanded: open,
@@ -675,7 +597,7 @@ impl FolderTreePanel {
                 }
             }
         }
-        // Collected first: `key_for` below needs `&mut self`.
+
         let songs: Vec<(String, u32, i64, SharedString, OrderKey)> = {
             let library = self.state.library.read(cx);
             match library.projection() {
@@ -719,8 +641,7 @@ impl FolderTreePanel {
                 (folder, groups)
             })
             .collect();
-        // Play order follows the grouped order, so `pos` lines up, collapsed
-        // images' children included.
+
         for (folder, groups) in &groups {
             self.folder_tracks
                 .insert(folder.clone(), play_order(groups));
@@ -738,9 +659,9 @@ impl FolderTreePanel {
             walk.folder(root, 0);
         }
         self.visible = walk.out;
-        // Visible order drives drag order, so a reflow drops the cached drag set.
+
         self.drag_gen += 1;
-        // Drop indices now off the end; the selection keys on ids and survives.
+
         if self.cursor.is_some_and(|ix| ix >= self.visible.len()) {
             self.cursor = None;
         }
@@ -753,7 +674,6 @@ impl FolderTreePanel {
         cx.notify();
     }
 
-    /// On a track change, resolve the playing track to its id for the highlight.
     fn sync_playing(&mut self, cx: &mut Context<Self>) {
         let key = self.state.player.read(cx).now_playing().map(|now| now.key);
         if key == self.playing_key {
@@ -770,8 +690,6 @@ impl FolderTreePanel {
         cx.notify();
     }
 
-    /// Open every branch from a root down to `path`, the same prefix descent
-    /// as [`node_at`].
     fn expand_to(&mut self, path: &str) {
         let mut chain = Vec::new();
         let mut nodes = self.roots.as_slice();
@@ -789,8 +707,6 @@ impl FolderTreePanel {
         self.expanded.extend(chain);
     }
 
-    /// Open the branches to the playing track, reflatten, and return its row.
-    /// None when nothing plays or Hide keeps it off the tree.
     fn reveal_playing(&mut self, cx: &mut Context<Self>) -> Option<usize> {
         let id = self.playing?;
         let folder = {
@@ -817,8 +733,6 @@ impl FolderTreePanel {
         }
     }
 
-    /// Scroll to the playing track, gliding when smooth is on. Never moves the
-    /// cursor; that's the menu jump's job.
     fn follow_playing(&mut self, cx: &mut Context<Self>) {
         let Some(ix) = self.reveal_playing(cx) else {
             return;
@@ -831,7 +745,6 @@ impl FolderTreePanel {
         cx.notify();
     }
 
-    /// Restart the idle clock that scrolls back to the playing track.
     fn touch_resume(&mut self, cx: &mut Context<Self>) {
         if self.config.resume_playing {
             self.resume_idle.touch(cx, Self::resume_to_playing);
@@ -897,8 +810,6 @@ impl FolderTreePanel {
         self.flatten(cx);
     }
 
-    /// Fold a folder and its whole subtree: open when the folder is shut, shut
-    /// everything below otherwise.
     fn toggle_expand_deep(&mut self, path: &str, cx: &mut Context<Self>) {
         fn collect(node: &Node, out: &mut Vec<String>) {
             out.push(node.path.clone());
@@ -922,7 +833,6 @@ impl FolderTreePanel {
         self.flatten(cx);
     }
 
-    /// Fold everything shut. The glide stops too, since its target index moved.
     fn collapse_all(&mut self, cx: &mut Context<Self>) {
         if self.expanded.is_empty() && self.expanded_cues.is_empty() {
             return;
@@ -933,8 +843,6 @@ impl FolderTreePanel {
         self.flatten(cx);
     }
 
-    /// Scope the shared folder filter to one folder's subtree, or clear it if
-    /// already scoped. The filter matches by prefix, so one pick covers the branch.
     fn toggle_scope(&mut self, path: String, cx: &mut Context<Self>) {
         self.state.query.clone().update(cx, |query, cx| {
             let mut filter = query.filter().clone();
@@ -945,8 +853,7 @@ impl FolderTreePanel {
             }
             query.set_filter(filter, cx);
         });
-        // While following its own query the panel ignores the shared-query echo,
-        // so repaint here for the scope highlight.
+
         cx.notify();
     }
 
@@ -962,8 +869,6 @@ impl FolderTreePanel {
         cx.notify();
     }
 
-    /// A folder's whole subtree as projection rows in tree order: subfolders
-    /// first, then its own songs.
     fn subtree_rows(&self, path: &str) -> Vec<u32> {
         fn collect(node: &Node, folder_tracks: &HashMap<String, Vec<u32>>, out: &mut Vec<u32>) {
             for child in &node.children {
@@ -980,8 +885,6 @@ impl FolderTreePanel {
         out
     }
 
-    /// The row whose cover stands for a folder: its first song, or the first
-    /// in its subtree.
     fn folder_cover_row(&self, path: &str) -> Option<u32> {
         fn first(node: &Node, folder_tracks: &HashMap<String, Vec<u32>>) -> Option<u32> {
             if let Some(&row) = folder_tracks.get(&node.path).and_then(|rows| rows.first()) {
@@ -994,7 +897,6 @@ impl FolderTreePanel {
         node_at(&self.roots, path).and_then(|node| first(node, &self.folder_tracks))
     }
 
-    /// A track id's key, resolved once and shared by drags and covers.
     fn key_for(&mut self, id: i64, cx: &App) -> Option<TrackKey> {
         match self.drag_keys.get(&id) {
             Some(key) => key.clone(),
@@ -1012,7 +914,6 @@ impl FolderTreePanel {
         }
     }
 
-    /// A row's cover thumbnail. None when the file has no path yet.
     fn cover_for(&mut self, row: u32, cx: &mut Context<Self>) -> Option<crate::thumbs::Thumb> {
         let id = self
             .state
@@ -1024,9 +925,7 @@ impl FolderTreePanel {
         track_columns::cover_thumb(&self.state, Some(key.path.as_path()), true, cx)
     }
 
-    /// Queue projection rows with the cursor at `start`, capped at [`QUEUE_CAP`].
     fn play_rows(&mut self, rows: &[u32], start: usize, cx: &mut Context<Self>) {
-        // Keep the clicked row inside the capped window.
         let lo = start
             .saturating_sub(QUEUE_CAP / 2)
             .min(rows.len().saturating_sub(QUEUE_CAP));
@@ -1051,7 +950,6 @@ impl FolderTreePanel {
             .update(cx, |player, cx| player.play_at(keys, start - lo, cx));
     }
 
-    /// Queue library ids from the front, in the caller's order.
     fn play_ids(&mut self, ids: &[i64], cx: &mut Context<Self>) {
         let capped = &ids[..ids.len().min(QUEUE_CAP)];
         let Ok(keys) = self.state.library.read(cx).keys_for(capped) else {
@@ -1080,12 +978,9 @@ impl FolderTreePanel {
         self.play_rows(&rows, pos, cx);
     }
 
-    /// A song row's drag payload: the whole selection in view order when the
-    /// row is part of it, otherwise just this row.
     fn song_drag(&mut self, ix: usize, title: &SharedString, cx: &App) -> Option<PlayDrag> {
         let id = self.song_id_at(ix)?;
-        // Built once per selection or reflow and shared behind an Arc, so each row
-        // costs a refcount bump.
+
         let (keys, ids): (Arc<[TrackKey]>, Arc<[i64]>) = if self.selected.len() > 1
             && self.selected.contains(&id)
         {
@@ -1118,12 +1013,8 @@ impl FolderTreePanel {
         })
     }
 
-    /// A folder row's drag payload: its subtree in tree order, capped like a
-    /// folder play.
-    ///
-    /// gpui takes a drag value eagerly at render, once per row per frame, and a
-    /// root folder's subtree can run to tens of thousands of rows. So only the
-    /// hovered row builds one, cached until the hover moves or the tree reflows.
+    /// gpui takes a drag value eagerly at render, once per row per frame, so only the
+    /// hovered row builds one.
     fn folder_drag(&mut self, path: &str, title: &SharedString, cx: &App) -> Option<PlayDrag> {
         if self.hover_folder.as_deref() != Some(path) {
             return None;
@@ -1148,7 +1039,6 @@ impl FolderTreePanel {
             .and_then(|cached| cached.drag.clone())
     }
 
-    /// None when no key resolves, so a dead folder offers no drag.
     fn build_folder_drag(&self, rows: &[u32], title: &SharedString, cx: &App) -> Option<PlayDrag> {
         let library = self.state.library.read(cx);
         let projection = library.projection()?;
@@ -1170,11 +1060,9 @@ impl FolderTreePanel {
         })
     }
 
-    /// Keyboard browsing: arrows move and fold, enter folds or plays, and
-    /// plain typing jumps by prefix.
     fn on_panel_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
-        // Before the modifier guard, which rejects the rest of the chorded keys.
+
         if keystroke.modifiers.secondary() && keystroke.key == "a" {
             self.select_all(cx);
             return;
@@ -1184,7 +1072,6 @@ impl FolderTreePanel {
         }
         self.touch_resume(cx);
         match keystroke.key.as_str() {
-            // Escape drops a phrase, handing tab back to panel traversal.
             "escape" => {
                 self.clear_type_ahead(cx);
             }
@@ -1275,19 +1162,16 @@ impl FolderTreePanel {
                 if text == " " && !panel::type_ahead_live(self.type_ahead_at) {
                     return;
                 }
-                // Stop it here, or it also fires the workspace's unscoped space-bound
-                // TogglePlayback.
+                // Stop it here, or it also fires the workspace's unscoped space-bound TogglePlayback.
                 cx.stop_propagation();
                 self.type_to(text.clone(), cx);
             }
         }
     }
 
-    /// Grow or restart the type-ahead phrase and jump to its next match. A
-    /// grown phrase re-tests the cursor's row so refining a match stays put.
     fn type_to(&mut self, text: String, cx: &mut Context<Self>) {
         let grown = panel::type_ahead_grow(&mut self.type_ahead, &mut self.type_ahead_at, text);
-        // A miss still updated the badge, so repaint either way.
+
         panel::type_ahead_fade(cx);
         cx.notify();
         let needle = self.type_ahead.to_lowercase();
@@ -1308,7 +1192,6 @@ impl FolderTreePanel {
         }
     }
 
-    /// Drop the phrase. True when there was one, for the escape ladder.
     fn clear_type_ahead(&mut self, cx: &mut Context<Self>) -> bool {
         if self.type_ahead.is_empty() {
             return false;
@@ -1319,8 +1202,6 @@ impl FolderTreePanel {
         true
     }
 
-    /// Step to the phrase's next match, Tab's cycle. Leaves the window stamp
-    /// alone, so a run of tabs doesn't revive the badge.
     fn type_step(&mut self, back: bool, cx: &mut Context<Self>) {
         if self.type_ahead.is_empty() {
             return;
@@ -1338,7 +1219,6 @@ impl FolderTreePanel {
         }
     }
 
-    /// Step the cursor. With none, the first press starts at the edge it heads for.
     fn move_cursor(&mut self, delta: isize, cx: &mut Context<Self>) {
         let len = self.visible.len();
         if len == 0 {
@@ -1352,8 +1232,6 @@ impl FolderTreePanel {
         self.set_cursor(ix, cx);
     }
 
-    /// Select song rows on click, the library table's rules: plain takes one,
-    /// shift extends from the anchor over song rows, cmd or ctrl toggles.
     fn select(&mut self, ix: usize, modifiers: Modifiers, cx: &mut Context<Self>) {
         let Some(id) = self.song_id_at(ix) else {
             return;
@@ -1362,7 +1240,7 @@ impl FolderTreePanel {
             let anchor = self.anchor.unwrap_or(ix);
             let (lo, hi) = (anchor.min(ix), anchor.max(ix));
             let range: Vec<_> = (lo..=hi).filter_map(|i| self.song_id_at(i)).collect();
-            // Ctrl+Shift stacks the range onto the selection; plain shift replaces.
+
             if modifiers.secondary() {
                 self.selected.extend(range);
             } else {
@@ -1385,7 +1263,6 @@ impl FolderTreePanel {
         cx.notify();
     }
 
-    /// Select every shown song, anchored on the first.
     fn select_all(&mut self, cx: &mut Context<Self>) {
         self.selected = self
             .visible
@@ -1453,7 +1330,6 @@ impl FolderTreePanel {
         let cursor = self.cursor;
         let mut out = Vec::with_capacity(range.len());
         for ix in range {
-            // Cloned out so the drag cache below can borrow self mutably.
             let Some(row) = self.visible.get(ix).cloned() else {
                 continue;
             };
@@ -1490,7 +1366,7 @@ impl FolderTreePanel {
                     cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                         this.menu_row = Some(ix);
                         this.cursor = Some(ix);
-                        // Reselect so the menu acts on what's lit.
+
                         if let Some(id) = row_song_id
                             && !this.selected.contains(&id)
                         {
@@ -1508,7 +1384,7 @@ impl FolderTreePanel {
                             window.focus(&this.focus);
                             this.type_ahead.clear();
                             this.cursor = Some(ix);
-                            // The second press of a double click plays instead of undoing the fold.
+
                             if event.click_count > 1 {
                                 this.play_ids(&image_ids, cx);
                             } else {
@@ -1577,24 +1453,21 @@ impl FolderTreePanel {
                         }),
                     )
                     .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                        // Fold on click, not press, so a drag off a folder row carries the folder
-                        // instead of opening it; gpui drops the click once a drag starts. A double
-                        // click's second click lands here too and has to pass through.
+                        // Fold on click, not press: gpui drops the click once a drag starts, so a drag off a
+                        // folder row carries the folder instead of opening it.
                         if event.click_count() > 1 {
                             return;
                         }
                         let mods = event.modifiers();
                         if mods.alt || mods.shift {
-                            // Shift or Alt folds the whole branch. Both, because Linux WMs often
-                            // grab Alt+click for window drags.
+                            // Shift or Alt, because Linux WMs often grab Alt+click for window drags.
                             this.toggle_expand_deep(&fold_path, cx);
                         } else {
                             this.toggle_expand(ix, cx);
                         }
                     }))
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                        // Stays armed after the pointer leaves: gpui calls hover off as a button
-                        // goes down, and dropping the payload there kills the starting drag.
+                        // gpui calls hover off as a button goes down, and dropping the payload there kills the drag.
                         if !hovered || this.hover_folder.as_deref() == Some(hover_path.as_str()) {
                             return;
                         }
@@ -1700,16 +1573,12 @@ impl FolderTreePanel {
                             } else if event.modifiers.shift || event.modifiers.secondary() {
                                 this.select(ix, event.modifiers, cx);
                             } else if !this.selected.contains(&id) {
-                                // Pick an unselected row on press so a drag includes
-                                // it. A lit row keeps the set for a whole-set drag;
-                                // the collapse waits for the click.
+                                // A selected row keeps the set, so a group drag still has it.
                                 this.select(ix, event.modifiers, cx);
                             }
                         }),
                     )
                     .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                        // A plain click that never became a drag collapses the
-                        // selection to this row.
                         let mods = event.modifiers();
                         if event.click_count() == 1
                             && !mods.shift
@@ -1728,7 +1597,6 @@ impl FolderTreePanel {
                             })
                         })
                     })
-                    // Empty chevron column so songs align with sibling folders.
                     .child(div().flex_none().w(px(16.)))
                     .child(match cover {
                         Some(thumb) => {
@@ -1835,7 +1703,6 @@ impl PanelSettings for FolderTreePanel {
                     cx,
                 ),
             )
-            // Its description is the folder-tree variant, not `library-stripes.description`.
             .row(
                 rox_i18n::t!("library-stripes"),
                 Some(rox_i18n::t!("folder-tree-stripes-description")),
@@ -2072,7 +1939,6 @@ impl Panel for FolderTreePanel {
         false
     }
 
-    /// Hands the body's right-click to the rows' menus.
     fn content_context_menu(&self, _cx: &App) -> bool {
         true
     }
@@ -2093,7 +1959,7 @@ impl Panel for FolderTreePanel {
 
     fn dump(&self, _cx: &App) -> rox_dock::PanelState {
         let mut state = rox_dock::PanelState::new(self);
-        // Sorted so the saved layout doesn't churn with set iteration order.
+
         let mut config = self.config.clone();
         config.expanded = self.expanded.iter().cloned().collect();
         config.expanded.sort_unstable();
@@ -2135,7 +2001,7 @@ impl Panel for FolderTreePanel {
             .values(FilterField::Folder)
             .is_empty();
         let weak = cx.entity().downgrade();
-        // Checks on the right, so the follow toggle keeps its icon.
+
         let menu = menu.check_side(Side::Right).item(
             PopupMenuItem::new(rox_i18n::t!("panel-jump-to-playing"))
                 .icon(Icon::default().path(icons::DISC))
@@ -2175,8 +2041,8 @@ impl Panel for FolderTreePanel {
                     this.update(cx, |this, cx| this.clear_scope(cx));
                 }),
         );
-        // Live checks through follow_panel + check_row, not .checked(), so the
-        // tick moves while the flyout stays open.
+        // Live checks through follow_panel + check_row, not .checked(), so the tick moves while
+        // the flyout stays open.
         let menu = menu.separator().label(rox_i18n::t!("panel-menu-display"));
         let panel = cx.entity();
         let submenu = PopupMenu::build(window, cx, move |mut submenu, _, cx| {
@@ -2330,7 +2196,7 @@ impl FolderTreePanel {
                 Some(target) if !panel::glide_step(&self.scroll, target, dt) => {
                     self.glide_to = None
                 }
-                // Not laid out yet, or still moving: keep going.
+
                 _ => window.request_animation_frame(),
             }
         }
@@ -2340,16 +2206,10 @@ impl FolderTreePanel {
             .flex_col()
             .bg(palette::bg_root())
             .track_focus(&self.focus)
-            // Bindings beat key listeners, so a workspace-bound key never reaches
-            // on_panel_key unless a context scopes it out. PanelNav takes back left and
-            // right for folding; the type-ahead contexts take back space and tab while a
-            // phrase is up.
             .key_context(panel::panel_nav_context(
                 &self.type_ahead,
                 self.type_ahead_at,
             ))
-            // Any press ends the phrase, since the cursor moved by hand. Capture
-            // phase, so rows that stop the press can't hide it.
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
                 this.clear_type_ahead(cx);
             }))
@@ -2358,7 +2218,6 @@ impl FolderTreePanel {
             .on_key_down(
                 cx.listener(|this, event: &KeyDownEvent, _, cx| this.on_panel_key(event, cx)),
             )
-            // Any scroll or press counts as browsing for the idle clock.
             .on_scroll_wheel(cx.listener(|this, _: &ScrollWheelEvent, _, cx| {
                 this.touch_resume(cx);
             }))
@@ -2412,17 +2271,13 @@ impl FolderTreePanel {
                 &self.type_ahead,
                 self.type_ahead_at,
             ))
-            // Any press takes focus so type-ahead works without clicking a row.
-            // Capture phase runs before the rows record a menu target, so a right press
-            // off the rows falls back to the panel menu.
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, _| {
                 window.focus(&this.focus);
                 if event.button == MouseButton::Right {
                     this.menu_row = None;
                 }
             }));
-        // Row menu: the shared track actions plus the folder scope, then the panel
-        // menu so a click over the list never dead-ends.
+
         let weak = cx.entity().downgrade();
         root.child(content.context_menu(move |menu, window, cx| {
             let Some(this) = weak.upgrade() else {
@@ -2540,7 +2395,6 @@ impl FolderTreePanel {
                     )
                 }
                 Target::Track { id, folder, pos } => {
-                    // Inside a multi-selection the menu acts on the whole set.
                     let selection: Vec<i64> = {
                         let panel = this.read(cx);
                         if panel.selected.len() > 1 && panel.selected.contains(&id) {
@@ -2686,7 +2540,7 @@ mod tests {
             ]
         );
         let collapsed = rows(&groups, &[], &[]);
-        // Hidden children still occupy the existing folder playback list.
+
         assert!(matches!(
             collapsed[1].kind,
             RowKind::Track { id: 2, pos: 2, .. }
@@ -2706,8 +2560,6 @@ mod tests {
 
     #[test]
     fn filter_keeps_parent_of_matching_child_and_dims_only_misses() {
-        // Recount applies Hide before flattening; one surviving child is
-        // still a CUE image, even when its siblings have been filtered out.
         let hidden = group_songs(vec![song(4, "mix.flac", 4, "Match")]);
         assert_eq!(
             labels(&rows(&hidden, &["mix.flac"], &[])),
@@ -2822,7 +2674,6 @@ mod tests {
             ]
         );
 
-        // What a click queues lines up with what the tree shows.
         assert_eq!(play_order(&groups), [3, 1, 2, 0, 4]);
         let positions: Vec<usize> = out
             .iter()

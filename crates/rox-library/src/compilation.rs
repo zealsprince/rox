@@ -1,32 +1,10 @@
-//! Albums with no album artist tag whose tracks credit several artists: a
-//! soundtrack or a compilation tagged without ALBUMARTIST. The scanner borrows
-//! each track's artist as its album artist, so such an album would split into
-//! one album per artist. This pass gives the whole album
-//! [`VARIOUS_ARTISTS`], the value a tagged compilation carries, so every
-//! (album artist, album) reader agrees it's one album: the projection, queue
-//! groups (ADR 17), ReplayGain albums and the stats rollup.
-//!
-//! The group is one folder and one album title, the way a player grouping by
-//! directory sees it. Two self-titled records by different artists in
-//! different folders stay apart. Any row whose album artist came from a tag
-//! keeps the group as tagged, and so does a record with guests: one artist
-//! credited on every track ("A" and "A feat. B") isn't a compilation.
-//!
-//! A settled row carries `album_artist_settled`, so a folder that stops
-//! qualifying (a guest's credit fixed, tracks deleted, an album artist tagged
-//! on one file) hands every row its own artist back instead of leaving the
-//! rest under Various Artists.
-
 use std::collections::HashMap;
 use std::path::Path;
 
 use rusqlite::{Connection, params};
 
-/// The album artist a settled album takes. MusicBrainz's name for a
-/// compilation, so an album tagged that way and one settled here group alike.
 pub const VARIOUS_ARTISTS: &str = "Various Artists";
 
-/// One local row as the rule reads it.
 struct Member {
     id: i64,
     artist: String,
@@ -35,17 +13,11 @@ struct Member {
 }
 
 impl Member {
-    /// The album artist is the track's own artist, or an earlier settle's.
-    /// Anything else came from a tag.
     fn borrowed(&self) -> bool {
         self.settled || self.album_artist == self.artist
     }
 }
 
-/// Whether one folder's album is a compilation: every album artist borrowed
-/// and at least two artists credited, none of them on every track. Artists
-/// compare without case, so "Abba" and "ABBA" stay one artist, and an
-/// untagged track's empty artist doesn't count as a second one.
 fn is_compilation(album: &str, members: &[Member]) -> bool {
     if album.is_empty() || !members.iter().all(Member::borrowed) {
         return false;
@@ -62,14 +34,11 @@ fn is_compilation(album: &str, members: &[Member]) -> bool {
         return false;
     }
 
-    // A name inside every credit is the album's own artist with guests.
     !artists
         .iter()
         .any(|name| artists.iter().all(|credit| credits(credit, name)))
 }
 
-/// Whether `credit` names `name` as a whole word: "artist a feat. b" credits
-/// "artist a", but "fair weather" doesn't credit "air".
 fn credits(credit: &str, name: &str) -> bool {
     credit.match_indices(name).any(|(at, _)| {
         let before = credit[..at].chars().next_back();
@@ -78,13 +47,10 @@ fn credits(credit: &str, name: &str) -> bool {
     })
 }
 
-/// A stored path's folder with its trailing separator.
 fn folder(path: &str) -> &str {
     &path[..path.rfind(['/', '\\']).map_or(0, |at| at + 1)]
 }
 
-/// Settle or release every (folder, album) group in `rows`, which must hold
-/// each group whole. Returns how many rows changed.
 fn settle(conn: &Connection, rows: Vec<(String, String, Member)>) -> rusqlite::Result<usize> {
     let mut groups: HashMap<(String, String), Vec<Member>> = HashMap::new();
     for (folder, album, member) in rows {
@@ -95,7 +61,7 @@ fn settle(conn: &Connection, rows: Vec<(String, String, Member)>) -> rusqlite::R
         "UPDATE tracks SET album_artist = ?2, album_artist_sort = '', album_artist_settled = 1
           WHERE id = ?1",
     )?;
-    // Back to what the scanner stores for a file with no album artist tag.
+
     let mut release = conn.prepare_cached(
         "UPDATE tracks SET album_artist = artist, album_artist_sort = artist_sort,
                 album_artist_settled = 0
@@ -134,8 +100,6 @@ fn read_row(row: &rusqlite::Row) -> rusqlite::Result<(String, String, Member)> {
     ))
 }
 
-/// Settle every local album in the library. The migration's pass over rows
-/// scanned before the rule existed.
 pub(crate) fn settle_all(conn: &Connection) -> rusqlite::Result<usize> {
     let rows = conn
         .prepare(SELECT)?
@@ -144,9 +108,6 @@ pub(crate) fn settle_all(conn: &Connection) -> rusqlite::Result<usize> {
     settle(conn, rows)
 }
 
-/// Settle or release the albums directly in these folders. Reads each folder
-/// whole from the store, so rows the scan didn't re-read still count toward
-/// the group.
 pub fn settle_folders<'a>(
     conn: &mut Connection,
     dirs: impl IntoIterator<Item = &'a Path>,
@@ -154,8 +115,6 @@ pub fn settle_folders<'a>(
     let tx = conn.transaction()?;
     let mut changed = 0;
     {
-        // The path range lets the (source, path) index find the folder; the
-        // folder match drops its subfolders.
         let mut stmt = tx.prepare_cached(&format!("{SELECT} AND path >= ?1 AND path < ?2"))?;
         for dir in dirs {
             let (lo, hi) = crate::store::path_range(dir);
@@ -210,7 +169,6 @@ mod tests {
         }
     }
 
-    /// A track with no album artist tag, as the scanner stores it.
     fn borrowed(path: &str, artist: &str, album: &str) -> TrackRow {
         track(path, artist, artist, album)
     }
@@ -222,7 +180,6 @@ mod tests {
         conn
     }
 
-    /// (path, album artist, album artist sort), by path.
     fn album_artists(conn: &Connection) -> Vec<(String, String, String)> {
         let mut stmt = conn
             .prepare("SELECT path, album_artist, album_artist_sort FROM tracks ORDER BY path")
@@ -242,8 +199,6 @@ mod tests {
         .unwrap()
     }
 
-    /// The shape of the issue #152 report: one folder, one album title, no
-    /// album artist tag, and the artist varying per track.
     fn soundtrack() -> Vec<TrackRow> {
         let dir = "/m/Miley Cyrus - Hannah Montana The Movie (2009)";
         let artists = [
@@ -287,8 +242,6 @@ mod tests {
         }
     }
 
-    /// A library as the build before the marked rung left it. The rows go in
-    /// first because today's upsert names the marker column.
     fn before_marked_rung(rows: &[TrackRow]) -> Connection {
         let probe = Connection::open_in_memory().unwrap();
         store::run_ladder_before(&probe, "folder-compilations-marked").unwrap();
@@ -374,7 +327,6 @@ mod tests {
         let dir = Path::new(&rows[0].path).parent().unwrap();
         settle_folders(&mut conn, [dir]).unwrap();
 
-        // A tag edit's reindex stores the borrowed artist again for the one file.
         store::insert_batch(&mut conn, &rows[2..3]).unwrap();
         assert_eq!(distinct_albums(&conn), 2);
 
@@ -419,8 +371,6 @@ mod tests {
         let dir = Path::new("/m/a");
         assert_eq!(settle_folders(&mut conn, [dir]).unwrap(), 3);
 
-        // The second track's credit fixed: the re-read row borrows its artist
-        // again, and the settle releases the two it didn't re-read.
         store::insert_batch(&mut conn, &[borrowed("/m/a/02.flac", "Artist A", "Record")]).unwrap();
         assert_eq!(settle_folders(&mut conn, [dir]).unwrap(), 2);
 
@@ -431,8 +381,6 @@ mod tests {
                 .all(|(_, album_artist, _)| album_artist == "Artist A")
         );
 
-        // A released row's sort name is its artist's own, as the scanner
-        // borrows it. These rows carry none.
         assert_eq!(stored[0].2, "");
         assert_eq!(stored[2].2, "");
     }
@@ -463,7 +411,6 @@ mod tests {
         let dir = Path::new(&rows[0].path).parent().unwrap();
         settle_folders(&mut conn, [dir]).unwrap();
 
-        // The editor types the value the rule already gave every row.
         let ids: Vec<i64> = conn
             .prepare("SELECT id FROM tracks ORDER BY path")
             .unwrap()
@@ -483,7 +430,6 @@ mod tests {
             .unwrap();
         }
 
-        // Down to one artist, which would release settled rows.
         conn.execute("UPDATE tracks SET artist = 'Miley Cyrus'", [])
             .unwrap();
         assert_eq!(settle_folders(&mut conn, [dir]).unwrap(), 0);

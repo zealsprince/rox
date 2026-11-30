@@ -1,25 +1,7 @@
-"""A rox renderer in plain Python: one bar per signal, a stripe for the
-playing position, and a dot under the pointer. Its manifest asks for the
-palette, so the bars take the theme's accent once rox sends it, and the
-background takes the stage's colour when rox names one. It asks for the
-spectrum too, and draws a row of thin bars from it along the top.
+"""A rox renderer in plain Python. The contract is in docs/03-implementation/11-renderers.md.
 
-rox starts this program for a render target, hands it a block of shared
-memory as fd 3 and writes one JSON object per line to its stdin. The program
-draws RGBA pixels into one of the block's two slots and prints `f <frame>
-<slot>` on stdout when a frame is whole. The full contract is in
-docs/03-implementation/11-renderers.md.
-
-`hello` says where the picture is shown. As the backdrop it sits behind the
-panels and their text, so the bars draw at half strength there.
-
-Its manifest says `resizes`, so rox makes the block at the target's largest
-size and says what size to draw at: in `hello`, then in a `size` line each
-time the box it fills settles at another. Each frame is drawn at the newest
-size, packed into the start of its slot, and the slot's size words say it.
-
-The fd handoff is Unix only. On Windows rox hands over a section handle
-instead, which Python's mmap can't map, so this example exits there.
+The fd handoff is Unix only: on Windows rox hands over a section handle, which
+Python's mmap can't map, so this example exits there.
 """
 
 import json
@@ -31,29 +13,27 @@ import sys
 import time
 
 FPS = 30
-HEADER = 4096  # the first slot starts here
-PIXELS = 64  # a frame's pixels start this far into its slot
+HEADER = 4096
+PIXELS = 64
 COLOURS = [(255, 179, 0), (0, 200, 170), (230, 70, 120), (110, 140, 255)]
 BACKGROUND = bytes((18, 18, 24, 255))
 TRACK = bytes((40, 40, 52, 255))
-SPECTRUM_BARS = 64  # each the louder of two of the spectrum's 128 log bins
-FALL = 0.85  # how much of a spectrum bar is left a frame later, if it drops
+SPECTRUM_BARS = 64
+FALL = 0.85
 
 
 def fail(why):
-    print(f"bars: {why}", file=sys.stderr)  # stderr goes to rox's log
+    print(f"bars: {why}", file=sys.stderr)
     sys.exit(1)
 
 
 if "ROX_FRAMES_FD" not in os.environ:
     fail("no ROX_FRAMES_FD: this example maps fd 3 and runs on Linux and macOS only")
 
-# The block's size. The size to draw at comes in hello, and can be smaller.
 frames_width = int(os.environ["ROX_FRAMES_WIDTH"])
 frames_height = int(os.environ["ROX_FRAMES_HEIGHT"])
 width, height = frames_width, frames_height
 
-# rox made the block and sized it. Length 0 maps all of it, read and write.
 mem = mmap.mmap(int(os.environ["ROX_FRAMES_FD"]), 0)
 
 # The header says what rox made. Trust nothing that doesn't match.
@@ -63,8 +43,7 @@ if (magic, version, w, h, stride, slots) != (b"RXF1", 1, frames_width, frames_he
 if len(mem) != HEADER + 2 * slot_bytes:
     fail("the mapping isn't the size its header says")
 
-# The spectrum, lent only when the approved manifest asks for it. rox writes
-# it and this end can only read it.
+# Lent only when the approved manifest asks for it. rox writes it and this end can only read it.
 spectrum = None
 if "ROX_SPECTRUM_FD" in os.environ:
     spectrum = mmap.mmap(int(os.environ["ROX_SPECTRUM_FD"]), 0, prot=mmap.PROT_READ)
@@ -76,7 +55,6 @@ if "ROX_SPECTRUM_FD" in os.environ:
 
 
 def read_spectrum():
-    """The log row, 128 values from 0 to 1, or None if rox is mid-write."""
     for _ in range(3):
         (seq,) = struct.unpack_from("<Q", spectrum, 8)
         if seq & 1:
@@ -88,7 +66,6 @@ def read_spectrum():
 
 
 def hex_colour(text):
-    """`#rrggbb` as an (r, g, b) tuple, or None for anything else."""
     if not (isinstance(text, str) and len(text) == 7 and text[0] == "#"):
         return None
     try:
@@ -98,13 +75,12 @@ def hex_colour(text):
 
 
 def draw(levels, position, playing, pointer, pressed, accent, background, bands, backdrop):
-    """One frame as bytes, top row first: four bytes a pixel, R G B A."""
     count = max(len(levels), 1)
     edges = [width * i // count for i in range(count + 1)]
-    stripe = int(width * (position % 10.0) / 10.0)  # one sweep every 10 s played
-    sweep = bytes((255, 255, 255, 255)) if playing else TRACK  # grey once the music stops
+    stripe = int(width * (position % 10.0) / 10.0)
+    sweep = bytes((255, 255, 255, 255)) if playing else TRACK
     dot = height // 24
-    strip = height // 4 if bands else 0  # the spectrum's row along the top
+    strip = height // 4 if bands else 0
     thin = [width * i // SPECTRUM_BARS for i in range(SPECTRUM_BARS + 1)]
     faint = bytes(tuple((a + b) // 2 for a, b in zip(accent or COLOURS[0], background)) + (255,))
 
@@ -145,7 +121,6 @@ def draw(levels, position, playing, pointer, pressed, accent, background, bands,
 
 
 def publish(n, pixels):
-    """Writes frame `n` into slot n % 2 and announces it."""
     slot = n % 2
     base = HEADER + slot * slot_bytes
 
@@ -163,17 +138,16 @@ def publish(n, pixels):
 
 levels, position, playing = [], 0.0, False
 pointer, pressed, paused = None, False, False
-backdrop = False  # hello's host; a missing or unknown one is a panel
-accent = None  # the theme's, once a palette line comes
-background = BACKGROUND  # the stage's, while a palette line names one
+backdrop = False
+accent = None
+background = BACKGROUND
 bands = [0.0] * SPECTRUM_BARS if spectrum else None
 pending = b""
 frame = 0
 due = time.monotonic()
 
 while True:
-    # Wait for a line or the next frame, whichever comes first. Paused, only
-    # a line can wake it. select says stdin has bytes, so os.read never blocks.
+    # select says stdin has bytes, so os.read never blocks.
     wait = None if paused else max(due - time.monotonic(), 0.0)
     if select.select([0], [], [], wait)[0]:
         chunk = os.read(0, 65536)
@@ -194,7 +168,7 @@ while True:
                 height = min(size["height"], frames_height)
             elif "pause" in message:
                 paused = message["pause"]
-            elif "pool" in message:  # the signals by name, before any value arrives
+            elif "pool" in message:
                 levels = [0.0] * len(message["pool"])
             elif "signals" in message:
                 levels, position = message["signals"], message["time"]
@@ -205,12 +179,11 @@ while True:
                 background = bytes(stage + (255,)) if stage else BACKGROUND
             elif "pointer" in message:
                 event = message["pointer"]
-                if event["kind"] == "leave":  # off the surface, and any press ends
+                if event["kind"] == "leave":
                     pointer, pressed = None, False
                 else:
                     pointer = (event["x"], event["y"])
                     pressed = {"down": True, "up": False}.get(event["kind"], pressed)
-            # a line this doesn't know is skipped
 
     now = time.monotonic()
     if paused or now < due:
@@ -219,10 +192,9 @@ while True:
     if spectrum:
         row = read_spectrum()
         if row:
-            # Raw each write, so the bars fall back slowly on their own.
             pairs = [max(row[2 * i], row[2 * i + 1]) for i in range(SPECTRUM_BARS)]
             bands = [max(new, old * FALL) for new, old in zip(pairs, bands)]
 
     publish(frame, draw(levels, position, playing, pointer, pressed, accent, background, bands, backdrop))
     frame += 1
-    due = max(due + 1 / FPS, now)  # fall behind, and it doesn't race to catch up
+    due = max(due + 1 / FPS, now)

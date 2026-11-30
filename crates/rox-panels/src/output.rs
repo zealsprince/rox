@@ -1,8 +1,3 @@
-//! The output panel: what the device actually accepted, the settings
-//! window's status readout in a panel a layout can park. Every line comes
-//! from the negotiated stream (ADR 19): the running mode, the settled rate,
-//! and whether anything converts on the way out.
-
 use gpui::{
     App, Context, Div, EventEmitter, FocusHandle, Focusable, Rgba, ScrollHandle, SharedString,
     Subscription, WeakEntity, Window, div, prelude::*, px,
@@ -20,10 +15,8 @@ use crate::player::{OutputStatus, Player};
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum OutputDetail {
-    /// The mode, rate, and format as a chip; the full sentence is a hover away.
     #[default]
     Badge,
-    /// The headline alone on one colored line.
     Compact,
     Expanded,
 }
@@ -35,7 +28,6 @@ pub struct OutputConfig {
     pub chrome: PanelChrome,
     pub detail: OutputDetail,
     pub device: bool,
-    /// The playing file's own rate, confirming nothing converts it.
     pub source_rate: bool,
 }
 
@@ -61,9 +53,6 @@ pub struct OutputPanel {
 
 impl OutputPanel {
     pub fn new(state: AppState, config: OutputConfig, cx: &mut Context<Self>) -> Self {
-        // Repaint on the negotiated stream or the open error.
-        // `player::observe_output` watches only the first, and a failed open
-        // leaves the status at None.
         let mut last = watched(state.player.read(cx));
         let _output_changed =
             crate::player::observe_clock(&state.player, cx, move |_, player, cx| {
@@ -86,7 +75,6 @@ impl OutputPanel {
     fn readout(&self, cx: &App) -> (Tone, SharedString, Vec<SharedString>) {
         let player = self.state.player.read(cx);
         let Some(status) = player.output_status() else {
-            // No stream plus an error is a failed open, not an idle player.
             return match player.error() {
                 Some(error) => (
                     Tone::Bad,
@@ -124,7 +112,7 @@ impl OutputPanel {
                 format = negotiated.format.to_string()
             )
         };
-        // The compact register, so the callout stays two lines tall in a dock.
+
         let lines = status.lines(false, self.config.source_rate);
         (tone, headline, lines)
     }
@@ -202,7 +190,6 @@ fn watched(player: &Player) -> (Option<OutputStatus>, Option<SharedString>) {
     (player.output_status(), player.error())
 }
 
-/// A refused exclusive claim is Bad; resampling is only Warn.
 fn tone_for(status: &OutputStatus) -> (Tone, bool) {
     let resampling = status
         .source_rate
@@ -408,8 +395,7 @@ impl Render for OutputPanel {
 impl OutputPanel {
     fn body(&mut self, cx: &mut Context<Self>) -> Div {
         let (tone, headline, lines) = self.readout(cx);
-        // Center on this column, not the scroll box: a percent height collapses
-        // inside overflow_y_scroll.
+        // Not on the scroll box: a percent height collapses inside overflow_y_scroll.
         let root = div()
             .size_full()
             .bg(palette::bg_root())

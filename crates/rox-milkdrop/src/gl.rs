@@ -1,10 +1,3 @@
-//! The couple dozen OpenGL calls this crate makes for itself: the FBO and
-//! texture projectM renders into, the two readback pixel buffers, and
-//! `glGetString` for the log. projectM loads its own GL through glad.
-//!
-//! No `gl` or `glow` crate: both generate tens of thousands of lines for a
-//! couple dozen functions, and glutin already supplies the loader.
-
 use std::ffi::{CStr, CString, c_void};
 
 pub type GLenum = u32;
@@ -41,8 +34,6 @@ pub const DEPTH_BUFFER_BIT: GLbitfield = 0x0000_0100;
 pub const RENDERER: GLenum = 0x1F01;
 pub const VERSION: GLenum = 0x1F02;
 
-/// Resolved once. A null means the driver isn't GL 3.0 and nothing
-/// downstream would work, so `load` refuses.
 #[allow(non_snake_case)]
 pub struct Gl {
     pub GenFramebuffers: unsafe extern "system" fn(GLsizei, *mut GLuint),
@@ -88,10 +79,6 @@ pub struct Gl {
 }
 
 impl Gl {
-    /// Names every symbol that came back null: one missing is a driver story,
-    /// ten is "you have no GL".
-    // No turbofish on the transmutes: each target type is the field it's
-    // assigned to, and spelling 28 signatures twice only lets them disagree.
     #[allow(clippy::missing_transmute_annotations)]
     pub fn load(resolve: impl Fn(&CStr) -> *const c_void) -> Result<Gl, String> {
         let mut missing = Vec::new();
@@ -104,7 +91,6 @@ impl Gl {
             pointer
         };
 
-        // Read every pointer before checking `missing`, so the error lists them all.
         macro_rules! entry {
             ($name:literal) => {
                 unsafe { std::mem::transmute(get($name)) }
@@ -166,8 +152,7 @@ impl Gl {
         }
     }
 
-    /// Only at the few points where an error means a wrong frame: `glGetError`
-    /// flushes the pipeline on some drivers.
+    /// `glGetError` flushes the pipeline on some drivers.
     pub fn take_error(&self) -> Option<GLenum> {
         unsafe {
             let mut last = None;

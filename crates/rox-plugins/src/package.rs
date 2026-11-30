@@ -1,14 +1,4 @@
-//! A plugin shipped as a `.roxp` (ADR 32), or a renderer as a `.roxr` (ADR
-//! 37): a zip with the kind's manifest at its root and everything else its
-//! folder holds. Both are this one format, and the extension says which kind
-//! the archive has to be ([`Kind`]). A subprocess needs a
-//! real directory, so a package runs from a copy unpacked into rox's cache
-//! under its hash. The copy is rox's own and is rehashed at every scan, so
-//! the copy that runs is the copy that was approved.
-//!
-//! Every archive rule (names, links, counts, sizes) lives in rox-package.
-//! This module only decides what an entry means: which entries are the
-//! plugin, and which are kept for signatures and never extracted (ADR 35).
+//! The cached copy is rehashed at every scan, so the copy that runs is the copy that was approved.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -22,7 +12,6 @@ use crate::hash;
 use crate::loader::{self, Origin};
 use crate::manifest::{self, Manifest};
 
-/// A package has a hard total, so it needs no ratio check.
 pub const LIMITS: Limits = Limits {
     max_entries: 20_000,
     max_total: 1 << 30,
@@ -32,23 +21,15 @@ pub const LIMITS: Limits = Limits {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Peek {
     pub manifest: Manifest,
-    /// The manifest as written, for the approval diff.
     pub document: serde_json::Value,
     pub hash: String,
 }
 
-/// An archive's length and modified time.
 type Stamp = (u64, Option<SystemTime>);
 
-/// The last peek per archive, keyed on its stamp, so a rescan rehashes only
-/// the packages that moved. Nothing approved rests on this: the copy that
-/// runs is rehashed on every scan.
 static PEEKS: LazyLock<Mutex<HashMap<PathBuf, (Stamp, Peek)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Manifest and hash without unpacking. The archive's extension names the
-/// kind it has to hold, and one holding the other kind is refused with the
-/// line that says how it ships.
 pub fn peek(archive: &Path) -> Result<Peek, String> {
     let kind = Kind::of_path(archive).ok_or_else(not_a_package)?;
     let meta = std::fs::metadata(archive).map_err(|e| format!("{}: {e}", archive.display()))?;
@@ -113,7 +94,6 @@ fn read_manifest(archive: &Path, file: &str) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| format!("{file} isn't UTF-8"))
 }
 
-/// What a file that isn't named as either kind answers.
 fn not_a_package() -> String {
     let names: Vec<String> = Kind::ALL
         .iter()
@@ -123,8 +103,6 @@ fn not_a_package() -> String {
     format!("it isn't a {} file", names.join(" or "))
 }
 
-/// Names the folder when the whole package sits one level down, the way
-/// zipping a folder from a file manager packs it.
 fn no_manifest(entries: &[rox_package::Entry], file: &str) -> String {
     let wrappers: Vec<&str> = entries
         .iter()
@@ -138,12 +116,9 @@ fn no_manifest(entries: &[rox_package::Entry], file: &str) -> String {
     }
 }
 
-/// Into `cache/<id>/<first 16 of hash>/`. Reused as is when that folder
-/// already hashes to the archive's hash, replaced when it doesn't.
 pub fn unpack(archive: &Path, cache: &Path) -> Result<PathBuf, String> {
     let peek = peek(archive)?;
 
-    // The id passed `valid_id`, so it's one plain component inside the cache.
     let home = cache.join(&peek.manifest.id);
     let target = home.join(&peek.hash[..16]);
 
@@ -176,16 +151,12 @@ pub fn unpack(archive: &Path, cache: &Path) -> Result<PathBuf, String> {
     })
 }
 
-/// A folder of `kind` that loads cleanly, packed under the kind's extension.
-/// Answers the previews it took, which all have to pass their rules: an
-/// author can fix a picture, a reader can only skip one.
 pub fn pack(folder: &Path, kind: Kind, archive: &Path) -> Result<Vec<preview::Packed>, String> {
     let id = folder
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| format!("{} has no usable name", folder.display()))?;
 
-    // Under another name it would install as nothing, or as the other kind.
     if Kind::of_path(archive) != Some(kind) {
         return Err(kind.wrong(Wrong::File));
     }
@@ -195,8 +166,6 @@ pub fn pack(folder: &Path, kind: Kind, archive: &Path) -> Result<Vec<preview::Pa
         return Err(loaded.error.unwrap_or_else(|| format!("{id} doesn't load")));
     }
 
-    // Written into the folder, the package would change the hash it was
-    // packed under and switch the author's own plugin off.
     if inside(archive, folder) {
         return Err(format!("the package can't go inside {id}/"));
     }
@@ -240,7 +209,6 @@ fn inside(archive: &Path, folder: &Path) -> bool {
     }
 }
 
-/// Removes whatever sits at `path`, a link as the link itself.
 pub(crate) fn clear(path: &Path) -> std::io::Result<()> {
     match path.symlink_metadata() {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),

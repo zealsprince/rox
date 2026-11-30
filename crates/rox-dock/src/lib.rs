@@ -1,10 +1,7 @@
-// Vendored from gpui-component 0.5.1 src/dock (Apache-2.0). Changes from
-// upstream: crate-internal imports now go through the gpui_component
-// dependency, rust-i18n strings are inlined, and the action namespaces are
-// renamed so they don't collide with the ones gpui_component::init registers.
+// Vendored from gpui-component 0.5.1 src/dock (Apache-2.0), with imports through gpui_component,
+// i18n inlined, and action namespaces renamed off gpui_component::init's.
 
-// This is upstream source, kept as close to it as possible so re-vendoring
-// stays a clean diff. We don't lint gpui-component's style choices.
+// Upstream source, unlinted, so re-vendoring stays a clean diff.
 #![allow(
     clippy::bool_assert_comparison,
     clippy::collapsible_if,
@@ -34,9 +31,6 @@ mod tab_panel;
 mod tiles;
 mod watch;
 
-// Also vendored: the dock uses pub(crate) internals of these three
-// upstream modules (panel-group mutation, tab offsets, history flags), so
-// they come along rather than being reimplemented.
 pub mod history;
 pub mod resizable;
 pub mod tab;
@@ -63,13 +57,8 @@ pub use tiles::*;
 
 pub fn init(cx: &mut App) {
     PanelRegistry::init(cx);
-    // Panels are tab stops, so tab walks between them, and a walk you
-    // can't see is a walk you can't follow. The ring that shows it
-    // answers the keyboard only, so something has to tell a tab from a
-    // press: this half notes the tab. A keystroke observer rather than a
-    // key listener, because gpui-component's Root binds tab and a
-    // binding's action consumes the key before any listener runs, while
-    // observers still fire for a consumed keystroke.
+    // An observer, not a key listener: gpui-component's Root binds tab, and the action consumes the
+    // key before any listener runs. Observers still fire.
     cx.observe_keystrokes(|event, _, cx| {
         if event.keystroke.key != "tab" || focus_visible() {
             return;
@@ -82,210 +71,127 @@ pub fn init(cx: &mut App) {
 
 actions!(rox_dock, [ToggleZoom, ClosePanel]);
 
-// rox addition: stepping the tabs of one group, as opposed to tab's walk
-// between panels. Bound in the app's keymap and handled by the tab panel
-// itself, so the group they act on is the innermost one holding focus.
 actions!(rox_dock, [NextTab, PrevTab]);
 
-// rox addition: the keyboard's way into the focused panel's settings, the
-// same window its dropdown's Panel Settings row opens. Handled by the tab
-// panel and passed to whichever panel is active, so it lands on the one
-// holding focus. See [`Panel::open_settings`].
 actions!(rox_dock, [OpenPanelSettings]);
 
-/// rox addition: whether the app is in design mode, the state where the
-/// layout can be rearranged. Off, every tab group reads as locked (no
-/// drag, no drop, no close), so a finished workspace stops offering the
-/// builder's handles. A static like the seams flag, since the dock has no
-/// path to app settings; the host seeds it and repaints. On by default, so
-/// nothing is hidden until it's turned off.
 static DESIGN_MODE: AtomicBool = AtomicBool::new(true);
 
 pub fn design_mode() -> bool {
     DESIGN_MODE.load(Ordering::Relaxed)
 }
 
-/// Flip design mode. Repainting open windows is the caller's.
 pub fn set_design_mode(on: bool) {
     DESIGN_MODE.store(on, Ordering::Relaxed);
 }
 
-/// rox addition: whether resizing is reserved for design mode. Off by
-/// default, so the seams stay draggable whatever the mode; on, a finished
-/// layout only resizes while design mode is, and a drag near a seam can't
-/// nudge it. A static like design mode above; the host seeds it and
-/// repaints.
 static RESIZE_LOCK: AtomicBool = AtomicBool::new(false);
 
 pub fn resize_lock() -> bool {
     RESIZE_LOCK.load(Ordering::Relaxed)
 }
 
-/// Flip the resize lock. Repainting open windows is the caller's.
 pub fn set_resize_lock(on: bool) {
     RESIZE_LOCK.store(on, Ordering::Relaxed);
 }
 
-/// Whether resizing is refused right now: the lock on and design mode
-/// off. What every resize handle asks before offering itself.
 pub fn resize_locked() -> bool {
     resize_lock() && !design_mode()
 }
 
-/// rox addition: whether focus last moved by keyboard rather than by a
-/// press, the `:focus-visible` gpui has no notion of. The tab panel's
-/// focus ring reads it, so a tab walk is visible and a click stays quiet;
-/// [`init`] sets it on a tab, and the tab panel clears it on any press.
-/// A static like the two above, since it's one flag for the whole app and
-/// every window agrees on it.
 static FOCUS_VISIBLE: AtomicBool = AtomicBool::new(false);
 
 pub fn focus_visible() -> bool {
     FOCUS_VISIBLE.load(Ordering::Relaxed)
 }
 
-/// Note how focus last moved. Repainting is the caller's.
 pub fn set_focus_visible(on: bool) {
     FOCUS_VISIBLE.store(on, Ordering::Relaxed);
 }
 
-/// rox addition: the area holding the app's one middle drag, so a tab group
-/// in another area (a grid inside a canvas) can preview and take it. The area
-/// still owns the drag; a holder whose slot is empty holds nothing, so the
-/// name is never cleared.
 #[derive(Default)]
 struct MiddleDragHolder(Option<WeakEntity<DockArea>>);
 
 impl Global for MiddleDragHolder {}
 
-/// rox addition: the panels whose bodies hold nested dock areas, by entity.
-/// Their tab group hands every drag on the body to the areas inside.
 #[derive(Default)]
 struct DockHosts(HashSet<EntityId>);
 
 impl Global for DockHosts {}
 
-/// Whether `panel`'s body holds a nested dock area.
 pub(crate) fn hosts_docks(panel: EntityId, cx: &App) -> bool {
     cx.try_global::<DockHosts>()
         .is_some_and(|hosts| hosts.0.contains(&panel))
 }
 
-/// rox addition: the nested areas, by entity. A tab group asks here rather
-/// than reading its area, which is mid-update on some of the paths that
-/// empty a group (a release in a root band, a pop-out).
+/// A tab group asks here because its area is mid-update on some paths that empty a group.
 #[derive(Default)]
 struct NestedAreas(HashSet<EntityId>);
 
 impl Global for NestedAreas {}
 
-/// Whether `area` is a dock nested in a panel's body.
 pub(crate) fn is_nested_area(area: EntityId, cx: &App) -> bool {
     cx.try_global::<NestedAreas>()
         .is_some_and(|areas| areas.0.contains(&area))
 }
 
 pub enum DockEvent {
-    /// The layout of the dock has changed, subscribers this to save the layout.
-    ///
-    /// This event is emitted when every time the layout of the dock has changed,
-    /// So it emits may be too frequently, you may want to debounce the event.
     LayoutChanged,
 
-    /// The drag item drop event.
     DragDrop(AnyDrag),
 }
 
-/// The main area of the dock.
 pub struct DockArea {
     id: SharedString,
-    /// The version is used to special the default layout.
     version: Option<usize>,
     pub(crate) bounds: Bounds<Pixels>,
 
-    /// The center view of the dockarea.
     items: DockItem,
 
-    /// The entity_id of the [`TabPanel`](TabPanel) where each toggle button should be displayed,
     toggle_button_panels: Edges<Option<EntityId>>,
 
-    /// Whether to show the toggle button.
     toggle_button_visible: bool,
-    /// The left dock of the dock_area.
     left_dock: Option<Entity<Dock>>,
-    /// The bottom dock of the dock_area.
     bottom_dock: Option<Entity<Dock>>,
-    /// The right dock of the dock_area.
     right_dock: Option<Entity<Dock>>,
-    /// The top zoom view of the dock_area, if any.
     zoom_view: Option<AnyView>,
 
-    /// The tab group the pointer last went down in, recorded by every
-    /// [`TabPanel`](TabPanel) render root. The keyboard zoom toggle acts
-    /// on this group; a stale weak handle just no-ops.
     pub(crate) active_tab_panel: Option<WeakEntity<TabPanel>>,
 
-    /// Lock panels layout, but allow to resize.
     locked: bool,
 
-    /// The panel style, default is [`PanelStyle::Auto`](PanelStyle::Auto).
     pub(crate) panel_style: PanelStyle,
 
-    /// A panel move driven by the middle mouse button or Alt+Left, see
-    /// [`MiddleDrag`](tab_panel::MiddleDrag). Stored here because it spans
-    /// tab panels: the source starts it, any panel can receive it.
     pub(crate) middle_drag: Option<MiddleDrag>,
 
-    /// rox addition: the panel this area sits inside, for an area nested in
-    /// a panel's body. A nested area keeps its edge bands to its own box and
-    /// lets its last panel move out.
     nested: Option<EntityId>,
 
-    /// What to do with a panel-move drag released outside the window; the
-    /// app hooks this to pop the panel out into its own OS window. The
-    /// panel arrives already detached from its group.
     middle_drag_out: Option<Box<dyn Fn(Arc<dyn PanelView>, Point<Pixels>, &mut Window, &mut App)>>,
 
     _subscriptions: Vec<Subscription>,
 }
 
-/// DockItem is a tree structure that represents the layout of the dock.
-///
-/// rox change: the `items` lists are the tree as it was built, read by the
-/// builders and the code that assembles a layout. A [`DockArea`] or
-/// [`Dock`] that takes an item drops them (see [`DockItem::shed`]), and every
-/// walk below goes through the live split and tab entities instead. Kept,
-/// they would hold every panel and group the item was built with past its
-/// Close and its pop-out window.
+/// rox: the `items` lists are build-time only and dropped by `shed`. Walks use the live entities.
 #[derive(Clone)]
 pub enum DockItem {
-    /// Split layout
     Split {
         axis: Axis,
-        /// Self size, only used for build split panels
         size: Option<Pixels>,
         items: Vec<DockItem>,
-        /// Items sizes
         sizes: Vec<Option<Pixels>>,
         view: Entity<StackPanel>,
     },
-    /// Tab layout
     Tabs {
-        /// Self size, only used for build split panels
         size: Option<Pixels>,
         items: Vec<Arc<dyn PanelView>>,
         active_ix: usize,
         view: Entity<TabPanel>,
     },
-    /// Panel layout
     Panel {
-        /// Self size, only used for build split panels
         size: Option<Pixels>,
         view: Arc<dyn PanelView>,
     },
-    /// Tiles layout
     Tiles {
-        /// Self size, only used for build split panels
         size: Option<Pixels>,
         items: Vec<TileItem>,
         view: Entity<Tiles>,
@@ -317,7 +223,6 @@ impl std::fmt::Debug for DockItem {
 }
 
 impl DockItem {
-    /// Get the size of the DockItem.
     fn get_size(&self) -> Option<Pixels> {
         match self {
             Self::Split { size, .. } => *size,
@@ -327,7 +232,6 @@ impl DockItem {
         }
     }
 
-    /// Set size for the DockItem.
     pub fn size(mut self, new_size: impl Into<Pixels>) -> Self {
         let new_size: Option<Pixels> = Some(new_size.into());
         match self {
@@ -339,11 +243,6 @@ impl DockItem {
         self
     }
 
-    /// Set active index for the DockItem, only valid for [`DockItem::Tabs`].
-    ///
-    /// Pushes the index into the live `TabPanel` too, not just the enum field,
-    /// so a restored layout opens on the tab that was active when it was saved
-    /// instead of always falling back to the first tab.
     pub fn active_index(mut self, new_active_ix: usize, cx: &mut App) -> Self {
         debug_assert!(
             matches!(self, Self::Tabs { .. }),
@@ -366,7 +265,6 @@ impl DockItem {
         self
     }
 
-    /// Create DockItem::Split with given split layout.
     pub fn split(
         axis: Axis,
         items: Vec<DockItem>,
@@ -378,7 +276,6 @@ impl DockItem {
         Self::split_with_sizes(axis, items, sizes, dock_area, window, cx)
     }
 
-    /// Create DockItem with vertical split layout.
     pub fn v_split(
         items: Vec<DockItem>,
         dock_area: &WeakEntity<DockArea>,
@@ -388,7 +285,6 @@ impl DockItem {
         Self::split(Axis::Vertical, items, dock_area, window, cx)
     }
 
-    /// Create DockItem with horizontal split layout.
     pub fn h_split(
         items: Vec<DockItem>,
         dock_area: &WeakEntity<DockArea>,
@@ -398,10 +294,6 @@ impl DockItem {
         Self::split(Axis::Horizontal, items, dock_area, window, cx)
     }
 
-    /// Create DockItem with split layout, each item of panel have specified size.
-    ///
-    /// Please note that the `items` and `sizes` must have the same length.
-    /// Set `None` in `sizes` to make the index of panel have auto size.
     pub fn split_with_sizes(
         axis: Axis,
         items: Vec<DockItem>,
@@ -410,9 +302,7 @@ impl DockItem {
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
-        // Upstream 0.5.1 ran this loop twice and added every panel to the
-        // stack twice; fixed here since the layout-restore path builds every
-        // split through this function.
+        // Upstream 0.5.1 ran this loop twice and added every panel twice.
         let stack_panel = cx.new(|cx| {
             let mut stack_panel = StackPanel::new(axis, window, cx);
             for (i, item) in items.iter().enumerate() {
@@ -443,7 +333,6 @@ impl DockItem {
         }
     }
 
-    /// Create DockItem with panel layout
     pub fn panel(panel: Arc<dyn PanelView>) -> Self {
         Self::Panel {
             size: None,
@@ -451,9 +340,6 @@ impl DockItem {
         }
     }
 
-    /// Create DockItem with tiles layout
-    ///
-    /// This items and metas should have the same length.
     pub fn tiles(
         items: Vec<DockItem>,
         metas: Vec<impl Into<TileMeta> + Copy>,
@@ -479,9 +365,7 @@ impl DockItem {
                             TileItem::new(view.clone(), meta.bounds).z_index(meta.z_index);
                         tiles.add_item(tile_item, dock_area, window, cx);
                     }
-                    _ => {
-                        // Ignore non-tabs items
-                    }
+                    _ => {}
                 }
             }
             tiles
@@ -505,9 +389,6 @@ impl DockItem {
         }
     }
 
-    /// Create DockItem with tabs layout, items are displayed as tabs.
-    ///
-    /// The `active_ix` is the index of the active tab, if `None` the first tab is active.
     pub fn tabs(
         items: Vec<Arc<dyn PanelView>>,
         dock_area: &WeakEntity<DockArea>,
@@ -539,11 +420,8 @@ impl DockItem {
     ) -> Self {
         let active_ix = active_ix.unwrap_or(0);
 
-        // rox: each add focuses the panel it adds, which would leave focus on
-        // the last one while the first is shown. A tab that isn't shown isn't
-        // in the window's tree, so keys and modifier changes would reach
-        // nothing: a hidden menubar wouldn't come back for Alt until a click.
-        // Building a group leaves focus where it was.
+        // rox: each add focuses its panel, and focus on a hidden tab reaches nothing (Alt wouldn't
+        // bring back a hidden menubar). Building a group leaves focus where it was.
         let prior = window.focused(cx);
         let tab_panel = cx.new(|cx| {
             let mut tab_panel = TabPanel::new(None, dock_area.clone(), window, cx);
@@ -566,7 +444,6 @@ impl DockItem {
         }
     }
 
-    /// Returns the views of the dock item.
     pub fn view(&self) -> Arc<dyn PanelView> {
         match self {
             Self::Split { view, .. } => Arc::new(view.clone()),
@@ -576,9 +453,6 @@ impl DockItem {
         }
     }
 
-    /// rox addition: this item without its `items` lists. The split, tab and
-    /// tile entities hold the real children; the lists would only pin what
-    /// was there when the item was built.
     pub(crate) fn shed(self) -> Self {
         match self {
             Self::Split {
@@ -614,8 +488,6 @@ impl DockItem {
         }
     }
 
-    /// rox addition: a childless item over a live view, so a walk can step
-    /// into whatever a split holds now, groups made by a drag included.
     fn live(view: Arc<dyn PanelView>, cx: &App) -> Self {
         let any = view.view();
         if let Ok(stack) = any.clone().downcast::<StackPanel>() {
@@ -645,7 +517,6 @@ impl DockItem {
         Self::Panel { size: None, view }
     }
 
-    /// rox addition: the children a split holds right now.
     fn live_children(stack: &Entity<StackPanel>, cx: &App) -> Vec<DockItem> {
         stack
             .read(cx)
@@ -655,7 +526,6 @@ impl DockItem {
             .collect()
     }
 
-    /// Find existing panel in the dock item.
     pub fn find_panel(&self, panel: Arc<dyn PanelView>, cx: &App) -> Option<Arc<dyn PanelView>> {
         match self {
             Self::Split { view, .. } => Self::live_children(view, cx)
@@ -678,7 +548,6 @@ impl DockItem {
         }
     }
 
-    /// Add a panel to the dock item.
     pub fn add_panel(
         &mut self,
         panel: Arc<dyn PanelView>,
@@ -694,7 +563,6 @@ impl DockItem {
                 });
             }
             Self::Split { view, .. } => {
-                // Iter items to add panel to the first tabs
                 for item in Self::live_children(view, cx) {
                     if let DockItem::Tabs { view, .. } = item {
                         view.update(cx, |tab_panel, cx| {
@@ -704,7 +572,6 @@ impl DockItem {
                     }
                 }
 
-                // Unable to find tabs, create new tabs
                 let new_item = Self::tabs(vec![panel.clone()], dock_area, window, cx);
                 view.update(cx, |stack_panel, cx| {
                     stack_panel.add_panel(new_item.view(), None, dock_area.clone(), window, cx);
@@ -728,13 +595,11 @@ impl DockItem {
         }
     }
 
-    /// Remove a panel from the dock item.
     pub fn remove_panel(&self, panel: Arc<dyn PanelView>, window: &mut Window, cx: &mut App) {
         match self {
             DockItem::Tabs { view, .. } => {
-                // rox: only the group holding it. Removing runs the panel's
-                // on_removed and collapses an empty group, so a walk over
-                // every group must not touch the others.
+                // rox: only the group holding it. Removing collapses an empty group, so the others
+                // must stay untouched.
                 let holds = view.read(cx).panels.iter().any(|p| p == &panel);
                 if !holds {
                     return;
@@ -769,7 +634,6 @@ impl DockItem {
                 });
             }
             DockItem::Split { view, .. } => {
-                // For each child item, set collapsed state
                 for item in Self::live_children(view, cx) {
                     item.set_collapsed(collapsed, window, cx);
                 }
@@ -779,10 +643,6 @@ impl DockItem {
         }
     }
 
-    /// Rox addition: the panel whose body covers `position`, judged by the
-    /// bounds the tab groups recorded at their last paint. Only a
-    /// [`TabPanel`](TabPanel) records any, so parts of the tree that hold a
-    /// panel directly answer nothing.
     fn panel_at(&self, position: Point<Pixels>, cx: &App) -> Option<Arc<dyn PanelView>> {
         match self {
             DockItem::Split { view, .. } => Self::live_children(view, cx)
@@ -791,10 +651,8 @@ impl DockItem {
 
             DockItem::Tabs { view, .. } => tab_panel_at(view, position, cx),
 
-            // Tiles overlap and paint bottom up, so the last tile holding
-            // the pointer is the one a drop reaches. A tile's body bounds
-            // come off the TabPanel it wraps and are in window coordinates,
-            // so the container's own origin and scroll don't come into it.
+            // Tiles paint bottom up, so the last tile under the pointer is on top. Tile body bounds
+            // are in window coordinates, so the container's origin and scroll don't apply.
             DockItem::Tiles { view, .. } => {
                 view.read(cx).sorted_panels().iter().rev().find_map(|item| {
                     let tabs = item.panel.view().downcast::<TabPanel>().ok()?;
@@ -803,13 +661,10 @@ impl DockItem {
                 })
             }
 
-            // A panel held directly has no tab group around it, and nobody
-            // writes down where it painted, so there is nothing to test.
             DockItem::Panel { .. } => None,
         }
     }
 
-    /// Recursively traverses to find the left-most and top-most TabPanel.
     pub(crate) fn left_top_tab_panel(&self, cx: &App) -> Option<Entity<TabPanel>> {
         match self {
             DockItem::Tabs { view, .. } => Some(view.clone()),
@@ -819,7 +674,6 @@ impl DockItem {
         }
     }
 
-    /// Recursively traverses to find the right-most and top-most TabPanel.
     pub(crate) fn right_top_tab_panel(&self, cx: &App) -> Option<Entity<TabPanel>> {
         match self {
             DockItem::Tabs { view, .. } => Some(view.clone()),
@@ -830,9 +684,6 @@ impl DockItem {
     }
 }
 
-/// The active panel of `view` if its body covers `position`. Bounds are
-/// from the last paint, so a group that has never painted holds nothing and
-/// misses.
 fn tab_panel_at(
     view: &Entity<TabPanel>,
     position: Point<Pixels>,
@@ -888,12 +739,10 @@ impl DockArea {
         this
     }
 
-    /// Return the bounds of the dock area.
     pub fn bounds(&self) -> Bounds<Pixels> {
         self.bounds
     }
 
-    /// rox addition: mark this area as a dock inside `host`'s body.
     pub fn set_nested(&mut self, host: EntityId, cx: &mut Context<Self>) {
         self.nested = Some(host);
         cx.default_global::<DockHosts>().0.insert(host);
@@ -905,22 +754,17 @@ impl DockArea {
         self.nested.is_some()
     }
 
-    /// rox addition: the area holding the middle drag, if one started. Its
-    /// slot may be empty by now, so read it before trusting the drag.
     pub(crate) fn middle_drag_holder(cx: &App) -> Option<Entity<DockArea>> {
         cx.try_global::<MiddleDragHolder>()?.0.as_ref()?.upgrade()
     }
 
-    /// rox addition: hold `drag` here and name this area as its holder.
     pub(crate) fn start_middle_drag(&mut self, drag: MiddleDrag, cx: &mut Context<Self>) {
         self.middle_drag = Some(drag);
         let holder = cx.entity().downgrade();
         cx.set_global(MiddleDragHolder(Some(holder)));
     }
 
-    /// rox addition: take the drag `button` holds from whichever area has
-    /// it. When that's this area, its entity is mid-update and only `self`
-    /// can read the slot.
+    /// When the holder is this area, its entity is mid-update and only `self` can read the slot.
     fn take_middle_drag(
         &mut self,
         button: MouseButton,
@@ -941,9 +785,6 @@ impl DockArea {
         holder.update(cx, |holder, _| take(&mut holder.middle_drag))
     }
 
-    /// Set what happens to a panel-move drag (middle or Alt+Left) released
-    /// outside the window. The panel arrives already detached from its
-    /// group.
     pub fn on_middle_drag_out(
         &mut self,
         handler: impl Fn(Arc<dyn PanelView>, Point<Pixels>, &mut Window, &mut App) + 'static,
@@ -951,19 +792,10 @@ impl DockArea {
         self.middle_drag_out = Some(Box::new(handler));
     }
 
-    /// The root dock placement for a middle-drag release near the dock
-    /// area's top or bottom edge, or past it (the menu bar is above).
-    /// Only the vertical edges: the root stack is vertical, so only they
-    /// insert cleanly at the root.
     pub(crate) fn edge_placement(&self, position: Point<Pixels>) -> Option<Placement> {
-        // Hug the true edge. A wider band swallowed the space just inside it,
-        // and a thin outermost panel with it, so there was no room to drop
-        // side-by-side before the full-width root dock took over.
         let band = px(20.);
         let bounds = self.bounds;
 
-        // rox: a nested area shares the window with the areas around it, so
-        // it claims only the bands just inside its own top and bottom edges.
         if self.nested.is_some() {
             if !bounds.contains(&position) {
                 return None;
@@ -986,8 +818,6 @@ impl DockArea {
         }
     }
 
-    /// Dock a middle-dragged panel at the root of the layout tree: a new
-    /// group spanning the window's full width, above or below everything.
     fn dock_at_root(
         &mut self,
         drag: MiddleDrag,
@@ -1019,14 +849,9 @@ impl DockArea {
             _ => {}
         });
 
-        // rox: a nested area's lone group stays when its last tab leaves, but
-        // here the tab only moved to a new group beside it.
         source.update(cx, |tabs, cx| tabs.remove_self_if_empty(window, cx));
     }
 
-    /// A release of the drag's own button no tab panel claimed as a drop:
-    /// cancel the drag. The other button's releases pass through untouched.
-    /// rox: whichever area holds it, since a drag can cross into this one.
     fn on_unclaimed_release(
         &mut self,
         event: &MouseUpEvent,
@@ -1039,10 +864,6 @@ impl DockArea {
         window.refresh();
     }
 
-    /// rox addition: a release past the window's dock, over the menu bar, of
-    /// a drag a nested area holds. That area's overlay only claims its own
-    /// bands, so the root band above the dock is this area's to claim. A
-    /// release outside the window is the holder's pop-out.
     fn on_foreign_release_out(
         &mut self,
         event: &MouseUpEvent,
@@ -1077,8 +898,6 @@ impl DockArea {
         window.refresh();
     }
 
-    /// A release of the drag's own button in a root edge band docks the
-    /// panel there.
     fn on_overlay_release(
         &mut self,
         event: &MouseUpEvent,
@@ -1099,8 +918,6 @@ impl DockArea {
         window.refresh();
     }
 
-    /// A release of the drag's own button outside the window hands the
-    /// panel to the pop-out hook.
     fn on_overlay_release_out(
         &mut self,
         event: &MouseUpEvent,
@@ -1126,25 +943,16 @@ impl DockArea {
         handler(drag.panel, event.position, window, cx);
     }
 
-    /// Return the items of the dock area.
     pub fn items(&self) -> &DockItem {
         &self.items
     }
 
-    /// Whether the panel whose body is under `position` wants the drag in
-    /// flight. The workspace's own drop zones stand down over such a panel
-    /// so the drop reaches it. Walks the tab groups' last painted bounds,
-    /// so it costs a tree walk per call and is meant for once-per-frame use.
     pub fn accepts_drop_at(&self, position: Point<Pixels>, cx: &App) -> bool {
         self.panel_at(position, cx)
             .is_some_and(|panel| panel.accepts_drop(cx))
     }
 
-    /// The panel under `position`, center first and then the open docks.
     fn panel_at(&self, position: Point<Pixels>, cx: &App) -> Option<Arc<dyn PanelView>> {
-        // A zoomed panel is all that renders, docks included, so every
-        // other group's bounds are from before the zoom and would claim a
-        // pointer they no longer sit under.
         if let Some(zoomed) = self.zoom_view.clone() {
             let tabs = zoomed.downcast::<TabPanel>().ok()?;
 
@@ -1155,8 +963,6 @@ impl DockArea {
             return Some(panel);
         }
 
-        // A closed dock keeps its panels and the bounds they had while it
-        // was open, so skip it rather than answer from those.
         [&self.left_dock, &self.right_dock, &self.bottom_dock]
             .into_iter()
             .flatten()
@@ -1170,7 +976,6 @@ impl DockArea {
             })
     }
 
-    /// Subscribe to the tiles item drag item drop event
     fn subscribe_tiles_item_drop(
         &mut self,
         tile_panel: &Entity<Tiles>,
@@ -1184,30 +989,23 @@ impl DockArea {
             }));
     }
 
-    /// Set the panel style of the dock area.
     pub fn panel_style(mut self, style: PanelStyle) -> Self {
         self.panel_style = style;
         self
     }
 
-    /// Set version of the dock area.
     pub fn set_version(&mut self, version: usize, _: &mut Window, cx: &mut Context<Self>) {
         self.version = Some(version);
         cx.notify();
     }
 
-    // FIXME: Remove this method after 2025-01-01
     #[deprecated(note = "Use `set_center` instead")]
     pub fn set_root(&mut self, item: DockItem, window: &mut Window, cx: &mut Context<Self>) {
         self.set_center(item, window, cx);
     }
 
-    /// The the DockItem as the center of the dock area.
-    ///
-    /// This is used to render at the Center of the DockArea.
     pub fn set_center(&mut self, item: DockItem, window: &mut Window, cx: &mut Context<Self>) {
-        // A zoomed view belongs to the tree being replaced; drop the zoom
-        // first or the discarded view stays painted over the new layout.
+        // Drop the zoom first or the discarded view stays painted over the new layout.
         self.zoom_out(window, cx);
         self.subscribe_item(&item, window, cx);
         self.items = item.shed();
@@ -1281,18 +1079,15 @@ impl DockArea {
         self.update_toggle_button_tab_panels(window, cx);
     }
 
-    /// Set locked state of the dock area, if locked, the dock area cannot be split or move, but allows to resize panels.
     pub fn set_locked(&mut self, locked: bool, _window: &mut Window, _cx: &mut App) {
         self.locked = locked;
     }
 
-    /// Determine if the dock area is locked.
     #[inline]
     pub fn is_locked(&self) -> bool {
         self.locked
     }
 
-    /// Determine if the dock area has a dock at the given placement.
     pub fn has_dock(&self, placement: DockPlacement) -> bool {
         match placement {
             DockPlacement::Left => self.left_dock.is_some(),
@@ -1302,7 +1097,6 @@ impl DockArea {
         }
     }
 
-    /// Determine if the dock at the given placement is open.
     pub fn is_dock_open(&self, placement: DockPlacement, cx: &App) -> bool {
         match placement {
             DockPlacement::Left => self
@@ -1324,9 +1118,6 @@ impl DockArea {
         }
     }
 
-    /// Set the dock at the given placement to be open or closed.
-    ///
-    /// Only the left, bottom, right dock can be toggled.
     pub fn set_dock_collapsible(
         &mut self,
         collapsible_edges: Edges<bool>,
@@ -1352,7 +1143,6 @@ impl DockArea {
         }
     }
 
-    /// Determine if the dock at the given placement is collapsible.
     pub fn is_dock_collapsible(&self, placement: DockPlacement, cx: &App) -> bool {
         match placement {
             DockPlacement::Left => self
@@ -1374,7 +1164,6 @@ impl DockArea {
         }
     }
 
-    /// Toggle the dock at the given placement.
     pub fn toggle_dock(
         &self,
         placement: DockPlacement,
@@ -1395,12 +1184,10 @@ impl DockArea {
         }
     }
 
-    /// Set the visibility of the toggle button.
     pub fn set_toggle_button_visible(&mut self, visible: bool, _: &mut Context<Self>) {
         self.toggle_button_visible = visible;
     }
 
-    /// Add a panel item to the dock area at the given placement.
     pub fn add_panel(
         &mut self,
         panel: Arc<dyn PanelView>,
@@ -1457,7 +1244,6 @@ impl DockArea {
         }
     }
 
-    /// Remove panel from the DockArea at the given placement.
     pub fn remove_panel(
         &mut self,
         panel: Arc<dyn PanelView>,
@@ -1494,7 +1280,6 @@ impl DockArea {
         cx.notify();
     }
 
-    /// Remove a panel from all docks.
     pub fn remove_panel_from_all_docks(
         &mut self,
         panel: Arc<dyn PanelView>,
@@ -1507,11 +1292,6 @@ impl DockArea {
         self.remove_panel(panel.clone(), DockPlacement::Bottom, window, cx);
     }
 
-    /// Rox addition: focus the first panel with the given name, in tree
-    /// order: center first, then the left, bottom, and right docks. Its tab
-    /// is activated so it becomes the visible one, then it takes the keyboard.
-    /// Returns whether a panel was found. Searches the live view tree, so it
-    /// reflects drags the DockItem tree hasn't been rebuilt for.
     pub fn focus_panel_named(
         &self,
         name: &str,
@@ -1534,10 +1314,6 @@ impl DockArea {
         false
     }
 
-    /// Rox addition: the first panel with the given name, in the order
-    /// [`focus_panel_named`](Self::focus_panel_named) walks, without
-    /// touching focus. What the control socket's debug scope downcasts to
-    /// reach a panel's own state (ADR 22).
     pub fn panel_named(&self, name: &str, cx: &App) -> Option<Arc<dyn PanelView>> {
         let mut roots = vec![self.items.view()];
         for dock in [&self.left_dock, &self.bottom_dock, &self.right_dock]
@@ -1551,9 +1327,6 @@ impl DockArea {
             .find_map(|root| Self::find_panel_named(root, name, cx).map(|(_, panel)| panel))
     }
 
-    /// The first panel with the given name under this view, in tree order,
-    /// with the tab group holding it. Recurses splits and tiles; rox panels
-    /// are leaves inside tabs, so a tab match is a direct hit.
     fn find_panel_named(
         view: &Arc<dyn PanelView>,
         name: &str,
@@ -1585,17 +1358,13 @@ impl DockArea {
         None
     }
 
-    /// Load the state of the DockArea from the DockAreaState.
-    ///
-    /// See also [DockeArea::dump].
     pub fn load(
         &mut self,
         state: DockAreaState,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        // A zoomed view belongs to the tree being replaced; drop the zoom
-        // first or the discarded view stays painted over the new layout.
+        // Drop the zoom first or the discarded view stays painted over the new layout.
         self.zoom_out(window, cx);
         self.version = state.version;
         let weak_self = cx.entity().downgrade();
@@ -1617,9 +1386,6 @@ impl DockArea {
         Ok(())
     }
 
-    /// Dump the dock panels layout to PanelState.
-    ///
-    /// See also [DockArea::load].
     pub fn dump(&self, cx: &App) -> DockAreaState {
         let root = self.items.view();
         let center = root.dump(cx);
@@ -1646,7 +1412,6 @@ impl DockArea {
         }
     }
 
-    /// Subscribe event on the panels
     #[allow(clippy::only_used_in_recursion)]
     fn subscribe_item(&mut self, item: &DockItem, window: &mut Window, cx: &mut Context<Self>) {
         match item {
@@ -1655,23 +1420,15 @@ impl DockArea {
                     self.subscribe_item(item, window, cx);
                 }
 
-                // The split view itself is subscribed by the deferred
-                // subscribe_panel in split_with_sizes; subscribing here too
-                // double-fired every layout-save event.
+                // The deferred subscribe_panel in split_with_sizes already subscribes this; twice
+                // double-fires.
             }
-            DockItem::Tabs { .. } => {
-                // We subscribe to the tab panel event in StackPanel's insert_panel
-            }
-            DockItem::Tiles { .. } => {
-                // We subscribe to the tab panel event in Tiles's [`add_item`](Tiles::add_item)
-            }
-            DockItem::Panel { .. } => {
-                // Not supported
-            }
+            DockItem::Tabs { .. } => {}
+            DockItem::Tiles { .. } => {}
+            DockItem::Panel { .. } => {}
         }
     }
 
-    /// Subscribe zoom event on the panel
     pub(crate) fn subscribe_panel<P: Panel>(
         &mut self,
         view: &Entity<P>,
@@ -1715,7 +1472,6 @@ impl DockArea {
         self._subscriptions.push(subscription);
     }
 
-    /// Returns the ID of the dock area.
     pub fn id(&self) -> SharedString {
         self.id.clone()
     }
@@ -1735,9 +1491,6 @@ impl DockArea {
         cx.notify();
     }
 
-    /// Toggle zoom on the last-clicked tab group; already zoomed means
-    /// zoom out, whichever group holds the zoom. No group clicked yet is
-    /// a no-op.
     pub fn toggle_zoom_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.zoom_view.is_some() {
             self.zoom_out(window, cx);
@@ -1749,9 +1502,6 @@ impl DockArea {
         tab_panel.update(cx, |panel, cx| panel.toggle_zoom(window, cx));
     }
 
-    /// Dismiss the zoomed panel, if any; returns whether there was one.
-    /// Routed through the zoomed [`TabPanel`](TabPanel) so its own zoomed
-    /// flag (which drives the menu label) stays in sync.
     pub fn zoom_out(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(view) = self.zoom_view.clone() else {
             return false;
@@ -1759,9 +1509,7 @@ impl DockArea {
         if let Ok(tab_panel) = view.downcast::<TabPanel>() {
             tab_panel.update(cx, |panel, cx| panel.zoom_out(window, cx));
         }
-        // Synchronous and idempotent: covers a zoom view that is not a
-        // TabPanel and a desynced zoomed flag; the ZoomOut the panel just
-        // emitted clears it again asynchronously, which is harmless.
+
         self.set_zoomed_out(window, cx);
         true
     }
@@ -1776,19 +1524,16 @@ impl DockArea {
     }
 
     pub fn update_toggle_button_tab_panels(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        // Left toggle button
         self.toggle_button_panels.left = self
             .items
             .left_top_tab_panel(cx)
             .map(|view| view.entity_id());
 
-        // Right toggle button
         self.toggle_button_panels.right = self
             .items
             .right_top_tab_panel(cx)
             .map(|view| view.entity_id());
 
-        // Bottom toggle button
         self.toggle_button_panels.bottom = self
             .bottom_dock
             .as_ref()
@@ -1796,7 +1541,7 @@ impl DockArea {
             .map(|view| view.entity_id());
     }
 }
-/// The full-width preview strip for a root edge dock, in window coordinates.
+
 fn edge_strip(dock_bounds: Bounds<Pixels>, placement: Placement, cx: &App) -> gpui::Div {
     let h = dock_bounds.size.height * 0.25;
     div()
@@ -1815,9 +1560,6 @@ impl Render for DockArea {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().clone();
 
-        // rox: a drag a nested area holds, over the menu bar, docks here on
-        // release (see on_foreign_release_out). Its overlay previews only its
-        // own bands, so this area draws the strip.
         let win_size = window.viewport_size();
         let foreign_edge = Self::middle_drag_holder(cx)
             .filter(|holder| self.nested.is_none() && *holder != cx.entity())
@@ -1851,8 +1593,7 @@ impl Render for DockArea {
                 .absolute()
                 .size_full(),
             )
-            // A release no tab panel claimed as a drop cancels the drag.
-            // Runs after their handlers: bubble goes children first.
+            // Runs after the tab panels' handlers: bubble goes children first.
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_unclaimed_release))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_unclaimed_release))
             .on_mouse_up_out(
@@ -1872,23 +1613,15 @@ impl Render for DockArea {
                     .with_priority(1),
                 )
             })
-            // The middle-drag layer: a window-sized overlay tracks the
-            // pointer everywhere (menu bar included), claims releases in
-            // the root edge bands, hands releases outside the window to
-            // the pop-out hook, and draws the chip. Painted last, so its
-            // handlers run first in the bubble; releases it doesn't claim
-            // fall through to the tab panels beneath.
+            // Painted last so its handlers run first in the bubble.
             .when_some(self.middle_drag.as_ref(), |this, drag| {
-                // The viewport, not window.bounds(): the latter includes
-                // window chrome, and the overlay draws the pop-out border,
-                // which has to hug the drawable area exactly.
+                // The viewport, not window.bounds(), which includes window chrome.
                 let win_size = window.viewport_size();
                 let outside = drag.position.x < px(0.)
                     || drag.position.y < px(0.)
                     || drag.position.x > win_size.width
                     || drag.position.y > win_size.height;
-                // The edge bands only claim an in-window pointer; outside,
-                // release means pop out, and the previews say so.
+
                 let edge_preview = if outside {
                     None
                 } else {
@@ -1896,27 +1629,19 @@ impl Render for DockArea {
                 };
                 this.child(
                     deferred(
-                        // Anchored at the window origin: without an explicit
-                        // position it would anchor at the dock area's origin,
-                        // below the menu bar, shifting every window-coord
-                        // child down by that much.
+                        // Without an explicit position it anchors at the dock area's origin, below
+                        // the menu bar.
                         anchored().position(point(px(0.), px(0.))).child(
                             div()
                                 .id("middle-drag-overlay")
                                 .w(win_size.width)
                                 .h(win_size.height)
-                                // The pointer has left the window: releasing
-                                // now pops the panel out. The border is that
-                                // state made visible.
                                 .when(outside, |this| {
                                     this.border_2().border_color(cx.theme().drag_border)
                                 })
                                 .child({
-                                    // Pointer tracking at the window level:
-                                    // the button grab keeps events coming
-                                    // with coordinates past the window
-                                    // edges, which hover-gated listeners
-                                    // never see.
+                                    // Window-level: the button grab reports coordinates past the
+                                    // window edges, which hover-gated listeners never see.
                                     let dock = cx.entity();
                                     canvas(
                                         |_, _, _| {},
@@ -1935,8 +1660,6 @@ impl Render for DockArea {
                                                         {
                                                             drag.position = event.position;
                                                         } else {
-                                                            // The release was
-                                                            // missed; self-heal.
                                                             this.middle_drag = None;
                                                         }
                                                     });
@@ -1964,8 +1687,6 @@ impl Render for DockArea {
                                     MouseButton::Left,
                                     cx.listener(Self::on_overlay_release_out),
                                 )
-                                // The full-width preview strip for a root
-                                // edge dock.
                                 .when_some(edge_preview, |this, placement| {
                                     this.child(edge_strip(dock_bounds, placement, cx))
                                 })
@@ -1985,46 +1706,35 @@ impl Render for DockArea {
                     this.child(zoom_view)
                 } else {
                     match &self.items {
-                        DockItem::Tiles { view, .. } => {
-                            // render tiles
-                            this.child(view.clone())
-                        }
-                        _ => {
-                            // render dock
-                            this.child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .h_full()
-                                    // Left dock
-                                    .when_some(self.left_dock.clone(), |this, dock| {
-                                        this.child(div().flex().flex_none().child(dock))
-                                    })
-                                    // Center
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_1()
-                                            .flex_col()
-                                            .overflow_hidden()
-                                            // Top center
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .overflow_hidden()
-                                                    .child(self.render_items(window, cx)),
-                                            )
-                                            // Bottom Dock
-                                            .when_some(self.bottom_dock.clone(), |this, dock| {
-                                                this.child(dock)
-                                            }),
-                                    )
-                                    // Right Dock
-                                    .when_some(self.right_dock.clone(), |this, dock| {
-                                        this.child(div().flex().flex_none().child(dock))
-                                    }),
-                            )
-                        }
+                        DockItem::Tiles { view, .. } => this.child(view.clone()),
+                        _ => this.child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .h_full()
+                                .when_some(self.left_dock.clone(), |this, dock| {
+                                    this.child(div().flex().flex_none().child(dock))
+                                })
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_1()
+                                        .flex_col()
+                                        .overflow_hidden()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .overflow_hidden()
+                                                .child(self.render_items(window, cx)),
+                                        )
+                                        .when_some(self.bottom_dock.clone(), |this, dock| {
+                                            this.child(dock)
+                                        }),
+                                )
+                                .when_some(self.right_dock.clone(), |this, dock| {
+                                    this.child(div().flex().flex_none().child(dock))
+                                }),
+                        ),
                     }
                 }
             })
@@ -2070,8 +1780,6 @@ mod tests {
         }
     }
 
-    /// rox: focus left on a tab that isn't shown reaches nothing, so building
-    /// a group of several mustn't move it.
     #[gpui::test]
     fn building_a_tab_group_leaves_focus_where_it_was(cx: &mut TestAppContext) {
         let window = cx.add_window(|_, cx| Host {

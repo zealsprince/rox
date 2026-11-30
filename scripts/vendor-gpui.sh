@@ -1,21 +1,14 @@
 #!/usr/bin/env bash
-# Rebuilds the patched vendor copies Cargo's [patch.crates-io] points at:
-# each crate's crates.io source with the patches from patches/<crate>/
-# applied. The nix shellHook runs this on shell entry; run it by hand once
-# before building without nix. Per-crate stamp, so it's a no-op when the
-# crate version and its patches are unchanged.
+# The nix shellHook runs this on shell entry; run it by hand once before building without nix.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# Patches apply in glob order and later ones diff against earlier ones' output,
-# so the order is load bearing. Glob order is collation order, and en_US.UTF-8
-# collation ignores punctuation, which shuffles user-shader-* against
-# user-shaders-*. Pin C so the sort is byte order on every machine.
+# Later patches diff against earlier ones' output, so glob order is load bearing, and en_US.UTF-8
+# collation shuffles user-shader-* against user-shaders-*. Pin C so the sort is byte order.
 export LC_ALL=C
 
-# name version sha256-of-the-.crate-tarball (from Cargo.lock's checksum)
-# The nix package build duplicates this table in flake.nix (vendoredCrate
-# calls), bump both together.
+# name version sha256-of-the-.crate-tarball. flake.nix duplicates this table in its vendoredCrate
+# calls: bump both together.
 crates=(
     "gpui 0.2.2 979b45cfa6ec723b6f42330915a1b3769b930d02b2d505f9697f8ca602bee707"
     "gpui-component 0.5.1 d021d46b4088d3d93a57ccdf443da85695a77272108caca2f6fe5369f584966a"
@@ -35,11 +28,8 @@ vendor_one() {
     local crate="$name-$version.crate"
     local out="vendor/$name"
     local stamp="$out/.rox-stamp"
-    # Ordered by LC_ALL=C, see the pin at the top of the script. A crate with
-    # no patches vendors its crates.io source as it is. An unmatched glob stays
-    # the literal pattern, so keep only real files. The ${a[@]+...} expansions
-    # are for macOS's bash 3.2, which calls an empty array unbound under set -u,
-    # and /dev/null keeps an empty set's cat off stdin.
+    # The ${a[@]+...} expansions are for macOS's bash 3.2, which calls an empty array unbound under
+    # set -u, and /dev/null keeps an empty set's cat off stdin.
     local patches=() p
     for p in patches/"$name"/*.patch; do
         if [[ -f $p ]]; then
@@ -56,7 +46,6 @@ vendor_one() {
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' RETURN
 
-    # Cargo already verified anything in its cache, so prefer that over the wire.
     local cached
     cached=$(find "${CARGO_HOME:-$HOME/.cargo}/registry/cache" -name "$crate" 2>/dev/null | head -1 || true)
     if [[ -n $cached ]]; then
@@ -71,11 +60,7 @@ vendor_one() {
 
     tar -xzf "$tmp/$crate" -C "$tmp"
     for p in ${patches[@]+"${patches[@]}"}; do
-        # -F0 forbids fuzz. A hunk whose context has drifted is a hunk that
-        # lands wherever the search happens to stop, and GNU patch and the BSD
-        # patch macOS ships stop in different places: a fuzzy hunk here dropped
-        # quad_homography into the middle of the test module on macOS while
-        # landing correctly on Linux. Failing loudly beats two vendor trees.
+        # -F0 forbids fuzz: GNU patch and macOS's BSD patch land a drifted hunk in different places.
         patch -p1 -F0 -d "$tmp/$name-$version" --no-backup-if-mismatch --quiet <"$p"
     done
 

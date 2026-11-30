@@ -1,7 +1,3 @@
-//! A small blocking client over the socket, for the CLI and the MCP proxy.
-//! The transport sits behind boxed halves so `call` is one body on Unix
-//! sockets and Windows pipes.
-
 use std::collections::VecDeque;
 use std::io::{BufRead as _, BufReader, Read, Write};
 use std::path::Path;
@@ -10,8 +6,6 @@ use serde_json::{Value, json};
 
 use crate::protocol::{PROTOCOL_VERSION, RpcError};
 
-/// Calls are strictly serial. Pushed events that arrive under a call are
-/// queued for [`next_event`](Client::next_event) in arrival order.
 pub struct Client {
     reader: BufReader<Box<dyn Read + Send>>,
     writer: Box<dyn Write + Send>,
@@ -36,8 +30,6 @@ impl Client {
         Ok(client)
     }
 
-    /// Connection failures come back as the transport code, so a holder can
-    /// tell a dead socket from a refusal.
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
         self.next_id += 1;
         let frame = json!({
@@ -74,7 +66,6 @@ impl Client {
             if frame.get("id").is_none() {
                 self.stash(frame);
             }
-            // A stray response can't happen with serial calls; drop it.
         }
     }
 

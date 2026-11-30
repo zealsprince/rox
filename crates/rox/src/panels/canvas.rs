@@ -1,22 +1,3 @@
-//! The canvas panel (ADR 33): a composite that places items in 3D space. Live
-//! UI goes in as grid items, each a dock tree of its own, so a canvas holds
-//! real tab groups that drag, zoom and pop out like any other. Images,
-//! textures and plain shaders take real perspective; grids, and shaders
-//! that can only run as a screen pass, stay flat to the screen and take
-//! their place and depth order from the projection.
-//!
-//! A canvas is only ever a panel. The window's root stays the dock, and a
-//! full-window canvas is a dock holding one canvas panel. Its saved state is
-//! its config, nested dock dumps included, and `PanelState.children` stays
-//! empty.
-//!
-//! In design mode the panel is also the canvas's editor: it picks, moves,
-//! resizes and turns items with handles drawn on the projection, keeps the
-//! undo history, and hosts the inspector ([`crate::canvas::overlay`]). The
-//! arithmetic behind every gesture is in [`crate::canvas::edit`]. Off design
-//! mode none of that shows and a canvas is plain content, where a click on an
-//! item that names a command runs it through [`keymap::dispatch`].
-
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -83,7 +64,6 @@ use rox_services::player::EqChanged;
 
 mod set;
 
-/// The registry name.
 pub const PANEL_NAME: &str = "canvas";
 
 pub use rox_panel_api::actions::{Redo, Undo};
@@ -107,70 +87,44 @@ actions!(
     ]
 );
 
-/// The key context a canvas sets while its own focus holds in design mode.
-/// Panels inside its grids hold their own focus, so the canvas's keys never
-/// reach past them.
 pub const KEY_CONTEXT: &str = "Canvas";
 
-/// Added beside [`KEY_CONTEXT`] while an item is selected.
 pub const SELECTED_CONTEXT: &str = "CanvasSelected";
 
-/// The title strip a flat item wears in design mode, its drag handle.
 const STRIP_H: f32 = 18.;
 
-/// A resize handle's side.
 const HANDLE: f32 = 8.;
 
-/// How near the pointer has to come to a turn handle to take it.
 const GRIP_REACH: f32 = 7.;
 
-/// A second press this close to the first steps into a group, and a press
-/// that moves no further than this is a click, not a drag.
 const SAME_SPOT: f32 = 4.;
 
-/// The smallest a non-grid item resizes to, in pixels.
 const MIN_BOX: f32 = 16.;
 
-/// How near the canvas's side the pointer comes before the inspector's tab
-/// shows, and how tall the band it shows in, both in pixels.
 const EDGE_REACH: f32 = 28.;
 const EDGE_BAND: f32 = 120.;
 
 thread_local! {
-    /// The canvas whose selection and inspector show. Only one does at a
-    /// time, so a canvas nested in another doesn't stack a second inspector
-    /// over the first.
     static ACTIVE: Cell<Option<EntityId>> = const { Cell::new(None) };
 }
 
-/// One item's place on screen this frame, for picking and for the chrome.
 #[derive(Clone)]
 pub(crate) struct Shape {
     pub id: String,
-    /// The groups it sits in, outermost first.
     pub groups: Vec<String>,
-    /// Panel-relative, clockwise from the top-left.
     pub corners: [[f32; 2]; 4],
     pub label: SharedString,
     pub kind: ShapeKind,
     pub locked: bool,
-    /// A click passes through it: a case hides it or a group around it (a
-    /// ghost in design mode, which can still be picked), it's fading out, or
-    /// it says `hit: false`.
     pub hidden: bool,
-    /// Where it takes the pointer when that's by its picture: each image it
-    /// draws. None takes its whole box.
     pub pictures: Option<Vec<image::Picture>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ShapeKind {
-    /// Live panels: picked by the strip, and the body's input is theirs.
     Grid,
-    /// Square to the screen but not a panel.
     Flat,
     Perspective,
-    /// The box around its children. Never hit itself.
     Group,
 }
 
@@ -179,13 +133,10 @@ impl Shape {
         matches!(self.kind, ShapeKind::Grid | ShapeKind::Flat)
     }
 
-    /// Whether the turn handles show: anything that takes perspective, a
-    /// group included, and isn't locked.
     fn turns(&self) -> bool {
         matches!(self.kind, ShapeKind::Perspective | ShapeKind::Group) && !self.locked
     }
 
-    /// Left, top, right, bottom.
     fn edges(&self) -> [f32; 4] {
         let (origin, extent) = canvas::bbox(&self.corners);
         [
@@ -211,34 +162,23 @@ impl Shape {
     }
 }
 
-/// A drag in progress. It edits the canvas live and lands in the history as
-/// one step on release.
 struct Gesture {
     id: String,
     before: CanvasState,
-    /// The item as it stood when the press landed.
     item: CanvasItem,
     parent: Frame,
     camera: Camera,
     viewport: Viewport,
     from: [f32; 2],
     start_box: [f32; 4],
-    /// Whether the item drew flat at the press, which a shader item decides
-    /// by what it runs, not by its content kind alone.
     flat: bool,
     kind: GestureKind,
-    /// The rest of the selection, carried along by a move.
     riders: Vec<set::Rider>,
-    /// Set for a move in a stack: along its axis a drag reorders, and only
-    /// across it does the offset change.
     stack: Option<edit::StackDrag>,
-    /// Whether a move has left [`SAME_SPOT`] of the press, so a click that
-    /// shakes a pixel stays a click.
     moving: bool,
 }
 
 enum GestureKind {
-    /// Snap lines, x then y.
     Move([Vec<f32>; 2]),
     Resize {
         edges: Edges,
@@ -251,7 +191,6 @@ enum GestureKind {
     },
 }
 
-/// What the add menu can put on the stage.
 #[derive(Clone)]
 pub(crate) enum NewItem {
     Grid,
@@ -259,12 +198,10 @@ pub(crate) enum NewItem {
     Image(String),
     Shader,
     Text,
-    /// A render target, by the owner it saves.
     Target(String),
 }
 
-/// `shader` and `owner` are the dump walkers' keys everywhere, and the
-/// chrome already holds both. Nothing else in here may use them.
+/// `shader` and `owner` are the dump walkers' keys everywhere: nothing else here may use them.
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CanvasConfig {
@@ -272,13 +209,11 @@ pub struct CanvasConfig {
     pub chrome: PanelChrome,
     #[serde(flatten)]
     pub canvas: CanvasState,
-    /// Targets are `<item id>.<property>`.
+
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub routes: Vec<Route>,
 }
 
-/// Where Add Panel goes in `ws`'s window when an emptied grid is the target:
-/// the grid item selected in the canvas whose inspector shows.
 pub(crate) fn selected_empty_grid(ws: &Workspace, cx: &App) -> Option<Entity<TabPanel>> {
     let active = ACTIVE.get()?;
     objects::canvases(ws, cx)
@@ -288,9 +223,6 @@ pub(crate) fn selected_empty_grid(ws: &Workspace, cx: &App) -> Option<Entity<Tab
         .selected_empty_group(cx)
 }
 
-/// Clears the lock on every panel in a dock dump. It walks the dump's own
-/// tree and stops at each panel's config, so a canvas in the layout keeps its
-/// items' locks and its grids' panels as they were.
 fn unlock(node: &mut Value) {
     if node.get("panel_name").is_some() {
         if let Some(config) = node
@@ -312,7 +244,6 @@ fn unlock(node: &mut Value) {
     }
 }
 
-/// The dock state a canvas saves as: its config, with no children.
 pub(crate) fn state_of(config: &CanvasConfig) -> PanelState {
     PanelState {
         panel_name: PANEL_NAME.to_string(),
@@ -321,14 +252,8 @@ pub(crate) fn state_of(config: &CanvasConfig) -> PanelState {
     }
 }
 
-/// The id [`wrap_layout`] gives the grid it puts the layout in.
 pub(crate) const WRAPPED_GRID: &str = "grid";
 
-/// A layout as a canvas: one grid holding `dump` across the whole stage, the
-/// one panel in the one tab group of a fresh root. The window looks the same
-/// once it's applied. Every panel's lock comes off, since a locked panel
-/// can't be dragged in or out of its group, and the grid is there to be
-/// rearranged.
 pub(crate) fn wrap_layout(mut dump: Value, version: usize) -> DockAreaState {
     unlock(&mut dump);
 
@@ -353,18 +278,12 @@ pub(crate) fn wrap_layout(mut dump: Value, version: usize) -> DockAreaState {
     full_window(&config, version)
 }
 
-/// A tab group of a dock dump and where it shows, as fractions of the
-/// dump's whole box: left, top, right, bottom.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct GroupBox {
     pub(crate) edges: [f32; 4],
     pub(crate) node: Value,
 }
 
-/// Every leaf of a dock dump's split tree with its box. A split shares its
-/// box out along its axis by its `sizes`, so a dump whose sizes are the
-/// solved ones gives the boxes the window draws. Anything that isn't a split
-/// is a leaf: a tab group, or whatever else the dump holds there.
 pub(crate) fn group_boxes(dump: &Value) -> Vec<GroupBox> {
     let mut out = Vec::new();
     if let Some(center) = dump.get("center") {
@@ -384,7 +303,6 @@ fn boxes_in(node: &Value, edges: [f32; 4], out: &mut Vec<GroupBox>) {
         return;
     };
 
-    // `axis` 0 lays the children out left to right, 1 top to bottom.
     let across = stack.get("axis").and_then(Value::as_u64) == Some(0);
     let sizes: Vec<f32> = stack
         .get("sizes")
@@ -397,7 +315,6 @@ fn boxes_in(node: &Value, edges: [f32; 4], out: &mut Vec<GroupBox>) {
         })
         .unwrap_or_default();
 
-    // A split that never laid out has no sizes to go by: equal shares.
     let total: f32 = sizes.iter().sum();
     let shares: Vec<f32> = match sizes.len() == children.len() && total > 0. {
         true => sizes.iter().map(|size| size / total).collect(),
@@ -410,7 +327,6 @@ fn boxes_in(node: &Value, edges: [f32; 4], out: &mut Vec<GroupBox>) {
     };
     let mut at = start;
     for (i, (child, share)) in children.iter().zip(&shares).enumerate() {
-        // The last child ends on the edge, whatever the rounding left.
         let next = match i + 1 == children.len() {
             true => end,
             false => at + (end - start) * share,
@@ -424,10 +340,6 @@ fn boxes_in(node: &Value, edges: [f32; 4], out: &mut Vec<GroupBox>) {
     }
 }
 
-/// A layout as a canvas with each of its tab groups a grid item of its
-/// own, where the group shows in a window of `area` units, with its tabs,
-/// active tab and panels as they were. The splitters between groups go:
-/// the items are independent. Locks come off as in [`wrap_layout`].
 pub(crate) fn split_layout(mut dump: Value, area: [f32; 2], version: usize) -> DockAreaState {
     unlock(&mut dump);
 
@@ -440,8 +352,6 @@ pub(crate) fn split_layout(mut dump: Value, area: [f32; 2], version: usize) -> D
         ..CanvasState::default()
     };
 
-    // Every edge is a fraction of the stage, as the split's shares are of
-    // the window, so the items keep the groups' boxes at any size.
     for group in group_boxes(&dump) {
         let [left, top, right, bottom] = group.edges;
 
@@ -482,8 +392,6 @@ pub(crate) fn split_layout(mut dump: Value, area: [f32; 2], version: usize) -> D
     full_window(&config, version)
 }
 
-/// The dock of a window that is one canvas: `config` as the one panel in
-/// the one tab group of a fresh root.
 fn full_window(config: &CanvasConfig, version: usize) -> DockAreaState {
     let tabs = PanelState {
         panel_name: "TabPanel".to_string(),
@@ -507,84 +415,47 @@ pub struct CanvasPanel {
     state: AppState,
     workspace: WeakEntity<Workspace>,
     pub(crate) config: CanvasConfig,
-    /// At the same indices as `config.canvas.items`.
     bodies: Vec<Body<Grid>>,
-    /// Grids built ahead of the edit that names them.
     spare: HashMap<String, Grid>,
-    /// The canvases and groups this canvas sits inside.
     depth: canvas::Depth,
     images: Images,
     pub(crate) shaders: Shaders,
-    /// The texture items' views, by item id.
     textures: HashMap<String, Entity<TextureView>>,
-    /// The render targets' sessions and views, by item id.
     targets: Targets,
-    /// The box the stage fills, as this frame lays it out.
     bounds: Rc<Cell<Bounds<Pixels>>>,
-    /// The box as the last paint found it.
     watched: Rc<Cell<Bounds<Pixels>>>,
-    /// The view's own box when this render was told it, and where the
-    /// stage's box sat inside it at the last paint that knew both.
     view_box: Rc<Cell<Option<Bounds<Pixels>>>>,
     inset: Rc<Cell<Option<Inset>>>,
-    /// Renders still owed after a resize.
     settle: Rc<Cell<u8>>,
-    /// The pointer while it's over the panel, for drop routing.
     pointer: Rc<Cell<Option<Point<Pixels>>>>,
-    /// Whether the pointer is in the band where the inspector's tab shows.
     near_edge: Rc<Cell<bool>>,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
     pub(crate) selected: Selection,
-    /// The marquee being dragged on empty stage.
     marquee: Option<set::Marquee>,
-    /// What a press on the selection selects if it lets go without moving,
-    /// and where the press was.
     pending: Option<(String, [f32; 2])>,
     history: History<Snapshot>,
-    /// The routes as the history last saw them. The shared binding rows
-    /// write `config.routes` directly, so a difference is an edit to record.
     seen_routes: Vec<Route>,
     motion: routes::Motion,
     pace: Pace,
     signal_ui: SignalUi,
     gesture: Option<Gesture>,
-    /// Where the last press picked, and the chain of ids under it, so a
-    /// second press on the same spot steps one group in.
     last_press: Option<([f32; 2], Vec<String>)>,
-    /// Every visible item's place from the last render, in paint order.
     shapes: Vec<Shape>,
-    /// Design mode as the last render saw it.
     design: bool,
-    /// For edits from controls that aren't handed the window.
     window: Option<AnyWindowHandle>,
     pub(crate) inspector: Inspector,
     menu: Option<(Point<Pixels>, Entity<PopupMenu>, Subscription)>,
-    /// The playing track's fields for text items, dropped when the track or
-    /// its tags change.
     text_values: Option<Rc<Values>>,
-    /// The item whose command a left press landed on, so the release runs it
-    /// only over the same item.
     pressed: Option<String>,
-    /// Whether the pointer is over an item that would run a command.
     pointing: Rc<Cell<bool>>,
-    /// The render target the pointer is over, off design mode.
     hovered: Option<String>,
-    /// The hover and pressed looks of the click item under the pointer.
     looks: canvas::looks::Looks,
-    /// Each item's last case, and the ease of any that just changed.
     fades: Fades,
-    /// How much room each stacked child takes, easing as its case hides it.
     rooms: Fades,
-    /// The export card or the place confirm, over the whole window.
     pub(crate) object_dialog: Option<objects::Dialog>,
-    /// The playing track's marks, resolved only while an item follows the
-    /// favourite.
     marks: MarkCache,
-    /// The followed states' cases as the last render drew them.
     cases: Cases,
-    /// The canvas's shape as the last render read it, which the next one
-    /// turns from only past the band either side of square.
     shape: Option<states::Shape>,
     _player: Subscription,
     _player_view: Subscription,
@@ -601,9 +472,6 @@ impl CanvasPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // The clock ticks every pump tick while audio moves. Only a canvas
-        // with routes has anything to redraw for it, and only while playback
-        // runs or just changed: an ease asks for its own frames.
         let player = rox_services::player::observe_clock(
             &state.player,
             cx,
@@ -616,8 +484,6 @@ impl CanvasPanel {
             },
         );
 
-        // `observe_view`'s compare, inlined so the change also drops the held
-        // text values. A canvas with no text doesn't redraw for it.
         let mut last = state.player.read(cx).view();
         let player_view = cx.observe(&state.player, move |this: &mut Self, player, cx| {
             let now = player.read(cx).view();
@@ -631,9 +497,7 @@ impl CanvasPanel {
                 cx.notify();
             }
         });
-        // A render target granted the cover hears of a new track here, with
-        // no frame drawn for it. One resting for the music draws nothing new
-        // while it rests, so playback going on is the redraw that wakes it.
+
         let mut was_running = None;
         let cover = cx.observe(&state.player, move |this: &mut Self, player, cx| {
             if !target::holds_targets(&this.config.canvas) {
@@ -653,8 +517,6 @@ impl CanvasPanel {
             }
         });
 
-        // A tag edit to the playing track, as track info follows it, and a
-        // mark on it for an item following the favourite.
         let library = cx.subscribe(
             &state.library,
             |this: &mut Self, library, event: &LibraryEvent, cx| {
@@ -674,9 +536,6 @@ impl CanvasPanel {
             },
         );
 
-        // What Custom Controls watches, for the states an item follows. The
-        // player notifies on every command, so each of these redraws only
-        // when a followed state's case moved.
         let followed = [
             cx.observe_in(&state.player, window, |this: &mut Self, _, window, cx| {
                 this.recheck_states(window, cx)
@@ -692,11 +551,9 @@ impl CanvasPanel {
             cx.observe_global_in::<EqChanged>(window, |this: &mut Self, window, cx| {
                 this.recheck_states(window, cx)
             }),
-            // The watch switch notifies without an event.
             cx.observe_in(&state.library, window, |this: &mut Self, _, window, cx| {
                 this.recheck_states(window, cx)
             }),
-            // A cover read landing for the playing track.
             cx.observe_in(&state.now_art, window, |this: &mut Self, _, window, cx| {
                 this.recheck_states(window, cx)
             }),
@@ -759,7 +616,6 @@ impl CanvasPanel {
         this
     }
 
-    /// Every grid item's dock, groups included, in item order.
     pub fn grids(&self) -> Vec<Entity<DockArea>> {
         let mut out = Vec::new();
         canvas::each_grid(&self.config.canvas.items, &self.bodies, &mut |_, grid| {
@@ -768,8 +624,6 @@ impl CanvasPanel {
         out
     }
 
-    /// What the layout tree calls each of [`grids`](Self::grids), in the
-    /// same order: the item's name, or its id when it has none.
     pub(crate) fn grid_names(&self) -> Vec<String> {
         let mut out = Vec::new();
         canvas::each_grid(&self.config.canvas.items, &self.bodies, &mut |item, _| {
@@ -782,8 +636,6 @@ impl CanvasPanel {
         out
     }
 
-    /// The one path every edit takes: applies it, records undo, asks the
-    /// workspace to save. Live grids are kept across it by item id.
     pub(crate) fn change(
         &mut self,
         edit: impl FnOnce(&mut CanvasState),
@@ -793,9 +645,6 @@ impl CanvasPanel {
         self.change_keyed(None, edit, window, cx);
     }
 
-    /// [`change`](Self::change), merged into the last undo step when that
-    /// one carried the same key a moment ago: a scrub or a run of nudges
-    /// undoes in one go.
     pub(crate) fn change_keyed(
         &mut self,
         key: Option<&str>,
@@ -806,8 +655,6 @@ impl CanvasPanel {
         self.change_with_routes(key, |canvas, _| edit(canvas), window, cx);
     }
 
-    /// [`change_keyed`](Self::change_keyed) for an edit that adds routes
-    /// with its items, so one undo step takes both back out.
     pub(crate) fn change_routed(
         &mut self,
         edit: impl FnOnce(&mut CanvasState, &mut Vec<Route>),
@@ -824,13 +671,9 @@ impl CanvasPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The edit sees every grid as it stands now, not as it was loaded.
         self.config = self.saved(cx);
         let before = self.snapshot();
 
-        // The edit sees every item where its case draws it, and a place it
-        // changes under a case that moves the item, or one the inspector
-        // previews, lands in that case.
         let view = self.edit_view(cx);
         let mut routes = std::mem::take(&mut self.config.routes);
         self.rebuild_with(
@@ -853,16 +696,12 @@ impl CanvasPanel {
         }
     }
 
-    /// Puts back a step from the history, routes and all.
     fn restore_snapshot(&mut self, to: Snapshot, window: &mut Window, cx: &mut Context<Self>) {
         self.config.routes = to.routes;
         self.seen_routes = self.config.routes.clone();
         self.rebuild_with(move |canvas| *canvas = to.canvas, window, cx);
     }
 
-    /// A route bound, tuned or dropped from the inspector since the last
-    /// render becomes an undo step and a save. A new position or rotation
-    /// route gets a sway on its axis in the same step.
     fn absorb_route_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if routes::same(&self.config.routes, &self.seen_routes) {
             return;
@@ -883,8 +722,6 @@ impl CanvasPanel {
         cx.defer_in(window, |this, window, cx| this.save_soon(window, cx));
     }
 
-    /// For controls whose callbacks aren't handed the window: the edit runs
-    /// on the next turn, through the same path.
     pub(crate) fn change_later(
         &mut self,
         key: &'static str,
@@ -909,9 +746,6 @@ impl CanvasPanel {
         });
     }
 
-    /// Hands the keys back to the canvas after a typed inspector field
-    /// commits. The field goes away and leaves focus nowhere, so undo went
-    /// unheard until a click.
     pub(crate) fn refocus_soon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.on_next_frame(window, |this, window, cx| {
             window.focus(&this.focus);
@@ -919,7 +753,6 @@ impl CanvasPanel {
         });
     }
 
-    /// Applies an edit and rebuilds, without touching the history.
     fn rebuild_with(
         &mut self,
         edit: impl FnOnce(&mut CanvasState),
@@ -978,9 +811,6 @@ impl CanvasPanel {
         &self.images
     }
 
-    /// The picture an image item draws now: its own, or the one its case
-    /// shows, with the inspector's previewed case standing in for the live
-    /// one as it does on the stage.
     pub(crate) fn drawn_asset<'a>(&self, item: &'a CanvasItem) -> Option<&'a str> {
         let Content::Image { asset, .. } = &item.content else {
             return None;
@@ -998,7 +828,6 @@ impl CanvasPanel {
         )
     }
 
-    /// A target item's status line, as its session last left it.
     pub(crate) fn target_status(&self, item: &CanvasItem) -> Option<TargetStatus> {
         self.targets.status(item)
     }
@@ -1011,7 +840,6 @@ impl CanvasPanel {
         self.targets.start_again(id);
     }
 
-    /// An empty target's prompt was pressed, outside design mode.
     fn answer_target_prompt(
         &mut self,
         id: &str,
@@ -1042,8 +870,6 @@ impl CanvasPanel {
         }
     }
 
-    /// The installed renderers, as the Renderer panel lists them, for the
-    /// target `id` to draw with.
     fn open_target_picker(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let choices = target::renderer_choices(&rox_services::renderers::all());
         let (me, id) = (cx.entity().downgrade(), id.to_string());
@@ -1065,9 +891,6 @@ impl CanvasPanel {
         self.open_menu(window.mouse_position(), menu, window, cx);
     }
 
-    /// Names the renderer `owner` on the target `id`, in one undo step, as
-    /// the inspector's pick does. One that isn't switched on raises its card:
-    /// only the card's Switch On approves.
     fn pick_target_renderer(
         &mut self,
         id: &str,
@@ -1105,9 +928,7 @@ impl CanvasPanel {
         }
     }
 
-    /// Ask the workspace for its debounced layout save. Only from the
-    /// workspace's own window: a popped-out canvas isn't in its layout, and
-    /// the save would record the pop-out's frame as the window's.
+    /// Workspace window only: a pop-out's save would record its frame as the window's.
     pub(crate) fn save_soon(&self, window: &mut Window, cx: &mut App) {
         let Some(workspace) = self.workspace.upgrade() else {
             return;
@@ -1143,8 +964,6 @@ impl CanvasPanel {
             },
         );
 
-        // Views for items that are gone go with them. A texture is freed
-        // here, where the window is in hand.
         let canvas = &self.config.canvas;
         self.shaders.keep(canvas);
         self.targets.keep(canvas, window, cx);
@@ -1159,9 +978,6 @@ impl CanvasPanel {
         });
     }
 
-    /// The cover a render target should hold now. None between two tracks,
-    /// where the session is still alive and the old cover holds, as the
-    /// backdrop's does.
     fn playing_cover(&self, cx: &App) -> Option<target::CoverAsk> {
         let player = self.state.player.read(cx);
         let now = player.now_playing();
@@ -1174,13 +990,10 @@ impl CanvasPanel {
         Some(target::CoverAsk::new(track, store))
     }
 
-    /// Whether the item sits square to the screen this frame. A shader item
-    /// answers from its last paint, so editing its source can flip it.
     pub(crate) fn is_flat(&self, item: &CanvasItem, cx: &App) -> bool {
         shader_item::sits_flat(&item.content, self.shaders.painted_flat(&item.id, cx))
     }
 
-    /// The config with every live grid's dump folded in.
     pub(crate) fn saved(&self, cx: &App) -> CanvasConfig {
         let mut config = self.config.clone();
         canvas::fold_dumps(&mut config.canvas.items, &self.bodies, &|grid: &Grid| {
@@ -1213,8 +1026,6 @@ impl CanvasPanel {
         };
         let stage = Frame::stage(&self.config.canvas.stage, at.viewport);
 
-        // Reading the hub advances it. A canvas with no routes doesn't, and
-        // asks for no frames, and neither does one settled at rest or held.
         let still = settings::reduce_motion();
         let mut drifts = false;
         let lives = if routes::running(&self.config.routes) {
@@ -1229,9 +1040,6 @@ impl CanvasPanel {
                 &self.state.signals,
             );
 
-            // Every frame a routed grid moves, its dock lays out again at the
-            // new place. That's allowed, and it's the cost to count when
-            // weighing a canvas.
             if pose.more {
                 window.request_animation_frame();
             }
@@ -1241,18 +1049,12 @@ impl CanvasPanel {
             HashMap::new()
         };
 
-        // A tab group paints the widget theme's background, which follows the
-        // focused window. Docked straight in one with solid surfaces, the
-        // canvas paints its own window's under its items instead, the colour
-        // its targets are told is their stage. A popped-out canvas, or one
-        // inside a composite, sits on another surface and paints nothing.
         let docked = self
             .tab_panel
             .as_ref()
             .and_then(WeakEntity::upgrade)
             .is_some_and(|tabs| {
-                // By id alone: reading a panel's visibility would read this
-                // canvas, mid render.
+                // By id alone: reading a panel's visibility would read this canvas mid render.
                 let me = cx.entity_id();
                 tabs.read(cx)
                     .panels()
@@ -1262,16 +1064,12 @@ impl CanvasPanel {
         let solid = docked && palette::surfaces_opaque();
         let ground = solid.then(palette::bg_root);
 
-        // Every render target drawn this frame is sent the same reading.
-        // It rides on frames the canvas draws anyway and asks for none.
         if target::holds_targets(&self.config.canvas) {
             self.targets.window(window);
             if let Some(ask) = self.playing_cover(cx) {
                 self.targets.follow_cover(ask);
             }
 
-            // The window's colours once any ease lands, so an ease sends one
-            // line and not one a frame.
             let art = palette::art_theming()
                 .then(|| palette::seed(self.state.player.entity_id()))
                 .flatten();
@@ -1288,7 +1086,6 @@ impl CanvasPanel {
 
         let values = self.values(cx);
 
-        // A canvas where nothing follows a state reads none of it.
         self.shape = states::Shape::next(self.shape, at.viewport);
         let was = std::mem::take(&mut self.cases);
         self.cases = if states::follows(&self.config.canvas) {
@@ -1298,15 +1095,10 @@ impl CanvasPanel {
             Cases::new()
         };
 
-        // A case that moves a grid changes its box while the canvas's own
-        // bounds stand still, and a grid's splits fit a new size only on the
-        // settle pass a resize gets.
         if self.cases != was && states::moves_any(&self.config.canvas) {
             self.settle.set(2);
         }
 
-        // The case the inspector shows stands in for the live one, on the
-        // selected item, or on every item for the shape.
         let active = design && self.is_active(cx);
         let view = self.view(active);
         let preview = view
@@ -1316,8 +1108,6 @@ impl CanvasPanel {
 
         let looks = canvas::looks::this_frame(&mut self.looks, self.design, preview, still, window);
 
-        // Before the first bounds land there's nothing to place against, and
-        // a grid laid out at no size would lay its panels out at none.
         let mut draw = Draw {
             at: &at,
             lives: &lives,
@@ -1353,14 +1143,10 @@ impl CanvasPanel {
         self.shapes = shapes;
         self.images.wake_when_due(cx);
 
-        // Every item a theme switch moves starts its fade in this render, so
-        // they share one burst of frames.
         if self.fades.settle() | self.rooms.settle() {
             window.request_animation_frame();
         }
 
-        // Where time alone moves things, the next frame waits until the
-        // motion would show.
         if drifts {
             let seen = self
                 .shapes
@@ -1379,13 +1165,7 @@ impl CanvasPanel {
             self.pace.stop();
         }
 
-        // A render told the view's box lays out for this frame's size. One
-        // that wasn't, rendered during layout, uses the box the last paint
-        // found, so a resize re-renders once it moves. gpui drops a notify
-        // made while the window draws, so it's deferred. A grid's splits
-        // fit themselves to the new size during that next paint and lose
-        // their notify the same way, and they render cached, so they're
-        // notified straight on the pass after.
+        // gpui drops a notify made while the window draws, so it's deferred.
         let me = cx.entity_id();
         let captured = self.bounds.clone();
         let watched = self.watched.clone();
@@ -1436,8 +1216,6 @@ impl CanvasPanel {
                         cx.notify(me);
                     }
 
-                    // Only a crossing re-renders, so a pointer moving about
-                    // the stage costs nothing.
                     let near = design && inside && edge_band(bounds, event.position, left);
                     if near != near_edge.get() {
                         near_edge.set(near);
@@ -1525,8 +1303,6 @@ impl CanvasPanel {
                     }),
                 )
             })
-            // A `.roxo` dropped on the stage goes in here. Anything else is
-            // left alone, as it was before the canvas took drops.
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 for path in paths.paths().iter().filter(|path| is_object_file(path)) {
                     objects::offer_file(this, path, window, cx);
@@ -1542,8 +1318,6 @@ impl CanvasPanel {
             .children(dialog)
     }
 
-    /// Every followed state's case now. Marks resolve only when an item
-    /// follows the favourite, and then only on a new track.
     fn read_cases(&mut self, window: &Window, cx: &mut Context<Self>) -> Cases {
         let wanted = states::needs_marks(&self.config.canvas);
         let marks = controls::playing_marks(&mut self.marks, &self.state, wanted, cx);
@@ -1567,8 +1341,6 @@ impl CanvasPanel {
         states::read(&self.config.canvas, &live, &sense)
     }
 
-    /// The playing track's fields, held until the track or its tags change,
-    /// and read only for a canvas with text or an item following a field.
     fn values(&mut self, cx: &App) -> Rc<Values> {
         let canvas = &self.config.canvas;
         if !text::holds_text(canvas) && !states::needs_values(canvas) {
@@ -1580,10 +1352,6 @@ impl CanvasPanel {
             .clone()
     }
 
-    /// What this render draws for the editor: the live cases, with the
-    /// inspector's preview standing in on the selected item. The shape's
-    /// preview stands in on every item following it, selected or not, since
-    /// a layout is the whole canvas's.
     pub(crate) fn view(&self, active: bool) -> states::View {
         let mut view = states::View {
             cases: self.cases.clone(),
@@ -1611,18 +1379,14 @@ impl CanvasPanel {
         view
     }
 
-    /// The view the editor works in now: in design mode, the inspector's
-    /// preview included.
     fn edit_view(&self, cx: &Context<Self>) -> states::View {
         self.view(self.design && self.is_active(cx))
     }
 
-    /// The canvas as the editor sees it: every item where its case puts it.
     pub(crate) fn drawn_canvas(&self, cx: &Context<Self>) -> Cow<'_, CanvasState> {
         states::drawn(&self.config.canvas, &self.edit_view(cx))
     }
 
-    /// Whether the inspector shows `case` of `item` on the canvas now.
     pub(crate) fn previewing(&self, item: &CanvasItem, case: &str) -> bool {
         match self.inspector.preview() {
             Some((id, held)) if id == item.id => held == case,
@@ -1638,7 +1402,6 @@ impl CanvasPanel {
         }
     }
 
-    /// From an observer: a render only when a case moved since the last one.
     fn recheck_states(&mut self, window: &Window, cx: &mut Context<Self>) {
         if !states::follows(&self.config.canvas) {
             return;
@@ -1657,8 +1420,6 @@ impl CanvasPanel {
         }
     }
 
-    /// How many group levels this canvas has left before the cap, counting
-    /// the canvases it sits inside.
     pub(crate) fn levels_left(&self) -> usize {
         edit::levels_left(self.depth.level)
     }
@@ -1668,27 +1429,19 @@ impl CanvasPanel {
     }
 }
 
-/// What one render collects while it places the tree.
 struct Draw<'a> {
     at: &'a Placing,
     lives: &'a HashMap<String, Live>,
     values: &'a Values,
     cases: &'a Cases,
-    /// How far each item's hover and pressed looks show.
     looks: &'a canvas::looks::Shown,
-    /// How far the looks show on the group around these items, for the ones
-    /// its command covers.
     inherited: Option<[f32; 2]>,
-    /// The selected item's id and the case the inspector previews on it.
     preview: Option<(&'a str, &'a str)>,
-    /// Inside a group its case hides, in design mode, or one fading out.
     ghost: bool,
-    /// Inside a group that lets the pointer through.
     through: bool,
     fades: &'a mut Fades,
     rooms: &'a mut Fades,
     now: Instant,
-    /// Cases cut rather than ease: Reduce Motion, or design mode.
     still: bool,
     images: &'a mut Images,
     shaders: &'a mut Shaders,
@@ -1698,15 +1451,12 @@ struct Draw<'a> {
     shapes: Vec<Shape>,
 }
 
-/// One sibling's slot in paint order.
 struct Layer {
     depth: f32,
     elements: Vec<AnyElement>,
     shapes: Vec<Shape>,
 }
 
-/// Siblings back to front, each in its frame. A group takes one slot at its
-/// own depth and lays its children out inside it.
 fn place(
     items: &[CanvasItem],
     bodies: &[Body<Grid>],
@@ -1732,13 +1482,10 @@ fn place(
         let length = states::ease_length(item, draw.still);
         let faded = draw.fades.step(&item.id, &applied, length, draw.now);
 
-        // Placed where its case puts it, which cuts. What a group holds is
-        // read from the item itself, since the placed copy is shallow.
         let own = item;
         let placed = states::placed(own, applied.case);
         let item: &CanvasItem = &placed;
-        // The pictures before a hover or pressed look, which a picture hit
-        // tests, so a lit copy's glow can't hold the hover past the edge.
+
         let resting = faded.pictures;
         let weights = canvas::looks::weights(item, draw.looks, draw.inherited);
         let faded = match weights {
@@ -1746,10 +1493,6 @@ fn place(
             None => faded,
         };
 
-        // Off design mode a hidden case takes the item, and a group's
-        // children, out of the hit walk as its fade starts and off the stage
-        // once it's done. In design mode it draws as a ghost so it can still
-        // be picked.
         if !faded.shown && !at.design {
             draw.targets.hold(&item.id);
             continue;
@@ -1760,7 +1503,7 @@ fn place(
             } else {
                 !faded.pointer
             };
-        // A grid's panels take their own input, so it can't let it through.
+
         let through = draw.through
             || (item.hit == HitTest::Off && !matches!(item.content, Content::Grid { .. }));
 
@@ -1825,8 +1568,6 @@ fn place(
             }
 
             (Body::Group(children), Content::Group { items }) => {
-                // A hugging group no stack places is sized here, from what
-                // it holds, since its placed copy holds nothing.
                 let parent = &canvas::stack::placed_in(
                     item, items, parent, draw.cases, at.design, draw.still, draw.rooms, draw.now,
                 );
@@ -1870,8 +1611,6 @@ fn place(
                     ..
                 } = inner;
 
-                // A group draws nothing, so its outline is the box around
-                // what it holds.
                 if let Some(bound) = around(&shapes) {
                     shapes.push(shape(bound, ShapeKind::Group));
                 }
@@ -1996,8 +1735,6 @@ fn place(
                 });
             }
 
-            // Kinds with no body yet still have a place, so the editor can
-            // pick and move them.
             _ => {
                 let Some(projected) = projected() else {
                     continue;
@@ -2021,8 +1758,6 @@ fn place(
     }
 }
 
-/// Over a grid fading out, so its panels let go of the pointer as the fade
-/// starts and not when it ends.
 fn blocker(corners: [[f32; 2]; 4]) -> AnyElement {
     let (origin, extent) = canvas::bbox(&corners);
 
@@ -2036,7 +1771,6 @@ fn blocker(corners: [[f32; 2]; 4]) -> AnyElement {
         .into_any_element()
 }
 
-/// The screen box around every shape, as corners. None for no shapes.
 fn around(shapes: &[Shape]) -> Option<[[f32; 2]; 4]> {
     let corners: Vec<[f32; 2]> = shapes.iter().flat_map(|shape| shape.corners).collect();
     let first = *corners.first()?;
@@ -2050,11 +1784,6 @@ fn around(shapes: &[Shape]) -> Option<[[f32; 2]; 4]> {
     Some([min, [max[0], min[1]], max, [min[0], max[1]]])
 }
 
-/// A grid is flat, so its corners are a screen-aligned box.
-///
-/// Its dock renders cached, so a frame the canvas draws for items that moved
-/// replays a grid that didn't. It re-renders when its box or the mask over it
-/// changes, when it or anything inside it notifies, and on a window refresh.
 fn grid_element(
     item: &CanvasItem,
     grid: &Grid,
@@ -2078,8 +1807,6 @@ fn grid_element(
 // ── Editing ──
 
 impl CanvasPanel {
-    /// Selects `id` and makes this the canvas whose chrome and inspector
-    /// show. Focus comes here too, so the canvas's keys apply.
     pub(crate) fn select(
         &mut self,
         id: Option<String>,
@@ -2091,9 +1818,6 @@ impl CanvasPanel {
         cx.notify();
     }
 
-    /// The kept group of the grid item selected here, while that grid holds
-    /// no panel. Empty, the group draws nothing to click, so selecting its
-    /// item in design mode is how Add Panel is pointed at it.
     fn selected_empty_group(&self, cx: &App) -> Option<Entity<TabPanel>> {
         fn kept(node: &Arc<dyn PanelView>, cx: &App) -> Option<Entity<TabPanel>> {
             let view = node.view();
@@ -2126,9 +1850,6 @@ impl CanvasPanel {
         kept(&area?.read(cx).items().view(), cx)
     }
 
-    /// Closes the object dialog and hands the keys back to the canvas. Next
-    /// turn, because the button pressed to close it takes focus on the same
-    /// press, after this runs, and undo would go nowhere until a click.
     pub(crate) fn close_object_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.object_dialog = None;
         cx.notify();
@@ -2150,9 +1871,6 @@ impl CanvasPanel {
         }
     }
 
-    /// Hides the inspector and the selection chrome, leaving the stage as
-    /// plain content until the edge tab or a pick brings them back. Nothing
-    /// floats over the panels' own controls meanwhile.
     pub(crate) fn put_away(&mut self, cx: &mut Context<Self>) {
         if ACTIVE.get() == Some(cx.entity_id()) {
             ACTIVE.set(None);
@@ -2169,7 +1887,6 @@ impl CanvasPanel {
         self.shapes.iter().find(|shape| shape.id == id)
     }
 
-    /// The handles and strips over the stage, painted after every item.
     fn chrome_layer(&self, active: bool, cx: &mut Context<Self>) -> AnyElement {
         let me = cx.entity().downgrade();
         let selected = (active && !self.selected.several())
@@ -2194,9 +1911,7 @@ impl CanvasPanel {
                     set::paint_marquee(rect, bounds.origin, window);
                 }
 
-                // A popover from an inspector picker floats outside the
-                // inspector's own press guard, and a press on its rows must
-                // not land on the stage.
+                // Popovers sit outside the inspector's press guard, so a press on one stops here.
                 let down = me.clone();
                 window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                     if !phase.bubble() || !hitbox.is_hovered(window) {
@@ -2228,8 +1943,6 @@ impl CanvasPanel {
                                 if held {
                                     this.drag_to(local, event.modifiers.shift, cx);
                                 } else {
-                                    // The release happened where this
-                                    // window couldn't see it.
                                     this.gesture = None;
                                     cx.notify();
                                 }
@@ -2253,12 +1966,6 @@ impl CanvasPanel {
         .absolute()
         .size_full();
 
-        // Every flat item gets a strip, so any grid can be picked; later ones
-        // in paint order sit over earlier ones.
-        // A strip on an item flush with the top would sit inside it, over the
-        // panels' own top row, so that one shows only once the item is
-        // selected from the inspector's tree. A converted window keeps its
-        // menu button and window controls until editing starts.
         let strips = self
             .shapes
             .iter()
@@ -2282,9 +1989,6 @@ impl CanvasPanel {
             .into_any_element()
     }
 
-    /// The way into the editor when nothing on the stage can be clicked, as a
-    /// full-window grid leaves it: a tab on the inspector's side that shows
-    /// while the pointer is near that edge, and draws nothing otherwise.
     fn edge_tab(&self, cx: &mut Context<Self>) -> AnyElement {
         let left = self.inspector.on_left();
         let height = self.viewport().height;
@@ -2325,8 +2029,6 @@ impl CanvasPanel {
     fn strip(&self, shape: &Shape, lit: bool, cx: &mut Context<Self>) -> AnyElement {
         let [left, top, right, _] = shape.edges();
 
-        // Outside the top edge when there's room, so it covers none of the
-        // panel; inside it for an item flush with the top of the canvas.
         let y = if top >= STRIP_H { top - STRIP_H } else { top };
         let accent = palette::accent();
         let chain = shape.chain();
@@ -2405,8 +2107,6 @@ impl CanvasPanel {
                     .bg(palette::bg_panel())
                     .border_1();
 
-                // A side the stack sets by growth doesn't resize by hand, so
-                // its handles stay put and say why.
                 let moves = [edges.left || edges.right, edges.top || edges.bottom];
                 if (moves[0] && held[0]) || (moves[1] && held[1]) {
                     return handle
@@ -2436,7 +2136,6 @@ impl CanvasPanel {
             .collect()
     }
 
-    /// A press on the stage that no strip, handle or inspector took.
     fn press(
         &mut self,
         local: [f32; 2],
@@ -2462,7 +2161,6 @@ impl CanvasPanel {
             .find(|shape| inside(&shape.corners, local))
             .cloned();
 
-        // A grid's body belongs to its panels.
         if hit
             .as_ref()
             .is_some_and(|shape| shape.kind == ShapeKind::Grid)
@@ -2472,7 +2170,6 @@ impl CanvasPanel {
 
         cx.stop_propagation();
 
-        // The add menu belongs to empty stage only.
         if event.button == MouseButton::Right {
             if hit.is_none() {
                 self.open_add_menu(event.position, Some(local), window, cx);
@@ -2489,8 +2186,6 @@ impl CanvasPanel {
         }
     }
 
-    /// Whether a press lands where the last one did, on the same chain of
-    /// ids, which steps the selection one group in. Remembers this one.
     fn again(&mut self, local: [f32; 2], chain: &[String]) -> bool {
         let again = self.last_press.as_ref().is_some_and(|(at, last)| {
             (at[0] - local[0]).hypot(at[1] - local[1]) <= SAME_SPOT && last == chain
@@ -2500,8 +2195,6 @@ impl CanvasPanel {
         again
     }
 
-    /// Which turn handle of the selected item sits under the pointer: the
-    /// ring turns about z, the right grip about y, the top grip about x.
     fn turn_handle_at(&self, local: [f32; 2]) -> Option<usize> {
         if self.selected.several() {
             return None;
@@ -2528,7 +2221,6 @@ impl CanvasPanel {
     fn begin(&mut self, id: &str, local: [f32; 2], begin: Begin, cx: &mut Context<Self>) {
         self.config = self.saved(cx);
 
-        // Measured where each item's case draws it, as the edit will be.
         let viewport = self.viewport();
         let drawn = self.drawn_canvas(cx).into_owned();
         let canvas = &drawn;
@@ -2599,8 +2291,6 @@ impl CanvasPanel {
         });
     }
 
-    /// The parent box's edges and center, and the edges of every flat
-    /// sibling, as they sit on screen.
     fn snap_lines(
         &self,
         moving: &Shape,
@@ -2651,7 +2341,6 @@ impl CanvasPanel {
         [xs, ys]
     }
 
-    /// The smallest box a resize leaves, in pixels: a grid's dock floor.
     fn floor(&self, id: &str, cx: &App) -> [f32; 2] {
         let mut floor = [MIN_BOX, MIN_BOX];
         canvas::each_grid(
@@ -2710,8 +2399,6 @@ impl CanvasPanel {
                 );
                 carried = set::carry(g, delta);
 
-                // Along a stack's axis the drag picks a new slot, and the
-                // offsets there stay as they were.
                 if let Some(stack) = &g.stack {
                     let along = stack.along;
                     let start = g.item.place.position.xy[along];
@@ -2746,8 +2433,6 @@ impl CanvasPanel {
             } => {
                 let swept = match axis {
                     2 => edit::ring_turn(*center, g.from, local),
-                    // Pushing the right edge left takes it away from the
-                    // viewer, which is a positive turn about y.
                     1 => edit::grip_turn(-delta[0], *radius),
                     _ => edit::grip_turn(delta[1], *radius),
                 };
@@ -2779,8 +2464,6 @@ impl CanvasPanel {
             return;
         }
 
-        // A press that let go where it landed steps the selection, which a
-        // locked item's press does too, though it has no gesture.
         if let Some((id, _)) = self.pending.take() {
             self.select(Some(id), window, cx);
         }
@@ -2823,9 +2506,6 @@ impl CanvasPanel {
         )
     }
 
-    /// Add Grid, Group, Image, Shader, Text and, with a renderer installed,
-    /// Render Target at `position`, then the panel menu. `at` places the new
-    /// item where the press was; None puts it at the stage center.
     pub(crate) fn open_add_menu(
         &mut self,
         position: Point<Pixels>,
@@ -2866,9 +2546,6 @@ impl CanvasPanel {
 
         let object_menu = crate::canvas::overlay::objects_menu(window, cx);
 
-        // Read once per opening: the list is the gate's, read off disk. One
-        // that isn't ready is marked and still picks: placing it raises its
-        // enable card.
         let renderers = target::renderer_choices(&rox_services::renderers::all());
         let target_menu = (!renderers.is_empty()).then(|| {
             let pick = pick.clone();
@@ -2928,9 +2605,6 @@ impl CanvasPanel {
         self.open_menu(position, menu, window, cx);
     }
 
-    /// Off design mode a right-click opens the panel menu, except over a
-    /// grid, whose panels serve their own, or a render target, whose
-    /// renderer gets the press.
     fn open_panel_menu(
         &mut self,
         event: &MouseDownEvent,
@@ -2954,7 +2628,6 @@ impl CanvasPanel {
         cx.notify();
     }
 
-    /// Shows `menu` at `position` over everything, until it's dismissed.
     pub(crate) fn open_menu(
         &mut self,
         position: Point<Pixels>,
@@ -3045,7 +2718,6 @@ impl CanvasPanel {
             item.place.size = [Length::Units(w), Length::Units(h)];
         }
 
-        // Named like its Add Target entry. An empty name shows the id.
         if let Content::Target { owner, .. } = &item.content {
             item.name = target_choices(&rox_services::renderers::all())
                 .into_iter()
@@ -3054,7 +2726,6 @@ impl CanvasPanel {
                 .unwrap_or_default();
         }
 
-        // Carried from the stage center to the press.
         let viewport = self.viewport();
         if let Some(at) = at {
             let stage = Frame::stage(&self.config.canvas.stage, viewport);
@@ -3086,8 +2757,6 @@ impl CanvasPanel {
             }
         }
 
-        // A press is where the user pointed. The stage center cascades, so a
-        // second add there doesn't land exactly over the first.
         let cascade = at.is_none();
         let stage = Frame::stage(&self.config.canvas.stage, viewport).size;
         self.change(
@@ -3102,8 +2771,6 @@ impl CanvasPanel {
         );
         self.select(Some(id), window, cx);
 
-        // A renderer that isn't switched on asks first, and offers its
-        // signals once its card is accepted.
         if let Some(owner) = placed {
             match target::renderer_id(&owner).map(target::Readiness::of) {
                 Some(target::Readiness::Off) => self.ask_enable(&owner, true, window, cx),
@@ -3112,10 +2779,6 @@ impl CanvasPanel {
         }
     }
 
-    /// Raises the enable card for the renderer `owner` names over this
-    /// window. `offer` is a target just placed, whose wanted signals are
-    /// offered once the card is accepted. A renderer with no card to show,
-    /// one that doesn't load, opens the Renderers page instead.
     pub(crate) fn ask_enable(
         &mut self,
         owner: &str,
@@ -3138,8 +2801,6 @@ impl CanvasPanel {
         cx.notify();
     }
 
-    /// [`ask_enable`](Self::ask_enable) from a control that isn't handed the
-    /// window, on the next turn.
     pub(crate) fn ask_enable_later(&mut self, owner: String, cx: &mut Context<Self>) {
         let Some(handle) = self.window else {
             return;
@@ -3157,8 +2818,7 @@ impl CanvasPanel {
         });
     }
 
-    /// The enable card's Switch On, the only approval on this path: what the
-    /// settings switch does, then the signals offer for a target just placed.
+    /// The only approval on this path.
     pub(crate) fn confirm_enable(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(objects::Dialog::Enable {
             card, then_offer, ..
@@ -3174,10 +2834,6 @@ impl CanvasPanel {
         }
     }
 
-    /// The signals the renderer `owner` names asks for that the pool hasn't
-    /// got, worded for the prompt and the inspector. Only for a renderer
-    /// approved as it stands: its card listed them before anything is
-    /// offered.
     pub(crate) fn missing_signals(
         &self,
         owner: &str,
@@ -3195,9 +2851,6 @@ impl CanvasPanel {
         }
     }
 
-    /// Asks before adding what a new render target's renderer follows. Never
-    /// outside design mode, and never on its own: nothing goes in the pool
-    /// until Add.
     fn offer_signals(&mut self, owner: &str, window: &mut Window, cx: &mut Context<Self>) {
         if !self.design {
             return;
@@ -3226,7 +2879,6 @@ impl CanvasPanel {
         cx.notify();
     }
 
-    /// The prompt's Add.
     pub(crate) fn confirm_signals(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(objects::Dialog::Signals { owner, .. }) = self.object_dialog.take() else {
             return;
@@ -3236,9 +2888,6 @@ impl CanvasPanel {
         self.add_wanted_signals(&owner, cx);
     }
 
-    /// Adds what renderer `owner` asks for and the pool lacks, read afresh,
-    /// the way an object's signals go in. The inspector's Add Signals and
-    /// the prompt's Add, both a click of the user's.
     pub(crate) fn add_wanted_signals(&mut self, owner: &str, cx: &mut Context<Self>) {
         if !self.design {
             return;
@@ -3259,7 +2908,6 @@ impl CanvasPanel {
         cx.notify();
     }
 
-    /// Imports a picked file into the asset store, then adds it as an image.
     fn add_file(&mut self, at: Option<[f32; 2]>, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
 
@@ -3303,7 +2951,6 @@ impl CanvasPanel {
         .detach();
     }
 
-    /// Installs a picked `.roxo`, then offers it to this canvas.
     pub(crate) fn add_object_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
 
@@ -3399,7 +3046,6 @@ impl CanvasPanel {
         self.select(None, window, cx);
     }
 
-    /// Moves the selected item into `group`, or to the top level for None.
     pub(crate) fn move_into(
         &mut self,
         id: &str,
@@ -3418,7 +3064,6 @@ impl CanvasPanel {
         );
     }
 
-    /// Bring Forward and Send Back: one sibling past in paint order.
     pub(crate) fn step_depth(
         &mut self,
         forward: bool,
@@ -3464,7 +3109,6 @@ impl CanvasPanel {
         );
     }
 
-    /// Bring to Front and Send to Back: past every sibling in paint order.
     pub(crate) fn end_depth(&mut self, front: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected.several() {
             let order = match front {
@@ -3505,9 +3149,6 @@ impl CanvasPanel {
         );
     }
 
-    /// The inspector's align, fill and fit, on the selected item against its
-    /// parent's box: the stage, or the group it's in. One undo step. A locked
-    /// item doesn't move.
     pub(crate) fn arrange_selected(
         &mut self,
         arrange: canvas::align::Arrange,
@@ -3553,8 +3194,6 @@ impl CanvasPanel {
         );
     }
 
-    /// Arrow keys: one unit in the parent's space, ten with shift, on every
-    /// selected item that isn't locked.
     fn nudge(&mut self, by: [f32; 2], window: &mut Window, cx: &mut Context<Self>) {
         let canvas = &self.config.canvas;
         let ids: Vec<String> = self
@@ -3586,8 +3225,6 @@ impl CanvasPanel {
         );
     }
 
-    /// Escape: out to the group holding the selection, then to nothing. A
-    /// selection of several clears.
     fn step_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected.several() {
             return self.select(None, window, cx);
@@ -3604,23 +3241,14 @@ impl CanvasPanel {
 
 // ── Commands ──
 
-/// What a click outside design mode lands on.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Hit {
-    /// A grid's panels own their input.
     Grid,
-    /// The item whose command runs: the one clicked, or the nearest group
-    /// around it that has one.
     Command { id: String, action: String },
-    /// A render target with no command over it, and where on its surface,
-    /// 0 to 1 from its top-left.
     Target { id: String, at: [f32; 2] },
-    /// Nothing commanded, so the click goes on to whatever is behind.
     Nothing,
 }
 
-/// The front item under `point`, then its command or the nearest group's.
-/// `shapes` is in paint order, back to front.
 pub(crate) fn hit(shapes: &[Shape], canvas: &CanvasState, point: [f32; 2]) -> Hit {
     let front = shapes
         .iter()
@@ -3655,8 +3283,6 @@ pub(crate) fn hit(shapes: &[Shape], canvas: &CanvasState, point: [f32; 2]) -> Hi
         };
     }
 
-    // A target's renderer gets the pointer only where nothing else claims
-    // it: it's the front item and no command covers it.
     let target = canvas
         .find(&front.id)
         .is_some_and(|item| matches!(item.content, Content::Target { .. }));
@@ -3669,7 +3295,6 @@ pub(crate) fn hit(shapes: &[Shape], canvas: &CanvasState, point: [f32; 2]) -> Hi
     }
 }
 
-/// A button's name on the renderer wire.
 pub(crate) fn button_name(button: MouseButton) -> &'static str {
     match button {
         MouseButton::Left => "left",
@@ -3680,8 +3305,6 @@ pub(crate) fn button_name(button: MouseButton) -> &'static str {
     }
 }
 
-/// A wheel's travel in lines, at the 20 pixels a line the other wheel
-/// handlers use.
 pub(crate) fn scroll_lines(delta: ScrollDelta) -> [f32; 2] {
     match delta {
         ScrollDelta::Lines(lines) => [lines.x, lines.y],
@@ -3689,8 +3312,6 @@ pub(crate) fn scroll_lines(delta: ScrollDelta) -> [f32; 2] {
     }
 }
 
-/// A grid's command is ignored: its panels own their input. An id this
-/// build can't run counts as none, so it claims no click.
 pub(crate) fn commands(item: &CanvasItem) -> bool {
     keymap::dispatches(&item.action) && !matches!(item.content, Content::Grid { .. })
 }
@@ -3702,9 +3323,6 @@ fn has_commands(canvas: &CanvasState) -> bool {
 }
 
 impl CanvasPanel {
-    /// Over every item, off design mode, in a canvas that has a command or
-    /// a render target somewhere. It hit tests against what the last render
-    /// placed, and hands a target the pointer only where [`hit`] says so.
     fn click_layer(&self, cx: &mut Context<Self>) -> AnyElement {
         let me = cx.entity().downgrade();
         let me_id = cx.entity_id();
@@ -3724,7 +3342,6 @@ impl CanvasPanel {
                         return;
                     }
 
-                    // Only a crossing re-renders, for the cursor.
                     let local = local_point(event.position, bounds.origin);
                     let hovered = hover.is_hovered(window);
                     let (over, looked) = moving
@@ -3785,8 +3402,6 @@ impl CanvasPanel {
                         .ok();
                 });
 
-                // Leaving the window sends no move, so nothing else would
-                // tell a look or a renderer the pointer has gone.
                 let gone = me.clone();
                 window.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, _, cx| {
                     if !phase.bubble() {
@@ -3826,18 +3441,13 @@ impl CanvasPanel {
                             return;
                         }
 
-                        // The id comes from a workspace file that may not be
-                        // the user's own. It only ever goes to the fixed
-                        // command list, which ignores an id it doesn't have.
+                        // The id may be a stranger's: it only ever indexes the fixed command list.
                         if let Hit::Command { id, action } = this.hit_at(local)
                             && pressed.as_deref() == Some(id.as_str())
                         {
                             cx.stop_propagation();
                             keymap::dispatch(&action, window, cx);
 
-                            // A setting's own repaint skips the window the
-                            // command came from, so a canvas showing that
-                            // state looks again once the flip has landed.
                             if states::follows(&this.config.canvas) {
                                 cx.defer_in(window, |this, window, cx| {
                                     this.recheck_states(window, cx)
@@ -3856,8 +3466,6 @@ impl CanvasPanel {
         hit(&self.shapes, &self.config.canvas, local)
     }
 
-    /// [`hit_at`](Self::hit_at), or nothing while the canvas isn't the
-    /// hovered thing.
     fn hit_over(&self, hovered: bool, local: [f32; 2]) -> Hit {
         if hovered {
             self.hit_at(local)
@@ -3866,8 +3474,6 @@ impl CanvasPanel {
         }
     }
 
-    /// Sends the target under the pointer its event, and a leave to the one
-    /// it just left. Nothing else of the pointer goes to a renderer.
     fn point_at(&mut self, hit: &Hit, pointer: impl FnOnce([f32; 2]) -> Pointer) {
         let over = match hit {
             Hit::Target { id, at } => Some((id.as_str(), *at)),
@@ -3886,9 +3492,6 @@ impl CanvasPanel {
         }
     }
 
-    /// Points the hover and pressed looks at the item `hit` would run, if it
-    /// wears one. True when a look moved, which is when the canvas needs a
-    /// render.
     fn look_at(&mut self, hit: &Hit) -> bool {
         let over = match hit {
             Hit::Command { id, .. } => Some(id.as_str()),
@@ -3900,7 +3503,6 @@ impl CanvasPanel {
             .point(over, self.pressed.as_deref(), Instant::now())
     }
 
-    /// Why a text item's pattern doesn't parse, if it doesn't.
     pub(crate) fn text_error(&self, id: &str) -> Option<String> {
         text::line_of(&self.config.canvas.items, &self.bodies, id)
             .and_then(text::Line::error)
@@ -3911,17 +3513,13 @@ impl CanvasPanel {
 enum Begin {
     Move,
     Resize(Edges),
-    /// The axis: 0 for x, 1 for y, 2 for z.
     Turn(usize),
 }
 
-/// Where the turn handles sit on a projected quad.
 struct TurnHandles {
     center: [f32; 2],
     ring: f32,
-    /// The grip on the right edge, which turns about y.
     right: [f32; 2],
-    /// The grip on the top edge, which turns about x.
     top: [f32; 2],
 }
 
@@ -3946,8 +3544,6 @@ impl TurnHandles {
     }
 }
 
-/// Whether `at` is in the band along the canvas's side where the edge tab
-/// shows: near the edge and around the middle.
 fn edge_band(bounds: Bounds<Pixels>, at: Point<Pixels>, left: bool) -> bool {
     let [x, y] = local_point(at, bounds.origin);
     let width = f32::from(bounds.size.width);
@@ -3961,13 +3557,6 @@ fn edge_band(bounds: Bounds<Pixels>, at: Point<Pixels>, left: bool) -> bool {
     near && (y - middle).abs() <= EDGE_BAND / 2.
 }
 
-/// Pins a layer that takes the pointer or reads the canvas's bounds to the
-/// corner the drawn layers measure from. A drawn layer is placed by its
-/// insets, which count from the padding box. Left at its static position a
-/// layer sits inside a framed panel's padding, and every hit, the parallax
-/// and the outlines land that far off what's drawn.
-/// Where the stage's box sits inside the view's own box: the offset of its
-/// origin, and the size the view's margins and borders take.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Inset {
     origin: Point<Pixels>,
@@ -3983,8 +3572,6 @@ impl Inset {
     }
 }
 
-/// The stage's box for this frame: the view's box less the inset the last
-/// paint measured, or the box that paint found when either is unknown.
 fn laid_out(
     painted: Bounds<Pixels>,
     view: Option<Bounds<Pixels>>,
@@ -4079,12 +3666,9 @@ fn paint_turn_handles(shape: &Shape, origin: Point<Pixels>, window: &mut Window)
     }
 }
 
-/// A new render target's resolution, and its size on the stage.
 const TARGET_PIXELS: [u32; 2] = [1280, 720];
 const TARGET_UNITS: [f32; 2] = [640., 360.];
 
-/// Each installed renderer's owner and label, for naming a new target. An
-/// empty list hides the Add Render Target row.
 pub(crate) fn target_choices(
     renderers: &[rox_services::renderers::Renderer],
 ) -> Vec<(String, String)> {
@@ -4099,11 +3683,8 @@ pub(crate) fn target_choices(
         .collect()
 }
 
-/// The Renderers settings page's nav key.
 pub(crate) const RENDERERS_PAGE: &str = "settings-page-renderers";
 
-/// Whether the renderer `owner` names suggests resting with the music: a new
-/// target's starting value, which the user's setting replaces.
 pub(crate) fn suggests_rest(owner: &str) -> bool {
     target::renderer_id(owner).is_some_and(|id| {
         rox_services::renderers::all()
@@ -4112,7 +3693,6 @@ pub(crate) fn suggests_rest(owner: &str) -> bool {
     })
 }
 
-/// The image assets in the store, id and file, for the Add Image list.
 pub(crate) fn image_assets() -> Vec<(String, String)> {
     assets::all()
         .into_iter()
@@ -4127,8 +3707,7 @@ fn is_object_file(path: &std::path::Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case(rox_core::settings::roxo::EXT))
 }
 
-/// Copies a picked file into the store's staging folder. Only images, so
-/// a font or a clip can't come in through here.
+/// Only images, so a font or a clip can't come in through here.
 async fn stage_image(path: PathBuf) -> Result<assets::Staged, String> {
     let file = path
         .file_name()
@@ -4141,8 +3720,6 @@ async fn stage_image(path: PathBuf) -> Result<assets::Staged, String> {
     assets::stage(&path, u64::MAX)
 }
 
-/// A new grid's dock: one empty tab group in a split root, the shape the
-/// grid's restore gates on.
 fn empty_dock() -> Value {
     let tabs = PanelState {
         panel_name: "TabPanel".to_string(),
@@ -4183,8 +3760,6 @@ impl PanelSettings for CanvasPanel {
     }
 }
 
-/// The value edit is the inspector's, so a route slider and a place slider
-/// never type at once.
 impl SignalHost for CanvasPanel {
     fn hub(&self) -> &Arc<SignalHub> {
         &self.state.signals
@@ -4266,13 +3841,10 @@ impl Panel for CanvasPanel {
         false
     }
 
-    // The grids' own tab groups serve their panels' right-click.
     fn content_context_menu(&self, _cx: &App) -> bool {
         true
     }
 
-    /// A drop over a grid is the grid's panel's to take, which the workspace
-    /// can't see past the canvas.
     fn accepts_drop(&self, cx: &App) -> bool {
         let Some(at) = self.pointer.get() else {
             return false;
@@ -4317,16 +3889,11 @@ impl Panel for CanvasPanel {
     fn on_removed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tab_panel = None;
 
-        // Pop Out and Dock Back run from this menu, and a new window draws
-        // the canvas before the click returns: a menu still held here would
-        // render mid update.
+        // A new window draws the canvas before the click returns, so no menu may be held here.
         self.menu = None;
 
         self.images.clear(window);
 
-        // A Pop Out takes the targets along: a session on shared memory
-        // carries on, and one lent a GPU texture starts again with one made
-        // over there, since its texture belongs to this window.
         match rox_dock::panel_moving() {
             true => self.targets.carry(window, cx),
             false => self.targets.clear(window, cx),
@@ -4354,9 +3921,6 @@ impl Panel for CanvasPanel {
     }
 }
 
-/// The canvas's panel menu, which its own right-click menus end with: the
-/// canvas owns its right-click, so this is the only way to Dock Back from a
-/// pop-out. It reads nothing of the canvas, so it builds mid update.
 fn panel_tail(
     menu: PopupMenu,
     panel: &Entity<CanvasPanel>,
@@ -4376,8 +3940,6 @@ impl Render for CanvasPanel {
         self.window = Some(window.window_handle());
         self.targets.arrive(window);
 
-        // Off design mode a canvas is plain content: no drag carries over and
-        // no menu stays open.
         let design = !self.config.chrome.controls_hidden();
         if design != self.design {
             self.design = design;
@@ -4420,24 +3982,19 @@ mod tests {
             },
         };
 
-        // Last paint: an 8 px margin and a 1 px border around the stage.
         let view = rect(100., 50., 800., 600.);
         let stage = rect(109., 59., 782., 582.);
         let inset = Inset::between(view, stage);
 
-        // The window grows by 120 by 40: the stage follows this frame.
         let grown = rect(100., 50., 920., 640.);
         assert_eq!(
             laid_out(stage, Some(grown), Some(inset)),
             rect(109., 59., 902., 622.)
         );
 
-        // A render made during layout, or before any paint, keeps the box
-        // the last paint found.
         assert_eq!(laid_out(stage, None, Some(inset)), stage);
         assert_eq!(laid_out(stage, Some(grown), None), stage);
 
-        // A view squeezed past its own margins lays out at no size.
         let squeezed = rect(100., 50., 10., 10.);
         assert_eq!(
             laid_out(stage, Some(squeezed), Some(inset)).size,
@@ -4464,8 +4021,6 @@ mod tests {
         })
     }
 
-    /// A framed panel pads the canvas's body, and the bounds every hit is
-    /// measured in have to start where the layers draw anyway.
     #[gpui::test]
     fn the_watched_bounds_start_where_the_layers_draw(cx: &mut gpui::TestAppContext) {
         let cx = cx.add_empty_window();
@@ -4544,7 +4099,6 @@ mod tests {
         assert_eq!(canvas.as_array().map(Vec::len), Some(1));
         assert_eq!(canvas[0]["panel_name"], PANEL_NAME);
 
-        // Read back the way the registry hands it to the panel.
         let info: PanelInfo =
             serde_json::from_value(canvas[0]["info"].clone()).expect("info parses");
         let config: CanvasConfig = panel::config_from_info(&info);
@@ -4553,7 +4107,7 @@ mod tests {
         let item = &config.canvas.items[0];
         assert_eq!(item.place.anchor, Anchor::Center);
         assert_eq!(item.place.size, [Length::Stage(1.), Length::Stage(1.)]);
-        // Everything but the lock.
+
         let mut unlocked = layout();
         unlocked["center"]["children"][0]["children"][0]["info"]["panel"]
             .as_object_mut()
@@ -4625,7 +4179,6 @@ mod tests {
         a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4)
     }
 
-    /// The items of a split layout, read back the way the canvas loads them.
     fn split_items(dump: Value, area: [f32; 2]) -> Vec<CanvasItem> {
         let state = split_layout(dump, area, 1);
         let info = state.center.children[0].children[0].info.clone();
@@ -4634,8 +4187,6 @@ mod tests {
         config.canvas.items
     }
 
-    /// Where an item lands in a viewport of `area`, as left, top, right,
-    /// bottom pixels, with the canvas's own projection.
     fn drawn(item: &CanvasItem, area: [f32; 2]) -> [f32; 4] {
         let viewport = Viewport {
             width: area[0],
@@ -4685,7 +4236,6 @@ mod tests {
 
     #[test]
     fn nested_splits_divide_their_parents_box() {
-        // A row of two over a full-width strip, the window's usual shape.
         let layout = dump(split(
             1,
             &[600., 200.],
@@ -4710,9 +4260,6 @@ mod tests {
             assert!(close(*got, want), "{got:?} against {want:?}");
         }
 
-        // Converted at 1000 by 800, each item draws where its group did, and
-        // placed by fraction it stays where the window would put it at
-        // another size.
         let area = [1000., 800.];
         let items = split_items(layout, area);
         assert_eq!(items.len(), 3);
@@ -4751,8 +4298,6 @@ mod tests {
         assert!(matches!(middle.place.size[0], Length::Stage(w) if (w - 0.3).abs() < 1e-6));
         assert!(matches!(middle.place.position.xy[0], Length::Stage(x) if (x - 0.2).abs() < 1e-6));
 
-        // Wider, narrower or taller, it stays where the window puts its group,
-        // with no gap or overlap against its neighbours.
         for size in [area, [1400., 600.], [640., 900.]] {
             let got: Vec<[f32; 4]> = items.iter().map(|item| drawn(item, size)).collect();
             assert!((got[1][0] - 0.2 * size[0]).abs() < 0.01, "{got:?}");
@@ -4800,12 +4345,10 @@ mod tests {
             .collect();
         assert_eq!(names, ["library", "queue", "lyrics"]);
 
-        // The settings come along and the locks come off.
         let config = &group["children"][1]["info"]["panel"];
         assert_eq!(config["from"], "a");
         assert!(config.get("locked").is_none());
 
-        // A split that never laid out shares its box equally.
         let unlaid = dump(split(
             1,
             &[],
@@ -4860,8 +4403,6 @@ mod tests {
 
     #[test]
     fn an_empty_grid_dump_still_builds_a_grid() {
-        // The dump of a grid whose last tab left, and a bare root with no
-        // group at all.
         let kept = json!({
             "version": 1,
             "center": {
@@ -5020,7 +4561,7 @@ mod tests {
             hit(&shapes, &canvas, [70., 10.]),
             command("group", "next_track")
         );
-        // Inside the group's box but on none of its children.
+
         assert_eq!(hit(&shapes, &canvas, [55., 80.]), Hit::Nothing);
     }
 
@@ -5062,13 +4603,11 @@ mod tests {
             shape("group", &[], square(0., 0., 100.), ShapeKind::Group),
         ];
 
-        // Shown, the group's child takes the click with its own command.
         assert_eq!(
             hit(&shapes, &canvas, [50., 50.]),
             command("child", "toggle_playback")
         );
 
-        // Hidden by the group's case, the ghosts pass the click through.
         for shape in &mut shapes[1..] {
             shape.hidden = true;
         }
@@ -5135,7 +4674,6 @@ mod tests {
             "a group's command covers the target inside it"
         );
 
-        // A tilted target's point comes back through its quad.
         let tilted = [[0., 0.], [100., 20.], [100., 80.], [0., 100.]];
         let shapes = [shape("plain", &[], tilted, ShapeKind::Perspective)];
         let Hit::Target { at, .. } = hit(&shapes, &canvas, [1., 50.]) else {
@@ -5187,7 +4725,6 @@ mod tests {
             "not_a_command"
         )]))));
 
-        // A command handled on a panel can't run from a click either.
         assert!(!has_commands(&canvas_of(json!([picture(
             "a",
             "canvas_undo"
@@ -5209,7 +4746,6 @@ mod tests {
         );
         assert_eq!(hit(&shapes, &canvas, [300., 300.]), Hit::Nothing);
 
-        // Hidden, the front item passes the pointer to the target behind.
         let mut shapes = shapes;
         shapes[1].hidden = true;
         assert_eq!(

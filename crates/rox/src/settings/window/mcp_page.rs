@@ -1,7 +1,3 @@
-//! The MCP settings page (ADR 22): the switch that lets rox-mcp serve requests,
-//! the one that lets its clients reach plugins, and the config snippet a client
-//! pastes, built for however this copy was installed.
-
 use super::*;
 
 impl SettingsWindow {
@@ -17,8 +13,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// Only in the sidebar while AI features are on, and off at its own toggle
-    /// even then: revealing the page isn't opening the door.
     pub(super) fn mcp_page(
         &self,
         q: &Query,
@@ -26,7 +20,7 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> PageBody {
         let snippet = mcp_config_snippet();
-        // A TextView so the snippet can be selected in place.
+
         let block =
             TextView::markdown("mcp-config", format!("```json\n{snippet}\n```"), window, cx)
                 .selectable(true)
@@ -37,7 +31,6 @@ impl SettingsWindow {
             q,
             icons::LINK,
             rox_i18n::t!("settings-page-mcp"),
-            // Copy only while the server is on.
             self.mcp_enabled.then(|| {
                 small_button(
                     rox_i18n::t!("settings-common-copy"),
@@ -81,13 +74,6 @@ impl SettingsWindow {
     }
 }
 
-/// The client config in the mcpServers shape.
-///
-/// Flatpak runs `flatpak run --command=rox-mcp`: /app/bin is out of the host's
-/// reach and the socket's runtime dir is only shared within the app id.
-/// AppImage runs the .AppImage with `--mcp`, since its mount path changes every
-/// launch. A portable run adds its data folder, which the socket is keyed to; a
-/// Flatpak never runs portable.
 fn mcp_config_snippet() -> String {
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("rox"));
     let portable = settings::portable().then(settings::data_dir);
@@ -99,7 +85,6 @@ fn mcp_config_snippet() -> String {
     )
 }
 
-/// Split out from the environment so the shapes can be tested.
 fn mcp_config_for(
     kind: rox_core::install::Kind,
     exe: &Path,
@@ -120,7 +105,6 @@ fn mcp_config_for(
             image.display().to_string()
         }
 
-        // Bare, or an AppImage that lost its own path.
         _ => {
             let binary = format!("rox-mcp{}", std::env::consts::EXE_SUFFIX);
             exe.parent()
@@ -129,7 +113,6 @@ fn mcp_config_for(
         }
     };
 
-    // The portable pair goes after whatever the command needs first.
     if kind != Kind::Flatpak
         && let Some(data) = portable_data
     {
@@ -184,7 +167,6 @@ mod mcp_config_tests {
         );
     }
 
-    /// A portable data dir can't happen in a Flatpak and is ignored.
     #[test]
     fn flatpak_runs_the_proxy_inside_the_sandbox() {
         let snippet = mcp_config_for(
@@ -219,7 +201,6 @@ mod mcp_config_tests {
         );
     }
 
-    /// AppRun eats `--mcp` first, so the portable pair follows it.
     #[test]
     fn appimage_portable_keeps_mcp_first() {
         let snippet = mcp_config_for(

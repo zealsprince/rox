@@ -1,22 +1,6 @@
 #!/usr/bin/env bash
-# Sets the workspace version for a release, in the one commit that makes it.
-# Three things move together: the version in Cargo.toml, the workspace
-# crates' entries in Cargo.lock, and, for a stable version, a <release> entry
-# at the top of the metainfo's release list dated today.
-#
-# The release list is committed rather than filled at build time because
-# Flathub builds from the tagged source and requires the metainfo it
-# installs to come from upstream, complete: a list filled from beside the
-# manifest doesn't count, and a list that's only a placeholder fails the
-# linter. So the tag has to hold the finished file, and the bump is the last
-# commit before the tag. .github/workflows/release.yml refuses a stable
-# release whose version isn't the newest entry.
-#
-# A candidate (a version with a hyphen, 1.28.0-rc.1) gets no entry: Flathub
-# tracks stable and rejects a metainfo whose latest release is a prerelease.
-#
-# Usage: scripts/bump-version.sh <version>
-# Run it from the dev shell: it needs cargo to refresh the lock.
+# Usage: scripts/bump-version.sh <version>, from the dev shell: it needs cargo for the lock.
+# Flathub builds from the tag and wants the metainfo finished, so this is the last commit before it.
 set -euo pipefail
 
 version=${1:?usage: $0 <version>}
@@ -33,7 +17,8 @@ if ! command -v cargo >/dev/null 2>&1; then
     exit 1
 fi
 
-# The release entry first, so a refusal leaves Cargo.toml alone.
+# The release entry first, so a refusal leaves Cargo.toml alone. A candidate gets none:
+# Flathub rejects a metainfo whose latest release is a prerelease.
 case "$version" in
     *-*)
         echo "candidate $version: no release entry"
@@ -44,8 +29,7 @@ case "$version" in
             exit 1
         fi
 
-        # Newer than every entry already there, or Flathub's order check
-        # fails at the next submission rather than here.
+        # Newer than every entry, or Flathub's order check fails at the next submission.
         newest=$(grep -m1 -o '<release version="[^"]*"' "$metainfo" | cut -d '"' -f2 || true)
         if [ -n "$newest" ] &&
             [ "$(printf '%s\n%s\n' "$newest" "$version" | sort -V | tail -n1)" != "$version" ]; then
@@ -53,7 +37,6 @@ case "$version" in
             exit 1
         fi
 
-        # One entry under <releases>, indented to match the entries below it.
         awk -v version="$version" -v date="$(date -u +%F)" '
             /<releases>/ && !done {
                 print

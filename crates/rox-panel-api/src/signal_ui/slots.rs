@@ -1,12 +1,3 @@
-//! The shader slot list, shared by every surface that fills slots.
-//!
-//! The companion to [`routes`](super::routes), split the same way: hosts
-//! differ by a borrowed slice and one write-back closure, not a trait.
-//!
-//! Every slot gets a row whether anything drives it or not. A routed slot
-//! shows its live value; an unrouted one is a hand-set knob, which is how a
-//! shader's named parameters get exposed without a signal.
-
 use std::sync::Arc;
 
 use gpui::{Context, Div, div, prelude::*, px, svg};
@@ -20,15 +11,8 @@ use crate::panel::{self, ScrubState, ValueEdit};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 
-/// How a host takes one hand-set slot edit. The list never touches the
-/// config it renders. The host is expected to notify.
 pub type SlotSet<P> = Arc<dyn Fn(&mut P, usize, f32, &mut Context<P>)>;
 
-/// One host's slots as the shader sees them.
-///
-/// `labels` are the shader's `// @slot 0: bass` names; empty reads by
-/// number. `scrubs` should be sized [`SLOTS`]; a slot without one falls
-/// back to a readout rather than panicking.
 pub struct SlotList<'a, P: 'static> {
     pub hub: &'a Arc<SignalHub>,
     pub routes: &'a [Route],
@@ -40,8 +24,6 @@ pub struct SlotList<'a, P: 'static> {
 }
 
 impl<P: 'static> SlotList<'_, P> {
-    /// Values resolve here rather than being passed in, so every surface
-    /// shows what the shader gets this frame, not what was set.
     pub fn render(self, cx: &mut Context<P>) -> Div {
         let mut resolved = SlotTargets::default();
         seed_manual(&mut resolved, self.manual);
@@ -80,7 +62,6 @@ impl<P: 'static> SlotList<'_, P> {
     }
 }
 
-/// A routed slot's live value: a readout, since the route is the whole value.
 fn readout(value: f32) -> Div {
     const BAR: f32 = 64.0;
     div()

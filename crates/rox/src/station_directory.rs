@@ -1,14 +1,3 @@
-//! The station directory: radio-browser.info in a window of its own. The
-//! stations panel holds the list you keep; this is where it grows from.
-//!
-//! A hit lands through [`rox_library::stations::put`], the same write a typed
-//! URL takes. The one extra is the hit's favicon, fetched best effort into
-//! the thumbs database under the station's URL, silently, since a dead logo
-//! link isn't a failed add.
-//!
-//! Nothing here removes or edits: the directory is read-only, and a kept
-//! station is the panel's business.
-
 use std::collections::HashSet;
 
 use gpui::{
@@ -28,7 +17,6 @@ use rox_panel_api::panel::{self, AppState};
 use rox_panel_kit::PlaceholderKey as _;
 use rox_services::catalog::LibraryEvent;
 
-/// The directory ranks by votes, so past the head of the list is noise.
 const RESULT_LIMIT: usize = 50;
 
 const DEFAULT_SIZE: (f32, f32) = (560., 680.);
@@ -69,10 +57,8 @@ struct StationDirectory {
     state: AppState,
     find: Entity<InputState>,
     found: Vec<Found>,
-    /// None until a search has come back.
     found_for: Option<String>,
     searching: bool,
-    /// Bumped per search, so a slow earlier reply can't land over a newer one.
     search_generation: u64,
     failed: Option<SharedString>,
     held: HashSet<String>,
@@ -136,7 +122,6 @@ impl StationDirectory {
         cx.notify();
     }
 
-    /// Opened per call rather than held, so it doesn't sit through every scan.
     fn open_db(&self, cx: &App) -> Option<rox_library::rusqlite::Connection> {
         let path = self.state.library.read(cx).db_path();
 
@@ -206,7 +191,6 @@ impl StationDirectory {
         }
     }
 
-    /// Rebuild the projection so the row shows up everywhere, not just the panel.
     fn write(&mut self, station: &Station, cx: &mut Context<Self>) -> bool {
         let Some(mut conn) = self.open_db(cx) else {
             return false;
@@ -235,8 +219,6 @@ impl StationDirectory {
         let key = hit.url.clone();
         let thumbs = self.state.thumbs.clone();
 
-        // The row may already have painted and cached "no art" as definitive, so
-        // forget that answer once the logo is filed.
         cx.spawn(async move |_, cx| {
             let stored = cx
                 .background_executor()
@@ -412,7 +394,6 @@ impl Render for StationDirectory {
                 .text_color(palette::text_bright())
                 .text_sm()
                 .track_focus(&self.focus)
-                // The box passes an idle escape through, so this catches it anywhere.
                 .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, _| {
                     if event.keystroke.key == "escape" {
                         window.remove_window();
@@ -425,7 +406,6 @@ impl Render for StationDirectory {
     }
 }
 
-/// The first tag becomes the genre, the only one a row has a column for.
 fn station_from(hit: &Found) -> Station {
     Station {
         url: hit.url.clone(),
@@ -456,8 +436,6 @@ fn meta_line(hit: &Found) -> String {
     parts.join(", ")
 }
 
-/// The same shape [`rox_library::stations`] writes its rows with, which is
-/// what makes the resolve find them.
 fn key_for(url: &str) -> TrackKey {
     TrackKey {
         source: source_id(stations::SOURCE),

@@ -1,11 +1,3 @@
-//! Three bars over the playing row's cover, moving with the low, mid and high
-//! bands of what's audible. A list marks its playing row with them; they
-//! aren't a visualizer and have no settings.
-//!
-//! The bars step in their canvas's paint and ask for the next frame only
-//! while audio flows or they're still falling, so a paused list parks. A
-//! paused track keeps short stubs, so the row still reads as the playing one.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -16,14 +8,10 @@ use rox_viz::AudioFeed;
 
 use crate::design::{palette, tokens};
 
-/// Low, mid and high, in Hz. Their edges only have to look right.
 const BANDS: [(f32, f32); 3] = [(40., 250.), (250., 2_000.), (2_000., 8_000.)];
 
-/// Enough resolution to split 250 Hz from 40 at 48 kHz, and a size the
-/// spectrum panel asks for too, so the feed often has it already.
 const FFT: usize = 1024;
 
-/// The spectrum panel's range and speeds, so the two agree on a track.
 const FLOOR_DB: f32 = -66.0;
 const MAX_DB: f32 = -12.0;
 const ATTACK: f32 = 40.0;
@@ -31,11 +19,8 @@ const RELEASE: f32 = 10.0;
 const EPSILON: f32 = 0.002;
 const SILENT_AFTER: f32 = 0.15;
 
-/// A bar at rest, as a share of the height.
 const STUB: f32 = 0.18;
 
-/// Paints closer together than this are one frame: a list can draw the
-/// playing track twice.
 const STEP_MIN: f32 = 0.004;
 
 #[derive(Default)]
@@ -45,7 +30,6 @@ pub(crate) struct PlayingBars {
     last_tick: Option<Instant>,
     last_written: u64,
     last_fresh: Option<Instant>,
-    /// Audio still flowing, or a bar still falling.
     moving: bool,
 }
 
@@ -126,7 +110,6 @@ impl PlayingBars {
     }
 }
 
-/// The bars over a cover of `side`, on a scrim that dims the art under them.
 pub(crate) fn overlay(
     bars: Rc<RefCell<PlayingBars>>,
     feed: Arc<AudioFeed>,
@@ -147,8 +130,6 @@ pub(crate) fn overlay(
                     bars.step(&feed);
                     bars.paint(bounds, window);
 
-                    // Every frame re-renders the whole list, so a pause parks
-                    // it once the bars are down.
                     if bars.moving {
                         window.request_animation_frame();
                     }

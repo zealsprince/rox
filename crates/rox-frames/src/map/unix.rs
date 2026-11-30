@@ -1,8 +1,4 @@
-//! The mapping on Linux and macOS: a memfd sealed against resizing on
-//! Linux, an unlinked POSIX shm object on macOS. Either is an fd, mapped
-//! `MAP_SHARED` and never `PROT_EXEC`.
-//!
-//! The macOS half has never been compiled or run.
+//! An fd mapped `MAP_SHARED` and never `PROT_EXEC`: a sealed memfd on Linux, an unlinked POSIX shm object on macOS.
 
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::ptr::NonNull;
@@ -10,7 +6,6 @@ use std::ptr::NonNull;
 use crate::layout::{self, HEADER_BYTES};
 use crate::{Error, Spec};
 
-/// The file behind the mapping.
 pub(crate) struct Section(OwnedFd);
 
 impl Section {
@@ -19,7 +14,6 @@ impl Section {
     }
 }
 
-/// One `mmap` of the file, unmapped on drop.
 pub(crate) struct View {
     base: NonNull<u8>,
     len: usize,
@@ -76,8 +70,7 @@ pub(crate) fn create(spec: &Spec) -> Result<(Section, View), Error> {
         return Err(Error::os("ftruncate"));
     }
 
-    // The writable view unmaps at the end of this block, before the seals
-    // and before the fd can reach anyone.
+    // The writable view unmaps at the end of this block, before the seals and before the fd can reach anyone.
     {
         let header = map(fd.as_fd(), HEADER_BYTES, libc::PROT_READ | libc::PROT_WRITE)?;
         // SAFETY: the view is HEADER_BYTES long, page-aligned by mmap and
@@ -91,8 +84,7 @@ pub(crate) fn create(spec: &Spec) -> Result<(Section, View), Error> {
     Ok((Section(fd), view))
 }
 
-/// The cover's view, the one writable view rox ever keeps. Only
-/// [`create_cover`] makes one.
+/// The one writable view rox ever keeps. Only [`create_cover`] makes one.
 pub(crate) struct WritableView(View);
 
 impl WritableView {
@@ -101,14 +93,10 @@ impl WritableView {
     }
 }
 
-/// The cover mapping: rox's writable view, then the handle a renderer gets
-/// and whether that handle can only read.
 pub(crate) fn create_cover(len: usize) -> Result<(Section, WritableView, bool), Error> {
     create_readable(len, "rox-cover")
 }
 
-/// A mapping rox writes and a renderer only reads, as the cover is, under
-/// its own name: the memfd's on Linux, the shm object's prefix on macOS.
 pub(crate) fn create_readable(
     len: usize,
     name: &str,
@@ -121,27 +109,22 @@ pub(crate) fn create_readable(
         return Err(Error::os("ftruncate"));
     }
 
-    // Mapped before the seal: the future-write seal refuses every writable
-    // mapping made after it, and leaves this one be.
+    // Mapped before the seal: the future-write seal refuses every writable mapping made after it, and leaves this one be.
     let view = map(rw.as_fd(), len, libc::PROT_READ | libc::PROT_WRITE)?;
     let read_only = seal_cover(child.as_ref().unwrap_or(&rw).as_fd())?;
 
     Ok((Section(child.unwrap_or(rw)), WritableView(view), read_only))
 }
 
-/// One memfd: the renderer's fd is rox's own, and the seal is what keeps
-/// it from writing.
+/// The renderer's fd is rox's own, and the seal is what keeps it from writing.
 #[cfg(target_os = "linux")]
 fn open_cover(name: &str) -> Result<(OwnedFd, Option<OwnedFd>), Error> {
     let name = std::ffi::CString::new(name).map_err(|_| Error::Mismatch)?;
     Ok((memfd(&name)?, None))
 }
 
-/// The future-write seal (Linux 5.1) refuses a write and a writable shared
-/// mapping through any fd, a reopen of `/proc/<pid>/fd` included, so the
-/// renderer can only read. A kernel without it gets the other three seals,
-/// which keep the size, and a renderer that could write the pixels rox
-/// sends it. rox never reads them back, so that costs rox nothing.
+/// The future-write seal (Linux 5.1) refuses writes and writable mappings through any fd, `/proc/<pid>/fd`
+/// reopens included. Without it a renderer could write the pixels rox sends, which rox never reads back.
 #[cfg(target_os = "linux")]
 fn seal_cover(fd: BorrowedFd<'_>) -> Result<bool, Error> {
     let seals = libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_SEAL;
@@ -166,7 +149,6 @@ fn seal_cover(fd: BorrowedFd<'_>) -> Result<bool, Error> {
     Ok(false)
 }
 
-/// Maps a cover handle read-only, after checking the file is exactly `len`.
 #[cfg(any(test, feature = "cover-reader"))]
 pub(crate) fn map_readable(fd: BorrowedFd<'_>, len: usize) -> Result<View, Error> {
     // SAFETY: an all-zero stat is a valid value, and fstat fills the one we
@@ -186,8 +168,6 @@ pub(crate) fn map_readable(fd: BorrowedFd<'_>, len: usize) -> Result<View, Error
     map(fd, len, libc::PROT_READ)
 }
 
-/// Maps the first `len` bytes of a handle read-only, after checking the
-/// file holds at least that many: a later layout can grow past them.
 #[cfg(any(test, feature = "cover-reader"))]
 pub(crate) fn map_readable_prefix(fd: BorrowedFd<'_>, len: usize) -> Result<View, Error> {
     // SAFETY: as in `map_readable`.
@@ -211,8 +191,6 @@ fn open() -> Result<OwnedFd, Error> {
     memfd(c"rox-frames")
 }
 
-/// A fresh anonymous memfd, close-on-exec and open to sealing. The name
-/// is what `/proc/<pid>/fd` shows, so each mapping has its own.
 #[cfg(target_os = "linux")]
 fn memfd(name: &std::ffi::CStr) -> Result<OwnedFd, Error> {
     // SAFETY: memfd_create with a NUL-terminated name; the fd is checked
@@ -227,10 +205,8 @@ fn memfd(name: &std::ffi::CStr) -> Result<OwnedFd, Error> {
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
-/// Without the shrink seal a renderer could truncate the file and turn
-/// rox's next read into a SIGBUS. Grow and seal keep the size and the
-/// seals where rox put them. The write seal can't go on: the renderer
-/// writes.
+/// Without the shrink seal a renderer could truncate the file and turn rox's next read into a SIGBUS.
+/// The write seal can't go on: the renderer writes.
 #[cfg(target_os = "linux")]
 fn seal(fd: BorrowedFd<'_>) -> Result<(), Error> {
     let seals = libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_SEAL;
@@ -243,8 +219,7 @@ fn seal(fd: BorrowedFd<'_>) -> Result<(), Error> {
     Ok(())
 }
 
-/// A POSIX shm object under a random name, unlinked as soon as it's open,
-/// so nothing else can open it by name.
+/// Unlinked as soon as it's open, so nothing else can open it by name.
 #[cfg(target_os = "macos")]
 fn open() -> Result<OwnedFd, Error> {
     for _ in 0..8 {
@@ -272,9 +247,8 @@ fn open() -> Result<OwnedFd, Error> {
             return Err(Error::os("shm_open"));
         }
 
-        // SAFETY: a valid fd nothing else owns, unlinked by the name we
-        // just made. POSIX says shm_open sets FD_CLOEXEC; it's set again
-        // here rather than trusted, since a leaked fd is a renderer's.
+        // SAFETY: a valid fd nothing else owns, unlinked by the name just made. FD_CLOEXEC is set again
+        // rather than trusted, since a leaked fd is a renderer's.
         let (fd, cloexec) = unsafe {
             let fd = OwnedFd::from_raw_fd(fd);
             libc::shm_unlink(name.as_ptr());
@@ -291,9 +265,7 @@ fn open() -> Result<OwnedFd, Error> {
     Err(Error::os("shm_open"))
 }
 
-/// Two fds on one shm object, opened by its name before it's unlinked:
-/// rox's read-write one and the renderer's read-only one, which can't map
-/// it writable. Never compiled or run.
+/// Both fds are opened by name before the unlink; the renderer's is read-only and can't map it writable.
 #[cfg(target_os = "macos")]
 fn open_cover(prefix: &str) -> Result<(OwnedFd, Option<OwnedFd>), Error> {
     for _ in 0..8 {
@@ -347,24 +319,17 @@ fn open_cover(prefix: &str) -> Result<(OwnedFd, Option<OwnedFd>), Error> {
     Err(Error::os("shm_open"))
 }
 
-/// The renderer's fd was opened read-only. See [`seal`] for the size.
 #[cfg(target_os = "macos")]
 fn seal_cover(_fd: BorrowedFd<'_>) -> Result<bool, Error> {
     Ok(true)
 }
 
-/// macOS has no seals. As far as Apple's documentation goes, a POSIX shm
-/// object takes one `ftruncate` and refuses the rest, which would close
-/// the SIGBUS a shrink causes on Linux. That's untested: owed a check on a
-/// Mac that a second `ftruncate` on the renderer's fd fails.
+/// macOS has no seals. Per Apple's documentation a POSIX shm object takes one `ftruncate` and refuses the rest.
 #[cfg(target_os = "macos")]
 fn seal(_fd: BorrowedFd<'_>) -> Result<(), Error> {
     Ok(())
 }
 
-/// Maps a renderer's handle read-write, after checking the file is exactly
-/// the size the spec says.
-///
 /// # Safety
 ///
 /// No other writer maps this file for the view's life.
@@ -387,7 +352,6 @@ pub(crate) unsafe fn map_writable(fd: BorrowedFd<'_>, spec: &Spec) -> Result<Vie
     map(fd, spec.bytes(), libc::PROT_READ | libc::PROT_WRITE)
 }
 
-/// How many writable mappings of this fd's file `/proc/self/maps` lists.
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) fn writable_views(fd: BorrowedFd<'_>) -> usize {
     use std::os::unix::fs::MetadataExt;
@@ -404,8 +368,6 @@ pub(crate) fn writable_views(fd: BorrowedFd<'_>) -> usize {
         .count()
 }
 
-/// Whether `/proc/self/maps` lists `[base, base + len)` as one shared,
-/// read-only, non-executable mapping.
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) fn read_only(base: *const u8, len: usize) -> bool {
     let maps = std::fs::read_to_string("/proc/self/maps").unwrap();

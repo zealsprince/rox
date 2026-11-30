@@ -1,28 +1,13 @@
-//! The artist metadata table: sort names the library knows and the files
-//! don't, laid over the tags without rewriting a file (ADR 14). Almost
-//! nothing tags `ARTISTSORT`: 24 files of 53,343 in Andrew's library,
-//! against 5,999 artists.
-//!
-//! `source` ranks the rows: `user` beats `musicbrainz` beats `romanized`.
-//! The rank lives in the `ON CONFLICT` guard every meta table shares, so
-//! there's one place it can be got wrong.
-
 use std::collections::{HashMap, HashSet};
 
 use rusqlite::Connection;
 
-/// A fetched row. The next fetch may replace it.
 pub const MUSICBRAINZ: &str = "musicbrainz";
 
-/// A typed row. Nothing else overwrites it.
 pub const USER: &str = "user";
 
-/// Written by the romanization pass (`rox/src/romanize_job.rs`). The
-/// weakest: it fills gaps and never replaces a person or a service.
 pub const ROMANIZED: &str = "romanized";
 
-/// The pass's versioned marker, `romanized:<n>`, so a later spelling can
-/// find and redo exactly its own old answers. Bare `romanized` is version 0.
 pub fn romanized_marker(version: u32) -> String {
     format!("{ROMANIZED}:{version}")
 }
@@ -35,7 +20,6 @@ fn romanized_sql(side: &str) -> String {
     format!("({side}.source = '{ROMANIZED}' OR {side}.source LIKE '{ROMANIZED}:%')")
 }
 
-/// Rows the pass wrote under a marker other than `current`.
 pub fn stale_romanized(conn: &Connection, current: &str) -> rusqlite::Result<HashSet<String>> {
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT name FROM artist_meta WHERE {} AND source <> ?1",
@@ -45,8 +29,6 @@ pub fn stale_romanized(conn: &Connection, current: &str) -> rusqlite::Result<Has
     rows.collect()
 }
 
-/// The source rank as SQL for one side of an upsert. An unknown source ranks
-/// zero, the safe way for a newer build's row to be wrong.
 fn rank(side: &str) -> String {
     format!(
         "CASE WHEN {side}.source = '{USER}' THEN 3 WHEN {side}.source = '{MUSICBRAINZ}' THEN 2 \
@@ -55,12 +37,10 @@ fn rank(side: &str) -> String {
     )
 }
 
-/// The `ON CONFLICT` guard every meta table shares.
 pub(crate) fn guard(table: &str) -> String {
     format!("WHERE ({}) >= ({})", rank("excluded"), rank(table))
 }
 
-/// Keyed by the artist name exactly as the tags spell it.
 pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS artist_meta (
@@ -72,8 +52,6 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-/// Record an artist's sort name, landing only over a source that ranks no
-/// higher. An empty name or sort name writes nothing.
 pub fn set(conn: &Connection, name: &str, sort_name: &str, source: &str) -> rusqlite::Result<()> {
     let name = name.trim();
     let sort_name = sort_name.trim();

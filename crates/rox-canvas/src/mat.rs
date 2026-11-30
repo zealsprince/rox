@@ -1,9 +1,7 @@
-//! A 4x4 affine transform, row-major, acting on column vectors: `a * b`
-//! applies `b` first. Small enough that it isn't worth a math dependency.
+//! Row-major, acting on column vectors: `a * b` applies `b` first.
 
 use std::ops::Mul;
 
-/// Row-major. The crate's own, so it takes no math dependency.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mat4(pub [[f32; 4]; 4]);
 
@@ -67,7 +65,6 @@ impl Mat4 {
         [row(0), row(1), row(2)]
     }
 
-    /// A direction: the linear part only, translation left out.
     pub fn vector(&self, v: [f32; 3]) -> [f32; 3] {
         let m = &self.0;
         let row = |r: usize| m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2];

@@ -1,11 +1,3 @@
-//! MusicBrainz (musicbrainz.org): keyless recording search for tag
-//! candidates, by-id lookups for the fingerprint identify, and the artist
-//! search behind the sort-name pass. Both credits carry a Latin sort name,
-//! which is where a Japanese-tagged track gets its `ARTISTSORT`.
-//!
-//! The service allows one request a second and needs a contactable
-//! User-Agent (ADR 14); the throttle here is process-wide.
-
 use std::borrow::Cow;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -18,36 +10,24 @@ const API: &str = "https://musicbrainz.org/ws/2/recording";
 
 const ARTIST_API: &str = "https://musicbrainz.org/ws/2/artist";
 
-/// For the label and ISRCs a recording search leaves out.
 const RELEASE_API: &str = "https://musicbrainz.org/ws/2/release";
 
-/// One request a second, sustained, with some room.
 const MIN_INTERVAL: Duration = Duration::from_millis(1100);
 
-/// A 503 is MusicBrainz shedding load with the client's quota untouched,
-/// and it clears within seconds.
 const BUSY_RETRIES: u32 = 3;
 
-/// Used when Retry-After is 0, which it is while shedding.
 const BUSY_BACKOFF: Duration = Duration::from_secs(2);
 
-/// MusicBrainz has been seen naming minutes while it sheds; a bulk pass
-/// parked that long looks hung, so give up on the name instead.
 const BUSY_CEILING: Duration = Duration::from_secs(30);
 
 const CANCEL_SLICE: Duration = Duration::from_millis(100);
 
-/// The bulk pass's stop button. None for a single interactive lookup.
 pub type Cancel<'a> = Option<&'a dyn Fn() -> bool>;
 
-/// Told apart because the sort-name pass stops on repeated wire failures
-/// but not on a busy server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LookupError {
     Busy,
-    /// Cancelled while waiting out a Retry-After; the name goes back in the pile.
     Cancelled,
-    /// Only by-id lookups see this; a search answers 200 with an empty list.
     NotFound,
     Other(String),
 }
@@ -77,7 +57,6 @@ impl MetadataProvider for MusicBrainz {
     }
 
     fn search(&self, query: &TrackQuery) -> Result<Vec<MetadataCandidate>, String> {
-        // Quoted phrases, so punctuation in a title doesn't read as query syntax.
         let mut parts = Vec::new();
         if !query.title.is_empty() {
             parts.push(format!("recording:\"{}\"", escape(&query.title)));
@@ -109,9 +88,6 @@ impl MetadataProvider for MusicBrainz {
     }
 }
 
-/// One recording by MBID, scored against `query` like a searched candidate.
-/// Ok(None) is what an AcoustID hit on a merged or deleted recording looks
-/// like.
 pub fn recording_by_id(
     mbid: &str,
     query: &TrackQuery,
@@ -125,7 +101,6 @@ pub fn recording_by_id(
     let text = match fetch(
         agent()
             .get(&format!("{API}/{mbid}"))
-            // The same fields `candidate` reads from a search result.
             .query("inc", "artist-credits+releases+media")
             .query("fmt", "json"),
         None,
@@ -138,7 +113,6 @@ pub fn recording_by_id(
     Ok(recording_candidate(query, &recording))
 }
 
-/// A body with no title isn't a recording: None, same as an unknown id.
 fn recording_candidate(
     query: &TrackQuery,
     recording: &serde_json::Value,
@@ -157,8 +131,6 @@ fn recording_candidate(
     Some(candidate)
 }
 
-/// The recording plus its release best matching the query album, so a track
-/// gets that release's numbers rather than a compilation's.
 fn candidate(
     provider: Cow<'static, str>,
     query: &TrackQuery,
@@ -197,8 +169,8 @@ fn candidate(
                 .filter(|&n| n > 0)
                 .map(|n| n.to_string())
                 .unwrap_or_default();
-            // The search endpoint names this array "track" and the by-id
-            // lookup "tracks" (verified against both).
+            // The search endpoint names this array "track" and the by-id lookup
+            // "tracks".
             let track_no = medium
                 .and_then(|m| m.get("tracks").or_else(|| m.get("track")))
                 .and_then(|v| v.as_array())
@@ -241,19 +213,14 @@ fn candidate(
     }
 }
 
-/// The metadata panel's release rows, serialized as the release facts
-/// store's cache; missing fields default so old entries still load.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct ReleaseFacts {
     pub recording_mbid: String,
     pub release_mbid: String,
-    /// May differ from the tag's album.
     pub release_title: String,
-    /// The recording's earliest release date, "YYYY", "YYYY-MM", or full.
     pub first_release_date: String,
     pub release_date: String,
-    /// ISO 3166, "XW" for worldwide.
     pub country: String,
     pub label: String,
     pub catalog_number: String,
@@ -261,14 +228,10 @@ pub struct ReleaseFacts {
     pub isrc: String,
 }
 
-/// Enough to catch a cover version outscoring the original on a partial title.
 const FACTS_CANDIDATES: usize = 5;
 
-/// Below this the search matched a different song; a wrong label is worse than none.
 const FACTS_MIN_CONFIDENCE: f32 = 0.6;
 
-/// Two throttled calls: the recording search, then the release lookup for
-/// label and ISRC.
 pub fn release_facts(query: &TrackQuery) -> Result<Option<ReleaseFacts>, String> {
     let mut parts = Vec::new();
     if !query.title.is_empty() {
@@ -330,7 +293,7 @@ pub fn release_facts(query: &TrackQuery) -> Result<Option<ReleaseFacts>, String>
     if facts.release_mbid.is_empty() {
         return Ok(Some(facts));
     }
-    // A failed release lookup keeps what the search gave.
+
     let text = match fetch(
         agent()
             .get(&format!("{RELEASE_API}/{}", facts.release_mbid))
@@ -348,8 +311,6 @@ pub fn release_facts(query: &TrackQuery) -> Result<Option<ReleaseFacts>, String>
     Ok(Some(facts))
 }
 
-/// The first label with a real catalog number (MusicBrainz writes "[none]"
-/// for a known absence), the barcode, and this recording's ISRC.
 fn read_release(facts: &mut ReleaseFacts, release: &serde_json::Value) {
     let labels = release
         .get("label-info")
@@ -408,8 +369,6 @@ fn read_release(facts: &mut ReleaseFacts, release: &serde_json::Value) {
     }
 }
 
-/// Official over bootleg or promo, then titled like the tag's album, then
-/// earliest: a classic album's label, not a later compilation's.
 fn facts_release<'a>(
     query: &TrackQuery,
     releases: &'a [serde_json::Value],
@@ -458,8 +417,6 @@ fn best_release<'a>(
     })
 }
 
-/// Names joined by their join phrases ("Artist feat. Guest"). AcoustID serves
-/// the same credit shape, so both providers share this.
 pub(super) fn artist_credit(credit: Option<&serde_json::Value>) -> String {
     let Some(array) = credit.and_then(|v| v.as_array()) else {
         return String::new();
@@ -476,8 +433,6 @@ pub(super) fn artist_credit(credit: Option<&serde_json::Value>) -> String {
     out.trim().to_string()
 }
 
-/// The first credited artist's sort name ("Yonezu, Kenshi"): the sort tag
-/// names the artist a row files under, not the whole "feat." chain.
 fn credit_sort_name(credit: Option<&serde_json::Value>) -> String {
     credit
         .and_then(|v| v.as_array())
@@ -487,10 +442,6 @@ fn credit_sort_name(credit: Option<&serde_json::Value>) -> String {
         .unwrap_or_default()
 }
 
-/// The Latin sort name MusicBrainz files an artist under, or None when
-/// nothing is confidently the same artist. The bulk sort-name pass's whole
-/// wire surface: it writes rox's own table, never a file, which is what makes
-/// a bulk run legitimate under ADR 14.
 pub fn artist_sort_name(name: &str, cancel: Cancel<'_>) -> Result<Option<String>, LookupError> {
     let name = name.trim();
     if name.is_empty() {
@@ -501,7 +452,6 @@ pub fn artist_sort_name(name: &str, cancel: Cancel<'_>) -> Result<Option<String>
             .get(ARTIST_API)
             .query("query", &format!("artist:\"{}\"", escape(name)))
             .query("fmt", "json")
-            // Three: the top hit for a common name is often a different act.
             .query("limit", "3"),
         cancel,
     )?;
@@ -510,8 +460,6 @@ pub fn artist_sort_name(name: &str, cancel: Cancel<'_>) -> Result<Option<String>
     Ok(pick_sort_name(name, &body))
 }
 
-/// One throttled request, retried on a 503 (load shedding that usually
-/// clears in seconds). Anything else fails on the first try.
 fn fetch(request: ureq::Request, cancel: Cancel<'_>) -> Result<String, LookupError> {
     let mut attempt = 0;
     loop {
@@ -530,8 +478,7 @@ fn fetch(request: ureq::Request, cancel: Cancel<'_>) -> Result<String, LookupErr
                     return Err(LookupError::Busy);
                 }
                 attempt += 1;
-                // Clamped both ways: a long hint would park a bulk pass, and
-                // a short one lands back inside the burst that shed us.
+
                 let wait = response
                     .header("retry-after")
                     .and_then(|v| v.trim().parse::<u64>().ok())
@@ -565,13 +512,8 @@ fn wait_out(total: Duration, cancel: Cancel<'_>) -> Result<(), LookupError> {
     }
 }
 
-/// The artist whose name, or an alias, matches once folded. Aliases count
-/// because MusicBrainz files many Japanese acts under a Latin name with the
-/// native spelling as an alias.
-///
-/// Never fall back to the search score: it's relevance, not identity, and
-/// Various Artists scores 100 at the top of a real artist's results. Filing
-/// their rows under it can't be undone.
+/// Never fall back to the search score: Various Artists scores 100 at the top
+/// of a real artist's results.
 fn pick_sort_name(name: &str, body: &serde_json::Value) -> Option<String> {
     let artists = body.get("artists")?.as_array()?;
     let wanted = normalize_folded(name);
@@ -597,8 +539,6 @@ fn escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-/// Blocks until [`MIN_INTERVAL`] has passed: background executor only, never
-/// the audio path.
 fn throttle() {
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
@@ -661,7 +601,6 @@ mod tests {
         assert_eq!(facts.country, "GB");
     }
 
-    /// A trimmed live capture, cut to the keys `candidate` reads.
     const RECORDING: &str = r#"{
         "title": "Lemon",
         "length": 255000,
@@ -721,7 +660,6 @@ mod tests {
         assert!(candidate.album_artist_sort.is_empty());
     }
 
-    /// A trimmed live capture; the second entry scores high but isn't the artist.
     const ARTIST_SEARCH: &str = r#"{
         "artists": [
             { "score": 100, "name": "米津玄師", "sort-name": "Yonezu, Kenshi" },
@@ -742,7 +680,6 @@ mod tests {
         ]
     }"#;
 
-    /// A perfect score on a name nobody asked for.
     const ARTIST_SCORED_STRANGER: &str = r#"{
         "artists": [
             { "score": 100, "name": "Various Artists", "sort-name": "Various Artists" },
@@ -829,8 +766,6 @@ mod tests {
         assert_eq!(wait_out(Duration::from_millis(0), None), Ok(()));
     }
 
-    /// A trimmed live capture of aed95205-f79f-4181-b2f7-2c2cb226f5bc with
-    /// `inc=artist-credits+releases+media`.
     const BY_ID: &str = r#"{
         "id": "aed95205-f79f-4181-b2f7-2c2cb226f5bc",
         "title": "One More Time",

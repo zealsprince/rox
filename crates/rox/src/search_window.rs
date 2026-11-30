@@ -1,14 +1,3 @@
-//! The power search window: the quick-play view in a window of its own. From
-//! the Library menu it opens empty; from the health window's drill-downs it
-//! opens seeded, so the offending tracks arrive as a set the search runs
-//! inside.
-//!
-//! A drill-down never narrows the shared query: that would throw away the
-//! user's library view and point every global-following panel at a diagnostic.
-//!
-//! Singleton. A second seeded open replaces the seed rather than stacking a
-//! window.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -37,7 +26,6 @@ struct OpenSearch {
 impl Global for OpenSearch {}
 
 enum Reopen {
-    /// An open window keeps its seed and text when opened from the menu.
     Keep,
     Seed(quick_play::Seed),
     Query(String),
@@ -47,8 +35,6 @@ pub fn open(state: AppState, cx: &mut App) {
     open_with(state, Reopen::Keep, cx);
 }
 
-/// The seed's label becomes the chip under the search box, or the set would be
-/// invisible.
 pub fn open_seeded(state: AppState, seed: quick_play::Seed, cx: &mut App) {
     open_with(state, Reopen::Seed(seed), cx);
 }
@@ -61,8 +47,7 @@ fn open_with(state: AppState, reopen: Reopen, cx: &mut App) {
     if let Some(open) = cx.try_global::<OpenSearch>() {
         let window = open.window;
         let view = open.view.clone();
-        // Raise first and on its own: a window whose frame is gone falls
-        // through to opening a fresh one, which still needs the reopen.
+
         let raised = window
             .update(cx, |_, window, cx| {
                 window.activate_window();
@@ -92,7 +77,7 @@ fn open_with(state: AppState, reopen: Reopen, cx: &mut App) {
         .map(|s| (s.width, s.height))
         .unwrap_or((900., 600.));
     let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
-    // The builder runs inside the open; the cell only hands the view back out.
+
     let built: Rc<RefCell<Option<WeakEntity<SearchWindow>>>> = Rc::default();
     let sink = built.clone();
     let window = rox_panel_api::panel::open_child_window(
@@ -134,8 +119,7 @@ struct SearchWindow {
 
 impl SearchWindow {
     fn new(state: AppState, reopen: Reopen, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // The OS close button never runs remove_window, so the frame persists
-        // through the should-close hook.
+        // The OS close button never runs remove_window, so the frame persists here.
         window.on_window_should_close(cx, |window, _| {
             save_frame(window);
             true

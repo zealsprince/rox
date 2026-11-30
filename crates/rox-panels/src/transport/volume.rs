@@ -1,7 +1,3 @@
-//! The volume strip panel: the speaker button that toggles mute, the
-//! volume slider, and the percent readout, an ordered list so the strip
-//! composes down to any subset in any order.
-
 use gpui::{
     AnyElement, App, Context, Div, EventEmitter, FocusHandle, Focusable, MouseButton, Pixels,
     Subscription, WeakEntity, Window, canvas, div, prelude::*, px, svg,
@@ -21,7 +17,6 @@ use crate::player::observe_view;
 
 use super::{default_true, transport_panel};
 
-/// The retired side-picker positions. Legacy-only.
 #[derive(Clone, Copy, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum PiecePos {
@@ -34,16 +29,12 @@ enum PiecePos {
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum VolumeItem {
-    /// Scrolling anywhere on the strip still changes the volume, so the icon
-    /// alone stays usable.
     Icon,
     Slider,
-    /// While hidden, the icon's tooltip shows the level instead.
     Percent,
     Spacer,
 }
 
-/// Stock order: where a menu toggle slots a re-shown piece back in.
 const ITEMS: &[panel::ArrangeSpec<VolumeItem>] = &[
     panel::ArrangeSpec {
         key: "volume-item-icon",
@@ -98,8 +89,6 @@ impl Default for VolumeConfig {
     }
 }
 
-/// The presets every Volume panel can take, keyed by their i18n name.
-/// Chrome stays default: a built-in carries no title, theme or shader.
 pub fn builtin_presets() -> Vec<(&'static str, VolumeConfig)> {
     vec![
         (
@@ -112,8 +101,6 @@ pub fn builtin_presets() -> Vec<(&'static str, VolumeConfig)> {
             },
         ),
         (
-            // Scrolling over the speaker still moves the level, so the icon
-            // alone is a working control.
             "volume-preset-icon-only",
             VolumeConfig {
                 align: Align::Center,
@@ -124,8 +111,6 @@ pub fn builtin_presets() -> Vec<(&'static str, VolumeConfig)> {
     ]
 }
 
-/// An older layout's piece field: a bool, or the side picker. `true`
-/// means the piece's stock side.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum PieceDump {
@@ -143,8 +128,6 @@ impl PieceDump {
     }
 }
 
-/// Reads the ordered list, the per-piece toggle or side forms, and the
-/// retired `icon_only`.
 #[derive(Deserialize)]
 struct VolumeConfigDump {
     #[serde(flatten)]
@@ -176,8 +159,6 @@ impl From<VolumeConfigDump> for VolumeConfig {
         let items = match dump.items {
             Some(items) => panel::dedup(ITEMS, items),
             None => {
-                // Fold in the order the strip rendered: each piece on its side of the
-                // slider.
                 let icon = dump.icon.fold(PiecePos::Left);
                 let icon = if dump.icon_only && icon == PiecePos::Hidden {
                     PiecePos::Left
@@ -225,15 +206,12 @@ pub struct VolumePanel {
     scrub: ScrubState,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
-    /// The strip before a menu toggle hid a piece, so re-showing it restores
-    /// its place. Panel state, not config.
     items_stash: Option<Vec<VolumeItem>>,
     _player_changed: Subscription,
 }
 
 impl VolumePanel {
     pub fn new(state: AppState, config: VolumeConfig, cx: &mut Context<Self>) -> Self {
-        // Volume isn't on the pump; the gated observe catches shortcut changes.
         let _player_changed = observe_view(&state.player, cx);
         VolumePanel {
             state,
@@ -388,7 +366,6 @@ impl PanelSettings for VolumePanel {
     }
 }
 
-/// 20 log10 of the linear gain; silence reads "-inf dB".
 fn fmt_db(volume: f32) -> String {
     if volume <= 0.0 {
         "-inf dB".into()
@@ -397,7 +374,6 @@ fn fmt_db(volume: f32) -> String {
     }
 }
 
-/// The step is shared with the playback strip's speaker button.
 fn volume_scroll(
     this: &mut VolumePanel,
     event: &gpui::ScrollWheelEvent,
@@ -434,7 +410,6 @@ impl VolumePanel {
             (icons::VOLUME_2, palette::text())
         };
 
-        // With the readout hidden, the tip carries the level.
         let tip = match (muted, self.config.items.contains(&VolumeItem::Percent)) {
             (true, true) => rox_i18n::t!("volume-tip-unmute").to_string(),
             (true, false) => {
@@ -489,7 +464,6 @@ impl VolumePanel {
                         let scrub = scrub.clone();
                         move |bounds, _, _| scrub.set_bounds(bounds)
                     },
-                    // A hand-edited volume past 100% shows as full.
                     move |bounds, _, window, _| {
                         panel::paint_slider(volume, muted, look, bounds, window);
                         panel::scrub_on_paint(&scrub, window, {
@@ -504,8 +478,6 @@ impl VolumePanel {
             );
 
         let readout = div()
-            // Scale with the app font and never wrap: a larger font overruns the
-            // fixed width.
             .w(px(if self.config.percent_db { 64. } else { 40. }) * palette::row_scale())
             .flex_none()
             .whitespace_nowrap()

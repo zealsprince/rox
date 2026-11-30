@@ -1,12 +1,3 @@
-//! The drawer panel: a main panel with a second tucked against one edge behind
-//! a labeled handle, sliding out on hover and home when the pointer leaves.
-//! Hosted through [`crate::composite`].
-//!
-//! A drawer can also open on a pick, chaining two panels: an album wall in the
-//! main slot, its tracks in the drawer. That pick lands outside the drawer, so
-//! a selection-opened drawer waits for the pointer to arrive before leaving
-//! counts as a dismissal.
-
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -34,8 +25,6 @@ use rox_services::selection::SelectionEvent;
 
 const HANDLE: Pixels = px(18.);
 
-/// Floor of the reveal fraction, so the open drawer can't shrink into its
-/// handle.
 const MIN_REVEAL: f32 = 0.15;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -65,15 +54,11 @@ pub enum DrawerTrigger {
     Selection,
 }
 
-/// The selection is app-wide, so without a scope every selection drawer opens
-/// on every pick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DrawerScope {
     #[default]
     Main,
-    /// Picks anywhere else in the layout, never its own contents. A tabbed
-    /// browser drives its drawer this way, since dock tabs can't go in a slot.
     Any,
 }
 
@@ -87,8 +72,6 @@ pub struct DrawerConfig {
     pub dim: f32,
     pub open_on: DrawerTrigger,
     pub scope: DrawerScope,
-    /// Hide the handle until a pick brings the drawer out. Ignored on the hover
-    /// trigger, which would leave nothing to open it.
     pub hide_handle: bool,
 }
 
@@ -112,8 +95,6 @@ impl DrawerConfig {
     }
 }
 
-/// The grip comes back once a pick primes the drawer, so a drawer that folded
-/// home can be pulled out again by hand.
 fn handle_dropped(config: &DrawerConfig, primed: bool) -> bool {
     config.handle_hidden() && !primed
 }
@@ -122,19 +103,12 @@ pub struct DrawerPanel {
     state: AppState,
     workspace: WeakEntity<Workspace>,
     config: DrawerConfig,
-    /// Main at 0, drawer at 1.
     slots: [Slot; 2],
     introduced: bool,
     active: bool,
-    /// Never persisted: a restore starts home.
     open: bool,
     pinned: bool,
-    /// Whether the pointer has been inside since it opened. A pick opens the
-    /// drawer with the pointer outside, so leaving only dismisses once it has
-    /// arrived.
     entered: bool,
-    /// Applied on the next render, which has the window the child's active
-    /// state needs.
     pending_open: Option<bool>,
     primed: bool,
     from: f32,
@@ -232,16 +206,14 @@ impl DrawerPanel {
         if self.config.open_on != DrawerTrigger::Selection || self.slots[1].is_none() {
             return;
         }
-        // A pick inside the drawer never chains: it would pin the drawer to its
-        // own contents.
+
         match self.config.scope {
             DrawerScope::Main => {
                 if !self.slot_holds(0, source, cx) {
                     return;
                 }
             }
-            // A main that publishes its own picks would otherwise slide the
-            // drawer over itself.
+
             DrawerScope::Any => {
                 if self.slot_holds(0, source, cx) || self.slot_holds(1, source, cx) {
                     return;
@@ -291,8 +263,6 @@ impl DrawerPanel {
 
     fn main_content(&self, cx: &mut Context<Self>) -> Div {
         match &self.slots[0] {
-            // The drawer opted out of the dock's body menu, so the slot serves
-            // the right-click itself.
             Some(child) => composite::menu_routed_slot(child, &self.tab_panel, cx),
             None => {
                 let weak = cx.entity().downgrade();
@@ -365,7 +335,7 @@ impl DrawerPanel {
                         .child(name),
                 )
             });
-        // The child only mounts while some of it shows.
+
         let content = div()
             .flex_1()
             .min_h_0()
@@ -384,7 +354,6 @@ impl DrawerPanel {
                 DrawerEdge::Left => d.top_0().bottom_0().left_0().w(extent).flex_row(),
                 DrawerEdge::Right => d.top_0().bottom_0().right_0().w(extent).flex_row(),
             })
-            // No fill of its own: the hosted panel's surface is the background.
             .border_color(palette::border())
             .map(|d| match edge {
                 DrawerEdge::Top => d.border_b_1(),
@@ -395,16 +364,13 @@ impl DrawerPanel {
             .shadow_md()
             // Without occlusion, clicks land on the covered main too.
             .occlude();
-        // The handle sits at the inner edge, so the stack order flips with the
-        // edge.
+
         let handle = (!handle_dropped(&self.config, self.primed)).then_some(handle);
         let boxed = match edge {
             DrawerEdge::Bottom | DrawerEdge::Right => boxed.children(handle).child(content),
             DrawerEdge::Top | DrawerEdge::Left => boxed.child(content).children(handle),
         };
-        // The chrome's surface shader goes over the box rather than the panel
-        // (see render). Last child, so the screen pass samples the rest already
-        // drawn.
+        // Last child, so the screen pass samples the rest already drawn.
         let surface = panel::shader::PanelSurface::build(&self.config.chrome, Sides::default());
         boxed.when_some(surface, |boxed, surface| {
             boxed.child(
@@ -437,8 +403,6 @@ impl DrawerPanel {
     }
 
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        // The dock never sees a hosted panel, so the children offer this host
-        // from their own menus.
         let drawer_title = rox_i18n::t!("drawer-title");
         composite::report_hosted(
             self.slots.iter().flatten(),
@@ -467,12 +431,9 @@ impl DrawerPanel {
             .overflow_hidden()
             .bg(palette::bg_root())
             .track_focus(&self.focus)
-            // The handle keeps a lane on its edge: floating over the main, it
-            // would swallow clicks on the main's scrollbar.
             .child({
                 let edge = self.config.edge;
-                // The lane stays even with the handle dropped, or the main
-                // would relayout under the click that opened the drawer.
+
                 let has_drawer = self.slots[1].is_some();
                 div()
                     .absolute()
@@ -497,9 +458,6 @@ impl DrawerPanel {
             root
         };
 
-        // Window handlers last one frame, and hover can't close the drawer: a
-        // press inside parks the hover state and an occluding scrollbar drops
-        // it. The bounds check holds either way.
         let root = if self.slots[1].is_some() {
             let bounds_store = self.bounds.clone();
             let weak = cx.entity().downgrade();
@@ -521,14 +479,11 @@ impl DrawerPanel {
                             if !phase.bubble() {
                                 return;
                             }
-                            // Mid-press moves never close: a drag from inside may
-                            // stray out.
+
                             if event.pressed_button.is_some() {
                                 return;
                             }
                             if region.contains(&event.position) {
-                                // The pointer arrived. Repaint so the next frame's
-                                // handler, which sees `entered`, can close.
                                 if !entered && let Some(this) = weak.upgrade() {
                                     this.update(cx, |this, cx| {
                                         this.entered = true;
@@ -554,15 +509,11 @@ impl DrawerPanel {
         };
 
         let root = match self.slots[1].clone() {
-            // Skipped at home with the handle dropped, or its border would line
-            // the empty lane.
             Some(_) if handle_dropped(&self.config, self.primed) && u <= 0.001 => root,
             Some(drawer) => root.child(self.drawer_box(drawer, u, cx)),
             None => root,
         };
 
-        // Finished layouts hide the builder's buttons; the Workspace page's
-        // tree still swaps slots.
         if self.config.chrome.controls_hidden() {
             return root;
         }
@@ -909,8 +860,7 @@ impl Render for DrawerPanel {
             window,
             cx,
         );
-        // The shader goes on the drawer box, not the panel, whose rect also
-        // covers the main.
+
         let mut chrome = self.config.chrome.clone();
         chrome.shader = None;
         panel::themed(&chrome, || self.body(window, cx))
@@ -993,8 +943,6 @@ mod tests {
         assert!(back.hide_handle);
     }
 
-    /// Metro is the one bundled layout that ships the chain, so its drawers
-    /// have to keep parsing.
     #[test]
     fn metro_ships_a_working_selection_drawer() {
         let doc: serde_json::Value =
@@ -1011,8 +959,7 @@ mod tests {
 
         let mut drawers = Vec::new();
         collect(&doc["layouts"][0]["dump"]["center"], &mut drawers);
-        // Two per browser tab: one drawer is one edge, and dock tabs can't
-        // share a slot.
+
         assert_eq!(drawers.len(), 6);
 
         let mut titles = Vec::new();

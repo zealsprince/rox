@@ -1,10 +1,3 @@
-//! The app-wide search query and the per-view knob that opts a panel into
-//! following it. One [`SharedQuery`] entity on the app state holds the text
-//! and the filter panel's picks. A global-following panel publishes its box's
-//! text here and every follower reads it back, so one box drives them all.
-//! [`QuerySource`] is the panel-config knob, and [`QueryFilter`] gives a
-//! searching panel the follow-and-mirror behavior.
-
 use gpui::{
     App, Context, Div, Entity, EntityId, EventEmitter, SharedString, Window, div, prelude::*, px,
     svg,
@@ -29,8 +22,6 @@ pub enum SharedQueryEvent {
 pub struct SharedQuery {
     text: String,
     filter: FilterSet,
-    /// Live search panels. A follower's jump opens its own box only when
-    /// there's none.
     boxes: usize,
 }
 
@@ -53,8 +44,7 @@ impl SharedQuery {
         self.boxes > 0
     }
 
-    /// A no-op when unchanged, which stops the echo: a follower's box copies
-    /// the value back and publishes it again.
+    /// A no-op when unchanged, which stops a follower's box echoing the value back.
     pub fn set(&mut self, text: String, cx: &mut Context<Self>) {
         if self.text == text {
             return;
@@ -68,7 +58,6 @@ impl SharedQuery {
         &self.filter
     }
 
-    /// Fires the same Changed as a text edit, behind the same echo guard.
     pub fn set_filter(&mut self, filter: FilterSet, cx: &mut Context<Self>) {
         if self.filter == filter {
             return;
@@ -95,19 +84,16 @@ fn field_label(field: FilterField) -> gpui::SharedString {
 fn value_label(field: FilterField, value: &str) -> String {
     match field {
         FilterField::Year if value == "0" => rox_i18n::t!("filter-unknown").to_string(),
-        // A pick holds the stored source string, a digest for a server.
         FilterField::Source => rox_library::cue::source_label(value),
         _ if value.is_empty() => rox_i18n::t!("filter-unknown").to_string(),
         _ => value.to_string(),
     }
 }
 
-/// Quoted so a value with spaces stays one term.
 pub fn field_term(field: &str, value: &str) -> String {
     format!("{field}:\"{value}\"")
 }
 
-/// Toggle one exact value on the shared filter, the filter panel's own path.
 pub fn toggle_pick(query: &Entity<SharedQuery>, field: FilterField, value: &str, cx: &mut App) {
     query.update(cx, |query, cx| {
         let mut filter = query.filter().clone();
@@ -116,8 +102,6 @@ pub fn toggle_pick(query: &Entity<SharedQuery>, field: FilterField, value: &str,
     });
 }
 
-/// For fields the filter has no column for (the title): appends the term to
-/// what's typed, or takes it back off.
 pub fn toggle_term(query: &Entity<SharedQuery>, field: &str, value: &str, cx: &mut App) {
     query.update(cx, |query, cx| {
         let next = toggled_term(query.text(), &field_term(field, value));
@@ -125,8 +109,6 @@ pub fn toggle_term(query: &Entity<SharedQuery>, field: &str, value: &str, cx: &m
     });
 }
 
-/// The quoted `field:"value"` form is distinctive enough that a plain find
-/// is the whole match.
 fn toggled_term(text: &str, term: &str) -> String {
     let Some(at) = text.find(term) else {
         return match text.trim_end() {
@@ -143,12 +125,9 @@ fn toggled_term(text: &str, term: &str) -> String {
     }
 }
 
-/// One removable chip per picked value, then a Clear. None on an empty
-/// filter, so the host only spends the space when there's one.
 pub fn filter_chips(query: &Entity<SharedQuery>, cx: &App) -> Option<Div> {
     let filter = query.read(cx).filter().clone();
-    // Field picks only: an id pin has no chip, and a lone Clear would control
-    // nothing.
+
     if filter.fields_empty() {
         return None;
     }
@@ -217,9 +196,6 @@ pub fn filter_chips(query: &Entity<SharedQuery>, cx: &App) -> Option<Div> {
     Some(strip)
 }
 
-/// Shared by default, so the search panel filters a fresh layout with no
-/// per-panel setup. Selection shows the tracks another panel last picked and
-/// keeps its own box like [`QuerySource::Local`], so text narrows within it.
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum QuerySource {
@@ -278,7 +254,6 @@ fn source_items<P: 'static>(
     menu
 }
 
-/// The query-source knob as a "Search" flyout on a panel's Display menu.
 #[allow(clippy::too_many_arguments)]
 pub fn search_flyout<P: 'static>(
     menu: PopupMenu,
@@ -292,7 +267,6 @@ pub fn search_flyout<P: 'static>(
 ) -> PopupMenu {
     let panel = panel.clone();
     let submenu = PopupMenu::build(window, cx, move |submenu, _, cx| {
-        // Follow the panel so the ticks swap live while the flyout is open.
         panel::follow_panel(&panel, cx);
         source_items(
             submenu.check_side(Side::Right),
@@ -309,9 +283,6 @@ pub fn search_flyout<P: 'static>(
     ))
 }
 
-/// The shared search rows for a searching panel's Behavior page, so every
-/// searching panel reads the same. The caller wraps them in its own
-/// `Section` under `query-search`.
 pub fn search_rows<'a, P: 'static>(
     rows: Rows<'a>,
     show: bool,
@@ -361,32 +332,25 @@ fn source_choices<P: 'static>(
     )
 }
 
-/// A searching panel's shared query behavior. The panel wires the accessors
-/// to its fields and still owns the plumbing: route the shared query
-/// subscription to [`QueryFilter::on_shared_query_changed`], the box's
-/// `Changed` to [`QueryFilter::on_query_box_changed`], and call
-/// [`QueryFilter::sync_query_box`] in render.
 pub trait QueryFilter: Sized + 'static {
     fn shared_query(&self) -> &Entity<SharedQuery>;
     fn selection(&self) -> &Entity<Selection>;
-    /// The pinned ids while following the selection. Held rather than read
-    /// live, because the panel's own picks must not move them.
+
     fn selection_ids(&self) -> &[i64];
     fn set_selection_ids(&mut self, ids: Vec<i64>);
     fn query_box(&self) -> &Entity<SearchBox>;
     fn query_source(&self) -> QuerySource;
     fn set_query_source_value(&mut self, source: QuerySource);
-    /// Kept while following the shared query, so switching back has something
-    /// to restore.
+
     fn local_query(&self) -> String;
     fn set_local_query(&mut self, query: String);
-    /// Gates the own query only. A panel can follow the shared one with no box.
+
     fn query_box_shown(&self) -> bool;
     fn set_query_box_shown(&mut self, shown: bool);
     fn rebuild_query_view(&mut self, cx: &mut Context<Self>);
-    /// Consumed in render by [`QueryFilter::sync_query_box`].
+
     fn set_query_resync(&mut self, pending: bool);
-    /// For the tab-title repaint most panels need.
+
     fn after_query_change(&mut self, cx: &mut Context<Self>) {
         let _ = cx;
     }
@@ -401,8 +365,6 @@ pub trait QueryFilter: Sized + 'static {
         }
     }
 
-    /// An own-query panel ignores the shared picks, since the filter is a
-    /// shared-search surface.
     fn effective_filter(&self, cx: &App) -> FilterSet {
         match self.query_source() {
             QuerySource::Global => self.shared_query().read(cx).filter().clone(),
@@ -411,8 +373,6 @@ pub trait QueryFilter: Sized + 'static {
         }
     }
 
-    /// Independent of the box's visibility, so a hidden own-query box keeps
-    /// its text.
     fn query_box_text(&self, cx: &App) -> String {
         match self.query_source() {
             QuerySource::Global => self.shared_query().read(cx).text().to_string(),
@@ -420,8 +380,6 @@ pub trait QueryFilter: Sized + 'static {
         }
     }
 
-    /// Guarded on drift so a box being typed in keeps its cursor, which also
-    /// stops the sync echo. Call from render.
     fn sync_query_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.query_box_text(cx);
         self.query_box().clone().update(cx, |box_, cx| {
@@ -431,14 +389,12 @@ pub trait QueryFilter: Sized + 'static {
         });
     }
 
-    /// The box resets to the new source on the next render.
     fn pick_query_source(&mut self, source: QuerySource, cx: &mut Context<Self>) {
         if self.query_source() == source {
             return;
         }
         self.set_query_source_value(source);
-        // Pick up the current selection rather than an empty view until the
-        // next pick.
+
         if source == QuerySource::Selection {
             let ids = self.selection().read(cx).tracks().to_vec();
             self.set_selection_ids(ids);
@@ -466,10 +422,6 @@ pub trait QueryFilter: Sized + 'static {
         self.after_query_change(cx);
     }
 
-    /// Faceted browse: pin one field to an exact value on the active source.
-    /// A shared-query follower leaves showing it to a search panel and opens
-    /// its own box only when none is up. An own query only filters while its
-    /// box shows.
     fn jump_to_query(&mut self, field: &str, value: &str, cx: &mut Context<Self>) {
         if value.is_empty() {
             return;
@@ -484,7 +436,7 @@ pub trait QueryFilter: Sized + 'static {
                     .clone()
                     .update(cx, |q, cx| q.set(query, cx));
             }
-            // The id pin still holds, so this narrows within the selection.
+
             QuerySource::Local | QuerySource::Selection => {
                 self.set_query_box_shown(true);
                 self.set_local_query(query);
@@ -496,9 +448,6 @@ pub trait QueryFilter: Sized + 'static {
         self.after_query_change(cx);
     }
 
-    /// A panel's own picks are ignored: a selection-following view still
-    /// publishes its clicks to keep the chain running, and re-pinning to them
-    /// would narrow it to one row with no way back.
     fn on_selection_changed(&mut self, source: EntityId, cx: &mut Context<Self>) {
         if self.query_source() != QuerySource::Selection || source == cx.entity().entity_id() {
             return;

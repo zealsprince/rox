@@ -1,12 +1,5 @@
-//! The fonts the live workspace carries, handed to gpui's text system so a
-//! look that names a family it brings draws that family on any machine.
-//!
-//! gpui has no way to take a font back out, so a font stays loaded until rox
-//! restarts. A workspace applied earlier in the session can leave its
-//! families behind in the picker. A font is untrusted bytes going to the
-//! platform's parser, so each one is capped in size before it's read, the
-//! session is capped in count and bytes, and a font the text system refuses
-//! is skipped (the contract's Security rules).
+//! A font is untrusted bytes for the platform's parser: capped per file before it's read, and
+//! per session, since gpui can't unload one.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -16,23 +9,15 @@ use std::sync::{LazyLock, Mutex};
 use gpui::App;
 use rox_core::settings::{Asset, AssetKind, assets};
 
-/// The largest of the 3,800 font files on the machine this was tuned on is
-/// 23 MB (a full CJK face), so this leaves headroom for a real font and still
-/// bounds what one file can make the parser chew on.
+/// The largest of 3,800 font files measured is 23 MB (a full CJK face).
 pub(crate) const MAX_FONT_BYTES: u64 = 32_000_000;
 
-/// A family runs to four or so faces, so this covers several workspaces'
-/// worth in one session.
 pub(crate) const MAX_FONTS: usize = 32;
 
-/// Every loaded font's bytes stay in memory for the rest of the session.
 const MAX_SESSION_BYTES: u64 = 256_000_000;
 
 static LOADED: LazyLock<Mutex<Loaded>> = LazyLock::new(Mutex::default);
 
-/// What this session has handed to the text system, keyed on the table's
-/// hash. A font is counted when it's tried, so one the text system refuses
-/// isn't read again on every apply.
 #[derive(Default)]
 struct Loaded {
     hashes: HashSet<String>,
@@ -56,7 +41,6 @@ impl Loaded {
             || asset.bytes > MAX_FONT_BYTES
             || self.bytes + asset.bytes > MAX_SESSION_BYTES;
 
-        // Marked either way, so a refused font logs once, not on every apply.
         self.hashes.insert(asset.sha256.clone());
         if full {
             return Admit::Full;
@@ -68,9 +52,7 @@ impl Loaded {
     }
 }
 
-/// Runs on the UI thread, ahead of the next paint, on purpose: gpui caches
-/// a family it failed to find for the rest of the session, so a font that
-/// lands after the look first draws with it never shows.
+/// Before the next paint: gpui caches a family it failed to find for the whole session.
 pub(crate) fn register(cx: &mut App) {
     let fonts: Vec<Asset> = assets::all()
         .into_iter()
@@ -105,8 +87,7 @@ pub(crate) fn register(cx: &mut App) {
             }
         };
 
-        // One font a call: Windows and macOS give up on the whole batch at
-        // the first file they can't parse.
+        // One font a call: Windows and macOS give up on the whole batch at the first bad file.
         match cx.text_system().add_fonts(vec![Cow::Owned(bytes)]) {
             Ok(()) => added = true,
             Err(e) => log::warn!("workspace fonts: loading {}: {e}", asset.file),
@@ -118,8 +99,7 @@ pub(crate) fn register(cx: &mut App) {
     }
 }
 
-/// The table's size is only what the bundle claims, so the read stops one
-/// byte past the cap on its own.
+/// The table's size is only what the bundle claims, so the read stops one byte past the cap.
 fn read_capped(asset: &Asset) -> Result<Vec<u8>, String> {
     let path = assets::path(asset).ok_or_else(|| format!("{} isn't a flat name", asset.file))?;
     let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;

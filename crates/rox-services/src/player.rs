@@ -1,10 +1,3 @@
-//! The playback service entity: one running engine session behind the
-//! playback contract (commands in over a channel, state out through shared
-//! atomics). A headless pump task drains the PCM tap on a timer, not a
-//! render pass, so the audio views' feed keeps flowing whichever windows are
-//! drawing. The player renders nothing itself; the transport panels are the
-//! UI over this state.
-
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -52,44 +45,29 @@ use crate::undo::History;
 use crate::unknown_resolver::{self, Edit, Found, Job, Placeholders, Slot, Step, Waiting};
 
 pub use rox_core::fmt::{fmt_time, fmt_time_padded, fmt_time_precise};
-// Re-exported so crates calling [`Player::loop_mode`] can name the type.
+
 pub use rox_playback::engine::LoopMode;
 
-/// Pump cadence, about one frame. The tap ring holds 16,384 samples (about
-/// 170 ms at 48 kHz stereo), so a tick has plenty of headroom before the
-/// callback starts dropping pushes.
+/// The tap ring holds 16,384 samples (about 170 ms at 48 kHz stereo), so a
+/// frame-length tick has headroom before the callback drops pushes.
 const PUMP_INTERVAL: Duration = Duration::from_millis(16);
 
-/// How many times a second a paused station repaints as its timeshift grows.
 const PAUSED_SHIFT_STEPS: f64 = 30.0;
 
-/// How long the similarity ordering waits for a fresh context to publish its
-/// queue. The decode thread publishes first thing, so this is only a ceiling.
 const QUEUE_WAIT_TRIES: usize = 40;
 const QUEUE_WAIT_STEP: Duration = Duration::from_millis(25);
 
-/// How long a track has to play before a skip starts a fresh run instead of
-/// widening the last one.
 const SKIP_SETTLE: Duration = Duration::from_secs(30);
 
-/// The skip band: the first skip draws from the nearest handful, each one
-/// after multiplies it, so a few in a row leave the genre.
 const SKIP_BAND_BASE: usize = 4;
 const SKIP_BAND_GROWTH: usize = 4;
 
-/// How many of the nearest tracks a similar draw picks from: wide enough that
-/// two presses differ, narrow enough that it all sounds like the seed.
 const SIMILAR_BAND: usize = 8;
 
-/// How far down the ranking the draw reads to fill the band. The band is one
-/// track per song, and a song held seventeen times fills the top of it.
 const SIMILAR_POOL: usize = SIMILAR_BAND * 16;
 
-/// How many tracks apart the similarity ordering spreads recordings of one
-/// song. Nothing is dropped from the listener's queue.
 const SONG_SPACING: usize = 25;
 
-/// Uses std's per-process random hasher keys to avoid a rand dependency.
 fn random_index(len: usize) -> usize {
     use std::hash::{BuildHasher, Hasher};
     let hash = std::collections::hash_map::RandomState::new()
@@ -98,8 +76,6 @@ fn random_index(len: usize) -> usize {
     (hash % len as u64) as usize
 }
 
-/// Random reads the same scope continuation does (ADR 17): the view playback
-/// started in while it holds anything, the whole library otherwise.
 fn random_pool<'a>(scope: &'a continuation::Scope, library: &'a [i64]) -> &'a [i64] {
     match scope {
         continuation::Scope::View(ids) if !ids.is_empty() => ids,
@@ -107,12 +83,8 @@ fn random_pool<'a>(scope: &'a continuation::Scope, library: &'a [i64]) -> &'a [i
     }
 }
 
-/// How many tracks the draws' no-repeat memory keeps across session starts.
 const HEARD_CAP: usize = QUEUE_CAP;
 
-/// Fold a session pool into the heard ring, newest last, deduped, oldest
-/// evicted. Starting a session replaces the pool the repeat guard reads, so
-/// without this two Play Similar presses bounce between each other's bands.
 fn remember_held(heard: &mut VecDeque<i64>, pool: impl Iterator<Item = i64>) {
     for id in pool {
         if let Some(at) = heard.iter().position(|&held| held == id) {
@@ -125,8 +97,6 @@ fn remember_held(heard: &mut VecDeque<i64>, pool: impl Iterator<Item = i64>) {
     }
 }
 
-/// A random index into `pool` the session hasn't held, or anywhere once it
-/// has held the whole pool (the ADR 17 no-repeat promise).
 fn draw_at(pool: &[i64], seen: &HashSet<i64>) -> Option<usize> {
     if pool.is_empty() {
         return None;
@@ -140,9 +110,6 @@ fn draw_at(pool: &[i64], seen: &HashSet<i64>) -> Option<usize> {
     })
 }
 
-/// A random entry of `pool` with the run around it, like double clicking a
-/// row. Only the drawn spot avoids `seen`: an album the draw fell inside
-/// plays whole.
 fn draw_run(
     library: &Library,
     pool: &[i64],
@@ -152,14 +119,11 @@ fn draw_run(
     let drawn = library.keys_for(&[pool[at]]).ok()?.pop()?;
     let (lo, hi) = run_window(at, pool.len());
     let keys = library.keys_for(&pool[lo..hi]).ok()?;
-    // Missing files drop out of the resolve, so find the cursor by key.
+
     let start = keys.iter().position(|key| *key == drawn)?;
     Some((keys, start))
 }
 
-/// The similar band minus the session's plays, whole again once all were
-/// heard. Don't widen past the band: a repeating neighbourhood beats a press
-/// that wanders off the seed's sound.
 fn fresh_band(near: &[(i64, f32)], seen: &HashSet<i64>) -> Vec<i64> {
     let fresh: Vec<i64> = near
         .iter()
@@ -172,10 +136,6 @@ fn fresh_band(near: &[(i64, f32)], seen: &HashSet<i64>) -> Vec<i64> {
     fresh
 }
 
-/// The ranking thinned to one track per song, cut to `SIMILAR_BAND`, without
-/// the seed's song or anything already heard. Copies of a song are each
-/// other's nearest neighbours by sound, so only the tag identity separates
-/// them. Returns the whole ranking when nothing survives.
 fn one_per_song(
     conn: &rox_library::rusqlite::Connection,
     seed: i64,
@@ -202,8 +162,6 @@ fn one_per_song(
         .collect()
 }
 
-/// The song identity of the seed and of each ranked entry, keyed by entry id.
-/// Untagged entries are absent, so they're never spaced out as duplicates.
 fn entry_songs(
     conn: &rox_library::rusqlite::Connection,
     seed: i64,
@@ -221,8 +179,6 @@ fn entry_songs(
     (keys.get(&seed).cloned(), songs)
 }
 
-/// At most `QUEUE_CAP` tracks around `at`, half behind it so Prev has
-/// somewhere to go.
 fn run_window(at: usize, len: usize) -> (usize, usize) {
     let lo = at
         .saturating_sub(QUEUE_CAP / 2)
@@ -230,37 +186,22 @@ fn run_window(at: usize, len: usize) -> (usize, usize) {
     (lo, (lo + QUEUE_CAP).min(len))
 }
 
-/// Whether the queue is close enough to its end to ask for more (ADR 17).
-/// Loop suppresses it: the listener asked to stay in this list.
 fn queue_running_dry(upcoming: usize, loop_mode: LoopMode) -> bool {
     loop_mode == LoopMode::Off && upcoming <= continuation::FLOOR
 }
 
-/// Whether continuation should extend the session (ADR 17). A paused queue
-/// doesn't grow, so the launch restore stays put. `playing` is the engine's
-/// flag, which an ended queue keeps up: that's how the appended batch wakes
-/// it. Stop-after stays armed after the stop, so this says no until it's
-/// cleared.
 fn continuation_wanted(playing: bool, stop_after: bool) -> bool {
     playing && !stop_after
 }
 
-/// Whether audio is moving. The engine leaves its play flag up over a
-/// played-out queue so an append starts at once, but nothing sounds and no
-/// clock moves, so every view and integration reads that as stopped.
 fn audible(playing: bool, ended: bool) -> bool {
     playing && !ended
 }
 
-/// What every surface that offers Similar shuffle is gated on: an analyzed
-/// library, or a plugin whose radio draws it for its own tracks.
 pub fn similar_ready() -> bool {
     rox_core::settings::similarity_ready() || crate::plugins::any_radio()
 }
 
-/// Whether engaging Similar should draw a radio batch now, ahead of the
-/// browse-order tracks still queued, instead of waiting for the floor. Off
-/// still wins, as it does in [`continuation::provider`].
 fn similar_draw_now(
     mode: continuation::Mode,
     similar: bool,
@@ -270,33 +211,18 @@ fn similar_draw_now(
     similar && mode != continuation::Mode::Off && continuation_wanted(playing, stop_after)
 }
 
-/// Whether the pump owes the queue a fresh ranking now the audible track has
-/// moved to `audible`. `skipped` means a skip already re-seeded this boundary
-/// at its widened band, and ranking again at a band of one would undo that.
-/// No marker yet is a fresh session, which orders its own tail.
 fn reseed_at_boundary(similar: bool, skipped: bool, audible: usize, last: Option<usize>) -> bool {
     similar && !skipped && last.is_some_and(|at| at != audible)
 }
 
-/// A skip's re-ranking claim on the boundary it causes.
-///
-/// The two race and the boundary usually wins: the ranking waits for the
-/// engine to adopt the new track, while the boundary check runs off a 16 ms
-/// pump. So the claim is made when the skip fires and released when the
-/// ranking finishes either way. A claim left standing over a ranking that
-/// gave up leaves the tail ordered against a track the listener already left.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum SkipReseed {
-    /// No skip ranking outstanding.
     Idle,
-    /// `passed` records that the boundary arrived before the ranking.
     InFlight { passed: bool },
-    /// The ranking went out first; the next boundary spends it.
     Ready,
 }
 
 impl SkipReseed {
-    /// Returns the new claim and whether this boundary is already paid for.
     fn spend(self) -> (Self, bool) {
         match self {
             Self::Idle => (Self::Idle, false),
@@ -312,8 +238,6 @@ impl SkipReseed {
         }
     }
 
-    /// Returns whether a boundary was held off for the abandoned ranking, in
-    /// which case that re-seed is still owed.
     fn abandon(self) -> (Self, bool) {
         (Self::Idle, self == Self::InFlight { passed: true })
     }
@@ -326,30 +250,18 @@ fn skip_band(skips: u32) -> usize {
     SKIP_BAND_BASE.saturating_mul(SKIP_BAND_GROWTH.saturating_pow(skips - 1))
 }
 
-/// One running engine. Dropping it sends Quit and tears the stream down.
 struct Session {
     shared: Arc<Shared>,
     tx: mpsc::Sender<Cmd>,
     tap: Consumer<f32>,
-    /// An Option because a faulted device is released before its replacement
-    /// opens: a backend asked for the same card while the dead handle holds
-    /// it answers busy.
+    /// A faulted device is released before its replacement opens: a backend asked
+    /// for the same card while the dead handle holds it answers busy.
     stream: Option<Box<dyn output::OutputStream>>,
     device_rate: u32,
-    /// What the output layer actually got, as opposed to what was asked for.
     negotiated: output::Negotiated,
-    /// Keys, because two cue tracks of one image are the same path twice in
-    /// the engine's pool.
     queue: Vec<TrackKey>,
-    /// The ReplayGain tags in pool order, so the status readout shows what the
-    /// playing file is levelled by rather than the setting.
     gains: Vec<gain::ReplayGain>,
-    /// Off the locator rather than the key's source: one source can serve both
-    /// stations and fixed-length files.
     live: Vec<bool>,
-    /// The entry that was audible when rox moved its file. The engine
-    /// refuses to remove the audible entry, so its swap waits for the pump
-    /// to see it go quiet.
     moved_audible: Option<u64>,
 }
 
@@ -383,9 +295,7 @@ impl Session {
         if stop_after {
             let _ = tx.send(Cmd::SetStopAfter(true));
         }
-        // The restore's pause is a store, not a command: the engine reads this
-        // flag before the channel, and a station opened at the top of `run`
-        // would otherwise connect through a pause not yet delivered.
+
         if let Some(secs) = paused_at {
             shared.playing.store(false, Ordering::Relaxed);
 
@@ -397,15 +307,13 @@ impl Session {
                 let _ = tx.send(Cmd::Seek(secs));
             }
         }
-        // Fade and gain settings go ahead of the first decode, so the first
-        // track and boundary already have them.
+
         let _ = tx.send(Cmd::SetCrossfade {
             secs: crossfade.0,
             albums: crossfade.1,
         });
         let _ = tx.send(Cmd::SetGainRule(rule));
-        // The EQ joins the chain (ADR 19) before the first buffer. It's the
-        // only chain command sent: later knob turns are atomic stores.
+
         let _ = tx.send(Cmd::ChainPush(Box::new(Eq::new(eq_params().clone()))));
         let _ = tx.send(Cmd::ChainPush(Box::new(Convolver::new(
             convolver_params().clone(),
@@ -432,20 +340,14 @@ impl Session {
     }
 }
 
-/// Computed once at insert time, since the seek strip and waveform ask every
-/// pump tick.
 fn live_flags(locators: &[Locator]) -> Vec<bool> {
     locators.iter().map(Locator::live).collect()
 }
 
-/// A live stream has no position to restore: its saved seconds name a moment
-/// that's gone. Anything that ends still seeks, remote or not.
 fn seeks_on_restore(start: &Locator) -> bool {
     !start.live()
 }
 
-/// An all-station batch replaces the queue instead of joining it: a stream
-/// never ends, so nothing behind it would play. A mixed batch is a list.
 fn replaces_queue(keys: &[TrackKey]) -> bool {
     !keys.is_empty() && keys.iter().all(|key| key.origin() == Origin::Radio)
 }
@@ -454,12 +356,9 @@ struct QueueMeta {
     groups: Vec<Option<u64>>,
     gains: Vec<gain::ReplayGain>,
     ids: Vec<Option<i64>>,
-    /// The slice of the file each key plays, None for a plain file.
     spans: Vec<Option<Span>>,
 }
 
-/// Resolve keys against the library, or defaults with no database. A key the
-/// library doesn't hold still plays, with nothing to level or splice by.
 fn resolve_queue_meta(
     conn: Option<&rox_library::rusqlite::Connection>,
     keys: &[TrackKey],
@@ -471,7 +370,6 @@ fn resolve_queue_meta(
         spans: Vec::with_capacity(keys.len()),
     };
     for key in keys {
-        // A local path comes off the filesystem and may not be UTF-8.
         let row = conn
             .zip(key.path.to_str())
             .and_then(|(conn, path)| {
@@ -492,12 +390,8 @@ fn resolve_queue_meta(
     meta
 }
 
-/// Where each key plays from. A remote key reads its URL and live flag off
-/// the row, and the sources registry adds the auth. A plugin key goes through
-/// as the row answers it, since the plugin serves its own bytes. An Unknown
-/// row holds its place for the resolver to fill. A pruned row answers with an
-/// empty URL so the open fails instead of reading whatever file sits at the
-/// id's path.
+/// A pruned row answers with an empty URL so the open fails instead of
+/// reading whatever file sits at the id's path.
 fn resolve_locators(
     conn: Option<&rox_library::rusqlite::Connection>,
     keys: &[TrackKey],
@@ -512,8 +406,6 @@ fn resolve_locators(
                 return Locator::Placeholder;
             }
 
-            // Sub-aware, so a source that splits one reference into subsongs
-            // resolves the queued row.
             let row = conn.zip(key.path.to_str()).and_then(|(conn, path)| {
                 let id = store::queue_meta_for_key(conn, &key.source, path, key.sub)
                     .ok()?
@@ -540,8 +432,6 @@ fn resolve_locators(
         .collect()
 }
 
-/// Points each local key at the file's new path, and returns the pool indices
-/// it changed.
 fn follow_moved_keys(keys: &mut [TrackKey], moved: &HashMap<&PathBuf, &PathBuf>) -> Vec<usize> {
     let mut changed = Vec::new();
 
@@ -559,7 +449,6 @@ fn follow_moved_keys(keys: &mut [TrackKey], moved: &HashMap<&PathBuf, &PathBuf>)
     changed
 }
 
-/// The snapshot as the Unknown row resolver reads it.
 fn slots(snap: &QueueSnapshot) -> Vec<Slot> {
     snap.entries
         .iter()
@@ -570,48 +459,26 @@ fn slots(snap: &QueueSnapshot) -> Vec<Slot> {
         .collect()
 }
 
-/// A snapshot of the playing track for the audio views. Whether audio is
-/// actually moving comes from the feed's tap.
 #[derive(Clone)]
 pub struct NowPlaying {
-    /// Two cue tracks of one image share a path, so anything naming the track
-    /// reads the whole key.
     pub key: TrackKey,
     pub position_secs: f64,
     pub duration_secs: Option<f64>,
-    /// The queue resolver matches on this rather than the path, so a file
-    /// queued twice resolves to the occurrence playing now.
     pub audible_idx: usize,
-    /// A station. Timeline surfaces branch on this rather than a zero
-    /// duration, which a file also has while it opens.
     pub live: bool,
-    /// The station clock at the start of the current song, None until the
-    /// stream announces a title. Read off the buffer's title marks, so it
-    /// follows the playhead back through the buffer. See [`song_clock`].
     pub song_start_secs: Option<f64>,
-    /// This listen heard the current song begin, so `song_start_secs` is a
-    /// real boundary. False for a mid-song join and once the cursor steps
-    /// back behind the recorded turnover. Synced lyrics must check this.
     pub song_from_start: bool,
     pub origin: Origin,
-    /// None for a local file.
     pub stream: Option<StreamState>,
-    /// How far behind the broadcast this plays and how much is held, None off
-    /// a live stream. Both grow while paused, so surfaces drawing them
-    /// repaint through a pause.
     pub shift: Option<Shift>,
 }
 
 impl NowPlaying {
-    /// None for a remote track: its path is the source's id, not a file.
     pub fn path(&self) -> Option<&std::path::Path> {
         self.key.is_local().then_some(self.key.path.as_path())
     }
 }
 
-/// Where the song under the playhead began, on the `position_secs` clock. The
-/// buffer's title marks win where they reach; `observed` covers the seconds
-/// after a connect, before any title is behind the playhead.
 fn song_start_of(position_secs: f64, shift: Option<Shift>, observed: Option<f64>) -> Option<f64> {
     shift
         .and_then(|shift| shift.song_secs)
@@ -619,9 +486,6 @@ fn song_start_of(position_secs: f64, shift: Option<Shift>, observed: Option<f64>
         .or(observed)
 }
 
-/// Time into the song once a station names one, otherwise the position.
-/// Floors at zero: a seek or rejoin can leave the position behind the
-/// recorded start for a tick.
 pub fn song_clock(position_secs: f64, song_start_secs: Option<f64>) -> f64 {
     match song_start_secs {
         Some(start) => (position_secs - start).max(0.0),
@@ -629,10 +493,6 @@ pub fn song_clock(position_secs: f64, song_start_secs: Option<f64>) -> f64 {
     }
 }
 
-/// Where a relative seek of `delta` lands, as seconds behind the live edge,
-/// clamped between the edge and the oldest held second. None when the step
-/// moves less than the edge snap: every live seek costs a rebuilt decoder
-/// and an audible cut.
 fn live_step_target(delta: f64, shift: &Shift) -> Option<f64> {
     let behind = shift.behind_secs;
     let target = (behind - delta).clamp(0.0, shift.window_secs.max(0.0));
@@ -640,28 +500,18 @@ fn live_step_target(delta: f64, shift: &Shift) -> Option<f64> {
     ((target - behind).abs() >= rox_playback::LIVE_EDGE_SNAP_SECS).then_some(target)
 }
 
-/// When the audible station last moved to a new song, as the pump saw it.
-///
-/// The revision is global, so an unchanged one proves nothing published,
-/// while a matching title proves this entry is still on the same song. The
-/// revision keeps the common tick off the title lock.
 struct SongStart {
     idx: usize,
     rev: u64,
     title: IcyTitle,
     at_secs: f64,
-    /// False for the title the stream already carried when it opened.
     from_start: bool,
 }
 
-/// No when nothing live is audible, the record is another entry's or the
-/// title carried at open, or the cursor stepped back behind the turnover.
 fn song_heard_from_start(last: Option<&SongStart>, live: bool, idx: usize, secs: f64) -> bool {
     last.is_some_and(|last| live && last.idx == idx && last.from_start && secs >= last.at_secs)
 }
 
-/// A pause rejoin republishes the title it hung up on, and this keeps the
-/// resumed clock where it was.
 fn starts_new_song(last: Option<&SongStart>, idx: usize, title: &IcyTitle) -> bool {
     match last {
         Some(last) => last.idx != idx || &last.title != title,
@@ -671,17 +521,11 @@ fn starts_new_song(last: Option<&SongStart>, idx: usize, title: &IcyTitle) -> bo
 
 impl Drop for Session {
     fn drop(&mut self) {
-        // A station stuck in its reconnect schedule would hold the decode
-        // thread for seconds.
         self.shared.interrupt();
         let _ = self.tx.send(Cmd::Quit);
     }
 }
 
-/// Commands the listener is waiting on. They trip the engine's interrupt, so
-/// a dropped station abandons its reconnect backoff instead of blocking the
-/// channel. Settings like volume or crossfade aren't worth cutting a
-/// station's recovery short for.
 fn answers_now(cmd: &Cmd) -> bool {
     matches!(
         cmd,
@@ -696,15 +540,11 @@ fn answers_now(cmd: &Cmd) -> bool {
     )
 }
 
-/// How finely crossfade progress is reported. Past this nothing on screen
-/// moves, and a gated panel wakes once per step instead of every tick.
 const FADE_STEPS: u8 = 64;
 
-/// A crossfade in progress, in [`FADE_STEPS`]ths.
 #[derive(Clone, Copy, PartialEq)]
 pub struct FadeView {
     pub step: u8,
-    /// A Previous started it. A boundary fade reads as forward.
     pub back: bool,
 }
 
@@ -714,9 +554,6 @@ impl FadeView {
     }
 }
 
-/// Where the A-B cycle stands, in track-relative seconds. Only the
-/// half-marked step lives on the player; the loop comes from the engine's
-/// snapshot (ADR 16).
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum AbState {
     #[default]
@@ -728,10 +565,7 @@ pub enum AbState {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum AbStep {
     Pending(f64),
-    /// A section, or None to end the one playing.
     Send(Option<(f64, f64)>),
-    /// B landed on top of A: drop the step rather than send a section the
-    /// engine would refuse.
     Nothing,
 }
 
@@ -744,8 +578,6 @@ fn ab_step(state: AbState, pos: f64) -> AbStep {
     }
 }
 
-/// A section named outright, as the socket sets it: ends put in order,
-/// anything under the engine's floor or not a real position refused.
 fn ab_section(a: f64, b: f64) -> Option<(f64, f64)> {
     if !a.is_finite() || !b.is_finite() || a < 0.0 || b < 0.0 {
         return None;
@@ -758,8 +590,6 @@ fn ab_section(a: f64, b: f64) -> Option<(f64, f64)> {
 enum SleepStep {
     Nothing,
     Arm,
-    /// Fire without arming: stop-after is already armed, and arming is a
-    /// toggle that would turn it off.
     Clear,
 }
 
@@ -776,9 +606,6 @@ fn sleep_step(now: Instant, sleep: Option<Instant>, stop_after: bool) -> SleepSt
     }
 }
 
-/// What the pump diffs each tick. The entry tells a handover between two
-/// queued copies of one track apart, which the key alone can't. Library rows
-/// draw the track being opened.
 #[derive(Clone, PartialEq)]
 struct PumpKey {
     view: PlayerView,
@@ -787,7 +614,6 @@ struct PumpKey {
     rev: Option<u64>,
 }
 
-/// Who a pump tick wakes.
 #[derive(Debug, PartialEq)]
 enum Wake {
     Player,
@@ -795,8 +621,6 @@ enum Wake {
     Nobody,
 }
 
-/// A state change wakes the player, and its observers through it, clock
-/// watchers included. Moving audio or a paused seek wakes only the clock.
 fn pump_wake(changed: bool, playing: bool, paused_moved: bool) -> Wake {
     if changed {
         Wake::Player
@@ -807,20 +631,12 @@ fn pump_wake(changed: bool, playing: bool, paused_moved: bool) -> Wake {
     }
 }
 
-/// The position clock's entity. It holds nothing: it exists to be notified
-/// every pump tick while audio moves, apart from the player, because gpui
-/// redraws every window whose last frame read an entity that notifies, and
-/// most windows read the player.
+/// gpui redraws every window whose last frame read an entity that notifies,
+/// so the clock notifies apart from the player.
 pub struct Clock;
 
-/// The player's discrete state for the controls and info panels. Leaves out
-/// the position clock so a gated panel doesn't wake every tick; anything a
-/// panel draws from the player belongs here so the gate sees it change. See
-/// [`observe_view`].
 #[derive(Clone, PartialEq)]
 pub struct PlayerView {
-    /// The whole key: a bare path can't tell two cue tracks of one image
-    /// apart, so gated observers would miss the boundary.
     pub track: Option<TrackKey>,
     pub duration_secs: Option<f64>,
     pub playing: bool,
@@ -830,38 +646,25 @@ pub struct PlayerView {
     pub shuffle: bool,
     pub shuffle_mode: ShuffleMode,
     pub continuation: continuation::Mode,
-    /// Zero for off.
     pub crossfade_secs: f32,
     pub stop_after: bool,
     pub ab: AbState,
-    /// Whole seconds left. The countdown doesn't repaint anything: only an
-    /// opening menu reads it.
     pub sleep_remaining_secs: Option<u64>,
     pub muted: bool,
     pub volume: f32,
     pub error: Option<SharedString>,
     pub fade: Option<FadeView>,
-    /// Wakes a gated panel on a station's song turnover, which changes
-    /// nothing else here. Zero with no session.
     pub title_rev: u64,
 }
 
-/// What output actually ended up doing, for the Audio page. Reports two of
-/// ADR 19's three bit-perfect conditions: the running mode, and whether the
-/// device rate matches the file's.
 #[derive(Clone, PartialEq)]
 pub struct OutputStatus {
     pub negotiated: Negotiated,
-    /// None before a track has opened.
     pub source_rate: Option<u32>,
-    /// The ReplayGain applied to the playing file in dB, None when the
-    /// samples reach the ring untouched.
     pub leveling_db: Option<f32>,
 }
 
 impl OutputStatus {
-    /// The sign is spelled out because a number formatter has no "always"
-    /// setting, and a gain without one reads as a level.
     fn signed_db(db: f32) -> String {
         let sign = if db < 0.0 { "-" } else { "+" };
         format!(
@@ -870,23 +673,19 @@ impl OutputStatus {
         )
     }
 
-    /// The lines under the readout's headline. Expanded gives each fact a
-    /// sentence; compact folds them into one comma list so a docked panel
-    /// stays two lines tall. `confirm_rate` says whether a matching rate still
-    /// gets a line. Nothing here reads the settings, only what was negotiated.
     pub fn lines(&self, expanded: bool, confirm_rate: bool) -> Vec<SharedString> {
         let resampling = self
             .source_rate
             .is_some_and(|source| source != self.negotiated.sample_rate);
         let mut lines: Vec<SharedString> = Vec::new();
-        // The toggle stays on after a fallback, so both registers say why.
+
         if let Some(why) = &self.negotiated.fallback {
             lines.push(rox_i18n::t!(
                 "output-fell-back-to-shared",
                 why = why.to_string()
             ));
         }
-        // Leveling changes the samples (ADR 19), so it outranks the rate.
+
         if expanded {
             if let Some(db) = self.leveling_db {
                 lines.push(rox_i18n::t!(
@@ -930,94 +729,47 @@ impl OutputStatus {
     }
 }
 
-/// A queue snapshot for the close-time persist: every entry's key and
-/// explicit flag, the audible cursor, and the position clock in seconds.
 pub type QueueStatePersist = (Vec<(TrackKey, bool)>, usize, f64);
 
-/// A queue snapshot for an external editor: every entry's stable id, key,
-/// and explicit flag, plus the audible cursor.
 pub type PlayOrder = (Vec<(u64, TrackKey, bool)>, usize);
 
 pub struct Player {
     session: Option<Session>,
     error: Option<SharedString>,
-    /// Outlives sessions: the audio views hold clones.
     feed: Arc<AudioFeed>,
-    /// The source of truth sessions are seeded from.
     settings: Settings,
-    /// Drains the tap into the feed while a session runs. Replaced on each
-    /// new session.
     pump: Option<Task<()>>,
-    /// Debounce generation for the volume persist.
     persist_gen: u64,
-    /// Read connection for the insert-time lookup, opened on first play. WAL
-    /// keeps it current. None when the library has no database.
     meta_conn: Option<rox_library::rusqlite::Connection>,
-    /// Never persisted: an armed stop surviving a restart reads as a broken
-    /// player.
     stop_after: bool,
-    /// A-B's half-marked step, pinned to its track so a skip away and back
-    /// doesn't reuse another song's mark. Past this step the loop lives on
-    /// the engine: read it back, never mirror it.
     ab_pending_a: Option<(TrackKey, f64)>,
-    /// Session-only like stop-after: a timer surviving a restart would end a
-    /// session nobody asked it to.
     sleep: Option<Instant>,
-    /// Consecutive skips under Similar, which widen the skip band. Listening
-    /// for [`SKIP_SETTLE`] resets it. Session-local.
     similar_skips: u32,
     last_skip: Option<Instant>,
-    /// The pool index the similarity ordering was last seeded on. See
-    /// [`reseed_at_boundary`] and [`SkipReseed`].
     reseeded_at: Option<usize>,
     skip_reseed: SkipReseed,
-    /// Exclusive mode's rate follow (ADR 19). Holds the last negotiated rate,
-    /// so a rebuild comes back up on it instead of the device default.
     follow_rate: Option<u32>,
-    /// Rates the device already rejected, asked once each so an unsupported
-    /// rate doesn't rebuild every tick. A list, or a queue alternating two
-    /// unsupported rates would rebuild at every boundary. Cleared on mode or
-    /// device change.
     refused_rates: Vec<u32>,
-    /// The view playback started in (ADR 17).
     scope: continuation::Scope,
-    /// Library ids in pool order, lined up with `Session::queue`. The audible
-    /// entry seeds continuation, and the whole vec is what it must not hand
-    /// back.
     pool_ids: Vec<Option<i64>>,
-    /// Earlier sessions' pools, capped at `HEARD_CAP`. The random and similar
-    /// draws start sessions, so a guard off the pool alone resets on the
-    /// press most likely to repeat.
     heard: VecDeque<i64>,
-    /// A continuation query is out. The pump ticks every 16 ms and a provider
-    /// takes tens of ms, so without this one dry-out fires dozens.
+    /// The pump ticks every 16 ms and a provider takes tens of ms, so without
+    /// this one dry-out fires dozens.
     continuing: bool,
-    /// An empty batch doesn't move the queue revision, so this stops the pump
-    /// re-asking an exhausted provider every tick.
     continued_rev: Option<u64>,
-    /// What the continuation toggle turns back on, since Off is a mode.
     last_continuation: continuation::Mode,
-    /// Where the audible station's current song started, None when nothing
-    /// live is audible. The position counts the whole listen.
     song_start: Option<SongStart>,
-    /// The plugin the session's Unknown rows are searched on, the one the
-    /// panel that started it would pick.
     unknown_source: Option<String>,
     placeholders: Placeholders,
-    /// Notified on position ticks, so the player itself only notifies on
-    /// state changes. See [`observe_clock`].
     clock: Entity<Clock>,
-    /// Every queue edit's undo, whoever made it. In a cell because the
-    /// removes and moves are `&self` calls. Session-only.
     queue_undo: RefCell<History<QueueStep>>,
-    /// Numbers sessions, since each one numbers its entries from zero.
     queue_session: u64,
 }
 
 impl Player {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let settings = Settings::load();
-        // Off isn't a strategy to toggle back to, so arm the default.
+
         let last_continuation = match settings.session.continuation {
             continuation::Mode::Off => continuation::Mode::default(),
             mode => mode,
@@ -1054,9 +806,6 @@ impl Player {
         }
     }
 
-    /// What the pump compares to decide whether a tick is a state change.
-    /// The sleep countdown is cut to the whole minutes the menubar shows,
-    /// or an armed timer would wake every player observer once a second.
     fn pump_key(&self, entry: Option<u64>) -> PumpKey {
         let mut view = self.view();
         view.sleep_remaining_secs = view.sleep_remaining_secs.map(|secs| secs.div_ceil(60));
@@ -1068,9 +817,6 @@ impl Player {
         }
     }
 
-    /// Per-key album group (ADR 17), ReplayGain (ADR 19), cue span and
-    /// library id. The group comes from the album tags, so tracks of one rip
-    /// share it and the crossfade leaves their gapless splice alone.
     fn queue_meta_for(&mut self, keys: &[TrackKey]) -> QueueMeta {
         if self.meta_conn.is_none() {
             let db = rox_core::settings::data_dir().join("library.db");
@@ -1079,8 +825,6 @@ impl Player {
         resolve_queue_meta(self.meta_conn.as_ref(), keys)
     }
 
-    /// Call after [`queue_meta_for`](Self::queue_meta_for), which opens the
-    /// connection.
     fn locators_for(&self, keys: &[TrackKey]) -> Vec<Locator> {
         resolve_locators(self.meta_conn.as_ref(), keys)
     }
@@ -1089,7 +833,6 @@ impl Player {
         self.feed.clone()
     }
 
-    /// None with no session or before the first track opens.
     pub fn now_playing(&self) -> Option<NowPlaying> {
         let session = self.session.as_ref()?;
         let (track, secs) = session.shared.position(session.device_rate)?;
@@ -1104,7 +847,7 @@ impl Player {
         let origin = key.origin();
         let live = session.live.get(track).copied().unwrap_or(false);
         let shift = live.then(|| session.shared.shift(track)).flatten();
-        // The pump's observation belongs to the entry it was seen on.
+
         let observed = self
             .song_start
             .as_ref()
@@ -1127,8 +870,6 @@ impl Player {
         })
     }
 
-    /// Where the audible station's songs turned over within the buffer, as
-    /// distances back from the live edge, oldest first.
     pub fn live_marks(&self) -> Vec<LiveMark> {
         let Some(session) = self.session.as_ref() else {
             return Vec::new();
@@ -1137,17 +878,12 @@ impl Player {
             return Vec::new();
         };
 
-        // Guard on the shift's index, so a station pre-rolled behind a file
-        // doesn't hand its marks to the file's strip.
         match session.shared.shift(track).is_some() {
             true => session.shared.live_marks(),
             false => Vec::new(),
         }
     }
 
-    /// Where the audible station's connection broke and resumed, oldest
-    /// first. A seek back stops at a break, since the bytes either side don't
-    /// decode as one run, so strips draw these as walls.
     pub fn live_gaps(&self) -> Vec<LiveGap> {
         let Some(session) = self.session.as_ref() else {
             return Vec::new();
@@ -1156,7 +892,6 @@ impl Player {
             return Vec::new();
         };
 
-        // Same guard as `live_marks`.
         match session.shared.shift(track).is_some() {
             true => session.shared.live_gaps(),
             false => Vec::new(),
@@ -1167,9 +902,6 @@ impl Player {
         self.send(Cmd::Seek(secs.max(0.0)));
     }
 
-    /// Play the audible station from `behind_secs` back in its buffer, zero
-    /// being the live edge, clamped to the oldest held second. No-op for a
-    /// file.
     pub fn seek_live(&self, behind_secs: f64) {
         self.send(Cmd::SeekLive(behind_secs.max(0.0)));
     }
@@ -1178,15 +910,10 @@ impl Player {
         self.seek_live(0.0);
     }
 
-    /// Replace the playing context, starting at its first track. See
-    /// [`play_at`](Self::play_at).
     pub fn play(&mut self, queue: Vec<TrackKey>, cx: &mut Context<Self>) {
         self.play_at(queue, 0, cx);
     }
 
-    /// Replace the playing context and start at `start`, keeping the tracks
-    /// before it as history for Prev. The explicit queue survives the swap
-    /// and resumes right after the starting track (ADR 16).
     pub fn play_at(&mut self, queue: Vec<TrackKey>, start: usize, cx: &mut Context<Self>) {
         if queue.is_empty() {
             return;
@@ -1194,8 +921,7 @@ impl Player {
 
         let start = start.min(queue.len() - 1);
         let queued: Vec<TrackKey> = self.queued().iter().map(|e| self.key_for(e)).collect();
-        // The order being replaced, for an undo to bring back around the
-        // track that plays then.
+
         let replaced = self.order_model().and_then(|order| order.rebuild_back());
         self.start_session(queue, start, None, Vec::new(), false, cx);
 
@@ -1203,10 +929,6 @@ impl Player {
             self.record_queue(vec![op], None);
         }
 
-        // Spliced after the start rather than seeded, or the fresh context's
-        // shuffle would scatter it. The shuffle is queued ahead of this insert,
-        // and a fresh session numbers entries by position, so the start is
-        // entry `start`.
         if !queued.is_empty() && self.session.is_some() {
             self.splice(
                 Some(start as u64),
@@ -1221,9 +943,6 @@ impl Player {
         }
     }
 
-    /// Launch restore for old settings files that saved a single track,
-    /// loaded paused. Newer files go through
-    /// [`restore_queue`](Self::restore_queue).
     pub fn restore(&mut self, key: TrackKey, position_secs: f64, cx: &mut Context<Self>) {
         self.start_session(
             vec![key],
@@ -1236,8 +955,6 @@ impl Player {
         self.queue_undo.borrow_mut().clear();
     }
 
-    /// The launch restore: the whole play order, paused at `cursor`.
-    /// `explicit` runs parallel to `queue`.
     pub fn restore_queue(
         &mut self,
         queue: Vec<TrackKey>,
@@ -1257,17 +974,14 @@ impl Player {
         self.queue_undo.borrow_mut().clear();
     }
 
-    /// Lets a panel skip re-reading the snapshot when nothing changed.
     pub fn queue_rev(&self) -> Option<u64> {
         Some(self.session.as_ref()?.shared.queue_rev())
     }
 
-    /// Poll this each tick and only read the title when it moves.
     pub fn title_rev(&self) -> Option<u64> {
         Some(self.session.as_ref()?.shared.title_rev())
     }
 
-    /// What the playing station says is on, None for anything else.
     pub fn live_title(&self) -> Option<IcyTitle> {
         let session = self.session.as_ref()?;
         let (track, _) = session.shared.position(session.device_rate)?;
@@ -1275,8 +989,6 @@ impl Player {
         session.shared.live_title(track)
     }
 
-    /// The playing station's own description off its response headers, None
-    /// off a station. The only description a typed-in URL gets.
     pub fn station_info(&self) -> Option<StationInfo> {
         let session = self.session.as_ref()?;
         let (track, _) = session.shared.position(session.device_rate)?;
@@ -1284,8 +996,6 @@ impl Player {
         session.shared.station_info(track)
     }
 
-    /// None for a local file or an unopened stream. Changes move the title
-    /// revision, so title pollers see them on the same tick.
     pub fn stream_state(&self) -> Option<StreamState> {
         let session = self.session.as_ref()?;
         let (track, _) = session.shared.position(session.device_rate)?;
@@ -1293,7 +1003,6 @@ impl Player {
         session.shared.stream_state(track)
     }
 
-    /// Time into the station's current song, None until it names one.
     pub fn song_elapsed(&self) -> Option<f64> {
         let now = self.now_playing()?;
 
@@ -1301,17 +1010,12 @@ impl Player {
             .map(|start| song_clock(now.position_secs, Some(start)))
     }
 
-    /// The playing track's tags, with a station's current song laid over the
-    /// library row. Every surface naming the playing track reads this, since
-    /// a station announces its songs in band.
     pub fn now_meta(&self, library: &Library) -> Option<store::TrackMeta> {
         let key = self.now_playing()?.key;
 
         self.live_over(library.meta_for_key(&key))
     }
 
-    /// [`now_meta`](Self::now_meta) for a caller already holding the row,
-    /// like the track info readout's cache.
     pub fn live_over(&self, row: Option<store::TrackMeta>) -> Option<store::TrackMeta> {
         let Some(title) = self.live_title() else {
             return row;
@@ -1320,8 +1024,6 @@ impl Player {
         Some(crate::radio::live_tags(row, &title))
     }
 
-    /// The explicit up-next queue ahead of the playing track, apart from the
-    /// context around it. Empty during plain context playback.
     pub fn queued(&self) -> Vec<QueueEntry> {
         let Some(session) = self.session.as_ref() else {
             return Vec::new();
@@ -1337,21 +1039,16 @@ impl Player {
             .collect()
     }
 
-    /// The track a skip, jump or queue start is opening, while the open runs.
-    /// A gapless pre-decode never shows here: nobody is waiting on it.
     pub fn opening(&self) -> Option<TrackKey> {
         let session = self.session.as_ref()?;
         if let Some(idx) = session.shared.opening() {
             return self.key_at(idx);
         }
 
-        // A Next held on a placeholder's search is the same wait.
         let waiting = self.placeholders.waiting.as_ref()?;
         (waiting.from == self.playing_after()).then(|| waiting.key.clone())
     }
 
-    /// The audible track's download, while it lasts: a plugin stream or a
-    /// server's file being fetched whole. None for anything else.
     pub fn buffered(&self) -> Option<Arc<dyn rox_playback::download::Buffered>> {
         let session = self.session.as_ref()?;
         let (track, _) = session.shared.position(session.device_rate)?;
@@ -1359,11 +1056,6 @@ impl Player {
         session.shared.buffered(track)
     }
 
-    /// The next `n` entries after the one the engine is opening or adopted
-    /// last, explicit or not: what the engine will open next, for a source
-    /// that wants to open them early. Counting from the audible entry instead
-    /// reopens the track a skip is opening or already opened, while the clock
-    /// still reads the one before it.
     pub fn upcoming_locators(&self, n: usize) -> Vec<Locator> {
         let Some(session) = self.session.as_ref() else {
             return Vec::new();
@@ -1380,10 +1072,6 @@ impl Player {
             .collect()
     }
 
-    /// The next `n` entries the listener hears after the audible one, queued
-    /// or context, with each entry's id for [`jump_to`](Self::jump_to). Clones
-    /// a path per entry, so read it when `queue_rev` or the audible track
-    /// moves, not per frame.
     pub fn up_next(&self, n: usize) -> Vec<(u64, TrackKey)> {
         let Some(session) = self.session.as_ref() else {
             return Vec::new();
@@ -1404,11 +1092,6 @@ impl Player {
         self.queued().len()
     }
 
-    /// Two cue tracks of one image share a locator, so anything naming or
-    /// resolving a queue row comes through here, never `entry.locator`. An
-    /// entry the mirror lacks falls back to its locator, a remote one under
-    /// an empty source that matches no row. A plugin locator carries its
-    /// whole key.
     pub fn key_for(&self, entry: &QueueEntry) -> TrackKey {
         self.key_at(entry.idx)
             .unwrap_or_else(|| match &entry.locator {
@@ -1438,9 +1121,6 @@ impl Player {
         self.session.as_ref()?.queue.get(idx).cloned()
     }
 
-    /// The play order for the close-time persist. The cursor comes off the
-    /// position clock, so it names the track you hear rather than one opened
-    /// for the gapless boundary.
     pub fn queue_state(&self) -> Option<QueueStatePersist> {
         let session = self.session.as_ref()?;
         let snap = session.shared.queue_snapshot();
@@ -1457,8 +1137,6 @@ impl Player {
         Some((entries, cursor, position_secs))
     }
 
-    /// The play order for the control socket, with the stable ids an edit
-    /// needs.
     pub fn play_order(&self) -> Option<PlayOrder> {
         let session = self.session.as_ref()?;
         let snap = session.shared.queue_snapshot();
@@ -1474,25 +1152,17 @@ impl Player {
         Some((entries, cursor))
     }
 
-    /// Queue at the front of the explicit queue. With nothing loaded this
-    /// loads them paused.
     pub fn play_next(&mut self, keys: Vec<TrackKey>, cx: &mut Context<Self>) {
         let after = self.playing_after();
         let undo = self.insert(after, keys, false, cx);
         self.record_queue(undo.into_iter().collect(), None);
     }
 
-    /// Splice after the playing track and jump to the first, keeping the
-    /// queue behind them. A batch of stations clears the queue, and leaving a
-    /// station takes it out. Play Next and Add to Queue leave stations alone.
     pub fn play_now(&mut self, keys: Vec<TrackKey>, cx: &mut Context<Self>) {
-        // `insert` bails on its own, but the station rules below would not.
         if keys.is_empty() {
             return;
         }
 
-        // Asked before the splice: after the jump, the station you left is
-        // just another entry.
         let leaving = self.playing_station();
 
         let cleared = match replaces_queue(&keys) {
@@ -1509,33 +1179,23 @@ impl Player {
         }
     }
 
-    /// Append after anything already queued, before the context resumes.
-    /// With nothing loaded this loads them paused.
     pub fn enqueue(&mut self, keys: Vec<TrackKey>, cx: &mut Context<Self>) {
         let after = self.enqueue_after();
         let undo = self.insert(after, keys, false, cx);
         self.record_queue(undo.into_iter().collect(), None);
     }
 
-    /// Matched by pool index off the position clock, so Play Next goes after
-    /// what you hear rather than a track opened for the gapless boundary, and
-    /// a file queued twice resolves to the right occurrence.
     fn audible_index(&self, snap: &QueueSnapshot) -> Option<usize> {
         let now = self.now_playing()?;
         snap.entries.iter().position(|e| e.idx == now.audible_idx)
     }
 
-    /// The newest track the engine adopted, which is where a skip went even
-    /// while the clock still reads the old track. Under a crossfade the clock
-    /// flips at the midpoint (ADR 19), so this avoids waiting the fade out.
     fn adopted_index(&self, snap: &QueueSnapshot) -> Option<usize> {
         let session = self.session.as_ref()?;
         let adopted = session.shared.segments.lock().unwrap().last()?.track;
         snap.entries.iter().position(|e| e.idx == adopted)
     }
 
-    /// The entry the engine is opening or adopted last, ahead of the clock
-    /// near a boundary and after a skip.
     fn decode_index(&self, snap: &QueueSnapshot) -> Option<usize> {
         let session = self.session.as_ref()?;
 
@@ -1547,7 +1207,6 @@ impl Player {
             .or_else(|| self.audible_index(snap))
     }
 
-    /// Falls back to the published cursor before audio starts.
     fn playing_after(&self) -> Option<u64> {
         let session = self.session.as_ref()?;
         let audible = self.now_playing().map(|now| now.audible_idx);
@@ -1563,7 +1222,6 @@ impl Player {
         self.playing_after()
     }
 
-    /// The last explicit entry after the playing track, or the playing track.
     fn enqueue_after(&self) -> Option<u64> {
         let session = self.session.as_ref()?;
         let snap = session.shared.queue_snapshot();
@@ -1580,8 +1238,6 @@ impl Player {
         Some(after)
     }
 
-    /// Splice keys in as explicit entries, or start playback with no session.
-    /// Returns the undo, for the caller to record.
     fn insert(
         &mut self,
         after: Option<u64>,
@@ -1593,8 +1249,6 @@ impl Player {
             return None;
         }
 
-        // Queueing onto nothing loads the queue and waits for Play, the way
-        // a launch restore does. Only a play starts it.
         if self.session.is_none() {
             match and_play {
                 true => self.play(keys, cx),
@@ -1618,8 +1272,6 @@ impl Player {
         ))
     }
 
-    /// Play `key` now from `secs` in, for bookmarks. The offset rides the
-    /// insert command, so the track's head is never heard.
     pub fn play_now_at(&mut self, key: TrackKey, secs: f64, cx: &mut Context<Self>) {
         if self.session.is_none() {
             self.play(vec![key], cx);
@@ -1641,10 +1293,6 @@ impl Player {
         self.record_queue(vec![undo], None);
     }
 
-    /// The insert hand-queued keys and continuation batches share. `groups`
-    /// overrides the library's album grouping where it's Some. `restore` is
-    /// an undo or redo, which leaves a played-out queue ended. Returns the
-    /// new entries' ids.
     #[allow(clippy::too_many_arguments)]
     fn splice(
         &mut self,
@@ -1657,8 +1305,6 @@ impl Player {
         restore: bool,
         cx: &mut Context<Self>,
     ) -> Vec<u64> {
-        // Bail before anything grows: `pool_ids` runs parallel to the pool,
-        // and a half-applied splice would slide them apart for good.
         if self.session.is_none() {
             return Vec::new();
         }
@@ -1676,14 +1322,13 @@ impl Player {
         let Some(session) = self.session.as_mut() else {
             return Vec::new();
         };
-        // The engine numbers an entry by its pool index, and the mirror grows
-        // with the pool, so the new ids are known before the engine runs.
+
         let first = session.queue.len() as u64;
         let ids = (first..first + keys.len() as u64).collect();
         session.queue.extend(keys);
         session.gains.extend(meta.gains.iter().copied());
         session.live.extend(live_flags(&locators));
-        // A play now is the one insert someone is waiting on.
+
         let cmd = Cmd::Insert {
             after,
             locators,
@@ -1704,13 +1349,6 @@ impl Player {
         ids
     }
 
-    /// Files rox moved on disk, old path to new. The mirror's keys take the
-    /// new paths at once, so every view resolving an entry finds its row
-    /// again. The engine's pool still holds the old locators and is never
-    /// rewritten, so each entry but the audible one is swapped for a fresh
-    /// one at the new path, the way a placeholder's hit lands: an insert
-    /// after it, then a remove. The audible entry plays on from the file it
-    /// holds open, and is swapped once it's no longer audible.
     pub fn follow_moves(&mut self, moves: &[(PathBuf, PathBuf)], cx: &mut Context<Self>) {
         let audible = self.now_playing().map(|now| now.audible_idx);
         let Some(session) = self.session.as_mut() else {
@@ -1743,7 +1381,6 @@ impl Player {
         cx.notify();
     }
 
-    /// The moved audible entry's swap, once it's no longer audible.
     fn swap_moved_audible(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.session.as_ref().and_then(|s| s.moved_audible) else {
             return;
@@ -1768,8 +1405,6 @@ impl Player {
         }
     }
 
-    /// Replaces `entry` in the engine's order with a fresh one at its mirror
-    /// key, in the same spot and with the same flags.
     fn swap_entry(&mut self, entry: &QueueEntry, cx: &mut Context<Self>) {
         let Some(key) = self.key_at(entry.idx) else {
             return;
@@ -1792,12 +1427,10 @@ impl Player {
         }
     }
 
-    /// The engine refuses the playing entry, so callers needn't guard it.
     pub fn remove_from_queue(&self, id: u64) {
         self.remove_many_from_queue(vec![id]);
     }
 
-    /// One command and one queue publish for the whole batch.
     pub fn remove_many_from_queue(&self, ids: Vec<u64>) {
         if ids.is_empty() {
             return;
@@ -1808,17 +1441,13 @@ impl Player {
         self.record_queue(undo.into_iter().collect(), None);
     }
 
-    /// Drop every up-next explicit entry. The playing track and context stay.
     pub fn clear_queue(&self) {
         let undo = self.edit_queue(Op::Remove(self.queued_refs()));
         self.record_queue(undo.into_iter().collect(), None);
     }
 
-    /// Drop `id` once the engine has moved off it. It can't be a command
-    /// behind the insert: the engine drains its channel before acting, so a
-    /// remove sent after the jump arrives while the station is still audible,
-    /// and the engine refuses to remove the audible entry. If the jump never
-    /// lands, the station keeps its place.
+    /// Not a command behind the insert: the engine drains its channel before
+    /// acting and refuses to remove the audible entry.
     fn drop_when_left(&self, id: u64, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             for _ in 0..QUEUE_WAIT_TRIES {
@@ -1839,8 +1468,6 @@ impl Player {
         .detach();
     }
 
-    /// Moves the entry to the front of the queue before jumping: a bare jump
-    /// would strand everything above it behind the cursor as history.
     pub fn play_queued(&self, id: u64) {
         if let Some(after) = self.playing_entry().filter(|&playing| playing != id) {
             self.send(Cmd::Move {
@@ -1851,13 +1478,10 @@ impl Player {
         self.jump_to(id);
     }
 
-    /// Move a queued entry to just after `after`, or to the front when None.
     pub fn move_in_queue(&self, id: u64, after: Option<u64>) {
         self.move_run_in_queue(&[id], after);
     }
 
-    /// Move entries to just after `after` as one run in the order given,
-    /// one undo step for the lot. Moves of the same run close together merge.
     pub fn move_run_in_queue(&self, ids: &[u64], after: Option<u64>) {
         let mut undo = Vec::new();
         let mut after = after;
@@ -1886,7 +1510,6 @@ impl Player {
 
     // ── Queue undo ──
 
-    /// Take the last queue edit back. False when there was none to take.
     pub fn undo_queue(&mut self, cx: &mut Context<Self>) -> bool {
         self.step_queue(true, cx)
     }
@@ -1895,9 +1518,6 @@ impl Player {
         self.step_queue(false, cx)
     }
 
-    /// A step whose entries are all gone (taken by continuation, a moved
-    /// file's swap, or a station left behind) does nothing and is dropped,
-    /// and the one under it runs instead.
     fn step_queue(&mut self, back: bool, cx: &mut Context<Self>) -> bool {
         loop {
             let step = {
@@ -1944,9 +1564,6 @@ impl Player {
             .collect()
     }
 
-    /// The engine's published order as an undo plans against it. The next id
-    /// comes off the mirror, which is ahead of the snapshot by any insert the
-    /// engine hasn't drained yet.
     fn order_model(&self) -> Option<Order> {
         let session = self.session.as_ref()?;
         let entries = session
@@ -1972,7 +1589,6 @@ impl Player {
         ))
     }
 
-    /// A remove or a move, planned and sent at once. Returns its undo.
     fn edit_queue(&self, op: Op) -> Option<Op> {
         let mut order = self.order_model()?;
         let applied = order.apply(QueueStep::new(vec![op]));
@@ -1983,7 +1599,6 @@ impl Player {
 
                 queue_undo::Edit::Move { id, after } => self.send(Cmd::Move { id, after }),
 
-                // Removes and moves never plan an insert.
                 queue_undo::Edit::Insert { .. } => {
                     log::warn!("queue edit planned an insert outside an undo");
                 }
@@ -2020,7 +1635,6 @@ impl Player {
             .record(QueueStep::new(undo), key, Instant::now());
     }
 
-    /// An entry swapped for a fresh one in its place, for the steps naming it.
     fn follow_queue_ref(&self, was: u64, now: u64) {
         let remap = HashMap::from([(self.entry_ref(was), self.entry_ref(now))]);
         self.remap_queue_steps(&remap);
@@ -2049,12 +1663,10 @@ impl Player {
             return;
         }
         let start = start.min(queue.len() - 1);
-        // A restore re-derives groups, gains and spans here, so none of them
-        // are persisted.
+
         let meta = self.queue_meta_for(&queue);
         let (groups, gains, spans) = (meta.groups, meta.gains, meta.spans);
-        // A paused start renders nothing, so prime the feed with a frame at
-        // the load position. A cue track's clock runs from its span's start.
+
         let locators = self.locators_for(&queue);
         let prime = paused_at.map(|secs| {
             let offset = spans
@@ -2065,8 +1677,7 @@ impl Player {
                 .unwrap_or(0.0);
             (locators[start].clone(), offset + secs.max(0.0))
         });
-        // The outgoing pool joins the heard ring before it's replaced. On a
-        // rebuild the same ids come straight back, so the fold is a no-op.
+
         remember_held(&mut self.heard, self.pool_ids.iter().flatten().copied());
         self.pool_ids = meta.ids;
         self.scope = continuation::Scope::default();
@@ -2074,8 +1685,7 @@ impl Player {
         self.placeholders.reset();
         self.continuing = false;
         self.continued_rev = None;
-        // The marker's indices belong to the outgoing pool. The start below
-        // orders its own tail, so the first tick adopts it without ranking.
+
         self.reseeded_at = None;
         self.skip_reseed = SkipReseed::Idle;
         self.song_start = None;
@@ -2094,8 +1704,6 @@ impl Player {
                 groups,
                 gains,
                 spans,
-                // Passed in, not sent: the engine's first open happens before
-                // it reads the channel.
                 live_buffer_secs: clamp_live_buffer_secs(self.settings.live_buffer_secs),
                 opener: crate::openers::current(),
             },
@@ -2112,10 +1720,8 @@ impl Player {
             Ok(session) => {
                 self.feed.set_sample_rate(session.device_rate);
                 let rate = session.device_rate;
-                // Ask the next open for the rate this one settled on, so a
-                // rebuild doesn't drop to the device default and follow back
-                // with a second gap. Exclusive only: a shared mixer rate would
-                // make the switch into exclusive open at the wrong rate first.
+                // Ask the next open for the rate this one settled on, exclusive only: a
+                // shared mixer rate would open exclusive at the wrong rate first.
                 self.follow_rate = (session.negotiated.mode == Mode::Exclusive)
                     .then_some(session.negotiated.sample_rate);
                 self.session = Some(session);
@@ -2124,8 +1730,7 @@ impl Player {
                 if let Some((locator, secs)) = prime {
                     self.prime_feed(locator, secs, rate, cx);
                 }
-                // Under Similar the engine's shuffle flag leaves pool order,
-                // so a fresh context orders its tail here.
+
                 if !preserve_order
                     && self.settings.session.shuffle
                     && self.shuffle_mode() == ShuffleMode::Similar
@@ -2138,27 +1743,17 @@ impl Player {
         cx.notify();
     }
 
-    /// The transport's eject: drop the session so every view goes idle.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         self.session = None;
         self.queue_undo.borrow_mut().clear();
         self.pump = None;
         self.error = None;
         self.ab_pending_a = None;
-        // Left running, the timer would arm a stop over the next play.
+
         self.sleep = None;
         cx.notify();
     }
 
-    /// Drain the tap on a timer instead of a render pass. The timer ticks all
-    /// session so the audio views keep feeding and a resume (flipped on the
-    /// audio thread) is noticed. The player itself notifies only when
-    /// [`PumpKey`] moves: a play-state edge, a track or entry change, a new
-    /// queue revision, or anything else a panel draws from [`PlayerView`].
-    /// Queue commands are fire-and-forget, so the revision bumps after the
-    /// enqueue's own notify, and without that wake a paused queue view lags
-    /// one edit. The [`Clock`] ticks every pump tick while audio moves and on
-    /// a paused seek. A settled pause or a played-out queue notifies nobody.
     fn start_pump(&mut self, cx: &mut Context<Self>) {
         let mut seen = self.pump_key(self.playing_entry());
         let mut seen_pos = self.paused_key();
@@ -2169,9 +1764,7 @@ impl Player {
                     if this.session.is_none() {
                         return false;
                     }
-                    // The output stream died. A swap keeps this pump over the
-                    // same engine; a rebuild or failure ends it. Two pumps on
-                    // one session would double-drain the tap.
+
                     if this
                         .session
                         .as_ref()
@@ -2179,29 +1772,25 @@ impl Player {
                     {
                         return this.reopen_device(cx);
                     }
-                    // A rate follow rebuilds, which brings its own pump.
+
                     if this.follow_source_rate(cx) {
                         return false;
                     }
                     this.drain_tap();
-                    // Lets the signal hub see a song change without holding
-                    // the player.
+
                     let entry = this.playing_entry();
                     this.feed.set_track(entry);
                     this.tick_sleep(cx);
-                    // Continuation (ADR 17). A no-op on nearly every tick.
+
                     this.continue_if_dry(cx);
-                    // The pump is the only thing watching the audible track
-                    // often enough to see boundaries, song turnovers and
-                    // refused entries go past.
+
                     this.reseed_on_boundary(cx);
                     this.track_song_start();
                     this.take_refusal(cx);
                     this.swap_moved_audible(cx);
                     let key = this.pump_key(entry);
                     let playing = key.view.playing;
-                    // A paused seek moves the clock without moving audio or the
-                    // revision, so compare the resolved position while paused.
+
                     let pos = if playing { None } else { this.paused_key() };
                     match pump_wake(key != seen, playing, pos != seen_pos) {
                         Wake::Player => cx.notify(),
@@ -2219,13 +1808,6 @@ impl Player {
         }));
     }
 
-    /// Record the station clock when the audible station's ICY title turns
-    /// over, so the transport can show the song rather than the listen.
-    ///
-    /// Gated on the title revision so the common tick skips the title lock.
-    /// The revision is global, so the title compare filters out another
-    /// entry's bump. [`Shared::publish_title`] drops a pause rejoin's repeated
-    /// title, so a resumed listener keeps their clock.
     fn track_song_start(&mut self) {
         let Some(session) = self.session.as_ref() else {
             self.song_start = None;
@@ -2256,8 +1838,6 @@ impl Player {
         };
 
         if starts_new_song(self.song_start.as_ref(), idx, &title) {
-            // A standing record means we watched this change. An empty one
-            // means the entry just became audible, mid-song.
             let from_start = self.song_start.is_some();
             self.song_start = Some(SongStart {
                 idx,
@@ -2267,26 +1847,16 @@ impl Player {
                 from_start,
             });
         } else if let Some(start) = self.song_start.as_mut() {
-            // Another entry moved the revision. Take it so the next tick is
-            // cheap again.
             start.rev = rev;
         }
     }
 
-    /// The continuation trigger (ADR 17). Keep it out of the engine: its
-    /// decode cursor runs a ring ahead of the speakers, and firing there
-    /// would put the audio thread inside the library stores.
+    /// Keep it out of the engine: firing there would put the audio thread inside
+    /// the library stores.
     fn continue_if_dry(&mut self, cx: &mut Context<Self>) {
         self.request_continuation(false, cx);
     }
 
-    /// Ask the active provider for a batch and append it. `force` skips the
-    /// dry-out test and revision guard, for engaging Similar. It still waits
-    /// on `continuing`, or a press on a dry-out tick splices two batches.
-    ///
-    /// A forced draw stamps the revision on the way in and clears it on the
-    /// way out: its batch lands on a full queue, so a leftover stamp would
-    /// stop the queue asking for more when it really runs down.
     fn request_continuation(&mut self, force: bool, cx: &mut Context<Self>) {
         let mode = self.settings.session.continuation;
         if mode == continuation::Mode::Off || self.continuing {
@@ -2302,8 +1872,7 @@ impl Player {
         if !force && self.continued_rev == Some(rev) {
             return;
         }
-        // The audible cursor, not the decode cursor, which has run ahead for
-        // the gapless boundary.
+
         let audible = session.shared.position(session.device_rate).map(|(t, _)| t);
         if !force && !self.running_dry() {
             return;
@@ -2313,19 +1882,14 @@ impl Player {
             scope: self.scope.clone(),
             recent: self.pool_ids.iter().flatten().copied().collect(),
             count: continuation::BATCH,
-            // Taken on this tick so the refill scores the model the queue is
-            // sorted by.
             model: crate::acoustic::acoustic_source().id().to_string(),
         };
-        // The radio draw follows the shuffle order. Read on the same tick
-        // that checked the mode.
+
         let order = self.queue_order();
         self.continuing = true;
         self.continued_rev = Some(rev);
         let db_path = rox_core::settings::data_dir().join("library.db");
         cx.spawn(async move |this, cx| {
-            // Blocking store queries go on the background executor (ADR 14),
-            // on their own connection.
             let provided = matches!(seed.scope, continuation::Scope::Provided(_));
             let picks = cx
                 .background_executor()
@@ -2336,8 +1900,6 @@ impl Player {
                 .await
                 .unwrap_or_default();
 
-            // A provided batch can bring rows the projection hasn't seen,
-            // like a radio's tracks, which it wrote as it drew them.
             if provided && !picks.is_empty() {
                 cx.update(crate::plugins::reload_library).ok();
             }
@@ -2347,9 +1909,7 @@ impl Player {
                 if force {
                     this.continued_rev = None;
                 }
-                // Similar was engaged while this query was out: its forced draw
-                // was turned away by `continuing`, and the landing just dropped
-                // this batch as the wrong order. Ask again for it.
+
                 if order != continuation::Order::Similar && this.similar_order() {
                     this.request_continuation(true, cx);
                 }
@@ -2359,10 +1919,8 @@ impl Player {
         .detach();
     }
 
-    /// Append a provider's batch as context entries. Never start a successor
-    /// session instead: the gapless boundary (ADR 3) holds because these are
-    /// more entries in the append-only pool, and a new session tears the
-    /// stream down (ADR 16).
+    /// Never start a successor session: the gapless boundary holds because these
+    /// are more entries in the append-only pool.
     fn land_continuation(
         &mut self,
         mode: continuation::Mode,
@@ -2371,8 +1929,6 @@ impl Player {
         picks: Vec<Pick>,
         cx: &mut Context<Self>,
     ) {
-        // Drop a stale answer: the mode, order, or session changed while the
-        // query ran.
         if mode != self.settings.session.continuation
             || order != self.queue_order()
             || self.continued_rev.is_none()
@@ -2380,17 +1936,13 @@ impl Player {
         {
             return;
         }
-        // Re-check the trigger: the query took long enough to pause or queue
-        // an album in. A forced batch skips the dry-out, its queue is full on
-        // purpose.
+
         if !continuation_wanted(self.transport_playing(), self.stop_after)
             || (!force && !self.running_dry())
         {
             return;
         }
         if picks.is_empty() {
-            // Playback ends here. Continuation never falls back to another
-            // provider.
             log::info!("continuation: {} had nothing left", mode.label());
             return;
         }
@@ -2398,23 +1950,18 @@ impl Player {
         if resolved.is_empty() {
             return;
         }
-        // Shuffle the batch itself, never the whole tail: that would scramble
-        // a hand-built queue every batch.
+
         if self.settings.session.shuffle && self.shuffle_mode() == ShuffleMode::Random {
             shuffle_slice(&mut resolved);
         }
         let (keys, groups): (Vec<TrackKey>, Vec<Option<u64>>) = resolved.into_iter().unzip();
-        // Context, not queue: the queue widgets stay quiet about it, but it's
-        // in the timeline and removable.
+
         self.splice(None, keys, Some(groups), false, false, None, false, cx);
         if self.similar_order() {
             self.order_tail_by_similarity(1, None, false, cx);
         }
     }
 
-    /// Re-rank the tail against what's audible, once per boundary. Reads the
-    /// audible pool index (a few atomics) rather than a queue snapshot, which
-    /// clones a path per entry every tick.
     fn reseed_on_boundary(&mut self, cx: &mut Context<Self>) {
         let Some(session) = self.session.as_ref() else {
             return;
@@ -2426,8 +1973,7 @@ impl Player {
         if last == Some(audible) {
             return;
         }
-        // The skip's re-seed is spent here either way. A ranking still in
-        // flight keeps its claim and releases it when it gives up.
+
         let (claim, skipped) = self.skip_reseed.spend();
         self.skip_reseed = claim;
         if reseed_at_boundary(self.similar_order(), skipped, audible, last) {
@@ -2435,9 +1981,6 @@ impl Player {
         }
     }
 
-    /// Counted from the audible cursor (ADR 17). The published cursor stands
-    /// in before the first frame, so a session that starts short fires on its
-    /// first tick.
     fn running_dry(&self) -> bool {
         let Some(session) = self.session.as_ref() else {
             return false;
@@ -2465,8 +2008,6 @@ impl Player {
         }
     }
 
-    /// An unresolvable pick drops out with its group, so the two never slide
-    /// apart.
     fn resolve_picks(&mut self, picks: &[Pick]) -> Vec<(TrackKey, Option<u64>)> {
         if self.meta_conn.is_none() {
             let db = rox_core::settings::data_dir().join("library.db");
@@ -2488,8 +2029,6 @@ impl Player {
         self.settings.session.continuation
     }
 
-    /// Takes effect at the next dry-out. Clears the guard so a switch on an
-    /// already short queue fires on the next tick.
     pub fn set_continuation_mode(&mut self, mode: continuation::Mode, cx: &mut Context<Self>) {
         if self.settings.session.continuation == mode {
             return;
@@ -2503,7 +2042,6 @@ impl Player {
         cx.notify();
     }
 
-    /// Off, or back on in the last strategy used.
     pub fn toggle_continuation(&mut self, cx: &mut Context<Self>) {
         let mode = match self.settings.session.continuation {
             continuation::Mode::Off => self.last_continuation,
@@ -2512,21 +2050,14 @@ impl Player {
         self.set_continuation_mode(mode, cx);
     }
 
-    /// Call after the play that seeded the session, since starting one
-    /// clears the scope (ADR 17).
     pub fn set_scope(&mut self, scope: continuation::Scope) {
         self.scope = scope;
     }
 
-    /// The plugin the session's Unknown rows are searched on. Call after the
-    /// play, like [`set_scope`](Self::set_scope). None falls back to the only
-    /// plugin running.
     pub fn set_unknown_source(&mut self, source: Option<String>) {
         self.unknown_source = source;
     }
 
-    /// The context's own provider as it saves itself, for the queue saved at
-    /// close.
     pub fn station(&self) -> Option<String> {
         match &self.scope {
             continuation::Scope::Provided(provided) => provided.saved(),
@@ -2534,15 +2065,12 @@ impl Player {
         }
     }
 
-    /// Call after `restore_queue`, since starting the session clears the scope.
     pub fn restore_station(&mut self, saved: &str, cx: &App) {
         if let Some(scope) = crate::plugins::station_from(saved, cx) {
             self.scope = scope;
         }
     }
 
-    /// The pool plus the heard ring: the pool forgets the past when a press
-    /// replaces it, and the ring lacks the present until one does.
     fn draw_seen(&self) -> HashSet<i64> {
         self.pool_ids
             .iter()
@@ -2552,17 +2080,12 @@ impl Player {
             .collect()
     }
 
-    /// Play a random unheard track from the current scope, with the run
-    /// around it as context. The scope is put back after the start so a
-    /// second press stays in the same list.
     pub fn play_random(&mut self, library: &Entity<Library>, cx: &mut Context<Self>) {
         let scope = self.scope.clone();
         let seen = self.draw_seen();
         let drawn = {
             let library = library.read(cx);
 
-            // The browse order, never every row: played-only plugin tracks,
-            // stations and hidden sources are in the projection too.
             let all: Vec<i64> = library
                 .projection()
                 .map(|p| {
@@ -2574,23 +2097,15 @@ impl Player {
                 })
                 .unwrap_or_default();
 
-            // A stale scope falls back to the whole library.
             draw_run(library, random_pool(&scope, &all), &seen)
                 .or_else(|| draw_run(library, &all, &seen))
         };
         let Some((keys, start)) = drawn else { return };
         self.play_at(keys, start, cx);
-        // After the play, never before: starting a session clears the scope.
+
         self.scope = scope;
     }
 
-    /// Play one track that sounds like `seed`, drawn library-wide off the
-    /// acoustic vectors (see [`embeddings::ranked`]). Runs on the background
-    /// executor: the first ask after the analysis pass writes rereads the
-    /// table, a few hundred milliseconds on a fifty-thousand-track library.
-    /// One track and no scope: what follows is continuation's business
-    /// (ADR 17), under Similar shuffle, which this turns on as a plugin's
-    /// radio does.
     pub fn play_similar_to(
         &mut self,
         seed: i64,
@@ -2599,7 +2114,7 @@ impl Player {
     ) {
         let db_path = rox_core::settings::data_dir().join("library.db");
         let model = crate::acoustic::acoustic_source().id().to_string();
-        // Taken before the start this press leads to replaces the pool.
+
         let seen = self.draw_seen();
         let library = library.clone();
         cx.spawn(async move |this, cx| {
@@ -2626,7 +2141,7 @@ impl Player {
                     return;
                 };
                 this.play(keys, cx);
-                // After the play: the mode orders and draws from what's queued.
+
                 this.shuffle_in_mode(ShuffleMode::Similar, cx);
             })
             .ok();
@@ -2634,7 +2149,6 @@ impl Player {
         .detach();
     }
 
-    /// Does nothing when the playing file isn't in the library.
     pub fn play_similar(&mut self, library: &Entity<Library>, cx: &mut Context<Self>) {
         let Some(seed) = self
             .now_playing()
@@ -2645,9 +2159,6 @@ impl Player {
         self.play_similar_to(seed, library, cx);
     }
 
-    /// Rebuild the session against the current output settings, at the spot
-    /// it's playing: everything denominated in the device rate goes with the
-    /// stream. False when there's nothing to rebuild from.
     fn rebuild_session(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(session) = self.session.as_ref() else {
             return false;
@@ -2664,8 +2175,7 @@ impl Player {
             .iter()
             .map(|e| self.entry_ref(e.id))
             .collect();
-        // Same music on a new stream, so keep what the start clears. Entry ids
-        // renumber, but a found track still hands its row over when it plays.
+
         let scope = self.scope.clone();
         let unknown_source = self.unknown_source.take();
         let adopting = std::mem::take(&mut self.placeholders.adopting);
@@ -2674,25 +2184,19 @@ impl Player {
         self.unknown_source = unknown_source;
         self.placeholders.adopting = adopting;
 
-        // The fresh session numbers the same order from zero.
         let remap = renumbered
             .into_iter()
             .enumerate()
             .map(|(id, was)| (was, self.entry_ref(id as u64)))
             .collect();
         self.remap_queue_steps(&remap);
-        // A restore comes up paused.
+
         if was_playing && self.session.is_some() {
             self.send(Cmd::TogglePause);
         }
         true
     }
 
-    /// Get back to audio after the device dropped out: swap the output under
-    /// the running engine, fall back to a rebuild, or stop with an error so
-    /// the UI doesn't show a frozen "playing". Returns whether the calling
-    /// pump carries on. Only the swap keeps it, since two pumps on one
-    /// session would double-drain the tap.
     fn reopen_device(&mut self, cx: &mut Context<Self>) -> bool {
         if self.session.is_none() {
             return false;
@@ -2711,21 +2215,14 @@ impl Player {
         false
     }
 
-    /// Reopen the output and hand the running engine the new ring. Costs only
-    /// the gap: a station keeps its connection, tape and capture, where a
-    /// rebuild would re-dial it and drop the timeshift buffer. False with no
-    /// session, no device, or a device back at another rate, which needs the
-    /// rebuild.
     fn swap_output(&mut self, cx: &mut Context<Self>) -> bool {
         let request = self.output_request();
         let Some(session) = self.session.as_mut() else {
             return false;
         };
 
-        // Clear the flag before the open, so a fault during the open gets its
-        // own pass instead of being cleared unseen.
         session.shared.device_lost.store(false, Ordering::Release);
-        // Release the dead stream first so the backend has the device back.
+
         drop(session.stream.take());
 
         let out = match output::open(&request, &session.shared) {
@@ -2753,7 +2250,7 @@ impl Player {
         session.negotiated = out.negotiated;
         session.tap = out.tap;
         session.stream = Some(out.stream);
-        // Sent after the fields above so nothing reads a half-moved session.
+
         let _ = session.tx.send(Cmd::SwapOutput(out.producer));
         self.error = None;
         cx.notify();
@@ -2761,9 +2258,6 @@ impl Player {
         true
     }
 
-    /// Exclusive mode follows the file's rate (ADR 19). A file's rate is only
-    /// known once it's open, so the first one is followed a beat late. Skips
-    /// rates the device already refused. Returns whether it rebuilt.
     fn follow_source_rate(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(session) = self.session.as_ref() else {
             return false;
@@ -2784,7 +2278,7 @@ impl Player {
         if !self.rebuild_session(cx) {
             return false;
         }
-        // The card came back at another rate, so it lacks this one.
+
         if self.negotiated().is_some_and(|n| n.sample_rate != rate) {
             self.refused_rates.push(rate);
         }
@@ -2805,8 +2299,6 @@ impl Player {
         self.session.as_ref().map(|s| &s.negotiated)
     }
 
-    /// The two modes' device picks are stored apart because their ids don't
-    /// cross.
     fn output_request(&self) -> Request {
         let output = &self.settings.output;
         let exclusive = output.exclusive;
@@ -2821,14 +2313,12 @@ impl Player {
             } else {
                 output.device.clone()
             },
-            // A pinned rate wins, so the follow can't fight it.
             rate: output.rate.or(self.follow_rate),
             format: output.format.clone(),
             period_ms: output.period_ms,
         }
     }
 
-    /// None while no stream is open.
     pub fn output_status(&self) -> Option<OutputStatus> {
         Some(OutputStatus {
             negotiated: self.negotiated()?.clone(),
@@ -2837,9 +2327,6 @@ impl Player {
         })
     }
 
-    /// Raise the device-lost flag as the backend's error callback would. The
-    /// only test surface for the recovery path (ADR 22). False with no
-    /// session.
     pub fn fault_output(&self) -> bool {
         let Some(session) = self.session.as_ref() else {
             return false;
@@ -2849,8 +2336,6 @@ impl Player {
         true
     }
 
-    /// The engine's own rule over the same tags, so this reports what's
-    /// applied rather than what's switched on. Unity is None.
     fn leveling_db(&self) -> Option<f32> {
         let session = self.session.as_ref()?;
         let (track, _) = session.shared.position(session.device_rate)?;
@@ -2859,8 +2344,6 @@ impl Player {
         (factor != 1.0).then(|| 20.0 * factor.log10())
     }
 
-    /// The EQ cascade's gain at `hz`, at the device rate the filters run at,
-    /// or 48 kHz while nothing plays.
     pub fn eq_response_db(&self, hz: f32) -> f32 {
         let rate = self
             .session
@@ -2870,36 +2353,30 @@ impl Player {
         eq_params().response_db(hz, rate)
     }
 
-    /// Zero is off.
     pub fn crossfade_secs(&self) -> f32 {
         self.settings.crossfade_secs
     }
 
-    /// Whether the fade takes album-contiguous boundaries too.
     pub fn crossfade_albums(&self) -> bool {
         self.settings.crossfade_albums
     }
 
-    /// Live on the running session: the next boundary uses it.
     pub fn set_crossfade_secs(&mut self, secs: f32, cx: &mut Context<Self>) {
-        // The engine's own clamp, so the persisted and audible values agree.
         let secs = secs.clamp(0.0, engine::CROSSFADE_MAX_SECS);
         if self.settings.crossfade_secs == secs {
             return;
         }
         self.settings.crossfade_secs = secs;
-        // Remembered here, where the slider and the transport menu both pass,
-        // so they agree on what "back on" means.
+
         if secs > 0.0 {
             self.settings.crossfade_restore_secs = secs;
         }
         self.send_crossfade();
-        // Debounced: dragging the slider calls this per tick.
+
         self.persist_playback_soon(cx);
         cx.notify();
     }
 
-    /// Off, or back on at the last length.
     pub fn toggle_crossfade(&mut self, cx: &mut Context<Self>) {
         let secs = if self.settings.crossfade_secs > 0.0 {
             0.0
@@ -2909,7 +2386,6 @@ impl Player {
         self.set_crossfade_secs(secs, cx);
     }
 
-    /// Never zero, so the toggle can't turn the fade on at no length.
     pub fn crossfade_restore_secs(&self) -> f32 {
         let secs = self.settings.crossfade_restore_secs;
         if secs > 0.0 {
@@ -2919,7 +2395,6 @@ impl Player {
         }
     }
 
-    /// Fade inside an album as well, or leave a record's own splices alone.
     pub fn set_crossfade_albums(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.settings.crossfade_albums == on {
             return;
@@ -2930,13 +2405,10 @@ impl Player {
         cx.notify();
     }
 
-    /// How much of a live stream is kept behind the playhead, in seconds.
     pub fn live_buffer_secs(&self) -> u32 {
         clamp_live_buffer_secs(self.settings.live_buffer_secs)
     }
 
-    /// The engine re-caps the open tape in place. The write is debounced:
-    /// `Settings::update` rewrites five files, far too much per drag tick.
     pub fn set_live_buffer_secs(&mut self, secs: u32, cx: &mut Context<Self>) {
         let secs = clamp_live_buffer_secs(secs);
         if self.settings.live_buffer_secs == secs {
@@ -2949,8 +2421,6 @@ impl Player {
         cx.notify();
     }
 
-    /// Bytes a second the playing station tapes, as the tape measures it, for
-    /// showing the buffer setting's memory cost. None off a live stream.
     pub fn live_bytes_per_sec(&self) -> Option<f64> {
         let session = self.session.as_ref()?;
         let (track, _) = session.shared.position(session.device_rate)?;
@@ -2962,7 +2432,6 @@ impl Player {
         self.settings.replay_gain
     }
 
-    /// Live: the engine relevels every source it holds, the playing one too.
     pub fn set_replay_gain_mode(&mut self, mode: GainModeSetting, cx: &mut Context<Self>) {
         if self.settings.replay_gain.mode == mode {
             return;
@@ -2970,12 +2439,11 @@ impl Player {
         self.settings.replay_gain.mode = mode;
         self.send_gain_rule();
         Settings::update(move |s| s.replay_gain.mode = mode);
-        // The library's Gain column renders from this static.
+
         rox_core::settings::set_gain_mode(mode, cx);
         cx.notify();
     }
 
-    /// The offset on every tagged gain, in dB.
     pub fn set_replay_gain_preamp(&mut self, db: f32, cx: &mut Context<Self>) {
         if self.settings.replay_gain.preamp_db == db {
             return;
@@ -2986,7 +2454,6 @@ impl Player {
         cx.notify();
     }
 
-    /// What an untagged file plays at, in dB.
     pub fn set_replay_gain_fallback(&mut self, db: f32, cx: &mut Context<Self>) {
         if self.settings.replay_gain.fallback_db == db {
             return;
@@ -2997,9 +2464,8 @@ impl Player {
         cx.notify();
     }
 
-    /// Where the measurement pass saves. Goes through the player though the
-    /// engine never sees it: the player flushes `replay_gain` whole, so a
-    /// value written around it gets clobbered.
+    /// The player flushes `replay_gain` whole, so a value written around it gets
+    /// clobbered.
     pub fn set_replay_gain_save(&mut self, save: ReplayGainSave, cx: &mut Context<Self>) {
         if self.settings.replay_gain.save == save {
             return;
@@ -3009,8 +2475,6 @@ impl Player {
         cx.notify();
     }
 
-    /// Whether the measurement pass follows the watcher. Through the player
-    /// for the same reason as the save destination.
     pub fn set_replay_gain_auto(&mut self, auto: bool, cx: &mut Context<Self>) {
         if self.settings.replay_gain.auto == auto {
             return;
@@ -3031,7 +2495,6 @@ impl Player {
         });
     }
 
-    /// Off the output clock, so it shows while the overlap is audible.
     pub fn crossfade(&self) -> Option<FadeView> {
         let (progress, back) = self.session.as_ref()?.shared.crossfade()?;
         Some(FadeView {
@@ -3040,12 +2503,10 @@ impl Player {
         })
     }
 
-    /// What's asked for. [`Self::output_status`] says what's running.
     pub fn exclusive_output(&self) -> bool {
         self.settings.output.exclusive
     }
 
-    /// None for the system default.
     pub fn output_device(&self) -> Option<&str> {
         let output = &self.settings.output;
         if output.exclusive {
@@ -3055,20 +2516,18 @@ impl Player {
         }
     }
 
-    /// Rebuilds the running session onto the other backend at once.
     pub fn set_exclusive_output(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.settings.output.exclusive == on {
             return;
         }
         self.settings.output.exclusive = on;
         Settings::update(move |s| s.output.exclusive = on);
-        // Another backend means another set of supported rates.
+
         self.refused_rates.clear();
         self.rebuild_session(cx);
         cx.notify();
     }
 
-    /// None for the system default. Rebuilds the running session onto it.
     pub fn set_output_device(&mut self, device: Option<String>, cx: &mut Context<Self>) {
         if self.output_device() == device.as_deref() {
             return;
@@ -3091,7 +2550,6 @@ impl Player {
         cx.notify();
     }
 
-    /// Pin the exclusive rate, or None to follow each file. Reopens now.
     pub fn set_output_rate(&mut self, rate: Option<u32>, cx: &mut Context<Self>) {
         if self.settings.output.rate == rate {
             return;
@@ -3104,8 +2562,6 @@ impl Player {
         cx.notify();
     }
 
-    /// None for the widest format. A card that refuses the pick runs the
-    /// widest and reports that.
     pub fn set_output_format(&mut self, format: Option<String>, cx: &mut Context<Self>) {
         if self.settings.output.format == format {
             return;
@@ -3116,8 +2572,6 @@ impl Player {
         cx.notify();
     }
 
-    /// None for the backend default. Shorter periods wake the writer thread
-    /// more often and xrun sooner under load.
     pub fn set_output_period(&mut self, ms: Option<f64>, cx: &mut Context<Self>) {
         if self.settings.output.period_ms == ms {
             return;
@@ -3128,30 +2582,24 @@ impl Player {
         cx.notify();
     }
 
-    /// The pinned exclusive rate, None while output follows the file.
     pub fn output_rate(&self) -> Option<u32> {
         self.settings.output.rate
     }
 
-    /// The pinned exclusive format, None while output takes the widest.
     pub fn output_format(&self) -> Option<&str> {
         self.settings.output.format.as_deref()
     }
 
-    /// The pinned exclusive period in milliseconds, None on the default.
     pub fn output_period(&self) -> Option<f64> {
         self.settings.output.period_ms
     }
 
-    /// A comparable key for the pump's change check.
     fn position_key(&self) -> Option<(usize, u64)> {
         let session = self.session.as_ref()?;
         let (track, secs) = session.shared.position(session.device_rate)?;
         Some((track, secs.to_bits()))
     }
 
-    /// The same, with a paused station's growing timeshift folded in,
-    /// quantised to [`PAUSED_SHIFT_STEPS`] a second.
     fn paused_key(&self) -> Option<(usize, u64, u64)> {
         let session = self.session.as_ref()?;
         let (track, secs) = self.position_key()?;
@@ -3164,8 +2612,6 @@ impl Player {
         Some((track, secs, moved))
     }
 
-    /// Reads chunks straight off the ring's two slices: this runs every tick,
-    /// so no per-sample pops and no temporary buffer.
     fn drain_tap(&mut self) {
         let Some(session) = self.session.as_mut() else {
             return;
@@ -3180,10 +2626,6 @@ impl Player {
         chunk.commit_all();
     }
 
-    /// Decode one window at the load position so a paused load's spectrum
-    /// isn't blank. Skipped if audio started meanwhile, so a stale window
-    /// never lands in a live feed. Remote tracks skip it rather than open a
-    /// second server connection.
     fn prime_feed(&self, locator: Locator, secs: f64, rate: u32, cx: &mut Context<Self>) {
         if locator.path().is_none() {
             return;
@@ -3233,9 +2675,6 @@ impl Player {
         self.skip(cx);
     }
 
-    /// Placeholders in a Next's way. The engine would step straight past one,
-    /// so the skip waits for its search instead, and true means it's waiting.
-    /// One already waited on is passed, along with any already sent away.
     fn hold_for_placeholder(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(session) = self.session.as_ref() else {
             return false;
@@ -3247,8 +2686,6 @@ impl Player {
             return false;
         }
 
-        // One the engine already stepped over near a boundary has nothing
-        // left to wait for.
         let cursor = self.decode_index(&snap).unwrap_or(snap.cursor);
         for id in unknown_resolver::passed(&order, cursor, &self.placeholders.gone) {
             self.send_away(id);
@@ -3289,19 +2726,14 @@ impl Player {
         self.placeholders.gone.insert(id);
     }
 
-    /// The held Next, for the resolver's gate.
     pub(crate) fn placeholder_waiting(&self) -> Option<u64> {
         self.placeholders.waiting.as_ref().map(|w| w.id)
     }
 
-    /// An earlier hit for the same song this session.
     pub(crate) fn placeholder_found(&self, key: &TrackKey) -> Option<Found> {
         self.placeholders.found.get(key).cloned()
     }
 
-    /// Sends away the placeholders the engine stepped over, and answers the
-    /// searches to start: the placeholder coming up next and the one a Next
-    /// is held on, each asked once.
     pub(crate) fn placeholder_jobs(&mut self) -> Vec<Job> {
         let Some(session) = self.session.as_ref() else {
             return Vec::new();
@@ -3350,9 +2782,6 @@ impl Player {
         jobs
     }
 
-    /// A placeholder's search came back. A hit takes its place while it's
-    /// still ahead of the decode cursor, and anything else takes it out. A
-    /// Next held on it goes on from here, unless the listener moved first.
     pub(crate) fn land_placeholder(
         &mut self,
         run: u64,
@@ -3376,8 +2805,6 @@ impl Player {
             .take_if(|waiting| waiting.id == id)
             .is_some_and(|waiting| waiting.from == self.playing_after());
 
-        // Skipped by a second Next, or taken out of the queue by hand, while
-        // the search ran.
         let entry = snap.entries.iter().find(|e| e.id == id);
         let Some(entry) = entry.filter(|_| !self.placeholders.gone.contains(&id)) else {
             if held {
@@ -3427,8 +2854,6 @@ impl Player {
             }
         }
 
-        // The insert and the remove are ahead of this in the channel, so the
-        // skip lands on the hit, or walks on to whatever follows a miss.
         if held {
             match swapped {
                 true => self.skip(cx),
@@ -3438,7 +2863,6 @@ impl Player {
         cx.notify();
     }
 
-    /// The Unknown row a found track takes over, once that track is audible.
     pub(crate) fn take_heard(&mut self) -> Option<(i64, TrackKey)> {
         if self.placeholders.adopting.is_empty() {
             return None;
@@ -3454,24 +2878,21 @@ impl Player {
         if !self.settings.session.shuffle || self.shuffle_mode() != ShuffleMode::Similar {
             return;
         }
-        // A skip after `SKIP_SETTLE` of listening starts a fresh run. Quicker
-        // skips widen the band.
+
         let now = Instant::now();
         let settled = self
             .last_skip
             .is_none_or(|at| now.duration_since(at) >= SKIP_SETTLE);
         self.similar_skips = if settled { 1 } else { self.similar_skips + 1 };
         self.last_skip = Some(now);
-        // Re-seed on where the skip lands, which is what makes skipping steer.
+
         let leaving = self.seed_entry();
-        // Claim the boundary before ranking: the pump sees the landing before
-        // the ranking's wait on the engine ends, and would re-seed it at a band
-        // of one. The ranking hands the claim back if it can't order.
+        // Claim the boundary before ranking: the pump sees the landing first and
+        // would re-seed it at a band of one.
         self.skip_reseed = SkipReseed::InFlight { passed: false };
         self.order_tail_by_similarity(skip_band(self.similar_skips), leaving, true, cx);
     }
 
-    /// For a caller that waits until the seed is no longer playing.
     fn seed_entry(&self) -> Option<u64> {
         let session = self.session.as_ref()?;
         let snap = session.shared.queue_snapshot();
@@ -3483,13 +2904,10 @@ impl Player {
         self.send(Cmd::Prev);
     }
 
-    /// False over a played-out queue: see [`audible`].
     pub fn is_playing(&self) -> bool {
         audible(self.transport_playing(), self.queue_ended())
     }
 
-    /// The engine's play flag alone, up over an ended queue. Only what has
-    /// to wake that queue (continuation) reads it.
     fn transport_playing(&self) -> bool {
         self.session
             .as_ref()
@@ -3497,8 +2915,6 @@ impl Player {
             .unwrap_or(false)
     }
 
-    /// Playing or paused. Tells "opening..." apart from idle before the clock
-    /// is up.
     pub fn is_active(&self) -> bool {
         self.session.is_some()
     }
@@ -3510,8 +2926,6 @@ impl Player {
             .unwrap_or(false)
     }
 
-    /// The persisted level (0 to 2) that mute returns to, not what the engine
-    /// currently applies.
     pub fn volume(&self) -> f32 {
         self.settings.session.volume
     }
@@ -3532,9 +2946,6 @@ impl Player {
         self.settings.session.loop_mode()
     }
 
-    /// Relative seek. On a station it moves the cursor through the buffer
-    /// instead. The distance is read fresh each time, since a pause keeps
-    /// taping.
     pub fn seek_by(&self, delta: f64) {
         let Some(session) = &self.session else {
             return;
@@ -3544,7 +2955,6 @@ impl Player {
         };
 
         if session.live.get(track).copied().unwrap_or(false) {
-            // No shift until the tape takes its first byte.
             if let Some(target) = session
                 .shared
                 .shift(track)
@@ -3558,8 +2968,6 @@ impl Player {
         let _ = session.tx.send(Cmd::Seek((secs + delta).max(0.0)));
     }
 
-    /// One fine step. Paused, it also plays a preview blip of where it
-    /// landed, since a 25 ms move is too small to see.
     pub fn step_by(&self, back: bool) {
         let step = self.step_ms() as f64 / 1000.0;
         self.seek_by(if back { -step } else { step });
@@ -3568,7 +2976,6 @@ impl Player {
         }
     }
 
-    /// The step size in milliseconds, what the settings row scrubs.
     pub fn step_ms(&self) -> f32 {
         Self::in_range(
             self.settings.step_ms,
@@ -3578,7 +2985,6 @@ impl Player {
         )
     }
 
-    /// How long a paused step plays for, in milliseconds.
     pub fn step_preview_ms(&self) -> f32 {
         Self::in_range(
             self.settings.step_preview_ms,
@@ -3588,8 +2994,6 @@ impl Player {
         )
     }
 
-    /// A stored knob read back inside its range, or the stock value where
-    /// the file holds something that isn't a number.
     fn in_range(value: f32, min: f32, max: f32, stock: f32) -> f32 {
         if value.is_finite() {
             value.clamp(min, max)
@@ -3598,7 +3002,6 @@ impl Player {
         }
     }
 
-    /// Nothing to send: the size is read at each press.
     pub fn set_step_ms(&mut self, ms: f32, cx: &mut Context<Self>) {
         let ms = ms.clamp(
             rox_core::settings::STEP_MS_MIN,
@@ -3625,9 +3028,7 @@ impl Player {
         cx.notify();
     }
 
-    /// Setting a level always unmutes.
     pub fn set_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
-        // The engine's clamp range, so persisted and audible values agree.
         let volume = volume.clamp(0.0, 2.0);
         self.settings.session.volume = volume;
         self.settings.session.muted = false;
@@ -3636,9 +3037,6 @@ impl Player {
         cx.notify();
     }
 
-    /// Persist the scrubbed values once the drag settles: `Settings::update`
-    /// rewrites the files, too much per pointer move. They share one debounce
-    /// so none can outrun another's pending write.
     fn persist_playback_soon(&mut self, cx: &mut Context<Self>) {
         self.persist_gen += 1;
         let generation = self.persist_gen;
@@ -3646,7 +3044,7 @@ impl Player {
             cx.background_executor()
                 .timer(Duration::from_millis(200))
                 .await;
-            // Read at write time, so a mute toggled during the wait persists.
+
             let Ok((latest, volume, muted, crossfade, restore, step, replay_gain, live_buffer)) =
                 this.update(cx, |this, _| {
                     (
@@ -3678,7 +3076,6 @@ impl Player {
         .detach();
     }
 
-    /// Silence the output without losing the level; unmute restores it.
     pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
         let muted = !self.settings.session.muted;
         self.settings.session.muted = muted;
@@ -3691,9 +3088,6 @@ impl Player {
         self.settings.session.shuffle
     }
 
-    /// Similar falls back to Random while there's nothing to draw it from.
-    /// The setting keeps Similar, so describing the library or starting a
-    /// plugin with a radio brings it back.
     pub fn shuffle_mode(&self) -> ShuffleMode {
         let mode = self.settings.session.shuffle_mode;
         if mode == ShuffleMode::Similar && !similar_ready() {
@@ -3702,7 +3096,6 @@ impl Player {
         mode
     }
 
-    /// Applies at once while shuffle is on.
     pub fn set_shuffle_mode(&mut self, mode: ShuffleMode, cx: &mut Context<Self>) {
         if self.settings.session.shuffle_mode == mode {
             return;
@@ -3715,13 +3108,10 @@ impl Player {
         cx.notify();
     }
 
-    /// The running session reorders in place.
     pub fn toggle_shuffle(&mut self, cx: &mut Context<Self>) {
         self.set_shuffle_with(!self.settings.session.shuffle, cx);
     }
 
-    /// Force shuffle to `on` in the random order, for the library's shuffle
-    /// actions: "Play Shuffled" means random whatever the transport's mode.
     pub fn set_shuffle(&mut self, on: bool) {
         if self.settings.session.shuffle == on {
             return;
@@ -3731,7 +3121,6 @@ impl Player {
         Settings::update(move |s| s.session.shuffle = on);
     }
 
-    /// Shuffle on in `mode` whatever it was before, as "Play Similar" asks.
     pub fn shuffle_in_mode(&mut self, mode: ShuffleMode, cx: &mut Context<Self>) {
         self.settings.session.shuffle_mode = mode;
         self.settings.session.shuffle = true;
@@ -3752,14 +3141,11 @@ impl Player {
         if on {
             self.apply_shuffle_order(cx);
         } else {
-            // Off is off for every mode: the engine restores pool order.
             self.send(Cmd::SetShuffle(false));
         }
         cx.notify();
     }
 
-    /// What turns shuffle on in the engine for the order in force. Similar
-    /// starts from a flat shuffle and ranks its tail afterwards.
     fn shuffle_cmd(&self) -> Cmd {
         match self.shuffle_mode() {
             ShuffleMode::Albums => Cmd::ShuffleGroups,
@@ -3773,8 +3159,7 @@ impl Player {
             ShuffleMode::Albums => self.send(Cmd::ShuffleGroups),
             ShuffleMode::Similar => {
                 self.order_tail_by_similarity(1, None, false, cx);
-                // Sorting what's queued isn't radio: draw a batch now, and the
-                // landing re-ranks it in.
+
                 if similar_draw_now(
                     self.settings.session.continuation,
                     self.similar_order(),
@@ -3787,15 +3172,6 @@ impl Player {
         }
     }
 
-    /// Order what's coming by how much it sounds like the playing track and
-    /// how close its tempo is ([`embeddings::ranked`]), on the background
-    /// executor. Unscored entries keep their place behind scored ones (see
-    /// [`Cmd::OrderTail`]).
-    ///
-    /// Never reset the tail to pool order first: a scan that then finds
-    /// nothing would leave the queue in library order.
-    ///
-    /// `from_skip` holds a [`SkipReseed`] claim. Every path out settles it.
     fn order_tail_by_similarity(
         &mut self,
         band: usize,
@@ -3805,8 +3181,6 @@ impl Player {
     ) {
         let db_path = rox_core::settings::data_dir().join("library.db");
         cx.spawn(async move |this, cx| {
-            // A just-started context hasn't published its queue yet. Wait for
-            // it: engaging the mode and replacing the queue happen together.
             let mut inputs = None;
             for attempt in 0..QUEUE_WAIT_TRIES {
                 if attempt > 0 {
@@ -3837,22 +3211,19 @@ impl Player {
                         .ok()?
                         .into_iter()
                         .collect();
-                    // Unscored entries drop out rather than sorting as zero,
-                    // which would rank them above genuinely unalike tracks.
+
                     let mut ranked: Vec<(u64, i64, f32)> = tail
                         .into_iter()
                         .filter_map(|(entry, id)| Some((entry, id, *scores.get(&id)?)))
                         .collect();
                     ranked.sort_by(|a, b| b.2.total_cmp(&a.2));
-                    // Spread recordings of one song, which sound identical and
-                    // would otherwise run together. Nothing is dropped.
+
                     let (playing, songs) = entry_songs(&conn, seed, &ranked);
                     let mut ids: Vec<u64> = ranked.into_iter().map(|(entry, _, _)| entry).collect();
                     song::space(&mut ids, SONG_SPACING, playing.as_deref(), |entry| {
                         songs.get(entry).map(String::as_str)
                     });
-                    // Shuffle only the head, so the ranking behind it stays
-                    // closest first.
+
                     shuffle_head(&mut ids, band);
                     Some(ids)
                 })
@@ -3866,7 +3237,6 @@ impl Player {
                 return;
             };
             this.update(cx, |this, cx| {
-                // Drop the answer if shuffle or its mode changed meanwhile.
                 if this.settings.session.shuffle && this.shuffle_mode() == ShuffleMode::Similar {
                     if from_skip {
                         this.skip_reseed = this.skip_reseed.landed();
@@ -3882,9 +3252,6 @@ impl Player {
         .detach();
     }
 
-    /// Hand a skip's claim back after its ranking came to nothing. If the
-    /// boundary passed meanwhile, its re-seed is still owed, or the tail
-    /// stays ranked against a track already skipped.
     fn release_skip_reseed(&mut self, cx: &mut Context<Self>) {
         let (claim, owed) = self.skip_reseed.abandon();
         self.skip_reseed = claim;
@@ -3893,25 +3260,17 @@ impl Player {
         }
     }
 
-    /// The seed and the upcoming entries to order, None until the engine
-    /// publishes a queue or with nothing ahead. Library ids off the pool
-    /// mirror, since a path isn't an identity once cue tracks exist. The seed
-    /// is optional so an unheld track isn't mistaken for an unpublished queue.
     #[allow(clippy::type_complexity)]
     fn similarity_inputs(&self, leaving: Option<u64>) -> Option<(Option<i64>, Vec<(u64, i64)>)> {
         let session = self.session.as_ref()?;
         let snap = session.shared.queue_snapshot();
-        // A skip seeds on the track the engine adopted, not the audible one:
-        // under a crossfade the clock flips at the midpoint (ADR 19), and
-        // waiting for it would outlast the retries. Before anything is
-        // audible, the published cursor.
+
         let at = leaving
             .and_then(|_| self.adopted_index(&snap))
             .or_else(|| self.audible_index(&snap))
             .unwrap_or(snap.cursor);
         let entry = snap.entries.get(at)?;
-        // The engine takes the skip on its own thread. Until it does, the
-        // seed is still the track being left.
+
         if leaving == Some(entry.id) {
             return None;
         }
@@ -3929,16 +3288,12 @@ impl Player {
         self.stop_after
     }
 
-    /// Armed, the engine plays the current track out, pauses, and cues the
-    /// next. Sticky until cleared.
     pub fn toggle_stop_after(&mut self, cx: &mut Context<Self>) {
         self.stop_after = !self.stop_after;
         self.send(Cmd::SetStopAfter(self.stop_after));
         cx.notify();
     }
 
-    /// The engine's loop first, then the half-marked step if it still
-    /// belongs to the playing track.
     pub fn ab_state(&self) -> AbState {
         if let Some((a, b)) = self.session.as_ref().and_then(|s| s.shared.ab()) {
             return AbState::Looping(a, b);
@@ -3952,8 +3307,6 @@ impl Player {
         }
     }
 
-    /// Mark A, mark B and loop, clear. A second press too close to the first
-    /// drops the mark, since the engine refuses a section that short.
     pub fn ab_mark(&mut self, cx: &mut Context<Self>) {
         let Some(now) = self.now_playing() else {
             return;
@@ -3969,14 +3322,12 @@ impl Player {
         cx.notify();
     }
 
-    /// Drop the section and any half-marked step.
     pub fn ab_clear(&mut self, cx: &mut Context<Self>) {
         self.ab_pending_a = None;
         self.send(Cmd::SetAbLoop(None));
         cx.notify();
     }
 
-    /// Set a section outright in track seconds, as the control socket does.
     pub fn ab_set(&mut self, a: f64, b: f64, cx: &mut Context<Self>) -> Result<(), String> {
         if self.now_playing().is_none() {
             return Err("nothing is playing".into());
@@ -3993,21 +3344,17 @@ impl Player {
         Ok(())
     }
 
-    /// Arm stop-after once `after` has passed, or clear with None. Pause
-    /// doesn't hold the timer.
     pub fn set_sleep(&mut self, after: Option<Duration>, cx: &mut Context<Self>) {
         self.sleep = after.map(|after| Instant::now() + after);
         cx.notify();
     }
 
-    /// Saturating, so a timer the pump hasn't reached reads zero.
     pub fn sleep_remaining(&self) -> Option<Duration> {
         let now = Instant::now();
         self.sleep
             .map(|ends_at| ends_at.saturating_duration_since(now))
     }
 
-    /// Arms through the toggle so the engine and the button both learn.
     fn tick_sleep(&mut self, cx: &mut Context<Self>) {
         match sleep_step(Instant::now(), self.sleep, self.stop_after) {
             SleepStep::Nothing => return,
@@ -4018,7 +3365,6 @@ impl Player {
         cx.notify();
     }
 
-    /// Step off -> all -> one -> off and persist the pick.
     pub fn cycle_loop(&mut self) {
         let mode = match self.settings.session.loop_mode() {
             LoopMode::Off => LoopMode::All,
@@ -4030,8 +3376,6 @@ impl Player {
         Settings::update(|s| s.session.set_loop_mode(mode));
     }
 
-    /// Show why the engine gave up on an entry, since the queue moves on
-    /// silently. It stays up until the next session start or stop.
     fn take_refusal(&mut self, cx: &mut Context<Self>) {
         let Some(session) = self.session.as_ref() else {
             return;
@@ -4045,13 +3389,10 @@ impl Player {
         cx.notify();
     }
 
-    /// The last session-start failure, shown while nothing plays.
     pub fn error(&self) -> Option<SharedString> {
         self.error.clone()
     }
 
-    /// What [`observe_view`] diffs to decide whether a tick is worth a
-    /// repaint.
     pub fn view(&self) -> PlayerView {
         let now = self.now_playing();
         PlayerView {
@@ -4077,8 +3418,6 @@ impl Player {
     }
 }
 
-/// The EQ's live parameters (ADR 19), one set per process, so a band moves
-/// under whatever plays without holding a player.
 fn eq_params() -> &'static Arc<EqParams> {
     static EQ: OnceLock<Arc<EqParams>> = OnceLock::new();
     EQ.get_or_init(|| {
@@ -4092,8 +3431,6 @@ fn eq_params() -> &'static Arc<EqParams> {
     })
 }
 
-/// Touched by every EQ setter so curve surfaces wake on a move. Holds
-/// nothing: observers read the parameters back.
 #[derive(Default)]
 pub struct EqChanged;
 
@@ -4105,8 +3442,6 @@ fn eq_changed(cx: &mut App) {
     let _ = cx.default_global::<EqChanged>();
 }
 
-/// Wake `view` whenever the curve moves. The parameters are atomics with no
-/// gpui entity, so this watches the setters' global.
 pub fn observe_eq<V: 'static>(cx: &mut Context<V>) -> Subscription {
     cx.observe_global::<EqChanged>(|_, cx| cx.notify())
 }
@@ -4115,13 +3450,10 @@ pub fn eq_enabled() -> bool {
     eq_params().enabled()
 }
 
-/// One band's gain in dB, in [`rox_playback::eq::BAND_HZ`] order.
 pub fn eq_gain(band: usize) -> f32 {
     eq_params().gain(band)
 }
 
-/// The node stays in the chain and passes through while off, so this is a
-/// store. It lands as the ring drains, up to half a second after the click.
 pub fn set_eq_enabled(on: bool, cx: &mut App) {
     eq_params().set_enabled(on);
     Settings::update(move |s| s.eq.enabled = on);
@@ -4134,7 +3466,6 @@ pub fn set_eq_gain(band: usize, db: f32, cx: &mut App) {
     eq_changed(cx);
 }
 
-/// Every band to 0 dB, where the EQ stops touching the samples.
 pub fn flatten_eq(cx: &mut App) {
     eq_params().flatten();
     let gains = eq_params().gains();
@@ -4142,7 +3473,6 @@ pub fn flatten_eq(cx: &mut App) {
     eq_changed(cx);
 }
 
-/// A band's center in Hz, and its width.
 pub fn eq_freq(band: usize) -> f32 {
     eq_params().freq(band)
 }
@@ -4163,7 +3493,6 @@ pub fn set_eq_q(band: usize, q: f32, cx: &mut App) {
     eq_changed(cx);
 }
 
-/// One band back to its ISO octave, flat, one octave wide.
 pub fn reset_eq_band(band: usize, cx: &mut App) {
     let params = eq_params();
     params.set_freq(band, rox_playback::eq::BAND_HZ[band]);
@@ -4178,7 +3507,6 @@ pub fn reset_eq_band(band: usize, cx: &mut App) {
     eq_changed(cx);
 }
 
-/// Every band back to its ISO octave at one octave wide, gains untouched.
 pub fn reset_eq_shape(cx: &mut App) {
     eq_params().reset_shape();
     let (freqs, qs) = (eq_params().freqs(), eq_params().qs());
@@ -4189,7 +3517,6 @@ pub fn reset_eq_shape(cx: &mut App) {
     eq_changed(cx);
 }
 
-/// Apply a graphic curve, resetting centers and widths to their ISO octaves.
 pub fn apply_graphic_eq(gains: &[f32; rox_playback::eq::BANDS], cx: &mut App) {
     let params = eq_params();
     params.apply_graphic_curve(gains);
@@ -4202,9 +3529,6 @@ pub fn apply_graphic_eq(gains: &[f32; rox_playback::eq::BANDS], cx: &mut App) {
     eq_changed(cx);
 }
 
-/// Put a whole curve in place as (Hz, dB, Q) per band, for saved presets
-/// whose bands moved and narrowed. Extra bands are cut off, and bands the
-/// list doesn't reach stay put.
 pub fn apply_eq_bands(bands: &[(f32, f32, f32)], cx: &mut App) {
     let params = eq_params();
     for (band, &(hz, db, q)) in bands.iter().take(rox_playback::eq::BANDS).enumerate() {
@@ -4222,8 +3546,6 @@ pub fn apply_eq_bands(bands: &[(f32, f32, f32)], cx: &mut App) {
     eq_changed(cx);
 }
 
-/// Debounced like [`Player::persist_playback_soon`]. The generation is
-/// global because the parameters are.
 fn persist_eq_soon(cx: &mut App) {
     static GEN: AtomicU64 = AtomicU64::new(0);
     let mine = GEN.fetch_add(1, Ordering::Relaxed) + 1;
@@ -4268,12 +3590,10 @@ static CONVOLVER: std::sync::LazyLock<Arc<ConvolverParams>> = std::sync::LazyLoc
     ))
 });
 
-/// The convolver and spatial audio node's live parameters (ADR 19).
 pub fn convolver_params() -> &'static Arc<ConvolverParams> {
     &CONVOLVER
 }
 
-/// Whether the convolver / spatial node is active.
 pub fn convolver_enabled() -> bool {
     convolver_params().enabled()
 }
@@ -4352,7 +3672,6 @@ pub fn reset_convolver_channel_gains(cx: &mut App) {
     eq_changed(cx);
 }
 
-/// Wet, width, crossfeed and gain back to their defaults.
 pub fn reset_convolver_mix(cx: &mut App) {
     let defaults = ConvolverSettings::default();
     let params = convolver_params();
@@ -4372,7 +3691,6 @@ pub fn convolver_ir_layout() -> Option<IrLayout> {
     convolver_params().current_ir().map(|ir| ir.layout)
 }
 
-/// The bundled profile playing, `None` when there's no IR or it's a user file.
 pub fn convolver_profile() -> BuiltinHesuviProfile {
     convolver_params()
         .current_ir()
@@ -4445,11 +3763,6 @@ fn persist_convolver_soon(cx: &mut App) {
     .detach();
 }
 
-/// Observe the player and its clock: every state change plus every pump
-/// tick while audio moves. For views that draw position or audio, and
-/// anything that has to see the clock run (scrobbling, the ICY title drain).
-/// Views that only show state observe the player, which doesn't notify on
-/// position.
 pub fn observe_clock<V: 'static>(
     player: &Entity<Player>,
     cx: &mut Context<V>,
@@ -4475,8 +3788,6 @@ pub fn observe_clock<V: 'static>(
     Subscription::join(changed, ticked)
 }
 
-/// [`observe_clock`] for a watcher that isn't an entity. Detached, like the
-/// app-level observers that use it.
 pub fn observe_clock_app(
     player: &Entity<Player>,
     cx: &mut App,
@@ -4500,8 +3811,6 @@ pub fn observe_clock_app(
     .detach();
 }
 
-/// Observe the player, waking only when its discrete state changes. Views
-/// that draw the clock use [`observe_clock`].
 pub fn observe_view<V: 'static>(player: &Entity<Player>, cx: &mut Context<V>) -> Subscription {
     let mut last = player.read(cx).view();
     cx.observe(player, move |_, player, cx| {
@@ -4513,9 +3822,6 @@ pub fn observe_view<V: 'static>(player: &Entity<Player>, cx: &mut Context<V>) ->
     })
 }
 
-/// [`observe_view`] for the output state. Its own subscription because only
-/// the settings window draws it and the compare costs a lock. On the clock:
-/// the negotiated stream lands from the audio side without a state change.
 pub fn observe_output<V: 'static>(player: &Entity<Player>, cx: &mut Context<V>) -> Subscription {
     let mut last = player.read(cx).output_status();
     observe_clock(player, cx, move |_, player, cx| {
@@ -4533,7 +3839,6 @@ mod tests {
 
     use rox_library::rusqlite::{Connection, params};
 
-    /// Tagged rows for the song-identity lookups, ids in insertion order.
     fn tagged(rows: &[(&str, &str)]) -> (Connection, Vec<i64>) {
         let conn = Connection::open_in_memory().unwrap();
         store::init_schema(&conn).unwrap();
@@ -4575,7 +3880,6 @@ mod tests {
         assert_eq!(ab_section(f64::NAN, 5.0), None);
     }
 
-    /// Pins `>=`: a timer landing exactly on a tick fires on it.
     #[test]
     fn the_sleep_timer_fires_at_its_moment_and_not_before() {
         let now = Instant::now();
@@ -4594,7 +3898,6 @@ mod tests {
         assert_eq!(sleep_step(now, None, true), SleepStep::Nothing);
     }
 
-    /// Arming is a toggle, so firing on a hand-armed stop would turn it off.
     #[test]
     fn a_fired_sleep_timer_never_disarms_a_stop_already_set() {
         let now = Instant::now();
@@ -4605,11 +3908,10 @@ mod tests {
     #[test]
     fn a_second_mark_too_close_to_the_first_drops_it() {
         assert_eq!(ab_step(AbState::ASet(12.0), 12.05), AbStep::Nothing);
-        // And B behind A, from a seek backwards between the two presses.
+
         assert_eq!(ab_step(AbState::ASet(12.0), 4.0), AbStep::Nothing);
     }
 
-    /// The Barracuda case: the ranking is the seed's own song over and over.
     #[test]
     fn a_similar_draw_leaves_the_seed_s_own_song_behind() {
         let (conn, ids) = tagged(&[
@@ -4621,7 +3923,7 @@ mod tests {
             ("Heart", "Crazy On You"),
             ("Heart", "Magic Man"),
         ]);
-        // Every copy scores above the two tracks that aren't the same song.
+
         let near: Vec<(i64, f32)> = ids
             .iter()
             .skip(1)
@@ -4644,7 +3946,7 @@ mod tests {
             ("Heart", "Magic Man"),
         ]);
         let near: Vec<(i64, f32)> = vec![(ids[1], 0.9), (ids[2], 0.8)];
-        // The session heard the live take; the studio cut isn't in the library.
+
         let seen: HashSet<i64> = [ids[1]].into_iter().collect();
         let band = one_per_song(&conn, ids[0], &seen, &near);
         assert_eq!(
@@ -4684,7 +3986,7 @@ mod tests {
         assert_eq!(skip_band(1), 4);
         assert_eq!(skip_band(2), 16);
         assert_eq!(skip_band(3), 64);
-        // Monotonic, and saturating rather than overflowing.
+
         let mut last = 0;
         for skips in 0..64 {
             let band = skip_band(skips);
@@ -4717,7 +4019,7 @@ mod tests {
             random_pool(&continuation::Scope::Library, &all),
             all.as_slice()
         );
-        // A one-track view is still the pool.
+
         let single = continuation::Scope::View(vec![7].into());
         assert_eq!(random_pool(&single, &all), &[7]);
     }
@@ -4732,16 +4034,15 @@ mod tests {
 
     #[test]
     fn a_random_draw_brings_the_run_around_it() {
-        // A pool under the cap comes back whole, wherever the draw fell.
         assert_eq!(run_window(0, 40), (0, 40));
         assert_eq!(run_window(39, 40), (0, 40));
 
         let len = QUEUE_CAP * 3;
-        // Room on both sides: half the budget behind the draw for Prev.
+
         let (lo, hi) = run_window(len / 2, len);
         assert_eq!((lo, hi), (len / 2 - QUEUE_CAP / 2, len / 2 + QUEUE_CAP / 2));
         assert_eq!(run_window(10, len), (0, QUEUE_CAP));
-        // Against the back, it slides forward instead of coming up short.
+
         let (lo, hi) = run_window(len - 1, len);
         assert_eq!((lo, hi), (len - QUEUE_CAP, len));
         for at in [0, 1, QUEUE_CAP, len / 2, len - 2, len - 1] {
@@ -4761,7 +4062,7 @@ mod tests {
         for _ in 0..32 {
             assert_eq!(draw_at(&pool, &seen), Some(2), "3 is the one fresh track");
         }
-        // Everything heard: the pool opens back up.
+
         let all: HashSet<i64> = pool.iter().copied().collect();
         for _ in 0..32 {
             let at = draw_at(&pool, &all).expect("an exhausted pool still draws");
@@ -4775,19 +4076,17 @@ mod tests {
         let near = vec![(10, 0.9), (11, 0.8), (12, 0.7)];
         let seen: HashSet<i64> = [10, 12].into_iter().collect();
         assert_eq!(fresh_band(&near, &seen), vec![11]);
-        // The whole neighbourhood heard: it repeats rather than wandering.
+
         let all: HashSet<i64> = [10, 11, 12].into_iter().collect();
         assert_eq!(fresh_band(&near, &all), vec![10, 11, 12]);
-        // Nothing analyzed near the seed stays nothing to draw from.
+
         assert!(fresh_band(&[], &seen).is_empty());
     }
 
-    /// Pins the bounce a pool-only guard allowed: A, then B, then A again,
-    /// because the new session's pool never held A.
     #[test]
     fn the_heard_ring_stops_the_bounce_between_two_neighbours() {
         let mut heard = VecDeque::new();
-        // Session one held A (id 1). The press replaces it with B (id 2).
+
         remember_held(&mut heard, [1].into_iter());
         let pool = [Some(2)];
         let seen: HashSet<i64> = pool
@@ -4796,7 +4095,7 @@ mod tests {
             .copied()
             .chain(heard.iter().copied())
             .collect();
-        // B's band holds A nearest, exactly the shape that bounced.
+
         let band = vec![(1, 0.95), (3, 0.9)];
         assert_eq!(fresh_band(&band, &seen), vec![3], "the press walks on");
     }
@@ -4825,11 +4124,11 @@ mod tests {
     #[test]
     fn the_trigger_fires_inside_the_floor_and_not_above_it() {
         assert!(!queue_running_dry(19, LoopMode::Off));
-        // Three to go is one over the floor, two is the floor itself.
+
         assert!(!queue_running_dry(3, LoopMode::Off));
         assert!(queue_running_dry(2, LoopMode::Off));
         assert!(queue_running_dry(1, LoopMode::Off));
-        // The last entry, which is also where an ended queue sits.
+
         assert!(queue_running_dry(0, LoopMode::Off));
     }
 
@@ -4875,7 +4174,7 @@ mod tests {
             true,
             false
         ));
-        // The random order refills at the floor.
+
         assert!(!similar_draw_now(
             continuation::Mode::Continue,
             false,
@@ -4912,28 +4211,27 @@ mod tests {
     #[test]
     fn a_natural_boundary_reseeds_the_ordering() {
         assert!(reseed_at_boundary(true, false, 7, Some(6)));
-        // Same track, nothing owed: the case that runs every tick.
+
         assert!(!reseed_at_boundary(true, false, 7, Some(7)));
         assert!(!reseed_at_boundary(false, false, 7, Some(6)));
-        // A fresh session orders its own tail.
+
         assert!(!reseed_at_boundary(true, false, 0, None));
     }
 
     #[test]
     fn a_skip_pays_for_the_boundary_it_causes() {
         assert!(!reseed_at_boundary(true, true, 7, Some(6)));
-        // One boundary each: the flag is spent at the first change.
+
         assert!(reseed_at_boundary(true, false, 8, Some(7)));
     }
 
-    /// The usual order: the pump sees the boundary before the ranking lands.
     #[test]
     fn a_skips_claim_covers_the_boundary_that_beats_it() {
         let claim = SkipReseed::InFlight { passed: false };
         let (claim, paid) = claim.spend();
         assert!(paid, "the boundary is the skip's, ranked or not yet");
         assert_eq!(claim, SkipReseed::InFlight { passed: true });
-        // The late ranking answers that same boundary. Nothing is held over.
+
         assert_eq!(claim.landed(), SkipReseed::Idle);
         assert!(!SkipReseed::Idle.spend().1, "so the next one re-seeds");
     }
@@ -4947,14 +4245,12 @@ mod tests {
         assert_eq!(claim, SkipReseed::Idle, "and only for the one boundary");
     }
 
-    /// Pins the bug the release exists for: a boundary held off for a ranking
-    /// that gave up is still owed its re-seed.
     #[test]
     fn a_ranking_that_gives_up_hands_the_boundary_back() {
         let (claim, owed) = SkipReseed::InFlight { passed: true }.abandon();
         assert!(owed, "the pump declined for an order that never arrived");
         assert_eq!(claim, SkipReseed::Idle);
-        // Given up before the boundary: it re-seeds itself when it arrives.
+
         let (claim, owed) = SkipReseed::InFlight { passed: false }.abandon();
         assert!(!owed);
         assert!(!claim.spend().1);
@@ -4986,9 +4282,6 @@ mod tests {
         assert!(empty.is_empty());
     }
 
-    /// Pins ADR 19's gapless rule: cue tracks of one image share an album
-    /// group, or the crossfade would fade mid-record. The group comes from
-    /// (album artist, album), which the scanner writes on every cut row.
     #[test]
     fn cue_tracks_of_one_image_share_an_album_group() {
         let mut conn = rox_library::rusqlite::Connection::open_in_memory().unwrap();
@@ -5074,8 +4367,6 @@ mod tests {
         assert_eq!(meta.gains.len(), 2);
     }
 
-    /// Subsonic authorizes in the query string, so a resolve that only set
-    /// headers had every server answer error 40.
     #[test]
     fn a_remote_key_resolves_through_the_source_that_authorizes_it() {
         let mut conn = rox_library::rusqlite::Connection::open_in_memory().unwrap();
@@ -5086,7 +4377,6 @@ mod tests {
         row.remote_url = "https://srv/rest/stream.view?id=sg-1&format=raw".into();
         store::upsert_source_rows(&mut conn, source, &[row]).unwrap();
 
-        // Stands in for the Subsonic authorizer, which rewrites the URL.
         crate::sources_registry::install(
             source,
             Box::new(|remote| {
@@ -5102,7 +4392,6 @@ mod tests {
         };
         let locators = resolve_locators(Some(&conn), std::slice::from_ref(&key));
 
-        // A pruned row resolves to an empty URL, so the open fails on it.
         let pruned = TrackKey {
             path: PathBuf::from("gone"),
             ..key
@@ -5141,8 +4430,6 @@ mod tests {
         row.remote_live = true;
         store::upsert_source_rows(&mut conn, source, &[row]).unwrap();
 
-        // Anything installed under the id would show up on a remote; a plugin
-        // stream has nothing for it to touch.
         crate::sources_registry::install(
             source,
             Box::new(|remote| remote.url = "https://nowhere".into()),
@@ -5175,7 +4462,6 @@ mod tests {
         assert!(live_flags(&locators)[0]);
         assert!(!seeks_on_restore(&locators[0]));
 
-        // A pruned plugin row fails its open the way a pruned remote does.
         match &missing[0] {
             Locator::Remote(remote) => assert!(remote.url.is_empty()),
             other => panic!("a pruned row resolved to {other:?}"),
@@ -5193,7 +4479,6 @@ mod tests {
         assert_eq!(locators, [Locator::Placeholder]);
         assert!(!live_flags(&locators)[0]);
 
-        // Its row still answers the queue's name and id lookups.
         let meta = resolve_queue_meta(Some(&conn), &[key]);
         assert_eq!(meta.ids, [Some(id)]);
     }
@@ -5265,8 +4550,6 @@ mod tests {
         assert_eq!(song_clock(869.5, Some(870.0)), 0.0);
     }
 
-    /// A seek into a song reads its start off the buffer's title marks, not
-    /// where the pump watched the turnover.
     #[test]
     fn a_seek_into_a_song_reads_the_song_off_the_buffer() {
         let shift = |song_secs| {
@@ -5283,11 +4566,9 @@ mod tests {
         let start = song_start_of(930.0, shift(Some(45.0)), Some(870.0));
         assert_eq!(song_clock(930.0, start), 45.0);
 
-        // Nothing announced behind the playhead: the pump's observation answers.
         let start = song_start_of(930.0, shift(None), Some(870.0));
         assert_eq!(song_clock(930.0, start), 60.0);
 
-        // Neither, which is a file or a station that has said nothing.
         assert_eq!(song_start_of(930.0, None, None), None);
     }
 
@@ -5305,21 +4586,16 @@ mod tests {
         assert_eq!(live_step_target(5.0, &at(300.0)), Some(295.0));
         assert_eq!(live_step_target(-5.0, &at(300.0)), Some(305.0));
 
-        // Forward from closer than the step: live, not past it.
         assert_eq!(live_step_target(5.0, &at(3.0)), Some(0.0));
 
-        // Back from deeper than the tape holds: the oldest second in it.
         assert_eq!(live_step_target(-5.0, &at(597.0)), Some(600.0));
 
-        // Pressing into either end sends nothing.
         assert_eq!(live_step_target(5.0, &at(0.0)), None);
         assert_eq!(live_step_target(-5.0, &at(600.0)), None);
 
-        // A fine step too small for the tape to land anywhere different.
         assert_eq!(live_step_target(-0.025, &at(300.0)), None);
     }
 
-    /// A pause rejoin on the same song must not restart its clock.
     #[test]
     fn a_republished_title_does_not_restart_the_song() {
         let standing = SongStart {
@@ -5342,7 +4618,6 @@ mod tests {
             &title("Boards of Canada", "Olson")
         ));
 
-        // Another entry is another stream.
         assert!(starts_new_song(
             Some(&standing),
             4,
@@ -5360,16 +4635,12 @@ mod tests {
             from_start,
         };
 
-        // The turnover we watched, with the playhead still in that song.
         assert!(song_heard_from_start(Some(&record(true)), true, 3, 900.0));
 
-        // A mid-song join.
         assert!(!song_heard_from_start(Some(&record(false)), true, 3, 900.0));
 
-        // Stepped back behind the turnover, into the song before it.
         assert!(!song_heard_from_start(Some(&record(true)), true, 3, 800.0));
 
-        // Another entry's boundary, and no station playing at all.
         assert!(!song_heard_from_start(Some(&record(true)), true, 4, 900.0));
         assert!(!song_heard_from_start(Some(&record(true)), false, 3, 900.0));
         assert!(!song_heard_from_start(None, true, 3, 900.0));
@@ -5421,7 +4692,6 @@ mod tests {
         assert!(replaces_queue(std::slice::from_ref(&live)));
         assert!(replaces_queue(&[live.clone(), jazz]));
 
-        // Nothing to play in the queue's place, so nothing is replaced.
         assert!(!replaces_queue(&[]));
 
         assert!(!replaces_queue(std::slice::from_ref(&file)));
@@ -5430,8 +4700,6 @@ mod tests {
         assert!(!replaces_queue(&[file, live]));
     }
 
-    /// A moved file's keys follow it, every occurrence of it; a server's row
-    /// on the same path string doesn't.
     #[test]
     fn moved_keys_follow_the_file() {
         let old = PathBuf::from("/m/a/t3.flac");

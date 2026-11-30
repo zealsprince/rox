@@ -1,7 +1,3 @@
-//! Panel presets: one saved panel, rebuilt through the same restore path a
-//! layout takes for that node. Saving lives in `rox_panel_api::panel_settings`;
-//! rebuilding is here because only this crate has the catalog.
-
 use std::sync::Arc;
 
 use gpui::{App, Context, WeakEntity, Window};
@@ -15,16 +11,13 @@ use rox_dock::{DockArea, PanelInfo, PanelRegistry, PanelState, PanelView};
 
 use crate::panel_catalog::{self as catalog, PanelPlacement};
 
-/// The presets group's i18n label and icon, shared by every panel picker.
 pub(crate) const GROUP_LABEL: &str = "menu-panels-presets";
 pub(crate) const GROUP_ICON: &str = icons::COPY;
 
-/// Global first, then this workspace's: every flat preset menu lists both.
 pub(crate) fn saved() -> Vec<PresetEntry> {
     rox_core::settings::panel_presets::listed(&Settings::load())
 }
 
-/// The writable tier a listed entry resolves back through.
 pub(crate) fn save_scope(scope: &PresetScope) -> SaveScope {
     match scope {
         PresetScope::Global => SaveScope::Global,
@@ -48,7 +41,6 @@ pub(crate) fn placement_for(preset: &PanelPreset) -> PanelPlacement {
         .unwrap_or(PanelPlacement::Center)
 }
 
-/// The slot pickers gray these out: a composite can't nest in another.
 pub(crate) fn is_arrangement(preset: &PanelPreset) -> bool {
     preset
         .panel_name()
@@ -56,8 +48,6 @@ pub(crate) fn is_arrangement(preset: &PanelPreset) -> bool {
         .is_some_and(catalog::is_arrangement)
 }
 
-/// None when the dump won't parse. An unregistered name builds the dock's
-/// invalid-panel placeholder, like a layout would.
 pub(crate) fn build(
     preset: &PanelPreset,
     dock: WeakEntity<DockArea>,
@@ -72,7 +62,7 @@ pub(crate) fn build(
         }
     };
     let info = state.info.clone();
-    // A container saved alone would rebuild as an empty tab strip.
+
     if !matches!(info, PanelInfo::Panel(_)) {
         log::warn!(
             "panel presets: {} holds a container, not a panel",
@@ -83,7 +73,6 @@ pub(crate) fn build(
     Some(PanelRegistry::build_panel(&state.panel_name, dock, &state, &info, window, cx).into())
 }
 
-/// A preset deleted while its menu stood open picks as a no-op.
 pub(crate) fn build_named(
     scope: SaveScope,
     name: &str,
@@ -95,8 +84,6 @@ pub(crate) fn build_named(
     build(&preset, dock, window, cx)
 }
 
-/// The Presets flyout leading a panel picker, skipped when nothing is saved.
-/// `on_pick` decides where the built panel goes.
 pub(crate) fn pick_submenu(
     menu: PopupMenu,
     dock: WeakEntity<DockArea>,
@@ -137,10 +124,6 @@ pub(crate) fn pick_submenu(
     )
 }
 
-/// The Plugins flyout trailing a panel picker. A plugin with nothing
-/// declared is one row opening its External Sources panel; one that
-/// declares panels branches into that and its own. Skipped while no plugin
-/// runs. Plugin rows carry the plugin's own text, not message keys.
 pub(crate) fn plugins_submenu(
     menu: PopupMenu,
     dock: WeakEntity<DockArea>,
@@ -223,7 +206,6 @@ fn plugin_entry(
 
     let (plugin, key) = (plugin.to_string(), preset.name.clone());
     menu.item(item.on_click(move |_, window, cx| {
-        // Read again: the plugin may have stopped since the menu opened.
         let Some(preset) = catalog::plugin_preset(&plugin, &key) else {
             return;
         };
@@ -244,7 +226,6 @@ mod tests {
         assert!(rox_i18n::try_translate(catalog::PLUGINS_LABEL).is_some());
     }
 
-    /// The save and restore halves live in different crates; this pins the shape.
     #[test]
     fn a_dump_round_trips_through_a_preset() {
         let dump = PanelState {

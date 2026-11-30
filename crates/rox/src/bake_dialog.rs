@@ -1,10 +1,3 @@
-//! The embed dialog: which of the stored sources (lyrics, gain, acoustic,
-//! tempo) to write into the files, and what each would come to. The save
-//! settings only apply to the next write, so this is the catch-up.
-//!
-//! The counts are real, from a survey that reads every candidate's tags, so
-//! the window opens counting. The run belongs to [`crate::bake`].
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,7 +15,6 @@ use rox_panel_kit::ui::{self as settings_ui, Seg, kbd_line, section};
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
 use rox_services::catalog::Library;
 
-// Aliased: `bake` would otherwise name both crates' modules.
 use crate::bake as job;
 
 const MIN: gpui::Size<gpui::Pixels> = gpui::Size {
@@ -36,18 +28,14 @@ actions!(bake_dialog, [Embed]);
 
 const CONTEXT: &str = "BakeDialog";
 
-/// On the window root, so Enter embeds wherever focus is.
 pub fn bindings() -> Vec<KeyBinding> {
     vec![KeyBinding::new("enter", Embed, Some(CONTEXT))]
 }
 
-/// One at a time: it works on the whole library.
 struct OpenBake(WindowHandle<Root>);
 
 impl Global for OpenBake {}
 
-/// `only` opens with that one source ticked, for a section that offers its
-/// own write. An already open dialog keeps its ticks.
 pub fn open(
     library: Entity<Library>,
     now_art: Entity<NowPlayingArt>,
@@ -85,7 +73,6 @@ pub struct BakeDialog {
     survey: Option<Arc<job::Survey>>,
     candidates: Vec<Candidate>,
     error: Option<SharedString>,
-    /// In [`Source::ALL`] order.
     picked: [bool; Source::ALL.len()],
     only: Option<Source>,
     now_art: Entity<NowPlayingArt>,
@@ -129,8 +116,6 @@ impl BakeDialog {
         this
     }
 
-    /// The model is read here so the counts match the vectors the library ranks
-    /// by; another model's rows describe the same tracks differently.
     fn begin(&mut self, cx: &mut Context<Self>) {
         let db_path = self.library.read(cx).db_path();
         let model = rox_services::acoustic::acoustic_source().id().to_owned();
@@ -163,7 +148,6 @@ impl BakeDialog {
         .detach();
     }
 
-    /// Every source with something to write starts ticked, or just `only`.
     fn settle(&mut self, found: Result<Vec<Candidate>, String>, cx: &mut Context<Self>) {
         self.survey = None;
         match found {
@@ -217,7 +201,6 @@ impl BakeDialog {
         });
     }
 
-    /// A source with nothing to write stays visible and inert, so its count reads.
     fn source_row(&self, at: usize, source: Source, cx: &mut Context<Self>) -> Stateful<Div> {
         let counts = self.counts(source);
         let live = counts.writes > 0;
@@ -356,7 +339,7 @@ impl BakeDialog {
 impl Render for BakeDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ready = self.survey.is_none() && !self.sources().is_empty();
-        // A file can be in several rows, so the heading counts the merge.
+
         let total = ready.then(|| {
             let picked = bake::merge(&self.candidates, &self.sources()).len();
             div()

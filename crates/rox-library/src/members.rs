@@ -1,18 +1,3 @@
-//! Rows by membership, the plugin source shape from ADR 29's second
-//! amendment. A plugin has no whole catalog to reconcile against: its rows
-//! come from the collections the user syncs and the tracks they pick one at a
-//! time. `source_members` records which collections hold each row, picks
-//! living in a collection of their own ([`PICKED`]), and a row is pruned only
-//! when nothing holds it or the user removes it.
-//!
-//! A pick plays a track without adding it (ADR 29, amended 2026-09-29): a
-//! row held only by [`PICKED`] stays out of the library, and one the user
-//! adds is recorded in `source_saved`, which holds it like a collection.
-//! Picked-only rows nobody touched in [`PICK_KEEP_SECS`] expire.
-//!
-//! Writes here refuse local files, stations and Subsonic servers outright,
-//! and every statement is scoped to the source it was handed.
-
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -22,27 +7,18 @@ use crate::cue::{self, TrackKey};
 use crate::replaygain::ReplayGain;
 use crate::{TrackRow, bookmarks, listens, playlists, stations, store};
 
-/// The collection single picks live in. Node ids from a plugin are never
-/// empty, so it can't collide with a synced one.
 pub const PICKED: &str = "";
 
-/// How long a picked-only row survives without being picked or played.
 pub const PICK_KEEP_SECS: i64 = 30 * 24 * 60 * 60;
 
-/// Picked-only rows: held by [`PICKED`] and nothing else, and not saved.
-/// Over `p`, a `source_members` alias.
 const PICKED_ONLY: &str = "p.collection = ''
     AND NOT EXISTS (SELECT 1 FROM source_members m
                      WHERE m.source = p.source AND m.path = p.path AND m.collection <> '')
     AND NOT EXISTS (SELECT 1 FROM source_saved s
                      WHERE s.source = p.source AND s.path = p.path)";
 
-/// One track as a plugin lists it. Every field is set, empty or zero when the
-/// plugin doesn't know it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PluginTrack {
-    /// Opaque to rox and stable across sessions, since it becomes the row's
-    /// path.
     pub key: String,
     pub title: String,
     pub artist: String,
@@ -55,15 +31,10 @@ pub struct PluginTrack {
     pub duration_ms: u32,
     pub codec: String,
     pub bitrate_kbps: u16,
-    /// The stream never ends: no duration, no gapless boundary.
     pub live: bool,
-    /// The nodes Go to opens, as `rox-services` serializes them. Opaque here,
-    /// and empty for none.
     pub go_to: String,
 }
 
-/// `(source, path)` backs the orphan prune, which asks per row whether any
-/// collection still holds it.
 pub(crate) fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS source_members (
@@ -77,8 +48,6 @@ pub(crate) fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-/// Single tracks the user added to the library, apart from the collections
-/// so no node id can collide with it.
 pub(crate) fn add_saved(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS source_saved (
@@ -90,10 +59,6 @@ pub(crate) fn add_saved(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-/// Go to for kept rows (ADR 30, amended 2026-10-02): the nodes a row's album
-/// and artists open, kept beside the row rather than as columns on `tracks`.
-/// `source_resync` names the collections kept before this stored anything,
-/// so their next sync ignores its token and fills it in once.
 pub(crate) fn add_go_to(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS source_go_to (
@@ -113,8 +78,6 @@ pub(crate) fn add_go_to(conn: &Connection) -> rusqlite::Result<()> {
     ))
 }
 
-/// Plugin rows stored before [`album_artist_of`] took the track artist. Only
-/// fills the empty ones, so an album artist a plugin did send stays.
 pub(crate) fn backfill_album_artist(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE tracks SET album_artist = artist
@@ -125,9 +88,6 @@ pub(crate) fn backfill_album_artist(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Falls back to the track artist, as the scanner does for a file with no album
-/// artist tag. An empty one ranks first in the canonical order, so the row would
-/// file ahead of every artist.
 fn album_artist_of(track: &PluginTrack) -> &str {
     match track.album_artist.is_empty() {
         true => &track.artist,
@@ -135,8 +95,6 @@ fn album_artist_of(track: &PluginTrack) -> &str {
     }
 }
 
-/// The row a plugin track becomes. It stores no stream URL: a plugin row
-/// plays through the plugin, keyed by its path.
 pub fn row_for(track: &PluginTrack, now: i64) -> TrackRow {
     TrackRow {
         path: track.key.clone(),
@@ -168,14 +126,10 @@ pub fn row_for(track: &PluginTrack, now: i64) -> TrackRow {
         replay_gain: ReplayGain::default(),
         bpm: None,
         size: 0,
-        // No file to stat; scans only ever walk local roots.
         mtime: now,
     }
 }
 
-/// Upsert `tracks` and hold each in [`PICKED`], answering their keys so the
-/// caller can queue them. Never prunes: writing one row never removes
-/// another, the rule `stations::put` follows.
 pub fn pick(
     conn: &mut Connection,
     source: &str,
@@ -206,8 +160,6 @@ pub fn pick(
         .collect())
 }
 
-/// Add to Library: upsert `tracks` and save each, so they browse. Answers
-/// their keys.
 pub fn save(
     conn: &mut Connection,
     source: &str,
@@ -246,9 +198,6 @@ pub fn save(
         .collect())
 }
 
-/// Remove from Library: let go of saved tracks. A row still held by a pick
-/// or a collection stays; one held by nothing is pruned. Answers how many
-/// rows went.
 pub fn unsave(conn: &mut Connection, source: &str, paths: &[String]) -> rusqlite::Result<usize> {
     refuse_other_shapes(source)?;
 
@@ -269,7 +218,6 @@ pub fn unsave(conn: &mut Connection, source: &str, paths: &[String]) -> rusqlite
     Ok(pruned)
 }
 
-/// The track ids of every picked-only row, which stay out of the library.
 pub fn picked_only_ids(conn: &Connection) -> rusqlite::Result<Vec<i64>> {
     let sql = format!(
         "SELECT t.id FROM source_members p
@@ -282,10 +230,6 @@ pub fn picked_only_ids(conn: &Connection) -> rusqlite::Result<Vec<i64>> {
     ids.collect()
 }
 
-/// Every plugin row as (id, artist, title), with the album artist as a
-/// second name the way [`store::name_index`] files local tracks. Picks count:
-/// a pick is a track that was played or queued, and one a heart lands on
-/// stops expiring.
 pub fn plugin_name_index(conn: &Connection) -> rusqlite::Result<Vec<(i64, String, String)>> {
     let mut stmt = conn.prepare(
         "WITH plugin AS (
@@ -301,7 +245,6 @@ pub fn plugin_name_index(conn: &Connection) -> rusqlite::Result<Vec<(i64, String
     rows.collect()
 }
 
-/// The track ids of every saved row, for Remove from Library.
 pub fn saved_ids(conn: &Connection) -> rusqlite::Result<Vec<i64>> {
     let mut stmt = conn.prepare(
         "SELECT t.id FROM source_saved s
@@ -312,13 +255,9 @@ pub fn saved_ids(conn: &Connection) -> rusqlite::Result<Vec<i64>> {
     ids.collect()
 }
 
-/// What keeps a set of rows in the library, for taking them back out.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Holds {
-    /// `(source, path)` of each row the user added on its own.
     pub saved: Vec<(String, String)>,
-    /// `(source, collection)` of each kept collection holding any of the
-    /// rows. [`PICKED`] is never one: a pick doesn't keep a row.
     pub kept: Vec<(String, String)>,
 }
 
@@ -328,9 +267,6 @@ impl Holds {
     }
 }
 
-/// The saved rows among `ids` and the kept collections holding any of them,
-/// each once, in the order the ids first reach them. Rows of other source
-/// shapes hold nothing here and drop out.
 pub fn holds(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Holds> {
     let mut row = conn.prepare_cached(
         "SELECT t.source, t.path,
@@ -377,12 +313,8 @@ pub fn holds(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Holds> {
     Ok(holds)
 }
 
-/// How many of a source's rows are in the library, and how many of those
-/// the user added on their own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InLibrary {
-    /// Rows a kept collection holds or the user saved. Picked-only rows
-    /// stay out of the library, so they don't count.
     pub tracks: usize,
     pub saved: usize,
 }
@@ -407,12 +339,6 @@ pub fn in_library(conn: &Connection, source: &str) -> rusqlite::Result<InLibrary
     )
 }
 
-/// Prune picked-only rows neither picked nor played since `cutoff` (unix
-/// seconds), leaving the ids in `keep` alone: the saved queue restores by
-/// row id. A bookmarked or hearted row stays, since a mark or a heart is the
-/// user keeping it. Other playlist entries and listens detach to their
-/// snapshots.
-/// Answers how many rows went.
 pub fn expire_picks(
     conn: &mut Connection,
     cutoff: i64,
@@ -470,8 +396,6 @@ fn unix_now() -> i64 {
         .unwrap_or(0)
 }
 
-/// Make `collection` hold exactly `tracks`, in order, then prune the rows
-/// nothing holds any more. Answers how many went.
 pub fn set_collection(
     conn: &mut Connection,
     source: &str,
@@ -501,8 +425,6 @@ pub fn set_collection(
     Ok(pruned)
 }
 
-/// Let go of a collection, pruning the rows only it held. Answers how many
-/// went.
 pub fn drop_collection(
     conn: &mut Connection,
     source: &str,
@@ -529,7 +451,6 @@ pub fn drop_collection(
     Ok(pruned)
 }
 
-/// The user's explicit remove: the row goes whatever still holds it.
 pub fn remove_track(conn: &mut Connection, source: &str, path: &str) -> rusqlite::Result<()> {
     refuse_other_shapes(source)?;
 
@@ -553,8 +474,6 @@ pub fn remove_track(conn: &mut Connection, source: &str, path: &str) -> rusqlite
     tx.commit()
 }
 
-/// Removing the plugin: every row and membership of the source goes. Answers
-/// how many rows went.
 pub fn remove_source(conn: &mut Connection, source: &str) -> rusqlite::Result<usize> {
     refuse_other_shapes(source)?;
 
@@ -572,9 +491,6 @@ pub fn remove_source(conn: &mut Connection, source: &str) -> rusqlite::Result<us
     Ok(removed)
 }
 
-/// A row read back as the plugin gave it, every tag a pick writes, so
-/// picking it again rewrites nothing. None when the source holds no such
-/// row.
 pub fn track(conn: &Connection, source: &str, key: &str) -> rusqlite::Result<Option<PluginTrack>> {
     let mut stmt = conn.prepare_cached(
         "SELECT t.title, t.artist, t.album_artist, t.album, t.genre, t.year, t.disc_no,
@@ -608,7 +524,6 @@ pub fn track(conn: &Connection, source: &str, key: &str) -> rusqlite::Result<Opt
     }))
 }
 
-/// A collection's tracks in the order it was last synced or picked.
 pub fn list(conn: &Connection, source: &str, collection: &str) -> rusqlite::Result<Vec<TrackKey>> {
     let mut stmt = conn.prepare(
         "SELECT path FROM source_members
@@ -628,7 +543,6 @@ pub fn list(conn: &Connection, source: &str, collection: &str) -> rusqlite::Resu
     rows.collect()
 }
 
-/// The source's tracks the user added one at a time, the newest first.
 pub fn saved(conn: &Connection, source: &str) -> rusqlite::Result<Vec<TrackKey>> {
     let mut stmt = conn.prepare(
         "SELECT path FROM source_saved
@@ -648,8 +562,6 @@ pub fn saved(conn: &Connection, source: &str) -> rusqlite::Result<Vec<TrackKey>>
     rows.collect()
 }
 
-/// Every collection of the source with how many tracks it holds, [`PICKED`]
-/// included when anything was picked.
 pub fn collections(conn: &Connection, source: &str) -> rusqlite::Result<Vec<(String, usize)>> {
     let mut stmt = conn.prepare(
         "SELECT collection, COUNT(*) FROM source_members
@@ -663,8 +575,7 @@ pub fn collections(conn: &Connection, source: &str) -> rusqlite::Result<Vec<(Str
     rows.collect()
 }
 
-/// A membership write aimed at another source shape would prune rows its own
-/// sync or directory owns, so it never gets as far as a statement.
+/// A membership write aimed at another source shape would prune rows its own sync owns.
 fn refuse_other_shapes(source: &str) -> rusqlite::Result<()> {
     let other = source == cue::LOCAL
         || source == stations::SOURCE
@@ -681,16 +592,11 @@ fn refuse_other_shapes(source: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Runs inside the caller's transaction, so the rows land or fail together
-/// with the membership that holds them. A row committed without its
-/// membership would sit unheld until some later prune.
 fn upsert(conn: &Connection, source: &str, tracks: &[PluginTrack]) -> rusqlite::Result<()> {
     let now = unix_now();
     let rows: Vec<TrackRow> = tracks.iter().map(|track| row_for(track, now)).collect();
     store::upsert_source_rows_in(conn, source, &rows)?;
 
-    // A listing without Go to, like a plugin's older answer, leaves the
-    // stored one alone.
     let mut go_to = conn.prepare_cached(
         "INSERT INTO source_go_to (source, path, go_to) VALUES (?1, ?2, ?3)
          ON CONFLICT (source, path) DO UPDATE SET go_to = excluded.go_to",
@@ -702,8 +608,6 @@ fn upsert(conn: &Connection, source: &str, tracks: &[PluginTrack]) -> rusqlite::
     Ok(())
 }
 
-/// Go to for rows already in the library, from a listing that showed them.
-/// Writes only what moved, and never makes a row.
 pub fn keep_go_to(
     conn: &mut Connection,
     source: &str,
@@ -730,7 +634,6 @@ pub fn keep_go_to(
     Ok(wrote)
 }
 
-/// Go to for rows that are gone. Every path that deletes plugin rows calls it.
 fn drop_stale_go_to(conn: &Connection, source: &str) -> rusqlite::Result<()> {
     conn.execute(
         "DELETE FROM source_go_to WHERE source = ?1
@@ -742,7 +645,6 @@ fn drop_stale_go_to(conn: &Connection, source: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// The stored Go to of each key that has one.
 pub fn go_to(
     conn: &Connection,
     source: &str,
@@ -764,7 +666,6 @@ pub fn go_to(
     Ok(found)
 }
 
-/// Every key the source has a row under, kept, added or picked.
 pub fn keys(conn: &Connection, source: &str) -> rusqlite::Result<Vec<String>> {
     let mut stmt =
         conn.prepare("SELECT path FROM tracks WHERE source = ?1 AND sub = 0 ORDER BY id")?;
@@ -773,8 +674,6 @@ pub fn keys(conn: &Connection, source: &str) -> rusqlite::Result<Vec<String>> {
     keys.collect()
 }
 
-/// Whether the collection's next sync has to ignore its token: it was kept
-/// before Go to was stored.
 pub fn needs_resync(conn: &Connection, source: &str, collection: &str) -> rusqlite::Result<bool> {
     conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM source_resync WHERE source = ?1 AND collection = ?2)",
@@ -783,9 +682,6 @@ pub fn needs_resync(conn: &Connection, source: &str, collection: &str) -> rusqli
     )
 }
 
-/// Append `tracks` to the collection after its last member. A key already
-/// held keeps its place, so a repeat pick or a key listed twice doesn't
-/// duplicate.
 fn hold(
     conn: &Connection,
     source: &str,
@@ -804,7 +700,6 @@ fn hold(
          VALUES (?1, ?2, ?3, ?4)",
     )?;
     for track in tracks {
-        // Advance only when a member landed, so a repeat leaves no gap.
         if insert.execute(params![source, collection, track.key, next])? > 0 {
             next += 1;
         }
@@ -813,10 +708,6 @@ fn hold(
     Ok(())
 }
 
-/// One statement rather than `store::prune_source`'s read-then-delete: that
-/// one reads paths into memory to stay under the bound-parameter ceiling,
-/// and a subquery binds nothing but the source.
-/// A saved row counts as held.
 fn prune_orphans(conn: &Connection, source: &str) -> rusqlite::Result<usize> {
     let pruned = conn.execute(
         "DELETE FROM tracks WHERE source = ?1
@@ -1216,7 +1107,7 @@ mod tests {
     #[test]
     fn a_picked_again_track_gets_its_marks_back() {
         let mut conn = store();
-        // A second row so the returning one can't reuse the freed id.
+
         pick(&mut conn, DEMO, &[track("a", "A"), track("z", "Z")]).unwrap();
         let first = id_of(&conn, "a");
         bookmarks::add(&conn, first, "plugin:demo|a", 5_000, "", None).unwrap();
@@ -1340,8 +1231,6 @@ mod tests {
         let mut conn = store();
         set_collection(&mut conn, DEMO, "liked", &[track("a", "A")]).unwrap();
 
-        // Any membership insert fails, which lands between the upsert and
-        // the prune.
         conn.execute_batch(
             "CREATE TRIGGER refuse_members BEFORE INSERT ON source_members
              BEGIN SELECT RAISE(ABORT, 'forced'); END;",

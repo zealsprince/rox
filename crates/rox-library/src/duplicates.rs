@@ -1,12 +1,3 @@
-//! Tracks the library holds more than once: the same artist and title within
-//! a small duration tolerance, matched over the projection. Which copy to
-//! keep is the caller's call.
-//!
-//! The regroup is a sort, not a `HashMap<key, Vec<row>>`: at ten million
-//! rows the map's per-identity vectors run out of memory, where a flat
-//! hashed vector costs sixteen bytes a row. Rows sharing a hash are compared
-//! on their real strings, so a collision never makes a wrong group.
-
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
@@ -14,7 +5,6 @@ use rayon::prelude::*;
 
 use crate::projection::Projection;
 
-/// Rips and transcodes drift by padding and encoder delay, not seconds.
 const DUR_TOLERANCE_MS: u32 = 1500;
 
 pub struct MemberSpec {
@@ -28,13 +18,10 @@ pub struct GroupSpec {
     pub title: String,
     pub artist: String,
     pub duration_ms: u32,
-    /// False for one song on several releases, which auto-selection should
-    /// leave alone.
     pub same_album: bool,
     pub members: Vec<MemberSpec>,
 }
 
-/// Blocking; run it off the UI thread.
 pub fn match_duplicates(projection: &Projection) -> Vec<GroupSpec> {
     let key = |i: usize| -> (&str, &str) {
         (
@@ -45,18 +32,15 @@ pub fn match_duplicates(projection: &Projection) -> Vec<GroupSpec> {
     let mut keyed: Vec<(u64, u32)> = (0..projection.db_id.len())
         .into_par_iter()
         .filter(|&i| {
-            // Never match a tombstone: a rescanned or retagged track leaves its old
-            // row behind, and that row would list the file as a copy of itself.
+            // Never match a tombstone: a retagged track's old row would pair the file with itself.
             if projection.is_dead(i as u32) {
                 return false;
             }
-            // Never match an unparsed file (duration zero, name from its stem): two
-            // songs named alike would cluster and auto-select could trash one.
+
             if projection.duration_ms[i] == 0 {
                 return false;
             }
-            // Never match cue tracks: they share one file, and trashing a "copy" would
-            // take the album.
+            // Never match cue tracks: they share one file, and trashing a "copy" takes the album.
             projection.sub[i] == 0
         })
         .map(|i| (hash_key(key(i)), i as u32))
@@ -75,7 +59,8 @@ pub fn match_duplicates(projection: &Projection) -> Vec<GroupSpec> {
         if hashed.len() < 2 {
             continue;
         }
-        // A shared hash isn't a shared identity; split the run on the real strings.
+        // A sort, not a HashMap of vectors, which runs out of memory at ten million rows. A shared
+        // hash isn't a shared identity, so split on the real strings.
         hashed.sort_unstable_by_key(|&(_, row)| key(row as usize));
         let mut bucket = 0;
         while bucket < hashed.len() {
@@ -93,19 +78,18 @@ pub fn match_duplicates(projection: &Projection) -> Vec<GroupSpec> {
             if rows.len() < 2 {
                 continue;
             }
-            // With the stable duration sort below, the earlier row leads a tie.
+
             rows.sort_unstable();
             cluster_bucket(projection, &mut rows, &mut out);
         }
     }
-    // Hash order is arbitrary; sort for a stable list.
+
     out.sort_by(|a, b| {
         (a.artist.to_lowercase(), &a.title).cmp(&(b.artist.to_lowercase(), &b.title))
     });
     out
 }
 
-/// Never persisted, so the per-process hasher seed is fine.
 fn hash_key(key: (&str, &str)) -> u64 {
     let mut hasher = DefaultHasher::new();
     key.hash(&mut hasher);
@@ -113,8 +97,6 @@ fn hash_key(key: (&str, &str)) -> u64 {
 }
 
 fn cluster_bucket(projection: &Projection, rows: &mut [usize], out: &mut Vec<GroupSpec>) {
-    // A row joins the open cluster while within tolerance of its start, so
-    // drift never chains.
     rows.sort_by_key(|&i| projection.duration_ms[i]);
     let mut start = 0;
     for end in 1..=rows.len() {
@@ -211,8 +193,6 @@ mod tests {
         assert!(groups[0].same_album);
     }
 
-    /// A patched projection keeps the row it replaced, and one file must
-    /// never show as two copies: auto-select would check the only one.
     #[test]
     fn a_removed_row_is_not_a_copy() {
         let mut p = projection(&[
@@ -309,7 +289,6 @@ mod tests {
         assert!(match_duplicates(&p).is_empty());
     }
 
-    /// The reference the sort has to agree with.
     fn match_by_map(projection: &Projection) -> Vec<GroupSpec> {
         let mut by_key: HashMap<(&str, &str), Vec<usize>> = HashMap::new();
         for i in 0..projection.db_id.len() {

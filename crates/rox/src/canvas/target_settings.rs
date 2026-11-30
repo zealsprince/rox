@@ -1,15 +1,3 @@
-//! The controls for a renderer's own settings (ADR 37, amended 2026-11-26),
-//! built from what its manifest declares. Both hosts of a render target draw
-//! them, the canvas inspector and the Renderer panel's settings, and each
-//! stores what the user picks with its target. A row's title and a choice's
-//! label are the package's words, shown as written: rox can't translate a
-//! stranger's text, and the manifest check holds them to plain text of a
-//! size these rows can show.
-//!
-//! Nothing here sends anything. The value lands in the target's store, and
-//! the target's session holds it to the declaration again before the
-//! renderer hears it.
-
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
@@ -23,23 +11,17 @@ use serde_json::Value;
 
 use crate::canvas::target::{SCALES, renderer_id};
 
-/// Past this many choices an enum is a dropdown rather than a row of chips.
 const CHIPS_MAX: usize = 4;
 
-/// One setting's row: its title and its control.
 pub(crate) struct SettingRow {
     pub(crate) title: SharedString,
     pub(crate) control: AnyElement,
 }
 
 thread_local! {
-    /// Ids and undo keys made from a setting's key, which gpui and the undo
-    /// history take as `&'static str`. One per key ever shown, so bounded by
-    /// the keys installed renderers declare.
     static NAMES: RefCell<HashMap<String, &'static str>> = RefCell::new(HashMap::new());
 }
 
-/// `prefix` and `key` as one `&'static str`, made once.
 pub(crate) fn named(prefix: &str, key: &str) -> &'static str {
     let name = format!("{prefix}{key}");
     NAMES.with(|names| {
@@ -50,7 +32,6 @@ pub(crate) fn named(prefix: &str, key: &str) -> &'static str {
     })
 }
 
-/// The render scales, worded as percents.
 pub(crate) fn scale_choices() -> Vec<(SharedString, u32)> {
     SCALES
         .iter()
@@ -64,7 +45,6 @@ pub(crate) fn scale_choices() -> Vec<(SharedString, u32)> {
         .collect()
 }
 
-/// The three fits, worded as the image item words them.
 pub(crate) fn fit_choices() -> [(SharedString, ImageFit); 3] {
     [
         (rox_i18n::t!("canvas-image-fit-contain"), ImageFit::Contain),
@@ -73,16 +53,10 @@ pub(crate) fn fit_choices() -> [(SharedString, ImageFit); 3] {
     ]
 }
 
-/// A number setting's decimals: the ones its values are sent with, or two
-/// with no step.
 fn decimals(setting: &RendererSetting) -> usize {
     setting.decimals().map_or(2, |places| places as usize)
 }
 
-/// A control for each declared setting this rox knows, showing the value
-/// the target's session would be sent. `set` stores a picked value by key,
-/// already held to the declaration. `scrub` hands out a number's drag state
-/// by key.
 pub(crate) fn setting_rows<P: 'static>(
     declared: &[RendererSetting],
     stored: &Value,
@@ -194,10 +168,6 @@ pub(crate) fn setting_rows<P: 'static>(
     rows
 }
 
-/// A target's settings as its renderer changes from owner `from` to `to`:
-/// what it held goes aside under the old renderer's id, and the new one
-/// gets back what it held there before, or nothing. Two renderers that
-/// share a key never read each other's value.
 pub(crate) fn switch(
     stored: &mut Value,
     aside: &mut BTreeMap<String, Value>,
@@ -221,7 +191,6 @@ pub(crate) fn switch(
         .unwrap_or(Value::Null);
 }
 
-/// `stored` with `key` set to `value`, every other stored key kept.
 pub(crate) fn with(stored: &Value, key: &str, value: Value) -> Value {
     let mut map = stored.as_object().cloned().unwrap_or_default();
     map.insert(key.to_string(), value);
@@ -287,7 +256,6 @@ mod tests {
         assert_eq!(aside["plasma-two"], serde_json::json!({ "look": "ice" }));
         assert!(!aside.contains_key("plasma"), "taken back out");
 
-        // No renderer picked keeps nothing, and the same one moves nothing.
         switch(&mut stored, &mut aside, "plugin:plasma", "");
         assert_eq!(stored, Value::Null);
         switch(&mut stored, &mut aside, "", "plugin:plasma");

@@ -1,14 +1,5 @@
-//! Renderers out of the plugins folder. A renderer ships as a `.roxr` with a
-//! `renderer.json` and lives in the renderers folder (ADR 37 as amended
-//! 2026-11-29). One installed before that sits in the plugins folder, as a
-//! folder or a `.roxp` whose `plugin.json` declares a renderer, and this
-//! moves it across at startup with its manifest renamed.
-//!
-//! The folder hash covers every file's name, so the rename is a new hash and
-//! the old approval doesn't stand for it: the renderer comes up switched off
-//! as changed on disk, and the user's switch approves it again. Nothing here
-//! approves or switches anything on. What can't be moved stays where it is,
-//! and the scan refuses it with the line that says where it goes.
+//! The rename is a new folder hash, so the old approval doesn't stand. Nothing here approves
+//! anything.
 
 use std::path::{Path, PathBuf};
 
@@ -16,17 +7,12 @@ use rox_package::kind::{self, Kind};
 
 use crate::{hash, manifest, package};
 
-/// One renderer moved, from its place in the plugins folder to its place in
-/// the renderers folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Moved {
     pub from: PathBuf,
     pub to: PathBuf,
 }
 
-/// Moves every renderer the plugins folder holds into `renderers`. `cache`
-/// is the plugin cache, where a package is unpacked to be packed again; the
-/// scan sweeps whatever a failed move leaves there. Blocking.
 pub fn renderers(plugins: &Path, renderers: &Path, cache: &Path) -> Vec<Moved> {
     let mut moved = Vec::new();
 
@@ -62,8 +48,6 @@ pub fn renderers(plugins: &Path, renderers: &Path, cache: &Path) -> Vec<Moved> {
     moved
 }
 
-/// The id a `plugin.json` that declares a renderer gives, or None for any
-/// other manifest.
 fn renderer_id(text: &str) -> Option<String> {
     if kind::declared(text) != Some(Kind::Renderer) {
         return None;
@@ -97,8 +81,6 @@ fn move_folder(folder: &Path, renderers: &Path) -> Result<Option<PathBuf>, Strin
 
     std::fs::create_dir_all(renderers).map_err(|e| format!("{}: {e}", renderers.display()))?;
 
-    // The manifest first, in place, so a folder that won't take the rename
-    // (copied read-only out of a nix store, say) stays whole where it was.
     let renamed = folder.join(new_name);
     std::fs::rename(&old, &renamed).map_err(|e| format!("{}: {e}", renamed.display()))?;
 
@@ -131,8 +113,6 @@ fn move_package(archive: &Path, renderers: &Path, cache: &Path) -> Result<Option
         return Err(format!("{} is already there", to.display()));
     }
 
-    // The id passed `valid_id`, so the scratch folder is one plain name
-    // inside the cache, which the next scan sweeps.
     let scratch = cache.join(format!("moving-{id}"));
     let _ = package::clear(&scratch);
     std::fs::create_dir_all(cache).map_err(|e| format!("{}: {e}", cache.display()))?;
@@ -145,8 +125,6 @@ fn move_package(archive: &Path, renderers: &Path, cache: &Path) -> Result<Option
         return Err(e);
     }
 
-    // The new file is whole and checked, so the old one can go. One that
-    // won't is refused by the scan beside the new one.
     if let Err(e) = std::fs::remove_file(archive) {
         log::warn!("plugins: couldn't remove {}: {e}", archive.display());
     }
@@ -154,9 +132,6 @@ fn move_package(archive: &Path, renderers: &Path, cache: &Path) -> Result<Option
     Ok(Some(to))
 }
 
-/// Unpacked, the manifest renamed, packed again as `to`, then held to what
-/// was unpacked: the new file has to read as a renderer and hash as the
-/// renamed folder does.
 fn repack(archive: &Path, scratch: &Path, to: &Path) -> Result<(), String> {
     rox_package::unpack(archive, scratch, &package::LIMITS, true, &|entry| {
         hash::hashed(&entry.name)

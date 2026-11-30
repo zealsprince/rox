@@ -1,11 +1,4 @@
-//! The control socket's `plugins.*` methods (ADR 22's plugins amendment):
-//! listing what a plugin offers, browsing and searching it, and running the
-//! actions it declares, through the same calls the source browser and the
-//! action menus make.
-//!
-//! Every call here is one rox makes into the plugin, so ADR 30's line holds: a
-//! plugin can't tell a socket client was behind it, and gets no way to call
-//! back. Everything a plugin answers is its own text, passed through as data.
+//! A plugin can't tell a socket client is behind a call, and its answers pass through as data.
 
 use std::path::PathBuf;
 
@@ -19,7 +12,6 @@ use rox_services::catalog::Library;
 use rox_services::plugin_actions::{self, ActionDecl, Started};
 use rox_services::plugins::{self, Entry, FieldValue, Page, Unavailable};
 
-/// Every plugin that answers, with the actions it declares.
 pub fn list() -> Value {
     let plugins: Vec<Value> = plugins::searchable_sources()
         .into_iter()
@@ -83,10 +75,6 @@ pub fn search(state: &AppState, request: Request, cx: &mut App) {
     answer_page(state, source, task, responder, cx);
 }
 
-/// An action that finishes at once answers with its outcome; one that starts
-/// a job answers with the job's number, which `tasks.status` reports under
-/// `plugin_jobs` and `tasks.stop` takes as `job`. Either way the user gets the
-/// toast a menu's action would give, titled as a client's.
 pub fn action(request: Request, cx: &mut App) {
     let (_, params, responder) = request.into_parts();
     let (source, action, items, args) = match prepare(&params) {
@@ -118,7 +106,6 @@ pub fn action(request: Request, cx: &mut App) {
             Ok(Started::Job(job)) => {
                 let reply = json!({ "done": false, "job": job.serial, "message": job.text() });
 
-                // Unwatched, a job never polls and never leaves the Tasks window.
                 match origin(cx) {
                     Some(origin) => {
                         rox_panel_api::plugin_actions::watch_client_job(job, label, origin, cx)
@@ -146,7 +133,6 @@ pub fn action(request: Request, cx: &mut App) {
     .detach();
 }
 
-/// The jobs plugin actions are running, for `tasks.status`.
 pub fn jobs() -> Value {
     plugin_actions::jobs()
         .iter()
@@ -164,7 +150,6 @@ pub fn jobs() -> Value {
         .collect()
 }
 
-/// The Tasks window's Stop: the plugin hears `source.cancel` on the next poll.
 pub fn stop_job(serial: u64) -> Result<Value, RpcError> {
     let job = plugin_actions::job(serial)
         .ok_or_else(|| RpcError::app(format!("no plugin job {serial} is running")))?;
@@ -173,7 +158,6 @@ pub fn stop_job(serial: u64) -> Result<Value, RpcError> {
     Ok(json!({ "stopping": true }))
 }
 
-/// Toasts land in the window the user is in, or any open one.
 fn origin(cx: &App) -> Option<AnyWindowHandle> {
     cx.active_window().or_else(|| cx.windows().first().copied())
 }
@@ -186,7 +170,6 @@ fn text(params: &Value, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Takes the source as `plugins.list` names it, or the bare plugin id.
 fn source(params: &Value) -> Result<String, RpcError> {
     let named = text(params, "source").ok_or_else(|| {
         RpcError::invalid_params("takes {\"source\"}, a plugin as plugins.list names it")
@@ -252,8 +235,6 @@ fn answer_page(
     .detach();
 }
 
-/// A track's `key` is what an action takes as an item. `library_key` is set
-/// when the library holds the track, and is what `queue.add` takes.
 fn page_json(source: &str, page: Page, library: &Library) -> Value {
     let flags = |id: &str| page.flags.get(id).cloned().unwrap_or_default();
     let values = |at: usize| -> Map<String, Value> {
@@ -379,9 +360,6 @@ fn prepare(params: &Value) -> Result<(String, ActionDecl, Vec<String>, Value), R
     Ok((source, action, items, args))
 }
 
-/// The menus' rule: an action shows where it's declared, and on a set of
-/// items when any of them can take it. An item whose flags no listing has
-/// reported yet can take anything, and the plugin has the last word.
 fn offered(source: &str, action: &ActionDecl, items: &[String]) -> Result<(), RpcError> {
     let declared = match items.is_empty() {
         true => action.offered_on("source"),
@@ -414,9 +392,6 @@ fn offered(source: &str, action: &ActionDecl, items: &[String]) -> Result<(), Rp
     Ok(())
 }
 
-/// Held to what the action's form would let through: declared keys only,
-/// required ones present, each value the type or one of the choices the
-/// schema names.
 fn action_params(action: &ActionDecl, given: Option<&Value>) -> Result<Value, RpcError> {
     let given = match given {
         None | Some(Value::Null) => Map::new(),

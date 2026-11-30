@@ -1,12 +1,5 @@
-//! The artwork service's front half per the components contract: a bounded
-//! LRU of decoded thumbnails over [`rox_library::thumbs`]. A remote row asks
-//! by the string that stands in for its path, which the store keys its
-//! picture on. No request queue: visible rows re-ask every paint, and work
-//! for rows that scrolled away is never picked back up. Evicted covers leave
-//! gpui's asset cache explicitly; it never evicts on its own.
-//!
-//! A catalog change marks the cache stale instead of clearing it, so the
-//! wall keeps painting while entries re-read and never flashes blank.
+//! Evicted covers leave gpui's asset cache explicitly: it never evicts on its
+//! own.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -18,35 +11,28 @@ use gpui::{App, Context, Entity, Image, ImageFormat, Subscription, Task};
 
 use crate::catalog::{Library, LibraryEvent};
 
-/// Sized for a full-screen album grid at the small tile size on 4K, with
-/// headroom; below that the LRU thrashes every paint.
 const CAP: usize = 512;
-/// Warm loads are cheap, so this really caps concurrent cold decodes.
+
 const POOL: usize = 16;
-/// Kept low so the sweep never crowds the interactive pool.
+
 const SWEEP_WORKERS: usize = 4;
-/// A download saving tracks one at a time refreshes the catalog every few
-/// seconds; without the settle the sweep restarts and never finishes.
+
 const SWEEP_SETTLE: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub enum Thumb {
     Ready(Arc<Image>),
     Pending,
-    /// A definitive answer, cached, so nothing re-asks.
     Missing,
 }
 
 struct Entry {
     image: Option<Arc<Image>>,
     touch: u64,
-    /// A stale entry still paints; the next ask re-reads it and swaps only if
-    /// the cover changed.
     fresh: bool,
 }
 
 pub struct Thumbs {
-    /// None when the DB failed to open, which degrades every request to Missing.
     conn: Option<Arc<Mutex<rox_library::rusqlite::Connection>>>,
     entries: HashMap<PathBuf, Entry>,
     pending: HashSet<PathBuf>,
@@ -54,19 +40,15 @@ pub struct Thumbs {
     generation: u64,
     sweep_cancel: Arc<AtomicBool>,
     sweep_settle: Option<Task<()>>,
-    /// Never reset: a caller samples twice and takes the difference.
     stats: Stats,
     _library_changed: Subscription,
 }
 
-/// Counters for the `debug.thumbs` IPC method, to see whether loads still
-/// land during a stall.
 #[derive(Clone, Copy, Default, serde::Serialize)]
 pub struct Stats {
     pub requests: u64,
     pub starts: u64,
     pub lands: u64,
-    /// Declined because the pool was full or that path was already loading.
     pub refused: u64,
     pub pending: usize,
     pub entries: usize,
@@ -74,9 +56,6 @@ pub struct Stats {
 
 impl Thumbs {
     pub fn new(library: &Entity<Library>, cx: &mut Context<Self>) -> Self {
-        // A rescan can rewrite art and id -> path mappings, so every texture
-        // revalidates through the store's identity check while it keeps
-        // painting.
         let _library_changed = cx.subscribe(
             library,
             |this: &mut Self, library, event: &LibraryEvent, cx| {
@@ -103,9 +82,6 @@ impl Thumbs {
         }
     }
 
-    /// Revalidate one path, for art that lands after the row cached Missing
-    /// (a directory station painted before its favicon arrived). No
-    /// generation bump, so reads in flight for other paths survive.
     pub fn forget(&mut self, path: &Path, cx: &mut Context<Self>) {
         let Some(entry) = self.entries.get_mut(path) else {
             return;
@@ -123,14 +99,10 @@ impl Thumbs {
         }
     }
 
-    /// Reports Pending while a load runs. A stale entry is served as-is while
-    /// it re-reads.
     pub fn get(&mut self, path: &Path, cx: &mut Context<Self>) -> Thumb {
         self.get_from(path, None, cx)
     }
 
-    /// A plugin track's cover by its source and key, whether or not the
-    /// track is a library row yet.
     pub fn get_plugin(&mut self, source: &str, key: &str, cx: &mut Context<Self>) -> Thumb {
         let path = PathBuf::from(crate::sources::plugin_thumb_key(source, key));
         let plugin = Some((source.to_string(), key.to_string()));
@@ -138,8 +110,6 @@ impl Thumbs {
         self.get_from(&path, plugin, cx)
     }
 
-    /// `plugin` is the source and key a cover is fetched through when the
-    /// path is a plugin track's cache key.
     fn get_from(
         &mut self,
         path: &Path,
@@ -184,10 +154,8 @@ impl Thumbs {
                 .background_executor()
                 .spawn({
                     let path = path.clone();
-                    // A server row with nothing stored fetches its cover
-                    // here; the sweep never does, or it would download art
-                    // for the whole wall. Pass the path, not its lossy
-                    // string form, so a non-UTF-8 name stays itself.
+                    // A server row fetches its cover here. The sweep never does, or it
+                    // would download art for the whole wall.
                     async move {
                         match plugin {
                             Some((source, key)) => {
@@ -214,9 +182,8 @@ impl Thumbs {
         .detach();
     }
 
-    /// gpui keys an image by its bytes' hash, so an unchanged cover shares the
-    /// old handle's decode. Only release the old handle when the cover
-    /// actually changed, or a bitmap still on screen drops.
+    /// gpui keys an image by its bytes' hash, so only release the old handle when
+    /// the cover changed, or a bitmap still on screen drops.
     fn land(&mut self, path: PathBuf, bytes: Option<Vec<u8>>, cx: &mut App) {
         self.stats.lands += 1;
         let image = bytes.map(|b| Arc::new(Image::from_bytes(ImageFormat::Jpeg, b)));
@@ -246,8 +213,6 @@ impl Thumbs {
         }));
     }
 
-    /// Warm the durable store for every album's first track, the grid's tile
-    /// identity. Replaces any sweep still going.
     fn sweep(&mut self, library: &Entity<Library>, cx: &mut Context<Self>) {
         self.sweep_cancel.store(true, Ordering::Relaxed);
         let Some(conn) = self.conn.clone() else {
@@ -255,7 +220,7 @@ impl Thumbs {
         };
         let ids = {
             let library = library.read(cx);
-            // A refresh started during the settle wait queues its own sweep.
+
             if library.busy().is_some() {
                 return;
             }
@@ -286,7 +251,6 @@ impl Thumbs {
             let db_path = db_path.clone();
             cx.background_executor()
                 .spawn(async move {
-                    // Its own connection: the UI-side one stays on the UI thread.
                     let Ok(lib) = rox_library::store::open(&db_path) else {
                         return;
                     };
@@ -307,8 +271,6 @@ impl Thumbs {
         }
     }
 
-    /// For the settings window's clear, off the UI thread. The textures stay:
-    /// they're still the right covers.
     pub fn store_conn(&self) -> Option<Arc<Mutex<rox_library::rusqlite::Connection>>> {
         self.conn.clone()
     }
@@ -332,8 +294,6 @@ impl Thumbs {
         }
     }
 
-    /// Every entry revalidates, none are dropped. Loads in flight read the
-    /// old store, so they're orphaned.
     fn stale(&mut self) {
         for entry in self.entries.values_mut() {
             entry.fresh = false;

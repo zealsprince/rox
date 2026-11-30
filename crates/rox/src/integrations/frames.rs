@@ -1,16 +1,3 @@
-//! `debug.frames`, the debug scope's frame timer (ADR 22). Armed for one
-//! workspace window over a span, it reports how many frames that window drew
-//! and what each cost on the main thread.
-//!
-//! A frame is timed from the top of the workspace's render to the end of the
-//! update that drew it, which is after gpui presents. That covers building,
-//! layout, prepaint, paint, the renderer's swapchain acquire, encode and
-//! submit, and its wait on the previous frame's GPU work, so a GPU that
-//! falls behind shows up here a frame late. It can't see GPU time the CPU
-//! never waits for, compositor time, or idle gaps between frames.
-//!
-//! Unarmed, a frame costs one thread-local read.
-
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
@@ -28,7 +15,6 @@ const SPAN_MIN_MS: u64 = 100;
 struct Timing {
     window: u64,
     armed: Instant,
-    /// The frame being drawn, from its workspace render.
     frame: Option<Instant>,
     frames: u32,
     total: Duration,
@@ -39,7 +25,6 @@ thread_local! {
     static TIMING: Cell<Option<Timing>> = const { Cell::new(None) };
 }
 
-/// Called first thing in the workspace's render.
 pub(crate) fn frame_begins(window: &Window, cx: &mut App) {
     let Some(mut timing) = TIMING.get() else {
         return;
@@ -52,8 +37,6 @@ pub(crate) fn frame_begins(window: &Window, cx: &mut App) {
     timing.frame = Some(Instant::now());
     TIMING.set(Some(timing));
 
-    // A deferred effect runs when the outermost update flushes, and the
-    // frame's update holds draw and present both. A fn item boxes nothing.
     cx.defer(frame_ends);
 }
 
@@ -72,7 +55,6 @@ fn frame_ends(_: &mut App) {
     TIMING.set(Some(timing));
 }
 
-/// `{"ms": span?, "window": id?}`. Answers once the span is over.
 pub fn request(request: Request, cx: &mut App) {
     let (_, params, responder) = request.into_parts();
 
@@ -130,8 +112,6 @@ fn report(timing: &Timing) -> Value {
     })
 }
 
-/// The workspace window named by `id`, else the first one open. Only a
-/// workspace's render carries the stamp.
 fn workspace_window(id: Option<u64>, cx: &mut App) -> Result<u64, RpcError> {
     cx.default_global::<rox_panel_api::windows::WorkspaceWindows>()
         .open

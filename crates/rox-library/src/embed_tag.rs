@@ -1,15 +1,3 @@
-//! An acoustic vector as a tag a file can hold, so a wiped library or a
-//! moved folder gets its vectors back without decoding. [`crate::embeddings`]
-//! stays the query engine; this is an optional second copy.
-//!
-//! Key: `ROX_ACOUSTIC:<model-id>`, valid untranslated as both a TXXX
-//! description and a Vorbis key. Value: `v1;dim=<n>;f16;<base64>`, so a
-//! reader can refuse what it doesn't understand.
-//!
-//! Half floats, not int8: the raw dimensions span wildly different scales,
-//! so int8 would need a per-dimension scale, and the query z-scores away
-//! more precision than f16 loses.
-
 use std::path::Path;
 
 use base64::Engine as _;
@@ -21,7 +9,6 @@ use lofty::id3::v2::Frame;
 use lofty::mpeg::MpegFile;
 use lofty::probe::Probe;
 
-/// The editor and metadata panel skip anything with this prefix.
 pub const PREFIX: &str = "ROX_ACOUSTIC:";
 
 const VERSION: &str = "v1";
@@ -30,13 +17,10 @@ pub fn key(model: &str) -> String {
     format!("{PREFIX}{model}")
 }
 
-/// Case-insensitive, since Vorbis keys are.
 pub fn is_key(key: &str) -> bool {
     key.len() > PREFIX.len() && key[..PREFIX.len()].eq_ignore_ascii_case(PREFIX)
 }
 
-/// Extension only: a cheap pre-check so unsupported formats skip quietly.
-/// MP3 and FLAC only; the MP4 atom's round trip is unproven.
 pub fn writable(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
@@ -51,8 +35,7 @@ pub fn encode(vec: &[f32]) -> String {
     format!("{VERSION};dim={};f16;{}", vec.len(), BASE64.encode(&bytes))
 }
 
-/// None for anything this module didn't write. A width other than `dim` is
-/// refused: returning it would mark the track covered and skip its decode.
+/// Any width but `dim` is refused: returning it would mark the track covered and skip its decode.
 pub fn decode(value: &str, dim: usize) -> Option<Vec<f32>> {
     let mut parts = value.split(';');
     if parts.next()? != VERSION {
@@ -63,7 +46,7 @@ pub fn decode(value: &str, dim: usize) -> Option<Vec<f32>> {
         return None;
     }
     let payload = parts.next()?;
-    // A fifth field is a spelling this version doesn't know.
+
     if parts.next().is_some() {
         return None;
     }
@@ -80,17 +63,15 @@ pub fn decode(value: &str, dim: usize) -> Option<Vec<f32>> {
         .iter()
         .map(|c| f16::from_le_bytes(*c).to_f32())
         .collect();
-    // One NaN poisons every score in the library, and tags are hand-editable.
+
     vec.iter().all(|v| v.is_finite()).then_some(vec)
 }
 
-/// Reads only; writes go through [`crate::writer::commit_embedding`].
 pub fn read(path: &Path, model: &str, dim: usize) -> Option<Vec<f32>> {
     let value = read_value(path, &key(model))?;
     decode(&value, dim)
 }
 
-/// Through the writer's sanitising source and relaxed parse.
 fn read_value(path: &Path, key: &str) -> Option<String> {
     let kind = Probe::open(path)
         .ok()?
@@ -144,7 +125,6 @@ mod tests {
         let back = decode(&value, vec.len()).unwrap();
         assert_eq!(back.len(), vec.len());
         for (a, b) in vec.iter().zip(&back) {
-            // f16 holds about three significant digits, so the error is relative.
             let tolerance = (a.abs() * 1e-3).max(1e-6);
             assert!((a - b).abs() <= tolerance, "{a} came back as {b}");
         }

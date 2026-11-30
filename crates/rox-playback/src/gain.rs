@@ -1,13 +1,5 @@
-//! The source-gain stage (ADR 19): gain applied to each decoded source before
-//! the sources sum. Not a chain node, because a crossfade has two tracks live
-//! and a node on the mix would apply one track's factor to both.
-//!
-//! ReplayGain gives a constant factor, crossfade a per-frame pair. Unity
-//! short-circuits, so the bypass rule holds here too.
-
 use std::f32::consts::FRAC_PI_2;
 
-/// A file's ReplayGain tags. Any mix of the four can be missing.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ReplayGain {
     pub track_db: Option<f32>,
@@ -32,35 +24,25 @@ impl ReplayGain {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GainMode {
-    /// Unity everywhere: the bypass rule.
     #[default]
     Off,
     Track,
     Album,
 }
 
-/// Which gain to read and the two offsets on top. Swappable mid-stream.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct GainRule {
     pub mode: GainMode,
-    /// Added to every tagged gain: ReplayGain's reference sits well below modern
-    /// masters, and this takes that back.
     pub preamp_db: f32,
-    /// What an untagged file plays at. Separate from the preamp: there's no tag to
-    /// offset from.
     pub fallback_db: f32,
 }
 
-/// Clamp on the dB that reaches the multiply, so a garbage tag can't become a
-/// factor of a thousand.
 const DB_LIMIT: f32 = 40.0;
 
 impl GainRule {
-    /// Exactly 1.0 when there's nothing to apply, so [`apply`] short-circuits.
     pub fn factor(&self, rg: ReplayGain) -> f32 {
         let (db, peak) = match self.mode {
             GainMode::Off => return 1.0,
-            // Either mode falls back to the other gain, with its own peak.
             GainMode::Track => match rg.track().or_else(|| rg.album()) {
                 Some((db, peak)) => (db + self.preamp_db, peak),
                 None => (self.fallback_db, None),
@@ -71,8 +53,7 @@ impl GainRule {
             },
         };
         let factor = db_to_linear(db);
-        // The tagged peak clamps the factor so a boost can't clip (ADR 19). Only
-        // downward.
+
         match peak {
             Some(peak) if peak > 0.0 => factor.min(1.0 / peak),
             _ => factor,
@@ -80,7 +61,6 @@ impl GainRule {
     }
 }
 
-/// dB to a linear multiplier, over the range a gain knob allows.
 fn db_to_linear(db: f32) -> f32 {
     if db == 0.0 {
         // Exactly unity, without relying on powf returning it.
@@ -89,7 +69,6 @@ fn db_to_linear(db: f32) -> f32 {
     10f32.powf(db.clamp(-DB_LIMIT, DB_LIMIT) / 20.0)
 }
 
-/// Exactly unity is a no-op, so the samples stay the decoder's bits.
 pub fn apply(buf: &mut [f32], gain: f32) {
     if gain == 1.0 {
         return;
@@ -99,17 +78,11 @@ pub fn apply(buf: &mut [f32], gain: f32) {
     }
 }
 
-/// The fade pair at `t` in 0..1: (incoming, outgoing).
-///
-/// Equal power, sine over cosine: the two tracks are uncorrelated, so a
-/// linear pair would dip audibly in the middle.
 pub fn crossfade(t: f32) -> (f32, f32) {
     let (sin, cos) = (t.clamp(0.0, 1.0) * FRAC_PI_2).sin_cos();
     (sin, cos)
 }
 
-/// Mix `outgoing` under `incoming` from frame `done` of a `len`-frame window.
-/// A short `outgoing` reads as silence.
 pub fn crossfade_mix(incoming: &mut [f32], outgoing: &[f32], done: u64, len: u64) {
     let len = len.max(1) as f32;
     for (i, frame) in incoming.as_chunks_mut::<2>().0.iter_mut().enumerate() {
@@ -151,7 +124,6 @@ mod tests {
 
     #[test]
     fn off_is_exactly_unity() {
-        // Leveling off must leave the decoder's bits, not multiply by a rounded 1.0.
         let rule = GainRule {
             mode: GainMode::Off,
             preamp_db: 6.0,
@@ -170,14 +142,13 @@ mod tests {
             mode: GainMode::Album,
             ..GainRule::default()
         };
-        // -6 dB is half amplitude, -3 dB is about 0.708.
+
         assert!((track.factor(both()) - 0.5012).abs() < 1e-3);
         assert!((album.factor(both()) - 0.7079).abs() < 1e-3);
     }
 
     #[test]
     fn a_mode_falls_back_to_the_gain_the_file_has() {
-        // Album-tagged only, played in track mode.
         let rg = ReplayGain {
             album_db: Some(-6.0),
             ..ReplayGain::default()
@@ -196,19 +167,18 @@ mod tests {
             preamp_db: 6.0,
             fallback_db: -6.0,
         };
-        // Tagged: -6 dB of tag plus 6 dB of preamp is unity.
+
         let rg = ReplayGain {
             track_db: Some(-6.0),
             ..ReplayGain::default()
         };
         assert!((rule.factor(rg) - 1.0).abs() < 1e-4);
-        // Untagged: the fallback alone, no preamp.
+
         assert!((rule.factor(ReplayGain::default()) - 0.5012).abs() < 1e-3);
     }
 
     #[test]
     fn the_peak_clamps_a_boost_but_never_makes_one() {
-        // +6 dB asked for, peak at 0.8: the boost stops at 1/0.8.
         let rule = GainRule {
             mode: GainMode::Track,
             ..GainRule::default()
@@ -219,7 +189,7 @@ mod tests {
             ..ReplayGain::default()
         };
         assert!((rule.factor(rg) - 1.25).abs() < 1e-4);
-        // A cut is left alone whatever the peak.
+
         let rg = ReplayGain {
             track_db: Some(-6.0),
             track_peak: Some(0.1),
@@ -256,7 +226,6 @@ mod tests {
 
     #[test]
     fn fade_holds_power_across_the_window() {
-        // Summed power stays 1 across the window.
         for step in 0..=20 {
             let t = step as f32 / 20.0;
             let (g_in, g_out) = crossfade(t);
@@ -267,7 +236,6 @@ mod tests {
 
     #[test]
     fn fade_clamps_past_the_window() {
-        // Past the end the incoming plays alone.
         assert_eq!(crossfade(2.0), crossfade(1.0));
     }
 
@@ -284,7 +252,6 @@ mod tests {
 
     #[test]
     fn mix_treats_a_short_outgoing_as_silence() {
-        // The outgoing ran out mid-window: the incoming keeps its fade-in gain.
         let mut incoming = vec![1.0f32, 1.0, 1.0, 1.0];
         crossfade_mix(&mut incoming, &[], 0, 4);
         assert_eq!(incoming[0], crossfade(0.0).0);

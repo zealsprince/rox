@@ -1,7 +1,3 @@
-//! The slide panel: a carousel of panels in one slot, one up at a time, with
-//! arrows, dots and a draggable rail. Hosted through [`crate::composite`]; only
-//! the slides touching the viewport render.
-
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -36,15 +32,12 @@ const RAIL_H: Pixels = px(24.);
 
 const SCRIM_W: Pixels = px(26.);
 
-/// Rail travel that turns a press into a drag, in viewport widths, so a twitchy
-/// tap never half-drags the deck.
 const DRAG_DEAD_ZONE: f32 = 0.015;
 
 struct RailDrag {
     start_frac: f32,
     start_pos: f32,
     pos: f32,
-    /// Past the dead zone, so the release snaps; a click's glide is left alone.
     moved: bool,
 }
 
@@ -57,8 +50,6 @@ pub struct SlidePanel {
     slide_at: Instant,
     rail: ScrubState,
     drag: Option<RailDrag>,
-    /// Wheel travel pooled in lines, so a trackpad's trickle steps one slide
-    /// per notch's worth.
     wheel: f32,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
@@ -75,8 +66,6 @@ impl SlidePanel {
         Self::restore(state, workspace, config, Vec::new(), cx)
     }
 
-    /// Empty sentinels from a hand-edited dump drop out, and the active index
-    /// re-clamps.
     pub fn restore(
         state: AppState,
         workspace: WeakEntity<Workspace>,
@@ -116,8 +105,6 @@ impl SlidePanel {
         self.from + (self.config.active as f32 - self.from) * u
     }
 
-    /// A dot under the press has already jumped (children bubble first). The
-    /// notify arms the window-level drag handlers on the next paint.
     fn begin_rail_drag(&mut self, x: Pixels, cx: &mut Context<Self>) {
         let Some(frac) = self.rail.fraction(x) else {
             return;
@@ -149,7 +136,6 @@ impl SlidePanel {
         cx.notify();
     }
 
-    /// A release inside the dead zone was a click; its glide keeps running.
     fn end_rail_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.rail.end();
         let Some(drag) = self.drag.take() else {
@@ -160,8 +146,7 @@ impl SlidePanel {
             return;
         }
         let target = (drag.pos.round() as usize).min(self.slides.len().saturating_sub(1));
-        // Not go(): a same-slide target still needs the glide re-based on the
-        // dragged position.
+
         if target != self.config.active {
             if let Some(child) = self.slides.get(self.config.active) {
                 child.set_active(false, window, cx);
@@ -181,9 +166,7 @@ impl SlidePanel {
         if target == self.config.active {
             return;
         }
-        // Hand the active toggle to the arriving slide, so a visualizer that
-        // scrolls off stops working. The panel's own set_active only reaches
-        // the shown slide.
+
         if let Some(child) = self.slides.get(self.config.active) {
             child.set_active(false, window, cx);
         }
@@ -249,8 +232,6 @@ impl SlidePanel {
     }
 
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        // The dock never sees a hosted panel, so the slides offer this host
-        // from their own menus.
         let slide_title = rox_i18n::t!("slide-title");
         composite::report_hosted(
             self.slides.iter(),
@@ -362,8 +343,6 @@ impl SlidePanel {
             )
         });
 
-        // The canvas behind the dots keeps the rail's bounds fresh and re-arms
-        // the window-level drag handlers each paint.
         let root = root.when(count > 1, |d| {
             let weak = cx.entity().downgrade();
             let dragging = self.rail.is_dragging();
@@ -381,7 +360,6 @@ impl SlidePanel {
                     .cursor_grab()
                     .when(dragging, |d| d.cursor_grabbing())
                     .hover(|d| d.bg(palette::alpha(palette::bg_control(), 0x30)))
-                    // Down or right steps forward, up or left back.
                     .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| {
                         let lines = match event.delta {
                             ScrollDelta::Lines(lines) => lines.y + lines.x,
@@ -446,8 +424,6 @@ impl SlidePanel {
             )
         });
 
-        // Finished layouts hide the builder's buttons; the Workspace page's
-        // tree still manages slides. The rail and dots stay.
         if self.config.chrome.controls_hidden() {
             return root;
         }
@@ -526,7 +502,7 @@ fn edge_scrim(right: bool) -> Div {
     let shade = |alpha: u8| {
         let edge = linear_color_stop(palette::alpha(palette::bg_root_opaque(), alpha), 0.0);
         let fade = linear_color_stop(palette::alpha(palette::bg_root_opaque(), 0x00), 1.0);
-        // Angle 90 runs 0% at the left, so the right scrim flips the stops.
+
         if right {
             linear_gradient(90., fade, edge)
         } else {
@@ -543,8 +519,7 @@ fn edge_scrim(right: bool) -> Div {
         .hover(move |d| d.bg(shade(0x78)))
 }
 
-/// Called from the rail's paint pass, since window handlers only last one
-/// frame.
+/// From the rail's paint pass, since window handlers only last one frame.
 fn rail_on_paint(rail: &ScrubState, weak: &WeakEntity<SlidePanel>, window: &mut Window) {
     if !rail.is_dragging() {
         return;
@@ -559,8 +534,8 @@ fn rail_on_paint(rail: &ScrubState, weak: &WeakEntity<SlidePanel>, window: &mut 
             let Some(this) = weak.upgrade() else {
                 return;
             };
-            // A release outside the window never reaches the up handler, so a
-            // move without the button held ends the drag.
+            // A release outside the window never reaches the up handler,
+            // so a move without the button held ends the drag.
             if event.pressed_button != Some(MouseButton::Left) {
                 this.update(cx, |this, cx| this.end_rail_drag(window, cx));
                 return;

@@ -1,10 +1,3 @@
-//! The oscilloscope panel: the player's PCM tap drawn in time. The trigger
-//! makes it readable: the panel pulls more audio than it shows and starts
-//! the frame at the first crossing of the trigger level, so periodic
-//! material stands still. Each column holds a min/max pair so a transient
-//! can't fall between pixels. The panel parks once the audio stops and the
-//! phosphor trail burns off.
-
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -36,31 +29,22 @@ use crate::spectrum::{CURVE_DEFAULT, Gradient, curve_rows, gradient_choices, ram
 const WINDOW_MS_MIN: f32 = 1.0;
 const WINDOW_MS_MAX: f32 = 100.0;
 
-/// Log-spaced, so the quiet end that needs the boost gets most of the
-/// travel.
 const GAIN_MIN: f32 = 0.25;
 const GAIN_MAX: f32 = 16.0;
 
 const LINE_W_MIN: f32 = 0.5;
 const LINE_W_MAX: f32 = 4.0;
 
-/// Full 1.0 would never fade.
 const PERSIST_MAX: f32 = 0.95;
 
-/// Bounded: each frame is a column of pairs per channel.
 const MAX_TRAILS: usize = 8;
 
-/// The extra frames are the trigger's search slack, so a period longer
-/// than two windows can't lock.
 const SEARCH_SPAN: usize = 3;
 
-/// What the feed itself holds.
 const MAX_PULL: usize = MAX_FFT_SIZE * 2;
 
-/// Keeps a pinned trace off the panel edge.
 const HEADROOM: f32 = 0.94;
 
-/// One path is one fill, so the trace is built as one path per ramp step.
 const RAMP_STEPS: usize = 8;
 
 const GRID_DIVS: usize = 8;
@@ -68,9 +52,6 @@ const GRID_DIVS: usize = 8;
 const MIN_COLS: usize = 2;
 const MAX_COLS: usize = 4096;
 
-/// How long the feed may sit still before it reads as stopped rather than
-/// a gap between pump ticks. Between ticks the trace holds instead of
-/// flattening.
 const SILENT_AFTER: f32 = 0.15;
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -125,8 +106,7 @@ fn channel_choices() -> [(SharedString, ScopeChannels); 3] {
     ]
 }
 
-/// A clamp that swallows NaN, which `f32::clamp` passes through. One NaN
-/// from a hand-edited layout would take the whole trace.
+/// `f32::clamp` passes NaN through; this swallows it.
 fn sane(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
     if value.is_nan() {
         fallback
@@ -149,11 +129,9 @@ pub struct OscilloscopeConfig {
     pub fill: bool,
     pub grid: bool,
     pub gradient: Gradient,
-    /// `#rrggbb`: the quiet base and the loud tip.
     pub gradient_lo: String,
     pub gradient_hi: String,
     pub gradient_curve: f32,
-    /// Zero draws the standing frame alone.
     pub persistence: f32,
     pub freeze: bool,
 }
@@ -180,8 +158,6 @@ impl Default for OscilloscopeConfig {
     }
 }
 
-/// The scope's built-in presets as (i18n key, config) pairs. Each one is a
-/// way of reading the signal, set through several knobs together.
 pub fn builtin_presets() -> Vec<(&'static str, OscilloscopeConfig)> {
     vec![
         (
@@ -230,8 +206,6 @@ pub fn builtin_presets() -> Vec<(&'static str, OscilloscopeConfig)> {
 }
 
 impl OscilloscopeConfig {
-    /// Clamped to the typed ceiling, not the strip's top, so a value typed
-    /// past the top survives a reload.
     fn window_ms(&self) -> f32 {
         sane(
             self.window_ms,
@@ -266,8 +240,6 @@ impl OscilloscopeConfig {
         ((self.persistence() / PERSIST_MAX) * MAX_TRAILS as f32).round() as usize
     }
 
-    /// Falls back to the theme ramp's ends when a hand-edited hex doesn't
-    /// parse.
     fn custom_ramp(&self) -> (Rgba, Rgba) {
         (
             palette::parse_hex(&self.gradient_lo)
@@ -277,12 +249,8 @@ impl OscilloscopeConfig {
     }
 }
 
-/// Raw: the gain applies at paint, so dragging the scale on a paused panel
-/// moves the standing trace.
 type Lane = Vec<(f32, f32)>;
 
-/// None means no crossing. The caller then uses a fixed offset; hunting
-/// for the closest match would smear.
 fn trigger_at(samples: &[f32], slack: usize, trigger: Trigger, level: f32) -> Option<usize> {
     if trigger == Trigger::Off || slack == 0 {
         return None;
@@ -298,9 +266,6 @@ fn trigger_at(samples: &[f32], slack: usize, trigger: Trigger, level: f32) -> Op
     })
 }
 
-/// More samples than columns keeps both ends, so a transient still shows;
-/// fewer interpolates, so a 1 ms window isn't a staircase. Needs at least
-/// two samples and two columns.
 fn resample(window: &[f32], cols: usize) -> Lane {
     let n = window.len();
     let mut lane = Vec::with_capacity(cols);
@@ -314,7 +279,7 @@ fn resample(window: &[f32], cols: usize) -> Lane {
                 lo = lo.min(s);
                 hi = hi.max(s);
             }
-            // An all-NaN column draws flat rather than with infinite bounds.
+
             if lo.is_finite() && hi.is_finite() {
                 lane.push((lo, hi));
             } else {
@@ -356,8 +321,6 @@ impl Geometry {
     }
 }
 
-/// Corners run clockwise from top-left, so the pair tiles the quad without
-/// overlap and a translucent fill blends once.
 fn push_quad(
     path: &mut Path<Pixels>,
     tl: Point<Pixels>,
@@ -377,7 +340,6 @@ struct Scope {
     right: Vec<f32>,
     trace: Vec<Lane>,
     trail: VecDeque<Vec<Lane>>,
-    /// Flattened for silence already, so that happens once.
     silent: bool,
     alive: bool,
 }
@@ -396,8 +358,6 @@ impl Scope {
         }
     }
 
-    /// No new audio holds the frame across the pump-tick gap. Stopped audio
-    /// burns the trail off, then flattens, unless `hold` freezes it.
     fn step(&mut self, feed: &AudioFeed, cols: usize, config: &OscilloscopeConfig, hold: bool) {
         let written = feed.written();
         let fresh = written != self.last_written;
@@ -424,7 +384,6 @@ impl Scope {
         if fresh {
             let lanes = self.sample(feed, cols, config);
             if lanes.is_empty() {
-                // Underfed but flowing: keep asking for frames.
                 self.alive = true;
                 return;
             }
@@ -438,7 +397,6 @@ impl Scope {
             self.silent = false;
             self.alive = true;
         } else if stopped {
-            // Oldest first, so the afterglow burns off from the back.
             if self.trail.pop_front().is_some() {
                 self.alive = true;
             } else if !self.silent {
@@ -446,8 +404,7 @@ impl Scope {
                     lane.fill((0.0, 0.0));
                 }
                 self.silent = true;
-                // Paint follows this step, so the flat frame still draws before the
-                // panel parks.
+
                 self.alive = false;
             } else {
                 self.alive = false;
@@ -457,9 +414,7 @@ impl Scope {
         }
     }
 
-    /// Empty until the feed has buffered a window.
     fn sample(&mut self, feed: &AudioFeed, cols: usize, config: &OscilloscopeConfig) -> Vec<Lane> {
-        // A wild device rate would blow the pull past what the feed holds.
         let rate = feed.sample_rate().clamp(8_000, 384_000) as f32;
         let want = (config.window_ms() / 1000.0 * rate) as usize;
         let want = want.clamp(2, MAX_PULL / SEARCH_SPAN);
@@ -472,7 +427,6 @@ impl Scope {
             self.right.resize(total, 0.0);
         }
 
-        // The feed returns short when underfed; measure off what arrived.
         let n = if stereo {
             feed.latest_stereo(&mut self.left[..total], &mut self.right[..total])
         } else {
@@ -483,8 +437,7 @@ impl Scope {
             return Vec::new();
         }
         let slack = n - draw;
-        // Stereo triggers off the left channel and both lanes share the offset,
-        // so the phase between them stays visible.
+
         let start = trigger_at(
             &self.left[..n],
             slack,
@@ -522,8 +475,6 @@ impl Scope {
             paint_grid(&geo, frames, h, window);
         }
 
-        // Oldest trail first so the standing frame sits on top; each step back
-        // dims by the persistence.
         let fade = config.persistence();
         let depth = self.trail.len();
         for (i, frame) in self.trail.iter().enumerate() {
@@ -562,8 +513,6 @@ fn paint_grid(geo: &Geometry, frames: usize, h: f32, window: &mut Window) {
     }
 }
 
-/// A ribbon between column tops and bottoms rather than a polyline, so
-/// steep and flat stretches meet without a seam.
 fn paint_lanes(
     lanes: &[Lane],
     geo: &Geometry,
@@ -582,8 +531,7 @@ fn paint_lanes(
             continue;
         }
         let yc = geo.center(i);
-        // Overlay: the second channel runs dimmer so the pair stays tellable
-        // where they cross.
+
         let lane_fade = if !geo.split && i > 0 {
             fade * 0.55
         } else {
@@ -615,8 +563,6 @@ fn paint_lanes(
             let (tl, tr) = (point(x0, px(up0)), point(x1, px(up1)));
             let (br, bl) = (point(x1, px(dn1)), point(x0, px(dn0)));
 
-            // One band per segment from the trace to the center line, so the halves
-            // never overlap where the wave crosses.
             if filled {
                 let ftl = point(x0, px(up0.min(yc)));
                 let ftr = point(x1, px(up1.min(yc)));
@@ -673,12 +619,10 @@ pub struct OscilloscopePanel {
     persist_scrub: ScrubState,
     curve_scrub: ScrubState,
     value_edit: panel::ValueEdit,
-    /// Built on the first settings render: the picker state needs a window.
     ramp_pickers: Option<[Entity<ColorPickerState>; 2]>,
     _ramp_changes: Vec<Subscription>,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
-    /// Wakes an idle window when a session starts.
     _player_changed: Subscription,
 }
 
@@ -775,12 +719,10 @@ impl OscilloscopePanel {
     }
 
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        // The observe re-renders on every pump tick while audio moves. Frame
-        // polling only burns the trail off after audio stops, then the panel parks.
         let player = self.state.player.read(cx);
         let session = player.now_playing().is_some();
         let playing = player.is_playing();
-        // Paused mid-session, not a played-out queue.
+
         let hold = self.config.freeze && session && !playing && !player.queue_ended();
         if !playing && self.scope.lock().unwrap().alive {
             window.request_animation_frame();
@@ -793,7 +735,6 @@ impl OscilloscopePanel {
             canvas(
                 move |_, _, _| {},
                 move |bounds, _, window, _| {
-                    // A column per pixel; denser resamples into subpixels.
                     let cols = (f32::from(bounds.size.width) as usize).clamp(MIN_COLS, MAX_COLS);
                     let mut scope = scope.lock().unwrap();
                     scope.step(&feed, cols, &config, hold);
@@ -1229,8 +1170,6 @@ mod tests {
 
     #[test]
     fn columns_keep_both_ends_of_what_they_cover() {
-        // Four samples into two columns: each column spans a pair, and the
-        // spike in the second must be kept rather than decimated out.
         let lane = resample(&[0.0, -0.5, 1.0, 0.25], 2);
         assert_eq!(lane, vec![(-0.5, 0.0), (0.25, 1.0)]);
     }

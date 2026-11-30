@@ -1,8 +1,3 @@
-//! The window controls panel: minimize, maximize and close for the OS window
-//! hosting it, for layouts with the OS decorations off. Icons or macOS traffic
-//! lights; a popped-out copy controls its own window. The buttons, the mini
-//! toggle and the pin are one arrangeable strip.
-
 use gpui::{
     AnyElement, App, Context, Div, EventEmitter, FocusHandle, Focusable, MouseButton,
     MouseDownEvent, Pixels, Rgba, SharedString, Stateful, Subscription, WeakEntity, Window, div,
@@ -25,9 +20,7 @@ use rox_panel_kit::{Align, align_rows, justify};
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ControlItem {
-    /// Only in the workspace's own window, where the placement API reaches.
     Pin,
-    /// Shows once a mini layout is assigned.
     Mini,
     Minimize,
     Maximize,
@@ -44,7 +37,6 @@ impl ControlItem {
     }
 }
 
-/// Stock order: where a menu toggle slots a re-shown item back in.
 const ITEMS: &[panel::ArrangeSpec<ControlItem>] = &[
     panel::ArrangeSpec {
         key: "window-controls-pin",
@@ -90,8 +82,6 @@ const ITEMS: &[panel::ArrangeSpec<ControlItem>] = &[
     },
 ];
 
-/// Each style's platform order for the three window buttons, which is also
-/// the order `icon_controls` and `traffic_lights` hand them back in.
 fn platform_order(style: ChromeStyle) -> [ControlItem; 3] {
     match style {
         ChromeStyle::Icons => [
@@ -107,8 +97,6 @@ fn platform_order(style: ChromeStyle) -> [ControlItem; 3] {
     }
 }
 
-/// Carry the window buttons over to the new style's platform order, unless
-/// they've been rearranged by hand.
 fn restyled(items: &[ControlItem], from: ChromeStyle, to: ChromeStyle) -> Vec<ControlItem> {
     let shown: Vec<ControlItem> = items
         .iter()
@@ -142,7 +130,6 @@ pub struct WindowControlsConfig {
     pub chrome: PanelChrome,
     pub style: ChromeStyle,
     pub items: Vec<ControlItem>,
-    /// The pin shows only while the window is on the mini layout.
     pub pin_mini_only: bool,
     pub align: Align,
 }
@@ -159,7 +146,6 @@ impl Default for WindowControlsConfig {
     }
 }
 
-/// The retired pin picker. Legacy-only.
 #[derive(Clone, Copy, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum PinButton {
@@ -169,8 +155,6 @@ enum PinButton {
     Mini,
 }
 
-/// Reads the ordered list, or the `mini` switch and `pin` picker that led
-/// the row before it.
 #[derive(Deserialize)]
 struct WindowControlsDump {
     #[serde(flatten)]
@@ -194,7 +178,6 @@ impl From<WindowControlsDump> for WindowControlsConfig {
         let (items, pin_mini_only) = match dump.items {
             Some(items) => (panel::dedup(ITEMS, items), dump.pin_mini_only),
             None => {
-                // The order the row rendered: pin, mini, then the buttons.
                 let mut items = Vec::new();
                 if dump.pin != PinButton::Hide {
                     items.push(ControlItem::Pin);
@@ -222,8 +205,6 @@ pub struct WindowControlsPanel {
     workspace: WeakEntity<Workspace>,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
-    /// The arrangement before a menu toggle hid an item, so showing it again
-    /// puts it back where it was.
     items_stash: Option<Vec<ControlItem>>,
     _workspace_changed: Option<Subscription>,
 }
@@ -235,10 +216,7 @@ impl WindowControlsPanel {
         config: WindowControlsConfig,
         cx: &mut Context<Self>,
     ) -> Self {
-        // The workspace notifies on every backdrop frame, so only a change to
-        // what the buttons show is worth a render. A KWin pin flip repaints
-        // every window on its own. Not seeded here: the workspace builds its
-        // panels inside its own update, and reading it now panics.
+        // Not seeded: the workspace builds panels inside its own update, and reading it panics.
         let _workspace_changed = workspace.upgrade().map(|ws| {
             let mut shown = None;
             cx.observe(&ws, move |_, ws, cx| {
@@ -329,8 +307,7 @@ impl WindowControlsPanel {
         ))
     }
 
-    /// Only in the workspace's own window: a popped-out copy would pin the
-    /// wrong one.
+    /// Workspace window only: a popped-out copy would pin the wrong one.
     fn pin_button(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let ws = self.workspace.upgrade()?;
         let shown = !self.config.pin_mini_only || ws.read(cx).on_mini();
@@ -381,9 +358,7 @@ impl WindowControlsPanel {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, window, cx| {
-                        // Deferred: the mini toggle dumps the dock, which
-                        // reads this panel, and a read inside its own update
-                        // panics.
+                        // Deferred: the mini toggle dumps the dock, which reads this panel.
                         let ws = this.workspace.clone();
                         window.defer(cx, move |window, cx| {
                             let Some(ws) = ws.upgrade() else { return };
@@ -396,12 +371,9 @@ impl WindowControlsPanel {
     }
 
     fn body(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
-        // A workspace window runs the OS close button's teardown, so closing
-        // the last one quits. A popped-out copy just closes.
         let close =
             |this: &mut Self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>| {
-                // Deferred: the teardown dumps the layout, which reads this
-                // panel, and a read inside its own update panics.
+                // Deferred: the teardown dumps the layout, which reads this panel mid update.
                 let ws = this.workspace.clone();
                 window.defer(cx, move |window, cx| {
                     if crate::workspace::is_workspace_window(window, cx) {
@@ -411,8 +383,6 @@ impl WindowControlsPanel {
                 });
             };
 
-        // Built in the style's platform order, then taken out one at a time
-        // wherever the arrangement puts each.
         let style = self.config.style;
         let (gap, buttons) = match style {
             ChromeStyle::Icons => (tokens::SPACE_XS, icon_controls(window, cx.listener(close))),
@@ -420,8 +390,6 @@ impl WindowControlsPanel {
         };
         let mut buttons = buttons.map(Some);
 
-        // While the bar a hidden menubar reveals is up, its own buttons
-        // cover this strip and stand in for these.
         let stood_in = crate::workspace::is_workspace_window(window, cx)
             && self
                 .workspace
@@ -600,7 +568,6 @@ impl Panel for WindowControlsPanel {
         false
     }
 
-    /// 24px buttons 4px apart inside the padding: 40 for one, 96 for three.
     fn min_size(&self, _cx: &App) -> gpui::Size<Pixels> {
         let buttons = self
             .config
@@ -733,7 +700,6 @@ mod tests {
         let hand = [Close, Maximize, Minimize];
         assert!(restyled(&hand, ChromeStyle::Icons, ChromeStyle::Traffic) == hand.to_vec());
 
-        // A hidden button doesn't make the rest a hand order.
         let partial = [Minimize, Spacer, Close];
         assert!(
             restyled(&partial, ChromeStyle::Icons, ChromeStyle::Traffic)

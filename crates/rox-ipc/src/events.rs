@@ -1,7 +1,3 @@
-//! The push half of the surface: a registry of subscribed connections the
-//! app broadcasts into from the UI thread. An emit never blocks; a subscriber
-//! whose buffer is full is cut off, and reconnecting is how it catches up.
-
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 
@@ -9,7 +5,6 @@ use serde_json::Value;
 
 use crate::protocol::EventFrame;
 
-/// Clone is a second handle over the same registry.
 #[derive(Clone)]
 pub struct Events {
     subscribers: Arc<Mutex<Vec<Subscriber>>>,

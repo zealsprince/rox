@@ -1,14 +1,3 @@
-//! Toasts: a short line in a window's corner for something the user did
-//! that has no place of its own to answer in, like a copy or a lookup that
-//! failed after its menu closed.
-//!
-//! Each window keeps its own stack, drawn bottom right by [`layer`]: the
-//! workspace draws it, and so does the frame every child window is wrapped
-//! in. The code raising a toast decides whether it's pinned. A pinned one
-//! stays until its X is pressed; the rest count down while the pointer is
-//! off them. A toast never replaces a panel's own state or the Tasks
-//! window's progress; it reports and goes.
-
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
@@ -24,7 +13,6 @@ use rox_panel_kit::ui::{icon_button, small_button};
 
 use crate::panel::Tone;
 
-/// Counted only while the pointer is off the toast.
 fn lifetime(tone: Tone) -> Duration {
     match tone {
         Tone::Warn => Duration::from_secs(8),
@@ -34,7 +22,6 @@ fn lifetime(tone: Tone) -> Duration {
 
 const TICK: Duration = Duration::from_millis(100);
 
-/// So a burst can't climb the window. The oldest go first, pinned or not.
 const MAX_SHOWN: usize = 10;
 
 const WIDTH: Pixels = px(380.);
@@ -57,8 +44,6 @@ pub struct Toast {
 }
 
 impl Toast {
-    /// A failure starts pinned, since its reason is the part worth reading
-    /// and a few seconds isn't always enough for it.
     pub fn new(tone: Tone, message: impl Into<SharedString>) -> Self {
         Self {
             tone,
@@ -75,20 +60,16 @@ impl Toast {
         self
     }
 
-    /// A toast with the same key replaces the one showing instead of
-    /// stacking under it, so pressing Copy twice says it once.
     pub fn key(mut self, key: impl Into<SharedString>) -> Self {
         self.key = Some(key.into());
         self
     }
 
-    /// Pinned stays until its X is pressed.
     pub fn pinned(mut self, pinned: bool) -> Self {
         self.pinned = pinned;
         self
     }
 
-    /// A button under the message. Pressing one runs it and closes the toast.
     pub fn action(
         mut self,
         label: impl Into<SharedString>,
@@ -103,18 +84,13 @@ impl Toast {
         self
     }
 
-    /// Show it in `window`.
     pub fn show(self, window: &mut Window, cx: &mut App) {
         let stack = stack_for(window, cx);
         stack.update(cx, |stack, cx| stack.push(self, cx));
 
-        // A window's first toast makes its stack, which no render has drawn yet.
         window.refresh();
     }
 
-    /// Show it in `origin` when that window is still open, or else wherever
-    /// the user is. For an answer that lands after the menu or dialog that
-    /// asked for it has gone.
     pub fn post(self, origin: AnyWindowHandle, cx: &mut App) {
         let open = cx.windows();
         let target = [Some(origin), cx.active_window()]
@@ -134,21 +110,15 @@ impl Toast {
     }
 }
 
-/// Write `text` to the clipboard and say so, for a Copy that otherwise
-/// gives no sign it did anything.
 pub fn copy(text: impl Into<String>, window: &mut Window, cx: &mut App) {
     cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
     copied().show(window, cx);
 }
 
-/// The toast [`copy`] shows, for a copy that lands after its window has
-/// moved on.
 pub fn copied() -> Toast {
     Toast::new(Tone::Good, rox_i18n::t!("toast-copied")).key("copied")
 }
 
-/// The window's toasts, stacked up from its bottom right corner, newest
-/// lowest. Draw it as the view's last child.
 pub fn layer(window: &Window, cx: &App) -> Option<AnyElement> {
     let stack = cx.try_global::<Stacks>()?.0.get(&window_id(window))?;
     if stack.read(cx).items.is_empty() {
@@ -156,8 +126,6 @@ pub fn layer(window: &Window, cx: &App) -> Option<AnyElement> {
     }
 
     Some(
-        // The overlay phase keeps a panel's region shader from washing them
-        // out, the reason the modals paint there too.
         overlay_phase(
             div()
                 .absolute()
@@ -184,7 +152,6 @@ fn stack_for(window: &Window, cx: &mut App) -> Entity<ToastStack> {
         return stack.clone();
     }
 
-    // A closed window's stack goes when the next one is made.
     let open: HashSet<u64> = cx
         .windows()
         .iter()
@@ -256,8 +223,6 @@ impl ToastStack {
         .detach();
     }
 
-    /// One step off every unpinned clock. False once none is left to count,
-    /// which ends the loop; a hovered toast still counts, since it resumes.
     fn tick(&mut self, cx: &mut Context<Self>) -> bool {
         let mut expired = Vec::new();
 
@@ -283,7 +248,6 @@ impl ToastStack {
         self.ticking
     }
 
-    /// Plays the exit, then drops it.
     fn dismiss(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(item) = self
             .items
@@ -321,9 +285,8 @@ impl ToastStack {
         let toast = &item.toast;
         let stack = cx.weak_entity();
 
-        // Through the weak handle rather than a listener: an action may raise
-        // a toast of its own, which updates this stack, and a listener would
-        // still be holding it.
+        // Through the weak handle: an action may raise a toast of its own, which updates this stack
+        // while a listener would still hold it.
         let actions: Vec<_> = toast
             .actions
             .iter()
@@ -384,8 +347,6 @@ impl ToastStack {
                         .children(actions),
                 )
             })
-            // Always there on a pinned toast, since that's the only way it
-            // goes. A passing one shows it on hover.
             .child(
                 div()
                     .absolute()
@@ -429,8 +390,6 @@ impl Render for ToastStack {
     }
 }
 
-/// The banner's arrangement: the icon on the headline's row, the reason
-/// under it lined up with the headline's text.
 fn body(tone: Tone, title: Option<SharedString>, message: SharedString) -> AnyElement {
     let (headline, reason) = match title {
         Some(title) => (title, Some(message)),
@@ -449,8 +408,7 @@ fn body(tone: Tone, title: Option<SharedString>, message: SharedString) -> AnyEl
                 .flex_none()
                 .text_color(tone.color()),
         )
-        // Sized off the row: a bare zero minimum reads as min-content here
-        // and the headline goes one glyph per line.
+        // Sized off the row: a bare zero minimum reads as min-content, one glyph per line.
         .child(
             div()
                 .flex_1()
@@ -463,7 +421,6 @@ fn body(tone: Tone, title: Option<SharedString>, message: SharedString) -> AnyEl
         .flex()
         .flex_col()
         .gap(tokens::SPACE_XS)
-        // Clears the close button in the corner.
         .pr(px(24.))
         .text_sm()
         .child(head)

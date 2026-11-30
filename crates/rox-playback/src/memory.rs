@@ -1,25 +1,13 @@
-//! How much memory the machine has, and how much a live buffer may take.
-//!
-//! The live buffer is set in seconds but paid for at the station's unknown
-//! bitrate: twelve hours is 691 MB at 128 kbps, 1.7 GB at 320. So it also
-//! gets a ceiling in bytes, under which the window comes up short instead.
-
 use std::sync::OnceLock;
 
-/// A tenth: 1.6 GB of a 16 GB machine, twelve hours at 320 kbps. The settings
-/// row (`settings-playback-live-buffer-cap`) says "a tenth" in every locale,
-/// so change that copy with it.
+/// The settings row (`settings-playback-live-buffer-cap`) says "a tenth" in every locale, so change that copy with it.
 pub const LIVE_BUFFER_SHARE: f64 = 0.10;
 
-/// Floor under the share: thirty seconds, the slider's minimum, at the tape's
-/// 1 MB/s rate ceiling.
+/// Thirty seconds, the slider's minimum, at the tape's 1 MB/s rate ceiling.
 const MIN_CAP: u64 = 32 * 1024 * 1024;
 
-/// Used when the machine won't report its memory: a tenth of 8 GB.
 const CAP_UNKNOWN: u64 = 800 * 1024 * 1024;
 
-/// Physical memory, or None if the machine won't say. Read once; the tape
-/// asks on every trim.
 pub fn total() -> Option<u64> {
     static TOTAL: OnceLock<Option<u64>> = OnceLock::new();
 
@@ -51,8 +39,6 @@ fn probe() -> Option<u64> {
         .and_then(mem_total)
 }
 
-/// The `MemTotal:` value, which the kernel writes in kB. Any other unit reads
-/// as None rather than a guess that could be a thousandfold off.
 #[cfg(target_os = "linux")]
 fn mem_total(rest: &str) -> Option<u64> {
     let mut parts = rest.split_whitespace();
@@ -69,9 +55,7 @@ fn probe() -> Option<u64> {
     let mut bytes: u64 = 0;
     let mut len = std::mem::size_of::<u64>();
 
-    // SAFETY: hw.memsize answers one u64, and the length in and out is the
-    // size of the one being written to. A non-zero return means nothing was
-    // written, which is the None below.
+    // SAFETY: hw.memsize writes one u64, and the lengths passed match it.
     let answered = unsafe {
         libc::sysctlbyname(
             c"hw.memsize".as_ptr(),
@@ -95,8 +79,7 @@ fn probe() -> Option<u64> {
         ..Default::default()
     };
 
-    // SAFETY: the one out parameter is this stack struct, and its dwLength
-    // above is how the call knows how much of it there is to fill.
+    // SAFETY: the one out parameter is this stack struct, sized by its dwLength.
     unsafe { GlobalMemoryStatusEx(&mut status) }.ok()?;
 
     Some(status.ullTotalPhys)

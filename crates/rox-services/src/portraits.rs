@@ -1,8 +1,4 @@
-//! The artist portrait service: a bounded LRU of decoded face thumbnails
-//! over [`crate::artists`], the same shape [`crate::thumbs`] has for covers.
-//! No request queue: visible tiles re-ask every paint. One per workspace, so
-//! the artist wall and the stats window share decodes and network trips.
-//! Evicted faces leave gpui's asset cache explicitly; it never evicts itself.
+//! Evicted faces leave gpui's asset cache explicitly: it never evicts itself.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -13,11 +9,8 @@ use rox_net::providers;
 
 use crate::artists;
 
-/// A few viewports of faces; below that the LRU thrashes every paint.
 const CAP: usize = 256;
 
-/// Kept low: a fast-scrolled wall would otherwise fire hundreds of deezer
-/// lookups at once.
 const POOL: usize = 4;
 
 struct Entry {
@@ -33,14 +26,12 @@ pub struct Portraits {
 }
 
 impl Portraits {
-    /// None while a lookup runs and for a settled miss; the finished lookup
-    /// notifies, so visible tiles re-ask.
     pub fn get(&mut self, name: &str, cx: &mut Context<Self>) -> Option<Arc<Image>> {
         let name = name.trim();
         if name.is_empty() {
             return None;
         }
-        // Punctuation-only names ("!!!") fold to nothing, so key those raw.
+
         let key = match providers::normalize(name) {
             folded if folded.is_empty() => name.to_string(),
             folded => folded,
@@ -65,7 +56,7 @@ impl Portraits {
                 .await;
             this.update(cx, |this, cx| {
                 this.pending.remove(&key);
-                // A network failure stays uncached so the next look retries.
+
                 let image = match result {
                     Ok(bytes) => bytes.map(|b| Arc::new(Image::from_bytes(ImageFormat::Jpeg, b))),
                     Err(e) => {

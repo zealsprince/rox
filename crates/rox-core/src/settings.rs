@@ -1,16 +1,3 @@
-//! Persisted app settings in the data directory. `settings.json` holds the
-//! preferences and library setup, small enough to hand-edit. `workspace.json`
-//! holds the live look, `windows.json`, `session.json`, `accounts.json`, and
-//! `presets.json` a shard each, and `workspaces/` the saved workspaces, one
-//! exported bundle per file. Writers go through [`Settings::update`], which
-//! reloads first so one writer's save never reverts another's fields.
-//!
-//! `layouts` holds the named dock presets, `panel_presets` the named single
-//! panels. `assets` keeps the live workspace's files and `roxw` reads and
-//! writes workspace archives. `live_look` tells rox's own writes to
-//! `workspace.json` from a hand edit. The settings window lives up in rox,
-//! with the widgets.
-
 pub mod assets;
 pub mod layouts;
 pub mod live_look;
@@ -40,24 +27,17 @@ use crate::continuation;
 use crate::install;
 use crate::pattern::{self, Pattern, PatternField};
 
-/// The OS minimum and the clamp programmatic resizes run through, so a bad
-/// stored preset size can't collapse a window to nothing. Kept low: the
-/// dock's per-panel minimums usually stop a resize first.
 pub const MIN_WINDOW_SIZE: gpui::Size<gpui::Pixels> = gpui::Size {
     width: px(20.),
     height: px(20.),
 };
 
-/// Where a pre-split settings file's workspaces go. Startup installs it
-/// before anything reads a setting.
 static WORKSPACE_MIGRATOR: OnceLock<fn(WorkspaceBundle)> = OnceLock::new();
 
 pub fn set_workspace_migrator(migrate: fn(WorkspaceBundle)) {
     let _ = WORKSPACE_MIGRATOR.set(migrate);
 }
 
-/// Under an AppImage this is the folder holding the .AppImage, since the
-/// mount the binary runs from is read-only and gone after exit.
 fn exe_dir() -> Option<PathBuf> {
     if let Some(dir) = install::appimage().and_then(Path::parent) {
         return Some(dir.to_path_buf());
@@ -68,7 +48,6 @@ fn exe_dir() -> Option<PathBuf> {
         .and_then(|exe| exe.parent().map(Path::to_path_buf))
 }
 
-/// The marker file beside the executable that keeps portable mode on.
 pub fn portable_marker() -> Option<PathBuf> {
     exe_dir().map(|dir| dir.join("portable"))
 }
@@ -79,10 +58,7 @@ pub fn portable_data_dir() -> Option<PathBuf> {
     exe_dir().map(|dir| dir.join(PORTABLE_DATA))
 }
 
-/// The launch arguments that can be flags: every one before the first
-/// `rox://` link. A link reaches rox from a browser or another app, and on
-/// Windows it arrives as `"%1"`, so a crafted one can carry arguments after
-/// it. None of those is ever read as a flag.
+/// On Windows a link arrives as `"%1"`, so a crafted one can carry arguments after it.
 pub fn flag_args() -> Vec<String> {
     flags_before_link(std::env::args().skip(1))
 }
@@ -96,18 +72,13 @@ fn flags_before_link(args: impl IntoIterator<Item = String>) -> Vec<String> {
         .collect()
 }
 
-/// Whether `flag` is among [`flag_args`].
 pub fn launch_flag(flag: &str) -> bool {
     flag_args().iter().any(|arg| arg == flag)
 }
 
-/// The data root and whether it's portable, decided once per process so a
-/// mid-run toggle can't split the stores.
 static DATA_DIR: OnceLock<(PathBuf, bool)> = OnceLock::new();
 
 fn resolve_data_dir() -> (PathBuf, bool) {
-    // `--fresh` wipes a scratch data dir so each launch is a real first run.
-    // Debug builds only, so it never becomes user-facing.
     if cfg!(debug_assertions) && launch_flag("--fresh") {
         let dir = std::env::temp_dir().join("rox-fresh");
         let _ = std::fs::remove_dir_all(&dir);
@@ -139,9 +110,6 @@ fn choose_data_dir(portable: bool, exe_dir: Option<&Path>) -> (PathBuf, bool) {
     (dir, false)
 }
 
-/// Points this process at `dir` before anything has read the data dir, so
-/// a run that only checks a file never reads or writes the user's own.
-/// False when the data dir was already decided.
 pub fn use_data_dir(dir: PathBuf) -> bool {
     DATA_DIR.set((dir, false)).is_ok()
 }
@@ -156,8 +124,6 @@ pub fn portable() -> bool {
     DATA_DIR.get_or_init(resolve_data_dir).1
 }
 
-/// Whether the executable's folder takes writes. Probes with a real file,
-/// since permission reads aren't reliable across platforms.
 pub fn portable_available() -> bool {
     exe_dir().is_some_and(|dir| dir_writable(&dir))
 }
@@ -174,8 +140,6 @@ fn dir_writable(dir: &Path) -> bool {
     }
 }
 
-/// Whether this launch found no settings file. [`note_first_run`] records it
-/// at startup, before anything can write the file.
 static FIRST_RUN: AtomicBool = AtomicBool::new(false);
 
 pub fn note_first_run() {
@@ -202,8 +166,7 @@ pub fn session_path() -> PathBuf {
     data_dir().join("session.json")
 }
 
-/// Account keys get their own file so the settings file people hand around
-/// holds no credentials.
+/// Its own file, so the settings file people hand around holds no credentials.
 pub fn accounts_path() -> PathBuf {
     data_dir().join("accounts.json")
 }
@@ -216,59 +179,39 @@ pub fn workspaces_dir() -> PathBuf {
     data_dir().join("workspaces")
 }
 
-/// Ejected shaders, one subfolder per workspace. The first eject creates it.
 pub fn shaders_dir() -> PathBuf {
     data_dir().join("shaders")
 }
 
-/// Milkdrop `presets/` and `textures/`. Not created here: users unzip packs
-/// into it themselves (ADR 28).
 pub fn milkdrop_dir() -> PathBuf {
     data_dir().join("milkdrop")
 }
 
-/// The plugins folder, a folder or a `.roxp` per plugin (ADR 30), or the
-/// renderers folder, a folder or a `.roxr` per renderer (ADR 37). Not
-/// created here.
 pub fn package_dir(kind: rox_package::kind::Kind) -> PathBuf {
     data_dir().join(kind.folder())
 }
 
-/// Where a plugin writes, outside its own folder: a write inside it would
-/// change the folder hash and switch the plugin off. Not created here.
+/// Outside the plugin's folder: a write inside it would change the folder hash.
 pub fn plugin_data_dir(id: &str) -> PathBuf {
     data_dir().join("plugin-data").join(id)
 }
 
-/// A renderer's cache folder, the one place a sandboxed renderer writes
-/// (ADR 38). Outside its package, whose hash a write would change. Not
-/// created here.
 pub fn renderer_cache_dir(id: &str) -> PathBuf {
     data_dir().join("renderer-cache").join(id)
 }
 
-/// A sandboxed plugin's home, caches and temp files (ADR 39), apart from
-/// the data folder `hello` hands it, since its temp folder is emptied at
-/// every start. Not created here.
 pub fn plugin_home_dir(id: &str) -> PathBuf {
     data_dir().join("plugin-home").join(id)
 }
 
-/// Unpacked packages of both kinds, rebuilt from the plugins and renderers
-/// folders and safe to delete. Kept outside them so unpacking doesn't wake
-/// the watch.
 pub fn plugin_cache_dir() -> PathBuf {
     data_dir().join("plugin-cache")
 }
 
-/// The last good catalog index, the record of what was installed from it,
-/// and downloads on their way in. Not created here.
 pub fn catalog_dir() -> PathBuf {
     data_dir().join("catalog")
 }
 
-/// An unsaved look ejects under `_local`. A workspace named that shares the
-/// folder, which costs at worst a bookmark, since the re-link checks the hash.
 pub fn shader_eject_path(workspace: &str, shader: &str) -> PathBuf {
     shader_eject_path_in(&shaders_dir(), workspace, shader)
 }
@@ -278,8 +221,6 @@ pub fn shader_eject_path_in(root: &Path, workspace: &str, shader: &str) -> PathB
         .join(format!("{}.wgsl", safe_file_stem(shader, "shader")))
 }
 
-/// A name as a file or folder name: separators, Windows-reserved and control
-/// characters fold to spaces, and leading dots go so the file isn't hidden.
 pub fn safe_file_stem(name: &str, fallback: &str) -> String {
     let folded: String = name
         .chars()
@@ -297,13 +238,10 @@ pub fn safe_file_stem(name: &str, fallback: &str) -> String {
     }
 }
 
-/// Write pretty JSON through a sibling temp file and rename, so a crash
-/// mid-write can't truncate the file. Failures log under `what` and move on.
 pub fn write_json<T: Serialize>(path: &Path, value: &T, what: &str) -> bool {
     write_json_noted(path, value, what, |_| {})
 }
 
-/// [`write_json`], handing the text to `note` before it lands.
 fn write_json_noted<T: Serialize>(
     path: &Path,
     value: &T,
@@ -339,15 +277,8 @@ fn write_json_noted<T: Serialize>(
     true
 }
 
-/// Deserializers that drop only the broken piece of a file, where serde's
-/// default would reset the whole file over one bad entry. Each logs what it
-/// drops.
-///
-/// Which one a field takes matters. Independent lists drop the bad entry. A
-/// queue's `cursor` indexes its `entries`, so the queue fails whole as an
-/// option: dropping one entry would resume the wrong track. Closed word sets
-/// (modes, styles) take the default, since an unknown word is likely a newer
-/// build's spelling.
+/// A queue fails whole, since its `cursor` indexes `entries`: dropping one would resume the wrong
+/// track.
 mod lenient {
     use std::collections::BTreeMap;
 
@@ -411,9 +342,7 @@ struct Shards {
     presets: Option<String>,
 }
 
-/// Read one shard file, or its fields out of a pre-split `settings.json`. A
-/// file that no longer parses resets to defaults and never falls through to
-/// the legacy read, which would resurrect stale contents.
+/// Never falls through to the legacy read, which would resurrect stale contents.
 fn load_shard<T, F>(path: &Path, what: &str, legacy: &serde_json::Value, from_legacy: F) -> T
 where
     T: Default + serde::de::DeserializeOwned,
@@ -428,8 +357,6 @@ where
     }
 }
 
-/// Read a shard out of a pre-split map, where every field kept its name. A
-/// failure costs the whole shard, so it's logged.
 fn from_legacy<T: Default + serde::de::DeserializeOwned>(value: &serde_json::Value) -> T {
     if value.is_null() {
         return T::default();
@@ -465,201 +392,99 @@ fn write_shard_noted<T: Serialize>(
     }
 }
 
-/// `settings.json`'s preferences plus the shards stored in their own files,
-/// held together so callers go through one [`Settings::update`]. Unknown
-/// fields drop on load and missing ones default, so files tolerate version
-/// drift both ways.
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// Persisted to [`look_path`].
     #[serde(skip)]
     pub look: LookState,
-    /// Persisted to [`windows_path`].
     #[serde(skip)]
     pub windows: WindowsState,
-    /// Persisted to [`session_path`].
     #[serde(skip)]
     pub session: SessionState,
-    /// Persisted to [`accounts_path`].
     #[serde(skip)]
     pub accounts: AccountsState,
-    /// Persisted to [`presets_path`].
     #[serde(skip)]
     pub presets: PresetsState,
-    /// Read out of a pre-split file, so force a rewrite. A no-op edit would
-    /// serialize to the same bytes and leave the stale keys, credentials
-    /// included, on disk forever.
+    /// A no-op edit would serialize to the same bytes and leave the stale keys, credentials
+    /// included, on disk.
     #[serde(skip)]
     migrated: bool,
     pub library_roots: Vec<PathBuf>,
-    /// Legacy single root, read once to seed `library_roots`, never written.
     #[serde(skip_serializing)]
     library_root: Option<PathBuf>,
-    /// Globs the scan and watcher leave out, compiled by
-    /// `rox_library::exclude`.
     pub library_exclude: Vec<String>,
     pub watch_library: bool,
-    /// Rock and rock count as one value, shown under the majority casing.
-    /// Flipping it reloads the projection.
     pub fold_case: bool,
-    /// Commas and slashes split genre lists alongside the semicolon.
-    /// Flipping it reloads the projection.
     pub split_genre_compounds: bool,
-    /// Non-Latin names show their sort name as a reading, "秋ノ風 (Aki no
-    /// kaze)".
     pub show_readings: bool,
     #[serde(deserialize_with = "lenient::or_default")]
     pub theme: Theme,
-    /// A locale id from rox-i18n's registry. None follows the OS; an unknown
-    /// id negotiates the same way instead of failing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
-    /// Holds canvas time routes still and switches hover looks without
-    /// easing. System follows the desktop's preference where the platform
-    /// reports one.
     #[serde(deserialize_with = "lenient::or_default")]
     pub reduce_motion: ReduceMotion,
-    /// The app-wide rem in px. 16 is gpui's stock rem.
     pub app_font_size: f32,
-    /// Gates the restore only; the last track is written either way.
     pub restore_last_track: bool,
-    /// One switch for every scrobble destination; the connections stay
-    /// either way.
     pub scrobbling: bool,
-    /// The played fraction that scrobbles, shared by every destination.
-    /// History's listen rule is fixed and doesn't read this.
     pub scrobble_threshold: f32,
     pub eq: EqSettings,
-    /// Seconds. Zero keeps the gapless splice (ADR 19). Same-album
-    /// boundaries never fade unless `crossfade_albums` is on.
     pub crossfade_secs: f32,
-    /// The length the transport's toggle restores, since `crossfade_secs`
-    /// stores off as zero. Never zero.
     pub crossfade_restore_secs: f32,
     pub crossfade_albums: bool,
-    /// How far the comma and dot step keys move the playhead, in ms.
     pub step_ms: f32,
-    /// How long a paused step plays, in ms. Separate from the step, since a
-    /// 25 ms preview is inaudible.
     pub step_preview_ms: f32,
     pub replay_gain: ReplayGainSettings,
     pub output: OutputSettings,
-    /// The icecast broadcast sink (ADR 22).
     pub broadcast: BroadcastSettings,
     pub capture: CaptureSettings,
-    /// Seconds of a live stream kept in memory behind the playhead, which is
-    /// what makes a station pausable. Held to [`clamp_live_buffer_secs`]:
-    /// fifteen minutes of a 320 kbps stream is 36 MB.
     pub live_buffer_secs: u32,
-    /// Closing the last window leaves the app resident in the tray (dock on
-    /// macOS).
     pub quit_to_tray: bool,
-    /// Whether the layout can be edited in place. A preference rather than
-    /// part of the bundle, so applying a workspace leaves it alone.
     pub design_mode: bool,
-    /// Reserve panel resizing for design mode. A preference, not part of the
-    /// bundle.
     pub resize_lock: bool,
-    /// Check GitHub for a newer release at launch, at most once a day.
     pub check_updates: bool,
-    /// Consider release candidates. A candidate build is always opted in, so
-    /// it learns about the release that closes its cycle.
     pub prerelease_updates: bool,
-    /// Download and stage a newer release for the next start. Moot where the
-    /// install can't update itself.
     pub download_updates: bool,
-    /// The catalog's address when the user points rox at another one
-    /// (ADR 36, amended), empty for rox's own. Only the Settings field
-    /// writes it.
     pub catalog_origin: String,
-    /// Offer experimental panels. A layout already holding one restores it
-    /// either way.
     pub experimental: bool,
-    /// Whether anything of rox talks to AI tooling (ADR 22). Acoustic
-    /// analysis never reads this.
     pub ai_enabled: bool,
-    /// Lets plugins run, from the head of the Plugins page. Each plugin
-    /// still has its own switch (ADR 30).
     pub plugins_enabled: bool,
-    /// Whether a heart on a plugin's track also favourites it on the
-    /// plugin's service, for plugins that declare favourites. Off by
-    /// default, and it never pushes favourites that predate turning it on.
     pub plugin_favourites: bool,
-    /// The plugin that searches for songs the library only knows by name.
-    /// None asks each time.
     pub unknown_plugin: Option<String>,
-    /// Folders searched for programs ahead of PATH, joined the way PATH is
-    /// on this OS. Plugins and Convert's ffmpeg both look here; parse with
-    /// [`split_folders`].
     pub program_folders: String,
-    /// Whether MCP answers tool calls. The rox-mcp proxy checks it on every
-    /// call, so a flip applies to the next tool use.
     pub mcp_enabled: bool,
-    /// Whether MCP clients may browse plugins and run their actions. Its own
-    /// switch because a plugin's text reaches the model and its actions act on
-    /// the plugin's service.
     pub mcp_plugins: bool,
-    /// Whether the library may compute the acoustic vectors behind "more like
-    /// this". Separate from the AI switches, since it costs decoding time.
     pub acoustic_analysis: bool,
-    /// Whether the analysis pass follows the watcher. Off by default, like
-    /// [`ReplayGainSettings::auto`].
     pub acoustic_auto: bool,
-    /// The tempo pass behind the BPM column. Off, nothing measures and the
-    /// column isn't offered.
     pub tempo_analysis: bool,
     pub tempo_auto: bool,
-    /// Analysis workers, clamped to this machine's cores when a pass starts
-    /// so a copied settings file can't oversubscribe it.
     pub acoustic_workers: usize,
-    /// ReplayGain workers, by album. Each pass keeps its own count because
-    /// their costs differ.
     pub replaygain_workers: usize,
     pub tempo_workers: usize,
-    /// The catalog id the analysis pass runs and similarity reads. An unknown
-    /// id or deleted weights fall back to the built-in extractor.
     pub acoustic_model: String,
-    /// The downloadable model the ML Models page offers. Kept apart from
-    /// `acoustic_model` so switching back from the built-in extractor
-    /// remembers it.
     pub acoustic_ml_model: String,
-    /// A weights file outside the catalog. Its id comes from the file's hash,
-    /// so its vectors never land in another model's coordinates.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub acoustic_local_model: Option<LocalModel>,
-    /// Read once when a pass starts.
     #[serde(deserialize_with = "lenient::or_default")]
     pub acoustic_save: AcousticSave,
     pub post_shader: PostShaderConfig,
-    /// The Milkdrop visual behind the whole app. Machine settings, not the
-    /// bundle, since it depends on preset packs on this disk.
     pub backdrop_visual: BackdropVisualConfig,
     pub milkdrop: MilkdropSettings,
     pub convert: ConvertSettings,
-    /// Chords moved off their defaults, by command id; only overrides are
-    /// written. An empty list means unbound, so never remove the key to
-    /// unbind.
+    /// An empty list means unbound, so never remove the key to unbind.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub keymap: BTreeMap<String, Vec<String>>,
 }
 
-/// The serde form of `rox_acoustic::Local`.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct LocalModel {
-    /// Absolute, and never copied: rox re-reads it whenever a pass starts.
     pub path: PathBuf,
     pub id: String,
-    /// The [`file_stamp`] taken with the hash, checked before a pass so a
-    /// rewritten checkpoint gets re-hashed. Zero reads as changed.
     #[serde(default)]
     pub bytes: u64,
     #[serde(default)]
     pub mtime: i64,
 }
 
-/// A file's size and mtime in unix seconds. A rewrite within the same second
-/// as the hashed write goes unseen.
 pub fn file_stamp(path: &Path) -> Option<(u64, i64)> {
     let meta = std::fs::metadata(path).ok().filter(|meta| meta.is_file())?;
     let mtime = meta
@@ -671,7 +496,6 @@ pub fn file_stamp(path: &Path) -> Option<(u64, i64)> {
     Some((meta.len(), mtime))
 }
 
-/// `windows.json`: machine state, safe to delete.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WindowsState {
@@ -707,10 +531,7 @@ pub struct WindowsState {
     pub composition: Option<LayoutSize>,
     #[serde(alias = "panel_settings_window", deserialize_with = "lenient::option")]
     pub panel_settings: Option<LayoutSize>,
-    /// The modal and popped-out queue's view. Raw JSON so the file stays
-    /// readable when the queue's config schema moves.
     pub queue_view: Option<serde_json::Value>,
-    /// Where the mini toggle left each named layout, keyed by layout name.
     #[serde(
         skip_serializing_if = "BTreeMap::is_empty",
         deserialize_with = "lenient::map"
@@ -718,65 +539,45 @@ pub struct WindowsState {
     pub placements: BTreeMap<String, LayoutPlacement>,
 }
 
-/// `session.json`: the volatile playback state, kept off the preferences file
-/// so a volume nudge doesn't churn it. Safe to delete.
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionState {
-    /// Linear, 0 to 2 like the engine's clamp.
     pub volume: f32,
     pub muted: bool,
-    /// "off", "all", or "one". The engine's `LoopMode` stays serde-free, so
-    /// convert through the accessors.
     pub loop_mode: String,
-    /// Separate from [`Self::shuffle_mode`], so toggling keeps the picked
-    /// mode.
     pub shuffle: bool,
     #[serde(deserialize_with = "lenient::or_default")]
     pub shuffle_mode: ShuffleMode,
-    /// Which strategy refills the queue when it runs dry (ADR 17).
     pub continuation: continuation::Mode,
-    /// A library track id, so a moved file still resolves.
     #[serde(deserialize_with = "lenient::option")]
     pub last_track: Option<LastTrack>,
-    /// Preferred over [`SessionState::last_track`] when present.
     #[serde(deserialize_with = "lenient::option")]
     pub last_queue: Option<QueueState>,
-    /// Unix seconds of the last full scan; launch rescans only when it's
-    /// stale. Session state because it describes this machine's disk.
     pub last_scan: i64,
     #[serde(
         skip_serializing_if = "Option::is_none",
         deserialize_with = "lenient::option"
     )]
     pub update_cache: Option<UpdateCache>,
-    /// The version whose menubar chip was dismissed; a newer one shows again.
     #[serde(
         skip_serializing_if = "Option::is_none",
         deserialize_with = "lenient::option"
     )]
     pub update_dismissed: Option<String>,
     pub appimage_menu_declined: bool,
-    /// Measured worker-seconds per track by model id, for pricing a pass
-    /// before it runs. Per model and per machine, since both vary it by up
-    /// to an order of magnitude.
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub acoustic_pace: HashMap<String, f32>,
     #[serde(skip_serializing_if = "is_zero")]
     pub replaygain_pace: f32,
     #[serde(skip_serializing_if = "is_zero")]
     pub tempo_pace: f32,
-    /// Worker-seconds per value, not per track.
     #[serde(skip_serializing_if = "is_zero")]
     pub romanize_pace: f32,
-    /// Hex SHA-256 of the trimmed WGSL of every shader this machine agreed to
-    /// run. Never written by an apply, and machine-local so a copied settings
-    /// file can't carry someone else's trust decision.
+    /// Machine-local and never written by an apply, so a copied file can't carry someone else's
+    /// trust decision.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub approved_shaders: BTreeSet<String>,
-    /// Plugin id to the folder hash this machine agreed to run (ADR 30).
-    /// Machine-local like the shaders, so a copied settings file can't carry
-    /// someone else's trust decision.
+    /// Machine-local, so a copied settings file can't carry someone else's trust decision.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub approved_plugins: BTreeMap<String, String>,
 }
@@ -785,30 +586,22 @@ fn is_zero(value: &f32) -> bool {
     *value == 0.0
 }
 
-/// `accounts.json`: session keys and API secrets, kept out of the settings
-/// file people share. Not disposable.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AccountsState {
-    /// The shared scrobble switch and threshold live on [`Settings`].
     pub lastfm: Lastfm,
     pub listenbrainz: ListenBrainz,
-    /// Its own session: same protocol as Last.fm, different account.
     pub librefm: LibreFm,
-    /// The online enrichment providers (ADR 14).
     pub providers: Providers,
     pub discord: DiscordSettings,
     pub subsonic_servers: Vec<SubsonicAccount>,
     #[serde(deserialize_with = "lenient::vec")]
     pub plugins: Vec<PluginRecord>,
-    /// Legacy single server, read once into `subsonic_servers`, never
-    /// written.
     #[serde(skip_serializing)]
     subsonic: Option<SubsonicAccount>,
 }
 
 impl AccountsState {
-    /// A list that's already there wins, since only this build writes one.
     fn fold_legacy_subsonic(&mut self) {
         let Some(legacy) = self.subsonic.take() else {
             return;
@@ -823,7 +616,6 @@ impl AccountsState {
 impl Default for SessionState {
     fn default() -> Self {
         SessionState {
-            // Not derived: a zero volume would open a fresh install silent.
             volume: 1.0,
             muted: false,
             loop_mode: "off".into(),
@@ -865,17 +657,14 @@ impl SessionState {
     }
 }
 
-/// The order shuffle puts the upcoming queue in. An unknown value falls back
-/// to Random only through `lenient::or_default`, so any field holding one
-/// needs that read or it fails its shard.
+/// Only `lenient::or_default` maps an unknown value to Random; any field holding one needs that
+/// read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ShuffleMode {
     #[default]
     Random,
-    /// Nearest first by acoustic vector to the track playing when engaged.
     Similar,
-    /// Albums in random order, each in its own track order (ADR 17).
     Albums,
 }
 
@@ -887,8 +676,6 @@ impl ShuffleMode {
     ];
 }
 
-/// Which user palette renders; System follows the OS live. Bundles hold no
-/// theme, so applying a look never flips it.
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Theme {
@@ -900,9 +687,8 @@ pub enum Theme {
 
 static THEME: RwLock<Theme> = RwLock::new(Theme::Dark);
 
-/// Cached because the platform read borrows the whole Wayland client, which
-/// panics inside window construction or event dispatch. Window observers
-/// keep it fresh.
+/// Cached: the platform read borrows the whole Wayland client, which panics inside window
+/// construction.
 static OS_APPEARANCE: RwLock<WindowAppearance> = RwLock::new(WindowAppearance::Light);
 
 pub fn theme() -> Theme {
@@ -914,8 +700,6 @@ pub fn set_theme(theme: Theme, cx: &mut App) {
     palette::set_mode(resolve_theme(theme), theme_switch_ease(), cx);
 }
 
-/// How long a theme switch eases: the look's pace, or a cut under Reduce
-/// Motion.
 fn theme_switch_ease() -> std::time::Duration {
     if reduce_motion() {
         std::time::Duration::ZERO
@@ -924,24 +708,18 @@ fn theme_switch_ease() -> std::time::Duration {
     }
 }
 
-/// Swap the interface language and repaint every window, since the locale
-/// static is outside gpui's reactivity. Text set outside a render (window
-/// titles, OS menus) observes [`LanguageSwitch`] to be worded again.
 pub fn set_language(language: Option<&str>, cx: &mut App) {
     rox_i18n::set_locale(language);
     cx.default_global::<LanguageSwitch>().0 += 1;
     cx.refresh_windows();
 }
 
-/// Bumped by every [`set_language`], for `cx.observe_global`.
 #[derive(Default)]
 pub struct LanguageSwitch(pub u64);
 
 impl gpui::Global for LanguageSwitch {}
 
-/// Bumped by every setter whose state the macOS menu bar shows, for
-/// `cx.observe_global`. That bar is a snapshot AppKit never re-reads, and
-/// these settings change from the menus, the Settings window and the socket.
+/// The macOS menu bar is a snapshot AppKit never re-reads.
 #[derive(Default)]
 pub struct MenuStates(pub u64);
 
@@ -962,13 +740,11 @@ fn resolve_theme(theme: Theme) -> palette::Mode {
     }
 }
 
-/// Call once at startup before [`set_theme`]: the only place the platform
-/// read is safe, since the event loop isn't running yet.
+/// The only place the platform read is safe, since the event loop isn't running yet.
 pub fn seed_os_appearance(cx: &App) {
     *OS_APPEARANCE.write().unwrap() = cx.window_appearance();
 }
 
-/// Every window reports here; the mode setter dedupes repeats.
 pub fn note_os_appearance(appearance: WindowAppearance, cx: &mut App) {
     *OS_APPEARANCE.write().unwrap() = appearance;
     if theme() == Theme::System {
@@ -976,10 +752,6 @@ pub fn note_os_appearance(appearance: WindowAppearance, cx: &mut App) {
     }
 }
 
-/// Whether decorative motion holds still: canvas time routes rest and hover
-/// looks switch without easing. System follows the desktop where
-/// [`SYSTEM_REPORTS_MOTION`] says the platform can say, and is Off where it
-/// can't.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ReduceMotion {
@@ -989,22 +761,16 @@ pub enum ReduceMotion {
     Off,
 }
 
-/// The platforms rox reads a reduced-motion preference on: the desktop
-/// portal on Linux, the animation switch on Windows. macOS has no read
-/// without an Objective-C bridge rox doesn't carry.
 pub const SYSTEM_REPORTS_MOTION: bool = cfg!(any(target_os = "linux", target_os = "windows"));
 
 static REDUCE_MOTION: RwLock<ReduceMotion> = RwLock::new(ReduceMotion::System);
 
-/// What the platform last reported. False until a read lands, and where
-/// nothing answers.
 static SYSTEM_REDUCES_MOTION: AtomicBool = AtomicBool::new(false);
 
 pub fn reduce_motion_choice() -> ReduceMotion {
     *REDUCE_MOTION.read().unwrap()
 }
 
-/// The setting resolved: true while motion should hold still.
 pub fn reduce_motion() -> bool {
     resolve_reduce_motion(
         reduce_motion_choice(),
@@ -1020,13 +786,11 @@ fn resolve_reduce_motion(choice: ReduceMotion, system: bool) -> bool {
     }
 }
 
-/// Repaints every window: canvases read the static at render.
 pub fn set_reduce_motion(choice: ReduceMotion, cx: &mut App) {
     *REDUCE_MOTION.write().unwrap() = choice;
     cx.refresh_windows();
 }
 
-/// The platform's preference as read, from startup or a change signal.
 pub fn note_system_reduces_motion(reduces: bool, cx: &mut App) {
     let was = SYSTEM_REDUCES_MOTION.swap(reduces, Ordering::Relaxed);
     if was != reduces && reduce_motion_choice() == ReduceMotion::System {
@@ -1044,13 +808,10 @@ pub enum RatingStyle {
     Numeric,
 }
 
-/// Holds the latest release rather than a yes/no, so an update clears a
-/// cached "available" on its own.
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UpdateCache {
     pub checked_at: u64,
-    /// The leading v stripped.
     pub latest: String,
     pub url: String,
 }
@@ -1065,8 +826,6 @@ pub fn rating_style() -> RatingStyle {
     }
 }
 
-/// Repaints every window, since the static is outside gpui's reactivity. The
-/// other live-flag setters below follow the same pattern.
 pub fn set_rating_style(style: RatingStyle, cx: &mut App) {
     RATING_NUMERIC.store(style == RatingStyle::Numeric, Ordering::Relaxed);
     cx.refresh_windows();
@@ -1149,8 +908,6 @@ pub fn set_menubar_buttons(buttons: MenubarButtons, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// No repaint in the setter: flipping it reloads the projection, which
-/// repaints everything.
 static FOLD_CASE: AtomicBool = AtomicBool::new(false);
 
 pub fn fold_case() -> bool {
@@ -1172,7 +929,6 @@ pub fn set_show_readings(on: bool, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Child windows only follow this with [`bare_child_windows`] on.
 static OS_DECORATIONS: AtomicBool = AtomicBool::new(true);
 
 pub fn os_decorations() -> bool {
@@ -1187,14 +943,10 @@ pub fn window_decorations() -> WindowDecorations {
     }
 }
 
-/// Open windows and the macOS menu follow through the caller's
-/// `workspace::apply_decorations`, since this has no `App` to reach them with.
 pub fn set_os_decorations(on: bool) {
     OS_DECORATIONS.store(on, Ordering::Relaxed);
 }
 
-/// Whether child windows go bare with the main ones. Opt-in, since they
-/// only have the fallback titlebar to stand in for the OS chrome.
 static BARE_CHILD_WINDOWS: AtomicBool = AtomicBool::new(false);
 
 pub fn bare_child_windows() -> bool {
@@ -1213,8 +965,6 @@ pub fn child_window_decorations() -> WindowDecorations {
     }
 }
 
-/// Whether bare child windows draw the fallback titlebar. Off leaves them
-/// no chrome at all; Close Window still reaches them from the keyboard.
 static CHILD_TITLEBAR: AtomicBool = AtomicBool::new(true);
 
 pub fn child_titlebar() -> bool {
@@ -1268,22 +1018,16 @@ pub fn set_chrome_side(side: ChromeSide) {
     CHROME_SIDE.store(side as u8, Ordering::Relaxed);
 }
 
-/// Only applied on Windows; elsewhere a borderless window's edges already
-/// do nothing.
 static RESIZE_BORDER: AtomicBool = AtomicBool::new(true);
 
 pub fn resize_border() -> bool {
     RESIZE_BORDER.load(Ordering::Relaxed)
 }
 
-/// The caller pushes it to open windows (`workspace::apply_resize_border`).
 pub fn set_resize_border(on: bool) {
     RESIZE_BORDER.store(on, Ordering::Relaxed);
 }
 
-/// The seams, design-mode, and resize-lock flags live in the dock crate,
-/// which reads them per frame. These wrappers keep the settings surface in
-/// one place.
 pub fn seams() -> bool {
     rox_dock::resizable::seams()
 }
@@ -1299,9 +1043,7 @@ pub fn design_mode() -> bool {
 
 pub fn set_design_mode(on: bool, cx: &mut App) {
     rox_dock::set_design_mode(on);
-    // As an effect, not through each window's handle: the window the toggle
-    // came from is mid-update and its handle can't be reached, so it would
-    // keep its cached views and miss the flip.
+    // As an effect: the window the toggle came from is mid-update, so its handle can't be reached.
     cx.refresh_windows();
     menu_states_moved(cx);
 }
@@ -1321,7 +1063,6 @@ pub fn quit_to_tray() -> bool {
     QUIT_TO_TRAY.load(Ordering::Relaxed)
 }
 
-/// The caller reconciles the tray icon (`tray::sync`).
 pub fn set_quit_to_tray(on: bool, cx: &mut App) {
     QUIT_TO_TRAY.store(on, Ordering::Relaxed);
     menu_states_moved(cx);
@@ -1371,9 +1112,7 @@ pub fn set_unknown_plugin(id: Option<String>) {
     *UNKNOWN_PLUGIN.write().unwrap() = id;
 }
 
-/// [`Settings::program_folders`] as a list. Entries are trimmed and empty
-/// ones dropped, so a stray separator or space doesn't add the working
-/// directory to the search.
+/// Empty entries are dropped, so a stray separator doesn't add the working directory to the search.
 pub fn split_folders(text: &str) -> Vec<PathBuf> {
     std::env::split_paths(text.trim())
         .filter_map(|dir| {
@@ -1405,8 +1144,6 @@ pub fn set_tempo_analysis(on: bool, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// What the library's Gain column draws. The engine levels by the player's
-/// own copy, not this.
 static GAIN_MODE: AtomicU8 = AtomicU8::new(0);
 
 pub fn gain_mode() -> GainModeSetting {
@@ -1429,11 +1166,8 @@ pub fn set_gain_mode(mode: GainModeSetting, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Whether the model in use has vectors, as opposed to the switch merely
-/// permitting the pass. Published by whoever learns the answer.
 static ACOUSTIC_DESCRIBED: AtomicBool = AtomicBool::new(false);
 
-/// What every surface that offers Similar is gated on.
 pub fn similarity_ready() -> bool {
     acoustic_analysis() && ACOUSTIC_DESCRIBED.load(Ordering::Relaxed)
 }
@@ -1445,7 +1179,6 @@ pub fn set_acoustic_described(described: bool, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// None follows the platform default.
 static APP_FONT: RwLock<Option<SharedString>> = RwLock::new(None);
 
 pub fn app_font() -> Option<SharedString> {
@@ -1461,7 +1194,6 @@ pub const DEFAULT_CROSSFADE_SECS: f32 = 4.0;
 
 pub const DEFAULT_STEP_MS: f32 = 25.0;
 
-/// The ceiling meets the seek keys' five seconds.
 pub const STEP_MS_MIN: f32 = 1.0;
 pub const STEP_MS_MAX: f32 = 5000.0;
 
@@ -1470,13 +1202,9 @@ pub const DEFAULT_STEP_PREVIEW_MS: f32 = 100.0;
 pub const STEP_PREVIEW_MS_MIN: f32 = 10.0;
 pub const STEP_PREVIEW_MS_MAX: f32 = STEP_MS_MAX;
 
-/// Fifteen minutes, about 36 MB at 320 kbps. Also the mark the Capture
-/// section warns under, since capture slices songs out of this buffer.
+/// Fifteen minutes, about 36 MB at 320 kbps.
 pub const DEFAULT_LIVE_BUFFER_SECS: u32 = 900;
 
-/// The ceiling is twelve hours, about 1.7 GB at 320 kbps.
-/// [`rox_playback::memory::live_buffer_cap`] caps the bytes under the whole
-/// band, since the bitrate isn't known when this is set.
 pub const LIVE_BUFFER_SECS_MIN: u32 = 30;
 pub const LIVE_BUFFER_SECS_MAX: u32 = 43200;
 
@@ -1484,7 +1212,6 @@ pub fn clamp_live_buffer_secs(secs: u32) -> u32 {
     secs.clamp(LIVE_BUFFER_SECS_MIN, LIVE_BUFFER_SECS_MAX)
 }
 
-/// The frame knobs' ceilings in px, shared by the app and per-panel sliders.
 pub const MARGIN_MAX: f32 = 24.0;
 pub const PADDING_MAX: f32 = 24.0;
 pub const ROUNDING_MAX: f32 = 24.0;
@@ -1517,7 +1244,6 @@ impl Frame {
         border: Sides::ZERO,
     };
 
-    /// Held to the ceilings, non-finite reset to zero, for hand-edited files.
     pub fn clamped(self) -> Frame {
         Frame {
             margin: self.margin.clamped(MARGIN_MAX),
@@ -1617,8 +1343,6 @@ pub struct ShaderAsset {
 }
 
 impl ShaderAsset {
-    /// Version 1's base64 bytes. Only the drain into the asset table reads
-    /// them.
     pub fn decode(&self) -> Result<Vec<u8>, String> {
         BASE64
             .decode(self.data.as_bytes())
@@ -1680,19 +1404,15 @@ pub struct PostShaderConfig {
 }
 
 impl PostShaderConfig {
-    /// False for an untouched default, which keeps it out of an export.
     pub fn configured(&self) -> bool {
         self.enabled || !self.source.is_empty() || self.name.is_some() || self.path.is_some()
     }
 }
 
-/// Cached because the gate runs in a paint path. Every write goes through
-/// [`approve_shader`] to keep the cache and file in step.
 static APPROVED_SHADERS: LazyLock<RwLock<BTreeSet<String>>> =
     LazyLock::new(|| RwLock::new(Settings::load().session.approved_shaders));
 
-/// Hashes of the shaders this build ships, trusted by construction. Never
-/// persisted, since the set changes with the build.
+/// Trusted by construction. Never persisted, since the set changes with the build.
 static SHIPPED_SHADERS: LazyLock<RwLock<BTreeSet<String>>> =
     LazyLock::new(|| RwLock::new(BTreeSet::new()));
 
@@ -1705,8 +1425,6 @@ pub fn shader_approved(fingerprint: &str) -> bool {
         || SHIPPED_SHADERS.read().unwrap().contains(fingerprint)
 }
 
-/// Cache only, for tests. Everything else approves through
-/// [`approve_shader`], which persists.
 pub fn note_approved(fingerprint: &str) -> bool {
     APPROVED_SHADERS
         .write()
@@ -1724,18 +1442,14 @@ pub fn approve_shader(fingerprint: &str) {
     });
 }
 
-/// Test cleanup; nothing in the UI revokes an approval.
 pub fn forget_approved(fingerprint: &str) {
     APPROVED_SHADERS.write().unwrap().remove(fingerprint);
 }
 
-/// Cached like [`APPROVED_SHADERS`]: the Plugins page asks per render. Every
-/// write goes through [`approve_plugin`] or [`revoke_plugin`].
 static APPROVED_PLUGINS: LazyLock<RwLock<BTreeMap<String, String>>> =
     LazyLock::new(|| RwLock::new(Settings::load().session.approved_plugins));
 
-/// Whether this exact folder was approved. Any other hash, an empty one
-/// included, is a plugin nobody agreed to run.
+/// Any other hash, an empty one included, is a plugin nobody agreed to run.
 pub fn plugin_approved(id: &str, hash: &str) -> bool {
     !hash.is_empty()
         && APPROVED_PLUGINS
@@ -1745,8 +1459,7 @@ pub fn plugin_approved(id: &str, hash: &str) -> bool {
             .is_some_and(|approved| approved == hash)
 }
 
-/// Only a direct user action calls this: switching the plugin on is the
-/// approving act, and turning on its Developer mode approves its later saves.
+/// Only a direct user action calls this: switching the plugin on is the approving act.
 pub fn approve_plugin(id: &str, hash: &str) {
     APPROVED_PLUGINS
         .write()
@@ -1759,7 +1472,6 @@ pub fn approve_plugin(id: &str, hash: &str) {
     });
 }
 
-/// Removing a plugin forgets its approval, so adding it back asks again.
 pub fn revoke_plugin(id: &str) {
     if APPROVED_PLUGINS.write().unwrap().remove(id).is_none() {
         return;
@@ -1771,15 +1483,11 @@ pub fn revoke_plugin(id: &str) {
     });
 }
 
-/// Cached like [`APPROVED_SHADERS`]; writes go through [`set_shader_pool`].
 static SHADER_POOL: LazyLock<RwLock<Vec<NamedShader>>> =
     LazyLock::new(|| RwLock::new(Settings::load().look.bundle.shaders));
 
-/// Bumped on every replacement, so a cached resolution checks staleness with
-/// one load instead of diffing WGSL every frame.
 static SHADER_POOL_REV: AtomicU64 = AtomicU64::new(0);
 
-/// Cloned out so a render never holds the lock and blocks a shader edit.
 pub fn shader_pool() -> Vec<NamedShader> {
     SHADER_POOL.read().unwrap().clone()
 }
@@ -1800,8 +1508,6 @@ pub fn set_shader_pool(shaders: Vec<NamedShader>) {
     });
 }
 
-/// Cache only, for tests and for a workspace apply that already wrote the
-/// bundle.
 pub fn note_shader_pool(shaders: Vec<NamedShader>) {
     *SHADER_POOL.write().unwrap() = shaders;
     SHADER_POOL_REV.fetch_add(1, Ordering::Relaxed);
@@ -1811,22 +1517,17 @@ pub fn shader_pool_rev() -> u64 {
     SHADER_POOL_REV.load(Ordering::Relaxed)
 }
 
-/// Cached like the pool, since the workspace root reads it every render.
 static BACKDROP_SHADER: LazyLock<RwLock<Option<PostShaderConfig>>> =
     LazyLock::new(|| RwLock::new(Settings::load().look.bundle.backdrop_shader.clone()));
 
-/// None for a bare art wash.
 pub fn backdrop_shader() -> Option<PostShaderConfig> {
     BACKDROP_SHADER.read().unwrap().clone()
 }
 
-/// Cache only, like [`note_shader_pool`].
 pub fn note_backdrop_shader(config: Option<PostShaderConfig>) {
     *BACKDROP_SHADER.write().unwrap() = config;
 }
 
-/// Cached like the backdrop shader: every window's backdrop reads it per
-/// frame.
 static BACKDROP_RENDERER: LazyLock<RwLock<Option<BackdropRendererConfig>>> = LazyLock::new(|| {
     RwLock::new(
         Settings::load()
@@ -1837,17 +1538,14 @@ static BACKDROP_RENDERER: LazyLock<RwLock<Option<BackdropRendererConfig>>> = Laz
     )
 });
 
-/// None for no renderer backdrop.
 pub fn backdrop_renderer() -> Option<BackdropRendererConfig> {
     BACKDROP_RENDERER.read().unwrap().clone()
 }
 
-/// Cache only, like [`note_backdrop_shader`].
 pub fn note_backdrop_renderer(config: Option<BackdropRendererConfig>) {
     *BACKDROP_RENDERER.write().unwrap() = config.map(BackdropRendererConfig::clamped);
 }
 
-/// The switch alone, without cloning the source for one bool.
 pub fn backdrop_shader_on() -> bool {
     BACKDROP_SHADER
         .read()
@@ -1856,23 +1554,16 @@ pub fn backdrop_shader_on() -> bool {
         .is_some_and(|config| config.enabled)
 }
 
-/// The screen shader's switch as the shell last applied it. Live like
-/// `hide_menubar`, because the menu row, the Shader page, the hotkey and
-/// custom controls all have to show one state.
 static POST_SHADER_ON: AtomicBool = AtomicBool::new(false);
 
 pub fn post_shader_on() -> bool {
     POST_SHADER_ON.load(Ordering::Relaxed)
 }
 
-/// Cache only: the shell's apply is what turns the shader on or off.
 pub fn note_post_shader_on(on: bool) {
     POST_SHADER_ON.store(on, Ordering::Relaxed);
 }
 
-/// The Milkdrop backdrop's live, merged config. The skipped fields belong to
-/// [`MilkdropLook`] and are filled from the look on load and on apply, so
-/// the machine file never carries a second copy.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BackdropVisualConfig {
@@ -1880,35 +1571,23 @@ pub struct BackdropVisualConfig {
     pub enabled: bool,
     #[serde(skip)]
     pub strength: f32,
-    /// Fraction of the window's device pixels. Defaults well below 1, since
-    /// half the side is a quarter of the readback under a heavy blur.
     pub scale: f32,
-    /// Every frame is a readback, so 30 costs half of 60.
     pub fps: u32,
-    /// How readily projectM calls something a beat, 0 to 5.
     pub beat_sensitivity: f32,
     pub hard_cuts: bool,
-    /// Rotation folder under a scan root, forward slashes. `favorites_only`
-    /// wins over it while on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotation_folder: Option<String>,
     #[serde(skip)]
     pub flip_horizontal: bool,
     #[serde(skip)]
     pub flip_vertical: bool,
-    /// With nothing starred the worker falls back to everything.
     pub favorites_only: bool,
-    /// Stay on the current preset: no timed switch, no cut on a beat.
     pub locked: bool,
     pub duration_secs: f64,
     #[serde(skip)]
     pub color: MilkdropColor,
-    /// On fades to the cover over `fade_secs` on pause or stop. Off holds
-    /// the last frame.
     pub fade: bool,
     pub fade_secs: f32,
-    /// Written on a pick and, while locked, on every switch. An unlocked
-    /// rotation isn't worth a settings write.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preset: Option<PathBuf>,
 }
@@ -1936,10 +1615,7 @@ pub const BACKDROP_VISUAL_DURATION: f64 = 30.0;
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MilkdropSettings {
-    /// One app-wide list, in starring order.
     pub favorites: Vec<PathBuf>,
-    /// Preset folders beyond `milkdrop_dir()/presets`, which is always
-    /// scanned. Machine-local, so a layout never carries a path.
     pub roots: Vec<PathBuf>,
 }
 
@@ -1950,8 +1626,6 @@ pub const BACKDROP_VISUAL_SCALE: f32 = 0.5;
 pub const BACKDROP_VISUAL_FADE_SECS: f32 = 0.7;
 pub const BACKDROP_VISUAL_FADE_MAX: f32 = 5.0;
 
-/// Half the panel's sixty, since the backdrop runs the whole time the app
-/// plays.
 pub const BACKDROP_VISUAL_FPS: u32 = 30;
 
 pub const BACKDROP_VISUAL_FPS_MIN: u32 = 10;
@@ -2000,8 +1674,6 @@ impl BackdropVisualConfig {
         }
     }
 
-    /// Hand-edited numbers pulled into range, since they feed render math and
-    /// framebuffer sizes directly.
     fn clamped(mut self) -> BackdropVisualConfig {
         self.strength = if self.strength.is_finite() {
             self.strength.clamp(0.0, 1.0)
@@ -2030,7 +1702,7 @@ impl BackdropVisualConfig {
         } else {
             BACKDROP_VISUAL_FADE_SECS
         };
-        // Zero is a worker that never renders; older files read as zero.
+
         self.fps = if self.fps == 0 {
             BACKDROP_VISUAL_FPS
         } else {
@@ -2041,7 +1713,6 @@ impl BackdropVisualConfig {
     }
 }
 
-/// Cached because every window's backdrop layer reads it per frame.
 static BACKDROP_VISUAL: LazyLock<RwLock<BackdropVisualConfig>> = LazyLock::new(|| {
     let settings = Settings::load();
     RwLock::new(
@@ -2056,26 +1727,21 @@ pub fn backdrop_visual() -> BackdropVisualConfig {
     BACKDROP_VISUAL.read().unwrap().clone()
 }
 
-/// Cache only, so a slider drag doesn't write settings per pixel.
 pub fn note_backdrop_visual(config: BackdropVisualConfig) {
     *BACKDROP_VISUAL.write().unwrap() = config.clamped();
 }
 
-/// Take a look's Milkdrop fields into the live config, keeping the
-/// machine's own.
 pub fn set_backdrop_visual_look(look: &MilkdropLook) {
     let mut cache = BACKDROP_VISUAL.write().unwrap();
     *cache = cache.clone().with_look(look);
 }
 
-/// The Milkdrop lists are cached, since surfaces check them per frame.
 static MILKDROP_FAVORITES: LazyLock<RwLock<Vec<PathBuf>>> =
     LazyLock::new(|| RwLock::new(Settings::load().milkdrop.favorites.clone()));
 
 static MILKDROP_ROOTS: LazyLock<RwLock<Vec<PathBuf>>> =
     LazyLock::new(|| RwLock::new(Settings::load().milkdrop.roots.clone()));
 
-/// Bumped on every edit to either list, so surfaces skip the list compare.
 static MILKDROP_GEN: AtomicU64 = AtomicU64::new(0);
 
 pub fn milkdrop_favorites() -> Vec<PathBuf> {
@@ -2092,7 +1758,6 @@ pub fn milkdrop_scan_roots() -> Vec<PathBuf> {
     roots
 }
 
-/// Returns whether the list changed.
 pub fn set_milkdrop_roots(roots: Vec<PathBuf>) -> bool {
     {
         let mut held = MILKDROP_ROOTS.write().unwrap();
@@ -2118,7 +1783,6 @@ pub fn is_milkdrop_favorite(path: &Path) -> bool {
         .any(|favorite| favorite == path)
 }
 
-/// Returns whether the list changed; a no-op costs no write.
 pub fn set_milkdrop_favorite(path: &Path, on: bool) -> bool {
     let changed = {
         let mut favorites = MILKDROP_FAVORITES.write().unwrap();
@@ -2143,13 +1807,10 @@ pub fn set_milkdrop_favorite(path: &Path, on: bool) -> bool {
     changed
 }
 
-/// Last.fm binds a session to the api key that authorized it, so only a
-/// build signing with that key can use it.
+/// Last.fm binds a session to the api key that authorized it.
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LastfmSession {
-    /// Empty means this api key has no session: never connected,
-    /// disconnected, or refused.
     pub key: String,
     pub username: String,
 }
@@ -2160,37 +1821,20 @@ impl LastfmSession {
     }
 }
 
-/// The key and secret override the build's own api identity
-/// (`lastfm::keys`), for builds that ship none.
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Lastfm {
     pub api_key: String,
     pub api_secret: String,
-    /// Sessions by the api key that minted each, since nix, release, and
-    /// local builds sign differently but share this file.
-    ///
-    /// The empty key holds a pre-split file's session. The first build it
-    /// works for claims it ([`Self::attribute`]); every other build files
-    /// its own refusal.
     pub sessions: BTreeMap<String, LastfmSession>,
-    /// The newest imported scrobble's timestamp, by lowercased username.
-    /// Per account, never global: a second account would otherwise import
-    /// nothing, since its history predates the first account's bound.
     pub imported: BTreeMap<String, i64>,
-    /// Legacy session, read once into the unattributed slot, never written.
     #[serde(skip_serializing)]
     session_key: String,
     #[serde(skip_serializing)]
     username: String,
-    /// Legacy, read once to seed [`Settings::scrobbling`], never written.
     #[serde(skip_serializing)]
     scrobbling: Option<bool>,
-    /// Whether the heart also sends a Last.fm love. Off by default, and it
-    /// never pushes favourites that predate turning it on.
     pub love_favourites: bool,
-    /// Legacy, read once to seed [`Settings::scrobble_threshold`], never
-    /// written.
     #[serde(skip_serializing)]
     threshold: Option<f32>,
 }
@@ -2206,9 +1850,8 @@ pub fn clamp_threshold(threshold: f32) -> f32 {
 const UNATTRIBUTED: &str = "";
 
 impl Lastfm {
-    /// This key's own session, or the unattributed one while this key has
-    /// never tried. A present but empty entry is a recorded refusal, so a
-    /// launch never retries a session it was told isn't its own.
+    /// A present but empty entry is a recorded refusal, so a launch never retries a session that
+    /// isn't its own.
     pub fn session(&self, api_key: &str) -> Option<&LastfmSession> {
         if api_key.is_empty() {
             return None;
@@ -2234,9 +1877,6 @@ impl Lastfm {
             .insert(api_key.to_string(), LastfmSession { key, username });
     }
 
-    /// Disconnect, or record a refusal. The entry stays empty rather than
-    /// going away, since an absent key would retry the unattributed session.
-    /// An empty key returns early: its entry is the unattributed slot.
     pub fn clear_session(&mut self, api_key: &str) {
         if api_key.is_empty() {
             return;
@@ -2245,8 +1885,6 @@ impl Lastfm {
             .insert(api_key.to_string(), LastfmSession::default());
     }
 
-    /// Claim the unattributed session for the key that just used it
-    /// successfully. True when the caller should persist.
     pub fn attribute(&mut self, api_key: &str) -> bool {
         if api_key.is_empty() || self.sessions.contains_key(api_key) {
             return false;
@@ -2262,14 +1900,11 @@ impl Lastfm {
         self.imported.get(&user.to_lowercase()).copied()
     }
 
-    /// Never moves the bound backwards, or a run stopped partway would skip
-    /// everything above it.
     pub fn note_import(&mut self, user: &str, through: i64) {
         let slot = self.imported.entry(user.to_lowercase()).or_default();
         *slot = (*slot).max(through);
     }
 
-    /// Call when the listens are cleared, or a re-import comes back empty.
     pub fn forget_imports(&mut self) {
         self.imported.clear();
     }
@@ -2290,41 +1925,31 @@ impl Lastfm {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ListenBrainz {
-    /// The user token from listenbrainz.org/settings. Empty means not
-    /// connected.
     pub token: String,
     pub username: Option<String>,
     pub url: String,
 }
 
-/// Libre.fm takes any api pair, so there's no per-key session map.
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LibreFm {
-    /// Empty means not connected.
     pub session_key: String,
     pub username: String,
 }
 
-/// A Subsonic or OpenSubsonic library source. The password is stored in the
-/// clear because the protocol derives a per-request token from it.
+/// Stored in the clear because the protocol derives a per-request token from it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SubsonicAccount {
-    /// Off leaves the rows in the library.
     pub enabled: bool,
-    /// Empty lets the address's host stand in.
     pub name: String,
-    /// Base URL with scheme, no `/rest` on the end.
     pub url: String,
     pub user: String,
     pub password: String,
-    /// Unix seconds, for display only; syncs are never scheduled off it.
     pub last_sync: i64,
 }
 
 impl SubsonicAccount {
-    /// The typed name, or the address's host.
     pub fn label(&self) -> String {
         let name = self.name.trim();
         if !name.is_empty() {
@@ -2341,89 +1966,52 @@ impl SubsonicAccount {
     }
 }
 
-/// A plugin the user switched on at least once (ADR 30). The folder under
-/// [`plugins_dir`] is the plugin; this is what rox remembers about it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PluginRecord {
-    /// The manifest id, without the `plugin:` prefix.
     pub id: String,
-    /// Off leaves the rows in the library, hidden.
     pub enabled: bool,
-    /// Cached from the manifest's source label, so rows name the plugin
-    /// while its folder is missing.
     pub label: String,
-    /// The folder hash at the last approval.
     pub hash: String,
-    /// The manifest at the last approval, for the diff a re-approval shows.
     pub approved_manifest: serde_json::Value,
-    /// What a renderer, or a plugin that asks for the sandbox or for
-    /// unconfined, was approved to run as, in the sandbox's words (ADR 38,
-    /// ADR 39). Empty for a plugin that asks for neither, and for a package
-    /// approved before the sandbox, which runs as its manifest and this
-    /// system now allow.
     pub sandbox: String,
-    /// Off by default: a plugin row never scrobbles unless this is on.
     pub scrobble: bool,
-    /// Off by default: rox never asks the plugin for lyrics unless this is on.
-    /// One switch for both of its lyrics roles, its own tracks and the library.
     pub lyrics: bool,
-    /// Off by default: the plugin's tag candidates join a lookup only when this is on.
     pub metadata: bool,
-    /// Off by default: the plugin's artist sheet is asked for only when this is on.
     pub artist: bool,
     pub synced: Vec<SyncedCollection>,
-    /// The plugin's own settings, secrets included, as its config schema
-    /// shapes them.
     pub config: serde_json::Value,
-    /// The user hid the row's note that a plugin approved before plugins
-    /// were sandboxed runs in the sandbox now. It shows again while the
-    /// plugin is stopped, when it may say why.
     pub sandbox_note_hidden: bool,
 }
 
-/// A collection the user switched sync on for.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SyncedCollection {
-    /// The plugin's node id.
     pub id: String,
-    /// Cached so the offline browser can name it.
     pub title: String,
-    /// The node's second line as the plugin last gave it, empty for none.
     pub subtitle: String,
-    /// The node's kind as the wire names it, empty for none.
     pub kind: String,
-    /// The node's key for `source.cover`, empty for none.
     pub art: String,
-    /// The last complete sync's token, empty for none.
     pub token: String,
 }
 
-/// Where a fetched lyrics sheet saves.
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LyricsSave {
     Tag,
     Sidecar,
-    /// [`lyrics_dir`], so fetches never touch the library.
     #[default]
     Store,
 }
 
-/// Hashed-name `.lrc` files. The first save creates it.
 pub fn lyrics_dir() -> PathBuf {
     data_dir().join("lyrics")
 }
 
-/// Fetched bios and images, plus per-track caches under `tracks/` and
-/// `releases/`. The first fetch creates it.
 pub fn artists_dir() -> PathBuf {
     data_dir().join("artists")
 }
 
-/// The online enrichment providers (ADR 14). On by default is fine because
-/// they only fetch on a user action.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Providers {
@@ -2434,10 +2022,8 @@ pub struct Providers {
     pub itunes: bool,
     pub deezer: bool,
     pub lastfm_art: bool,
-    /// Artist bios from Last.fm, with Deezer and theaudiodb images.
     pub artist: bool,
     pub acoustid: bool,
-    /// A user's own AcoustID key. Empty uses the build's key, if it has one.
     pub acoustid_key: String,
 }
 
@@ -2457,36 +2043,27 @@ impl Default for Providers {
     }
 }
 
-/// One text file per saved curve. The first save creates it.
 pub fn eq_presets_dir() -> PathBuf {
     data_dir().join("eq").join("presets")
 }
 
-/// The equalizer's saved curve (ADR 19). The live values are atomics
-/// (`rox_services::player::set_eq_gain`); this seeds them and gets flushed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EqSettings {
     pub enabled: bool,
-    /// A list so a file with a different band count still loads.
     pub gains: Vec<f32>,
-    /// Band centers in Hz. Empty loads the ISO octaves.
     #[serde(default)]
     pub freqs: Vec<f32>,
-    /// Band widths. Empty loads one octave.
     #[serde(default)]
     pub qs: Vec<f32>,
     #[serde(default, deserialize_with = "lenient::or_default")]
     pub analyzer: AnalyzerStyle,
-    /// In samples. Snapped to a power of two on read, so a hand-edited value
-    /// can't panic the window.
+    /// Snapped to a power of two on read, so a hand-edited value can't panic the window.
     pub fft_size: usize,
-    /// Impulse response convolver (HeSuVi / HRIR) and spatial audio settings.
     #[serde(default)]
     pub convolver: ConvolverSettings,
 }
 
-/// How the equalizer draws the music behind its curve.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AnalyzerStyle {
@@ -2496,13 +2073,10 @@ pub enum AnalyzerStyle {
     Off,
 }
 
-/// Settings for the impulse response convolver and spatial audio processor.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ConvolverSettings {
     pub enabled: bool,
-    /// A bundled profile. Picking one clears `ir_path`, and loading a file
-    /// sets this back to `none`.
     pub profile: rox_playback::convolver::BuiltinHesuviProfile,
     pub ir_path: Option<String>,
     pub mode: rox_playback::convolver::ConvolverMode,
@@ -2510,8 +2084,6 @@ pub struct ConvolverSettings {
     pub gain_db: f32,
     pub stereo_width: f32,
     pub crossfeed: f32,
-    /// Per-channel volume adjustments in dB for the 7 surround speaker points:
-    /// [FL, FR, FC, SL, SR, BL, BR]. Default is 0.0 dB for each point.
     pub channel_gains_db: Vec<f32>,
 }
 
@@ -2539,57 +2111,40 @@ impl Default for EqSettings {
             freqs: rox_playback::eq::BAND_HZ.to_vec(),
             qs: vec![rox_playback::eq::Q_DEFAULT; rox_playback::eq::BANDS],
             analyzer: AnalyzerStyle::default(),
-            // Long, or the bottom two octaves fall into a handful of bins.
             fft_size: 8192,
             convolver: ConvolverSettings::default(),
         }
     }
 }
 
-/// How tagged loudness is levelled (ADR 19). Off by default to keep the
-/// bit-perfect claim.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReplayGainSettings {
     #[serde(deserialize_with = "lenient::or_default")]
     pub mode: GainModeSetting,
-    /// Added to every tagged gain, in dB.
     pub preamp_db: f32,
-    /// What an untagged file plays at, in dB.
     pub fallback_db: f32,
-    /// Read by the measurement pass when it starts, never by the engine.
     #[serde(deserialize_with = "lenient::or_default")]
     pub save: ReplayGainSave,
-    /// Whether the measurement pass follows the watcher (ADR 19). Off by
-    /// default, since tags mode rewrites files.
     pub auto: bool,
 }
 
-/// Where a measured ReplayGain is written (ADR 19).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ReplayGainSave {
-    /// Never rewrites a file or bumps an mtime.
     #[default]
     Database,
-    /// Rewrites the audio files so other players read the same numbers.
     Tags,
 }
 
-/// Where an acoustic vector is written. Unlike [`ReplayGainSave`], the
-/// database row is written either way, since similarity queries read the
-/// table; tags mode adds a copy that outlives the database.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AcousticSave {
-    /// Never rewrites a file or bumps an mtime.
     #[default]
     Database,
-    /// Also the file's tags, for MP3 and FLAC only.
     Tags,
 }
 
-/// The persisted spelling of [`rox_playback::gain::GainMode`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum GainModeSetting {
@@ -2614,45 +2169,30 @@ impl ReplayGainSettings {
     }
 }
 
-/// How samples reach the device (ADR 19). A request: what the hardware
-/// accepted lives on the running session.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OutputSettings {
-    /// A failed exclusive claim falls back to shared, never to silence.
     pub exclusive: bool,
-    /// By cpal name. None or an unknown name follows the system default.
     pub device: Option<String>,
-    /// By ALSA name, kept apart because cpal and ALSA names don't cross.
     pub exclusive_device: Option<String>,
-    /// None follows each file's rate (ADR 19). Pinning trades bit-perfect
-    /// for no reopen gap at rate changes.
     #[serde(default)]
     pub rate: Option<u32>,
-    /// `f32`, `s32`, or `s16`. None takes the widest the device offers.
     #[serde(default)]
     pub format: Option<String>,
-    /// In ms. Lower crackles on a loaded machine.
     #[serde(default)]
     pub period_ms: Option<f64>,
 }
 
-/// The icecast broadcast sink (ADR 22). The source password stays in
-/// `settings.json`, since it's shared-secret plumbing rather than an
-/// account credential.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BroadcastSettings {
     pub enabled: bool,
-    /// No scheme; the source protocol runs over a plain socket.
     pub host: String,
     pub port: u16,
-    /// A leading slash is optional.
     pub mount: String,
     pub user: String,
     pub password: String,
     pub name: String,
-    /// In kbps, snapped to the nearest LAME step.
     pub bitrate: u32,
 }
 
@@ -2661,7 +2201,6 @@ impl Default for BroadcastSettings {
         BroadcastSettings {
             enabled: false,
             host: String::new(),
-            // icecast's stock port and source user.
             port: 8000,
             mount: "/rox".into(),
             user: "source".into(),
@@ -2672,20 +2211,12 @@ impl Default for BroadcastSettings {
     }
 }
 
-/// Saving songs off a live stream, cut at the in-band title changes and
-/// written without re-encoding.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CaptureSettings {
     pub enabled: bool,
-    /// Its own folder rather than a library root, since station boundaries
-    /// are approximate.
     pub folder: PathBuf,
-    /// A renamer pattern; "/" makes a subfolder. Read through
-    /// [`CaptureSettings::parsed_pattern`], never straight.
     pub pattern: String,
-    /// The album tag as a pattern. Empty by default, so the station name
-    /// doesn't pollute album views; it always goes in the comment.
     pub album: String,
 }
 
@@ -2703,8 +2234,6 @@ impl Default for CaptureSettings {
 pub const DEFAULT_CAPTURE_PATTERN: &str = "%station%/%artist% - %title%";
 
 impl CaptureSettings {
-    /// Falls back to the default pattern, so a hand-edited or outdated one
-    /// can't stop captures.
     pub fn parsed_pattern<F: PatternField>(&self) -> Pattern<F> {
         if let Ok(pattern) = pattern::parse(&self.pattern) {
             return pattern;
@@ -2725,15 +2254,12 @@ pub fn default_capture_folder() -> PathBuf {
         .unwrap_or_else(|| data_dir().join("captures"))
 }
 
-/// Presence card patterns in the renamer's grammar.
 pub const DEFAULT_PRESENCE_FIRST_LINE: &str = "%artist% - %title%";
 
 pub const DEFAULT_PRESENCE_SECOND_LINE: &str = "%album%";
 
 pub const DEFAULT_PRESENCE_HOVER: &str = "%format%";
 
-/// Which card line Discord repeats in the member list. Discord only picks
-/// from the card's own fields; a client can't override the app name.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DiscordStatusLine {
@@ -2749,7 +2275,6 @@ pub struct DiscordSettings {
     pub enabled: bool,
     pub show_lastfm_button: bool,
     pub show_youtube_button: bool,
-    /// Empty leaves the line off; an unparseable pattern renders the default.
     pub first_line: String,
     pub second_line: String,
     pub hover_line: String,
@@ -2792,7 +2317,6 @@ pub struct PanelPreset {
 }
 
 impl PanelPreset {
-    /// The panel's registry name, without deserializing the dump.
     pub fn panel_name(&self) -> Option<&str> {
         self.panel.get("panel_name")?.as_str()
     }
@@ -2806,16 +2330,13 @@ pub struct LayoutSize {
     pub height: f32,
 }
 
-/// A layout's unsaved working state, kept apart from the saved preset.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct LayoutEdit {
     pub dump: serde_json::Value,
-    /// None falls back to the preset's saved size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<LayoutSize>,
 }
 
-/// Independent of the dock layout version the dumps carry.
 pub const WORKSPACE_VERSION: u32 = 2;
 
 /// A shareable workspace: layouts, palettes, pools, and appearance. Machine
@@ -2918,10 +2439,8 @@ impl Default for WorkspaceBundle {
     }
 }
 
-/// What a panel's `owner` starts with when a plugin's Add Panel entry made it.
 const PLUGIN_OWNER: &str = "plugin:";
 
-/// Every plugin id named by an `owner` anywhere in a dump.
 fn collect_owners(value: &serde_json::Value, out: &mut BTreeSet<String>) {
     match value {
         serde_json::Value::Object(map) => {
@@ -2942,14 +2461,11 @@ fn collect_owners(value: &serde_json::Value, out: &mut BTreeSet<String>) {
     }
 }
 
-/// The JSON Schema for saved workspace files (ADR 22), current write shape
-/// only. A test holds `assets/workspace.schema.json` to this output.
+/// A test holds `assets/workspace.schema.json` to this output.
 pub fn workspace_schema() -> serde_json::Value {
     let mut schema = serde_json::to_value(schemars::schema_for!(WorkspaceBundle))
         .expect("schema serializes: it is built from plain maps");
     if let Some(root) = schema.as_object_mut() {
-        // The derive marks nothing required since every field defaults on
-        // read, but the writer always produces these three.
         root.insert(
             "required".into(),
             serde_json::json!(["version", "name", "appearance"]),
@@ -3004,7 +2520,6 @@ impl WorkspaceMeta {
             && self.previews.is_empty()
     }
 
-    /// `updated` always moves; `created` is written once.
     pub fn stamp(&mut self, today: &str) {
         if self.created.is_empty() {
             self.created = today.to_string();
@@ -3012,9 +2527,6 @@ impl WorkspaceMeta {
         self.updated = today.to_string();
     }
 
-    /// Fill this card's gaps from the one being saved over, so an overwrite
-    /// never wipes a filled-in card. `created` always comes back; `updated`
-    /// is left alone.
     pub fn carry_forward(&mut self, prior: &WorkspaceMeta) {
         for (mine, theirs) in [
             (&mut self.author, &prior.author),
@@ -3033,8 +2545,6 @@ impl WorkspaceMeta {
     }
 }
 
-/// The user's own date, so a card stamped late in the evening doesn't read
-/// as tomorrow.
 pub fn local_today() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
@@ -3154,12 +2664,8 @@ impl Default for MilkdropLook {
     }
 }
 
-/// The render scales a renderer backdrop offers, in percent: a render
-/// target's.
 pub const BACKDROP_RENDERER_SCALES: [u32; 5] = [50, 75, 100, 150, 200];
 
-/// Half the window's pixels, as the Milkdrop backdrop starts: it draws the
-/// whole time it shows, mostly under panels.
 pub const BACKDROP_RENDERER_SCALE: u32 = 50;
 
 /// A renderer drawing the backdrop (ADR 37): one session per window that
@@ -3208,15 +2714,12 @@ impl Default for BackdropRendererConfig {
 }
 
 impl BackdropRendererConfig {
-    /// The renderer `owner` names, if it names one.
     pub fn renderer(&self) -> Option<&str> {
         self.owner
             .strip_prefix(PLUGIN_OWNER)
             .filter(|id| !id.is_empty())
     }
 
-    /// Hand-edited numbers pulled into range: the scale sizes a mapping and
-    /// the strength is an alpha.
     pub fn clamped(mut self) -> BackdropRendererConfig {
         if !BACKDROP_RENDERER_SCALES.contains(&self.scale) {
             self.scale = BACKDROP_RENDERER_SCALE;
@@ -3230,19 +2733,12 @@ impl BackdropRendererConfig {
     }
 }
 
-/// `workspace.json`: the live bundle plus working state that never travels.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LookState {
-    /// Its `name` is the workspace it was applied from, if any.
     pub bundle: WorkspaceBundle,
-    /// Raw dock JSON, so the file stays readable when the layout schema
-    /// moves.
     pub layout: Option<serde_json::Value>,
-    /// The named preset in front of you. None for an unnamed arrangement.
     pub active_layout: Option<String>,
-    /// Unsaved tweaks for the layouts not in front of you, by name. The
-    /// active one lives in `layout`; a save folds its copy in and clears it.
     #[serde(
         skip_serializing_if = "BTreeMap::is_empty",
         deserialize_with = "lenient::map"
@@ -3251,11 +2747,9 @@ pub struct LookState {
 }
 
 impl LookState {
-    /// Rebuild the look from a pre-split `settings.json`. Field names never
-    /// changed, so both halves deserialize straight out of the flat map.
     fn from_legacy(value: &serde_json::Value) -> LookState {
         let mut bundle: WorkspaceBundle = serde_json::from_value(value.clone()).unwrap_or_default();
-        // The appearance knobs were flat siblings, so they take their own pass.
+
         bundle.appearance = serde_json::from_value(value.clone()).unwrap_or_default();
         bundle.name = String::new();
         bundle.version = WORKSPACE_VERSION;
@@ -3275,10 +2769,8 @@ impl LookState {
     }
 }
 
-/// `presets.json`: panel presets that follow the user across workspaces.
-/// Shaders are inlined at save, so nothing in here names a pool: the pool is
-/// per workspace, and a name would resolve to nothing, or to another shader,
-/// after a switch.
+/// Shaders are inlined at save: the pool is per workspace, so a name would resolve elsewhere after
+/// a switch.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PresetsState {
@@ -3289,19 +2781,15 @@ pub struct PresetsState {
     pub panel_presets: Vec<PanelPreset>,
 }
 
-/// The Shader panel's dock name, spelled here because the dump walks work on
-/// raw JSON below the crate that defines it.
 pub(crate) const SHADER_PANEL: &str = "shader";
 
-/// Take the shader file bookmarks out of a dock dump.
 fn scrub_dump_paths(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::Object(map) => {
-            // Any panel's surface shader, flattened onto its config.
             if let Some(serde_json::Value::Object(shader)) = map.get_mut("shader") {
                 shader.remove("path");
             }
-            // The Shader panel, whose config is the shader.
+
             if map.get("panel_name").and_then(|name| name.as_str()) == Some(SHADER_PANEL)
                 && let Some(serde_json::Value::Object(config)) =
                     map.get_mut("info").and_then(|info| info.get_mut("panel"))
@@ -3317,23 +2805,17 @@ fn scrub_dump_paths(value: &mut serde_json::Value) {
     }
 }
 
-/// Every shader source a dock dump holds.
-///
-/// One of four walks over the same two shapes ([`scrub_dump_paths`],
-/// [`dump_wears_shader`], [`strip_dump_shaders`]), split by `&mut`. Whatever
-/// gets added to one belongs in all of them.
+/// One of four walks over the same shapes. Whatever gets added to one belongs in all of them.
 pub fn dump_shader_sources(value: &serde_json::Value) -> Vec<String> {
     let mut out = Vec::new();
     collect_dump_shader_sources(value, &mut out);
     out
 }
 
-/// Whether anything in a dock dump would paint a shader, trusted or not. A
-/// pool name counts the same as inline text.
+/// Trusted or not. A pool name counts the same as inline text.
 pub fn dump_wears_shader(value: &serde_json::Value) -> bool {
     match value {
         serde_json::Value::Object(map) => {
-            // Any panel's surface shader, flattened onto its config.
             if let Some(serde_json::Value::Object(shader)) = map.get("shader") {
                 let on = shader
                     .get("enabled")
@@ -3343,14 +2825,11 @@ pub fn dump_wears_shader(value: &serde_json::Value) -> bool {
                     return true;
                 }
             }
-            // The Shader panel counts unless emptied or switched off. A
-            // config saying nothing runs the shipped example.
+
             if map.get("panel_name").and_then(|name| name.as_str()) == Some(SHADER_PANEL) {
                 let config = map.get("info").and_then(|info| info.get("panel"));
                 let quiet = match config {
                     Some(serde_json::Value::Object(config)) => {
-                        // Blank source is emptied; a missing one runs the
-                        // default.
                         let emptied = !has_text(config, "name")
                             && config.contains_key("source")
                             && !has_text(config, "source");
@@ -3376,9 +2855,7 @@ fn has_text(map: &serde_json::Map<String, serde_json::Value>, key: &str) -> bool
         .is_some_and(|text| !text.trim().is_empty())
 }
 
-/// Switch every shader in a dock dump off, for an apply without shaders.
-/// Never delete them instead: the Shader panel would lose its way back to
-/// the shader the look came with.
+/// Never delete them instead: the Shader panel would lose its way back to the look's shader.
 pub fn strip_dump_shaders(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::Object(map) => {
@@ -3386,8 +2863,6 @@ pub fn strip_dump_shaders(value: &mut serde_json::Value) {
                 shader.insert("enabled".into(), serde_json::Value::Bool(false));
             }
             if map.get("panel_name").and_then(|name| name.as_str()) == Some(SHADER_PANEL) {
-                // With no config it still runs the shipped example, so the
-                // switch is written regardless.
                 let info = map
                     .entry("info")
                     .or_insert_with(|| serde_json::json!({}))
@@ -3414,13 +2889,12 @@ pub fn strip_dump_shaders(value: &mut serde_json::Value) {
 fn collect_dump_shader_sources(value: &serde_json::Value, out: &mut Vec<String>) {
     match value {
         serde_json::Value::Object(map) => {
-            // Any panel's surface shader, flattened onto its config.
             if let Some(serde_json::Value::Object(shader)) = map.get("shader")
                 && let Some(source) = shader.get("source").and_then(|s| s.as_str())
             {
                 out.push(source.to_string());
             }
-            // The Shader panel, whose config is the shader.
+
             if map.get("panel_name").and_then(|name| name.as_str()) == Some(SHADER_PANEL)
                 && let Some(serde_json::Value::Object(config)) =
                     map.get("info").and_then(|info| info.get("panel"))
@@ -3440,9 +2914,6 @@ fn collect_dump_shader_sources(value: &serde_json::Value, out: &mut Vec<String>)
 }
 
 impl WorkspaceBundle {
-    /// Snapshot the shareable state into a named bundle. The live dock folds
-    /// into this bundle's copy of the active layout ("Untitled" if unnamed),
-    /// never into the live look's saved presets.
     pub fn from_settings(name: String, s: &Settings) -> WorkspaceBundle {
         let mut bundle = s.look.bundle.clone();
         bundle.version = WORKSPACE_VERSION;
@@ -3471,8 +2942,7 @@ impl WorkspaceBundle {
                 bundle.primary_layout = Some(active);
             }
         }
-        // The screen shader lives in machine settings, so copy it in before
-        // the passes that make it travel.
+
         if s.post_shader.configured() {
             bundle.post_shader = Some(s.post_shader.clone());
         }
@@ -3483,7 +2953,6 @@ impl WorkspaceBundle {
         bundle
     }
 
-    /// The plugin ids the layouts and panel presets hold panels of.
     pub fn required_plugins(&self) -> Vec<String> {
         let mut ids = BTreeSet::new();
         for layout in &self.layouts {
@@ -3499,8 +2968,6 @@ impl WorkspaceBundle {
         ids.into_iter().collect()
     }
 
-    /// The renderer the backdrop draws with, when it's switched on and
-    /// names one.
     pub fn backdrop_renderer_id(&self) -> Option<&str> {
         self.backdrop_renderer
             .as_ref()
@@ -3508,8 +2975,6 @@ impl WorkspaceBundle {
             .and_then(BackdropRendererConfig::renderer)
     }
 
-    /// Pull path-only shaders' files inline so they travel. Best effort: an
-    /// unreadable file leaves the source empty.
     pub fn inline_post_shader(&mut self) {
         for shader in [self.post_shader.as_mut(), self.backdrop_shader.as_mut()]
             .into_iter()
@@ -3526,10 +2991,8 @@ impl WorkspaceBundle {
         }
     }
 
-    /// Drop every shader file bookmark on the way out, so an import never
-    /// aims a hot reload at someone else's file. Targets the two shader
-    /// shapes by name: stripping every `path` key would take a folder
-    /// panel's root with it.
+    /// So an import never aims a hot reload at someone else's file. Every `path` would take a
+    /// folder root too.
     pub fn scrub_paths(&mut self) {
         for shader in &mut self.shaders {
             shader.path = None;
@@ -3545,61 +3008,40 @@ impl WorkspaceBundle {
         }
     }
 
-    /// The apply's persistence half. The layout swap and the live statics
-    /// are the caller's, since they need the workspace and an `App`.
     pub fn apply_to(mut self, s: &mut Settings) {
-        // Old working copies would shadow the incoming layouts.
         s.look.layout_edits.clear();
-        // The pictures stay in the file they came in. The live look has no
-        // folder for them, and the first edit would make them untrue.
+
         self.meta.previews.clear();
         s.look.bundle = self;
     }
 }
 
-/// The single-track fallback for files that predate [`QueueState`].
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LastTrack {
     pub id: i64,
-    /// The cue track number, 0 for a plain file.
     pub sub: u16,
     pub position_secs: f64,
 }
 
-/// The play queue at close. An entry whose file has left the library drops
-/// out on restore, and the cursor shifts to stay on the playing track.
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct QueueState {
-    /// History and upcoming both, in engine order.
     pub entries: Vec<QueuedTrack>,
     pub cursor: usize,
     pub position_secs: f64,
-    /// The context's own continuation provider, like a source's radio, as it
-    /// saved itself. Empty for none.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub station: String,
 }
 
-/// `explicit` marks a hand-queued entry, the only kind the queue panel lists.
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct QueuedTrack {
     pub id: i64,
-    /// The cue track number, stored because the restore can run before the
-    /// projection is up. Defaulted per field, since the struct isn't.
     #[serde(default)]
     pub sub: u16,
     pub explicit: bool,
 }
 
-/// The tag editor's remembered shape; the last window to close wins.
-///
-/// A field column shows unless it's in `hidden`, so new fields appear on
-/// their own. An opt-in column (extra tags, sort names) shows only when it's
-/// in `shown`. `tag_columns` is keyed rather than positional because a tag's
-/// place changes with the selection. `replace_ignore_case` is stored
-/// inverted so older files read as exact match.
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct TagEditorState {
@@ -3615,7 +3057,6 @@ pub struct TagEditorState {
     pub replace_ignore_case: bool,
 }
 
-/// `patterns` holds the last applied patterns, newest first.
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct RenameDialogState {
@@ -3624,24 +3065,18 @@ pub struct RenameDialogState {
     pub patterns: Vec<String>,
 }
 
-/// What the convert dialog opens on. `preset` is a `convert::Preset` key or
-/// "custom"; an unknown key falls back to the default. Empty `ffmpeg` means
-/// the one on PATH.
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct ConvertSettings {
     pub preset: String,
     pub destination: Option<PathBuf>,
     pub pattern: String,
-    /// A bare extension ("ogg"), read only for the custom preset.
     pub custom_ext: String,
-    /// Split on whitespace, so there's no quoting.
     pub custom_args: String,
     pub mirror: bool,
     pub ffmpeg: String,
 }
 
-/// `range` is "all", "year", or "month"; an unknown key reads as all time.
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct StatsWindowState {
@@ -3664,7 +3099,6 @@ pub struct SearchWindowState {
     pub height: f32,
 }
 
-/// `about` is whether the explainer is unfolded.
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SignalsWindowState {
@@ -3703,7 +3137,6 @@ impl Default for MilkdropPickerWindowState {
     }
 }
 
-/// When maximized, the frame is the restore size.
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WindowState {
@@ -3712,11 +3145,9 @@ pub struct WindowState {
     pub width: f32,
     pub height: f32,
     pub maximized: bool,
-    /// Kept above other windows.
     pub pinned: bool,
 }
 
-/// A window position in the platform's own screen coordinates.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WindowOrigin {
@@ -3724,8 +3155,6 @@ pub struct WindowOrigin {
     pub y: f32,
 }
 
-/// Where a layout's window sat and whether it was pinned. The origin is
-/// None where the platform can't say where a window is.
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LayoutPlacement {
@@ -3733,9 +3162,6 @@ pub struct LayoutPlacement {
     pub pinned: bool,
 }
 
-/// Each layout's remembered pin, cached because the settings window reads
-/// the mini's per render. Every placement write goes through the two
-/// setters below, which keep it and the file in step.
 static LAYOUT_PINS: LazyLock<RwLock<BTreeMap<String, bool>>> = LazyLock::new(|| {
     let pins = Settings::load()
         .windows
@@ -3765,8 +3191,6 @@ pub fn save_layout_placement(name: String, placement: LayoutPlacement) {
     });
 }
 
-/// Keeps the layout's origin, so a pin set from settings doesn't forget
-/// where the window sat.
 pub fn set_layout_pinned(name: String, pinned: bool) {
     LAYOUT_PINS.write().unwrap().insert(name.clone(), pinned);
     Settings::update(move |s| {
@@ -3774,9 +3198,6 @@ pub fn set_layout_pinned(name: String, pinned: bool) {
     });
 }
 
-/// Seed the shared threshold from the Last.fm account's legacy copy, only
-/// while the settings file has never written it. `core` is the parsed file,
-/// the only place that says whether the knob was written or defaulted.
 fn seed_threshold(settings: &mut Settings, core: &serde_json::Value) {
     let legacy = settings.accounts.lastfm.threshold.take();
     if core.get("scrobble_threshold").is_some() {
@@ -3787,7 +3208,6 @@ fn seed_threshold(settings: &mut Settings, core: &serde_json::Value) {
     }
 }
 
-/// The scrobbling switch, seeded the same way.
 fn seed_scrobbling(settings: &mut Settings, core: &serde_json::Value) {
     let legacy = settings.accounts.lastfm.scrobbling.take();
     if core.get("scrobbling").is_some() {
@@ -3798,10 +3218,8 @@ fn seed_scrobbling(settings: &mut Settings, core: &serde_json::Value) {
     }
 }
 
-/// Whether a migration backup still has to be written. The first one is the
-/// user's original, so a real entry there is never overwritten. A symlink,
-/// dangling or not, is no backup of ours: `fresh` replaces it rather than
-/// writing through it.
+/// A symlink, dangling or not, is no backup of ours: `fresh` replaces it rather than writing
+/// through it.
 fn backup_wanted(backup: &Path) -> bool {
     match std::fs::symlink_metadata(backup) {
         Ok(meta) => meta.file_type().is_symlink(),
@@ -3817,9 +3235,6 @@ fn back_up_presplit(backup: &Path, raw: &str) {
     }
 }
 
-/// [`Settings::drain_v1_look`] against a given asset folder and shard. The
-/// shard is backed up before anything changes, and a failed write leaves the
-/// look as it was read.
 fn drain_v1_look_in(look: &mut LookState, assets_dir: &Path, shard: &Path, announce: bool) -> bool {
     let inline = look
         .bundle
@@ -3846,8 +3261,6 @@ fn drain_v1_look_in(look: &mut LookState, assets_dir: &Path, shard: &Path, annou
         log::info!("settings: moving {} shader images to files", drained.len());
     }
 
-    // The folder belongs to the table, so a file there under a drained name
-    // that the table never held is overwritten.
     for (asset, bytes) in &drained {
         let path = assets_dir.join(&asset.file);
         let current = assets::sha256_file(&path).ok();
@@ -3936,11 +3349,9 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// A missing or corrupt file resets to defaults rather than blocking start.
     pub fn load() -> Settings {
         let path = settings_path();
-        // Parsed to a Value first, since the pre-split migration reads the
-        // shards back out of this same map.
+
         let raw = std::fs::read_to_string(&path).ok();
         let value: serde_json::Value = match raw.as_deref() {
             Some(text) => serde_json::from_str(text).unwrap_or_else(|e| {
@@ -3957,8 +3368,7 @@ impl Settings {
                 Settings::default()
             })
         };
-        // Back up a pre-split file and drain its workspaces before the shards
-        // read out of it.
+
         settings.migrated = raw.is_some() && Self::shard_missing();
         if let Some(text) = raw.as_deref()
             && settings.migrated
@@ -3966,19 +3376,17 @@ impl Settings {
             Self::migrate_split(&value, text);
         }
         settings.look = live_look::load(&look_path(), &value);
-        // An edit's before and after prints both come from the drained look,
-        // so without the force a no-op edit leaves the inline images on disk.
+
         settings.migrated |= Self::drain_v1_look(&mut settings.look);
         settings.windows = load_shard(&windows_path(), "windows", &value, from_legacy);
         settings.session = load_shard(&session_path(), "session", &value, from_legacy);
         settings.accounts = load_shard(&accounts_path(), "accounts", &value, from_legacy);
-        // Never from the legacy map: its `panel_presets` are the workspace's,
-        // and reading them here would copy them into the global tier.
+        // Never from the legacy map: its `panel_presets` are the workspace's, not the global
+        // tier's.
         settings.presets = load_shard(&presets_path(), "presets", &value, |_| {
             PresetsState::default()
         });
-        // Hand-edited values feed the engine, render math, and window bounds
-        // directly, so everything below gets clamped.
+
         settings.session.volume = if settings.session.volume.is_finite() {
             settings.session.volume.clamp(0.0, 2.0)
         } else {
@@ -3996,7 +3404,7 @@ impl Settings {
             };
         }
         appearance.frame = appearance.frame.clamped();
-        // `with_look` clamps too.
+
         settings.backdrop_visual = settings
             .backdrop_visual
             .clone()
@@ -4006,8 +3414,7 @@ impl Settings {
         settings.scrobble_threshold = clamp_threshold(settings.scrobble_threshold);
         settings.accounts.lastfm.fold_legacy_session();
         settings.accounts.fold_legacy_subsonic();
-        // Negative origins are real on multi-monitor setups, so only the
-        // size gets floored.
+        // Negative origins are real on multi-monitor setups, so only the size gets floored.
         let bad_frame = settings
             .windows
             .main
@@ -4027,15 +3434,12 @@ impl Settings {
         settings
     }
 
-    /// A missing shard means the settings file still holds the pre-split
-    /// shape.
     fn shard_missing() -> bool {
         Self::shard_missing_in(&data_dir())
     }
 
-    /// The split's own four files, named as their `*_path` functions name
-    /// them. `presets.json` stays off the list, or an install split before
-    /// it existed would migrate all over again.
+    /// `presets.json` stays off the list, or an install split before it existed would migrate
+    /// again.
     fn shard_missing_in(dir: &Path) -> bool {
         [
             "workspace.json",
@@ -4047,12 +3451,7 @@ impl Settings {
         .any(|file| !dir.join(file).exists())
     }
 
-    /// Back up the single-file format and write out its workspaces. Once per
-    /// process, and the drain skips workspaces already on disk, so a crash
-    /// before the first save can't duplicate one.
     fn migrate_split(value: &serde_json::Value, raw: &str) {
-        // Checked before the one-shot guard, so a load that beats the sink
-        // into place doesn't burn the move.
         let Some(migrate) = WORKSPACE_MIGRATOR.get() else {
             return;
         };
@@ -4075,11 +3474,8 @@ impl Settings {
         }
     }
 
-    /// Move a version 1 look's inline shader images into the asset folder.
-    /// Runs on every load that still finds them, not once per process: a
-    /// later load in the same run would otherwise hold `data`, and its save
-    /// would drop the images, since `data` is never written. The drain is
-    /// idempotent, so only the log line is once.
+    /// Every load, not once: a later load's save would drop the images, since `data` is never
+    /// written.
     fn drain_v1_look(look: &mut LookState) -> bool {
         static LOGGED: AtomicBool = AtomicBool::new(false);
         let logged = LOGGED.load(Ordering::Relaxed);
@@ -4092,15 +3488,13 @@ impl Settings {
         drained
     }
 
-    /// Reload, apply, and write back, so one writer's save never reverts
-    /// another's fields.
     pub fn update(f: impl FnOnce(&mut Settings)) {
-        // Serialize the read-modify-write, or a background writer and the
-        // UI thread could each drop the other's change.
+        // Serialize the read-modify-write, or a background writer and the UI thread could drop each
+        // other's change.
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut settings = Settings::load();
-        // Write only the files the edit moved.
+
         let before = settings.prints();
         f(&mut settings);
         settings.save_changed(&before);
@@ -4117,8 +3511,6 @@ impl Settings {
         }
     }
 
-    /// Not atomic across files: a crash partway leaves one an edit behind,
-    /// never corrupt.
     fn save_changed(&self, before: &Shards) {
         let after = self.prints();
         let forced = self.migrated;
@@ -4130,7 +3522,7 @@ impl Settings {
             forced,
             self,
         );
-        // Noted, so the live look watch knows its own save from a hand edit.
+
         write_shard_noted(
             look_path(),
             "look",
@@ -4316,7 +3708,6 @@ mod tests {
         perms.set_readonly(true);
         std::fs::set_permissions(&dir, perms).unwrap();
 
-        // Root writes anywhere, so there's nothing to check under it.
         if dir_writable(&dir) {
             let _ = std::fs::set_permissions(&dir, original);
             let _ = std::fs::remove_dir_all(&dir);
@@ -4421,7 +3812,6 @@ mod tests {
         let back: AppearanceBundle = serde_json::from_value(json).unwrap();
         assert_eq!(back.theme_ease, Some(600));
 
-        // A look saved without it writes nothing new.
         appearance.theme_ease = None;
         let bare = serde_json::to_value(&appearance).unwrap();
         assert!(bare.get("theme_ease").is_none());
@@ -4440,8 +3830,6 @@ mod tests {
         assert!(!json.contains("last_track"));
     }
 
-    /// Last.fm binds a session to the key that minted it, so each install
-    /// has to find its own.
     #[test]
     fn a_session_belongs_to_the_key_that_minted_it() {
         let mut lastfm = Lastfm::default();
@@ -4464,8 +3852,6 @@ mod tests {
         );
     }
 
-    /// One global bound would make a second account's import fetch nothing
-    /// and file its history as dateless estimates.
     #[test]
     fn each_account_carries_its_own_import_bound() {
         let mut lastfm = Lastfm::default();
@@ -4484,7 +3870,6 @@ mod tests {
             "and Last.fm's own casing of a name is the same account"
         );
 
-        // A stopped run can't pull the bound back down.
         lastfm.note_import("zealsprince", 1_600_000_000);
         assert_eq!(lastfm.imported_through("zealsprince"), Some(1_700_000_000));
 
@@ -4521,8 +3906,6 @@ mod tests {
         );
     }
 
-    /// Without the empty entry, every launch retries a session that isn't
-    /// this build's.
     #[test]
     fn a_refused_key_stops_reaching_for_a_session_that_isnt_its_own() {
         let mut lastfm: Lastfm = serde_json::from_value(serde_json::json!({
@@ -4685,7 +4068,6 @@ mod tests {
         assert!(lastfm.session("").is_none());
         assert_eq!(lastfm.username(""), "");
 
-        // A refusal here would clobber the unattributed slot.
         let mut carried: Lastfm = serde_json::from_value(serde_json::json!({
             "session_key": "sk-old",
         }))
@@ -4818,7 +4200,6 @@ mod tests {
         let back: WorkspaceBundle = serde_json::from_value(json).unwrap();
         assert_eq!(back.assets, [asset]);
 
-        // A broken entry costs only itself.
         let json = serde_json::json!({
             "assets": [
                 { "id": "a", "file": "a.png", "kind": "image", "sha256": "", "bytes": 1 },
@@ -4948,8 +4329,6 @@ mod tests {
         assert!(!described.is_empty());
     }
 
-    /// A live look with its own card wins field by field, so a fork isn't
-    /// signed by the person you forked from.
     #[test]
     fn carry_forward_keeps_a_card_through_an_overwrite() {
         let prior = WorkspaceMeta {
@@ -5038,7 +4417,7 @@ mod tests {
         let today = local_today();
         assert_eq!(bundle.meta.created, today);
         assert_eq!(bundle.meta.updated, today);
-        // A reader elsewhere parses this as a date.
+
         assert_eq!(today.len(), 10);
         assert!(today.chars().all(|c| c.is_ascii_digit() || c == '-'));
     }
@@ -5088,8 +4467,6 @@ mod tests {
         std::fs::remove_file(&file).ok();
     }
 
-    /// Both names go through the filename sanitizer, so an entry called
-    /// "Grain / Fine" can't write into a folder nobody asked for.
     #[test]
     fn shader_ejects_under_its_workspace() {
         let root = Path::new("/tmp/rox-shaders");
@@ -5113,8 +4490,6 @@ mod tests {
         assert_eq!(safe_file_stem(".hidden", "fallback"), "hidden");
     }
 
-    /// The trust pass must find sources where the scrub finds bookmarks, or a
-    /// shipped look's panels wait on an approval nobody can give.
     #[test]
     fn dump_shader_sources_finds_both_shapes() {
         let dump = serde_json::json!({
@@ -5141,8 +4516,6 @@ mod tests {
         assert_eq!(found, ["// the shader panel", "// the surface one"]);
     }
 
-    /// A dock dump holding one canvas panel, whose one grid holds `panels`.
-    /// The grid's dump sits in the canvas's config, never in `children`.
     fn in_a_canvas(panels: serde_json::Value, more_items: serde_json::Value) -> serde_json::Value {
         let tabs = |children| {
             serde_json::json!({
@@ -5320,7 +4693,6 @@ mod tests {
         assert_eq!(bundle.required_plugins(), ["ember"]);
         assert_eq!(bundle.backdrop_renderer_id(), Some("ember"));
 
-        // Switched off, or naming nothing, it runs nothing anywhere.
         if let Some(config) = bundle.backdrop_renderer.as_mut() {
             config.enabled = false;
         }
@@ -5370,16 +4742,12 @@ mod tests {
         assert!(!config.rests && !config.all_windows);
         assert_eq!(config.settings, serde_json::json!({ "look": "coals" }));
 
-        // What it doesn't hold isn't written, so the block stays the one
-        // its author wrote, defaults aside.
         let saved = serde_json::to_value(&bundle).unwrap();
         let block = saved["backdrop_renderer"].as_object().unwrap();
         assert!(!block.contains_key("aside"));
         let back: WorkspaceBundle = serde_json::from_value(saved.clone()).unwrap();
         assert_eq!(back.backdrop_renderer, bundle.backdrop_renderer);
 
-        // A scale a hand edit got wrong, and a strength past the range, read
-        // as what a session can be made with.
         let odd = BackdropRendererConfig {
             scale: 33,
             strength: f32::NAN,
@@ -5527,7 +4895,7 @@ mod tests {
         });
         strip_dump_shaders(&mut dump);
         assert!(!dump_wears_shader(&dump));
-        // Sources stay, so the trust walk still sees them.
+
         assert_eq!(dump_shader_sources(&dump), vec!["// the shader panel"]);
         let panels = &dump["children"];
         assert_eq!(panels[0]["info"]["panel"]["enabled"], false);
@@ -5590,7 +4958,6 @@ mod tests {
         assert!(missing.post_shader.unwrap().source.is_empty());
     }
 
-    /// A folder panel's root is a `path` too, and must survive the scrub.
     #[test]
     fn scrub_paths_takes_only_the_shader_bookmarks() {
         let mut bundle = WorkspaceBundle {
@@ -5791,8 +5158,6 @@ mod tests {
         assert_eq!(older.save, ReplayGainSave::Database);
     }
 
-    /// A missing or unknown value falls back to the database. Neither may
-    /// read as permission to rewrite everyone's tags.
     #[test]
     fn acoustic_save_round_trips_and_defaults_to_the_database() {
         let mut src = Settings::default();
@@ -5929,8 +5294,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The settings file is the one people are pointed at, so it must carry no
-    /// shard, above all no credentials.
     #[test]
     fn settings_file_carries_only_preferences() {
         let mut src = dressed();
@@ -5948,26 +5311,22 @@ mod tests {
         });
         let json = serde_json::to_string(&src).unwrap();
         for key in [
-            // the look
             "look",
             "layouts",
             "palette_dark",
             "surface_opacity",
             "rating_style",
             "workspaces",
-            // Quote-anchored: `all_windows` legitimately contains the substring.
             "\"windows\"",
             "main",
             "tag_editor",
             "queue_view",
-            // the session
             "session",
             "volume",
             "muted",
             "shuffle",
             "last_queue",
             "last_scan",
-            // the accounts
             "accounts",
             "lastfm",
             "providers",
@@ -6128,8 +5487,7 @@ mod tests {
         assert!(s.quit_to_tray);
         assert!(s.watch_library);
         assert!(s.theme == Theme::default());
-        // Design mode defaults on: older files lack the key, and those
-        // installs keep the editing controls they had.
+
         assert!(s.design_mode);
 
         let session: SessionState = serde_json::from_str(r#"{ "muted": true }"#).unwrap();
@@ -6196,7 +5554,6 @@ mod tests {
         assert!(windows.queue_view.is_some());
     }
 
-    /// A missing nested field must not cost the whole shard.
     #[test]
     fn a_short_sub_object_costs_only_itself() {
         let json = serde_json::json!({
@@ -6221,7 +5578,6 @@ mod tests {
         assert_eq!(windows.main.map(|w| w.height), Some(600.0));
     }
 
-    /// Without the lenient list one bad preset resets all of `workspace.json`.
     #[test]
     fn a_broken_preset_costs_only_that_preset() {
         let json = serde_json::json!({
@@ -6266,8 +5622,6 @@ mod tests {
         assert_eq!(look.active_layout.as_deref(), Some("good"));
     }
 
-    /// A rox that doesn't know a signal kind drops that signal alone: the
-    /// workspace loads, and so does every signal it does know.
     #[test]
     fn a_signal_of_an_unknown_kind_costs_only_that_signal() {
         let json = serde_json::json!({
@@ -6308,7 +5662,7 @@ mod tests {
         assert!(read.approved_shaders.contains("beef"));
         assert!(read.approved_shaders.contains("cafe"));
         assert_eq!(read.approved_shaders.len(), 2);
-        // Sorted, so approval order doesn't rewrite the file.
+
         assert_eq!(
             written["approved_shaders"],
             serde_json::json!(["beef", "cafe"])
@@ -6318,7 +5672,6 @@ mod tests {
             serde_json::from_value(serde_json::json!({ "volume": 0.4 })).expect("read");
         assert!(older.approved_shaders.is_empty());
 
-        // The trust list must never travel in a shared bundle.
         let bundle = serde_json::to_value(WorkspaceBundle::default()).expect("dump");
         assert!(bundle.get("approved_shaders").is_none());
     }
@@ -6350,7 +5703,6 @@ mod tests {
             serde_json::from_value(serde_json::json!({ "volume": 0.4 })).expect("read");
         assert!(older.approved_plugins.is_empty());
 
-        // Nor in the settings people share, nor a bundle.
         let settings = serde_json::to_value(Settings::default()).expect("dump");
         assert!(settings.get("approved_plugins").is_none());
         let bundle = serde_json::to_value(WorkspaceBundle::default()).expect("dump");
@@ -6386,8 +5738,6 @@ mod tests {
         assert!(!shader_approved(print));
     }
 
-    /// The cursor indexes the entries, so a bad entry fails the whole queue
-    /// rather than resume the wrong track.
     #[test]
     fn a_broken_queue_costs_only_the_queue() {
         let json = serde_json::json!({
@@ -6466,8 +5816,6 @@ mod tests {
         assert_eq!(old.last_track.map(|t| t.sub), Some(0));
     }
 
-    /// Failing instead would cost the whole session shard, `last_scan` and
-    /// so a full rescan included, over one word a newer build wrote.
     #[test]
     fn an_unknown_shuffle_mode_costs_only_the_mode() {
         let json = serde_json::json!({
@@ -6620,7 +5968,6 @@ mod tests {
         assert_eq!(windows.console.map(|s| s.width), Some(700.0));
     }
 
-    /// Without this, a retrained checkpoint's vectors land under the old id.
     #[test]
     fn a_rewritten_weights_file_stamps_differently() {
         let dir = std::env::temp_dir().join(format!("rox-stamp-{}", std::process::id()));
@@ -6636,9 +5983,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Right once: a pre-split file serializes to the same bytes after a
-    /// no-op edit, and without the force its flat keys, credentials among
-    /// them, would never be stripped.
     #[test]
     fn a_migrated_load_rewrites_an_unmoved_file() {
         let dir = std::env::temp_dir().join(format!("rox-shard-{}", std::process::id()));
@@ -6706,7 +6050,6 @@ mod tests {
             b"plate"
         );
 
-        // What the forced rewrite puts down.
         assert!(write_json(&shard, &look, "look"));
         let written = std::fs::read_to_string(&shard).unwrap();
         assert!(!written.contains("\"data\""), "{written}");
@@ -6792,7 +6135,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A second copy in the machine file would shadow what an apply brings.
     #[test]
     fn the_backdrop_visual_look_lives_in_the_bundle_not_the_machine_file() {
         let config = BackdropVisualConfig {

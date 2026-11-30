@@ -1,8 +1,4 @@
-//! The icon picker for a custom button's editor: the icon catalog as rows of
-//! a [`search_picker`](crate::search_picker), each carrying its glyph.
-//!
-//! The built-in catalog is the whole offerable set. Never render user-supplied
-//! bytes as a glyph from here.
+//! The built-in catalog is the whole offerable set. Never render user-supplied bytes as a glyph.
 
 use std::sync::{Arc, OnceLock};
 
@@ -12,10 +8,6 @@ use rox_design::assets::icons;
 
 use crate::search_picker::{PickRow, search_picker};
 
-/// `current` is a catalog path, empty for unset; a path the catalog no longer
-/// has reads as unset.
-// `use<..>` and the named `A` for the same reason as the crate root's
-// `picker`.
 pub fn icon_picker<P, A>(
     id: &'static str,
     current: &str,
@@ -62,13 +54,10 @@ fn rows() -> Arc<Vec<PickRow>> {
         .clone()
 }
 
-/// Nothing holds display names for the catalog, so the label is the file stem
-/// with its hyphens opened out: `icons/skip-back.svg` reads "skip back".
 fn row(path: &'static str) -> PickRow {
     let file = path.rsplit('/').next().unwrap_or(path);
     let stem = file.strip_suffix(".svg").unwrap_or(file);
 
-    // The stem plus each word, folded, since the filter matches terms raw.
     let mut terms: Vec<SharedString> = vec![stem.to_lowercase().into()];
     terms.extend(
         stem.split('-')
@@ -124,9 +113,6 @@ mod tests {
 
     #[test]
     fn values_round_trip_to_catalog_paths() {
-        // The one the button editor rides on: a stored value that isn't a
-        // catalog path draws as the unconfigured placeholder, and the user
-        // gets a button that quietly lost its icon.
         for row in rows().iter() {
             let value: &str = row
                 .value

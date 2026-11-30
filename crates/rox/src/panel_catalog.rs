@@ -1,7 +1,3 @@
-//! The panel catalog: every openable panel's label, icon, placement, and
-//! constructor, for every panel picker. Adding a panel type is one entry
-//! here plus its restore builder in `workspace::register_panels`.
-
 use std::sync::Arc;
 
 use gpui::{App, AppContext as _, SharedString, WeakEntity, Window};
@@ -67,12 +63,8 @@ pub(crate) enum PanelPlacement {
     Top,
 }
 
-/// The workspace handle is only for panels that drive it back (menu, window controls).
 pub(crate) struct PanelDef {
-    /// An i18n key, not display text: resolve it where it renders.
     pub label: &'static str,
-    /// The registry name `panel_name` returns. The label doesn't derive from it,
-    /// so a preset finds its entry through this.
     pub name: &'static str,
     pub icon: &'static str,
     pub placement: PanelPlacement,
@@ -84,7 +76,6 @@ pub(crate) struct PanelSection {
     pub panels: &'static [PanelDef],
 }
 
-/// External Sources stays last: [`CATALOGUE_BARE`] is this minus it.
 pub(crate) static CATALOGUE: PanelSection =
     PanelSection {
         group: Some(("panel-catalog-group-catalogue", icons::DISC)),
@@ -469,8 +460,6 @@ pub(crate) static CONTROLS: PanelSection = PanelSection {
                 Arc::new(cx.new(|cx| VolumePanel::new(state.clone(), VolumeConfig::default(), cx)))
             },
         },
-        // Rating, favourite, and theme toggle are retired from the catalog but still
-        // restore from old layouts (see `workspace::register_panels`).
         PanelDef {
             label: "panel-catalog-custom-controls",
             name: "custom controls",
@@ -611,8 +600,6 @@ pub(crate) static VISUALIZERS: PanelSection = PanelSection {
                 )
             },
         },
-        // A picture another program draws (ADR 37), listed whether or not a
-        // renderer is installed: its empty state says how to get one.
         PanelDef {
             label: "panel-catalog-renderer",
             name: "renderer",
@@ -627,7 +614,6 @@ pub(crate) static VISUALIZERS: PanelSection = PanelSection {
     ],
 };
 
-/// Hidden unless the Development page turns experimental features on.
 pub(crate) static EXPERIMENTAL: PanelSection = PanelSection {
     group: Some(("panel-catalog-group-experimental", icons::FLASK)),
     panels: &[PanelDef {
@@ -643,9 +629,6 @@ pub(crate) static EXPERIMENTAL: PanelSection = PanelSection {
     }],
 };
 
-/// Catalogue while plugins can't run, when External Sources would have
-/// nothing to browse. Only discovery drops it, through [`live`]: the
-/// restore builder and [`def_for`] still see it, so a saved one comes back.
 static CATALOGUE_BARE: PanelSection = PanelSection {
     group: CATALOGUE.group,
     panels: match CATALOGUE.panels.split_last() {
@@ -654,7 +637,6 @@ static CATALOGUE_BARE: PanelSection = PanelSection {
     },
 };
 
-/// The section as the pickers show it right now.
 pub(crate) fn live(section: &'static PanelSection) -> &'static PanelSection {
     if std::ptr::eq(section, &CATALOGUE) && !rox_services::plugins::allowed() {
         &CATALOGUE_BARE
@@ -663,7 +645,6 @@ pub(crate) fn live(section: &'static PanelSection) -> &'static PanelSection {
     }
 }
 
-/// A composite can't go inside another composite's slot.
 pub(crate) fn is_arrangement(section: &PanelSection) -> bool {
     std::ptr::eq(section, &ARRANGEMENT)
 }
@@ -672,9 +653,6 @@ pub(crate) fn is_experimental(section: &PanelSection) -> bool {
     std::ptr::eq(section, &EXPERIMENTAL)
 }
 
-/// Panels whose knobs the signal pool can drive, marked with the signal glyph
-/// in every menu. Joining takes [`rox_panel_api::signal_ui::RouteHost`] and
-/// [`rox_panel_api::signal_ui::bindable_row`].
 const SIGNAL_PANELS: &[&str] = &["particles", "canvas", "shader"];
 
 pub(crate) fn supports_signals(def: &PanelDef) -> bool {
@@ -682,7 +660,6 @@ pub(crate) fn supports_signals(def: &PanelDef) -> bool {
     SIGNAL_PANELS.contains(&def.name)
 }
 
-/// Alphabetical, experimental last. Read through [`sections`] so gating applies.
 static CATALOG: &[&PanelSection] = &[
     &APPLICATION,
     &ARRANGEMENT,
@@ -694,8 +671,6 @@ static CATALOG: &[&PanelSection] = &[
     &EXPERIMENTAL,
 ];
 
-/// Only discovery is gated: the restore builders stay registered, so a layout
-/// holding an experimental panel keeps it.
 pub(crate) fn sections() -> impl Iterator<Item = &'static PanelSection> {
     let experimental = rox_core::settings::experimental();
     CATALOG
@@ -705,7 +680,6 @@ pub(crate) fn sections() -> impl Iterator<Item = &'static PanelSection> {
         .map(live)
 }
 
-/// Ungated: the experimental flag doesn't unmake a preset already saved.
 pub(crate) fn def_for(name: &str) -> Option<&'static PanelDef> {
     CATALOG
         .iter()
@@ -720,34 +694,23 @@ pub(crate) fn section_for(name: &str) -> Option<&'static PanelSection> {
         .find(|section| section.panels.iter().any(|def| def.name == name))
 }
 
-/// The Plugins group every picker leads its plugins with.
 pub(crate) const PLUGINS_LABEL: &str = "panel-catalog-group-plugins";
 pub(crate) const PLUGINS_ICON: &str = icons::PLUG;
 
-/// One running plugin in the Plugins group: its External Sources panel, then
-/// any panels it declares. Built at open time and kept out of [`CATALOG`]:
-/// the labels are the plugin's own text, not message keys, and the presets
-/// aren't `'static`.
 pub(crate) struct PluginSection {
     pub plugin: String,
     pub label: SharedString,
-    /// The External Sources entry first, always there.
     pub presets: Vec<PanelPreset>,
 }
 
 impl PluginSection {
-    /// A plugin with nothing declared is one entry that opens its External
-    /// Sources panel. Anything more and it branches.
     pub(crate) fn single(&self) -> bool {
         self.presets.len() == 1
     }
 }
 
-/// The key of the External Sources entry every plugin gets. No declared
-/// panel can take it, since the manifest refuses a blank name.
 pub(crate) const BROWSER_ENTRY: &str = "";
 
-/// What an entry shows in a plugin's branch.
 pub(crate) fn entry_label(preset: &PanelPreset) -> SharedString {
     if preset.name == BROWSER_ENTRY {
         rox_i18n::t!("panel-catalog-source-browser")
@@ -756,7 +719,6 @@ pub(crate) fn entry_label(preset: &PanelPreset) -> SharedString {
     }
 }
 
-/// Empty unless plugins run, so every picker's Plugins group hides with them.
 pub(crate) fn plugin_sections() -> Vec<PluginSection> {
     rox_services::plugins::running_plugins()
         .into_iter()
@@ -768,9 +730,6 @@ pub(crate) fn plugin_sections() -> Vec<PluginSection> {
         .collect()
 }
 
-/// External Sources first, then the declared panels. A declared External
-/// Sources takes the first slot instead of listing twice, since the
-/// manifest check already holds it to the plugin's own source.
 fn plugin_entries(plugin: &str, panels: &[DeclaredPanel]) -> Vec<PanelPreset> {
     let mut browser = browser_preset(plugin);
     let mut rest = Vec::new();
@@ -785,7 +744,6 @@ fn plugin_entries(plugin: &str, panels: &[DeclaredPanel]) -> Vec<PanelPreset> {
             continue;
         }
 
-        // Only the first; any more would open the same panel again.
         if !declared_browser {
             declared_browser = true;
             browser = PanelPreset {
@@ -800,8 +758,6 @@ fn plugin_entries(plugin: &str, panels: &[DeclaredPanel]) -> Vec<PanelPreset> {
     entries
 }
 
-/// A plugin panel by its plugin and entry key, read again at pick time so
-/// a plugin stopped since the menu opened picks as a no-op.
 pub(crate) fn plugin_preset(plugin: &str, name: &str) -> Option<PanelPreset> {
     plugin_sections()
         .into_iter()
@@ -811,7 +767,6 @@ pub(crate) fn plugin_preset(plugin: &str, name: &str) -> Option<PanelPreset> {
         .find(|preset| preset.name == name)
 }
 
-/// The External Sources panel held to the plugin's own source.
 fn browser_preset(plugin: &str) -> PanelPreset {
     let source = format!("{SOURCE_PREFIX}{plugin}");
     PanelPreset {
@@ -824,9 +779,6 @@ fn browser_preset(plugin: &str) -> PanelPreset {
     }
 }
 
-/// The declared panel as a preset the restore path builds, owned by its
-/// plugin. A kind this build doesn't have is skipped rather than refusing
-/// the plugin, so one written for a later rox still runs here.
 fn plugin_preset_for(plugin: &str, panel: &DeclaredPanel) -> Option<PanelPreset> {
     let kind = panel.panel_name()?;
     if def_for(kind).is_none() {
@@ -834,8 +786,6 @@ fn plugin_preset_for(plugin: &str, panel: &DeclaredPanel) -> Option<PanelPreset>
         return None;
     }
 
-    // The manifest check already held it to one panel with an object
-    // config; the dock wants the children list spelled out.
     let mut dump = panel.preset.clone();
     let state = dump.as_object_mut()?;
     state.insert("children".into(), serde_json::json!([]));
@@ -855,7 +805,6 @@ fn plugin_preset_for(plugin: &str, panel: &DeclaredPanel) -> Option<PanelPreset>
 mod tests {
     use super::*;
 
-    /// Names are what a dump stores; a duplicate or a capital costs a preset its panel.
     #[test]
     fn names_are_unique_and_resolvable() {
         let mut seen = std::collections::HashSet::new();
@@ -876,8 +825,6 @@ mod tests {
         assert!(def_for("no such panel").is_none());
     }
 
-    /// A label holding display text renders fine in English and breaks only in
-    /// other languages, so the check resolves every label in the source locale.
     #[test]
     fn every_label_is_a_message_key() {
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
@@ -899,9 +846,6 @@ mod tests {
         }
     }
 
-    /// Rendering a label raw puts the key on screen, and it only shows in a
-    /// language the author reads. This went wrong in seven of eight menus, so it
-    /// scans the source. Group labels aren't covered.
     #[test]
     fn no_menu_renders_a_label_raw() {
         fn collect(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -914,7 +858,7 @@ mod tests {
                 }
             }
         }
-        // Resolving it or handing the key onward both count.
+
         const RESOLVED: [&str; 4] = [
             "t!(def.label",
             "t_static(def.label",
@@ -967,7 +911,6 @@ mod tests {
                 .all(|def| def.name != "source browser")
         }));
 
-        // Hidden from the pickers, never from a restore.
         assert!(def_for("source browser").is_some());
     }
 
@@ -996,7 +939,6 @@ mod tests {
             "the plugin's own claim is overwritten"
         );
 
-        // It restores through the same state a saved preset holds.
         let state: rox_dock::PanelState =
             serde_json::from_value(preset.panel).expect("a dock panel state");
         assert!(matches!(state.info, rox_dock::PanelInfo::Panel(_)));
@@ -1069,7 +1011,6 @@ mod tests {
         assert_eq!(entries[0].panel["info"]["panel"]["title"], "Tone Bank");
         assert_eq!(entries[0].panel["info"]["panel"]["owner"], "plugin:tones");
 
-        // Declaring only its browser leaves the plugin a single entry.
         assert_eq!(plugin_entries("tones", &panels[..1]).len(), 1);
     }
 
@@ -1082,9 +1023,6 @@ mod tests {
         assert!(plugin_preset_for("example-tones", &panel).is_none());
     }
 
-    /// A plugin panel is a preset of a catalog kind, so it restores whether
-    /// or not its plugin is still around, as long as the kind has a restore
-    /// builder. Without one it comes back as the dock's invalid-panel stand-in.
     #[test]
     fn every_catalog_kind_has_a_restore_builder() {
         let source = include_str!("workspace.rs");

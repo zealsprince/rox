@@ -1,14 +1,3 @@
-//! Hearts mirrored onto a plugin's service (ADR 30, amended 2026-10-05).
-//! While Sync Favourites is on, a change to the library's favourite set runs
-//! the add or remove action a plugin names under `favourites`, on that
-//! plugin's own tracks. It diffs the set the way the Last.fm mirror does, so
-//! every path that moves a heart is covered, and favourites from before the
-//! switch went on are never pushed.
-//!
-//! The service's side is read off the rows' `favourite` flag, a hint for the
-//! session and never a record. A heart whose two sides disagree draws half,
-//! and [`toggle`] on it favourites on both.
-
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use gpui::{App, Entity, Global};
@@ -22,17 +11,11 @@ use crate::catalog::{Library, LibraryEvent};
 use crate::plugin_actions::{self, JobEnd, Started};
 use crate::plugins::running;
 
-/// Tracks per call. A plugin that makes one request per track still answers
-/// inside the listing timeout.
 const BATCH: usize = 20;
 
 #[derive(Default)]
 struct Mirror {
-    /// None until there's a set worth trusting: a snapshot before the
-    /// library loaded would read as every favourite just taken back.
     seen: Option<HashSet<i64>>,
-    /// One call in flight at a time, so a heart taken back straight after
-    /// it was given can't reach the service first.
     queue: VecDeque<Push>,
     sending: bool,
 }
@@ -45,23 +28,18 @@ struct Push {
     keys: Vec<String>,
 }
 
-/// Follows one library's heart changes. Every workspace's library shares the
-/// one snapshot, since they're all views of the same database and a change
-/// made in one window would otherwise be sent again from the next.
 pub fn follow(library: &Entity<Library>, cx: &mut App) {
     App::subscribe(cx, library, |library, event, cx| match event {
         LibraryEvent::PlaylistsChanged => mirror(&library, cx),
-        // A rescan can rewrite the ids, so reseed without sending.
         LibraryEvent::Updated => seed(&library, cx),
         _ => {}
     })
     .detach();
 }
 
-/// Sync Favourites switched on or off. On starts from the hearts as they are.
 pub fn set_enabled(library: &Entity<Library>, on: bool, cx: &mut App) {
     settings::set_plugin_favourites(on, cx);
-    // Every heart's service side appears or goes with the switch.
+
     plugin_actions::bump_flags();
     seed(library, cx);
 
@@ -70,15 +48,10 @@ pub fn set_enabled(library: &Entity<Library>, on: bool, cx: &mut App) {
     }
 }
 
-/// Hearts the Last.fm import just wrote join the snapshot unsent. Called in
-/// the same update as the write, ahead of the library event.
 pub fn absorb(library: &Entity<Library>, cx: &mut App) {
     seed(library, cx);
 }
 
-/// Whether the track is in its plugin's service favourites. None unless
-/// Sync Favourites is on, the plugin is running and declares favourites, and
-/// it said something about this row.
 pub fn remote(key: &TrackKey) -> Option<bool> {
     if !settings::plugin_favourites() || !key.source.starts_with(PLUGIN_PREFIX) {
         return None;
@@ -90,8 +63,6 @@ pub fn remote(key: &TrackKey) -> Option<bool> {
     Some(flags.iter().any(|flag| flag == FAVOURITE_FLAG))
 }
 
-/// A heart's click. A half heart favourites on both sides, a full one comes
-/// off both, an empty one favourites.
 pub fn toggle(library: &Entity<Library>, id: i64, cx: &mut App) {
     let (local, key) = {
         let library = library.read(cx);
@@ -102,8 +73,6 @@ pub fn toggle(library: &Entity<Library>, id: i64, cx: &mut App) {
         (library.is_favourite(id), key)
     };
 
-    // Already a heart here, so the library has nothing to diff: only the
-    // service needs telling.
     if local && let Some(key) = key.filter(|key| remote(key) == Some(false)) {
         queue(&[key], true, cx);
         return;
@@ -125,7 +94,6 @@ fn mirror(library: &Entity<Library>, cx: &mut App) {
 
     let now = library.read(cx).favourite_ids();
     let Some(before) = cx.default_global::<Mirror>().seen.replace(now.clone()) else {
-        // First look since arming: the starting line, not a backlog.
         return;
     };
 
@@ -142,9 +110,6 @@ fn mirror(library: &Entity<Library>, cx: &mut App) {
     }
 }
 
-/// Queues the add or remove for the plugin tracks among `keys`. One whose
-/// service already agrees is skipped: a heart catching up to the service
-/// has nothing to send.
 fn queue(keys: &[TrackKey], on: bool, cx: &mut App) {
     let mut by_source: HashMap<&str, Vec<String>> = HashMap::new();
     for key in keys {
@@ -192,8 +157,6 @@ fn drain(cx: &mut App) {
     let source = push.source;
 
     cx.spawn(async move |cx| {
-        // The answer's flags are what moves the heart, so a message has
-        // nowhere to go and nobody to show it to.
         let failed = match task.await {
             Ok(Started::Done(_)) => None,
 
@@ -211,7 +174,6 @@ fn drain(cx: &mut App) {
             Err(e) => Some(e),
         };
 
-        // The heart shows it half, and the next click tries again.
         if let Some(e) = failed {
             log::warn!("{source}: syncing favourites: {e}");
         }

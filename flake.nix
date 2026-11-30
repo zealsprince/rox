@@ -3,12 +3,9 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    # nixpkgs 26.11 dropped x86_64-darwin and refuses to evaluate for it.
-    # 26.05 still builds it, with security fixes until the end of 2026.
+    # nixpkgs 26.11 dropped x86_64-darwin and refuses to evaluate for it; 26.05 still builds it.
     nixpkgs-x86_64-darwin.url = "github:NixOS/nixpkgs/nixpkgs-26.05-darwin";
-    # CI and releases build on rustup's stable channel, and nixpkgs trails it
-    # by a release or two. The overlay ships the same latest stable, so a
-    # clippy lint that lands upstream fails here before it fails on CI.
+    # The overlay ships rustup's latest stable, so an upstream clippy lint fails here before CI.
     rust-overlay = {
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -35,10 +32,7 @@
         (if system == "x86_64-darwin" then nixpkgs-x86_64-darwin else nixpkgs).legacyPackages.${system};
       forEachSystem = f: lib.genAttrs systems (system: f (pkgsFor system));
 
-      # gpui dlopens these at runtime on Linux (blade renders via Vulkan,
-      # windowing via Wayland or X11), and so does glutin for the Milkdrop
-      # worker's GL context (libglvnd carries both EGL and GL). They have to
-      # be on the library path because nothing links them at build time.
+      # gpui and glutin dlopen these at runtime on Linux, so nothing links them at build time.
       runtimeLibs =
         pkgs: with pkgs; [
           vulkan-loader
@@ -47,34 +41,28 @@
           libglvnd
         ];
 
-      # Native libraries the Linux build links against.
       linuxBuildInputs =
         pkgs: with pkgs; [
-          # windowing and input
           wayland
           libxkbcommon
           libxcb
           libx11
-          # rendering
+
           vulkan-loader
-          # OpenGL for the Milkdrop worker's context, EGL and GL both
+
           libglvnd
-          # text
+
           fontconfig
           freetype
-          # audio output (cpal)
+
           alsa-lib
-          # misc native deps
+
           openssl
           zlib
         ];
 
-      # A crates.io tarball with our patches from patches/<name>/ applied,
-      # mirroring what scripts/vendor-gpui.sh produces for non-nix builds.
-      # The build sandbox has no network, so the shellHook approach can't
-      # work here; this is the same fetch-verify-patch done as a derivation.
-      # Versions and tarball checksums are duplicated from the script's
-      # crates table, bump both together.
+      # Versions and tarball checksums are duplicated from scripts/vendor-gpui.sh's crates table:
+      # bump both together.
       vendoredCrate =
         pkgs: name: version: sha256:
         pkgs.stdenvNoCC.mkDerivation {
@@ -84,14 +72,11 @@
             inherit sha256;
           };
           unpackCmd = ''tar -xzf "$curSrc"'';
-          # A crate with no patches yet builds from its pristine source, the
-          # way the script vendors it.
+
           patches = lib.optionals (builtins.pathExists ./patches/${name}) (
             lib.filesystem.listFilesRecursive ./patches/${name}
           );
-          # No fuzz, same as scripts/vendor-gpui.sh: a hunk whose context has
-          # drifted lands wherever the search stops, which isn't the same place
-          # on every patch implementation.
+
           patchFlags = [
             "-p1"
             "-F0"
@@ -101,13 +86,8 @@
           installPhase = "cp -r . $out";
         };
 
-      # libprojectM, which crates/rox-milkdrop-sys builds with cmake. Same
-      # deal as the crates above: no network in the sandbox, so the source
-      # the shellHook's scripts/vendor-projectm.sh downloads arrives as a
-      # fetch here instead. The commit is duplicated from that script, bump
-      # both together. fetchSubmodules pulls vendor/projectm-eval, which the
-      # build needs since ENABLE_SYSTEM_PROJECTM_EVAL is off. The patches
-      # under patches/projectm/ go on top, no fuzz, as the script applies them.
+      # The commit is duplicated from scripts/vendor-projectm.sh: bump both together. The build
+      # needs vendor/projectm-eval, from fetchSubmodules, since ENABLE_SYSTEM_PROJECTM_EVAL is off.
       projectmSrc =
         pkgs:
         pkgs.applyPatches {
@@ -143,13 +123,8 @@
           projectm = projectmSrc pkgs;
         in
         lib.makeOverridable (
-          # Service identities build.rs bakes in (see .env.template). Already
-          # public: the binary carries them, and the AUR PKGBUILD prints its
-          # own. The Last.fm pair and the AcoustID key are minted for the nix
-          # channel so they revoke independently of the release workflow's;
-          # the Discord app id is shared across channels and public by
-          # design. Forks swap in their own with
-          # rox.override { lastfmApiKey = "..."; }.
+          # Service identities build.rs bakes in, public already: the binary carries them. The nix
+          # channel's Last.fm pair and AcoustID key revoke independently of the release workflow's.
           {
             lastfmApiKey ? "88e26d5b524f6a7b61734350d32afc32",
             lastfmApiSecret ? "51ece542496dc6b5641eb3feb2735f3b",
@@ -168,12 +143,8 @@
               ACOUSTID_CLIENT_KEY = acoustidClientKey;
             };
 
-            # The vendored crates resolve as path deps in the lock, so no
-            # extra hashes are needed for them here.
             cargoLock.lockFile = ./Cargo.lock;
 
-            # default-members only covers the app; rox-mcp ships beside it
-            # because the MCP settings page hands out a config pointing there.
             cargoBuildFlags = [
               "--package"
               "rox"
@@ -181,8 +152,6 @@
               "rox-mcp"
             ];
 
-            # Materialize the patched vendor copies [patch.crates-io] points
-            # at, in place of the script run the dev shellHook does.
             postPatch = ''
               mkdir -p vendor
               cp -r ${gpui} vendor/gpui
@@ -194,19 +163,17 @@
 
             nativeBuildInputs = [
               pkgs.pkg-config
-              # libprojectM's only build system, driven by rox-milkdrop-sys.
+
               pkgs.cmake
             ];
-            # nixpkgs' cargoSetupHook forces -sys crates onto system libs, so
-            # libsqlite3-sys (via rusqlite) and libgit2-sys (via gpui_util) stop
-            # bundling theirs and need them here.
+            # nixpkgs' cargoSetupHook forces -sys crates onto system libs, so libsqlite3-sys and
+            # libgit2-sys stop bundling theirs and need them here.
             buildInputs = linuxBuildInputs pkgs ++ [
               pkgs.sqlite
               pkgs.libgit2
             ];
 
-            # The dlopened libs are unused at link time, so the fixup phase's
-            # rpath shrink would strip them; append after it runs.
+            # The fixup phase's rpath shrink would strip the dlopened libs, so append after it runs.
             postFixup = ''
               patchelf --add-rpath ${lib.makeLibraryPath (runtimeLibs pkgs)} $out/bin/rox
             '';
@@ -263,39 +230,26 @@
             packages =
               with pkgs;
               [
-                # rustc, cargo, clippy, rustfmt, rust-analyzer, at the
-                # version CI's dtolnay/rust-toolchain@stable resolves to.
                 rustToolchain
                 pkg-config
-                # rox-milkdrop-sys builds libprojectM with it
+
                 cmake
               ]
-              # Dev links go through mold (see the gitignored
-              # .cargo/config.toml); CI, release, and the nix package build
-              # keep the stock linker.
+
               ++ lib.optionals stdenv.hostPlatform.isLinux ([ pkgs.mold ] ++ linuxBuildInputs pkgs);
 
             env = lib.optionalAttrs stdenv.hostPlatform.isLinux {
               LD_LIBRARY_PATH = lib.makeLibraryPath (runtimeLibs pkgs);
             };
 
-            # Regenerate the patched gpui copy Cargo's [patch.crates-io]
-            # points at (see patches/gpui) and fetch the libprojectM source
-            # rox-milkdrop-sys compiles. Both are stamped, so they're no-ops
-            # on every shell entry after the first.
             shellHook = ''
               ./scripts/vendor-gpui.sh
               ./scripts/vendor-projectm.sh
             ''
-            # gpui's build script compiles Metal shaders with `xcrun metal`,
-            # and nix can't ship Apple's Metal toolchain. Undo the SDK env
-            # mkShell sets, drop the stub xcrun nixpkgs puts on PATH, and
-            # lean on real Xcode instead. Xcode 26 users need to grab the
-            # toolchain once: xcodebuild -downloadComponent MetalToolchain
+            # gpui's build script compiles Metal shaders with `xcrun metal`, which nix can't
+            # ship. Xcode 26 needs its toolchain once: xcodebuild -downloadComponent MetalToolchain
             + lib.optionalString stdenv.hostPlatform.isDarwin ''
-              # The apple-sdk hook exported these to nix store paths, and
-              # xcode-select -p echoes DEVELOPER_DIR, so clear both before
-              # asking the system which Xcode is selected.
+              # The apple-sdk hook set both to store paths; xcode-select -p echoes DEVELOPER_DIR.
               unset SDKROOT DEVELOPER_DIR
               dev_dir=$(/usr/bin/xcode-select -p 2>/dev/null || true)
               case $dev_dir in
@@ -307,12 +261,8 @@
               fi
               export PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -v xcbuild | paste -sd: -)
 
-              # With the sysroot on Xcode's SDK, nix's clang wrapper stacks two
-              # libc++ header trees (its own and the SDK's), and <cstdint> loses
-              # the C integer types. libprojectM's std::filesystem probe dies on
-              # that and falls back to Boost. Compile and link with Xcode's clang
-              # instead, the toolchain the release job uses. The rust toolchain
-              # propagates the nix wrapper, so it stays on PATH, unused.
+              # On Xcode's SDK, nix's clang wrapper stacks two libc++ trees and <cstdint> loses
+              # the C integer types, so libprojectM falls back to Boost. Build with Xcode's clang.
               export CC=/usr/bin/clang CXX=/usr/bin/clang++
               export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=/usr/bin/clang
               export CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER=/usr/bin/clang

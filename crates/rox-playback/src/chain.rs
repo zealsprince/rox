@@ -1,27 +1,14 @@
-//! The processing chain (ADR 19): DSP on the decode thread, after the stereo
-//! fold and resample, immediately before the ring push. The RT callback never
-//! runs it. Nodes see the device rate, reset with the resampler.
-//!
-//! Bypass rule: with the chain empty, the ring gets the decoder's output unchanged.
+//! The DSP chain: runs on the decode thread before the ring push, never in the RT callback.
 
-/// One DSP node (ADR 19): process interleaved stereo in place, same length,
-/// at the rate of the last reset. Allocate at construction and reset, never in
-/// `process`. Zero-latency only: no lookahead or group delay, or the position
-/// clock lies.
-///
-/// Parameters are node-owned atomics shared with the UI; structural edits go
-/// over the engine's command channel.
+/// Allocate at construction and reset, never in `process`.
+/// Zero-latency only: no lookahead or group delay, or the position clock lies.
 pub trait Node: Send {
-    /// Called at stream open, seek flush, and device rebuild, never at the
-    /// gapless boundary, so filter history carries across a track splice.
     fn reset(&mut self, rate: u32);
     fn process(&mut self, buf: &mut [f32]);
 }
 
-/// Owned by the decode thread; never touched from the RT callback.
 pub struct Chain {
     nodes: Vec<Box<dyn Node>>,
-    /// The last reset's rate, handed to a node added mid-stream.
     rate: u32,
 }
 
@@ -45,8 +32,6 @@ impl Chain {
         self.nodes.push(node);
     }
 
-    /// An empty chain leaves the buffer untouched: the bypass rule, held
-    /// structurally.
     pub fn process(&mut self, buf: &mut [f32]) {
         for node in &mut self.nodes {
             node.process(buf);
@@ -95,7 +80,7 @@ mod tests {
     fn nodes_process_in_chain_order() {
         let mut chain = Chain::new();
         chain.reset(48000);
-        // (x + 1) then (x * 2): order matters, 0.0 -> 2.0 not 1.0.
+
         chain.push(Box::new(Affine {
             gain: 1.0,
             offset: 1.0,
@@ -127,7 +112,7 @@ mod tests {
         let seen = Arc::new(AtomicU32::new(0));
         let mut chain = Chain::new();
         chain.reset(44100);
-        // Arrives after the stream opened; must be told the live rate.
+
         chain.push(Box::new(RateProbe(seen.clone())));
         assert_eq!(seen.load(Ordering::Relaxed), 44100);
         chain.reset(96000);

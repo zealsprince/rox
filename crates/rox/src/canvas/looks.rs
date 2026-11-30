@@ -1,21 +1,3 @@
-//! Hover and pressed looks on click items (ADR 33). An item with a click
-//! command can carry a look for while the pointer is over it and one for
-//! while it's pressed, laid over whichever case its state is in, the pressed
-//! look on top of the hover one. Off design mode only, and only on the item
-//! a click there would run: the front item under the pointer by the same
-//! walk, or the group whose command covers it. Nothing but the pointer
-//! hovers, so the keyboard never shows a look.
-//!
-//! A group's command covers every item inside it that has no command of its
-//! own, and the looks reach them the same way: hovering the group shows each
-//! covered item's own look, so a button's body can light while its glyph
-//! stays as it is. A case can carry its own hover and pressed looks, which
-//! stand in for the item's while that case is drawn.
-//!
-//! Each look eases in and out over [`EASE`]. Opacity and a text color blend,
-//! and an image crossfades to the look's. A look asks for frames only while
-//! an ease runs.
-
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -33,15 +15,10 @@ use crate::canvas::overlay;
 use crate::canvas::states;
 use crate::panels::canvas::{self, CanvasPanel};
 
-/// How long a look takes to come in or go. Short enough that a quick click
-/// still shows its press.
 pub(crate) const EASE: Duration = Duration::from_millis(140);
 
-/// How far each look shows on an item this frame, hover then pressed, 0 to
-/// 1. An item missing from it shows neither.
 pub(crate) type Shown = HashMap<String, [f32; 2]>;
 
-/// Whether the item carries a look, its cases' included.
 pub(crate) fn wears(item: &CanvasItem) -> bool {
     item.hover.is_some()
         || item.pressed.is_some()
@@ -51,8 +28,6 @@ pub(crate) fn wears(item: &CanvasItem) -> bool {
             .any(|case| case.hover.is_some() || case.pressed.is_some())
 }
 
-/// Whether hovering `item` shows any look: its own, or one on an item its
-/// command covers inside it.
 pub(crate) fn worn(item: &CanvasItem) -> bool {
     if wears(item) {
         return true;
@@ -66,8 +41,6 @@ pub(crate) fn worn(item: &CanvasItem) -> bool {
     }
 }
 
-/// Whether a command covers the item `id`: its own, or a group's around it.
-/// Only then can its looks show.
 pub(crate) fn covered(canvas: &CanvasState, id: &str) -> bool {
     fn walk(items: &[CanvasItem], id: &str, above: bool) -> Option<bool> {
         items.iter().find_map(|item| {
@@ -86,25 +59,20 @@ pub(crate) fn covered(canvas: &CanvasState, id: &str) -> bool {
     walk(&canvas.items, id, false).unwrap_or(false)
 }
 
-/// How far the looks show on `item`: its own weights when it's the hovered
-/// item or previewed, else the group's around it that its command covers.
 pub(crate) fn weights(
     item: &CanvasItem,
     shown: &Shown,
     inherited: Option<[f32; 2]>,
 ) -> Option<[f32; 2]> {
-    // The command list is a scan, so it's asked only under a lit group.
     match shown.get(&item.id) {
         Some(weights) => Some(*weights),
         None => inherited.filter(|_| !canvas::commands(item)),
     }
 }
 
-/// One look's ease on one item.
 #[derive(Clone, Copy, Debug)]
 struct Edge {
     on: bool,
-    /// The weight when it last flipped, and when. None once it never moved.
     from: f32,
     at: Option<Instant>,
 }
@@ -131,7 +99,6 @@ impl Edge {
         self.from + (target - self.from) * eased
     }
 
-    /// Starts an ease from wherever the last one stood.
     fn set(&mut self, on: bool, now: Instant) {
         if self.on == on {
             return;
@@ -148,8 +115,6 @@ impl Edge {
     }
 }
 
-/// The pointer's looks across frames: which item is hovered and pressed,
-/// and every ease still running.
 #[derive(Default)]
 pub(crate) struct Looks {
     hovered: Option<String>,
@@ -158,10 +123,6 @@ pub(crate) struct Looks {
 }
 
 impl Looks {
-    /// Points the looks at `hovered`, the item a click there would run, and
-    /// `pressed`, the one a held press landed on. A press shows only while
-    /// the pointer is still over its item. True when anything moved, which
-    /// is when the canvas needs a frame.
     pub(crate) fn point(
         &mut self,
         hovered: Option<&str>,
@@ -187,14 +148,10 @@ impl Looks {
         true
     }
 
-    /// Nothing hovered or pressed, as when the pointer leaves the window.
     pub(crate) fn clear(&mut self, now: Instant) -> bool {
         self.point(None, None, now)
     }
 
-    /// Each item's weights this frame, and whether an ease still runs. Items
-    /// back at rest are dropped. `still` lands every ease at once, for
-    /// Reduce Motion.
     pub(crate) fn shown(&mut self, now: Instant, still: bool) -> (Shown, bool) {
         if still {
             for edge in self.eases.values_mut().flatten() {
@@ -216,9 +173,6 @@ impl Looks {
     }
 }
 
-/// The looks this frame: the pointer's off design mode, eased unless
-/// `still`, or the one the inspector previews in it. Frames are asked for
-/// only while an ease runs.
 pub(crate) fn this_frame(
     looks: &mut Looks,
     design: bool,
@@ -241,10 +195,7 @@ pub(crate) fn this_frame(
     shown
 }
 
-/// The inspector's preview of a look on the selected item, at full weight,
-/// named where a case's would be: `:hover`, or a case's own look as
-/// `playing:hover`. No state's case id holds a colon, so a case preview
-/// never reads as a look.
+/// No state's case id holds a colon, so a case preview never reads as a look.
 pub(crate) fn preview(shown: &mut Shown, id: &str, case: &str) {
     let look = case.split_once(':').map(|(_, look)| look);
     let weights = match look {
@@ -255,8 +206,6 @@ pub(crate) fn preview(shown: &mut Shown, id: &str, case: &str) {
     shown.insert(id.to_string(), weights);
 }
 
-/// The looks `item` wears in `case`: the case's own where it has one, else
-/// the item's.
 fn looks_in<'a>(item: &'a CanvasItem, case: Option<&'a Case>) -> [Option<&'a Look>; 2] {
     [
         case.and_then(|case| case.hover.as_ref())
@@ -266,10 +215,6 @@ fn looks_in<'a>(item: &'a CanvasItem, case: Option<&'a Case>) -> [Option<&'a Loo
     ]
 }
 
-/// `faded` with the looks `item` wears in `case` laid over at `weights`. A
-/// look's opacity multiplies, so the pressed look's goes on top of the hover
-/// look's. Its image crossfades in over what the case draws, and its color
-/// blends in.
 pub(crate) fn over<'a>(
     item: &'a CanvasItem,
     case: Option<&'a Case>,
@@ -283,7 +228,6 @@ pub(crate) fn over<'a>(
             continue;
         };
 
-        // A hand-edited file can hold any number here.
         let opacity = if look.opacity.is_finite() {
             look.opacity.clamp(0., 1.)
         } else {
@@ -302,7 +246,6 @@ pub(crate) fn over<'a>(
     faded
 }
 
-/// Which look an inspector row edits.
 #[derive(Clone, Copy, PartialEq)]
 enum Which {
     Hover,
@@ -318,8 +261,6 @@ impl Which {
     }
 }
 
-/// Where a look an inspector row edits lives: on the item, or on one of its
-/// cases.
 #[derive(Clone, Copy, PartialEq)]
 struct Slot {
     which: Which,
@@ -343,7 +284,6 @@ impl Slot {
         }
     }
 
-    /// Unique among the inspector's rows, for element ids and scrubs.
     fn key(self) -> String {
         match self.case {
             None => self.which.key().to_string(),
@@ -355,7 +295,6 @@ impl Slot {
         format!("{}:{}", self.case.unwrap_or(""), self.which.key())
     }
 
-    /// The undo key a run of edits to `field` merges under.
     fn undo_key(self, field: &str) -> &'static str {
         match (self.case.is_some(), self.which, field) {
             (false, Which::Hover, "opacity") => "look.hover.opacity",
@@ -370,9 +309,6 @@ impl Slot {
     }
 }
 
-/// Edits one look, making it first if there's none. A look edited back to
-/// changing nothing goes, so an untouched one saves as nothing at all, and a
-/// case left with nothing else goes with it.
 fn edit_look(item: &mut CanvasItem, slot: Slot, edit: impl FnOnce(&mut Look)) {
     let apply = |hover: &mut Option<Look>, pressed: &mut Option<Look>| {
         let held = match slot.which {
@@ -395,8 +331,6 @@ fn edit_look(item: &mut CanvasItem, slot: Slot, edit: impl FnOnce(&mut Look)) {
     }
 }
 
-/// Through `change`, so every look edit is an undo step and a save. A run
-/// of edits to one field merges into one step.
 fn change_look(
     this: &mut CanvasPanel,
     id: &str,
@@ -417,9 +351,6 @@ fn change_look(
     );
 }
 
-/// The two looks' blocks, for an item a command covers: its own, or a
-/// group's around it. None for one with neither, whose looks would never
-/// show.
 pub(crate) fn rows(
     panel: &CanvasPanel,
     item: &CanvasItem,
@@ -428,8 +359,6 @@ pub(crate) fn rows(
     blocks(panel, item, None, cx)
 }
 
-/// A case's own two looks, in its block, which stand in for the item's own
-/// while that case is drawn. None where no command covers the item.
 pub(crate) fn case_rows(
     panel: &CanvasPanel,
     item: &CanvasItem,
@@ -469,8 +398,6 @@ fn blocks(
     )
 }
 
-/// One look: its opacity, and the image or color its kind takes, the same
-/// rows a case has. A look left alone reads as the case under it.
 fn block(
     panel: &CanvasPanel,
     item: &CanvasItem,
@@ -573,8 +500,6 @@ fn opacity_row(
         cx,
     );
 
-    // As a case's row: nested a step in, a fixed column runs the readout
-    // off the edge in a long language.
     div()
         .flex()
         .flex_row()
@@ -585,7 +510,6 @@ fn opacity_row(
         .into_any_element()
 }
 
-/// The image picker, headed by the image the case shows.
 fn image_row(id: &str, slot: Slot, look: &Look, cx: &mut Context<CanvasPanel>) -> AnyElement {
     let label = if look.asset.is_empty() {
         rox_i18n::t!("canvas-case-same-image")
@@ -643,14 +567,12 @@ fn image_row(id: &str, slot: Slot, look: &Look, cx: &mut Context<CanvasPanel>) -
     setting_row(rox_i18n::t!("canvas-image-asset"), None, pick).into_any_element()
 }
 
-/// The color picker, headed by the color the case gives.
 fn color_row(id: &str, slot: Slot, look: &Look, cx: &mut Context<CanvasPanel>) -> AnyElement {
     let mut roles = vec![(String::new(), rox_i18n::t!("canvas-case-same-color"))];
     roles.extend(overlay::text_roles(&look.color));
 
     let id = id.to_string();
     let picker = panel::picker(
-        // Each block carries its own element id, so these repeat safely.
         match slot.which {
             Which::Hover => "canvas-look-color-hover",
             Which::Pressed => "canvas-look-color-pressed",
@@ -725,8 +647,6 @@ mod tests {
         looks.point(Some("play"), Some("play"), now);
         assert_eq!(looks.shown(now + EASE, false).0["play"], [1., 1.]);
 
-        // Dragged off onto another button, the press lets go and that one
-        // hovers.
         let later = now + EASE * 2;
         looks.point(Some("next"), Some("play"), later);
         let (shown, _) = looks.shown(later + EASE, false);
@@ -783,8 +703,6 @@ mod tests {
         assert_eq!(pressed.opacity, 0.25);
         assert_eq!(pressed.pictures.top(), Some("down"));
 
-        // A quarter in, the look's image holds a quarter of the mix over the
-        // item's own, and the opacity is on its way.
         let early = over(&item, None, rest(), [0.25, 0.]);
         assert_eq!(early.pictures.parts(), &[(None, 0.75), (Some("lit"), 0.25)]);
         assert!((early.opacity - 0.875).abs() < 1e-6);
@@ -817,7 +735,6 @@ mod tests {
             Some("pause")
         );
 
-        // A file can say anything; what draws stays in range.
         item.pressed = Some(Look {
             opacity: f32::NAN,
             ..Look::default()
@@ -845,14 +762,11 @@ mod tests {
         let lit = over(&item, Some(playing), case, [1., 0.]);
         assert_eq!(lit.pictures.top(), Some("gel_green_lit"));
 
-        // In a case with no look of its own, the item's own shows.
         assert_eq!(
             over(&item, None, rest(), [1., 0.]).pictures.top(),
             Some("gel_lit")
         );
 
-        // Neither the case nor the item has a pressed look, so the hover's
-        // image holds.
         assert_eq!(
             over(&item, Some(playing), case, [1., 1.]).pictures.top(),
             Some("gel_green_lit")
@@ -876,7 +790,6 @@ mod tests {
         assert!(item.hover.is_none());
         assert!(serde_json::to_value(&item).unwrap().get("hover").is_none());
 
-        // A case's look, edited back, takes the case it made with it.
         let in_case = Slot {
             which: Which::Pressed,
             case: Some("playing"),
@@ -927,8 +840,6 @@ mod tests {
         let body = canvas.find("play-body").unwrap();
         assert_eq!(weights(body, &shown, from_group), Some([1., 0.]));
 
-        // A child with its own command is its own button and lights only
-        // when it's the one hovered.
         let menu = canvas.find("play-menu").unwrap();
         assert_eq!(weights(menu, &shown, from_group), None);
         shown.insert("play-menu".into(), [1., 0.]);

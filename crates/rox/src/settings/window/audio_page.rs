@@ -1,18 +1,10 @@
-//! The Audio settings page: crossfade, ReplayGain, the equalizer, and the
-//! output backend with exclusive mode's device, rate, format and period rows.
-
 use super::*;
 
-/// The two base clocks, doubled and quadrupled. A card missing one falls back
-/// to its nearest and reports that.
 const RATES: &[u32] = &[44100, 48000, 88200, 96000, 176400, 192000];
 
-/// Either side of the backend's 10 ms default.
 const PERIODS_MS: &[f64] = &[2.5, 5.0, 10.0, 20.0, 40.0];
 
 impl SettingsWindow {
-    /// In the order the audio meets it: the chain first (ADR 19), then the
-    /// backend.
     pub(super) fn audio_page(&self, q: &Query, cx: &mut Context<Self>) -> PageBody {
         PageBody::new()
             .section(Section::new(
@@ -62,8 +54,6 @@ impl SettingsWindow {
             .section(self.output_section(q, cx))
     }
 
-    /// Zero is gapless. Anything else fades only where the music isn't
-    /// continuous, so an album still splices.
     fn crossfade_row(&self, cx: &mut Context<Self>) -> Div {
         panel::setting_row(
             rox_i18n::t!("settings-audio-crossfade"),
@@ -252,16 +242,12 @@ impl SettingsWindow {
         )
     }
 
-    /// Through the player, which holds the live copy of the whole struct.
     fn set_replay_gain_save(&mut self, save: ReplayGainSave, cx: &mut Context<Self>) {
         self.playback
             .update(cx, |player, cx| player.set_replay_gain_save(save, cx));
         cx.notify();
     }
 
-    /// On the way on, the prompt prices the backlog, since the work list is
-    /// everything with no gain; declining turns the switch back off through
-    /// `pass_refused`.
     fn set_replay_gain_auto(&mut self, on: bool, cx: &mut Context<Self>) {
         self.playback
             .update(cx, |player, cx| player.set_replay_gain_auto(on, cx));
@@ -372,8 +358,6 @@ impl SettingsWindow {
         line
     }
 
-    /// ALSA and CoreAudio have been run on real hardware. WASAPI is written
-    /// from the platform contract and shipped for testers.
     fn exclusive_experimental() -> bool {
         cfg!(target_os = "windows")
     }
@@ -414,8 +398,6 @@ impl SettingsWindow {
         )
     }
 
-    /// In the Output header: the caveat covers the whole backend, not the
-    /// switch.
     fn exclusive_notice(&self, cx: &Context<Self>) -> Option<AnyElement> {
         if !output::exclusive_supported() || !Self::exclusive_experimental() {
             return None;
@@ -479,11 +461,7 @@ impl SettingsWindow {
         )
     }
 
-    /// The readout is the point: the rows above are requests, and ADR 19 has
-    /// the UI state what was negotiated.
     fn output_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
-        // No exclusive backend built: a switch that never does anything reads
-        // as a hardware bug.
         let exclusive: AnyElement = if output::exclusive_supported() {
             panel::toggle(self.output_exclusive, Self::set_output_exclusive, cx).into_any_element()
         } else {
@@ -520,14 +498,10 @@ impl SettingsWindow {
         )
     }
 
-    /// In shared mode the server owns the rate, format and buffer, so these
-    /// draw inert.
     fn exclusive_only(&self) -> bool {
         !self.output_exclusive || !output::exclusive_supported()
     }
 
-    /// Following each file's rate plays a mixed-rate library without a
-    /// resampler.
     fn output_rate_row(&self, cx: &mut Context<Self>) -> Div {
         let mut options: Vec<(Option<u32>, SharedString)> =
             vec![(None, rox_i18n::t!("settings-audio-output-rate-follow"))];
@@ -557,8 +531,6 @@ impl SettingsWindow {
         )
     }
 
-    /// Widest-available is right almost always; the pick is for a driver that
-    /// prefers one.
     fn output_format_row(&self, cx: &mut Context<Self>) -> Div {
         let options: Vec<(Option<String>, SharedString)> = vec![
             (None, rox_i18n::t!("settings-audio-output-format-widest")),
@@ -620,7 +592,6 @@ impl SettingsWindow {
         )
     }
 
-    /// Rescan because the list is taken when the window opens.
     fn output_devices_block(&self, cx: &mut Context<Self>) -> Div {
         let mut options: Vec<(Option<String>, SharedString)> = vec![(
             None,
@@ -631,9 +602,7 @@ impl SettingsWindow {
                 .iter()
                 .map(|device| (Some(device.id.clone()), device.name.clone().into())),
         );
-        // On Linux the two backends' lists don't overlap: a Bluetooth headset
-        // only exists in the sound server. The note says so, or a device reads
-        // as lost.
+
         let description = if self.exclusive_only() {
             rox_i18n::t!("settings-audio-output-device.description-default")
         } else if cfg!(target_os = "linux") {
@@ -666,12 +635,8 @@ impl SettingsWindow {
         )
     }
 
-    /// Nothing here is derived from the settings: fallback lines come from the
-    /// backend, and the rate compares against the file, not the request.
     fn output_status_block(&self, cx: &mut Context<Self>) -> Div {
         let Some(status) = self.playback.read(cx).output_status() else {
-            // An error with no stream means the last open failed, which must
-            // not read as idle.
             return match self.playback.read(cx).error() {
                 Some(error) => panel::banner(
                     panel::Tone::Bad,
@@ -696,8 +661,7 @@ impl SettingsWindow {
         let resampling = status
             .source_rate
             .is_some_and(|source| source != negotiated.sample_rate);
-        // A failed claim is an error: exclusive is on and you aren't hearing
-        // it. Resampling is only a warning.
+
         let tone = if negotiated.fallback.is_some() {
             panel::Tone::Bad
         } else if resampling {
@@ -705,8 +669,7 @@ impl SettingsWindow {
         } else {
             panel::Tone::Good
         };
-        // The experimental note goes in the banner too, for someone reading
-        // only this line.
+
         let experimental =
             negotiated.mode == output::Mode::Exclusive && Self::exclusive_experimental();
         let headline = rox_i18n::t!(
@@ -723,13 +686,10 @@ impl SettingsWindow {
             format = negotiated.format.to_string()
         )
         .to_string();
-        // Expanded: this block gets a sentence per reason where the output
-        // panel folds them into one line.
+
         panel::banner(tone, headline, status.lines(true, true))
     }
 
-    /// The player rebuilds its session onto the other backend on the spot, so
-    /// no restart.
     fn set_output_exclusive(&mut self, on: bool, cx: &mut Context<Self>) {
         self.output_exclusive = on;
         self.playback
@@ -768,7 +728,6 @@ impl Render for ExperimentalTooltip {
     }
 }
 
-/// Every byte outside the unreserved set goes out as `%XX`.
 fn urlencode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for byte in s.bytes() {
@@ -782,8 +741,6 @@ fn urlencode(s: &str) -> String {
     out
 }
 
-/// The two device lists don't share ids, so this follows the toggle, not what's
-/// running.
 pub(super) fn output_mode(exclusive: bool) -> output::Mode {
     if exclusive {
         output::Mode::Exclusive

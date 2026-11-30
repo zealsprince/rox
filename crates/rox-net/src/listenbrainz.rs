@@ -1,8 +1,3 @@
-//! The ListenBrainz submission API: the two calls rox makes and their
-//! payloads. The user token is the whole credential, sent as an
-//! `Authorization: Token ...` header. What counts as a listen, and retries,
-//! live in the service on top.
-
 use std::fmt;
 
 use serde::Serialize;
@@ -23,7 +18,6 @@ impl fmt::Display for ApiError {
 }
 
 impl ApiError {
-    /// No status (offline), 429, and 5xx are worth retrying.
     pub fn retryable(&self) -> bool {
         match self.status {
             None => true,
@@ -32,8 +26,6 @@ impl ApiError {
         }
     }
 
-    /// A refused token fails every call until it's replaced, so it goes on
-    /// screen rather than in the log.
     pub fn token_rejected(&self) -> bool {
         self.status == Some(401)
     }
@@ -56,8 +48,6 @@ pub struct TrackMetadata {
     pub additional_info: AdditionalInfo,
 }
 
-/// `duration_ms` lets ListenBrainz tell a full play of a short track from a
-/// skip through a long one.
 #[derive(Serialize, Clone)]
 pub struct AdditionalInfo {
     pub media_player: &'static str,
@@ -79,7 +69,6 @@ impl Default for AdditionalInfo {
 }
 
 impl Listen {
-    /// An empty album is omitted: a blank release name is worse than none.
     pub fn new(
         artist: String,
         title: String,
@@ -112,8 +101,6 @@ pub fn api_root(url: &str) -> String {
     format!("{}/", url.trim_end_matches('/'))
 }
 
-/// Some(name) for a valid token, None for an invalid one. A 401 is the
-/// service's other way of saying invalid, so it folds into None.
 pub fn validate_token(root: &str, token: &str) -> Result<Option<String>, ApiError> {
     let value = match request(agent_get(root, "validate-token"), token, None) {
         Ok(value) => value,
@@ -132,7 +119,6 @@ pub fn validate_token(root: &str, token: &str) -> Result<Option<String>, ApiErro
     ))
 }
 
-/// `listen_type` is `"single"`, `"playing_now"`, or `"import"`.
 pub fn submit(
     root: &str,
     token: &str,
@@ -151,22 +137,20 @@ fn agent_post(root: &str, path: &str) -> ureq::Request {
     crate::providers::agent().post(&format!("{root}{path}"))
 }
 
-/// A status error still carries a JSON body with the service's `error` string.
 fn request(
     request: ureq::Request,
     token: &str,
     body: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, ApiError> {
     let request = request.set("Authorization", &format!("Token {token}"));
-    // Sent as a string: send_json needs ureq's json feature, which this crate doesn't take.
+
     let sent = match body {
         Some(body) => request
             .set("Content-Type", "application/json")
             .send_string(&body.to_string()),
         None => request.call(),
     };
-    // Never stringify a ureq error directly: its Display prints the full URL,
-    // which is the leak net_reason stops.
+    // Never stringify a ureq error directly: its Display prints the full URL.
     let transport = |message: String| ApiError {
         status: None,
         message,

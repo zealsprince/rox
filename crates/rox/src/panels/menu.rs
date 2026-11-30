@@ -1,8 +1,3 @@
-//! The menu panel: the menubar's menus behind one button, off the same MENUS
-//! table, so a layout keeps them reachable with the menubar hidden. Hand-drawn
-//! like the menubar rather than with gpui-component's PopupMenu, so the two
-//! read the same.
-
 use gpui::{
     App, Bounds, Context, Div, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton,
     MouseDownEvent, Pixels, Point, SharedString, WeakEntity, Window, anchored, canvas, deferred,
@@ -47,16 +42,10 @@ pub struct MenuPanel {
     open_at: Option<Point<Pixels>>,
     open_top: Option<usize>,
     open_sub: Option<usize>,
-    /// The third level: the Window menu's panel picker groups.
     open_subgroup: Option<usize>,
-    /// Painted bounds of the open surfaces, read next frame to pick each
-    /// flyout's side.
     menu_surfaces: [Option<Bounds<Pixels>>; 3],
     button_bounds: Option<Bounds<Pixels>>,
-    /// Held apart from `open_top` so the arrows walk the list without flying
-    /// every menu out. None while the pointer drives.
     nav_top: Option<usize>,
-    /// Some once the keyboard has stepped into the dropdown.
     nav_slot: Option<NavSlot>,
     nav_sub: Option<usize>,
     nav_group: Option<usize>,
@@ -90,8 +79,7 @@ impl MenuPanel {
         }
     }
 
-    // `+ use<>` here and below: a 2024 `impl Trait` return captures every
-    // lifetime in scope, and these must not borrow `cx`.
+    // `+ use<>`: a 2024 `impl Trait` return captures every lifetime, and these mustn't borrow `cx`.
     fn menu_surface_capture(
         &self,
         level: usize,
@@ -169,8 +157,6 @@ impl MenuPanel {
         self.open_flyout(None);
     }
 
-    /// The cursor goes too: a hover elsewhere must not leave a highlight in a
-    /// list it left.
     fn open_flyout(&mut self, index: Option<usize>) {
         self.open_sub = index;
         self.nav_sub = None;
@@ -178,9 +164,7 @@ impl MenuPanel {
         self.nav_group = None;
     }
 
-    /// Reports whether the key was used. An open menu owns the keyboard, so a
-    /// stray key must not land underneath. The key context hands Space and the
-    /// arrows over (see `keymap::PLAYBACK`), since bindings beat listeners.
+    /// An open menu owns the keyboard; bindings beat listeners (see `keymap::PLAYBACK`).
     fn on_key(
         &mut self,
         event: &KeyDownEvent,
@@ -193,7 +177,6 @@ impl MenuPanel {
         }
         let key = event.keystroke.key.as_str();
         if self.open_at.is_none() {
-            // Down opens it too, like any dropdown.
             if matches!(key, "enter" | "space" | "down") {
                 self.open_from_key(window, cx);
                 return true;
@@ -471,8 +454,6 @@ impl MenuPanel {
                     MenuEntry::PanelWindowsSubmenu { label, icon } => self
                         .panel_windows_row(i, label, icon, cx)
                         .into_any_element(),
-                    // An empty stand-in keeps the children in step with the
-                    // entries, as the gated catalog section above does.
                     MenuEntry::PluginsSubmenu { .. } if !plugins_show() => div().into_any_element(),
                     MenuEntry::PluginsSubmenu {
                         label,
@@ -487,8 +468,7 @@ impl MenuPanel {
 
     fn action_row(&self, item: MenuItem, cx: &mut Context<Self>) -> Div {
         let action = item.action;
-        // The static table can't hold state, so toggle rows read their check
-        // live.
+
         let checked = match action {
             MenuAction::ToggleMenubar => settings::hide_menubar(),
             MenuAction::ToggleDesignMode => settings::design_mode(),
@@ -606,7 +586,6 @@ impl MenuPanel {
                     flyout = flyout.child(self.new_row(cx).when(self.nav_on_sub(0), nav_lit));
                 }
                 if presets.is_empty() {
-                    // The Save flyout still has its New row.
                     if !with_new {
                         flyout = flyout.child(
                             div()
@@ -724,12 +703,11 @@ impl MenuPanel {
         self.sub_row(index, label, icon_path, open, cx)
             .when(open, |d| {
                 let presets = crate::panel_presets::saved();
-                // Captures its bounds for the group flyouts' side decision.
+
                 let mut flyout = flyout_side(dropdown(px(180.)).absolute(), self.flyout_left(1))
                     .top(px(-5.))
                     .child(self.menu_surface_capture(2, cx));
-                // Presets take group 0 when present, so the catalog's groups
-                // start one along.
+
                 if !presets.is_empty() {
                     let rows = presets
                         .into_iter()
@@ -863,8 +841,6 @@ impl MenuPanel {
             .child(label)
     }
 
-    /// From a plugin that branches, it trails the plugin's name: the flyout
-    /// lists every plugin's entries in one run.
     fn plugin_panel_row(
         &self,
         panel: PluginPanel,
@@ -942,9 +918,6 @@ impl MenuPanel {
             .child(label_with_icon(icon_path, label))
             .child(chevron())
             .when(open, |d| {
-                // Names come off the filenames, so this never parses a bundle.
-                // The Save flyout drops shipped bundles, which can't be
-                // overwritten.
                 let mut entries = crate::workspaces::all();
                 if target == WorkspaceTarget::Overwrite {
                     entries.retain(|entry| !entry.builtin);
@@ -956,7 +929,6 @@ impl MenuPanel {
                         flyout.child(self.new_workspace_row(cx).when(self.nav_on_sub(0), nav_lit));
                 }
                 if entries.is_empty() {
-                    // The Save flyout still has its New row.
                     if !with_new {
                         flyout = flyout.child(
                             div()
@@ -1056,8 +1028,7 @@ impl MenuPanel {
                                 .text_color(palette::text_muted()),
                         ),
                 )
-                // Only the root defers; the flyouts are plain absolute children,
-                // since nesting a defer panics.
+                // Only the root defers: nesting a defer panics.
                 .when_some(self.open_at, |d, position| {
                     d.child(
                         deferred(
@@ -1126,7 +1097,6 @@ fn chevron() -> impl IntoElement {
         .text_color(palette::text_muted())
 }
 
-/// `label` is a message key off `MENUS`, resolved here.
 fn label_with_icon(icon_path: &'static str, label: &'static str) -> Div {
     div()
         .flex()
@@ -1184,12 +1154,9 @@ impl PanelSettings for MenuPanel {
 impl Render for MenuPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let chrome = self.config.chrome.clone();
-        // A focus stop, which also puts its tab group on the focus path for the
-        // tab-cycle chord.
+
         let focus = self.focus.clone();
-        // `MenuNav` open and `FocusedControl` closed are carve-outs the bare
-        // playback chords respect (see `keymap::PLAYBACK`). Without one, space
-        // would play a track and the arrows would seek.
+        // Carve-outs the bare playback chords respect: without them space plays and arrows seek.
         let context = if self.open_at.is_some() {
             "MenuNav"
         } else {

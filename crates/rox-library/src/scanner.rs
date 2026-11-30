@@ -1,11 +1,3 @@
-//! The scan pipeline: walk folders, read tags through lofty (ADR 4), and
-//! upsert rows in batches. Files whose (mtime, size) match are skipped; a
-//! file whose tags won't parse still indexes under its filename.
-//!
-//! On a big library the cost is stats, not tag reads, so the walk uses the
-//! directory entry's kind and each batch stats in parallel, which hides
-//! exFAT and network-mount latency.
-
 use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -24,16 +16,12 @@ use crate::TrackRow;
 use crate::exclude::Exclusions;
 use crate::store;
 
-/// What the scan indexes and an external open accepts; one list so they
-/// never drift. Tracks the engine's codecs (ADR 2). Video containers stay
-/// off so a scan never swallows a film library.
+/// Shared by the scan and external opens. No video containers: a scan must not swallow films.
 pub const EXTENSIONS: &[&str] = &[
     "flac", "mp3", "wav", "ogg", "oga", "opus", "m4a", "m4b", "aac", "aif", "aiff", "aifc", "mka",
     "caf",
 ];
 
-/// Not in [`EXTENSIONS`]: a sheet is never played, only used to split its
-/// image.
 pub const CUE_EXTENSION: &str = "cue";
 const BATCH: usize = 512;
 
@@ -41,26 +29,18 @@ const BATCH: usize = 512;
 pub struct ScanSummary {
     pub indexed: usize,
     pub unchanged: usize,
-    /// Indexed by filename because the tags wouldn't read.
     pub untagged: usize,
     pub removed: usize,
-    /// Roots that wouldn't list. Their rows stay put.
     pub unreachable: usize,
-    /// Stopped by `progress`. What was counted is stored; the rest never ran.
     pub aborted: bool,
 }
 
-/// Whether a root lists at all. An unplugged drive or a dropped mount reads
-/// as an empty folder to the walk, so nothing gets pruned against one that
-/// doesn't.
+/// An unplugged drive or a dropped mount reads as an empty folder to the walk, so nothing gets
+/// pruned against a root that doesn't list.
 pub fn root_listable(root: &Path) -> bool {
     std::fs::read_dir(root).is_ok()
 }
 
-/// Scan `root` recursively into the store. Blocking. Excluded paths fall out
-/// through the prune like deleted files. `progress` gets (scanned, total,
-/// path) from worker threads, out of order; returning false stops the scan
-/// at the next batch boundary.
 pub fn scan(
     conn: &mut Connection,
     root: &Path,
@@ -71,21 +51,19 @@ pub fn scan(
     let stored_cues = store::cue_subs(conn)?;
     let mut walk = Walk::default();
     collect(root, root, exclude, &mut walk);
-    // Sort by the string form: the prune binary-searches this against stored
-    // path strings, and PathBuf order puts "/m/a/b.mp3" before "/m/a.mp3".
-    // Unstable is fine (no duplicates) and saves a scratch buffer at 10M paths.
+    // Sort by the string form: the prune binary-searches stored path strings, and PathBuf order
+    // puts "/m/a/b.mp3" before "/m/a.mp3".
     walk.audio
         .sort_unstable_by(|a, b| a.to_string_lossy().cmp(&b.to_string_lossy()));
 
     let claimed = claims(&walk.cues, &walk.audio);
-    // An image no sheet claims any more must be re-read even if unchanged, or
-    // dropping its cue rows would lose the file.
+
     for path in stored_cues.keys() {
         if !claimed.contains_key(Path::new(path)) {
             known.remove(path);
         }
     }
-    // Borrowed, not cloned: at ten million files a second copy is a gigabyte.
+
     let files: Vec<&PathBuf> = walk
         .audio
         .iter()
@@ -134,7 +112,6 @@ pub fn scan(
         }
     }
 
-    // One image per task: each is a single probe that fans out into rows.
     if !summary.aborted {
         let images: Vec<&PathBuf> = claimed.keys().collect();
         for chunk in images.chunks(BATCH) {
@@ -160,8 +137,7 @@ pub fn scan(
                         batch.extend(rows);
                     }
                 }
-                // Always square the stored subsongs with the sheet: retire the plain sub 0
-                // row and any tracks a re-edited sheet dropped.
+
                 let keep: Vec<u16> = claimed[image].tracks.iter().map(|t| t.number).collect();
                 store::retain_subs(conn, &image.to_string_lossy(), &keep)?;
             }
@@ -176,7 +152,6 @@ pub fn scan(
         }
     }
 
-    // An image whose sheet is gone keeps only its plain row.
     if !summary.aborted {
         for path in stored_cues.keys() {
             if !claimed.contains_key(Path::new(path)) {
@@ -185,27 +160,22 @@ pub fn scan(
         }
     }
 
-    // Prune stored rows the walk didn't find. Never after an aborted walk, which
-    // stopped short of files that are still there.
+    // Never prune after an aborted walk, which stopped short of files that are still there.
     if !root_listable(root) {
         summary.unreachable = 1;
     } else if !summary.aborted {
         summary.removed = store::prune_missing(conn, root, &walk.audio)?;
     }
-    // Relink playlist members, listens and bookmarks orphaned by an earlier
-    // prune.
+
     crate::playlists::reattach(conn)?;
     crate::listens::reattach(conn)?;
     crate::bookmarks::reattach(conn)?;
     Ok(summary)
 }
 
-/// Re-read exactly these files, the writer's write-back: the library
-/// converges without a rescan. Blocking.
 pub fn reindex(conn: &mut Connection, paths: &[PathBuf]) -> rusqlite::Result<usize> {
     let known = HashMap::new();
-    // A named sheet means re-cut its images. Sheets beside a named audio file
-    // count too, or a touched image comes back as one plain row.
+
     let mut dirs: Vec<&Path> = paths.iter().filter_map(|p| p.parent()).collect();
     dirs.sort();
     dirs.dedup();
@@ -238,7 +208,6 @@ pub fn reindex(conn: &mut Connection, paths: &[PathBuf]) -> rusqlite::Result<usi
     let rows: Vec<TrackRow> = targets
         .par_iter()
         .flat_map(|path| match claimed.get(path) {
-            // An empty stored-subs map forces the read.
             Some(claim) => match process_cue(path, claim, &known, &HashMap::new()) {
                 CueOutcome::Indexed(rows) => rows,
                 _ => Vec::new(),
@@ -252,7 +221,7 @@ pub fn reindex(conn: &mut Connection, paths: &[PathBuf]) -> rusqlite::Result<usi
     if !rows.is_empty() {
         store::insert_batch(conn, &rows)?;
         settle_albums(conn, &rows)?;
-        // Same subsong bookkeeping as a full scan, in the same order.
+
         for (image, claim) in &claimed {
             let keep: Vec<u16> = claim.tracks.iter().map(|t| t.number).collect();
             store::retain_subs(conn, &image.to_string_lossy(), &keep)?;
@@ -260,7 +229,7 @@ pub fn reindex(conn: &mut Connection, paths: &[PathBuf]) -> rusqlite::Result<usi
         for path in targets.iter().filter(|p| !claimed.contains_key(*p)) {
             store::retain_subs(conn, &path.to_string_lossy(), &[0])?;
         }
-        // A returning watched file gets the same reattach a scan runs.
+
         crate::playlists::reattach(conn)?;
         crate::listens::reattach(conn)?;
         crate::bookmarks::reattach(conn)?;
@@ -268,8 +237,6 @@ pub fn reindex(conn: &mut Connection, paths: &[PathBuf]) -> rusqlite::Result<usi
     Ok(rows.len())
 }
 
-/// Re-run the folder compilation rule over the folders these rows landed in.
-/// A stored row carries the borrowed album artist again until this runs.
 fn settle_albums(conn: &mut Connection, rows: &[TrackRow]) -> rusqlite::Result<()> {
     let mut dirs: Vec<&Path> = rows
         .iter()
@@ -281,14 +248,9 @@ fn settle_albums(conn: &mut Connection, rows: &[TrackRow]) -> rusqlite::Result<(
     Ok(())
 }
 
-/// Kept apart from the store write so reads run in parallel and the write
-/// stays one transaction.
 enum Outcome {
-    /// Vanished or wouldn't stat between the walk and the read.
     Missing,
-    /// (mtime, size) matched the stored row.
     Unchanged,
-    /// Boxed to keep the enum small.
     Indexed { row: Box<TrackRow>, untagged: bool },
 }
 
@@ -303,8 +265,7 @@ fn process_file(path: &Path, known: &HashMap<String, (i64, u64)>) -> Outcome {
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    // Borrowed for the lookup: an allocation per skipped file is most of what
-    // the fast path would cost.
+
     let path_str = path.to_string_lossy();
     if known.get(path_str.as_ref()) == Some(&(mtime, size)) {
         return Outcome::Unchanged;
@@ -325,8 +286,6 @@ fn process_file(path: &Path, known: &HashMap<String, (i64, u64)>) -> Outcome {
     }
 }
 
-/// Read a file outside any scanned root (drop, CLI open) the way a scan
-/// would. None only when it won't stat.
 pub fn read_one(path: &Path) -> Option<TrackRow> {
     let meta = std::fs::metadata(path).ok()?;
     let size = meta.len();
@@ -345,22 +304,16 @@ pub fn read_one(path: &Path) -> Option<TrackRow> {
     })
 }
 
-/// The scan's walk without the store, for maintenance passes. Honours
-/// `exclude`. Blocking.
 pub fn audio_files(root: &Path, exclude: &Exclusions) -> Vec<PathBuf> {
     audio_files_in(root, root, exclude)
 }
 
-/// For a folder under `root`: root-anchored patterns still anchor at the
-/// root.
 pub fn audio_files_in(root: &Path, dir: &Path, exclude: &Exclusions) -> Vec<PathBuf> {
     let mut walk = Walk::default();
     collect(root, dir, exclude, &mut walk);
     walk.audio
 }
 
-/// The one filter deciding what becomes a track, shared by the walk and the
-/// watcher.
 pub fn is_audio(path: &Path) -> bool {
     !is_junk(path)
         && path
@@ -369,8 +322,6 @@ pub fn is_audio(path: &Path) -> bool {
             .is_some_and(|e| EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
-/// .DS_Store and AppleDouble `._name` sidecars, which keep the real
-/// extension and would land as rows that never decode.
 pub fn is_junk(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
@@ -378,9 +329,7 @@ pub fn is_junk(path: &Path) -> bool {
     name == ".DS_Store" || name.starts_with("._")
 }
 
-/// `.Trashes` and `$RECYCLE.BIN` would put deleted tracks back in the
-/// library; the rest only cost walk time. Case-insensitive, like the
-/// volumes.
+/// `.Trashes` and `$RECYCLE.BIN` would put deleted tracks back in the library.
 const JUNK_DIRS: &[&str] = &[
     ".Trashes",
     ".Spotlight-V100",
@@ -391,10 +340,7 @@ const JUNK_DIRS: &[&str] = &[
     "@eaDir",
 ];
 
-/// Kept short on purpose: a wrong skip loses real music silently. Never
-/// applied to the walk's own root.
 pub fn is_junk_dir(path: &Path) -> bool {
-    // A folder can have an AppleDouble sidecar of its own.
     if is_junk(path) {
         return true;
     }
@@ -404,7 +350,6 @@ pub fn is_junk_dir(path: &Path) -> bool {
         .is_some_and(|name| JUNK_DIRS.iter().any(|junk| name.eq_ignore_ascii_case(junk)))
 }
 
-/// Never playable and never a row; it only cuts the image beside it.
 pub fn is_cue(path: &Path) -> bool {
     !is_junk(path)
         && path
@@ -413,8 +358,6 @@ pub fn is_cue(path: &Path) -> bool {
             .is_some_and(|e| e.eq_ignore_ascii_case(CUE_EXTENSION))
 }
 
-/// Audio, or a cue sheet whose edit re-cuts its image. Filtering on
-/// [`is_audio`] alone would drop sheet edits.
 pub fn is_relevant(path: &Path) -> bool {
     is_audio(path) || is_cue(path)
 }
@@ -425,10 +368,9 @@ struct Walk {
     cues: Vec<PathBuf>,
 }
 
-/// `root` is only there so slashed exclude patterns anchor at it.
 fn collect(root: &Path, dir: &Path, exclude: &Exclusions, out: &mut Walk) {
     let mut seen = HashSet::new();
-    // Seed with the root so a link back up to it stops too.
+
     if let Ok(canon) = std::fs::canonicalize(dir) {
         seen.insert(canon);
     }
@@ -447,30 +389,24 @@ fn collect_into(
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        // Exclusions first: a matching folder is skipped without a stat.
+
         if exclude.matches(root, &path) {
             continue;
         }
 
-        // The entry's kind avoids a stat per file; symlinks and filesystems that
-        // omit the kind fall back to one.
         let is_dir = match entry.file_type() {
             Ok(ft) if !ft.is_symlink() => ft.is_dir(),
             _ => path.is_dir(),
         };
         if is_dir {
-            // Skip OS metadata folders and volume trash outright.
             if is_junk_dir(&path) {
                 continue;
             }
 
-            // Symlink loop guard: skip a real path already walked. One that won't
-            // canonicalize still gets walked, and read_dir ends the loop.
-            if let Ok(canon) = std::fs::canonicalize(&path) {
-                // Already walked this real path: a cycle, skip it.
-                if !seen.insert(canon) {
-                    continue;
-                }
+            if let Ok(canon) = std::fs::canonicalize(&path)
+                && !seen.insert(canon)
+            {
+                continue;
             }
             collect_into(root, &path, exclude, out, seen);
         } else if is_audio(&path) {
@@ -483,7 +419,6 @@ fn collect_into(
 
 struct Claim {
     cue_path: PathBuf,
-    /// Folded into the row's mtime, so a sheet edit reindexes the image.
     cue_mtime: i64,
     album: String,
     album_artist: String,
@@ -492,8 +427,6 @@ struct Claim {
     tracks: Vec<crate::cue::CueTrack>,
 }
 
-/// A sheet that won't parse or resolves to nothing claims nothing. Two
-/// sheets naming one image: the last read wins.
 fn claims(cues: &[PathBuf], audio: &[PathBuf]) -> HashMap<PathBuf, Claim> {
     if cues.is_empty() {
         return HashMap::new();
@@ -542,16 +475,11 @@ fn claims(cues: &[PathBuf], audio: &[PathBuf]) -> HashMap<PathBuf, Claim> {
     out
 }
 
-/// Loosening tries: exact name, any casing, then the same stem under any
-/// audio extension (rippers write `.wav` and leave `.flac`). Only walked files
-/// match, so an undecodable `.bin` image resolves to nothing.
 fn resolve_image(
     cue_dir: &Path,
     arg: &str,
     by_dir: &HashMap<&Path, Vec<&Path>>,
 ) -> Option<PathBuf> {
-    // Windows sheets use backslashes, and a multi-disc sheet may point into a
-    // subfolder.
     let arg = arg.replace('\\', "/");
     let rel = Path::new(&arg);
     let name = rel.file_name()?.to_str()?;
@@ -585,13 +513,10 @@ fn resolve_image(
 
 enum CueOutcome {
     Missing,
-    /// Nothing read; holds the skipped track count.
     Unchanged(usize),
     Indexed(Vec<TrackRow>),
 }
 
-/// The unchanged check uses the combined mtime and the stored subsongs, so a
-/// sheet edit alone still re-emits.
 fn process_cue(
     image: &Path,
     claim: &Claim,
@@ -608,7 +533,7 @@ fn process_cue(
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    // The later of image and sheet, so a touched sheet counts as a change.
+
     let mtime = image_mtime.max(claim.cue_mtime);
     let path_str = image.to_string_lossy().into_owned();
     let subs: Vec<u16> = claim.tracks.iter().map(|t| t.number).collect();
@@ -616,16 +541,10 @@ fn process_cue(
         return CueOutcome::Unchanged(subs.len());
     }
 
-    // One probe for the whole disc, not one per track.
     let image_tags = read_tags(image).unwrap_or_else(|| fallback_row(image));
     CueOutcome::Indexed(cue_rows(image, claim, &image_tags, size, mtime))
 }
 
-/// A disc image has one set of tags for every track on it, so the sheet
-/// leads and the image's tags fill gaps. A file the sheet gives a single
-/// track is a rip already cut and tagged per song: there the tags lead and
-/// the sheet fills gaps, so a ripper's "Unknown Artist" can't beat a tag
-/// someone wrote.
 fn cue_rows(
     image: &Path,
     claim: &Claim,
@@ -637,8 +556,6 @@ fn cue_rows(
     let cue_path = claim.cue_path.to_string_lossy().into_owned();
     let tags_lead = claim.tracks.len() == 1;
 
-    // An untagged file's title is its file name, which mustn't outrank the
-    // sheet's.
     let tagged_title = match image_tags.title == filename_title(image) {
         true => "",
         false => image_tags.title.as_str(),
@@ -659,15 +576,11 @@ fn cue_rows(
         .tracks
         .iter()
         .map(|track| {
-            // The last track runs to the file's end; a sheet that outlived its image
-            // floors at zero.
             let duration_ms = track
                 .span
                 .len_ms()
                 .unwrap_or_else(|| image_tags.duration_ms.saturating_sub(track.span.start_ms));
 
-            // The parser already handed a bare track the sheet's PERFORMER, so an
-            // empty one means the sheet names nobody.
             let artist = pick(&track.performer, &image_tags.artist);
             let title = match pick(&track.title, tagged_title) {
                 title if title.is_empty() => image_tags.title.clone(),
@@ -684,8 +597,6 @@ fn cue_rows(
             };
             let album = pick(&claim.album, &image_tags.album);
 
-            // A sheet's REM DATE is a bare year, so the month and day only come
-            // with the image's own date.
             let dated_by_tags = match tags_lead {
                 true => image_tags.year != 0,
                 false => claim.year == 0,
@@ -695,8 +606,6 @@ fn cue_rows(
                 false => (claim.year, 0, 0),
             };
 
-            // A subsong carries the image's sort name only where it kept the image's
-            // value.
             let inherit = |value: &str, image_value: &str, image_sort: &str| {
                 if value == image_value {
                     image_sort.to_string()
@@ -726,7 +635,6 @@ fn cue_rows(
                 year,
                 month,
                 day,
-                // The sheet knows nothing about discs.
                 disc_no: image_tags.disc_no,
                 track_no: track.number,
                 duration_ms,
@@ -734,9 +642,6 @@ fn cue_rows(
                 bitrate_kbps: image_tags.bitrate_kbps,
                 sample_rate_hz: image_tags.sample_rate_hz,
                 bit_depth: image_tags.bit_depth,
-                // An image's rating, track gain and tempo describe the whole disc, so
-                // only a file that is one track keeps them. A subsong without a
-                // tempo goes to the analysis pass instead.
                 rating: match tags_lead {
                     true => image_tags.rating,
                     false => 0,
@@ -765,12 +670,7 @@ fn cue_rows(
         .collect()
 }
 
-/// Isolated per file: a parser error or panic costs that file its tags,
-/// never the scan.
-///
-/// MPEG, FLAC, MP4 and Opus parse natively so the rating (and Opus's R128
-/// gain), which the generic tag drops, come off the same single parse. The
-/// native file converts to a `TaggedFile` exactly as `Probe::read` would.
+/// Isolated per file: a parser error or panic costs that file its tags, never the scan.
 fn read_tags(path: &Path) -> Option<TrackRow> {
     let source = crate::tag_source::open(path).ok()?;
     let (file, rating, r128) = catch_unwind(AssertUnwindSafe(move || {
@@ -779,7 +679,7 @@ fn read_tags(path: &Path) -> Option<TrackRow> {
             .ok()?
             .options(crate::parse_opts());
         let opts = crate::parse_opts();
-        // guess_file_type rewinds, so read_from sees what Probe::read would.
+
         match probe.file_type() {
             Some(lofty::file::FileType::Mpeg) => {
                 let mut reader = probe.into_inner();
@@ -813,8 +713,7 @@ fn read_tags(path: &Path) -> Option<TrackRow> {
     .ok()??;
     let mut row = fallback_row(path);
     row.duration_ms = file.properties().duration().as_millis() as u32;
-    // A fragmented MP4 has empty sample tables, so lofty says zero; read the
-    // movie header instead (see [`crate::mp4`]).
+    // A fragmented MP4 has empty sample tables, so lofty says zero; read the movie header instead.
     if row.duration_ms == 0
         && let Some(secs) = crate::mp4::fragment_duration_secs(path)
     {
@@ -828,7 +727,6 @@ fn read_tags(path: &Path) -> Option<TrackRow> {
         lofty::file::FileType::Opus => Some("opus"),
         lofty::file::FileType::Aiff => Some("aiff"),
         lofty::file::FileType::Aac => Some("aac"),
-        // Mp4 holds AAC or ALAC and lofty doesn't say which; keep the guess.
         _ => None,
     } {
         row.codec = codec.to_string();
@@ -839,7 +737,7 @@ fn read_tags(path: &Path) -> Option<TrackRow> {
         .or_else(|| file.properties().overall_bitrate())
         .unwrap_or(0) as u16;
     row.sample_rate_hz = file.properties().sample_rate().unwrap_or(0);
-    // Lossy formats have no bit depth.
+
     row.bit_depth = file.properties().bit_depth().unwrap_or(0);
     if let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) {
         let text =
@@ -848,15 +746,14 @@ fn read_tags(path: &Path) -> Option<TrackRow> {
             row.title = t.into_owned();
         }
         row.artist = text(tag.artist());
-        // Falls back to the track artist so a plain album groups the same either
-        // way.
+
         row.album_artist = tag
             .get_string(lofty::tag::ItemKey::AlbumArtist)
             .filter(|s| !s.is_empty())
             .unwrap_or(&row.artist)
             .to_string();
         row.album = text(tag.album());
-        // No fallback to the display name: the projection decides that.
+
         row.title_sort = tag
             .get_string(lofty::tag::ItemKey::TrackTitleSortOrder)
             .unwrap_or_default()
@@ -869,8 +766,7 @@ fn read_tags(path: &Path) -> Option<TrackRow> {
             .get_string(lofty::tag::ItemKey::AlbumArtistSortOrder)
             .unwrap_or_default()
             .to_string();
-        // Except here: an album artist borrowed from the artist borrows its sort
-        // name. The cue path inherits the same way.
+
         if row.album_artist_sort.is_empty() && row.album_artist == row.artist {
             row.album_artist_sort = row.artist_sort.clone();
         }
@@ -878,12 +774,10 @@ fn read_tags(path: &Path) -> Option<TrackRow> {
             .get_string(lofty::tag::ItemKey::AlbumTitleSortOrder)
             .unwrap_or_default()
             .to_string();
-        // Vorbis repeats GENRE and ID3v2.4 null-separates TCON; lofty hands both
-        // over as items.
+
         row.genre = crate::genre::join(tag.get_strings(lofty::tag::ItemKey::Genre));
-        // lofty hands every COMM frame over as a comment, iTunNORM and friends
-        // included, with the frame's description on the item. Only the bare one
-        // is the comment a person wrote.
+        // lofty hands every COMM frame over as a comment, iTunNORM included. Only the bare one is
+        // the comment a person wrote.
         row.comment = tag
             .get_items(lofty::tag::ItemKey::Comment)
             .filter(|item| item.description().is_empty())
@@ -902,10 +796,9 @@ fn read_tags(path: &Path) -> Option<TrackRow> {
             .unwrap_or(0) as u16;
         row.bpm = crate::tempo::read(tag);
     }
-    // Read across every tag: mp3gain writes to an APEv2 tag beside an ID3v2
-    // primary that has none.
+    // Read across every tag: mp3gain writes to an APEv2 tag beside an ID3v2 primary that has none.
     row.replay_gain = replay_gain_across_tags(&file);
-    // Opus carries R128 instead; a standard tag still wins.
+
     if let Some(r128) = r128
         && !row.replay_gain.any()
     {
@@ -915,17 +808,13 @@ fn read_tags(path: &Path) -> Option<TrackRow> {
     Some(row)
 }
 
-/// RIFF INFO has one field for the track and no total, so taggers write
-/// "1/13" into it, which lofty's accessor won't parse.
+/// RIFF INFO has no track total, so taggers write "1/13", which lofty's accessor won't parse.
 fn number_before_slash(text: &str) -> Option<u32> {
     let (number, _) = text.split_once('/')?;
 
     number.trim().parse().ok()
 }
 
-/// First tag holding each key wins, per key, primary first. Only ReplayGain
-/// reads this wide: a second tag disagreeing about the title is a conflict,
-/// not a gap.
 fn replay_gain_across_tags(file: &TaggedFile) -> crate::replaygain::ReplayGain {
     let mut rg = crate::replaygain::ReplayGain::default();
     let primary = file.primary_tag();
@@ -946,8 +835,6 @@ fn replay_gain_across_tags(file: &TaggedFile) -> crate::replaygain::ReplayGain {
     rg
 }
 
-/// Filename as title, extension as codec. The caller fills path, size and
-/// mtime.
 fn fallback_row(path: &Path) -> TrackRow {
     TrackRow {
         title_sort: String::new(),
@@ -1025,8 +912,6 @@ mod tests {
         assert!(!is_junk_dir(Path::new("/m/Album")));
     }
 
-    /// The walk is what the prune diffs against, so anything it yields here
-    /// becomes a row.
     #[test]
     fn the_walk_yields_only_real_audio() {
         let dir = std::env::temp_dir().join(format!("rox-scanner-junk-{}", std::process::id()));
@@ -1363,7 +1248,6 @@ mod tests {
             [crate::compilation::VARIOUS_ARTISTS; 3]
         );
 
-        // A tag edit re-reads one file, which borrows its artist again.
         writer::commit(
             &edited,
             &[Change {
@@ -1477,8 +1361,6 @@ mod tests {
         let path = dir.join("track.mp3");
         std::fs::write(&path, &audio).unwrap();
 
-        // The described frame goes first, so a read that ignores descriptions
-        // picks it.
         let mut tag = Id3v2Tag::new();
         tag.insert(Frame::Comment(CommentFrame::new(
             lofty::TextEncoding::UTF8,
@@ -1626,8 +1508,6 @@ mod tests {
         assert_eq!(store::count(&conn).unwrap(), 2);
     }
 
-    /// "a/" against "a.mp3" is where path order and string order disagree;
-    /// sorted wrong, the prune would delete rows for files still there.
     #[test]
     fn a_rescan_keeps_files_whose_names_straddle_a_folder() {
         let dir = std::env::temp_dir().join("rox-scanner-prune-order");
@@ -1734,7 +1614,6 @@ mod tests {
         assert_eq!(row.bit_depth, 16);
     }
 
-    /// A twelve-second image cut into 3s, 3s, and the rest.
     const SHEET: &str = r#"REM GENRE "Post Rock"
 REM DATE 2003
 PERFORMER "The Band"
@@ -1783,8 +1662,6 @@ FILE "disc.wav" WAVE
         rows.map(Result::unwrap).collect()
     }
 
-    /// Second-granularity mtimes: a rewrite inside the same second would look
-    /// untouched.
     fn touch_ahead(path: &Path) {
         let ahead = std::time::SystemTime::now() + std::time::Duration::from_secs(120);
         std::fs::File::options()
@@ -1927,7 +1804,6 @@ FILE "disc.wav" WAVE
         std::fs::write(&cue, SHEET).unwrap();
         scan(&mut conn, &dir, &Exclusions::default(), |_, _, _| true).unwrap();
 
-        // Same three tracks, so only the mtime can trigger the re-read.
         std::fs::write(&cue, SHEET.replace("\"Two\"", "\"Second\"")).unwrap();
         touch_ahead(&cue);
         let summary = scan(&mut conn, &dir, &Exclusions::default(), |_, _, _| true).unwrap();
@@ -1994,7 +1870,7 @@ FILE "disc.wav" WAVE
         out.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
         out.extend_from_slice(b"WAVEfmt ");
         out.extend_from_slice(&16u32.to_le_bytes());
-        out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        out.extend_from_slice(&1u16.to_le_bytes());
         out.extend_from_slice(&channels.to_le_bytes());
         out.extend_from_slice(&rate.to_le_bytes());
         out.extend_from_slice(&byte_rate.to_le_bytes());
@@ -2210,7 +2086,6 @@ FILE "disc.wav" WAVE
         assert_eq!(row.track_no, 1);
     }
 
-    /// One second of a 440 Hz tone.
     fn opus_fixture() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../rox-playback/tests/fixtures/tone-440.opus")
     }
@@ -2224,7 +2099,7 @@ FILE "disc.wav" WAVE
             "one second within 10 ms, got {} ms",
             row.duration_ms
         );
-        // The row reports what lofty reads; playback resamples to 48 kHz anyway.
+
         assert_eq!(row.sample_rate_hz, 48_000);
         assert!(
             row.replay_gain.track_db.is_none(),

@@ -1,7 +1,3 @@
-//! AutoEq client and profile parser: the master index, search over it, and
-//! the EQ text formats (FixedBandEQ, ParametricEQ, GraphicEQ, CSV) folded onto
-//! the ten ISO octave bands.
-
 use std::cmp::Ordering;
 
 use crate::providers::{agent, net_reason};
@@ -20,9 +16,7 @@ pub const INDEX_URL: &str =
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AutoEqEntry {
     pub name: String,
-    /// Relative to `results/`, percent-encoding kept, e.g. "oratory1990/over-ear/Sennheiser%20HD%20600".
     pub path: String,
-    /// The measurement rig, e.g. "crinacle on 711".
     pub source: String,
 }
 
@@ -33,12 +27,10 @@ pub struct AutoEqProfile {
     pub gains_db: [f32; BANDS],
 }
 
-/// One octave, matching `rox_playback::eq::Q_DEFAULT`. Mirrored rather than
-/// imported: this module is the file format and knows nothing of the engine.
+/// Matches `rox_playback::eq::Q_DEFAULT`, mirrored because this module knows
+/// nothing of the engine.
 pub const Q_OCTAVE: f32 = std::f32::consts::SQRT_2;
 
-/// A hand-shaped band needs all three numbers; [`AutoEqProfile`] is the
-/// flattened gains-only case.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BandSetting {
     pub hz: f32,
@@ -46,9 +38,6 @@ pub struct BandSetting {
     pub q: f32,
 }
 
-/// The run up to the delimiter that closes the one already open, counting
-/// nested pairs; `text` starts one byte past the opener. Byte offsets are safe
-/// because the delimiters are ASCII.
 fn balanced_run(text: &str, open: u8, close: u8) -> Option<(&str, usize)> {
     let mut depth = 1usize;
 
@@ -67,9 +56,8 @@ fn balanced_run(text: &str, open: u8, close: u8) -> Option<(&str, usize)> {
     None
 }
 
-/// Lines look like `- [Name (Variant)](./rig/Name%20(Variant)) by rig`. The
-/// index leaves parentheses literal in paths, so both halves are scanned by
-/// counting pairs: stopping at the first `)` fetches a path that 404s.
+/// The index leaves parentheses literal in paths, so pairs are counted:
+/// stopping at the first `)` fetches a path that 404s.
 pub fn parse_index(text: &str) -> Vec<AutoEqEntry> {
     let mut entries = Vec::new();
 
@@ -89,10 +77,8 @@ pub fn parse_index(text: &str) -> Vec<AutoEqEntry> {
             continue;
         };
 
-        // Kept exactly as written, encoding and all: it goes back out as a URL.
         let path = raw_path.strip_prefix("./").unwrap_or(raw_path);
-        // A few upstream lines carry a stray extra ")"; keep it out of the
-        // source.
+
         let trailing = link[after_link..].trim().trim_start_matches(')').trim();
         let source = trailing.strip_prefix("by ").unwrap_or(trailing);
 
@@ -134,7 +120,6 @@ pub fn filter_entries<'a>(
                 return None;
             }
 
-            // Lower is better.
             let full_lower = query.to_lowercase();
             let score = if name_lower == full_lower {
                 0
@@ -217,8 +202,6 @@ fn closest_band(hz: f32) -> usize {
         .unwrap_or(0)
 }
 
-/// Reads FixedBandEQ/ParametricEQ filter lines, `GraphicEQ:` lines, and
-/// CSV response points.
 pub fn parse_profile(name: &str, text: &str) -> Result<AutoEqProfile, String> {
     let mut gains_db = [0.0f32; BANDS];
     let mut preamp_db = None;
@@ -293,9 +276,6 @@ pub fn parse_profile(name: &str, text: &str) -> Result<AutoEqProfile, String> {
     })
 }
 
-/// Equalizer APO parametric text, the format AutoEq publishes. Parametric
-/// rather than GraphicEQ because bands here move and narrow; written at the
-/// window's precision so a save and reload is a no-op.
 pub fn format_bands(name: &str, bands: &[BandSetting], preamp_db: Option<f32>) -> String {
     let mut out = format!("# {name}\n");
 
@@ -316,8 +296,6 @@ pub fn format_bands(name: &str, bands: &[BandSetting], preamp_db: Option<f32>) -
     out
 }
 
-/// One band per enabled filter line. None when there are none, so the caller
-/// falls back to [`parse_profile`].
 pub fn parse_bands(text: &str) -> Option<Vec<BandSetting>> {
     let bands: Vec<BandSetting> = text
         .lines()
@@ -329,7 +307,6 @@ pub fn parse_bands(text: &str) -> Option<Vec<BandSetting>> {
     (!bands.is_empty()).then_some(bands)
 }
 
-/// A line with no Q reads at one octave, which is what fixed-band files mean.
 fn filter_band(line: &str) -> Option<BandSetting> {
     let lower = line.to_lowercase();
     if !lower.contains(" on ") && !lower.contains(": on ") {
@@ -340,13 +317,12 @@ fn filter_band(line: &str) -> Option<BandSetting> {
     let mut gain_db: Option<f32> = None;
     let mut q: Option<f32> = None;
 
-    // Fields are labelled, and shelves carry fewer than peaks, so read by label.
     let tokens: Vec<&str> = line.split_whitespace().collect();
     for (index, token) in tokens.iter().enumerate() {
         let Some(value) = tokens.get(index + 1) else {
             continue;
         };
-        // The unit is attached ("31Hz") in some files and separate in others.
+
         let number = |unit: &str| {
             let lower = value.to_lowercase();
             lower
@@ -445,8 +421,6 @@ GraphicEQ: 20 -0.3; 32 6.9; 64 3.3; 125 -1.1; 250 -1.6; 500 0.6; 1000 -0.8; 2000
         assert_eq!(entries[1].source, "oratory1990");
     }
 
-    /// Real index lines with parentheses in name and path, including two
-    /// runs back to back.
     #[test]
     fn parentheses_in_a_name_and_a_path_survive() {
         const LINES: &str = r#"
@@ -516,8 +490,6 @@ GraphicEQ: 20 -0.3; 32 6.9; 64 3.3; 125 -1.1; 250 -1.6; 500 0.6; 1000 -0.8; 2000
         assert_eq!(entries[1].source, "oratory1990");
     }
 
-    /// Percent-encoded parentheses carry no depth for the scan and go back out
-    /// untouched.
     #[test]
     fn encoded_parentheses_in_a_path_are_left_alone() {
         const LINE: &str = "- [1MORE Aero (ANC Off)](./HypetheSonics/GRAS%20RA0045%20in-ear/1MORE%20Aero%20%28ANC%20Off%29) by HypetheSonics on GRAS RA0045";
@@ -591,8 +563,6 @@ GraphicEQ: 20 -0.3; 32 6.9; 64 3.3; 125 -1.1; 250 -1.6; 500 0.6; 1000 -0.8; 2000
         assert!((profile.gains_db[9] - -6.5).abs() < 0.05);
     }
 
-    /// Center, gain and width all survive a preset file, including bands
-    /// dragged off their octave. The reason presets aren't GraphicEQ.
     #[test]
     fn bands_round_trip_through_a_preset_file() {
         let shaped = vec![

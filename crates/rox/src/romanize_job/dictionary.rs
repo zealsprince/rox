@@ -1,6 +1,3 @@
-//! The app-global half of a Japanese dictionary download; everything else lives
-//! in [`rox_romanize::dictionary`].
-
 use std::sync::Arc;
 
 use gpui::{App, Global};
@@ -21,7 +18,6 @@ pub fn progress(cx: &App) -> Option<Arc<Progress>> {
     cx.try_global::<Running>().and_then(|r| r.0.clone())
 }
 
-/// As (dictionary id, reason). Cleared when a new download starts.
 pub fn last_failure(cx: &App) -> Option<(String, String)> {
     cx.try_global::<LastFailure>().and_then(|f| f.0.clone())
 }
@@ -39,7 +35,7 @@ pub fn start(dictionary: &'static Dictionary, cx: &mut App) {
     let progress = Arc::new(Progress::new(dictionary));
     cx.set_global(Running(Some(progress.clone())));
     cx.set_global(LastFailure(None));
-    // Quitting cancels, and a cancelled fetch deletes its part file.
+
     cx.on_app_quit({
         let progress = progress.clone();
         move |_| {
@@ -62,8 +58,7 @@ pub fn start(dictionary: &'static Dictionary, cx: &mut App) {
                 cx.set_global(LastFailure(Some((dictionary.id.to_string(), reason))));
             } else {
                 log::info!("dictionary download: {} installed", dictionary.id);
-                // The shared dictionary caches that there was none, so reload
-                // or the install waits for a restart.
+
                 rox_romanize::reload();
             }
             cx.set_global(Running(None));

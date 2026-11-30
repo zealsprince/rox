@@ -1,24 +1,5 @@
-//! The inspector's arrange tools as arithmetic: an item's place moved so its
-//! box lines up with an edge or the middle of its parent's box, or sized to
-//! fill or fit inside it. Pure, so every case is a test.
-//!
-//! The box is the one the item draws at depth 0, before any turn: its size
-//! in the parent's units, times its scale for an item that takes
-//! perspective. A flat item stores a scale and draws without it, so its box
-//! is its size. A turned item aligns by that unturned box, which the
-//! inspector says under the row. The anchor and the units of each side
-//! stay as they were: only the position moves for an align, and the size
-//! changes in its own unit for a fill or a fit. A fractional x or y is
-//! written back as a fraction, and a fraction plus units moves its units.
-//!
-//! An item in a stack measures from its cell, where the stack puts its box
-//! and gives it its size, which a child that grows takes, instead of from
-//! its anchor. The editor keeps the tools that would move it along the
-//! stack's axis switched off.
-
 use rox_canvas::{Length, Place, Stack, StackCell};
 
-/// Which line of the parent's box an align uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Line {
     Left,
@@ -39,8 +20,6 @@ impl Line {
         Line::Bottom,
     ];
 
-    /// The axis it moves along, 0 for x, and where on that axis the item's
-    /// box lands: 0 for the near edge, 0.5 the middle, 1 the far edge.
     pub(crate) fn axis_and_end(self) -> (usize, f32) {
         match self {
             Line::Left => (0, 0.),
@@ -53,18 +32,13 @@ impl Line {
     }
 }
 
-/// What one press of the row does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Arrange {
     Align(Line),
-    /// Covers the parent's box edge to edge.
     Fill,
-    /// The largest box with the item's own shape that fits inside, centred.
     Fit,
 }
 
-/// The place after `arrange`, or None when there's nothing to do it with:
-/// an item with no area, or a parent with none.
 pub(crate) fn arranged(
     place: &Place,
     parent: [f32; 2],
@@ -118,9 +92,6 @@ pub(crate) fn arranged(
     Some(out)
 }
 
-/// Whether `arrange` leaves a stacked item where the stack put it along
-/// the stack's axis: only an align across it does. Fill and Fit centre the
-/// box both ways.
 pub(crate) fn free_in(arrange: Arrange, stack: Stack) -> bool {
     match arrange {
         Arrange::Align(line) => line.axis_and_end().0 != stack.axis.along(),
@@ -128,7 +99,6 @@ pub(crate) fn free_in(arrange: Arrange, stack: Stack) -> bool {
     }
 }
 
-/// The item's drawn box in the parent's units: left, top, width, height.
 pub(crate) fn drawn_box(
     place: &Place,
     parent: [f32; 2],
@@ -155,7 +125,6 @@ fn sizes(place: &Place, parent: [f32; 2], cell: Option<StackCell>) -> [f32; 2] {
     }
 }
 
-/// x and y set to `units`, each axis written in the unit it already uses.
 fn moved_to(place: &mut Place, parent: [f32; 2], units: [f32; 2]) {
     for axis in 0..2 {
         place.position.xy[axis] = place.position.xy[axis].with_units(units[axis], parent[axis]);
@@ -166,9 +135,6 @@ fn drawn_scale(place: &Place, flat: bool) -> f32 {
     if flat { 1. } else { place.scale }
 }
 
-/// The box's middle: the anchor's point on the parent, then the item's own
-/// anchor point placed on it, as the projection lays it out. In a stack's
-/// cell the box's top-left sits at the cell.
 fn center(place: &Place, parent: [f32; 2], cell: Option<StackCell>, size: [f32; 2]) -> [f32; 2] {
     let [x, y, _] = place.offset_in(parent);
     if let Some(StackCell { at, .. }) = cell {
@@ -182,8 +148,6 @@ fn center(place: &Place, parent: [f32; 2], cell: Option<StackCell>, size: [f32; 
     ]
 }
 
-/// The position that puts the box's middle at `at`, under the same anchor
-/// or in the same cell.
 fn position_for(
     place: &Place,
     parent: [f32; 2],
@@ -205,7 +169,6 @@ fn position_for(
     ]
 }
 
-/// `units` long, written in the unit the side already uses.
 fn resized(length: Length, parent_axis: f32, units: f32) -> Length {
     match length {
         Length::Units(_) => Length::Units(units),
@@ -346,7 +309,6 @@ mod tests {
         let mut item = place(Anchor::TopLeft, [0., 0.], units(200., 100.));
         item.scale = 2.;
 
-        // It draws 400 by 200 about the middle of its 200 by 100 box.
         assert!(close(
             drawn_box(&item, STAGE, None, false),
             [-100., -50., 400., 200.]
@@ -387,7 +349,6 @@ mod tests {
             [0., 0., 1000., 500.]
         ));
 
-        // A scaled item's drawn box covers it, not its size.
         let mut scaled = place(Anchor::TopLeft, [0., 0.], units(10., 10.));
         scaled.scale = 2.;
         assert!(close(
@@ -398,14 +359,12 @@ mod tests {
 
     #[test]
     fn fit_keeps_the_shape_and_centres_it() {
-        // Wider than the stage's shape: it meets the sides.
         let wide = place(Anchor::TopLeft, [70., 10.], units(400., 100.));
         assert!(close(
             after(&wide, true, Arrange::Fit),
             [0., 125., 1000., 250.]
         ));
 
-        // Taller: it meets the top and bottom.
         let tall = place(
             Anchor::BottomRight,
             [0., 0.],
@@ -453,7 +412,6 @@ mod tests {
             [105., 240., 40., 20.]
         ));
 
-        // A column lets the x aligns through and holds everything else.
         let column = Stack::default();
         assert!(free_in(Arrange::Align(Line::Right), column));
         assert!(!free_in(Arrange::Align(Line::Top), column));
@@ -465,7 +423,6 @@ mod tests {
         assert!(free_in(Arrange::Align(Line::Bottom), row));
         assert!(!free_in(Arrange::Align(Line::CenterX), row));
 
-        // A child that grew measures by the size its cell gives it.
         let grown = Some(StackCell {
             at: [100., 50.],
             size: [40., 300.],

@@ -1,9 +1,3 @@
-//! ListenBrainz submission. It owns no clock: it rides the scrobbler's
-//! [`Started`] and [`Crossed`], so the one shared threshold decides when a
-//! play counts. Failed listens wait in a bounded backlog that rides out with
-//! the next send. The credential is a user token; "connected" means a token
-//! the service answered a name for.
-
 use gpui::{Context, Entity, Subscription};
 
 use rox_core::settings::Settings;
@@ -11,7 +5,6 @@ use rox_net::listenbrainz::{self, Listen};
 
 use crate::lastfm::{Crossed, Scrobbler, Started};
 
-/// Past this the oldest failed listens go; the newest are the ones missed.
 const BACKLOG_CAP: usize = 100;
 
 #[derive(Clone, PartialEq)]
@@ -19,7 +12,6 @@ pub enum Status {
     Off,
     Unverified,
     Connected(String),
-    /// Every submission fails until the token is replaced, so it's shown.
     Invalid,
     Failed(String),
 }
@@ -27,9 +19,7 @@ pub enum Status {
 pub struct ListenBrainz {
     config: rox_core::settings::ListenBrainz,
     backlog: Vec<Listen>,
-    /// So a second Connect click doesn't race the first.
     validating: bool,
-    /// So two listens close together don't send the same backlog twice.
     sending: bool,
     status: Status,
     _started: Subscription,
@@ -62,7 +52,7 @@ impl ListenBrainz {
             _started,
             _crossed,
         };
-        // A token with no name was stored by a check that never came back.
+
         if this.status == Status::Unverified {
             this.validate(cx);
         }
@@ -81,7 +71,6 @@ impl ListenBrainz {
         self.backlog.len()
     }
 
-    /// Validation is for the readout, not a gate: an unnamed token still sends.
     pub fn connected(&self) -> bool {
         !self.config.token.is_empty()
     }
@@ -91,8 +80,6 @@ impl ListenBrainz {
         Settings::update(move |s| s.accounts.listenbrainz = config);
     }
 
-    /// Saved before the check, so a check that never returns costs a retry
-    /// rather than a re-paste.
     pub fn connect(&mut self, url: String, token: String, cx: &mut Context<Self>) {
         self.config.url = url.trim().to_string();
         self.config.token = token.trim().to_string();
@@ -106,7 +93,6 @@ impl ListenBrainz {
         self.validate(cx);
     }
 
-    /// Nothing is revoked over there; a token is only revoked on the site.
     pub fn disconnect(&mut self, cx: &mut Context<Self>) {
         self.config.token.clear();
         self.config.username = None;
@@ -155,7 +141,6 @@ impl ListenBrainz {
         .detach();
     }
 
-    /// Never queued or retried: a late playing-now is worse than none.
     fn now_playing(&mut self, event: &Started, cx: &mut Context<Self>) {
         if !self.connected() || event.artist.is_empty() || event.title.is_empty() {
             return;
@@ -202,7 +187,6 @@ impl ListenBrainz {
         self.flush(cx);
     }
 
-    /// `single` for one listen, `import` when a dropped network left more.
     fn flush(&mut self, cx: &mut Context<Self>) {
         if self.sending || self.backlog.is_empty() || !self.connected() {
             return;
@@ -222,8 +206,6 @@ impl ListenBrainz {
                 this.sending = false;
                 match result {
                     Ok(()) => {
-                        // Drain what landed, not the whole list: a listen
-                        // queued while this was in flight is still owed.
                         landed(&mut this.backlog, count);
                         if !matches!(this.status, Status::Connected(_)) {
                             this.validate(cx);
@@ -238,8 +220,7 @@ impl ListenBrainz {
                     }
                     Err(e) => {
                         log::warn!("listenbrainz: submit: {e}");
-                        // A payload the service will never take goes
-                        // rather than blocking everything behind it.
+
                         if !e.retryable() {
                             landed(&mut this.backlog, count);
                         }
@@ -253,7 +234,6 @@ impl ListenBrainz {
         .detach();
     }
 
-    /// The backlog stays, so a replacement token sends it.
     fn token_rejected(&mut self, cx: &mut Context<Self>) {
         self.config.username = None;
         self.persist();

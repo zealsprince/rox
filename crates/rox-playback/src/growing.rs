@@ -1,12 +1,3 @@
-//! A waveform filled in as its audio arrives, over a length known ahead: a
-//! download decoded while it comes in, or a stream too big to keep binned as
-//! it plays. Every bin knows whether anything landed in it, so a strip can
-//! draw what's known and a stand-in for the rest.
-//!
-//! Its bins aren't the cache's. A stored waveform is folded from a whole
-//! decode ([`crate::engine::decode_peaks`]), and a stated length can be off
-//! by a frame or a second, so this only ever draws.
-
 use rox_library::peaks::{PeakBin, PeakLanes};
 
 #[derive(Clone, Copy)]
@@ -30,13 +21,11 @@ impl Default for Acc {
 
 pub struct Growing {
     total_frames: u64,
-    /// The mono mix, then left and right, `bins` long each.
     lanes: [Vec<Acc>; 3],
     stereo: bool,
 }
 
 impl Growing {
-    /// `total_frames` at the rate the frames will come in.
     pub fn new(bins: usize, total_frames: u64, stereo: bool) -> Growing {
         let bins = bins.max(1);
 
@@ -47,8 +36,6 @@ impl Growing {
         }
     }
 
-    /// Interleaved stereo frames, the first at `at` on the track's clock.
-    /// Frames past the stated length land in the last bin.
     pub fn add(&mut self, at: u64, frames: &[f32]) {
         let bins = self.lanes[0].len() as u64;
 
@@ -66,13 +53,10 @@ impl Growing {
         }
     }
 
-    /// Whether any bin has had audio.
     pub fn any(&self) -> bool {
         self.lanes[0].iter().any(|acc| acc.frames > 0)
     }
 
-    /// The lanes as they stand, normalized over what's known the way a whole
-    /// decode is, and which bins are known. An empty bin reads as silence.
     pub fn snapshot(&self) -> (PeakLanes, Vec<bool>) {
         let known = self.lanes[0].iter().map(|acc| acc.frames > 0).collect();
 

@@ -1,10 +1,3 @@
-//! The smart playlist editor: a window over one saved query, the definition on
-//! the left and a live preview of what it takes on the right. The preview
-//! re-evaluates on every change, one projection pass, never per frame.
-//!
-//! The structured filter passes through untouched: the filter panel builds its
-//! controls, and dropping it would lose work the query text can't express.
-
 use gpui::{
     App, Bounds, Context, Div, Entity, FocusHandle, Focusable, KeyBinding, MouseButton,
     MouseDownEvent, Pixels, SharedString, Subscription, UniformListScrollHandle, Window, actions,
@@ -27,16 +20,12 @@ use rox_panel_kit::PlaceholderKey as _;
 use rox_panel_kit::ui::{self as settings_ui, Seg, checkbox, kbd_line, section, small_button};
 use rox_services::backdrop::WindowBackdrop;
 
-/// Fixed, so every pixel the window grows by goes to the preview.
 const CONTROLS_W: Pixels = px(340.);
 
-/// Also the indent that lines a note up under the control.
 const LABEL_W: Pixels = px(64.);
 
 const ROW_H: Pixels = px(22.);
 
-/// A handful of fields people build lists around, not every table column.
-/// Rebuilt per call since `t!` isn't const.
 fn sorts() -> Vec<(SharedString, Option<SortKey>)> {
     vec![
         (rox_i18n::t!("smart-playlist-sort-default"), None),
@@ -67,25 +56,17 @@ actions!(smart_playlist, [Save]);
 
 const CONTEXT: &str = "SmartPlaylist";
 
-/// Bound on the window root so Enter saves from anywhere. An open suggestion
-/// menu swallows Enter first, so it takes the suggestion and saves on the next
-/// press.
 pub fn bindings() -> Vec<KeyBinding> {
     vec![KeyBinding::new("enter", Save, Some(CONTEXT))]
 }
 
-/// The query never fails to parse: an unknown `foo:` prefix falls back to a
-/// text term (see [`rox_library::projection::parse_query`]), which is worth
-/// catching before saving a playlist that matches nothing.
 fn query_note(query: &str) -> Option<SharedString> {
     let unknown = query
         .split_whitespace()
-        // A quoted value arrives split across tokens; neither half names a
-        // field.
         .filter(|token| !token.contains('"'))
         .find_map(|token| {
             let (name, _) = token.split_once(':')?;
-            // A leading hyphen negates: `-genre:rock` names genre.
+
             let name = name.to_lowercase();
             let bare = name.strip_prefix('-').unwrap_or(&name);
             let known = QUERY_FIELDS.iter().any(|(field, _)| *field == bare);
@@ -114,8 +95,6 @@ pub fn open(state: AppState, id: Option<i64>, cx: &mut App) {
         cx,
         title,
         bounds,
-        // The definition column holds its width, so shrinking eats the preview
-        // and stops before either is unusable.
         Some(settings_ui::MIN_SIZE),
         move |window, cx| cx.new(|cx| SmartPlaylistWindow::new(state, id, window, cx)),
     );
@@ -129,12 +108,9 @@ struct SmartPlaylistWindow {
     limit: Entity<InputState>,
     sort: Option<SortKey>,
     descending: bool,
-    /// Passed straight back through on save.
     filter: rox_library::projection::FilterSet,
-    /// Rows rather than tracks: the preview resolves only the few it draws.
     matched: Vec<u32>,
-    /// One Enter can reach [`Self::commit`] twice (the input's binding and the
-    /// window's), and a second save would file a second playlist.
+    /// One Enter can reach [`Self::commit`] twice, and a second save files a second playlist.
     saved: bool,
     scroll: UniformListScrollHandle,
     backdrop: WindowBackdrop,
@@ -167,7 +143,7 @@ impl SmartPlaylistWindow {
         });
         let query = cx
             .new(|cx| SearchBox::new("smart-playlist-query-label", &def.query, window, cx).small());
-        // The library box's completions, so the syntax is learnable here.
+
         let provider = suggest::query_provider(&state.library, cx);
         query.update(cx, |query, cx| query.set_completions(provider, cx));
         let limit = cx.new(|cx| {
@@ -234,7 +210,6 @@ impl SmartPlaylistWindow {
             query: self.query.read(cx).query().to_string(),
             filter: self.filter.clone(),
             sort: self.sort.map(|key| (key, self.descending)),
-            // A zero cap reads as no cap.
             limit: limit.filter(|&n| n > 0),
         }
     }
@@ -255,8 +230,6 @@ impl SmartPlaylistWindow {
         self.requery(cx);
     }
 
-    /// Only a blank name blocks the save; a query that takes nothing is a real
-    /// thing to save.
     fn savable(&self, cx: &App) -> bool {
         !self.name.read(cx).value().trim().is_empty()
     }
@@ -335,8 +308,6 @@ impl SmartPlaylistWindow {
                 div()
                     .flex()
                     .flex_row()
-                    // Wraps the direction onto its own line when a sort name
-                    // runs long.
                     .flex_wrap()
                     .items_center()
                     .gap(tokens::SPACE_SM)
@@ -467,8 +438,7 @@ impl SmartPlaylistWindow {
         range
             .filter_map(|i| {
                 let row = *self.matched.get(i)? as usize;
-                // A scan swaps the projection under an open window, so a stale
-                // row draws as nothing.
+
                 if row >= projection.len() || projection.is_dead(row as u32) {
                     return None;
                 }

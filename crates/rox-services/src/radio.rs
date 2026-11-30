@@ -1,13 +1,3 @@
-//! What a station says it's playing. Radio is the one source where the song
-//! changes without the queue moving, so this watches the engine's title
-//! revision on the pump clock and announces each turnover once. The
-//! turnover is also a stream's only end-of-song signal: without it the
-//! scrobbler would file one listen for the whole evening.
-//!
-//! It also writes back what a station's `icy-` headers say about itself
-//! into the row's empty columns and looks for a logo at its homepage, once
-//! per station per run and never over an existing value.
-
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Mutex;
@@ -25,13 +15,11 @@ use crate::player::Player;
 use crate::station_art;
 use crate::thumbs::Thumbs;
 
-/// The key is the station's, unchanged: same row, different song.
 pub struct TitleChanged {
     pub key: TrackKey,
     pub title: IcyTitle,
 }
 
-/// Split out of the entity so the turnover rule tests without a clock.
 #[derive(Default)]
 struct Live {
     key: Option<TrackKey>,
@@ -39,19 +27,13 @@ struct Live {
 }
 
 impl Live {
-    /// `None` for a different track under the cursor, no title yet, or the
-    /// same title again.
     fn advance(&mut self, key: &TrackKey, title: Option<IcyTitle>) -> Option<IcyTitle> {
-        // A different entry took over. Its opening title isn't a turnover:
-        // the stream only just started.
         if self.key.as_ref() != Some(key) {
             self.key = Some(key.clone());
             self.title = title;
             return None;
         }
 
-        // Stations resend the title several times a minute; a keepalive
-        // that scrobbled would double every play.
         let title = title?;
         if self.title.as_ref() == Some(&title) {
             return None;
@@ -61,7 +43,6 @@ impl Live {
         Some(title)
     }
 
-    /// True when there was something to forget, so the caller notifies.
     fn clear(&mut self) -> bool {
         let held = self.key.is_some() || self.title.is_some();
         self.key = None;
@@ -72,13 +53,9 @@ impl Live {
 
 pub struct Radio {
     live: Live,
-    /// Polling the revision atomic is free; taking the title lock every tick
-    /// is not.
     seen_rev: u64,
     library: Entity<Library>,
     thumbs: Entity<Thumbs>,
-    /// Stream URLs already described this run. One attempt each, or a station
-    /// with no favicon is re-fetched on every play.
     described: HashSet<String>,
     _player_changed: Subscription,
 }
@@ -107,12 +84,10 @@ impl Radio {
         }
     }
 
-    /// Shown in place of the row's title, which names the station.
     pub fn live_title(&self) -> Option<IcyTitle> {
         self.live.title.clone()
     }
 
-    /// So a reader can tell a stale title from one about its track.
     pub fn station(&self) -> Option<&TrackKey> {
         self.live.key.as_ref()
     }
@@ -134,12 +109,9 @@ impl Radio {
         }
         self.seen_rev = rev;
 
-        // Read both before acting: what follows takes the app mutably.
         let info = player.station_info();
         let title = player.live_title();
 
-        // The description rides the same revision. Mark the station before
-        // the library write and the network run.
         if let Some(info) = info {
             self.describe(&now.key, &info, cx);
         }
@@ -153,7 +125,6 @@ impl Radio {
         }
     }
 
-    /// Stations only: the row write and the art key are scoped by source.
     fn describe(&mut self, key: &TrackKey, info: &StationInfo, cx: &mut Context<Self>) {
         if &*key.source != stations::SOURCE {
             return;
@@ -168,8 +139,6 @@ impl Radio {
         self.find_logo(&url, info, cx);
     }
 
-    /// Fills only the empty genre, codec, and bitrate columns, and reloads the
-    /// projection when something landed.
     fn fill_row(&mut self, url: &str, info: &StationInfo, cx: &mut Context<Self>) {
         let heard = heard_from(info);
         if heard == Heard::default() {
@@ -192,8 +161,6 @@ impl Radio {
         }
     }
 
-    /// Only for a station with no stored picture; a directory add already has
-    /// one. Silent either way: `/favicon.ico` is only a guess.
     fn find_logo(&mut self, url: &str, info: &StationInfo, cx: &mut Context<Self>) {
         let Some(favicon) = station_art::favicon_url(&info.homepage) else {
             return;
@@ -205,8 +172,6 @@ impl Radio {
         let key = url.to_string();
         let thumbs = self.thumbs.clone();
 
-        // The row likely painted before the fetch and cached "no art" as
-        // definitive, so tell the texture cache to look again.
         cx.spawn(async move |_, cx| {
             let stored = cx
                 .background_executor()
@@ -233,13 +198,10 @@ impl Radio {
     }
 }
 
-/// Takes the store lock. Background executor only.
 fn has_art(conn: &Mutex<Connection>, key: &str) -> bool {
     rox_library::thumbs::thumbnail(conn, Path::new(key)).is_some()
 }
 
-/// The codec goes through the probe's own mapping, so the row records the
-/// container the transport decodes as.
 fn heard_from(info: &StationInfo) -> Heard {
     Heard {
         genre: info.genre.trim().to_string(),
@@ -250,9 +212,6 @@ fn heard_from(info: &StationInfo) -> Heard {
     }
 }
 
-/// The song's artist and title over the station's row, with the station's
-/// name as the album. The row id stays the station's. A station sending one
-/// unsplittable field leaves the artist empty, so Last.fm skips it.
 pub fn live_tags(station: Option<TrackMeta>, title: &IcyTitle) -> TrackMeta {
     let mut meta = station.unwrap_or(TrackMeta {
         title: String::new(),
@@ -273,7 +232,7 @@ pub fn live_tags(station: Option<TrackMeta>, title: &IcyTitle) -> TrackMeta {
     meta.album = std::mem::take(&mut meta.title);
     meta.title = title.title.clone();
     meta.artist = title.artist.clone();
-    // A length carried over off the row would be a lie the listen rule divides by.
+
     meta.duration_ms = 0;
 
     meta
@@ -349,8 +308,6 @@ mod tests {
         assert_eq!(live.advance(&key, Some(on_air)), None);
     }
 
-    /// A track change is the queue's event; announcing it here would re-arm a
-    /// watch that just began.
     #[test]
     fn a_track_change_is_not_a_turnover() {
         let mut live = Live::default();
@@ -411,8 +368,6 @@ mod tests {
         })
     }
 
-    /// Through the probe's own mapping, never a second table that could
-    /// disagree with it.
     #[test]
     fn the_content_type_names_the_codec() {
         assert_eq!(described("audio/mpeg").codec, "mp3");

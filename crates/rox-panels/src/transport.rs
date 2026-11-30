@@ -1,10 +1,4 @@
-//! The transport panels: playback controls, the track info readout, the
-//! volume strip, and the seek strip. Each is a view over the shared player
-//! entity. This module holds what they share.
-
 mod playback;
-// Crate-visible because the waveform's corner mark reuses the seek
-// strip's live-mark look.
 pub(crate) mod seek;
 mod track_info;
 mod volume;
@@ -22,8 +16,7 @@ use gpui::{App, Entity, ScrollDelta, ScrollWheelEvent};
 
 use crate::player::Player;
 
-/// One wheel notch over a volume control: a notch is 3 lines, which
-/// steps 5%.
+/// A notch is 3 lines, which steps 5%.
 pub(crate) fn volume_wheel(player: &Entity<Player>, event: &ScrollWheelEvent, cx: &mut App) {
     let lines = match event.delta {
         ScrollDelta::Lines(lines) => lines.y,
@@ -35,10 +28,6 @@ pub(crate) fn volume_wheel(player: &Entity<Player>, event: &ScrollWheelEvent, cx
     });
 }
 
-/// The Panel and focus plumbing shared by the transport panels. Each one
-/// has a `config` field, a `config_menu` method, and a PanelSettings impl.
-/// `min_w` is the width the layout won't squeeze the panel below; pass a
-/// closure over `&self` when it depends on the config.
 macro_rules! transport_panel {
     ($panel:ty, $name:literal, $title:expr, min_w = $min_w:literal) => {
         transport_panel!($panel, $name, $title, min_w = |_: &$panel| px($min_w));

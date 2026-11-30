@@ -1,12 +1,3 @@
-//! A canvas's saved shape and where its items land on screen (ADR 33). The
-//! types are what a canvas panel stores in its config. The math places each
-//! item through its parents' frames and a camera, orders the items back to
-//! front, and maps a pointer drag back into an item's parent space.
-//!
-//! Drawing stays out, and so do panels, assets' bytes and signals. Those
-//! belong to the app, which hands this crate a viewport, the pointer and
-//! each item's live route offsets, and paints what comes back.
-
 mod mat;
 mod place;
 mod project;

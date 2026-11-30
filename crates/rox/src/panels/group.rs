@@ -1,7 +1,3 @@
-//! The group panel: several panels sharing one dock slot as a resizable split.
-//! The dock's own splits can't go inside a tab, so the group hosts its children
-//! through [`crate::composite`] and drags its own dividers.
-
 use std::sync::Arc;
 
 use gpui::{
@@ -23,8 +19,6 @@ use rox_panel_api::panel_settings;
 
 const DIVIDER_W: f32 = 5.0;
 
-/// Closest a seam gets to its neighbor or the edge, so every slot stays
-/// grabbable.
 const SHARE_MIN: f32 = 0.05;
 
 fn default_ratio() -> f32 {
@@ -37,8 +31,7 @@ pub struct GroupConfig {
     #[serde(flatten)]
     pub chrome: PanelChrome,
     pub stacked: bool,
-    /// The first seam, from when a group was a fixed pair. Kept in step with
-    /// `dividers[0]` so older builds still read the split.
+    /// Kept in step with `dividers[0]` so older builds still read the split.
     #[serde(default = "default_ratio")]
     pub ratio: f32,
     #[serde(default)]
@@ -56,9 +49,7 @@ impl Default for GroupConfig {
     }
 }
 
-/// The stored seams when they fit the slot count, the pair-era ratio, or an
-/// even spread. Ascending is enforced, so a hand-edited dump can't fold the
-/// split over itself.
+/// Ascending is enforced, so a hand-edited dump can't fold the split over itself.
 fn normalized_dividers(config: &GroupConfig, count: usize) -> Vec<f32> {
     let seams = count.saturating_sub(1);
     let mut dividers = config.dividers.clone();
@@ -97,7 +88,6 @@ impl GroupPanel {
         Self::restore(state, workspace, config, Vec::new(), cx)
     }
 
-    /// Floored at a pair; seams that don't match the slot count re-derive.
     pub fn restore(
         state: AppState,
         workspace: WeakEntity<Workspace>,
@@ -154,7 +144,6 @@ impl GroupPanel {
         cx.notify();
     }
 
-    /// Only an empty slot leaves, and a pair is the floor.
     fn remove_slot(&mut self, ix: usize, cx: &mut Context<Self>) {
         if self.slots.len() <= 2 || ix >= self.slots.len() || self.slots[ix].is_some() {
             return;
@@ -176,7 +165,6 @@ impl GroupPanel {
         cx.notify();
     }
 
-    /// Held off its neighbors so no slot pinches shut.
     fn drag_seam(&mut self, ix: usize, fraction: f32, cx: &mut Context<Self>) {
         let seams = self.config.dividers.len();
         if ix >= seams {
@@ -199,8 +187,6 @@ impl GroupPanel {
 
     fn cell(&self, ix: usize, cx: &mut Context<Self>) -> Div {
         let content = match &self.slots[ix] {
-            // The group opted out of the dock's body menu, so the slot serves
-            // the right-click itself.
             Some(child) => composite::menu_routed_slot(child, &self.tab_panel, cx),
             None => {
                 let weak = cx.entity().downgrade();
@@ -216,8 +202,7 @@ impl GroupPanel {
                 )
             }
         };
-        // Finished layouts hide the builder's buttons; the Workspace page's
-        // tree still swaps slots.
+
         let controls = if self.config.chrome.controls_hidden() {
             None
         } else {
@@ -303,8 +288,7 @@ impl GroupPanel {
             .overflow_hidden()
             .child(content)
             .children(controls);
-        // A capped child keeps its size; the seams spend the rest on the other
-        // slots.
+
         composite::clamp_to_panel(cell, &self.slots[ix], cx)
     }
 
@@ -320,9 +304,6 @@ impl GroupPanel {
         let seams = self.config.dividers.clone();
         let weak = cx.entity().downgrade();
 
-        // Shares are flex bases, not hard spans, so a slot held to a size gives
-        // unused space back to its neighbors. A hosted child's size cap applies
-        // along the split.
         let share = |cell: Div, basis: f32, cap: Option<gpui::Size<gpui::Pixels>>| {
             cell.map(|d| match axis {
                 Axis::Horizontal => d.h_full(),
@@ -347,8 +328,6 @@ impl GroupPanel {
             .flex_shrink()
         };
 
-        // Seams draw at the panel's frame border width, widest side for an
-        // uneven border, 1px when borderless.
         let split = self
             .config
             .chrome
@@ -397,7 +376,6 @@ impl GroupPanel {
                             }),
                         )
                     })
-                    // Follows the app's seams toggle, like the dock's handles.
                     .child(
                         div()
                             .when(rox_core::settings::seams(), |d| d.bg(palette::border()))

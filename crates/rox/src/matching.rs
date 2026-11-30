@@ -1,6 +1,3 @@
-//! Shared scaffolding for the online-match windows: the search phase, the
-//! confidence widgets, and the open-or-focus window registry.
-
 use gpui::{App, Div, Global, SharedString, WindowHandle, div, prelude::*, px};
 use gpui_component::Root;
 
@@ -52,15 +49,11 @@ pub fn note(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-/// The live windows for one editor or matcher kind, keyed so a repeat
-/// request focuses the open window instead of stacking a twin.
 pub trait WindowRegistry: Global + Default {
     type Key: PartialEq;
     fn entries(&mut self) -> &mut Vec<(Self::Key, WindowHandle<Root>)>;
 }
 
-/// Open a window for `key`, or focus the open one. Closed windows drop out
-/// of the registry as a side effect.
 pub fn open_or_focus<R: WindowRegistry>(
     key: R::Key,
     build: impl FnOnce(&mut App) -> WindowHandle<Root>,

@@ -1,10 +1,5 @@
-//! The repo's own documents: none emptied, and none linking to a file that
-//! isn't there. fmt, clippy and the tests all pass on a README a bad merge
-//! wiped to nothing, so this is what catches it.
-
 use std::path::{Path, PathBuf};
 
-/// Less than this and a document was cut to a stub.
 const MIN_BYTES: u64 = 300;
 
 fn root() -> PathBuf {
@@ -22,8 +17,6 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// README.md, every README_*.md and SECURITY.md at the top, and every file
-/// under docs/.
 fn documents() -> Vec<PathBuf> {
     let root = root();
     let mut out: Vec<PathBuf> = std::fs::read_dir(&root)
@@ -44,8 +37,6 @@ fn documents() -> Vec<PathBuf> {
     out
 }
 
-/// The relative targets of a markdown file's inline links, `](target)`,
-/// without any `#anchor`. Web, mail and in-page links are left out.
 fn relative_links(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = text;

@@ -1,7 +1,5 @@
-//! The renderer's side of the mapping, for tests and the example
-//! renderer. It's behind the `writer` feature, which rox's own build never
-//! turns on. A writer trusts rox no more than rox trusts it: it checks the
-//! file's size and header against the spec it was told before it writes.
+//! The renderer's side, behind the `writer` feature rox's own build never turns on.
+//! It checks the file's size and header against its spec before it writes.
 
 use std::sync::atomic::{Ordering, fence};
 
@@ -9,8 +7,6 @@ use crate::layout::{self, slot};
 use crate::map::{Handle, os};
 use crate::{Error, Spec, clock_ns};
 
-/// A read-write view of a frame mapping, writing frames the way the
-/// contract says a renderer does.
 pub struct Writer {
     view: os::View,
     spec: Spec,
@@ -20,12 +16,9 @@ pub struct Writer {
 unsafe impl Send for Writer {}
 
 impl Writer {
-    /// Maps `handle` read-write and checks it describes exactly `spec`.
-    ///
     /// # Safety
     ///
-    /// No other writer, in this process or another, maps the same file for
-    /// the writer's life. [`Writer::frame`] hands out `&mut` to the pixels.
+    /// No other writer, in this process or another, maps the same file for the writer's life.
     pub unsafe fn open(handle: Handle<'_>, spec: Spec) -> Result<Writer, Error> {
         // SAFETY: the caller's contract.
         let view = unsafe { os::map_writable(handle, &spec)? };
@@ -39,18 +32,12 @@ impl Writer {
         Ok(Writer { view, spec })
     }
 
-    /// Writes frame `n` into slot `n % 2`: the counter goes odd, `draw`
-    /// fills the pixels, the stamp goes in, and the counter goes even.
-    /// Returns the slot, for the announce line.
+    /// Seqlock: the counter goes odd, `draw` fills the pixels, the stamp goes in, the counter goes even.
     pub fn frame(&mut self, n: u64, draw: impl FnOnce(&mut [u8])) -> u32 {
         let (width, height) = (self.spec.width(), self.spec.height());
         self.frame_claiming(n, width, height, draw)
     }
 
-    /// Writes frame `n` drawn at `width` by `height`, which a renderer told
-    /// a new size does: `draw` gets `width * height * 4` bytes from the
-    /// slot's start, rows packed, and the slot says that size. A size past
-    /// the mapping is held to it.
     pub fn frame_at(
         &mut self,
         n: u64,
@@ -65,7 +52,6 @@ impl Writer {
         self.frame_claiming(n, width, height, |pixels| draw(&mut pixels[..len]))
     }
 
-    /// `frame`, with whatever size the slot should claim.
     pub(crate) fn frame_claiming(
         &mut self,
         n: u64,
@@ -78,13 +64,10 @@ impl Writer {
         let len = self.spec.pixel_bytes();
         let base = self.view.base_mut();
 
-        // Odd and even by construction, whatever `n` is.
         let writing = n.wrapping_mul(2).wrapping_add(1);
         let whole = writing.wrapping_add(1);
 
-        // SAFETY: `at` is a slot start from the spec, inside the view and
-        // 4096-aligned, so the slot header's fields are in bounds and
-        // aligned.
+        // SAFETY: `at` is a 4096-aligned slot start inside the view, so the header fields are in bounds.
         unsafe {
             layout::store_u64(base, at + slot::SEQ, writing);
         }
@@ -92,12 +75,8 @@ impl Writer {
         // Keeps the odd counter ahead of every write to the slot.
         fence(Ordering::Release);
 
-        // SAFETY: as above. The pixels run `len` bytes from the slot's
-        // pixel offset, inside the slot by the spec's arithmetic. `open`'s
-        // contract makes this the only writer, so the `&mut` is unique in
-        // this process. rox reads the same bytes from its own process,
-        // which this process can't observe and which can't invalidate the
-        // borrow.
+        // SAFETY: the pixels lie inside the slot by the spec's arithmetic, and `open`'s contract makes
+        // this the only writer, so the `&mut` is unique.
         unsafe {
             layout::store_u32(base, at + slot::WIDTH, width);
             layout::store_u32(base, at + slot::HEIGHT, height);

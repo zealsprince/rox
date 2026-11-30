@@ -81,7 +81,6 @@ struct ResizeDrag {
     last_bounds: Bounds<Pixels>,
 }
 
-/// TileItem is a moveable and resizable panel that can be added to a Tiles view.
 #[derive(Clone)]
 pub struct TileItem {
     id: EntityId,
@@ -128,7 +127,6 @@ impl AnyDrag {
     }
 }
 
-/// Tiles is a canvas that can contain multiple panels, each of which can be dragged and resized.
 pub struct Tiles {
     focus_handle: FocusHandle,
     pub(crate) panels: Vec<TileItem>,
@@ -198,7 +196,6 @@ impl Tiles {
         }
     }
 
-    /// Set the scrollbar show mode [`ScrollbarShow`], if not set use the `cx.theme().scrollbar_show`.
     pub fn set_scrollbar_show(
         &mut self,
         scrollbar_show: Option<ScrollbarShow>,
@@ -218,7 +215,6 @@ impl Tiles {
         items.into_iter().map(|(_, item)| item).collect()
     }
 
-    /// Return the index of the panel.
     #[inline]
     pub(crate) fn index_of(&self, id: &EntityId) -> Option<usize> {
         self.panels.iter().position(|p| &p.id == id)
@@ -229,7 +225,6 @@ impl Tiles {
         self.panels.iter().find(|p| &p.id == id)
     }
 
-    /// Remove panel from the children.
     pub fn remove(&mut self, panel: Arc<dyn PanelView>, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(ix) = self.index_of(&panel.panel_id(cx)) {
             self.panels.remove(ix);
@@ -238,14 +233,12 @@ impl Tiles {
         }
     }
 
-    /// Calculate magnetic snap position for the dragging panel
     fn calculate_magnetic_snap(
         &self,
         dragging_bounds: Bounds<Pixels>,
         item_ix: usize,
         snap_threshold: Pixels,
     ) -> (Option<Pixels>, Option<Pixels>) {
-        // Only check nearby panels
         let search_bounds = Bounds {
             origin: Point {
                 x: dragging_bounds.left() - snap_threshold,
@@ -262,7 +255,6 @@ impl Tiles {
         let mut min_x_dist = snap_threshold;
         let mut min_y_dist = snap_threshold;
 
-        // Pre-calculate dragging bounds edges to avoid repeated method calls
         let drag_left = dragging_bounds.left();
         let drag_right = dragging_bounds.right();
         let drag_top = dragging_bounds.top();
@@ -270,24 +262,20 @@ impl Tiles {
         let drag_width = dragging_bounds.size.width;
         let drag_height = dragging_bounds.size.height;
 
-        // Check for edge snapping first (top and left boundaries)
         let edge_snap_pos = px(0.);
 
-        // Snap to top edge
         let top_dist = drag_top.abs();
         if top_dist < snap_threshold {
             snap_y = Some(edge_snap_pos);
             min_y_dist = top_dist;
         }
 
-        // Snap to left edge
         let left_dist = drag_left.abs();
         if left_dist < snap_threshold {
             snap_x = Some(edge_snap_pos);
             min_x_dist = left_dist;
         }
 
-        // If both edges are snapped, return early
         if snap_x.is_some() && snap_y.is_some() {
             return (snap_x, snap_y);
         }
@@ -297,13 +285,11 @@ impl Tiles {
                 continue;
             }
 
-            // Pre-calculate other bounds edges
             let other_left = other.bounds.left();
             let other_right = other.bounds.right();
             let other_top = other.bounds.top();
             let other_bottom = other.bounds.bottom();
 
-            // Skip panels that are far away
             if other_right < search_bounds.left()
                 || other_left > search_bounds.right()
                 || other_bottom < search_bounds.top()
@@ -312,7 +298,6 @@ impl Tiles {
                 continue;
             }
 
-            // Horizontal snapping (X axis): find closest snap point
             if snap_x.is_none() {
                 let candidates = [
                     ((drag_left - other_left).abs(), other_left),
@@ -329,7 +314,6 @@ impl Tiles {
                 }
             }
 
-            // Vertical snapping (Y axis): find closest snap point
             if snap_y.is_none() {
                 let candidates = [
                     ((drag_top - other_top).abs(), other_top),
@@ -349,7 +333,6 @@ impl Tiles {
                 }
             }
 
-            // Early exit if both axes are snapped
             if snap_x.is_some() && snap_y.is_some() {
                 break;
             }
@@ -358,14 +341,11 @@ impl Tiles {
         (snap_x, snap_y)
     }
 
-    /// Apply boundary constraints to the panel origin
     fn apply_boundary_constraints(&self, mut origin: Point<Pixels>) -> Point<Pixels> {
-        // Top boundary
         if origin.y < px(0.) {
             origin.y = px(0.);
         }
 
-        // Left boundary (allow partial off-screen but keep 64px visible)
         let min_left = -self.dragging_initial_bounds.size.width + px(64.);
         if origin.x < min_left {
             origin.x = min_left;
@@ -388,7 +368,6 @@ impl Tiles {
         let delta = adjusted_position - self.dragging_initial_mouse;
         let mut new_origin = self.dragging_initial_bounds.origin + delta;
 
-        // Apply magnetic snap before boundary checks
         let snap_threshold = cx.theme().tile_grid_size;
         let dragging_bounds = Bounds {
             origin: new_origin,
@@ -398,7 +377,6 @@ impl Tiles {
         let (snap_x, snap_y) =
             self.calculate_magnetic_snap(dragging_bounds, item_ix, snap_threshold);
 
-        // Apply snapping
         if let Some(x) = snap_x {
             new_origin.x = x;
         }
@@ -406,10 +384,8 @@ impl Tiles {
             new_origin.y = y;
         }
 
-        // Apply boundary constraints after snapping
         new_origin = self.apply_boundary_constraints(new_origin);
 
-        // Update position without grid rounding (smooth dragging)
         if new_origin != previous_bounds.origin {
             self.panels[item_ix].bounds.origin = new_origin;
             let item = &self.panels[item_ix];
@@ -469,7 +445,6 @@ impl Tiles {
             previous_bounds.size.height
         };
 
-        // Only push to history if size has changed
         if final_width != item.bounds.size.width
             || final_height != item.bounds.size.height
             || final_x != item.bounds.origin.x
@@ -480,7 +455,6 @@ impl Tiles {
             item.bounds.size.width = final_width;
             item.bounds.size.height = final_height;
 
-            // Only push if not during history operations
             if !self.history.ignore {
                 self.history.push(TileChange {
                     tile_id: item.panel.view().entity_id(),
@@ -517,7 +491,6 @@ impl Tiles {
             let dock_area = dock_area.clone();
 
             move |window, cx| {
-                // Subscribe to the panel's layout change event.
                 _ = dock_area.update(cx, |this, cx| {
                     if let Ok(tab_panel) = panel.view().downcast::<TabPanel>() {
                         this.subscribe_panel(&tab_panel, window, cx);
@@ -536,7 +509,6 @@ impl Tiles {
         self.resizing_id = None;
     }
 
-    /// Bring the panel of target_index to front, returns (old_index, new_index) if successful
     fn bring_to_front(
         &mut self,
         target_id: Option<EntityId>,
@@ -566,7 +538,6 @@ impl Tiles {
         None
     }
 
-    /// Handle the undo action
     pub fn undo(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.history.ignore = true;
 
@@ -593,7 +564,6 @@ impl Tiles {
         cx.notify();
     }
 
-    /// Handle the redo action
     pub fn redo(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.history.ignore = true;
 
@@ -620,7 +590,6 @@ impl Tiles {
         cx.notify();
     }
 
-    /// Returns the active panel, if any.
     pub fn active_panel(&self, cx: &App) -> Option<Arc<dyn PanelView>> {
         self.panels.last().and_then(|item| {
             if let Ok(tab_panel) = item.panel.view().downcast::<TabPanel>() {
@@ -633,7 +602,6 @@ impl Tiles {
         })
     }
 
-    /// Produce a vector of AnyElement representing the three possible resize handles
     fn render_resize_handles(
         &mut self,
         _: &mut Window,
@@ -641,9 +609,6 @@ impl Tiles {
         entity_id: EntityId,
         item: &TileItem,
     ) -> Vec<AnyElement> {
-        // rox addition: tiles waive the dock's design-mode lock for drags,
-        // but resizing follows the resize lock; while it holds, the edges
-        // are not grabbable and the pointer keeps its shape.
         if crate::resize_locked() {
             return Vec::new();
         }
@@ -654,7 +619,6 @@ impl Tiles {
 
         let mut elements = Vec::new();
 
-        // Left resize handle
         elements.push(
             div()
                 .id("left-resize-handle")
@@ -710,7 +674,6 @@ impl Tiles {
                 .into_any_element(),
         );
 
-        // Right resize handle
         elements.push(
             div()
                 .id("right-resize-handle")
@@ -765,7 +728,6 @@ impl Tiles {
                 .into_any_element(),
         );
 
-        // Top resize handle
         elements.push(
             div()
                 .id("top-resize-handle")
@@ -821,7 +783,6 @@ impl Tiles {
                 .into_any_element(),
         );
 
-        // Bottom resize handle
         elements.push(
             div()
                 .id("bottom-resize-handle")
@@ -876,7 +837,6 @@ impl Tiles {
                 .into_any_element(),
         );
 
-        // Corner resize handle
         elements.push(
             div()
                 .child(
@@ -981,7 +941,6 @@ impl Tiles {
         cx.stop_propagation();
     }
 
-    /// Produce the drag-bar element for the given panel item
     fn render_drag_bar(
         &mut self,
         _: &mut Window,
@@ -1048,7 +1007,6 @@ impl Tiles {
             .absolute()
             .left(item.bounds.origin.x)
             .top(item.bounds.origin.y)
-            // More 1px to account for the border width when 2 panels are too close
             .w(item.bounds.size.width + px(1.))
             .h(item.bounds.size.height + px(1.))
             .rounded(cx.theme().tile_radius)
@@ -1061,7 +1019,7 @@ impl Tiles {
                     this.dragging_id = Some(item_id);
                 }),
             )
-            // Here must be mouse up for avoid conflict with Drag event
+            // Mouse up, not down, to avoid conflicting with the Drag event.
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
@@ -1073,22 +1031,18 @@ impl Tiles {
             )
     }
 
-    /// Handle the mouse up event to finalize drag or resize operations
     fn on_mouse_up(&mut self, _: &mut Window, cx: &mut Context<'_, Tiles>) {
-        // Check if a drag or resize was active
         if self.dragging_id.is_some()
             || self.resizing_id.is_some()
             || self.resizing_drag_data.is_some()
         {
             let mut changes_to_push = vec![];
 
-            // Handle dragging
             if let Some(dragging_id) = self.dragging_id {
                 if let Some(idx) = self.panels.iter().position(|p| p.id == dragging_id) {
                     let initial_bounds = self.dragging_initial_bounds;
                     let current_bounds = self.panels[idx].bounds;
 
-                    // Apply grid alignment to final position
                     let aligned_origin = round_point_to_nearest_ten(current_bounds.origin, cx);
 
                     if initial_bounds.origin != aligned_origin
@@ -1108,7 +1062,6 @@ impl Tiles {
                 }
             }
 
-            // Handle resizing
             if let Some(resizing_id) = self.resizing_id {
                 if let Some(drag_data) = &self.resizing_drag_data {
                     if let Some(item) = self.panel(&resizing_id) {
@@ -1128,14 +1081,12 @@ impl Tiles {
                 }
             }
 
-            // Push changes to history if any
             if !changes_to_push.is_empty() {
                 for change in changes_to_push {
                     self.history.push(change);
                 }
             }
 
-            // Reset drag and resize state
             self.reset_current_index();
             self.resizing_drag_data = None;
             cx.emit(PanelEvent::LayoutChanged);

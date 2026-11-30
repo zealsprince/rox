@@ -1,16 +1,5 @@
-//! The date a tag claims, for the library's year and date columns. The tag's
-//! own string is never rewritten: the tag editor shows it as written, and only
-//! these derived numbers reach the projection.
-//!
-//! Taggers write the date however the user's locale reads it, so this takes
-//! any form with a four-digit year in it (`2007-06-12`, `12.06.2007`,
-//! `06/12/2007`) instead of lofty's ISO-only timestamp parse. The year is what
-//! sorts and filters; month and day only feed the display.
-
 use lofty::tag::{ItemKey, Tag};
 
-/// A parsed date. Month and day are 0 when the tag doesn't carry them, and
-/// a day never comes without a month.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Date {
     pub year: u16,
@@ -19,8 +8,6 @@ pub struct Date {
 }
 
 impl Date {
-    /// `YYYY-MM-DD`, or `YYYY-MM` when the day is unknown. None when the tag
-    /// stops at the year, which the year field already carries.
     pub fn iso(self) -> Option<String> {
         match (self.year, self.month, self.day) {
             (0, _, _) | (_, 0, _) => None,
@@ -30,8 +17,6 @@ impl Date {
     }
 }
 
-/// The date off one parsed tag, all zero where it carries none. A recording
-/// date with no year in it falls back to the year field.
 pub fn read(tag: &Tag) -> Date {
     [ItemKey::RecordingDate, ItemKey::Year]
         .into_iter()
@@ -41,19 +26,10 @@ pub fn read(tag: &Tag) -> Date {
         .unwrap_or_default()
 }
 
-/// The plausible year in a date string, 0 when there isn't one.
 pub fn parse(value: &str) -> u16 {
     parse_date(value).year
 }
 
-/// The date in a tag string. With more than one candidate year, a string
-/// that leads with a year is ISO-ordered and keeps the first; anything else
-/// (day-first, month-first) keeps the last. The month and day come from the
-/// groups beside the year, read in that order's direction.
-///
-/// A date with the year last and both other groups at 12 or under can't be
-/// told apart by its numbers. Dots and dashes read day-first, the European
-/// habit that writes them; slashes read month-first.
 pub fn parse_date(value: &str) -> Date {
     let value = value.trim();
     let groups: Vec<(usize, &str)> = value
@@ -74,7 +50,7 @@ pub fn parse_date(value: &str) -> Date {
             .ok()
             .filter(|year| (1000..=2999).contains(year))
     };
-    // An eight-digit run is a compact `20070612`.
+
     if let Some(&(_, run)) = groups.iter().find(|(_, run)| run.len() == 8)
         && let Some(year) = plausible(&run[..4])
     {
@@ -97,8 +73,7 @@ pub fn parse_date(value: &str) -> Date {
         *candidates.last().unwrap_or(&first)
     };
     let year = plausible(groups[at].1).unwrap_or(0);
-    // A group only belongs to the date when a separator joins it to the one
-    // before: "1999 remaster, 12.06.2007" leads with a bare year.
+
     let joined = |ix: usize| {
         let (start, run) = groups[ix - 1];
         let gap = &value[start + run.len()..groups[ix].0];
@@ -110,7 +85,6 @@ pub fn parse_date(value: &str) -> Date {
         return with_parts(year, run(1), run(2));
     }
 
-    // Year last: the two groups before it are the day and month in some order.
     let before: Vec<(usize, &str)> = (1..=2)
         .take_while(|&back| back <= at && joined(at - back + 1))
         .map(|back| groups[at - back])
@@ -134,12 +108,10 @@ pub fn parse_date(value: &str) -> Date {
     }
 }
 
-/// A one- or two-digit group as a number.
 fn small(run: &str) -> Option<u8> {
     (run.len() <= 2).then(|| run.parse().ok()).flatten()
 }
 
-/// Out-of-range parts drop to 0, and a day can't stand without a month.
 fn with_parts(year: u16, month: Option<&str>, day: Option<&str>) -> Date {
     let month = month
         .and_then(small)

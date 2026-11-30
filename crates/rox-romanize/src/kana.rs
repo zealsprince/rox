@@ -1,22 +1,7 @@
-//! Kana to romaji: a table and a few combining rules, no data. It's also the
-//! back end of the Japanese path, which hands over katakana readings.
-//!
-//! Modified Hepburn, bent toward what people type into a search box:
-//!
-//! - Long vowels are spelled out (`toukyou`), not macronned; `ー` repeats the
-//!   vowel before it.
-//! - Syllabic ン is always `n`, never `n'`.
-//!
-//! Digraphs come from rules rather than an eighty-row table: youon trade the
-//! base's vowel for `y` (`ki` + ャ -> `kya`), and small vowels swap the base's
-//! own (`fu` + ァ -> `fa`).
-
-/// Halfwidth katakana (U+FF66 and up) is left out; text carrying it is refused.
 pub(crate) fn is_kana(c: char) -> bool {
     matches!(c, '\u{3041}'..='\u{3096}' | '\u{30A1}'..='\u{30FA}' | '\u{30FC}')
 }
 
-/// The two syllabaries sit 0x60 apart.
 fn katakana(c: char) -> char {
     match c {
         '\u{3041}'..='\u{3096}' => char::from_u32(c as u32 + 0x60).unwrap_or(c),
@@ -24,7 +9,6 @@ fn katakana(c: char) -> char {
     }
 }
 
-/// The small tsu isn't one: it doubles a consonant, handled on its own.
 fn is_small(c: char) -> bool {
     matches!(
         c,
@@ -32,8 +16,6 @@ fn is_small(c: char) -> bool {
     )
 }
 
-/// A small kana, small tsu or long mark. The segmenter can split one off, and
-/// a space there cuts a word in half (ラー | メン).
 pub(crate) fn binds_left(c: char) -> bool {
     let c = katakana(c);
     c == 'ッ' || c == 'ー' || is_small(c)
@@ -43,7 +25,6 @@ fn is_vowel(c: char) -> bool {
     matches!(c, 'a' | 'i' | 'u' | 'e' | 'o')
 }
 
-/// None refuses the whole text rather than dropping a syllable.
 fn syllable(c: char) -> Option<&'static str> {
     Some(match c {
         'ア' | 'ァ' => "a",
@@ -128,7 +109,6 @@ fn syllable(c: char) -> Option<&'static str> {
     })
 }
 
-/// None when the pair isn't a real combination; the small kana then stands alone.
 fn combine(base: &str, small: char) -> Option<String> {
     let vowel = match small {
         'ャ' => 'a',
@@ -141,8 +121,7 @@ fn combine(base: &str, small: char) -> Option<String> {
         'ォ' => 'o',
         _ => return None,
     };
-    // Youon, which loanwords extend to the u and e rows (フュ fyu, デュ dyu).
-    // The irregular bases drop their vowel instead.
+
     if matches!(small, 'ャ' | 'ュ' | 'ョ') {
         let stem = match base {
             "shi" => "sh".to_string(),
@@ -152,12 +131,12 @@ fn combine(base: &str, small: char) -> Option<String> {
         };
         return Some(format!("{stem}{vowel}"));
     }
-    // ヮ only follows ク in practice.
+
     if small == 'ヮ' {
         let stem = base.strip_suffix(is_vowel)?;
         return Some(format!("{stem}wa"));
     }
-    // ウ and イ have no consonant to keep, so they take w and y.
+
     let stem = match base {
         "u" => "w",
         "i" => "y",
@@ -170,7 +149,6 @@ fn last_vowel(out: &str) -> Option<char> {
     out.chars().rev().find(|&c| is_vowel(c))
 }
 
-/// A doubled `ch` is written `tch` (マッチ is matchi).
 fn geminate(next: &str) -> Option<char> {
     if next.starts_with("ch") {
         return Some('t');
@@ -193,7 +171,6 @@ pub(crate) fn romaji(text: &str, out: &mut String) -> bool {
             continue;
         }
         if c == 'ー' {
-            // A leading long mark has no vowel to repeat; drop it.
             if let Some(vowel) = last_vowel(out) {
                 out.push(vowel);
             }
@@ -267,7 +244,7 @@ mod tests {
         assert_eq!(read("がっこう").unwrap(), "gakkou");
         assert_eq!(read("ざっし").unwrap(), "zasshi");
         assert_eq!(read("マッチ").unwrap(), "matchi");
-        // A trailing small tsu spells nothing.
+
         assert_eq!(read("あっ").unwrap(), "a");
     }
 

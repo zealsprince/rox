@@ -1,8 +1,3 @@
-//! Find and replace over a batch, PowerRename's idea pointed at tags. The
-//! find is literal unless regex is asked for, where the replacement expands
-//! `$1` and `${name}`. Every match rewrites, a result trims its edges, and
-//! an empty value never changes.
-
 use regex::{NoExpand, Regex, RegexBuilder};
 
 #[derive(Debug)]
@@ -13,7 +8,6 @@ pub struct Rule {
     expand: bool,
 }
 
-/// None for an empty find, the panel's resting state.
 pub fn compile(
     find: &str,
     replacement: &str,
@@ -39,7 +33,6 @@ pub fn compile(
     }))
 }
 
-/// The crate's display spans several lines; the last one says what's wrong.
 fn describe(e: &regex::Error) -> String {
     let text = e.to_string();
     text.lines()

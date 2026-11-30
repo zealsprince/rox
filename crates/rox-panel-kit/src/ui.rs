@@ -1,7 +1,3 @@
-//! The shell the app settings window and every panel settings window share:
-//! sidebar, sections, buttons, the scalar slider, and the role grid. Page
-//! content stays with each window.
-
 use std::rc::Rc;
 
 use gpui::{
@@ -18,9 +14,8 @@ use rox_design::assets::icons;
 use rox_design::palette::{self, ROLES, Side, Sides};
 use rox_design::tokens;
 
-/// A control was pressed, by pointer or keyboard. Not gpui's `ClickEvent`:
-/// these controls take no ids, and two same-named buttons under one parent
-/// would share gpui's click state and lose a press.
+/// Not gpui's `ClickEvent`: these controls take no ids, and same-named buttons would share gpui's
+/// click state.
 pub struct Press;
 
 pub type OnPress = Rc<dyn Fn(&Press, &mut Window, &mut App)>;
@@ -28,7 +23,6 @@ pub type OnPress = Rc<dyn Fn(&Press, &mut Window, &mut App)>;
 use crate as panel;
 use crate::ScrubState;
 
-/// The caller wires the click on the surrounding row.
 pub fn checkbox(on: bool) -> Div {
     div()
         .size(px(16.))
@@ -60,7 +54,6 @@ pub fn checkbox(on: bool) -> Div {
 
 pub const SIDEBAR_W: Pixels = px(160.);
 
-/// The swatch, its gap, and the longest role label.
 pub const COLOR_CELL_MIN_W: Pixels = px(150.);
 
 pub const SECTION_GAP: Pixels = px(20.);
@@ -70,7 +63,6 @@ pub const MIN_SIZE: gpui::Size<Pixels> = gpui::Size {
     height: px(400.),
 };
 
-/// Two at the window floor, up to four.
 pub fn grid_columns(window: &Window) -> usize {
     let page_w = window.viewport_size().width - SIDEBAR_W - tokens::SPACE_MD * 2.;
     usize::clamp((page_w / COLOR_CELL_MIN_W) as usize, 2, 4)
@@ -89,8 +81,6 @@ pub fn sidebar() -> Div {
         .border_color(palette::border())
 }
 
-/// The sidebar is fixed to the window height, so the nav scrolls or its
-/// last pages are unreachable.
 pub fn nav_scroll(
     id: impl Into<ElementId>,
     scroll: &ScrollHandle,
@@ -128,7 +118,6 @@ pub fn nav_item<P: 'static>(
     nav_row(label, icon, picked, false, on_pick, cx)
 }
 
-/// A shade back, for a page that isn't one of the subjects.
 pub fn nav_item_quiet<P: 'static>(
     label: impl Into<SharedString>,
     icon: &'static str,
@@ -220,7 +209,6 @@ impl RenderOnce for NavRow {
     }
 }
 
-/// Inset to the row text rather than cutting the whole sidebar.
 pub fn nav_divider() -> Div {
     div()
         .mx(tokens::SPACE_MD)
@@ -243,7 +231,7 @@ pub fn chord(key: &str) -> SharedString {
         true => rox_i18n::t!("keymap-mod-cmd"),
         false => rox_i18n::t!("keymap-mod-ctrl"),
     };
-    // Callers name keys the way a keycap prints them in English.
+
     let rest: Vec<String> = key
         .split('+')
         .map(|part| match part {
@@ -274,7 +262,6 @@ pub fn kbd(label: SharedString) -> Div {
         .child(label)
 }
 
-/// Splits the copy into words so the line wraps like prose around the chips.
 pub fn kbd_line(segs: impl IntoIterator<Item = Seg>) -> Div {
     div()
         .flex()
@@ -312,7 +299,6 @@ pub fn section_with_control(
     build_section(None, label, Some(control), trailing, body)
 }
 
-/// Required on the settings window's sealed path so no section ships bare.
 pub fn section_with_icon(
     icon: Option<&'static str>,
     label: impl Into<SharedString>,
@@ -331,14 +317,10 @@ fn build_section(
 ) -> Stateful<Div> {
     let label = label.into();
     div()
-        // Named after its heading, which scopes the ids of everything inside:
-        // same-named buttons in two sections stay separate controls.
         .id(ElementId::Name(label.clone()))
         .flex()
         .flex_col()
         .gap(tokens::SPACE_SM)
-        // Trailing actions that don't fit beside the heading drop to their own
-        // line, right-aligned, the way setting_row_wrap drops a control.
         .child(
             div()
                 .flex()
@@ -370,8 +352,6 @@ fn build_section(
                         .child(label)
                         .when_some(control, |d, control| d.child(control)),
                 )
-                // Grows into what the heading leaves, so a wrapping row of
-                // buttons has a definite width to wrap in.
                 .when_some(trailing, |d, trailing| {
                     d.child(
                         div()
@@ -388,8 +368,6 @@ fn build_section(
         .child(body)
 }
 
-/// A row matches when every term appears in its label, description, or
-/// keywords, case folded.
 pub struct Query {
     terms: Vec<String>,
 }
@@ -406,8 +384,6 @@ impl Query {
     }
 
     fn hits(&self, texts: &[&str]) -> bool {
-        // Fold once per candidate: this runs over the whole settings tree on
-        // every keystroke.
         let folded: Vec<String> = texts.iter().map(|text| rox_i18n::fold(text)).collect();
         self.terms
             .iter()
@@ -415,11 +391,7 @@ impl Query {
     }
 }
 
-/// The only shape the settings window takes back from a page builder, so no
-/// row can go on a page without declaring its search terms.
-///
-/// Search builds every page each keystroke, so page builders must stay pure
-/// reads: no spawns, no entity updates outside listeners.
+/// Search builds every page each keystroke, so page builders must stay pure reads.
 pub struct PageBody {
     body: Div,
     hits: usize,
@@ -446,7 +418,6 @@ impl PageBody {
         if condition { then(self) } else { self }
     }
 
-    /// Zero drops the page from the results and dims its sidebar entry.
     pub fn hits(&self) -> usize {
         self.hits
     }
@@ -462,7 +433,6 @@ pub struct Section {
 }
 
 impl Section {
-    /// A query hitting the section's own label keeps the whole section.
     pub fn new(
         q: &Query,
         icon: &'static str,
@@ -485,7 +455,6 @@ impl Section {
         }
     }
 
-    /// A section with no heading, for a panel page that's one flat run.
     pub fn bare(q: &Query, build: impl FnOnce(Rows) -> Rows) -> Self {
         let rows = build(Rows::new(q, !q.active()));
         if rows.hits == 0 {
@@ -506,8 +475,6 @@ impl Section {
     }
 }
 
-/// `all` short-circuits the checks while no search is on or the section's
-/// own name matched.
 pub struct Rows<'a> {
     q: &'a Query,
     all: bool,
@@ -541,9 +508,6 @@ impl<'a> Rows<'a> {
         self
     }
 
-    /// [`Rows::row`] from a message key, so the row matches the active
-    /// locale's `.keywords` too. `keywords` stays English and always matches:
-    /// audio terms like "gapless" travel untranslated.
     pub fn keyed(
         mut self,
         key: &'static str,
@@ -559,8 +523,6 @@ impl<'a> Rows<'a> {
         self
     }
 
-    /// `setting_block` (label over a wide control) with the same matching
-    /// as [`Rows::keyed`].
     pub fn block(
         mut self,
         key: &'static str,
@@ -576,8 +538,6 @@ impl<'a> Rows<'a> {
         self
     }
 
-    /// Any prebuilt row whose label is runtime text. Matches `label` plus
-    /// `keywords`; `build` only runs when kept.
     pub fn labelled(
         mut self,
         label: &str,
@@ -591,7 +551,6 @@ impl<'a> Rows<'a> {
         self
     }
 
-    /// Matches the label and keywords only, never text that moves.
     pub fn row_dyn(
         mut self,
         keywords: &[&str],
@@ -609,7 +568,6 @@ impl<'a> Rows<'a> {
         self
     }
 
-    /// For content that isn't a plain row. `build` only runs when kept.
     pub fn custom(mut self, keywords: &[&str], build: impl FnOnce() -> AnyElement) -> Self {
         if self.all || self.q.hits(keywords) {
             self.body = self.body.child(build());
@@ -629,8 +587,6 @@ impl<'a> Rows<'a> {
         }
     }
 
-    /// The label and description a kept keyed row draws, None when the
-    /// query drops it.
     fn keep_key(
         &self,
         key: &'static str,
@@ -662,7 +618,6 @@ impl<'a> Rows<'a> {
     }
 }
 
-/// A block header inside a section, ruled lighter than the section's own.
 pub fn block_header(label: impl IntoElement, trailing: impl IntoElement) -> Div {
     div()
         .flex()
@@ -677,8 +632,6 @@ pub fn block_header(label: impl IntoElement, trailing: impl IntoElement) -> Div 
         .child(trailing)
 }
 
-/// A block nested under the row that owns it, like a route's editor under its
-/// knob.
 pub fn nested(body: impl IntoElement) -> Div {
     div()
         .flex()
@@ -695,12 +648,8 @@ pub fn nested(body: impl IntoElement) -> Div {
         .child(div().flex_1().min_w_0().child(body))
 }
 
-/// A control's focus handle, kept by the window under the control's own name.
-///
-/// Every call site chains `.tab_index(0).tab_stop(true)` before
-/// `track_focus`: the index alone inserts the handle but Tab skips it. Two
-/// controls under the same name share a handle, so a page that repeats a
-/// label names the control through the builder's `keyed`.
+/// Chain `.tab_index(0).tab_stop(true)` before `track_focus`: the index alone inserts the handle
+/// but Tab skips it. Two controls under the same name share a handle.
 pub fn control_focus(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> FocusHandle {
     window
         .use_keyed_state(id.into(), cx, |_, cx| cx.focus_handle())
@@ -708,18 +657,13 @@ pub fn control_focus(id: impl Into<ElementId>, window: &mut Window, cx: &mut App
         .clone()
 }
 
-/// Carves the keys a focused control needs out of the bare playback chords.
-/// Only in the dispatch path while the control holds focus.
 pub const CONTROL_CONTEXT: &str = "FocusedControl";
 
-/// Pointer on the way down, Enter or Space while focused. The keys are taken
-/// here because gpui's keyboard click needs an id; see [`Press`].
+/// The keys are taken here because gpui's keyboard click needs an id; see [`Press`].
 pub(crate) fn pressable<E: InteractiveElement>(element: E, on_press: OnPress) -> E {
     let keys = on_press.clone();
     element
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            // gpui focuses on this same press, so mark it a pointer focus
-            // before that lands.
             note_pointer_press(cx);
             on_press(&Press, window, cx)
         })
@@ -734,31 +678,24 @@ pub(crate) fn pressable<E: InteractiveElement>(element: E, on_press: OnPress) ->
         })
 }
 
-/// gpui's stand-in for `:focus-visible`: a keystroke sets it, a pointer press
-/// clears it. App-wide, since every window's controls read the one flag.
 struct FocusVisible(bool);
 
 impl Global for FocusVisible {}
 
-/// Call once at startup.
 pub fn init(cx: &mut App) {
     cx.set_global(FocusVisible(true));
     cx.intercept_keystrokes(|_, _, cx| cx.set_global(FocusVisible(true)))
         .detach();
 }
 
-/// True before [`init`] runs, since showing a ring is the safe default.
 fn focus_visible(cx: &App) -> bool {
     cx.try_global::<FocusVisible>().map(|v| v.0).unwrap_or(true)
 }
 
-/// For a control that wires its own mouse down instead of going through
-/// `pressable`.
 pub(crate) fn note_pointer_press(cx: &mut App) {
     cx.set_global(FocusVisible(false));
 }
 
-/// Sits outside the bounds so focusing never shifts the layout.
 pub fn focus_ring(focused: bool, radius: Pixels, cx: &App) -> Option<Div> {
     (focused && focus_visible(cx)).then(|| {
         div()
@@ -812,8 +749,6 @@ pub struct SmallButton {
 }
 
 impl SmallButton {
-    /// For a page with more than one button saying the same thing. See
-    /// [`control_focus`].
     pub fn keyed(mut self, id: impl Into<ElementId>) -> Self {
         self.id = id.into();
         self
@@ -863,7 +798,6 @@ impl RenderOnce for SmallButton {
     }
 }
 
-/// The primary one fills with the accent.
 pub fn dialog_button(
     label: impl Into<SharedString>,
     primary: bool,
@@ -942,9 +876,6 @@ impl RenderOnce for DialogButton {
     }
 }
 
-/// The card of a popup drawn inside a window. It caps at the scrim's height,
-/// so the body scrolls and the footer stays on screen however large the app
-/// font gets. Pad the scrim, or the cap leaves no margin.
 pub fn dialog_card(
     id: impl Into<ElementId>,
     body: impl IntoElement,
@@ -960,9 +891,6 @@ pub fn dialog_card(
         .border_1()
         .border_color(palette::border_light())
         .shadow_md()
-        // A column, so a body that sets `min_h_0` can shrink to the card and
-        // scroll only part of itself. Any other body keeps its height and
-        // scrolls here whole.
         .child(
             div()
                 .id(id)
@@ -984,18 +912,12 @@ pub fn dialog_card(
         )
 }
 
-/// The words of a [`destructive_confirm`].
 pub struct ConfirmText {
     pub title: SharedString,
-    /// What goes and what stays, in one sentence.
     pub body: SharedString,
     pub yes: SharedString,
 }
 
-/// A destructive confirm over a window that has no dialog layer of its own,
-/// drawn last inside its full-size root. Cancel wears the accent and Enter
-/// and Escape both cancel, so the yes takes a click. It takes focus unless
-/// the focus is already inside, which Tab walking the buttons puts it.
 pub fn destructive_confirm(
     focus: &FocusHandle,
     text: ConfirmText,
@@ -1017,7 +939,6 @@ pub fn destructive_confirm(
                 return;
             }
 
-            // A focused button keeps its own Enter.
             let enter = event.keystroke.key == "enter" && focus.is_focused(window);
             if event.keystroke.key == "escape" || enter {
                 cancel(window, cx);
@@ -1067,7 +988,6 @@ pub fn destructive_confirm(
         .child(dialog_card("destructive-confirm-body", body, footer).w(px(320.)))
 }
 
-/// For the secondary action in a dialog's footer beside the confirm pair.
 pub fn dialog_icon_button(
     label: impl Into<SharedString>,
     icon: &'static str,
@@ -1155,19 +1075,12 @@ impl RenderOnce for DialogIconButton {
     }
 }
 
-/// Room for a signal's derived name without pushing the row's label off its
-/// line.
 pub const SELECT_W: Pixels = px(190.);
 
-/// A bordered field that drops its list, styled as a value the row holds
-/// rather than an action. Attach the list with `DropdownMenu::dropdown_menu`.
-///
-/// The popup defers, so never host one inside another deferred overlay:
-/// gpui 0.2.2 panics on nested deferred.
+/// The popup defers, so never host one inside another deferred overlay: gpui 0.2.2 panics.
 pub fn select_field(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
-    // A prompt rather than a pick, drawn muted like a placeholder.
     placeholder: bool,
 ) -> SelectField {
     SelectField {
@@ -1244,13 +1157,10 @@ impl RenderOnce for SelectField {
             div()
                 .flex_1()
                 .min_w_0()
-                // One line with an ellipsis: left to wrap, a long label shows
-                // as two half lines clipped by the field's height.
                 .truncate()
                 .when(placeholder, |d| d.text_color(palette::text_muted()))
                 .child(label),
         )
-        // No up chevron in the icon set; the lit border says it's open.
         .child(
             svg()
                 .path(icons::CHEVRON_DOWN)
@@ -1265,8 +1175,6 @@ impl RenderOnce for SelectField {
     }
 }
 
-/// An action with kinds to pick between. There's no inert state since the
-/// popover owns the click: disable the menu items instead.
 pub fn menu_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -1343,8 +1251,6 @@ impl RenderOnce for MenuButton {
                     .flex_none()
                     .text_color(palette::text()),
             )
-            // The label takes the slack, so a stretched button keeps its chevron at
-            // the far end and a long name clips instead of growing the button.
             .when(!label.is_empty(), |d| {
                 d.child(
                     div()
@@ -1404,7 +1310,6 @@ impl IconButton {
         self
     }
 
-    /// For one beside filled controls, where a bare glyph reads as decoration.
     pub fn filled(mut self) -> Self {
         self.filled = true;
         self.base = self.base.bg(palette::bg_control());
@@ -1459,15 +1364,11 @@ impl RenderOnce for IconButton {
     }
 }
 
-/// How far past a strip's top a typed value may go, as a multiple of the span.
 pub const OVER: f32 = 4.0;
 
-/// A press must be worth a whole rounding step anywhere on the strip or the
-/// key reads dead. The tightest case, 30 s on the 30 s to 12 h buffer, needs a
-/// ratio of 7 to 6: a fortieth of the strip.
+/// The tightest case, 30 s on the 30 s to 12 h buffer, needs a ratio of 7 to 6: a fortieth.
 const LOG_STEP: f32 = 0.025;
 
-/// `unit` includes its leading space where it wants one: `" px"`, `"%"`.
 #[derive(Clone, Copy)]
 pub struct Span {
     min: f32,
@@ -1479,8 +1380,6 @@ pub struct Span {
     log: bool,
 }
 
-/// Where a saved knob is clamped on load. Folding to the strip's own top
-/// would drop every typed value on restart.
 pub fn ceiling(min: f32, max: f32) -> f32 {
     min + (max - min) * OVER
 }
@@ -1497,8 +1396,6 @@ pub fn span(min: f32, max: f32, unit: &'static str) -> Span {
     }
 }
 
-/// Seconds read as `45 s`, `10 min`, `1 h 30 min`. Values round to a step
-/// that grows with size, which also makes readout and input exact inverses.
 pub fn span_secs(min: f32, max: f32) -> Span {
     Span {
         min,
@@ -1511,8 +1408,6 @@ pub fn span_secs(min: f32, max: f32) -> Span {
     }
 }
 
-/// Two units at most, the way a duration is read off a slider. The unit
-/// symbols are the same in every locale rox ships.
 pub fn fmt_duration_secs(secs: f32) -> String {
     let total = secs.max(0.0).round() as u64;
     let (hours, minutes, seconds) = (total / 3600, total / 60 % 60, total % 60);
@@ -1534,8 +1429,6 @@ pub fn fmt_duration_secs(secs: f32) -> String {
     format!("{seconds} s")
 }
 
-/// Number-and-unit pairs summed; a bare number is seconds. Anything else is
-/// refused, so a typo leaves the setting alone.
 pub fn parse_duration_secs(text: &str) -> Option<f32> {
     let text = text.trim().replace(',', ".").to_ascii_lowercase();
     let mut rest = text.as_str();
@@ -1568,8 +1461,6 @@ pub fn parse_duration_secs(text: &str) -> Option<f32> {
     read.then_some(total)
 }
 
-/// The ladder climbs gently: a jump from five seconds straight to a minute
-/// would leave an arrow key unable to move the value above the boundary.
 fn duration_step(secs: f32) -> f32 {
     match secs {
         s if s < 120.0 => 5.0,
@@ -1586,18 +1477,11 @@ impl Span {
         self
     }
 
-    /// Typed values clamp to the strip, for knobs whose top means something.
     pub fn hard(mut self) -> Self {
         self.over = 1.0;
         self
     }
 
-    /// Lay the strip out by ratio, for spans whose ends are orders apart. Only
-    /// the mapping changes; values stay in real units.
-    ///
-    /// Also makes the span hard: [`OVER`] multiplies the fraction, which on a
-    /// log strip multiplies the ratio and would allow absurd values. `min`
-    /// must be above zero.
     pub fn log(mut self) -> Self {
         self.log = true;
         self.over = 1.0;
@@ -1608,11 +1492,8 @@ impl Span {
         self.unclamped(value).clamp(0.0, 1.0)
     }
 
-    /// Past the top included; the input's headroom is applied downstream.
     fn unclamped(&self, value: f32) -> f32 {
         if self.log {
-            // Floored above zero so a typed nothing lands off the bottom
-            // rather than at infinity.
             let ratio = (value / self.min).max(f32::MIN_POSITIVE);
 
             return ratio.ln() / (self.max / self.min).ln();
@@ -1621,8 +1502,6 @@ impl Span {
         (value - self.min) / (self.max - self.min)
     }
 
-    /// The smallest step the readout can show, so no press reads dead, but no
-    /// finer than a hundredth of the span.
     fn step(&self) -> f32 {
         if self.log {
             return LOG_STEP;
@@ -1632,7 +1511,6 @@ impl Span {
         smallest.max(0.01)
     }
 
-    /// Rounded to what the readout shows, so the applied value matches.
     fn value(&self, fraction: f32) -> f32 {
         let raw = match self.log {
             true => self.min * (self.max / self.min).powf(fraction),
@@ -1656,9 +1534,6 @@ impl Span {
 
         let number = rox_i18n::format::format_float(value as f64, self.decimals as u8);
 
-        // Where the percent sign sits is the locale's call. Any other unit
-        // carries its own leading space, so it concatenates rather than going
-        // through format_unit.
         if self.unit == "%" {
             return rox_i18n::t!("unit-percent", value = number).to_string();
         }
@@ -1666,8 +1541,6 @@ impl Span {
         format!("{number}{}", self.unit)
     }
 
-    /// A duration seeds with its readout; anything else with a bare ASCII
-    /// number, since the localized readout wouldn't parse back.
     fn edit_text(&self, value: f32) -> String {
         if self.duration {
             return fmt_duration_secs(value);
@@ -1684,7 +1557,6 @@ impl Span {
     }
 }
 
-/// `value` and what `apply` receives are in the setting's own unit.
 pub fn scalar<P: 'static>(
     scrub: &ScrubState,
     edit: &panel::ValueEdit,
@@ -1730,7 +1602,6 @@ pub fn scalar_sized<P: 'static>(
     )
 }
 
-/// The two sets never draw at once, so each strip owns its own bounds.
 #[derive(Default)]
 pub struct SidesScrub {
     linked: ScrubState,
@@ -1744,9 +1615,6 @@ const SIDE_ICONS: [&str; 4] = [
     icons::PANEL_LEFT,
 ];
 
-/// `apply` takes the side that moved, or None for the linked strip. `split`
-/// is the caller's state, not read off the value: matching sides can still be
-/// open split.
 #[allow(clippy::too_many_arguments)]
 pub fn sides_control<P: 'static>(
     scrub: &SidesScrub,
@@ -1861,22 +1729,16 @@ pub fn color_cell(
         .when_some(trailing, |d, trailing| d.child(trailing))
 }
 
-/// A palette role's name in the editors, by its saved `name`. A role with no
-/// message reads as its name with the underscores opened out.
 pub fn role_label(name: &str) -> SharedString {
     rox_i18n::try_translate(&palette::role_key(name))
         .unwrap_or_else(|| SharedString::from(name.replace('_', " ")))
 }
 
-/// The heading over a group of palette roles.
 pub fn role_group_label(group: &str) -> SharedString {
     rox_i18n::try_translate(&palette::group_key(group))
         .unwrap_or_else(|| SharedString::from(group.to_owned()))
 }
 
-/// The link button beside a swatch: its menu points the color at an app
-/// palette role, grouped as the role grid groups them. Filled with the
-/// accent while linked, so a link reads apart from a literal hex.
 pub fn role_link<P: 'static>(
     id: impl Into<ElementId>,
     linked: Option<&'static str>,
@@ -2015,7 +1877,6 @@ mod tests {
         assert_eq!(span.value(0.0), 30.0);
         assert_eq!(span.value(1.0), 43200.0);
 
-        // sqrt(30 * 43200) is 1138 s, rounded to the nearest minute.
         assert_eq!(span.value(0.5), 1140.0);
         assert!((span.fraction(1140.0) - 0.5).abs() < 0.01);
 

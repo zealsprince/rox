@@ -1,19 +1,3 @@
-//! The declared table of player state a custom button's look can follow:
-//! every entry names a readable piece of state, its finite list of cases, and
-//! a stock icon and colour role per case. The button editor generates one row
-//! per case, so a user picks from lists and never writes an expression.
-//!
-//! Free of [`gpui`] so the table tests without a context. Colours are
-//! [`palette::ROLES`] names, so a re-themed palette carries through to buttons
-//! built under the old one. The `player.` ids read the player and the `app.`
-//! ids read a global or another app service, and both are persisted in saved
-//! layouts forever.
-//!
-//! The stock look is seed data that makes a new button a working clone of the
-//! native control. Nothing in `rox-panels` renders through here. Left out:
-//! A-B's breathing dot, the play button's accent fill, and mute's level split,
-//! which no case can say, and the rating, which no command sets.
-
 use rox_core::continuation;
 use rox_core::settings::{self, GainModeSetting, ShuffleMode};
 use rox_design::assets::icons;
@@ -26,34 +10,25 @@ use rox_services::player::{self, AbState, LoopMode, Player};
 
 use crate::marks::Marks;
 
-/// The live state a reader may look at, borrowed for one draw.
 pub struct Live<'a> {
     pub player: &'a Player,
     pub library: &'a Library,
     pub scrobbler: &'a Scrobbler,
     pub discord: &'a DiscordPresence,
-    /// The playing track's marks. Resolving them costs queries, so the host
-    /// only does it when a placed button [`needs_marks`]; None otherwise and
-    /// while nothing plays.
     pub marks: Option<Marks>,
     pub shell: Shell,
 }
 
-/// What only the shell can say about the window a button draws in. The host
-/// fills it in, since this crate can't name a workspace.
 #[derive(Clone, Copy, Default)]
 pub struct Shell {
     pub mini: bool,
 }
 
 pub struct StateSpec {
-    /// Stable forever: it is what a saved layout holds. "player.repeat".
+    /// Stable forever: a saved layout holds it.
     pub id: &'static str,
     pub label_key: &'static str,
-    /// In editor order. Exhaustive: `read` always returns one of these ids.
     pub cases: &'static [StateCase],
-    /// Prefilled when the user picks the state. Empty when there's no one
-    /// obvious command.
     pub action: &'static str,
     pub read: fn(&Live) -> &'static str,
 }
@@ -61,21 +36,16 @@ pub struct StateSpec {
 pub struct StateCase {
     pub id: &'static str,
     pub label_key: &'static str,
-    /// An `icons::CATALOG` path.
     pub icon: &'static str,
-    /// A `palette::ROLES` name.
     pub color: &'static str,
 }
 
-/// In the order the state picker lists them.
 pub const STATES: &[StateSpec] = &[
     StateSpec {
         id: "player.playback",
         label_key: "button-state-playback",
         action: "toggle_playback",
         read: read_playback,
-        // The glyph is the action: playing shows the pause, like the native
-        // play button.
         cases: &[
             StateCase {
                 id: "playing",
@@ -154,8 +124,6 @@ pub const STATES: &[StateSpec] = &[
         label_key: "button-state-shuffle",
         action: "cycle_shuffle_mode",
         read: read_shuffle,
-        // The native strip takes this glyph but its colour from shuffle_on, so
-        // both seeds here take plain text.
         cases: &[
             StateCase {
                 id: "random",
@@ -222,8 +190,6 @@ pub const STATES: &[StateSpec] = &[
         label_key: "button-state-stop-after",
         action: "toggle_stop_after",
         read: read_stop_after,
-        // Armed takes the solid square: the dashed one is what an unconfigured
-        // button wears.
         cases: &[
             StateCase {
                 id: "armed",
@@ -354,8 +320,6 @@ pub const STATES: &[StateSpec] = &[
     StateSpec {
         id: "player.sleep",
         label_key: "button-state-sleep",
-        // Arming carries a length a command can't hold, so the command is the
-        // cancel.
         action: "sleep_off",
         read: read_sleep,
         cases: &[
@@ -398,8 +362,6 @@ pub const STATES: &[StateSpec] = &[
         label_key: "button-state-exclusive-output",
         action: "toggle_exclusive_output",
         read: read_exclusive_output,
-        // What was asked for, not what the device granted, same as the
-        // settings page.
         cases: &[
             StateCase {
                 id: "on",
@@ -446,8 +408,6 @@ pub const STATES: &[StateSpec] = &[
         label_key: "button-state-theme",
         action: "toggle_theme",
         read: read_theme,
-        // The side in effect, unlike the theme toggle panel, which draws the
-        // side a click goes to.
         cases: &[
             StateCase {
                 id: "dark",
@@ -508,7 +468,6 @@ pub const STATES: &[StateSpec] = &[
         label_key: "button-state-mini",
         action: "toggle_mini",
         read: read_mini,
-        // The glyph is the way the click goes, like the native mini toggle.
         cases: &[
             StateCase {
                 id: "mini",
@@ -529,8 +488,6 @@ pub const STATES: &[StateSpec] = &[
         label_key: "button-state-menubar",
         action: "toggle_menubar",
         read: read_menubar,
-        // Named for what the menubar does: the flag is hide_menubar, and a
-        // button reading "hidden: on" would be a riddle.
         cases: &[
             StateCase {
                 id: "shown",
@@ -571,7 +528,6 @@ pub const STATES: &[StateSpec] = &[
         label_key: "button-state-art-theming",
         action: "toggle_art_theming",
         read: read_art_theming,
-        // The disc, since the palette glyph belongs to the theme.
         cases: &[
             StateCase {
                 id: "on",
@@ -652,8 +608,6 @@ pub const STATES: &[StateSpec] = &[
         label_key: "button-state-scrobbling",
         action: "toggle_scrobbling",
         read: read_scrobbling,
-        // The one switch every destination shares, whether or not an account is
-        // connected, same as the settings page.
         cases: &[
             StateCase {
                 id: "on",
@@ -694,7 +648,6 @@ pub const STATES: &[StateSpec] = &[
         label_key: "button-state-broadcast",
         action: "toggle_broadcast",
         read: read_broadcast,
-        // What was asked for, not whether the server took the stream.
         cases: &[
             StateCase {
                 id: "on",
@@ -735,8 +688,6 @@ pub const STATES: &[StateSpec] = &[
         label_key: "button-state-watch-folders",
         action: "toggle_watch_folders",
         read: read_watch_folders,
-        // What was asked for: past the platform's watch ceiling the watcher
-        // never arms, same as the settings page keeps the preference.
         cases: &[
             StateCase {
                 id: "on",
@@ -874,20 +825,17 @@ pub const STATES: &[StateSpec] = &[
     },
 ];
 
-/// None for an unknown id, so a layout written by a newer build draws its
-/// fallback instead of misfiring.
+/// None for an unknown id, so a layout from a newer build draws its fallback, not a misfire.
 pub fn read_state(id: &str, live: &Live) -> Option<&'static str> {
     let spec = spec(id)?;
 
     Some((spec.read)(live))
 }
 
-/// Split out so the unknown-id case tests without a live player.
 fn spec(id: &str) -> Option<&'static StateSpec> {
     STATES.iter().find(|spec| spec.id == id)
 }
 
-/// The states that read [`Live::marks`].
 const MARKED: &[&str] = &["player.favourite"];
 
 pub fn needs_marks(id: &str) -> bool {
@@ -1015,7 +963,6 @@ fn read_exclusive_output(live: &Live) -> &'static str {
     }
 }
 
-/// The EQ reads a free getter over atomics, like the `app.` readers below.
 fn read_eq(_live: &Live) -> &'static str {
     if player::eq_enabled() { "on" } else { "off" }
 }
@@ -1161,7 +1108,6 @@ mod tests {
 
     use rox_design::palette;
 
-    /// A duplicate case id shadows whichever row the user edits second.
     #[test]
     fn every_state_case_is_reachable() {
         for spec in STATES {
@@ -1174,8 +1120,6 @@ mod tests {
         }
     }
 
-    /// A seed outside `CATALOG` is an icon the user can never pick again once
-    /// they've edited it away.
     #[test]
     fn stock_icons_are_in_the_catalog() {
         for spec in STATES {
@@ -1214,7 +1158,6 @@ mod tests {
         }
     }
 
-    /// A typo here leaves a favourite button reading "none" forever.
     #[test]
     fn marked_states_exist() {
         for id in MARKED {

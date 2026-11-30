@@ -1,20 +1,3 @@
-//! The artist grid panel: the catalog's people as a wall of square tiles,
-//! the album grid's shape one level up. Tiles show the artist's portrait
-//! when the setting is on, otherwise their first album's cover.
-//!
-//! One tile per credited album artist, the library's grouping rule, so a
-//! record's guests stay on the act that released it. A setting regroups on
-//! the track artist; see [`ArtistGroup`].
-//!
-//! Clicking a tile writes the artist onto the shared filter, the field the
-//! filter panel's Artist column writes, so every global-following panel
-//! narrows to them. The wall leaves that field out of its own mask, so
-//! picking never collapses the shelf you picked from. A double click plays
-//! the artist instead.
-//!
-//! Deliberately not a library view mode: per the workspace rule, browsing
-//! surfaces are panels of their own.
-
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -55,8 +38,7 @@ use crate::selection::SelectionEvent;
 use crate::settings::ui as settings_ui;
 use crate::thumbs::Thumb;
 
-/// The tile size knob's range, in px. The top is the stored thumbnail's
-/// long side, so scrubbing never upscales.
+/// The top is the stored thumbnail's long side, so scrubbing never upscales.
 const TILE_MIN: f32 = 96.;
 const TILE_MAX: f32 = 256.;
 
@@ -66,8 +48,6 @@ const TILE_GAP_MAX: f32 = 24.;
 
 const FALLBACK_COLS: usize = 5;
 
-/// Rows of tiles asked for past each edge of the viewport, so a scroll
-/// reveals loaded art instead of placeholders.
 const PREFETCH_ROWS: usize = 2;
 
 fn default_tile() -> f32 {
@@ -78,8 +58,6 @@ fn default_rounding() -> f32 {
     100.
 }
 
-/// The album artist folds guests onto the record they appear on. The track
-/// artist gives every "feat." credit a tile of its own.
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ArtistGroup {
@@ -103,7 +81,6 @@ impl ArtistGroup {
         }
     }
 
-    /// The column the runs break on and the table its symbols name.
     fn source(self, projection: &Projection) -> (&[u32], &SymTable) {
         match self {
             ArtistGroup::AlbumArtist => (&projection.album_artist, &projection.album_artists),
@@ -118,7 +95,7 @@ pub struct ArtistGridConfig {
     pub chrome: PanelChrome,
     #[serde(default)]
     pub query: String,
-    /// The query only applies while the search box shows.
+
     #[serde(default)]
     pub search: bool,
     #[serde(default)]
@@ -133,11 +110,10 @@ pub struct ArtistGridConfig {
     pub letters_compact: bool,
     #[serde(default)]
     pub letters_side: LetterSide,
-    /// Preferred tile edge in px. A typed size can go past [`TILE_MAX`].
+
     #[serde(default = "default_tile")]
     pub tile: f32,
-    /// Picking writes the shared filter. Off leaves the pick as a plain
-    /// selection.
+
     #[serde(default = "default_true")]
     pub pick_filters: bool,
     /// Off by default, so a big wall doesn't reach for the network unasked.
@@ -145,7 +121,7 @@ pub struct ArtistGridConfig {
     pub portraits: bool,
     #[serde(default)]
     pub follow_playing: bool,
-    /// Slide back to the playing artist after the wall sits idle.
+
     #[serde(default)]
     pub resume_playing: bool,
     #[serde(default)]
@@ -154,13 +130,13 @@ pub struct ArtistGridConfig {
     pub dim_playing: bool,
     #[serde(default)]
     pub desaturate_playing: bool,
-    /// Dim and desaturate even when nothing plays.
+
     #[serde(default)]
     pub dim_always: bool,
-    /// How far the dimmed tiles fade, in percent of fully hidden.
+
     #[serde(default = "default_dim")]
     pub dim: f32,
-    /// Corner rounding, in percent of circular.
+
     #[serde(default = "default_rounding")]
     pub rounding: f32,
     #[serde(default = "default_gap")]
@@ -171,8 +147,7 @@ pub struct ArtistGridConfig {
     pub label_align: TitleAlign,
     #[serde(default = "default_true")]
     pub counts: bool,
-    /// The top-left cell index at save time. A cell index survives a tile
-    /// size or width change.
+
     #[serde(default, skip_serializing_if = "is_zero")]
     pub scroll: usize,
 }
@@ -209,8 +184,6 @@ impl Default for ArtistGridConfig {
     }
 }
 
-/// The presets every Artist Grid panel can take, keyed by their i18n name.
-/// Chrome stays default: a built-in carries no title, theme or shader.
 pub fn builtin_presets() -> Vec<(&'static str, ArtistGridConfig)> {
     vec![
         (
@@ -266,7 +239,6 @@ pub fn builtin_presets() -> Vec<(&'static str, ArtistGridConfig)> {
                 ..ArtistGridConfig::default()
             },
         ),
-        // Portraits reach for the network, so only this preset turns them on.
         (
             "artist-grid-preset-portraits",
             ArtistGridConfig {
@@ -282,67 +254,42 @@ pub fn builtin_presets() -> Vec<(&'static str, ArtistGridConfig)> {
     ]
 }
 
-/// One artist's run in the current view. `art` resolves on first paint; the
-/// inner None is an artist with nothing to show.
 struct Cell {
-    /// The symbol in whichever table the wall groups by.
     sym: u32,
     start: usize,
     len: u32,
     albums: u32,
     art: Option<Option<PathBuf>>,
-    /// Eased opacity under the dim mode. None until first paint, which starts
-    /// at the target.
     dim: Option<f32>,
-    /// The portrait's crossfade over the cover, 0 to 1. None until first
-    /// paint, so a face already in hand arrives solid on a rebuild.
     face: Option<f32>,
-    /// Learned on paint, so the fade loop doesn't re-probe the cache by name
-    /// every frame.
     faced: bool,
 }
 
 pub struct ArtistGridPanel {
     state: AppState,
     config: ArtistGridConfig,
-    /// The canonical order while nothing narrows it, otherwise the hits
-    /// re-sorted canonically so an artist stays one contiguous run.
     view: Arc<Vec<u32>>,
     cells: Vec<Cell>,
     letters: Vec<(SharedString, usize)>,
-    /// A rail click's letter, pinned until a real scroll or another jump
-    /// hands the highlight back to the first visible tile.
     letter_hold: Option<usize>,
     search: Entity<SearchBox>,
-    /// While `pick_filters` is on this mirrors the shared filter, so a chip
-    /// cleared elsewhere lifts the outline here too.
     selected: HashSet<usize>,
-    /// Where a shift-extend grows from: the last plain or toggle click.
     anchor: Option<usize>,
-    /// A click sets it too, so the keyboard carries on from the pointer.
     cursor: Option<usize>,
     hovered: Option<usize>,
-    /// The width while scrolling vertically, the height otherwise. The dock
-    /// caches panels, so the list closure notifies when the painted extent
-    /// drifts from this.
+    /// The dock caches panels, so the list closure notifies when the painted extent drifts.
     cross: Pixels,
-    /// The font scale the captions last laid out at, caught in `body` where the
-    /// panel's own scale is in scope, so the event paths share its pitch.
     caption_scale: f32,
     scroll: VirtualListScrollHandle,
     flick: FlickState,
     glide_to: Option<usize>,
-    /// The saved top-left cell, held until the wall has artists and a
-    /// measured width. A user drag clears it.
     restore: Option<usize>,
     last_tick: Instant,
     resume_idle: ResumeIdle,
     playing_key: Option<TrackKey>,
-    /// Kept fresh so per-frame dimming never rescans.
     playing_ix: Option<usize>,
     playing: bool,
     dim_fading: bool,
-    /// Armed by the tile that first sees a face it hasn't faded in yet.
     face_fading: bool,
     tile_scrub: ScrubState,
     rounding_scrub: ScrubState,
@@ -350,9 +297,7 @@ pub struct ArtistGridPanel {
     dim_scrub: ScrubState,
     value_edit: panel::ValueEdit,
     error: Option<SharedString>,
-    /// Applied on the next render, where a window exists to set the input.
     resync_box: bool,
-    /// Runtime only: a restore re-pins from whatever is picked then.
     selection_ids: Vec<i64>,
     type_ahead: String,
     type_ahead_at: Option<Instant>,
@@ -365,7 +310,6 @@ pub struct ArtistGridPanel {
     _query_changed: Subscription,
     _selection_changed: Subscription,
     _player_changed: Subscription,
-    /// Drops the phrase on blur so tab goes back to walking panels.
     _type_ahead_blur: Subscription,
 }
 
@@ -384,9 +328,7 @@ impl ArtistGridPanel {
                 }
                 let was = this.playing_ix;
                 this.rebuild(cx);
-                // The catalog loads after a restored track starts, so the launch's
-                // follow waits for this first rebuild. One that leaves the playing
-                // tile in place doesn't re-follow, so an add can't yank the view.
+
                 if this.config.follow_playing && this.playing_ix != was {
                     this.follow_playing(cx);
                 }
@@ -400,8 +342,7 @@ impl ArtistGridPanel {
         };
         let search = cx.new(|cx| SearchBox::new("query-search", &initial, window, cx).small());
         let _search_events = cx.subscribe_in(&search, window, Self::on_search_event);
-        // Filter changes arrive here too, including our own picks, which
-        // keeps the outlines honest when another surface clears them.
+
         let _query_changed = cx.subscribe(
             &state.query,
             |this: &mut Self, _, _: &SharedQueryEvent, cx| {
@@ -418,8 +359,7 @@ impl ArtistGridPanel {
         let _player_changed = cx.observe(&state.player, |this: &mut Self, _, cx| {
             this.sync_playing(cx)
         });
-        // Follow-playing owns the position on launch, so it skips the saved
-        // scroll.
+
         let restore = (!config.follow_playing && config.scroll > 0).then_some(config.scroll);
         let focus = cx.focus_handle().tab_stop(true);
         let panel = cx.weak_entity();
@@ -477,12 +417,11 @@ impl ArtistGridPanel {
             _type_ahead_blur,
         };
         this.rebuild(cx);
-        // A duplicate opens with a track already playing.
+
         this.sync_playing(cx);
         this
     }
 
-    /// The player notifies every pump, so the compares keep this cheap.
     fn sync_playing(&mut self, cx: &mut Context<Self>) {
         let (playing, path) = {
             let player = self.state.player.read(cx);
@@ -526,13 +465,11 @@ impl ArtistGridPanel {
             return;
         };
         self.letter_hold = None;
-        // Both modes head for a line, not an offset: the line is stable
-        // while the layout may still be settling.
+
         self.glide_to = Some(cell_ix / self.lanes());
         cx.notify();
     }
 
-    /// The automatic follow never touches the picks; the menu's jump does.
     fn jump_to_playing(&mut self, cx: &mut Context<Self>) {
         let Some(cell_ix) = self.playing_ix else {
             return;
@@ -564,8 +501,6 @@ impl ArtistGridPanel {
         cx.notify();
     }
 
-    /// Lanes and tile edge key off the cross extent, so drop it and let the
-    /// next paint re-measure.
     fn set_orientation(&mut self, vertical: bool, cx: &mut Context<Self>) {
         if self.config.vertical == vertical {
             return;
@@ -577,16 +512,13 @@ impl ArtistGridPanel {
         cx.notify();
     }
 
-    /// The shared filter minus the wall's own field, or a pick would collapse
-    /// the wall to the one tile you clicked.
+    /// Leaves out the wall's own field, or a pick would collapse the wall to that one tile.
     fn browse_filter(&self, cx: &App) -> FilterSet {
         let mut filter = self.effective_filter(cx);
         filter.clear(self.config.group.field());
         filter
     }
 
-    /// The picks name values in the field the wall is leaving, so they go
-    /// with it.
     fn set_group(&mut self, group: ArtistGroup, cx: &mut Context<Self>) {
         if self.config.group == group {
             return;
@@ -596,10 +528,6 @@ impl ArtistGridPanel {
         self.rebuild(cx);
     }
 
-    /// Hits filter an ordered view rather than being iterated, or an
-    /// artist's scattered rows would split into duplicate tiles. The
-    /// canonical order already groups by album artist; a track-artist wall
-    /// re-sorts, since a guest's rows sit a shelf apart.
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.cells.clear();
         self.selected.clear();
@@ -635,8 +563,6 @@ impl ArtistGridPanel {
                     };
                     match self.config.group {
                         ArtistGroup::AlbumArtist => rows,
-                        // Ties keep the canonical order, so a run still
-                        // reads album by album.
                         ArtistGroup::Artist => {
                             Arc::new(projection.sort_view(&rows, SortKey::Artist, false))
                         }
@@ -666,16 +592,14 @@ impl ArtistGridPanel {
                 }
                 let cell = self.cells.last_mut().unwrap();
                 cell.len += 1;
-                // Albums sort within artist, so a symbol change is a new
-                // record.
+
                 if last_album != Some(album) {
                     cell.albums += 1;
                     last_album = Some(album);
                 }
             }
         }
-        // A pick comes back around as this rebuild, so keep the anchor and
-        // hover (clamped) or a click breaks shift-extend.
+
         self.anchor = self.anchor.filter(|&ix| ix < self.cells.len());
         self.cursor = self.cursor.filter(|&ix| ix < self.cells.len());
         self.hovered = self.hovered.filter(|&ix| ix < self.cells.len());
@@ -683,8 +607,6 @@ impl ArtistGridPanel {
         if let Some(projection) = self.state.library.read(cx).projection() {
             let (_, table) = self.config.group.source(projection);
             for (ix, cell) in self.cells.iter().enumerate() {
-                // The ordering's key, so the rail stays monotonic: a
-                // sort-tagged 米津玄師 sorts under Y and the rail says Y.
                 let name = table.sort_key(cell.sym as usize);
                 let letter = panel::letter_initial(name);
                 if self.letters.last().map(|(l, _)| l.as_ref()) != Some(letter.as_str()) {
@@ -751,8 +673,6 @@ impl ArtistGridPanel {
         })
     }
 
-    /// While the wall drives the filter, the filter is the one source of
-    /// truth for the outlines.
     fn sync_picks(&mut self, cx: &App) {
         if !self.config.pick_filters {
             return;
@@ -841,8 +761,6 @@ impl ArtistGridPanel {
             .collect()
     }
 
-    /// The first track with an album tag, so a loose track's art never
-    /// stands in for a whole shelf.
     fn art_path(&mut self, ix: usize, cx: &Context<Self>) -> Option<PathBuf> {
         if let Some(art) = self.cells.get(ix).and_then(|cell| cell.art.clone()) {
             return art;
@@ -868,22 +786,18 @@ impl ArtistGridPanel {
         path
     }
 
-    /// None is a face still on its way or one no service knows. The tile
-    /// shows an album cover either way.
     fn portrait(&mut self, ix: usize, cx: &mut Context<Self>) -> Option<Arc<Image>> {
         let name = self.cell_name(ix, cx);
         let portraits = self.state.portraits.clone();
         portraits.update(cx, |portraits, cx| portraits.get(&name, cx))
     }
 
-    /// The library's click rules, by tile.
     fn select(&mut self, ix: usize, modifiers: Modifiers, cx: &mut Context<Self>) {
         self.cursor = Some(ix);
         if modifiers.shift {
             let anchor = self.anchor.unwrap_or(ix);
             let (lo, hi) = (anchor.min(ix), anchor.max(ix));
-            // Ctrl+Shift stacks the range onto the picks; plain shift
-            // replaces.
+
             if modifiers.secondary() {
                 self.selected.extend(lo..=hi);
             } else {
@@ -898,8 +812,6 @@ impl ArtistGridPanel {
             }
             self.anchor = Some(ix);
         } else {
-            // A second plain click on the lone pick drops it, so the wall is
-            // its own way back to the whole catalog.
             if self.selected.len() == 1 && self.selected.contains(&ix) {
                 self.selected.clear();
             } else {
@@ -929,8 +841,6 @@ impl ArtistGridPanel {
         self.scroll_to_cell(ix, cx);
     }
 
-    /// With no cursor, the first press lands on the edge the step heads
-    /// toward.
     fn move_cursor(&mut self, delta: isize, extend: bool, cx: &mut Context<Self>) {
         let len = self.cells.len();
         if len == 0 {
@@ -990,8 +900,6 @@ impl ArtistGridPanel {
         cx.notify();
     }
 
-    /// Unconditional, unlike [`Self::publish_picks`]: turning picking off
-    /// has to lift a filter the wall can no longer reach.
     fn drop_artist_filter(&mut self, cx: &mut Context<Self>) {
         let field = self.config.group.field();
         self.state.query.clone().update(cx, |query, cx| {
@@ -1001,8 +909,6 @@ impl ArtistGridPanel {
         });
     }
 
-    /// Modifiers pass through so the workspace keeps its shortcuts, and a
-    /// leading space stays its play/pause.
     fn on_panel_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         if keystroke.modifiers.control || keystroke.modifiers.platform || keystroke.modifiers.alt {
@@ -1017,7 +923,6 @@ impl ArtistGridPanel {
             return;
         }
         match key {
-            // A phrase drops first, since it's holding tab, then the picks.
             "escape" => {
                 if !self.clear_type_ahead(cx) {
                     self.deselect(cx);
@@ -1038,8 +943,7 @@ impl ArtistGridPanel {
                 if text == " " && !panel::type_ahead_live(self.type_ahead_at) {
                     return;
                 }
-                // Stop here so space doesn't also fire the workspace's
-                // TogglePlayback binding.
+                // Stop here so space doesn't also fire the workspace's TogglePlayback binding.
                 cx.stop_propagation();
                 self.type_to(text.clone(), cx);
             }
@@ -1067,11 +971,9 @@ impl ArtistGridPanel {
         cx.notify();
     }
 
-    /// A fresh phrase starts past the current pick, so the same letter steps
-    /// to the next match. A grown one re-tests it so refining stays put.
     fn type_to(&mut self, text: String, cx: &mut Context<Self>) {
         let grown = panel::type_ahead_grow(&mut self.type_ahead, &mut self.type_ahead_at, text);
-        // Repaint even on a miss: the badge changed.
+
         panel::type_ahead_fade(cx);
         cx.notify();
         let len = self.cells.len();
@@ -1105,7 +1007,6 @@ impl ArtistGridPanel {
         }
     }
 
-    /// True when there was a phrase, for the escape ladder.
     fn clear_type_ahead(&mut self, cx: &mut Context<Self>) -> bool {
         if self.type_ahead.is_empty() {
             return false;
@@ -1116,8 +1017,6 @@ impl ArtistGridPanel {
         true
     }
 
-    /// Tab's cycle. Leaves the window stamp alone so a run of tabs doesn't
-    /// revive the badge.
     fn type_step(&mut self, back: bool, cx: &mut Context<Self>) {
         if self.type_ahead.is_empty() {
             return;
@@ -1171,8 +1070,6 @@ impl ArtistGridPanel {
         self.play_many(vec![ix], cx);
     }
 
-    /// Plays as context, not queued entries, so the queue keeps what was
-    /// hand-picked (ADR 16).
     fn play_many(&mut self, ixs: Vec<usize>, cx: &mut Context<Self>) {
         let ids: Vec<i64> = ixs
             .iter()
@@ -1245,8 +1142,6 @@ impl ArtistGridPanel {
         self.wall().desaturated(ix)
     }
 
-    /// Pending and missing art share the placeholder, so an arriving face
-    /// fills the tile without a flash.
     fn tile(&mut self, ix: usize, side: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let dim = match self.cells.get(ix).and_then(|cell| cell.dim) {
             Some(dim) => dim,
@@ -1263,7 +1158,7 @@ impl ArtistGridPanel {
             .portraits
             .then(|| self.portrait(ix, cx))
             .flatten();
-        // A face already in hand seeds at 1, so only a late arrival fades.
+
         let faced = face.is_some();
         let target = if faced { 1. } else { 0. };
         let faded = match self.cells.get(ix).and_then(|cell| cell.face) {
@@ -1275,8 +1170,7 @@ impl ArtistGridPanel {
                 target
             }
         };
-        // Wake the loop when progress and target disagree. The ease snaps
-        // onto its target, so the compare can be exact.
+
         if let Some(cell) = self.cells.get_mut(ix) {
             cell.faced = faced;
         }
@@ -1284,8 +1178,7 @@ impl ArtistGridPanel {
             self.face_fading = true;
             cx.notify();
         }
-        // Dropped once the portrait covers it, so a settled wall of faces
-        // stops touching the thumbnail cache.
+
         let show_cover = !faced || faded < 1.;
         let cover = show_cover
             .then(|| match self.art_path(ix, cx) {
@@ -1299,8 +1192,7 @@ impl ArtistGridPanel {
                 Thumb::Ready(image) => Some(image),
                 _ => None,
             });
-        // Round the image itself too: gpui content masks stay rectangular, so
-        // a square image would paint over the tile's rounded corners.
+        // Round the image itself too: gpui content masks stay rectangular.
         let radius = side * (self.config.rounding / 200.);
         let desaturated = self.desaturated(ix);
         let layer = |image: Arc<Image>| {
@@ -1378,7 +1270,6 @@ impl ArtistGridPanel {
                     cx.notify();
                 }
             }))
-            // On release: a press might start a drag-scroll.
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseUpEvent, window, cx| {
@@ -1403,8 +1294,7 @@ impl ArtistGridPanel {
             return Default::default();
         };
         let name = self.cell_name(ix, cx);
-        // An untagged shelf gets no reading: its Unknown label is the app's
-        // word, not a name anyone wrote.
+
         let reading = if name.is_empty() {
             String::new()
         } else {
@@ -1422,7 +1312,7 @@ impl ArtistGridPanel {
                 })
                 .unwrap_or_default()
         };
-        // Display only: the pick it writes stays the real empty string.
+
         let name = if name.is_empty() {
             rox_i18n::t!("filter-unknown").to_string()
         } else {
@@ -1475,8 +1365,6 @@ impl ArtistGridPanel {
             })
     }
 
-    /// A fixed-height block, so the virtual list's line pitch stays
-    /// predictable.
     fn caption(&self, ix: usize, side: Pixels, picked: bool, cx: &App) -> Div {
         let (name, reading, tally) = self.cell_labels(ix, cx);
         let readings = crate::settings::show_readings();
@@ -1514,7 +1402,6 @@ impl ArtistGridPanel {
         })
     }
 
-    /// Solo or popped out there's no title bar to host the search.
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         div()
             .flex_none()
@@ -1533,8 +1420,6 @@ impl ArtistGridPanel {
             )
     }
 
-    /// Also where the painted extent reconciles, since a cached panel's
-    /// resize repaints this closure without re-running render.
     fn lines(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
         let axis = self.axis();
         let measured = self.scroll.base_handle().bounds().size.along(axis.invert());
@@ -1560,9 +1445,7 @@ impl ArtistGridPanel {
                 lane
             })
             .collect();
-        // Warm the covers past both edges, after the visible tiles so those
-        // keep first place in the load pool. Portraits only load for what
-        // shows: their fetches are somebody else's bandwidth.
+
         let above =
             (range.start * lanes).saturating_sub(PREFETCH_ROWS * lanes)..range.start * lanes;
         let below = range.end * lanes..((range.end + PREFETCH_ROWS) * lanes).min(self.cells.len());
@@ -1672,8 +1555,7 @@ impl PanelSettings for ArtistGridPanel {
                         self.config.pick_filters,
                         |this: &mut Self, on, cx| {
                             this.config.pick_filters = on;
-                            // Off takes back a filter nothing here could
-                            // lift any more.
+
                             if on {
                                 this.publish_picks(cx);
                             } else {
@@ -2078,8 +1960,6 @@ impl Panel for ArtistGridPanel {
         false
     }
 
-    /// The wall serves its own tile menus, so the tab panel's body
-    /// right-click stays out.
     fn content_context_menu(&self, _cx: &App) -> bool {
         true
     }
@@ -2135,8 +2015,7 @@ impl Panel for ArtistGridPanel {
         let weak_c = cx.entity().downgrade();
         let follow = self.config.follow_playing;
         let picked = !self.selected.is_empty();
-        // Checks on the right, or the default left side swaps icons out for
-        // the checkmark.
+
         let menu = menu
             .check_side(Side::Right)
             .item(
@@ -2284,14 +2163,12 @@ impl ArtistGridPanel {
             self.sync_query_box(window, cx);
         }
 
-        // The caption text is rem sized, so its px block has to grow with it.
         self.caption_scale = palette::row_scale();
         let axis = self.axis();
         let lanes = self.lanes();
         let line_count = self.cells.len().div_ceil(lanes);
         let side = self.tile_side();
 
-        // Coast and glide step here and request frames only while moving.
         let dt = self.last_tick.elapsed().as_secs_f32().min(0.05);
         self.last_tick = Instant::now();
         if let Some(d) = self.flick.coast(dt) {
@@ -2307,7 +2184,6 @@ impl ArtistGridPanel {
                     !panel::glide_step_axis(&handle, axis, target, dt)
                 }
                 Some(target) => panel::glide_snap_axis(&handle, axis, target),
-                // Not laid out yet; wait for the list's first paint.
                 None => false,
             };
             if arrived {
@@ -2316,8 +2192,7 @@ impl ArtistGridPanel {
                 window.request_animation_frame();
             }
         }
-        // The lane count is only known after the first paint, so restore
-        // waits for it. A running follow glide owns the position.
+
         if let Some(cell) = self.restore
             && self.glide_to.is_none()
             && !self.cells.is_empty()
@@ -2327,13 +2202,12 @@ impl ArtistGridPanel {
             self.scroll.scroll_to_item(line, ScrollStrategy::Top);
             self.restore = None;
         }
-        // The dim and portrait fades share one pass, gated so a settled wall
-        // skips it on idle renders.
+
         if self.dim_fading || self.face_fading {
             let step = 1.0 - (0.08_f32).powf(dt * 10.0);
             let (dim_on, face_on) = (self.dim_fading, self.face_fading);
             let (mut dimming, mut fading) = (false, false);
-            // An exponential approach never arrives, so snap when close.
+
             let settle = |current: f32, target: f32, moving: &mut bool| {
                 let diff = target - current;
                 if diff.abs() < 0.005 {
@@ -2371,22 +2245,15 @@ impl ArtistGridPanel {
             .size_full()
             .bg(palette::bg_root())
             .track_focus(&self.focus)
-            // Bindings beat key listeners, so a key the workspace binds never
-            // reaches on_panel_key unless a context scopes it out. PanelNav
-            // takes back left and right; TypeAhead adds space and tab while a
-            // phrase is up.
             .key_context(panel::panel_nav_context(
                 &self.type_ahead,
                 self.type_ahead_at,
             ))
-            // Any press ends the phrase. Capture phase, so tiles that stop
-            // the press can't hide it.
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
                 this.clear_type_ahead(cx);
             }))
             .on_action(cx.listener(|this, _: &TypeAheadNext, _, cx| this.type_step(false, cx)))
             .on_action(cx.listener(|this, _: &TypeAheadPrev, _, cx| this.type_step(true, cx)))
-            // The guard skips the search box's keys, which bubble up here.
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.focus.is_focused(window) {
                     this.on_panel_key(event, cx);
@@ -2395,7 +2262,7 @@ impl ArtistGridPanel {
             .when(headerless && self.config.search, |d| {
                 d.child(self.toolbar(cx))
             });
-        // The "open a folder" prompt keys off the projection, never the view.
+
         let busy = self.state.library.read(cx).busy().is_some();
         let catalog_empty = self
             .state
@@ -2444,8 +2311,7 @@ impl ArtistGridPanel {
                 .into_any_element()
         } else {
             let entity = cx.entity();
-            // A horizontal wall stacks the caption in the cross extent, so
-            // only a vertical one adds it to the scroll pitch.
+
             let line_extent = if self.config.vertical {
                 side + px(self.label_height())
             } else {
@@ -2489,14 +2355,12 @@ impl ArtistGridPanel {
                         cx.notify();
                     }),
                 )
-                // Only stamps the idle clock; the list does the scrolling.
                 .on_scroll_wheel(cx.listener(|this, _: &ScrollWheelEvent, _, cx| {
                     this.letter_hold = None;
                     this.touch_resume(cx);
                 }))
-                // gpui never cross-maps a plain wheel's y onto a horizontal
-                // list, so fill that gap. Trackpad x deltas stay with the
-                // list's handler, so nothing applies twice.
+                // gpui never cross-maps a plain wheel's y onto a horizontal list. Trackpad x deltas
+                // stay with the list's handler, so nothing applies twice.
                 .when(axis == Axis::Horizontal, |d| {
                     d.on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| {
                         let delta = event.delta.pixel_delta(window.line_height());
@@ -2513,8 +2377,7 @@ impl ArtistGridPanel {
                     }))
                 })
                 .child(list)
-                // The drag-scroll's window handlers arm in a paint pass. The
-                // lines closure can't arm them since it also runs in layout.
+                // The drag-scroll's window handlers arm in paint, since the lines closure also runs in layout.
                 .child(
                     canvas(|_, _, _| (), {
                         let flick = self.flick.clone();
@@ -2541,8 +2404,6 @@ impl ArtistGridPanel {
                     &self.type_ahead,
                     self.type_ahead_at,
                 ))
-                // Keyed off the hovered tile, since the builder gets no
-                // position. Outside the picks it repicks that tile first.
                 .context_menu({
                     let weak = cx.entity().downgrade();
                     move |menu, window, cx| {
@@ -2598,7 +2459,7 @@ impl ArtistGridPanel {
                 })
                 .into_any_element()
         };
-        // The rail gets its own gutter so the letters never overlay tiles.
+
         let content = match self.letter_rail(cx) {
             Some(gutter) => {
                 let row = self.axis() == Axis::Vertical;

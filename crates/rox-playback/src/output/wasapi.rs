@@ -1,26 +1,16 @@
-//! Exclusive output on Windows: WASAPI in `AUDCLNT_SHAREMODE_EXCLUSIVE`, at the
-//! file's own rate and format. Shared WASAPI resamples everything, and cpal
-//! has no exclusive path, so this talks to the API directly.
-//!
-//! Same shape as `alsa.rs`. COM interfaces are apartment-bound and not `Send`,
-//! so everything is created, used, and released on one writer thread; `open`
-//! waits for it to report what it negotiated.
-//!
-//! The negotiation math sits above the FFI so it's tested on every platform.
+//! Shared WASAPI resamples everything and cpal has no exclusive path, so this talks to the API directly.
+//! COM interfaces are apartment-bound and not `Send`, so everything lives on one writer thread.
 
 #[cfg(target_os = "windows")]
 pub use platform::{devices, open};
 
-/// 100 ns ticks.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 const HNS_PER_SEC: f64 = 10_000_000.0;
 
-/// Before a file is decoded; the pump reopens at the file's rate.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 const DEFAULT_RATE: u32 = 48000;
 
-/// 100 ms. [`PERIODS`] of them must stay under what the 500 ms ring keeps
-/// stocked, and the writer only sees the stop flag once per wake.
+/// [`PERIODS`] of them must stay under what the 500 ms ring keeps stocked.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 const MAX_PERIOD_HNS: i64 = 1_000_000;
 
@@ -32,21 +22,16 @@ enum Sample {
     I16,
 }
 
-/// One rung of the format ladder.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 struct Candidate {
     sample: Sample,
     bits: u16,
     valid_bits: u16,
     float: bool,
-    /// Spelled like the ALSA backend's, so one setting means one thing everywhere.
-    ///
-    /// [`Negotiated`]: super::Negotiated
     name: &'static str,
 }
 
-/// Best first. "24-bit" on Windows is 24 valid bits in a 32-bit container,
-/// written as a plain `i32` and reported as `s32`. No packed 24-bit.
+/// "24-bit" on Windows is 24 valid bits in a 32-bit container, written as a plain `i32` and reported as `s32`.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 const FORMATS: &[Candidate] = &[
     Candidate {
@@ -72,7 +57,6 @@ const FORMATS: &[Candidate] = &[
     },
 ];
 
-/// A named format the device takes wins; otherwise the best it has.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn pick_format(
     want: Option<&str>,
@@ -86,12 +70,9 @@ fn pick_format(
     FORMATS.iter().find(|c| supported(c))
 }
 
-/// Push mode takes a buffer deeper than its period; four, like ALSA, so a
-/// late timer wake doesn't run it dry.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 const PERIODS: i64 = 4;
 
-/// The driver minimum is a hard floor: asking below it fails the claim.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn period_hns(want_ms: Option<f64>, default_hns: i64, min_hns: i64) -> i64 {
     let want = want_ms
@@ -100,21 +81,17 @@ fn period_hns(want_ms: Option<f64>, default_hns: i64, min_hns: i64) -> i64 {
     want.clamp(min_hns.max(1), MAX_PERIOD_HNS.max(min_hns.max(1)))
 }
 
-/// Capped at 400 ms, which the 500 ms ring can keep stocked.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn buffer_hns(period: i64) -> i64 {
     period.saturating_mul(PERIODS)
 }
 
-/// Half a period, off the buffer the driver actually granted.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn wake_frames(buffer_frames: u32) -> u32 {
     (buffer_frames / (PERIODS as u32 * 2)).max(1)
 }
 
-/// Turns `GetBufferSize`'s aligned frame count back into a duration. The
-/// half-tick rounding is Microsoft's sample's; rounding down comes out a
-/// frame short and the driver refuses again.
+/// The half-tick rounding is Microsoft's sample's; rounding down comes out a frame short and the driver refuses again.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn aligned_hns(frames: u32, rate: u32) -> i64 {
     (HNS_PER_SEC / rate as f64 * frames as f64 + 0.5) as i64
@@ -164,11 +141,9 @@ mod platform {
     };
     use crate::shared::Shared;
 
-    /// Consecutive write faults before the device counts as gone.
     const MAX_FAULTS: u32 = 4;
 
-    /// MTA COM for this thread's lifetime. Every caller owns its thread; never
-    /// borrow the caller's apartment, since the UI thread is an STA.
+    /// Never borrow the caller's apartment: the UI thread is an STA.
     struct Com;
 
     impl Com {
@@ -186,9 +161,8 @@ mod platform {
         }
     }
 
-    /// `thread::sleep` rides the ~15.6 ms system tick, three periods late at
-    /// 10 ms. A high-resolution waitable timer (Windows 10 1803+) fires on time;
-    /// without one we sleep and lean on the buffer's spare periods.
+    /// `thread::sleep` rides the ~15.6 ms system tick, three periods late at 10 ms.
+    /// A high-resolution waitable timer (Windows 10 1803+) fires on time.
     enum Ticker {
         Timer(HANDLE),
         Sleep(Duration),
@@ -205,8 +179,7 @@ mod platform {
                 )
             };
             if let Ok(handle) = handle {
-                // Negative due time is relative, in reference time; the period must be at
-                // least 1 ms or the timer fires once.
+                // Negative due time is relative; the period must be at least 1 ms or the timer fires once.
                 let due = -((interval.as_nanos() / 100) as i64);
                 let period = (interval.as_millis() as i32).max(1);
                 if unsafe { SetWaitableTimer(handle, &due, period, None, None, false) }.is_ok() {
@@ -221,7 +194,6 @@ mod platform {
 
         fn wait(&self) {
             match self {
-                // Periodic timer: a tick or an abandon both mean check the padding.
                 Ticker::Timer(handle) => unsafe {
                     WaitForSingleObject(*handle, INFINITE);
                 },
@@ -240,7 +212,6 @@ mod platform {
         }
     }
 
-    /// Dropping it stops audio and hands the device back.
     struct Claim {
         stop: Arc<AtomicBool>,
         writer: Option<JoinHandle<()>>,
@@ -251,15 +222,13 @@ mod platform {
     impl Drop for Claim {
         fn drop(&mut self) {
             self.stop.store(true, Ordering::Release);
-            // Waits half a period at worst. Join, don't detach: the thread owns every
-            // COM interface and would still hold the endpoint.
+            // Join, don't detach: the thread owns every COM interface and would still hold the endpoint.
             if let Some(writer) = self.writer.take() {
                 let _ = writer.join();
             }
         }
     }
 
-    /// Reported once negotiated, so `open` can size the rings.
     struct Ready {
         negotiated: Negotiated,
         rate: u32,
@@ -270,11 +239,9 @@ mod platform {
         tap: Producer<f32>,
     }
 
-    /// All COM; none of it leaves the thread.
     struct Claimed {
         client: IAudioClient,
         render: IAudioRenderClient,
-        /// Read back from the device: the writer's fill target.
         buffer_frames: u32,
         channels: u16,
         rate: u32,
@@ -282,9 +249,7 @@ mod platform {
         format: &'static str,
     }
 
-    /// The id is the endpoint id string, stable across reboots and renames.
     pub fn devices() -> Vec<Device> {
-        // On a thread of our own, not whichever apartment the caller is in.
         std::thread::Builder::new()
             .name("wasapi-devices".into())
             .spawn(enumerate)
@@ -322,11 +287,9 @@ mod platform {
         }
     }
 
-    /// Errors here become a fallback to shared, so they say what failed.
     pub fn open(request: &Request, shared: &Arc<Shared>) -> Result<OpenOutput, String> {
         let stop = Arc::new(AtomicBool::new(false));
-        // Two channels: the thread negotiates before the rings can be sized, and
-        // the rings must exist before it writes.
+
         let (ready_tx, ready_rx) = mpsc::channel::<Result<Ready, String>>();
         let (feed_tx, feed_rx) = mpsc::channel::<Feed>();
 
@@ -376,8 +339,7 @@ mod platform {
         ready: Sender<Result<Ready, String>>,
         feed: Receiver<Feed>,
     ) {
-        // Declared first so it drops last: CoUninitialize with a live interface
-        // would leave the endpoint claimed.
+        // Declared first so it drops last: CoUninitialize with a live interface would leave the endpoint claimed.
         let _com = match Com::new() {
             Ok(com) => com,
             Err(e) => {
@@ -409,7 +371,6 @@ mod platform {
             return;
         }
 
-        // A send error means `open` gave up; drop the claim.
         let Ok(feed) = feed.recv() else {
             return;
         };
@@ -423,14 +384,12 @@ mod platform {
         }
     }
 
-    /// Returns the claim and the device's friendly name.
     unsafe fn negotiate(request: &Request) -> Result<(Claimed, String), String> {
         unsafe {
             let enumerator: IMMDeviceEnumerator =
                 CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
                     .map_err(|e| format!("opening the device enumerator: {e}"))?;
 
-            // A named endpoint that's gone takes the default, like the shared backend.
             let device = request
                 .device
                 .as_deref()
@@ -455,11 +414,8 @@ mod platform {
                 .GetDevicePeriod(Some(&mut default_hns), Some(&mut min_hns))
                 .map_err(|e| format!("device period: {e}"))?;
 
-            // Exactly this rate or the claim fails and the seam says why; no silent
-            // conversion behind a bit-perfect toggle.
             let rate = request.rate.unwrap_or(DEFAULT_RATE);
 
-            // Stereo first, then the mix format's own count for surround-only endpoints.
             let mut layouts = vec![2u16];
             if let Ok(mix) = client.GetMixFormat()
                 && !mix.is_null()
@@ -521,9 +477,8 @@ mod platform {
         }
     }
 
-    /// `Initialize` plus the alignment retry: after
-    /// `AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED`, `GetBufferSize` gives the wanted count,
-    /// and a failed client can't be initialized again, so a fresh one is activated.
+    /// After `AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED`, `GetBufferSize` gives the wanted count, and a failed
+    /// client can't be initialized again, so a fresh one is activated.
     unsafe fn initialize(
         device: &IMMDevice,
         client: IAudioClient,
@@ -535,7 +490,7 @@ mod platform {
     ) -> Result<IAudioClient, Error> {
         unsafe {
             let format = wave_format(candidate, rate, channels);
-            // Buffer several periods deep, periodicity one period: legal in push mode.
+
             match client.Initialize(
                 AUDCLNT_SHAREMODE_EXCLUSIVE,
                 0,
@@ -547,8 +502,7 @@ mod platform {
                 Ok(()) => Ok(client),
                 Err(e) if e.code() == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED => {
                     let frames = client.GetBufferSize()?;
-                    // Re-ask for the whole aligned buffer; the period only shrinks if it would
-                    // no longer fit.
+
                     let aligned = aligned_hns(frames, rate);
                     drop(client);
                     let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
@@ -567,7 +521,6 @@ mod platform {
         }
     }
 
-    /// Exclusive mode answers yes or no; there's no closest match.
     unsafe fn supports(
         client: &IAudioClient,
         candidate: &Candidate,
@@ -581,14 +534,11 @@ mod platform {
         }
     }
 
-    /// The struct is packed; the whole struct's address is the `Format` field's,
-    /// aligned.
+    /// The struct is packed; the whole struct's address is the `Format` field's, aligned.
     fn format_ptr(format: &WAVEFORMATEXTENSIBLE) -> *const WAVEFORMATEX {
         (format as *const WAVEFORMATEXTENSIBLE).cast()
     }
 
-    /// Always extensible: valid bits and the channel mask are what exclusive
-    /// drivers check.
     fn wave_format(candidate: &Candidate, rate: u32, channels: u16) -> WAVEFORMATEXTENSIBLE {
         let block_align = channels * candidate.bits / 8;
         WAVEFORMATEXTENSIBLE {
@@ -599,7 +549,6 @@ mod platform {
                 nAvgBytesPerSec: rate * block_align as u32,
                 nBlockAlign: block_align,
                 wBitsPerSample: candidate.bits,
-                // Bytes past WAVEFORMATEX: valid bits, channel mask, subformat guid.
                 cbSize: 22,
             },
             Samples: WAVEFORMATEXTENSIBLE_0 {
@@ -614,9 +563,8 @@ mod platform {
         }
     }
 
-    /// The canonical mask per channel count: exclusive drivers refuse a layout
-    /// they don't publish, and a low-bit fill spells quad as FL/FR/C/LFE, which
-    /// no quad card has. Odd counts keep the low-bit fill.
+    /// Exclusive drivers refuse a layout they don't publish, and a low-bit fill spells quad as FL/FR/C/LFE,
+    /// which no quad card has.
     fn channel_mask(channels: u16) -> u32 {
         match channels {
             0 | 1 => SPEAKER_FRONT_CENTER,
@@ -632,8 +580,7 @@ mod platform {
                     | SPEAKER_BACK_LEFT
                     | SPEAKER_BACK_RIGHT
             }
-            // KSAUDIO_SPEAKER_7POINT1_SURROUND, 0x63f: the side pair, as Windows has
-            // spelled 7.1 since Vista.
+            // KSAUDIO_SPEAKER_7POINT1_SURROUND, 0x63f: the side pair, as Windows has spelled 7.1 since Vista.
             8 => {
                 SPEAKER_FRONT_LEFT
                     | SPEAKER_FRONT_RIGHT
@@ -648,7 +595,7 @@ mod platform {
         }
     }
 
-    /// Stable across renames. COM allocated it, so free it here.
+    /// COM allocated it, so free it here.
     unsafe fn endpoint_id(device: &IMMDevice) -> Option<String> {
         unsafe {
             let id = device.GetId().ok()?;
@@ -661,7 +608,6 @@ mod platform {
         }
     }
 
-    /// Non-strings read as absent; the caller falls back to the id.
     unsafe fn friendly_name(device: &IMMDevice) -> Option<String> {
         unsafe {
             let store = device.OpenPropertyStore(STGM_READ).ok()?;
@@ -676,8 +622,7 @@ mod platform {
         }
     }
 
-    /// The staging buffer is allocated once, so the loop allocates nothing,
-    /// locks nothing, and does no I/O beyond its two COM calls.
+    /// The staging buffer is allocated once, so the loop allocates nothing and locks nothing.
     unsafe fn run<T>(claimed: Claimed, shared: Arc<Shared>, feed: Feed, stop: Arc<AtomicBool>)
     where
         T: SizedSample + FromSample<f32>,
@@ -691,8 +636,7 @@ mod platform {
                 claimed.buffer_frames as usize * claimed.channels as usize
             ];
 
-            // Pre-roll: exclusive mode plays the buffer the moment Start returns, and an
-            // empty one clicks.
+            // Pre-roll: exclusive mode plays the buffer the moment Start returns, and an empty one clicks.
             if let Err(e) = top_up(&claimed, &mut staging, &shared, &mut ring, &mut tap) {
                 return lost(&shared, format!("wasapi pre-roll: {e}"));
             }
@@ -700,8 +644,6 @@ mod platform {
                 return lost(&shared, format!("wasapi start: {e}"));
             }
 
-            // Two wakes per period against a buffer several periods deep, so a missed
-            // wake still leaves frames.
             let interval = Duration::from_secs_f64(
                 wake_frames(claimed.buffer_frames) as f64 / claimed.rate as f64,
             )
@@ -714,8 +656,6 @@ mod platform {
                 match top_up(&claimed, &mut staging, &shared, &mut ring, &mut tap) {
                     Ok(()) => faults = 0,
                     Err(e) => {
-                        // Retry on the next wake; failures before the fill leave the ring
-                        // untouched. Fatal errors or a run of faults hand off to the app's reopen.
                         faults += 1;
                         if fatal(&e) || faults > MAX_FAULTS {
                             let _ = claimed.client.Stop();
@@ -725,13 +665,10 @@ mod platform {
                 }
             }
 
-            // Stop before the client drops so a stale buffer doesn't play out. No
-            // drain: this is always a teardown.
             let _ = claimed.client.Stop();
         }
     }
 
-    /// `GetCurrentPadding` is what's still queued; the rest is ours to fill.
     unsafe fn top_up<T>(
         claimed: &Claimed,
         staging: &mut [T],
@@ -749,7 +686,7 @@ mod platform {
                 return Ok(());
             }
             let samples = free as usize * claimed.channels as usize;
-            // Before the fill, so a refusal leaves the ring and clock untouched.
+
             let buffer = claimed.render.GetBuffer(free)?;
             fill(
                 &mut staging[..samples],
@@ -758,8 +695,7 @@ mod platform {
                 ring,
                 tap,
             );
-            // Through staging: nothing promises the driver's pointer is aligned for the
-            // sample type, and an unaligned write is undefined.
+            // Through staging: nothing promises the driver's pointer is aligned for the sample type.
             std::ptr::copy_nonoverlapping(
                 staging.as_ptr().cast::<u8>(),
                 buffer,
@@ -769,8 +705,6 @@ mod platform {
         }
     }
 
-    /// Not worth retrying. Out-of-order means a buffer never went back, which no
-    /// retry fixes.
     fn fatal(error: &Error) -> bool {
         const FATAL: &[HRESULT] = &[
             AUDCLNT_E_DEVICE_INVALIDATED,
@@ -813,7 +747,6 @@ mod tests {
 
     #[test]
     fn a_named_format_the_device_refuses_falls_to_the_best_it_has() {
-        // The endpoint is 24-in-32 only, and the settings page asked for f32.
         let picked = pick_format(Some("f32"), |c| c.name == "s32").expect("a format");
         assert_eq!(picked.name, "s32");
         assert_eq!((picked.bits, picked.valid_bits), (32, 24));
@@ -853,7 +786,6 @@ mod tests {
 
     #[test]
     fn a_device_minimum_past_the_cap_still_wins() {
-        // The driver floor has to survive the cap.
         let huge = MAX_PERIOD_HNS * 2;
         assert_eq!(period_hns(Some(5.0), huge, huge), huge);
     }
@@ -867,7 +799,7 @@ mod tests {
     #[test]
     fn the_writer_wakes_twice_a_period() {
         assert_eq!(wake_frames(1920), 240);
-        // Zero would be a spin.
+
         assert_eq!(wake_frames(4), 1);
         assert_eq!(wake_frames(0), 1);
     }

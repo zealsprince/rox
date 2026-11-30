@@ -1,13 +1,6 @@
-//! Every preset one panel kind can take, gathered from the four tiers in the
-//! order a picker lists them: built in, global, this workspace, then the
-//! other saved workspaces. rox-core stores the two writable tiers; the
-//! built-ins live here because they're configs typed by the panel crates,
-//! and the other workspaces because only this crate reads their bundles.
-
 use rox_core::settings::panel_presets::{self, PresetEntry, PresetScope};
 use rox_core::settings::{PanelPreset, Settings};
 
-/// The openers entry behind the settings window's Presets row.
 pub(crate) fn for_kind(kind: &str) -> Vec<PresetEntry> {
     let shipped = builtins(kind).into_iter().map(|preset| PresetEntry {
         scope: PresetScope::Builtin,
@@ -23,7 +16,6 @@ pub(crate) fn for_kind(kind: &str) -> Vec<PresetEntry> {
         .collect()
 }
 
-/// One arm per panel kind that ships presets. Their names are i18n keys.
 fn builtins(kind: &str) -> Vec<PanelPreset> {
     use rox_panels::*;
 
@@ -69,7 +61,6 @@ fn builtins(kind: &str) -> Vec<PanelPreset> {
     }
 }
 
-/// Every kind with built-ins, for the tests that walk them all.
 #[cfg(test)]
 const SHIPPED_KINDS: &[&str] = &[
     "lyrics",
@@ -98,7 +89,6 @@ const SHIPPED_KINDS: &[&str] = &[
     "volume",
 ];
 
-/// A dump of one configured panel, the shape the restore path builds.
 pub(crate) fn preset_of(
     kind: &str,
     name_key: &'static str,
@@ -123,8 +113,6 @@ pub(crate) fn preset_of(
 mod tests {
     use super::*;
 
-    /// A built-in's name is shown through `t!`, so a key the ftl lacks would
-    /// surface raw in the picker.
     #[test]
     fn every_builtin_name_is_a_message_key() {
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
@@ -143,8 +131,6 @@ mod tests {
         }
     }
 
-    /// The catalog is the registry; a kind the match names but the catalog
-    /// doesn't would never be asked for.
     #[test]
     fn shipped_kinds_are_catalog_names() {
         for kind in SHIPPED_KINDS {

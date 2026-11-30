@@ -1,28 +1,15 @@
-//! The undo stack the queue and the playlists keep, on the canvas's model
-//! (crates/rox/src/canvas/edit.rs): bounded, session-only, and keyed edits
-//! close together merge into one step.
-//!
-//! A step here is the edit that takes the last one back, worked out when it
-//! is applied, so applying a step hands back the step that redoes it. Steps
-//! never hold a whole copy of what they edit.
-
 use std::time::{Duration, Instant};
 
-/// Steps kept for undo, the canvas's bound.
 pub const MAX_STEPS: usize = 200;
 
-/// Edits to one thing this close together are one step, the canvas's window.
 pub const MERGE_WINDOW: Duration = Duration::from_millis(800);
 
-/// A step that can fold an older one into itself.
 pub trait Step: Sized {
-    /// One step that undoes `self` and then `older`.
     fn merge(self, older: Self) -> Self;
 }
 
 struct Entry<S> {
     step: S,
-    /// Set for edits that merge with the next one to the same thing.
     key: Option<String>,
     at: Instant,
 }
@@ -42,7 +29,6 @@ impl<S> Default for History<S> {
 }
 
 impl<S: Step> History<S> {
-    /// A new edit drops whatever was undone, the way every editor does.
     pub fn record(&mut self, step: S, key: Option<&str>, now: Instant) {
         self.redos.clear();
 
@@ -73,8 +59,6 @@ impl<S: Step> History<S> {
         });
     }
 
-    /// The step that takes the last edit back. Hand what applying it gave
-    /// back to [`undone`](Self::undone).
     pub fn take_undo(&mut self) -> Option<S> {
         self.undos.pop().map(|entry| entry.step)
     }
@@ -91,7 +75,6 @@ impl<S: Step> History<S> {
         self.redos.pop().map(|entry| entry.step)
     }
 
-    /// Unlike [`record`](Self::record), keeps the rest of the redos.
     pub fn redone(&mut self, undo: S) {
         if self.undos.len() >= MAX_STEPS {
             self.undos.remove(0);
@@ -117,7 +100,6 @@ impl<S: Step> History<S> {
         self.redos.clear();
     }
 
-    /// Every held step, undos and redos, for a rewrite in place.
     pub fn steps_mut(&mut self) -> impl Iterator<Item = &mut S> {
         self.undos
             .iter_mut()
@@ -125,7 +107,6 @@ impl<S: Step> History<S> {
             .map(|entry| &mut entry.step)
     }
 
-    /// Drops every step `keep` says no to.
     pub fn retain(&mut self, mut keep: impl FnMut(&S) -> bool) {
         self.undos.retain(|entry| keep(&entry.step));
         self.redos.retain(|entry| keep(&entry.step));
@@ -141,7 +122,6 @@ impl<S: Step> History<S> {
 mod tests {
     use super::*;
 
-    /// A step that lists the edits it stands for, newest first.
     #[derive(Debug, PartialEq)]
     struct Edits(Vec<u32>);
 
@@ -181,13 +161,13 @@ mod tests {
             Some("move:4"),
             now + Duration::from_millis(300),
         );
-        // Another key, so its own step.
+
         history.record(
             Edits(vec![3]),
             Some("move:5"),
             now + Duration::from_millis(400),
         );
-        // Past the window after the last merge.
+
         history.record(
             Edits(vec![4]),
             Some("move:5"),

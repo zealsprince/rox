@@ -1,13 +1,3 @@
-//! A stacking group's children on a live canvas: how much room each takes
-//! this frame. The layout itself is rox-canvas's (`rox_canvas::stack`).
-//!
-//! Off design mode a child whose case hides it gives its room up over the
-//! same ease its fade takes, so its neighbours glide closed as it fades and
-//! open again as it comes back. In design mode every child that's switched
-//! on keeps its room, hidden case or not, which is the layout the editor's
-//! arithmetic measures against. A group that hugs its children follows the
-//! same room, so it shrinks and grows over the same fades.
-
 use std::borrow::Cow;
 use std::time::Instant;
 
@@ -16,7 +6,6 @@ use rox_canvas::{CanvasItem, Content, Frame, Length, child_frames, stack};
 use crate::canvas::fades::Fades;
 use crate::canvas::states::{self, Applied, Cases};
 
-/// How much room `child` takes this frame.
 fn room(
     child: &CanvasItem,
     cases: &Cases,
@@ -32,8 +21,6 @@ fn room(
         return 1.;
     }
 
-    // A fade of its own, with nothing but showing or not in it, so its
-    // weight is the share of room it has.
     let room = Applied {
         visible: states::resolve(child, cases, None).visible,
         ..Applied::default()
@@ -43,10 +30,6 @@ fn room(
         .opacity
 }
 
-/// Where this frame lays out the children of `group`, one frame each.
-/// `children` are as their cases place them, which leaves out what a group
-/// among them holds; `held` are the same children as saved, for the room a
-/// hugging one takes.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn frames(
     group: &CanvasItem,
@@ -69,8 +52,6 @@ pub(crate) fn frames(
     child_frames(group, frame, &children, presence)
 }
 
-/// The frame a hugging group is placed in when its parent doesn't stack it,
-/// sized from what `held` holds this frame. Anything else keeps `parent`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn placed_in(
     item: &CanvasItem,
@@ -90,9 +71,6 @@ pub(crate) fn placed_in(
     stack::hug_frame(stack, &item.place, held, parent, &mut presence)
 }
 
-/// `children` with each hugging group's hugged sides written in as units,
-/// measured over what its saved copy in `held` holds, and its hug taken
-/// off, since a placed copy holds nothing to measure.
 fn hugging<'a>(
     group: &CanvasItem,
     frame: &Frame,

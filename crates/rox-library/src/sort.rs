@@ -1,10 +1,5 @@
-//! The file-manager sort order. Lives in the library because the folder
-//! trie sorts with it.
-
 use std::cmp::Ordering;
 
-/// Compare names the way a file manager does: digit runs compare as
-/// numbers. Inputs come lowercased.
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     fn magnitude(digits: &[u8]) -> &[u8] {
         let mut k = 0;
@@ -30,7 +25,7 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
             if ord != Ordering::Equal {
                 return ord;
             }
-            // Same value; the shorter run (fewer leading zeros) reads first.
+
             let ord = (i - si).cmp(&(j - sj));
             if ord != Ordering::Equal {
                 return ord;

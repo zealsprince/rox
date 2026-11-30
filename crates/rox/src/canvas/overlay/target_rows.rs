@@ -1,10 +1,3 @@
-//! A render target's size rows and its renderer's settings in the canvas
-//! inspector (ADR 37, amended 2026-11-26). Size follows the item or is
-//! fixed, a following one has a render scale, and either has a fit. Each
-//! change is one undo step. A new size mode or scale is a new session; a new
-//! fit only moves the picture, and a setting reaches the running renderer as
-//! its manifest says.
-
 use gpui::{AnyElement, Context, Div, div, prelude::*};
 use rox_canvas::{CanvasItem, CanvasState, Content, ImageFit, TargetSize};
 use rox_design::tokens;
@@ -14,7 +7,6 @@ use serde_json::Value;
 use crate::canvas::target_settings::{self, fit_choices, named, scale_choices};
 use crate::panels::canvas::CanvasPanel;
 
-/// Edits the target item `id`, if it's still one.
 fn edit(
     id: &str,
     f: impl FnOnce(&mut TargetSize, &mut u32, &mut ImageFit, &mut Value) + 'static,
@@ -38,8 +30,6 @@ fn edit(
     }
 }
 
-/// Size, then the fixed resolution or the render scale, then the fit.
-/// `fixed` is the resolution block the inspector already builds.
 pub(super) fn sizing(item: &CanvasItem, fixed: Div, cx: &mut Context<CanvasPanel>) -> AnyElement {
     let Content::Target {
         sizing, scale, fit, ..
@@ -109,8 +99,6 @@ pub(super) fn sizing(item: &CanvasItem, fixed: Div, cx: &mut Context<CanvasPanel
         ))
         .when(!follows, |d| d.child(fixed))
         .when(follows, |d| {
-            // Under its label: five chips don't fit beside it at the
-            // inspector's width.
             d.child(setting_block(
                 rox_i18n::t!("canvas-target-scale"),
                 rox_i18n::try_translate("canvas-target-scale.description"),
@@ -126,8 +114,6 @@ pub(super) fn sizing(item: &CanvasItem, fixed: Div, cx: &mut Context<CanvasPanel
         .into_any_element()
 }
 
-/// The settings the target's renderer declares, a row each, or nothing for
-/// one that declares none or isn't installed.
 pub(super) fn settings(
     panel: &CanvasPanel,
     item: &CanvasItem,
@@ -178,8 +164,6 @@ pub(super) fn settings(
         return None;
     }
 
-    // Each control under its title, which is the package's and can run to
-    // any length its manifest allows.
     let body = div().flex().flex_col().gap(tokens::SPACE_SM).children(
         rows.into_iter()
             .map(|row| setting_block(row.title, None, None, row.control)),

@@ -1,10 +1,3 @@
-//! The EQ widget: the equalizer as a compact transport-row readout (is it
-//! on, is it doing anything), with a click to the real window.
-//!
-//! No state of its own: the curve is process-global atomics (ADR 19), so
-//! this reads it fresh each paint and repaints off
-//! [`crate::player::observe_eq`].
-
 use gpui::{
     App, Bounds, Context, Div, EventEmitter, FocusHandle, Focusable, Path, Pixels, Point,
     SharedString, Subscription, WeakEntity, Window, canvas, div, fill, point, prelude::*, px, svg,
@@ -22,18 +15,13 @@ use crate::panel::{self, AppState, PanelChrome, PanelSettings, Query, Section, t
 use crate::panel_settings;
 use crate::player;
 
-/// Under this a band is neither audible nor visible in a 16 px sparkline.
 const ACTIVE_DB: f32 = 0.05;
 
-/// The height matches the icon beside it.
 const SPARK_W: f32 = 44.0;
 const SPARK_H: f32 = 16.0;
 
-/// One band's ceiling rather than the EQ window's wider range: a stack
-/// clipping the top still reads as "a lot".
 const SPARK_DB: f32 = GAIN_MAX_DB;
 
-/// About one point per pixel.
 const SPARK_POINTS: usize = 44;
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -75,7 +63,6 @@ impl Default for EqWidgetConfig {
     }
 }
 
-/// No centers or widths: the sparkline's shape comes from the player's response.
 #[derive(Clone, Copy)]
 struct EqShape {
     enabled: bool,
@@ -135,8 +122,6 @@ impl EqWidgetPanel {
         }
     }
 
-    /// Off the player, which knows the device rate the running filters were
-    /// built for.
     fn curve(&self, cx: &App) -> Vec<f32> {
         let player = self.state.player.read(cx);
         let (lo, hi) = (FREQ_MIN.log10(), FREQ_MAX.log10());
@@ -148,16 +133,13 @@ impl EqWidgetPanel {
             .collect()
     }
 
-    /// The badge floats off the corner so the footprint never shifts with
-    /// the number.
     fn glyph(&self, enabled: bool, active: usize, spatial: bool) -> Div {
         let tint = match (enabled, active) {
             (true, 1..) => palette::accent(),
             (true, _) => palette::text(),
             (false, _) => palette::text_muted(),
         };
-        // A shaped curve with the switch off keeps a dimmed badge: the
-        // settings show a curve the sound doesn't have.
+
         let badge_bg = if enabled {
             palette::accent()
         } else {
@@ -166,7 +148,6 @@ impl EqWidgetPanel {
         div()
             .relative()
             .flex_none()
-            // Outside the icon's box, so turning the convolver on moves nothing.
             .when(spatial, |d| {
                 d.child(
                     div()
@@ -192,8 +173,6 @@ impl EqWidgetPanel {
                         .top(px(-6.))
                         .left(px(10.))
                         .px(px(4.))
-                        // The parent is the 16px icon, so the count has to
-                        // ignore that width or a two-digit badge wraps.
                         .whitespace_nowrap()
                         .rounded_full()
                         .bg(badge_bg)
@@ -206,7 +185,6 @@ impl EqWidgetPanel {
     }
 
     fn spark(&self, enabled: bool, curve: Vec<f32>) -> Div {
-        // Read here: paint has no cx, and the tint must be the themed one.
         let zero_line = palette::alpha(palette::text_muted(), 0x44);
         let wash = palette::alpha(palette::accent(), if enabled { 0x33 } else { 0x14 });
         let stroke_color = palette::alpha(palette::accent(), if enabled { 0xff } else { 0x66 });
@@ -235,8 +213,7 @@ impl EqWidgetPanel {
                     let (d0, d1) = (fy(curve[i]), fy(curve[i + 1]));
                     area.push_triangle((at(fx0, d0), at(fx1, d1), at(fx1, flat)), solid);
                     area.push_triangle((at(fx0, d0), at(fx1, flat), at(fx0, flat)), solid);
-                    // A path has no pen width, so the stroke is the
-                    // ribbon between the curve and itself nudged down.
+
                     let thick = 1.25 / h;
                     stroke.push_triangle((at(fx0, d0), at(fx1, d1), at(fx1, d1 + thick)), solid);
                     stroke.push_triangle(
@@ -303,8 +280,6 @@ fn hint(click: EqClick, enabled: bool) -> Option<SharedString> {
     }
 }
 
-/// What the convolver is running, named as the Spatial tab's picker names
-/// it. None while it's off.
 fn spatial_source() -> Option<SharedString> {
     if !player::convolver_enabled() {
         return None;
@@ -320,8 +295,6 @@ fn spatial_source() -> Option<SharedString> {
     }
 }
 
-/// A bundled convolver profile as the Spatial tab's picker names it: the
-/// product it was captured from, or the built-in crossfeed in words.
 pub fn profile_label(profile: player::BuiltinHesuviProfile) -> SharedString {
     match profile.product_name() {
         Some(name) => SharedString::from(name),
@@ -329,7 +302,6 @@ pub fn profile_label(profile: player::BuiltinHesuviProfile) -> SharedString {
     }
 }
 
-/// Opaque like the popup menus: it floats over panel content with no backdrop.
 #[derive(Clone)]
 struct EqTooltip {
     enabled: bool,
@@ -404,7 +376,6 @@ impl PanelSettings for EqWidgetPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<Section> {
-        // Nothing to pin a badge to once the icon is gone.
         let badge_row = self.config.readout != EqReadout::Curve;
         vec![Section::new(
             q,
@@ -496,8 +467,6 @@ impl Panel for EqWidgetPanel {
     }
 
     fn min_size(&self, _cx: &App) -> gpui::Size<gpui::Pixels> {
-        // The sparkline needs a real width; the icon alone fits the dock's
-        // minimum.
         let width = match self.config.readout {
             EqReadout::Icon => f32::from(rox_dock::resizable::PANEL_MIN_SIZE),
             EqReadout::Curve => SPARK_W + 16.,
@@ -583,7 +552,7 @@ impl Panel for EqWidgetPanel {
 impl Render for EqWidgetPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let chrome = self.config.chrome.clone();
-        // A focus stop, which puts its tab group on the tab-cycle chord's path.
+
         let focus = self.focus.clone();
         panel::themed(&chrome, || self.body(cx).track_focus(&focus))
     }

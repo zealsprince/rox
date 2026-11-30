@@ -56,7 +56,7 @@ use rox_core::settings::{
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_api::openers::{PresetApply, Rebuilt};
-use rox_panel_api::panel::{self, AppState, TabHosts, Tone};
+use rox_panel_api::panel::{self, AppState, Jumps, TabHosts, Tone};
 use rox_panel_api::query::shared_query::SharedQuery;
 use rox_panel_api::toast::Toast;
 use rox_panel_api::track_ui::track_drag::PlayDrag;
@@ -1412,7 +1412,7 @@ struct DropReveal {
 // The three playback actions panels bind against are in rox-panel-api, so
 // a panel's transport button and this window's keymap name the same type.
 // Registration and the handlers stay here.
-use rox_panel_api::actions::{SeekBackward, SeekForward, TogglePlayback};
+use rox_panel_api::actions::{JumpToPlaying, SeekBackward, SeekForward, TogglePlayback};
 
 actions!(
     rox,
@@ -1492,6 +1492,9 @@ actions!(
         ToggleFavourite,
         RenameTrack,
         TrashSelection,
+        EditTags,
+        PlayNext,
+        AddToQueue,
         AbortScan,
         ToggleSeams,
         ToggleReadings,
@@ -1986,6 +1989,41 @@ pub fn init(cx: &mut App) {
         with_front_workspace(cx, |ws, window, cx| {
             let ids = ws.state.selection.read(cx).tracks().to_vec();
             ws.confirm_trash(ws.state.clone(), ids, window, cx);
+        });
+    });
+
+    // The track menu's rows, on the last pick in any panel. Only files reach
+    // the editor, as there.
+    cx.on_action(|_: &EditTags, cx| {
+        with_front_workspace(cx, |ws, _, cx| {
+            let ids = ws.state.selection.read(cx).tracks().to_vec();
+            let files = ws.state.library.read(cx).local_ids(&ids);
+            if files.is_empty() {
+                return;
+            }
+
+            crate::tags::editor::open(ws.state.clone(), files, cx);
+        });
+    });
+
+    cx.on_action(|_: &PlayNext, cx| {
+        with_front_workspace(cx, |ws, _, cx| {
+            let ids = ws.state.selection.read(cx).tracks().to_vec();
+            panel::queue_tracks(&ws.state, &ids, true, cx);
+        });
+    });
+
+    cx.on_action(|_: &AddToQueue, cx| {
+        with_front_workspace(cx, |ws, _, cx| {
+            let ids = ws.state.selection.read(cx).tracks().to_vec();
+            panel::queue_tracks(&ws.state, &ids, false, cx);
+        });
+    });
+
+    // Reached only when the focused panel has no jump of its own.
+    cx.on_action(|_: &JumpToPlaying, cx| {
+        with_front_workspace(cx, |ws, _, cx| {
+            ws.state.jumps.update(cx, |jumps, cx| jumps.jump(cx));
         });
     });
 
@@ -3566,6 +3604,9 @@ pub struct Workspace {
     /// The Alt press run behind the pin below: two clean taps of the key
     /// leave a hidden menubar up.
     alt_tap: menubar::AltTap,
+    /// A bound chord dispatches its action without reaching the key
+    /// listeners, so this is where an Alt chord stops counting as a tap.
+    _alt_chords: Subscription,
     /// A hidden menubar is pinned up: it stays without Alt held, so its
     /// buttons can be clicked unmodified. Dropped when the pointer leaves
     /// the bar, on a press below it, on escape, or on another double-tap.
@@ -3879,6 +3920,7 @@ impl Workspace {
                 cues: cx.new(|_| Cues::default()),
                 query: cx.new(|_| SharedQuery::default()),
                 tab_hosts: cx.new(|_| TabHosts::default()),
+                jumps: cx.new(|_| Jumps),
                 // Bound to this window's player, so whatever reads a signal
                 // also keeps the hub moving and nothing has to tick it.
                 signals: Arc::new(rox_viz::signal::SignalHub::with_feed(
@@ -4145,6 +4187,7 @@ impl Workspace {
                 note_activated(window.window_handle(), cx);
             }
         });
+        let _alt_chords = cx.observe_keystrokes(|this, _, _, _| this.cancel_alt_tap());
         let weak_self = cx.entity().downgrade();
         let registry = cx.default_global::<WorkspaceWindows>();
         let opened = registry.next_opened;
@@ -4224,6 +4267,7 @@ impl Workspace {
             status_menu: None,
             pointer_down: false,
             alt_tap: menubar::AltTap::default(),
+            _alt_chords,
             menubar_pinned: false,
             menubar_touched: false,
             state,

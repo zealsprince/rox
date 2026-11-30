@@ -157,13 +157,7 @@ pub fn cell(
                 .child(div().text_xs().text_color(palette::text_faint()).child("|"))
             }),
         "plays" => numeric(PLAYS_WIDTH, fmt_plays(c.plays)),
-        "number" => div()
-            .flex_none()
-            .w(px(22.))
-            .flex()
-            .justify_end()
-            .text_color(palette::text_muted())
-            .child(SharedString::from(c.pos.to_string())),
+        "number" => number_cell(c.pos.to_string().into()),
         "name" => div()
             .flex_1()
             .min_w_0()
@@ -198,6 +192,18 @@ pub fn cell(
         }
         _ => return None,
     })
+}
+
+/// The "number" column's cell. A list position fills it, or a track number
+/// where the panel lists tracks rather than slots.
+pub fn number_cell(text: SharedString) -> Div {
+    div()
+        .flex_none()
+        .w(px(22.))
+        .flex()
+        .justify_end()
+        .text_color(palette::text_muted())
+        .child(text)
 }
 
 /// A small rounded cover square, also drawn by the library table's cover

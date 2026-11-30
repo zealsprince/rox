@@ -1,0 +1,24 @@
+The highlighter imports the deprecated `std::usize` module for MIN and MAX,
+which the primitive type carries itself. Droppable once upstream drops the
+imports.
+
+--- a/src/highlighter/diagnostics.rs
++++ b/src/highlighter/diagnostics.rs
+@@ -1,7 +1,6 @@
+ use std::{
+     cmp::Ordering,
+     ops::{Deref, Range},
+-    usize,
+ };
+ 
+ use gpui::{px, App, HighlightStyle, Hsla, SharedString, UnderlineStyle};
+--- a/src/highlighter/highlighter.rs
++++ b/src/highlighter/highlighter.rs
+@@ -8,7 +8,6 @@
+ use std::{
+     collections::{BTreeSet, HashMap},
+     ops::Range,
+-    usize,
+ };
+ use sum_tree::Bias;
+ use tree_sitter::{

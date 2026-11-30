@@ -64,10 +64,10 @@ use rox_core::settings::{
     resize_border, seed_os_appearance, set_acoustic_analysis, set_app_font, set_app_frame,
     set_bare_child_windows, set_child_titlebar, set_chrome_side, set_chrome_style, set_design_mode,
     set_experimental, set_fold_case, set_gain_mode, set_hide_menubar, set_language,
-    set_menubar_buttons, set_os_decorations, set_plugin_favourites, set_plugins_enabled,
-    set_quit_to_tray, set_rating_dots, set_rating_style, set_resize_border, set_resize_lock,
-    set_seams, set_show_readings, set_tempo_analysis, set_theme, set_unknown_plugin,
-    set_workspace_migrator, split_folders, window_decorations,
+    set_leading_zero, set_menubar_buttons, set_os_decorations, set_plugin_favourites,
+    set_plugins_enabled, set_quit_to_tray, set_rating_dots, set_rating_style, set_resize_border,
+    set_resize_lock, set_seams, set_show_readings, set_tempo_analysis, set_theme,
+    set_unknown_plugin, set_workspace_migrator, split_folders, window_decorations,
 };
 use rox_core::{APP_ID, logging};
 use rox_design::assets::Assets;
@@ -407,6 +407,7 @@ fn main() {
         set_resize_border(settings.look.bundle.appearance.resize_border);
         set_fold_case(settings.fold_case);
         set_show_readings(settings.show_readings, cx);
+        set_leading_zero(settings.leading_zero, cx);
         rox_library::genre::set_split_compounds(settings.split_genre_compounds);
         set_quit_to_tray(settings.quit_to_tray);
         set_design_mode(settings.design_mode, cx);

@@ -34,7 +34,8 @@ use crate::bookmark_ui;
 use crate::catalog::LibraryEvent;
 use crate::design::{palette, tokens};
 use crate::panel::{
-    self, AppState, PageBody, PanelChrome, PanelSettings, Query, ScrubState, Section, ValueEdit,
+    self, AppState, GapLength, PageBody, PanelChrome, PanelSettings, Query, ScrubState, Section,
+    ValueEdit,
 };
 use crate::panel_settings;
 use crate::player::{Player, PlayerView, fmt_time, fmt_time_padded, fmt_time_precise, song_clock};
@@ -51,12 +52,18 @@ pub enum SeekItem {
     /// Pairs with the elapsed clock for "elapsed, total" without giving up
     /// the countdown.
     Duration,
-    /// A flexible gap; a row holds as many as the layout needs.
-    Spacer,
+    /// A gap; a row holds as many as the layout needs, each its own length.
+    Spacer(GapLength),
     /// A spacer with a hairline across its gap.
-    Divider,
+    Divider(GapLength),
     /// Everything after it drops to a second row: the stacked layouts.
     Break,
+}
+
+impl panel::ArrangeItem for SeekItem {
+    fn catalog() -> &'static [panel::ArrangeSpec<Self>] {
+        ITEMS
+    }
 }
 
 /// What the quick Show Timings toggle moves as a pair.
@@ -95,16 +102,50 @@ const ITEMS: &[panel::ArrangeSpec<SeekItem>] = &[
     panel::ArrangeSpec {
         key: "head-piece-spacer",
         icon: Some(icons::MOVE_HORIZONTAL),
-        value: SeekItem::Spacer,
+        value: SeekItem::Spacer(GapLength::Stretch),
         repeats: true,
-        variants: &[],
+        variants: &[
+            panel::ArrangeVariant {
+                key: "piece-length-stretch",
+                value: SeekItem::Spacer(GapLength::Stretch),
+            },
+            panel::ArrangeVariant {
+                key: "piece-length-small",
+                value: SeekItem::Spacer(GapLength::Small),
+            },
+            panel::ArrangeVariant {
+                key: "piece-length-medium",
+                value: SeekItem::Spacer(GapLength::Medium),
+            },
+            panel::ArrangeVariant {
+                key: "piece-length-large",
+                value: SeekItem::Spacer(GapLength::Large),
+            },
+        ],
     },
     panel::ArrangeSpec {
         key: "head-piece-divider",
         icon: Some(icons::MINUS),
-        value: SeekItem::Divider,
+        value: SeekItem::Divider(GapLength::Stretch),
         repeats: true,
-        variants: &[],
+        variants: &[
+            panel::ArrangeVariant {
+                key: "piece-length-stretch",
+                value: SeekItem::Divider(GapLength::Stretch),
+            },
+            panel::ArrangeVariant {
+                key: "piece-length-small",
+                value: SeekItem::Divider(GapLength::Small),
+            },
+            panel::ArrangeVariant {
+                key: "piece-length-medium",
+                value: SeekItem::Divider(GapLength::Medium),
+            },
+            panel::ArrangeVariant {
+                key: "piece-length-large",
+                value: SeekItem::Divider(GapLength::Large),
+            },
+        ],
     },
 ];
 
@@ -151,6 +192,7 @@ pub struct SeekConfig {
     /// Off by stock: a strip that moves on its own should be asked for.
     pub live_sweep: bool,
     /// Display order; one not listed is hidden.
+    #[serde(serialize_with = "panel::serialize_items")]
     pub items: Vec<SeekItem>,
 }
 
@@ -201,7 +243,7 @@ pub fn builtin_presets() -> Vec<(&'static str, SeekConfig)> {
                     SeekItem::Strip,
                     SeekItem::Break,
                     SeekItem::Elapsed,
-                    SeekItem::Spacer,
+                    SeekItem::Spacer(GapLength::Stretch),
                     SeekItem::Ending,
                 ],
                 ..SeekConfig::default()
@@ -254,7 +296,7 @@ struct SeekConfigDump {
     #[serde(default)]
     live_sweep: bool,
     #[serde(default)]
-    items: Option<Vec<SeekItem>>,
+    items: Option<Vec<panel::SavedItem<SeekItem>>>,
     #[serde(default = "default_true")]
     timings: bool,
 }
@@ -279,7 +321,10 @@ fn default_dash_len() -> f32 {
 
 impl From<SeekConfigDump> for SeekConfig {
     fn from(dump: SeekConfigDump) -> Self {
-        let items = match dump.items {
+        let items = dump
+            .items
+            .map(|items| items.into_iter().map(|item| item.0).collect::<Vec<_>>());
+        let items = match items {
             // Deduped per row: the catalog has no break (it's the editor's row
             // boundary), and each row may hold its own copy of a piece.
             Some(items) => items
@@ -2174,12 +2219,10 @@ impl SeekStripPanel {
                     })
                     .into_any_element(),
                 ),
-                SeekItem::Spacer => Some(div().flex_1().into_any_element()),
-                SeekItem::Divider => Some(
-                    div()
-                        .flex_1()
-                        .h(px(1.))
-                        .bg(palette::border())
+                SeekItem::Spacer(length) => Some(length.apply(div()).into_any_element()),
+                SeekItem::Divider(length) => Some(
+                    length
+                        .apply(div().h(px(1.)).bg(palette::border()))
                         .into_any_element(),
                 ),
                 SeekItem::Break => None,
@@ -2224,9 +2267,9 @@ transport_panel!(
 #[cfg(test)]
 mod tests {
     use super::{
-        Chapter, LeadIn, LiveMark, SeekConfig, SeekItem, Shift, Sweep, behind_clock, chapter_marks,
-        editor_rows, insert_position_ms, shift_behind, shift_held, shift_progress, split_rows,
-        tape_marks,
+        Chapter, GapLength, LeadIn, LiveMark, SeekConfig, SeekItem, Shift, Sweep, behind_clock,
+        chapter_marks, editor_rows, insert_position_ms, shift_behind, shift_held, shift_progress,
+        split_rows, tape_marks,
     };
 
     fn tape(behind_secs: f64, window_secs: f64, cap_secs: f64) -> Shift {
@@ -2405,6 +2448,71 @@ mod tests {
         let saved = serde_json::to_value(&config).unwrap();
         let back: SeekConfig = serde_json::from_value(saved).unwrap();
         assert!(back.items == config.items);
+    }
+
+    #[test]
+    fn a_gap_saves_bare_until_it_leaves_stretch() {
+        let config: SeekConfig = serde_json::from_str(
+            r#"{"items": ["elapsed", "spacer", "strip", "divider", "ending"]}"#,
+        )
+        .unwrap();
+        assert!(
+            config.items
+                == vec![
+                    SeekItem::Elapsed,
+                    SeekItem::Spacer(GapLength::Stretch),
+                    SeekItem::Strip,
+                    SeekItem::Divider(GapLength::Stretch),
+                    SeekItem::Ending,
+                ]
+        );
+
+        let saved = serde_json::to_value(&config).unwrap();
+        assert_eq!(
+            saved["items"],
+            serde_json::json!(["elapsed", "spacer", "strip", "divider", "ending"])
+        );
+    }
+
+    #[test]
+    fn each_gap_in_a_row_keeps_its_own_length() {
+        let config = SeekConfig {
+            items: vec![
+                SeekItem::Elapsed,
+                SeekItem::Strip,
+                SeekItem::Spacer(GapLength::Small),
+                SeekItem::Ending,
+                SeekItem::Spacer(GapLength::Stretch),
+                SeekItem::Divider(GapLength::Large),
+                SeekItem::Duration,
+            ],
+            ..SeekConfig::default()
+        };
+        let saved = serde_json::to_value(&config).unwrap();
+        assert_eq!(
+            saved["items"],
+            serde_json::json!([
+                "elapsed",
+                "strip",
+                { "item": "spacer", "variant": "small" },
+                "ending",
+                "spacer",
+                { "item": "divider", "variant": "large" },
+                "duration",
+            ])
+        );
+
+        // Spacers repeat, whatever their lengths, so the load drops none.
+        let back: SeekConfig = serde_json::from_value(saved).unwrap();
+        assert!(back.items == config.items);
+    }
+
+    #[test]
+    fn an_unknown_gap_length_fails_the_load() {
+        let loaded = serde_json::from_str::<SeekConfig>(
+            r#"{"items": [{ "item": "spacer", "variant": "huge" }]}"#,
+        );
+        assert!(loaded.is_err());
     }
 
     #[test]

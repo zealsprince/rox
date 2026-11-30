@@ -15,7 +15,7 @@ use gpui::{
 };
 use gpui_component::Icon;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
-use rox_core::fmt::{fmt_ago, fmt_time};
+use rox_core::fmt::{fmt_ago, fmt_time, fmt_track_no};
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::bookmarks::{Bookmark, BookmarkRow};
 use rox_library::cue::{TrackKey, source_id};
@@ -449,7 +449,13 @@ impl BookmarksPanel {
             if !self.column_shown(col.key) {
                 continue;
             }
-            if let Some(c) = track_columns::cell(col.key, &cell, &self.state, ROW_H, false) {
+            // A bookmark row is a track, so its number is the tag's.
+            let drawn = if col.key == "number" {
+                Some(track_columns::number_cell(fmt_track_no(t.track_no)))
+            } else {
+                track_columns::cell(col.key, &cell, &self.state, ROW_H, false)
+            };
+            if let Some(c) = drawn {
                 row = row.child(c);
             }
         }

@@ -2705,9 +2705,9 @@ impl MetadataPanel {
                             && d.album_artist != d.artist)
                             .then(|| d.album_artist.clone()),
                         "disc" => (d.disc_no > 0).then(|| d.disc_no.to_string()),
-                        // With the album's disc counted: "04 of 12".
+                        // With the album's disc counted: "4 of 12".
                         "track" => (d.track_no > 0).then(|| {
-                            let track = format!("{:02}", d.track_no);
+                            let track = rox_core::fmt::fmt_track_no(d.track_no).to_string();
                             if d.album_tracks > 1 {
                                 rox_i18n::t!(
                                     "metadata-track-of",

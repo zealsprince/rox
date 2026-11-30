@@ -420,6 +420,8 @@ pub struct Settings {
     /// Non-Latin names show their sort name as a reading, "秋ノ風 (Aki no
     /// kaze)".
     pub show_readings: bool,
+    /// Track numbers write two digits, "01" for a tag's 1.
+    pub leading_zero: bool,
     #[serde(deserialize_with = "lenient::or_default")]
     pub theme: Theme,
     /// A locale id from rox-i18n's registry. None follows the OS; an unknown
@@ -990,6 +992,23 @@ pub fn show_readings() -> bool {
 
 pub fn set_show_readings(on: bool, cx: &mut App) {
     SHOW_READINGS.store(on, Ordering::Relaxed);
+    for window in cx.windows() {
+        window.update(cx, |_, window, _| window.refresh()).ok();
+    }
+}
+
+pub const DEFAULT_LEADING_ZERO: bool = false;
+
+static LEADING_ZERO: AtomicBool = AtomicBool::new(DEFAULT_LEADING_ZERO);
+
+/// Read through [`crate::fmt::fmt_track_no`] at every place a track number
+/// draws.
+pub fn leading_zero() -> bool {
+    LEADING_ZERO.load(Ordering::Relaxed)
+}
+
+pub fn set_leading_zero(on: bool, cx: &mut App) {
+    LEADING_ZERO.store(on, Ordering::Relaxed);
     for window in cx.windows() {
         window.update(cx, |_, window, _| window.refresh()).ok();
     }
@@ -3477,6 +3496,7 @@ impl Default for Settings {
             fold_case: false,
             split_genre_compounds: true,
             show_readings: true,
+            leading_zero: DEFAULT_LEADING_ZERO,
             theme: Theme::default(),
             language: None,
             app_font_size: palette::FONT_SIZE_DEFAULT,

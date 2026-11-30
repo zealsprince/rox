@@ -13,6 +13,7 @@ use gpui::{
     UniformListScrollHandle, WeakEntity, Window, div, prelude::*, px, svg, uniform_list,
 };
 use gpui_component::Icon;
+use gpui_component::button::Button;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
 use gpui_component::tooltip::Tooltip;
@@ -22,6 +23,7 @@ use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::TrackKey;
 use rox_library::listens::{Cursor, NeverOrder, TrackPlays};
 use rox_library::projection::{FilterSet, TrackFields, parse_query, track_matches};
+use rox_panel_api::actions::JumpToPlaying;
 use serde::{Deserialize, Serialize};
 
 use crate::assets::icons;
@@ -393,6 +395,7 @@ pub struct HistoryPanel {
     _search_events: Subscription,
     _query_changed: Subscription,
     _selection_changed: Subscription,
+    _jumps: Subscription,
 }
 
 impl HistoryPanel {
@@ -442,6 +445,7 @@ impl HistoryPanel {
             |this: &mut Self, _, _: &SharedQueryEvent, cx| this.on_shared_query_changed(cx),
         );
         let selection_ids = state.selection.read(cx).tracks().to_vec();
+        let _jumps = panel::follow_jumps(&state, Self::jump_to_playing, cx);
         let _selection_changed = cx.subscribe(
             &state.selection,
             |this: &mut Self, _, event: &SelectionEvent, cx| {
@@ -483,6 +487,7 @@ impl HistoryPanel {
             _search_events,
             _query_changed,
             _selection_changed,
+            _jumps,
         };
         this.refresh(cx);
         // A duplicate opens with a track already playing.
@@ -1654,6 +1659,18 @@ impl Panel for HistoryPanel {
         self.tab_panel = None;
     }
 
+    fn toolbar_buttons(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<Button>> {
+        Some(vec![panel::jump_button(
+            rox_i18n::t!("panel-jump-to-playing"),
+            Self::jump_to_playing,
+            cx,
+        )])
+    }
+
     fn dropdown_menu(
         &mut self,
         menu: PopupMenu,
@@ -1730,6 +1747,7 @@ impl HistoryPanel {
             .flex_col()
             .bg(palette::bg_root())
             .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &JumpToPlaying, _, cx| this.jump_to_playing(cx)))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.on_key(event, cx)));
         let content = if self.rows.is_empty() {
             // Tracks hidden by the query read differently from an empty record.

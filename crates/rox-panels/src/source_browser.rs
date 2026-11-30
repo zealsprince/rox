@@ -20,15 +20,17 @@ use gpui::{
     ObjectFit, Pixels, ScrollStrategy, SharedString, Subscription, Task, WeakEntity, Window,
     canvas, div, ease_out_quint, img, prelude::*, px, size, svg,
 };
+use gpui_component::button::Button;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_component::spinner::Spinner;
 use gpui_component::{Icon, Sizable, VirtualListScrollHandle, v_virtual_list};
 use rox_core::QUEUE_CAP;
-use rox_core::fmt::fmt_num;
+use rox_core::fmt::fmt_track_no;
 use rox_core::settings::{Settings, SyncedCollection};
 use rox_dock::{Panel, PanelEvent, PanelView, TabPanel};
 use rox_library::cue::{PLUGIN_PREFIX, TrackKey, source_id};
 use rox_library::members::{self, PluginTrack};
+use rox_panel_api::actions::JumpToPlaying;
 use rox_panel_api::plugin_actions;
 use rox_panel_api::toast::Toast;
 use rox_services::plugins::{
@@ -734,6 +736,7 @@ pub struct SourceBrowserPanel {
     _library_changed: Subscription,
     _player_changed: Subscription,
     _selection_changed: Subscription,
+    _jumps: Subscription,
     _thumbs_changed: Subscription,
     _search_events: Subscription,
 }
@@ -792,6 +795,7 @@ impl SourceBrowserPanel {
 
         // Another panel's pick clears the marks here. The clear is local:
         // republishing would fight whoever just published.
+        let _jumps = panel::follow_jumps(&state, Self::jump_to_playing, cx);
         let _selection_changed = cx.subscribe(
             &state.selection,
             |this: &mut Self, _, event: &SelectionEvent, cx| {
@@ -865,6 +869,7 @@ impl SourceBrowserPanel {
             _library_changed,
             _player_changed,
             _selection_changed,
+            _jumps,
             _thumbs_changed,
             _search_events,
         };
@@ -2045,6 +2050,7 @@ impl SourceBrowserPanel {
                 .flex_col()
                 .bg(palette::bg_root())
                 .track_focus(&self.focus)
+                .on_action(cx.listener(|this, _: &JumpToPlaying, _, cx| this.jump_to_playing(cx)))
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     this.on_key(event, window, cx)
                 }));
@@ -3640,7 +3646,7 @@ impl SourceBrowserPanel {
                 .text_right()
                 .text_xs()
                 .text_color(palette::text_muted())
-                .child(fmt_num(track.track_no))
+                .child(fmt_track_no(track.track_no))
         });
 
         let check = self.track_check(ix, track, cx);
@@ -4402,6 +4408,18 @@ impl Panel for SourceBrowserPanel {
 
     fn on_removed(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
         self.tab_panel = None;
+    }
+
+    fn toolbar_buttons(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<Button>> {
+        Some(vec![panel::jump_button(
+            rox_i18n::t!("source-browser-jump-to-playing"),
+            Self::jump_to_playing,
+            cx,
+        )])
     }
 
     fn dropdown_menu(

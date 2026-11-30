@@ -11,7 +11,10 @@ actions!(
         SeekForward,
         /// Step a panel's live type-ahead phrase to its next match.
         TypeAheadNext,
-        TypeAheadPrev
+        TypeAheadPrev,
+        /// Bring the playing track into view. The focused panel takes it when
+        /// it has a jump; otherwise every panel in the window does.
+        JumpToPlaying
     ]
 );
 

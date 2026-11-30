@@ -55,6 +55,46 @@ pub struct ArrangeVariant<V: 'static> {
     pub value: V,
 }
 
+/// How far a spacer or divider runs along its row, picked per piece. Its
+/// variants are named by the `piece-length-*` keys.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GapLength {
+    /// Takes whatever the row leaves, shared with every other stretching piece.
+    #[default]
+    Stretch,
+    Small,
+    Medium,
+    Large,
+}
+
+impl GapLength {
+    /// The fixed run, or None for [`GapLength::Stretch`]. The spacing ladder's
+    /// own steps sit under the gap a row already puts between its pieces, so
+    /// Small starts at the ladder's top and each step doubles it.
+    pub fn fixed(self) -> Option<Pixels> {
+        match self {
+            GapLength::Stretch => None,
+
+            GapLength::Small => Some(tokens::SPACE_MD),
+
+            GapLength::Medium => Some(tokens::SPACE_MD * 2.0),
+
+            GapLength::Large => Some(tokens::SPACE_MD * 4.0),
+        }
+    }
+
+    /// `piece` grown to fill the row, or held at the fixed run, neither
+    /// growing nor shrinking.
+    pub fn apply(self, piece: Div) -> Div {
+        match self.fixed() {
+            Some(run) => piece.flex_none().w(run),
+
+            None => piece.flex_1(),
+        }
+    }
+}
+
 /// An item built at runtime, with its text resolved instead of a message key.
 #[derive(Clone)]
 pub struct ArrangeEntry<V> {

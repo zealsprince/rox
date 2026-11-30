@@ -20,28 +20,28 @@ use rox_core::settings::Settings;
 
 use rox_dock::{NextTab, OpenPanelSettings, PrevTab, ToggleZoom};
 use rox_panel_api::actions::{
-    SeekBackward, SeekForward, TogglePlayback, TypeAheadNext, TypeAheadPrev,
+    JumpToPlaying, SeekBackward, SeekForward, TogglePlayback, TypeAheadNext, TypeAheadPrev,
 };
 use rox_panels::lyrics::StampLine;
 
 use crate::workspace::{
-    AbClear, AbRepeat, AbortScan, AddBookmark, AddNamedBookmark, AnalyzeTempo, BuildAcoustic,
-    ClearQueue, ClosePanelAction, CloseWindow, Cue, CueClear, CueNext, CuePrev, CycleLoop,
-    CycleReplayGainMode, CycleShuffleMode, DecreaseFontSize, FillSortNames, FindDuplicates,
-    FlattenEq, FocusSearch, ImportWorkspace, IncreaseFontSize, MeasureReplayGain, NewEmptyWindow,
-    NewWindow, NextBookmark, NextTrack, OpenAbout, OpenChat, OpenConsole, OpenDiscussions,
-    OpenEqualizer, OpenGoTo, OpenHealth, OpenPowerSearch, OpenPresetPicker, OpenQuickPlay,
-    OpenSettings, OpenSignals, OpenStats, OpenTasks, OpenWelcome, PlayRandom, PlaySimilar,
-    PrevBookmark, PreviousTrack, Quit, RandomMilkdropPreset, RenameTrack, ReportIssue,
-    RescanLibrary, ResetFontSize, RomanizeLibrary, SaveLayout, SaveWorkspace, SleepOff,
-    StepBackward, StepForward, StopPlayback, TagGenres, ToggleArtTheming, ToggleBackdropAllWindows,
-    ToggleBackdropShader, ToggleBroadcast, ToggleCapture, ToggleContinuation, ToggleCrossfade,
-    ToggleCrossfadeAlbums, ToggleDecorations, ToggleDesignMode, ToggleDiscord, ToggleEq,
-    ToggleExclusiveOutput, ToggleFavourite, ToggleMenubar, ToggleMilkdropBackdrop,
-    ToggleMilkdropHardCuts, ToggleMilkdropLock, ToggleMini, ToggleMute, TogglePostShader,
-    ToggleQuitToTray, ToggleReadings, ToggleResizeLock, ToggleScrobbling, ToggleSeams,
-    ToggleShuffle, ToggleStopAfter, ToggleTheme, ToggleWatchFolders, TrashSelection, VolumeDown,
-    VolumeUp,
+    AbClear, AbRepeat, AbortScan, AddBookmark, AddNamedBookmark, AddToQueue, AnalyzeTempo,
+    BuildAcoustic, ClearQueue, ClosePanelAction, CloseWindow, Cue, CueClear, CueNext, CuePrev,
+    CycleLoop, CycleReplayGainMode, CycleShuffleMode, DecreaseFontSize, EditTags, FillSortNames,
+    FindDuplicates, FlattenEq, FocusSearch, ImportWorkspace, IncreaseFontSize, MeasureReplayGain,
+    NewEmptyWindow, NewWindow, NextBookmark, NextTrack, OpenAbout, OpenChat, OpenConsole,
+    OpenDiscussions, OpenEqualizer, OpenGoTo, OpenHealth, OpenPowerSearch, OpenPresetPicker,
+    OpenQuickPlay, OpenSettings, OpenSignals, OpenStats, OpenTasks, OpenWelcome, PlayNext,
+    PlayRandom, PlaySimilar, PrevBookmark, PreviousTrack, Quit, RandomMilkdropPreset, RenameTrack,
+    ReportIssue, RescanLibrary, ResetFontSize, RomanizeLibrary, SaveLayout, SaveWorkspace,
+    SleepOff, StepBackward, StepForward, StopPlayback, TagGenres, ToggleArtTheming,
+    ToggleBackdropAllWindows, ToggleBackdropShader, ToggleBroadcast, ToggleCapture,
+    ToggleContinuation, ToggleCrossfade, ToggleCrossfadeAlbums, ToggleDecorations,
+    ToggleDesignMode, ToggleDiscord, ToggleEq, ToggleExclusiveOutput, ToggleFavourite,
+    ToggleMenubar, ToggleMilkdropBackdrop, ToggleMilkdropHardCuts, ToggleMilkdropLock, ToggleMini,
+    ToggleMute, TogglePostShader, ToggleQuitToTray, ToggleReadings, ToggleResizeLock,
+    ToggleScrobbling, ToggleSeams, ToggleShuffle, ToggleStopAfter, ToggleTheme, ToggleWatchFolders,
+    TrashSelection, VolumeDown, VolumeUp,
 };
 
 /// Workspace-wide except while the search box, a type-ahead phrase, the
@@ -712,6 +712,34 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             TrashSelection,
             rox_i18n::t_static("keymap-trash-selection.description")
         ),
+        // Alt-enter is Properties in the Windows and KDE file managers.
+        command!(
+            "edit_tags",
+            rox_i18n::t_static("keymap-edit-tags"),
+            Group::Library,
+            PLAYBACK,
+            &["alt-enter"],
+            EditTags,
+            rox_i18n::t_static("keymap-edit-tags.description")
+        ),
+        command!(
+            "play_next",
+            rox_i18n::t_static("keymap-play-next"),
+            Group::Library,
+            PLAYBACK,
+            &[],
+            PlayNext,
+            rox_i18n::t_static("keymap-play-next.description")
+        ),
+        command!(
+            "add_to_queue",
+            rox_i18n::t_static("keymap-add-to-queue"),
+            Group::Library,
+            PLAYBACK,
+            &[],
+            AddToQueue,
+            rox_i18n::t_static("keymap-add-to-queue.description")
+        ),
         // Library operations ship unbound except health and power search: an
         // afternoon-long pass shouldn't be reachable by accident.
         command!(
@@ -871,6 +899,15 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             ClosePanelAction,
             rox_i18n::t_static("keymap-close-panel.description"),
             Reach::Panel
+        ),
+        command!(
+            "jump_to_playing",
+            rox_i18n::t_static("keymap-jump-to-playing"),
+            Group::Browsing,
+            PLAYBACK,
+            &[],
+            JumpToPlaying,
+            rox_i18n::t_static("keymap-jump-to-playing.description")
         ),
         command!(
             "new_window",
@@ -1638,6 +1675,26 @@ mod tests {
 
         rox_i18n::pin_thread_locale("de");
         assert_eq!(rescan.label(), "Bibliothek neu einlesen");
+    }
+
+    /// A missing key renders as its bracketed id on the Keymap page and in
+    /// every button picker.
+    #[test]
+    fn every_command_has_its_strings() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+
+        for command in COMMANDS.iter() {
+            assert!(
+                !command.label().starts_with('⟦'),
+                "{} has no label",
+                command.id
+            );
+            assert!(
+                !command.description().starts_with('⟦'),
+                "{} has no description",
+                command.id
+            );
+        }
     }
 
     /// A Global command handled on a panel gives a button that silently does nothing.

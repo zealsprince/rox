@@ -24,6 +24,7 @@ use gpui::{
     Pixels, ScrollStrategy, ScrollWheelEvent, SharedString, Size, Subscription, WeakEntity, Window,
     canvas, div, img, linear_color_stop, linear_gradient, prelude::*, px, size, svg,
 };
+use gpui_component::button::Button;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, Side, VirtualListScrollHandle, h_virtual_list, v_virtual_list};
@@ -31,7 +32,7 @@ use rox_core::QUEUE_CAP;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::TrackKey;
 use rox_library::projection::{FilterField, FilterSet};
-use rox_panel_api::actions::{TypeAheadNext, TypeAheadPrev};
+use rox_panel_api::actions::{JumpToPlaying, TypeAheadNext, TypeAheadPrev};
 use rox_panel_kit::config::{default_true, is_zero};
 use rox_panel_kit::motif;
 use rox_panel_kit::wall::{TILE_DIM_MAX, TILE_LABEL_H, WallLayout, default_dim, default_gap};
@@ -320,6 +321,7 @@ pub struct GenreGridPanel {
     _search_events: Subscription,
     _query_changed: Subscription,
     _selection_changed: Subscription,
+    _jumps: Subscription,
     _player_changed: Subscription,
     /// Drops the phrase on blur, so tab goes back to walking panels.
     _type_ahead_blur: Subscription,
@@ -363,6 +365,7 @@ impl GenreGridPanel {
             },
         );
         let selection_ids = state.selection.read(cx).tracks().to_vec();
+        let _jumps = panel::follow_jumps(&state, Self::jump_to_playing, cx);
         let _selection_changed = cx.subscribe(
             &state.selection,
             |this: &mut Self, _, event: &SelectionEvent, cx| {
@@ -422,6 +425,7 @@ impl GenreGridPanel {
             _search_events,
             _query_changed,
             _selection_changed,
+            _jumps,
             _player_changed,
             _type_ahead_blur,
         };
@@ -2127,6 +2131,18 @@ impl Panel for GenreGridPanel {
         self.tab_panel = None;
     }
 
+    fn toolbar_buttons(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<Button>> {
+        Some(vec![panel::jump_button(
+            rox_i18n::t!("grid-jump-to-playing"),
+            Self::jump_to_playing,
+            cx,
+        )])
+    }
+
     fn dropdown_menu(
         &mut self,
         menu: PopupMenu,
@@ -2369,6 +2385,7 @@ impl GenreGridPanel {
             }))
             .on_action(cx.listener(|this, _: &TypeAheadNext, _, cx| this.type_step(false, cx)))
             .on_action(cx.listener(|this, _: &TypeAheadPrev, _, cx| this.type_step(true, cx)))
+            .on_action(cx.listener(|this, _: &JumpToPlaying, _, cx| this.jump_to_playing(cx)))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.focus.is_focused(window) {
                     this.on_panel_key(event, cx);

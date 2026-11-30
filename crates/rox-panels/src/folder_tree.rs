@@ -17,17 +17,18 @@ use gpui::{
     Subscription, UniformListScrollHandle, WeakEntity, Window, div, prelude::*, px, svg,
     uniform_list,
 };
+use gpui_component::button::Button;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, Side};
 use rox_core::QUEUE_CAP;
-use rox_core::fmt::fmt_ms;
+use rox_core::fmt::{fmt_ms, fmt_track_no_as};
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::TrackKey;
 use rox_library::folders::{Node, build_roots, node_at, sum_counts};
 use rox_library::projection::{FilterField, Projection};
 use rox_library::sort::natural_cmp;
-use rox_panel_api::actions::{TypeAheadNext, TypeAheadPrev};
+use rox_panel_api::actions::{JumpToPlaying, TypeAheadNext, TypeAheadPrev};
 use serde::{Deserialize, Serialize};
 
 use crate::assets::icons;
@@ -320,6 +321,7 @@ fn append_songs(
     depth: usize,
     expanded_cues: &HashSet<PathBuf>,
     dimmed: &HashSet<u32>,
+    leading_zero: bool,
 ) {
     let mut pos = 0;
     for group in groups {
@@ -342,12 +344,13 @@ fn append_songs(
         }
         for song in &group.songs {
             let label = if group.cue.is_some() {
-                format!(
-                    "{:02}. {}",
-                    song.key.as_ref().map_or(0, |key| key.sub),
-                    song.title
-                )
-                .into()
+                let sub = song.key.as_ref().map_or(0, |key| key.sub);
+                let no = fmt_track_no_as(sub, leading_zero);
+                if no.is_empty() {
+                    song.title.clone()
+                } else {
+                    format!("{no}. {}", song.title).into()
+                }
             } else {
                 group.label.clone()
             };
@@ -382,6 +385,8 @@ pub struct FolderTreePanel {
     /// Listed songs outside the active filter, drawn faint in Dim mode.
     dimmed_songs: HashSet<u32>,
     visible: Vec<Row>,
+    /// The leading zero setting `visible`'s labels were written under.
+    leading_zero: bool,
     /// Kept across rescans; top-level nodes seed in expanded once.
     expanded: HashSet<String>,
     expanded_cues: HashSet<PathBuf>,
@@ -419,6 +424,7 @@ pub struct FolderTreePanel {
     _player_changed: Subscription,
     _search_events: Subscription,
     _selection_changed: Subscription,
+    _jumps: Subscription,
     /// Drops the phrase on blur, so tab goes back to walking panels.
     _type_ahead_blur: Subscription,
 }
@@ -467,6 +473,7 @@ impl FolderTreePanel {
         let _search_events = cx.subscribe_in(&search, window, Self::on_search_event);
         // Seed from the current pick so a restored selection-follower isn't blank.
         let selection_ids = state.selection.read(cx).tracks().to_vec();
+        let _jumps = panel::follow_jumps(&state, Self::jump_to_playing, cx);
         let _selection_changed = cx.subscribe(
             &state.selection,
             |this: &mut Self, _, event: &SelectionEvent, cx| {
@@ -497,6 +504,7 @@ impl FolderTreePanel {
             folder_tracks: HashMap::new(),
             dimmed_songs: HashSet::new(),
             visible: Vec::new(),
+            leading_zero: rox_core::settings::leading_zero(),
             expanded,
             expanded_cues,
             seeded,
@@ -523,6 +531,7 @@ impl FolderTreePanel {
             _player_changed,
             _search_events,
             _selection_changed,
+            _jumps,
             _type_ahead_blur,
         };
         this.rebuild(cx);
@@ -633,6 +642,7 @@ impl FolderTreePanel {
             /// Built before the walk so it never resolves store keys.
             groups: HashMap<String, Vec<SongGroup>>,
             expanded_cues: &'a HashSet<PathBuf>,
+            leading_zero: bool,
             out: Vec<Row>,
         }
         impl Walk<'_> {
@@ -672,6 +682,7 @@ impl FolderTreePanel {
                         depth + 1,
                         self.expanded_cues,
                         self.dimmed_songs,
+                        self.leading_zero,
                     );
                 }
             }
@@ -726,6 +737,7 @@ impl FolderTreePanel {
             self.folder_tracks
                 .insert(folder.clone(), play_order(groups));
         }
+        self.leading_zero = rox_core::settings::leading_zero();
         let mut walk = Walk {
             expanded: &self.expanded,
             folder_tracks: &self.folder_tracks,
@@ -733,6 +745,7 @@ impl FolderTreePanel {
             folder_hide: self.config.folders == FilterEffect::Hide,
             groups,
             expanded_cues: &self.expanded_cues,
+            leading_zero: self.leading_zero,
             out: Vec::new(),
         };
         for root in &self.roots {
@@ -2122,6 +2135,18 @@ impl Panel for FolderTreePanel {
         self.tab_panel = None;
     }
 
+    fn toolbar_buttons(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<Button>> {
+        Some(vec![panel::jump_button(
+            rox_i18n::t!("panel-jump-to-playing"),
+            Self::jump_to_playing,
+            cx,
+        )])
+    }
+
     fn dropdown_menu(
         &mut self,
         menu: PopupMenu,
@@ -2323,6 +2348,13 @@ impl FolderTreePanel {
             self.resync_box = false;
             self.sync_query_box(window, cx);
         }
+
+        // The setting repaints every window, and the cue labels are written at
+        // flatten.
+        if self.leading_zero != rox_core::settings::leading_zero() {
+            self.flatten(cx);
+        }
+
         let dt = self.glide_tick.elapsed().as_secs_f32().min(0.05);
         self.glide_tick = Instant::now();
         if let Some(ix) = self.glide_to {
@@ -2356,6 +2388,7 @@ impl FolderTreePanel {
             }))
             .on_action(cx.listener(|this, _: &TypeAheadNext, _, cx| this.type_step(false, cx)))
             .on_action(cx.listener(|this, _: &TypeAheadPrev, _, cx| this.type_step(true, cx)))
+            .on_action(cx.listener(|this, _: &JumpToPlaying, _, cx| this.jump_to_playing(cx)))
             .on_key_down(
                 cx.listener(|this, event: &KeyDownEvent, _, cx| this.on_panel_key(event, cx)),
             )
@@ -2612,6 +2645,7 @@ mod tests {
             1,
             &expanded.iter().map(PathBuf::from).collect(),
             &dimmed.iter().copied().collect(),
+            true,
         );
         out
     }
@@ -2661,6 +2695,19 @@ mod tests {
                 ..
             }
         ));
+
+        let mut plain = Vec::new();
+        let open = HashSet::from([PathBuf::from("mix.mp3")]);
+        append_songs(
+            &mut plain,
+            &groups,
+            "Mixes",
+            1,
+            &open,
+            &HashSet::new(),
+            false,
+        );
+        assert_eq!(labels(&plain), ["mix.mp3", "1. One", "2. Two", "4. Four"]);
     }
 
     #[test]
@@ -2733,7 +2780,15 @@ mod tests {
         let groups = group_songs(vec![song(4, "mix.flac", 4, "Playing")]);
         let mut expanded = HashSet::new();
         let mut out = Vec::new();
-        append_songs(&mut out, &groups, "Mixes", 1, &expanded, &HashSet::new());
+        append_songs(
+            &mut out,
+            &groups,
+            "Mixes",
+            1,
+            &expanded,
+            &HashSet::new(),
+            true,
+        );
         assert_eq!(out.len(), 1);
         reveal_cue(
             &mut expanded,
@@ -2744,7 +2799,15 @@ mod tests {
             },
         );
         out.clear();
-        append_songs(&mut out, &groups, "Mixes", 1, &expanded, &HashSet::new());
+        append_songs(
+            &mut out,
+            &groups,
+            "Mixes",
+            1,
+            &expanded,
+            &HashSet::new(),
+            true,
+        );
         assert_eq!(
             out.iter()
                 .position(|row| matches!(row.kind, RowKind::Track { id: 4, .. })),

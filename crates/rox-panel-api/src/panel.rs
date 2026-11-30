@@ -11,18 +11,19 @@ use std::sync::{Arc, RwLock};
 
 use gpui::{
     AbsoluteLength, AnyElement, AnyWindowHandle, App, Bounds, ClipboardItem, Context, DismissEvent,
-    Div, Element, Entity, FocusHandle, Focusable as _, GlobalElementId, HighlightStyle,
-    InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Rgba,
-    SharedString, Size, Stateful, StyledText, Subscription, TitlebarOptions, WeakEntity, Window,
-    WindowBounds, WindowHandle, WindowOptions, anchored, deferred, div, fill, linear_color_stop,
-    linear_gradient, point, prelude::*, px, relative, size,
+    Div, Element, Entity, EventEmitter, FocusHandle, Focusable as _, GlobalElementId,
+    HighlightStyle, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
+    Pixels, Point, Rgba, SharedString, Size, Stateful, StyledText, Subscription, TitlebarOptions,
+    WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, anchored, deferred, div, fill,
+    linear_color_stop, linear_gradient, point, prelude::*, px, relative, size,
 };
+use gpui_component::button::Button;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::{Icon, Root};
 use rox_dock::{OpenPanelSettings, Panel, PanelInfo, PanelView, TabPanel};
 use serde::{Deserialize, Serialize};
 
-use crate::actions::{SeekBackward, SeekForward, TogglePlayback};
+use crate::actions::{JumpToPlaying, SeekBackward, SeekForward, TogglePlayback};
 use crate::query::shared_query::SharedQuery;
 use crate::toast::{self, Toast};
 use rox_core::settings;
@@ -78,6 +79,9 @@ pub struct AppState {
     pub cues: Entity<Cues>,
     pub query: Entity<SharedQuery>,
     pub tab_hosts: Entity<TabHosts>,
+    /// Jump to Playing that no focused panel took. One per workspace, so a
+    /// press reaches that window's panels and not another window's.
+    pub jumps: Entity<Jumps>,
     /// One bake shared by every window over this player.
     pub now_art: Entity<NowPlayingArt>,
     pub thumbs: Entity<Thumbs>,
@@ -142,6 +146,43 @@ impl TabHosts {
             tabs.read(cx).visible(cx).then_some(tabs)
         })
     }
+}
+
+/// Where [`JumpToPlaying`] goes when the focused panel has no jump of its
+/// own. Every panel with one listens through [`follow_jumps`].
+#[derive(Default)]
+pub struct Jumps;
+
+impl EventEmitter<JumpToPlaying> for Jumps {}
+
+impl Jumps {
+    pub fn jump(&mut self, cx: &mut Context<Self>) {
+        cx.emit(JumpToPlaying);
+    }
+}
+
+/// A panel's own jump, run on every [`Jumps::jump`]. Keep the subscription.
+pub fn follow_jumps<T: 'static>(
+    state: &AppState,
+    jump: fn(&mut T, &mut Context<T>),
+    cx: &mut Context<T>,
+) -> Subscription {
+    cx.subscribe(&state.jumps, move |this, _, _: &JumpToPlaying, cx| {
+        jump(this, cx)
+    })
+}
+
+/// A panel's own jump as a tab bar button, for its `toolbar_buttons`. The
+/// tooltip is the panel's menu entry, so the two read alike.
+pub fn jump_button<T: 'static>(
+    tooltip: impl Into<SharedString>,
+    jump: fn(&mut T, &mut Context<T>),
+    cx: &mut Context<T>,
+) -> Button {
+    Button::new("jump-to-playing")
+        .icon(Icon::default().path(icons::LOCATE))
+        .tooltip(tooltip)
+        .on_click(cx.listener(move |this, _, _, cx| jump(this, cx)))
 }
 
 /// Focus the first open panel with this built-in name across every tab

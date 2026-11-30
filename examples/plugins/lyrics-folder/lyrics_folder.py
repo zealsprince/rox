@@ -1,6 +1,17 @@
-"""Lyrics Folder: an example rox provider plugin. The protocol is in README_PLUGINS.md.
+"""Lyrics Folder: an example rox provider plugin, written to be copied.
 
-It reads nothing outside the folder its config names and writes nothing anywhere.
+rox starts this file as a subprocess and speaks newline-delimited JSON-RPC 2.0
+with it: one request per line on stdin, one answer per line on stdout. stderr
+is free text that lands in rox's log. The protocol is written down in
+README_PLUGINS.md in the rox repository.
+
+It's no source: it has no tracks of its own. It declares providers.lyrics,
+so once the user switches Lyrics on for it, rox asks provider.lyrics for any
+track in the library by its tags, and this answers from the .lrc files under
+the folder its config names. It reads nothing outside that folder and writes
+nothing anywhere.
+
+Only the standard library is used, so there's nothing to install.
 """
 
 import concurrent.futures
@@ -22,6 +33,8 @@ TIMED = re.compile(r"^\[\d+:\d\d")
 
 
 class Failure(Exception):
+    """An error answer: a JSON-RPC code and a message rox shows or logs."""
+
     def __init__(self, code, message):
         super().__init__(message)
         self.code = code
@@ -32,8 +45,8 @@ out_lock = threading.Lock()
 
 
 def send(frame):
-    # Several threads write, so each whole line goes out under a lock. Bytes, so
-    # Windows doesn't turn "\n" into "\r\n".
+    # Writes come from several threads, so each whole line goes out under a
+    # lock. Bytes, so Windows doesn't turn "\n" into "\r\n".
     line = (json.dumps(frame, separators=(",", ":")) + "\n").encode("utf-8")
     with out_lock:
         sys.stdout.buffer.write(line)
@@ -46,6 +59,8 @@ def log(text):
 
 
 def fold(text):
+    """Lowercase, with every run of anything but letters and digits as one
+    space, the way rox folds names before it compares them."""
     out = []
     last_space = True
     for ch in text:
@@ -74,13 +89,15 @@ def hello(params):
 
 
 def sheets(root):
+    """Every .lrc file under root, subfolders included."""
     for folder, _, files in os.walk(root):
         for name in sorted(files):
             if not name.lower().endswith(".lrc"):
                 continue
 
             path = os.path.join(folder, name)
-            # A link inside the folder can point anywhere; only files really under it are read.
+            # A link inside the folder can point anywhere; only files that
+            # really live under it are read.
             if inside(os.path.realpath(path), root):
                 yield path
 
@@ -94,6 +111,7 @@ def inside(path, root):
 
 
 def read(path):
+    """The file's text, its tags, and the stem's artist and title."""
     with open(path, encoding="utf-8-sig", errors="replace") as f:
         text = f.read()
 
@@ -118,7 +136,8 @@ def candidate(text, artist, title, album, tagged):
         "text": text,
         "synced": any(TIMED.match(line.strip()) for line in text.splitlines()),
     }
-
+    # A match by the file's own tags is as sure as this plugin gets. One by
+    # its name leaves the ranking to rox's own comparison.
     if tagged:
         found["confidence"] = 1.0
     return found
@@ -179,6 +198,7 @@ def answer(rid, method, params):
 def main():
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=4)
 
+    # Ends when stdin closes, whether rox shut down cleanly or not.
     for raw in sys.stdin.buffer:
         if not raw.strip():
             continue

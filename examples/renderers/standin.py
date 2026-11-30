@@ -1,11 +1,34 @@
 #!/usr/bin/env python3
 """A stand-in for rox, for running a renderer outside it while you write one.
 
-It grants the renderer everything its flags ask for, with no approval, and runs
-whatever command it's given as you. Run it only on a renderer you trust.
+This is a development tool. It grants the renderer everything its flags ask
+for, the cover and the spectrum included, with no enable card and no
+approval, and it runs whatever command it's given as you. Run it only on a
+renderer you trust.
+
+It plays rox's part as docs/03-implementation/11-renderers.md specifies it:
+it makes the frame mapping with its header, at --frames for a renderer whose
+manifest says `resizes` (or with --resizes after `--`), and sends that one
+the sizes --resize names on `size` lines. It checks the manifest's settings
+against rox's rules and stops with rox's reason for one rox would refuse.
+It holds --settings to what the manifest declares, sends them in `hello`,
+and sends each --set on a `settings` line at its time. With --cover and
+--spectrum
+the cover mapping (a generated test picture) and the spectrum mapping (a
+synthetic spectrum). It starts the renderer with those at fd 3 and up and the
+environment rox gives one, writes `hello`, a pool line, signals lines about 60
+a second from a scripted drive (a rest, a bass swell, then beats), palette and
+cover lines, a pause and a resume, pointer events, and the music stopping,
+then closes stdin. It reads the renderer's announces and copies slots the way
+rox does, and reports what rox would have made of them.
+
+Linux and macOS, Python 3.8 or later, the standard library alone.
 
     standin.py [options] <renderer folder>
     standin.py [options] -- <command> [args...]
+
+A folder is started from its renderer.json the way rox starts it. After `--`
+the command runs as given, in the current folder. `--help` lists the options.
 """
 
 import argparse
@@ -29,106 +52,115 @@ import time
 import unicodedata
 
 # ── The layout ─────────────────────────────────────────────────────────────
-# A test in crates/rox-frames/tests/standin.rs reads these lines: one assignment a line.
+#
+# Every number below is one of rox-frames' constants, named after it. A test
+# in crates/rox-frames/tests/standin.rs reads these lines and fails when one
+# drifts from the crate, so keep them one assignment a line.
 
 # crates/rox-frames/src/layout.rs
-FRAME_MAGIC = b"RXF1"
-FRAME_VERSION = 1
-HEADER_BYTES = 4096
-SLOTS = 2
-PAGE = 4096
-PIXEL = 4
-WIDTH_MIN = 16
-WIDTH_MAX = 3840
-HEIGHT_MIN = 16
-HEIGHT_MAX = 2160
-H_MAGIC = 0
-H_VERSION = 4
-H_WIDTH = 8
-H_HEIGHT = 12
-H_STRIDE = 16
-H_SLOTS = 20
-H_SLOT_BYTES = 24
-S_SEQ = 0
-S_STAMP_NS = 8
-S_WIDTH = 16
-S_HEIGHT = 20
-S_PIXELS = 64
+FRAME_MAGIC = b"RXF1"  # MAGIC
+FRAME_VERSION = 1  # VERSION
+HEADER_BYTES = 4096  # HEADER_BYTES
+SLOTS = 2  # SLOTS
+PAGE = 4096  # PAGE
+PIXEL = 4  # PIXEL
+WIDTH_MIN = 16  # WIDTH.start()
+WIDTH_MAX = 3840  # WIDTH.end()
+HEIGHT_MIN = 16  # HEIGHT.start()
+HEIGHT_MAX = 2160  # HEIGHT.end()
+H_MAGIC = 0  # header::MAGIC
+H_VERSION = 4  # header::VERSION
+H_WIDTH = 8  # header::WIDTH
+H_HEIGHT = 12  # header::HEIGHT
+H_STRIDE = 16  # header::STRIDE
+H_SLOTS = 20  # header::SLOTS
+H_SLOT_BYTES = 24  # header::SLOT_BYTES
+S_SEQ = 0  # slot::SEQ
+S_STAMP_NS = 8  # slot::STAMP_NS
+S_WIDTH = 16  # slot::WIDTH
+S_HEIGHT = 20  # slot::HEIGHT
+S_PIXELS = 64  # slot::PIXELS
 
 # crates/rox-frames/src/lib.rs
-ANNOUNCE_MAX = 64
+ANNOUNCE_MAX = 64  # ANNOUNCE_MAX
 
 # crates/rox-frames/src/cover.rs
-COVER_MAGIC = b"RXC1"
-COVER_VERSION = 1
-COVER_SIZE = 256
-COVER_BYTES = 266240
-COVER_WIDTH = 8
-COVER_HEIGHT = 12
-COVER_SEQ = 16
-COVER_PIXELS = 64
+COVER_MAGIC = b"RXC1"  # cover::MAGIC
+COVER_VERSION = 1  # cover::VERSION
+COVER_SIZE = 256  # cover::SIZE
+COVER_BYTES = 266240  # cover::BYTES
+COVER_WIDTH = 8  # cover::header::WIDTH
+COVER_HEIGHT = 12  # cover::header::HEIGHT
+COVER_SEQ = 16  # cover::header::SEQ
+COVER_PIXELS = 64  # cover::header::PIXELS
 
 # crates/rox-frames/src/spectrum.rs
-SPECTRUM_MAGIC = b"RXS1"
-SPECTRUM_VERSION = 1
-SPECTRUM_BYTES = 4096
-LOG_BINS = 128
-LOG_LOW_HZ = 20.0
-LOG_HIGH_HZ = 20000.0
-LINEAR_BINS = 512
-LINEAR_BIN_HZ = 21.533203125
-FLOOR_DB = -66.0
-MAX_DB = -12.0
-SPECTRUM_RATE = 62.5
-PLAYING = 1
-SP_SEQ = 8
-SP_STAMP_NS = 16
-SP_FLAGS = 24
-SP_SAMPLE_RATE = 28
-SP_RATE = 32
-SP_LOG_BINS = 36
-SP_LOG_LOW_HZ = 40
-SP_LOG_HIGH_HZ = 44
-SP_LINEAR_BINS = 48
-SP_LINEAR_BIN_HZ = 52
-SP_FLOOR_DB = 56
-SP_MAX_DB = 60
-SP_LOG_AT = 64
-SP_LINEAR_AT = 68
-SP_LOG_BYTES_AT = 72
-SP_LINEAR_BYTES_AT = 76
-ROW_LOG = 128
-ROW_LINEAR = 640
-ROW_LOG_BYTES = 2688
-ROW_LINEAR_BYTES = 2816
+SPECTRUM_MAGIC = b"RXS1"  # spectrum::MAGIC
+SPECTRUM_VERSION = 1  # spectrum::VERSION
+SPECTRUM_BYTES = 4096  # spectrum::BYTES
+LOG_BINS = 128  # spectrum::LOG_BINS
+LOG_LOW_HZ = 20.0  # spectrum::LOG_LOW_HZ
+LOG_HIGH_HZ = 20000.0  # spectrum::LOG_HIGH_HZ
+LINEAR_BINS = 512  # spectrum::LINEAR_BINS
+LINEAR_BIN_HZ = 21.533203125  # spectrum::LINEAR_BIN_HZ
+FLOOR_DB = -66.0  # spectrum::FLOOR_DB
+MAX_DB = -12.0  # spectrum::MAX_DB
+SPECTRUM_RATE = 62.5  # spectrum::RATE
+PLAYING = 1  # spectrum::PLAYING
+SP_SEQ = 8  # spectrum::header::SEQ
+SP_STAMP_NS = 16  # spectrum::header::STAMP_NS
+SP_FLAGS = 24  # spectrum::header::FLAGS
+SP_SAMPLE_RATE = 28  # spectrum::header::SAMPLE_RATE
+SP_RATE = 32  # spectrum::header::RATE
+SP_LOG_BINS = 36  # spectrum::header::LOG_BINS
+SP_LOG_LOW_HZ = 40  # spectrum::header::LOG_LOW_HZ
+SP_LOG_HIGH_HZ = 44  # spectrum::header::LOG_HIGH_HZ
+SP_LINEAR_BINS = 48  # spectrum::header::LINEAR_BINS
+SP_LINEAR_BIN_HZ = 52  # spectrum::header::LINEAR_BIN_HZ
+SP_FLOOR_DB = 56  # spectrum::header::FLOOR_DB
+SP_MAX_DB = 60  # spectrum::header::MAX_DB
+SP_LOG_AT = 64  # spectrum::header::LOG_AT
+SP_LINEAR_AT = 68  # spectrum::header::LINEAR_AT
+SP_LOG_BYTES_AT = 72  # spectrum::header::LOG_BYTES_AT
+SP_LINEAR_BYTES_AT = 76  # spectrum::header::LINEAR_BYTES_AT
+ROW_LOG = 128  # spectrum::rows::LOG
+ROW_LINEAR = 640  # spectrum::rows::LINEAR
+ROW_LOG_BYTES = 2688  # spectrum::rows::LOG_BYTES
+ROW_LINEAR_BYTES = 2816  # spectrum::rows::LINEAR_BYTES
 
 # ── rox's side of the session ──────────────────────────────────────────────
-# Tests in crates/rox-services/src/renderers.rs and crates/rox/src/canvas/target.rs read these.
+#
+# These come from the renderer host and the render target, and tests in
+# crates/rox-services/src/renderers.rs and crates/rox/src/canvas/target.rs
+# compare them against this file.
 
 # crates/rox-services/src/renderers.rs
-API = 1
-FIRST_FD = 3
-GRACE_MS = 200
-HOSTS = ["panel", "target", "backdrop"]
+API = 1  # API: `ROX_RENDER_API` and hello's number
+FIRST_FD = 3  # FIRST_FD: the frame mapping's fd, with the cover's and the spectrum's after it
+GRACE_MS = 200  # GRACE: after stdin closes, then the kill
+HOSTS = ["panel", "target", "backdrop"]  # HostKind::key: where hello says the picture is shown
 
 # crates/rox/src/canvas/target.rs
-FLOOD_LINES = 500
-FLOOD_SPAN_MS = 1000
-FLOOD_SPANS = 2
-REFUSED_RUN = 60
-MOVE_GAP_MS = 8
+FLOOD_LINES = 500  # LIMITS.flood_lines in one span
+FLOOD_SPAN_MS = 1000  # LIMITS.flood_span
+FLOOD_SPANS = 2  # LIMITS.flood_spans in a row stop it
+REFUSED_RUN = 60  # LIMITS.refused_run refused frames in a row stop it
+MOVE_GAP_MS = 8  # MOVE_GAP: moves go at most this often
 
 STDERR_LINE = 4096  # a stderr line is cut here (STDERR_LINE, rox-plugins/src/process.rs)
 
-# crates/rox-plugins/src/renderer_settings.rs, which a test there compares with these lines.
-MAX_SETTINGS = 32
-MAX_CHOICES = 32
-KEY_MAX = 32
-TEXT_MAX = 48
-VALUE_MAX = 64
-DECIMALS_MAX = 6
+# crates/rox-plugins/src/renderer_settings.rs, which a test there compares
+# with these lines and runs check_settings and settings_for against its own.
+MAX_SETTINGS = 32  # MAX_SETTINGS
+MAX_CHOICES = 32  # MAX_CHOICES
+KEY_MAX = 32  # KEY_MAX
+TEXT_MAX = 48  # TEXT_MAX
+VALUE_MAX = 64  # VALUE_MAX
+DECIMALS_MAX = 6  # DECIMALS_MAX
 
-# ALLOWED in crates/rox-plugins/src/env.rs, which a test there compares with this list.
+# The names a renderer inherits from rox when they're set, ALLOWED in
+# crates/rox-plugins/src/env.rs, which a test there compares with this list.
+# Every LC_* passes too, and the names ROX_PLUGIN_ENV lists.
 ALLOWED = [
     "HOME", "USER", "LOGNAME", "LANG", "LANGUAGE", "LOCALE_ARCHIVE", "TZ",
     "TMPDIR", "TEMP", "TMP", "XDG_RUNTIME_DIR", "XDG_DATA_HOME",
@@ -156,11 +188,12 @@ F_SEAL_SHRINK = getattr(fcntl, "F_SEAL_SHRINK", 0x2)
 F_SEAL_GROW = getattr(fcntl, "F_SEAL_GROW", 0x4)
 F_SEAL_FUTURE_WRITE = getattr(fcntl, "F_SEAL_FUTURE_WRITE", 0x10)
 
-READY_WAIT = 30
-SIGNALS_RATE = 60
-DISPLAY_RATE = 60
+READY_WAIT = 30  # seconds --ready waits for the renderer's `ready`
+SIGNALS_RATE = 60  # lines a second: one a paint, at a 60 Hz display
+DISPLAY_RATE = 60  # how often a newest announce is taken and copied
 
-# Worded the way rox words a pool line (`pool_line` and `wire_name` in target.rs).
+# The pool every run sends: one signal of each kind, worded the way rox
+# words a pool line (`pool_line` and `wire_name` in target.rs).
 POOL = [
     {"id": 1, "name": "Kick", "kind": "band", "low": 30, "high": 120},
     {"id": 2, "name": "onset 30-120 Hz", "kind": "onset", "low": 30, "high": 120},
@@ -185,6 +218,7 @@ def page_up(n):
 
 
 def now_ns():
+    """The clock a slot's `stamp_ns` is read against on Unix (`clock_ns`)."""
     return time.clock_gettime_ns(time.CLOCK_MONOTONIC)
 
 
@@ -192,7 +226,13 @@ def now_ns():
 
 
 class Block:
-    """Sealed the way rox seals it (`seal` and `seal_cover` in rox-frames/src/map/unix.rs)."""
+    """One block of shared memory: an fd to lend and this end's view of it.
+
+    On Linux it's a memfd, sealed the way rox seals it (`seal` and
+    `seal_cover` in rox-frames/src/map/unix.rs). macOS has no memfd, so it's
+    an unlinked file, and a block the renderer only reads is lent as a second
+    read-only open of it, as rox's macOS design does with its shm object.
+    """
 
     def __init__(self, name, size, readonly_for_renderer):
         self.size = size
@@ -238,9 +278,12 @@ class Block:
 
 
 class Frames:
+    """The frame mapping (`Spec` and `write_header` in layout.rs)."""
+
     def __init__(self, width, height):
         self.width, self.height = width, height
-        # The one told now, and the one before while the renderer catches up (`Told::takes`).
+        # The sizes a frame may be drawn at: the one told now, and the one
+        # before while the renderer catches up (`Told::takes` in target.rs).
         self.now, self.before = (width, height), None
         self.stride = width * PIXEL
         self.pixel_bytes = self.stride * height
@@ -257,7 +300,8 @@ class Frames:
         self.block.u64(H_SLOT_BYTES, self.slot_bytes)
 
     def copy(self, slot):
-        """rox's copy of a slot (`copy_slot` in read.rs). Every length is this end's own:
+        """rox's copy of a slot (`copy_slot` in read.rs): ("whole", seq,
+        pixels), or the reason it isn't one. Every length is this end's own;
         the header the renderer may have rewritten is never read back."""
         at = HEADER_BYTES + slot * self.slot_bytes
         before = self.block.u64(at + S_SEQ)
@@ -271,6 +315,7 @@ class Frames:
         if not fits or size not in (self.now, self.before):
             return ("wrong size", size)
 
+        # Packed at the frame's own width, from the slot's start.
         start = at + S_PIXELS
         pixels = bytes(self.block.view[start:start + size[0] * size[1] * PIXEL])
         if self.block.u64(at + S_SEQ) != before:
@@ -278,11 +323,14 @@ class Frames:
         return ("whole", before, pixels, size)
 
     def tell(self, size):
+        """A size line went: frames at it count from now, and frames at the
+        one before still do until the next."""
         self.before, self.now = self.now, size
 
 
 class CoverBlock:
-    """Written as `Cover::write` in cover.rs writes it."""
+    """The cover mapping, which this end writes and the renderer only reads
+    (`Cover::write` in cover.rs)."""
 
     def __init__(self):
         self.block = Block("rox-cover", COVER_BYTES, True)
@@ -293,7 +341,8 @@ class CoverBlock:
         self.seq = 0
 
     def write(self, pixels):
-        """Odd counter, the pixels, the even counter."""
+        """Odd counter, the pixels, the even counter. Answers the even one.
+        None is the transparent square rox writes with no cover."""
         pixels = pixels or bytes(COVER_SIZE * COVER_SIZE * 4)
         self.block.u64(COVER_SEQ, self.seq + 1)
         self.block.view[COVER_PIXELS:COVER_PIXELS + len(pixels)] = pixels
@@ -303,7 +352,9 @@ class CoverBlock:
 
 
 def test_cover():
-    """Letterboxed the way rox fits one (`fit` and `letterbox`)."""
+    """A 2:1 picture letterboxed into the square the way rox fits one
+    (`fit` and `letterbox`): transparent bands, then a gradient with a
+    white frame, rows 64 to 191."""
     side = COVER_SIZE
     top, bottom = side // 4, side - side // 4
     rows = []
@@ -323,12 +374,17 @@ def test_cover():
 
 
 class SpectrumBlock:
-    """As `Spectrum::write` in spectrum.rs and `Writer::step` in rox/src/canvas/spectrum.rs."""
+    """The spectrum mapping, which this end writes and every granted
+    renderer reads (`Spectrum::write` in spectrum.rs, `Writer::step` in
+    rox/src/canvas/spectrum.rs). Like rox it writes zeros once when it's
+    made, then rows while the music plays, then zeros once when it stops,
+    and leaves the counter alone between."""
 
     def __init__(self):
         self.block = Block("rox-spectrum", SPECTRUM_BYTES, True)
 
-        # Copied in with one slice assignment between the two counter stores.
+        # Everything from the stamp to the rows' end, built here and copied
+        # in with one slice assignment between the two counter stores.
         self.page = bytearray(ROW_LINEAR_BYTES + LINEAR_BINS - SP_STAMP_NS)
         put = lambda fmt, at, *values: struct.pack_into(fmt, self.page, at - SP_STAMP_NS, *values)
         put("<f", SP_RATE, SPECTRUM_RATE)
@@ -351,6 +407,8 @@ class SpectrumBlock:
         self.write(None, None, 0)
 
     def write(self, log_row, linear_row, sample_rate):
+        """Rows while music plays, or None for zeros with the playing bit
+        clear."""
         playing = log_row is not None
         if not playing:
             log_row, linear_row, sample_rate = [0.0] * LOG_BINS, [0.0] * LINEAR_BINS, 0
@@ -377,6 +435,7 @@ class SpectrumBlock:
         self.playing = playing
 
     def quiet(self):
+        """Zeros once, as rox writes them when the music stops."""
         if self.playing:
             self.write(None, None, 0)
 
@@ -385,6 +444,11 @@ class SpectrumBlock:
 
 
 class Drive:
+    """What the music does over the run, as fractions of it: a rest, a bass
+    swell, beats at 120 a minute with hi-hats between them, then a stop. The
+    values are made up, shaped like the hub's: a band and the level ease, a
+    pulse jumps to 1 and decays, the total wraps at 1."""
+
     def __init__(self, seconds):
         self.seconds = seconds
         self.start = 0.12 * seconds
@@ -399,6 +463,7 @@ class Drive:
         return self.start <= t < self.stop
 
     def step(self, t, dt):
+        """The pool's values at `t`, in pool order."""
         band, onset, beat, trigger, level, total = self.values
         decay = math.exp(-16 * dt)
 
@@ -419,6 +484,7 @@ class Drive:
                 trigger = 1.0 if hat and not hit else trigger * decay
             level = 0.4 + 0.5 * band
         else:
+            # Stopped: everything falls to rest at the bands' own pace.
             band *= math.exp(-6 * dt)
             level *= math.exp(-6 * dt)
             onset, beat, trigger = onset * decay, beat * decay, trigger * decay
@@ -428,6 +494,8 @@ class Drive:
         return [round(v, 4) for v in self.values]
 
     def spectrum(self):
+        """Rows shaped like music: a slope falling toward the top, the bass
+        bins following the band, the highs following the trigger."""
         band, _, _, trigger, level, _ = self.values
         log_row = []
         for i in range(LOG_BINS):
@@ -444,6 +512,8 @@ class Drive:
 
 
 def pointer_events(seconds):
+    """(time, event) pairs: moves across the surface, a press and release, a
+    scroll, then a leave."""
     events = []
     t0, t1 = 0.2 * seconds, 0.4 * seconds
     t = t0
@@ -463,6 +533,7 @@ def pointer_events(seconds):
 
 
 def platform_key():
+    """`<os>-<arch>` as rox's `platform` names it."""
     system = {"linux": "linux", "darwin": "macos"}.get(sys.platform, sys.platform)
     machine = platform.machine().lower()
     arch = {"amd64": "x86_64", "arm64": "aarch64"}.get(machine, machine)
@@ -470,7 +541,8 @@ def platform_key():
 
 
 def on_path(name, path):
-    """Like rox, this checks the file exists, not that it can run (`on_path`)."""
+    """The first folder on `path` holding a file `name`. Like rox, this
+    checks the file exists, not that it can run (`on_path`)."""
     for folder in path.split(os.pathsep):
         candidate = os.path.join(folder, name)
         if folder and os.path.isfile(candidate):
@@ -479,7 +551,8 @@ def on_path(name, path):
 
 
 def speaks_python3(program):
-    """rox's probe (`speaks_python3`): a clean exit and "Python 3" first on stdout or stderr."""
+    """rox's probe (`speaks_python3`): a clean exit and "Python 3" first on
+    stdout or stderr, within 5 seconds."""
     try:
         done = subprocess.run([program, "--version"], capture_output=True, timeout=5, text=True)
     except (OSError, subprocess.TimeoutExpired):
@@ -494,7 +567,8 @@ BIDI = {0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A)}
 
 
 def misleads(c):
-    """`misleads` in rox-plugins/src/manifest.rs."""
+    """A control character, or a bidi mark, embedding, override or isolate
+    (`misleads` in rox-plugins/src/manifest.rs)."""
     return unicodedata.category(c) == "Cc" or ord(c) in BIDI
 
 
@@ -516,6 +590,10 @@ def decimals_of(n):
 
 
 def accept(setting, value):
+    """`value` as the renderer is sent it, or None when the setting doesn't
+    take it (`accept` in renderer_settings.rs). A stepped number lands on
+    its step, rounded to the step's decimals, and goes out whole when its
+    min, max and step all are."""
     kind = setting.get("type")
     if kind == "enum":
         ok = isinstance(value, str) and any(c["value"] == value for c in setting.get("choices", []))
@@ -541,6 +619,7 @@ def accept(setting, value):
 
 
 def default_of(setting):
+    """What a target holds until the user picks (`default_value`)."""
     given = setting.get("default")
     if given is not None and accept(setting, given) is not None:
         return accept(setting, given)
@@ -553,6 +632,9 @@ def default_of(setting):
 
 
 def check_settings(declared):
+    """None when rox takes this `settings` list, or the one reason it
+    refuses the manifest with, in its words (`check` in
+    renderer_settings.rs)."""
     if not isinstance(declared, list):
         return "renderer.json: the renderer's settings aren't a list"
     if len(declared) > MAX_SETTINGS:
@@ -640,10 +722,16 @@ def check_settings(declared):
 
 
 def restarts(declared, old, new):
+    """Whether going from `old` to `new` moves a setting the renderer reads
+    only at its start (`restarts`)."""
     return [s["key"] for s in declared if s.get("apply") == "restart" and old.get(s["key"]) != new.get(s["key"])]
 
 
 def settings_for(declared, stored):
+    """The settings a session is sent (`values` in
+    rox-plugins/src/renderer_settings.rs): every declared key of a type this
+    knows, the stored value where the declaration takes it, the default
+    where it doesn't. Answers them and the stored keys set aside."""
     known = [s for s in declared if s.get("type") in ("enum", "bool", "number")]
     out, dropped = {}, []
     for setting in known:
@@ -659,7 +747,8 @@ def settings_for(declared, stored):
 
 
 def entry(folder, path):
-    """`entry_for` in rox-plugins/src/manifest.rs."""
+    """The command rox would start for the renderer in `folder`
+    (`entry_for` in rox-plugins/src/manifest.rs)."""
     with open(os.path.join(folder, "renderer.json"), encoding="utf-8") as f:
         manifest = json.load(f)
 
@@ -680,7 +769,8 @@ def entry(folder, path):
 
 
 def environment(folder, program_folders, extra):
-    """`prepare` in rox-plugins/src/env.rs, then the renderer's own variables."""
+    """The environment rox builds from an empty one (`prepare` in
+    rox-plugins/src/env.rs), then the renderer's own variables."""
     passes = set(ALLOWED) | {n.strip() for n in os.environ.get("ROX_PLUGIN_ENV", "").split(",") if n.strip()}
     env = {k: v for k, v in os.environ.items() if k in passes or k.startswith("LC_")}
 
@@ -693,8 +783,9 @@ def environment(folder, program_folders, extra):
 
 
 def spawn(command, cwd, env, lent):
-    """Each fd is moved past 20 first and placed by the shell that execs the renderer,
-    so no fd this process holds can land on one."""
+    """Starts `command` leading its own process group with `lent` at fd 3
+    and up, in order. Each is moved past fd 20 first and placed by the shell
+    that execs the renderer, so no fd this process holds can land on one."""
     high = [fcntl.fcntl(fd, getattr(fcntl, "F_DUPFD_CLOEXEC", fcntl.F_DUPFD), 20) for fd in lent]
     moves = " ".join(f"{FIRST_FD + i}<&{fd} {fd}<&-" for i, fd in enumerate(high))
     process = subprocess.Popen(
@@ -742,6 +833,7 @@ class Report:
         return self.unwritten + self.wrong_size + self.texture
 
     def as_dict(self, seconds, seconds_running):
+        """`seconds_running` leaves the pause out: nothing is copied in it."""
         return {
             "frames": self.copied,
             "distinct": len(self.hashes),
@@ -768,7 +860,10 @@ class Report:
 
 
 def parse_announce(line):
-    """As rox reads them (`parse_announce` and the texture forms in lib.rs)."""
+    """`f <n> <slot>`, `t <n>` or `t <n> <w> <h>` as rox reads them
+    (`parse_announce`, `parse_texture_announce` and
+    `parse_sized_texture_announce` in lib.rs): at most ANNOUNCE_MAX bytes with
+    the newline, digits and nothing else."""
     if len(line) > ANNOUNCE_MAX:
         return None
     body = line[:-1] if line.endswith(b"\n") else line
@@ -801,6 +896,8 @@ def run(args):
     if refused:
         sys.exit(f"standin: rox refuses this manifest: {refused}")
 
+    # A renderer that resizes gets the mapping at --frames and draws at
+    # --size first. One that doesn't gets one size for the whole session.
     mapped = args.frames or args.size if resizes else args.size
     if resizes and (width > mapped[0] or height > mapped[1]):
         sys.exit("standin: --size has to fit inside --frames")
@@ -816,7 +913,8 @@ def run(args):
         "ROX_FRAMES_WIDTH": str(frames.width),
         "ROX_FRAMES_HEIGHT": str(frames.height),
         "ROX_FRAMES_FD": str(FIRST_FD),
-        # Kept between runs, as rox's is, and nothing confines the renderer to it.
+        # rox makes one per renderer under its data folder. This one is kept
+        # between runs, as rox's is, and nothing confines the renderer to it.
         "ROX_CACHE_DIR": cache_dir(args.cache),
     }
     hello = {"hello": API, "width": width, "height": height, "handle": 0, "host": args.host}
@@ -874,6 +972,8 @@ def run(args):
             report.flooded = True
 
     def read_stdout():
+        # While paused rox reads nothing, so a renderer that keeps announcing
+        # fills its own pipe.
         while True:
             reading.wait()
             line = process.stdout.readline()
@@ -900,7 +1000,7 @@ def run(args):
 
     stdin = process.stdin.fileno()
     os.set_blocking(stdin, False)
-
+    # Whole lines with their messages. The first may be partly written.
     pending = []
     partly = [0]
 
@@ -924,8 +1024,9 @@ def run(args):
                 partly[0] = 0
 
     def stale_for_pause():
-        # What rox drops at a pause (`Outbox::pause` in target.rs): waiting pointer events and
-        # signals, but for a line saying playback stopped, and never a line it began writing.
+        # What rox drops at a pause (`Outbox::pause` in target.rs): waiting
+        # pointer events and signals, but for a line saying playback stopped,
+        # and never a line it began writing.
         newest = next((m for m, _ in reversed(pending) if "signals" in m), None)
         keep = pending[:1] if partly[0] else []
         for message, line in pending[len(keep):]:
@@ -938,6 +1039,8 @@ def run(args):
     # A backdrop sits under the panels, and rox sends it no pointer.
     pointer = pointer_events(args.seconds) if args.host != "backdrop" else []
 
+    # The sizes to tell, spread across the run, and the settings changes at
+    # their times.
     sizes = [] if not resizes else [
         ((i + 1) * args.seconds / (len(args.resize) + 1), size) for i, size in enumerate(args.resize)
     ]
@@ -948,7 +1051,8 @@ def run(args):
     settle_until = drive.stop + min(1.0, 0.1 * args.seconds)
     dumped = set()
 
-    # The first paint's lines in rox's order (`drive` in target.rs).
+    # The first paint's lines in rox's order: the cover, transparent with
+    # nothing playing yet, goes ahead of the pool (`drive` in target.rs).
     send(hello)
     if cover:
         cover.write(None)
@@ -959,6 +1063,8 @@ def run(args):
         send({"palette": {**PALETTE, "stage": stage}})
     flush()
 
+    # The drive's clock starts once the renderer prints `ready`, for a test
+    # that has to see the rest before the music.
     if args.ready and not ready.wait(READY_WAIT):
         os.killpg(process.pid, signal.SIGKILL)
         sys.exit(f"standin: the renderer didn't print ready within {READY_WAIT} seconds")
@@ -975,6 +1081,8 @@ def run(args):
         if t >= args.seconds or process.poll() is not None:
             break
 
+        # A pause, as when nothing shows the target: told, then nothing goes
+        # and nothing is read until the resume.
         if not paused and pause_at <= t < resume_at:
             paused = True
             stale_for_pause()
@@ -995,11 +1103,13 @@ def run(args):
         dt, last_step = now - last_step, now
         values = drive.step(t, dt)
 
+        # The cover follows the track, and waits out a pause as rox's does.
         if cover and playing != covered and not paused:
             covered = playing
             square = cover.write(test_cover() if playing else None)
             send({"cover": square if playing else None})
 
+        # A target's pause doesn't stop it: rox writes for every session.
         if spectrum and not playing:
             spectrum.quiet()
         elif spectrum and now >= next_spectrum:
@@ -1007,6 +1117,8 @@ def run(args):
             log_row, linear_row = drive.spectrum()
             spectrum.write(log_row, linear_row, 48000)
 
+        # Signals go with each paint while music plays, then for a moment
+        # while they settle, saying playback stopped, then none.
         if not paused and now >= next_signals:
             next_signals = now + 1 / SIGNALS_RATE
             if playing or drive.stop <= t < settle_until:
@@ -1019,6 +1131,7 @@ def run(args):
         while not paused and pointer and pointer[0][0] <= t:
             send({"pointer": pointer.pop(0)[1]})
 
+        # A size and a setting wait out a pause, as rox's do.
         while not paused and sizes and sizes[0][0] <= t:
             size = held_to(sizes.pop(0)[1], (frames.width, frames.height))
             frames.tell(size)
@@ -1033,10 +1146,13 @@ def run(args):
             moved = restarts(declared, settings or {}, changed)
             settings = changed
             if moved:
+                # rox starts the session again with these in hello, which a
+                # stand-in with one session can't.
                 print(f"standin: changed a setting read at the start ({', '.join(moved)}): rox would start the renderer again", file=sys.stderr)
                 continue
             send({"settings": settings})
 
+        # The display: the newest announce waiting, copied once a frame.
         if not paused and now >= next_frame:
             next_frame = now + 1 / DISPLAY_RATE
             newest = None
@@ -1062,7 +1178,8 @@ def run(args):
         report.exited_in_grace = True
     except subprocess.TimeoutExpired:
         report.exited_in_grace = False
-
+        # With --ready a slow renderer still gets to finish, so a test reads
+        # what it wrote whatever the machine's load.
         try:
             process.wait(timeout=READY_WAIT if args.ready else 0)
         except subprocess.TimeoutExpired:
@@ -1077,7 +1194,7 @@ def run(args):
 
 
 def held_to(size, extent):
-    """`held_to` in target.rs."""
+    """A size inside the mapping with its shape kept (`held_to` in target.rs)."""
     if size[0] <= extent[0] and size[1] <= extent[1]:
         return size
     k = min(extent[0] / size[0], extent[1] / size[1])
@@ -1085,7 +1202,8 @@ def held_to(size, extent):
 
 
 def take(announce, frames, report, args, dumped):
-    """`copy` and `show_texture` in target.rs."""
+    """One announce as rox's supervisor handles it (`copy` and
+    `show_texture` in target.rs)."""
     kind, n, slot = announce
     if kind == "t":
         # No texture is lent here, so a `t` is refused as rox refuses it.
@@ -1139,6 +1257,8 @@ def note_refused(report, refused):
 
 
 def timed_setting(text):
+    """`KEY=VALUE@SECONDS`: VALUE as JSON where it parses, as a string where
+    it doesn't, so `look=ice@2` and `rate=30@4.5` both read."""
     change, at, seconds = text.rpartition("@")
     key, eq, value = change.partition("=")
     if not at or not eq or not key:

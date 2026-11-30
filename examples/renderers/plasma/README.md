@@ -1,28 +1,62 @@
 # Plasma
 
-An example renderer in Rust. It draws a plasma on the CPU at 60 frames a second, sped up by the signals, tinted by the playing position, with a ring under the pointer. It writes frames through `rox_frames::Writer` from rox's own crate. The contract is in [the renderers doc](../../../docs/03-implementation/11-renderers.md).
+An example rox renderer in Rust. It draws a plasma on the CPU at 60 frames a second off
+its own clock. The music's signals turn it faster, the playing position shifts its
+colours, and a ring follows the pointer and widens while a button is held. As the
+backdrop, which `hello` names as its `host`, it turns slower and draws darker, since it
+sits behind the panels and their text there. The frame
+mapping goes through `rox_frames::Writer`, rox's own crate, so the counter protocol is
+the crate's and not this program's.
 
-Its manifest says `"resizes": true`, so it draws each new `size` with `Writer::frame_at` without restarting. It declares two settings, shown in the canvas inspector and a Renderer panel's settings: Look switches as soon as the `settings` line comes, and Frames a Second is read at start, so its `apply` is `restart`. Copy those entries in `renderer.json` for settings of your own.
+Its manifest says `"resizes": true`, so a target that follows its box tells it each new
+size on a `size` line and it draws the next frame at that size with
+`Writer::frame_at`, without starting again. It declares two settings, which show as rows
+in the canvas inspector and in a Renderer panel's settings: Look, a palette it switches
+to as soon as the `settings` line comes, and Frames a Second, which it reads once at its
+start, so its `apply` is `restart`. Copy those two entries in `renderer.json` to give a
+renderer of your own settings.
 
-It's a Cargo project with its own lockfile outside rox's workspace, depending on std and `rox-frames` with the `writer` feature.
+The contract it follows is in [the renderers doc](../../../docs/03-implementation/11-renderers.md).
+
+It's a Cargo project of its own with its own lockfile, outside rox's workspace, so
+rox's build never compiles it. It depends on std and `rox-frames` with the `writer`
+feature, and reads rox's lines with a few string searches instead of a JSON parser.
 
 ## Building it
 
 ```sh
 cargo build --release --manifest-path examples/renderers/plasma/Cargo.toml
+```
+
+A renderer package is a folder holding `renderer.json` and what it runs. Make one in rox's
+renderers folder (Reveal Folder on the Renderers page opens it) and copy the build into it:
+
+```sh
 mkdir <renderers>/plasma
 cp examples/renderers/plasma/renderer.json <renderers>/plasma/
 cp examples/renderers/plasma/target/release/plasma <renderers>/plasma/
 ```
 
-`<renderers>` is the folder Reveal Folder on the Renderers page opens. On Windows the binary is `plasma.exe`. A renderers folder on a `noexec` mount fails the start with "Permission denied".
+On Windows the build is `plasma.exe`, which is the name `renderer.json` gives for
+`windows-x86_64`. The renderers folder has to be on a filesystem that lets programs run:
+on one mounted `noexec` the start fails with "Permission denied".
 
 ## Trying it
 
-1. With the folder in place, Plasma lists on Settings > Renderers.
-2. Add a Renderer panel (Panels > Visualizers > Renderer), press Pick a Renderer, pick Plasma and confirm its card.
+1. With the folder above in place, Plasma lists on the Settings > Renderers page,
+   switched off.
+2. Add a Renderer panel (Panels > Visualizers > Renderer), press Pick a Renderer and pick
+   Plasma, then confirm its card. Or switch it on from the Renderers page.
 3. Play something with a few signals in the pool (Application > Signals).
 
-On a canvas with Design Mode on, right-click the empty stage and pick Add Render Target > Plasma. Developer mode on the renderer's row shows Pack, which writes a `.roxr`.
+A canvas takes it too: with Window > Design Mode on, right-click the empty stage, or
+press the plus in the canvas inspector's header, and pick Add Render Target > Plasma.
 
-A renderer that draws on the GPU and reads back is covered under [A GPU renderer](../../../docs/03-implementation/11-renderers.md#a-gpu-renderer).
+Switched on, Developer mode on the renderer's row shows Pack, which writes the folder
+to a `.roxr` to share.
+
+## Where a GPU renderer differs
+
+This one fills the slot from the CPU. What changes when a frame is drawn on the GPU and
+read back is in the renderers doc, under
+[A GPU renderer](../../../docs/03-implementation/11-renderers.md#a-gpu-renderer).

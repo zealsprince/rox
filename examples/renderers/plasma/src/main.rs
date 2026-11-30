@@ -1,4 +1,24 @@
-//! The contract is `docs/03-implementation/11-renderers.md`. A real renderer wants a JSON parser.
+//! A rox renderer in Rust: a plasma drawn on the CPU, sped up by the music's
+//! signals, tinted by the playing position, with a ring under the pointer.
+//! The mapping goes through `rox_frames::Writer`, which keeps the frame
+//! counter the way the contract wants it. The contract is
+//! `docs/03-implementation/11-renderers.md`.
+//!
+//! Its manifest says `resizes`, so rox makes the mapping at the target's
+//! largest size and tells it the size to draw at: in `hello`, then in a
+//! `size` line whenever the box it fills settles at another. It draws each
+//! frame at the newest size it holds, packed into the slot's start, and the
+//! slot says the size. It declares two settings, which come in `hello` and
+//! then in a `settings` line when the user moves one: a palette, applied on
+//! the line, and its frame rate, which it reads once at its start, so rox
+//! starts it again when that one moves.
+//!
+//! `hello` says where the picture is shown. As the backdrop it sits behind
+//! the panels and their text, so it turns slower and draws darker there.
+//!
+//! rox's lines are read with a few string searches, so the example needs
+//! nothing beyond std and rox-frames. It leans on rox writing compact JSON.
+//! A real renderer wants a JSON parser.
 
 use std::io::{BufRead, Write};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -6,13 +26,18 @@ use std::time::{Duration, Instant};
 
 use rox_frames::{Spec, Writer, announce};
 
+/// How much of its speed and brightness the plasma keeps as the backdrop.
 const BACKDROP_PACE: f32 = 0.4;
 const BACKDROP_LIGHT: f32 = 0.45;
 
+/// Frames a second, off this program's own clock, when the `rate` setting
+/// doesn't say otherwise. rox sends signals on the frames it paints, so a
+/// renderer that stops drawing stops hearing them.
 const RATE: u64 = 60;
 
 fn main() {
     if let Err(why) = run() {
+        // stderr goes to rox's log, a line at a time.
         eprintln!("plasma: {why}");
         std::process::exit(1);
     }
@@ -22,7 +47,9 @@ fn run() -> Result<(), String> {
     let width = env_number("ROX_FRAMES_WIDTH")?;
     let height = env_number("ROX_FRAMES_HEIGHT")?;
 
-    // The sender drops when stdin closes, which is rox telling this program to exit.
+    // stdin on a thread of its own, so a frame never waits on a line and a
+    // line of any length arrives whole. The sender drops when stdin closes,
+    // which is rox telling this program to exit.
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let mut stdin = std::io::stdin().lock();
@@ -36,6 +63,9 @@ fn run() -> Result<(), String> {
         }
     });
 
+    // hello is always the first line. Its handle is the mapping on Windows.
+    // The environment names the mapping's size, and hello the size to draw
+    // at, which for a renderer that resizes can be smaller.
     let Ok(Line::Hello {
         handle,
         size,
@@ -57,6 +87,7 @@ fn run() -> Result<(), String> {
     };
     state.take(Line::Settings(settings));
 
+    // Read once: rox starts this program again when `rate` moves.
     let rate = state.rate.unwrap_or(RATE).clamp(1, 240);
     let frame_time = Duration::from_nanos(1_000_000_000 / rate);
     let mut stdout = std::io::stdout().lock();
@@ -67,10 +98,12 @@ fn run() -> Result<(), String> {
     loop {
         let now = Instant::now();
         if !state.paused && now >= due {
+            // Louder signals turn the plasma faster, and the backdrop slower.
             let energy = state.signals.iter().sum::<f32>() / state.signals.len().max(1) as f32;
             let pace = if state.backdrop { BACKDROP_PACE } else { 1.0 };
             phase += frame_time.as_secs_f32() * (0.5 + 4.0 * energy) * pace;
 
+            // The newest size it was told, inside the mapping.
             let [w, h] = [state.size[0].min(width), state.size[1].min(height)];
             let slot = writer.frame_at(n, w, h, |pixels| {
                 draw(pixels, w as usize, h as usize, phase, &state)
@@ -84,6 +117,8 @@ fn run() -> Result<(), String> {
             due = (due + frame_time).max(now);
         }
 
+        // One line at most between frame checks, so a busy stdin can't hold
+        // a frame back. Paused, only a line wakes it.
         let next = if state.paused {
             rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
         } else {
@@ -97,19 +132,27 @@ fn run() -> Result<(), String> {
     }
 }
 
+/// What this renderer knows of rox's lines.
 #[derive(Default)]
 struct State {
     paused: bool,
+    /// The size to draw at, as rox last said.
     size: [u32; 2],
+    /// It's the window's backdrop, which never changes within a session.
     backdrop: bool,
     signals: Vec<f32>,
+    /// The playing position, in seconds.
     time: f32,
     pointer: Option<[f32; 2]>,
     pressed: bool,
+    /// The `look` setting: which palette the plasma runs through.
     look: Look,
+    /// The `rate` setting, frames a second.
     rate: Option<u64>,
 }
 
+/// The palettes the `look` setting picks between, by the values its
+/// manifest declares.
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Look {
     #[default]
@@ -129,6 +172,7 @@ impl State {
                 self.pressed = pressed.unwrap_or(self.pressed) && at.is_some();
             }
             Line::Settings(settings) => {
+                // rox sends the whole set, held to the manifest, every time.
                 self.look = match settings.look.as_deref() {
                     Some("ember") => Look::Ember,
                     Some("ice") => Look::Ice,
@@ -141,6 +185,8 @@ impl State {
     }
 }
 
+/// The plasma: three waves summed through a palette, one byte table each so
+/// a pixel costs three lookups.
 fn draw(pixels: &mut [u8], width: usize, height: usize, phase: f32, state: &State) {
     let wave = |i: usize, scale: f32, speed: f32| {
         ((i as f32 * scale + phase * speed).sin() * 42.0 + 42.0) as u8
@@ -155,6 +201,7 @@ fn draw(pixels: &mut [u8], width: usize, height: usize, phase: f32, state: &Stat
         .map(|i| wave(i, 5.0 / height as f32, 0.7))
         .collect();
 
+    // The position moves the palette, so a seek shifts the colours.
     let shift = state.time * 0.1;
     let light = if state.backdrop { BACKDROP_LIGHT } else { 1.0 };
     let palette: Vec<[u8; 4]> = (0..256)
@@ -191,6 +238,7 @@ fn draw(pixels: &mut [u8], width: usize, height: usize, phase: f32, state: &Stat
         })
         .collect();
 
+    // The ring under the pointer, in squared pixels.
     let (ring, (cx, cy)) = match state.pointer {
         Some([x, y]) => {
             let r = height as f32 / if state.pressed { 5.0 } else { 9.0 };
@@ -214,20 +262,26 @@ fn draw(pixels: &mut [u8], width: usize, height: usize, phase: f32, state: &Stat
     }
 }
 
+/// A line from rox, as far as this example reads it.
 enum Line {
     Hello {
         handle: u64,
+        /// The size to draw at first.
         size: [u32; 2],
         settings: Settings,
+        /// `host` says the backdrop. A missing or unknown host is a panel.
         backdrop: bool,
     },
     Pause(bool),
+    /// Draw at this size from the next frame on.
     Size([u32; 2]),
     Settings(Settings),
     Signals {
         values: Vec<f32>,
         time: f32,
     },
+    /// `at` is None once the pointer leaves. `pressed` is Some on a press
+    /// or a release.
     Pointer {
         at: Option<[f32; 2]>,
         pressed: Option<bool>,
@@ -235,6 +289,7 @@ enum Line {
     Other,
 }
 
+/// The settings `renderer.json` declares, as rox sent them.
 #[derive(Default)]
 struct Settings {
     look: Option<String>,
@@ -242,14 +297,17 @@ struct Settings {
 }
 
 fn parse(line: &str) -> Line {
-    // The pool line holds signal names the user typed, which could spell any key.
+    // The pool line holds signal names the user typed, which could spell
+    // any key. It's the only line with text from outside rox, and this
+    // example doesn't need it, so it's set aside before any search.
     if line.starts_with("{\"pool\":") {
         return Line::Other;
     }
 
     if after(line, "hello").is_some() {
         let handle = number(line, "handle").unwrap_or(0.0) as u64;
-
+        // The first width and height are hello's own: the size to draw at.
+        // The mapping's come after, under `frames`.
         let size = [
             number(line, "width").unwrap_or(0.0) as u32,
             number(line, "height").unwrap_or(0.0) as u32,
@@ -302,9 +360,11 @@ fn parse(line: &str) -> Line {
         return Line::Pointer { at, pressed };
     }
 
+    // A line this example doesn't know, from a newer rox. Skip it.
     Line::Other
 }
 
+/// The two settings out of a line that carries them.
 fn settings(line: &str) -> Settings {
     let Some(held) = after(line, "settings") else {
         return Settings::default();
@@ -318,11 +378,13 @@ fn settings(line: &str) -> Settings {
     }
 }
 
+/// The text right after `"key":`.
 fn after<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     let quoted = format!("\"{key}\":");
     line.find(&quoted).map(|at| &line[at + quoted.len()..])
 }
 
+/// The number right after `"key":`.
 fn number(line: &str, key: &str) -> Option<f64> {
     let rest = after(line, key)?;
     let end = rest.find([',', '}', ']']).unwrap_or(rest.len());
@@ -336,6 +398,7 @@ fn env_number(name: &str) -> Result<u32, String> {
         .ok_or_else(|| format!("{name} isn't set to a number"))
 }
 
+/// The mapping rox lent: fd 3 on Unix, named by `ROX_FRAMES_FD`.
 #[cfg(unix)]
 fn mapping(_handle: u64) -> Result<rox_frames::Handle<'static>, String> {
     let fd = env_number("ROX_FRAMES_FD")? as i32;
@@ -344,10 +407,12 @@ fn mapping(_handle: u64) -> Result<rox_frames::Handle<'static>, String> {
     Ok(unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) })
 }
 
+/// The mapping rox lent: the section handle `hello` names. Never compiled.
 #[cfg(windows)]
 fn mapping(handle: u64) -> Result<rox_frames::Handle<'static>, String> {
     use std::os::windows::io::{BorrowedHandle, RawHandle};
 
-    // SAFETY: rox duplicated the section into this process as `handle`, and nothing here closes it.
+    // SAFETY: rox duplicated the section into this process as `handle`, and
+    // nothing here closes it.
     Ok(unsafe { BorrowedHandle::borrow_raw(handle as usize as RawHandle) })
 }

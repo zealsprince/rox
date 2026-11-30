@@ -1,7 +1,9 @@
 //! Zip in and out for rox's package files, with every safety rule an archive
-//! has to pass kept here and nowhere else. The workspace, object and plugin
-//! formats sit on top and decide what an entry means. This crate knows
-//! nothing of workspaces or plugins: it lists, reads, unpacks and packs.
+//! has to pass kept here and nowhere else. The workspace, object, plugin and
+//! renderer formats sit on top and decide what an entry means. This crate
+//! knows nothing of what a workspace or a plugin holds: it lists, reads,
+//! unpacks and packs, and [`kind`] names the files a plugin and a renderer
+//! ship as.
 //!
 //! An archive is untrusted input, so every refusal below is a trust boundary.
 //! Names are checked on the raw bytes the archive stores, sizes are counted
@@ -24,6 +26,7 @@ use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
 pub mod fresh;
 pub mod hosts;
+pub mod kind;
 pub mod preview;
 pub mod text;
 

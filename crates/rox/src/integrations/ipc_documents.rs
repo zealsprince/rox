@@ -3,7 +3,7 @@
 //! window runs once its picker has a path, so a file a script hands over is
 //! stored or listed and nothing more, and a file it asks for is written
 //! where it says and nowhere else. None applies a look, places an object or
-//! switches a plugin on (ADR 35).
+//! switches a plugin or a renderer on (ADR 35).
 
 use std::path::{Component, Path, PathBuf};
 
@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use rox_core::settings::{AssetKind, WorkspaceMeta, assets};
 use rox_ipc::{Request, RpcError};
+use rox_plugins::Kind;
 use rox_services::plugins as host;
 
 /// Stored under a deduped name and offered through the apply confirm in the
@@ -47,8 +48,9 @@ pub fn import_workspace(request: Request, cx: &mut App) {
     .detach();
 }
 
-/// Listed, never switched on. Answers the plugin's id.
-pub fn install_plugin(request: Request, cx: &mut App) {
+/// A package of `kind` listed on its page, never switched on. Answers its
+/// id. `plugins.install` takes a `.roxp` and `renderers.install` a `.roxr`.
+pub fn install_package(request: Request, kind: Kind, cx: &mut App) {
     let (_, params, responder) = request.into_parts();
     let path = match path_param(&params) {
         Ok(path) => path,
@@ -60,7 +62,7 @@ pub fn install_plugin(request: Request, cx: &mut App) {
         // the UI thread.
         let installed = cx
             .background_executor()
-            .spawn(async move { host::install_file(&path) })
+            .spawn(async move { host::install_file_as(&path, kind) })
             .await;
 
         let result = match installed {
@@ -279,16 +281,19 @@ pub fn export_object(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     Ok(json!({ "path": out, "name": name }))
 }
 
-/// An installed plugin's folder packed as a `.roxp`, the Plugins page's
-/// Pack without the save prompt. Neither the folder nor its switch changes.
-pub fn pack_plugin(request: Request, cx: &mut App) {
+/// An installed plugin's folder packed as a `.roxp`, or a renderer's as a
+/// `.roxr`, the settings page's Pack without the save prompt. Neither the
+/// folder nor its switch changes.
+pub fn pack_package(request: Request, kind: Kind, cx: &mut App) {
     let (_, params, responder) = request.into_parts();
     let id = params
         .get("id")
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty())
         .map(str::to_string)
-        .ok_or_else(|| RpcError::invalid_params("takes {\"id\": a plugin id, \"path\"}"));
+        .ok_or_else(|| {
+            RpcError::invalid_params(format!("takes {{\"id\": a {} id, \"path\"}}", kind.noun()))
+        });
     let parsed = id.and_then(|id| Ok((id, out_param(&params, "path")?)));
     let (id, out) = match parsed {
         Ok(parsed) => parsed,
@@ -300,7 +305,7 @@ pub fn pack_plugin(request: Request, cx: &mut App) {
         let target = out.clone();
         let packed = cx
             .background_executor()
-            .spawn(async move { host::pack(&id, &target) })
+            .spawn(async move { host::pack_as(&id, Some(kind), &target) })
             .await;
 
         responder.respond(

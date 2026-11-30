@@ -220,7 +220,7 @@ def main():
     attempt("tmp-list", lambda: list_dir("/tmp"))
 
     # Must be reached.
-    attempt("own-folder", lambda: read_file(os.path.join(here, "plugin.json")))
+    attempt("own-folder", lambda: read_file(os.path.join(here, "renderer.json")))
     attempt("own-list", lambda: list_dir(here))
     attempt("cache-write", lambda: write_file(os.path.join(cache, "probe-wrote")))
     attempt("lent-fds", lent_fds)

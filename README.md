@@ -180,8 +180,8 @@ fallback, so add `noto-fonts-cjk-sans-static` or `google-noto-sans-cjk-fonts`.
 
 - `rox <files or folders>` - play them now, replacing what's loaded. Folders expand to
   the audio files directly inside them.
-- `rox <file.roxw>`, `rox <file.roxo>` or `rox <file.roxp>` - open a workspace, an object or
-  a package, as [File types](#file-types) describes. Double-clicking the file, or dropping
+- `rox <file.roxw>`, `rox <file.roxo>`, `rox <file.roxp>` or `rox <file.roxr>` - open a
+  workspace, an object, a plugin or a renderer, as [File types](#file-types) describes. Double-clicking the file, or dropping
   it on the window, does the same.
 - `--enqueue` / `-e` - append the given files to the up-next queue instead of playing.
 - `--new-instance` - start a second rox against the same data directory. Without it a
@@ -193,14 +193,15 @@ fallback, so add `noto-fonts-cjk-sans-static` or `google-noto-sans-cjk-fonts`.
 
 ## File types
 
-rox makes and opens three kinds of file. Each is a zip under its own extension, with a card
+rox makes and opens four kinds of file. Each is a zip under its own extension, with a card
 that says who made it and what it is.
 
 | File | What it is | Made by | Holds | Points at, without holding |
 |---|---|---|---|---|
 | `.roxw` | A workspace: a whole look | Settings > Workspace > Export | The layouts, palette and appearance, every image the look uses, its shaders and signals, and up to six screenshots | The plugins and renderers it needs, by id |
 | `.roxo` | An object: one canvas item, often a group | Export Object on a canvas item | The item, the images it uses, the shaders and signals it relies on, and screenshots | The plugins and renderers it needs, by id |
-| `.roxp` | A package: a plugin or a renderer | Pack on the Plugins or Renderers page in Developer mode | The program, its manifest saying what it asks for, and screenshots | Programs it expects to find installed, by name |
+| `.roxp` | A plugin | Pack on the Plugins page in Developer mode | The program, its `plugin.json` manifest saying what it asks for, and screenshots | Programs it expects to find installed, by name |
+| `.roxr` | A renderer | Pack on the Renderers page in Developer mode | The program, its `renderer.json` manifest saying what it asks for, and screenshots | Programs it expects to find installed, by name |
 
 A workspace or an object never carries a program. When one needs a plugin or a renderer,
 it names it, and rox says what's missing and offers to find it in the Catalog. That
@@ -208,7 +209,8 @@ package is installed and switched on by itself, through its own card.
 
 Opening a file never applies, places or runs anything. A workspace joins your saved
 workspaces and asks before it replaces the look. An object joins your objects and is
-offered to the canvas in front. A package lists switched off until you switch it on.
+offered to the canvas in front. A plugin or a renderer lists on its own settings page,
+switched off until you switch it on.
 Shaders inside a workspace or an object are approved the same way.
 
 ## Plugins
@@ -218,9 +220,9 @@ and plays it through a program the plugin supplies. A plugin is a `.roxp` file y
 install from the Plugins settings page, and nothing in it runs until you switch it on
 there. rox doesn't publish plugins for any service. It publishes
 the protocol in the [plugin guide](README_PLUGINS.md) and an example
-to copy in [`examples/plugins/tones`](examples/plugins/tones/). A renderer is packaged the
-same way and draws a Renderer panel, a render target on a canvas, or the backdrop behind
-the panels. It's switched on from the Renderers settings page, and the
+to copy in [`examples/plugins/tones`](examples/plugins/tones/). A renderer is a `.roxr`,
+built the same way under names of its own, and draws a Renderer panel, a render target on
+a canvas, or the backdrop behind the panels. It's switched on from the Renderers settings page, and the
 [renderer guide](README_RENDERERS.md) says how to install and write one.
 
 ## Catalog

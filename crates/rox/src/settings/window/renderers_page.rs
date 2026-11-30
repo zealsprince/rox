@@ -1,12 +1,12 @@
 //! The Renderers settings page (ADR 37 as amended 2026-11-26): every
-//! renderer in the packages folder with its switch, version, standing and
+//! renderer in the renderers folder with its switch, version, standing and
 //! failure, Developer mode, Pack and Remove. A renderer has a switch of its
 //! own and none above it: Enable Plugins on the Plugins page doesn't reach
 //! it.
 //!
-//! Underneath a renderer is the plugins' package, in the same folder, so the
-//! rows, the install and the enable card are the Plugins page's own code.
-//! Nothing on this page calls a renderer a plugin.
+//! Underneath, a renderer is the plugins' package format under its own
+//! names, so the rows, the install and the enable card are the Plugins
+//! page's own code. Nothing on this page calls a renderer a plugin.
 
 use super::plugins_page::{
     PROGRAM_FOLDERS_KEY, PROGRAM_FOLDERS_KEYWORDS, ProgramFolders, package_controls,
@@ -23,7 +23,7 @@ const GUIDE_URL: &str = concat!(
 impl SettingsWindow {
     pub(super) fn renderers_page(&self, q: &Query, cx: &mut Context<Self>) -> PageBody {
         let controls = package_controls(
-            "renderers",
+            rox_plugins::Kind::Renderer,
             rox_i18n::t!("settings-plugins-renderers-guide"),
             GUIDE_URL,
         );

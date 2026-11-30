@@ -8,7 +8,7 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 
-use rox_plugins::{Host, HostConfig, hash, loader, manifest, wire};
+use rox_plugins::{Host, HostConfig, Kind, hash, loader, manifest, wire};
 use serde_json::{Value, json};
 
 const ID: &str = "internet-archive";
@@ -19,7 +19,7 @@ fn examples() -> PathBuf {
 
 fn host(tag: &str) -> Option<Host> {
     let dir = examples().join(ID);
-    let manifest = manifest::load(&dir).expect("the example's manifest loads");
+    let manifest = manifest::load(&dir, Kind::Plugin).expect("the example's manifest loads");
 
     if let Err(e) = manifest::entry_for(&manifest, &dir) {
         eprintln!("skipping the internet archive example tests: {e}");
@@ -45,7 +45,7 @@ fn call(host: &Host, method: &'static str, params: Value) -> Value {
 #[test]
 fn the_folder_loads_with_its_icon_radio_and_links() {
     let found = loader::scan(
-        &examples(),
+        &[(Kind::Plugin, &examples())],
         &std::env::temp_dir().join(format!("rox-plugins-cache-{}", std::process::id())),
     );
     let archive = found
@@ -221,7 +221,7 @@ fn host_searching(tag: &str, search_url: &str) -> Option<Host> {
     )
     .unwrap();
 
-    let manifest = manifest::load(&dir).expect("the copy's manifest loads");
+    let manifest = manifest::load(&dir, Kind::Plugin).expect("the copy's manifest loads");
     if let Err(e) = manifest::entry_for(&manifest, &dir) {
         eprintln!("skipping the internet archive example tests: {e}");
         return None;

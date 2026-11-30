@@ -289,7 +289,7 @@ enum Line {
     Other,
 }
 
-/// The settings `plugin.json` declares, as rox sent them.
+/// The settings `renderer.json` declares, as rox sent them.
 #[derive(Default)]
 struct Settings {
     look: Option<String>,

@@ -1428,6 +1428,7 @@ mod tests {
             id: id.into(),
             dir: std::path::PathBuf::from(id),
             origin: Origin::Folder,
+            kind: manifest.kind(),
             manifest: Some(manifest),
             document,
             hash: format!("{id}-hash"),

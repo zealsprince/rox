@@ -19,6 +19,7 @@ use rox_library::cue::TrackKey;
 use rox_panel_api::panel::AppState;
 use rox_panels::milkdrop::MilkdropPanel;
 use rox_playback::Shift;
+use rox_plugins::Kind;
 use rox_services::player::AbState;
 
 /// Each row costs a keyed read, so the cap bounds one greedy query.
@@ -116,12 +117,20 @@ fn dispatch(state: &AppState, request: Request, cx: &mut App) {
         "plugins.browse" => return super::ipc_plugins::browse(state, request, cx),
         "plugins.search" => return super::ipc_plugins::search(state, request, cx),
         "plugins.action" => return super::ipc_plugins::action(request, cx),
-        "plugins.install" => return super::ipc_documents::install_plugin(request, cx),
+        "plugins.install" => {
+            return super::ipc_documents::install_package(request, Kind::Plugin, cx);
+        }
+        "renderers.install" => {
+            return super::ipc_documents::install_package(request, Kind::Renderer, cx);
+        }
         "workspace.import" => return super::ipc_documents::import_workspace(request, cx),
         "workspace.save" => return super::ipc_documents::save_workspace(request, cx),
         "workspace.export" => return super::ipc_documents::export_workspace(request, cx),
         "assets.import" => return super::ipc_documents::import_asset(request, cx),
-        "plugins.pack" => return super::ipc_documents::pack_plugin(request, cx),
+        "plugins.pack" => return super::ipc_documents::pack_package(request, Kind::Plugin, cx),
+        "renderers.pack" => {
+            return super::ipc_documents::pack_package(request, Kind::Renderer, cx);
+        }
         "debug.frames" => return super::frames::request(request, cx),
         // Debug builds only, like the origin override it drives.
         #[cfg(debug_assertions)]

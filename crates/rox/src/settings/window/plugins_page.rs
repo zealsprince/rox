@@ -10,9 +10,10 @@
 //! approved opens the enable card first, and confirming it is the only way
 //! an approval gets written. Installing a package only lists it.
 //!
-//! Renderers (ADR 37) are the same packages underneath and list on a page of
-//! their own ([`super::renderers_page`]), which draws its rows with the row
-//! code here and raises the same card.
+//! Renderers (ADR 37) are the same format underneath, a `.roxr` or a folder
+//! in the renderers folder, and list on a page of their own
+//! ([`super::renderers_page`]), which draws its rows with the row code here
+//! and raises the same card.
 
 use std::collections::{HashMap, HashSet};
 
@@ -21,7 +22,7 @@ use rox_library::members::InLibrary;
 use rox_library::projection::{FilterField, FilterSet};
 use rox_panel_api::toast::Toast;
 use rox_plugins::host::STOPPED_AFTER_CRASHES;
-use rox_plugins::{Loaded, Origin, Status, package, shown};
+use rox_plugins::{Kind, Loaded, Origin, Status, package, shown};
 use rox_services::plugin_library;
 use rox_services::plugins as host;
 use serde_json::Value;
@@ -316,10 +317,11 @@ pub(super) fn install_plugins(window: &mut Window, cx: &mut App) {
                             rox_i18n::t!("settings-plugins-installed", name = name),
                         )
                     }
-                    Err(e) => Toast::new(panel::Tone::Bad, e).title(rox_i18n::t!(
-                        "settings-plugins-install-failed",
-                        file = file_name(&path)
-                    )),
+                    Err(e) => Toast::new(panel::Tone::Bad, crate::documents::package_reason(&e))
+                        .title(rox_i18n::t!(
+                            "settings-plugins-install-failed",
+                            file = file_name(&path)
+                        )),
                 };
                 toast.post(origin, cx);
             })
@@ -547,10 +549,11 @@ pub(super) fn wrapped_tip(text: SharedString, window: &mut Window, cx: &mut App)
     Tooltip::element(move |_, _| div().max_w(width).child(text.clone())).build(window, cx)
 }
 
-/// Whether a scanned package is a renderer. One whose manifest doesn't
-/// parse can't say, and lists with the plugins.
+/// Whether a scanned package lists on the Renderers page: one that loads
+/// as a renderer, or one that doesn't load and was found in the renderers
+/// folder or refused as a renderer.
 pub(super) fn is_renderer(folder: &Loaded) -> bool {
-    folder.manifest.as_ref().is_some_and(|m| m.is_renderer())
+    folder.kind == Kind::Renderer
 }
 
 /// Whether a record whose package is gone was a renderer, by the manifest it
@@ -868,11 +871,13 @@ impl SettingsWindow {
     }
 
     pub(super) fn remove_plugin(&mut self, id: String, cx: &mut Context<Self>) {
+        // The file the catalog would have stored it as, which is where the
+        // install put it.
+        let kind = self.plugin_kind(&id);
+        let stored = settings::package_dir(kind).join(format!("{id}.{}", kind.ext()));
+
         let removing = host::remove(&id, cx);
-        crate::catalog::forget(
-            &settings::plugins_dir().join(format!("{id}.{}", package::EXT)),
-            cx,
-        );
+        crate::catalog::forget(&stored, cx);
 
         self.plugin_page
             .inputs
@@ -908,15 +913,28 @@ impl SettingsWindow {
     /// Whether the package holding `id` is a renderer, so its rows and its
     /// confirms say so.
     pub(super) fn plugin_is_renderer(&self, id: &str) -> bool {
-        self.plugin_page
+        self.plugin_kind(id) == Kind::Renderer
+    }
+
+    /// What the package holding `id` is, or for a record whose package is
+    /// gone, what it was last approved as.
+    fn plugin_kind(&self, id: &str) -> Kind {
+        let found = self
+            .plugin_page
             .folders
             .iter()
             .find(|folder| folder.id == id)
-            .is_some_and(is_renderer)
+            .map(|folder| folder.kind);
+        let was = self.record(id).map(|record| match was_renderer(record) {
+            true => Kind::Renderer,
+            false => Kind::Plugin,
+        });
+
+        found.or(was).unwrap_or(Kind::Plugin)
     }
 
-    /// Whether the plugin holding `id` came from a `.roxp`, so removing it
-    /// deletes the file. The first row for an id is the holder, the one
+    /// Whether the package holding `id` came from a `.roxp` or a `.roxr`, so
+    /// removing it deletes the file. The first row for an id is the holder, the one
     /// `host::remove` acts on.
     pub(super) fn plugin_is_package(&self, id: &str) -> bool {
         self.plugin_page
@@ -930,7 +948,7 @@ impl SettingsWindow {
     /// thread.
     fn pack_plugin(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let home = dirs::home_dir().unwrap_or_default();
-        let file = format!("{id}.{}", package::EXT);
+        let file = format!("{id}.{}", self.plugin_kind(id).ext());
         let rx = rox_core::desktop::prompt_for_new_path(
             cx,
             "settings plugins: pack",
@@ -958,7 +976,7 @@ impl SettingsWindow {
                     panel::Tone::Good,
                     crate::previews::packed_line(&path, &previews),
                 ),
-                Err(e) => Toast::new(panel::Tone::Bad, e)
+                Err(e) => Toast::new(panel::Tone::Bad, crate::documents::package_reason(&e))
                     .title(rox_i18n::t!("settings-plugins-pack-failed", name = name)),
             };
             cx.update(|cx| toast.post(origin, cx)).ok();
@@ -1021,8 +1039,11 @@ impl SettingsWindow {
     }
 
     pub(super) fn plugins_page(&self, q: &Query, cx: &mut Context<Self>) -> PageBody {
-        let controls =
-            package_controls("plugins", rox_i18n::t!("settings-plugins-guide"), GUIDE_URL);
+        let controls = package_controls(
+            Kind::Plugin,
+            rox_i18n::t!("settings-plugins-guide"),
+            GUIDE_URL,
+        );
 
         // One row per plugin the scan found, then one per record whose plugin
         // is gone. Renderers list on their own page.
@@ -1296,8 +1317,12 @@ impl SettingsWindow {
                     )
                     .keyed(SharedString::from(format!("plugin-pack-button-{id}"))),
                 )
-                .tooltip(|window, cx| {
-                    Tooltip::new(rox_i18n::t!("settings-plugins-pack")).build(window, cx)
+                .tooltip(move |window, cx| {
+                    let tip = match renderer {
+                        true => rox_i18n::t!("settings-plugins-pack-renderer"),
+                        false => rox_i18n::t!("settings-plugins-pack"),
+                    };
+                    Tooltip::new(tip).build(window, cx)
                 })
         });
 
@@ -1369,7 +1394,9 @@ impl SettingsWindow {
             );
 
         let failure = match &standing {
-            Standing::Failed(reason) if !reason.is_empty() => Some(reason.clone()),
+            Standing::Failed(reason) if !reason.is_empty() => {
+                Some(crate::documents::package_reason(reason).to_string())
+            }
             _ => None,
         };
         // What a renderer that quit last wrote to stderr, behind the reason.
@@ -1841,10 +1868,11 @@ impl SettingsWindow {
 }
 
 /// Install, Reveal Folder, Rescan and a guide, at the head of the Plugins
-/// and the Renderers pages. Both install into the one plugins folder, and
-/// the scan sorts what lands there onto its page.
-pub(super) fn package_controls(key: &str, guide: SharedString, url: &'static str) -> Div {
-    let dir = settings::plugins_dir();
+/// and the Renderers pages. Install on either takes either kind and puts it
+/// in its own folder, and Reveal Folder opens the page's own.
+pub(super) fn package_controls(kind: Kind, guide: SharedString, url: &'static str) -> Div {
+    let dir = settings::package_dir(kind);
+    let key = kind.folder();
 
     div()
         .flex()
@@ -1983,6 +2011,7 @@ mod tests {
             id: "tones".into(),
             dir: "/plugins/tones".into(),
             origin: rox_plugins::Origin::Folder,
+            kind: Kind::Plugin,
             manifest: Some(manifest),
             document: Value::Null,
             hash: "beef".into(),

@@ -7,11 +7,13 @@ makes [ADR 37](../02-architecture/decisions/37-adr-render-targets.md) concrete, 
 amendments of 2026-11-16 (renderers are listed apart from plugins), 2026-11-23 (shared
 memory is rox's own channel), 2026-11-25 (a GPU texture, Linux first), 2026-11-26 (a
 page and a switch of their own, the Renderer panel, and a size that follows the box with
-settings of the renderer's own) and 2026-11-27 (a renderer as the backdrop, and told
-where its picture is shown). A renderer runs in the sandbox of
+settings of the renderer's own), 2026-11-27 (a renderer as the backdrop, and told
+where its picture is shown) and 2026-11-29 (a file and a manifest name of its own). A
+renderer runs in the sandbox of
 [ADR 38](../02-architecture/decisions/38-adr-renderer-sandbox.md) on Linux. Underneath, a renderer is the package of
-[ADR 30](../02-architecture/decisions/30-adr-plugins.md) under its renderer amendment:
-the same folder or `.roxp`, the same hash and the same approval, so
+[ADR 30](../02-architecture/decisions/30-adr-plugins.md) under its renderer amendment,
+under names of its own: a `.roxr` with a `renderer.json`, or a folder, in the renderers
+folder. The archive rules, the hash and the approval are a plugin's, so
 [10-plugins.md](10-plugins.md) holds for everything this doc doesn't say otherwise. The
 Plugins page's Enable Plugins switch is the plugins' alone and doesn't reach a renderer. A
 frame is a stranger's bytes under
@@ -40,9 +42,9 @@ and the copy rox keeps of its frame across a resize through `Window::copy_user_t
 
 ## Trying the examples
 
-1. Copy `examples/renderers/bars` into the plugins folder, which the Renderers settings
-   page calls the packages folder and opens with Reveal Folder, or install a `.roxp`
-   packed from it there. It lists on the Renderers page, switched off. The page follows
+1. Copy `examples/renderers/bars` into the renderers folder, which the Renderers
+   settings page opens with Reveal Folder, or install a `.roxr` packed from it there. It
+   lists on the Renderers page, switched off. The page follows
    the folder while it's open, so a copied folder shows without Rescan.
 2. Add a Renderer panel: an empty window offers one, and in design mode (the toggle at
    the left end of the menubar) the Panels menu lists it under Visualizers. Press Pick a Renderer and pick Bars, marked "switched off". Its enable
@@ -71,12 +73,54 @@ and the copy rox keeps of its frame across a resize through `Window::copy_user_t
    from the spectrum.
 
 The Python example needs Python 3.7 or later and a Unix that lends it fd 3, so it exits
-on Windows (see [Platforms](#platforms)). Plasma is a Cargo project. Its README says how to build it and put the build in a package folder.
+on Windows (see [Platforms](#platforms)). Plasma is a Cargo project. Its README says how to build it and put the build in the renderers folder.
 
 ## The package
 
-`plugin.json`, held to every rule of a plugin's manifest, with `capabilities.renderer`
-and nothing else. The bars example's:
+A renderer is a folder holding `renderer.json`, or a `.roxr` packed from one, in the
+data folder's `renderers/`, beside `plugins/`. A `.roxr` is a `.roxp` in every rule but
+its names: the same zip under the same archive checks, the same folder hash, the same
+unpack into `plugin-cache` (`package.rs`, `rox-plugins/src`). One definition holds each
+kind's extension, manifest name and folder (`Kind`, `rox-package/src/kind.rs`), and
+nothing else names them.
+
+The names have to agree with what the manifest declares. A `.roxr` must hold a
+`renderer.json` that declares `capabilities.renderer`, and a `.roxp` a `plugin.json` that
+doesn't. Anything else is refused at every way in, the Install button, a drop, a double
+click, the command line, the Catalog, `rox --check` and the socket, before the manifest's
+own checks run, with a line naming what it is (`peek`, `package.rs`):
+
+| What arrived | The line |
+|---|---|
+| A renderer as a `.roxp`, or a `.roxr` holding `plugin.json` | This is a renderer. A renderer ships as a .roxr file with a renderer.json manifest. |
+| A plugin as a `.roxr`, or a `.roxp` holding `renderer.json` | This is a plugin. A plugin ships as a .roxp file with a plugin.json manifest. |
+| A renderer's folder in `plugins/`, or one holding `plugin.json` | This is a renderer. Its folder goes in the renderers folder and holds a renderer.json manifest. |
+| A plugin's folder in `renderers/`, or one holding `renderer.json` | This is a plugin. Its folder goes in the plugins folder and holds a plugin.json manifest. |
+| A right `.roxr` copied into `plugins/` | This is a renderer. Its .roxr file goes in the renderers folder. |
+| A right `.roxp` copied into `renderers/` | This is a plugin. Its .roxp file goes in the plugins folder. |
+
+A refused package or folder lists on the page of the kind it is, so a renderer in the
+wrong place shows on the Renderers page with its line. The app words each line in the
+user's language. The log, `rox --check` and the socket keep the English. Pack refuses to
+write a renderer under any name but `.roxr`, with the first line. An id is one package's
+across both folders, since one approval record holds it: a second folder or package
+with an id already taken fails to load and names the one that holds it.
+
+A renderer found in `plugins/` at startup, as a folder or a `.roxp` whose `plugin.json`
+declares a renderer, is moved to `renderers/` before the first scan, with its manifest
+renamed `renderer.json`: a folder by
+a rename, a `.roxp` unpacked, renamed and packed again as `<id>.roxr`, then checked to
+read as a renderer and hash as the renamed folder does before the old file goes
+(`relocate.rs`, `rox-plugins/src`). The folder hash covers every file's name, so the
+rename is a new hash. The old approval doesn't stand for it, and the renderer comes up
+switched off as changed on disk, its card saying the manifest is the same as last
+time. Switching it on approves it again, once. A catalog install's record follows the
+file it names. Nothing is switched on, and nothing that can't be moved is deleted: one
+whose new name is taken, or that won't read, stays where it is, and the scan lists it on
+the Renderers page with the line above.
+
+The manifest is held to every rule of a plugin's, with `capabilities.renderer` and
+nothing else. The bars example's:
 
 ```json
 {
@@ -263,7 +307,8 @@ in `runtime run --some-flag %*`. Rust's standard library starts a `.cmd` through
 `cmd.exe`. That's read from the lookup and the standard library's documentation, and
 hasn't been run.
 
-A `.roxp` keeps a file's executable bit. Pack stores each file's Unix mode in the archive
+A `.roxr` keeps a file's executable bit, as a `.roxp` does. Pack stores each file's Unix
+mode in the archive
 (`write_archive`, `rox-package/src/lib.rs`), and the unpack into `plugin-cache` sets the
 mode masked to `0755`: the owner's, group's and others' read and execute bits and the
 owner's write bit survive, and setuid, setgid, sticky and the group's and others' write
@@ -390,7 +435,7 @@ gate can't start a plugin. rox never starts a renderer at launch, only when a ta
 asks. A renderer whose declared `programs` aren't all found isn't started
 ([Other interpreters](#other-interpreters)).
 
-The process starts in the package's folder (for a `.roxp`, rox's unpacked copy under
+The process starts in the package's folder (for a `.roxr`, rox's unpacked copy under
 `plugin-cache`) in the environment a plugin gets: a fixed list of rox's variables, PATH
 set to the plugin search path, and `PYTHONDONTWRITEBYTECODE=1`, `PYTHONUNBUFFERED=1` and
 `PYTHONUTF8=1` (`spawn_with`, `rox-plugins/src/process.rs`). [What a native renderer
@@ -1599,7 +1644,7 @@ them anyway, and a library that sees them tries and logs a failure.
 A renderer's log line says what it got:
 
 ```
-renderer pulse: sandboxed at Landlock ABI 7: Run /…/plugins/pulse, Run /nix/store, …
+renderer pulse: sandboxed at Landlock ABI 7: Run /…/renderers/pulse, Run /nix/store, …
 renderer pulse: started at 1280x720, lent a texture, sandboxed
 ```
 
@@ -2289,12 +2334,13 @@ is flushed. Lines read far above frames copied is a renderer announcing faster t
 screen takes frames, which costs it nothing, or writing lines that aren't announces.
 
 A native renderer's package has to be on a filesystem that lets programs run, and for
-a `.roxp` that's rox's data directory, where the unpacked copy goes. On one mounted
+a `.roxr` that's rox's data directory, where the unpacked copy goes. On one mounted
 `noexec` the start fails with "Permission denied" five times and stops.
 
 Developer mode, on a switched-on renderer folder's row, approves its saves until rox
-quits, and Pack beside it writes a `.roxp`. It approves only a save that leaves
-`plugin.json` exactly as it was last approved. A change to the manifest, even its
+quits, and Pack beside it writes a `.roxr`, as `renderers.pack` on the control socket
+and `roxctl renderer pack` do ([README_IPC.md](../../README_IPC.md)). It approves only a save that leaves
+`renderer.json` exactly as it was last approved. A change to the manifest, even its
 description or version, switches the renderer off and puts the card up, since a new
 grant lives there. A running session keeps the code it started with. Switching the
 renderer off and on starts the new code.
@@ -2316,7 +2362,7 @@ python3 examples/renderers/standin.py --settings '{"look":"ember"}' --set look=i
 python3 examples/renderers/standin.py --host backdrop --palette path/to/renderer
 ```
 
-Given a folder, it starts the renderer from its `plugin.json` as rox would, the
+Given a folder, it starts the renderer from its `renderer.json` as rox would, the
 interpreter looked up in its `bin`, then each `--program-folder`, then `PATH`. After `--`
 it runs the command as given. It makes the frame mapping, and with `--cover` and
 `--spectrum` the cover mapping with a test picture and the spectrum mapping with a
@@ -2350,7 +2396,7 @@ before, as rox does. A renderer that doesn't resize gets one mapping at `--size`
 
 Given a folder, it checks the manifest's `settings` against rox's rules first, and stops
 with rox's own reason for one rox would refuse, as `standin: rox refuses this manifest:
-plugin.json: setting 1 is a number without a min and a max`. `--settings` is the
+renderer.json: setting 1 is a number without a min and a max`. `--settings` is the
 target's stored settings, held to what the manifest declares and sent in `hello` as rox
 sends them, numbers included, with a line on stderr for what it set aside. Each `--set
 KEY=VALUE@SECONDS` changes one at that many seconds into the run, on a `settings` line
@@ -2543,8 +2589,11 @@ on top of `crates/rox-plugins`: `manifest.rs` (`capabilities.renderer`, `check_r
 declaration, `check`, `values`, `restarts`), `process.rs` (the spawn, fd 3 and up,
 the Windows handles, stderr, `never_block`, `spawn_confined`), `sandbox.rs` (`Access`,
 `Tier`, `Support`, `Profile`, `interpreter_install`, `grantable`, the ruleset and the
-filter) and `host.rs` (`BACKOFF`,
-`CRASH_WINDOW`). The tier's gate and the read asks' folders are `sandbox_holds` and
+filter), `host.rs` (`BACKOFF`,
+`CRASH_WINDOW`), `package.rs` (`peek` and `pack` under each kind's names), `loader.rs`
+(the scan of both folders) and `relocate.rs` (the move out of `plugins/`). Each kind's
+extension, manifest name and folder, and the refusal lines, are `Kind` and `Wrong` in
+`crates/rox-package/src/kind.rs`. The tier's gate and the read asks' folders are `sandbox_holds` and
 `read_folders` in `renderers.rs`. The
 approval card's grants are `grants` in `crates/rox-services/src/plugins.rs`, with the
 re-approval diff in `changes`.
@@ -2579,5 +2628,5 @@ and the look's `BackdropRendererConfig` is in `crates/rox-core/src/settings.rs`.
 `crates/rox/src/enable_card.rs`.
 
 The examples are `examples/renderers/bars/bars.py` and
-`examples/renderers/plasma/src/main.rs`, each with a `plugin.json` and a README. The
+`examples/renderers/plasma/src/main.rs`, each with a `renderer.json` and a README. The
 stand-in host is `examples/renderers/standin.py`.

@@ -16,10 +16,11 @@ protocol and lists the computers it reaches. [`examples/plugins/lyrics-folder`](
 is no source at all: it answers lyrics for any track in the library from a folder of
 `.lrc` files, the one folder the user sets in its settings.
 
-A package can be a renderer instead: a program that draws the picture in a Renderer panel
-or a render target on a canvas, fed the music's signals. It's packaged the way a plugin is
-and goes in the same folder, but it lists on the Renderers settings page with a switch of
-its own, Enable Plugins doesn't reach it, and it speaks a wire of its own.
+A renderer is a different kind of package: a program that draws the picture in a Renderer
+panel or a render target on a canvas, fed the music's signals. It's built the same way
+under names of its own, a `.roxr` file with a `renderer.json` manifest in the renderers
+folder. It lists on the Renderers settings page with a switch of its own, Enable Plugins
+doesn't reach it, and it speaks a wire of its own.
 [README_RENDERERS.md](README_RENDERERS.md) covers installing and writing one, and
 [`examples/renderers`](examples/renderers/) has two to copy.
 
@@ -315,6 +316,9 @@ runs.
 <data>/plugin-data/<id>/            where the plugin writes, created on its first start
 ```
 
+Renderers keep to a folder of their own beside it, `<data>/renderers`. A renderer put in
+`plugins`, or a plugin packed as a `.roxr`, is refused with a line saying where it goes.
+
 `<data>` is rox's data directory, or `rox-data` beside the executable in portable
 mode. rox reads every subfolder and every `.roxp` in `plugins`, parses the manifest,
 hashes the plugin and checks the programs it lists, all without running anything. A
@@ -326,7 +330,7 @@ rox hashes that copy again on every scan and unpacks it afresh when it no longer
 matches. Old copies are swept, and the whole cache is rebuilt from the plugins folder
 if it's deleted.
 
-Each id lists one plugin. A folder holds its id ahead of any package, and of two
+Each id lists one plugin or renderer. A folder holds its id ahead of any package, and of two
 packages with one id, the file whose name sorts first holds it. The other one stays on
 the page as a failed row that names what holds the id. Install refuses a package whose id a folder or
 another package already holds.
@@ -334,11 +338,12 @@ another package already holds.
 ### Making a package
 
 A `.roxp` is a zip with `plugin.json` at its top, beside everything else the folder
-holds. Two ways to make one:
+holds. A `.roxp` that holds a renderer is refused. Two ways to make one:
 
 - On the Plugins page, turn on Developer mode for your switched-on plugin folder. The
   Pack button beside it writes the folder to a `.roxp` you name. It packs only a folder
-  that loads, and the package hashes the same as the folder.
+  that loads, and the package hashes the same as the folder. `roxctl plugin pack <id>
+  <file>` does the same from a script.
 - Zip the folder's contents, not the folder itself, and rename the zip to
   `<id>.roxp`. A zip whose manifest is one folder down is refused, and the error
   names the folder.
@@ -354,7 +359,7 @@ rox --check my-plugin.roxp
 rox --check my-plugin-2.roxp --since my-plugin-1.roxp
 ```
 
-`rox --check` reads a `.roxp`, `.roxw` or `.roxo` the way installing it does, without
+`rox --check` reads a `.roxp`, `.roxr`, `.roxw` or `.roxo` the way installing it does, without
 opening a window or touching your data folder, and prints what it found as JSON: the
 kind, the id, the card's author, version and licence, the previews it would show, and
 for a plugin or a renderer its sandbox tier, what it asks for and the enable card's words

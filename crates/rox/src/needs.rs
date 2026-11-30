@@ -273,6 +273,10 @@ mod tests {
     use super::*;
 
     fn listed(id: &str, name: &str, kind: &str) -> Listed {
+        let ext = rox_net::sources::catalog::Kind::ext(
+            serde_json::from_value(serde_json::json!(kind)).unwrap(),
+        )
+        .unwrap_or("zip");
         let summary = serde_json::from_value(serde_json::json!({
             "id": id,
             "kind": kind,
@@ -281,7 +285,7 @@ mod tests {
             "summary": "One line.",
             "latest": {
                 "version": "1",
-                "file": format!("files/{id}.roxp"),
+                "file": format!("files/{id}.{ext}"),
                 "bytes": 10,
                 "sha256": "0".repeat(64),
                 "min_rox": "2.0.0",

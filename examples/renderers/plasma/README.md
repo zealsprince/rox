@@ -13,7 +13,7 @@ size on a `size` line and it draws the next frame at that size with
 `Writer::frame_at`, without starting again. It declares two settings, which show as rows
 in the canvas inspector and in a Renderer panel's settings: Look, a palette it switches
 to as soon as the `settings` line comes, and Frames a Second, which it reads once at its
-start, so its `apply` is `restart`. Copy those two entries in `plugin.json` to give a
+start, so its `apply` is `restart`. Copy those two entries in `renderer.json` to give a
 renderer of your own settings.
 
 The contract it follows is in [the renderers doc](../../../docs/03-implementation/11-renderers.md).
@@ -28,17 +28,17 @@ feature, and reads rox's lines with a few string searches instead of a JSON pars
 cargo build --release --manifest-path examples/renderers/plasma/Cargo.toml
 ```
 
-A renderer package is a folder holding `plugin.json` and what it runs. Make one in rox's
-plugins folder (Reveal Folder on the Renderers page opens it) and copy the build into it:
+A renderer package is a folder holding `renderer.json` and what it runs. Make one in rox's
+renderers folder (Reveal Folder on the Renderers page opens it) and copy the build into it:
 
 ```sh
-mkdir <plugins>/plasma
-cp examples/renderers/plasma/plugin.json <plugins>/plasma/
-cp examples/renderers/plasma/target/release/plasma <plugins>/plasma/
+mkdir <renderers>/plasma
+cp examples/renderers/plasma/renderer.json <renderers>/plasma/
+cp examples/renderers/plasma/target/release/plasma <renderers>/plasma/
 ```
 
-On Windows the build is `plasma.exe`, which is the name `plugin.json` gives for
-`windows-x86_64`. The plugins folder has to be on a filesystem that lets programs run:
+On Windows the build is `plasma.exe`, which is the name `renderer.json` gives for
+`windows-x86_64`. The renderers folder has to be on a filesystem that lets programs run:
 on one mounted `noexec` the start fails with "Permission denied".
 
 ## Trying it
@@ -53,7 +53,7 @@ A canvas takes it too: with Window > Design Mode on, right-click the empty stage
 press the plus in the canvas inspector's header, and pick Add Render Target > Plasma.
 
 Switched on, Developer mode on the renderer's row shows Pack, which writes the folder
-to a `.roxp` to share.
+to a `.roxr` to share.
 
 ## Where a GPU renderer differs
 

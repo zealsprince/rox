@@ -6,7 +6,7 @@ Exec=rox %U
 Icon=rox
 Terminal=false
 Categories=Audio;AudioVideo;Player;
-MimeType=audio/flac;audio/mpeg;audio/x-wav;audio/wav;audio/ogg;audio/x-vorbis+ogg;audio/mp4;audio/aac;audio/aiff;audio/x-aiff;audio/x-matroska;audio/x-caf;application/x-rox-workspace;application/x-rox-plugin;application/x-rox-object;x-scheme-handler/rox;
+MimeType=audio/flac;audio/mpeg;audio/x-wav;audio/wav;audio/ogg;audio/x-vorbis+ogg;audio/mp4;audio/aac;audio/aiff;audio/x-aiff;audio/x-matroska;audio/x-caf;application/x-rox-workspace;application/x-rox-plugin;application/x-rox-renderer;application/x-rox-object;x-scheme-handler/rox;
 StartupWMClass=rox
 Actions=Enqueue;
 

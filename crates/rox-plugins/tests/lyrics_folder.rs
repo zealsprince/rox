@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rox_plugins::{Host, HostConfig, hash, manifest, wire};
+use rox_plugins::{Host, HostConfig, Kind, hash, manifest, wire};
 use serde_json::{Value, json};
 
 const SHEET: &str = "[ar:Some Artist]\n[ti:Some Song]\n\
@@ -35,7 +35,7 @@ impl Drop for Scratch {
 
 fn host(tag: &str) -> Option<(Host, Scratch)> {
     let dir = plugin_dir();
-    let manifest = manifest::load(&dir).expect("the example's manifest loads");
+    let manifest = manifest::load(&dir, Kind::Plugin).expect("the example's manifest loads");
 
     if let Err(e) = manifest::entry_for(&manifest, &dir) {
         eprintln!("skipping the lyrics-folder example tests: {e}");
@@ -78,7 +78,7 @@ fn ask(host: &Host, artist: &str, title: &str) -> wire::LyricsCandidates {
 
 #[test]
 fn the_folder_loads_as_a_provider_only_plugin() {
-    let manifest = manifest::load(&plugin_dir()).unwrap();
+    let manifest = manifest::load(&plugin_dir(), Kind::Plugin).unwrap();
     assert_eq!(manifest.capabilities.source, None);
     assert!(manifest.capabilities.providers.lyrics);
     assert!(!manifest.capabilities.providers.metadata);

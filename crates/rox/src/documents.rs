@@ -1,19 +1,22 @@
-//! rox's own documents arriving from outside: workspaces, plugins, objects
-//! and `rox://` links, from a launch, a second launch, a macOS open event or
-//! a drop on a window. A document from outside is untrusted, so opening one
-//! lists it and asks: nothing runs, applies or switches on by itself.
+//! rox's own documents arriving from outside: workspaces, plugins,
+//! renderers, objects and `rox://` links, from a launch, a second launch, a
+//! macOS open event or a drop on a window. A document from outside is
+//! untrusted, so opening one lists it and asks: nothing runs, applies or
+//! switches on by itself.
 //!
 //! A workspace goes through the same import and apply confirm the menu
-//! shows, a plugin through the same install the Plugins page runs.
+//! shows, a plugin or a renderer through the same install its settings page
+//! runs.
 //! Objects and links go to handlers the canvas and the catalog set.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-use gpui::{AnyWindowHandle, App, Context, Window};
+use gpui::{AnyWindowHandle, App, Context, SharedString, Window};
 use rox_library::open_files::Document;
 use rox_panel_api::panel;
 use rox_panel_api::toast::Toast;
+use rox_plugins::kind::{self, Kind, Wrong};
 use rox_plugins::package;
 use rox_services::plugins as host;
 
@@ -26,7 +29,7 @@ static OBJECT_HANDLER: OnceLock<fn(PathBuf, &mut App)> = OnceLock::new();
 static LINK_HANDLER: OnceLock<fn(&str, &mut App)> = OnceLock::new();
 
 /// A workspace is imported and offered through the apply confirm. A plugin
-/// is installed and the page that lists it opens. An object goes to the
+/// or a renderer is installed and the page that lists it opens. An object goes to the
 /// object handler, a link to the link handler. Queues until a workspace
 /// window exists.
 pub(crate) fn open(documents: Vec<Document>, cx: &mut App) {
@@ -64,7 +67,7 @@ pub(crate) fn open_in(
         match document {
             Document::Workspace(path) => ws.import_workspace_file(path, window, cx),
 
-            Document::Plugin(path) => install_plugin(path, window.window_handle(), cx),
+            Document::Package(path) => install_package(path, window.window_handle(), cx),
 
             // Deferred: a handler reaches into the canvas, which may sit in
             // this workspace, and this runs inside its update.
@@ -132,18 +135,32 @@ pub(crate) fn open_object(path: PathBuf, cx: &mut App) {
 
 /// The settings page a package just installed lists on. A renderer has a
 /// page of its own and never shows on the Plugins page.
-pub(crate) fn installed_page(renderer: bool) -> &'static str {
-    if renderer {
-        crate::panels::canvas::RENDERERS_PAGE
-    } else {
-        "settings-page-plugins"
+pub(crate) fn installed_page(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Renderer => crate::panels::canvas::RENDERERS_PAGE,
+        Kind::Plugin => "settings-page-plugins",
     }
 }
 
-/// Install off the UI thread, the way the Plugins page does: the hash and
+/// Why a package was refused, in the reader's language when it's one of the
+/// lines saying a package is under the other kind's names. Anything else is
+/// the package layer's own English.
+pub(crate) fn package_reason(why: &str) -> SharedString {
+    match kind::refused(why) {
+        Some((Kind::Plugin, Wrong::File)) => rox_i18n::t!("package-wrong-file-plugin"),
+        Some((Kind::Renderer, Wrong::File)) => rox_i18n::t!("package-wrong-file-renderer"),
+        Some((Kind::Plugin, Wrong::Folder)) => rox_i18n::t!("package-wrong-folder-plugin"),
+        Some((Kind::Renderer, Wrong::Folder)) => rox_i18n::t!("package-wrong-folder-renderer"),
+        Some((Kind::Plugin, Wrong::Place)) => rox_i18n::t!("package-wrong-place-plugin"),
+        Some((Kind::Renderer, Wrong::Place)) => rox_i18n::t!("package-wrong-place-renderer"),
+        None => SharedString::from(why.to_string()),
+    }
+}
+
+/// Install off the UI thread, the way the settings pages do: the hash and
 /// the copy both scale with the archive. The page that lists it opens on
 /// success so the new row is in view. Switching it on stays the user's call.
-fn install_plugin(path: PathBuf, origin: AnyWindowHandle, cx: &mut App) {
+fn install_package(path: PathBuf, origin: AnyWindowHandle, cx: &mut App) {
     cx.spawn(async move |cx| {
         let archive = path.clone();
         let installed = cx
@@ -152,19 +169,19 @@ fn install_plugin(path: PathBuf, origin: AnyWindowHandle, cx: &mut App) {
                 let peek = package::peek(&archive)?;
                 host::install_file(&archive)?;
 
-                let renderer = peek.manifest.is_renderer();
-                Ok::<_, String>((peek.manifest.name, renderer))
+                let kind = peek.manifest.kind();
+                Ok::<_, String>((peek.manifest.name, kind))
             })
             .await;
 
         cx.update(|cx| {
             let toast = match installed {
-                Ok((name, renderer)) => {
+                Ok((name, kind)) => {
                     host::rescan(cx);
                     origin
                         .update(cx, |_, window, cx| {
                             rox_panel_api::panel_settings::open_app_page(
-                                installed_page(renderer),
+                                installed_page(kind),
                                 window,
                                 cx,
                             );
@@ -178,7 +195,7 @@ fn install_plugin(path: PathBuf, origin: AnyWindowHandle, cx: &mut App) {
                 }
                 Err(e) => {
                     log::warn!("documents: installing {}: {e}", path.display());
-                    Toast::new(panel::Tone::Bad, e).title(rox_i18n::t!(
+                    Toast::new(panel::Tone::Bad, package_reason(&e)).title(rox_i18n::t!(
                         "settings-plugins-install-failed",
                         file = file_name(&path)
                     ))
@@ -203,7 +220,25 @@ mod tests {
 
     #[test]
     fn a_renderer_lands_on_the_page_that_lists_it() {
-        assert_eq!(installed_page(true), "settings-page-renderers");
-        assert_eq!(installed_page(false), "settings-page-plugins");
+        assert_eq!(installed_page(Kind::Renderer), "settings-page-renderers");
+        assert_eq!(installed_page(Kind::Plugin), "settings-page-plugins");
+    }
+
+    #[test]
+    fn a_package_under_the_other_kinds_names_is_told_in_words() {
+        rox_i18n::set_locale(Some(rox_i18n::SOURCE_LOCALE));
+
+        for kind in Kind::ALL {
+            for wrong in [Wrong::File, Wrong::Folder, Wrong::Place] {
+                assert_eq!(
+                    package_reason(&kind.wrong(wrong)).as_ref(),
+                    kind.wrong(wrong)
+                );
+            }
+        }
+        assert_eq!(
+            package_reason("the package holds no plugin.json").as_ref(),
+            "the package holds no plugin.json"
+        );
     }
 }

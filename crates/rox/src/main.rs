@@ -421,6 +421,10 @@ fn main() {
         // In here so the run is logged and only the instance that owns the
         // data dir converts.
         workspaces::migrate_v1_files();
+        // Renderers an older build kept in the plugins folder move to their
+        // own before the first scan reads either, switched off until the
+        // user approves the renamed files.
+        catalog::relocated(&rox_services::plugins::move_renderers());
         // Before any window opens, or a shipped look's first frame paints bare while
         // its shaders wait for approval.
         workspaces::trust_shipped_shaders();

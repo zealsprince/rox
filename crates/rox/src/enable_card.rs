@@ -1830,6 +1830,7 @@ mod tests {
             id: "tones".into(),
             dir: "/plugins/tones".into(),
             origin: rox_plugins::Origin::Folder,
+            kind: manifest.kind(),
             manifest: Some(manifest),
             document: Value::Null,
             hash: "beef".into(),
@@ -1844,7 +1845,9 @@ mod tests {
     }
 
     fn with_document(mut loaded: Loaded, document: Value) -> Loaded {
-        loaded.manifest = Some(rox_plugins::manifest::parse(&document.to_string()).unwrap());
+        let manifest = rox_plugins::manifest::parse(&document.to_string()).unwrap();
+        loaded.kind = manifest.kind();
+        loaded.manifest = Some(manifest);
         loaded.document = document;
         loaded
     }

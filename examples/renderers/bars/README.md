@@ -10,7 +10,7 @@ Its manifest asks for the palette (`"palette": true` under `capabilities.rendere
 its enable card says it gets the colours of the current theme, and the bars take the
 theme's accent from the first `palette` line rox sends. The background between them takes
 the line's `stage`, the colour rox paints around the picture, when rox sends one. Take
-that line out of `plugin.json` and the bars keep their own four colours on their own
+that line out of `renderer.json` and the bars keep their own four colours on their own
 background.
 
 `hello` says where the picture is shown, under `host`. As the backdrop, behind the panels
@@ -51,7 +51,7 @@ exits.
 - Turn on Developer mode, the terminal button beside the renderer's switch, while you
   work on it. Otherwise every save switches it off until you approve it again. A running
   renderer keeps the code it started with: switch it off and on to start the new code.
-- Change `id` in `plugin.json` and rename the folder to match.
+- Change `id` in `renderer.json` and rename the folder to match.
 - Keep the counter: odd before the pixels go in, even after. rox drops a frame whose
   counter is odd or moved while it copied, and refuses one whose size words don't match
   the target. Sixty refused frames in a row stop the renderer.

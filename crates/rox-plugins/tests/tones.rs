@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rox_plugins::{Host, HostConfig, Options, Stream, hash, loader, manifest, wire};
+use rox_plugins::{Host, HostConfig, Kind, Options, Stream, hash, loader, manifest, wire};
 use serde_json::{Value, json};
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::formats::probe::Hint;
@@ -18,7 +18,7 @@ fn examples() -> PathBuf {
 
 fn host(tag: &str) -> Option<Host> {
     let dir = examples().join("tones");
-    let manifest = manifest::load(&dir).expect("the example's manifest loads");
+    let manifest = manifest::load(&dir, Kind::Plugin).expect("the example's manifest loads");
 
     if let Err(e) = manifest::entry_for(&manifest, &dir) {
         eprintln!("skipping the tones example tests: {e}");
@@ -44,7 +44,7 @@ fn call(host: &Host, method: &'static str, params: Value) -> Value {
 #[test]
 fn the_folder_loads_as_a_plugin_and_hashes() {
     let found = loader::scan(
-        &examples(),
+        &[(Kind::Plugin, &examples())],
         &std::env::temp_dir().join(format!("rox-plugins-cache-{}", std::process::id())),
     );
     let tones = found
@@ -226,7 +226,7 @@ fn export_runs_as_a_job_and_reveals_its_folder() {
         return;
     };
 
-    let manifest = manifest::load(&examples().join("tones")).unwrap();
+    let manifest = manifest::load(&examples().join("tones"), Kind::Plugin).unwrap();
     let declared = &manifest.capabilities.source.unwrap().actions[0];
     assert!(declared.offered_on("track") && declared.offered_on("node"));
 

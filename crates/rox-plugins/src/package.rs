@@ -1,5 +1,7 @@
-//! A plugin shipped as a `.roxp` (ADR 32): a zip with `plugin.json` at its
-//! root and everything else the plugin's folder holds. A subprocess needs a
+//! A plugin shipped as a `.roxp` (ADR 32), or a renderer as a `.roxr` (ADR
+//! 37): a zip with the kind's manifest at its root and everything else its
+//! folder holds. Both are this one format, and the extension says which kind
+//! the archive has to be ([`Kind`]). A subprocess needs a
 //! real directory, so a package runs from a copy unpacked into rox's cache
 //! under its hash. The copy is rox's own and is rehashed at every scan, so
 //! the copy that runs is the copy that was approved.
@@ -13,13 +15,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::SystemTime;
 
+use rox_package::kind::{self, Kind, Wrong};
 use rox_package::{Limits, preview};
 
 use crate::hash;
 use crate::loader::{self, Origin};
 use crate::manifest::{self, Manifest};
-
-pub const EXT: &str = "roxp";
 
 /// A package has a hard total, so it needs no ratio check.
 pub const LIMITS: Limits = Limits {
@@ -45,8 +46,11 @@ type Stamp = (u64, Option<SystemTime>);
 static PEEKS: LazyLock<Mutex<HashMap<PathBuf, (Stamp, Peek)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Manifest and hash without unpacking.
+/// Manifest and hash without unpacking. The archive's extension names the
+/// kind it has to hold, and one holding the other kind is refused with the
+/// line that says how it ships.
 pub fn peek(archive: &Path) -> Result<Peek, String> {
+    let kind = Kind::of_path(archive).ok_or_else(not_a_package)?;
     let meta = std::fs::metadata(archive).map_err(|e| format!("{}: {e}", archive.display()))?;
     let stamp = (meta.len(), meta.modified().ok());
 
@@ -60,7 +64,7 @@ pub fn peek(archive: &Path) -> Result<Peek, String> {
         return Ok(peek);
     }
 
-    let peek = read_peek(archive)?;
+    let peek = read_peek(archive, kind)?;
     if let Ok(mut peeks) = PEEKS.lock() {
         peeks.insert(archive.to_path_buf(), (stamp, peek.clone()));
     }
@@ -68,17 +72,32 @@ pub fn peek(archive: &Path) -> Result<Peek, String> {
     Ok(peek)
 }
 
-fn read_peek(archive: &Path) -> Result<Peek, String> {
+fn read_peek(archive: &Path, kind: Kind) -> Result<Peek, String> {
     let entries = rox_package::list(archive, &LIMITS)?;
-    if !entries.iter().any(|entry| entry.name == manifest::FILE) {
-        return Err(no_manifest(&entries));
+    let holds = |name: &str| entries.iter().any(|entry| entry.name == name);
+
+    let file = kind.manifest();
+    if !holds(file) {
+        let other = kind.other().manifest();
+        if holds(other) {
+            let declared = read_manifest(archive, other)
+                .ok()
+                .and_then(|text| kind::declared(&text))
+                .unwrap_or(kind.other());
+            return Err(declared.wrong(Wrong::File));
+        }
+        return Err(no_manifest(&entries, file));
+    }
+
+    let text = read_manifest(archive, file)?;
+    if let Some(declared) = kind::declared(&text)
+        && declared != kind
+    {
+        return Err(declared.wrong(Wrong::File));
     }
 
     let hash = hash::archive_hash(archive)?;
-
-    let bytes = rox_package::read(archive, manifest::FILE, manifest::MAX_BYTES)?;
-    let text = String::from_utf8(bytes).map_err(|_| format!("{} isn't UTF-8", manifest::FILE))?;
-    let manifest = manifest::parse(&text)?;
+    let manifest = manifest::parse_in(&text, file)?;
     let document = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
 
     Ok(Peek {
@@ -88,21 +107,34 @@ fn read_peek(archive: &Path) -> Result<Peek, String> {
     })
 }
 
-/// Names the folder when the whole plugin sits one level down, the way
+fn read_manifest(archive: &Path, file: &str) -> Result<String, String> {
+    let bytes = rox_package::read(archive, file, manifest::MAX_BYTES)?;
+
+    String::from_utf8(bytes).map_err(|_| format!("{file} isn't UTF-8"))
+}
+
+/// What a file that isn't named as either kind answers.
+fn not_a_package() -> String {
+    let names: Vec<String> = Kind::ALL
+        .iter()
+        .map(|kind| format!(".{}", kind.ext()))
+        .collect();
+
+    format!("it isn't a {} file", names.join(" or "))
+}
+
+/// Names the folder when the whole package sits one level down, the way
 /// zipping a folder from a file manager packs it.
-fn no_manifest(entries: &[rox_package::Entry]) -> String {
+fn no_manifest(entries: &[rox_package::Entry], file: &str) -> String {
     let wrappers: Vec<&str> = entries
         .iter()
-        .filter_map(|entry| entry.name.strip_suffix(manifest::FILE)?.strip_suffix('/'))
+        .filter_map(|entry| entry.name.strip_suffix(file)?.strip_suffix('/'))
         .filter(|folder| !folder.contains('/'))
         .collect();
 
     match wrappers.as_slice() {
-        [folder] => format!(
-            "{} has to sit at the top of the package, not inside {folder}/",
-            manifest::FILE
-        ),
-        _ => format!("the package holds no {}", manifest::FILE),
+        [folder] => format!("{file} has to sit at the top of the package, not inside {folder}/"),
+        _ => format!("the package holds no {file}"),
     }
 }
 
@@ -144,16 +176,21 @@ pub fn unpack(archive: &Path, cache: &Path) -> Result<PathBuf, String> {
     })
 }
 
-/// A folder that loads cleanly, packed. Answers the previews it took, which
-/// all have to pass their rules: an author can fix a picture, a reader
-/// can only skip one.
-pub fn pack(folder: &Path, archive: &Path) -> Result<Vec<preview::Packed>, String> {
+/// A folder of `kind` that loads cleanly, packed under the kind's extension.
+/// Answers the previews it took, which all have to pass their rules: an
+/// author can fix a picture, a reader can only skip one.
+pub fn pack(folder: &Path, kind: Kind, archive: &Path) -> Result<Vec<preview::Packed>, String> {
     let id = folder
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| format!("{} has no usable name", folder.display()))?;
 
-    let loaded = loader::load(id.to_string(), folder.to_path_buf(), Origin::Folder);
+    // Under another name it would install as nothing, or as the other kind.
+    if Kind::of_path(archive) != Some(kind) {
+        return Err(kind.wrong(Wrong::File));
+    }
+
+    let loaded = loader::load(id.to_string(), folder.to_path_buf(), Origin::Folder, kind);
     if !loaded.runs() {
         return Err(loaded.error.unwrap_or_else(|| format!("{id} doesn't load")));
     }

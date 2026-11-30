@@ -1546,6 +1546,13 @@ settings-plugins-pack = Pack into a .roxp to share
 settings-plugins-packed = Packed into { $path }
 settings-plugins-install-failed = Couldn't install { $file }
 settings-plugins-pack-failed = Couldn't pack { $name }
+settings-plugins-pack-renderer = Pack into a .roxr to share
+package-wrong-file-plugin = This is a plugin. A plugin ships as a .roxp file with a plugin.json manifest.
+package-wrong-file-renderer = This is a renderer. A renderer ships as a .roxr file with a renderer.json manifest.
+package-wrong-folder-plugin = This is a plugin. Its folder goes in the plugins folder and holds a plugin.json manifest.
+package-wrong-folder-renderer = This is a renderer. Its folder goes in the renderers folder and holds a renderer.json manifest.
+package-wrong-place-plugin = This is a plugin. Its .roxp file goes in the plugins folder.
+package-wrong-place-renderer = This is a renderer. Its .roxr file goes in the renderers folder.
 previews-from = Screenshots from { $name }
 previews-thumb-tip = Screenshots from { $name }. Click to see them larger
 previews-window-title = Screenshots: { $name }
@@ -1653,8 +1660,8 @@ settings-plugins-remove-title = Remove "{ $name }"?
 settings-plugins-remove-body = Its tracks, synced collections and settings go. Its folder stays in the plugins folder, so delete it there to stop it showing here.
 settings-plugins-remove-body-missing = Its tracks, synced collections and settings go. It's already gone from the plugins folder, so it won't show here again.
 settings-plugins-remove-package-body = Its tracks, synced collections and settings go, and so does its .roxp file. The files it saved in its data folder stay.
-settings-plugins-renderers-intro = A renderer is a program that draws a picture in rox, in a Renderer panel, a render target on a canvas, or the backdrop behind the panels. Nothing in it runs until you switch it on here, and then only while something shows it. A renderer is a .roxp in the packages folder, or a folder while you're writing one
-settings-plugins-renderers-empty = No renderers yet. Install a .roxp, or put a renderer's folder in the packages folder
+settings-plugins-renderers-intro = A renderer is a program that draws a picture in rox, in a Renderer panel, a render target on a canvas, or the backdrop behind the panels. Nothing in it runs until you switch it on here, and then only while something shows it. A renderer is a .roxr file in the renderers folder, or a folder while you're writing one
+settings-plugins-renderers-empty = No renderers yet. Install a .roxr, or put a renderer's folder in the renderers folder
 settings-plugins-renderers-guide = Renderer Guide
 settings-plugins-card-unchanged-renderer = The manifest says the same as last time. Files in the renderer changed.
 settings-plugins-card-sandbox-changed = What rox can enforce on this system changed since you last switched it on.
@@ -1759,8 +1766,8 @@ settings-plugins-renderers-unsandboxed-seccomp = Renderers run as programs with 
 settings-plugins-renderers-unsandboxed-failed = Renderers run as programs with your permissions until rox quits: it couldn't set up the sandbox. { $error }
 settings-plugins-renderer-failed-title = This renderer can't run
 settings-plugins-renderer-developer = Developer mode: until rox quits, a change to this renderer's folder is approved on its own. A change to its manifest still switches it off
-settings-plugins-remove-renderer-body = Its settings go, and Renderer panels and render targets that use it draw nothing. Its folder stays in the packages folder, so delete it there to stop it showing here.
-settings-plugins-remove-renderer-package-body = Its settings and its .roxp file go, and Renderer panels and render targets that use it draw nothing.
+settings-plugins-remove-renderer-body = Its settings go, and Renderer panels and render targets that use it draw nothing. Its folder stays in the renderers folder, so delete it there to stop it showing here.
+settings-plugins-remove-renderer-package-body = Its settings and its .roxr file go, and Renderer panels and render targets that use it draw nothing.
 
 ## Settings: providers
 

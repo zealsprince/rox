@@ -60,6 +60,10 @@ Root: HKA; Subkey: "Software\Classes\.roxp"; ValueType: string; ValueName: ""; V
 Root: HKA; Subkey: "Software\Classes\rox.plugin"; ValueType: string; ValueName: ""; ValueData: "rox plugin"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\rox.plugin\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\rox.exe,0"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\rox.plugin\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\rox.exe"" ""%1"""; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\.roxr"; ValueType: string; ValueName: ""; ValueData: "rox.renderer"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\rox.renderer"; ValueType: string; ValueName: ""; ValueData: "rox renderer"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\rox.renderer\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\rox.exe,0"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\rox.renderer\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\rox.exe"" ""%1"""; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\.roxo"; ValueType: string; ValueName: ""; ValueData: "rox.object"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\rox.object"; ValueType: string; ValueName: ""; ValueData: "rox object"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\rox.object\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\rox.exe,0"; Flags: uninsdeletekey

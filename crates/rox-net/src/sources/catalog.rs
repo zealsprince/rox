@@ -210,15 +210,31 @@ pub fn plain_path(path: &str) -> bool {
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Workspace,
-    /// A package whose manifest declares `renderer`. The index's kind only
-    /// says where it lists: once installed, the package's manifest says
-    /// what it is.
+    /// A `.roxr`, whose manifest declares `renderer`. The kind, the file's
+    /// extension and what the package holds have to agree.
     Renderer,
     Plugin,
     Object,
     /// A kind this build doesn't know. The index drops these entries.
     #[serde(other)]
     Unknown,
+}
+
+impl Kind {
+    /// The extension the kind's file carries, and the one a download of it is
+    /// stored under. None for a kind this build doesn't know.
+    pub fn ext(self) -> Option<&'static str> {
+        use rox_core::settings::{roxo, roxw};
+        use rox_package::kind::Kind as Package;
+
+        match self {
+            Kind::Workspace => Some(roxw::EXT),
+            Kind::Renderer => Some(Package::Renderer.ext()),
+            Kind::Plugin => Some(Package::Plugin.ext()),
+            Kind::Object => Some(roxo::EXT),
+            Kind::Unknown => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -528,7 +544,23 @@ fn check_summary(summary: &Summary) -> Result<(), String> {
         summary.latest.bytes,
         &summary.latest.sha256,
     )
-    .map_err(|reason| format!("{id}: {reason}"))
+    .map_err(|reason| format!("{id}: {reason}"))?;
+
+    // A file named as another kind would download as one thing and install
+    // as another.
+    let named = summary
+        .latest
+        .file
+        .rsplit_once('.')
+        .map(|(_, ext)| ext)
+        .unwrap_or_default();
+    match summary.kind.ext() {
+        Some(ext) if named.eq_ignore_ascii_case(ext) => Ok(()),
+        Some(ext) => Err(format!(
+            "{id}'s file isn't a .{ext}, which its kind ships as"
+        )),
+        None => Ok(()),
+    }
 }
 
 const SOURCE_MAX: usize = 200;
@@ -919,7 +951,7 @@ mod tests {
         let read = parse_index(&index(vec![
             full,
             entry("tones", "plugin", "files/tones-1.roxp"),
-            entry("bars", "renderer", "files/bars-1.roxp"),
+            entry("bars", "renderer", "files/bars-1.roxr"),
             entry("lamp", "object", "files/lamp.roxo"),
         ]))
         .unwrap();
@@ -956,6 +988,27 @@ mod tests {
         assert_eq!(ids(&read), vec!["aurora", "lamp"]);
         assert_eq!(read.dropped.len(), 3, "{:?}", read.dropped);
         assert_eq!(read.get("lamp").unwrap().latest.file, "files/lamp.roxo");
+    }
+
+    #[test]
+    fn a_file_named_as_another_kind_drops_its_entry() {
+        let read = parse_index(&index(vec![
+            entry("bars", "renderer", "files/bars.roxp"),
+            entry("tones", "plugin", "files/tones.roxr"),
+            entry("aurora", "workspace", "files/aurora.zip"),
+            entry("glow", "renderer", "files/glow-1.0.ROXR"),
+        ]))
+        .unwrap();
+
+        assert_eq!(ids(&read), vec!["glow"]);
+        assert_eq!(
+            read.dropped,
+            [
+                "entry 0: bars's file isn't a .roxr, which its kind ships as",
+                "entry 1: tones's file isn't a .roxp, which its kind ships as",
+                "entry 2: aurora's file isn't a .roxw, which its kind ships as",
+            ]
+        );
     }
 
     #[test]
@@ -1278,7 +1331,7 @@ mod tests {
 
     #[test]
     fn a_tier_that_says_nothing_or_doesnt_read_is_unknown() {
-        let renderer = || entry("bars", "renderer", "files/bars.roxp");
+        let renderer = || entry("bars", "renderer", "files/bars.roxr");
 
         // Nothing said is no claim, and no complaint either.
         let (read, dropped) = one(renderer());

@@ -42,8 +42,8 @@ Running
 Linux: run ./rox from this folder. For an app menu entry, edit the Exec=
 lines in rox.desktop to the binary's full path, then copy it to
 ~/.local/share/applications/ and rox.svg to
-~/.local/share/icons/hicolor/scalable/apps/. For rox to open .roxw, .roxp
-and .roxo files, also copy com.zealsprince.rox.xml to
+~/.local/share/icons/hicolor/scalable/apps/. For rox to open .roxw, .roxp,
+.roxr and .roxo files, also copy com.zealsprince.rox.xml to
 ~/.local/share/mime/packages/ and run
 update-mime-database ~/.local/share/mime.
 
@@ -61,11 +61,13 @@ Command line
 
 rox <files or folders>   Play them now, replacing what's loaded. Folders
                          expand to the audio files directly inside them.
-rox <file.roxw|.roxp>    Open a workspace or a plugin. A workspace joins
-                         your saved workspaces and the apply confirm comes
-                         up. A plugin lists on the Plugins page, switched
-                         off. Double-clicking the file or dropping it on
-                         the window does the same.
+rox <file.roxw|.roxp|.roxr>
+                         Open a workspace, a plugin or a renderer. A
+                         workspace joins your saved workspaces and the
+                         apply confirm comes up. A plugin lists on the
+                         Plugins page and a renderer on the Renderers
+                         page, switched off. Double-clicking the file or
+                         dropping it on the window does the same.
 --enqueue / -e           Append the given files to the up-next queue instead
                          of playing.
 --new-instance           Start a second rox against the same data directory.
@@ -215,6 +217,10 @@ what its command did without a second round trip:
                          answers {"id"}. The plugin lists switched off.
   plugins.pack           {"id": "..", "path": ".."}; an installed plugin
                          folder written as a .roxp.
+  renderers.install      {"path": ".."}, an absolute path to a .roxr;
+                         answers {"id"}. The renderer lists switched off.
+  renderers.pack         {"id": "..", "path": ".."}; an installed renderer
+                         folder written as a .roxr.
   objects.install        {"path": ".."}, an absolute path to a .roxo;
                          answers {"name"}, stored and placed nowhere.
   objects.export         {"item": "..", "path": "..", "name"?, ..}; a
@@ -256,8 +262,8 @@ apply and the -32000 range for rox's own:
 The plugins.* methods make the same calls the External Sources panel and
 its menus make, so a plugin can't tell a socket client was behind one.
 They answer while plugins are on, whatever the MCP switches say.
-plugins.install is the exception: it only copies a file in, and works
-with plugins off.
+plugins.install and plugins.pack are the exception: they only copy or
+write a file, and work with plugins off, as the renderers.* methods do.
 
 The path-taking verbs stand in for a file picker or a save prompt, and
 each ends in the function the window runs once it has a path. Paths are
@@ -503,16 +509,17 @@ https://github.com/zealsprince/rox/blob/main/README_PLUGINS.md
 Renderers
 ---------
 
-A renderer is a program that draws the picture in a render target, an
-item on a canvas. It installs, approves and switches on the way a plugin
-does, and lists under Renderers on the Plugins page.
+A renderer is a program that draws the picture in a Renderer panel, a
+render target on a canvas, or the backdrop behind the panels. It ships as
+a .roxr file and lists on its own settings page, Renderers, with a switch
+of its own. Enable Plugins doesn't reach it.
 
 To show one:
 
-  1. With Enable Plugins on, press Install on the Plugins page and pick
-     the renderer's .roxp file, or drop it into the plugins folder.
-  2. Switch it on under Renderers. The card says it gets the music's
-     signals and the pointer while it's over the render target.
+  1. Press Install on the Renderers page and pick the renderer's .roxr
+     file, or drop it into the renderers folder Reveal Folder opens.
+  2. Switch it on there. The card says what it gets: the music's signals,
+     and the pointer while it's over its picture, among others.
   3. On a canvas with Panels > Design Mode on, right-click empty stage
      and pick Add Render Target, then the renderer.
 

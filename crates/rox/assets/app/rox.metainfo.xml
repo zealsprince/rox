@@ -24,6 +24,7 @@
   <provides>
     <mediatype>application/x-rox-workspace</mediatype>
     <mediatype>application/x-rox-plugin</mediatype>
+    <mediatype>application/x-rox-renderer</mediatype>
     <mediatype>application/x-rox-object</mediatype>
   </provides>
   <description>

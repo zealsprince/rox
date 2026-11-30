@@ -413,21 +413,19 @@ struct Listing {
     was: HashMap<String, Option<Tier>>,
 }
 
-/// Whether the package the plugins folder holds under this entry's id is
-/// the file the index lists. Its size is checked before it's hashed, so a
+/// Whether the package its kind's folder holds under this entry's id is the
+/// file the index lists. Its size is checked before it's hashed, so a
 /// different package costs a stat. Blocking.
 fn from_a_file(entry: &Entry) -> bool {
     use sha2::{Digest, Sha256};
 
-    if !matches!(entry.kind, Kind::Plugin | Kind::Renderer) {
-        return false;
-    }
+    let kind = match entry.kind {
+        Kind::Plugin => rox_plugins::Kind::Plugin,
+        Kind::Renderer => rox_plugins::Kind::Renderer,
+        _ => return false,
+    };
 
-    let path = rox_core::settings::plugins_dir().join(format!(
-        "{}.{}",
-        entry.id,
-        rox_plugins::package::EXT
-    ));
+    let path = rox_core::settings::package_dir(kind).join(format!("{}.{}", entry.id, kind.ext()));
     let sized = std::fs::symlink_metadata(&path)
         .is_ok_and(|meta| meta.is_file() && meta.len() == entry.bytes);
     if !sized {
@@ -634,6 +632,9 @@ fn why(problem: &catalog::Problem) -> SharedString {
         Problem::Busy(_) => rox_i18n::t!("catalog-why-busy"),
         Problem::Package(text) if text == rox_package::NOT_A_PACKAGE => {
             rox_i18n::t!("catalog-why-not-a-package")
+        }
+        Problem::Package(text) if rox_plugins::kind::refused(text).is_some() => {
+            crate::documents::package_reason(text)
         }
         Problem::Package(text) => rox_i18n::t!("catalog-why-not-package", detail = detail(text)),
         Problem::Interrupted(_) => rox_i18n::t!("catalog-why-interrupted"),
@@ -3049,7 +3050,10 @@ mod tests {
                     "summary": "One line.",
                     "latest": {
                         "version": "1.0",
-                        "file": format!("files/{id}.roxp"),
+                        "file": format!("files/{id}.{}", rox_net::sources::catalog::Kind::ext(
+                            serde_json::from_value(serde_json::json!(kind)).unwrap(),
+                        )
+                        .unwrap_or("zip")),
                         "bytes": 10,
                         "sha256": "0".repeat(64),
                         "min_rox": "2.0.0",

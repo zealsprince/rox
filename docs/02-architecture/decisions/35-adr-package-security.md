@@ -112,3 +112,5 @@ card included. So rox draws one only at a fixed small size inside a frame of its
 under a label naming whose picture it is, never over rox's words, and a click on one
 only opens a viewer window whose header, count and buttons are rox's. A renderer's
 pictures are read by rox and never reach the renderer.
+
+**Amended 2026-11-29: a fourth file, the same rules.** A renderer ships as a `.roxr` under [ADR 37](37-adr-render-targets.md)'s amendment of the same date: the plugin's format under its own extension and manifest name. It's read by the same archive checks, the same peek and the same unpack, and none of the rules above forks for it. It keeps an executable bit as a plugin does, and a renderer's folder holding `_rox/` fails to load. Install takes either kind down the one install path and puts each in its own folder. A package under the other kind's names is refused on every route with the same line, before its manifest is read further.

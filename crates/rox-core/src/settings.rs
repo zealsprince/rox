@@ -227,9 +227,11 @@ pub fn milkdrop_dir() -> PathBuf {
     data_dir().join("milkdrop")
 }
 
-/// A folder or a `.roxp` per plugin. Not created here (ADR 30).
-pub fn plugins_dir() -> PathBuf {
-    data_dir().join("plugins")
+/// The plugins folder, a folder or a `.roxp` per plugin (ADR 30), or the
+/// renderers folder, a folder or a `.roxr` per renderer (ADR 37). Not
+/// created here.
+pub fn package_dir(kind: rox_package::kind::Kind) -> PathBuf {
+    data_dir().join(kind.folder())
 }
 
 /// Where a plugin writes, outside its own folder: a write inside it would
@@ -252,8 +254,9 @@ pub fn plugin_home_dir(id: &str) -> PathBuf {
     data_dir().join("plugin-home").join(id)
 }
 
-/// Unpacked packages, rebuilt from the plugins folder and safe to delete.
-/// Kept outside it so unpacking doesn't wake the plugins watch.
+/// Unpacked packages of both kinds, rebuilt from the plugins and renderers
+/// folders and safe to delete. Kept outside them so unpacking doesn't wake
+/// the watch.
 pub fn plugin_cache_dir() -> PathBuf {
     data_dir().join("plugin-cache")
 }

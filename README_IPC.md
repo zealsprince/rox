@@ -75,6 +75,8 @@ did without a second round trip.
 | `assets.import`                                            | `{"path": ".."}`                              | `{"id", "file", "kind", "bytes"}`, the asset the live workspace now holds |
 | `plugins.install`                                          | `{"path": ".."}`                              | `{"id": ".."}`, the plugin it listed                                    |
 | `plugins.pack`                                             | `{"id": "..", "path": ".."}`                  | `{"path", "previews"}`, an installed plugin folder written as a `.roxp`, with each screenshot's `file`, `bytes`, `width` and `height` |
+| `renderers.install`                                        | `{"path": ".."}`                              | `{"id": ".."}`, the renderer it listed |
+| `renderers.pack`                                           | `{"id": "..", "path": ".."}`                  | `{"path", "previews"}`, an installed renderer folder written as a `.roxr`, as `plugins.pack` answers |
 | `objects.install`                                          | `{"path": ".."}`                              | `{"name": ".."}`, the name it was stored under, placed nowhere          |
 | `objects.export`                                           | `{"item": "..", "path": "..", "name"?, "author"?, "description"?, "license"?, "window"?}` | `{"path", "name"}`, a canvas item written as a `.roxo` |
 | `ai.status`                                                |                                               | `{"enabled": bool, "mcp": bool}`, the toggles rox-mcp checks            |
@@ -113,17 +115,21 @@ null with nothing marked, `{"a": secs}` while the cycle waits for B, and both en
 once it repeats. A skip or a seek outside the section clears it, and the change
 shows up as an `event.playback` frame.
 
-`workspace.import` and `plugins.install` take an absolute path to a `.roxw` or a
-`.roxp` and do what a double-click on the file does. An imported workspace joins
-the saved list under a name no other workspace holds, and the front window offers it
-in the apply confirm. Nothing changes until someone answers that. An installed plugin
-lists on the Plugins page, switched off. A file rox refuses comes back as `-32000`
-with the reason.
+`workspace.import`, `plugins.install` and `renderers.install` take an absolute path to
+a `.roxw`, a `.roxp` or a `.roxr` and do what a double-click on the file does. An
+imported workspace joins the saved list under a name no other workspace holds, and the
+front window offers it in the apply confirm. Nothing changes until someone answers
+that. An installed plugin lists on the Plugins page and an installed renderer on the
+Renderers page, switched off. Each install verb takes only its own kind, and a package
+of the other kind answers `this is a renderer: renderers.install and renderers.pack take
+it`, or the plugin's line. A file rox refuses comes back as `-32000` with the reason, so
+a renderer packed as a `.roxp` answers `This is a renderer. A renderer ships as a .roxr
+file with a renderer.json manifest.`
 
 The rest of the file verbs stand in for a file picker or a save prompt, and each ends
 in the function the window runs once its picker has a path. `assets.import` takes an
 image or a font through the same kind and size checks the Workspace page's Add runs.
-`workspace.export`, `objects.export` and `plugins.pack` write the file the window's
+`workspace.export`, `objects.export`, `plugins.pack` and `renderers.pack` write the file the window's
 Export or Pack would: the path is absolute, its folder has to exist, and a path that's
 already there, folder or file, is refused rather than written over, since the save
 prompt asks before it replaces a file and a socket call has no one to ask.
@@ -372,6 +378,8 @@ commands:
   asset import <file>        add an image or font to the live workspace
   plugin install <file>      list a .roxp on the Plugins page, switched off
   plugin pack <id> <file>    pack an installed plugin folder as a .roxp
+  renderer install <file>    list a .roxr on the Renderers page, switched off
+  renderer pack <id> <file>  pack an installed renderer folder as a .roxr
   object install <file>      store a .roxo in the objects a canvas's Add
                              menu lists, placed nowhere
   object export [--name N] [--author A] [--description D] [--license L]

@@ -1,11 +1,15 @@
-//! The plugins folder (ADR 30): one subfolder per plugin, named after its id,
-//! or one `.roxp` per plugin (ADR 32), unpacked into the cache and loaded
-//! from there. A scan reads each manifest, hashes each folder and looks for
-//! the programs it lists. It runs nothing. A plugin that doesn't load still
-//! comes back, with its reason, so the Plugins page can say what's wrong
-//! with it.
+//! The plugins and renderers folders (ADR 30, ADR 37): one subfolder per
+//! package, named after its id, or one `.roxp` per plugin and one `.roxr`
+//! per renderer (ADR 32), unpacked into the one cache and loaded from there.
+//! A scan reads each manifest, hashes each folder and looks for the programs
+//! it lists. It runs nothing. A package that doesn't load still comes back,
+//! with its reason, so its settings page can say what's wrong with it, and
+//! one of the other kind in a folder says where it goes.
 //!
-//! The watch follows the folder so a plugin dropped in or edited shows up
+//! An id is one package's across both folders, since one approval record
+//! holds it.
+//!
+//! The watch follows the folders so a package dropped in or edited shows up
 //! without a restart. Events are hints to scan again, never a diff.
 
 use std::path::{Path, PathBuf};
@@ -14,6 +18,8 @@ use std::time::Duration;
 
 use notify_debouncer_full::notify::{EventKind, RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
+
+use rox_package::kind::{self, Kind, Wrong};
 
 use crate::hash;
 use crate::manifest::{self, Manifest};
@@ -28,7 +34,7 @@ static UNPACKING: Mutex<()> = Mutex::new(());
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Origin {
     Folder,
-    /// The `.roxp` the plugin was unpacked from.
+    /// The `.roxp` or `.roxr` the package was unpacked from.
     Package(PathBuf),
 }
 
@@ -42,9 +48,12 @@ pub struct Loaded {
     /// points at its archive.
     pub dir: PathBuf,
     pub origin: Origin,
-    /// None when `plugin.json` is missing or doesn't parse.
+    /// What its manifest declares. One that doesn't load is the kind its
+    /// refusal names, or the kind of the folder it was found in.
+    pub kind: Kind,
+    /// None when the manifest is missing or doesn't parse.
     pub manifest: Option<Manifest>,
-    /// `plugin.json` as written, which an approval stores for the next diff.
+    /// The manifest as written, which an approval stores for the next diff.
     pub document: serde_json::Value,
     /// Empty when the folder couldn't be hashed.
     pub hash: String,
@@ -65,11 +74,15 @@ impl Loaded {
         self.manifest.is_some() && self.error.is_none()
     }
 
-    fn failed(id: String, dir: PathBuf, origin: Origin, error: String) -> Loaded {
+    fn failed(id: String, dir: PathBuf, origin: Origin, kind: Kind, error: String) -> Loaded {
+        // A package of the other kind lists on that kind's page.
+        let kind = kind::refused(&error).map_or(kind, |(named, _)| named);
+
         Loaded {
             id,
             dir,
             origin,
+            kind,
             manifest: None,
             document: serde_json::Value::Null,
             hash: String::new(),
@@ -81,72 +94,92 @@ impl Loaded {
     }
 }
 
-/// Every folder, then every `*.roxp`. A folder shadows a package with
-/// its id. A second package with an id already taken fails to load and
-/// says which file holds it. Sorted by id, with the plugin that holds an id
-/// ahead of any row refused for it. A missing `dir` scans to nothing; stray
-/// files beside the plugins are skipped.
-pub fn scan(dir: &Path, cache: &Path) -> Vec<Loaded> {
-    let mut folders = Vec::new();
+/// Every folder, then every package, across `roots`, each the folder a kind
+/// is kept in. A folder shadows a package with its id. A second package
+/// with an id already taken, or a second folder, fails to load and says
+/// which holds it. A package of the other kind fails to load and says where
+/// it goes. Sorted by id, with the package that holds an id ahead of any row
+/// refused for it. A missing root scans to nothing; stray files beside the
+/// packages are skipped.
+pub fn scan(roots: &[(Kind, &Path)], cache: &Path) -> Vec<Loaded> {
+    let mut folders: Vec<Loaded> = Vec::new();
     let mut archives = Vec::new();
     let mut refused = Vec::new();
 
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let path = entry.path();
-        let is_package = path.extension().is_some_and(|ext| ext == package::EXT);
+    for (root, dir) in roots {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = entry.path();
+            let is_package = Kind::of_path(&path).is_some();
 
-        // `file_type` doesn't follow links, so a linked folder shows as one.
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_symlink() && is_package {
-            let stem = stem_of(&path);
-            let origin = Origin::Package(path.clone());
-            refused.push(Loaded::failed(
-                stem,
-                path,
-                origin,
-                "the package is a symlink".into(),
-            ));
-        } else if kind.is_symlink() {
-            let error = "the folder is a symlink".into();
-            folders.push(Loaded::failed(name, path, Origin::Folder, error));
-        } else if kind.is_dir() {
-            folders.push(load(name, path, Origin::Folder));
-        } else if kind.is_file() && is_package {
-            archives.push(path);
+            // `file_type` doesn't follow links, so a linked folder shows as one.
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() && is_package {
+                let stem = stem_of(&path);
+                let origin = Origin::Package(path.clone());
+                let error = "the package is a symlink".into();
+                refused.push(Loaded::failed(stem, path, origin, *root, error));
+            } else if file_type.is_symlink() {
+                let error = "the folder is a symlink".into();
+                folders.push(Loaded::failed(name, path, Origin::Folder, *root, error));
+            } else if file_type.is_dir() {
+                let loaded = load(name, path, Origin::Folder, *root);
+                match folders.iter().find(|held| held.id == loaded.id) {
+                    Some(holder) => {
+                        let error = held(holder, &loaded.id);
+                        refused.push(Loaded::failed(
+                            loaded.id,
+                            loaded.dir,
+                            Origin::Folder,
+                            *root,
+                            error,
+                        ));
+                    }
+                    None => folders.push(loaded),
+                }
+            } else if file_type.is_file() && is_package {
+                archives.push((*root, path));
+            }
         }
     }
 
     // "Earlier" has to mean the same thing on every scan.
-    archives.sort();
+    archives.sort_by(|a, b| a.1.cmp(&b.1));
 
     let mut claimed: Vec<Loaded> = Vec::new();
     let mut kept: Vec<(String, String)> = Vec::new();
     let unpacking = UNPACKING.lock().unwrap_or_else(|e| e.into_inner());
 
-    for archive in archives {
+    for (root, archive) in archives {
         let origin = Origin::Package(archive.clone());
         let peek = match package::peek(&archive) {
             Ok(peek) => peek,
             Err(e) => {
-                refused.push(Loaded::failed(stem_of(&archive), archive, origin, e));
+                refused.push(Loaded::failed(stem_of(&archive), archive, origin, root, e));
                 continue;
             }
         };
 
-        let id = peek.manifest.id;
+        let id = peek.manifest.id.clone();
+        let kind = peek.manifest.kind();
+        if kind != root {
+            let error = kind.wrong(Wrong::Place);
+            refused.push(Loaded::failed(id, archive, origin, kind, error));
+            continue;
+        }
+
         if let Some(holder) = folders.iter().chain(&claimed).find(|l| l.id == id) {
-            let error = format!("{} already holds plugin {id}", holder_name(holder));
-            refused.push(Loaded::failed(id, archive, origin, error));
+            let error = held(holder, &id);
+            refused.push(Loaded::failed(id, archive, origin, kind, error));
             continue;
         }
 
         kept.push((id.clone(), peek.hash[..16].to_string()));
         claimed.push(match package::unpack(&archive, cache) {
-            Ok(copy) => load(id, copy, origin),
-            Err(e) => Loaded::failed(id, archive, origin, e),
+            Ok(copy) => load(id, copy, origin, kind),
+            Err(e) => Loaded::failed(id, archive, origin, kind, e),
         });
     }
 
@@ -168,9 +201,25 @@ fn stem_of(archive: &Path) -> String {
         .unwrap_or_default()
 }
 
+fn held(holder: &Loaded, id: &str) -> String {
+    format!(
+        "{} already holds {} {id}",
+        holder_name(holder),
+        holder.kind.noun()
+    )
+}
+
 fn holder_name(holder: &Loaded) -> String {
     match &holder.origin {
-        Origin::Folder => format!("the folder {}", holder.id),
+        Origin::Folder => {
+            let parent = holder
+                .dir
+                .parent()
+                .and_then(|parent| parent.file_name())
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            format!("the folder {parent}/{}", holder.id)
+        }
         Origin::Package(archive) => archive
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -216,15 +265,15 @@ fn sweep(cache: &Path, kept: &[(String, String)]) {
     }
 }
 
-pub(crate) fn load(id: String, dir: PathBuf, origin: Origin) -> Loaded {
-    let manifest = match manifest::load(&dir) {
+pub(crate) fn load(id: String, dir: PathBuf, origin: Origin, kind: Kind) -> Loaded {
+    let manifest = match manifest::load(&dir, kind) {
         Ok(manifest) => manifest,
-        Err(e) => return Loaded::failed(id, dir, origin, e),
+        Err(e) => return Loaded::failed(id, dir, origin, kind, e),
     };
 
     // A second parse of a file just read whole, kept apart from the typed
     // one so the stored copy has every key the author wrote.
-    let document = std::fs::read_to_string(dir.join(manifest::FILE))
+    let document = std::fs::read_to_string(dir.join(kind.manifest()))
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or(serde_json::Value::Null);
@@ -248,7 +297,8 @@ pub(crate) fn load(id: String, dir: PathBuf, origin: Origin) -> Loaded {
     // named for its hash, the id the archive's manifest gave.
     let error = match manifest.id == id {
         false => Some(format!(
-            "the folder is named {id} but holds plugin {}",
+            "the folder is named {id} but holds {} {}",
+            kind.noun(),
             manifest.id
         )),
         true => reserved_error(&dir)
@@ -262,6 +312,7 @@ pub(crate) fn load(id: String, dir: PathBuf, origin: Origin) -> Loaded {
         id,
         dir,
         origin,
+        kind,
         manifest: Some(crate::shown::manifest(manifest)),
         document,
         hash,
@@ -295,32 +346,42 @@ fn reserved_error(dir: &Path) -> Option<String> {
     })
 }
 
-/// Follows the plugins folder, and its parent until the folder exists: rox
-/// never creates it on its own. Dropping this stops the watch.
+/// Follows the package folders, and the parent of each until it exists: rox
+/// never creates one on its own. Dropping this stops the watch.
 pub struct Watch {
-    dir: PathBuf,
+    dirs: Vec<PathBuf>,
     debouncer: Mutex<Debouncer<RecommendedWatcher, RecommendedCache>>,
-    /// Whether the folder itself is watched.
-    armed: Mutex<bool>,
+    /// Which of `dirs` are watched themselves.
+    armed: Mutex<Vec<bool>>,
 }
 
 impl Watch {
     /// `changed` runs on the watcher's thread after each settled burst. Call
-    /// [`Watch::arm`] from it, or after anything that creates the folder.
-    pub fn new(dir: &Path, changed: impl Fn() + Send + 'static) -> Result<Watch, String> {
-        let parent = dir
-            .parent()
-            .ok_or_else(|| format!("{} has no parent", dir.display()))?
-            .to_path_buf();
-        // FSEvents reports paths with symlinks resolved, inotify as watched,
-        // so an event can name the folder either way. The folder may not
-        // exist yet, so its parent is what resolves.
-        let resolved = parent
-            .canonicalize()
-            .ok()
-            .zip(dir.file_name())
-            .map(|(parent, name)| parent.join(name));
-        let own: Vec<PathBuf> = std::iter::once(dir.to_path_buf()).chain(resolved).collect();
+    /// [`Watch::arm`] from it, or after anything that creates a folder.
+    pub fn new(dirs: &[PathBuf], changed: impl Fn() + Send + 'static) -> Result<Watch, String> {
+        let mut parents: Vec<PathBuf> = Vec::new();
+        let mut own: Vec<PathBuf> = Vec::new();
+
+        for dir in dirs {
+            let parent = dir
+                .parent()
+                .ok_or_else(|| format!("{} has no parent", dir.display()))?
+                .to_path_buf();
+            // FSEvents reports paths with symlinks resolved, inotify as
+            // watched, so an event can name the folder either way. The folder
+            // may not exist yet, so its parent is what resolves.
+            let resolved = parent
+                .canonicalize()
+                .ok()
+                .zip(dir.file_name())
+                .map(|(parent, name)| parent.join(name));
+
+            own.push(dir.clone());
+            own.extend(resolved);
+            if !parents.contains(&parent) {
+                parents.push(parent);
+            }
+        }
 
         let mut debouncer = new_debouncer(DEBOUNCE, None, move |result: DebounceEventResult| {
             let Ok(batch) = result else {
@@ -342,36 +403,40 @@ impl Watch {
         })
         .map_err(|e| e.to_string())?;
 
-        debouncer
-            .watch(&parent, RecursiveMode::NonRecursive)
-            .map_err(|e| format!("{}: {e}", parent.display()))?;
+        for parent in &parents {
+            debouncer
+                .watch(parent, RecursiveMode::NonRecursive)
+                .map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
 
         let watch = Watch {
-            dir: dir.to_path_buf(),
+            dirs: dirs.to_vec(),
             debouncer: Mutex::new(debouncer),
-            armed: Mutex::new(false),
+            armed: Mutex::new(vec![false; dirs.len()]),
         };
         watch.arm();
 
         Ok(watch)
     }
 
-    /// Watches the folder itself once it exists, and notes when it's gone so
-    /// a new one is picked up.
+    /// Watches each folder itself once it exists, and notes when one is gone
+    /// so a new one is picked up.
     pub fn arm(&self) {
         let (Ok(mut armed), Ok(mut debouncer)) = (self.armed.lock(), self.debouncer.lock()) else {
             return;
         };
 
-        let exists = self.dir.is_dir();
-        if exists && !*armed {
-            match debouncer.watch(&self.dir, RecursiveMode::Recursive) {
-                Ok(()) => *armed = true,
-                Err(e) => log::warn!("plugins: not watching {}: {e}", self.dir.display()),
+        for (dir, armed) in self.dirs.iter().zip(armed.iter_mut()) {
+            let exists = dir.is_dir();
+            if exists && !*armed {
+                match debouncer.watch(dir, RecursiveMode::Recursive) {
+                    Ok(()) => *armed = true,
+                    Err(e) => log::warn!("plugins: not watching {}: {e}", dir.display()),
+                }
+            } else if !exists && *armed {
+                let _ = debouncer.unwatch(dir);
+                *armed = false;
             }
-        } else if !exists && *armed {
-            let _ = debouncer.unwatch(&self.dir);
-            *armed = false;
         }
     }
 }
@@ -436,7 +501,7 @@ mod tests {
         let scratch = Scratch::new("good");
         scratch.plugin("tones");
 
-        let found = scan(&scratch.0, &scratch.cache());
+        let found = scan(&[(Kind::Plugin, &scratch.0)], &scratch.cache());
         assert_eq!(found.len(), 1);
 
         let tones = &found[0];
@@ -478,7 +543,7 @@ mod tests {
         with_icon("peeks", "icon.svg");
         scratch.write("peeks/icon.svg", "<svg><IMAGE href='/etc/passwd'/></svg>");
 
-        let found = scan(&scratch.0, &scratch.cache());
+        let found = scan(&[(Kind::Plugin, &scratch.0)], &scratch.cache());
         let by_id = |id: &str| found.iter().find(|p| p.id == id).unwrap();
 
         assert!(by_id("good").runs(), "{:?}", by_id("good").error);
@@ -530,7 +595,7 @@ mod tests {
         with_icon("peeks", "save.svg");
         scratch.write("peeks/save.svg", "<svg><feImage href='/etc/passwd'/></svg>");
 
-        let found = scan(&scratch.0, &scratch.cache());
+        let found = scan(&[(Kind::Plugin, &scratch.0)], &scratch.cache());
         let by_id = |id: &str| found.iter().find(|p| p.id == id).unwrap();
 
         let good = by_id("good");
@@ -556,7 +621,7 @@ mod tests {
         scratch.plugin("tones");
         scratch.write("tones/bin/rox-no-such-program", "binary");
 
-        let found = scan(&scratch.0, &scratch.cache());
+        let found = scan(&[(Kind::Plugin, &scratch.0)], &scratch.cache());
         assert_eq!(
             found[0].programs,
             vec![("rox-no-such-program".into(), true)]
@@ -569,7 +634,7 @@ mod tests {
         scratch.write("broken/plugin.json", r#"{ "id": "broken", "tools": [] }"#);
         scratch.write("empty/readme.txt", "no manifest here");
 
-        let found = scan(&scratch.0, &scratch.cache());
+        let found = scan(&[(Kind::Plugin, &scratch.0)], &scratch.cache());
         let ids: Vec<&str> = found.iter().map(|loaded| loaded.id.as_str()).collect();
         assert_eq!(ids, ["broken", "empty"]);
 
@@ -586,7 +651,7 @@ mod tests {
         scratch.plugin("tones");
         std::fs::rename(scratch.0.join("tones"), scratch.0.join("other")).unwrap();
 
-        let found = scan(&scratch.0, &scratch.cache());
+        let found = scan(&[(Kind::Plugin, &scratch.0)], &scratch.cache());
         let error = found[0].error.as_deref().unwrap_or_default();
         assert!(error.contains("holds plugin tones"), "{error}");
     }
@@ -599,7 +664,7 @@ mod tests {
         scratch.write("tones/_rox/signature", "sig");
         scratch.write("upper/_ROX/signature", "sig");
 
-        for plugin in scan(&scratch.0, &scratch.cache()) {
+        for plugin in scan(&[(Kind::Plugin, &scratch.0)], &scratch.cache()) {
             let error = plugin.error.as_deref().unwrap_or_default();
             assert!(error.contains("_rox/"), "{}: {error}", plugin.id);
         }
@@ -612,7 +677,7 @@ mod tests {
         scratch.write("notes.txt", "not a plugin");
         scratch.write(".DS_Store", "");
 
-        let ids: Vec<String> = scan(&scratch.0, &scratch.cache())
+        let ids: Vec<String> = scan(&[(Kind::Plugin, &scratch.0)], &scratch.cache())
             .into_iter()
             .map(|l| l.id)
             .collect();
@@ -627,7 +692,7 @@ mod tests {
         std::os::unix::fs::symlink(scratch.0.join("tones"), scratch.0.join("linked")).unwrap();
         std::os::unix::fs::symlink("/etc/hosts", scratch.0.join("tones/hosts")).unwrap();
 
-        let found = scan(&scratch.0, &scratch.cache());
+        let found = scan(&[(Kind::Plugin, &scratch.0)], &scratch.cache());
         let linked = found.iter().find(|l| l.id == "linked").unwrap();
         assert!(linked.manifest.is_none());
         assert_eq!(linked.error.as_deref(), Some("the folder is a symlink"));
@@ -641,10 +706,14 @@ mod tests {
     fn a_changed_byte_changes_the_hash() {
         let scratch = Scratch::new("changed");
         scratch.plugin("tones");
-        let before = scan(&scratch.0, &scratch.cache())[0].hash.clone();
+        let before = scan(&[(Kind::Plugin, &scratch.0)], &scratch.cache())[0]
+            .hash
+            .clone();
 
         scratch.write("tones/bin/tones", "binarY");
-        let after = scan(&scratch.0, &scratch.cache())[0].hash.clone();
+        let after = scan(&[(Kind::Plugin, &scratch.0)], &scratch.cache())[0]
+            .hash
+            .clone();
 
         assert!(!before.is_empty());
         assert_ne!(before, after);
@@ -661,7 +730,7 @@ mod tests {
 
         let (tx, rx) = std::sync::mpsc::channel();
         let dir = scratch.0.join("link/plugins");
-        let watch = Watch::new(&dir, move || {
+        let watch = Watch::new(std::slice::from_ref(&dir), move || {
             let _ = tx.send(());
         })
         .unwrap();
@@ -676,6 +745,12 @@ mod tests {
     #[test]
     fn a_missing_folder_scans_to_nothing() {
         let scratch = Scratch::new("missing");
-        assert!(scan(&scratch.0.join("plugins"), &scratch.cache()).is_empty());
+        assert!(
+            scan(
+                &[(Kind::Plugin, &scratch.0.join("plugins"))],
+                &scratch.cache()
+            )
+            .is_empty()
+        );
     }
 }

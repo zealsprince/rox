@@ -66,6 +66,27 @@
         </dict>
         <dict>
             <key>UTTypeIdentifier</key>
+            <string>com.zealsprince.rox.renderer</string>
+            <key>UTTypeDescription</key>
+            <string>rox renderer</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>roxr</string>
+                </array>
+                <key>public.mime-type</key>
+                <array>
+                    <string>application/x-rox-renderer</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
             <string>com.zealsprince.rox.object</string>
             <key>UTTypeDescription</key>
             <string>rox object</string>
@@ -110,6 +131,18 @@
             <key>LSItemContentTypes</key>
             <array>
                 <string>com.zealsprince.rox.plugin</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>rox renderer</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Owner</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>com.zealsprince.rox.renderer</string>
             </array>
         </dict>
         <dict>

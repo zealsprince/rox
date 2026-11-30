@@ -1,8 +1,8 @@
-//! The Windows file associations for `.roxw`, `.roxp`, `.roxo` and `rox://`
-//! links, written under `HKCU\Software\Classes` and pointed at the running
-//! exe. The installer writes the same keys (`scripts/rox.iss`), but the
-//! self-update swaps only the exe files, so an install that updated itself
-//! into a version with new keys never sees them. [`heal`] closes that gap at
+//! The Windows file associations for `.roxw`, `.roxp`, `.roxr`, `.roxo` and
+//! `rox://` links, written under `HKCU\Software\Classes` and pointed at the
+//! running exe. The installer writes the same keys (`scripts/rox.iss`), but
+//! the self-update swaps only the exe files, so an install that updated
+//! itself into a version with new keys never sees them. [`heal`] closes that gap at
 //! each launch, the way the AppImage's menu entry heals on Linux.
 //!
 //! A portable run writes nothing, since it leaves no trace on the machine.
@@ -12,9 +12,10 @@
 use std::path::Path;
 
 /// Extension, ProgID and the type name Explorer shows.
-const DOCUMENTS: [(&str, &str, &str); 3] = [
+const DOCUMENTS: [(&str, &str, &str); 4] = [
     (".roxw", "rox.workspace", "rox workspace"),
     (".roxp", "rox.plugin", "rox plugin"),
+    (".roxr", "rox.renderer", "rox renderer"),
     (".roxo", "rox.object", "rox object"),
 ];
 
@@ -228,9 +229,19 @@ mod tests {
             [
                 (".roxw", "rox.workspace"),
                 (".roxp", "rox.plugin"),
+                (".roxr", "rox.renderer"),
                 (".roxo", "rox.object"),
             ]
         );
+
+        // The packages' extensions are the ones rox reads them under.
+        for kind in rox_plugins::Kind::ALL {
+            let ext = format!(".{}", kind.ext());
+            assert!(
+                DOCUMENTS.iter().any(|(extension, ..)| *extension == ext),
+                "{ext}"
+            );
+        }
     }
 
     #[test]

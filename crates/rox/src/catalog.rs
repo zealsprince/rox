@@ -581,6 +581,30 @@ fn forget_in(installs: &mut Installs, file: &str) {
     installs.installed.retain(|record| record.file != file);
 }
 
+/// Renderers moved out of the plugins folder at startup: a record naming
+/// the old file names the new one, so its card still knows it's installed.
+/// The recorded sha256 stays the download's, since that's what the index
+/// compares, and the moved file's bytes differ from it.
+pub(crate) fn relocated(moved: &[rox_plugins::relocate::Moved]) {
+    let moves: Vec<(String, String)> = moved
+        .iter()
+        .map(|moved| (relative(&moved.from), relative(&moved.to)))
+        .collect();
+    if moves.is_empty() {
+        return;
+    }
+
+    edit_installs(|installs| relocated_in(installs, &moves));
+}
+
+fn relocated_in(installs: &mut Installs, moves: &[(String, String)]) {
+    for record in &mut installs.installed {
+        if let Some((_, to)) = moves.iter().find(|(from, _)| *from == record.file) {
+            record.file = to.clone();
+        }
+    }
+}
+
 // ── How an installed package runs ──
 
 /// How the installed package `id` runs, in the index's terms, for an update
@@ -838,8 +862,8 @@ pub(crate) fn cancel(cx: &mut App) {
 enum Stored {
     /// With what its card says when it went over an earlier install's file.
     Workspace(Box<WorkspaceBundle>, Option<Update>),
-    /// The name to show, and whether it's a renderer.
-    Plugin(String, bool),
+    /// The name to show, and which page lists it.
+    Plugin(String, rox_plugins::Kind),
     /// Offered to a canvas whether it's a first install or an update.
     Object(String),
 }
@@ -983,15 +1007,12 @@ fn fetch_and_store(
         .resolve(&summary.latest.file)
         .map_err(Problem::Other)?;
 
-    let ext = match summary.kind {
-        Kind::Workspace => roxw::EXT,
-        Kind::Plugin | Kind::Renderer => package::EXT,
-        Kind::Object => roxo::EXT,
-        Kind::Unknown => {
-            return Err(Problem::Package(
-                "that kind of package doesn't install".into(),
-            ));
-        }
+    // Stored under its kind's extension, so the store step holds what it
+    // reads to the kind the index listed it as.
+    let Some(ext) = summary.kind.ext() else {
+        return Err(Problem::Package(
+            "that kind of package doesn't install".into(),
+        ));
     };
 
     // Only one install runs, so anything here is a leftover.
@@ -1112,21 +1133,23 @@ fn store(
             Ok((Stored::Workspace(Box::new(bundle), None), path))
         }
 
-        // The manifest says which page it lands on, whichever of the two the
-        // index listed it as.
+        // The download carries its kind's extension, so a package of the
+        // other kind is refused here with the line saying how it ships.
         Kind::Plugin | Kind::Renderer => {
-            // The catalog's id for a plugin is its manifest's. One that
+            // The catalog's id for a package is its manifest's. One that
             // differs would record an install under the wrong name.
             let peek = package::peek(file)?;
             if peek.manifest.id != summary.id {
                 return Err(format!(
-                    "the package holds another plugin than {}",
+                    "the package holds another {} than {}",
+                    peek.manifest.kind().noun(),
                     summary.id
                 ));
             }
 
             let id = host::install_file(file)?;
-            let path = settings::plugins_dir().join(format!("{id}.{}", package::EXT));
+            let kind = peek.manifest.kind();
+            let path = settings::package_dir(kind).join(format!("{id}.{}", kind.ext()));
 
             Ok((
                 Stored::Plugin(
@@ -1135,7 +1158,7 @@ fn store(
                         rox_plugins::shown::NAME_MAX,
                         false,
                     ),
-                    peek.manifest.is_renderer(),
+                    kind,
                 ),
                 path,
             ))
@@ -1277,10 +1300,10 @@ fn offer(stored: Stored, cx: &mut App) {
             });
         }
 
-        Stored::Plugin(name, renderer) => {
+        Stored::Plugin(name, kind) => {
             host::rescan(cx);
             crate::workspace::with_front_workspace(cx, move |_, window, cx| {
-                let page = crate::documents::installed_page(renderer);
+                let page = crate::documents::installed_page(kind);
                 rox_panel_api::panel_settings::open_app_page(page, window, cx);
                 Toast::new(
                     panel::Tone::Good,
@@ -1642,6 +1665,10 @@ mod tests {
     }
 
     fn package(id: &str, kind: &str, sha256: &str) -> Summary {
+        let ext = serde_json::from_value::<Kind>(serde_json::json!(kind))
+            .unwrap()
+            .ext()
+            .unwrap();
         let packages = serde_json::json!([{
             "id": id,
             "kind": kind,
@@ -1650,7 +1677,7 @@ mod tests {
             "summary": "One line.",
             "latest": {
                 "version": "1",
-                "file": format!("files/{id}"),
+                "file": format!("files/{id}.{ext}"),
                 "bytes": 10,
                 "sha256": sha256,
                 "min_rox": "1.0.0",
@@ -1817,6 +1844,25 @@ mod tests {
         assert!(refused.contains("symlink"), "{refused}");
 
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_moved_renderers_record_follows_it() {
+        let mut installs = Installs {
+            installed: vec![
+                record("bars", Kind::Renderer, "plugins/bars.roxp"),
+                record("tones", Kind::Plugin, "plugins/tones.roxp"),
+            ],
+            ..Installs::default()
+        };
+
+        relocated_in(
+            &mut installs,
+            &[("plugins/bars.roxp".into(), "renderers/bars.roxr".into())],
+        );
+
+        let files: Vec<&str> = installs.installed.iter().map(|r| r.file.as_str()).collect();
+        assert_eq!(files, ["renderers/bars.roxr", "plugins/tones.roxp"]);
     }
 
     #[test]

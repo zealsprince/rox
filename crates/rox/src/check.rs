@@ -6,9 +6,9 @@
 //!
 //! Nothing here is a second reading of a format. A `.roxw` goes through the
 //! import a file from disk takes and a `.roxo` through the object install,
-//! each into a scratch folder that's removed afterwards. A `.roxp` is
-//! peeked, copied into a scratch plugins folder and scanned as rox's
-//! plugins folder is, and it passes only when it loads. The consent card is
+//! each into a scratch folder that's removed afterwards. A `.roxp` or a
+//! `.roxr` is peeked, copied into a scratch folder of its kind and scanned as
+//! rox's own folder is, and it passes only when it loads. The consent card is
 //! the enable card's own [`Model`], with the tier worded for a system that
 //! holds the whole sandbox, so the report is the same on every machine that
 //! runs it. A catalog is read with the client's own parser and caps.
@@ -25,9 +25,8 @@ use sha2::{Digest, Sha256};
 use rox_core::settings::{self, PluginRecord, roxo, roxw};
 use rox_net::sources::catalog as wire;
 use rox_package::preview::{self, Preview};
-use rox_plugins::Loaded;
-use rox_plugins::package;
 use rox_plugins::sandbox::{Gaps, Support, Tier};
+use rox_plugins::{Kind, Loaded, package};
 use rox_services::plugins::{self as host, Grant};
 
 use crate::enable_card::{self, EnableCard, Mark, Model, ORDER, Part, Row, Section, Tone};
@@ -36,7 +35,7 @@ const USAGE: &str = "\
 usage: rox --check <file> [--since <older file>] [--previews <dir>]
        rox --check-catalog <site dir>
 
---check reads a .roxp, .roxw or .roxo the way rox's own import does and
+--check reads a .roxp, .roxr, .roxw or .roxo the way rox's own import does and
 prints what it found as JSON. --since words the consent card as an update
 from the older file. --previews writes the pictures that passed into a new
 folder. --check-catalog reads <site dir>/v1/ with rox's catalog parser.
@@ -183,11 +182,11 @@ fn check_file(scratch: &Scratch, file: &Path, since: Option<&Path>, out: Option<
         Err(why) => return refused(why),
     };
 
-    let checked = match ext.as_str() {
-        package::EXT => check_package(scratch, file, since),
-        roxw::EXT => check_workspace(scratch, file),
-        roxo::EXT => check_object(scratch, file),
-        _ => Err("it isn't a .roxp, .roxw or .roxo file".into()),
+    let checked = match (Kind::of_ext(&ext), ext.as_str()) {
+        (Some(_), _) => check_package(scratch, file, since),
+        (None, roxw::EXT) => check_workspace(scratch, file),
+        (None, roxo::EXT) => check_object(scratch, file),
+        _ => Err("it isn't a .roxp, .roxr, .roxw or .roxo file".into()),
     };
     let found = match checked {
         Ok(found) => found,
@@ -245,9 +244,9 @@ fn measure(file: &Path) -> Result<(u64, String), String> {
 /// What the archive unpacks to and how many files it holds, listed under
 /// its own format's limits.
 fn unpacked(file: &Path, ext: &str) -> Result<(u64, usize), String> {
-    let limits = match ext {
-        package::EXT => package::LIMITS,
-        roxw::EXT => roxw::LIMITS,
+    let limits = match (Kind::of_ext(ext), ext) {
+        (Some(_), _) => package::LIMITS,
+        (None, roxw::EXT) => roxw::LIMITS,
         _ => roxo::LIMITS,
     };
     let entries = rox_package::list(file, &limits)?;
@@ -257,20 +256,21 @@ fn unpacked(file: &Path, ext: &str) -> Result<(u64, usize), String> {
 
 // ── Plugins and renderers ──
 
-/// The plugin as a scan of a plugins folder holding only it loads it, or
+/// The package as a scan of its kind's folder holding only it loads it, or
 /// why it doesn't load.
 fn scan_package(scratch: &Scratch, file: &Path, slot: &str) -> Result<Loaded, String> {
     let peek = package::peek(file)?;
+    let kind = peek.manifest.kind();
 
-    let plugins = scratch.join(&format!("{slot}/plugins"));
+    let folder = scratch.join(&format!("{slot}/{}", kind.folder()));
     let cache = scratch.join(&format!("{slot}/cache"));
-    rox_package::fresh::dir(&plugins).map_err(|e| e.to_string())?;
+    rox_package::fresh::dir(&folder).map_err(|e| e.to_string())?;
 
     // The name rox's own install gives it.
-    let copy = plugins.join(format!("{}.{}", peek.manifest.id, package::EXT));
+    let copy = folder.join(format!("{}.{}", peek.manifest.id, kind.ext()));
     rox_package::fresh::copy(file, &copy).map_err(|e| e.to_string())?;
 
-    let loaded = rox_plugins::loader::scan(&plugins, &cache)
+    let loaded = rox_plugins::loader::scan(&[(kind, &folder)], &cache)
         .into_iter()
         .find(|loaded| loaded.id == peek.manifest.id)
         .ok_or_else(|| format!("{} didn't scan", peek.manifest.id))?;
@@ -499,10 +499,11 @@ fn write_previews(
     }
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
 
-    // A plugin's pictures are read from the copy its scan unpacked.
-    let unpacked = match ext {
-        package::EXT => Some(scan_package(scratch, file, "previews")?.dir),
-        _ => None,
+    // A plugin's or a renderer's pictures are read from the copy its scan
+    // unpacked.
+    let unpacked = match Kind::of_ext(ext) {
+        Some(_) => Some(scan_package(scratch, file, "previews")?.dir),
+        None => None,
     };
 
     for picture in pictures.as_array().into_iter().flatten() {
@@ -928,11 +929,14 @@ mod tests {
             "meta": { "author": "someone", "license": "MIT" },
             "capabilities": { "renderer": renderer },
         });
-        write(&folder.join("plugin.json"), manifest.to_string().as_bytes());
+        write(
+            &folder.join("renderer.json"),
+            manifest.to_string().as_bytes(),
+        );
         write(&folder.join("bin/glow"), b"binary");
 
-        let archive = scratch.join(&format!("{id}-{version}.roxp"));
-        package::pack(&folder, &archive).expect("the renderer packs");
+        let archive = scratch.join(&format!("{id}-{version}.roxr"));
+        package::pack(&folder, Kind::Renderer, &archive).expect("the renderer packs");
 
         archive
     }
@@ -976,6 +980,7 @@ mod tests {
         let report = check_file(&scratch, &file, None, None);
         assert_eq!(report["ok"], json!(true), "{report}");
         assert_eq!(report["kind"], "renderer");
+        assert_eq!(report["format"], "roxr");
         assert_eq!(report["id"], "glow");
         assert_eq!(report["sandbox"], "sandboxed network read:music");
         assert_eq!(report["asks"], json!(["network", "read-folders"]));
@@ -1063,6 +1068,17 @@ mod tests {
             "{report}"
         );
 
+        // A package under the other kind's names says how it ships.
+        let renderer = renderer(&scratch, "glow", "1.0", json!({ "label": "Glow" }));
+        let as_plugin = scratch.join("glow-1.0.roxp");
+        std::fs::copy(&renderer, &as_plugin).unwrap();
+        let report = check_file(&scratch, &as_plugin, None, None);
+        assert_eq!(report["ok"], json!(false));
+        assert_eq!(
+            report["refused"],
+            "This is a renderer. A renderer ships as a .roxr file with a renderer.json manifest."
+        );
+
         // Nor is a file that isn't a package at all, whatever it's named.
         let fake = scratch.join("fake.roxw");
         write(&fake, b"<html></html>");
@@ -1115,13 +1131,13 @@ mod tests {
         let scratch = Scratch::new("test-catalog");
         let site = scratch.join("site");
         let file = renderer(&scratch, "glow", "1.0", json!({ "label": "Glow" }));
-        let published = site.join("v1/files/glow-1.0.roxp");
+        let published = site.join("v1/files/glow-1.0.roxr");
         write(&published, &std::fs::read(&file).unwrap());
         let (bytes, sha256) = measure(&published).unwrap();
 
         let version = json!({
             "version": "1.0",
-            "file": "files/glow-1.0.roxp",
+            "file": "files/glow-1.0.roxr",
             "bytes": bytes,
             "sha256": sha256,
             "min_rox": "2.0.0",

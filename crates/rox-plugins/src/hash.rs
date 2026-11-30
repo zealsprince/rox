@@ -6,8 +6,9 @@
 //! A symlink refuses the plugin instead of being followed: following one
 //! would let the approved hash stand for bytes outside the folder.
 //!
-//! A folder and the `.roxp` packed from it hash the same, so packing never
-//! asks for approval again (ADR 32).
+//! A folder and the package packed from it hash the same, so packing never
+//! asks for approval again (ADR 32). The path is hashed with the bytes, so a
+//! file renamed, the manifest included, is a new hash.
 
 use std::path::{Path, PathBuf};
 
@@ -189,6 +190,21 @@ mod tests {
             .collect();
 
         assert_eq!(scratch.hash(), expected);
+    }
+
+    /// What a renderer moved out of the plugins folder goes through: an
+    /// approval of the old name doesn't stand for the new one.
+    #[test]
+    fn a_renamed_manifest_changes_the_hash() {
+        let scratch = Scratch::new("manifest-renamed");
+        let before = scratch.hash();
+
+        std::fs::rename(
+            scratch.0.join("plugin.json"),
+            scratch.0.join("renderer.json"),
+        )
+        .unwrap();
+        assert_ne!(scratch.hash(), before);
     }
 
     #[test]

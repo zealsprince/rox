@@ -15,6 +15,11 @@
     <sub-class-of type="application/zip"/>
     <glob pattern="*.roxp"/>
   </mime-type>
+  <mime-type type="application/x-rox-renderer">
+    <comment>rox renderer</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.roxr"/>
+  </mime-type>
   <mime-type type="application/x-rox-object">
     <comment>rox object</comment>
     <sub-class-of type="application/zip"/>

@@ -67,3 +67,5 @@ already concedes local software, but the card is the one place a user reads befo
 approving, and a preview shown there should be the one approved. Pack checks every
 picture and refuses the package with the reason; a reader skips a bad one. [ADR
 35](35-adr-package-security.md)'s amendment of the same date holds the rules.
+
+**Amended 2026-11-29: a renderer's names.** With [ADR 37](37-adr-render-targets.md)'s amendment of the same date. A renderer is this record's package under names of its own: a `.roxr` with `renderer.json` at its root, installed into a renderers folder beside the plugins folder. Everything else here holds for it: the hash over the entries, the unpacked copy under its hash in the one cache, a folder shadowing a package, a wrapped folder refused, and an update taking the Changed path. A `.roxp` that holds a renderer, or a `.roxr` that holds a plugin, is refused with a line saying how that kind ships. An id is one package's across both folders, since one approval record holds it.

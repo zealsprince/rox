@@ -12,9 +12,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use rox_plugins::manifest;
 use rox_plugins::process::{self, Extra};
 use rox_plugins::sandbox::{self, Profile, Support};
+use rox_plugins::{Kind, manifest};
 use serde_json::json;
 
 /// A scratch tree standing in for the user's: a home with a secret, rox's
@@ -51,7 +51,7 @@ impl Scene {
 
         let package = dir("data/plugins/sandbox-probe");
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sandbox-probe");
-        for name in ["plugin.json", "probe.py"] {
+        for name in ["renderer.json", "probe.py"] {
             std::fs::copy(fixture.join(name), package.join(name)).unwrap();
         }
 
@@ -113,7 +113,7 @@ impl Scene {
 
     /// Runs the probe confined, answering each try's word by name.
     fn probe(&self, reads: &[PathBuf], network: bool) -> HashMap<String, String> {
-        let manifest = manifest::load(&self.package).unwrap();
+        let manifest = manifest::load(&self.package, Kind::Renderer).unwrap();
         let command = manifest::entry_for(&manifest, &self.package).unwrap();
         let interpreter = self.install(Path::new(command.get_program()));
 
@@ -555,7 +555,7 @@ impl Scene {
         targets["resolve"] = json!(network);
         std::fs::write(&targets_at, targets.to_string()).unwrap();
 
-        let manifest = manifest::load(&self.package).unwrap();
+        let manifest = manifest::load(&self.package, Kind::Renderer).unwrap();
         let mut command = manifest::entry_for(&manifest, &self.package).unwrap();
         command.env("PROBE_OUT", "stdout");
         let interpreter = self.install(Path::new(command.get_program()));
@@ -699,7 +699,7 @@ fn a_sandboxed_host_runs_the_tones_example() {
     let scene = Scene::new("plugin-tones");
     let (home, data) = scene.plugin_folders();
     let tones = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins/tones");
-    let manifest = manifest::load(&tones).unwrap();
+    let manifest = manifest::load(&tones, Kind::Plugin).unwrap();
     assert!(
         manifest.capabilities.sandbox.is_some(),
         "the example asks for the sandbox"
@@ -850,7 +850,7 @@ fn host_list_probe(scene: &Scene) -> (HashMap<String, String>, Vec<String>, Path
     });
     std::fs::write(&targets_at, targets.to_string()).unwrap();
 
-    let manifest = manifest::load(&scene.package).unwrap();
+    let manifest = manifest::load(&scene.package, Kind::Renderer).unwrap();
     let mut command = manifest::entry_for(&manifest, &scene.package).unwrap();
     command.env("PROBE_OUT", "stdout");
     let interpreter = scene.install(Path::new(command.get_program()));
@@ -1030,7 +1030,7 @@ fn a_plugins_proxy_goes_when_the_plugin_does() {
     )
     .unwrap();
 
-    let manifest = manifest::load(&plugin).unwrap();
+    let manifest = manifest::load(&plugin, Kind::Plugin).unwrap();
     let command = manifest::entry_for(&manifest, &plugin).unwrap();
     let interpreter = scene.install(Path::new(command.get_program()));
     let profile =

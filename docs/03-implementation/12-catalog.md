@@ -26,7 +26,7 @@ with a line in the log (`parse_index`).
   "summary": "One line of plain text.",
   "latest": {
     "version": "1.0",
-    "file": "files/bars-1.0.roxp",
+    "file": "files/bars-1.0.roxr",
     "bytes": 12345,
     "sha256": "64 lowercase hex characters",
     "min_rox": "2.0.0"
@@ -35,12 +35,24 @@ with a line in the log (`parse_index`).
 ```
 
 `kind` is `workspace`, `renderer`, `plugin` or `object`, and an entry of any other kind
-is dropped. A catalog lists a package whose manifest declares `renderer` as `renderer`.
-The kind only decides the tab it lists under. Once installed, the package's manifest
-says what it is: a `.roxp` lands on the Renderers page when its manifest declares a
-renderer and on the Plugins page when it doesn't, whichever kind the index gave it
-(`store`, `rox/src/catalog.rs`). A `renderer` and a `plugin` both download as `.roxp`,
-and both have to hold a manifest whose `id` is the entry's.
+is dropped. The kind decides the tab an entry lists under and the extension its file has
+to carry, and the download is stored under that extension (`Kind::ext`,
+`rox-net/src/sources/catalog.rs`):
+
+| `kind` | The file | What it has to hold |
+|---|---|---|
+| `workspace` | `.roxw` | `workspace.json` |
+| `renderer` | `.roxr` | `renderer.json`, declaring `capabilities.renderer` |
+| `plugin` | `.roxp` | `plugin.json`, declaring no renderer |
+| `object` | `.roxo` | `object.json` |
+
+An entry whose file has another extension is dropped with a line naming the one its kind
+ships as (`check_summary`). A download that holds the other kind's package is refused at
+the store step with the line a file from disk gets, "This is a renderer. A renderer ships
+as a .roxr file with a renderer.json manifest." or the plugin's, and the window shows it
+in the user's language (`store`, `rox/src/catalog.rs`; `why`,
+`rox/src/catalog_window.rs`). A renderer and a plugin both have to hold a manifest whose
+`id` is the entry's.
 
 `requires` lists the ids a workspace or an object uses: each a plain id, and an entry
 naming one that isn't is dropped.
@@ -91,7 +103,8 @@ A record in `installed.json` has the package's `id`, `kind`, `sha256` and `file`
 `origin` when it came from a catalog other than rox's own. A record without `origin` is
 rox's own catalog's. An update is offered only by the origin a package came from: the
 index's `latest.sha256` for the id differs from the record's, and the record's origin is
-the one in use (`updates_in`).
+the one in use (`updates_in`). A renderer moved out of the plugins folder at startup has
+its record's `file` moved with it (`relocated`).
 
 The index read last is also kept in memory with the origin it came from (`keep` and
 `listed`), read at startup off the main thread (`prime`) and on every refresh. The lines
@@ -214,7 +227,7 @@ from disk takes:
 |---|---|
 | `.roxw` | The workspace import into the scratch folder (`import_file_in`), then the card's previews through `roxw::read_preview`. Its shaders are the ones the apply confirm would ask about (`unapproved_shaders`) |
 | `.roxo` | The object install into the scratch folder (`install_in`), every file in its table read against its hash as a place does (`roxo::read_asset`), then its previews |
-| `.roxp` | `package::peek`, a copy into a scratch plugins folder under the name install gives it, and a scan of that folder (`loader::scan`). It passes only when the scan loads it, as Pack requires |
+| `.roxp`, `.roxr` | `package::peek`, a copy into a scratch folder of its kind under the name install gives it, and a scan of that folder (`loader::scan`). It passes only when the scan loads it, as Pack requires. One under the other kind's names is refused with the line install gives. `"format"` is the extension, `roxp` or `roxr` |
 
 For a plugin or a renderer the report carries the enable card's `Model`, both as data
 and as text in the order every host draws it (`ORDER`). The tier the card words is the

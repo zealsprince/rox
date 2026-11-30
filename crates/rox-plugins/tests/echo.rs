@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use rox_plugins::host::STOPPED_AFTER_CRASHES;
-use rox_plugins::{Host, HostConfig, Options, Status, Stream, manifest, process};
+use rox_plugins::{Host, HostConfig, Kind, Options, Status, Stream, manifest, process};
 use serde_json::{Value, json};
 
 fn fixture() -> PathBuf {
@@ -20,7 +20,7 @@ fn host(tag: &str, config: Value) -> Option<Host> {
 
 fn host_in(tag: &str, config: Value, locale: &str) -> Option<Host> {
     let dir = fixture();
-    let manifest = manifest::load(&dir).expect("the fixture's manifest loads");
+    let manifest = manifest::load(&dir, Kind::Plugin).expect("the fixture's manifest loads");
 
     if let Err(e) = manifest::entry_for(&manifest, &dir) {
         eprintln!("skipping the echo fixture tests: {e}");
@@ -202,7 +202,7 @@ fn five_crashes_in_a_row_stop_the_plugin() {
 #[test]
 fn a_plugin_exits_when_its_stdin_closes() {
     let dir = fixture();
-    let manifest = manifest::load(&dir).unwrap();
+    let manifest = manifest::load(&dir, Kind::Plugin).unwrap();
     let Ok(command) = manifest::entry_for(&manifest, &dir) else {
         eprintln!("skipping: no interpreter for the echo fixture");
         return;

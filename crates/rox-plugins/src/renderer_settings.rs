@@ -9,10 +9,13 @@
 //! Titles and labels are the package's own words, shown as written, the
 //! way a plugin's `config_schema` titles are.
 
+use rox_package::kind::Kind;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 
-use crate::manifest::{FILE, misleads};
+use crate::manifest::misleads;
+
+const FILE: &str = Kind::Renderer.manifest();
 
 /// The most settings one renderer can declare.
 pub const MAX_SETTINGS: usize = 32;
@@ -487,7 +490,7 @@ mod tests {
         for apply in [json!("soon"), json!(3), json!(null)] {
             assert_eq!(
                 refused(json!([{ "key": "a", "type": "bool", "title": "A", "apply": apply }])),
-                "plugin.json: setting 0 has an apply that isn't line or restart"
+                "renderer.json: setting 0 has an apply that isn't line or restart"
             );
         }
     }

@@ -5,9 +5,10 @@ of shared memory to draw frames into, and sends it the music's signals and the p
 position as it plays. It draws in a Renderer panel or in a render target on a canvas, and
 the user decides which renderers run and what each one gets.
 
-A renderer is packaged the way a [plugin](README_PLUGINS.md) is: a manifest and a program,
-shipped as one `.roxp` file or kept as a folder while you write it, in the same packages
-folder. Past that the two have little in common. A plugin brings a music source into the
+A renderer is built the way a [plugin](README_PLUGINS.md) is, a manifest and a program,
+under names of its own: it ships as one `.roxr` file with a `renderer.json` manifest, or
+is kept as a folder while you write it, in the renderers folder. Past that the two have
+little in common. A plugin brings a music source into the
 library and speaks JSON-RPC. A renderer adds nothing to the library and speaks a wire of
 its own: JSON lines in, frame announcements out, pixels through the shared memory. It
 lists on the Renderers settings page with a switch of its own, the Plugins page's Enable
@@ -43,21 +44,26 @@ with Explain When Empty in the inspector.
 
 ## Installing one
 
-1. Open Settings > Renderers and press Install, then pick the renderer's `.roxp`. Or
-   press Reveal Folder and put the package, or a renderer's folder, in the folder it
-   opens. The renderer lists on the page switched off. Installing runs nothing.
+1. Open Settings > Renderers and press Install, then pick the renderer's `.roxr`, or
+   open the file from your file manager or drop it on rox's window. Or press Reveal
+   Folder and put the package, or a renderer's folder, in the renderers folder it opens.
+   The renderer lists on the page switched off. Installing runs nothing.
 2. Switch it on, with the switch on its row, or by picking it in a Renderer panel, a
    render target or the Renderer Backdrop picker. Either way its enable card comes up
    first, and only the card's Switch On switches it on. When it asks for signals your
    pool doesn't have, rox then offers to add them, and adds nothing until you press Add.
 
-To update a renderer, install its new `.roxp`. It replaces the old one, and the renderer
+To update a renderer, install its new `.roxr`. It replaces the old one, and the renderer
 switches off until you switch it on again, when the card lists what changed. Install
 refuses a package whose id a renderer folder already holds.
 
 Remove on its row drops the renderer's settings and its cache folder, and an installed
-`.roxp` with them. A renderer folder stays where it is. Panels and targets that named
+`.roxr` with them. A renderer folder stays where it is. Panels and targets that named
 the renderer keep its name and say it isn't installed.
+
+A renderer packed as a `.roxp`, or holding a `plugin.json`, is refused with a line saying
+it ships as a `.roxr` with a `renderer.json`, and so is a plugin packed as a renderer. A
+renderer's folder in the plugins folder lists on this page with the same kind of line.
 
 ## The enable card
 
@@ -131,7 +137,8 @@ each signal, a row of thin bars from the spectrum, the theme's accent. Start the
 [`plasma`](examples/renderers/plasma/) is a Rust program on rox's own `rox-frames` crate,
 with settings a target lets the user change. Each one's README says how to try it.
 
-The smallest manifest that loads, as `plugin.json` in a folder named for its `id`:
+The smallest manifest that loads, as `renderer.json` in a folder named for its `id` in
+the renderers folder:
 
 ```json
 {
@@ -168,11 +175,12 @@ The stand-in grants everything the flags ask for and runs the renderer unconfine
 run it only on code you trust, and test the sandbox in rox itself.
 
 While you work on a renderer in its folder, Developer mode on its row approves your saves
-until rox quits, as long as `plugin.json` stays as you approved it. Pack, beside it,
-writes the folder to a `.roxp` to share. What the renderer prints to stderr is in rox's
+until rox quits, as long as `renderer.json` stays as you approved it. Pack, beside it,
+writes the folder to a `.roxr` to share, and `roxctl renderer pack <id> <file>` does the
+same from a script, as `roxctl renderer install <file>` installs one. What the renderer prints to stderr is in rox's
 log and the Console window (F12), along with rox's own lines about it.
 
-`rox --check bars.roxp` reads a package the way installing it does and prints, as JSON,
+`rox --check bars.roxr` reads a package the way installing it does and prints, as JSON,
 its sandbox tier, each thing it asks for past the sandbox and its enable card as text,
 without opening a window. [Checking a package](README_PLUGINS.md#checking-a-package) has
 the options.
@@ -180,7 +188,7 @@ the options.
 ## Screenshots
 
 A package can show what it does before anyone switches it on. Put the pictures in a
-`previews/` folder beside `plugin.json` and list them under `meta`:
+`previews/` folder beside `renderer.json` and list them under `meta`:
 
 ```json
 "meta": {

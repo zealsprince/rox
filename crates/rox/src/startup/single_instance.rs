@@ -50,7 +50,7 @@ impl Launch {
                 // A link is never a path: `absolute` on Windows would join it
                 // onto the working directory.
                 Document::Link(link) => Some(link.clone()),
-                Document::Workspace(path) | Document::Plugin(path) | Document::Object(path) => {
+                Document::Workspace(path) | Document::Package(path) | Document::Object(path) => {
                     absolute(path).to_str().map(str::to_owned)
                 }
             })

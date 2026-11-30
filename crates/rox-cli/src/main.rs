@@ -104,6 +104,8 @@ commands:
   asset import <file>        add an image or font to the live workspace
   plugin install <file>      list a .roxp on the Plugins page, switched off
   plugin pack <id> <file>    pack an installed plugin folder as a .roxp
+  renderer install <file>    list a .roxr on the Renderers page, switched off
+  renderer pack <id> <file>  pack an installed renderer folder as a .roxr
   object install <file>      store a .roxo in the objects a canvas's Add
                              menu lists, placed nowhere
   object export [--name N] [--author A] [--description D] [--license L]
@@ -481,16 +483,28 @@ fn run(
             }
             _ => return Err("asset takes import <file>".into()),
         },
-        "plugin" => match args {
-            [verb, file] if verb == "install" => {
-                ("plugins.install".into(), json!({ "path": absolute(file) }))
+        "plugin" | "renderer" => {
+            let methods = if command == "plugin" {
+                "plugins"
+            } else {
+                "renderers"
+            };
+            match args {
+                [verb, file] if verb == "install" => (
+                    format!("{methods}.install"),
+                    json!({ "path": absolute(file) }),
+                ),
+                [verb, id, file] if verb == "pack" => (
+                    format!("{methods}.pack"),
+                    json!({ "id": id, "path": out_path(file) }),
+                ),
+                _ => {
+                    return Err(format!(
+                        "{command} takes install <file> or pack <id> <file>"
+                    ));
+                }
             }
-            [verb, id, file] if verb == "pack" => (
-                "plugins.pack".into(),
-                json!({ "id": id, "path": out_path(file) }),
-            ),
-            _ => return Err("plugin takes install <file> or pack <id> <file>".into()),
-        },
+        }
         "object" => match args {
             [verb, file] if verb == "install" => {
                 ("objects.install".into(), json!({ "path": absolute(file) }))
@@ -576,7 +590,7 @@ fn run(
                 result["name"].as_str().unwrap_or_default()
             ),
         },
-        "plugin" if args.first().is_some_and(|verb| verb == "pack") => {
+        "plugin" | "renderer" if args.first().is_some_and(|verb| verb == "pack") => {
             outln!("packed to {}", result["path"].as_str().unwrap_or_default());
             for preview in result["previews"].as_array().into_iter().flatten() {
                 outln!(
@@ -588,7 +602,7 @@ fn run(
                 );
             }
         }
-        "plugin" => outln!(
+        "plugin" | "renderer" => outln!(
             "installed {}, switched off",
             result["id"].as_str().unwrap_or_default()
         ),

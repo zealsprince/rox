@@ -27,7 +27,7 @@ Linux and macOS, Python 3.8 or later, the standard library alone.
     standin.py [options] <renderer folder>
     standin.py [options] -- <command> [args...]
 
-A folder is started from its plugin.json the way rox starts it. After `--`
+A folder is started from its renderer.json the way rox starts it. After `--`
 the command runs as given, in the current folder. `--help` lists the options.
 """
 
@@ -636,9 +636,9 @@ def check_settings(declared):
     refuses the manifest with, in its words (`check` in
     renderer_settings.rs)."""
     if not isinstance(declared, list):
-        return "plugin.json: the renderer's settings aren't a list"
+        return "renderer.json: the renderer's settings aren't a list"
     if len(declared) > MAX_SETTINGS:
-        return f"plugin.json: a renderer declares more than {MAX_SETTINGS} settings"
+        return f"renderer.json: a renderer declares more than {MAX_SETTINGS} settings"
 
     def plain(text):
         if not isinstance(text, str):
@@ -653,7 +653,7 @@ def check_settings(declared):
 
     for at, setting in enumerate(declared):
         def refuse(why):
-            return f"plugin.json: setting {at} {why}"
+            return f"renderer.json: setting {at} {why}"
 
         # What serde would refuse before rox's own rules see it.
         if not isinstance(setting, dict) or not all(isinstance(setting.get(f), str) for f in ("key", "type", "title")):
@@ -749,7 +749,7 @@ def settings_for(declared, stored):
 def entry(folder, path):
     """The command rox would start for the renderer in `folder`
     (`entry_for` in rox-plugins/src/manifest.rs)."""
-    with open(os.path.join(folder, "plugin.json"), encoding="utf-8") as f:
+    with open(os.path.join(folder, "renderer.json"), encoding="utf-8") as f:
         manifest = json.load(f)
 
     if "script" in manifest["entry"]:
@@ -888,7 +888,7 @@ def run(args):
     width, height = args.size
     manifest = {}
     if not args.command:
-        with open(os.path.join(args.target[0], "plugin.json"), encoding="utf-8") as f:
+        with open(os.path.join(args.target[0], "renderer.json"), encoding="utf-8") as f:
             manifest = json.load(f).get("capabilities", {}).get("renderer", {})
     resizes = manifest.get("resizes") is True or args.resizes
     declared = manifest.get("settings", [])
@@ -1291,7 +1291,7 @@ def main():
     parser = argparse.ArgumentParser(
         description="Run a rox renderer against a stand-in for rox. A development tool: it grants everything the flags ask for, with no approval.",
     )
-    parser.add_argument("target", nargs="?" if command else 1, help="a renderer folder holding plugin.json")
+    parser.add_argument("target", nargs="?" if command else 1, help="a renderer folder holding renderer.json")
     parser.add_argument("--size", type=size, default=(1280, 720), help="the size to draw at first, WxH (1280x720)")
     parser.add_argument("--frames", type=size, help="the mapping's size for a renderer that resizes, WxH (--size)")
     parser.add_argument("--resize", type=lambda s: [size(part) for part in s.split(",")], default=[], help="sizes to send on size lines across the run, WxH,WxH")

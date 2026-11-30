@@ -432,6 +432,7 @@ mod tests {
         for (mime, glob) in [
             ("application/x-rox-workspace", "*.roxw"),
             ("application/x-rox-plugin", "*.roxp"),
+            ("application/x-rox-renderer", "*.roxr"),
             ("application/x-rox-object", "*.roxo"),
         ] {
             assert!(
@@ -453,6 +454,7 @@ mod tests {
         for mime in [
             "application/x-rox-workspace",
             "application/x-rox-plugin",
+            "application/x-rox-renderer",
             "application/x-rox-object",
             "x-scheme-handler/rox",
         ] {

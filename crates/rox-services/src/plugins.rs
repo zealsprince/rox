@@ -16,11 +16,12 @@
 //! copy the scan unpacks (ADR 32). Installing only lists it: the switch is
 //! still the one approval.
 //!
-//! A renderer (ADR 37) is approved and switched here like any package, and
-//! never gets a host: [`crate::renderers`] runs it, and only while a render
-//! target shows it. The Plugins switch is the plugins' alone. With it off the
-//! folder is still scanned, a renderer still lists and runs on its own
-//! switch, and no plugin gets a host.
+//! A renderer (ADR 37) is a `.roxr` in the renderers folder, scanned with the
+//! plugins, and approved and switched here like any package. It never gets a
+//! host: [`crate::renderers`] runs it, and only while a render target shows
+//! it. The Plugins switch is the plugins' alone. With it off both folders are
+//! still scanned, a renderer still lists and runs on its own switch, and no
+//! plugin gets a host.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -45,7 +46,8 @@ use rox_playback::plugin::{Opened, ReadAt};
 use rox_plugins::manifest::{Capabilities, Manifest, ProviderDomain, RendererCap, SourceCap};
 use rox_plugins::sandbox::{Access, Folder};
 use rox_plugins::{
-    Host, HostConfig, Loaded, Options, Origin, Status, Stream, loader, package, wire,
+    Host, HostConfig, Kind, Loaded, Options, Origin, Status, Stream, loader, package, relocate,
+    wire,
 };
 
 use crate::catalog::Library;
@@ -235,10 +237,10 @@ pub(crate) struct Running {
 static HOSTS: LazyLock<RwLock<HashMap<String, Arc<Running>>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
-/// The plugins folder as the last scan found it. The first read scans, which
-/// is the projection's first load at startup, so its rows hide right away.
-static FOLDERS: LazyLock<RwLock<Vec<Loaded>>> =
-    LazyLock::new(|| RwLock::new(scan(&settings::plugins_dir())));
+/// The plugins and renderers folders as the last scan found them. The first
+/// read scans, which is the projection's first load at startup, so its rows
+/// hide right away.
+static FOLDERS: LazyLock<RwLock<Vec<Loaded>>> = LazyLock::new(|| RwLock::new(scan()));
 
 /// Run at the end of every [`apply`]. See [`after_apply`].
 static AFTER_APPLY: OnceLock<fn(&mut App)> = OnceLock::new();
@@ -586,9 +588,9 @@ fn hosted(
         .collect()
 }
 
-/// Follows the plugins folder from now on, for the Renderers page while
-/// it's open: a renderer copied in shows without a Rescan even before one is
-/// installed and with plugins off. What landed before the watch began is
+/// Follows the plugins and renderers folders from now on, for the Renderers
+/// page while it's open: a renderer copied in shows without a Rescan even
+/// before one is installed and with plugins off. What landed before the watch began is
 /// found by one rescan. Both only scan, so they start nothing.
 pub fn watch_folder(cx: &mut App) {
     if watch(cx) {
@@ -606,7 +608,8 @@ fn hosts(folder: &Loaded) -> bool {
         })
 }
 
-/// Whether the folder is a renderer, which the Renderers page lists.
+/// Whether the folder is a renderer that loads, which the watch follows
+/// whatever the Plugins switch says.
 pub fn is_renderer(folder: &Loaded) -> bool {
     folder.manifest.as_ref().is_some_and(|m| m.is_renderer())
 }
@@ -718,18 +721,16 @@ fn live_moved() -> bool {
     moved
 }
 
-/// Scans the plugins folder off the UI thread, then applies whatever moved.
-/// It probes interpreters afresh, so only the page's Rescan and a Program
+/// Scans both folders off the UI thread, then applies whatever moved. It
+/// probes interpreters afresh, so only the page's Rescan and a Program
 /// Folders edit call it, never the folder watch.
 pub fn rescan(cx: &mut App) {
-    let dir = settings::plugins_dir();
-
     cx.spawn(async move |cx| {
         let found = cx
             .background_executor()
             .spawn(async move {
                 rox_plugins::manifest::forget_probes();
-                scan(&dir)
+                scan()
             })
             .await;
 
@@ -752,12 +753,36 @@ pub fn rescan(cx: &mut App) {
     .detach();
 }
 
-fn scan(dir: &Path) -> Vec<Loaded> {
-    loader::scan(dir, &settings::plugin_cache_dir())
+/// Each kind's folder, the order the scan reads them in.
+fn roots() -> [(Kind, PathBuf); 2] {
+    Kind::ALL.map(|kind| (kind, settings::package_dir(kind)))
 }
 
-/// Peek, copy to `plugins/<id>.roxp` (temp then rename), rescan. Never
-/// switches anything on. Returns the id.
+fn scan() -> Vec<Loaded> {
+    let roots = roots();
+    let roots: Vec<(Kind, &Path)> = roots
+        .iter()
+        .map(|(kind, dir)| (*kind, dir.as_path()))
+        .collect();
+
+    loader::scan(&roots, &settings::plugin_cache_dir())
+}
+
+/// Moves every renderer an older rox left in the plugins folder into the
+/// renderers folder, its manifest renamed. Its approval doesn't carry, since
+/// the rename is a new hash, so it comes up switched off and changed on disk.
+/// Run once at startup, before the first scan. Blocking. Answers what moved.
+pub fn move_renderers() -> Vec<relocate::Moved> {
+    relocate::renderers(
+        &settings::package_dir(Kind::Plugin),
+        &settings::package_dir(Kind::Renderer),
+        &settings::plugin_cache_dir(),
+    )
+}
+
+/// Peek, copy to `plugins/<id>.roxp` or `renderers/<id>.roxr` by what the
+/// package is (temp then rename), rescan. Never switches anything on.
+/// Returns the id.
 pub fn install(archive: &Path, cx: &mut App) -> Result<String, String> {
     let id = install_file(archive)?;
     rescan(cx);
@@ -768,25 +793,55 @@ pub fn install(archive: &Path, cx: &mut App) -> Result<String, String> {
 /// [`install`] without the rescan. It hashes the archive and copies it, so
 /// a window calls this off its own thread and [`rescan`]s after.
 pub fn install_file(archive: &Path) -> Result<String, String> {
-    install_into(archive, &settings::plugins_dir())
+    install_into(archive, &settings::data_dir())
 }
 
-/// [`install`]'s file work. It leaves the record and the approval alone, so
-/// an update to a plugin that's switched on lands as Changed in [`apply`].
-fn install_into(archive: &Path, plugins: &Path) -> Result<String, String> {
+/// [`install_file`] for a verb that takes only one kind. The package is read
+/// first, so one under the wrong names gets the line saying how it ships.
+pub fn install_file_as(archive: &Path, kind: Kind) -> Result<String, String> {
     let peek = package::peek(archive)?;
-    let id = peek.manifest.id;
-
-    // A folder shadows a package, so installing under one would look like
-    // nothing happened.
-    let folder = plugins.join(&id);
-    if folder.symlink_metadata().is_ok_and(|meta| !meta.is_file()) {
-        return Err(format!("the folder {id} already holds plugin {id}"));
+    if peek.manifest.kind() != kind {
+        return Err(not_this_verb(peek.manifest.kind()));
     }
 
-    let target = plugins.join(format!("{id}.{}", package::EXT));
-    if let Some(other) = other_package(plugins, &target, &id) {
-        return Err(format!("{other} already holds plugin {id}"));
+    install_file(archive)
+}
+
+/// What a socket verb for one kind answers about a package of the other.
+fn not_this_verb(kind: Kind) -> String {
+    format!(
+        "this is a {}: {}.install and {}.pack take it",
+        kind.noun(),
+        kind.folder(),
+        kind.folder()
+    )
+}
+
+/// [`install`]'s file work, into the kind's folder under `data`. It leaves
+/// the record and the approval alone, so an update to a package that's
+/// switched on lands as Changed in [`apply`].
+fn install_into(archive: &Path, data: &Path) -> Result<String, String> {
+    let peek = package::peek(archive)?;
+    let id = peek.manifest.id.clone();
+    let kind = peek.manifest.kind();
+    let into = data.join(kind.folder());
+
+    // A folder shadows a package, so installing under one would look like
+    // nothing happened. An id is one package's in both folders.
+    for held in Kind::ALL {
+        let folder = data.join(held.folder()).join(&id);
+        if folder.symlink_metadata().is_ok_and(|meta| !meta.is_file()) {
+            return Err(format!(
+                "the folder {}/{id} already holds {} {id}",
+                held.folder(),
+                held.noun()
+            ));
+        }
+    }
+
+    let target = into.join(format!("{id}.{}", kind.ext()));
+    if let Some(other) = other_package(data, &target, &id) {
+        return Err(other);
     }
 
     let same = |a: &Path, b: &Path| matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b);
@@ -794,10 +849,10 @@ fn install_into(archive: &Path, plugins: &Path) -> Result<String, String> {
         return Ok(id);
     }
 
-    std::fs::create_dir_all(plugins).map_err(|e| format!("{}: {e}", plugins.display()))?;
+    std::fs::create_dir_all(&into).map_err(|e| format!("{}: {e}", into.display()))?;
 
-    // Not `.roxp`, so a scan mid-copy passes over it.
-    let tmp = plugins.join(format!("{id}.{}.tmp", package::EXT));
+    // Not a package's extension, so a scan mid-copy passes over it.
+    let tmp = into.join(format!("{id}.{}.tmp", kind.ext()));
     let copied = rox_package::fresh::copy(archive, &tmp)
         .and_then(|_| std::fs::rename(&tmp, &target))
         .map_err(|e| format!("{}: {e}", target.display()));
@@ -808,18 +863,31 @@ fn install_into(archive: &Path, plugins: &Path) -> Result<String, String> {
     copied.map(|()| id)
 }
 
-/// Another package in the plugins folder holding `id`, by file name. The
-/// scan would refuse whichever sorts second.
-fn other_package(plugins: &Path, target: &Path, id: &str) -> Option<String> {
-    std::fs::read_dir(plugins)
+/// Another package in either folder under `data` holding `id`, as the line
+/// that says which file holds it. The scan would refuse whichever sorts
+/// second.
+fn other_package(data: &Path, target: &Path, id: &str) -> Option<String> {
+    Kind::ALL
         .into_iter()
-        .flatten()
-        .flatten()
+        .flat_map(|kind| {
+            std::fs::read_dir(data.join(kind.folder()))
+                .into_iter()
+                .flatten()
+                .flatten()
+        })
         .map(|entry| entry.path())
-        .filter(|path| path != target)
-        .filter(|path| path.extension().is_some_and(|ext| ext == package::EXT))
-        .find(|path| package::peek(path).is_ok_and(|peek| peek.manifest.id == id))
-        .and_then(|path| Some(path.file_name()?.to_string_lossy().into_owned()))
+        .filter(|path| path != target && Kind::of_path(path).is_some())
+        .find_map(|path| {
+            let peek = package::peek(&path)
+                .ok()
+                .filter(|peek| peek.manifest.id == id)?;
+            let name = path.file_name()?.to_string_lossy().into_owned();
+
+            Some(format!(
+                "{name} already holds {} {id}",
+                peek.manifest.kind().noun()
+            ))
+        })
 }
 
 /// A folder plugin, packed for its author. Blocking.
@@ -828,25 +896,37 @@ fn other_package(plugins: &Path, target: &Path, id: &str) -> Option<String> {
 /// not be running, and a socket client has no Rescan button.
 /// Packing runs nothing, so the fresh read leaves the listed set alone.
 pub fn pack(id: &str, out: &Path) -> Result<Vec<rox_package::preview::Packed>, String> {
+    pack_as(id, None, out)
+}
+
+/// [`pack`] for a verb that takes only one kind.
+pub fn pack_as(
+    id: &str,
+    only: Option<Kind>,
+    out: &Path,
+) -> Result<Vec<rox_package::preview::Packed>, String> {
     let mut folders = loaded();
     if !folders.iter().any(|folder| folder.id == id) {
-        folders = scan(&settings::plugins_dir());
+        folders = scan();
     }
 
     let folder = folders
         .iter()
         .find(|folder| folder.id == id)
-        .ok_or_else(|| format!("no plugin {id}"))?;
+        .ok_or_else(|| format!("no plugin or renderer {id}"))?;
 
+    if only.is_some_and(|kind| kind != folder.kind) {
+        return Err(not_this_verb(folder.kind));
+    }
     if folder.origin != Origin::Folder {
         return Err(format!("{id} is already a package"));
     }
 
-    package::pack(&folder.dir, out)
+    package::pack(&folder.dir, folder.kind, out)
 }
 
-/// Starts following the plugins folder, once. A folder that appears later is
-/// picked up through its parent. Answers whether it started now.
+/// Starts following the plugins and renderers folders, once. A folder that
+/// appears later is picked up through its parent. Answers whether it started now.
 fn watch(cx: &mut App) -> bool {
     let Some(wiring) = cx.try_global::<Wiring>() else {
         return false;
@@ -856,12 +936,13 @@ fn watch(cx: &mut App) -> bool {
     }
 
     let (tx, events) = async_channel::unbounded::<()>();
-    let watch = match loader::Watch::new(&settings::plugins_dir(), move || {
+    let dirs = roots().map(|(_, dir)| dir);
+    let watch = match loader::Watch::new(&dirs, move || {
         let _ = tx.try_send(());
     }) {
         Ok(watch) => Arc::new(watch),
         Err(e) => {
-            log::warn!("plugins: not watching the plugins folder: {e}");
+            log::warn!("plugins: not watching the plugins and renderers folders: {e}");
             return false;
         }
     };
@@ -3589,11 +3670,14 @@ mod tests {
             "capabilities": caps,
         });
 
+        let manifest = rox_plugins::manifest::parse(&document.to_string()).unwrap();
+
         Loaded {
             id: id.into(),
             dir: PathBuf::from(id),
             origin: Origin::Folder,
-            manifest: Some(rox_plugins::manifest::parse(&document.to_string()).unwrap()),
+            kind: manifest.kind(),
+            manifest: Some(manifest),
             document,
             hash: format!("{id}-hash"),
             programs: Vec::new(),
@@ -4174,7 +4258,7 @@ mod tests {
                 rox_plugins::manifest::platform()
             );
             std::fs::write(folder.join("plugin.json"), manifest).unwrap();
-            package::pack(&folder, &root.join("tones-1.0.roxp")).unwrap();
+            package::pack(&folder, Kind::Plugin, &root.join("tones-1.0.roxp")).unwrap();
 
             Installing(root)
         }
@@ -4185,6 +4269,24 @@ mod tests {
 
         fn plugins(&self) -> PathBuf {
             self.0.join("plugins")
+        }
+
+        /// The same files as a renderer, packed as one.
+        fn renderer(&self) -> PathBuf {
+            let folder = self.0.join("src/glow");
+            std::fs::create_dir_all(folder.join("bin")).unwrap();
+            std::fs::write(folder.join("bin/glow"), "binary").unwrap();
+            let manifest = format!(
+                r#"{{ "id": "glow", "name": "Glow", "version": "1", "api": 1,
+                     "entry": {{ "native": {{ "{}": "bin/glow" }} }},
+                     "capabilities": {{ "renderer": {{ "label": "Glow" }} }} }}"#,
+                rox_plugins::manifest::platform()
+            );
+            std::fs::write(folder.join("renderer.json"), manifest).unwrap();
+
+            let archive = self.0.join("glow-1.0.roxr");
+            package::pack(&folder, Kind::Renderer, &archive).unwrap();
+            archive
         }
     }
 
@@ -4198,7 +4300,7 @@ mod tests {
     fn install_copies_the_package_under_its_id() {
         let scratch = Installing::new("copies");
 
-        let id = install_into(&scratch.archive(), &scratch.plugins()).unwrap();
+        let id = install_into(&scratch.archive(), &scratch.0).unwrap();
         assert_eq!(id, "tones");
 
         let names: Vec<String> = std::fs::read_dir(scratch.plugins())
@@ -4214,9 +4316,37 @@ mod tests {
 
         // Installing the same package again only replaces the file.
         assert_eq!(
-            install_into(&scratch.archive(), &scratch.plugins()).unwrap(),
+            install_into(&scratch.archive(), &scratch.0).unwrap(),
             "tones"
         );
+    }
+
+    #[test]
+    fn a_renderer_installs_into_the_renderers_folder() {
+        let scratch = Installing::new("renderer");
+        let archive = scratch.renderer();
+
+        assert_eq!(install_into(&archive, &scratch.0).unwrap(), "glow");
+        assert!(scratch.0.join("renderers/glow.roxr").is_file());
+        assert!(
+            !scratch.plugins().exists(),
+            "nothing lands among the plugins"
+        );
+
+        // A verb for plugins hands it on to the renderers' verb.
+        assert_eq!(
+            install_file_as(&archive, Kind::Plugin).unwrap_err(),
+            "this is a renderer: renderers.install and renderers.pack take it"
+        );
+    }
+
+    #[test]
+    fn an_id_a_renderer_holds_isnt_a_plugins() {
+        let scratch = Installing::new("one-id");
+        std::fs::create_dir_all(scratch.0.join("renderers/tones")).unwrap();
+
+        let err = install_into(&scratch.archive(), &scratch.0).unwrap_err();
+        assert!(err.contains("the folder renderers/tones"), "{err}");
     }
 
     #[test]
@@ -4224,8 +4354,8 @@ mod tests {
         let scratch = Installing::new("folder");
         std::fs::create_dir_all(scratch.plugins().join("tones")).unwrap();
 
-        let err = install_into(&scratch.archive(), &scratch.plugins()).unwrap_err();
-        assert!(err.contains("the folder tones"), "{err}");
+        let err = install_into(&scratch.archive(), &scratch.0).unwrap_err();
+        assert!(err.contains("the folder plugins/tones"), "{err}");
         assert!(!scratch.plugins().join("tones.roxp").exists());
     }
 
@@ -4235,7 +4365,7 @@ mod tests {
         std::fs::create_dir_all(scratch.plugins()).unwrap();
         std::fs::copy(scratch.archive(), scratch.plugins().join("old.roxp")).unwrap();
 
-        let err = install_into(&scratch.archive(), &scratch.plugins()).unwrap_err();
+        let err = install_into(&scratch.archive(), &scratch.0).unwrap_err();
         assert!(err.contains("old.roxp already holds plugin tones"), "{err}");
         assert!(!scratch.plugins().join("tones.roxp").exists());
     }

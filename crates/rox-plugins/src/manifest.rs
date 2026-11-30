@@ -1,4 +1,5 @@
-//! `plugin.json`, manifest v0 (ADR 30). An unknown top-level key refuses
+//! The manifest, v0 (ADR 30): `plugin.json` for a plugin and `renderer.json`
+//! for a renderer, one shape for both. An unknown top-level key refuses
 //! the plugin, and so does one inside `entry`, since that's how the plugin
 //! runs: a manifest a newer host would read differently never half-loads
 //! here. Inside `meta` and `capabilities` unknown keys are ignored, so a
@@ -18,12 +19,15 @@ use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
+use rox_package::kind::{self, Kind, Wrong};
 use serde::Deserialize;
 
 /// The `api` values this host speaks.
 pub const SUPPORTED_API: RangeInclusive<u32> = 1..=1;
 
-pub const FILE: &str = "plugin.json";
+/// The checks that only one kind reaches name that kind's file.
+const PLUGIN: &str = Kind::Plugin.manifest();
+const RENDERER: &str = Kind::Renderer.manifest();
 
 /// A manifest is a few hundred bytes; this only stops a huge file being read.
 pub(crate) const MAX_BYTES: u64 = 256 * 1024;
@@ -232,6 +236,13 @@ impl Manifest {
     pub fn is_renderer(&self) -> bool {
         self.capabilities.renderer.is_some()
     }
+
+    pub fn kind(&self) -> Kind {
+        match self.is_renderer() {
+            true => Kind::Renderer,
+            false => Kind::Plugin,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -411,40 +422,86 @@ pub fn valid_id(id: &str) -> bool {
         && bytes[1..].iter().all(|b| plain(b) || *b == b'-')
 }
 
-/// Reads and checks `<dir>/plugin.json`. The error is the reason the Plugins
-/// page shows.
-pub fn load(dir: &Path) -> Result<Manifest, String> {
-    let path = dir.join(FILE);
-    let meta = std::fs::symlink_metadata(&path).map_err(|e| format!("{FILE}: {e}"))?;
+/// Reads and checks the manifest a folder of `kind` holds. A folder that
+/// holds the other kind's manifest, or whose manifest declares the other
+/// kind, is refused with the line that says where it goes. The error is the
+/// reason the settings page shows.
+pub fn load(dir: &Path, kind: Kind) -> Result<Manifest, String> {
+    let file = kind.manifest();
+    let path = dir.join(file);
+
+    let meta = match std::fs::symlink_metadata(&path) {
+        Ok(meta) => meta,
+        Err(e) => {
+            let other = dir.join(kind.other().manifest());
+            if other.is_file() {
+                let declared = read_capped(&other)
+                    .ok()
+                    .and_then(|text| kind::declared(&text))
+                    .unwrap_or(kind.other());
+                return Err(declared.wrong(Wrong::Folder));
+            }
+            return Err(format!("{file}: {e}"));
+        }
+    };
     if !meta.is_file() {
-        return Err(format!("{FILE} is not a plain file"));
+        return Err(format!("{file} is not a plain file"));
     }
     if meta.len() > MAX_BYTES {
-        return Err(format!("{FILE} is larger than {MAX_BYTES} bytes"));
+        return Err(format!("{file} is larger than {MAX_BYTES} bytes"));
     }
 
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{FILE}: {e}"))?;
-    parse(&text)
+    let text = read_capped(&path)?;
+    if let Some(declared) = kind::declared(&text)
+        && declared != kind
+    {
+        return Err(declared.wrong(Wrong::Folder));
+    }
+
+    parse_in(&text, file)
+}
+
+fn read_capped(path: &Path) -> Result<String, String> {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut text = String::new();
+
+    std::fs::File::open(path)
+        .and_then(|file| file.take(MAX_BYTES + 1).read_to_string(&mut text))
+        .map_err(|e| format!("{name}: {e}"))?;
+
+    Ok(text)
 }
 
 /// Checks a manifest's text, wherever it was read from, so a package's
-/// manifest is held to the same rules as a folder's.
+/// manifest is held to the same rules as a folder's. Its errors name the
+/// file the kind it declares keeps its manifest in.
 pub fn parse(text: &str) -> Result<Manifest, String> {
+    let kind = kind::declared(text).unwrap_or(Kind::Plugin);
+
+    parse_in(text, kind.manifest())
+}
+
+/// [`parse`], its errors naming `file`, the file the text was read from.
+pub(crate) fn parse_in(text: &str, file: &str) -> Result<Manifest, String> {
     if text.len() as u64 > MAX_BYTES {
-        return Err(format!("{FILE} is larger than {MAX_BYTES} bytes"));
+        return Err(format!("{file} is larger than {MAX_BYTES} bytes"));
     }
 
-    let manifest: Manifest = serde_json::from_str(text).map_err(|e| format!("{FILE}: {e}"))?;
+    let manifest: Manifest = serde_json::from_str(text).map_err(|e| format!("{file}: {e}"))?;
 
     if !valid_id(&manifest.id) {
         return Err(format!(
-            "{FILE}: id {:?} is not a valid plugin id",
-            manifest.id
+            "{file}: id {:?} is not a valid {} id",
+            manifest.id,
+            manifest.kind().noun()
         ));
     }
     if !SUPPORTED_API.contains(&manifest.api) {
         return Err(format!(
-            "{FILE}: api {} is outside what this rox supports ({}..={})",
+            "{file}: api {} is outside what this rox supports ({}..={})",
             manifest.api,
             SUPPORTED_API.start(),
             SUPPORTED_API.end()
@@ -467,7 +524,7 @@ fn check_renderer(manifest: &Manifest) -> Result<(), String> {
     };
 
     if renderer.label.trim().is_empty() {
-        return Err(format!("{FILE}: the renderer has no label"));
+        return Err(format!("{RENDERER}: the renderer has no label"));
     }
 
     let caps = &manifest.capabilities;
@@ -483,7 +540,7 @@ fn check_renderer(manifest: &Manifest) -> Result<(), String> {
 
     if !also.is_empty() {
         return Err(format!(
-            "{FILE}: a renderer declares nothing else, and this one declares {}",
+            "{RENDERER}: a renderer declares nothing else, and this one declares {}",
             also.join(", ")
         ));
     }
@@ -493,18 +550,20 @@ fn check_renderer(manifest: &Manifest) -> Result<(), String> {
     let access = &renderer.access;
     if renderer.unconfined && (access.network || !access.read.is_empty()) {
         return Err(format!(
-            "{FILE}: a renderer that runs unconfined asks for nothing under access"
+            "{RENDERER}: a renderer that runs unconfined asks for nothing under access"
         ));
     }
     // Hosts are held by a proxy only a plugin's host runs, and a renderer
     // has no config to pick a folder in.
     if access.hosts.is_some() {
         return Err(format!(
-            "{FILE}: a renderer's network is true or false, never a list of hosts"
+            "{RENDERER}: a renderer's network is true or false, never a list of hosts"
         ));
     }
     if !access.picked().is_empty() {
-        return Err(format!("{FILE}: a renderer reads no folder from config"));
+        return Err(format!(
+            "{RENDERER}: a renderer reads no folder from config"
+        ));
     }
 
     check_wanted(&renderer.signals)?;
@@ -520,12 +579,12 @@ fn check_confinement(manifest: &Manifest) -> Result<(), String> {
 
     if caps.renderer.is_some() && asks {
         return Err(format!(
-            "{FILE}: a renderer asks under capabilities.renderer, not capabilities.sandbox or capabilities.unconfined"
+            "{RENDERER}: a renderer asks under capabilities.renderer, not capabilities.sandbox or capabilities.unconfined"
         ));
     }
     if caps.sandbox.is_some() && caps.unconfined {
         return Err(format!(
-            "{FILE}: a plugin that runs unconfined declares no sandbox"
+            "{PLUGIN}: a plugin that runs unconfined declares no sandbox"
         ));
     }
 
@@ -534,7 +593,7 @@ fn check_confinement(manifest: &Manifest) -> Result<(), String> {
     };
 
     if let Some(hosts) = &access.hosts {
-        crate::hosts::parse_all(hosts).map_err(|why| format!("{FILE}: sandbox.network {why}"))?;
+        crate::hosts::parse_all(hosts).map_err(|why| format!("{PLUGIN}: sandbox.network {why}"))?;
     }
 
     // A picked folder is a config field the user fills with a path, so
@@ -543,7 +602,7 @@ fn check_confinement(manifest: &Manifest) -> Result<(), String> {
         let property = &manifest.config_schema["properties"][key.as_str()];
         if property["type"] != "string" || property["format"] != "folder" {
             return Err(format!(
-                "{FILE}: sandbox.read names config:{key}, which isn't a string property with \"format\": \"folder\" in config_schema"
+                "{PLUGIN}: sandbox.read names config:{key}, which isn't a string property with \"format\": \"folder\" in config_schema"
             ));
         }
     }
@@ -558,12 +617,12 @@ fn check_confinement(manifest: &Manifest) -> Result<(), String> {
 fn check_wanted(signals: &[WantedSignal]) -> Result<(), String> {
     if signals.len() > MAX_WANTED_SIGNALS {
         return Err(format!(
-            "{FILE}: a renderer asks for more than {MAX_WANTED_SIGNALS} signals"
+            "{RENDERER}: a renderer asks for more than {MAX_WANTED_SIGNALS} signals"
         ));
     }
 
     for (at, signal) in signals.iter().enumerate() {
-        let refuse = |why: &str| Err(format!("{FILE}: signal {at} {why}"));
+        let refuse = |why: &str| Err(format!("{RENDERER}: signal {at} {why}"));
 
         if signal.name.trim().chars().count() > WANTED_NAME_MAX {
             return refuse(&format!("has a name over {WANTED_NAME_MAX} characters"));
@@ -647,15 +706,17 @@ fn check_actions(manifest: &Manifest) -> Result<(), String> {
     };
 
     if source.actions.len() > MAX_ACTIONS {
-        return Err(format!("{FILE}: more than {MAX_ACTIONS} actions"));
+        return Err(format!("{PLUGIN}: more than {MAX_ACTIONS} actions"));
     }
 
     let mut ids = std::collections::HashSet::new();
     for action in &source.actions {
-        let refuse = |why: &str| Err(format!("{FILE}: action {:?} {why}", action.id));
+        let refuse = |why: &str| Err(format!("{PLUGIN}: action {:?} {why}", action.id));
 
         if action.id.is_empty() || action.id.len() > 64 {
-            return Err(format!("{FILE}: an action's id is empty or over 64 bytes"));
+            return Err(format!(
+                "{PLUGIN}: an action's id is empty or over 64 bytes"
+            ));
         }
         if !ids.insert(action.id.as_str()) {
             return refuse("is declared twice");
@@ -690,13 +751,13 @@ fn check_actions(manifest: &Manifest) -> Result<(), String> {
         let declared = source.actions.iter().find(|action| action.id == *id);
         if !declared.is_some_and(|action| action.offered_on("track")) {
             return Err(format!(
-                "{FILE}: favourites names {id:?}, which isn't an action on tracks"
+                "{PLUGIN}: favourites names {id:?}, which isn't an action on tracks"
             ));
         }
     }
     if favourites.add == favourites.remove {
         return Err(format!(
-            "{FILE}: favourites adds and removes with one action"
+            "{PLUGIN}: favourites adds and removes with one action"
         ));
     }
 
@@ -710,10 +771,10 @@ fn check_actions(manifest: &Manifest) -> Result<(), String> {
 fn check_panels(manifest: &Manifest) -> Result<(), String> {
     let mut names = std::collections::HashSet::new();
     for panel in &manifest.capabilities.panels {
-        let refuse = |why: &str| Err(format!("{FILE}: panel {:?} {why}", panel.name));
+        let refuse = |why: &str| Err(format!("{PLUGIN}: panel {:?} {why}", panel.name));
 
         if panel.name.trim().is_empty() {
-            return Err(format!("{FILE}: a declared panel has no name"));
+            return Err(format!("{PLUGIN}: a declared panel has no name"));
         }
         if !names.insert(panel.name.as_str()) {
             return refuse("is declared twice");
@@ -1805,7 +1866,7 @@ mod tests {
         assert!(!cap.palette && !cap.cover);
 
         let err = renderer_asking(r#""cover": "yes""#).unwrap_err();
-        assert!(err.contains("plugin.json"), "{err}");
+        assert!(err.contains("renderer.json"), "{err}");
     }
 
     #[test]
@@ -1826,7 +1887,7 @@ mod tests {
             r#""spectrum": {}"#,
         ] {
             let err = renderer_asking(bad).unwrap_err();
-            assert!(err.contains("plugin.json"), "{bad}: {err}");
+            assert!(err.contains("renderer.json"), "{bad}: {err}");
         }
     }
 
@@ -1843,7 +1904,7 @@ mod tests {
 
         for bad in [r#""gpu": "yes""#, r#""gpu": 1"#, r#""gpu": null"#] {
             let err = renderer_asking(bad).unwrap_err();
-            assert!(err.contains("plugin.json"), "{bad}: {err}");
+            assert!(err.contains("renderer.json"), "{bad}: {err}");
         }
     }
 
@@ -1858,7 +1919,7 @@ mod tests {
 
         for bad in [r#""rests": "yes""#, r#""rests": 1"#, r#""rests": null"#] {
             let err = renderer_asking(bad).unwrap_err();
-            assert!(err.contains("plugin.json"), "{bad}: {err}");
+            assert!(err.contains("renderer.json"), "{bad}: {err}");
         }
     }
 
@@ -2030,7 +2091,7 @@ mod tests {
             r#""access": true"#,
         ] {
             let err = renderer_asking(bad).unwrap_err();
-            assert!(err.contains("plugin.json"), "{bad}: {err}");
+            assert!(err.contains("renderer.json"), "{bad}: {err}");
         }
     }
 

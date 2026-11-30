@@ -2,7 +2,8 @@
 //! can decode. A playlist file expands to its tracks as an open, never an
 //! import: nothing lands in the library.
 //!
-//! rox's own documents (workspaces, plugins, objects, `rox://` links) are
+//! rox's own documents (workspaces, plugins, renderers, objects, `rox://`
+//! links) are
 //! split off first and handed back as [`Document`]s for the app to route.
 //!
 //! Known gap: a cue subsong entry (`image.flac#3`) opens the whole image,
@@ -96,7 +97,9 @@ pub enum LaunchMode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Document {
     Workspace(PathBuf),
-    Plugin(PathBuf),
+    /// A plugin or a renderer, which install the same way and land on their
+    /// own pages.
+    Package(PathBuf),
     Object(PathBuf),
     /// A `rox://` link, kept as written.
     Link(String),
@@ -119,10 +122,13 @@ fn named(path: &Path) -> Option<Document> {
         return Some(Document::Link(text.to_owned()));
     }
 
+    if rox_package::kind::Kind::of_path(path).is_some() {
+        return Some(Document::Package(path.to_path_buf()));
+    }
+
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     let kind = match ext.as_str() {
         "roxw" => Document::Workspace,
-        "roxp" => Document::Plugin,
         "roxo" => Document::Object,
         _ => return None,
     };
@@ -255,18 +261,32 @@ mod tests {
     fn documents_split_off_before_the_audio_filter() {
         let dir = scratch(
             "rox-open-files-split",
-            &["one.flac", "Look.roxw", "two.flac", "tones.roxp"],
+            &[
+                "one.flac",
+                "Look.roxw",
+                "two.flac",
+                "tones.roxp",
+                "bars.roxr",
+            ],
         );
 
         let args = from_arg_list(
-            ["one.flac", "Look.roxw", "two.flac", "tones.roxp"].map(|name| dir.join(name).into()),
+            [
+                "one.flac",
+                "Look.roxw",
+                "two.flac",
+                "tones.roxp",
+                "bars.roxr",
+            ]
+            .map(|name| dir.join(name).into()),
         );
 
         assert_eq!(
             args.documents,
             [
                 Document::Workspace(dir.join("Look.roxw")),
-                Document::Plugin(dir.join("tones.roxp")),
+                Document::Package(dir.join("tones.roxp")),
+                Document::Package(dir.join("bars.roxr")),
             ]
         );
         assert_eq!(args.files, [dir.join("one.flac"), dir.join("two.flac")]);
@@ -276,17 +296,21 @@ mod tests {
 
     #[test]
     fn an_extension_matches_in_any_case() {
-        let dir = scratch("rox-open-files-case", &["A.ROXW", "b.RoxP", "c.roxO"]);
+        let dir = scratch(
+            "rox-open-files-case",
+            &["A.ROXW", "b.RoxP", "c.roxO", "d.ROXR"],
+        );
 
         let (documents, rest) =
-            split_documents(["A.ROXW", "b.RoxP", "c.roxO"].map(|n| dir.join(n)));
+            split_documents(["A.ROXW", "b.RoxP", "c.roxO", "d.ROXR"].map(|n| dir.join(n)));
 
         assert_eq!(
             documents,
             [
                 Document::Workspace(dir.join("A.ROXW")),
-                Document::Plugin(dir.join("b.RoxP")),
+                Document::Package(dir.join("b.RoxP")),
                 Document::Object(dir.join("c.roxO")),
+                Document::Package(dir.join("d.ROXR")),
             ]
         );
         assert!(rest.is_empty());

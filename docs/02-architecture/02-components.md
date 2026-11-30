@@ -243,7 +243,8 @@ in [implementation 10](../03-implementation/10-plugins.md).
 Boundary: a plugin is a subprocess in its own folder, spoken to over its stdin and stdout
 with JSON-RPC. The folder is one the user dropped in, or one rox unpacked from a `.roxp`
 package ([ADR 32](decisions/32-adr-plugin-packages.md)), kept in a cache under the
-package's hash. The host crate knows the manifest, the folder hash, the wire and the
+package's hash. A renderer's is the same from a `.roxr`, in the renderers folder
+([ADR 37](decisions/37-adr-render-targets.md)). The host crate knows the manifest, the folder hash, the wire and the
 process, and nothing of the library, the player or the UI. The services layer turns a
 running plugin into a source: browse and search for the External Sources panel, sync and
 pick into the library, covers, and a stream opener for the engine.

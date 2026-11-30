@@ -225,6 +225,13 @@ built the same way under names of its own, and draws a Renderer panel, a render 
 a canvas, or the backdrop behind the panels. It's switched on from the Renderers settings page, and the
 [renderer guide](README_RENDERERS.md) says how to install and write one.
 
+On Linux both run in a sandbox. A plugin or renderer can't read your files or rox's data
+and has no network unless its manifest asks for more, and everything it asks for is listed
+on the card you approve before it runs. A plugin that names the hosts it talks to is held
+to them. rox can't sandbox on macOS and Windows, and there the card says the program will
+run with your permissions. The guides have the details for
+[plugins](README_PLUGINS.md#the-sandbox) and [renderers](README_RENDERERS.md#the-sandbox).
+
 ## Catalog
 
 Application > Catalog browses workspaces, renderers, plugins and objects that were
@@ -234,6 +241,9 @@ same confirm. Nothing applies, places or switches on until you say so. An instal
 on a web page is a `rox://install/<id>` link, which opens the catalog on that package and
 leaves pressing Install to you. Settings > Application > Catalog Address points rox at
 another catalog; left empty, it reads rox's own.
+
+The same listing is on the web at [catalogue.rox.music](https://catalogue.rox.music), where
+each package has an install link.
 
 ## Development
 

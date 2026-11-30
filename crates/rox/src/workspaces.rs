@@ -1459,6 +1459,44 @@ mod tests {
     }
 
     #[test]
+    fn every_shipped_seek_and_library_config_reads() {
+        fn walk(node: &serde_json::Value, stem: &str) {
+            let info = &node["info"]["panel"];
+            match node.get("panel_name").and_then(|name| name.as_str()) {
+                Some("seek") => {
+                    let read: Result<rox_panels::transport::SeekConfig, _> =
+                        serde_json::from_value(info.clone());
+                    assert!(read.is_ok(), "{stem}: {info}");
+                }
+
+                Some("library") => {
+                    let read: Result<rox_panels::library::LibraryConfig, _> =
+                        serde_json::from_value(info.clone());
+                    assert!(read.is_ok(), "{stem}: {info}");
+                }
+
+                _ => {}
+            }
+
+            for child in node
+                .get("children")
+                .and_then(|kids| kids.as_array())
+                .into_iter()
+                .flatten()
+            {
+                walk(child, stem);
+            }
+        }
+
+        for (stem, bytes) in rox_design::assets::shipped_workspaces() {
+            let bundle: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            for layout in bundle["layouts"].as_array().into_iter().flatten() {
+                walk(&layout["dump"]["center"], &stem);
+            }
+        }
+    }
+
+    #[test]
     fn every_shipped_window_controls_is_current() {
         fn walk(node: &serde_json::Value, stem: &str) {
             match node {

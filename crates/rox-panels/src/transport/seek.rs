@@ -24,8 +24,8 @@ use crate::bookmark_ui;
 use crate::catalog::LibraryEvent;
 use crate::design::{palette, tokens};
 use crate::panel::{
-    self, AppState, GapLength, PageBody, PanelChrome, PanelSettings, Query, ScrubState, Section,
-    ValueEdit,
+    self, AppState, DividerStyle, GapLength, PageBody, PanelChrome, PanelSettings, Query,
+    ScrubState, Section, ValueEdit,
 };
 use crate::panel_settings;
 use crate::player::{Player, PlayerView, fmt_time, fmt_time_padded, fmt_time_precise, song_clock};
@@ -41,7 +41,7 @@ pub enum SeekItem {
     Ending,
     Duration,
     Spacer(GapLength),
-    Divider(GapLength),
+    Divider(DividerStyle),
     Break,
 }
 
@@ -82,54 +82,8 @@ const ITEMS: &[panel::ArrangeSpec<SeekItem>] = &[
         repeats: false,
         variants: &[],
     },
-    panel::ArrangeSpec {
-        key: "head-piece-spacer",
-        icon: Some(icons::MOVE_HORIZONTAL),
-        value: SeekItem::Spacer(GapLength::Stretch),
-        repeats: true,
-        variants: &[
-            panel::ArrangeVariant {
-                key: "piece-length-stretch",
-                value: SeekItem::Spacer(GapLength::Stretch),
-            },
-            panel::ArrangeVariant {
-                key: "piece-length-small",
-                value: SeekItem::Spacer(GapLength::Small),
-            },
-            panel::ArrangeVariant {
-                key: "piece-length-medium",
-                value: SeekItem::Spacer(GapLength::Medium),
-            },
-            panel::ArrangeVariant {
-                key: "piece-length-large",
-                value: SeekItem::Spacer(GapLength::Large),
-            },
-        ],
-    },
-    panel::ArrangeSpec {
-        key: "head-piece-divider",
-        icon: Some(icons::MINUS),
-        value: SeekItem::Divider(GapLength::Stretch),
-        repeats: true,
-        variants: &[
-            panel::ArrangeVariant {
-                key: "piece-length-stretch",
-                value: SeekItem::Divider(GapLength::Stretch),
-            },
-            panel::ArrangeVariant {
-                key: "piece-length-small",
-                value: SeekItem::Divider(GapLength::Small),
-            },
-            panel::ArrangeVariant {
-                key: "piece-length-medium",
-                value: SeekItem::Divider(GapLength::Medium),
-            },
-            panel::ArrangeVariant {
-                key: "piece-length-large",
-                value: SeekItem::Divider(GapLength::Large),
-            },
-        ],
-    },
+    rox_panel_api::spacer_spec!(SeekItem::Spacer),
+    rox_panel_api::divider_spec!(SeekItem::Divider),
 ];
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
@@ -1966,12 +1920,10 @@ impl SeekStripPanel {
                     })
                     .into_any_element(),
                 ),
-                SeekItem::Spacer(length) => Some(length.apply(div()).into_any_element()),
-                SeekItem::Divider(length) => Some(
-                    length
-                        .apply(div().h(px(1.)).bg(palette::border()))
-                        .into_any_element(),
-                ),
+                SeekItem::Spacer(length) => Some(panel::spacer(*length).into_any_element()),
+                SeekItem::Divider(style) => {
+                    Some(panel::divider(*style, panel::bar_height(1.0)).into_any_element())
+                }
                 SeekItem::Break => None,
             }
         };
@@ -2011,9 +1963,9 @@ transport_panel!(
 #[cfg(test)]
 mod tests {
     use super::{
-        Chapter, GapLength, LeadIn, LiveMark, SeekConfig, SeekItem, Shift, Sweep, behind_clock,
-        chapter_marks, editor_rows, insert_position_ms, shift_behind, shift_held, shift_progress,
-        split_rows, tape_marks,
+        Chapter, DividerStyle, GapLength, LeadIn, LiveMark, SeekConfig, SeekItem, Shift, Sweep,
+        behind_clock, chapter_marks, editor_rows, insert_position_ms, shift_behind, shift_held,
+        shift_progress, split_rows, tape_marks,
     };
 
     fn tape(behind_secs: f64, window_secs: f64, cap_secs: f64) -> Shift {
@@ -2202,7 +2154,7 @@ mod tests {
                     SeekItem::Elapsed,
                     SeekItem::Spacer(GapLength::Stretch),
                     SeekItem::Strip,
-                    SeekItem::Divider(GapLength::Stretch),
+                    SeekItem::Divider(DividerStyle::Stretch),
                     SeekItem::Ending,
                 ]
         );
@@ -2223,7 +2175,7 @@ mod tests {
                 SeekItem::Spacer(GapLength::Small),
                 SeekItem::Ending,
                 SeekItem::Spacer(GapLength::Stretch),
-                SeekItem::Divider(GapLength::Large),
+                SeekItem::Divider(DividerStyle::Large),
                 SeekItem::Duration,
             ],
             ..SeekConfig::default()
@@ -2301,5 +2253,29 @@ mod tests {
             assert!(back.items == config.items, "{key}");
             assert!(back.chrome.title.is_none(), "{key}");
         }
+    }
+
+    #[test]
+    fn spacers_and_dividers_load_every_saved_form() {
+        let saved = serde_json::json!([
+            "spacer",
+            { "item": "spacer", "variant": "small" },
+            "divider",
+            { "item": "divider", "variant": "large" },
+            { "item": "divider", "variant": "bar" },
+        ]);
+        let config: SeekConfig =
+            serde_json::from_value(serde_json::json!({ "items": saved.clone() })).unwrap();
+        assert!(
+            config.items
+                == vec![
+                    SeekItem::Spacer(GapLength::Stretch),
+                    SeekItem::Spacer(GapLength::Small),
+                    SeekItem::Divider(DividerStyle::Stretch),
+                    SeekItem::Divider(DividerStyle::Large),
+                    SeekItem::Divider(DividerStyle::Bar),
+                ]
+        );
+        assert_eq!(serde_json::to_value(&config).unwrap()["items"], saved);
     }
 }

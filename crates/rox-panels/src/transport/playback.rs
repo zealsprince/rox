@@ -20,8 +20,8 @@ use crate::continuation;
 use crate::design::{palette, tokens};
 use crate::marks::{MarkCache, Marks};
 use crate::panel::{
-    self, Align, AppState, PageBody, PanelChrome, PanelSettings, Query, ScrubState, Section,
-    align_rows, justify,
+    self, Align, AppState, DividerStyle, GapLength, PageBody, PanelChrome, PanelSettings, Query,
+    ScrubState, Section, align_rows, justify,
 };
 use crate::panel_settings;
 use crate::player::{AbState, fmt_time, observe_view};
@@ -52,8 +52,14 @@ pub enum PlaybackItem {
     AbRepeat,
     Favourite,
     Rating,
-    Spacer,
-    Divider,
+    Spacer(GapLength),
+    Divider(DividerStyle),
+}
+
+impl panel::ArrangeItem for PlaybackItem {
+    fn catalog() -> &'static [panel::ArrangeSpec<Self>] {
+        ITEMS
+    }
 }
 
 const ITEMS: &[panel::ArrangeSpec<PlaybackItem>] = &[
@@ -169,20 +175,8 @@ const ITEMS: &[panel::ArrangeSpec<PlaybackItem>] = &[
         repeats: false,
         variants: &[],
     },
-    panel::ArrangeSpec {
-        key: "head-piece-spacer",
-        icon: Some(icons::MOVE_HORIZONTAL),
-        value: PlaybackItem::Spacer,
-        repeats: true,
-        variants: &[],
-    },
-    panel::ArrangeSpec {
-        key: "head-piece-divider",
-        icon: Some(icons::MINUS),
-        value: PlaybackItem::Divider,
-        repeats: true,
-        variants: &[],
-    },
+    rox_panel_api::spacer_spec!(PlaybackItem::Spacer),
+    rox_panel_api::divider_spec!(PlaybackItem::Divider),
 ];
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -192,6 +186,8 @@ pub struct TransportConfig {
     pub chrome: PanelChrome,
     pub align: Align,
     pub play_highlight: PlayHighlight,
+
+    #[serde(serialize_with = "panel::serialize_items")]
     pub items: Vec<PlaybackItem>,
     pub random_mode: RandomMode,
 }
@@ -237,7 +233,7 @@ pub fn builtin_presets() -> Vec<(&'static str, TransportConfig)> {
                     SeekBack,
                     Play,
                     SeekForward,
-                    Divider,
+                    Divider(DividerStyle::Stretch),
                     AbRepeat,
                     Repeat,
                     StopAfter,
@@ -250,7 +246,14 @@ pub fn builtin_presets() -> Vec<(&'static str, TransportConfig)> {
             TransportConfig {
                 random_mode: RandomMode::Similar,
                 items: vec![
-                    Prev, Play, Next, Spacer, Random, Continue, Favourite, Rating,
+                    Prev,
+                    Play,
+                    Next,
+                    Spacer(GapLength::Stretch),
+                    Random,
+                    Continue,
+                    Favourite,
+                    Rating,
                 ],
                 ..TransportConfig::default()
             },
@@ -267,7 +270,7 @@ struct TransportConfigDump {
     #[serde(default)]
     play_highlight: PlayHighlight,
     #[serde(default)]
-    items: Option<Vec<PlaybackItem>>,
+    items: Option<Vec<panel::SavedItem<PlaybackItem>>>,
     #[serde(default)]
     random_mode: RandomMode,
     #[serde(default = "default_true")]
@@ -291,7 +294,7 @@ struct TransportConfigDump {
 impl From<TransportConfigDump> for TransportConfig {
     fn from(dump: TransportConfigDump) -> Self {
         let items = match dump.items {
-            Some(items) => panel::dedup(ITEMS, items),
+            Some(items) => panel::dedup(ITEMS, items.into_iter().map(|item| item.0).collect()),
             None => {
                 let mut items = Vec::new();
                 let mut on = |on, item| {
@@ -1452,12 +1455,10 @@ impl TransportPanel {
                         .child(control)
                         .into_any_element()
                 }
-                PlaybackItem::Spacer => div().flex_1().into_any_element(),
-                PlaybackItem::Divider => div()
-                    .flex_1()
-                    .h(px(1.))
-                    .bg(palette::border())
-                    .into_any_element(),
+                PlaybackItem::Spacer(length) => panel::spacer(length).into_any_element(),
+                PlaybackItem::Divider(style) => {
+                    panel::divider(style, panel::bar_height(1.0)).into_any_element()
+                }
             });
         }
 
@@ -1501,7 +1502,8 @@ transport_panel!(
 #[cfg(test)]
 mod tests {
     use super::{
-        CROSSFADE_LENGTHS, PlaybackItem, RandomMode, TransportConfig, is_length, length_label,
+        CROSSFADE_LENGTHS, DividerStyle, GapLength, PlaybackItem, RandomMode, TransportConfig,
+        is_length, length_label,
     };
 
     #[test]
@@ -1629,9 +1631,9 @@ mod tests {
             config.items
                 == vec![
                     PlaybackItem::Prev,
-                    PlaybackItem::Divider,
+                    PlaybackItem::Divider(DividerStyle::Stretch),
                     PlaybackItem::Play,
-                    PlaybackItem::Divider,
+                    PlaybackItem::Divider(DividerStyle::Stretch),
                     PlaybackItem::Next,
                 ]
         );
@@ -1659,5 +1661,29 @@ mod tests {
             assert!(back.items == config.items, "{key}");
             assert!(back.chrome.title.is_none(), "{key}");
         }
+    }
+
+    #[test]
+    fn spacers_and_dividers_load_every_saved_form() {
+        let saved = serde_json::json!([
+            "spacer",
+            { "item": "spacer", "variant": "small" },
+            "divider",
+            { "item": "divider", "variant": "large" },
+            { "item": "divider", "variant": "bar" },
+        ]);
+        let config: TransportConfig =
+            serde_json::from_value(serde_json::json!({ "items": saved.clone() })).unwrap();
+        assert!(
+            config.items
+                == vec![
+                    PlaybackItem::Spacer(GapLength::Stretch),
+                    PlaybackItem::Spacer(GapLength::Small),
+                    PlaybackItem::Divider(DividerStyle::Stretch),
+                    PlaybackItem::Divider(DividerStyle::Large),
+                    PlaybackItem::Divider(DividerStyle::Bar),
+                ]
+        );
+        assert_eq!(serde_json::to_value(&config).unwrap()["items"], saved);
     }
 }

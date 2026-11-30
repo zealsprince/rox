@@ -157,11 +157,23 @@ pub struct PlaylistsConfig {
     pub header_art: bool,
     #[serde(default)]
     pub header_flush: bool,
-    #[serde(default)]
+    #[serde(
+        default,
+        serialize_with = "panel::serialize_items",
+        deserialize_with = "panel::deserialize_items"
+    )]
     pub header_compact: Vec<HeadPiece>,
-    #[serde(default)]
+    #[serde(
+        default,
+        serialize_with = "panel::serialize_items",
+        deserialize_with = "panel::deserialize_items"
+    )]
     pub header_name_line: Vec<HeadPiece>,
-    #[serde(default)]
+    #[serde(
+        default,
+        serialize_with = "panel::serialize_items",
+        deserialize_with = "panel::deserialize_items"
+    )]
     pub header_meta_line: Vec<HeadPiece>,
     #[serde(default)]
     pub compact_plays: bool,
@@ -2895,6 +2907,7 @@ mod tests {
         PlaylistsConfig, Row, TrackRow, fold_head_lines, menu_tracks, play_index, play_order,
     };
     use crate::group_head::{self, HeadPiece};
+    use crate::panel::{DividerStyle, GapLength};
 
     fn track(member_id: i64, track_id: i64) -> Row {
         Row::Track(TrackRow {
@@ -2972,7 +2985,13 @@ mod tests {
         .unwrap();
         let (compact, name, meta) = fold_head_lines(&config);
         assert!(compact == group_head::stock_compact());
-        assert!(name == vec![HeadPiece::Artist, HeadPiece::Spacer, HeadPiece::Year]);
+        assert!(
+            name == vec![
+                HeadPiece::Artist,
+                HeadPiece::Spacer(GapLength::Stretch),
+                HeadPiece::Year
+            ]
+        );
         assert!(meta == vec![HeadPiece::Album]);
     }
 
@@ -3012,5 +3031,33 @@ mod tests {
             assert_eq!(back.row_borders, config.row_borders, "{key}");
             assert!(back.chrome.title.is_none(), "{key}");
         }
+    }
+
+    #[test]
+    fn heading_gaps_load_every_saved_form() {
+        let line = serde_json::json!([
+            "artist",
+            { "item": "spacer", "variant": "small" },
+            { "item": "divider", "variant": "bar" },
+            "spacer",
+            "year",
+        ]);
+        let config: PlaylistsConfig =
+            serde_json::from_value(serde_json::json!({ "header_name_line": line.clone() }))
+                .unwrap();
+        assert!(
+            config.header_name_line
+                == vec![
+                    HeadPiece::Artist,
+                    HeadPiece::Spacer(GapLength::Small),
+                    HeadPiece::Divider(DividerStyle::Bar),
+                    HeadPiece::Spacer(GapLength::Stretch),
+                    HeadPiece::Year,
+                ]
+        );
+        assert_eq!(
+            serde_json::to_value(&config).unwrap()["header_name_line"],
+            line
+        );
     }
 }

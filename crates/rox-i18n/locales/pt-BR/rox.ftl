@@ -3446,6 +3446,7 @@ quick-play-tag-artist = Artista
 
 ## Drawer panel
 drawer-add-tooltip = Adicionar painel gaveta
+drawer-slot-drawer = Painel da gaveta: { $panel }
 drawer-answers = Responde a
     .description = Quais escolhas abrem a gaveta: só o painel principal dela, ou qualquer painel fora
 drawer-dim = Escurecer
@@ -4471,6 +4472,11 @@ composite-move-left = Mover para a esquerda
 composite-move-right = Mover para a direita
 composite-remove = Remover
 composite-replace = Substituir
+composite-replace-panel = Substituir painel
+composite-remove-from = Remover de { $host }
+composite-slot-main = Painel principal: { $panel }
+composite-nesting-limit = Os arranjos se aninham no máximo { $limit } níveis
+composite-kept = { $panel } está aninhado além de { $limit } arranjos, então não é mostrado. Ele fica salvo como estava.
 group-panel-add-slot = Adicionar slot
 group-panel-move-down = Mover para baixo
 group-panel-move-up = Mover para cima
@@ -4483,6 +4489,7 @@ overlay-dim = Escurecer
     .description = O quanto o painel principal escurece sob o overlay revelado
 overlay-title = Overlay
 overlay-toggle = Alternar o overlay
+overlay-slot-overlay = Painel do overlay: { $panel }
 shader-confirm-hint-after = alterna o shader de qualquer lugar.
 shader-confirm-hint-before = Um shader pode deixar as janelas difíceis de usar. Reverter ou fechar esta janela devolve tudo como estava.
 shader-confirm-keep = Manter

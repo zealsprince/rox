@@ -3484,6 +3484,7 @@ quick-play-tag-artist = Artista
 
 ## Drawer panel
 drawer-add-tooltip = Aggiungi pannello cassetto
+drawer-slot-drawer = Pannello del cassetto: { $panel }
 drawer-answers = Risponde a
     .description = Quali selezioni aprono il cassetto: solo il suo pannello principale, o qualsiasi pannello esterno
 drawer-dim = Attenua
@@ -4508,6 +4509,11 @@ composite-move-left = Sposta a sinistra
 composite-move-right = Sposta a destra
 composite-remove = Rimuovi
 composite-replace = Sostituisci
+composite-replace-panel = Sostituisci pannello
+composite-remove-from = Rimuovi da { $host }
+composite-slot-main = Pannello principale: { $panel }
+composite-nesting-limit = Le disposizioni si annidano al massimo per { $limit } livelli
+composite-kept = { $panel } è annidato oltre { $limit } disposizioni, quindi non viene mostrato. Resta salvato com'era.
 group-panel-add-slot = Aggiungi slot
 group-panel-move-down = Sposta giù
 group-panel-move-up = Sposta su
@@ -4520,6 +4526,7 @@ overlay-dim = Attenua
     .description = Quanto si attenua il pannello principale sotto l'overlay rivelato
 overlay-title = Overlay
 overlay-toggle = Attiva o disattiva l'overlay
+overlay-slot-overlay = Pannello dell'overlay: { $panel }
 shader-confirm-hint-after = attiva o disattiva lo shader da ovunque.
 shader-confirm-hint-before = Uno shader può rendere le finestre difficili da usare. Ripristina o chiudi questa finestra per tornare a com'era.
 shader-confirm-keep = Tieni

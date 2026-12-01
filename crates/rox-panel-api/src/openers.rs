@@ -71,6 +71,7 @@ pub struct Openers {
     pub preset_sources: fn(&str) -> Vec<PresetEntry>,
     pub apply_panel_preset: fn(Arc<dyn PanelView>, PresetApply, AppState, Rebuilt, &mut App),
     pub host_settings_item: fn(PopupMenu, EntityId, &App) -> PopupMenu,
+    pub host_items: fn(PopupMenu, EntityId, &mut Window, &mut App) -> PopupMenu,
     pub hosted_by_composite: fn(EntityId, &App) -> bool,
     pub confirm_close_locked: fn(Arc<dyn PanelView>, WeakEntity<TabPanel>, &mut Window, &mut App),
     pub task_started: fn(&mut App),
@@ -280,6 +281,18 @@ pub fn add_panel_submenu(
 pub fn host_settings_item(menu: PopupMenu, child: EntityId, cx: &App) -> PopupMenu {
     match openers("the host settings row") {
         Some(openers) => (openers.host_settings_item)(menu, child, cx),
+        None => menu,
+    }
+}
+
+pub fn host_items(
+    menu: PopupMenu,
+    child: EntityId,
+    window: &mut Window,
+    cx: &mut App,
+) -> PopupMenu {
+    match openers("the hosted panel's rows") {
+        Some(openers) => (openers.host_items)(menu, child, window, cx),
         None => menu,
     }
 }

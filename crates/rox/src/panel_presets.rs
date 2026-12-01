@@ -9,6 +9,7 @@ use rox_core::settings::{PanelPreset, Settings};
 use rox_design::assets::icons;
 use rox_dock::{DockArea, PanelInfo, PanelRegistry, PanelState, PanelView};
 
+use crate::composite;
 use crate::panel_catalog::{self as catalog, PanelPlacement};
 
 pub(crate) const GROUP_LABEL: &str = "menu-panels-presets";
@@ -48,6 +49,7 @@ pub(crate) fn is_arrangement(preset: &PanelPreset) -> bool {
         .is_some_and(catalog::is_arrangement)
 }
 
+/// `crate::composite::Nesting` held around this decides how deep an arrangement preset can go.
 pub(crate) fn build(
     preset: &PanelPreset,
     dock: WeakEntity<DockArea>,
@@ -77,17 +79,24 @@ pub(crate) fn build_named(
     scope: SaveScope,
     name: &str,
     dock: WeakEntity<DockArea>,
+    level: usize,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<Arc<dyn PanelView>> {
     let preset = rox_core::settings::panel_presets::resolve_in(&Settings::load(), scope, name)?;
+    let _nesting = composite::Nesting::enter(level);
     build(&preset, dock, window, cx)
+}
+
+/// Whether a preset can land at `level`: an arrangement can't sit past the nesting cap.
+pub(crate) fn fits(preset: &PanelPreset, level: usize) -> bool {
+    !is_arrangement(preset) || composite::nests_at(level)
 }
 
 pub(crate) fn pick_submenu(
     menu: PopupMenu,
     dock: WeakEntity<DockArea>,
-    no_composites: bool,
+    level: usize,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
     on_pick: impl Fn(Arc<dyn PanelView>, &mut Window, &mut App) + Clone + 'static,
@@ -102,11 +111,12 @@ pub(crate) fn pick_submenu(
         window,
         cx,
         move |mut menu, _, _| {
+            let mut too_deep = false;
             for PresetEntry { scope, preset } in &presets {
-                let disabled = no_composites && is_arrangement(preset);
                 let item = PopupMenuItem::new(preset.name.clone())
                     .icon(Icon::default().path(icon_for(preset)));
-                if disabled {
+                if !fits(preset, level) {
+                    too_deep = true;
                     menu = menu.item(item.disabled(true));
                     continue;
                 }
@@ -114,10 +124,14 @@ pub(crate) fn pick_submenu(
                 let dock = dock.clone();
                 let on_pick = on_pick.clone();
                 menu = menu.item(item.on_click(move |_, window, cx| {
-                    if let Some(panel) = build_named(scope, &name, dock.clone(), window, cx) {
+                    if let Some(panel) = build_named(scope, &name, dock.clone(), level, window, cx)
+                    {
                         on_pick(panel, window, cx);
                     }
                 }));
+            }
+            if too_deep {
+                menu = composite::too_deep_note(menu);
             }
             menu
         },
@@ -127,7 +141,7 @@ pub(crate) fn pick_submenu(
 pub(crate) fn plugins_submenu(
     menu: PopupMenu,
     dock: WeakEntity<DockArea>,
-    no_composites: bool,
+    level: usize,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
     on_pick: impl Fn(Arc<dyn PanelView>, &mut Window, &mut App) + Clone + 'static,
@@ -153,7 +167,7 @@ pub(crate) fn plugins_submenu(
                         &section.plugin,
                         &section.presets[0],
                         dock.clone(),
-                        no_composites,
+                        level,
                         on_pick.clone(),
                     );
                     continue;
@@ -178,7 +192,7 @@ pub(crate) fn plugins_submenu(
                                 &plugin,
                                 preset,
                                 dock.clone(),
-                                no_composites,
+                                level,
                                 on_pick.clone(),
                             );
                         }
@@ -197,10 +211,10 @@ fn plugin_entry(
     plugin: &str,
     preset: &PanelPreset,
     dock: WeakEntity<DockArea>,
-    no_composites: bool,
+    level: usize,
     on_pick: impl Fn(Arc<dyn PanelView>, &mut Window, &mut App) + 'static,
 ) -> PopupMenu {
-    if no_composites && is_arrangement(preset) {
+    if !fits(preset, level) {
         return menu.item(item.disabled(true));
     }
 
@@ -209,6 +223,7 @@ fn plugin_entry(
         let Some(preset) = catalog::plugin_preset(&plugin, &key) else {
             return;
         };
+        let _nesting = composite::Nesting::enter(level);
         if let Some(panel) = build(&preset, dock.clone(), window, cx) {
             on_pick(panel, window, cx);
         }

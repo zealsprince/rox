@@ -3491,6 +3491,7 @@ quick-play-tag-artist = Artist
 ## Drawer panel
 
 drawer-add-tooltip = Add Drawer Panel
+drawer-slot-drawer = Drawer panel: { $panel }
 drawer-answers = Responds To
     .description = Which picks open the drawer: only its own main panel, or any panel outside it
 drawer-dim = Dim
@@ -4551,6 +4552,11 @@ composite-move-left = Move Left
 composite-move-right = Move Right
 composite-remove = Remove
 composite-replace = Replace
+composite-replace-panel = Replace Panel
+composite-remove-from = Remove from { $host }
+composite-slot-main = Main panel: { $panel }
+composite-nesting-limit = Arrangements nest { $limit } deep at most
+composite-kept = { $panel } sits deeper than { $limit } arrangements, so it isn't shown. It's kept as saved.
 group-panel-add-slot = Add Slot
 group-panel-move-down = Move Down
 group-panel-move-up = Move Up
@@ -4563,6 +4569,7 @@ overlay-dim = Dim
     .description = How hard the main panel dims under the revealed overlay
 overlay-title = Overlay
 overlay-toggle = Toggle overlay
+overlay-slot-overlay = Overlay panel: { $panel }
 shader-confirm-hint-after = toggles the shader from anywhere.
 shader-confirm-hint-before = A shader can make windows hard to use. Revert or close this window to go back to how things were.
 shader-confirm-keep = Keep

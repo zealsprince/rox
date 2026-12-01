@@ -3463,6 +3463,7 @@ quick-play-tag-artist = Виконавець
 
 ## Drawer panel
 drawer-add-tooltip = Додати панель-шухляду
+drawer-slot-drawer = Панель шухляди: { $panel }
 drawer-answers = Відгукується на
     .description = Які вибори відкривають шухляду: лише її власна головна панель чи будь-яка панель поза нею
 drawer-dim = Притлумлення
@@ -4525,6 +4526,11 @@ composite-move-left = Пересунути ліворуч
 composite-move-right = Пересунути праворуч
 composite-remove = Прибрати
 composite-replace = Замінити
+composite-replace-panel = Замінити панель
+composite-remove-from = Прибрати з «{ $host }»
+composite-slot-main = Основна панель: { $panel }
+composite-nesting-limit = Розстановки вкладаються не глибше { $limit } рівнів
+composite-kept = { $panel } вкладено глибше за { $limit } розстановки, тож її не показано. Вона збережена як була.
 group-panel-add-slot = Додати слот
 group-panel-move-down = Пересунути вниз
 group-panel-move-up = Пересунути вгору
@@ -4537,6 +4543,7 @@ overlay-dim = Притлумлення
     .description = Наскільки сильно головна панель тьмяніє під розкритою накладкою
 overlay-title = Накладка
 overlay-toggle = Перемкнути накладку
+overlay-slot-overlay = Панель накладки: { $panel }
 shader-confirm-hint-after = перемикає шейдер звідусіль.
 shader-confirm-hint-before = Шейдер може зробити вікна незручними. Поверніть як було або закрийте це вікно, щоб повернутися до попереднього стану.
 shader-confirm-keep = Лишити

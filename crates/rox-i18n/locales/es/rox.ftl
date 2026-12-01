@@ -3512,6 +3512,7 @@ quick-play-tag-artist = Artista
 
 ## Drawer panel
 drawer-add-tooltip = Añadir un panel de cajón
+drawer-slot-drawer = Panel del cajón: { $panel }
 drawer-answers = Responde a
     .description = Qué selecciones abren el cajón: solo las de su propio panel principal, o las de cualquier panel de fuera
 drawer-dim = Atenuar
@@ -4542,6 +4543,11 @@ composite-move-left = Mover a la izquierda
 composite-move-right = Mover a la derecha
 composite-remove = Quitar
 composite-replace = Reemplazar
+composite-replace-panel = Reemplazar panel
+composite-remove-from = Quitar de { $host }
+composite-slot-main = Panel principal: { $panel }
+composite-nesting-limit = Las organizaciones se anidan como mucho { $limit } niveles
+composite-kept = { $panel } está a más de { $limit } organizaciones de profundidad, así que no se muestra. Se conserva tal como se guardó.
 group-panel-add-slot = Añadir slot
 group-panel-move-down = Mover abajo
 group-panel-move-up = Mover arriba
@@ -4554,6 +4560,7 @@ overlay-dim = Atenuar
     .description = Cuánto se atenúa el panel principal bajo la superposición revelada
 overlay-title = Superposición
 overlay-toggle = Alternar la superposición
+overlay-slot-overlay = Panel de la superposición: { $panel }
 shader-confirm-hint-after = alterna el shader desde cualquier sitio.
 shader-confirm-hint-before = Un shader puede hacer que las ventanas cuesten de usar. Revierte o cierra esta ventana para volver a como estaba todo.
 shader-confirm-keep = Mantener

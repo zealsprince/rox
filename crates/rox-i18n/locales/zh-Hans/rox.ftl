@@ -3303,6 +3303,7 @@ quick-play-tag-artist = 艺术家
 
 ## Drawer panel
 drawer-add-tooltip = 添加抽屉面板
+drawer-slot-drawer = 抽屉面板：{ $panel }
 drawer-answers = 响应对象
     .description = 哪些选中会打开抽屉：只有它自己的主面板，还是它之外的任意面板
 drawer-dim = 变暗
@@ -4308,6 +4309,11 @@ composite-move-left = 左移
 composite-move-right = 右移
 composite-remove = 移除
 composite-replace = 替换
+composite-replace-panel = 替换面板
+composite-remove-from = 从 { $host } 移除
+composite-slot-main = 主面板：{ $panel }
+composite-nesting-limit = 排布最多嵌套 { $limit } 层
+composite-kept = { $panel } 的嵌套超过 { $limit } 层排布，因此不显示，但会按原样保存。
 group-panel-add-slot = 添加槽位
 group-panel-move-down = 下移
 group-panel-move-up = 上移
@@ -4320,6 +4326,7 @@ overlay-dim = 变暗
     .description = 覆盖层露出来时主面板在下面暗到什么程度
 overlay-title = 覆盖层
 overlay-toggle = 切换覆盖层
+overlay-slot-overlay = 覆盖层面板：{ $panel }
 shader-confirm-hint-after = 可以在任何地方切换着色器。
 shader-confirm-hint-before = 着色器可能让窗口变得难用。还原或者关掉这个窗口就能回到原样。
 shader-confirm-keep = 保留

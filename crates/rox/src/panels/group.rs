@@ -139,6 +139,16 @@ impl GroupPanel {
         true
     }
 
+    fn swap(&mut self, old: EntityId, slot: Slot, cx: &mut Context<Self>) -> bool {
+        if !composite::swap_slot(&mut self.slots, old, slot) {
+            return false;
+        }
+
+        self.introduced = false;
+        cx.notify();
+        true
+    }
+
     fn sync_ratio(&mut self) {
         if let Some(first) = self.config.dividers.first() {
             self.config.ratio = *first;
@@ -203,6 +213,7 @@ impl GroupPanel {
                     ("group-add", ix),
                     self.state.clone(),
                     self.workspace.clone(),
+                    cx.entity_id(),
                     move |panel, _, cx| {
                         if let Some(this) = weak.upgrade() {
                             this.update(cx, |this, cx| this.set_slot(ix, Some(panel), cx));
@@ -212,6 +223,7 @@ impl GroupPanel {
             }
         };
 
+        let level = composite::level(cx.entity_id(), cx);
         let controls = if self.config.chrome.controls_hidden() {
             None
         } else {
@@ -219,60 +231,67 @@ impl GroupPanel {
                 Some(child) => {
                     let count = self.slots.len();
                     let stacked = self.config.stacked;
-                    Some(composite::corner_controls().child(composite::slot_button(
-                        ("group-slot", ix),
-                        child,
-                        self.state.clone(),
-                        self.workspace.clone(),
-                        move |this: &mut Self, panel, cx| this.set_slot(ix, Some(panel), cx),
-                        move |this: &mut Self, cx| this.set_slot(ix, None, cx),
-                        move |this: &mut Self, panel, cx| this.refill(ix, panel, cx),
-                        move |menu, weak| {
-                            if count <= 2 {
-                                return menu;
-                            }
-                            let (back_label, back_icon) = if stacked {
-                                (rox_i18n::t!("group-panel-move-up"), icons::ARROW_UP)
-                            } else {
-                                (rox_i18n::t!("composite-move-left"), icons::CHEVRON_LEFT)
-                            };
-                            let (fwd_label, fwd_icon) = if stacked {
-                                (rox_i18n::t!("group-panel-move-down"), icons::ARROW_DOWN)
-                            } else {
-                                (rox_i18n::t!("composite-move-right"), icons::CHEVRON_RIGHT)
-                            };
-                            let back = weak.clone();
-                            let forward = weak;
-                            menu.item(
-                                PopupMenuItem::new(back_label)
-                                    .icon(Icon::default().path(back_icon))
-                                    .disabled(ix == 0)
-                                    .on_click(move |_, _, cx| {
-                                        if let Some(this) = back.upgrade() {
-                                            this.update(cx, |this, cx| this.shift(ix, false, cx));
-                                        }
-                                    }),
-                            )
-                            .item(
-                                PopupMenuItem::new(fwd_label)
-                                    .icon(Icon::default().path(fwd_icon))
-                                    .disabled(ix + 1 >= count)
-                                    .on_click(move |_, _, cx| {
-                                        if let Some(this) = forward.upgrade() {
-                                            this.update(cx, |this, cx| this.shift(ix, true, cx));
-                                        }
-                                    }),
-                            )
-                            .separator()
-                        },
-                        cx,
-                    )))
+                    Some(
+                        composite::corner_controls(level).child(composite::slot_button(
+                            ("group-slot", ix),
+                            child,
+                            None,
+                            self.state.clone(),
+                            self.workspace.clone(),
+                            move |this: &mut Self, panel, cx| this.set_slot(ix, Some(panel), cx),
+                            move |this: &mut Self, cx| this.set_slot(ix, None, cx),
+                            move |this: &mut Self, panel, cx| this.refill(ix, panel, cx),
+                            move |menu, weak| {
+                                if count <= 2 {
+                                    return menu;
+                                }
+                                let (back_label, back_icon) = if stacked {
+                                    (rox_i18n::t!("group-panel-move-up"), icons::ARROW_UP)
+                                } else {
+                                    (rox_i18n::t!("composite-move-left"), icons::CHEVRON_LEFT)
+                                };
+                                let (fwd_label, fwd_icon) = if stacked {
+                                    (rox_i18n::t!("group-panel-move-down"), icons::ARROW_DOWN)
+                                } else {
+                                    (rox_i18n::t!("composite-move-right"), icons::CHEVRON_RIGHT)
+                                };
+                                let back = weak.clone();
+                                let forward = weak;
+                                menu.item(
+                                    PopupMenuItem::new(back_label)
+                                        .icon(Icon::default().path(back_icon))
+                                        .disabled(ix == 0)
+                                        .on_click(move |_, _, cx| {
+                                            if let Some(this) = back.upgrade() {
+                                                this.update(cx, |this, cx| {
+                                                    this.shift(ix, false, cx)
+                                                });
+                                            }
+                                        }),
+                                )
+                                .item(
+                                    PopupMenuItem::new(fwd_label)
+                                        .icon(Icon::default().path(fwd_icon))
+                                        .disabled(ix + 1 >= count)
+                                        .on_click(move |_, _, cx| {
+                                            if let Some(this) = forward.upgrade() {
+                                                this.update(cx, |this, cx| {
+                                                    this.shift(ix, true, cx)
+                                                });
+                                            }
+                                        }),
+                                )
+                                .separator()
+                            },
+                            cx,
+                        )),
+                    )
                 }
                 _ => {
                     if self.slots.len() > 2 {
                         let weak = cx.entity().downgrade();
                         Some(
-                            composite::corner_controls().child(
+                            composite::corner_controls(level).child(
                                 Button::new(("group-drop", ix))
                                     .icon(Icon::default().path(icons::CLOSE))
                                     .small()
@@ -398,8 +417,9 @@ impl GroupPanel {
             }
         }
 
+        let level = composite::level(cx.entity_id(), cx);
         let parent = (!self.config.chrome.controls_hidden()).then(|| {
-            composite::parent_controls().child(composite::parent_button(
+            composite::parent_controls(level).child(composite::parent_button(
                 rox_i18n::t!("group-panel-title"),
                 cx,
             ))
@@ -473,18 +493,21 @@ impl PanelSettings for GroupPanel {
 }
 
 impl composite::Hosting for GroupPanel {
+    fn workspace(&self) -> WeakEntity<Workspace> {
+        self.workspace.clone()
+    }
+
+    fn remove_child(&mut self, old: EntityId, cx: &mut Context<Self>) -> bool {
+        self.swap(old, None, cx)
+    }
+
     fn replace_child(
         &mut self,
         old: EntityId,
         new: Arc<dyn PanelView>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(ix) = composite::slot_of(&self.slots, old) else {
-            return false;
-        };
-
-        self.set_slot(ix, Some(new), cx);
-        true
+        self.swap(old, Some(new), cx)
     }
 }
 

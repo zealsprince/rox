@@ -3304,6 +3304,7 @@ quick-play-tag-artist = アーティスト
 
 ## Drawer panel
 drawer-add-tooltip = ドロワーパネルを追加
+drawer-slot-drawer = ドロワーのパネル: { $panel }
 drawer-answers = 反応する範囲
     .description = どの選択でドロワーが開くか。自分のメインパネルだけか、外のどのパネルでも
 drawer-dim = 減光
@@ -4309,6 +4310,11 @@ composite-move-left = 左へ移動
 composite-move-right = 右へ移動
 composite-remove = 削除
 composite-replace = 差し替え
+composite-replace-panel = パネルを差し替え
+composite-remove-from = { $host } から削除
+composite-slot-main = メインパネル: { $panel }
+composite-nesting-limit = 配置の入れ子は { $limit } 段までです
+composite-kept = { $panel } は配置の入れ子が { $limit } 段を超えているため表示されません。保存された状態のまま残ります。
 group-panel-add-slot = スロットを追加
 group-panel-move-down = 下へ移動
 group-panel-move-up = 上へ移動
@@ -4321,6 +4327,7 @@ overlay-dim = 減光
     .description = オーバーレイが出ているとき、下のメインパネルをどれくらい暗くするか
 overlay-title = オーバーレイ
 overlay-toggle = オーバーレイを切り替え
+overlay-slot-overlay = オーバーレイのパネル: { $panel }
 shader-confirm-hint-after = でどこからでもシェーダーを切り替えられます。
 shader-confirm-hint-before = シェーダーはウィンドウを使いにくくすることがあります。元に戻すか、このウィンドウを閉じれば元の状態に戻ります。
 shader-confirm-keep = そのまま使う

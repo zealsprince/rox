@@ -3428,6 +3428,7 @@ quick-play-tag-artist = Interpret
 
 ## Drawer panel
 drawer-add-tooltip = Schubladen-Panel hinzufügen
+drawer-slot-drawer = Schubladen-Panel: { $panel }
 drawer-answers = Reagiert auf
     .description = Welche Auswahl die Schublade öffnet: nur das eigene Hauptpanel, oder jedes Panel außerhalb
 drawer-dim = Abdunkeln
@@ -4449,6 +4450,11 @@ composite-move-left = Nach links
 composite-move-right = Nach rechts
 composite-remove = Entfernen
 composite-replace = Ersetzen
+composite-replace-panel = Panel ersetzen
+composite-remove-from = Aus { $host } entfernen
+composite-slot-main = Hauptpanel: { $panel }
+composite-nesting-limit = Anordnungen lassen sich höchstens { $limit } tief verschachteln
+composite-kept = { $panel } liegt tiefer als { $limit } Anordnungen und wird deshalb nicht angezeigt. Es bleibt gespeichert, wie es war.
 group-panel-add-slot = Slot hinzufügen
 group-panel-move-down = Nach unten
 group-panel-move-up = Nach oben
@@ -4461,6 +4467,7 @@ overlay-dim = Abdunkeln
     .description = Wie stark das Hauptpanel unter dem eingeblendeten Overlay abdunkelt
 overlay-title = Overlay
 overlay-toggle = Overlay umschalten
+overlay-slot-overlay = Overlay-Panel: { $panel }
 shader-confirm-hint-after = schaltet den Shader von überall um.
 shader-confirm-hint-before = Ein Shader kann Fenster schwer bedienbar machen. Zurücknehmen oder dieses Fenster schließen bringt alles zurück, wie es war.
 shader-confirm-keep = Behalten

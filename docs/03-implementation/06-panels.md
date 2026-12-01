@@ -525,6 +525,40 @@ A preset read from another workspace comes from that archive's manifest, with no
 extracted. A global preset detached from a pool shader keeps the shader's source and
 loses its images, since presets have no place to keep files.
 
+## Arrangements
+
+Drawer, Group, Overlay and Slide are composite panels, listed with Canvas under Arrangement
+in the catalog. Each holds child panels in slots inside one dock slot and saves them as its
+`PanelState.children` (`crates/rox/src/composite.rs`). A Drawer has a main slot and a
+drawer slot, an Overlay a main slot and an overlay slot, a Group two or more cells, and a
+Slide a strip of slides with no empty ones. The dock never sees a child. The host
+introduces each child to its own tab group (`introduce_slots`), sends a right-click on a
+child with no menu of its own to that child's panel menu (`menu_routed_slot`), and records
+itself as the child's host in the `Hosts` global (`report_hosted`).
+
+A child is worked on from two places, both only in design mode. The arrangement floats its
+own button in the top-left corner and one button per filled slot in the top-right. A slot's
+button wears the child's catalog icon and names the child in its tooltip and at the head of
+its menu. A Drawer or Overlay names the slot as well ("Main panel", "Drawer panel") and
+shows a button for each filled slot, whichever one is showing. That menu holds Replace,
+Panel Settings and Remove, plus the moves for a Group or a Slide. The child's own panel
+menu gets a section headed with the arrangement's name, holding Replace Panel and Remove
+from it, which the `host_items` opener adds from `panel_settings::rename_item`. Both reach
+the host through `composite::Hosting` (`replace_child`, `remove_child`). A removal empties a
+Drawer, Overlay or Group slot and takes a slide out of its strip.
+
+Arrangements nest: any of the five can sit in a slot of the four. `composite::MAX_NESTING`
+(4) caps how deep they go in one dock, and `composite::level` counts a panel's depth by
+walking the `Hosts` chain up. A slot picker greys out the Arrangement entries and any
+arrangement preset once the slot would sit past the cap, and says so under them. On restore,
+`restore_slots` carries the depth in a thread-local `composite::Nesting`. An arrangement past
+the cap restores as a `composite::Kept`, a note in the slot that dumps exactly what it read.
+A hand-edited layout can't recurse that way, and a deeper one loses nothing by being opened.
+A preset builds at the depth of the slot it lands in. A canvas grid's restore starts the
+count again, since the grid is a dock of its own and the canvas caps below hold there. A
+nested arrangement drops its floating buttons a row per level, so an outer one's buttons
+never cover an inner one's in the same corner.
+
 ## Canvases
 
 A canvas is a composite panel, registry name `canvas`, listed under Arrangement in the
@@ -1251,9 +1285,10 @@ building and drawing recurse and how deep a saved layout's JSON nests. Canvases 
 also count against `rox_canvas::MAX_CANVAS_DEPTH` (4), since each one is a panel with
 docks of its own, where a group only hands its children a frame. A group or a
 canvas-holding grid past either is kept as saved and not built, so a hand-edited layout
-can't recurse (`canvas::Depth` carries both counts through a grid's restore).
+can't recurse (`canvas::Depth` carries both counts through a grid's restore). A canvas in
+an arrangement's slot also counts against `composite::MAX_NESTING`.
 `Workspace::docks` is the window's dock followed by every dock a canvas in it hosts,
-nested ones included. Focus Search and the control socket's Milkdrop lookup walk it,
+nested ones and ones in an arrangement's slot included. Focus Search and the control socket's Milkdrop lookup walk it,
 and the Composition view lists each grid under its canvas.
 
 ## Reference
@@ -1285,7 +1320,10 @@ and `theme_ease`), and
 `crates/rox-core/src/settings/panel_presets.rs` (the writable tiers, `PresetScope`),
 `crates/rox/src/preset_sources.rs` (the tiers gathered per kind),
 `crates/rox-panel-api/src/panel_settings.rs` (the Presets row, `PresetMarks`), and
-`crates/rox/src/composite.rs` (`Hosting`, `replace_hosted`, `hosted_docks`). Canvases span
+`crates/rox/src/composite.rs` (`Hosting`, `replace_hosted`, `hosted_docks`). Arrangements
+span `crates/rox/src/composite.rs` (the slot buttons and pickers, `host_items`,
+`remove_hosted`, `level`, `Nesting`, `Kept`) and `crates/rox/src/panels/drawer.rs`,
+`group.rs`, `overlay.rs` and `slide.rs`. Canvases span
 `crates/rox-canvas/src/` (the saved shape in `state.rs`, lengths, positions and size
 limits in `place.rs`, the projection in `project.rs`, a stack's layout in `stack.rs`),
 `crates/rox/src/panels/canvas.rs` (`CanvasPanel`, `CanvasConfig`, `wrap_layout`,

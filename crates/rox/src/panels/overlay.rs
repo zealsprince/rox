@@ -96,10 +96,6 @@ impl OverlayPanel {
         &self.slots
     }
 
-    fn shown_ix(&self) -> usize {
-        usize::from(self.config.revealed)
-    }
-
     fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.config.revealed = !self.config.revealed;
 
@@ -125,6 +121,40 @@ impl OverlayPanel {
         true
     }
 
+    fn swap(&mut self, old: EntityId, slot: Slot, cx: &mut Context<Self>) -> bool {
+        if !composite::swap_slot(&mut self.slots, old, slot) {
+            return false;
+        }
+
+        self.introduced = false;
+        cx.notify();
+        true
+    }
+
+    fn slot_control(&self, ix: usize, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let child = self.slots[ix].clone()?;
+        let role = if ix == 0 {
+            "composite-slot-main"
+        } else {
+            "overlay-slot-overlay"
+        };
+        Some(
+            composite::slot_button(
+                ("overlay-slot", ix),
+                child,
+                Some(role),
+                self.state.clone(),
+                self.workspace.clone(),
+                move |this: &mut Self, panel, cx| this.set_slot(ix, Some(panel), cx),
+                move |this: &mut Self, cx| this.set_slot(ix, None, cx),
+                move |this: &mut Self, panel, cx| this.refill(ix, panel, cx),
+                |menu, _| menu,
+                cx,
+            )
+            .into_any_element(),
+        )
+    }
+
     fn set_dim(&mut self, fraction: f32, cx: &mut Context<Self>) {
         self.config.dim = fraction;
         cx.notify();
@@ -132,7 +162,7 @@ impl OverlayPanel {
 
     fn slot_content(&self, ix: usize, cx: &mut Context<Self>) -> Div {
         match &self.slots[ix] {
-            Some(child) => div().size_full().child(child.view()),
+            Some(child) => composite::menu_routed_slot(child, &self.tab_panel, cx),
             None => {
                 let weak = cx.entity().downgrade();
                 composite::empty_slot(
@@ -143,6 +173,7 @@ impl OverlayPanel {
                     },
                     self.state.clone(),
                     self.workspace.clone(),
+                    cx.entity_id(),
                     move |panel, _, cx| {
                         if let Some(this) = weak.upgrade() {
                             this.update(cx, |this, cx| this.set_slot(ix, Some(panel), cx));
@@ -243,9 +274,9 @@ impl OverlayPanel {
             return root;
         }
 
-        let shown = self.shown_ix();
+        let level = composite::level(cx.entity_id(), cx);
         let toggle = cx.entity().downgrade();
-        let controls = composite::corner_controls()
+        let controls = composite::corner_controls(level)
             .child(
                 Button::new("overlay-toggle")
                     .icon(Icon::default().path(icons::LAYERS))
@@ -258,22 +289,11 @@ impl OverlayPanel {
                         }
                     }),
             )
-            .children(self.slots[shown].clone().map(|child| {
-                composite::slot_button(
-                    ("overlay-slot", shown),
-                    child,
-                    self.state.clone(),
-                    self.workspace.clone(),
-                    move |this: &mut Self, panel, cx| this.set_slot(shown, Some(panel), cx),
-                    move |this: &mut Self, cx| this.set_slot(shown, None, cx),
-                    move |this: &mut Self, panel, cx| this.refill(shown, panel, cx),
-                    |menu, _| menu,
-                    cx,
-                )
-            }));
+            .children(self.slot_control(1, cx))
+            .children(self.slot_control(0, cx));
         let parent = composite::parent_button(rox_i18n::t!("overlay-title"), cx);
         root.child(controls)
-            .child(composite::parent_controls().child(parent))
+            .child(composite::parent_controls(level).child(parent))
     }
 }
 
@@ -325,18 +345,21 @@ impl PanelSettings for OverlayPanel {
 }
 
 impl composite::Hosting for OverlayPanel {
+    fn workspace(&self) -> WeakEntity<Workspace> {
+        self.workspace.clone()
+    }
+
+    fn remove_child(&mut self, old: EntityId, cx: &mut Context<Self>) -> bool {
+        self.swap(old, None, cx)
+    }
+
     fn replace_child(
         &mut self,
         old: EntityId,
         new: Arc<dyn PanelView>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(ix) = composite::slot_of(&self.slots, old) else {
-            return false;
-        };
-
-        self.set_slot(ix, Some(new), cx);
-        true
+        self.swap(old, Some(new), cx)
     }
 }
 

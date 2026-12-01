@@ -3508,6 +3508,7 @@ quick-play-tag-artist = Artiste
 
 ## Drawer panel
 drawer-add-tooltip = Ajouter un panneau tiroir
+drawer-slot-drawer = Panneau du tiroir : { $panel }
 drawer-answers = Répond à
     .description = Quels choix ouvrent le tiroir : seulement ceux de son propre panneau principal, ou ceux de n'importe quel panneau hors de lui
 drawer-dim = Assombrir
@@ -4535,6 +4536,11 @@ composite-move-left = Déplacer à gauche
 composite-move-right = Déplacer à droite
 composite-remove = Retirer
 composite-replace = Remplacer
+composite-replace-panel = Remplacer le panneau
+composite-remove-from = Retirer de { $host }
+composite-slot-main = Panneau principal : { $panel }
+composite-nesting-limit = Les agencements s'imbriquent sur { $limit } niveaux au plus
+composite-kept = { $panel } est imbriqué au-delà de { $limit } agencements, il n'est donc pas affiché. Il reste enregistré tel quel.
 group-panel-add-slot = Ajouter un emplacement
 group-panel-move-down = Déplacer vers le bas
 group-panel-move-up = Déplacer vers le haut
@@ -4547,6 +4553,7 @@ overlay-dim = Assombrir
     .description = À quel point le panneau principal s'assombrit sous la surcouche révélée
 overlay-title = Surcouche
 overlay-toggle = Basculer la surcouche
+overlay-slot-overlay = Panneau de la surcouche : { $panel }
 shader-confirm-hint-after = bascule le shader depuis n'importe où.
 shader-confirm-hint-before = Un shader peut rendre les fenêtres difficiles à utiliser. Reviens en arrière ou ferme cette fenêtre pour retrouver l'état d'avant.
 shader-confirm-keep = Garder

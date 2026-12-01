@@ -3453,6 +3453,7 @@ quick-play-tag-artist = Исполнитель
 
 ## Drawer panel
 drawer-add-tooltip = Добавить выдвижную панель
+drawer-slot-drawer = Выдвигаемая панель: { $panel }
 drawer-answers = Откликается на
     .description = Какие выборы открывают ящик: только его собственная основная панель или любая панель за её пределами
 drawer-dim = Затемнение
@@ -4503,6 +4504,11 @@ composite-move-left = Сдвинуть влево
 composite-move-right = Сдвинуть вправо
 composite-remove = Удалить
 composite-replace = Заменить
+composite-replace-panel = Заменить панель
+composite-remove-from = Убрать из «{ $host }»
+composite-slot-main = Основная панель: { $panel }
+composite-nesting-limit = Расстановки вкладываются не глубже { $limit } уровней
+composite-kept = { $panel } вложена глубже { $limit } расстановок, поэтому не показывается. Она сохранена как была.
 group-panel-add-slot = Добавить слот
 group-panel-move-down = Сдвинуть вниз
 group-panel-move-up = Сдвинуть вверх
@@ -4515,6 +4521,7 @@ overlay-dim = Затемнение
     .description = Насколько сильно тускнеет основная панель под раскрытым наложением
 overlay-title = Наложение
 overlay-toggle = Переключить наложение
+overlay-slot-overlay = Панель наложения: { $panel }
 shader-confirm-hint-after = переключает шейдер откуда угодно.
 shader-confirm-hint-before = Шейдер может сделать окна неудобными. Откатите или закройте это окно, чтобы вернуть всё как было.
 shader-confirm-keep = Оставить

@@ -854,7 +854,7 @@ pub(crate) fn add_panel_submenu(
         menu = panel_presets::pick_submenu(
             menu,
             dock.clone(),
-            false,
+            0,
             window,
             cx,
             move |panel, window, cx| {
@@ -894,7 +894,7 @@ pub(crate) fn add_panel_submenu(
                 }
             }
         }
-        panel_presets::plugins_submenu(menu, dock.clone(), false, window, cx, add_plugin_panel)
+        panel_presets::plugins_submenu(menu, dock.clone(), 0, window, cx, add_plugin_panel)
     });
     menu.separator().item(
         gpui_component::menu::PopupMenuItem::submenu(
@@ -939,6 +939,7 @@ pub(crate) fn apply_panel_preset(
         return;
     }
 
+    let level = composite::level(old_id, cx);
     let hosts = state.tab_hosts.entity_id();
     let host = cx
         .default_global::<WorkspaceWindows>()
@@ -957,7 +958,11 @@ pub(crate) fn apply_panel_preset(
                 return;
             };
             let dock = workspace.read(cx).dock.downgrade();
-            let Some(new) = panel_presets::build(&preset, dock, window, cx) else {
+            let built = {
+                let _nesting = composite::Nesting::enter(level);
+                panel_presets::build(&preset, dock, window, cx)
+            };
+            let Some(new) = built else {
                 return;
             };
 
@@ -3663,10 +3668,22 @@ impl Workspace {
             }
             if let Ok(tabs) = view.downcast::<TabPanel>() {
                 for panel in tabs.read(cx).panels() {
-                    if let Some(docks) = composite::hosted_docks(panel, cx) {
-                        out.extend(docks.into_iter().map(|(_, dock)| dock));
-                    }
+                    held(panel, cx, out);
                 }
+            }
+        }
+
+        // A canvas can sit in an arrangement's slot, not only straight in a tab group.
+        fn held(panel: &Arc<dyn PanelView>, cx: &App, out: &mut Vec<Entity<DockArea>>) {
+            if let Some(docks) = composite::hosted_docks(panel, cx) {
+                out.extend(docks.into_iter().map(|(_, dock)| dock));
+            }
+            for child in composite::hosted_children(panel, cx)
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                held(&child, cx, out);
             }
         }
 

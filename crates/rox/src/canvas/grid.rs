@@ -43,6 +43,7 @@ pub(crate) fn restore(
         empty_center(&area.downgrade(), window, cx).0
     } else {
         let _nesting = Nesting::enter(depth);
+        let _arranged = crate::composite::Nesting::enter(0);
         dump.center.to_item(area.downgrade(), window, cx)
     };
     area.update(cx, |area, cx| area.set_center(center, window, cx));

@@ -226,6 +226,21 @@ impl SlidePanel {
         cx.notify();
     }
 
+    fn swap(
+        &mut self,
+        old: EntityId,
+        new: Option<Arc<dyn PanelView>>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !composite::swap_slide(&mut self.slides, &mut self.config.active, old, new) {
+            return false;
+        }
+
+        self.introduced = false;
+        self.snap(cx);
+        true
+    }
+
     fn shift(&mut self, ix: usize, right: bool, cx: &mut Context<Self>) {
         let other = if right { ix + 1 } else { ix.wrapping_sub(1) };
         if ix >= self.slides.len() || other >= self.slides.len() {
@@ -249,6 +264,7 @@ impl SlidePanel {
         );
         let active = self.config.active;
         let count = self.slides.len();
+        let level = composite::level(cx.entity_id(), cx);
         let root = div()
             .size_full()
             .relative()
@@ -262,6 +278,7 @@ impl SlidePanel {
                 "slide-add-first",
                 self.state.clone(),
                 self.workspace.clone(),
+                cx.entity_id(),
                 move |panel, window, cx| {
                     if let Some(this) = weak.upgrade() {
                         this.update(cx, |this, cx| this.add(panel, window, cx));
@@ -274,7 +291,7 @@ impl SlidePanel {
             let parent = composite::parent_button(rox_i18n::t!("slide-title"), cx);
             return root
                 .child(empty)
-                .child(composite::parent_controls().child(parent));
+                .child(composite::parent_controls(level).child(parent));
         }
 
         let pos = self.pos();
@@ -294,7 +311,7 @@ impl SlidePanel {
                     .left(relative(offset))
                     .size_full()
                     .overflow_hidden()
-                    .child(child.view()),
+                    .child(composite::menu_routed_slot(child, &self.tab_panel, cx)),
             )
         });
         let root = root.children(strip);
@@ -438,7 +455,8 @@ impl SlidePanel {
         }
 
         let add_weak = cx.entity().downgrade();
-        let controls = composite::corner_controls()
+        let host = cx.entity_id();
+        let controls = composite::corner_controls(level)
             .child(
                 Button::new("slide-add")
                     .icon(Icon::default().path(icons::PLUS))
@@ -454,6 +472,7 @@ impl SlidePanel {
                                 menu,
                                 state.clone(),
                                 workspace.clone(),
+                                host,
                                 window,
                                 cx,
                                 move |panel, window, cx| {
@@ -469,6 +488,7 @@ impl SlidePanel {
                 composite::slot_button(
                     ("slide-slot", active),
                     child,
+                    None,
                     self.state.clone(),
                     self.workspace.clone(),
                     move |this: &mut Self, panel, cx| this.replace(active, panel, cx),
@@ -504,7 +524,7 @@ impl SlidePanel {
             }));
         let parent = composite::parent_button(rox_i18n::t!("slide-title"), cx);
         root.child(controls)
-            .child(composite::parent_controls().child(parent))
+            .child(composite::parent_controls(level).child(parent))
     }
 }
 
@@ -594,22 +614,21 @@ impl PanelSettings for SlidePanel {
 }
 
 impl composite::Hosting for SlidePanel {
+    fn workspace(&self) -> WeakEntity<Workspace> {
+        self.workspace.clone()
+    }
+
+    fn remove_child(&mut self, old: EntityId, cx: &mut Context<Self>) -> bool {
+        self.swap(old, None, cx)
+    }
+
     fn replace_child(
         &mut self,
         old: EntityId,
         new: Arc<dyn PanelView>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(ix) = self
-            .slides
-            .iter()
-            .position(|slide| slide.view().entity_id() == old)
-        else {
-            return false;
-        };
-
-        self.replace(ix, new, cx);
-        true
+        self.swap(old, Some(new), cx)
     }
 }
 

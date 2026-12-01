@@ -37,7 +37,6 @@ use rox_panels::metadata::{MetadataConfig, MetadataPanel};
 use rox_panels::milkdrop::{MilkdropConfig, MilkdropPanel};
 use rox_panels::oscilloscope::{OscilloscopeConfig, OscilloscopePanel};
 use rox_panels::output::{OutputConfig, OutputPanel};
-use rox_panels::particles::{ParticlesConfig, ParticlesPanel};
 use rox_panels::playlists::{PlaylistsConfig, PlaylistsPanel};
 use rox_panels::queue::{QueueConfig, QueuePanel};
 use rox_panels::search::{SearchConfig, SearchPanel};
@@ -614,21 +613,6 @@ pub(crate) static VISUALIZERS: PanelSection = PanelSection {
     ],
 };
 
-pub(crate) static EXPERIMENTAL: PanelSection = PanelSection {
-    group: Some(("panel-catalog-group-experimental", icons::FLASK)),
-    panels: &[PanelDef {
-        label: "panel-catalog-particles",
-        name: "particles",
-        icon: icons::STAR,
-        placement: PanelPlacement::Bottom,
-        build: |state, _, _, cx| {
-            Arc::new(
-                cx.new(|cx| ParticlesPanel::new(state.clone(), ParticlesConfig::default(), cx)),
-            )
-        },
-    }],
-};
-
 static CATALOGUE_BARE: PanelSection = PanelSection {
     group: CATALOGUE.group,
     panels: match CATALOGUE.panels.split_last() {
@@ -649,11 +633,7 @@ pub(crate) fn is_arrangement(section: &PanelSection) -> bool {
     std::ptr::eq(section, &ARRANGEMENT)
 }
 
-pub(crate) fn is_experimental(section: &PanelSection) -> bool {
-    std::ptr::eq(section, &EXPERIMENTAL)
-}
-
-const SIGNAL_PANELS: &[&str] = &["particles", "canvas", "shader"];
+const SIGNAL_PANELS: &[&str] = &["canvas", "shader"];
 
 pub(crate) fn supports_signals(def: &PanelDef) -> bool {
     // Registry names, never labels: labels change per language.
@@ -668,16 +648,10 @@ static CATALOG: &[&PanelSection] = &[
     &DETAILS,
     &VISUALIZERS,
     &WIDGETS,
-    &EXPERIMENTAL,
 ];
 
 pub(crate) fn sections() -> impl Iterator<Item = &'static PanelSection> {
-    let experimental = rox_core::settings::experimental();
-    CATALOG
-        .iter()
-        .copied()
-        .filter(move |section| experimental || !is_experimental(section))
-        .map(live)
+    CATALOG.iter().copied().map(live)
 }
 
 pub(crate) fn def_for(name: &str) -> Option<&'static PanelDef> {

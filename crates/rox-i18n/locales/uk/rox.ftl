@@ -920,7 +920,6 @@ settings-window-title = rox - Налаштування
 settings-page-appearance = Оформлення
 settings-page-application = Застосунок
 settings-page-audio = Звук
-settings-page-development = Розробка
 settings-page-integrations = Інтеграції
 settings-page-keymap = Клавіші
 settings-page-library = Медіатека
@@ -1925,11 +1924,6 @@ settings-workspace-tree-split-column = Поділ, один над одним
 settings-workspace-tree-split-row = Поділ, поруч
 settings-workspace-tree-tabs = Вкладки
 
-## Settings: development
-settings-development-experimental-panels = Експериментальні панелі
-    .description = Показувати панелі, які ще будуються, у меню Панелі й у стартовому вікні; вони міняють форму між випусками, а розкладка, яка вже тримає таку панель, лишить її при вимкненні цього
-settings-development-section-features = Можливості
-
 ## Settings: shared
 settings-acoustic-analysis-heading = Акустичний аналіз
 settings-analyze-nothing-scanned = Ще нічого не скановано для аналізу
@@ -2855,7 +2849,6 @@ panel-catalog-group-arrangement = Розстановка
 panel-catalog-group-catalogue = Каталог
 panel-catalog-group-controls = Керування
 panel-catalog-group-details = Подробиці
-panel-catalog-group-experimental = Експериментальні
 panel-catalog-group-plugins = Плагіни
 panel-catalog-group-visualizers = Візуалізації
 panel-catalog-group-widgets = Віджети
@@ -2866,7 +2859,6 @@ panel-catalog-menu = Меню
 panel-catalog-metadata = Метадані
 panel-catalog-oscilloscope = Осцилограф
 panel-catalog-overlay = Накладка
-panel-catalog-particles = Частинки
 panel-catalog-playlists = Списки відтворення
 panel-catalog-queue = Черга
 panel-catalog-queue-widget = Віджет черги
@@ -3519,75 +3511,14 @@ window-controls-title = Кнопки вікна
 window-controls-traffic-lights = Світлофори
 
 ## Section names the audio panels share. Each one heads the same kind of
-## rows in the spectrum, VU, oscilloscope, spectrogram and particles
-## settings, so they're defined once rather than per panel.
+## rows in the spectrum, VU, oscilloscope and spectrogram settings, so
+## they're defined once rather than per panel.
 viz-section-analysis = Аналіз
 viz-section-color = Колір
 viz-section-peaks = Піки
 viz-section-playback = Відтворення
 viz-section-scale = Шкала
 viz-section-signal = Сигнал
-
-## Particles panel
-particles-add-emitter = Додати емітер
-particles-aim = Приціл
-particles-aim-fixed = Фіксований
-particles-aim-outward = Назовні
-particles-burst = Сплеск
-particles-color = Колір
-particles-cone = Конус
-particles-direction = Напрямок
-    .description = Куди тягне; 0 - вгору, 180 - вниз
-particles-drag = Опір
-    .description = Скільки швидкості з'їдає повітря за секунду; нуль - це вакуум
-particles-drift = Дрейф
-    .description = Як швидко рухається саме поле, щоб вихори не стояли на місці
-particles-edit-emitters = Редагувати емітери
-particles-emitter-label = Емітер { $index }
-particles-emitter-target = Емітер { $index } { $target }
-particles-emitters-empty = Ще немає емітерів. Додайте один, щоб запустити поле.
-particles-glow = Сяйво
-    .description = Покласти за кожною частинкою м'який ореол
-particles-gravity = Гравітація
-particles-gravity-strength = Сила
-    .description = Постійне тяжіння на все, що в польоті
-particles-height = Висота
-particles-hold-on-pause = Тримати на паузі
-    .description = Заморозити поле на паузі замість того, щоб дати йому розвіятися
-particles-length = Довжина
-particles-lifetime = Час життя
-particles-position-x = Позиція X
-particles-position-y = Позиція Y
-particles-radius = Радіус
-particles-rate = Темп
-particles-rotation = Обертання
-particles-round-particles = Круглі частинки
-    .description = Малювати крапки замість квадратів
-particles-scale = Масштаб
-    .description = Наскільки широкий один вихор; малий вирує, великий котиться
-particles-section-emitters = Емітери
-particles-section-medium = Середовище
-particles-section-particles = Частинки
-particles-shape = Форма
-particles-shape-box = Прямокутник
-particles-shape-line = Лінія
-particles-shape-point = Точка
-particles-shape-ring = Кільце
-particles-size = Розмір
-particles-speed = Швидкість
-particles-trigger = Тригер
-particles-trigger-continuous = Постійно
-particles-turbulence = Турбулентність
-particles-turbulence-drift = Дрейф турбулентності
-particles-turbulence-scale = Масштаб турбулентності
-particles-turbulence-strength = Сила
-    .description = Наскільки сильно поле штовхає частинки; нуль вимикає
-particles-width = Ширина
-particles-preset-fountain = Фонтан
-particles-preset-snowfall = Снігопад
-particles-preset-embers = Жарини
-particles-preset-starburst = Спалах
-particles-preset-swarm = Рій
 
 ## Spectrum panel
 spectrum-axis-labels = Підписи осі
@@ -4569,7 +4500,6 @@ panel-menu-display = Показ
 panel-title-artists = Виконавці
 panel-title-genres = Жанри
 panel-title-oscilloscope = Осцилограф
-panel-title-particles = Частинки
 panel-title-playback = Відтворення
 panel-title-seek = Перемотка
 panel-title-shader = Шейдер

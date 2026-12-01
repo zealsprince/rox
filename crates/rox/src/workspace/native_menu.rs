@@ -63,7 +63,6 @@ fn entry_items(entry: &'static MenuEntry, playing: bool) -> Vec<gpui::MenuItem> 
     match entry {
         MenuEntry::Item(item) => action_item(*item, playing).into_iter().collect(),
         MenuEntry::Section(_) => vec![gpui::MenuItem::separator()],
-        MenuEntry::Panels(section) if !crate::workspace::section_shows(section) => Vec::new(),
         MenuEntry::Panels(section) => match section.group {
             None => catalog::live(section)
                 .panels
@@ -394,12 +393,11 @@ mod tests {
     fn every_toggle_the_bar_shows_moves_the_menu_states(cx: &mut TestAppContext) {
         cx.update(|cx| {
             let (menubar, design) = (settings::hide_menubar(), settings::design_mode());
-            let (tray, experimental) = (settings::quit_to_tray(), settings::experimental());
+            let tray = settings::quit_to_tray();
 
             assert!(moves(cx, |cx| settings::set_hide_menubar(menubar, cx)));
             assert!(moves(cx, |cx| settings::set_design_mode(design, cx)));
             assert!(moves(cx, |cx| settings::set_quit_to_tray(tray, cx)));
-            assert!(moves(cx, |cx| settings::set_experimental(experimental, cx)));
         });
     }
 }

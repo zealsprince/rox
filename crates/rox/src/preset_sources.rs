@@ -34,7 +34,6 @@ fn builtins(kind: &str) -> Vec<PanelPreset> {
         "oscilloscope" => wrap(kind, oscilloscope::builtin_presets()),
         "waveform" => wrap(kind, waveform::builtin_presets()),
         "vu meter" => wrap(kind, vu::builtin_presets()),
-        "particles" => wrap(kind, particles::builtin_presets()),
         "milkdrop" => wrap(kind, milkdrop::builtin_presets()),
 
         "album grid" => wrap(kind, grid::builtin_presets()),
@@ -69,7 +68,6 @@ const SHIPPED_KINDS: &[&str] = &[
     "oscilloscope",
     "waveform",
     "vu meter",
-    "particles",
     "milkdrop",
     "album grid",
     "artist grid",

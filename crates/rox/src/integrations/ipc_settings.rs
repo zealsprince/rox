@@ -386,15 +386,6 @@ static KEYS: &[Key] = &[
         write: |s, v| s.check_updates = v.on(),
         apply: |_, _| {},
     },
-    Key {
-        name: "experimental",
-        kind: Kind::Bool,
-        read: |s| Val::Bool(s.experimental),
-        write: |s, v| s.experimental = v.on(),
-        apply: |v, cx| {
-            settings::set_experimental(v.on(), cx);
-        },
-    },
 ];
 
 fn key_named(name: &str) -> Result<&'static Key, RpcError> {

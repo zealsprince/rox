@@ -15,8 +15,7 @@ use crate::workspace::menubar::{
 use crate::workspace::{
     LayoutTarget, MENUS, Menu, MenuAction, MenuEntry, MenuItem, PanelTarget, PluginPanel,
     Workspace, WorkspaceTarget, bar_menus, flyout_leftward, flyout_side, menu_item_display,
-    menu_section, panel_menu_item, plugin_panels, plugins_show, section_shows, shortcut_for,
-    signal_marked,
+    menu_section, panel_menu_item, plugin_panels, plugins_show, shortcut_for, signal_marked,
 };
 use rox_core::settings::{self, Settings};
 use rox_design::assets::icons;
@@ -393,9 +392,6 @@ impl MenuPanel {
                         }))
                         .into_any_element(),
                     MenuEntry::Section(label) => menu_section(label).into_any_element(),
-                    MenuEntry::Panels(section) if !section_shows(section) => {
-                        div().into_any_element()
-                    }
                     MenuEntry::Panels(section) => match crate::panel_catalog::live(section).group {
                         None => div()
                             .flex()

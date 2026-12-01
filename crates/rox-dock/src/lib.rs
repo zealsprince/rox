@@ -1805,4 +1805,43 @@ mod tests {
             })
             .unwrap();
     }
+
+    #[gpui::test]
+    fn a_saved_particles_panel_restores_as_a_placeholder(cx: &mut TestAppContext) {
+        // The shape the particles panel saved before rox dropped it.
+        let particles = PanelState {
+            panel_name: "particles".to_string(),
+            children: Vec::new(),
+            info: PanelInfo::panel(serde_json::json!({
+                "emitters": [{ "id": 1, "enabled": true, "rate": 40.0, "shape": "point" }],
+                "routes": [],
+                "scene": { "gravity": 0.0, "drag": 0.4, "round": true, "glow": false },
+                "forces": { "turbulence": 280.0, "turbulence_scale": 220.0 },
+            })),
+        };
+        let layout = PanelState {
+            panel_name: "TabPanel".to_string(),
+            children: vec![particles.clone()],
+            info: PanelInfo::tabs(0),
+        };
+
+        let window = cx.add_window(|_, cx| Host {
+            focus: cx.focus_handle(),
+        });
+
+        window
+            .update(cx, |_, window, cx| {
+                cx.set_global(PanelRegistry::new());
+
+                let item = layout.to_item(WeakEntity::new_invalid(), window, cx);
+                let DockItem::Tabs { items, .. } = &item else {
+                    panic!("the layout restores as a tab group");
+                };
+
+                assert_eq!(items.len(), 1);
+                assert_eq!(items[0].panel_name(cx), "InvalidPanel");
+                assert_eq!(items[0].dump(cx), particles);
+            })
+            .unwrap();
+    }
 }

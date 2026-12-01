@@ -931,7 +931,6 @@ settings-window-title = rox - Settings
 settings-page-appearance = Appearance
 settings-page-application = Application
 settings-page-audio = Audio
-settings-page-development = Development
 settings-page-integrations = Integrations
 settings-page-keymap = Keymap
 settings-page-library = Library
@@ -1956,12 +1955,6 @@ settings-workspace-tree-split-column = Split, stacked
 settings-workspace-tree-split-row = Split, side by side
 settings-workspace-tree-tabs = Tabs
 
-## Settings: development
-
-settings-development-experimental-panels = Experimental Panels
-    .description = Show the panels still being built in the Panels menu and the launcher; they change shape between releases, and a layout that already holds one keeps it when this goes back off
-settings-development-section-features = Features
-
 ## Settings: shared
 
 settings-acoustic-analysis-heading = Acoustic Analysis
@@ -2893,7 +2886,6 @@ panel-catalog-group-arrangement = Arrangement
 panel-catalog-group-catalogue = Catalogue
 panel-catalog-group-controls = Controls
 panel-catalog-group-details = Details
-panel-catalog-group-experimental = Experimental
 panel-catalog-group-plugins = Plugins
 panel-catalog-group-visualizers = Visualizers
 panel-catalog-group-widgets = Widgets
@@ -2904,7 +2896,6 @@ panel-catalog-menu = Menu
 panel-catalog-metadata = Metadata
 panel-catalog-oscilloscope = Oscilloscope
 panel-catalog-overlay = Overlay
-panel-catalog-particles = Particles
 panel-catalog-playlists = Playlists
 panel-catalog-queue = Queue
 panel-catalog-queue-widget = Queue Widget
@@ -3551,8 +3542,8 @@ window-controls-title = Window Controls
 window-controls-traffic-lights = Traffic Lights
 
 ## Section names the audio panels share. Each one heads the same kind of
-## rows in the spectrum, VU, oscilloscope, spectrogram and particles
-## settings, so they're defined once rather than per panel.
+## rows in the spectrum, VU, oscilloscope and spectrogram settings, so
+## they're defined once rather than per panel.
 
 viz-section-analysis = Analysis
 viz-section-color = Color
@@ -3560,68 +3551,6 @@ viz-section-peaks = Peaks
 viz-section-playback = Playback
 viz-section-scale = Scale
 viz-section-signal = Signal
-
-## Particles panel
-
-particles-add-emitter = Add Emitter
-particles-aim = Aim
-particles-aim-fixed = Fixed
-particles-aim-outward = Outward
-particles-burst = Burst
-particles-color = Color
-particles-cone = Cone
-particles-direction = Direction
-    .description = Which way it pulls; 0 is up, 180 is down
-particles-drag = Drag
-    .description = How much speed the air eats each second; zero is a vacuum
-particles-drift = Drift
-    .description = How fast the field itself moves, so the swirls don't stand still
-particles-edit-emitters = Edit Emitters
-particles-emitter-label = Emitter { $index }
-particles-emitter-target = Emitter { $index } { $target }
-particles-emitters-empty = No emitters yet. Add one to start the field.
-particles-glow = Glow
-    .description = Lay a soft halo behind each particle
-particles-gravity = Gravity
-particles-gravity-strength = Strength
-    .description = Constant pull on everything in flight
-particles-height = Height
-particles-hold-on-pause = Hold on Pause
-    .description = Freeze the field while paused instead of letting it drift out
-particles-length = Length
-particles-lifetime = Lifetime
-particles-position-x = Position X
-particles-position-y = Position Y
-particles-radius = Radius
-particles-rate = Rate
-particles-rotation = Rotation
-particles-round-particles = Round Particles
-    .description = Draw dots instead of squares
-particles-scale = Scale
-    .description = How wide one swirl runs; small churns, large rolls
-particles-section-emitters = Emitters
-particles-section-medium = Medium
-particles-section-particles = Particles
-particles-shape = Shape
-particles-shape-box = Box
-particles-shape-line = Line
-particles-shape-point = Point
-particles-shape-ring = Ring
-particles-size = Size
-particles-speed = Speed
-particles-trigger = Trigger
-particles-trigger-continuous = Continuous
-particles-turbulence = Turbulence
-particles-turbulence-drift = Turbulence Drift
-particles-turbulence-scale = Turbulence Scale
-particles-turbulence-strength = Strength
-    .description = How hard the field pushes particles around; zero is off
-particles-width = Width
-particles-preset-fountain = Fountain
-particles-preset-snowfall = Snowfall
-particles-preset-embers = Embers
-particles-preset-starburst = Starburst
-particles-preset-swarm = Swarm
 
 ## Spectrum panel
 
@@ -4596,7 +4525,6 @@ panel-menu-display = Display
 panel-title-artists = Artists
 panel-title-genres = Genres
 panel-title-oscilloscope = Oscilloscope
-panel-title-particles = Particles
 panel-title-playback = Playback
 panel-title-seek = Seek
 panel-title-shader = Shader

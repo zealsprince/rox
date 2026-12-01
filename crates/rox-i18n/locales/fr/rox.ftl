@@ -913,7 +913,6 @@ settings-window-title = rox - Réglages
 settings-page-appearance = Apparence
 settings-page-application = Application
 settings-page-audio = Audio
-settings-page-development = Développement
 settings-page-integrations = Intégrations
 settings-page-keymap = Raccourcis
 settings-page-library = Bibliothèque
@@ -1932,11 +1931,6 @@ settings-workspace-tree-split-column = Séparation, empilée
 settings-workspace-tree-split-row = Séparation, côte à côte
 settings-workspace-tree-tabs = Onglets
 
-## Settings: development
-settings-development-experimental-panels = Panneaux expérimentaux
-    .description = Afficher les panneaux encore en construction dans le menu Panneaux et le lanceur ; ils changent de forme d'une version à l'autre, et une disposition qui en contient déjà un le garde même une fois ceci désactivé
-settings-development-section-features = Fonctionnalités
-
 ## Settings: shared
 settings-acoustic-analysis-heading = Analyse acoustique
 settings-analyze-nothing-scanned = Aucune piste analysée à traiter pour l'instant
@@ -2868,7 +2862,6 @@ panel-catalog-group-arrangement = Agencement
 panel-catalog-group-catalogue = Catalogue
 panel-catalog-group-controls = Contrôles
 panel-catalog-group-details = Détails
-panel-catalog-group-experimental = Expérimental
 panel-catalog-group-plugins = Plugins
 panel-catalog-group-visualizers = Visualiseurs
 panel-catalog-group-widgets = Widgets
@@ -2879,7 +2872,6 @@ panel-catalog-menu = Menu
 panel-catalog-metadata = Métadonnées
 panel-catalog-oscilloscope = Oscilloscope
 panel-catalog-overlay = Surcouche
-panel-catalog-particles = Particules
 panel-catalog-playlists = Playlists
 panel-catalog-queue = File d'attente
 panel-catalog-queue-widget = Widget de file
@@ -3564,75 +3556,14 @@ window-controls-title = Contrôles de fenêtre
 window-controls-traffic-lights = Feux tricolores
 
 ## Section names the audio panels share. Each one heads the same kind of
-## rows in the spectrum, VU, oscilloscope, spectrogram and particles
-## settings, so they're defined once rather than per panel.
+## rows in the spectrum, VU, oscilloscope and spectrogram settings, so
+## they're defined once rather than per panel.
 viz-section-analysis = Analyse
 viz-section-color = Couleur
 viz-section-peaks = Crêtes
 viz-section-playback = Lecture
 viz-section-scale = Échelle
 viz-section-signal = Signal
-
-## Particles panel
-particles-add-emitter = Ajouter un émetteur
-particles-aim = Visée
-particles-aim-fixed = Fixe
-particles-aim-outward = Vers l'extérieur
-particles-burst = Salve
-particles-color = Couleur
-particles-cone = Cône
-particles-direction = Direction
-    .description = Le sens de l'attraction ; 0 c'est le haut, 180 le bas
-particles-drag = Traînée
-    .description = Combien de vitesse l'air mange chaque seconde ; zéro c'est le vide
-particles-drift = Dérive
-    .description = À quelle vitesse le champ lui-même bouge, pour que les tourbillons ne restent pas figés
-particles-edit-emitters = Modifier les émetteurs
-particles-emitter-label = Émetteur { $index }
-particles-emitter-target = Émetteur { $index } { $target }
-particles-emitters-empty = Pas encore d'émetteurs. Ajoutes-en un pour lancer le champ.
-particles-glow = Lueur
-    .description = Poser un halo doux derrière chaque particule
-particles-gravity = Gravité
-particles-gravity-strength = Force
-    .description = Attraction constante sur tout ce qui vole
-particles-height = Hauteur
-particles-hold-on-pause = Figer en pause
-    .description = Garder le champ en place pendant la pause au lieu de le laisser s'en aller
-particles-length = Longueur
-particles-lifetime = Durée de vie
-particles-position-x = Position X
-particles-position-y = Position Y
-particles-radius = Rayon
-particles-rate = Cadence
-particles-rotation = Rotation
-particles-round-particles = Particules rondes
-    .description = Dessiner des points au lieu de carrés
-particles-scale = Échelle
-    .description = Quelle largeur fait un tourbillon ; petit ça brasse, grand ça roule
-particles-section-emitters = Émetteurs
-particles-section-medium = Milieu
-particles-section-particles = Particules
-particles-shape = Forme
-particles-shape-box = Boîte
-particles-shape-line = Ligne
-particles-shape-point = Point
-particles-shape-ring = Anneau
-particles-size = Taille
-particles-speed = Vitesse
-particles-trigger = Déclencheur
-particles-trigger-continuous = Continu
-particles-turbulence = Turbulence
-particles-turbulence-drift = Dérive de la turbulence
-particles-turbulence-scale = Échelle de la turbulence
-particles-turbulence-strength = Force
-    .description = À quel point le champ pousse les particules ; zéro c'est éteint
-particles-width = Largeur
-particles-preset-fountain = Fontaine
-particles-preset-snowfall = Neige
-particles-preset-embers = Braises
-particles-preset-starburst = Éclat
-particles-preset-swarm = Essaim
 
 ## Spectrum panel
 spectrum-axis-labels = Étiquettes d'axe
@@ -4579,7 +4510,6 @@ panel-menu-display = Affichage
 panel-title-artists = Artistes
 panel-title-genres = Genres
 panel-title-oscilloscope = Oscilloscope
-panel-title-particles = Particules
 panel-title-playback = Lecture
 panel-title-seek = Progression
 panel-title-shader = Shader

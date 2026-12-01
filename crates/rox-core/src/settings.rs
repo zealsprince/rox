@@ -447,7 +447,6 @@ pub struct Settings {
     pub prerelease_updates: bool,
     pub download_updates: bool,
     pub catalog_origin: String,
-    pub experimental: bool,
     pub ai_enabled: bool,
     pub plugins_enabled: bool,
     pub plugin_favourites: bool,
@@ -1083,18 +1082,6 @@ pub fn quit_to_tray() -> bool {
 pub fn set_quit_to_tray(on: bool, cx: &mut App) {
     QUIT_TO_TRAY.store(on, Ordering::Relaxed);
     menu_states_moved(cx);
-}
-
-static EXPERIMENTAL: AtomicBool = AtomicBool::new(false);
-
-pub fn experimental() -> bool {
-    EXPERIMENTAL.load(Ordering::Relaxed)
-}
-
-pub fn set_experimental(on: bool, cx: &mut App) {
-    EXPERIMENTAL.store(on, Ordering::Relaxed);
-    menu_states_moved(cx);
-    cx.refresh_windows();
 }
 
 static PLUGINS_ENABLED: AtomicBool = AtomicBool::new(false);
@@ -3370,7 +3357,6 @@ impl Default for Settings {
             catalog_origin: String::new(),
             prerelease_updates: false,
             download_updates: false,
-            experimental: false,
             ai_enabled: false,
             plugins_enabled: false,
             plugin_favourites: false,

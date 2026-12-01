@@ -886,7 +886,6 @@ settings-window-title = rox - 设置
 settings-page-appearance = 外观
 settings-page-application = 应用
 settings-page-audio = 音频
-settings-page-development = 开发
 settings-page-integrations = 集成
 settings-page-keymap = 快捷键
 settings-page-library = 媒体库
@@ -1854,11 +1853,6 @@ settings-workspace-tree-split-column = 分隔，上下叠放
 settings-workspace-tree-split-row = 分隔，左右并排
 settings-workspace-tree-tabs = 标签页
 
-## Settings: development
-settings-development-experimental-panels = 实验性面板
-    .description = 在“面板”菜单和启动器里显示还在做的面板；它们在版本之间会变形，已经放了一个的布局在这项关掉后仍然留着它
-settings-development-section-features = 功能
-
 ## Settings: shared
 settings-acoustic-analysis-heading = 声学分析
 settings-analyze-nothing-scanned = 还没扫描到可分析的内容
@@ -2745,7 +2739,6 @@ panel-catalog-group-arrangement = 排布
 panel-catalog-group-catalogue = 目录
 panel-catalog-group-controls = 控件
 panel-catalog-group-details = 详情
-panel-catalog-group-experimental = 实验性
 panel-catalog-group-plugins = 插件
 panel-catalog-group-visualizers = 可视化
 panel-catalog-group-widgets = 小部件
@@ -2756,7 +2749,6 @@ panel-catalog-menu = 菜单
 panel-catalog-metadata = 元数据
 panel-catalog-oscilloscope = 示波器
 panel-catalog-overlay = 覆盖层
-panel-catalog-particles = 粒子
 panel-catalog-playlists = 播放列表
 panel-catalog-queue = 队列
 panel-catalog-queue-widget = 队列部件
@@ -3359,75 +3351,14 @@ window-controls-title = 窗口按钮
 window-controls-traffic-lights = 红黄绿圆点
 
 ## Section names the audio panels share. Each one heads the same kind of
-## rows in the spectrum, VU, oscilloscope, spectrogram and particles
-## settings, so they're defined once rather than per panel.
+## rows in the spectrum, VU, oscilloscope and spectrogram settings, so
+## they're defined once rather than per panel.
 viz-section-analysis = 分析
 viz-section-color = 颜色
 viz-section-peaks = 峰值
 viz-section-playback = 播放
 viz-section-scale = 刻度
 viz-section-signal = 信号
-
-## Particles panel
-particles-add-emitter = 添加发射器
-particles-aim = 朝向
-particles-aim-fixed = 固定
-particles-aim-outward = 向外
-particles-burst = 爆发
-particles-color = 颜色
-particles-cone = 锥角
-particles-direction = 方向
-    .description = 往哪边拉；0 是上，180 是下
-particles-drag = 阻力
-    .description = 空气每秒吃掉多少速度；为零就是真空
-particles-drift = 漂移
-    .description = 场本身移动得多快，让漩涡不会杵着不动
-particles-edit-emitters = 编辑发射器
-particles-emitter-label = 发射器 { $index }
-particles-emitter-target = 发射器 { $index } { $target }
-particles-emitters-empty = 还没有发射器。加一个就能启动这个场。
-particles-glow = 辉光
-    .description = 在每个粒子后面铺一圈柔光
-particles-gravity = 重力
-particles-gravity-strength = 强度
-    .description = 对所有飞行中粒子的恒定拉力
-particles-height = 高度
-particles-hold-on-pause = 暂停时保持
-    .description = 暂停时冻住这个场，而不是让它飘散
-particles-length = 长度
-particles-lifetime = 存活时间
-particles-position-x = 位置 X
-particles-position-y = 位置 Y
-particles-radius = 半径
-particles-rate = 速率
-particles-rotation = 旋转
-particles-round-particles = 圆形粒子
-    .description = 画圆点而不是方块
-particles-scale = 尺度
-    .description = 一个漩涡有多宽；小的翻搅，大的滚动
-particles-section-emitters = 发射器
-particles-section-medium = 介质
-particles-section-particles = 粒子
-particles-shape = 形状
-particles-shape-box = 矩形
-particles-shape-line = 线
-particles-shape-point = 点
-particles-shape-ring = 环
-particles-size = 大小
-particles-speed = 速度
-particles-trigger = 触发
-particles-trigger-continuous = 持续
-particles-turbulence = 湍流
-particles-turbulence-drift = 湍流漂移
-particles-turbulence-scale = 湍流尺度
-particles-turbulence-strength = 强度
-    .description = 场把粒子推得多用力；为零就是关掉
-particles-width = 宽度
-particles-preset-fountain = 喷泉
-particles-preset-snowfall = 落雪
-particles-preset-embers = 余烬
-particles-preset-starburst = 星爆
-particles-preset-swarm = 蜂群
 
 ## Spectrum panel
 spectrum-axis-labels = 坐标标签
@@ -4352,7 +4283,6 @@ panel-menu-display = 显示
 panel-title-artists = 艺术家
 panel-title-genres = 流派
 panel-title-oscilloscope = 示波器
-panel-title-particles = 粒子
 panel-title-playback = 播放
 panel-title-seek = 进度
 panel-title-shader = 着色器

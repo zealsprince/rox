@@ -70,7 +70,6 @@ mod analysis;
 mod appearance_page;
 mod application_page;
 mod audio_page;
-mod development_page;
 mod integrations_page;
 mod keymap_page;
 mod library_page;
@@ -155,14 +154,22 @@ enum Page {
     Mcp,
     MlModels,
     Playback,
-    Plugins,
     Providers,
     Radio,
+    Storage,
+    Plugins,
     Renderers,
     Shader,
-    Storage,
     Workspace,
-    Development,
+}
+
+impl Page {
+    fn holds_custom_content(self) -> bool {
+        matches!(
+            self,
+            Page::Plugins | Page::Renderers | Page::Shader | Page::Workspace
+        )
+    }
 }
 
 const PAGES: &[(Page, &str, &str)] = &[
@@ -183,22 +190,21 @@ const PAGES: &[(Page, &str, &str)] = &[
     (Page::Mcp, "settings-page-mcp", icons::LINK),
     (Page::MlModels, "settings-page-ml-models", icons::LAYERS),
     (Page::Playback, "settings-page-playback", icons::PLAY),
-    (Page::Plugins, "settings-page-plugins", icons::PLUG),
     (Page::Providers, "settings-page-providers", icons::DOWNLOAD),
     (Page::Radio, "settings-page-radio", icons::RADIO),
+    (Page::Storage, "settings-page-storage", icons::DATABASE),
+    (Page::Plugins, "settings-page-plugins", icons::PLUG),
     (
         Page::Renderers,
         "settings-page-renderers",
         icons::MONITOR_PLAY,
     ),
     (Page::Shader, "settings-page-shader", icons::BLEND),
-    (Page::Storage, "settings-page-storage", icons::DATABASE),
     (
         Page::Workspace,
         "settings-page-workspace",
         icons::APP_WINDOW,
     ),
-    (Page::Development, "settings-page-development", icons::FLASK),
 ];
 
 enum Pending {
@@ -415,7 +421,6 @@ struct SettingsWindow {
     plugin_favourites: bool,
     mcp_enabled: bool,
     mcp_plugins: bool,
-    experimental: bool,
     acoustic_analysis: bool,
     acoustic_auto: bool,
     tempo_analysis: bool,
@@ -1112,7 +1117,6 @@ impl SettingsWindow {
             plugin_favourites: settings.plugin_favourites,
             mcp_enabled: settings.mcp_enabled,
             mcp_plugins: settings.mcp_plugins,
-            experimental: settings.experimental,
             acoustic_analysis: settings.acoustic_analysis,
             acoustic_auto: settings.acoustic_auto,
             tempo_analysis: settings.tempo_analysis,
@@ -1282,7 +1286,6 @@ impl SettingsWindow {
             Page::Renderers => self.renderers_page(q, cx),
             Page::Storage => self.storage_page(q, cx),
             Page::Workspace => self.workspace_page(q, cx),
-            Page::Development => self.development_page(q, cx),
         }
     }
 
@@ -1505,7 +1508,10 @@ impl Render for SettingsWindow {
                                     .as_ref()
                                     .is_some_and(|results| results[index].3.hits() == 0);
 
-                                let apart = matches!(page, Page::Development);
+                                let apart = page.holds_custom_content()
+                                    && index.checked_sub(1).is_none_or(|before| {
+                                        !pages[before].0.holds_custom_content()
+                                    });
                                 let picked = self.page == page;
                                 let pick =
                                 move |this: &mut Self,
@@ -1513,23 +1519,13 @@ impl Render for SettingsWindow {
                                       cx: &mut Context<Self>| {
                                     this.open_page(page, window, cx);
                                 };
-                                let row = if apart {
-                                    settings_ui::nav_item_quiet(
-                                        rox_i18n::t!(label),
-                                        icon,
-                                        picked,
-                                        pick,
-                                        cx,
-                                    )
-                                } else {
-                                    settings_ui::nav_item(
-                                        rox_i18n::t!(label),
-                                        icon,
-                                        picked,
-                                        pick,
-                                        cx,
-                                    )
-                                }
+                                let row = settings_ui::nav_item(
+                                    rox_i18n::t!(label),
+                                    icon,
+                                    picked,
+                                    pick,
+                                    cx,
+                                )
                                 .when(empty, |d| d.opacity(0.4));
                                 apart
                                     .then(settings_ui::nav_divider)
@@ -1639,7 +1635,6 @@ mod tests {
             Page::Shader => "settings-page-shader",
             Page::Storage => "settings-page-storage",
             Page::Workspace => "settings-page-workspace",
-            Page::Development => "settings-page-development",
         }
     }
 
@@ -1660,7 +1655,6 @@ mod tests {
         Page::Shader,
         Page::Storage,
         Page::Workspace,
-        Page::Development,
     ];
 
     #[test]
@@ -1676,13 +1670,41 @@ mod tests {
     }
 
     #[test]
-    fn the_nav_sorts_alphabetically_with_development_last() {
-        let (last, sorted) = PAGES.split_last().expect("pages");
-        assert_eq!(last.1, "settings-page-development");
-        let labels: Vec<String> = sorted.iter().map(|&(_, l, _)| l.to_lowercase()).collect();
-        let mut want = labels.clone();
-        want.sort();
-        assert_eq!(labels, want, "the sidebar is out of alphabetical order");
+    fn the_custom_content_pages_are_plugins_renderers_shader_and_workspace() {
+        let custom: Vec<&str> = PAGES
+            .iter()
+            .filter(|&&(page, ..)| page.holds_custom_content())
+            .map(|&(_, label, _)| label)
+            .collect();
+        assert_eq!(
+            custom,
+            [
+                "settings-page-plugins",
+                "settings-page-renderers",
+                "settings-page-shader",
+                "settings-page-workspace",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_nav_sorts_rox_pages_then_custom_content_pages_alphabetically() {
+        let split = PAGES
+            .iter()
+            .position(|&(page, ..)| page.holds_custom_content())
+            .expect("a custom content page");
+        let (core, custom) = PAGES.split_at(split);
+        assert!(
+            custom.iter().all(|&(page, ..)| page.holds_custom_content()),
+            "a rox page sits among the custom content pages"
+        );
+
+        for group in [core, custom] {
+            let labels: Vec<String> = group.iter().map(|&(_, l, _)| l.to_lowercase()).collect();
+            let mut want = labels.clone();
+            want.sort();
+            assert_eq!(labels, want, "the sidebar is out of alphabetical order");
+        }
     }
 
     #[test]

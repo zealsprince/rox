@@ -73,7 +73,6 @@ use rox_panels::metadata::MetadataPanel;
 use rox_panels::milkdrop::MilkdropPanel;
 use rox_panels::oscilloscope::OscilloscopePanel;
 use rox_panels::output::OutputPanel;
-use rox_panels::particles::ParticlesPanel;
 use rox_panels::playlists::PlaylistsPanel;
 use rox_panels::queue::QueuePanel;
 use rox_panels::search::{SearchConfig, SearchPanel};
@@ -1925,7 +1924,6 @@ fn register_panels(state: &AppState, workspace: WeakEntity<Workspace>, cx: &mut 
     configured!("waveform", WaveformPanel);
     configured!("vu meter", VuPanel);
 
-    configured!("particles", ParticlesPanel);
     configured!("shader", ShaderPanel);
     configured!("milkdrop", MilkdropPanel);
     configured!("renderer", crate::panels::renderer::RendererPanel);
@@ -2693,7 +2691,6 @@ pub(crate) const MENUS: &[Menu] = &[
             MenuEntry::Panels(&catalog::DETAILS),
             MenuEntry::Panels(&catalog::VISUALIZERS),
             MenuEntry::Panels(&catalog::WIDGETS),
-            MenuEntry::Panels(&catalog::EXPERIMENTAL),
             MenuEntry::PluginsSubmenu {
                 label: catalog::PLUGINS_LABEL,
                 icon: catalog::PLUGINS_ICON,
@@ -2702,10 +2699,6 @@ pub(crate) const MENUS: &[Menu] = &[
         ],
     },
 ];
-
-pub(crate) fn section_shows(section: &'static PanelSection) -> bool {
-    !catalog::is_experimental(section) || settings::experimental()
-}
 
 pub(crate) fn plugins_show() -> bool {
     !catalog::plugin_sections().is_empty()

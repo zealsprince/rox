@@ -886,7 +886,6 @@ settings-window-title = rox - 設定
 settings-page-appearance = 外観
 settings-page-application = アプリケーション
 settings-page-audio = オーディオ
-settings-page-development = 開発
 settings-page-integrations = 連携
 settings-page-keymap = キー割り当て
 settings-page-library = ライブラリ
@@ -1854,11 +1853,6 @@ settings-workspace-tree-split-column = 分割、上下
 settings-workspace-tree-split-row = 分割、左右
 settings-workspace-tree-tabs = タブ
 
-## Settings: development
-settings-development-experimental-panels = 実験的なパネル
-    .description = まだ作りかけのパネルをパネルメニューとランチャーに出す。リリースごとに形が変わるが、これをオフに戻しても既に置いてあるレイアウトからは消えない
-settings-development-section-features = 機能
-
 ## Settings: shared
 settings-acoustic-analysis-heading = 音響解析
 settings-analyze-nothing-scanned = 解析できるスキャン済みのものがまだありません
@@ -2746,7 +2740,6 @@ panel-catalog-group-arrangement = 配置
 panel-catalog-group-catalogue = カタログ
 panel-catalog-group-controls = 操作
 panel-catalog-group-details = 詳細
-panel-catalog-group-experimental = 実験的
 panel-catalog-group-plugins = プラグイン
 panel-catalog-group-visualizers = ビジュアライザー
 panel-catalog-group-widgets = ウィジェット
@@ -2757,7 +2750,6 @@ panel-catalog-menu = メニュー
 panel-catalog-metadata = メタデータ
 panel-catalog-oscilloscope = オシロスコープ
 panel-catalog-overlay = オーバーレイ
-panel-catalog-particles = パーティクル
 panel-catalog-playlists = プレイリスト
 panel-catalog-queue = キュー
 panel-catalog-queue-widget = キューウィジェット
@@ -3360,75 +3352,14 @@ window-controls-title = ウィンドウ操作
 window-controls-traffic-lights = トラフィックライト
 
 ## Section names the audio panels share. Each one heads the same kind of
-## rows in the spectrum, VU, oscilloscope, spectrogram and particles
-## settings, so they're defined once rather than per panel.
+## rows in the spectrum, VU, oscilloscope and spectrogram settings, so
+## they're defined once rather than per panel.
 viz-section-analysis = 解析
 viz-section-color = 色
 viz-section-peaks = ピーク
 viz-section-playback = 再生
 viz-section-scale = 目盛り
 viz-section-signal = 信号
-
-## Particles panel
-particles-add-emitter = エミッターを追加
-particles-aim = 向き
-particles-aim-fixed = 固定
-particles-aim-outward = 外向き
-particles-burst = バースト
-particles-color = 色
-particles-cone = 広がり
-particles-direction = 方向
-    .description = どちらへ引くか。0 が上、180 が下
-particles-drag = 抵抗
-    .description = 空気が毎秒どれくらい速度を食うか。0 は真空
-particles-drift = 流れ
-    .description = 場そのものが動く速さ。渦がその場に留まらないように
-particles-edit-emitters = エミッターを編集
-particles-emitter-label = エミッター { $index }
-particles-emitter-target = エミッター { $index } { $target }
-particles-emitters-empty = エミッターがまだありません。追加すると場が動き出します。
-particles-glow = グロー
-    .description = 各パーティクルの後ろに柔らかい光を敷く
-particles-gravity = 重力
-particles-gravity-strength = 強さ
-    .description = 飛んでいるものすべてにかかる一定の引き
-particles-height = 高さ
-particles-hold-on-pause = 一時停止で止める
-    .description = 一時停止中は場を凍結し、流れて消えないようにする
-particles-length = 長さ
-particles-lifetime = 寿命
-particles-position-x = 位置 X
-particles-position-y = 位置 Y
-particles-radius = 半径
-particles-rate = レート
-particles-rotation = 回転
-particles-round-particles = 丸いパーティクル
-    .description = 四角ではなく点で描く
-particles-scale = スケール
-    .description = 渦一つの大きさ。小さいと細かく波立ち、大きいとゆったり転がる
-particles-section-emitters = エミッター
-particles-section-medium = 媒質
-particles-section-particles = パーティクル
-particles-shape = 形
-particles-shape-box = 四角
-particles-shape-line = 線
-particles-shape-point = 点
-particles-shape-ring = 輪
-particles-size = サイズ
-particles-speed = 速さ
-particles-trigger = トリガー
-particles-trigger-continuous = 連続
-particles-turbulence = 乱流
-particles-turbulence-drift = 乱流の流れ
-particles-turbulence-scale = 乱流のスケール
-particles-turbulence-strength = 強さ
-    .description = 場がパーティクルをどれくらい強く押しやるか。0 でオフ
-particles-width = 幅
-particles-preset-fountain = 噴水
-particles-preset-snowfall = 雪
-particles-preset-embers = 残り火
-particles-preset-starburst = スターバースト
-particles-preset-swarm = 群れ
 
 ## Spectrum panel
 spectrum-axis-labels = 軸のラベル
@@ -4353,7 +4284,6 @@ panel-menu-display = 表示
 panel-title-artists = アーティスト
 panel-title-genres = ジャンル
 panel-title-oscilloscope = オシロスコープ
-panel-title-particles = パーティクル
 panel-title-playback = 再生
 panel-title-seek = シーク
 panel-title-shader = シェーダー

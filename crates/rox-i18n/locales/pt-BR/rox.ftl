@@ -904,7 +904,6 @@ settings-window-title = rox - Configurações
 settings-page-appearance = Aparência
 settings-page-application = Aplicativo
 settings-page-audio = Áudio
-settings-page-development = Desenvolvimento
 settings-page-integrations = Integrações
 settings-page-keymap = Atalhos
 settings-page-library = Biblioteca
@@ -1897,11 +1896,6 @@ settings-workspace-tree-split-column = Dividido, empilhado
 settings-workspace-tree-split-row = Dividido, lado a lado
 settings-workspace-tree-tabs = Abas
 
-## Settings: development
-settings-development-experimental-panels = Painéis experimentais
-    .description = Mostrar os painéis ainda em construção no menu Painéis e no lançador; eles mudam de forma entre as versões, e um layout que já tem um o mantém quando isto voltar a ficar desligado
-settings-development-section-features = Recursos
-
 ## Settings: shared
 settings-acoustic-analysis-heading = Análise acústica
 settings-analyze-nothing-scanned = Nada escaneado para analisar ainda
@@ -2814,7 +2808,6 @@ panel-catalog-group-arrangement = Arranjo
 panel-catalog-group-catalogue = Catálogo
 panel-catalog-group-controls = Controles
 panel-catalog-group-details = Detalhes
-panel-catalog-group-experimental = Experimental
 panel-catalog-group-plugins = Plugins
 panel-catalog-group-visualizers = Visualizações
 panel-catalog-group-widgets = Widgets
@@ -2825,7 +2818,6 @@ panel-catalog-menu = Menu
 panel-catalog-metadata = Metadados
 panel-catalog-oscilloscope = Osciloscópio
 panel-catalog-overlay = Overlay
-panel-catalog-particles = Partículas
 panel-catalog-playlists = Playlists
 panel-catalog-queue = Fila
 panel-catalog-queue-widget = Widget de fila
@@ -3502,75 +3494,14 @@ window-controls-title = Controles de janela
 window-controls-traffic-lights = Semáforo
 
 ## Section names the audio panels share. Each one heads the same kind of
-## rows in the spectrum, VU, oscilloscope, spectrogram and particles
-## settings, so they're defined once rather than per panel.
+## rows in the spectrum, VU, oscilloscope and spectrogram settings, so
+## they're defined once rather than per panel.
 viz-section-analysis = Análise
 viz-section-color = Cor
 viz-section-peaks = Picos
 viz-section-playback = Reprodução
 viz-section-scale = Escala
 viz-section-signal = Sinal
-
-## Particles panel
-particles-add-emitter = Adicionar emissor
-particles-aim = Mira
-particles-aim-fixed = Fixa
-particles-aim-outward = Para fora
-particles-burst = Rajada
-particles-color = Cor
-particles-cone = Cone
-particles-direction = Direção
-    .description = Para onde ele puxa; 0 é para cima, 180 é para baixo
-particles-drag = Arrasto
-    .description = Quanta velocidade o ar come por segundo; zero é vácuo
-particles-drift = Deriva
-    .description = A que velocidade o próprio campo se move, para que os redemoinhos não fiquem parados
-particles-edit-emitters = Editar emissores
-particles-emitter-label = Emissor { $index }
-particles-emitter-target = Emissor { $index } { $target }
-particles-emitters-empty = Nenhum emissor ainda. Adicione um para começar o campo.
-particles-glow = Brilho
-    .description = Colocar um halo suave atrás de cada partícula
-particles-gravity = Gravidade
-particles-gravity-strength = Força
-    .description = Puxão constante sobre tudo que estiver no ar
-particles-height = Altura
-particles-hold-on-pause = Segurar na pausa
-    .description = Congelar o campo enquanto está pausado em vez de deixá-lo se dispersar
-particles-length = Comprimento
-particles-lifetime = Tempo de vida
-particles-position-x = Posição X
-particles-position-y = Posição Y
-particles-radius = Raio
-particles-rate = Taxa
-particles-rotation = Rotação
-particles-round-particles = Partículas redondas
-    .description = Desenhar pontos em vez de quadrados
-particles-scale = Escala
-    .description = Quão largo um redemoinho corre; pequeno agita, grande rola
-particles-section-emitters = Emissores
-particles-section-medium = Meio
-particles-section-particles = Partículas
-particles-shape = Forma
-particles-shape-box = Retângulo
-particles-shape-line = Linha
-particles-shape-point = Ponto
-particles-shape-ring = Anel
-particles-size = Tamanho
-particles-speed = Velocidade
-particles-trigger = Gatilho
-particles-trigger-continuous = Contínuo
-particles-turbulence = Turbulência
-particles-turbulence-drift = Deriva da turbulência
-particles-turbulence-scale = Escala da turbulência
-particles-turbulence-strength = Força
-    .description = Com que força o campo empurra as partículas; zero é desligado
-particles-width = Largura
-particles-preset-fountain = Chafariz
-particles-preset-snowfall = Neve
-particles-preset-embers = Brasas
-particles-preset-starburst = Explosão
-particles-preset-swarm = Enxame
 
 ## Spectrum panel
 spectrum-axis-labels = Rótulos do eixo
@@ -4515,7 +4446,6 @@ panel-menu-display = Exibição
 panel-title-artists = Artistas
 panel-title-genres = Gêneros
 panel-title-oscilloscope = Osciloscópio
-panel-title-particles = Partículas
 panel-title-playback = Reprodução
 panel-title-seek = Posição
 panel-title-shader = Shader

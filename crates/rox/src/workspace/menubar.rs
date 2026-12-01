@@ -473,7 +473,6 @@ pub(crate) fn menu_entry_rows(menu: usize) -> Vec<(NavSlot, NavRow)> {
                 rows.push(((i, None), NavRow::Run(NavRun::Action(item.action))))
             }
             MenuEntry::Section(_) => {}
-            MenuEntry::Panels(section) if !section_shows(section) => {}
             MenuEntry::Panels(section) if section.group.is_none() => rows.extend(
                 catalog::live(section)
                     .panels
@@ -1386,7 +1385,6 @@ impl Workspace {
                             MenuEntry::Section(label) => {
                                 vec![menu_section(label).into_any_element()]
                             }
-                            MenuEntry::Panels(section) if !section_shows(section) => Vec::new(),
                             MenuEntry::Panels(section) => match section.group {
                                 None => catalog::live(section)
                                     .panels
@@ -2205,7 +2203,6 @@ pub(crate) fn dropdown_child_index(menu: &Menu, slot: NavSlot) -> usize {
         .iter()
         .take(entry)
         .map(|entry| match entry {
-            MenuEntry::Panels(section) if !section_shows(section) => 0,
             MenuEntry::Panels(section) if section.group.is_none() => {
                 catalog::live(section).panels.len()
             }

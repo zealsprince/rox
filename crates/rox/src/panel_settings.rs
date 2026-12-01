@@ -32,7 +32,6 @@ use rox_panels::lyrics::LyricsPanel;
 use rox_panels::metadata::MetadataPanel;
 use rox_panels::oscilloscope::OscilloscopePanel;
 use rox_panels::output::OutputPanel;
-use rox_panels::particles::ParticlesPanel;
 use rox_panels::playlists::PlaylistsPanel;
 use rox_panels::queue::QueuePanel;
 use rox_panels::search::SearchPanel;
@@ -80,7 +79,6 @@ macro_rules! with_settings_panel {
             SpectrogramPanel,
             OscilloscopePanel,
             WaveformPanel,
-            ParticlesPanel,
             ShaderPanel,
             StatusPanel,
             MenuPanel,

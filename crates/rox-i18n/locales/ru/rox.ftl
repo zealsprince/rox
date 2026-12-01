@@ -915,7 +915,6 @@ settings-window-title = rox - Настройки
 settings-page-appearance = Внешний вид
 settings-page-application = Приложение
 settings-page-audio = Звук
-settings-page-development = Разработка
 settings-page-integrations = Интеграции
 settings-page-keymap = Клавиши
 settings-page-library = Медиатека
@@ -1920,11 +1919,6 @@ settings-workspace-tree-split-column = Разделение, друг над д�
 settings-workspace-tree-split-row = Разделение, бок о бок
 settings-workspace-tree-tabs = Вкладки
 
-## Settings: development
-settings-development-experimental-panels = Экспериментальные панели
-    .description = Показывать ещё строящиеся панели в меню «Панели» и в лаунчере; они меняют форму от выпуска к выпуску, а макет, в котором такая панель уже есть, сохранит её после выключения этой настройки
-settings-development-section-features = Возможности
-
 ## Settings: shared
 settings-acoustic-analysis-heading = Акустический анализ
 settings-analyze-nothing-scanned = Пока нечего анализировать, ничего не просканировано
@@ -2840,7 +2834,6 @@ panel-catalog-group-arrangement = Расстановка
 panel-catalog-group-catalogue = Каталог
 panel-catalog-group-controls = Управление
 panel-catalog-group-details = Детали
-panel-catalog-group-experimental = Экспериментальные
 panel-catalog-group-plugins = Плагины
 panel-catalog-group-visualizers = Визуализация
 panel-catalog-group-widgets = Виджеты
@@ -2851,7 +2844,6 @@ panel-catalog-menu = Меню
 panel-catalog-metadata = Метаданные
 panel-catalog-oscilloscope = Осциллограф
 panel-catalog-overlay = Наложение
-panel-catalog-particles = Частицы
 panel-catalog-playlists = Плейлисты
 panel-catalog-queue = Очередь
 panel-catalog-queue-widget = Виджет очереди
@@ -3509,75 +3501,14 @@ window-controls-title = Кнопки окна
 window-controls-traffic-lights = Светофор
 
 ## Section names the audio panels share. Each one heads the same kind of
-## rows in the spectrum, VU, oscilloscope, spectrogram and particles
-## settings, so they're defined once rather than per panel.
+## rows in the spectrum, VU, oscilloscope and spectrogram settings, so
+## they're defined once rather than per panel.
 viz-section-analysis = Анализ
 viz-section-color = Цвет
 viz-section-peaks = Пики
 viz-section-playback = Воспроизведение
 viz-section-scale = Шкала
 viz-section-signal = Сигнал
-
-## Particles panel
-particles-add-emitter = Добавить эмиттер
-particles-aim = Прицел
-particles-aim-fixed = Фиксированный
-particles-aim-outward = Наружу
-particles-burst = Залп
-particles-color = Цвет
-particles-cone = Конус
-particles-direction = Направление
-    .description = Куда тянет; 0 вверх, 180 вниз
-particles-drag = Сопротивление
-    .description = Сколько скорости съедает воздух за секунду; ноль — это вакуум
-particles-drift = Дрейф
-    .description = Как быстро движется само поле, чтобы вихри не стояли на месте
-particles-edit-emitters = Править эмиттеры
-particles-emitter-label = Эмиттер { $index }
-particles-emitter-target = Эмиттер { $index } { $target }
-particles-emitters-empty = Пока нет эмиттеров. Добавьте один, чтобы запустить поле.
-particles-glow = Свечение
-    .description = Положить мягкий ореол за каждой частицей
-particles-gravity = Гравитация
-particles-gravity-strength = Сила
-    .description = Постоянная тяга на всё, что в полёте
-particles-height = Высота
-particles-hold-on-pause = Держать на паузе
-    .description = Заморозить поле на паузе, а не давать ему разлететься
-particles-length = Длина
-particles-lifetime = Время жизни
-particles-position-x = Позиция X
-particles-position-y = Позиция Y
-particles-radius = Радиус
-particles-rate = Частота
-particles-rotation = Поворот
-particles-round-particles = Круглые частицы
-    .description = Рисовать точки вместо квадратов
-particles-scale = Масштаб
-    .description = Насколько широк один вихрь; маленький бурлит, большой перекатывается
-particles-section-emitters = Эмиттеры
-particles-section-medium = Среда
-particles-section-particles = Частицы
-particles-shape = Форма
-particles-shape-box = Прямоугольник
-particles-shape-line = Линия
-particles-shape-point = Точка
-particles-shape-ring = Кольцо
-particles-size = Размер
-particles-speed = Скорость
-particles-trigger = Триггер
-particles-trigger-continuous = Непрерывно
-particles-turbulence = Турбулентность
-particles-turbulence-drift = Дрейф турбулентности
-particles-turbulence-scale = Масштаб турбулентности
-particles-turbulence-strength = Сила
-    .description = Насколько сильно поле толкает частицы; ноль выключает
-particles-width = Ширина
-particles-preset-fountain = Фонтан
-particles-preset-snowfall = Снегопад
-particles-preset-embers = Угли
-particles-preset-starburst = Вспышка
-particles-preset-swarm = Рой
 
 ## Spectrum panel
 spectrum-axis-labels = Подписи осей
@@ -4547,7 +4478,6 @@ panel-menu-display = Отображение
 panel-title-artists = Исполнители
 panel-title-genres = Жанры
 panel-title-oscilloscope = Осциллограф
-panel-title-particles = Частицы
 panel-title-playback = Воспроизведение
 panel-title-seek = Перемотка
 panel-title-shader = Шейдер

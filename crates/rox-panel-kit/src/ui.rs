@@ -118,16 +118,6 @@ pub fn nav_item<P: 'static>(
     nav_row(label, icon, picked, false, on_pick, cx)
 }
 
-pub fn nav_item_quiet<P: 'static>(
-    label: impl Into<SharedString>,
-    icon: &'static str,
-    picked: bool,
-    on_pick: impl Fn(&mut P, &mut Window, &mut Context<P>) + 'static,
-    cx: &mut Context<P>,
-) -> NavRow {
-    nav_row(label, icon, picked, true, on_pick, cx)
-}
-
 fn nav_row<P: 'static>(
     label: impl Into<SharedString>,
     icon: &'static str,

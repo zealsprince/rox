@@ -18,7 +18,6 @@ pub mod metadata;
 pub mod milkdrop;
 pub mod oscilloscope;
 pub mod output;
-pub mod particles;
 pub mod playlists;
 pub mod queue;
 pub mod search;

@@ -5143,3 +5143,5 @@ settings-application-section-catalog = カタログ
 settings-application-catalog-address = カタログのアドレス
     .description = カタログのウィンドウと更新の確認が読み込む場所です。空にすると rox 自身のカタログを使います。あるカタログからインストールしたものは、そのカタログからのみ更新されます
 settings-application-catalog-address-refused = https://catalog.example.org のような、ホストだけの https アドレス
+track-info-scrobbles-need-account = Scrobble 数は、設定 > { $page } で Last.fm アカウントを接続すると表示されます
+track-info-scrobbles-need-lookups = Scrobble 数には、設定 > { $page } で Last.fm をオンにする必要があります

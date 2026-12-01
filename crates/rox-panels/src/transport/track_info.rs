@@ -1005,6 +1005,26 @@ impl TrackInfoPanel {
         (*count, next.clone())
     }
 
+    fn scrobbles_blocked(&self, cx: &App) -> Option<SharedString> {
+        if scrobble_styles(&self.config.items).is_empty() {
+            return None;
+        }
+        if self.state.scrobbler.read(cx).username().is_empty() {
+            return Some(rox_i18n::t!(
+                "track-info-scrobbles-need-account",
+                page = rox_i18n::t!("settings-page-integrations").to_string()
+            ));
+        }
+        if !rox_net::providers::artist_online() {
+            return Some(rox_i18n::t!(
+                "track-info-scrobbles-need-lookups",
+                page = rox_i18n::t!("settings-page-providers").to_string()
+            ));
+        }
+
+        None
+    }
+
     fn scrobbles_for(&mut self, ask: ScrobbleAsk, cx: &mut Context<Self>) -> ScrobbleCounts {
         if let Some((held, counts)) = &self.scrobbles
             && *held == ask
@@ -1178,6 +1198,16 @@ impl PanelSettings for TrackInfoPanel {
             );
 
             let rows = rows.block("transport-pieces", &["pieces", "order", "layout"], editor);
+
+            let rows = rows.when_some(self.scrobbles_blocked(cx), |rows, why| {
+                rows.custom(&["scrobbles", "last.fm", "count"], || {
+                    div()
+                        .text_xs()
+                        .text_color(palette::text_muted())
+                        .child(why)
+                        .into_any_element()
+                })
+            });
 
             let mut rows = rows.keyed(
                 "track-info-color-output-chip",

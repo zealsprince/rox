@@ -5434,3 +5434,5 @@ settings-application-section-catalog = Catalog
 settings-application-catalog-address = Catalog Address
     .description = Where the Catalog window and its update check read from. Leave it empty for rox's own catalog. What you installed from one catalog only gets updates from that one
 settings-application-catalog-address-refused = An https address with only a host, like https://catalog.example.org
+track-info-scrobbles-need-account = Scrobble counts show once a Last.fm account is connected under Settings > { $page }
+track-info-scrobbles-need-lookups = Scrobble counts need Last.fm switched on under Settings > { $page }

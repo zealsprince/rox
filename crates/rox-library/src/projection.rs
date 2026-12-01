@@ -766,6 +766,13 @@ impl Patch {
     }
 }
 
+impl RowView<'_> {
+    /// No album and no artist. A named artist's loose tracks aren't this: they share the artist.
+    pub fn untagged(&self) -> bool {
+        self.album.is_empty() && self.album_artist.is_empty()
+    }
+}
+
 pub struct RowView<'a> {
     pub title: &'a str,
     pub artist: &'a str,

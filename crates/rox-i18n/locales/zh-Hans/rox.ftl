@@ -5142,3 +5142,5 @@ settings-application-section-catalog = 目录
 settings-application-catalog-address = 目录地址
     .description = 目录窗口及其更新检查读取的位置。留空则使用 rox 自己的目录。从某个目录安装的内容只会从该目录获取更新
 settings-application-catalog-address-refused = 只含主机的 https 地址，例如 https://catalog.example.org
+track-info-scrobbles-need-account = 在“设置 > { $page }”中连接 Last.fm 账号后才会显示 Scrobble 数
+track-info-scrobbles-need-lookups = Scrobble 数需要在“设置 > { $page }”中开启 Last.fm

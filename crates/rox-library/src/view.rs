@@ -46,6 +46,7 @@ pub struct Grouping<'a> {
     pub pre_sort: Option<SortKey>,
     pub key: &'a dyn Fn(&Projection, u32) -> u64,
     pub discs: bool,
+    pub solo_heads: bool,
     pub collapse: Option<&'a CollapseKeys>,
 }
 
@@ -67,6 +68,20 @@ impl GroupKind {
             GroupKind::Artist => projection.album_artist[i] as u64,
             GroupKind::Genre => projection.genre[i] as u64,
             GroupKind::Year => projection.year[i] as u64,
+        }
+    }
+
+    pub fn sorted_by(self, key: SortKey) -> bool {
+        let by_artist = matches!(
+            key,
+            SortKey::Artist | SortKey::ArtistSort | SortKey::AlbumArtist | SortKey::AlbumArtistSort
+        );
+
+        match self {
+            GroupKind::Album => by_artist || matches!(key, SortKey::Album | SortKey::AlbumSort),
+            GroupKind::Artist => by_artist,
+            GroupKind::Genre => key == SortKey::Genre,
+            GroupKind::Year => key == SortKey::Year,
         }
     }
 
@@ -289,7 +304,7 @@ pub fn view_with_order(projection: &Projection, order: Arc<Vec<u32>>, spec: &Vie
             let sorted = Arc::new(projection.sort_view(&base, key, desc));
             match &spec.grouping {
                 Some(grouping) => {
-                    let solo_heads = !spec.query.is_empty();
+                    let solo_heads = grouping.solo_heads || !spec.query.is_empty();
                     let grouping = Grouping {
                         collapse: None,
                         ..*grouping
@@ -518,6 +533,7 @@ mod tests {
             pre_sort: None,
             key: &by_album,
             discs: true,
+            solo_heads: false,
             collapse: None,
         }
     }
@@ -643,6 +659,47 @@ mod tests {
             Some(&Row::Track(r)) => assert_eq!(p.resolve(r).title, "/m/e.flac"),
             other => panic!("expected the bare loner last, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_sort_on_the_groups_own_field_heads_its_loners() {
+        let p = projection(&[
+            track("/m/a.flac", "A", "One", 0, 1, 0, "flac", 900, 44100, 16),
+            track("/m/b.flac", "A", "One", 0, 2, 0, "flac", 900, 44100, 16),
+            track("/m/c.flac", "B", "Two", 0, 1, 0, "flac", 900, 44100, 16),
+            track("/m/d.flac", "C", "Three", 0, 1, 0, "flac", 900, 44100, 16),
+        ]);
+        let order = Arc::new(p.sort_canonical());
+        let filter = FilterSet::default();
+        let by_artist = |projection: &Projection, row: u32| GroupKind::Artist.key(projection, row);
+        let sort = SortKey::Artist;
+        assert!(GroupKind::Artist.sorted_by(sort));
+        let spec = ViewSpec {
+            query: "",
+            filter: &filter,
+            similar: None,
+            sort: Some((sort, false)),
+            grouping: Some(Grouping {
+                key: &by_artist,
+                solo_heads: GroupKind::Artist.sorted_by(sort),
+                ..grouping(1)
+            }),
+        };
+
+        let (rows, groups) = view_for(&p, order, &spec);
+        assert_eq!(
+            groups.iter().map(|g| g.tracks).collect::<Vec<_>>(),
+            vec![2, 1, 1]
+        );
+        assert_eq!(rows.len(), 7);
+        assert!(matches!(rows[3], Row::Head(1, 0)));
+        assert!(matches!(rows[5], Row::Head(2, 0)));
+
+        assert!(!GroupKind::Artist.sorted_by(SortKey::Title));
+        assert!(!GroupKind::Album.sorted_by(SortKey::Year));
+        assert!(GroupKind::Album.sorted_by(SortKey::AlbumSort));
+        assert!(GroupKind::Year.sorted_by(SortKey::Year));
+        assert!(!GroupKind::Genre.sorted_by(SortKey::Artist));
     }
 
     #[test]

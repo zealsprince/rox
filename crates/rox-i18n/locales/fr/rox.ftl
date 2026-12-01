@@ -5409,3 +5409,5 @@ settings-application-section-catalog = Catalogue
 settings-application-catalog-address = Adresse du catalogue
     .description = Là où la fenêtre du catalogue et sa recherche de mises à jour lisent. Laissez vide pour le catalogue de rox. Ce que vous avez installé depuis un catalogue n'est mis à jour que par celui-ci
 settings-application-catalog-address-refused = Une adresse https avec seulement un hôte, comme https://catalog.example.org
+track-info-scrobbles-need-account = Les compteurs de scrobbles apparaissent une fois un compte Last.fm connecté dans Réglages > { $page }
+track-info-scrobbles-need-lookups = Les compteurs de scrobbles demandent que Last.fm soit activé dans Réglages > { $page }

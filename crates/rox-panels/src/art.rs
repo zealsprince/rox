@@ -910,7 +910,7 @@ impl ArtPanel {
                 let projection = library.projection()?;
                 let row = *self.view.get(cell.start)?;
 
-                if projection.resolve(row).album.is_empty() {
+                if projection.resolve(row).untagged() {
                     return None;
                 }
                 Some(projection.db_id[row as usize])

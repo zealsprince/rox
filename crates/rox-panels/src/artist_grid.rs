@@ -773,12 +773,14 @@ impl ArtistGridPanel {
             let library = self.state.library.read(cx);
             let id = self.cells.get(ix).and_then(|cell| {
                 let projection = library.projection()?;
-                let row = self
-                    .view
-                    .get(cell.start..cell.start + cell.len as usize)?
+                let run = self.view.get(cell.start..cell.start + cell.len as usize)?;
+                let row = run
                     .iter()
                     .copied()
-                    .find(|&row| !projection.resolve(row).album.is_empty())?;
+                    .find(|&row| !projection.resolve(row).album.is_empty())
+                    .or_else(|| run.first().copied())
+                    .filter(|&row| !projection.resolve(row).untagged())?;
+
                 Some(projection.db_id[row as usize])
             });
             id.and_then(|id| library.paths_for(&[id]).ok())

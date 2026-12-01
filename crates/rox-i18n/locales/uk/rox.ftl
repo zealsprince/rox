@@ -5437,3 +5437,5 @@ settings-application-section-catalog = Каталог
 settings-application-catalog-address = Адреса каталогу
     .description = Звідки читають вікно каталогу та його перевірка оновлень. Залиште порожнім для власного каталогу rox. Встановлене з одного каталогу отримує оновлення лише з нього
 settings-application-catalog-address-refused = Адреса https лише з хостом, наприклад https://catalog.example.org
+track-info-scrobbles-need-account = Лічильники скроблів з’являться, коли в «Налаштування > { $page }» буде під’єднано обліковий запис Last.fm
+track-info-scrobbles-need-lookups = Лічильникам скроблів потрібен Last.fm, увімкнений у «Налаштування > { $page }»

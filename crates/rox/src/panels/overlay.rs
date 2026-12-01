@@ -116,6 +116,15 @@ impl OverlayPanel {
         cx.notify();
     }
 
+    fn refill(&mut self, ix: usize, panel: Arc<dyn PanelView>, cx: &mut Context<Self>) -> bool {
+        if !matches!(self.slots.get(ix), Some(None)) {
+            return false;
+        }
+
+        self.set_slot(ix, Some(panel), cx);
+        true
+    }
+
     fn set_dim(&mut self, fraction: f32, cx: &mut Context<Self>) {
         self.config.dim = fraction;
         cx.notify();
@@ -257,6 +266,7 @@ impl OverlayPanel {
                     self.workspace.clone(),
                     move |this: &mut Self, panel, cx| this.set_slot(shown, Some(panel), cx),
                     move |this: &mut Self, cx| this.set_slot(shown, None, cx),
+                    move |this: &mut Self, panel, cx| this.refill(shown, panel, cx),
                     |menu, _| menu,
                     cx,
                 )

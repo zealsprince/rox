@@ -27,15 +27,15 @@ use crate::workspace::{
     OpenChat, OpenComposition, OpenConsole, OpenDiscussions, OpenEqualizer, OpenGoTo, OpenHealth,
     OpenPowerSearch, OpenPresetPicker, OpenQuickPlay, OpenSettings, OpenSignals, OpenStats,
     OpenTasks, OpenWelcome, PlayNext, PlayRandom, PlaySimilar, PrevBookmark, PreviousTrack, Quit,
-    RandomMilkdropPreset, RenameTrack, ReportIssue, RescanLibrary, ResetFontSize, RomanizeLibrary,
-    SaveLayout, SaveWorkspace, SleepOff, StepBackward, StepForward, StopPlayback, TagGenres,
-    ToggleArtTheming, ToggleBackdropAllWindows, ToggleBackdropShader, ToggleBroadcast,
-    ToggleCapture, ToggleContinuation, ToggleCrossfade, ToggleCrossfadeAlbums, ToggleDecorations,
-    ToggleDesignMode, ToggleDiscord, ToggleEq, ToggleExclusiveOutput, ToggleFavourite,
-    ToggleMenubar, ToggleMilkdropBackdrop, ToggleMilkdropHardCuts, ToggleMilkdropLock, ToggleMini,
-    ToggleMute, TogglePostShader, ToggleQuitToTray, ToggleReadings, ToggleResizeLock,
-    ToggleScrobbling, ToggleSeams, ToggleShuffle, ToggleStopAfter, ToggleTheme, ToggleWatchFolders,
-    TrashSelection, VolumeDown, VolumeUp,
+    RandomMilkdropPreset, RenameTrack, ReopenClosedPanel, ReportIssue, RescanLibrary,
+    ResetFontSize, RomanizeLibrary, SaveLayout, SaveWorkspace, SleepOff, StepBackward, StepForward,
+    StopPlayback, TagGenres, ToggleArtTheming, ToggleBackdropAllWindows, ToggleBackdropShader,
+    ToggleBroadcast, ToggleCapture, ToggleContinuation, ToggleCrossfade, ToggleCrossfadeAlbums,
+    ToggleDecorations, ToggleDesignMode, ToggleDiscord, ToggleEq, ToggleExclusiveOutput,
+    ToggleFavourite, ToggleMenubar, ToggleMilkdropBackdrop, ToggleMilkdropHardCuts,
+    ToggleMilkdropLock, ToggleMini, ToggleMute, TogglePostShader, ToggleQuitToTray, ToggleReadings,
+    ToggleResizeLock, ToggleScrobbling, ToggleSeams, ToggleShuffle, ToggleStopAfter, ToggleTheme,
+    ToggleWatchFolders, TrashSelection, VolumeDown, VolumeUp,
 };
 
 const PLAYBACK: Option<&str> =
@@ -51,6 +51,9 @@ const LYRICS: Option<&str> = Some("LyricsEdit");
 const TYPE_AHEAD: Option<&str> = Some(rox_panel_kit::TYPE_AHEAD_CYCLE_CONTEXT);
 
 const UNDO: Option<&str> = Some("Canvas || QueueUndo || PlaylistsUndo");
+
+/// Shallower than every context that keeps its own undo, so those win the same chord.
+const REOPEN: Option<&str> = Some("Workspace || LayoutTree");
 
 const CANVAS_ITEM: Option<&str> = Some("Canvas && CanvasSelected");
 
@@ -875,6 +878,15 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             ClosePanelAction,
             "keymap-close-panel.description",
             Reach::Panel
+        ),
+        command!(
+            "reopen_closed_panel",
+            "keymap-reopen-closed-panel",
+            Group::Browsing,
+            REOPEN,
+            defaults::CANVAS_UNDO,
+            ReopenClosedPanel,
+            "keymap-reopen-closed-panel.description"
         ),
         command!(
             "jump_to_playing",
@@ -1814,6 +1826,55 @@ mod tests {
                     "{window}: the input's newline won the chord"
                 );
             }
+        });
+    }
+
+    actions!(keymap_test, [InputUndo]);
+
+    /// The panel restore shares the undo chord, so every place that keeps its own undo must win it.
+    #[gpui::test]
+    fn the_undo_chord_reaches_each_undo_by_focus(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let chord = defaults::CANVAS_UNDO[0];
+            cx.bind_keys([KeyBinding::new(chord, InputUndo, Some("Input"))]);
+            seed(cx);
+            rebuild(&BTreeMap::new(), cx);
+
+            let stroke = Keystroke::parse(chord).unwrap();
+            let cases: [(&str, &dyn Action); 6] = [
+                ("Workspace Input", &InputUndo),
+                ("Workspace Canvas", &Undo),
+                ("Workspace QueueUndo", &Undo),
+                ("Workspace PlaylistsUndo", &Undo),
+                ("Workspace", &ReopenClosedPanel),
+                ("Root LayoutTree", &ReopenClosedPanel),
+            ];
+            for (path, wants) in cases {
+                let stack: Vec<KeyContext> = path
+                    .split(' ')
+                    .map(|context| KeyContext::parse(context).unwrap())
+                    .collect();
+                let (bindings, _) = cx
+                    .key_bindings()
+                    .borrow()
+                    .bindings_for_input(std::slice::from_ref(&stroke), &stack);
+
+                let first = bindings.first().expect("the chord is bound");
+                assert!(
+                    first.action().partial_eq(wants),
+                    "{path}: the wrong undo won"
+                );
+            }
+
+            let stack = [KeyContext::parse("Root").unwrap()];
+            let (bindings, _) = cx
+                .key_bindings()
+                .borrow()
+                .bindings_for_input(std::slice::from_ref(&stroke), &stack);
+            assert!(
+                bindings.is_empty(),
+                "a plain window, like the tag editor, gets no panel restore"
+            );
         });
     }
 

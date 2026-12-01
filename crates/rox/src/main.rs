@@ -237,6 +237,7 @@ fn install_openers() {
         task_started: tasks_window::repaint_while_running,
         go_to_source: workspace::go_to_source,
         dock_back_home: workspace::dock_back_home,
+        panel_window_closed: workspace::closed::window_closed,
     });
 }
 

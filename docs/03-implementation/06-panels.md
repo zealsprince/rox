@@ -50,7 +50,58 @@ The Panels menu's first row opens the Composition window (`composition_window.rs
 window's dock as a tree of splits, tab groups and panels, with arrows to reorder a row,
 a lock and a gear on each panel, and Convert to Canvas (see Canvases below). The
 Workspace settings page's Composition section embeds the same `CompositionView`, so the
-two always show the same thing.
+two always show the same thing. A panel row in a tab group also has a cross that
+removes the panel through the same `TabPanel::remove_panel` a close runs. Like the
+arrows, it works with design mode off as well. A locked panel asks first, and Undo
+brings a removed one back (see the next section). Splits and groups have
+no cross: the dock has no close for them, and a group goes on its own once its last panel
+does. A panel hosted in a container's slot has none either; the container's own slot
+menu removes it.
+
+## Closing a panel and bringing it back
+
+Every way a panel leaves a tab group for good ends in `TabPanel::remove_panel`: a
+middle-click on its tab, the keymap's `close_panel` (`rox_dock::ClosePanel` on the
+focused group), Close in its menu (after the confirm, for a locked panel) and the
+layout tree's cross. Before it detaches the panel, `remove_panel` captures a
+`rox_dock::Closed` (`rox-dock/src/closed.rs`): the panel's dump, its window, its dock,
+its group and tab index, and a seat for each split above it that empties along with it,
+holding that split's axis, the branch's index and every share (weight and size). Moves
+capture nothing. `move_panel_out` runs the removal under `panel_moving`, which covers Pop
+Out, a middle-drag out of the window and docking at the root's edge, and a preset
+swapping in a new panel runs it under `rox_dock::unrecorded`. Two more removals report
+on their own: Remove in a container's slot menu (`composite::slot_button`, with a refill
+closure that puts a panel back into that slot), and closing a pop-out window, which
+reports the hosted panel's dump from the `PopoutHost` release unless Dock Back took it
+home first.
+
+The app keeps the last ten in `workspace/closed.rs`, in memory for the session and never
+saved. The keymap's `reopen_closed_panel` (Ctrl+Z, Cmd+Z on macOS) puts the newest back.
+It binds in `Workspace || LayoutTree`: the workspace and pop-out windows, and the layout
+tree, which sets `LayoutTree` and takes focus when its cross is pressed, since neither
+window around it is a workspace. Every context that keeps its own undo on the chord is
+deeper than those, so gpui's deepest-context rule leaves the chord with it: a text field
+(`Input`), a canvas in design mode (`Canvas`), the queue (`QueueUndo`) and the playlists
+(`PlaylistsUndo`). A panel closed while one of those has focus comes back once focus
+moves off it. A canvas outside design mode sets no context, so the chord restores a
+panel there. A closed panel that held the focus hands it to its group's shown tab. When
+the group went with it, `remove_panel` drops the focus and the workspace takes it back on
+the next frame, since a window with nothing focused matches no `Workspace` binding and the
+chord would do nothing right after the close.
+
+A restore rebuilds the panel from its dump through the panel registry, as a layout load
+does, so whatever gates a panel still decides: a Renderer panel comes back with its
+renderer still waiting on its own approval. It goes back as close to its seat as the
+tree allows. A group still in the tree takes it back at its old index, clamped to the
+tabs it has now. A group that went with the panel is rebuilt in the nearest seat whose
+split is still in the tree, along with any split between them, and that split gets its
+old shares back when it holds as many panels as it did. Anything short of the old index
+or the old shares is reported as nearby, with a toast. With nothing of the seat left in
+the tree, or the window gone, the panel goes where Dock Back sends a panel with no live
+group (`dock_back_home`), with a toast saying so. A container whose slot has been filled
+since, or that has gone, sends it the same way. A closed pop-out comes back in a pop-out
+window of its own. There's no redo: the list holds closes, not a history of layout
+edits, and closing the panel again is the redo.
 
 ## Layout serialization
 
@@ -1208,10 +1259,13 @@ and the Composition view lists each grid under its canvas.
 ## Reference
 
 The dock is the vendored `crates/rox-dock`: `panel.rs` (the `Panel` / `PanelView`
-traits, the registry), `state.rs` (`DockAreaState`, `PanelState`, `PanelInfo`). The app
+traits, the registry), `state.rs` (`DockAreaState`, `PanelState`, `PanelInfo`),
+`closed.rs` (`Closed`, the seat capture and the restore). The app
 wires it in `crates/rox/src/workspace.rs` (the layout tree, persist and restore, the
 menus and the convert), `crates/rox/src/workspace/menubar.rs` (the bar and its design
-mode toggle), `crates/rox/src/composition_window.rs` (the Composition view and window),
+mode toggle), `crates/rox/src/workspace/closed.rs` (the closed-panel list and
+`reopen_closed_panel`), `crates/rox/src/composition_window.rs` (the Composition view and
+window, its cross and the `LayoutTree` context),
 `crates/rox-panel-api/src/panel.rs` (`PanelChrome`, `AppState`, `pop_out`,
 `PopoutHost`), `crates/rox/src/panel_settings.rs` (the customize windows),
 `crates/rox-core/src/settings.rs` (`NamedLayout`, `WorkspaceBundle`, `Asset`,

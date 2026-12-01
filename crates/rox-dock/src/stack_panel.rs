@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::PanelInfo;
 use crate::resizable::{
     PANEL_MIN_SIZE, ResizablePanelEvent, ResizablePanelGroup, ResizablePanelState, ResizableState,
-    resizable_panel,
+    Shares, resizable_panel,
 };
 use crate::watch::{Watch, Watched};
 use gpui_component::{ActiveTheme, AxisExt as _, Placement, h_flex};
@@ -162,6 +162,14 @@ impl StackPanel {
 
     pub fn solved_sizes(&self, cx: &App) -> Vec<Pixels> {
         self.state.read(cx).sizes().clone()
+    }
+
+    pub fn shares(&self, cx: &App) -> Shares {
+        self.state.read(cx).shares()
+    }
+
+    pub fn restore_shares(&mut self, shares: &Shares, cx: &mut Context<Self>) -> bool {
+        self.state.update(cx, |state, cx| state.restore(shares, cx))
     }
 
     pub(crate) fn index_of_panel(&self, panel: Arc<dyn PanelView>) -> Option<usize> {

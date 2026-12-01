@@ -104,8 +104,11 @@ use rox_services::selection::{Selection, SelectionEvent};
 use rox_services::thumbs::Thumbs;
 use rox_viz::signal::{Route, SignalHub};
 
+pub(crate) mod closed;
 pub(crate) mod menubar;
 pub(crate) mod native_menu;
+
+pub(crate) use closed::ReopenClosedPanel;
 
 const MENU_BAR_H: f32 = 30.0;
 
@@ -969,7 +972,7 @@ pub(crate) fn apply_panel_preset(
                         .cloned();
                     match old {
                         Some(old) => {
-                            tabs.remove_panel(old, window, cx);
+                            rox_dock::unrecorded(|| tabs.remove_panel(old, window, cx));
                             true
                         }
                         None => false,
@@ -1168,6 +1171,7 @@ actions!(
 );
 
 pub fn init(cx: &mut App) {
+    closed::init(cx);
     cx.on_action(|_: &Quit, cx| cx.quit());
 
     cx.on_app_quit(|cx| {
@@ -3266,6 +3270,13 @@ impl Workspace {
                         this.layout_error = None;
                     }
                     this.save_layout_soon(window, cx);
+
+                    // A closed panel takes the focus with it, and then no workspace key lands.
+                    cx.on_next_frame(window, |this, window, cx| {
+                        if window.focused(cx).is_none() {
+                            window.focus(&this.focus);
+                        }
+                    });
                 }
             });
 

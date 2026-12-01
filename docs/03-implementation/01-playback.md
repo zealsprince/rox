@@ -403,7 +403,9 @@ holds 200 steps: the canvas's window and bound. Removes never merge. The stack l
 the session: Stop and the launch restore clear it.
 
 The Queue panel, its window and the queue widget set the `QueueUndo` key context, and
-Undo and Redo there call `Player::undo_queue` and `redo_queue`.
+Undo and Redo there call `Player::undo_queue` and `redo_queue`. The same chord reopens a
+closed panel elsewhere, bound at the workspace, which is shallower, so it never takes the
+chord from the queue.
 
 ## Device loss and rebuild
 

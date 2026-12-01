@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Axis, Bounds, Context, Div, ElementId, Entity, Global,
-    Pixels, ScrollHandle, SharedString, Styled, Subscription, WeakEntity, Window, WindowHandle,
-    div, prelude::*, px, size,
+    AnyElement, AnyWindowHandle, App, Axis, Bounds, Context, Div, ElementId, Entity, FocusHandle,
+    Global, Pixels, ScrollHandle, SharedString, Styled, Subscription, WeakEntity, Window,
+    WindowHandle, div, prelude::*, px, size,
 };
 use gpui_component::Root;
 use gpui_component::scroll::Scrollbar;
@@ -23,6 +23,9 @@ const MIN: gpui::Size<Pixels> = gpui::Size {
 };
 
 const TREE_ROW_GROUP: &str = "tree-row";
+
+/// Undo's binding reaches the tree through this, since neither window around it is a workspace.
+pub(crate) const LAYOUT_TREE_CONTEXT: &str = "LayoutTree";
 
 struct OpenComposition {
     handle: WindowHandle<Root>,
@@ -154,6 +157,7 @@ impl Render for CompositionWindow {
 pub(crate) struct CompositionView {
     workspace: WeakEntity<Workspace>,
     workspace_window: AnyWindowHandle,
+    focus: FocusHandle,
     _dock_changes: Vec<Subscription>,
 }
 
@@ -176,6 +180,7 @@ impl CompositionView {
         CompositionView {
             workspace,
             workspace_window,
+            focus: cx.focus_handle(),
             _dock_changes,
         }
     }
@@ -316,7 +321,7 @@ impl CompositionView {
             let children = tabs.read(cx).panels().to_vec();
 
             if let [only] = children.as_slice() {
-                self.panel_rows(only.clone(), depth, slot, rows, cx);
+                self.panel_rows(only.clone(), depth, slot, Some(&tabs), rows, cx);
                 return;
             }
             rows.push(chrome_row(
@@ -332,11 +337,11 @@ impl CompositionView {
                     ix,
                     len,
                 };
-                self.panel_rows(child, depth + 1, child_slot, rows, cx);
+                self.panel_rows(child, depth + 1, child_slot, Some(&tabs), rows, cx);
             }
             return;
         }
-        self.panel_rows(node, depth, slot, rows, cx);
+        self.panel_rows(node, depth, slot, None, rows, cx);
     }
 
     fn panel_rows(
@@ -344,12 +349,13 @@ impl CompositionView {
         panel: Arc<dyn PanelView>,
         depth: usize,
         slot: TreeSlot,
+        group: Option<&Entity<TabPanel>>,
         rows: &mut Vec<AnyElement>,
         cx: &mut Context<Self>,
     ) {
         let children = crate::composite::hosted_children(&panel, cx);
         let grids = crate::composite::hosted_docks(&panel, cx);
-        rows.push(self.panel_row(rows.len(), panel, depth, slot, cx));
+        rows.push(self.panel_row(rows.len(), panel, depth, slot, group, cx));
 
         for (name, grid) in grids.into_iter().flatten() {
             rows.push(chrome_row(
@@ -364,7 +370,9 @@ impl CompositionView {
         if let Some(children) = children {
             for child in children {
                 match child {
-                    Some(child) => self.panel_rows(child, depth + 1, TreeSlot::Hosted, rows, cx),
+                    Some(child) => {
+                        self.panel_rows(child, depth + 1, TreeSlot::Hosted, None, rows, cx)
+                    }
                     None => rows.push(chrome_row(
                         rows.len(),
                         depth + 1,
@@ -382,6 +390,7 @@ impl CompositionView {
         panel: Arc<dyn PanelView>,
         depth: usize,
         slot: TreeSlot,
+        group: Option<&Entity<TabPanel>>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let type_name = panel::display_name(panel.panel_name(cx));
@@ -392,6 +401,9 @@ impl CompositionView {
         let hosted = matches!(slot, TreeSlot::Hosted);
         let locked = panel.locked(cx);
         let lock_panel = panel.clone();
+        let removable = group
+            .filter(|_| panel.closable(cx))
+            .map(|group| (panel.clone(), group.downgrade()));
         div()
             .id(ElementId::NamedInteger("tree-row".into(), ix as u64))
             .flex()
@@ -430,9 +442,32 @@ impl CompositionView {
                         move |_, _, cx| {
                             panel_settings::open_for_view(&panel, cx);
                         },
-                    ))),
+                    )))
+                    .when_some(removable, |d, (panel, group)| {
+                        d.child(reveal(icon_button(
+                            icons::CLOSE,
+                            false,
+                            cx.listener(move |this, _, window, cx| {
+                                this.focus.focus(window);
+                                this.remove(panel.clone(), group.clone(), cx);
+                            }),
+                        )))
+                    }),
             )
             .into_any_element()
+    }
+
+    /// The same close a tab's menu runs, so a locked panel still asks first.
+    fn remove(
+        &self,
+        panel: Arc<dyn PanelView>,
+        group: WeakEntity<TabPanel>,
+        cx: &mut Context<Self>,
+    ) {
+        self.workspace_window
+            .update(cx, |_, window, cx| remove_row(panel, group, window, cx))
+            .ok();
+        cx.notify();
     }
 
     fn move_controls(&self, slot: &TreeSlot, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -550,7 +585,12 @@ impl Render for CompositionView {
             .text_xs()
             .text_color(palette::text_muted())
             .child(rox_i18n::t!("settings-workspace-composition-hint"));
-        let body = div().flex().flex_col().gap(tokens::SPACE_XS);
+        let body = div()
+            .track_focus(&self.focus)
+            .key_context(LAYOUT_TREE_CONTEXT)
+            .flex()
+            .flex_col()
+            .gap(tokens::SPACE_XS);
 
         match self.workspace.upgrade() {
             Some(workspace) => body
@@ -563,6 +603,22 @@ impl Render for CompositionView {
                     .child(rox_i18n::t!("settings-workspace-composition-closed")),
             ),
         }
+    }
+}
+
+fn remove_row(
+    panel: Arc<dyn PanelView>,
+    group: WeakEntity<TabPanel>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if panel.locked(cx) {
+        rox_panel_api::openers::confirm_close_locked(panel, group, window, cx);
+        return;
+    }
+
+    if let Some(group) = group.upgrade() {
+        group.update(cx, |group, cx| group.remove_panel(panel, window, cx));
     }
 }
 
@@ -614,4 +670,111 @@ fn chrome_row(
         .child(label.into())
         .when_some(controls, |d, controls| d.child(controls))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use gpui::{EventEmitter, FocusHandle, Focusable, TestAppContext};
+    use rox_dock::{DockItem, Panel, PanelEvent, PanelInfo, PanelState, register_panel};
+
+    struct Stub(FocusHandle, u32);
+
+    impl EventEmitter<PanelEvent> for Stub {}
+
+    impl Focusable for Stub {
+        fn focus_handle(&self, _: &App) -> FocusHandle {
+            self.0.clone()
+        }
+    }
+
+    impl Render for Stub {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    impl Panel for Stub {
+        fn panel_name(&self) -> &'static str {
+            "TreeStub"
+        }
+
+        fn dump(&self, _: &App) -> PanelState {
+            let mut state = PanelState::new(self);
+            state.info = PanelInfo::panel(serde_json::json!(self.1));
+            state
+        }
+    }
+
+    struct Host;
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    fn stubs(group: &Entity<TabPanel>, cx: &App) -> Vec<u32> {
+        group
+            .read(cx)
+            .panels()
+            .iter()
+            .filter_map(|panel| panel.view().downcast::<Stub>().ok())
+            .map(|stub| stub.read(cx).1)
+            .collect()
+    }
+
+    #[gpui::test]
+    fn a_row_removed_from_the_tree_comes_back_on_undo(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| Host);
+        let (_area, group) = window
+            .update(cx, |_, window, cx| {
+                crate::workspace::closed::init(cx);
+                register_panel(cx, "TreeStub", |_, _, info, _, cx| {
+                    let n = match info {
+                        PanelInfo::Panel(value) => value.as_u64().unwrap_or(0) as u32,
+                        _ => 0,
+                    };
+                    Box::new(cx.new(|cx| Stub(cx.focus_handle(), n)))
+                });
+
+                let area = cx.new(|cx| DockArea::new("tree", None, window, cx));
+                let weak = area.downgrade();
+                let panels: Vec<Arc<dyn PanelView>> = (1..=3)
+                    .map(|n| {
+                        Arc::new(cx.new(|cx| Stub(cx.focus_handle(), n))) as Arc<dyn PanelView>
+                    })
+                    .collect();
+                let tabs = DockItem::tabs(panels, &weak, window, cx);
+                let DockItem::Tabs { view, .. } = &tabs else {
+                    unreachable!();
+                };
+                let group = view.clone();
+                let center = DockItem::split(Axis::Vertical, vec![tabs], &weak, window, cx);
+                area.update(cx, |area, cx| area.set_center(center, window, cx));
+                (area, group)
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        window
+            .update(cx, |_, window, cx| {
+                let second = group.read(cx).panels()[1].clone();
+                remove_row(second, group.downgrade(), window, cx);
+                assert_eq!(stubs(&group, cx), [1, 3]);
+                assert_eq!(crate::workspace::closed::len(cx), 1);
+            })
+            .unwrap();
+
+        cx.update(crate::workspace::closed::reopen_last);
+        cx.run_until_parked();
+
+        window
+            .update(cx, |_, _, cx| {
+                assert_eq!(stubs(&group, cx), [1, 2, 3]);
+                assert_eq!(crate::workspace::closed::len(cx), 0);
+            })
+            .unwrap();
+    }
 }

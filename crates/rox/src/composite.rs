@@ -456,6 +456,7 @@ pub fn slot_button<P: 'static>(
     workspace: WeakEntity<Workspace>,
     replace: impl Fn(&mut P, Arc<dyn PanelView>, &mut Context<P>) + Clone + 'static,
     remove: impl Fn(&mut P, &mut Context<P>) + Clone + 'static,
+    refill: impl Fn(&mut P, Arc<dyn PanelView>, &mut Context<P>) -> bool + Clone + 'static,
     extend: impl Fn(PopupMenu, WeakEntity<P>) -> PopupMenu + Clone + 'static,
     cx: &mut Context<P>,
 ) -> impl IntoElement {
@@ -481,8 +482,11 @@ pub fn slot_button<P: 'static>(
                 }
             });
             let settings_child = child.clone();
+            let removed_child = child.clone();
             let remove_weak = weak.clone();
             let remove = remove.clone();
+            let refill = refill.clone();
+            let home = workspace.clone();
             let menu = if locked {
                 menu
             } else {
@@ -504,10 +508,32 @@ pub fn slot_button<P: 'static>(
             menu.item(
                 PopupMenuItem::new(rox_i18n::t!("composite-remove"))
                     .icon(Icon::default().path(icons::CLOSE))
-                    .on_click(move |_, _, cx| {
-                        if let Some(this) = remove_weak.upgrade() {
-                            this.update(cx, |this, cx| remove(this, cx));
-                        }
+                    .on_click(move |_, window, cx| {
+                        let Some(this) = remove_weak.upgrade() else {
+                            return;
+                        };
+                        let state = removed_child.dump(cx);
+                        this.update(cx, |this, cx| remove(this, cx));
+
+                        let Some(home) = home.upgrade() else {
+                            return;
+                        };
+                        let dock = home.read(cx).dock().downgrade();
+                        let host = this.downgrade();
+                        let refill = refill.clone();
+                        let refill: crate::workspace::closed::Refill =
+                            Rc::new(move |panel, _, cx| {
+                                host.upgrade().is_some_and(|host| {
+                                    host.update(cx, |host, cx| refill(host, panel, cx))
+                                })
+                            });
+                        crate::workspace::closed::hosted_removed(
+                            state,
+                            window.window_handle(),
+                            dock,
+                            refill,
+                            cx,
+                        );
                     }),
             )
         })

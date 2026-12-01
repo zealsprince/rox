@@ -6,7 +6,7 @@ use gpui::{AnyWeakEntity, App, Div, Entity, EntityId, SharedString, WeakEntity, 
 use gpui_component::menu::PopupMenu;
 use rox_core::settings::PanelPreset;
 use rox_core::settings::panel_presets::PresetEntry;
-use rox_dock::{PanelView, TabPanel};
+use rox_dock::{PanelState, PanelView, TabPanel};
 use rox_library::cue::TrackKey;
 use rox_library::lyrics::Subject;
 use rox_services::backdrop::NowPlayingArt;
@@ -76,6 +76,7 @@ pub struct Openers {
     pub task_started: fn(&mut App),
     pub go_to_source: fn(AppState, String, Target, &mut Window, &mut App),
     pub dock_back_home: fn(Arc<dyn PanelView>, &mut App),
+    pub panel_window_closed: fn(PanelState, &mut App),
 }
 
 static OPENERS: OnceLock<Openers> = OnceLock::new();
@@ -322,6 +323,12 @@ pub fn go_to_source(
 pub fn dock_back_home(panel: Arc<dyn PanelView>, cx: &mut App) {
     if let Some(openers) = openers("Dock Back") {
         (openers.dock_back_home)(panel, cx);
+    }
+}
+
+pub fn panel_window_closed(state: PanelState, cx: &mut App) {
+    if let Some(openers) = openers("the closed panel list") {
+        (openers.panel_window_closed)(state, cx);
     }
 }
 

@@ -66,6 +66,29 @@ impl ResizableState {
             .collect()
     }
 
+    pub(crate) fn shares(&self) -> Shares {
+        Shares {
+            weights: self.weights.clone(),
+            sizes: self.sizes.clone(),
+        }
+    }
+
+    /// False when the split no longer has as many panels as when the shares were taken.
+    pub(crate) fn restore(&mut self, shares: &Shares, cx: &mut Context<Self>) -> bool {
+        if shares.sizes.len() != self.panels.len() || shares.weights.len() != self.panels.len() {
+            return false;
+        }
+
+        self.weights = shares.weights.clone();
+        self.sizes = shares.sizes.clone();
+        for (panel, size) in self.panels.iter_mut().zip(&self.sizes) {
+            panel.size = Some(*size);
+        }
+        self.adjust_to_container_size(cx);
+        cx.notify();
+        true
+    }
+
     pub(crate) fn insert_panel(
         &mut self,
         size: Option<Pixels>,
@@ -373,6 +396,27 @@ impl ResizableState {
 }
 
 impl EventEmitter<ResizablePanelEvent> for ResizableState {}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Shares {
+    weights: Vec<Option<Pixels>>,
+    sizes: Vec<Pixels>,
+}
+
+impl Shares {
+    #[cfg(test)]
+    pub(crate) fn of(sizes: &[Pixels]) -> Self {
+        Self {
+            weights: sizes.iter().copied().map(Some).collect(),
+            sizes: sizes.to_vec(),
+        }
+    }
+
+    pub(crate) fn size(&self, ix: usize) -> Option<Pixels> {
+        let weight = self.weights.get(ix).copied().flatten();
+        weight.or_else(|| self.sizes.get(ix).copied())
+    }
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct ResizablePanelState {

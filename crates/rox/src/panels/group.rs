@@ -130,6 +130,15 @@ impl GroupPanel {
         cx.notify();
     }
 
+    fn refill(&mut self, ix: usize, panel: Arc<dyn PanelView>, cx: &mut Context<Self>) -> bool {
+        if !matches!(self.slots.get(ix), Some(None)) {
+            return false;
+        }
+
+        self.set_slot(ix, Some(panel), cx);
+        true
+    }
+
     fn sync_ratio(&mut self) {
         if let Some(first) = self.config.dividers.first() {
             self.config.ratio = *first;
@@ -217,6 +226,7 @@ impl GroupPanel {
                         self.workspace.clone(),
                         move |this: &mut Self, panel, cx| this.set_slot(ix, Some(panel), cx),
                         move |this: &mut Self, cx| this.set_slot(ix, None, cx),
+                        move |this: &mut Self, panel, cx| this.refill(ix, panel, cx),
                         move |menu, weak| {
                             if count <= 2 {
                                 return menu;

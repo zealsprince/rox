@@ -441,8 +441,22 @@ impl TabPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let closed = crate::closed::recording()
+            .then(|| self.capture_close(&panel, cx.entity().downgrade(), window, cx))
+            .flatten();
+        let had_focus = !panel_moving() && panel.focus_handle(cx).contains_focused(window, cx);
+
         self.detach_panel(panel, window, cx);
         self.remove_self_if_empty(window, cx);
+
+        // A closed panel can't keep the focus: the shown tab takes it, or the app takes it back.
+        if had_focus {
+            match self.panels.is_empty() {
+                true => window.blur(),
+                false => self.focus_active_panel(window, cx),
+            }
+        }
+
         // Only unzoom when this group holds the zoom, or DockArea drops another group's zoomed
         // view. The flag has to follow the event or the zoom menu label lags a click behind.
         if self.zoomed {
@@ -452,6 +466,18 @@ impl TabPanel {
         cx.emit(PanelEvent::LayoutChanged);
 
         cx.notify();
+
+        if let Some(closed) = closed {
+            crate::closed::report(closed, cx);
+        }
+    }
+
+    pub(crate) fn dock_area(&self) -> WeakEntity<DockArea> {
+        self.dock_area.clone()
+    }
+
+    pub(crate) fn parent_stack(&self) -> Option<Entity<StackPanel>> {
+        self.stack_panel.as_ref().and_then(|stack| stack.upgrade())
     }
 
     fn detach_panel(
@@ -529,7 +555,7 @@ impl TabPanel {
         self.stack_panel.is_none()
     }
 
-    fn is_last_panel(&self, cx: &App) -> bool {
+    pub(crate) fn is_last_panel(&self, cx: &App) -> bool {
         if let Some(parent) = &self.stack_panel {
             if let Some(stack_panel) = parent.upgrade() {
                 if !stack_panel.read(cx).is_last_panel(cx) {
@@ -2429,5 +2455,354 @@ mod tests {
             closed.upgrade().is_none(),
             "a closed restored panel is still alive"
         );
+    }
+
+    struct Note(FocusHandle, u32);
+
+    impl EventEmitter<PanelEvent> for Note {}
+
+    impl Focusable for Note {
+        fn focus_handle(&self, _: &App) -> FocusHandle {
+            self.0.clone()
+        }
+    }
+
+    impl Render for Note {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    impl Panel for Note {
+        fn panel_name(&self) -> &'static str {
+            "Note"
+        }
+
+        fn dump(&self, _: &App) -> PanelState {
+            let mut state = PanelState::new(self);
+            state.info = PanelInfo::panel(serde_json::json!(self.1));
+            state
+        }
+    }
+
+    fn note(n: u32, cx: &mut App) -> Arc<dyn PanelView> {
+        Arc::new(cx.new(|cx| Note(cx.focus_handle(), n)))
+    }
+
+    fn note_of(panel: &Arc<dyn PanelView>, cx: &App) -> Option<u32> {
+        let note = panel.view().downcast::<Note>().ok()?;
+        Some(note.read(cx).1)
+    }
+
+    fn notes(group: &Entity<TabPanel>, cx: &App) -> Vec<Option<u32>> {
+        group
+            .read(cx)
+            .panels
+            .iter()
+            .map(|panel| note_of(panel, cx))
+            .collect()
+    }
+
+    type Log = std::rc::Rc<std::cell::RefCell<Vec<crate::Closed>>>;
+
+    fn record_closes(cx: &mut App) -> Log {
+        register_panel(cx, "Note", |_, _, info, _, cx| {
+            let n = match info {
+                PanelInfo::Panel(value) => value.as_u64().unwrap_or(0) as u32,
+                _ => 0,
+            };
+            Box::new(cx.new(|cx| Note(cx.focus_handle(), n)))
+        });
+        let log = Log::default();
+        let sink = log.clone();
+        crate::on_panel_closed(cx, move |closed, _| sink.borrow_mut().push(closed));
+        log
+    }
+
+    fn note_area(
+        counts: &[usize],
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (Entity<DockArea>, Vec<Entity<TabPanel>>) {
+        let area = cx.new(|cx| DockArea::new("notes", None, window, cx));
+        let weak = area.downgrade();
+        let mut items = Vec::new();
+        let mut groups = Vec::new();
+        let mut n = 0;
+
+        for &count in counts {
+            let panels = (0..count)
+                .map(|_| {
+                    n += 1;
+                    note(n, cx)
+                })
+                .collect();
+            let tabs = DockItem::tabs(panels, &weak, window, cx);
+            let DockItem::Tabs { view, .. } = &tabs else {
+                unreachable!();
+            };
+            groups.push(view.clone());
+            items.push(tabs);
+        }
+
+        let center = DockItem::split(Axis::Vertical, items, &weak, window, cx);
+        area.update(cx, |area, cx| area.set_center(center, window, cx));
+        (area, groups)
+    }
+
+    fn root_split(area: &Entity<DockArea>, cx: &App) -> Entity<StackPanel> {
+        let DockItem::Split { view, .. } = area.read(cx).items() else {
+            unreachable!("the test areas have a split at the root");
+        };
+        view.clone()
+    }
+
+    #[gpui::test]
+    fn a_closed_tab_comes_back_at_its_index_with_its_config(cx: &mut gpui::TestAppContext) {
+        let window = cx.add_window(|_, _| Host);
+        let (log, _area, group) = window
+            .update(cx, |_, window, cx| {
+                let log = record_closes(cx);
+                let (area, mut groups) = note_area(&[3], window, cx);
+                (log, area, groups.remove(0))
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        window
+            .update(cx, |_, window, cx| {
+                let middle = group.read(cx).panels[1].clone();
+                group.update(cx, |group, cx| group.remove_panel(middle, window, cx));
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        let closed = log.borrow_mut().pop().expect("the close was recorded");
+        assert_eq!(closed.panel_name(), "Note");
+
+        window
+            .update(cx, |_, window, cx| {
+                assert_eq!(notes(&group, cx), [Some(1), Some(3)]);
+                let placed = closed.restore(window, cx).ok();
+                assert_eq!(placed, Some(crate::Placed::Exact));
+                assert_eq!(notes(&group, cx), [Some(1), Some(2), Some(3)]);
+                assert_eq!(
+                    group.read(cx).active_ix,
+                    1,
+                    "the restored tab is the shown one"
+                );
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn the_close_panel_action_records_like_any_close(cx: &mut gpui::TestAppContext) {
+        let window = cx.add_window(|_, _| Host);
+        let (log, _area, group) = window
+            .update(cx, |_, window, cx| {
+                let log = record_closes(cx);
+                let (area, mut groups) = note_area(&[2], window, cx);
+                (log, area, groups.remove(0))
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        window
+            .update(cx, |_, window, cx| {
+                group.update(cx, |group, cx| {
+                    group.set_active_ix(0, window, cx);
+                    group.on_action_close_panel(&ClosePanel, window, cx)
+                });
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        let closed = log
+            .borrow_mut()
+            .pop()
+            .expect("the action's close was recorded");
+        window
+            .update(cx, |_, window, cx| {
+                assert_eq!(notes(&group, cx), [Some(2)]);
+                closed.restore(window, cx).ok();
+                assert_eq!(notes(&group, cx), [Some(1), Some(2)]);
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn a_last_tab_brings_back_its_group_and_the_split_shares(cx: &mut gpui::TestAppContext) {
+        let window = cx.add_window(|_, _| Host);
+        let (log, area, groups) = window
+            .update(cx, |_, window, cx| {
+                let log = record_closes(cx);
+                let (area, groups) = note_area(&[1, 1, 1], window, cx);
+                (log, area, groups)
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        let shares = window
+            .update(cx, |_, window, cx| {
+                let split = root_split(&area, cx);
+                let set = crate::resizable::Shares::of(&[px(100.), px(250.), px(400.)]);
+                split.update(cx, |split, cx| split.restore_shares(&set, cx));
+                let shares = split.read(cx).shares(cx);
+
+                let only = groups[1].read(cx).panels[0].clone();
+                groups[1].update(cx, |group, cx| group.remove_panel(only, window, cx));
+                shares
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        let closed = log.borrow_mut().pop().expect("the close was recorded");
+        window
+            .update(cx, |_, window, cx| {
+                assert_eq!(root_children(&area, cx).len(), 2, "the emptied group left");
+                assert_eq!(closed.restore(window, cx).ok(), Some(crate::Placed::Exact));
+
+                let children = root_children(&area, cx);
+                assert_eq!(children.len(), 3);
+                let back = children[1].view().downcast::<TabPanel>().unwrap();
+                assert_eq!(notes(&back, cx), [Some(2)]);
+                assert_eq!(root_split(&area, cx).read(cx).shares(cx), shares);
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn splits_that_emptied_with_the_panel_come_back_too(cx: &mut gpui::TestAppContext) {
+        let window = cx.add_window(|_, _| Host);
+        let (log, area, inner_group) = window
+            .update(cx, |_, window, cx| {
+                let log = record_closes(cx);
+                let area = cx.new(|cx| DockArea::new("nested", None, window, cx));
+                let weak = area.downgrade();
+                let top = DockItem::tabs(vec![note(1, cx)], &weak, window, cx);
+                let inner = DockItem::tabs(vec![note(2, cx)], &weak, window, cx);
+                let DockItem::Tabs {
+                    view: inner_group, ..
+                } = &inner
+                else {
+                    unreachable!();
+                };
+                let inner_group = inner_group.clone();
+                let row = DockItem::split(Axis::Horizontal, vec![inner], &weak, window, cx);
+                let center = DockItem::split(Axis::Vertical, vec![top, row], &weak, window, cx);
+                area.update(cx, |area, cx| area.set_center(center, window, cx));
+                (log, area, inner_group)
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        window
+            .update(cx, |_, window, cx| {
+                let only = inner_group.read(cx).panels[0].clone();
+                inner_group.update(cx, |group, cx| group.remove_panel(only, window, cx));
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        let closed = log.borrow_mut().pop().expect("the close was recorded");
+        window
+            .update(cx, |_, window, cx| {
+                assert_eq!(
+                    root_children(&area, cx).len(),
+                    1,
+                    "the row went with its group"
+                );
+                assert_eq!(closed.restore(window, cx).ok(), Some(crate::Placed::Exact));
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        window
+            .update(cx, |_, _, cx| {
+                let children = root_children(&area, cx);
+                assert_eq!(children.len(), 2);
+                let row = children[1]
+                    .view()
+                    .downcast::<StackPanel>()
+                    .expect("a split");
+                assert_eq!(row.read(cx).axis, Axis::Horizontal);
+                let group = row.read(cx).panels[0]
+                    .view()
+                    .downcast::<TabPanel>()
+                    .unwrap();
+                assert_eq!(notes(&group, cx), [Some(2)]);
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn a_restore_after_the_layout_changed_goes_near_or_hands_it_back(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let window = cx.add_window(|_, _| Host);
+        let (log, area, group) = window
+            .update(cx, |_, window, cx| {
+                let log = record_closes(cx);
+                let (area, mut groups) = note_area(&[3], window, cx);
+                (log, area, groups.remove(0))
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        window
+            .update(cx, |_, window, cx| {
+                for ix in [2, 0] {
+                    let panel = group.read(cx).panels[ix].clone();
+                    group.update(cx, |group, cx| group.remove_panel(panel, window, cx));
+                }
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        let (first, second) = {
+            let mut log = log.borrow_mut();
+            (log.remove(0), log.remove(0))
+        };
+        window
+            .update(cx, |_, window, cx| {
+                assert_eq!(first.restore(window, cx).ok(), Some(crate::Placed::Nearby));
+                assert_eq!(notes(&group, cx), [Some(2), Some(3)]);
+
+                let center = DockItem::tabs(vec![note(9, cx)], &area.downgrade(), window, cx);
+                area.update(cx, |area, cx| area.set_center(center, window, cx));
+
+                match second.restore(window, cx) {
+                    Err(panel) => assert_eq!(note_of(&panel, cx), Some(1)),
+                    Ok(placed) => panic!("placed {placed:?} into a tree it no longer has"),
+                }
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn moves_and_swaps_record_nothing(cx: &mut gpui::TestAppContext) {
+        let window = cx.add_window(|_, _| Host);
+        let (log, _area, group) = window
+            .update(cx, |_, window, cx| {
+                let log = record_closes(cx);
+                let (area, mut groups) = note_area(&[3], window, cx);
+                (log, area, groups.remove(0))
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        window
+            .update(cx, |_, window, cx| {
+                let moved = group.read(cx).panels[0].clone();
+                group.update(cx, |group, cx| group.move_panel_out(moved, window, cx));
+                let swapped = group.read(cx).panels[0].clone();
+                crate::unrecorded(|| {
+                    group.update(cx, |group, cx| group.remove_panel(swapped, window, cx))
+                });
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        assert!(log.borrow().is_empty());
     }
 }

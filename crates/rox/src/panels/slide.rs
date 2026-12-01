@@ -208,6 +208,15 @@ impl SlidePanel {
         self.snap(cx);
     }
 
+    fn refill(&mut self, ix: usize, panel: Arc<dyn PanelView>, cx: &mut Context<Self>) -> bool {
+        let ix = ix.min(self.slides.len());
+        self.slides.insert(ix, panel);
+        self.introduced = false;
+        self.config.active = ix;
+        self.snap(cx);
+        true
+    }
+
     fn replace(&mut self, ix: usize, panel: Arc<dyn PanelView>, cx: &mut Context<Self>) {
         if ix >= self.slides.len() {
             return;
@@ -464,6 +473,7 @@ impl SlidePanel {
                     self.workspace.clone(),
                     move |this: &mut Self, panel, cx| this.replace(active, panel, cx),
                     move |this: &mut Self, cx| this.remove(active, cx),
+                    move |this: &mut Self, panel, cx| this.refill(active, panel, cx),
                     move |menu, weak| {
                         let left = weak.clone();
                         let right = weak;

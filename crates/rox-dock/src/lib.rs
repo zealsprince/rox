@@ -22,6 +22,7 @@
     clippy::unwrap_or_default
 )]
 
+mod closed;
 mod dock;
 mod invalid_panel;
 mod panel;
@@ -48,6 +49,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub use closed::*;
 pub use dock::*;
 pub use panel::*;
 pub use stack_panel::*;
@@ -836,7 +838,7 @@ impl DockArea {
             return;
         };
         source.update(cx, |tabs, cx| {
-            tabs.remove_panel(drag.panel.clone(), window, cx);
+            tabs.move_panel_out(drag.panel.clone(), window, cx);
         });
 
         let weak_dock = cx.entity().downgrade();

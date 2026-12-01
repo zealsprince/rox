@@ -411,6 +411,9 @@ pub fn dock_back_item(menu: PopupMenu, panel: Arc<dyn PanelView>, state: AppStat
 
                     None => crate::openers::dock_back_home(panel.clone(), cx),
                 }
+                // Out of the list first, or the window's release reads as the panel being closed.
+                let id = window.window_handle().window_id().as_u64();
+                PANEL_WINDOWS.write().unwrap().remove(&id);
                 window.remove_window();
             }),
     )
@@ -1125,6 +1128,18 @@ fn panel_window(panel: Arc<dyn PanelView>, state: AppState, fresh: bool, cx: &mu
         let window_id = window.window_handle().window_id().as_u64();
         PANEL_WINDOWS.write().unwrap().insert(window_id, !fresh);
         let host = cx.new(|cx| {
+            cx.on_release(|host: &mut PopoutHost, cx| {
+                if PANEL_WINDOWS
+                    .write()
+                    .unwrap()
+                    .remove(&host.window_id)
+                    .is_some()
+                {
+                    let state = host.panel_view.dump(cx);
+                    crate::openers::panel_window_closed(state, cx);
+                }
+            })
+            .detach();
             let _backdrop_changed = cx.observe(&state.now_art, |_, _, cx| cx.notify());
             PopoutHost {
                 panel_view: panel,

@@ -4573,3 +4573,5 @@ settings-mlmodels-custom-description = { $path }. { $dim } значень на �
 cover-editor-slot-artist = Виконавець
 shader-read-error = читання { $path }: { $error }
 plugin-sync-still-paging = { $collection } досі віддає сторінки після { $pages }
+track-info-scrobbles-need-account = Лічильники скроблів з’являться, коли в «Налаштування > { $page }» буде під’єднано обліковий запис Last.fm
+track-info-scrobbles-need-lookups = Лічильникам скроблів потрібен Last.fm, увімкнений у «Налаштування > { $page }»

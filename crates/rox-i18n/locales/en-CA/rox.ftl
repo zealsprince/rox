@@ -4605,3 +4605,5 @@ settings-mlmodels-custom-description = { $path }. { $dim } values per track, sto
 cover-editor-slot-artist = Artist
 shader-read-error = reading { $path }: { $error }
 plugin-sync-still-paging = { $collection } is still paging after { $pages } pages
+track-info-scrobbles-need-account = Scrobble counts show once a Last.fm account is connected under Settings > { $page }
+track-info-scrobbles-need-lookups = Scrobble counts need Last.fm switched on under Settings > { $page }

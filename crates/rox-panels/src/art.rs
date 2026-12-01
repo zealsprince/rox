@@ -999,9 +999,9 @@ impl ArtPanel {
             let id = self.cells.get(ix).and_then(|cell| {
                 let projection = library.projection()?;
                 let row = *self.view.get(cell.start)?;
-                // The untagged bucket keeps the placeholder instead of a
-                // loose track's art.
-                if projection.resolve(row).album.is_empty() {
+                // The untagged bucket keeps the placeholder. An artist's
+                // loose tracks wear the first one's art.
+                if projection.resolve(row).untagged() {
                     return None;
                 }
                 Some(projection.db_id[row as usize])

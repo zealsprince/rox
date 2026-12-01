@@ -4344,3 +4344,5 @@ settings-mlmodels-custom-description = { $path }。1 曲あたり { $dim } 個�
 cover-editor-slot-artist = アーティスト
 shader-read-error = { $path } の読み込み: { $error }
 plugin-sync-still-paging = { $collection } は { $pages } ページを過ぎてもまだ続いています
+track-info-scrobbles-need-account = Scrobble 数は、設定 > { $page } で Last.fm アカウントを接続すると表示されます
+track-info-scrobbles-need-lookups = Scrobble 数には、設定 > { $page } で Last.fm をオンにする必要があります

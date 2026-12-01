@@ -4551,3 +4551,5 @@ settings-mlmodels-custom-description = { $path }. { $dim } значений на
 cover-editor-slot-artist = Исполнитель
 shader-read-error = чтение { $path }: { $error }
 plugin-sync-still-paging = { $collection } всё ещё отдаёт страницы после { $pages }
+track-info-scrobbles-need-account = Счётчики скробблов появятся, когда в «Настройки > { $page }» будет подключён аккаунт Last.fm
+track-info-scrobbles-need-lookups = Счётчикам скробблов нужен Last.fm, включённый в «Настройки > { $page }»

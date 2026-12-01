@@ -846,8 +846,9 @@ impl ArtistGridPanel {
             .collect()
     }
 
-    /// The first track with an album tag, so a loose track's art never
-    /// stands in for a whole shelf.
+    /// The first track with an album tag, so a loose track's art doesn't
+    /// stand in for a shelf that has albums. A shelf of nothing but loose
+    /// tracks wears the first one's art, unless it's the untagged bucket.
     fn art_path(&mut self, ix: usize, cx: &Context<Self>) -> Option<PathBuf> {
         if let Some(art) = self.cells.get(ix).and_then(|cell| cell.art.clone()) {
             return art;
@@ -856,12 +857,14 @@ impl ArtistGridPanel {
             let library = self.state.library.read(cx);
             let id = self.cells.get(ix).and_then(|cell| {
                 let projection = library.projection()?;
-                let row = self
-                    .view
-                    .get(cell.start..cell.start + cell.len as usize)?
+                let run = self.view.get(cell.start..cell.start + cell.len as usize)?;
+                let row = run
                     .iter()
                     .copied()
-                    .find(|&row| !projection.resolve(row).album.is_empty())?;
+                    .find(|&row| !projection.resolve(row).album.is_empty())
+                    .or_else(|| run.first().copied())
+                    .filter(|&row| !projection.resolve(row).untagged())?;
+
                 Some(projection.db_id[row as usize])
             });
             id.and_then(|id| library.paths_for(&[id]).ok())

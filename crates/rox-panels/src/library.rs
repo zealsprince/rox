@@ -128,6 +128,7 @@ fn compute_rows(inputs: &ViewInputs) -> View {
             },
             key: &key,
             discs: group_by == GroupBy::Album,
+            solo_heads: inputs.sort.is_some_and(|(sort, _)| kind.sorted_by(sort)),
             collapse: collapse.as_ref(),
         });
     view::view_with_order(
@@ -965,8 +966,8 @@ impl TrackTable {
             .map(Thumb::Ready)
     }
 
-    /// Cached on the group. Empty for the unknown bucket, which keeps the
-    /// placeholder instead of whichever loose track's art loads first.
+    /// Cached on the group. Empty for the untagged bucket, which keeps the
+    /// placeholder. An artist's loose tracks wear the first one's art.
     fn group_art_paths(&mut self, g: u32, cx: &mut Context<TableState<Self>>) -> Vec<PathBuf> {
         if let Some(paths) = self
             .groups
@@ -984,7 +985,7 @@ impl TrackTable {
                 .map(|(group, projection)| {
                     let v = projection.resolve(group.first);
                     match self.group_by {
-                        GroupBy::Album if !v.album.is_empty() => {
+                        GroupBy::Album if !v.untagged() => {
                             vec![projection.db_id[group.first as usize]]
                         }
                         GroupBy::Artist if !v.album_artist.is_empty() => {
@@ -5098,6 +5099,7 @@ mod tests {
                         },
                         key: &key,
                         discs: true,
+                        solo_heads: false,
                         collapse: None,
                     }),
             },

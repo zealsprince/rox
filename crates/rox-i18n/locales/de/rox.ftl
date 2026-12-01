@@ -4488,3 +4488,5 @@ settings-mlmodels-custom-description = { $path }. { $dim } Werte pro Titel, gesp
 cover-editor-slot-artist = Interpret
 shader-read-error = Lesen von { $path }: { $error }
 plugin-sync-still-paging = { $collection } liefert nach { $pages } Seiten immer noch weitere
+track-info-scrobbles-need-account = Scrobble-Zahlen erscheinen, sobald unter Einstellungen > { $page } ein Last.fm-Konto verbunden ist
+track-info-scrobbles-need-lookups = Scrobble-Zahlen brauchen Last.fm, eingeschaltet unter Einstellungen > { $page }

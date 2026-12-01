@@ -73,6 +73,9 @@ pub struct Grouping<'a> {
     pub key: &'a dyn Fn(&Projection, u32) -> u64,
     /// A divider row per numbered disc. Album grouping only.
     pub discs: bool,
+    /// Whether a run of one still opens a block under a column sort. The
+    /// caller sets it from [`GroupKind::sorted_by`].
+    pub solo_heads: bool,
     /// Which runs show their header alone. Only the canonical order honours
     /// it: a search or a column sort opens every group.
     pub collapse: Option<&'a CollapseKeys>,
@@ -100,6 +103,26 @@ impl GroupKind {
             GroupKind::Artist => projection.album_artist[i] as u64,
             GroupKind::Genre => projection.genre[i] as u64,
             GroupKind::Year => projection.year[i] as u64,
+        }
+    }
+
+    /// Whether a sort on `key` orders by what the group keys on. The track
+    /// artist counts for album and artist groups: it's the column a list
+    /// shows, and a row with no album artist tag files under it.
+    ///
+    /// Such a sort only reorders the groups, so every run keeps its header.
+    /// Left bare, a run of one reads as part of the run above it.
+    pub fn sorted_by(self, key: SortKey) -> bool {
+        let by_artist = matches!(
+            key,
+            SortKey::Artist | SortKey::ArtistSort | SortKey::AlbumArtist | SortKey::AlbumArtistSort
+        );
+
+        match self {
+            GroupKind::Album => by_artist || matches!(key, SortKey::Album | SortKey::AlbumSort),
+            GroupKind::Artist => by_artist,
+            GroupKind::Genre => key == SortKey::Genre,
+            GroupKind::Year => key == SortKey::Year,
         }
     }
 
@@ -352,8 +375,10 @@ pub fn view_with_order(projection: &Projection, order: Arc<Vec<u32>>, spec: &Vie
                 // The sort is the order, so the pre-sort goes unused. A key
                 // can recur in several runs here, so nothing collapses.
                 Some(grouping) => {
-                    // Loners go bare outside search; a search still names a lone hit's group.
-                    let solo_heads = !spec.query.is_empty();
+                    // A sort that scatters the groups leaves loners bare, or
+                    // every row would wear a header. A search still names a
+                    // lone hit's group.
+                    let solo_heads = grouping.solo_heads || !spec.query.is_empty();
                     let grouping = Grouping {
                         collapse: None,
                         ..*grouping
@@ -593,6 +618,7 @@ mod tests {
             pre_sort: None,
             key: &by_album,
             discs: true,
+            solo_heads: false,
             collapse: None,
         }
     }
@@ -718,6 +744,49 @@ mod tests {
             Some(&Row::Track(r)) => assert_eq!(p.resolve(r).title, "/m/e.flac"),
             other => panic!("expected the bare loner last, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_sort_on_the_groups_own_field_heads_its_loners() {
+        let p = projection(&[
+            track("/m/a.flac", "A", "One", 0, 1, 0, "flac", 900, 44100, 16),
+            track("/m/b.flac", "A", "One", 0, 2, 0, "flac", 900, 44100, 16),
+            track("/m/c.flac", "B", "Two", 0, 1, 0, "flac", 900, 44100, 16),
+            track("/m/d.flac", "C", "Three", 0, 1, 0, "flac", 900, 44100, 16),
+        ]);
+        let order = Arc::new(p.sort_canonical());
+        let filter = FilterSet::default();
+        let by_artist = |projection: &Projection, row: u32| GroupKind::Artist.key(projection, row);
+        let sort = SortKey::Artist;
+        assert!(GroupKind::Artist.sorted_by(sort));
+        let spec = ViewSpec {
+            query: "",
+            filter: &filter,
+            similar: None,
+            sort: Some((sort, false)),
+            grouping: Some(Grouping {
+                key: &by_artist,
+                solo_heads: GroupKind::Artist.sorted_by(sort),
+                ..grouping(1)
+            }),
+        };
+
+        // B and C are one track each. Bare, both would sit under A's header.
+        let (rows, groups) = view_for(&p, order, &spec);
+        assert_eq!(
+            groups.iter().map(|g| g.tracks).collect::<Vec<_>>(),
+            vec![2, 1, 1]
+        );
+        assert_eq!(rows.len(), 7);
+        assert!(matches!(rows[3], Row::Head(1, 0)));
+        assert!(matches!(rows[5], Row::Head(2, 0)));
+
+        // A title sort scatters the artists, so its loners stay bare.
+        assert!(!GroupKind::Artist.sorted_by(SortKey::Title));
+        assert!(!GroupKind::Album.sorted_by(SortKey::Year));
+        assert!(GroupKind::Album.sorted_by(SortKey::AlbumSort));
+        assert!(GroupKind::Year.sorted_by(SortKey::Year));
+        assert!(!GroupKind::Genre.sorted_by(SortKey::Artist));
     }
 
     #[test]

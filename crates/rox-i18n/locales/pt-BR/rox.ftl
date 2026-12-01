@@ -4510,3 +4510,5 @@ settings-mlmodels-custom-description = { $path }. { $dim } valores por faixa, gu
 cover-editor-slot-artist = Artista
 shader-read-error = ao ler { $path }: { $error }
 plugin-sync-still-paging = { $collection } ainda está paginando depois de { $pages } páginas
+track-info-scrobbles-need-account = As contagens de scrobbles aparecem quando uma conta do Last.fm é conectada em Configurações > { $page }
+track-info-scrobbles-need-lookups = As contagens de scrobbles precisam do Last.fm ativado em Configurações > { $page }

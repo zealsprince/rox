@@ -4343,3 +4343,5 @@ settings-mlmodels-custom-description = { $path }。每首 { $dim } 个值，存�
 cover-editor-slot-artist = 艺术家
 shader-read-error = 读取 { $path }：{ $error }
 plugin-sync-still-paging = { $collection } 翻了 { $pages } 页还没结束
+track-info-scrobbles-need-account = 在“设置 > { $page }”中连接 Last.fm 账号后才会显示 Scrobble 数
+track-info-scrobbles-need-lookups = Scrobble 数需要在“设置 > { $page }”中开启 Last.fm

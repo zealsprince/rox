@@ -157,6 +157,9 @@ pub(crate) fn plugins_submenu(
         window,
         cx,
         move |mut menu, window, cx| {
+            let too_deep = sections
+                .iter()
+                .any(|section| section.single() && !fits(&section.presets[0], level));
             for section in &sections {
                 if section.single() {
                     let item = PopupMenuItem::new(section.label.clone())
@@ -196,9 +199,15 @@ pub(crate) fn plugins_submenu(
                                 on_pick.clone(),
                             );
                         }
+                        if presets.iter().any(|preset| !fits(preset, level)) {
+                            menu = composite::too_deep_note(menu);
+                        }
                         menu
                     },
                 );
+            }
+            if too_deep {
+                menu = composite::too_deep_note(menu);
             }
             menu
         },

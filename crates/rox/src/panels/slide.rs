@@ -188,6 +188,7 @@ impl SlidePanel {
     fn add(&mut self, panel: Arc<dyn PanelView>, window: &mut Window, cx: &mut Context<Self>) {
         self.slides.push(panel);
         self.introduced = false;
+        composite::layout_changed(&self.tab_panel, cx);
         if self.slides.len() == 1 {
             self.snap(cx);
             if let Some(child) = self.slides.get(self.config.active) {
@@ -198,31 +199,13 @@ impl SlidePanel {
         }
     }
 
-    fn remove(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if ix >= self.slides.len() {
-            return;
-        }
-        self.slides.remove(ix);
-        self.introduced = false;
-        self.config.active = self.config.active.min(self.slides.len().saturating_sub(1));
-        self.snap(cx);
-    }
-
-    fn refill(&mut self, ix: usize, panel: Arc<dyn PanelView>, cx: &mut Context<Self>) -> bool {
-        let ix = ix.min(self.slides.len());
-        self.slides.insert(ix, panel);
-        self.introduced = false;
-        self.config.active = ix;
-        self.snap(cx);
-        true
-    }
-
     fn replace(&mut self, ix: usize, panel: Arc<dyn PanelView>, cx: &mut Context<Self>) {
         if ix >= self.slides.len() {
             return;
         }
         self.slides[ix] = panel;
         self.introduced = false;
+        composite::layout_changed(&self.tab_panel, cx);
         cx.notify();
     }
 
@@ -236,9 +219,14 @@ impl SlidePanel {
             return false;
         }
 
-        self.introduced = false;
-        self.snap(cx);
+        self.slides_changed(cx);
         true
+    }
+
+    fn slides_changed(&mut self, cx: &mut Context<Self>) {
+        self.introduced = false;
+        composite::layout_changed(&self.tab_panel, cx);
+        self.snap(cx);
     }
 
     fn shift(&mut self, ix: usize, right: bool, cx: &mut Context<Self>) {
@@ -252,6 +240,7 @@ impl SlidePanel {
         } else if self.config.active == other {
             self.config.active = ix;
         }
+        composite::layout_changed(&self.tab_panel, cx);
         self.snap(cx);
     }
 
@@ -492,8 +481,6 @@ impl SlidePanel {
                     self.state.clone(),
                     self.workspace.clone(),
                     move |this: &mut Self, panel, cx| this.replace(active, panel, cx),
-                    move |this: &mut Self, cx| this.remove(active, cx),
-                    move |this: &mut Self, panel, cx| this.refill(active, panel, cx),
                     move |menu, weak| {
                         let left = weak.clone();
                         let right = weak;
@@ -613,13 +600,32 @@ impl PanelSettings for SlidePanel {
     }
 }
 
+impl composite::Slots for SlidePanel {
+    fn remove_child(
+        &mut self,
+        old: EntityId,
+        cx: &mut Context<Self>,
+    ) -> Option<(usize, Arc<dyn PanelView>)> {
+        let taken = composite::take_slide(&mut self.slides, &mut self.config.active, old)?;
+        self.slides_changed(cx);
+        Some(taken)
+    }
+
+    fn refill_child(
+        &mut self,
+        ix: usize,
+        panel: Arc<dyn PanelView>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        composite::refill_slide(&mut self.slides, &mut self.config.active, ix, panel);
+        self.slides_changed(cx);
+        true
+    }
+}
+
 impl composite::Hosting for SlidePanel {
     fn workspace(&self) -> WeakEntity<Workspace> {
         self.workspace.clone()
-    }
-
-    fn remove_child(&mut self, old: EntityId, cx: &mut Context<Self>) -> bool {
-        self.swap(old, None, cx)
     }
 
     fn replace_child(

@@ -4677,7 +4677,13 @@ impl Workspace {
             return;
         };
         let panel = panel.clone();
-        if let Some(tabs) = tabs.upgrade() {
+        let id = panel.view().entity_id();
+        if composite::hosts(id, cx) {
+            // Deferred: recording the close reads this workspace for its dock.
+            window.defer(cx, move |window, cx| {
+                composite::close_hosted(id, window, cx);
+            });
+        } else if let Some(tabs) = tabs.upgrade() {
             tabs.update(cx, |tabs, cx| tabs.remove_panel(panel, window, cx));
         }
         self.close_layout_dialog(window, cx);

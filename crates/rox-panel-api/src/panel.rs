@@ -442,6 +442,14 @@ pub fn popout_item<P: Panel>(
         PopupMenuItem::new(rox_i18n::t!("panel-pop-out"))
             .icon(Icon::default().path(icons::EXTERNAL_LINK))
             .on_click(move |_, window, cx| {
+                // A hosted panel's tab group is its arrangement's, which doesn't hold it.
+                let id = pop_panel.entity_id();
+                if crate::openers::hosted_by_composite(id, cx) {
+                    if crate::openers::release_hosted(id, window, cx) {
+                        pop_out_view(Arc::new(pop_panel.clone()), state.clone(), cx);
+                    }
+                    return;
+                }
                 pop_out(
                     pop_panel.clone(),
                     pop_tabs.clone(),
@@ -459,6 +467,10 @@ pub fn popout_item<P: Panel>(
                 if panel.read(cx).locked(cx) {
                     let view: Arc<dyn PanelView> = Arc::new(panel.clone());
                     crate::openers::confirm_close_locked(view, tabs.clone(), window, cx);
+                    return;
+                }
+                if crate::openers::hosted_by_composite(panel.entity_id(), cx) {
+                    crate::openers::close_hosted(panel.entity_id(), window, cx);
                     return;
                 }
                 let Some(tabs) = tabs.upgrade() else {

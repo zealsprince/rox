@@ -25,6 +25,14 @@ resizable split, `TabPanel` a tab group, and the leaves are the panels themselve
 Split ratios are dragged at the split level, tabs are dragged between groups, and a
 middle-drag out of the window pops a panel into its own OS window (see below).
 
+A middle-button or Alt drag of a panel is the dock's own, held in `DockArea::middle_drag`
+from the moment `TabPanel::armed_move` starts it. A tab dragged with the left button is
+gpui's active drag. Escape ends either while it's in flight and leaves the panel where it
+was, with nothing moved, popped out or recorded: a keystroke interceptor set up in
+`rox_dock::init` calls `rox_dock::cancel_panel_drag`, which drops the drag and repaints
+its previews away before any binding sees the key. With no drag in flight the key goes
+where it always did. The release that follows finds no drag and does nothing.
+
 ## Design mode
 
 Design mode is one app-wide flag, `rox_dock::design_mode`, set through
@@ -70,10 +78,12 @@ holding that split's axis, the branch's index and every share (weight and size).
 capture nothing. `move_panel_out` runs the removal under `panel_moving`, which covers Pop
 Out, a middle-drag out of the window and docking at the root's edge, and a preset
 swapping in a new panel runs it under `rox_dock::unrecorded`. Two more removals report
-on their own: Remove in a container's slot menu (`composite::slot_button`, with a refill
-closure that puts a panel back into that slot), and closing a pop-out window, which
-reports the hosted panel's dump from the `PopoutHost` release unless Dock Back took it
-home first.
+on their own. A child that leaves an arrangement for good goes through
+`composite::close_hosted`, whichever way it leaves: Remove in the slot's menu, Remove in
+the child's own menu, or Close there. It's recorded with a refill that puts a panel back
+into the slot it left (`composite::Slots::refill_child`). Pop Out on a child is a move
+and records nothing. The other is closing a pop-out window, which reports the hosted
+panel's dump from the `PopoutHost` release unless Dock Back took it home first.
 
 The app keeps the last ten in `workspace/closed.rs`, in memory for the session and never
 saved. The keymap's `reopen_closed_panel` (Ctrl+Z, Cmd+Z on macOS) puts the newest back.
@@ -544,13 +554,30 @@ shows a button for each filled slot, whichever one is showing. That menu holds R
 Panel Settings and Remove, plus the moves for a Group or a Slide. The child's own panel
 menu gets a section headed with the arrangement's name, holding Replace Panel and Remove
 from it, which the `host_items` opener adds from `panel_settings::rename_item`. Both reach
-the host through `composite::Hosting` (`replace_child`, `remove_child`). A removal empties a
-Drawer, Overlay or Group slot and takes a slide out of its strip.
+the host through `composite::Hosting` (`replace_child`) and `composite::Slots`
+(`remove_child`). A removal empties a Drawer, Overlay or Group slot and takes a slide out
+of its strip.
+
+Close and Pop Out in a child's own menu act on the child. The tab group a child is
+introduced to is the arrangement's, and it never held the child. Close takes the child
+out of its slot the way Remove does. Pop Out moves it into a pop-out window of its own
+and leaves the slot empty (`composite::release_hosted`). A locked child keeps its place,
+as a locked panel does elsewhere: neither menu offers Replace or Remove, and Close asks
+first. The child is leased while its own menu is built, so nothing there can read its
+lock. The host copies each child's lock into the `Hosts` global on every render instead
+(`composite::report_hosted`).
+
+The dock never sees a slot, so every slot change emits `LayoutChanged` on the
+arrangement's tab group (`composite::layout_changed`) and saves on the same debounce as a
+dock change: a fill, a replace, a removal, a refill from Undo, a reorder, and a Group cell
+added or dropped. A nested arrangement's tab group is its outer one's, so a change deep
+inside saves the same way.
 
 Arrangements nest: any of the five can sit in a slot of the four. `composite::MAX_NESTING`
 (4) caps how deep they go in one dock, and `composite::level` counts a panel's depth by
 walking the `Hosts` chain up. A slot picker greys out the Arrangement entries and any
-arrangement preset once the slot would sit past the cap, and says so under them. On restore,
+arrangement preset, a plugin's included, once the slot would sit past the cap, and says so
+under them. On restore,
 `restore_slots` carries the depth in a thread-local `composite::Nesting`. An arrangement past
 the cap restores as a `composite::Kept`, a note in the slot that dumps exactly what it read.
 A hand-edited layout can't recurse that way, and a deeper one loses nothing by being opened.

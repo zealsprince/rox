@@ -126,7 +126,7 @@ impl Global for Hosts {}
 
 type Replace = Rc<dyn Fn(EntityId, Arc<dyn PanelView>, &mut App) -> bool>;
 
-type Remove = Rc<dyn Fn(EntityId, &mut App) -> bool>;
+type Remove = Rc<dyn Fn(EntityId, Leaving, &mut Window, &mut App) -> bool>;
 
 type Source = Rc<dyn Fn(&App) -> Option<(AppState, WeakEntity<Workspace>)>>;
 
@@ -137,9 +137,18 @@ struct Host {
     open: Rc<dyn Fn(&mut App)>,
     replace: Replace,
     remove: Remove,
+    /// Copied from the child on each host render: its own menu is built while it's leased.
+    locked: bool,
 }
 
-pub trait Hosting: PanelSettings {
+/// How a child leaves its slot. A close is kept for Undo; a move to a pop-out isn't.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Leaving {
+    Closed,
+    Moved,
+}
+
+pub trait Hosting: PanelSettings + Slots {
     fn workspace(&self) -> WeakEntity<Workspace>;
 
     fn replace_child(
@@ -148,8 +157,64 @@ pub trait Hosting: PanelSettings {
         new: Arc<dyn PanelView>,
         cx: &mut Context<Self>,
     ) -> bool;
+}
 
-    fn remove_child(&mut self, old: EntityId, cx: &mut Context<Self>) -> bool;
+pub trait Slots: Sized + 'static {
+    /// The slot `old` sat in and the panel itself, or `None` when this host doesn't hold it.
+    fn remove_child(
+        &mut self,
+        old: EntityId,
+        cx: &mut Context<Self>,
+    ) -> Option<(usize, Arc<dyn PanelView>)>;
+
+    /// Puts a closed child back into the slot it left, or refuses when that slot has been filled.
+    fn refill_child(
+        &mut self,
+        ix: usize,
+        panel: Arc<dyn PanelView>,
+        cx: &mut Context<Self>,
+    ) -> bool;
+}
+
+/// The dock never sees a slot change, so the host bounces one off its tab group to arm the save.
+pub fn layout_changed(tab_panel: &Option<WeakEntity<TabPanel>>, cx: &mut App) {
+    if let Some(tabs) = tab_panel.as_ref().and_then(|tabs| tabs.upgrade()) {
+        tabs.update(cx, |_, cx| cx.emit(PanelEvent::LayoutChanged));
+    }
+}
+
+fn dock_of<P: Hosting>(host: &Entity<P>, cx: &App) -> Option<WeakEntity<DockArea>> {
+    let home = host.read(cx).workspace().upgrade()?;
+    Some(home.read(cx).dock().downgrade())
+}
+
+/// Takes `child` out of `host`. A close is recorded so Undo puts it back in the same slot.
+fn leave<P: Slots>(
+    host: &Entity<P>,
+    child: EntityId,
+    leaving: Leaving,
+    dock: Option<WeakEntity<DockArea>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let Some((ix, panel)) = host.update(cx, |host, cx| host.remove_child(child, cx)) else {
+        return false;
+    };
+
+    forget(child, cx);
+    panel.on_removed(window, cx);
+    let Some(dock) = dock.filter(|_| leaving == Leaving::Closed) else {
+        return true;
+    };
+
+    let state = panel.dump(cx);
+    let weak = host.downgrade();
+    let refill: crate::workspace::closed::Refill = Rc::new(move |panel, _, cx| {
+        weak.upgrade()
+            .is_some_and(|host| host.update(cx, |host, cx| host.refill_child(ix, panel, cx)))
+    });
+    crate::workspace::closed::hosted_removed(state, window.window_handle(), dock, refill, cx);
+    true
 }
 
 pub fn slot_of(slots: &[Slot], id: EntityId) -> Option<usize> {
@@ -192,24 +257,66 @@ pub fn swap_slide(
     true
 }
 
+pub fn take_slot(slots: &mut [Slot], old: EntityId) -> Option<(usize, Arc<dyn PanelView>)> {
+    let ix = slot_of(slots, old)?;
+    slots[ix].take().map(|child| (ix, child))
+}
+
+/// Only an empty slot takes a panel back: one filled since keeps what it holds.
+pub fn refill_slot(slots: &mut [Slot], ix: usize, panel: Arc<dyn PanelView>) -> bool {
+    match slots.get_mut(ix) {
+        Some(slot @ None) => {
+            *slot = Some(panel);
+            true
+        }
+        _ => false,
+    }
+}
+
+pub fn take_slide(
+    slides: &mut Vec<Arc<dyn PanelView>>,
+    active: &mut usize,
+    old: EntityId,
+) -> Option<(usize, Arc<dyn PanelView>)> {
+    let ix = slides
+        .iter()
+        .position(|slide| slide.view().entity_id() == old)?;
+    let child = slides[ix].clone();
+    swap_slide(slides, active, old, None);
+    Some((ix, child))
+}
+
+/// A slide goes back where it was in the strip, or at its end when the strip has shrunk past it.
+pub fn refill_slide(
+    slides: &mut Vec<Arc<dyn PanelView>>,
+    active: &mut usize,
+    ix: usize,
+    panel: Arc<dyn PanelView>,
+) {
+    let ix = ix.min(slides.len());
+    slides.insert(ix, panel);
+    *active = ix;
+}
+
 pub fn report_hosted<'a, P: Hosting>(
     children: impl IntoIterator<Item = &'a Arc<dyn PanelView>>,
     label: &str,
     cx: &mut Context<P>,
 ) {
-    let ids: Vec<EntityId> = children
+    let kids: Vec<(EntityId, bool)> = children
         .into_iter()
-        .map(|child| child.panel_id(cx))
+        .map(|child| (child.panel_id(cx), child.locked(cx)))
         .collect();
-    if ids.is_empty() {
+    if kids.is_empty() {
         return;
     }
     let me = cx.entity().entity_id();
     let stale = |hosts: &Hosts| {
-        ids.iter()
-            .any(|id| hosts.0.get(id).map(|h| h.id) != Some(me))
+        kids.iter()
+            .any(|(id, _)| hosts.0.get(id).map(|h| h.id) != Some(me))
     };
     if !cx.try_global::<Hosts>().is_none_or(stale) {
+        note_locks(&kids, cx);
         return;
     }
 
@@ -225,9 +332,12 @@ pub fn report_hosted<'a, P: Hosting>(
             .is_some_and(|host| host.update(cx, |host, cx| host.replace_child(old, new, cx)))
     });
     let weak = cx.entity().downgrade();
-    let remove: Remove = Rc::new(move |old, cx| {
-        weak.upgrade()
-            .is_some_and(|host| host.update(cx, |host, cx| host.remove_child(old, cx)))
+    let remove: Remove = Rc::new(move |old, leaving, window, cx| {
+        let Some(host) = weak.upgrade() else {
+            return false;
+        };
+        let dock = dock_of(&host, cx);
+        leave(&host, old, leaving, dock, window, cx)
     });
 
     let weak = cx.entity().downgrade();
@@ -239,7 +349,7 @@ pub fn report_hosted<'a, P: Hosting>(
 
     let label = SharedString::from(label.to_string());
     let hosts = cx.default_global::<Hosts>();
-    for id in ids {
+    for (id, locked) in kids {
         hosts.0.insert(
             id,
             Host {
@@ -249,9 +359,33 @@ pub fn report_hosted<'a, P: Hosting>(
                 open: open.clone(),
                 replace: replace.clone(),
                 remove: remove.clone(),
+                locked,
             },
         );
     }
+}
+
+fn note_locks(kids: &[(EntityId, bool)], cx: &mut App) {
+    let changed = |hosts: &Hosts| {
+        kids.iter()
+            .any(|(id, locked)| hosts.0.get(id).is_some_and(|host| host.locked != *locked))
+    };
+    if !cx.try_global::<Hosts>().is_some_and(changed) {
+        return;
+    }
+
+    let hosts = cx.global_mut::<Hosts>();
+    for (id, locked) in kids {
+        if let Some(host) = hosts.0.get_mut(id) {
+            host.locked = *locked;
+        }
+    }
+}
+
+/// A locked child keeps its slot, so its own menu offers no way out of it.
+fn movable_host(child: EntityId, cx: &App) -> Option<(SharedString, EntityId, Source)> {
+    let host = cx.try_global::<Hosts>()?.0.get(&child)?;
+    (!host.locked).then(|| (host.label.clone(), host.id, host.source.clone()))
 }
 
 pub fn hosts(child: EntityId, cx: &App) -> bool {
@@ -298,17 +432,21 @@ pub fn replace_hosted(child: EntityId, new: Arc<dyn PanelView>, cx: &mut App) ->
     replaced
 }
 
-pub fn remove_hosted(child: EntityId, cx: &mut App) -> bool {
+pub fn remove_hosted(child: EntityId, leaving: Leaving, window: &mut Window, cx: &mut App) -> bool {
     let remove = cx
         .try_global::<Hosts>()
         .and_then(|hosts| hosts.0.get(&child))
         .map(|host| host.remove.clone());
 
-    let removed = remove.is_some_and(|remove| remove(child, cx));
-    if removed {
-        forget(child, cx);
-    }
-    removed
+    remove.is_some_and(|remove| remove(child, leaving, window, cx))
+}
+
+pub fn close_hosted(child: EntityId, window: &mut Window, cx: &mut App) -> bool {
+    remove_hosted(child, Leaving::Closed, window, cx)
+}
+
+pub fn release_hosted(child: EntityId, window: &mut Window, cx: &mut App) -> bool {
+    remove_hosted(child, Leaving::Moved, window, cx)
 }
 
 /// Built while the hosted panel is leased for its own menu, so nothing here may read it.
@@ -318,11 +456,7 @@ pub fn host_items(
     window: &mut Window,
     cx: &mut App,
 ) -> PopupMenu {
-    let Some((label, host_id, source)) = cx
-        .try_global::<Hosts>()
-        .and_then(|hosts| hosts.0.get(&child))
-        .map(|host| (host.label.clone(), host.id, host.source.clone()))
-    else {
+    let Some((label, host_id, source)) = movable_host(child, cx) else {
         return menu;
     };
     let Some((state, workspace)) = source(cx) else {
@@ -355,8 +489,8 @@ pub fn host_items(
                 host = label.to_string()
             ))
             .icon(Icon::default().path(icons::CLOSE))
-            .on_click(move |_, _, cx| {
-                remove_hosted(child, cx);
+            .on_click(move |_, window, cx| {
+                close_hosted(child, window, cx);
             }),
         )
 }
@@ -743,15 +877,13 @@ fn child_name(child: &Arc<dyn PanelView>, cx: &App) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn slot_button<P: 'static>(
+pub fn slot_button<P: Hosting>(
     id: (&'static str, usize),
     child: Arc<dyn PanelView>,
     role: Option<&'static str>,
     state: AppState,
     workspace: WeakEntity<Workspace>,
     replace: impl Fn(&mut P, Arc<dyn PanelView>, &mut Context<P>) + Clone + 'static,
-    remove: impl Fn(&mut P, &mut Context<P>) + Clone + 'static,
-    refill: impl Fn(&mut P, Arc<dyn PanelView>, &mut Context<P>) -> bool + Clone + 'static,
     extend: impl Fn(PopupMenu, WeakEntity<P>) -> PopupMenu + Clone + 'static,
     cx: &mut Context<P>,
 ) -> impl IntoElement {
@@ -793,11 +925,8 @@ pub fn slot_button<P: 'static>(
                 }
             });
             let settings_child = child.clone();
-            let removed_child = child.clone();
+            let removed = child.view().entity_id();
             let remove_weak = weak.clone();
-            let remove = remove.clone();
-            let refill = refill.clone();
-            let home = workspace.clone();
             let menu = if locked {
                 menu
             } else {
@@ -820,31 +949,10 @@ pub fn slot_button<P: 'static>(
                 PopupMenuItem::new(rox_i18n::t!("composite-remove"))
                     .icon(Icon::default().path(icons::CLOSE))
                     .on_click(move |_, window, cx| {
-                        let Some(this) = remove_weak.upgrade() else {
-                            return;
-                        };
-                        let state = removed_child.dump(cx);
-                        this.update(cx, |this, cx| remove(this, cx));
-
-                        let Some(home) = home.upgrade() else {
-                            return;
-                        };
-                        let dock = home.read(cx).dock().downgrade();
-                        let host = this.downgrade();
-                        let refill = refill.clone();
-                        let refill: crate::workspace::closed::Refill =
-                            Rc::new(move |panel, _, cx| {
-                                host.upgrade().is_some_and(|host| {
-                                    host.update(cx, |host, cx| refill(host, panel, cx))
-                                })
-                            });
-                        crate::workspace::closed::hosted_removed(
-                            state,
-                            window.window_handle(),
-                            dock,
-                            refill,
-                            cx,
-                        );
+                        if let Some(this) = remove_weak.upgrade() {
+                            let dock = dock_of(&this, cx);
+                            leave(&this, removed, Leaving::Closed, dock, window, cx);
+                        }
                     }),
             )
         })
@@ -923,7 +1031,7 @@ pub fn divider_on_paint(
 mod tests {
     use super::*;
     use gpui::{TestAppContext, VisualTestContext};
-    use rox_dock::{PanelInfo, register_panel};
+    use rox_dock::{DockEvent, DockItem, PanelInfo, register_panel};
     use serde_json::{Value, json};
 
     struct Fake {
@@ -1289,16 +1397,18 @@ mod tests {
                 on_replace.set(on_replace.get() + 1);
                 true
             }),
-            remove: Rc::new(move |_, _| {
+            remove: Rc::new(move |_, _, _, _| {
                 on_remove.set(on_remove.get() + 10);
                 true
             }),
+            locked: false,
         }
     }
 
     #[gpui::test]
     fn a_child_reaches_its_host_and_counts_its_level(cx: &mut TestAppContext) {
-        cx.update(|cx| {
+        let cx = cx.add_empty_window();
+        cx.update(|window, cx| {
             let (outer, inner, child) = (leaf("drawer", cx), leaf("group", cx), leaf("queue", cx));
             let id = |panel: &Arc<dyn PanelView>| panel.view().entity_id();
             let calls = Rc::new(Cell::new(0));
@@ -1318,9 +1428,247 @@ mod tests {
                 "the swapped-out child no longer routes"
             );
 
-            assert!(remove_hosted(id(&inner), cx));
+            assert!(close_hosted(id(&inner), window, cx));
             assert_eq!(calls.get(), 11);
-            assert!(!remove_hosted(id(&inner), cx));
         });
+    }
+
+    /// The shape each arrangement keeps its children in, behind the same calls the real ones make.
+    struct Holder {
+        slide: bool,
+        slots: Vec<Slot>,
+        slides: Vec<Arc<dyn PanelView>>,
+        active: usize,
+    }
+
+    impl Slots for Holder {
+        fn remove_child(
+            &mut self,
+            old: EntityId,
+            _cx: &mut Context<Self>,
+        ) -> Option<(usize, Arc<dyn PanelView>)> {
+            match self.slide {
+                true => take_slide(&mut self.slides, &mut self.active, old),
+                false => take_slot(&mut self.slots, old),
+            }
+        }
+
+        fn refill_child(
+            &mut self,
+            ix: usize,
+            panel: Arc<dyn PanelView>,
+            _cx: &mut Context<Self>,
+        ) -> bool {
+            match self.slide {
+                true => {
+                    refill_slide(&mut self.slides, &mut self.active, ix, panel);
+                    true
+                }
+                false => refill_slot(&mut self.slots, ix, panel),
+            }
+        }
+    }
+
+    /// A drawer and an overlay hold two slots, a group a row of cells, a slide a strip.
+    fn holder(kind: &str, kids: &[Arc<dyn PanelView>], cx: &mut App) -> Entity<Holder> {
+        let slide = kind == "slide";
+        let mut slots: Vec<Slot> = kids.iter().cloned().map(Some).collect();
+        if kind == "group" {
+            slots.push(None);
+        }
+
+        let holder = cx.new(|_| Holder {
+            slide,
+            slots: if slide { Vec::new() } else { slots },
+            slides: if slide { kids.to_vec() } else { Vec::new() },
+            active: 0,
+        });
+
+        let weak = holder.downgrade();
+        let remove: Remove = Rc::new(move |old, leaving, window, cx| {
+            weak.upgrade().is_some_and(|holder| {
+                leave(
+                    &holder,
+                    old,
+                    leaving,
+                    Some(WeakEntity::new_invalid()),
+                    window,
+                    cx,
+                )
+            })
+        });
+        let table = &mut cx.default_global::<Hosts>().0;
+        for kid in kids {
+            let mut entry = host_entry(holder.entity_id(), Rc::default());
+            entry.remove = remove.clone();
+            table.insert(kid.view().entity_id(), entry);
+        }
+        holder
+    }
+
+    fn held(holder: &Entity<Holder>, cx: &App) -> Vec<Option<&'static str>> {
+        let holder = holder.read(cx);
+        if holder.slide {
+            return holder
+                .slides
+                .iter()
+                .map(|slide| Some(slide.panel_name(cx)))
+                .collect();
+        }
+        holder
+            .slots
+            .iter()
+            .map(|slot| slot.as_ref().map(|panel| panel.panel_name(cx)))
+            .collect()
+    }
+
+    fn register_volume(cx: &mut App) {
+        register_panel(cx, "volume", |_, _, _, _, cx| {
+            Box::new(cx.new(|cx| Fake {
+                name: "volume",
+                info: PanelInfo::Panel(Value::Null),
+                slots: Vec::new(),
+                focus: cx.focus_handle(),
+            }))
+        });
+    }
+
+    #[gpui::test]
+    fn each_arrangement_takes_a_child_out_and_refills_its_slot(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let id = |panel: &Arc<dyn PanelView>| panel.view().entity_id();
+
+            let (main, second) = (leaf("track info", cx), leaf("volume", cx));
+            let mut pair: Vec<Slot> = vec![Some(main.clone()), Some(second.clone())];
+            let (ix, taken) = take_slot(&mut pair, id(&second)).expect("held");
+            assert_eq!((ix, id(&taken)), (1, id(&second)));
+            assert!(pair[1].is_none());
+            assert!(
+                !refill_slot(&mut pair, 0, taken.clone()),
+                "a filled slot refuses"
+            );
+            assert!(refill_slot(&mut pair, 1, taken));
+            assert!(take_slot(&mut pair, id(&leaf("lyrics", cx))).is_none());
+
+            let mut slides: Vec<Arc<dyn PanelView>> = ["queue", "library", "volume"]
+                .map(|name| leaf(name, cx))
+                .into();
+            let library = slides[1].clone();
+            let mut active = 2;
+            let (ix, _) = take_slide(&mut slides, &mut active, id(&library)).expect("held");
+            assert_eq!((ix, slides.len(), active), (1, 2, 1));
+            refill_slide(&mut slides, &mut active, ix, library.clone());
+            assert_eq!(id(&slides[1]), id(&library));
+            assert_eq!(active, 1, "the slide that comes back is the one shown");
+        });
+    }
+
+    #[gpui::test]
+    fn a_child_closed_in_any_arrangement_comes_back_with_undo(cx: &mut TestAppContext) {
+        let cx = window(cx);
+        cx.update(|_, cx| register_volume(cx));
+
+        for kind in KINDS {
+            let (holder, volume) = cx.update(|window, cx| {
+                let kids = [leaf("queue", cx), leaf("volume", cx)];
+                let holder = holder(kind, &kids, cx);
+                let volume = kids[1].view().entity_id();
+                assert!(close_hosted(volume, window, cx), "{kind}");
+                (holder, volume)
+            });
+
+            cx.update(|_, cx| {
+                assert!(!hosts(volume, cx), "{kind}: no longer routes to its host");
+                assert_eq!(
+                    crate::workspace::closed::len(cx),
+                    1,
+                    "{kind}: kept for Undo"
+                );
+                let left = held(&holder, cx);
+                assert!(left.len() == 1 || left[1].is_none(), "{kind}: {left:?}");
+            });
+
+            cx.cx.update(crate::workspace::closed::reopen_last);
+            cx.update(|_, cx| {
+                assert_eq!(crate::workspace::closed::len(cx), 0);
+                assert_eq!(
+                    held(&holder, cx)[1],
+                    Some("volume"),
+                    "{kind}: back in its slot"
+                );
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn a_child_popped_out_of_any_arrangement_leaves_nothing_to_undo(cx: &mut TestAppContext) {
+        let cx = window(cx);
+        for kind in KINDS {
+            cx.update(|window, cx| {
+                let kids = [leaf("queue", cx), leaf("volume", cx)];
+                let holder = holder(kind, &kids, cx);
+                let volume = kids[1].view().entity_id();
+
+                assert!(release_hosted(volume, window, cx), "{kind}");
+                assert!(!hosts(volume, cx));
+                assert_eq!(crate::workspace::closed::len(cx), 0, "{kind}: a move");
+                assert!(!held(&holder, cx).contains(&Some("volume")), "{kind}");
+                assert!(!release_hosted(volume, window, cx), "{kind}: already out");
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn a_locked_child_offers_no_way_out_of_its_slot(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let (host, child) = (leaf("group", cx), leaf("volume", cx));
+            let child = child.view().entity_id();
+            cx.default_global::<Hosts>()
+                .0
+                .insert(child, host_entry(host.view().entity_id(), Rc::default()));
+            assert!(movable_host(child, cx).is_some());
+
+            note_locks(&[(child, true)], cx);
+            assert!(movable_host(child, cx).is_none(), "locked");
+            assert!(
+                hosts(child, cx),
+                "still hosted, so Close still finds its slot"
+            );
+
+            note_locks(&[(child, false)], cx);
+            assert!(movable_host(child, cx).is_some(), "unlocked again");
+        });
+    }
+
+    #[gpui::test]
+    fn a_slot_change_arms_the_layout_save(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let (area, tabs) = cx.update(|window, cx| {
+            let area = cx.new(|cx| DockArea::new("area", None, window, cx));
+            let weak = area.downgrade();
+            let tabs = DockItem::tabs(vec![leaf("drawer", cx)], &weak, window, cx);
+            let DockItem::Tabs { view, .. } = &tabs else {
+                unreachable!("tabs builds a tab group");
+            };
+            let view = view.clone();
+            let center = DockItem::split(Axis::Vertical, vec![tabs], &weak, window, cx);
+            area.update(cx, |area, cx| area.set_center(center, window, cx));
+            (area, view)
+        });
+        cx.run_until_parked();
+
+        let seen = Rc::new(Cell::new(0));
+        let _watch = cx.update(|_, cx| {
+            let seen = seen.clone();
+            cx.subscribe(&area, move |_, event: &DockEvent, _| {
+                if matches!(event, DockEvent::LayoutChanged) {
+                    seen.set(seen.get() + 1);
+                }
+            })
+        });
+
+        cx.update(|_, cx| layout_changed(&Some(tabs.downgrade()), cx));
+        cx.run_until_parked();
+        assert!(seen.get() > 0, "the dock never heard of the slot change");
     }
 }

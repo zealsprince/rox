@@ -69,6 +69,26 @@ pub fn init(cx: &mut App) {
         cx.refresh_windows();
     })
     .detach();
+    // An interceptor, so a menu, dialog or field that binds escape never sees a drag's escape.
+    cx.intercept_keystrokes(|event, window, cx| {
+        if event.keystroke.key == "escape" && cancel_panel_drag(window, cx) {
+            cx.stop_propagation();
+        }
+    })
+    .detach();
+}
+
+/// Ends a panel drag in flight with nothing moved. False when no drag was in flight.
+pub fn cancel_panel_drag(window: &mut Window, cx: &mut App) -> bool {
+    let middle = DockArea::middle_drag_holder(cx)
+        .and_then(|holder| holder.update(cx, |holder, _| holder.middle_drag.take()))
+        .is_some();
+    let dragged = cx.active_drag_is::<DragPanel>() && cx.stop_active_drag(window);
+
+    if middle {
+        window.refresh();
+    }
+    middle || dragged
 }
 
 actions!(rox_dock, [ToggleZoom, ClosePanel]);

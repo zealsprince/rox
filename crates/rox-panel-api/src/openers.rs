@@ -73,6 +73,8 @@ pub struct Openers {
     pub host_settings_item: fn(PopupMenu, EntityId, &App) -> PopupMenu,
     pub host_items: fn(PopupMenu, EntityId, &mut Window, &mut App) -> PopupMenu,
     pub hosted_by_composite: fn(EntityId, &App) -> bool,
+    pub close_hosted: fn(EntityId, &mut Window, &mut App) -> bool,
+    pub release_hosted: fn(EntityId, &mut Window, &mut App) -> bool,
     pub confirm_close_locked: fn(Arc<dyn PanelView>, WeakEntity<TabPanel>, &mut Window, &mut App),
     pub task_started: fn(&mut App),
     pub go_to_source: fn(AppState, String, Target, &mut Window, &mut App),
@@ -300,6 +302,20 @@ pub fn host_items(
 pub fn hosted_by_composite(child: EntityId, cx: &App) -> bool {
     match openers("the composite host check") {
         Some(openers) => (openers.hosted_by_composite)(child, cx),
+        None => false,
+    }
+}
+
+pub fn close_hosted(child: EntityId, window: &mut Window, cx: &mut App) -> bool {
+    match openers("the hosted panel's close") {
+        Some(openers) => (openers.close_hosted)(child, window, cx),
+        None => false,
+    }
+}
+
+pub fn release_hosted(child: EntityId, window: &mut Window, cx: &mut App) -> bool {
+    match openers("the hosted panel's release") {
+        Some(openers) => (openers.release_hosted)(child, window, cx),
         None => false,
     }
 }

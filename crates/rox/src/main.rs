@@ -234,6 +234,8 @@ fn install_openers() {
         host_settings_item: composite::host_settings_item,
         host_items: composite::host_items,
         hosted_by_composite: composite::hosts,
+        close_hosted: composite::close_hosted,
+        release_hosted: composite::release_hosted,
         confirm_close_locked,
         task_started: tasks_window::repaint_while_running,
         go_to_source: workspace::go_to_source,

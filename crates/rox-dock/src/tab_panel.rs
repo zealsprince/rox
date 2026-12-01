@@ -2805,4 +2805,98 @@ mod tests {
 
         assert!(log.borrow().is_empty());
     }
+
+    gpui::actions!(dock_test, [EscapeReached]);
+
+    fn in_flight(
+        area: &Entity<DockArea>,
+        from: &Entity<TabPanel>,
+        button: MouseButton,
+        cx: &mut App,
+    ) {
+        let panel = from.read(cx).panels[0].clone();
+        let chip = cx.new(|_| DragPanel::new(panel.clone(), from.clone()));
+        let drag = MiddleDrag {
+            panel,
+            source: from.downgrade(),
+            chip,
+            position: point(px(10.), px(10.)),
+            button,
+        };
+        area.update(cx, |area, cx| area.start_middle_drag(drag, cx));
+    }
+
+    #[gpui::test]
+    fn escape_ends_a_middle_or_alt_drag_and_moves_nothing(cx: &mut gpui::TestAppContext) {
+        let reached = Rc::new(Cell::new(0));
+        cx.update(|cx| {
+            crate::init(cx);
+            cx.bind_keys([gpui::KeyBinding::new("escape", EscapeReached, None)]);
+            let reached = reached.clone();
+            cx.on_action(move |_: &EscapeReached, _| reached.set(reached.get() + 1));
+        });
+
+        let window = cx.add_window(|_, _| Host);
+        let (log, area, groups) = window
+            .update(cx, |_, window, cx| {
+                let log = record_closes(cx);
+                let (area, groups) = note_area(&[2, 1], window, cx);
+                (log, area, groups)
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let before = window
+            .update(cx, |_, _, cx| {
+                serde_json::to_value(area.read(cx).dump(cx)).unwrap()
+            })
+            .unwrap();
+
+        // An Alt drag is a left-button drag with Alt still held when Escape lands.
+        for (button, keys) in [
+            (MouseButton::Middle, "escape"),
+            (MouseButton::Left, "alt-escape"),
+        ] {
+            window
+                .update(cx, |_, _, cx| in_flight(&area, &groups[0], button, cx))
+                .unwrap();
+            cx.simulate_keystrokes(window.into(), keys);
+            cx.run_until_parked();
+
+            window
+                .update(cx, |_, _, cx| {
+                    assert!(
+                        area.read(cx).middle_drag.is_none(),
+                        "{button:?}: still in flight"
+                    );
+                    assert!(
+                        DockArea::middle_drag_holder(cx)
+                            .is_none_or(|holder| holder.read(cx).middle_drag.is_none())
+                    );
+                })
+                .unwrap();
+        }
+        assert_eq!(reached.get(), 0, "the drag's escape went on to the binding");
+
+        let after = window
+            .update(cx, |_, _, cx| {
+                serde_json::to_value(area.read(cx).dump(cx)).unwrap()
+            })
+            .unwrap();
+        assert_eq!(after, before, "a cancelled drag moved something");
+        assert!(log.borrow().is_empty(), "a cancelled drag recorded a close");
+
+        cx.simulate_keystrokes(window.into(), "escape");
+        assert_eq!(reached.get(), 1, "with no drag, escape does what it did");
+    }
+
+    #[gpui::test]
+    fn cancelling_with_no_drag_in_flight_is_a_no_op(cx: &mut gpui::TestAppContext) {
+        let window = cx.add_window(|_, _| Host);
+        window
+            .update(cx, |_, window, cx| {
+                let _ = area_of(1, window, cx);
+                assert!(!crate::cancel_panel_drag(window, cx));
+            })
+            .unwrap();
+    }
 }

@@ -108,17 +108,13 @@ impl OverlayPanel {
 
     fn set_slot(&mut self, ix: usize, slot: Slot, cx: &mut Context<Self>) {
         self.slots[ix] = slot;
-        self.introduced = false;
-        cx.notify();
+        self.slots_changed(cx);
     }
 
-    fn refill(&mut self, ix: usize, panel: Arc<dyn PanelView>, cx: &mut Context<Self>) -> bool {
-        if !matches!(self.slots.get(ix), Some(None)) {
-            return false;
-        }
-
-        self.set_slot(ix, Some(panel), cx);
-        true
+    fn slots_changed(&mut self, cx: &mut Context<Self>) {
+        self.introduced = false;
+        composite::layout_changed(&self.tab_panel, cx);
+        cx.notify();
     }
 
     fn swap(&mut self, old: EntityId, slot: Slot, cx: &mut Context<Self>) -> bool {
@@ -126,8 +122,7 @@ impl OverlayPanel {
             return false;
         }
 
-        self.introduced = false;
-        cx.notify();
+        self.slots_changed(cx);
         true
     }
 
@@ -146,8 +141,6 @@ impl OverlayPanel {
                 self.state.clone(),
                 self.workspace.clone(),
                 move |this: &mut Self, panel, cx| this.set_slot(ix, Some(panel), cx),
-                move |this: &mut Self, cx| this.set_slot(ix, None, cx),
-                move |this: &mut Self, panel, cx| this.refill(ix, panel, cx),
                 |menu, _| menu,
                 cx,
             )
@@ -344,13 +337,34 @@ impl PanelSettings for OverlayPanel {
     }
 }
 
+impl composite::Slots for OverlayPanel {
+    fn remove_child(
+        &mut self,
+        old: EntityId,
+        cx: &mut Context<Self>,
+    ) -> Option<(usize, Arc<dyn PanelView>)> {
+        let taken = composite::take_slot(&mut self.slots, old)?;
+        self.slots_changed(cx);
+        Some(taken)
+    }
+
+    fn refill_child(
+        &mut self,
+        ix: usize,
+        panel: Arc<dyn PanelView>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let refilled = composite::refill_slot(&mut self.slots, ix, panel);
+        if refilled {
+            self.slots_changed(cx);
+        }
+        refilled
+    }
+}
+
 impl composite::Hosting for OverlayPanel {
     fn workspace(&self) -> WeakEntity<Workspace> {
         self.workspace.clone()
-    }
-
-    fn remove_child(&mut self, old: EntityId, cx: &mut Context<Self>) -> bool {
-        self.swap(old, None, cx)
     }
 
     fn replace_child(

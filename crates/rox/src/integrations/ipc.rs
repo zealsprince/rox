@@ -6,7 +6,6 @@ use serde_json::{Value, json};
 use rox_ipc::{Request, RpcError};
 use rox_library::cue::TrackKey;
 use rox_panel_api::panel::AppState;
-use rox_panels::milkdrop::MilkdropPanel;
 use rox_playback::Shift;
 use rox_plugins::Kind;
 use rox_services::player::AbState;
@@ -299,32 +298,6 @@ fn route(state: &AppState, method: &str, params: &Value, cx: &mut App) -> Result
         }
         "debug.panels" => panel_tree(cx),
 
-        "debug.workspace" => {
-            let name = params
-                .get("name")
-                .and_then(Value::as_str)
-                .ok_or_else(|| RpcError::invalid_params("workspace takes {\"name\"}"))?;
-            if crate::workspaces::resolve(name).is_none() {
-                return Err(RpcError::app(format!("no workspace named {name}")));
-            }
-            crate::workspace::apply_workspace_to_front(name, cx);
-            Ok(Value::Null)
-        }
-
-        "debug.canvas_clock" => {
-            let seconds = match params.get("seconds") {
-                None | Some(Value::Null) => None,
-                Some(value) => Some(value.as_f64().filter(|s| s.is_finite()).ok_or_else(|| {
-                    RpcError::invalid_params("canvas_clock takes {\"seconds\": number|null}")
-                })?),
-            };
-            crate::canvas::routes::hold_clock(seconds);
-            cx.refresh_windows();
-            Ok(Value::Null)
-        }
-
-        "debug.milkdrop" => milkdrop(params, cx),
-
         "debug.entities" => {
             let counts = cx.entity_diagnostic_counts();
             let total: usize = counts.iter().map(|(_, n)| n).sum();
@@ -336,23 +309,10 @@ fn route(state: &AppState, method: &str, params: &Value, cx: &mut App) -> Result
                     .collect::<Vec<_>>(),
             }))
         }
-
-        "debug.device_lost" => {
-            let faulted = state.player.read(cx).fault_output();
-            if !faulted {
-                return Err(RpcError::app("nothing is playing"));
-            }
-            Ok(json!({ "faulted": true }))
-        }
-
-        "debug.reload_plays" => {
-            state
-                .library
-                .update(cx, |library, cx| library.reload_plays(cx));
-            Ok(Value::Null)
-        }
-        other => super::drive::route(other, params, cx)
-            .unwrap_or_else(|| Err(RpcError::method_not_found(other))),
+        other => match super::drive::handler(other) {
+            Some(handler) => handler(state, params, cx),
+            None => Err(RpcError::method_not_found(other)),
+        },
     }
 }
 
@@ -750,68 +710,6 @@ pub(super) fn workspace_for(
         .find_map(|open| open.workspace.upgrade())
         .and_then(|any| any.downcast::<crate::workspace::Workspace>().ok())
         .ok_or_else(|| RpcError::app("no workspace window open"))
-}
-
-fn milkdrop(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
-    let op = params.get("op").and_then(Value::as_str).unwrap_or("status");
-    let workspace = workspace_for(params.get("window").and_then(Value::as_u64), cx)?;
-
-    let panel = workspace
-        .read(cx)
-        .docks(cx)
-        .iter()
-        .find_map(|dock| dock.read(cx).panel_named("milkdrop", cx))
-        .and_then(|panel| panel.view().downcast::<MilkdropPanel>().ok())
-        .ok_or_else(|| RpcError::app("no Milkdrop panel in the front workspace"))?;
-    match op {
-        "status" => {}
-        "load" => {
-            let path = params
-                .get("path")
-                .and_then(Value::as_str)
-                .ok_or_else(|| RpcError::invalid_params("load takes {\"path\": \"..\"}"))?;
-            let path = PathBuf::from(path);
-            if !path.is_file() {
-                return Err(RpcError::app(format!(
-                    "no preset file at {}",
-                    path.display()
-                )));
-            }
-            panel.update(cx, |panel, cx| panel.load_preset(path, cx));
-        }
-        "lock" => {
-            let on = params
-                .get("on")
-                .and_then(Value::as_bool)
-                .ok_or_else(|| RpcError::invalid_params("lock takes {\"on\": true|false}"))?;
-            panel.update(cx, |panel, cx| panel.set_locked(on, cx));
-        }
-        "rescan" => panel.update(cx, |panel, cx| panel.rescan_presets(cx)),
-        "next" => panel.read(cx).next_preset(),
-        "prev" => panel.read(cx).previous_preset(),
-        "frame" => {
-            let frame = panel
-                .read(cx)
-                .latest_frame()
-                .ok_or_else(|| RpcError::app("no frame rendered yet"))?;
-            let png = rox_milkdrop::thumbs::encode_png(&frame).map_err(RpcError::app)?;
-            use base64::Engine as _;
-            return Ok(json!({
-                "width": frame.width,
-                "height": frame.height,
-                "seq": frame.seq,
-                "mime": "image/png",
-                "data_base64": base64::engine::general_purpose::STANDARD.encode(png),
-            }));
-        }
-        other => {
-            return Err(RpcError::invalid_params(format!(
-                "unknown op {other:?}: status, load, lock, rescan, next, prev, or frame"
-            )));
-        }
-    }
-    let snapshot = panel.update(cx, |panel, _| panel.snapshot());
-    serde_json::to_value(snapshot).map_err(RpcError::app)
 }
 
 fn status(state: &AppState, cx: &App) -> Value {

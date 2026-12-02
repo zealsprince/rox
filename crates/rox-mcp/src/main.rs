@@ -782,7 +782,7 @@ fn proxy(
                 *rox = None;
                 continue;
             }
-            Err(err) => return Err(err.to_string()),
+            Err(err) => return Err(err.debug_only(method).unwrap_or_else(|| err.to_string())),
         }
     }
     Err("rox stopped answering; is it still running?".into())

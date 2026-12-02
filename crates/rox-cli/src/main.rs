@@ -415,7 +415,7 @@ fn run(
                     }
                     let result = client
                         .call("debug.milkdrop", params)
-                        .map_err(|err| err.to_string())?;
+                        .map_err(|err| refused("debug.milkdrop", err))?;
                     return save_frame(&result, out);
                 }
                 _ => {}
@@ -544,7 +544,7 @@ fn run(
 
     let result = client
         .call(&method, params)
-        .map_err(|err| err.to_string())?;
+        .map_err(|err| refused(&method, err))?;
     if as_json {
         outln!(
             "{}",
@@ -620,6 +620,10 @@ fn run(
         ),
     }
     Ok(())
+}
+
+fn refused(method: &str, err: rox_ipc::RpcError) -> String {
+    err.debug_only(method).unwrap_or_else(|| err.to_string())
 }
 
 fn watch(client: &mut Client, as_json: bool) -> Result<(), String> {

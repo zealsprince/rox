@@ -601,7 +601,7 @@ with the next walk's `SetLibrary`.
   run, which a thumbnail render counts as for the shaders.
 
 **Driving it from the socket.** `debug.milkdrop` (ADR 22's debug scope, `roxctl
-milkdrop` from a shell) reaches the first Milkdrop panel in the front workspace by verb
+milkdrop` from a shell, in debug builds only) reaches the first Milkdrop panel in the front workspace by verb
 rather than by pixel: `status` reads back the preset that's up, the lock, the scan
 count, the rotation, the engine state, and projectM's message for the last preset it
 refused; `load <file>` puts a preset up from any path, scanned or not, and re-reads the

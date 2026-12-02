@@ -84,20 +84,20 @@ did without a second round trip.
 | `debug.settings`                                           |                                               | the settings as saved, credentials redacted                            |
 | `debug.panels`                                             |                                               | the frontmost workspace's panel tree, as the layout persist writes it   |
 | `debug.thumbs`                                             |                                               | the artwork service's counters: requests, starts, lands, refused, pending, entries |
-| `debug.workspace`                                          | `{"name": ".."}`                              | null; applies that workspace to the front window                         |
-| `debug.canvas_clock`                                       | `{"seconds": n}` or `{"seconds": null}`       | null; holds every canvas's clock at that many seconds, its time routes and the time its shader items see, or lets it run; a Shader panel keeps its own clock |
+| `debug.workspace`                                          | `{"name": ".."}`                              | debug builds only: null; applies that workspace to the front window      |
+| `debug.canvas_clock`                                       | `{"seconds": n}` or `{"seconds": null}`       | debug builds only: null; holds every canvas's clock at that many seconds, its time routes and the time its shader items see, or lets it run; a Shader panel keeps its own clock |
 | `debug.entities`                                           |                                               | `{"total": n, "by_type": [[name, count], ..]}`, live gpui entity counts  |
 | `debug.frames`                                             | `{"ms": 100..20000?, "window": id?}`          | after the span: `{"window", "frames", "span_ms", "mean_ms", "worst_ms"}`, what that workspace window drew |
 | `debug.catalog`                                            | `{"refresh": true}`, `{"install": "..", "replace"?: bool}`, `{"updates": true}`, `{"chip": true}` or `{"cancel": true}` | debug builds only: `{"packages": [..], "dropped": [..]}`, `{"id", "kind", "sha256", "file"}`, `{"updates": [{"id", "sha256", "asks"}]}`, `{"chip": n}` or `{"cancelled": id}` |
-| `debug.device_lost`                                        |                                               | `{"faulted": true}`; raises the output's device-lost flag, as an unplug does |
+| `debug.device_lost`                                        |                                               | debug builds only: `{"faulted": true}`; raises the output's device-lost flag, as an unplug does |
 | `debug.windows`                                            |                                               | every open window: id, title, logical size, scale, and which is active   |
 | `debug.actions`                                            | `{"filter": ".."}`, optional                  | `{"actions": [..]}`, the dispatchable action names                       |
-| `debug.action`                                             | `{"name": "..", "data": any?, "window": id?}` | null; dispatched down that window's focus chain                          |
-| `debug.key`                                                | `{"keys": "ctrl-comma escape", "window": id?}` | `{"handled": [bool, ..]}`, one per keystroke                             |
-| `debug.type`                                               | `{"text": "..", "window": id?}`               | `{"typed": n}`, characters typed into the focused element                |
-| `debug.click`                                              | `{"x": .., "y": .., "button": ..?, "count": 1..3?, "modifiers": {..}?, "window": id?}` | null                                                                     |
-| `debug.hover`                                              | `{"x": .., "y": .., "leave": bool?, "window": id?}` | null; with `leave`, the pointer leaves the window from there         |
-| `debug.scroll`                                             | `{"x": .., "y": .., "dy": .., "dx": ..?, "window": id?}` | null                                                                     |
+| `debug.action`                                             | `{"name": "..", "data": any?, "window": id?}` | debug builds only: null; dispatched down that window's focus chain       |
+| `debug.key`                                                | `{"keys": "ctrl-comma escape", "window": id?}` | debug builds only: `{"handled": [bool, ..]}`, one per keystroke          |
+| `debug.type`                                               | `{"text": "..", "window": id?}`               | debug builds only: `{"typed": n}`, characters typed into the focused element |
+| `debug.click`                                              | `{"x": .., "y": .., "button": ..?, "count": 1..3?, "modifiers": {..}?, "window": id?}` | debug builds only: null                                                  |
+| `debug.hover`                                              | `{"x": .., "y": .., "leave": bool?, "window": id?}` | debug builds only: null; with `leave`, the pointer leaves the window from there |
+| `debug.scroll`                                             | `{"x": .., "y": .., "dy": .., "dx": ..?, "window": id?}` | debug builds only: null                                                  |
 
 Queue entry ids are stable handles: `queue.list` returns them, and remove, move,
 and jump name entries by them, so an edit can't hit the wrong row when the queue
@@ -258,7 +258,7 @@ set going.
 
 The debug methods let a script or an agent verify player and layout state against a
 live instance without eyes on the screen. The drive half goes further and works the
-UI: `debug.action` dispatches an action as its keybinding would, and key, type,
+UI, in debug builds only: `debug.action` dispatches an action as its keybinding would, and key, type,
 click, hover, and scroll land synthetic input in gpui's own event pipeline, so no OS
 input tools are involved. Coordinates are window-local logical pixels, and every
 drive method takes an optional `window` id from `debug.windows`, defaulting to the

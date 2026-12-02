@@ -1,24 +1,54 @@
+#[cfg(debug_assertions)]
+use std::path::PathBuf;
+
+use gpui::App;
+#[cfg(debug_assertions)]
 use gpui::{
-    App, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
+    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta, ScrollWheelEvent, TouchPhase, point,
     px,
 };
 use serde_json::{Value, json};
 
 use rox_ipc::RpcError;
+use rox_panel_api::panel::AppState;
+#[cfg(debug_assertions)]
+use rox_panels::milkdrop::MilkdropPanel;
 
-pub fn route(method: &str, params: &Value, cx: &mut App) -> Option<Result<Value, RpcError>> {
-    Some(match method {
-        "debug.windows" => windows(cx),
-        "debug.actions" => actions(params, cx),
-        "debug.action" => action(params, cx),
-        "debug.key" => key(params, cx),
-        "debug.type" => type_text(params, cx),
-        "debug.click" => click(params, cx),
-        "debug.hover" => hover(params, cx),
-        "debug.scroll" => scroll(params, cx),
+type Handler = fn(&AppState, &Value, &mut App) -> Result<Value, RpcError>;
+
+/// Trust boundary: any process of the user's can reach the socket, and a synthetic click can press
+/// a plugin's or renderer's consent card, so nothing here that acts is compiled into a release build.
+pub fn handler(method: &str) -> Option<Handler> {
+    let handler: Handler = match method {
+        "debug.windows" => |_, _, cx| windows(cx),
+        "debug.actions" => |_, params, cx| actions(params, cx),
+
+        #[cfg(debug_assertions)]
+        "debug.action" => |_, params, cx| action(params, cx),
+        #[cfg(debug_assertions)]
+        "debug.key" => |_, params, cx| key(params, cx),
+        #[cfg(debug_assertions)]
+        "debug.type" => |_, params, cx| type_text(params, cx),
+        #[cfg(debug_assertions)]
+        "debug.click" => |_, params, cx| click(params, cx),
+        #[cfg(debug_assertions)]
+        "debug.hover" => |_, params, cx| hover(params, cx),
+        #[cfg(debug_assertions)]
+        "debug.scroll" => |_, params, cx| scroll(params, cx),
+        #[cfg(debug_assertions)]
+        "debug.workspace" => |_, params, cx| workspace(params, cx),
+        #[cfg(debug_assertions)]
+        "debug.canvas_clock" => |_, params, cx| canvas_clock(params, cx),
+        #[cfg(debug_assertions)]
+        "debug.milkdrop" => |_, params, cx| milkdrop(params, cx),
+        #[cfg(debug_assertions)]
+        "debug.device_lost" => |state, _, cx| device_lost(state, cx),
+        #[cfg(debug_assertions)]
+        "debug.reload_plays" => |state, _, cx| reload_plays(state, cx),
         _ => return None,
-    })
+    };
+    Some(handler)
 }
 
 fn windows(cx: &mut App) -> Result<Value, RpcError> {
@@ -43,6 +73,7 @@ fn windows(cx: &mut App) -> Result<Value, RpcError> {
     Ok(json!({ "windows": rows }))
 }
 
+#[cfg(debug_assertions)]
 fn target(params: &Value, cx: &mut App) -> Result<gpui::AnyWindowHandle, RpcError> {
     if let Some(id) = params.get("window").and_then(Value::as_u64) {
         return cx
@@ -56,6 +87,7 @@ fn target(params: &Value, cx: &mut App) -> Result<gpui::AnyWindowHandle, RpcErro
         .ok_or_else(|| RpcError::app("no window open"))
 }
 
+#[cfg(debug_assertions)]
 /// A compositor with no keyboard on its seat never activates a window.
 fn target_in_front(params: &Value, cx: &mut App) -> Result<gpui::AnyWindowHandle, RpcError> {
     let window = target(params, cx)?;
@@ -80,6 +112,7 @@ fn actions(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     Ok(json!({ "actions": names }))
 }
 
+#[cfg(debug_assertions)]
 fn action(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     let name = params.get("name").and_then(Value::as_str).ok_or_else(|| {
         RpcError::invalid_params("action takes {\"name\", \"data\"?, \"window\"?}")
@@ -95,6 +128,7 @@ fn action(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     Ok(Value::Null)
 }
 
+#[cfg(debug_assertions)]
 fn key(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     let keys = params
         .get("keys")
@@ -120,6 +154,7 @@ fn key(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     Ok(json!({ "handled": handled }))
 }
 
+#[cfg(debug_assertions)]
 fn type_text(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     let text = params
         .get("text")
@@ -148,6 +183,7 @@ fn type_text(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     Ok(json!({ "typed": text.chars().count() }))
 }
 
+#[cfg(debug_assertions)]
 fn click(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     let position = position(params)?;
     let modifiers = modifiers(params);
@@ -200,6 +236,7 @@ fn click(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     Ok(Value::Null)
 }
 
+#[cfg(debug_assertions)]
 fn hover(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     let position = position(params)?;
     let modifiers = modifiers(params);
@@ -227,6 +264,7 @@ fn hover(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     Ok(Value::Null)
 }
 
+#[cfg(debug_assertions)]
 fn scroll(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     let position = position(params)?;
     let modifiers = modifiers(params);
@@ -254,6 +292,7 @@ fn scroll(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     Ok(Value::Null)
 }
 
+#[cfg(debug_assertions)]
 fn button(params: &Value) -> Result<Option<MouseButton>, RpcError> {
     match params.get("button").and_then(Value::as_str) {
         None => Ok(None),
@@ -266,6 +305,7 @@ fn button(params: &Value) -> Result<Option<MouseButton>, RpcError> {
     }
 }
 
+#[cfg(debug_assertions)]
 fn position(params: &Value) -> Result<Point<Pixels>, RpcError> {
     let x = params.get("x").and_then(Value::as_f64);
     let y = params.get("y").and_then(Value::as_f64);
@@ -277,6 +317,7 @@ fn position(params: &Value) -> Result<Point<Pixels>, RpcError> {
     }
 }
 
+#[cfg(debug_assertions)]
 fn modifiers(params: &Value) -> Modifiers {
     let flags = &params["modifiers"];
     let on = |name: &str| flags.get(name).and_then(Value::as_bool).unwrap_or(false);
@@ -286,5 +327,155 @@ fn modifiers(params: &Value) -> Modifiers {
         shift: on("shift"),
         platform: on("cmd"),
         function: on("fn"),
+    }
+}
+
+#[cfg(debug_assertions)]
+fn workspace(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
+    let name = params
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::invalid_params("workspace takes {\"name\"}"))?;
+    if crate::workspaces::resolve(name).is_none() {
+        return Err(RpcError::app(format!("no workspace named {name}")));
+    }
+    crate::workspace::apply_workspace_to_front(name, cx);
+    Ok(Value::Null)
+}
+
+#[cfg(debug_assertions)]
+fn canvas_clock(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
+    let seconds = match params.get("seconds") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(value.as_f64().filter(|s| s.is_finite()).ok_or_else(|| {
+            RpcError::invalid_params("canvas_clock takes {\"seconds\": number|null}")
+        })?),
+    };
+    crate::canvas::routes::hold_clock(seconds);
+    cx.refresh_windows();
+    Ok(Value::Null)
+}
+
+#[cfg(debug_assertions)]
+fn device_lost(state: &AppState, cx: &mut App) -> Result<Value, RpcError> {
+    let faulted = state.player.read(cx).fault_output();
+    if !faulted {
+        return Err(RpcError::app("nothing is playing"));
+    }
+    Ok(json!({ "faulted": true }))
+}
+
+#[cfg(debug_assertions)]
+fn reload_plays(state: &AppState, cx: &mut App) -> Result<Value, RpcError> {
+    state
+        .library
+        .update(cx, |library, cx| library.reload_plays(cx));
+    Ok(Value::Null)
+}
+
+#[cfg(debug_assertions)]
+fn milkdrop(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
+    let op = params.get("op").and_then(Value::as_str).unwrap_or("status");
+    let workspace = super::ipc::workspace_for(params.get("window").and_then(Value::as_u64), cx)?;
+
+    let panel = workspace
+        .read(cx)
+        .docks(cx)
+        .iter()
+        .find_map(|dock| dock.read(cx).panel_named("milkdrop", cx))
+        .and_then(|panel| panel.view().downcast::<MilkdropPanel>().ok())
+        .ok_or_else(|| RpcError::app("no Milkdrop panel in the front workspace"))?;
+    match op {
+        "status" => {}
+        "load" => {
+            let path = params
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| RpcError::invalid_params("load takes {\"path\": \"..\"}"))?;
+            let path = PathBuf::from(path);
+            if !path.is_file() {
+                return Err(RpcError::app(format!(
+                    "no preset file at {}",
+                    path.display()
+                )));
+            }
+            panel.update(cx, |panel, cx| panel.load_preset(path, cx));
+        }
+        "lock" => {
+            let on = params
+                .get("on")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| RpcError::invalid_params("lock takes {\"on\": true|false}"))?;
+            panel.update(cx, |panel, cx| panel.set_locked(on, cx));
+        }
+        "rescan" => panel.update(cx, |panel, cx| panel.rescan_presets(cx)),
+        "next" => panel.read(cx).next_preset(),
+        "prev" => panel.read(cx).previous_preset(),
+        "frame" => {
+            let frame = panel
+                .read(cx)
+                .latest_frame()
+                .ok_or_else(|| RpcError::app("no frame rendered yet"))?;
+            let png = rox_milkdrop::thumbs::encode_png(&frame).map_err(RpcError::app)?;
+            use base64::Engine as _;
+            return Ok(json!({
+                "width": frame.width,
+                "height": frame.height,
+                "seq": frame.seq,
+                "mime": "image/png",
+                "data_base64": base64::engine::general_purpose::STANDARD.encode(png),
+            }));
+        }
+        other => {
+            return Err(RpcError::invalid_params(format!(
+                "unknown op {other:?}: status, load, lock, rescan, next, prev, or frame"
+            )));
+        }
+    }
+    let snapshot = panel.update(cx, |panel, _| panel.snapshot());
+    serde_json::to_value(snapshot).map_err(RpcError::app)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Everything that clicks, types, dispatches or changes state as a gesture would.
+    const ACTING: &[&str] = &[
+        "debug.action",
+        "debug.key",
+        "debug.type",
+        "debug.click",
+        "debug.hover",
+        "debug.scroll",
+        "debug.workspace",
+        "debug.canvas_clock",
+        "debug.milkdrop",
+        "debug.device_lost",
+        "debug.reload_plays",
+    ];
+
+    #[test]
+    fn a_release_build_answers_no_method_that_acts() {
+        for method in ACTING {
+            assert_eq!(
+                handler(method).is_some(),
+                cfg!(debug_assertions),
+                "{method} in a {} build",
+                if cfg!(debug_assertions) {
+                    "debug"
+                } else {
+                    "release"
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn the_reading_methods_answer_in_every_build() {
+        for method in ["debug.windows", "debug.actions"] {
+            assert!(handler(method).is_some(), "{method}");
+        }
+        assert!(handler("debug.nothing").is_none());
     }
 }

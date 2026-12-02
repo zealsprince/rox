@@ -342,6 +342,7 @@ thread_local! {
     static CLOCK_HELD: Cell<Option<f64>> = const { Cell::new(None) };
 }
 
+#[cfg(debug_assertions)]
 pub(crate) fn hold_clock(seconds: Option<f64>) {
     CLOCK_HELD.set(seconds);
 }

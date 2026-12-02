@@ -123,6 +123,16 @@ impl RpcError {
     pub fn is_transport(&self) -> bool {
         self.code == -32004
     }
+
+    /// A release build of rox answers a debug method that acts as an unknown one.
+    pub fn debug_only(&self, method: &str) -> Option<String> {
+        (self.code == -32601 && method.starts_with("debug.")).then(|| {
+            format!(
+                "this rox doesn't answer {method}: the debug methods that drive the UI or change \
+                 state are only in debug builds"
+            )
+        })
+    }
 }
 
 impl std::fmt::Display for RpcError {
@@ -132,3 +142,27 @@ impl std::fmt::Display for RpcError {
 }
 
 impl std::error::Error for RpcError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_unknown_debug_method_reads_as_debug_only() {
+        let unknown = RpcError::method_not_found("debug.click");
+        let said = unknown.debug_only("debug.click").expect("explained");
+        assert!(said.contains("debug.click") && said.contains("debug builds"));
+
+        assert!(
+            RpcError::method_not_found("library.nothing")
+                .debug_only("library.nothing")
+                .is_none()
+        );
+        assert!(
+            RpcError::app("no window open")
+                .debug_only("debug.click")
+                .is_none(),
+            "a debug build's own refusal passes through"
+        );
+    }
+}

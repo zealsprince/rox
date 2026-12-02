@@ -52,5 +52,23 @@
         "maximum": 100
       }
     }
+  },
+  "translations": {
+    "de": {
+      "config": {
+        "volume": {
+          "title": "Lautstärke",
+          "description": "Spitzenpegel jedes Tons, in Prozent der Vollaussteuerung. Eine Änderung startet das Plugin neu."
+        }
+      },
+      "actions": {
+        "export": {
+          "label": "Als WAV exportieren",
+          "params": {
+            "seconds": { "title": "Länge", "description": "Sekunden jedes Tons, die geschrieben werden." }
+          }
+        }
+      }
+    }
   }
 }

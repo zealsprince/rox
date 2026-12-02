@@ -34,12 +34,16 @@ pub struct RendererSetting {
     pub default: Option<Value>,
     #[serde(default)]
     pub apply: Apply,
+    #[serde(skip)]
+    pub titles: crate::translations::Translated,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct SettingChoice {
     pub value: String,
     pub label: String,
+    #[serde(skip)]
+    pub labels: crate::translations::Translated,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -289,7 +293,7 @@ pub(crate) fn check(settings: &[RendererSetting]) -> Result<(), String> {
 }
 
 /// No character that could hide or reorder what's around it.
-fn plain(text: &str) -> Result<(), String> {
+pub(crate) fn plain(text: &str) -> Result<(), String> {
     if text.trim().is_empty() {
         return Err("is empty".into());
     }

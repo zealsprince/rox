@@ -1456,6 +1456,7 @@ settings-plugins-standing-stopped = 多次崩溃后已停止
 settings-plugins-standing-needs = 需要 { $programs }
 settings-plugins-failed-title = 此插件无法运行
 settings-plugins-sync-failed = 上次同步失败
+settings-plugins-untranslated-title = 它的部分翻译未被采用
 settings-plugins-scrobble = 记录播放
     .description = 把这个插件播放的内容发送给你的 Scrobble 服务。因为插件提出了要求才显示
 settings-plugins-favourites = 同步收藏

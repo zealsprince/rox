@@ -1534,6 +1534,7 @@ settings-plugins-standing-stopped = Stopped after repeated crashes
 settings-plugins-standing-needs = Needs { $programs }
 settings-plugins-failed-title = This plugin can't run
 settings-plugins-sync-failed = The last sync failed
+settings-plugins-untranslated-title = Some of its translations were left out
 settings-plugins-scrobble = Scrobble Plays
     .description = Send what this plugin plays to your scrobblers. Offered because the plugin asks for it
 settings-plugins-favourites = Sync Favourites

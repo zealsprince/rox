@@ -47,7 +47,7 @@ pub fn offer(
     items: Vec<String>,
     flags: &HashMap<String, Vec<String>>,
 ) -> PopupMenu {
-    plugin_actions::actions(source)
+    plugin_actions::shown_actions(source)
         .into_iter()
         .filter(|action| action.offered_on(target))
         .filter(|action| {

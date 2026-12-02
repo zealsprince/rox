@@ -371,12 +371,35 @@ which a dropdown lists one a line. A title shows in full in the inspector, where
 control goes under it, and beside the control in the panel's settings, where a long one
 leaves the control less room.
 
-A title and a label are shown as the package gives them, untranslated, as a plugin's
-`config_schema` titles are on the Plugins page: rox can't translate a stranger's words.
-They're held to plain text a row can show: at most 48 characters, not blank, with no
+A title and a label show as the package gives them, unless its `translations` carry
+them in rox's interface language. Plasma's German:
+
+```json
+"translations": {
+  "de": {
+    "settings": {
+      "look": {
+        "title": "Aussehen",
+        "choices": { "rainbow": "Regenbogen", "ember": "Glut", "ice": "Eis" }
+      },
+      "rate": { "title": "Bilder pro Sekunde" }
+    }
+  }
+}
+```
+
+`settings.<key>.title` translates a setting's title and `settings.<key>.choices.<value>`
+a choice's label. `setting_rows` picks each one when it draws, so a language switch
+rewords the inspector, the panel's settings and the Appearance page without restarting
+the renderer. A value is never translated: the renderer is sent the `value` it declared
+whatever the user reads. The format, how rox picks a language and what's never
+translated are in [the plugins doc](10-plugins.md#translations). A title and a label,
+and each translation of one, are held to plain text a row can show: at most 48 characters, not blank, with no
 control character and no bidi mark, embedding, override or isolate. The manifest is
 refused with one reason, on the Renderers page, for more than 32 settings or any field
-outside the rules above (`check`, `rox-plugins/src/renderer_settings.rs`).
+outside the rules above (`check`, `rox-plugins/src/renderer_settings.rs`). A translation
+outside them is left out instead, with its reason on the renderer's row, and the plain
+string shows.
 
 rox holds every value to the declaration before the renderer hears it (`values`,
 `renderer_settings.rs`): an enum's value is one of its choices, a bool is `true` or
@@ -1129,12 +1152,12 @@ These are every line rox writes (`launch` in `rox-services/src/renderers.rs` for
 `cover_line`, `Tempo::line`, `size_line` and `settings_line` in `target.rs`):
 
 ```json
-{"hello":1,"width":1280,"height":720,"handle":0,"host":"panel"}
-{"hello":1,"width":1008,"height":560,"handle":0,"host":"target","frames":{"width":1920,"height":1080}}
-{"hello":1,"width":1008,"height":560,"handle":0,"host":"panel","frames":{"width":1920,"height":1080},"settings":{"look":"rainbow","rate":60}}
-{"hello":1,"width":1280,"height":720,"handle":0,"host":"panel","cover":{"fd":4,"width":256,"height":256}}
-{"hello":1,"width":1280,"height":720,"handle":0,"host":"backdrop","spectrum":{"fd":4,"bytes":4096,"log_bins":128,"linear_bins":512,"rate":62.5}}
-{"hello":1,"width":1920,"height":1080,"handle":0,"host":"target","texture":{"fd":4,"width":1920,"height":1080,"allocation_size":8847360,"memory_type":0,"handle_type":"opaque-fd","format":37,"view_formats":[43,37],"flags":8,"usage":31,"tiling":0,"layout":1,"device_uuid":"00000000100000000000000000000000","driver_uuid":"414d442d4d4553412d44525600000000"}}
+{"hello":1,"width":1280,"height":720,"handle":0,"host":"panel","locale":"en-CA"}
+{"hello":1,"width":1008,"height":560,"handle":0,"host":"target","locale":"en-CA","frames":{"width":1920,"height":1080}}
+{"hello":1,"width":1008,"height":560,"handle":0,"host":"panel","locale":"en-CA","frames":{"width":1920,"height":1080},"settings":{"look":"rainbow","rate":60}}
+{"hello":1,"width":1280,"height":720,"handle":0,"host":"panel","locale":"en-CA","cover":{"fd":4,"width":256,"height":256}}
+{"hello":1,"width":1280,"height":720,"handle":0,"host":"backdrop","locale":"en-CA","spectrum":{"fd":4,"bytes":4096,"log_bins":128,"linear_bins":512,"rate":62.5}}
+{"hello":1,"width":1920,"height":1080,"handle":0,"host":"target","locale":"en-CA","texture":{"fd":4,"width":1920,"height":1080,"allocation_size":8847360,"memory_type":0,"handle_type":"opaque-fd","format":37,"view_formats":[43,37],"flags":8,"usage":31,"tiling":0,"layout":1,"device_uuid":"00000000100000000000000000000000","driver_uuid":"414d442d4d4553412d44525600000000"}}
 {"pool":[{"id":1,"name":"Kick","kind":"band","low":30,"high":120},{"id":2,"name":"onset 30-120 Hz","kind":"onset","low":30,"high":120},{"id":3,"name":"level","kind":"level"},{"id":4,"name":"total of 1","kind":"aggregate"}]}
 {"signals":[0.3958,0.0,1.0],"time":4.224,"playing":true}
 {"pointer":{"kind":"move","x":0.27,"y":0.36}}
@@ -1154,7 +1177,13 @@ is shown: `"panel"` for a Renderer panel, `"target"` for a render target on a ca
 `"backdrop"` for the window's backdrop (`HostKind`, `renderers.rs`). A session never moves
 from one to another, since each host starts sessions of its own, so `hello` is the only
 line that says it. Treat a missing `host`, as an older rox sends, and one the renderer
-doesn't know as `"panel"`. The lines that follow are the same for every host, but a
+doesn't know as `"panel"`. `locale` is the language rox's interface is in, a BCP 47 tag
+like `en-CA`, `pt-BR` or `zh-Hans` (`rox_i18n::locale()`), the same tag a plugin's
+`hello` carries, taken when the session starts. A renderer that draws text of its own can
+write it in that language. A language switch doesn't restart a session, so the new tag
+reaches a renderer at its next start, and a renderer treats a missing `locale` as
+unknown. The settings rows rox draws for it follow a switch at once
+([Settings](#settings)). The lines that follow are the same for every host, but a
 backdrop is sent no pointer and names the window's floor as its stage
 ([The backdrop](#the-backdrop)). A renderer whose manifest says
 `resizes` finds the mapping's own size under `frames`, the same as
@@ -1572,7 +1601,12 @@ that declares settings gets `settings` in `hello` and `settings` lines. Neither 
 grant and neither has a card line: a size is its own target's, which it already draws,
 and a setting's value is one the user picked for it from the choices it declared. Every
 renderer gets `host` in `hello`, and that isn't a grant either: where its own picture is
-shown tells it nothing about the music, the user or the theme.
+shown tells it nothing about the music, the user or the theme. Every renderer gets
+`locale` too, the language rox is shown in, without a grant or a card line. It does say
+something about the user, which `host` doesn't, but little: the plugins doc makes the
+same call for a plugin's `locale`, which [What it could
+send](10-plugins.md#what-it-could-send) leaves off the card's line for the same reason.
+A renderer without the network has nowhere to send it but its own picture.
 
 A renderer isn't told which track plays, a path, a key press, or anything about another
 item, and its wire has no way to call into rox. The cover is pixels with a counter, and the
@@ -2390,7 +2424,7 @@ synthetic spectrum, lends them from fd 3 up in rox's order with rox's environmen
 `ROX_CACHE_DIR` included, `rox-standin-cache` in the temp folder unless `--cache DIR`
 names another, and
 writes `hello`, with `--host` as its `host`, `panel` unless it names `target` or
-`backdrop`, a pool of one signal of each kind (`--empty-pool` for none), and
+`backdrop`, and `--locale` as its `locale`, `en-CA` unless it names another tag, a pool of one signal of each kind (`--empty-pool` for none), and
 `signals` lines about 60 a second from a scripted drive: a rest, a bass swell, then beats
 at 120 a minute, then the music stopping. With `--palette` it sends a `palette` line.
 With `--cover` it writes the transparent square and sends `{"cover":null}` ahead of the

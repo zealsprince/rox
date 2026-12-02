@@ -16,10 +16,10 @@ and sends each --set on a `settings` line at its time. With --cover and
 --spectrum
 the cover mapping (a generated test picture) and the spectrum mapping (a
 synthetic spectrum). It starts the renderer with those at fd 3 and up and the
-environment rox gives one, writes `hello`, a pool line, signals lines about 60
-a second from a scripted drive (a rest, a bass swell, then beats), palette,
-cover and, with --tempo, tempo lines, a pause and a resume, pointer events,
-and the music stopping,
+environment rox gives one, writes `hello` with --locale as its language, a
+pool line, signals lines about 60 a second from a scripted drive (a rest, a
+bass swell, then beats), palette, cover and, with --tempo, tempo lines, a
+pause and a resume, pointer events, and the music stopping,
 then closes stdin. It reads the renderer's announces and copies slots the way
 rox does, and reports what rox would have made of them.
 
@@ -922,7 +922,7 @@ def run(args):
         # between runs, as rox's is, and nothing confines the renderer to it.
         "ROX_CACHE_DIR": cache_dir(args.cache),
     }
-    hello = {"hello": API, "width": width, "height": height, "handle": 0, "host": args.host}
+    hello = {"hello": API, "width": width, "height": height, "handle": 0, "host": args.host, "locale": args.locale}
     if resizes:
         hello["frames"] = {"width": frames.width, "height": frames.height}
     settings = None
@@ -1332,6 +1332,7 @@ def main():
     parser.add_argument("--palette", action="store_true", help="send palette lines")
     parser.add_argument("--tempo", type=tempo_arg, default=False, help="send tempo lines with --spectrum, the playing track's beats a minute or `none` for a track rox has no tempo for")
     parser.add_argument("--host", choices=HOSTS, default="panel", help="where hello says the picture is shown: panel, target or backdrop (panel)")
+    parser.add_argument("--locale", default="en-CA", help="the language hello says rox is shown in, a BCP 47 tag (en-CA)")
     parser.add_argument("--empty-pool", action="store_true", help="send an empty pool")
     parser.add_argument("--program-folder", dest="program_folders", action="append", default=[], help="a Program Folder, searched after the package's bin")
     parser.add_argument("--dump", type=lambda s: {int(n) for n in s.split(",")}, default=set(), help="frame numbers to save as PPM, comma-separated")

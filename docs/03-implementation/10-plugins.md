@@ -214,6 +214,7 @@ The host sets `PYTHONDONTWRITEBYTECODE=1` for every plugin
 | `capabilities.unconfined` | Runs it with the user's permissions on purpose, and the card says so. Never beside `sandbox`. |
 | `programs` | Programs the plugin runs, by name. The page reports each as found on PATH or missing. Outside the sandbox rox enforces nothing with it. A sandboxed plugin's listed programs are granted their installs, and nothing else outside the system's folders runs. |
 | `config_schema` | JSON Schema for the plugin's settings. |
+| `translations` | Its settings' and actions' text in other languages. See [Translations](#translations). |
 
 A native entry names a binary per platform, keyed `<os>-<arch>` from Rust's own names
 (`linux`, `windows`, `macos`; `x86_64`, `aarch64`):
@@ -330,6 +331,97 @@ A catalog record's `previews` takes the same entries, with `file` a plain path o
 origin. A bare path string still reads, as a picture with no caption or theme. Its
 pictures are fetched only while the Catalog window is open, through the client's capped
 and cached fetch, and decoded under the same rules.
+
+## Translations
+
+A manifest can carry its descriptive text in other languages under a top-level
+`translations`, one object per language tag. `plugin.json` and `renderer.json` take the
+same key, and each kind fills in its own parts. The tones example's German:
+
+```json
+"translations": {
+  "de": {
+    "config": {
+      "volume": { "title": "Lautstärke", "description": "Spitzenpegel jedes Tons, ..." }
+    },
+    "actions": {
+      "export": {
+        "label": "Als WAV exportieren",
+        "params": { "seconds": { "title": "Länge", "description": "..." } }
+      }
+    }
+  }
+}
+```
+
+| Part | Kind | What it translates |
+|---|---|---|
+| `config.<key>` | plugin | `title` and `description` of the `config_schema` property `<key>` |
+| `actions.<id>.label` | plugin | The label of the action `<id>` in menus, its form's title and its toasts |
+| `actions.<id>.params.<key>` | plugin | `title` and `description` of that action's `params` property `<key>` |
+| `settings.<key>.title` | renderer | The title of the setting `<key>` ([the renderers doc](11-renderers.md#settings)) |
+| `settings.<key>.choices.<value>` | renderer | The label of that setting's choice `<value>` |
+
+A language with no `translations` reads as it always did, and a string a language leaves
+out shows as written. A tag is a language of two or three letters, then any subtags of
+one to eight letters or digits, joined by hyphens and 35 characters at most (`valid_tag`,
+`rox-plugins/src/translations.rs`). Tags match in any case.
+
+`spread` (`translations.rs`) reads the key after the manifest's own checks pass and puts
+each translation beside the string it replaces: `Translated` on an action
+(`ActionDecl::labels`, `ActionDecl::fields`), a setting (`RendererSetting::titles`) and a
+choice (`SettingChoice::labels`), and `Manifest::translated` for config fields and the
+list of languages. It never refuses the manifest. A translation is left out, and its
+reason added to `translated.left_out`, when it:
+
+- breaks the rule its plain string is held to: a setting's title or a choice's label
+  that's blank, over 48 characters or holds a control or bidi character
+  (`renderer_settings::plain`), or an action's label that's blank;
+- names a setting, choice, action, config field or param the manifest doesn't declare;
+- names a part rox doesn't translate, `name` or `label` among them, or the other kind's;
+- sits under a tag that isn't one, or one the manifest already named in another case;
+- isn't text, or an object where one belongs;
+- translates a config field that `sandbox.read` names as `config:<key>`.
+
+What's kept is then cleaned as its plain string is (`shown::manifest`,
+`rox-plugins/src/shown.rs`): an action's label and a field's title to 64 characters, a
+field's description to 1000 on one line, with control characters, bidi marks and
+zero-width characters dropped. A translation that cleans to nothing is dropped and the
+plain string shows. The Plugins and Renderers rows show `left_out` under "Some of its
+translations were left out", one reason a line, and the package runs as it would
+without them.
+
+rox picks per string at draw time (`Translated::shown`): the tag `rox_i18n::locale()`
+answers, then its language alone, so `pt` serves `pt-BR` and `zh` serves `zh-Hans`, then
+the plain string. rox's own fallback to its source language isn't followed, since the
+plain strings are the package's source. A `pt-BR` translation never serves `pt`, and
+`zh-Hant` never serves `zh-Hans`. Nothing is cached by language, so a language switch
+rewords the Plugins page, an action's menu and a renderer's setting rows the next time
+they draw, and no package restarts.
+
+Identity is never translated: the id, the name, the version, the author, the licence,
+the website, the description, a source's label and icon, a declared panel's name, a
+renderer's label, a wanted signal's name and a preview's caption. Neither is a config
+field that names a folder the user picks, since the enable card and the Plugins page
+name that folder by the field's title. The card reads the plain strings everywhere,
+action labels included, so a translation can't change what it says a package is or
+asks for. The control socket and MCP list actions with their plain labels too
+(`actions`, `rox-services/src/plugin_actions.rs`), since a script matches on them; menus
+use `shown_actions`.
+
+`rox --check` refuses a package with anything in `left_out`, with the reasons joined, so
+a catalog never lists one. A package that passes reports `languages`, the tags it
+carries, and `strings`: every string rox translates, as `{ "at", "plain",
+"translations" }` with `at` the path above, `plain` the string as rox shows it and
+`translations` an object of tag to text, after cleaning. A string with no translations
+is listed with an empty object. A picked folder's field isn't listed.
+
+`translations` is part of the manifest, so the folder hash covers it. An approved
+package whose translations change has a new hash and goes down the re-approval path
+like any other manifest change: it switches off, and its card's reason reads that the
+manifest changed, though not in anything it asks for (`Since::Manifest`,
+`rox-services/src/plugins.rs`). Developer mode treats it as a manifest change and
+switches the package off too.
 
 ## The wire
 
@@ -1367,8 +1459,9 @@ The Plugins page's copy, in English, for finding each string in the other locale
 | Remove body, Missing plugin | Its tracks, synced collections and settings go. It's already gone from the plugins folder, so it won't show here again. |
 
 The keys are `settings-plugins-*` in `crates/rox-i18n/locales/*/rox.ftl`. The manifest's
-own text (name, description, the source label, config titles) isn't translated: a
-plugin shows in its author's language.
+own text shows in its author's language, except what its `translations` carry for
+config fields and actions ([Translations](#translations)). The name, description and
+source label are never translated.
 
 The gate doesn't defend the machine against local software. Anything that can write the
 plugins folder can write `session.json` too. It makes sure nothing runs that the user

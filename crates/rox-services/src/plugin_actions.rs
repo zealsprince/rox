@@ -91,6 +91,32 @@ pub fn actions(source: &str) -> Vec<ActionDecl> {
         .unwrap_or_default()
 }
 
+/// The socket keeps the plain labels: they're what a script matches on.
+pub fn shown_actions(source: &str) -> Vec<ActionDecl> {
+    let locale = rox_i18n::locale();
+
+    actions(source)
+        .into_iter()
+        .map(|action| in_language(action, locale))
+        .collect()
+}
+
+fn in_language(mut action: ActionDecl, locale: &str) -> ActionDecl {
+    action.label = action.labels.shown(&action.label, locale).to_string();
+
+    for (key, texts) in &action.fields {
+        let property = action
+            .params
+            .get_mut("properties")
+            .and_then(|properties| properties.get_mut(key.as_str()));
+        if let Some(property) = property {
+            texts.apply(property, locale);
+        }
+    }
+
+    action
+}
+
 pub enum Started {
     Done(Outcome),
     Job(Arc<Job>),
@@ -285,5 +311,34 @@ mod tests {
         report(source, flags("t1", &["favourite", "online"]));
         assert_eq!(known_flags(source)["t1"], ["favourite", "online"]);
         assert_eq!(flags_since(source, 0).map(|(seen, _)| seen), Some(1));
+    }
+
+    #[test]
+    fn an_action_is_shown_in_rox_language_and_keeps_its_id_and_schema() {
+        let document = json!({
+            "id": "tones", "name": "Tones", "version": "1.0.0", "api": 1,
+            "entry": { "script": { "path": "tones.py", "interpreter": "python3" } },
+            "capabilities": { "source": { "label": "Tones", "actions": [{
+                "id": "export", "label": "Export WAV", "on": ["track"],
+                "params": { "type": "object", "properties": {
+                    "seconds": { "type": "integer", "title": "Length", "minimum": 1 } } }
+            }] } },
+            "translations": { "de": { "actions": { "export": {
+                "label": "WAV exportieren",
+                "params": { "seconds": { "title": "Länge" } }
+            } } } },
+        });
+        let manifest = rox_plugins::manifest::parse(&document.to_string()).unwrap();
+        let action = manifest.capabilities.source.unwrap().actions.remove(0);
+
+        let german = in_language(action.clone(), "de");
+        assert_eq!(german.id, "export");
+        assert_eq!(german.label, "WAV exportieren");
+        assert_eq!(german.params["properties"]["seconds"]["title"], "Länge");
+        assert_eq!(german.params["properties"]["seconds"]["minimum"], 1);
+
+        let french = in_language(action, "fr");
+        assert_eq!(french.label, "Export WAV");
+        assert_eq!(french.params["properties"]["seconds"]["title"], "Length");
     }
 }

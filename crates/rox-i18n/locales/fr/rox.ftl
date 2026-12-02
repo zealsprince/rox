@@ -1517,6 +1517,7 @@ settings-plugins-standing-stopped = Arrêté après des plantages répétés
 settings-plugins-standing-needs = Requiert { $programs }
 settings-plugins-failed-title = Ce plugin ne peut pas s'exécuter
 settings-plugins-sync-failed = La dernière synchronisation a échoué
+settings-plugins-untranslated-title = Certaines de ses traductions ont été écartées
 settings-plugins-scrobble = Scrobbler les écoutes
     .description = Envoie ce que ce plugin joue à vos services de scrobbling. Proposé parce que le plugin le demande
 settings-plugins-favourites = Synchroniser les favoris

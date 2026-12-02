@@ -556,6 +556,7 @@ pub fn start(
         resizes: asks.resizes,
         settings: (!asks.settings.is_empty()).then_some(&settings),
         host,
+        locale: rox_i18n::locale(),
     };
     let started = launch(folder, &tier, handle, cover, spectrum, texture, &hello);
     if started.is_err() {
@@ -604,6 +605,7 @@ struct Hello<'a> {
     resizes: bool,
     settings: Option<&'a serde_json::Map<String, serde_json::Value>>,
     host: HostKind,
+    locale: &'a str,
 }
 
 type Launched = (Process, ChildStdin, ChildStdout);
@@ -666,6 +668,7 @@ fn launch(
         "height": height,
         "handle": process.handle().unwrap_or(0),
         "host": said.host.key(),
+        "locale": said.locale,
     });
     if said.resizes {
         hello["frames"] = json!({ "width": frames_w, "height": frames_h });
@@ -1839,6 +1842,7 @@ mod tests {
             resizes: false,
             settings: None,
             host: HostKind::Panel,
+            locale: "en-CA",
         };
         spawned_with(tag, cover, texture, spectrum, &fixed)
     }
@@ -1987,8 +1991,8 @@ done
         assert!(vars.ends_with("|unset"), "no ROX_SPECTRUM_FD: {vars}");
         assert_eq!(
             hello,
-            json!({ "hello": API, "width": 64, "height": 32, "handle": 0, "host": "panel" }),
-            "hello holds the sizes, the handle and the host, and no grant"
+            json!({ "hello": API, "width": 64, "height": 32, "handle": 0, "host": "panel", "locale": "en-CA" }),
+            "hello holds the sizes, the handle, the host and the language, and no grant"
         );
 
         let (hello, _, _) = spawned("spectrum-hello", false, false, true);
@@ -2010,6 +2014,7 @@ done
             resizes: true,
             settings: Some(&settings),
             host: HostKind::Target,
+            locale: "pt-BR",
         };
         let (hello, vars, _) = spawned_with("resizes", false, false, false, &said);
 
@@ -2021,6 +2026,7 @@ done
                 "height": 360,
                 "handle": 0,
                 "host": "target",
+                "locale": "pt-BR",
                 "frames": { "width": 1920, "height": 1080 },
                 "settings": { "look": "ice" },
             })
@@ -2046,9 +2052,11 @@ done
                 resizes: false,
                 settings: None,
                 host,
+                locale: "de",
             };
             let (hello, _, _) = spawned_with(&format!("host-{word}"), false, false, false, &said);
             assert_eq!(hello["host"], word);
+            assert_eq!(hello["locale"], "de");
         }
     }
 

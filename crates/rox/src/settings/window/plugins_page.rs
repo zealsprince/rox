@@ -1332,8 +1332,22 @@ impl SettingsWindow {
             )
         });
 
+        let left_out = folder
+            .filter(|_| refused.is_none())
+            .and_then(|folder| folder.manifest.as_ref())
+            .map(|manifest| &manifest.translated.left_out)
+            .filter(|reasons| !reasons.is_empty())
+            .map(|reasons| {
+                panel::banner(
+                    panel::Tone::Warn,
+                    rox_i18n::t!("settings-plugins-untranslated-title"),
+                    reasons.iter().map(|why| why.clone().into()).collect(),
+                )
+            });
+
         let below = open
             || failure.is_some()
+            || left_out.is_some()
             || sync_error.is_some()
             || said.is_some()
             || upgraded.is_some()
@@ -1370,6 +1384,7 @@ impl SettingsWindow {
                     vec![error.into()],
                 ))
             })
+            .children(left_out)
             .children(upgraded)
             .children(turned_away)
             .when(open, |d| {
@@ -1447,7 +1462,14 @@ impl SettingsWindow {
             _ => Vec::new(),
         };
 
-        for (key, schema) in properties(folder) {
+        let locale = rox_i18n::locale();
+        let translated = manifest.map(|m| &m.translated.config);
+
+        for (key, mut schema) in properties(folder) {
+            if let Some(texts) = translated.and_then(|config| config.get(&key)) {
+                texts.apply(&mut schema, locale);
+            }
+
             let title = schema["title"]
                 .as_str()
                 .filter(|title| !title.is_empty())

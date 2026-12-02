@@ -26,6 +26,8 @@ pub fn manifest(mut manifest: Manifest) -> Manifest {
         for action in &mut source.actions {
             name(&mut action.label);
             schema(&mut action.params);
+            action.labels.clean(|text| plain(text, NAME_MAX, false));
+            action.fields.values_mut().for_each(field);
         }
     }
     for panel in &mut caps.panels {
@@ -36,8 +38,16 @@ pub fn manifest(mut manifest: Manifest) -> Manifest {
     }
 
     schema(&mut manifest.config_schema);
+    manifest.translated.config.values_mut().for_each(field);
 
     manifest
+}
+
+fn field(field: &mut crate::translations::FieldText) {
+    field.clean(
+        |text| plain(text, NAME_MAX, false),
+        |text| plain(text, DESCRIPTION_MAX, false),
+    );
 }
 
 fn schema(value: &mut Value) {

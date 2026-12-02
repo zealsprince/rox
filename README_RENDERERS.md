@@ -220,6 +220,44 @@ of the folder hash, so changing one asks for approval again like any other file.
 The stand-in can make one for you: `--dump 80 --dump-dir .` writes frame 80 as a PPM,
 which any image tool turns into a PNG. Both examples carry a picture made that way.
 
+## Translating a renderer's text
+
+A renderer can carry its settings' titles and its choices' labels in other languages,
+under a top-level `translations` key with one object per language tag. Plasma's German:
+
+```json
+"translations": {
+  "de": {
+    "settings": {
+      "look": {
+        "title": "Aussehen",
+        "choices": { "rainbow": "Regenbogen", "ember": "Glut", "ice": "Eis" }
+      },
+      "rate": { "title": "Bilder pro Sekunde" }
+    }
+  }
+}
+```
+
+A setting is named by its `key` and a choice by its `value`, and a string you leave out
+shows as written. rox picks by the language its interface is in: that tag, then the
+language alone, so `pt` covers `pt-BR`, then the string as written. Switching rox's
+language rewords the settings rows at once, without restarting the renderer, and the
+renderer is still sent the same values. The renderer's name, author, licence,
+description, label and signal names are never translated, and the enable card always
+shows them as written.
+
+Each translation is held to the rules of the string it replaces: at most 48 characters,
+not blank, no control character or bidi mark. One that breaks them, or names a setting or
+choice the manifest doesn't declare, is left out and the plain string shows, with a line
+on the renderer's row saying why. The renderer still loads. `rox --check` refuses a
+package with one, and lists the languages it carries and each string beside its
+translations. Translations are part of the manifest, so changing one asks for approval
+again.
+
+`hello` also says which language rox is shown in, as `locale`, for a renderer that draws
+text of its own. The stand-in sends `en-CA` unless `--locale` names another tag.
+
 ## The full contract
 
 [docs/03-implementation/11-renderers.md](docs/03-implementation/11-renderers.md) holds

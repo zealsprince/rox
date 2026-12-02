@@ -66,6 +66,7 @@ pub(crate) fn setting_rows<P: 'static>(
     cx: &mut Context<P>,
 ) -> Vec<SettingRow> {
     let (values, _) = renderer_settings::values(declared, stored);
+    let locale = rox_i18n::locale();
     let mut rows = Vec::new();
 
     for setting in declared {
@@ -85,7 +86,10 @@ pub(crate) fn setting_rows<P: 'static>(
                     let options: Vec<(SharedString, usize)> = choices
                         .iter()
                         .enumerate()
-                        .map(|(ix, choice)| (SharedString::from(choice.label.clone()), ix))
+                        .map(|(ix, choice)| {
+                            let label = choice.labels.shown(&choice.label, locale);
+                            (SharedString::from(label.to_string()), ix)
+                        })
                         .collect();
                     let at = choices
                         .iter()
@@ -106,10 +110,8 @@ pub(crate) fn setting_rows<P: 'static>(
                     let options: Vec<(String, SharedString)> = choices
                         .iter()
                         .map(|choice| {
-                            (
-                                choice.value.clone(),
-                                SharedString::from(choice.label.clone()),
-                            )
+                            let label = choice.labels.shown(&choice.label, locale);
+                            (choice.value.clone(), SharedString::from(label.to_string()))
                         })
                         .collect();
                     picker(
@@ -160,7 +162,13 @@ pub(crate) fn setting_rows<P: 'static>(
         };
 
         rows.push(SettingRow {
-            title: SharedString::from(setting.title.trim().to_string()),
+            title: SharedString::from(
+                setting
+                    .titles
+                    .shown(&setting.title, locale)
+                    .trim()
+                    .to_string(),
+            ),
             control,
         });
     }

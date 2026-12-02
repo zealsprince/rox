@@ -13,6 +13,7 @@ pub mod sandbox;
 pub mod search;
 pub mod shown;
 pub mod stream;
+pub mod translations;
 pub mod wire;
 
 pub use host::{Host, HostConfig, Status, Timeouts};

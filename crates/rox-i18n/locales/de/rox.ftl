@@ -1476,6 +1476,7 @@ settings-plugins-standing-stopped = Nach wiederholten Abstürzen gestoppt
 settings-plugins-standing-needs = Braucht { $programs }
 settings-plugins-failed-title = Dieses Plugin kann nicht laufen
 settings-plugins-sync-failed = Der letzte Abgleich ist fehlgeschlagen
+settings-plugins-untranslated-title = Einige seiner Übersetzungen wurden weggelassen
 settings-plugins-scrobble = Wiedergaben scrobbeln
     .description = Schickt, was dieses Plugin abspielt, an deine Scrobbler. Angeboten, weil das Plugin darum bittet
 settings-plugins-favourites = Favoriten abgleichen

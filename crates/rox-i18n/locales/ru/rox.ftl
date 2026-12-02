@@ -1491,6 +1491,7 @@ settings-plugins-standing-stopped = Остановлен после повтор
 settings-plugins-standing-needs = Нужен { $programs }
 settings-plugins-failed-title = Этот плагин не может работать
 settings-plugins-sync-failed = Последняя синхронизация не удалась
+settings-plugins-untranslated-title = Некоторые его переводы не использованы
 settings-plugins-scrobble = Скробблить прослушивания
     .description = Отправлять то, что играет этот плагин, в ваши скробблеры. Предлагается, потому что плагин об этом просит
 settings-plugins-favourites = Синхронизировать избранное

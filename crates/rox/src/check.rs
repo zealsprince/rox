@@ -282,6 +282,10 @@ fn check_package(scratch: &Scratch, file: &Path, since: Option<&Path>) -> Result
         .manifest
         .clone()
         .ok_or("the package has no manifest")?;
+    // rox shows a package with a bad translation, but a reviewer is never handed one.
+    if !manifest.translated.left_out.is_empty() {
+        return Err(manifest.translated.left_out.join("; "));
+    }
     let tier = declared_tier(&loaded);
 
     let record = match since {
@@ -371,6 +375,8 @@ fn check_package(scratch: &Scratch, file: &Path, since: Option<&Path>) -> Result
         "card": model_json(&model, &pictures.0),
         "card_text": model_text(&model, &pictures.0),
         "update": record.is_some(),
+        "languages": manifest.translated.languages,
+        "strings": strings_json(&manifest),
     });
 
     if let Some(hosts) = hosts {
@@ -378,6 +384,99 @@ fn check_package(scratch: &Scratch, file: &Path, since: Option<&Path>) -> Result
     }
 
     Ok(report)
+}
+
+/// Every string rox translates, as the package's row and menus show it, beside its translations.
+fn strings_json(manifest: &rox_plugins::Manifest) -> Vec<Value> {
+    let mut out = Vec::new();
+
+    let picked = manifest
+        .capabilities
+        .sandbox
+        .as_ref()
+        .map(|access| access.picked())
+        .unwrap_or_default();
+    let config = manifest.config_schema["properties"].as_object();
+    for (key, property) in config.into_iter().flatten() {
+        if !picked.contains(key) {
+            let texts = manifest.translated.config.get(key);
+            out.extend(field_json(&format!("config.{key}"), property, texts));
+        }
+    }
+
+    let actions = manifest.capabilities.source.iter().flat_map(|s| &s.actions);
+    for action in actions {
+        let at = format!("actions.{}", action.id);
+        out.extend(string_json(
+            format!("{at}.label"),
+            &action.label,
+            &action.labels,
+        ));
+        for (key, property) in action.param_fields() {
+            let texts = action.fields.get(&key);
+            out.extend(field_json(&format!("{at}.params.{key}"), &property, texts));
+        }
+    }
+
+    let settings = manifest
+        .capabilities
+        .renderer
+        .iter()
+        .flat_map(|r| &r.settings);
+    for setting in settings {
+        let at = format!("settings.{}", setting.key);
+        out.extend(string_json(
+            format!("{at}.title"),
+            &setting.title,
+            &setting.titles,
+        ));
+        for choice in &setting.choices {
+            let at = format!("{at}.choices.{}", choice.value);
+            out.extend(string_json(at, &choice.label, &choice.labels));
+        }
+    }
+
+    out
+}
+
+fn field_json(
+    at: &str,
+    property: &Value,
+    texts: Option<&rox_plugins::translations::FieldText>,
+) -> Vec<Value> {
+    let none = rox_plugins::translations::Translated::default();
+    let parts = [
+        ("title", texts.map_or(&none, |texts| &texts.title)),
+        (
+            "description",
+            texts.map_or(&none, |texts| &texts.description),
+        ),
+    ];
+
+    parts
+        .into_iter()
+        .filter_map(|(part, texts)| {
+            let plain = property[part].as_str().unwrap_or_default();
+            string_json(format!("{at}.{part}"), plain, texts)
+        })
+        .collect()
+}
+
+fn string_json(
+    at: String,
+    plain: &str,
+    texts: &rox_plugins::translations::Translated,
+) -> Option<Value> {
+    if plain.is_empty() && texts.is_empty() {
+        return None;
+    }
+
+    let translations: serde_json::Map<String, Value> = texts
+        .iter()
+        .map(|(tag, text)| (tag.to_string(), json!(text)))
+        .collect();
+
+    Some(json!({ "at": at, "plain": plain, "translations": translations }))
 }
 
 fn entry_json(entry: &rox_plugins::manifest::Entry) -> Value {
@@ -855,6 +954,16 @@ mod tests {
     }
 
     fn renderer(scratch: &Scratch, id: &str, version: &str, renderer: Value) -> PathBuf {
+        translated(scratch, id, version, renderer, Value::Null)
+    }
+
+    fn translated(
+        scratch: &Scratch,
+        id: &str,
+        version: &str,
+        renderer: Value,
+        translations: Value,
+    ) -> PathBuf {
         let folder = scratch.join(&format!("src/{version}/{id}"));
         let manifest = json!({
             "id": id,
@@ -864,6 +973,7 @@ mod tests {
             "entry": { "native": { rox_plugins::manifest::platform(): "bin/glow" } },
             "meta": { "author": "someone", "license": "MIT" },
             "capabilities": { "renderer": renderer },
+            "translations": translations,
         });
         write(
             &folder.join("renderer.json"),
@@ -960,6 +1070,49 @@ mod tests {
         assert!(
             changed.contains(&"Network") && changed.contains(&"Cover art"),
             "{changed:?}"
+        );
+    }
+
+    #[test]
+    fn a_renderer_reports_its_languages_and_refuses_a_bad_translation() {
+        let scratch = Scratch::new("test-translations");
+        let settings = json!({ "label": "Glow", "settings": [{
+            "key": "look", "type": "enum", "title": "Look",
+            "choices": [{ "value": "ice", "label": "Ice" }, { "value": "ember", "label": "Ember" }]
+        }] });
+
+        let file = translated(
+            &scratch,
+            "glow",
+            "1.0",
+            settings.clone(),
+            json!({ "de": { "settings": { "look": { "title": "Aussehen", "choices": { "ice": "Eis" } } } } }),
+        );
+        let report = check_file(&scratch, &file, None, None);
+        assert_eq!(report["ok"], json!(true), "{report}");
+        assert_eq!(report["languages"], json!(["de"]));
+        assert_eq!(
+            report["strings"],
+            json!([
+                { "at": "settings.look.title", "plain": "Look", "translations": { "de": "Aussehen" } },
+                { "at": "settings.look.choices.ice", "plain": "Ice", "translations": { "de": "Eis" } },
+                { "at": "settings.look.choices.ember", "plain": "Ember", "translations": {} },
+            ])
+        );
+        assert_eq!(report["name"], "Glow", "identity is reported as written");
+
+        let hostile = translated(
+            &scratch,
+            "glow",
+            "2.0",
+            settings,
+            json!({ "de": { "settings": { "look": { "title": "Aus\u{202e}sehen" } } } }),
+        );
+        let report = check_file(&scratch, &hostile, None, None);
+        assert_eq!(report["ok"], json!(false));
+        assert_eq!(
+            report["refused"],
+            "renderer.json: translations.de.settings.look.title has a control or direction character"
         );
     }
 

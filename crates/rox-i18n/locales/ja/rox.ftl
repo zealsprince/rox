@@ -1456,6 +1456,7 @@ settings-plugins-standing-stopped = クラッシュが続いたため停止
 settings-plugins-standing-needs = { $programs } が必要
 settings-plugins-failed-title = このプラグインは動かせません
 settings-plugins-sync-failed = 前回の同期に失敗しました
+settings-plugins-untranslated-title = 一部の翻訳は使われていません
 settings-plugins-scrobble = 再生を Scrobble する
     .description = このプラグインで再生した曲を Scrobble 先に送る。プラグインが求めているので表示している
 settings-plugins-favourites = お気に入りを同期

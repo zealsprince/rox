@@ -524,6 +524,52 @@ don't break older hosts. A new top-level key means a new `api` version. A plugin
 neither `capabilities.source` nor a provider loads but never starts, since those are
 the capabilities the host runs.
 
+### Translating a plugin's text
+
+A plugin can carry the text of its settings and actions in other languages, under a
+top-level `translations` key with one object per language tag. The tones example's
+German:
+
+```json
+"translations": {
+  "de": {
+    "config": {
+      "volume": {
+        "title": "Lautstärke",
+        "description": "Spitzenpegel jedes Tons, in Prozent der Vollaussteuerung. ..."
+      }
+    },
+    "actions": {
+      "export": {
+        "label": "Als WAV exportieren",
+        "params": {
+          "seconds": { "title": "Länge", "description": "Sekunden jedes Tons, die geschrieben werden." }
+        }
+      }
+    }
+  }
+}
+```
+
+`config` translates a `config_schema` field's `title` and `description`, by the field's
+key. `actions` translates an action's `label` and its `params` fields, by the action's
+`id`. A string you leave out shows as written. rox picks by the language its interface is
+in: that tag, then the language alone, so `pt` covers `pt-BR`, then the string as
+written. Switching rox's language rewords the Plugins page and the menus at once, without
+restarting the plugin.
+
+The plugin's name, author, licence, description, source label and panel names are never
+translated, and neither is a field that `sandbox.read` names as `config:<key>`, since the
+enable card names that folder. The card always shows your text as written, so a
+translation can't change what it says the plugin is or asks for.
+
+A translation is held to the rules of the string it replaces. One that breaks them, or
+names a field, an action or a part rox doesn't translate, is left out and the plain
+string shows, with a line on the plugin's row saying why. The plugin still loads.
+`rox --check` refuses a package with one, and lists the languages a package carries and
+each string beside its translations. Translations are part of the manifest, so changing
+one asks for approval again like any change to it.
+
 ## Wire format
 
 rox writes requests to the plugin's stdin and reads answers from its stdout. One JSON
@@ -591,8 +637,9 @@ there are none. The answer's `api` has to be one the host supports, or rox hangs
 
 `locale` is the language rox's interface is in, as a BCP 47 tag like `en-CA` or
 `zh-Hans`. A plugin can use it for the text it writes itself: titles and lines it makes
-up, errors, and action messages. Text from the manifest, like an action's label, still
-shows as written. rox takes the locale when it starts the plugin, so a language change
+up, errors, and action messages. Text from the manifest, like an action's label, is
+translated in the manifest itself ([Translating a plugin's text](#translating-a-plugins-text)).
+rox takes the locale when it starts the plugin, so a language change
 reaches a running plugin the next time it starts. A host from before `locale` doesn't
 send it, so a plugin treats a missing `locale` as unknown.
 
@@ -1030,7 +1077,7 @@ offers it:
 
 A name rox doesn't know is skipped. A plugin can declare up to 16 actions, and an `id`
 that repeats, an empty `label` or an empty `on` refuses the plugin. The label shows as
-written, untranslated.
+written unless the manifest carries a translation for it.
 
 `icon` is optional: an SVG in the plugin's folder, held to the same rules as the source
 icon (see [The icon](#the-icon)), and a bad one refuses the plugin the same way. Without

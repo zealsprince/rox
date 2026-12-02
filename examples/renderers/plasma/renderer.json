@@ -50,5 +50,16 @@
         }
       ]
     }
+  },
+  "translations": {
+    "de": {
+      "settings": {
+        "look": {
+          "title": "Aussehen",
+          "choices": { "rainbow": "Regenbogen", "ember": "Glut", "ice": "Eis" }
+        },
+        "rate": { "title": "Bilder pro Sekunde" }
+      }
+    }
   }
 }

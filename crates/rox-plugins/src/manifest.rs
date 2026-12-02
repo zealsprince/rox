@@ -38,6 +38,10 @@ pub struct Manifest {
     pub programs: Vec<String>,
     #[serde(default)]
     pub config_schema: serde_json::Value,
+    #[serde(default)]
+    pub translations: serde_json::Value,
+    #[serde(skip)]
+    pub translated: crate::translations::Translations,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -263,6 +267,10 @@ pub struct ActionDecl {
     pub icon: String,
     #[serde(default)]
     pub when: String,
+    #[serde(skip)]
+    pub labels: crate::translations::Translated,
+    #[serde(skip)]
+    pub fields: BTreeMap<String, crate::translations::FieldText>,
 }
 
 impl ActionDecl {
@@ -376,7 +384,7 @@ pub(crate) fn parse_in(text: &str, file: &str) -> Result<Manifest, String> {
         return Err(format!("{file} is larger than {MAX_BYTES} bytes"));
     }
 
-    let manifest: Manifest = serde_json::from_str(text).map_err(|e| format!("{file}: {e}"))?;
+    let mut manifest: Manifest = serde_json::from_str(text).map_err(|e| format!("{file}: {e}"))?;
 
     if !valid_id(&manifest.id) {
         return Err(format!(
@@ -397,6 +405,8 @@ pub(crate) fn parse_in(text: &str, file: &str) -> Result<Manifest, String> {
     check_confinement(&manifest)?;
     check_panels(&manifest)?;
     check_actions(&manifest)?;
+
+    crate::translations::spread(&mut manifest);
 
     Ok(manifest)
 }

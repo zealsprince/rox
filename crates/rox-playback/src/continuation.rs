@@ -993,7 +993,7 @@ mod tests {
         draw_before(Mode::Continue, Order::Browse, conn, seed).map(|pick| pick.id)
     }
 
-    /// Andrew's case: play track 6 of an album, let it run on, then press
+    /// Play track 6 of an album, let it run on, then press
     /// Previous at the front until the album's first track.
     #[test]
     fn previous_walks_back_up_the_view_from_the_middle_to_its_first_track() {

@@ -208,7 +208,7 @@ impl Drop for Rig {
     }
 }
 
-/// Andrew's case: the front track is partway in, Previous fills the one
+/// The front track is partway in, Previous fills the one
 /// before it, then Next walks forward over it onto the old front and on.
 #[test]
 fn a_track_filled_in_ahead_of_the_front_plays_and_next_walks_on_from_it() {

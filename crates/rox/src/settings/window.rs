@@ -72,6 +72,7 @@ mod application_page;
 mod audio_page;
 mod integrations_page;
 mod keymap_page;
+mod layout_page;
 mod library_page;
 mod mcp_page;
 mod ml_models_page;
@@ -161,13 +162,14 @@ enum Page {
     Renderers,
     Shader,
     Workspace,
+    Layout,
 }
 
 impl Page {
     fn holds_custom_content(self) -> bool {
         matches!(
             self,
-            Page::Plugins | Page::Renderers | Page::Shader | Page::Workspace
+            Page::Plugins | Page::Renderers | Page::Shader | Page::Workspace | Page::Layout
         )
     }
 }
@@ -204,6 +206,11 @@ const PAGES: &[(Page, &str, &str)] = &[
         Page::Workspace,
         "settings-page-workspace",
         icons::APP_WINDOW,
+    ),
+    (
+        Page::Layout,
+        "settings-page-layout",
+        icons::LAYOUT_DASHBOARD,
     ),
 ];
 
@@ -1336,6 +1343,7 @@ impl SettingsWindow {
             Page::Renderers => self.renderers_page(q, cx),
             Page::Storage => self.storage_page(q, cx),
             Page::Workspace => self.workspace_page(q, cx),
+            Page::Layout => self.layout_page(q, cx),
         }
     }
 
@@ -1685,6 +1693,7 @@ mod tests {
             Page::Shader => "settings-page-shader",
             Page::Storage => "settings-page-storage",
             Page::Workspace => "settings-page-workspace",
+            Page::Layout => "settings-page-layout",
         }
     }
 
@@ -1705,6 +1714,7 @@ mod tests {
         Page::Shader,
         Page::Storage,
         Page::Workspace,
+        Page::Layout,
     ];
 
     #[test]
@@ -1720,7 +1730,7 @@ mod tests {
     }
 
     #[test]
-    fn the_custom_content_pages_are_plugins_renderers_shader_and_workspace() {
+    fn the_custom_content_pages_are_plugins_renderers_shader_workspace_and_layout() {
         let custom: Vec<&str> = PAGES
             .iter()
             .filter(|&&(page, ..)| page.holds_custom_content())
@@ -1733,12 +1743,13 @@ mod tests {
                 "settings-page-renderers",
                 "settings-page-shader",
                 "settings-page-workspace",
+                "settings-page-layout",
             ]
         );
     }
 
     #[test]
-    fn the_nav_sorts_rox_pages_then_custom_content_pages_alphabetically() {
+    fn the_nav_sorts_rox_pages_alphabetically_then_custom_content_with_layout_under_workspace() {
         let split = PAGES
             .iter()
             .position(|&(page, ..)| page.holds_custom_content())
@@ -1749,12 +1760,33 @@ mod tests {
             "a rox page sits among the custom content pages"
         );
 
-        for group in [core, custom] {
-            let labels: Vec<String> = group.iter().map(|&(_, l, _)| l.to_lowercase()).collect();
-            let mut want = labels.clone();
-            want.sort();
-            assert_eq!(labels, want, "the sidebar is out of alphabetical order");
-        }
+        let labels: Vec<String> = core.iter().map(|&(_, l, _)| l.to_lowercase()).collect();
+        let mut want = labels.clone();
+        want.sort();
+        assert_eq!(labels, want, "the rox pages are out of alphabetical order");
+
+        let labels: Vec<&str> = custom.iter().map(|&(_, l, _)| l).collect();
+        let workspace = labels
+            .iter()
+            .position(|&l| l == "settings-page-workspace")
+            .expect("a Workspace page");
+        assert_eq!(
+            labels.get(workspace + 1),
+            Some(&"settings-page-layout"),
+            "Layout belongs directly under Workspace"
+        );
+
+        let rest: Vec<&str> = labels
+            .iter()
+            .copied()
+            .filter(|&l| l != "settings-page-layout")
+            .collect();
+        let mut want = rest.clone();
+        want.sort();
+        assert_eq!(
+            rest, want,
+            "the custom content pages are out of alphabetical order"
+        );
     }
 
     #[test]
@@ -1774,6 +1806,18 @@ mod tests {
             .find(|&&(_, label, _)| label == "settings-page-shader")
             .expect("a Shader page");
         assert_eq!(entry.2, icons::BLEND);
+    }
+
+    #[test]
+    fn no_two_pages_share_an_icon() {
+        for (index, &(_, label, icon)) in PAGES.iter().enumerate() {
+            assert!(
+                PAGES[index + 1..]
+                    .iter()
+                    .all(|&(_, _, other)| other != icon),
+                "{label} shares its icon with a later page"
+            );
+        }
     }
 
     #[test]

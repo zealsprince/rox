@@ -57,7 +57,7 @@ either state, since an empty window has nothing else to do.
 The Panels menu's first row opens the Composition window (`composition_window.rs`): the
 window's dock as a tree of splits, tab groups and panels, with arrows to reorder a row,
 a lock and a gear on each panel, and Convert to Canvas (see Canvases below). The
-Workspace settings page's Composition section embeds the same `CompositionView`, so the
+Layout settings page's Composition section embeds the same `CompositionView`, so the
 two always show the same thing. A panel row in a tab group also has a cross that
 removes the panel through the same `TabPanel::remove_panel` a close runs. Like the
 arrows, it works with design mode off as well. A locked panel asks first, and Undo
@@ -593,7 +593,7 @@ catalog ([ADR 33](../02-architecture/decisions/33-adr-canvas-panel.md)). It plac
 in 3D space under its own camera. It docks, tabs and pops out like any panel, and the
 window's root stays the dock: a full-window canvas is a dock holding one canvas panel in
 one tab group, which draws no tab chrome. Convert to Canvas, in the Composition window
-and the Workspace page's Composition section, builds exactly that from the current
+and the Layout page's Composition section, builds exactly that from the current
 layout (`Workspace::convert_layout_to_canvas`; the keymap's `convert_layout_to_canvas`
 and the socket's `rox::ConvertLayoutToCanvas` reach the same call). Its confirm offers
 two forms, and the window looks the same afterwards in either.

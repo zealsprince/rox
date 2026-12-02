@@ -1074,6 +1074,44 @@ pub fn track_actions_with(
     } else {
         menu
     };
+    // A handful of picked rows can be linked as one recording, and a linked
+    // row can leave its group. Past the cap neither is offered: a recording
+    // on that many releases is rare, a whole album picked by habit isn't,
+    // and each row costs a lookup.
+    let (can_link, linked) = match ids.len() <= LINK_MAX {
+        true => {
+            let library = state.library.read(cx);
+            (library.can_link(&ids), library.any_linked(&ids))
+        }
+        false => (false, false),
+    };
+    let (link_state, link_ids) = (state.clone(), ids.clone());
+    let (unlink_state, unlink_ids) = (state.clone(), ids.clone());
+    let menu = menu
+        .when(can_link, |menu| {
+            menu.item(
+                PopupMenuItem::new(rox_i18n::t!("panel-link-recordings"))
+                    .icon(Icon::default().path(icons::LINK))
+                    .on_click(move |_, _, cx| {
+                        let ids = link_ids.clone();
+                        link_state
+                            .library
+                            .update(cx, |library, cx| library.link_tracks(&ids, cx));
+                    }),
+            )
+        })
+        .when(linked, |menu| {
+            menu.item(
+                PopupMenuItem::new(rox_i18n::t!("panel-unlink-recording"))
+                    .icon(Icon::default().path(icons::LINK))
+                    .on_click(move |_, _, cx| {
+                        let ids = unlink_ids.clone();
+                        unlink_state
+                            .library
+                            .update(cx, |library, cx| library.unlink_tracks(&ids, cx));
+                    }),
+            )
+        });
     // One plugin row gets its page on the service, when the plugin has one.
     let plugin = match ids.as_slice() {
         [id] => state
@@ -1655,6 +1693,9 @@ pub trait PanelSettings: Panel {
 /// Under it the press stays a click, so an anchor over controls works like
 /// a hidden macOS titlebar.
 const ANCHOR_SLOP: Pixels = px(6.);
+
+/// The most picked rows the track menu offers to link or unlink.
+const LINK_MAX: usize = 8;
 
 thread_local! {
     /// The pending anchor drag's window and press point. One pointer and one

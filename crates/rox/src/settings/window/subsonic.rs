@@ -56,6 +56,9 @@ pub(crate) struct SubsonicForm {
     /// cancelling removes it from the file.
     fresh: bool,
     status: Option<SharedString>,
+    /// The URL, user and password the last check asked about, so leaving a
+    /// field that changed nothing doesn't ask again.
+    checked: Option<(String, String, String)>,
     /// Read at open and after anything that moves rows, never per frame.
     stats: Stats,
     last_sync: i64,
@@ -136,6 +139,7 @@ impl SubsonicForm {
             enabled: account.enabled,
             fresh: false,
             status: None,
+            checked: None,
             stats: source_stats(library, account, cx),
             last_sync: account.last_sync,
             dirty: false,
@@ -531,7 +535,10 @@ impl SettingsWindow {
                 self.subsonic_write(id, value, write, moves, cx);
             }
 
-            InputEvent::Blur | InputEvent::PressEnter { .. } => self.subsonic_moved(cx),
+            InputEvent::Blur | InputEvent::PressEnter { .. } => {
+                self.subsonic_moved(cx);
+                self.subsonic_autocheck(id, cx);
+            }
 
             InputEvent::Focus => {}
         }
@@ -729,10 +736,38 @@ impl SettingsWindow {
         }
     }
 
+    /// Test the server once URL, user and password are all filled, the way
+    /// Connect does. A half-filled form waits: asking would only report what
+    /// the user is still typing.
+    fn subsonic_autocheck(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(ix) = self.subsonic_index(id) else {
+            return;
+        };
+        let form = &self.subsonic[ix];
+        let read = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
+        let asked = (read(&form.url), read(&form.user), read(&form.password));
+        if asked.0.is_empty() || asked.1.is_empty() || asked.2.is_empty() {
+            return;
+        }
+        if form.checked.as_ref() == Some(&asked) {
+            return;
+        }
+
+        self.subsonic_connect(id, cx);
+    }
+
     fn subsonic_connect(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(ix) = self.subsonic_index(id) else {
             return;
         };
+
+        let read = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
+        let form = &self.subsonic[ix];
+        let asked = (read(&form.url), read(&form.user), read(&form.password));
+        self.subsonic[ix].checked = Some(asked);
+        self.subsonic[ix].status = Some(rox_i18n::t!(
+            "settings-integrations-subsonic-status-checking"
+        ));
 
         let ping = rox_services::sources::ping(ix, cx);
 

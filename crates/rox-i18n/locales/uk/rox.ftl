@@ -2051,6 +2051,14 @@ console-clear = Очистити
 console-copy = Копіювати
 console-empty-filtered = Нічого на цих рівнях
 console-empty-none = Ще нічого не записано
+console-export = Експорт
+console-export-all = Усе
+console-export-minutes = { $minutes ->
+    [one] Остання хвилина
+    [few] Останні { $minutes } хвилини
+    [many] Останніх { $minutes } хвилин
+   *[other] Останні { $minutes } хвилини
+}
 console-filter-error = Помилки
 console-filter-info = Інфо
 console-filter-warn = Попередження
@@ -4575,3 +4583,33 @@ shader-read-error = читання { $path }: { $error }
 plugin-sync-still-paging = { $collection } досі віддає сторінки після { $pages }
 track-info-scrobbles-need-account = Лічильники скроблів з’являться, коли в «Налаштування > { $page }» буде під’єднано обліковий запис Last.fm
 track-info-scrobbles-need-lookups = Лічильникам скроблів потрібен Last.fm, увімкнений у «Налаштування > { $page }»
+lastfm-pro-required-own = Last.fm відхиляє ваш API-ключ: обліковому запису, якому належить ключ, потрібна підписка Last.fm Pro. Скроблінг і далі працює. Улюблені треки, імпорт історії прослуховувань, відомості про виконавців і лічильники скроблів лишаються порожніми, доки цей обліковий запис не має Pro
+lastfm-pro-required-builtin = Last.fm відхиляє API-ключ, вбудований у цю збірку rox, бо власник ключа не має активної підписки Last.fm Pro. Скроблінг і далі працює. Улюблені треки, імпорт історії прослуховувань, відомості про виконавців і лічильники скроблів лишаються порожніми, доки це не буде виправлено на боці rox
+settings-library-link-recordings = Пов’язувати однакові записи
+    .description = Вважати трек із кількох релізів однією піснею, якщо в його файлах вказано той самий ідентифікатор запису MusicBrainz або ISRC: одна оцінка, одне сердечко, один лічильник прослуховувань. Вручну треки можна пов’язати в будь-якому разі
+panel-link-recordings = Пов’язати як один запис
+panel-unlink-recording = Розірвати зв’язок запису
+duplicates-link = Пов’язати
+duplicates-link-tooltip = Вважати ці копії одним записом: у них спільні оцінка, сердечко й лічильник прослуховувань, і вони зникають із цього списку
+tasks-job-recordings = Пошук записів
+tasks-start-identify = Визначити
+tasks-identifying = Визначення { $progress }
+tasks-recordings-none = Визначати нічого: кожен трек, назва якого збігається з треком з іншого альбому, має ідентифікатор запису або вже перевірений
+tasks-recordings-pending = Файлів з можливими дублікатами до визначення: { $count }
+tasks-recordings-pending-estimate = Файлів з можливими дублікатами до визначення: { $count }, { $estimate }
+tasks-recordings-found = Визначено за останній прохід: { $count }
+tasks-recordings-linking-off = Спершу ввімкніть «Пов’язувати однакові записи» в налаштуваннях медіатеки
+tasks-recordings-no-key = Потрібен AcoustID: увімкніть його й додайте ключ застосунку на сторінці «Провайдери»
+pass-recordings-title = Файлів до визначення: { $count }
+pass-recordings-body = Знімає відбиток із кожного файлу й питає в AcoustID, який це запис, по одному запиту на файл. Запитуються лише файли, у яких назва й виконавець збігаються з треком з іншого альбому, а файл без збігу повторно не запитується. У ваші файли нічого не записується
+pass-identify = Визначити
+metadata-field-linked = Пов’язані записи
+metadata-linked-original = { $album } (оригінал)
+settings-providers-acoustid-key-kind = Потрібен ключ застосунку, зареєстрований на acoustid.org/new-application. Користувацький API-ключ зі сторінки вашого облікового запису AcoustID — інший ключ, і його буде відхилено
+tasks-recordings-key-refused = AcoustID відхилив ключ. Потрібен ключ застосунку з acoustid.org/new-application, а не користувацький API-ключ зі сторінки облікового запису
+settings-key-checking = Перевірка ключа…
+settings-key-accepted = Ключ прийнято
+settings-key-failed = Не вдалося перевірити ключ: { $error }
+settings-integrations-lastfm-bad-key = Last.fm не знає цього API-ключа або заблокував його
+settings-integrations-lastfm-bad-secret = Last.fm знає API-ключ, але спільний секрет до нього не підходить
+settings-integrations-subsonic-status-checking = Перевірка сервера…

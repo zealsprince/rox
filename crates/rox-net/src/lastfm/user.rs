@@ -123,6 +123,7 @@ fn transient(body: &str) -> bool {
 
 fn parse_recent(text: &str) -> Result<RecentPage, String> {
     let body: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    crate::lastfm::note_answer(&body);
     if let Some(message) = api_error(&body) {
         return Err(message);
     }
@@ -188,6 +189,7 @@ fn scrobble(row: &serde_json::Value) -> Option<Scrobble> {
 /// date in some API versions.
 fn parse_info(text: &str) -> Result<Option<i64>, String> {
     let body: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    crate::lastfm::note_answer(&body);
     if let Some(message) = api_error(&body) {
         return Err(message);
     }

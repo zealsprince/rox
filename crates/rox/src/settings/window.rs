@@ -287,6 +287,14 @@ struct SettingsWindow {
     providers: Providers,
     /// Written through per keystroke. Empty on a build with a baked key.
     acoustid_key: Entity<InputState>,
+    /// What AcoustID said about the typed key, asked when the field is left.
+    /// None for an empty field or one edited since.
+    acoustid_check: Option<KeyCheck>,
+    /// Bumped per ask, so a slow answer for an older value is dropped.
+    acoustid_check_gen: u64,
+    /// The same for the Last.fm key and secret, asked once both are filled.
+    lastfm_check: Option<KeyCheck>,
+    lastfm_check_gen: u64,
     pickers: Vec<Entity<ColorPickerState>>,
     surface_scrub: ScrubState,
     backdrop_scrub: ScrubState,
@@ -522,6 +530,7 @@ struct SettingsWindow {
     _acoustid_key_changed: Subscription,
     _scrobbler_changed: Subscription,
     _listenbrainz_changed: Subscription,
+    _listenbrainz_submit: Vec<Subscription>,
     _librefm_changed: Subscription,
     _library_changed: Subscription,
     /// Scan progress notifies without emitting Updated.
@@ -544,6 +553,18 @@ struct SettingsWindow {
     /// See [`SettingsWindow::flush_pending_edits`].
     _flush_on_close: Subscription,
     _flush_on_quit: Subscription,
+}
+
+/// What a service said about a key the user typed in, drawn under the field
+/// by `key_check_line`.
+#[derive(Clone)]
+enum KeyCheck {
+    Checking,
+    Accepted,
+    /// What was refused, in the service's terms.
+    Refused(SharedString),
+    /// The question never got an answer: offline, or the service failed.
+    Failed(String),
 }
 
 impl SettingsWindow {
@@ -703,6 +724,19 @@ impl SettingsWindow {
                 .masked(true)
                 .default_value(settings.accounts.listenbrainz.token.clone())
         });
+        // Leaving either field connects with what's typed, the way the Connect
+        // button does. An empty token, or one already answered for, asks
+        // nothing.
+        let _listenbrainz_submit = [&listenbrainz_api_url, &listenbrainz_token]
+            .into_iter()
+            .map(|input| {
+                cx.subscribe(input, |this: &mut Self, _, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.connect_listenbrainz(cx);
+                    }
+                })
+            })
+            .collect();
         let lastfm_key = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(rox_i18n::t!("settings-integrations-lastfm-key-placeholder"))
@@ -729,11 +763,20 @@ impl SettingsWindow {
         ] {
             _lastfm_changes.push(cx.subscribe(input, {
                 let scrobbler = scrobbler.clone();
-                move |_, input, event: &InputEvent, cx| {
-                    if let InputEvent::Change = event {
+                move |this: &mut Self, input, event: &InputEvent, cx| match event {
+                    InputEvent::Change => {
                         let value = input.read(cx).value().trim().to_string();
                         scrobbler.update(cx, |s, cx| apply(s, value, cx));
+                        this.lastfm_check = None;
+                        this.lastfm_check_gen += 1;
+                        cx.notify();
                     }
+
+                    InputEvent::Blur | InputEvent::PressEnter { .. } => {
+                        this.check_lastfm_pair(cx);
+                    }
+
+                    InputEvent::Focus => {}
                 }
             }));
         }
@@ -955,17 +998,29 @@ impl SettingsWindow {
         let acoustid_key = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(rox_i18n::t!("settings-providers-acoustid-key-placeholder"))
+                .masked(true)
                 .default_value(settings.accounts.providers.acoustid_key.clone())
         });
-        let _acoustid_key_changed =
-            cx.subscribe(&acoustid_key, |this, input, event: &InputEvent, cx| {
-                if let InputEvent::Change = event {
+        let _acoustid_key_changed = cx.subscribe(
+            &acoustid_key,
+            |this, input, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
                     let value = input.read(cx).value().trim().to_string();
                     this.providers.acoustid_key = value.clone();
                     Settings::update(move |s| s.accounts.providers.acoustid_key = value);
+                    this.acoustid_check = None;
+                    this.acoustid_check_gen += 1;
                     cx.notify();
                 }
-            });
+
+                InputEvent::Blur | InputEvent::PressEnter { .. } => {
+                    let value = input.read(cx).value().trim().to_string();
+                    this.check_acoustid_key(value, cx);
+                }
+
+                InputEvent::Focus => {}
+            },
+        );
         // The first search measures storage, so the Storage rows have numbers
         // without a page visit.
         let search = cx.new(|cx| {
@@ -1212,9 +1267,14 @@ impl SettingsWindow {
             _capture_pattern_changed,
             _discord_line_changes,
             _capture_album_changed,
+            acoustid_check: None,
+            acoustid_check_gen: 0,
+            lastfm_check: None,
+            lastfm_check_gen: 0,
             _acoustid_key_changed,
             _scrobbler_changed,
             _listenbrainz_changed,
+            _listenbrainz_submit,
             _librefm_changed,
             _library_changed,
             _library_repaint,

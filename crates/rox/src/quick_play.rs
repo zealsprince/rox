@@ -1271,6 +1271,8 @@ mod tests {
             album_sort: String::new(),
             genre: String::new(),
             comment: String::new(),
+            recording_id: String::new(),
+            isrc: String::new(),
             month: 0,
             day: 0,
             year: 0,

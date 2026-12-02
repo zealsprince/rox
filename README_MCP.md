@@ -67,8 +67,8 @@ Two flags cover the non-default socket, and a third opens the drive tools:
 | `get_queue`      |                                                               | the play order with each entry's stable id and the one playing        |
 | `rescan_library` |                                                               | starts a background rescan of the library folders                     |
 | `get_tasks`      |                                                               | the analysis passes: switch state, tracks to do, progress while running |
-| `start_task`     | `pass`: `acoustic` `replaygain` `tempo` `sortnames` `romanize` | starts the pass; answers with count, workers, estimate, and save mode |
-| `stop_task`      | `pass`: `acoustic` `replaygain` `tempo` `sortnames` `romanize` | asks the pass to stop at the next file, keeping what's done           |
+| `start_task`     | `pass`: `acoustic` `replaygain` `tempo` `sortnames` `romanize` `recordings` | starts the pass; answers with count, workers, estimate, and save mode |
+| `stop_task`      | `pass`: `acoustic` `replaygain` `tempo` `sortnames` `romanize` `recordings` | asks the pass to stop at the next file, keeping what's done           |
 
 The socket does everything the tools do and more. Queue edits, seeking, volume, and
 artwork stay socket-only, reachable through `roxctl` or any JSON-RPC client. `--dev`

@@ -141,6 +141,17 @@ pub fn load(subject: &Subject, store_dir: Option<&Path>) -> Option<Lyrics> {
     Some(build(tag_lyrics(subject.file()?)?, Source::Tag))
 }
 
+/// Whether a sidecar or a store entry exists for the subject. The tag isn't
+/// read, so this is a few stats and safe on the UI thread. A sheet that
+/// lives only in the tag answers false.
+pub fn has_sheet_file(subject: &Subject, store_dir: Option<&Path>) -> bool {
+    let sidecar = subject
+        .file()
+        .is_some_and(|path| sidecar_candidates(path).iter().any(|side| side.is_file()));
+
+    sidecar || store_dir.is_some_and(|dir| store_file(dir, subject).is_file())
+}
+
 /// A blank frame counts as missing.
 pub(crate) fn tag_lyrics(path: &Path) -> Option<String> {
     writer::read(path)

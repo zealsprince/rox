@@ -1161,7 +1161,7 @@ impl TrackInfoPanel {
             ));
         }
 
-        None
+        rox_services::lastfm::pro_refused_note()
     }
 
     /// Only called while a scrobble piece is shown, so a line without one

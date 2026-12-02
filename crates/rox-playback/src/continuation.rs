@@ -327,8 +327,12 @@ fn weighted_ids(conn: &Connection, seen: &HashSet<i64>, count: usize) -> Vec<i64
     let Ok(all) = store::all_ids(conn) else {
         return Vec::new();
     };
-    let counts = listens::counts(conn).unwrap_or_default();
-    let last = listens::last_played(conn).unwrap_or_default();
+    let mut counts = listens::counts(conn).unwrap_or_default();
+    let mut last = listens::last_played(conn).unwrap_or_default();
+    // A linked recording was heard whichever copy played, so its other copy
+    // isn't fresh. A failed fold leaves the per-track figures.
+    let _ = rox_library::links::fold_counts(conn, &mut counts);
+    let _ = rox_library::links::fold_last_played(conn, &mut last);
     let mut pool: Vec<i64> = all
         .iter()
         .copied()

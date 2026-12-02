@@ -21,6 +21,7 @@ pub mod genre_meta;
 pub mod genre_suggest;
 pub mod hash;
 pub mod health;
+pub mod links;
 pub mod listens;
 pub mod locator;
 pub mod lyrics;
@@ -100,6 +101,10 @@ pub struct TrackRow {
     pub genre: String,
     /// The file's standard comment, trimmed, empty when it has none.
     pub comment: String,
+    /// The MusicBrainz recording id and the ISRC off the file's tags, as
+    /// [`links`] normalizes them. Empty when absent or malformed.
+    pub recording_id: String,
+    pub isrc: String,
     pub year: u16,
     /// The rest of the date tag, 0 when it stops at the year. Display only:
     /// sorts and filters read the year.

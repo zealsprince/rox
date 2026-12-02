@@ -197,6 +197,7 @@ pub fn scan(
     crate::playlists::reattach(conn)?;
     crate::listens::reattach(conn)?;
     crate::bookmarks::reattach(conn)?;
+    crate::links::reattach(conn)?;
     Ok(summary)
 }
 
@@ -264,6 +265,7 @@ pub fn reindex(conn: &mut Connection, paths: &[PathBuf]) -> rusqlite::Result<usi
         crate::playlists::reattach(conn)?;
         crate::listens::reattach(conn)?;
         crate::bookmarks::reattach(conn)?;
+        crate::links::reattach(conn)?;
     }
     Ok(rows.len())
 }
@@ -723,6 +725,8 @@ fn cue_rows(
                 album,
                 genre: pick(&claim.genre, &image_tags.genre),
                 comment: image_tags.comment.clone(),
+                recording_id: String::new(),
+                isrc: String::new(),
                 year,
                 month,
                 day,
@@ -891,6 +895,14 @@ fn read_tags(path: &Path) -> Option<TrackRow> {
             .unwrap_or_default()
             .trim()
             .to_string();
+        row.recording_id = tag
+            .get_string(lofty::tag::ItemKey::MusicBrainzRecordingId)
+            .map(crate::links::recording_id)
+            .unwrap_or_default();
+        row.isrc = tag
+            .get_string(lofty::tag::ItemKey::Isrc)
+            .map(crate::links::isrc)
+            .unwrap_or_default();
         let date = crate::year::read(tag);
         row.year = date.year;
         row.month = date.month;
@@ -965,6 +977,8 @@ fn fallback_row(path: &Path) -> TrackRow {
         album: String::new(),
         genre: String::new(),
         comment: String::new(),
+        recording_id: String::new(),
+        isrc: String::new(),
         month: 0,
         day: 0,
         year: 0,

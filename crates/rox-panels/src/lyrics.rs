@@ -481,6 +481,15 @@ impl LyricsPanel {
         self.generation += 1;
         let generation = self.generation;
         let subject = subject.clone();
+        // A linked recording's shared sheet may still sit in another
+        // member's tag, which the subject pick doesn't read.
+        let linked: Vec<Subject> = subject
+            .file()
+            .map(|path| self.state.library.read(cx).linked_files(path))
+            .unwrap_or_default()
+            .into_iter()
+            .map(Subject::File)
+            .collect();
         cx.spawn(async move |this, cx| {
             let (loaded, marked) = cx
                 .background_executor()
@@ -488,10 +497,17 @@ impl LyricsPanel {
                     let subject = subject.clone();
                     async move {
                         let dir = lyrics_dir();
-                        (
-                            lyrics::load(&subject, Some(&dir)).map(Arc::new),
-                            lyrics::marked_none(&subject, Some(&dir)),
-                        )
+                        let marked = lyrics::marked_none(&subject, Some(&dir));
+                        let own = lyrics::load(&subject, Some(&dir));
+                        // The "no lyrics" mark is this track's word on it.
+                        let loaded = match (own, marked) {
+                            (None, false) => linked
+                                .iter()
+                                .find_map(|other| lyrics::load(other, Some(&dir))),
+                            (own, _) => own,
+                        };
+
+                        (loaded.map(Arc::new), marked)
                     }
                 })
                 .await;

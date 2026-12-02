@@ -295,7 +295,7 @@ fn base_tools() -> Value {
             "name": "get_tasks",
             "description": format!(
                 "The long library passes (acoustic, ReplayGain, tempo, sort names, \
-                 romanize): whether each could start, how much it would work through, \
+                 romanize, recordings): whether each could start, how much it would work through, \
                  and live progress while one runs. While plugins are allowed, \
                  plugin_jobs lists the jobs plugin actions are running, each with the \
                  job number stop_task takes. {PLUGIN_TEXT}"
@@ -317,11 +317,17 @@ fn base_tools() -> Value {
                             spelling. Korean, Chinese and kana need nothing; kanji \
                             values are skipped unless the optional Japanese \
                             dictionary is installed, and get_tasks reports how \
-                            many that is.",
+                            many that is. The recordings pass writes no files and \
+                            sends one AcoustID request a file, at most three a \
+                            second: it fingerprints files that have no MusicBrainz \
+                            recording id but share a title and artist with a track \
+                            on another album, and stores the id so the two link. \
+                            It needs linking switched on and an AcoustID key, and \
+                            get_tasks says which is missing.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "pass": { "type": "string", "enum": ["acoustic", "replaygain", "tempo", "sortnames", "romanize"] },
+                    "pass": { "type": "string", "enum": ["acoustic", "replaygain", "tempo", "sortnames", "romanize", "recordings"] },
                 },
                 "required": ["pass"],
             },
@@ -336,7 +342,7 @@ fn base_tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "pass": { "type": "string", "enum": ["acoustic", "replaygain", "tempo", "sortnames", "romanize"] },
+                    "pass": { "type": "string", "enum": ["acoustic", "replaygain", "tempo", "sortnames", "romanize", "recordings"] },
                     "job": { "type": "integer", "minimum": 1 },
                 },
             },

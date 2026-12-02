@@ -112,6 +112,7 @@ pub fn artist_info(name: &str, lang: &str) -> Result<Option<ArtistInfo>, String>
         Err(e) => return Err(net_reason(&e)),
     };
     let body: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    crate::lastfm::note_answer(&body);
     if let Some(code) = body.get("error").and_then(|e| e.as_i64()) {
         // 6: not found, a clean miss.
         if code == 6 {
@@ -176,6 +177,7 @@ pub fn track_info(
         Err(e) => return Err(net_reason(&e)),
     };
     let body: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    crate::lastfm::note_answer(&body);
     if let Some(code) = body.get("error").and_then(|e| e.as_i64()) {
         // 6: not found, a clean miss.
         if code == 6 {
@@ -286,6 +288,7 @@ fn fetch_user_plays(
 /// track itself. Absent means Last.fm didn't take the username.
 fn parse_user_plays(text: &str) -> Result<Option<u64>, String> {
     let body: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    crate::lastfm::note_answer(&body);
     if let Some(code) = body.get("error").and_then(|e| e.as_i64()) {
         // 6: not found, a clean miss.
         if code == 6 {
@@ -378,6 +381,7 @@ pub fn top_tracks(name: &str, limit: usize) -> Result<Vec<TopTrack>, String> {
         Err(e) => return Err(net_reason(&e)),
     };
     let body: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    crate::lastfm::note_answer(&body);
     if let Some(code) = body.get("error").and_then(|e| e.as_i64()) {
         if code == 6 {
             return Ok(Vec::new());
@@ -583,6 +587,8 @@ impl ArtProvider for LastfmArt {
         };
 
         let body: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+
+        crate::lastfm::note_answer(&body);
         if body.get("error").is_some() {
             return Ok(Vec::new());
         }

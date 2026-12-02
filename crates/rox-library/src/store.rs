@@ -431,6 +431,14 @@ const MIGRATIONS: &[crate::migrate::Migration] = &[
         },
         rescan: false,
     },
+    // Linked recordings: the links table, and the two ids off the file's
+    // tags that link tracks without being asked. The mtime reset is the
+    // comment rung's reason.
+    crate::migrate::Migration {
+        name: "linked-recordings",
+        up: crate::links::init_schema,
+        rescan: true,
+    },
 ];
 
 pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
@@ -623,14 +631,24 @@ pub fn insert_batch(conn: &mut Connection, rows: &[TrackRow]) -> rusqlite::Resul
               duration_ms, codec, bitrate, sample_rate, bit_depth, rating, added, size, mtime,
               rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, rg_source,
               bpm, bpm_source,
-              title_sort, artist_sort, album_artist_sort, album_sort, comment, month, day)
+              title_sort, artist_sort, album_artist_sort, album_sort, comment, month, day,
+              recording_id, isrc)
              VALUES (?1, ?23, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                     ?17, ?18, ?19, ?20, ?21, ?22, 0, ?24, 0, ?25, ?26, ?27, ?28, ?29, ?30, ?31)
+                     ?17, ?18, ?19, ?20, ?21, ?22, 0, ?24, 0, ?25, ?26, ?27, ?28, ?29, ?30, ?31,
+                     ?32, ?33)
              ON CONFLICT (source, path, sub) DO UPDATE SET
                 title = excluded.title, artist = excluded.artist,
                 album_artist = excluded.album_artist, album_artist_settled = 0,
                 album = excluded.album, genre = excluded.genre,
                 comment = excluded.comment,
+                recording_id = CASE
+                    WHEN excluded.recording_id <> '' THEN excluded.recording_id
+                    WHEN recording_source = 1 THEN recording_id
+                    ELSE '' END,
+                recording_source = CASE
+                    WHEN excluded.recording_id = '' AND recording_source = 1 THEN 1
+                    ELSE 0 END,
+                isrc = excluded.isrc,
                 title_sort = excluded.title_sort,
                 artist_sort = excluded.artist_sort,
                 album_artist_sort = excluded.album_artist_sort,
@@ -722,6 +740,8 @@ pub fn insert_batch(conn: &mut Connection, rows: &[TrackRow]) -> rusqlite::Resul
                 r.comment,
                 r.month,
                 r.day,
+                r.recording_id,
+                r.isrc,
             ])?;
             if !spans_in_play {
                 continue;
@@ -2566,8 +2586,18 @@ pub fn ids_under(conn: &Connection, path: &Path) -> rusqlite::Result<Vec<i64>> {
 /// the whole library at load; a patch only wants the rows it touched, and a
 /// full aggregate per watch batch would put the library's size back into work
 /// that is supposed to be proportional to what changed.
+///
+/// A linked track counts its whole group's listens, as
+/// [`crate::links::fold_counts`] does for the full load.
 pub fn plays_for_ids(conn: &Connection, ids: &[i64]) -> rusqlite::Result<HashMap<i64, u32>> {
-    let mut stmt = conn.prepare_cached("SELECT COUNT(*) FROM listens WHERE track_id = ?1")?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT COUNT(*) FROM listens
+          WHERE track_id = ?1
+             OR track_id IN (
+                SELECT m.track_id FROM track_links l
+                  JOIN track_links m ON m.group_id = l.group_id
+                 WHERE l.track_id = ?1 AND l.group_id <> 0)",
+    )?;
     let mut out = HashMap::new();
     for &id in ids {
         let n: i64 = stmt.query_row([id], |r| r.get(0))?;
@@ -2621,6 +2651,8 @@ mod tests {
             album: album.into(),
             genre: String::new(),
             comment: String::new(),
+            recording_id: String::new(),
+            isrc: String::new(),
             month: 0,
             day: 0,
             year: 0,

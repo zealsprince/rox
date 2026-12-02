@@ -76,6 +76,55 @@ pub fn lookup(fingerprint: &str, duration_secs: u32) -> Result<Vec<Hit>, String>
     parse(&text)
 }
 
+/// Whether AcoustID takes `key` as an application key: Ok(false) when it
+/// refuses it, Err when the question never got an answer. One request, under
+/// the same throttle as a lookup.
+///
+/// It sends a fingerprint that can't decode. AcoustID checks the key first,
+/// so a good key comes back "invalid fingerprint" and a bad one "invalid API
+/// key", and no lookup is spent either way.
+pub fn check_key(key: &str) -> Result<bool, String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Ok(false);
+    }
+
+    throttle();
+    let sent = agent().post(API).send_form(&[
+        ("client", key),
+        ("duration", "120"),
+        ("fingerprint", "x"),
+        ("format", "json"),
+    ]);
+    let text = match sent {
+        Ok(response) => response.into_string().map_err(|e| e.to_string())?,
+        Err(ureq::Error::Status(_, response)) => {
+            response.into_string().map_err(|e| e.to_string())?
+        }
+        Err(e) => return Err(net_reason(&e)),
+    };
+
+    key_verdict(&text)
+}
+
+/// AcoustID's codes: 4 is a key it doesn't know, 3 a fingerprint it can't
+/// read, which it only gets to once the key passed.
+fn key_verdict(text: &str) -> Result<bool, String> {
+    let body: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let Some(error) = body.get("error") else {
+        return Ok(true);
+    };
+
+    match error.get("code").and_then(|code| code.as_i64()) {
+        Some(4) => Ok(false),
+        Some(3) => Ok(true),
+        _ => Err(match string(error.get("message")) {
+            message if message.is_empty() => "unknown api error".to_string(),
+            message => message,
+        }),
+    }
+}
+
 fn parse(text: &str) -> Result<Vec<Hit>, String> {
     let body: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     if string(body.get("status")) == "error" {
@@ -220,6 +269,30 @@ mod tests {
             parse(r#"{ "status": "error" }"#),
             Err("unknown api error".to_string())
         );
+    }
+
+    /// Both envelopes captured live against a dummy fingerprint.
+    #[test]
+    fn the_key_check_reads_which_error_came_back() {
+        assert_eq!(
+            key_verdict(
+                r#"{"error": {"code": 3, "message": "invalid fingerprint"}, "status": "error"}"#
+            ),
+            Ok(true)
+        );
+        assert_eq!(
+            key_verdict(
+                r#"{"error": {"code": 4, "message": "invalid API key"}, "status": "error"}"#
+            ),
+            Ok(false)
+        );
+        assert_eq!(
+            key_verdict(
+                r#"{"error": {"code": 14, "message": "rate limit exceeded"}, "status": "error"}"#
+            ),
+            Err("rate limit exceeded".to_string())
+        );
+        assert!(key_verdict("<html>").is_err());
     }
 
     #[test]

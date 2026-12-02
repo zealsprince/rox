@@ -192,6 +192,8 @@ mod tests {
             album_sort: String::new(),
             genre: String::new(),
             comment: String::new(),
+            recording_id: String::new(),
+            isrc: String::new(),
             month: 0,
             day: 0,
             year: 2009,
@@ -499,7 +501,8 @@ mod tests {
         plain.mtime = 5;
         let conn = before_marked_rung(&[settled, plain]);
 
-        store::init_schema(&conn).unwrap();
+        // Just the rung: a later one that owes a full rescan zeroes them all.
+        store::run_ladder_before(&conn, "cue-tags-reread").unwrap();
         let mtimes: Vec<i64> = conn
             .prepare("SELECT mtime FROM tracks ORDER BY path")
             .unwrap()

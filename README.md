@@ -243,6 +243,13 @@ identifying tracks by sound. Exported environment variables win over the file. A
 build without any of them works the same minus those integrations, and the
 settings pages take your own Last.fm pair and AcoustID key at runtime either way.
 
+Last.fm ties its API to a Pro subscription on the account that owns the key.
+Using rox with the pair a release build carries needs nothing from you. A pair
+you register yourself needs Pro to create. Without Pro on its account it still
+scrobbles and connects, and every other call is refused with error 33, so loved
+tracks, the play history import, artist pages and the scrobble counts in Track
+Info stay empty.
+
 Debug builds accept a `--fresh` flag that runs rox against a wiped scratch data
 directory in the OS temp folder, so `cargo run -- --fresh` goes through the first-run
 experience without touching your real settings or library. Release builds ignore it.

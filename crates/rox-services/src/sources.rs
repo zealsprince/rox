@@ -859,6 +859,8 @@ fn row_for(track: &SourceTrack, now: i64) -> TrackRow {
         album_sort: String::new(),
         genre: track.genre.clone(),
         comment: String::new(),
+        recording_id: String::new(),
+        isrc: String::new(),
         month: 0,
         day: 0,
         year: track.year,

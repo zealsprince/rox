@@ -1803,10 +1803,11 @@ impl Projection {
     }
 
     fn fill_plays(&self, conn: &rusqlite::Connection) -> rusqlite::Result<()> {
-        let counts = crate::listens::counts(conn)?;
+        let mut counts = crate::listens::counts(conn)?;
         if counts.is_empty() {
             return Ok(());
         }
+        crate::links::fold_counts(conn, &mut counts)?;
         for (i, id) in self.db_id.iter().enumerate() {
             if let Some(&n) = counts.get(id) {
                 self.plays[i].store(n, Ordering::Relaxed);
@@ -3394,6 +3395,8 @@ mod tests {
             album: album.into(),
             genre: String::new(),
             comment: String::new(),
+            recording_id: String::new(),
+            isrc: String::new(),
             month: 0,
             day: 0,
             year: 0,
@@ -3429,6 +3432,8 @@ mod tests {
             album: String::new(),
             genre: String::new(),
             comment: String::new(),
+            recording_id: String::new(),
+            isrc: String::new(),
             month: 0,
             day: 0,
             year,
@@ -5010,6 +5015,8 @@ mod tests {
                 album: album.into(),
                 genre: String::new(),
                 comment: String::new(),
+                recording_id: String::new(),
+                isrc: String::new(),
                 month: 0,
                 day: 0,
                 year: 0,
@@ -5323,6 +5330,8 @@ mod tests {
                 album: album.into(),
                 genre: String::new(),
                 comment: String::new(),
+                recording_id: String::new(),
+                isrc: String::new(),
                 month: 0,
                 day: 0,
                 year: 0,
@@ -5420,6 +5429,8 @@ mod tests {
                 album: album.into(),
                 genre: String::new(),
                 comment: String::new(),
+                recording_id: String::new(),
+                isrc: String::new(),
                 month: 0,
                 day: 0,
                 year: 0,

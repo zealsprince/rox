@@ -335,10 +335,12 @@ fn route(state: &AppState, method: &str, params: &Value, cx: &mut App) -> Result
 
 fn pass_param(params: &Value) -> Result<&str, RpcError> {
     match params.get("pass").and_then(Value::as_str) {
-        Some(pass @ ("acoustic" | "replaygain" | "tempo" | "sortnames" | "romanize")) => Ok(pass),
+        Some(
+            pass @ ("acoustic" | "replaygain" | "tempo" | "sortnames" | "romanize" | "recordings"),
+        ) => Ok(pass),
         _ => Err(RpcError::invalid_params(
             "takes {\"pass\": \"acoustic\" | \"replaygain\" | \"tempo\" | \"sortnames\" \
-             | \"romanize\"}",
+             | \"romanize\" | \"recordings\"}",
         )),
     }
 }
@@ -371,6 +373,7 @@ fn tasks_status(state: &AppState, cx: &App) -> Value {
         library.projection().map(|p| p.as_ref()),
         &crate::romanize_job::stale(&library.db_path()),
     );
+    let recordings_blocked = crate::recordings_job::unavailable(library);
     json!({
         "acoustic": pass_json(
             settings.acoustic_analysis,
@@ -429,6 +432,20 @@ fn tasks_status(state: &AppState, cx: &App) -> Value {
             crate::romanize_job::progress(cx).map(|p| json!({
                 "done": p.done(), "total": p.total(), "failed": p.failed(),
                 "current": p.current(), "stopping": p.stopping(), "eta_secs": p.eta_secs(),
+            })),
+        ),
+        "recordings": pass_json(
+            recordings_blocked.is_none(),
+            crate::recordings_job::backlog(library),
+            // In files. `blocked` says what to switch on when it can't start.
+            json!({
+                "unit": "files",
+                "blocked": recordings_blocked.map(|why| why.reason()),
+            }),
+            crate::recordings_job::progress(cx).map(|p| json!({
+                "done": p.done(), "total": p.total(), "failed": p.failed(),
+                "found": p.found(), "current": p.current(), "stopping": p.stopping(),
+                "eta_secs": p.eta_secs(),
             })),
         ),
         "plugin_jobs": super::ipc_plugins::jobs(),
@@ -494,6 +511,22 @@ fn tasks_start(state: &AppState, params: &Value, cx: &mut App) -> Result<Value, 
                 1,
                 crate::sortnames_job::PACE,
                 json!({ "scope": "non-latin", "unit": "artists" }),
+            )
+        }
+        "recordings" => {
+            if crate::recordings_job::progress(cx).is_some() {
+                return Err(RpcError::app("the recording lookup is already running"));
+            }
+            if let Some(why) = crate::recordings_job::unavailable(library.read(cx)) {
+                return Err(RpcError::app(why.reason()));
+            }
+            let missing = crate::recordings_job::backlog(library.read(cx));
+            crate::recordings_job::start(library, cx);
+            (
+                missing,
+                1,
+                crate::recordings_job::PACE,
+                json!({ "unit": "files" }),
             )
         }
         "romanize" => {
@@ -574,6 +607,7 @@ fn tasks_stop(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
         "replaygain" => crate::replaygain_job::progress(cx).is_some(),
         "sortnames" => crate::sortnames_job::progress(cx).is_some(),
         "romanize" => crate::romanize_job::progress(cx).is_some(),
+        "recordings" => crate::recordings_job::progress(cx).is_some(),
         _ => crate::tempo_job::progress(cx).is_some(),
     };
     if !running {
@@ -584,6 +618,7 @@ fn tasks_stop(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
         "replaygain" => crate::replaygain_job::stop(cx),
         "sortnames" => crate::sortnames_job::stop(cx),
         "romanize" => crate::romanize_job::stop(cx),
+        "recordings" => crate::recordings_job::stop(cx),
         _ => crate::tempo_job::stop(cx),
     }
     Ok(json!({ "stopping": true }))

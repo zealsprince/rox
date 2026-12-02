@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use gpui::{Context, Div, Entity, KeyDownEvent, SharedString, Window, div, prelude::*, px};
 
-use crate::{embeddings, replaygain_job, romanize_job, sortnames_job, tempo_job};
+use crate::{embeddings, recordings_job, replaygain_job, romanize_job, sortnames_job, tempo_job};
 use rox_core::settings::{AcousticSave, ReplayGainSave, Settings};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
@@ -37,6 +37,9 @@ pub enum Pass {
     SortNames { scope: sortnames_job::Scope },
     /// No options: there's no narrower half worth offering.
     Romanize,
+    /// No options either. The pass already asks only about files a lookup
+    /// could link.
+    Recordings,
 }
 
 pub trait Host: 'static + Sized {
@@ -92,13 +95,18 @@ impl Prompt {
             // One worker: MusicBrainz's rate limit is the pace.
             Pass::SortNames { .. } => {}
             Pass::Romanize => {}
+            // One worker: AcoustID's rate limit is the pace.
+            Pass::Recordings => {}
         }
     }
 
     /// The sort-name fill and the romanization run one worker, and a slider
     /// that can't change the estimate would be a lie.
     fn takes_workers(&self) -> bool {
-        !matches!(self.pass, Pass::SortNames { .. } | Pass::Romanize)
+        !matches!(
+            self.pass,
+            Pass::SortNames { .. } | Pass::Romanize | Pass::Recordings
+        )
     }
 
     /// Only the romanization pass has one: kanji skipped without the
@@ -198,6 +206,12 @@ pub fn raise<V: Host>(this: &mut V, pass: Pass, library: Entity<Library>, cx: &m
             settings.session.romanize_pace,
             1,
         ),
+        // Priced like the sort names: the service's limit sets the speed.
+        Pass::Recordings => (
+            recordings_job::backlog(library.read(cx)),
+            recordings_job::PACE,
+            1,
+        ),
     };
     let kanji = romanize.kanji();
     *this.prompt_mut() = Some(Prompt {
@@ -261,6 +275,7 @@ fn start<V: Host>(this: &mut V, cx: &mut Context<V>) {
         }
         Pass::SortNames { scope } => sortnames_job::start(prompt.library.clone(), scope, cx),
         Pass::Romanize => romanize_job::start(prompt.library.clone(), cx),
+        Pass::Recordings => recordings_job::start(prompt.library.clone(), cx),
     }
     this.pass_changed(cx);
     // The pass outlives this window, so hand the user the tasks window.
@@ -323,6 +338,12 @@ fn probe<V: Host>(this: &mut V, cx: &mut Context<V>) {
                     (Pass::Romanize, _) => {
                         romanize_job::measure_pace(sample).map(Measured::Romanize)
                     }
+                    // Can't happen, for the sort-name prompt's reason.
+                    (Pass::Recordings, _) => Err(
+                        "the recording lookup is paced by AcoustID's rate limit, so there's \
+                         nothing to time here"
+                            .to_string(),
+                    ),
                 }
             })
             .await;
@@ -451,6 +472,11 @@ fn copy(prompt: &Prompt) -> Copy {
             title: rox_i18n::t!("pass-romanize-title", count = prompt.missing),
             body: rox_i18n::t!("pass-romanize-body"),
             action: rox_i18n::t!("pass-romanize"),
+        },
+        Pass::Recordings => Copy {
+            title: rox_i18n::t!("pass-recordings-title", count = prompt.missing),
+            body: rox_i18n::t!("pass-recordings-body"),
+            action: rox_i18n::t!("pass-identify"),
         },
     }
 }

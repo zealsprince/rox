@@ -109,7 +109,7 @@ pub fn target_for(
         query.duration_secs = None;
     }
 
-    let subject = subject_for(key, live)?;
+    let subject = shared_subject(library, key, cx).or_else(|| subject_for(key, live))?;
     let plugin = (key.origin() == Origin::Plugin)
         .then(|| crate::plugins::lyrics_from(key.source.as_ref()))
         .flatten()
@@ -126,6 +126,27 @@ pub fn target_for(
     })
 }
 
+/// A linked recording keeps one sheet: every member reads and writes the
+/// same subject, so an edit on the compilation's copy lands where the
+/// album's copy reads it. That's the first member, original first, that
+/// already has a sidecar or a store entry, else the original itself.
+///
+/// None for a track that's linked to nothing.
+fn shared_subject(library: &Entity<Library>, key: &TrackKey, cx: &App) -> Option<Subject> {
+    if !key.is_local() {
+        return None;
+    }
+    let files = library.read(cx).group_files(&key.path);
+    let dir = lyrics_dir();
+    let subjects: Vec<Subject> = files.into_iter().map(Subject::File).collect();
+
+    subjects
+        .iter()
+        .find(|subject| lyrics::has_sheet_file(subject, Some(&dir)))
+        .or(subjects.first())
+        .cloned()
+}
+
 /// Cheap enough for a playback tick, without the catalog lookup.
 pub fn subject_for(key: &TrackKey, live: Option<&IcyTitle>) -> Option<Subject> {
     if key.is_local() {
@@ -139,6 +160,19 @@ pub fn subject_for(key: &TrackKey, live: Option<&IcyTitle>) -> Option<Subject> {
     }
 
     Some(Subject::remote(&key.to_fragment()))
+}
+
+/// [`playing_subject`] as [`target_for`] would file it: a linked recording
+/// answers its shared sheet, so an editor on that sheet follows the playhead
+/// whichever copy plays.
+pub fn playing_shared_subject(
+    library: &Entity<Library>,
+    player: &crate::player::Player,
+    cx: &App,
+) -> Option<Subject> {
+    let now = player.now_playing()?;
+
+    shared_subject(library, &now.key, cx).or_else(|| playing_subject(player))
 }
 
 pub fn playing_subject(player: &crate::player::Player) -> Option<Subject> {

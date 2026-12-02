@@ -309,6 +309,21 @@ pub struct Scrobbler {
     _radio_changed: Subscription,
 }
 
+/// What to tell the user while Last.fm refuses the key for want of Pro, or
+/// None while it answers. Who has to act differs: a pair the user typed in
+/// is theirs to subscribe, the build's own pair is the project's.
+pub fn pro_refused_note() -> Option<SharedString> {
+    if !rox_net::lastfm::pro_refused() {
+        return None;
+    }
+
+    Some(if rox_net::lastfm::has_builtin_keys() {
+        rox_i18n::t!("lastfm-pro-required-builtin")
+    } else {
+        rox_i18n::t!("lastfm-pro-required-own")
+    })
+}
+
 impl EventEmitter<Listened> for Scrobbler {}
 impl EventEmitter<Started> for Scrobbler {}
 impl EventEmitter<Crossed> for Scrobbler {}

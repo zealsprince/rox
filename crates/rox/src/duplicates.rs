@@ -5,6 +5,10 @@
 //! A group whose copies span albums is never auto-checked: trashing one would
 //! leave a hole in an album. No group can have every copy checked, so the
 //! tool can't take a track's last copy. Trash only, never a plain unlink.
+//!
+//! Such a group can be linked as one recording instead, which is also why
+//! it stops being listed: copies the library already treats as one song
+//! aren't a problem to solve.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -19,7 +23,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
 use gpui_component::spinner::Spinner;
-use gpui_component::{Root, Sizable, Size};
+use gpui_component::{Disableable, Root, Sizable, Size};
 use rox_core::fmt::fmt_ms;
 use rox_library::duplicates::match_duplicates;
 
@@ -55,6 +59,7 @@ impl KeepPolicy {
 }
 
 struct DupMember {
+    id: i64,
     path: PathBuf,
     name: SharedString,
     /// The full parent path: duplicates often sit in folders named alike.
@@ -234,6 +239,7 @@ impl Duplicates {
                                 .map(|p| p.display().to_string())
                                 .unwrap_or_default();
                             Some(DupMember {
+                                id: m.id,
                                 path,
                                 name: name.into(),
                                 folder: folder.into(),
@@ -244,6 +250,11 @@ impl Duplicates {
                         })
                         .collect();
                     if members.len() < 2 {
+                        continue;
+                    }
+                    // Already linked as one recording across its releases.
+                    let ids: Vec<i64> = members.iter().map(|m| m.id).collect();
+                    if !spec.same_album && !library.can_link(&ids) {
                         continue;
                     }
                     this.groups.push(DupGroup {
@@ -323,6 +334,23 @@ impl Duplicates {
 
     /// Checking a group's last unchecked copy swaps the keeper instead, so a
     /// group always keeps one.
+    /// Link a group's copies as one recording and take it off the list.
+    fn link_group(&mut self, g: usize, cx: &mut Context<Self>) {
+        let Some(group) = self.groups.get(g) else {
+            return;
+        };
+        let ids: Vec<i64> = group.members.iter().map(|m| m.id).collect();
+        self.library
+            .update(cx, |library, cx| library.link_tracks(&ids, cx));
+
+        self.groups.remove(g);
+        if g < self.checked.len() {
+            self.checked.remove(g);
+        }
+        self.rebuild_rows();
+        cx.notify();
+    }
+
     fn toggle(&mut self, g: usize, m: usize, cx: &mut Context<Self>) {
         let Some(marks) = self.checked.get_mut(g) else {
             return;
@@ -710,7 +738,7 @@ impl Duplicates {
             .filter_map(|i| {
                 let kind = *self.rows.get(i)?;
                 Some(match kind {
-                    RowKind::Header(g) => self.header_row(i, self.groups.get(g)?),
+                    RowKind::Header(g) => self.header_row(i, g, self.groups.get(g)?, cx),
                     RowKind::Member(g, m) => {
                         let group = self.groups.get(g)?;
                         self.member_row(i, g, m, group.members.get(m)?, cx)
@@ -720,7 +748,13 @@ impl Duplicates {
             .collect()
     }
 
-    fn header_row(&self, i: usize, group: &DupGroup) -> Stateful<Div> {
+    fn header_row(
+        &self,
+        i: usize,
+        g: usize,
+        group: &DupGroup,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let n = group.members.len();
         div()
             .id(("dup-row", i))
@@ -758,6 +792,15 @@ impl Duplicates {
                         .text_xs()
                         .text_color(palette::text_muted())
                         .child(rox_i18n::t!("duplicates-different-albums")),
+                )
+                .child(
+                    Button::new(("dup-link", i))
+                        .label(rox_i18n::t!("duplicates-link"))
+                        .tooltip(rox_i18n::t!("duplicates-link-tooltip"))
+                        .xsmall()
+                        .outline()
+                        .disabled(self.trashing)
+                        .on_click(cx.listener(move |this, _, _, cx| this.link_group(g, cx))),
                 )
             })
             .child(

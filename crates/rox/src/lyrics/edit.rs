@@ -24,7 +24,7 @@ use rox_panel_api::panel::AppState;
 use rox_panel_kit::ui::{self as settings_ui, Seg, icon_button, kbd_line, section};
 use rox_panels::lyrics::StampLine;
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
-use rox_services::lyrics::{LyricsTarget, playing_subject, save_target};
+use rox_services::lyrics::{LyricsTarget, playing_shared_subject, save_target};
 use rox_services::player::{fmt_time, song_clock};
 
 const DEFAULT_SIZE: (f32, f32) = (575., 620.);
@@ -209,7 +209,8 @@ impl LyricsEdit {
     /// up. A station's own clock counts the listen, so this reads the song clock.
     fn playback_position(&self, cx: &App) -> Option<f64> {
         let player = self.state.player.read(cx);
-        if playing_subject(player).as_ref() != Some(&self.subject) {
+        let playing = playing_shared_subject(&self.state.library, player, cx);
+        if playing.as_ref() != Some(&self.subject) {
             return None;
         }
         let now = player.now_playing()?;

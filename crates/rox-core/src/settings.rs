@@ -411,6 +411,10 @@ pub struct Settings {
     /// `rox_library::exclude`.
     pub library_exclude: Vec<String>,
     pub watch_library: bool,
+    /// Whether tracks whose files share a MusicBrainz recording id or an
+    /// ISRC link on their own. Links made by hand work either way.
+    #[serde(default)]
+    pub link_recordings: bool,
     /// Rock and rock count as one value, shown under the majority casing.
     /// Flipping it reloads the projection.
     pub fold_case: bool,
@@ -3493,6 +3497,7 @@ impl Default for Settings {
             library_root: None,
             library_exclude: Vec::new(),
             watch_library: true,
+            link_recordings: false,
             fold_case: false,
             split_genre_compounds: true,
             show_readings: true,

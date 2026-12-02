@@ -61,7 +61,7 @@ did without a second round trip.
 | `library.artwork`                                          | `{"path": ".."}`                              | `{"mime": "..", "data_base64": ".."}`                                   |
 | `library.rescan`                                           |                                               | `{"started": true}`; an error while busy or without library folders     |
 | `tasks.status`                                             |                                               | the analysis passes: switch state, tracks to do, progress while running |
-| `tasks.start`                                              | `{"pass": "acoustic"/"replaygain"/"tempo"/"sortnames"/"romanize"}` | what the pass took on: count, workers, estimate, save mode              |
+| `tasks.start`                                              | `{"pass": "acoustic"/"replaygain"/"tempo"/"sortnames"/"romanize"/"recordings"}` | what the pass took on: count, workers, estimate, save mode              |
 | `tasks.stop`                                               | `{"pass": ..}`                                | `{"stopping": true}`; the pass drops out at the next file               |
 | `ai.status`                                                |                                               | `{"enabled": bool, "mcp": bool}`, the toggles rox-mcp checks            |
 | `subscribe`                                                |                                               | the pushed frames start: `{"subscribed": true}`                          |
@@ -253,7 +253,7 @@ commands:
   rescan                     scan the library folders again
   tasks                      the long analysis passes and their progress
   task-start <pass>          start a pass: acoustic, replaygain, tempo,
-                             sortnames, romanize
+                             sortnames, romanize, recordings
   task-stop <pass>           stop a running pass at the next file
   watch                      follow playback, track, and queue events
   art <path> <out-file>      save a track's cover art

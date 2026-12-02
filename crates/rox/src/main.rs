@@ -36,6 +36,7 @@ mod pass_prompt;
 mod playlist_create;
 mod preset_sources;
 mod quick_play;
+mod recordings_job;
 mod replaygain_job;
 mod romanize_job;
 mod search_window;

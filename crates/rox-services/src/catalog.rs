@@ -14,6 +14,7 @@ use rox_library::bookmarks::{self, Bookmark, BookmarkRow};
 use rox_library::cue::TrackKey;
 use rox_library::embeddings;
 use rox_library::exclude::Exclusions;
+use rox_library::links;
 use rox_library::listens;
 use rox_library::locator::Locator;
 use rox_library::playlists;
@@ -40,6 +41,9 @@ pub enum LibraryEvent {
     PlaysReloaded,
     PlaylistsChanged,
     BookmarksChanged,
+    /// Tracks were linked as one recording or taken apart. Ratings, hearts
+    /// and play counts raise their own events.
+    LinksChanged,
 }
 
 /// Background job milestones. Separate from [`LibraryEvent`] so panels that
@@ -258,6 +262,8 @@ pub struct Library {
     /// Newest value per track; one drain writes them at a time.
     pending_ratings: HashMap<i64, u8>,
     rating_write_running: bool,
+    /// Whether a refresh links tracks sharing a recording id or an ISRC.
+    link_on: bool,
     status: SharedString,
     /// Apart from `watcher`, which is also None with no roots yet, so adding
     /// the first folder arms it.
@@ -345,6 +351,7 @@ impl Library {
             scan: None,
             pending_ratings: HashMap::new(),
             rating_write_running: false,
+            link_on: rox_core::settings::Settings::load().link_recordings,
             status,
             watch_on: rox_core::settings::Settings::load().watch_library,
             watcher: None,
@@ -867,6 +874,162 @@ impl Library {
             self.self_writes.insert(to.clone(), now);
             self.self_renames.insert((from, to), now);
         }
+    }
+
+    pub fn link_recordings(&self) -> bool {
+        self.link_on
+    }
+
+    /// Turning it on links what the library already holds, through a load.
+    /// Turning it off keeps every link made so far.
+    pub fn set_link_recordings(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.link_on = on;
+        rox_core::settings::Settings::update(move |s| s.link_recordings = on);
+        if on {
+            self.reload_projection(cx);
+        }
+        cx.notify();
+    }
+
+    /// How many files a recording lookup would ask about. A pass over the
+    /// tracks table, so read it on a refresh, not in a paint.
+    pub fn unidentified_recordings(&self) -> u64 {
+        self.conn
+            .as_ref()
+            .and_then(|conn| links::unidentified_count(conn).ok())
+            .unwrap_or(0)
+    }
+
+    /// The track's linked group, original first, itself included. Just the
+    /// track when nothing is linked to it.
+    pub fn linked(&self, id: i64) -> Vec<i64> {
+        self.conn
+            .as_ref()
+            .and_then(|conn| links::members(conn, id).ok())
+            .unwrap_or_else(|| vec![id])
+    }
+
+    /// The albums the track's linked group sits on, original first, its own
+    /// included. Empty for a track that's linked to nothing.
+    pub fn linked_albums(&self, id: i64) -> Vec<String> {
+        let group = self.linked(id);
+        let Some(projection) = self.projection.as_ref().filter(|_| group.len() > 1) else {
+            return Vec::new();
+        };
+
+        group
+            .iter()
+            .filter_map(|member| {
+                let row = *self.row_by_id.get(member)?;
+                Some(projection.resolve(row).album.to_string())
+            })
+            .collect()
+    }
+
+    /// The files of this file's linked group, itself included, original
+    /// first. Empty for a file that's linked to nothing or isn't one library
+    /// row, as a cue image isn't.
+    pub fn group_files(&self, path: &Path) -> Vec<PathBuf> {
+        let Some(conn) = &self.conn else {
+            return Vec::new();
+        };
+        let ids = store::ids_for_paths(conn, &[path.to_path_buf()]).unwrap_or_default();
+        let [id] = ids[..] else {
+            return Vec::new();
+        };
+        let group = self.linked(id);
+        if group.len() < 2 {
+            return Vec::new();
+        }
+
+        store::paths_for(conn, &group)
+            .map(|paths| paths.into_iter().map(PathBuf::from).collect())
+            .unwrap_or_default()
+    }
+
+    /// [`Library::group_files`] without the file itself.
+    pub fn linked_files(&self, path: &Path) -> Vec<PathBuf> {
+        self.group_files(path)
+            .into_iter()
+            .filter(|other| other != path)
+            .collect()
+    }
+
+    /// Whether any of these shares a group with another track.
+    pub fn any_linked(&self, ids: &[i64]) -> bool {
+        ids.iter().any(|&id| self.linked(id).len() > 1)
+    }
+
+    /// Whether these aren't one group already, so a link would change
+    /// something.
+    pub fn can_link(&self, ids: &[i64]) -> bool {
+        let Some(&first) = ids.first() else {
+            return false;
+        };
+        let group = self.linked(first);
+        ids.len() > 1 && ids.iter().any(|id| !group.contains(id))
+    }
+
+    /// Link these tracks as one recording. The group takes the original's
+    /// rating and a heart if any member had one.
+    pub fn link_tracks(&mut self, ids: &[i64], cx: &mut Context<Self>) {
+        let Some(conn) = self.conn.as_mut() else {
+            return;
+        };
+        let change = match links::link(conn, ids) {
+            Ok(change) => change,
+            Err(e) => {
+                self.status = format!("library: {e}").into();
+                cx.notify();
+                return;
+            }
+        };
+        let hearts = share_hearts(conn, &change.tracks);
+
+        self.mirror_ratings(&change.rated, cx);
+        self.after_link_change(hearts, cx);
+    }
+
+    /// Take these tracks out of their groups. Each keeps the rating and the
+    /// heart it had while linked.
+    pub fn unlink_tracks(&mut self, ids: &[i64], cx: &mut Context<Self>) {
+        let Some(conn) = self.conn.as_mut() else {
+            return;
+        };
+        if let Err(e) = links::unlink(conn, ids) {
+            self.status = format!("library: {e}").into();
+            cx.notify();
+            return;
+        }
+
+        self.after_link_change(false, cx);
+    }
+
+    /// Ratings a link rewrote on the rows, onto the projection and into the
+    /// files.
+    fn mirror_ratings(&mut self, rated: &[(i64, u8)], cx: &mut Context<Self>) {
+        for &(id, rating) in rated {
+            if let (Some(projection), Some(&row)) = (&self.projection, self.row_by_id.get(&id))
+                && projection.db_id.get(row as usize) == Some(&id)
+            {
+                projection.rating[row as usize].store(rating, Ordering::Relaxed);
+            }
+            self.queue_rating_write(id, rating, cx);
+        }
+
+        if !rated.is_empty() {
+            cx.emit(LibraryEvent::Rated);
+        }
+    }
+
+    /// Group sums moved for every member, linked or freed.
+    fn after_link_change(&mut self, hearts: bool, cx: &mut Context<Self>) {
+        self.reload_plays(cx);
+        if hearts {
+            cx.emit(LibraryEvent::PlaylistsChanged);
+        }
+        cx.emit(LibraryEvent::LinksChanged);
+        cx.notify();
     }
 
     pub fn set_watch(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -1487,8 +1650,11 @@ impl Library {
         let now = now_secs();
         let mut changed = false;
         for &id in track_ids {
-            if playlists::set_favourite(conn, id, on, now).is_ok() {
-                changed = true;
+            // A linked recording is hearted as one.
+            for member in links::members(conn, id).unwrap_or_else(|_| vec![id]) {
+                if playlists::set_favourite(conn, member, on, now).is_ok() {
+                    changed = true;
+                }
             }
         }
         if changed {
@@ -1799,17 +1965,23 @@ impl Library {
         if self.is_unknown(id) {
             return;
         }
-        if let Err(e) = store::set_rating(conn, id, rating) {
-            self.status = format!("library: {e}").into();
-            cx.notify();
-            return;
+        // A linked recording is rated as one, in every member's file.
+        let group = links::members(conn, id).unwrap_or_else(|_| vec![id]);
+        for &id in &group {
+            if let Err(e) = store::set_rating(conn, id, rating) {
+                self.status = format!("library: {e}").into();
+                cx.notify();
+                return;
+            }
+            if let (Some(projection), Some(&row)) = (&self.projection, self.row_by_id.get(&id))
+                && projection.db_id.get(row as usize) == Some(&id)
+            {
+                projection.rating[row as usize].store(rating, Ordering::Relaxed);
+            }
         }
-        if let (Some(projection), Some(&row)) = (&self.projection, self.row_by_id.get(&id))
-            && projection.db_id.get(row as usize) == Some(&id)
-        {
-            projection.rating[row as usize].store(rating, Ordering::Relaxed);
+        for id in group {
+            self.queue_rating_write(id, rating, cx);
         }
-        self.queue_rating_write(id, rating, cx);
         cx.emit(LibraryEvent::Rated);
         cx.notify();
     }
@@ -1821,9 +1993,15 @@ impl Library {
             return;
         };
         // Through the id map: after a patch the id also sits on a tombstoned
-        // row.
-        if let Some(&row) = self.row_by_id.get(&id) {
-            projection.plays[row as usize].fetch_add(1, Ordering::Relaxed);
+        // row. A linked recording counts the play on every member.
+        let mut played = false;
+        for id in self.linked(id) {
+            if let Some(&row) = self.row_by_id.get(&id) {
+                projection.plays[row as usize].fetch_add(1, Ordering::Relaxed);
+                played = true;
+            }
+        }
+        if played {
             cx.emit(LibraryEvent::Played);
         }
     }
@@ -1835,9 +2013,12 @@ impl Library {
         let (Some(projection), Some(conn)) = (&self.projection, &self.conn) else {
             return;
         };
-        let Ok(counts) = rox_library::listens::counts(conn) else {
+        let Ok(mut counts) = rox_library::listens::counts(conn) else {
             return;
         };
+        if links::fold_counts(conn, &mut counts).is_err() {
+            return;
+        }
         for (id, &row) in &self.row_by_id {
             let count = counts.get(id).copied().unwrap_or(0);
             projection.plays[row as usize].store(count, Ordering::Relaxed);
@@ -1965,10 +2146,11 @@ impl Library {
             .map(|p| p.fold);
         let db_path = self.db_path.clone();
         let exclude = self.exclude.clone();
+        let link = self.link_on;
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { load(&db_path, refresh, &exclude, &progress, patch) })
+                .spawn(async move { load(&db_path, refresh, &exclude, &progress, patch, link) })
                 .await;
             this.update(cx, |this, cx| {
                 this.busy = None;
@@ -2012,6 +2194,10 @@ impl Library {
                             this.reload_plays(cx);
                         }
                         hearts = relinked.hearts;
+                        // The rows already carry them. The files are owed.
+                        for &(id, rating) in &relinked.rated {
+                            this.queue_rating_write(id, rating, cx);
+                        }
                         // An aborted walk never finished, so it doesn't stamp
                         // last_scan.
                         let aborted = summary.as_ref().is_some_and(|s| s.aborted);
@@ -2205,6 +2391,7 @@ fn load(
     exclude: &Exclusions,
     progress: &ScanProgress,
     patch: Option<bool>,
+    link: bool,
 ) -> Result<
     (Loaded, Option<ScanSummary>, Option<WatchSummary>, Relinked),
     rox_library::rusqlite::Error,
@@ -2218,6 +2405,9 @@ fn load(
         Refresh::Load => {
             if let Ok(mut conn) = store::open(db_path) {
                 relinked = relinking(&mut conn, relink_hearts);
+                if link {
+                    settle_links(&mut conn, &mut touched, &mut relinked);
+                }
             }
             None
         }
@@ -2245,6 +2435,9 @@ fn load(
                 }
             }
             relinked = relinking(&mut conn, relink_unknown);
+            if link {
+                settle_links(&mut conn, &mut touched, &mut relinked);
+            }
             Some(summary)
         }
         Refresh::Remove(root) => {
@@ -2264,6 +2457,9 @@ fn load(
             touched.changed.extend(store::ids_for_paths(&conn, &paths)?);
             touched.changed.extend(cue_neighbours(&conn, &paths)?);
             relinked = relinking(&mut conn, relink_unknown);
+            if link {
+                settle_links(&mut conn, &mut touched, &mut relinked);
+            }
             None
         }
         Refresh::Prune(paths) => {
@@ -2290,6 +2486,9 @@ fn load(
                 &mut touched,
             )?);
             relinked = relinking(&mut conn, relink_unknown);
+            if link {
+                settle_links(&mut conn, &mut touched, &mut relinked);
+            }
             None
         }
     };
@@ -2362,6 +2561,60 @@ fn relink_hearts(conn: &mut Connection) -> usize {
 struct Relinked {
     listens: usize,
     hearts: bool,
+    /// Ratings a link settle rewrote on the rows, still owed to the files.
+    rated: Vec<(i64, u8)>,
+}
+
+/// Link the tracks sharing a recording id or an ISRC. The linked rows join
+/// the patch, and their counts are re-read whole: a group's sum moved for
+/// members the refresh never touched. A failure costs the links, never the
+/// refresh.
+fn settle_links(conn: &mut Connection, touched: &mut Touched, relinked: &mut Relinked) {
+    let change = match links::settle(conn) {
+        Ok(change) => change,
+        Err(e) => {
+            log::warn!("library: linking recordings: {e}");
+            return;
+        }
+    };
+    if change.tracks.is_empty() {
+        return;
+    }
+
+    relinked.hearts |= share_hearts(conn, &change.tracks);
+    relinked.listens += change.tracks.len();
+    touched.changed.extend(&change.tracks);
+    relinked.rated = change.rated;
+}
+
+/// Give every member of these tracks' groups a heart where one member has
+/// it. True when a heart was added.
+fn share_hearts(conn: &mut Connection, tracks: &[i64]) -> bool {
+    let now = now_secs();
+    let mut seen: HashSet<i64> = HashSet::new();
+    let mut added = false;
+
+    for &id in tracks {
+        if seen.contains(&id) {
+            continue;
+        }
+        let group = links::members(conn, id).unwrap_or_else(|_| vec![id]);
+        seen.extend(&group);
+
+        let hearted: Vec<bool> = group
+            .iter()
+            .map(|&member| playlists::is_favourite(conn, member).unwrap_or(false))
+            .collect();
+        if !hearted.contains(&true) {
+            continue;
+        }
+
+        for (&member, _) in group.iter().zip(&hearted).filter(|(_, on)| !**on) {
+            added |= playlists::set_favourite(conn, member, true, now).is_ok();
+        }
+    }
+
+    added
 }
 
 /// Runs a relink pass and notes whether it moved a heart. A hearted Unknown
@@ -2373,6 +2626,7 @@ fn relinking(conn: &mut Connection, pass: fn(&mut Connection) -> usize) -> Relin
     Relinked {
         listens,
         hearts: hearted_unknown(conn) < before,
+        rated: Vec::new(),
     }
 }
 
@@ -3035,6 +3289,8 @@ mod tests {
             album: "Album".into(),
             genre: String::new(),
             comment: String::new(),
+            recording_id: String::new(),
+            isrc: String::new(),
             month: 0,
             day: 0,
             year: 0,

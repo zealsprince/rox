@@ -1391,6 +1391,7 @@ fn fixed() -> Vec<KeyBinding> {
         crate::shader_editor::bindings(),
         crate::cover::editor::bindings(),
         crate::settings::shader_confirm::bindings(),
+        crate::console_window::bindings(),
         rox_panel_api::panel_settings::bindings(),
     ]
     .into_iter()

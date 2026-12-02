@@ -409,6 +409,13 @@ fn fields() -> Vec<Column> {
             label: rox_i18n::t!("metadata-field-copies"),
             default_on: false,
         },
+        // On by default: it only draws for a linked track, and it's the one
+        // place that says a track is linked and which copy is the original.
+        Column {
+            key: "linked",
+            label: rox_i18n::t!("metadata-field-linked"),
+            default_on: true,
+        },
         Column {
             key: "similar",
             label: rox_i18n::t!("metadata-field-similar"),
@@ -558,6 +565,8 @@ struct Details {
     /// The duplicates matcher's identity: folded title and artist within its
     /// duration tolerance.
     copies: Vec<(String, u16)>,
+    /// The albums its linked recording sits on, original first.
+    linked: Vec<String>,
     listens: Option<TrackSummary>,
     bookmarks: Vec<String>,
 }
@@ -755,6 +764,7 @@ impl MetadataPanel {
                         | LibraryEvent::Played
                         | LibraryEvent::BookmarksChanged
                         | LibraryEvent::PlaysReloaded
+                        | LibraryEvent::LinksChanged
                 ) {
                     this.details = None;
                     this.totals = None;
@@ -870,6 +880,7 @@ impl MetadataPanel {
                     }
                 }
                 let listens = library.listen_summary(id, now_secs() - RECENT_WINDOW_SECS);
+                let linked = library.linked_albums(id);
                 let bookmarks = library
                     .bookmarks_for(key)
                     .into_iter()
@@ -886,6 +897,7 @@ impl MetadataPanel {
                     album_tracks,
                     rank: (v.plays > 0).then_some(above + 1),
                     copies,
+                    linked,
                     listens,
                     bookmarks,
                     title: v.title.to_owned(),
@@ -2748,6 +2760,21 @@ impl MetadataPanel {
                                     } else {
                                         codec.clone()
                                     }
+                                })
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        }),
+                        "linked" => (!d.linked.is_empty()).then(|| {
+                            d.linked
+                                .iter()
+                                .enumerate()
+                                .map(|(place, album)| match place {
+                                    0 => rox_i18n::t!(
+                                        "metadata-linked-original",
+                                        album = album.clone()
+                                    )
+                                    .to_string(),
+                                    _ => album.clone(),
                                 })
                                 .collect::<Vec<_>>()
                                 .join(", ")

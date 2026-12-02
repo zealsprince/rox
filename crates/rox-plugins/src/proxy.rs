@@ -226,13 +226,11 @@ fn serve(shared: &Shared, id: u64, mut client: TcpStream) {
         Ok(upstream) => upstream,
         Err(Reach::Refused(why)) => {
             log::warn!("{}: proxy refused {target}: {why}", shared.tag);
-            answer(
-                &client,
-                403,
-                "Forbidden",
-                &format!("rox refused {target}: {why}\n"),
-            );
+            let body = format!("rox refused {target}: {why}\n");
+
+            // Noted before the answer goes out, so the refusal is on record by the time the caller hears of it.
             shared.refusals.note(Refusal { target, why });
+            answer(&client, 403, "Forbidden", &body);
             return;
         }
         Err(Reach::Failed(e)) => {

@@ -1022,7 +1022,7 @@ impl TrackInfoPanel {
             ));
         }
 
-        None
+        rox_services::lastfm::pro_refused_note()
     }
 
     fn scrobbles_for(&mut self, ask: ScrobbleAsk, cx: &mut Context<Self>) -> ScrobbleCounts {

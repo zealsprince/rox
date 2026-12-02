@@ -8,6 +8,12 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    fn set_link_recordings(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.library
+            .update(cx, |library, cx| library.set_link_recordings(on, cx));
+        cx.notify();
+    }
+
     fn set_fold_case(&mut self, on: bool, cx: &mut Context<Self>) {
         self.fold_case = on;
         settings::set_fold_case(on);
@@ -233,6 +239,7 @@ impl SettingsWindow {
         let dirs = self.root_stats.iter().map(|(_, s)| s.dirs).sum::<u64>();
         let over_limit = rox_services::catalog::watch_limit_dirs().filter(|limit| dirs > *limit);
         let watch_on = self.library.read(cx).watch_on();
+        let link_on = self.library.read(cx).link_recordings();
         let lead_in = div()
             .text_xs()
             .text_color(palette::text_muted())
@@ -424,6 +431,17 @@ impl SettingsWindow {
                         "settings-library-merge-case",
                         &["fold", "duplicates", "capitalization"],
                         panel::toggle(self.fold_case, Self::set_fold_case, cx),
+                    )
+                    .keyed(
+                        "settings-library-link-recordings",
+                        &[
+                            "compilation",
+                            "musicbrainz",
+                            "isrc",
+                            "duplicates",
+                            "same song",
+                        ],
+                        panel::toggle(link_on, Self::set_link_recordings, cx),
                     )
                     .keyed(
                         "settings-show-readings",

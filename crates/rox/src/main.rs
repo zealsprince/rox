@@ -45,6 +45,7 @@ mod playlist_create;
 mod preset_sources;
 mod previews;
 mod quick_play;
+mod recordings_job;
 mod replaygain_job;
 mod romanize_job;
 mod search_window;

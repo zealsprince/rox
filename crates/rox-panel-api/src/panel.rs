@@ -964,6 +964,41 @@ pub fn track_actions_with(
         menu
     };
 
+    let (can_link, linked) = match ids.len() <= LINK_MAX {
+        true => {
+            let library = state.library.read(cx);
+            (library.can_link(&ids), library.any_linked(&ids))
+        }
+        false => (false, false),
+    };
+    let (link_state, link_ids) = (state.clone(), ids.clone());
+    let (unlink_state, unlink_ids) = (state.clone(), ids.clone());
+    let menu = menu
+        .when(can_link, |menu| {
+            menu.item(
+                PopupMenuItem::new(rox_i18n::t!("panel-link-recordings"))
+                    .icon(Icon::default().path(icons::LINK))
+                    .on_click(move |_, _, cx| {
+                        let ids = link_ids.clone();
+                        link_state
+                            .library
+                            .update(cx, |library, cx| library.link_tracks(&ids, cx));
+                    }),
+            )
+        })
+        .when(linked, |menu| {
+            menu.item(
+                PopupMenuItem::new(rox_i18n::t!("panel-unlink-recording"))
+                    .icon(Icon::default().path(icons::LINK))
+                    .on_click(move |_, _, cx| {
+                        let ids = unlink_ids.clone();
+                        unlink_state
+                            .library
+                            .update(cx, |library, cx| library.unlink_tracks(&ids, cx));
+                    }),
+            )
+        });
+
     let plugin = match ids.as_slice() {
         [id] => state
             .library
@@ -1463,6 +1498,8 @@ pub trait PanelSettings: Panel {
 }
 
 const ANCHOR_SLOP: Pixels = px(6.);
+
+const LINK_MAX: usize = 8;
 
 thread_local! {
     static ANCHOR_ARM: std::cell::Cell<Option<(gpui::WindowId, Point<Pixels>)>> =

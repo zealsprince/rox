@@ -1404,6 +1404,8 @@ mod tests {
             album: "Album".into(),
             genre: "Rock".into(),
             comment: String::new(),
+            recording_id: String::new(),
+            isrc: String::new(),
             month: 0,
             day: 0,
             year,

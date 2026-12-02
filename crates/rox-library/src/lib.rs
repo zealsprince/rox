@@ -16,6 +16,7 @@ pub mod genre_meta;
 pub mod genre_suggest;
 pub mod hash;
 pub mod health;
+pub mod links;
 pub mod listens;
 pub mod locator;
 pub mod lyrics;
@@ -84,6 +85,8 @@ pub struct TrackRow {
     pub album_sort: String,
     pub genre: String,
     pub comment: String,
+    pub recording_id: String,
+    pub isrc: String,
     pub year: u16,
     pub month: u8,
     pub day: u8,

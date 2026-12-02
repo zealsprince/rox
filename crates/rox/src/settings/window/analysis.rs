@@ -590,7 +590,9 @@ impl pass_prompt::Host for SettingsWindow {
                 self.tempo_auto = false;
                 Settings::update(|s| s.tempo_auto = false);
             }
-            pass_prompt::Pass::SortNames { .. } | pass_prompt::Pass::Romanize => {}
+            pass_prompt::Pass::SortNames { .. }
+            | pass_prompt::Pass::Romanize
+            | pass_prompt::Pass::Recordings => {}
         }
     }
 }

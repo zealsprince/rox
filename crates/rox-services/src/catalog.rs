@@ -10,6 +10,7 @@ use rox_library::bookmarks::{self, Bookmark, BookmarkRow};
 use rox_library::cue::TrackKey;
 use rox_library::embeddings;
 use rox_library::exclude::Exclusions;
+use rox_library::links;
 use rox_library::listens;
 use rox_library::locator::Locator;
 use rox_library::playlist_undo::{self, Change};
@@ -33,6 +34,7 @@ pub enum LibraryEvent {
     PlaysReloaded,
     PlaylistsChanged,
     BookmarksChanged,
+    LinksChanged,
 }
 
 pub enum LibraryJob {
@@ -205,6 +207,7 @@ pub struct Library {
     scan: Option<Arc<ScanProgress>>,
     pending_ratings: HashMap<i64, u8>,
     rating_write_running: bool,
+    link_on: bool,
     status: StatusLine,
     watch_on: bool,
     watcher: Option<LibraryWatcher>,
@@ -303,6 +306,7 @@ impl Library {
             scan: None,
             pending_ratings: HashMap::new(),
             rating_write_running: false,
+            link_on: rox_core::settings::Settings::load().link_recordings,
             status: status.into(),
             watch_on: rox_core::settings::Settings::load().watch_library,
             watcher: None,
@@ -784,6 +788,140 @@ impl Library {
             self.self_writes.insert(to.clone(), now);
             self.self_renames.insert((from, to), now);
         }
+    }
+
+    pub fn link_recordings(&self) -> bool {
+        self.link_on
+    }
+
+    pub fn set_link_recordings(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.link_on = on;
+        rox_core::settings::Settings::update(move |s| s.link_recordings = on);
+        if on {
+            self.reload_projection(cx);
+        }
+        cx.notify();
+    }
+
+    pub fn unidentified_recordings(&self) -> u64 {
+        self.conn
+            .as_ref()
+            .and_then(|conn| links::unidentified_count(conn).ok())
+            .unwrap_or(0)
+    }
+
+    pub fn linked(&self, id: i64) -> Vec<i64> {
+        self.conn
+            .as_ref()
+            .and_then(|conn| links::members(conn, id).ok())
+            .unwrap_or_else(|| vec![id])
+    }
+
+    pub fn linked_albums(&self, id: i64) -> Vec<String> {
+        let group = self.linked(id);
+        let Some(projection) = self.projection.as_ref().filter(|_| group.len() > 1) else {
+            return Vec::new();
+        };
+
+        group
+            .iter()
+            .filter_map(|member| {
+                let row = *self.row_by_id.get(member)?;
+                Some(projection.resolve(row).album.to_string())
+            })
+            .collect()
+    }
+
+    pub fn group_files(&self, path: &Path) -> Vec<PathBuf> {
+        let Some(conn) = &self.conn else {
+            return Vec::new();
+        };
+        let ids = store::ids_for_paths(conn, &[path.to_path_buf()]).unwrap_or_default();
+        let [id] = ids[..] else {
+            return Vec::new();
+        };
+        let group = self.linked(id);
+        if group.len() < 2 {
+            return Vec::new();
+        }
+
+        store::paths_for(conn, &group)
+            .map(|paths| paths.into_iter().map(PathBuf::from).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn linked_files(&self, path: &Path) -> Vec<PathBuf> {
+        self.group_files(path)
+            .into_iter()
+            .filter(|other| other != path)
+            .collect()
+    }
+
+    pub fn any_linked(&self, ids: &[i64]) -> bool {
+        ids.iter().any(|&id| self.linked(id).len() > 1)
+    }
+
+    pub fn can_link(&self, ids: &[i64]) -> bool {
+        let Some(&first) = ids.first() else {
+            return false;
+        };
+        let group = self.linked(first);
+        ids.len() > 1 && ids.iter().any(|id| !group.contains(id))
+    }
+
+    pub fn link_tracks(&mut self, ids: &[i64], cx: &mut Context<Self>) {
+        let Some(conn) = self.conn.as_mut() else {
+            return;
+        };
+        let change = match links::link(conn, ids) {
+            Ok(change) => change,
+            Err(e) => {
+                self.status = format!("library: {e}").into();
+                cx.notify();
+                return;
+            }
+        };
+        let hearts = share_hearts(conn, &change.tracks);
+
+        self.mirror_ratings(&change.rated, cx);
+        self.after_link_change(hearts, cx);
+    }
+
+    pub fn unlink_tracks(&mut self, ids: &[i64], cx: &mut Context<Self>) {
+        let Some(conn) = self.conn.as_mut() else {
+            return;
+        };
+        if let Err(e) = links::unlink(conn, ids) {
+            self.status = format!("library: {e}").into();
+            cx.notify();
+            return;
+        }
+
+        self.after_link_change(false, cx);
+    }
+
+    fn mirror_ratings(&mut self, rated: &[(i64, u8)], cx: &mut Context<Self>) {
+        for &(id, rating) in rated {
+            if let (Some(projection), Some(&row)) = (&self.projection, self.row_by_id.get(&id))
+                && projection.db_id.get(row as usize) == Some(&id)
+            {
+                projection.rating[row as usize].store(rating, Ordering::Relaxed);
+            }
+            self.queue_rating_write(id, rating, cx);
+        }
+
+        if !rated.is_empty() {
+            cx.emit(LibraryEvent::Rated);
+        }
+    }
+
+    fn after_link_change(&mut self, hearts: bool, cx: &mut Context<Self>) {
+        self.reload_plays(cx);
+        if hearts {
+            cx.emit(LibraryEvent::PlaylistsChanged);
+        }
+        cx.emit(LibraryEvent::LinksChanged);
+        cx.notify();
     }
 
     pub fn set_watch(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -1334,8 +1472,10 @@ impl Library {
         let now = now_secs();
         let mut changed = false;
         for &id in track_ids {
-            if playlists::set_favourite(conn, id, on, now).is_ok() {
-                changed = true;
+            for member in links::members(conn, id).unwrap_or_else(|_| vec![id]) {
+                if playlists::set_favourite(conn, member, on, now).is_ok() {
+                    changed = true;
+                }
             }
         }
         if changed {
@@ -1727,17 +1867,23 @@ impl Library {
         if self.is_unknown(id) {
             return;
         }
-        if let Err(e) = store::set_rating(conn, id, rating) {
-            self.status = format!("library: {e}").into();
-            cx.notify();
-            return;
+
+        let group = links::members(conn, id).unwrap_or_else(|_| vec![id]);
+        for &id in &group {
+            if let Err(e) = store::set_rating(conn, id, rating) {
+                self.status = format!("library: {e}").into();
+                cx.notify();
+                return;
+            }
+            if let (Some(projection), Some(&row)) = (&self.projection, self.row_by_id.get(&id))
+                && projection.db_id.get(row as usize) == Some(&id)
+            {
+                projection.rating[row as usize].store(rating, Ordering::Relaxed);
+            }
         }
-        if let (Some(projection), Some(&row)) = (&self.projection, self.row_by_id.get(&id))
-            && projection.db_id.get(row as usize) == Some(&id)
-        {
-            projection.rating[row as usize].store(rating, Ordering::Relaxed);
+        for id in group {
+            self.queue_rating_write(id, rating, cx);
         }
-        self.queue_rating_write(id, rating, cx);
         cx.emit(LibraryEvent::Rated);
         cx.notify();
     }
@@ -1747,8 +1893,14 @@ impl Library {
             return;
         };
 
-        if let Some(&row) = self.row_by_id.get(&id) {
-            projection.plays[row as usize].fetch_add(1, Ordering::Relaxed);
+        let mut played = false;
+        for id in self.linked(id) {
+            if let Some(&row) = self.row_by_id.get(&id) {
+                projection.plays[row as usize].fetch_add(1, Ordering::Relaxed);
+                played = true;
+            }
+        }
+        if played {
             cx.emit(LibraryEvent::Played);
         }
     }
@@ -1757,9 +1909,12 @@ impl Library {
         let (Some(projection), Some(conn)) = (&self.projection, &self.conn) else {
             return;
         };
-        let Ok(counts) = rox_library::listens::counts(conn) else {
+        let Ok(mut counts) = rox_library::listens::counts(conn) else {
             return;
         };
+        if links::fold_counts(conn, &mut counts).is_err() {
+            return;
+        }
         for (id, &row) in &self.row_by_id {
             let count = counts.get(id).copied().unwrap_or(0);
             projection.plays[row as usize].store(count, Ordering::Relaxed);
@@ -1880,10 +2035,11 @@ impl Library {
             .map(|p| p.fold);
         let db_path = self.db_path.clone();
         let exclude = self.exclude.clone();
+        let link = self.link_on;
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { load(&db_path, refresh, &exclude, &progress, patch) })
+                .spawn(async move { load(&db_path, refresh, &exclude, &progress, patch, link) })
                 .await;
             this.update(cx, |this, cx| {
                 this.busy = None;
@@ -1927,6 +2083,10 @@ impl Library {
                             this.reload_plays(cx);
                         }
                         hearts = relinked.hearts;
+
+                        for &(id, rating) in &relinked.rated {
+                            this.queue_rating_write(id, rating, cx);
+                        }
 
                         let aborted = summary.as_ref().is_some_and(|s| s.aborted);
                         if was_scan && !aborted {
@@ -2096,6 +2256,7 @@ fn load(
     exclude: &Exclusions,
     progress: &ScanProgress,
     patch: Option<bool>,
+    link: bool,
 ) -> Result<
     (Loaded, Option<ScanSummary>, Option<WatchSummary>, Relinked),
     rox_library::rusqlite::Error,
@@ -2107,6 +2268,9 @@ fn load(
         Refresh::Load => {
             if let Ok(mut conn) = store::open(db_path) {
                 relinked = relinking(&mut conn, relink_hearts);
+                if link {
+                    settle_links(&mut conn, &mut touched, &mut relinked);
+                }
             }
             None
         }
@@ -2133,6 +2297,9 @@ fn load(
                 }
             }
             relinked = relinking(&mut conn, relink_unknown);
+            if link {
+                settle_links(&mut conn, &mut touched, &mut relinked);
+            }
             Some(summary)
         }
         Refresh::Remove(root) => {
@@ -2151,6 +2318,9 @@ fn load(
             touched.changed.extend(store::ids_for_paths(&conn, &paths)?);
             touched.changed.extend(cue_neighbours(&conn, &paths)?);
             relinked = relinking(&mut conn, relink_unknown);
+            if link {
+                settle_links(&mut conn, &mut touched, &mut relinked);
+            }
             None
         }
         Refresh::Prune(paths) => {
@@ -2177,6 +2347,9 @@ fn load(
                 &mut touched,
             )?);
             relinked = relinking(&mut conn, relink_unknown);
+            if link {
+                settle_links(&mut conn, &mut touched, &mut relinked);
+            }
             None
         }
     };
@@ -2244,6 +2417,53 @@ fn relink_hearts(conn: &mut Connection) -> usize {
 struct Relinked {
     listens: usize,
     hearts: bool,
+    rated: Vec<(i64, u8)>,
+}
+
+fn settle_links(conn: &mut Connection, touched: &mut Touched, relinked: &mut Relinked) {
+    let change = match links::settle(conn) {
+        Ok(change) => change,
+        Err(e) => {
+            log::warn!("library: linking recordings: {e}");
+            return;
+        }
+    };
+    if change.tracks.is_empty() {
+        return;
+    }
+
+    relinked.hearts |= share_hearts(conn, &change.tracks);
+    relinked.listens += change.tracks.len();
+    touched.changed.extend(&change.tracks);
+    relinked.rated = change.rated;
+}
+
+fn share_hearts(conn: &mut Connection, tracks: &[i64]) -> bool {
+    let now = now_secs();
+    let mut seen: HashSet<i64> = HashSet::new();
+    let mut added = false;
+
+    for &id in tracks {
+        if seen.contains(&id) {
+            continue;
+        }
+        let group = links::members(conn, id).unwrap_or_else(|_| vec![id]);
+        seen.extend(&group);
+
+        let hearted: Vec<bool> = group
+            .iter()
+            .map(|&member| playlists::is_favourite(conn, member).unwrap_or(false))
+            .collect();
+        if !hearted.contains(&true) {
+            continue;
+        }
+
+        for (&member, _) in group.iter().zip(&hearted).filter(|(_, on)| !**on) {
+            added |= playlists::set_favourite(conn, member, true, now).is_ok();
+        }
+    }
+
+    added
 }
 
 fn relinking(conn: &mut Connection, pass: fn(&mut Connection) -> usize) -> Relinked {
@@ -2253,6 +2473,7 @@ fn relinking(conn: &mut Connection, pass: fn(&mut Connection) -> usize) -> Relin
     Relinked {
         listens,
         hearts: hearted_unknown(conn) < before,
+        rated: Vec::new(),
     }
 }
 
@@ -2881,6 +3102,8 @@ mod tests {
             album: "Album".into(),
             genre: String::new(),
             comment: String::new(),
+            recording_id: String::new(),
+            isrc: String::new(),
             month: 0,
             day: 0,
             year: 0,

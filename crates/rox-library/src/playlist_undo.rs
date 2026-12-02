@@ -249,6 +249,8 @@ mod tests {
 
     fn track(path: &str, title: &str) -> TrackRow {
         TrackRow {
+            recording_id: String::new(),
+            isrc: String::new(),
             remote_url: String::new(),
             remote_live: false,
             title_sort: String::new(),

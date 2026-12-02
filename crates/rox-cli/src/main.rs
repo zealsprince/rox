@@ -76,7 +76,7 @@ commands:
   rescan                     scan the library folders again
   tasks                      the long analysis passes and their progress
   task-start <pass>          start a pass: acoustic, replaygain, tempo,
-                             sortnames, romanize
+                             sortnames, romanize, recordings
   task-stop <pass>           stop a running pass at the next file
   watch                      follow playback, track, and queue events
   art <path> <out-file>      save a track's cover art
@@ -306,15 +306,15 @@ fn run(
         "rescan" => ("library.rescan".into(), json!({})),
         "tasks" => ("tasks.status".into(), json!({})),
         "task-start" => {
-            let pass = args
-                .first()
-                .ok_or("task-start takes acoustic, replaygain, tempo, sortnames, or romanize")?;
+            let pass = args.first().ok_or(
+                "task-start takes acoustic, replaygain, tempo, sortnames, romanize, or recordings",
+            )?;
             ("tasks.start".into(), json!({ "pass": pass }))
         }
         "task-stop" => {
-            let pass = args
-                .first()
-                .ok_or("task-stop takes acoustic, replaygain, tempo, sortnames, or romanize")?;
+            let pass = args.first().ok_or(
+                "task-stop takes acoustic, replaygain, tempo, sortnames, romanize, or recordings",
+            )?;
             ("tasks.stop".into(), json!({ "pass": pass }))
         }
         "windows" => ("debug.windows".into(), json!({})),
@@ -1223,7 +1223,14 @@ fn print_history(result: &Value) {
 }
 
 fn print_tasks(result: &Value) {
-    for pass in ["acoustic", "replaygain", "tempo", "sortnames", "romanize"] {
+    for pass in [
+        "acoustic",
+        "replaygain",
+        "tempo",
+        "sortnames",
+        "romanize",
+        "recordings",
+    ] {
         let task = &result[pass];
         let missing = task["missing"].as_u64().unwrap_or_default();
 

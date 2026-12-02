@@ -242,6 +242,18 @@ pub struct Scrobbler {
     _radio_changed: Subscription,
 }
 
+pub fn pro_refused_note() -> Option<SharedString> {
+    if !rox_net::lastfm::pro_refused() {
+        return None;
+    }
+
+    Some(if rox_net::lastfm::has_builtin_keys() {
+        rox_i18n::t!("lastfm-pro-required-builtin")
+    } else {
+        rox_i18n::t!("lastfm-pro-required-own")
+    })
+}
+
 impl EventEmitter<Listened> for Scrobbler {}
 impl EventEmitter<Started> for Scrobbler {}
 impl EventEmitter<Crossed> for Scrobbler {}

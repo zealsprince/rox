@@ -2448,6 +2448,14 @@ console-clear = Очистить
 console-copy = Копировать
 console-empty-filtered = Ничего на этих уровнях
 console-empty-none = Пока ничего не записано
+console-export = Экспорт
+console-export-all = Всё
+console-export-minutes = { $minutes ->
+    [one] Последняя минута
+    [few] Последние { $minutes } минуты
+    [many] Последние { $minutes } минут
+   *[other] Последние { $minutes } минуты
+}
 console-filter-error = Ошибки
 console-filter-info = Инфо
 console-filter-warn = Предупреждения
@@ -5417,3 +5425,33 @@ settings-application-catalog-address = Адрес каталога
 settings-application-catalog-address-refused = Адрес https только с хостом, например https://catalog.example.org
 track-info-scrobbles-need-account = Счётчики скробблов появятся, когда в «Настройки > { $page }» будет подключён аккаунт Last.fm
 track-info-scrobbles-need-lookups = Счётчикам скробблов нужен Last.fm, включённый в «Настройки > { $page }»
+lastfm-pro-required-own = Last.fm отклоняет ваш API-ключ: аккаунту, которому принадлежит ключ, нужна подписка Last.fm Pro. Скробблинг по-прежнему работает. Любимые треки, импорт истории прослушиваний, сведения об исполнителях и счётчики скробблов остаются пустыми, пока у этого аккаунта нет Pro
+lastfm-pro-required-builtin = Last.fm отклоняет API-ключ, встроенный в эту сборку rox, потому что у владельца ключа нет активной подписки Last.fm Pro. Скробблинг по-прежнему работает. Любимые треки, импорт истории прослушиваний, сведения об исполнителях и счётчики скробблов остаются пустыми, пока это не будет исправлено на стороне rox
+settings-library-link-recordings = Связывать одинаковые записи
+    .description = Считать трек с нескольких релизов одной песней, если в его файлах указан один и тот же идентификатор записи MusicBrainz или ISRC: одна оценка, одно сердечко, один счётчик прослушиваний. Вручную треки можно связать в любом случае
+panel-link-recordings = Связать как одну запись
+panel-unlink-recording = Разорвать связь записи
+duplicates-link = Связать
+duplicates-link-tooltip = Считать эти копии одной записью: у них общие оценка, сердечко и счётчик прослушиваний, и они уходят из этого списка
+tasks-job-recordings = Поиск записей
+tasks-start-identify = Определить
+tasks-identifying = Определение { $progress }
+tasks-recordings-none = Определять нечего: у каждого трека, чьё название совпадает с треком из другого альбома, есть идентификатор записи или он уже проверен
+tasks-recordings-pending = Файлов с возможными дубликатами к определению: { $count }
+tasks-recordings-pending-estimate = Файлов с возможными дубликатами к определению: { $count }, { $estimate }
+tasks-recordings-found = Определено за последний проход: { $count }
+tasks-recordings-linking-off = Сначала включите «Связывать одинаковые записи» в настройках медиатеки
+tasks-recordings-no-key = Нужен AcoustID: включите его и добавьте ключ приложения на странице «Провайдеры»
+pass-recordings-title = Файлов к определению: { $count }
+pass-recordings-body = Снимает отпечаток с каждого файла и спрашивает у AcoustID, какая это запись, по одному запросу на файл. Запрашиваются только файлы, у которых название и исполнитель совпадают с треком из другого альбома, а файл без совпадения повторно не запрашивается. В ваши файлы ничего не записывается
+pass-identify = Определить
+metadata-field-linked = Связанные записи
+metadata-linked-original = { $album } (оригинал)
+settings-providers-acoustid-key-kind = Нужен ключ приложения, зарегистрированный на acoustid.org/new-application. Пользовательский API-ключ со страницы вашего аккаунта AcoustID — другой ключ, и он будет отклонён
+tasks-recordings-key-refused = AcoustID отклонил ключ. Нужен ключ приложения с acoustid.org/new-application, а не пользовательский API-ключ со страницы аккаунта
+settings-key-checking = Проверка ключа…
+settings-key-accepted = Ключ принят
+settings-key-failed = Не удалось проверить ключ: { $error }
+settings-integrations-lastfm-bad-key = Last.fm не знает этот API-ключ или заблокировал его
+settings-integrations-lastfm-bad-secret = Last.fm знает API-ключ, но общий секрет к нему не подходит
+settings-integrations-subsonic-status-checking = Проверка сервера…

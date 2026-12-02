@@ -504,6 +504,47 @@ impl SettingsWindow {
         (status, vec![action.into_any_element()])
     }
 
+    pub(super) fn check_lastfm_pair(&mut self, cx: &mut Context<Self>) {
+        self.lastfm_check_gen += 1;
+        let key = self.lastfm_key.read(cx).value().trim().to_string();
+        let secret = self.lastfm_secret.read(cx).value().trim().to_string();
+        if key.is_empty() || secret.is_empty() {
+            self.lastfm_check = None;
+            cx.notify();
+            return;
+        }
+
+        let generation = self.lastfm_check_gen;
+        self.lastfm_check = Some(KeyCheck::Checking);
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let answer = cx
+                .background_executor()
+                .spawn(async move { rox_net::lastfm::check_pair(&key, &secret) })
+                .await;
+
+            this.update(cx, |this, cx| {
+                if this.lastfm_check_gen != generation {
+                    return;
+                }
+                this.lastfm_check = Some(match answer {
+                    Ok(rox_net::lastfm::PairCheck::Accepted) => KeyCheck::Accepted,
+                    Ok(rox_net::lastfm::PairCheck::BadKey) => {
+                        KeyCheck::Refused(rox_i18n::t!("settings-integrations-lastfm-bad-key"))
+                    }
+                    Ok(rox_net::lastfm::PairCheck::BadSecret) => {
+                        KeyCheck::Refused(rox_i18n::t!("settings-integrations-lastfm-bad-secret"))
+                    }
+                    Err(e) => KeyCheck::Failed(e),
+                });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn lastfm_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
         let name: SharedString = rox_i18n::t!("settings-integrations-section-lastfm");
         let (config, phase, connected, username, elsewhere, loves_pending, love_error) = {
@@ -551,6 +592,13 @@ impl SettingsWindow {
                 )
                 .into_any_element(),
             ]
+            .into_iter()
+            .chain(
+                self.lastfm_check
+                    .as_ref()
+                    .map(|check| super::providers_page::key_check_line(check).into_any_element()),
+            )
+            .collect()
         };
 
         let hearts = |n: usize| {
@@ -609,7 +657,16 @@ impl SettingsWindow {
                 trailing,
             },
             |rows| {
-                rows.keyed(
+                rows.when_some(rox_services::lastfm::pro_refused_note(), |rows, note| {
+                    rows.custom(&["pro", "api key", "refused", "error"], || {
+                        div()
+                            .text_xs()
+                            .text_color(palette::tone_warn())
+                            .child(note)
+                            .into_any_element()
+                    })
+                })
+                .keyed(
                     "settings-integrations-love-favourites",
                     &["Last.fm", "love", "loved", "heart", "mirror"],
                     love_toggle,
@@ -637,6 +694,22 @@ impl SettingsWindow {
                 )
             },
         )
+    }
+
+    pub(super) fn connect_listenbrainz(&mut self, cx: &mut Context<Self>) {
+        let url = self
+            .listenbrainz_api_url
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
+        let token = self.listenbrainz_token.read(cx).value().trim().to_string();
+        if token.is_empty() || self.listenbrainz.read(cx).settled(&url, &token) {
+            return;
+        }
+
+        self.listenbrainz
+            .update(cx, |lb, cx| lb.connect(url, token, cx));
     }
 
     fn listenbrainz_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {

@@ -4,12 +4,13 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
 
 use crate::settings::data_dir;
 
-const RING_CAP: usize = 4000;
+pub const RING_CAP: usize = 4000;
 
 const FILE_CAP: u64 = 2 * 1024 * 1024;
 
@@ -18,8 +19,15 @@ static LOGGER: OnceLock<Logger> = OnceLock::new();
 #[derive(Clone)]
 pub struct Line {
     pub time: String,
+    pub at: SystemTime,
     pub level: Level,
     pub message: String,
+}
+
+impl Line {
+    pub fn text(&self) -> String {
+        format!("{} {:>5} {}", self.time, self.level, self.message)
+    }
 }
 
 struct Sink {
@@ -55,6 +63,7 @@ impl Logger {
 const QUIET_INFO: &[&str] = &[
     "blade_graphics::hal::resource",
     "blade_graphics::hal::surface",
+    "symphonia_format_isomp4",
 ];
 
 fn passes(level: Level, target: &str) -> bool {
@@ -73,15 +82,17 @@ impl Log for Logger {
         if !self.enabled(record.metadata()) {
             return;
         }
+        let now = chrono::Local::now();
         let line = Line {
-            time: chrono::Local::now().format("%H:%M:%S").to_string(),
+            time: now.format("%H:%M:%S").to_string(),
+            at: now.into(),
             level: record.level(),
             message: record.args().to_string(),
         };
-        eprintln!("{} {:>5} {}", line.time, line.level, line.message);
+        let formatted = format!("{}\n", line.text());
+        eprint!("{formatted}");
 
         let mut sink = self.sink.lock().unwrap_or_else(|e| e.into_inner());
-        let formatted = format!("{} {:>5} {}\n", line.time, line.level, line.message);
         let mut wrote = 0u64;
         if let Some(file) = sink.file.as_mut()
             && file.write_all(formatted.as_bytes()).is_ok()
@@ -114,20 +125,22 @@ pub fn init() {
     }
 }
 
-pub fn snapshot() -> Vec<Line> {
-    LOGGER
-        .get()
-        .map(|logger| {
-            logger
-                .sink
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .ring
-                .iter()
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default()
+pub fn since(seen: u64) -> (u64, Vec<Line>) {
+    let Some(logger) = LOGGER.get() else {
+        return (seen, Vec::new());
+    };
+
+    let sink = logger.sink.lock().unwrap_or_else(|e| e.into_inner());
+    let seq = logger.seq.load(Ordering::Relaxed);
+    let fresh = usize::try_from(seq.saturating_sub(seen))
+        .unwrap_or(usize::MAX)
+        .min(sink.ring.len());
+    let lines = sink
+        .ring
+        .range(sink.ring.len() - fresh..)
+        .cloned()
+        .collect();
+    (seq, lines)
 }
 
 pub fn seq() -> u64 {
@@ -145,7 +158,6 @@ pub fn clear() {
             .unwrap_or_else(|e| e.into_inner())
             .ring
             .clear();
-        logger.seq.fetch_add(1, Ordering::Relaxed);
     }
 }
 

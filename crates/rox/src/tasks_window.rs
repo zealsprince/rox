@@ -11,7 +11,8 @@ use gpui_component::scroll::Scrollbar;
 
 use crate::lastfm::{import, plays_import};
 use crate::{
-    bake, convert, embeddings, pass_prompt, replaygain_job, romanize_job, sortnames_job, tempo_job,
+    bake, convert, embeddings, pass_prompt, recordings_job, replaygain_job, romanize_job,
+    sortnames_job, tempo_job,
 };
 use rox_core::settings::{LayoutSize, Settings};
 use rox_design::assets::icons;
@@ -39,6 +40,7 @@ pub fn repaint_while_running(cx: &mut App) {
                     || tempo_job::progress(cx).is_some()
                     || sortnames_job::progress(cx).is_some()
                     || romanize_job::progress(cx).is_some()
+                    || recordings_job::progress(cx).is_some()
                     || import::progress(cx).is_some()
                     || plays_import::progress(cx).is_some()
                     || convert::progress(cx).is_some()
@@ -90,6 +92,16 @@ pub fn control<P: 'static>(cx: &mut Context<P>) -> Stateful<Div> {
             Job::Romanize.icon(),
             rox_i18n::t!(
                 "tasks-romanizing",
+                progress = share(job.done(), job.total())
+            )
+            .to_string(),
+        ));
+    }
+    if let Some(job) = recordings_job::progress(cx) {
+        live.push((
+            Job::Recordings.icon(),
+            rox_i18n::t!(
+                "tasks-identifying",
                 progress = share(job.done(), job.total())
             )
             .to_string(),
@@ -250,6 +262,7 @@ enum Job {
     Tempo,
     SortNames,
     Romanize,
+    Recordings,
     LovedImport,
     PlaysImport,
     Convert,
@@ -257,13 +270,14 @@ enum Job {
     Plugin(u64),
 }
 
-const JOBS: [Job; 6] = [
+const JOBS: [Job; 7] = [
     Job::Scan,
     Job::Acoustic,
     Job::ReplayGain,
     Job::Tempo,
     Job::SortNames,
     Job::Romanize,
+    Job::Recordings,
 ];
 
 impl Job {
@@ -275,6 +289,7 @@ impl Job {
             Job::Tempo => rox_i18n::t!("tasks-job-tempo"),
             Job::SortNames => rox_i18n::t!("tasks-job-sortnames"),
             Job::Romanize => rox_i18n::t!("tasks-job-romanize"),
+            Job::Recordings => rox_i18n::t!("tasks-job-recordings"),
             Job::LovedImport => rox_i18n::t!("tasks-job-loved-import"),
             Job::PlaysImport => rox_i18n::t!("tasks-job-plays-import"),
             Job::Convert => rox_i18n::t!("tasks-job-convert"),
@@ -293,6 +308,7 @@ impl Job {
             Job::Tempo => icons::CLOCK,
             Job::SortNames => icons::ALIGN_LEFT,
             Job::Romanize => icons::GLOBE,
+            Job::Recordings => icons::LINK,
             Job::LovedImport => icons::HEART,
             Job::PlaysImport => icons::PLAY,
             Job::Convert => icons::AUDIO_LINES,
@@ -309,6 +325,7 @@ impl Job {
             Job::Tempo => Some((rox_i18n::t!("tasks-start-analyze-missing"), icons::CLOCK)),
             Job::SortNames => Some((rox_i18n::t!("tasks-start-fill-missing"), icons::ALIGN_LEFT)),
             Job::Romanize => Some((rox_i18n::t!("tasks-start-romanize"), icons::GLOBE)),
+            Job::Recordings => Some((rox_i18n::t!("tasks-start-identify"), icons::LINK)),
             Job::LovedImport | Job::PlaysImport => None,
             Job::Convert => None,
             Job::Bake => None,
@@ -328,6 +345,7 @@ impl Job {
             Job::Tempo => tempo_job::stop(cx),
             Job::SortNames => sortnames_job::stop(cx),
             Job::Romanize => romanize_job::stop(cx),
+            Job::Recordings => recordings_job::stop(cx),
             Job::LovedImport => import::stop(cx),
             Job::PlaysImport => plays_import::stop(cx),
             Job::Convert => convert::stop(cx),
@@ -471,6 +489,19 @@ impl Snapshot {
         }
     }
 
+    fn recordings(job: &recordings_job::Progress) -> Snapshot {
+        Snapshot {
+            done: job.done(),
+            total: job.total(),
+            failed: job.failed(),
+            current: job.current(),
+            current_is_path: true,
+            eta: job.eta_secs(),
+            stopping: job.stopping(),
+            opaque: false,
+        }
+    }
+
     fn replaygain(job: &replaygain_job::Progress) -> Snapshot {
         Snapshot {
             done: job.done(),
@@ -519,6 +550,11 @@ pub(crate) fn aggregate(cx: &mut App) -> Option<(usize, usize)> {
         romanize_job::progress(cx)
             .as_deref()
             .map(Snapshot::romanize),
+    );
+    running.extend(
+        recordings_job::progress(cx)
+            .as_deref()
+            .map(Snapshot::recordings),
     );
     running.extend(import::progress(cx).as_deref().map(Snapshot::import));
     running.extend(convert::progress(cx).as_deref().map(Snapshot::convert));
@@ -569,6 +605,7 @@ struct Live {
     tempo: Option<Arc<tempo_job::Progress>>,
     sortnames: Option<Arc<sortnames_job::Progress>>,
     romanize: Option<Arc<romanize_job::Progress>>,
+    recordings: Option<Arc<recordings_job::Progress>>,
 }
 
 #[derive(Default)]
@@ -593,6 +630,9 @@ struct Facts {
     romanize_total: u64,
     romanize_kanji: u64,
     romanize_estimate: Option<String>,
+    recordings_missing: u64,
+    recordings_estimate: Option<String>,
+    recordings_unavailable: Option<recordings_job::Unavailable>,
 }
 
 struct TasksWindow {
@@ -606,6 +646,9 @@ struct TasksWindow {
     sortnames_done: Option<Finished>,
     romanize_done: Option<Finished>,
     romanize_skipped: usize,
+    recordings_done: Option<Finished>,
+    recordings_found: usize,
+    recordings_key_refused: bool,
     facts: Facts,
     prompt: Option<pass_prompt::Prompt>,
     value_edit: panel::ValueEdit,
@@ -670,6 +713,14 @@ impl TasksWindow {
                 ]
             })
             .unwrap_or_default();
+        let mut subs = subs;
+
+        subs.push(cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.read_facts(cx);
+                cx.notify();
+            }
+        }));
         let focus = cx.focus_handle();
         window.focus(&focus);
         let mut this = TasksWindow {
@@ -683,6 +734,9 @@ impl TasksWindow {
             sortnames_done: None,
             romanize_done: None,
             romanize_skipped: 0,
+            recordings_done: None,
+            recordings_found: 0,
+            recordings_key_refused: false,
             facts: Facts::default(),
             prompt: None,
             value_edit: panel::ValueEdit::default(),
@@ -714,6 +768,7 @@ impl TasksWindow {
             library.projection().map(|p| p.as_ref()),
             &romanize_job::stale(&library.db_path()),
         );
+        let recordings = recordings_job::backlog(library);
         self.facts =
             Facts {
                 roots: library.roots().len(),
@@ -746,6 +801,9 @@ impl TasksWindow {
                 romanize_total: romanize.total,
                 romanize_kanji: romanize.kanji,
                 romanize_estimate: priced(settings.session.romanize_pace, romanize.missing, 1),
+                recordings_missing: recordings,
+                recordings_estimate: priced(recordings_job::PACE, recordings, 1),
+                recordings_unavailable: recordings_job::unavailable(library),
             };
     }
 
@@ -802,11 +860,24 @@ impl TasksWindow {
             self.romanize_skipped = job.skipped();
             ended = true;
         }
+        if let Some(job) = self.live.recordings.take()
+            && recordings_job::progress(cx).is_none()
+        {
+            self.recordings_done = Some(Finished {
+                done: job.done(),
+                failed: job.failed(),
+                stopped: job.stopping(),
+            });
+            self.recordings_found = job.found();
+            self.recordings_key_refused = job.key_refused();
+            ended = true;
+        }
         self.live.acoustic = embeddings::progress(cx);
         self.live.replaygain = replaygain_job::progress(cx);
         self.live.tempo = tempo_job::progress(cx);
         self.live.sortnames = sortnames_job::progress(cx);
         self.live.romanize = romanize_job::progress(cx);
+        self.live.recordings = recordings_job::progress(cx);
 
         if self.live.acoustic.is_some() {
             self.acoustic_done = None;
@@ -822,6 +893,9 @@ impl TasksWindow {
         }
         if self.live.romanize.is_some() {
             self.romanize_done = None;
+        }
+        if self.live.recordings.is_some() {
+            self.recordings_done = None;
         }
         if ended {
             self.read_facts(cx);
@@ -843,6 +917,11 @@ impl TasksWindow {
             Job::Tempo => self.live.tempo.as_ref().map(|j| Snapshot::tempo(j)),
             Job::SortNames => self.live.sortnames.as_ref().map(|j| Snapshot::sortnames(j)),
             Job::Romanize => self.live.romanize.as_ref().map(|j| Snapshot::romanize(j)),
+            Job::Recordings => self
+                .live
+                .recordings
+                .as_ref()
+                .map(|j| Snapshot::recordings(j)),
             Job::LovedImport => import::progress(cx).as_deref().map(Snapshot::import),
             Job::PlaysImport => plays_import::progress(cx)
                 .as_deref()
@@ -1032,6 +1111,38 @@ impl TasksWindow {
                     lines.push(done.line());
                 }
             }
+            Job::Recordings => {
+                lines.push(
+                    match (
+                        self.facts.recordings_missing,
+                        &self.facts.recordings_estimate,
+                    ) {
+                        (0, _) => rox_i18n::t!("tasks-recordings-none").to_string(),
+                        (missing, Some(estimate)) => rox_i18n::t!(
+                            "tasks-recordings-pending-estimate",
+                            count = missing,
+                            estimate = estimate.clone()
+                        )
+                        .to_string(),
+                        (missing, None) => {
+                            rox_i18n::t!("tasks-recordings-pending", count = missing).to_string()
+                        }
+                    },
+                );
+                if let Some(done) = &self.recordings_done {
+                    lines.push(done.line());
+                    if self.recordings_key_refused {
+                        lines.push(rox_i18n::t!("tasks-recordings-key-refused").to_string());
+                    }
+                    lines.push(
+                        rox_i18n::t!(
+                            "tasks-recordings-found",
+                            count = self.recordings_found as u64
+                        )
+                        .to_string(),
+                    );
+                }
+            }
             Job::Romanize => {
                 if self.facts.romanize_total == 0 {
                     lines.push(rox_i18n::t!("tasks-romanize-nothing").to_string());
@@ -1164,6 +1275,15 @@ impl TasksWindow {
             }
             Job::SortNames => (self.facts.sort_missing == 0).then_some(Blocked(None)),
             Job::Romanize => (self.facts.romanize_missing == 0).then_some(Blocked(None)),
+            Job::Recordings => match self.facts.recordings_unavailable {
+                Some(recordings_job::Unavailable::LinkingOff) => {
+                    Some(Blocked(Some(rox_i18n::t!("tasks-recordings-linking-off"))))
+                }
+                Some(recordings_job::Unavailable::NoKey) => {
+                    Some(Blocked(Some(rox_i18n::t!("tasks-recordings-no-key"))))
+                }
+                None => (self.facts.recordings_missing == 0).then_some(Blocked(None)),
+            },
             Job::LovedImport | Job::PlaysImport | Job::Convert | Job::Bake | Job::Plugin(_) => None,
         }
     }
@@ -1322,6 +1442,7 @@ impl TasksWindow {
                 cx,
             ),
             Job::Romanize => pass_prompt::raise(self, pass_prompt::Pass::Romanize, library, cx),
+            Job::Recordings => pass_prompt::raise(self, pass_prompt::Pass::Recordings, library, cx),
             Job::LovedImport | Job::PlaysImport | Job::Convert | Job::Bake | Job::Plugin(_) => {}
         }
     }

@@ -415,6 +415,9 @@ pub struct Settings {
     library_root: Option<PathBuf>,
     pub library_exclude: Vec<String>,
     pub watch_library: bool,
+
+    #[serde(default)]
+    pub link_recordings: bool,
     pub fold_case: bool,
     pub split_genre_compounds: bool,
     pub show_readings: bool,
@@ -3328,6 +3331,7 @@ impl Default for Settings {
             library_root: None,
             library_exclude: Vec::new(),
             watch_library: true,
+            link_recordings: false,
             fold_case: false,
             split_genre_compounds: true,
             show_readings: true,

@@ -381,6 +381,11 @@ fn fields() -> Vec<Column> {
             default_on: false,
         },
         Column {
+            key: "linked",
+            label: rox_i18n::t!("metadata-field-linked"),
+            default_on: true,
+        },
+        Column {
             key: "similar",
             label: rox_i18n::t!("metadata-field-similar"),
             default_on: false,
@@ -519,6 +524,7 @@ struct Details {
     album_tracks: u16,
     rank: Option<usize>,
     copies: Vec<(String, u16)>,
+    linked: Vec<String>,
     listens: Option<TrackSummary>,
     bookmarks: Vec<String>,
 }
@@ -683,6 +689,7 @@ impl MetadataPanel {
                         | LibraryEvent::Played
                         | LibraryEvent::BookmarksChanged
                         | LibraryEvent::PlaysReloaded
+                        | LibraryEvent::LinksChanged
                 ) {
                     this.details = None;
                     this.totals = None;
@@ -792,6 +799,7 @@ impl MetadataPanel {
                     }
                 }
                 let listens = library.listen_summary(id, now_secs() - RECENT_WINDOW_SECS);
+                let linked = library.linked_albums(id);
                 let bookmarks = library
                     .bookmarks_for(key)
                     .into_iter()
@@ -808,6 +816,7 @@ impl MetadataPanel {
                     album_tracks,
                     rank: (v.plays > 0).then_some(above + 1),
                     copies,
+                    linked,
                     listens,
                     bookmarks,
                     title: v.title.to_owned(),
@@ -2606,6 +2615,21 @@ impl MetadataPanel {
                                     } else {
                                         codec.clone()
                                     }
+                                })
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        }),
+                        "linked" => (!d.linked.is_empty()).then(|| {
+                            d.linked
+                                .iter()
+                                .enumerate()
+                                .map(|(place, album)| match place {
+                                    0 => rox_i18n::t!(
+                                        "metadata-linked-original",
+                                        album = album.clone()
+                                    )
+                                    .to_string(),
+                                    _ => album.clone(),
                                 })
                                 .collect::<Vec<_>>()
                                 .join(", ")

@@ -64,6 +64,40 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    pub(super) fn check_acoustid_key(&mut self, key: String, cx: &mut Context<Self>) {
+        self.acoustid_check_gen += 1;
+        if key.is_empty() {
+            self.acoustid_check = None;
+            cx.notify();
+            return;
+        }
+
+        let generation = self.acoustid_check_gen;
+        self.acoustid_check = Some(KeyCheck::Checking);
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let answer = cx
+                .background_executor()
+                .spawn(async move { providers::acoustid::check_key(&key) })
+                .await;
+
+            this.update(cx, |this, cx| {
+                if this.acoustid_check_gen != generation {
+                    return;
+                }
+                this.acoustid_check = Some(match answer {
+                    Ok(true) => KeyCheck::Accepted,
+                    Ok(false) => KeyCheck::Refused(rox_i18n::t!("tasks-recordings-key-refused")),
+                    Err(e) => KeyCheck::Failed(e),
+                });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub(super) fn providers_page(&self, q: &Query, cx: &mut Context<Self>) -> PageBody {
         PageBody::new()
             .section(Section::new(
@@ -128,10 +162,22 @@ impl SettingsWindow {
                     .row_dyn(
                         &["lookup", "online", "fingerprint", "identify", "key"],
                         rox_i18n::t!("settings-providers-acoustid-key"),
-                        (!providers::acoustid::CLIENT_KEY.is_empty())
-                            .then(|| rox_i18n::t!("settings-providers-acoustid-key-hint")),
+                        Some(match providers::acoustid::CLIENT_KEY.is_empty() {
+                            true => rox_i18n::t!("settings-providers-acoustid-key-kind"),
+                            false => format!(
+                                "{}. {}",
+                                rox_i18n::t!("settings-providers-acoustid-key-hint"),
+                                rox_i18n::t!("settings-providers-acoustid-key-kind")
+                            )
+                            .into(),
+                        }),
                         Input::new(&self.acoustid_key).w(px(240.)),
                     )
+                    .when_some(self.acoustid_check.clone(), |rows, check| {
+                        rows.custom(&["key", "acoustid", "refused", "accepted"], || {
+                            key_check_line(&check).into_any_element()
+                        })
+                    })
                 },
             ))
             .section(Section::new(
@@ -171,4 +217,18 @@ impl SettingsWindow {
                 },
             ))
     }
+}
+
+pub(super) fn key_check_line(check: &KeyCheck) -> Div {
+    let (text, color) = match check {
+        KeyCheck::Checking => (rox_i18n::t!("settings-key-checking"), palette::text_muted()),
+        KeyCheck::Accepted => (rox_i18n::t!("settings-key-accepted"), palette::tone_good()),
+        KeyCheck::Refused(why) => (why.clone(), palette::tone_bad()),
+        KeyCheck::Failed(error) => (
+            rox_i18n::t!("settings-key-failed", error = error.clone()),
+            palette::tone_warn(),
+        ),
+    };
+
+    div().text_xs().text_color(color).child(text)
 }

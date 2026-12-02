@@ -19,7 +19,7 @@ pub enum Status {
 pub struct ListenBrainz {
     config: rox_core::settings::ListenBrainz,
     backlog: Vec<Listen>,
-    validating: bool,
+    validation: u64,
     sending: bool,
     status: Status,
     _started: Subscription,
@@ -46,7 +46,7 @@ impl ListenBrainz {
         let mut this = ListenBrainz {
             config,
             backlog: Vec::new(),
-            validating: false,
+            validation: 0,
             sending: false,
             status,
             _started,
@@ -80,6 +80,12 @@ impl ListenBrainz {
         Settings::update(move |s| s.accounts.listenbrainz = config);
     }
 
+    pub fn settled(&self, url: &str, token: &str) -> bool {
+        self.config.url == url.trim()
+            && self.config.token == token.trim()
+            && !matches!(self.status, Status::Off | Status::Failed(_))
+    }
+
     pub fn connect(&mut self, url: String, token: String, cx: &mut Context<Self>) {
         self.config.url = url.trim().to_string();
         self.config.token = token.trim().to_string();
@@ -103,10 +109,11 @@ impl ListenBrainz {
     }
 
     fn validate(&mut self, cx: &mut Context<Self>) {
-        if self.validating || self.config.token.is_empty() {
+        if self.config.token.is_empty() {
             return;
         }
-        self.validating = true;
+        self.validation += 1;
+        let validation = self.validation;
         self.status = Status::Unverified;
         cx.notify();
         let root = listenbrainz::api_root(&self.config.url);
@@ -117,7 +124,9 @@ impl ListenBrainz {
                 .spawn(async move { listenbrainz::validate_token(&root, &token) })
                 .await;
             this.update(cx, |this, cx| {
-                this.validating = false;
+                if this.validation != validation {
+                    return;
+                }
                 match result {
                     Ok(Some(name)) => {
                         this.config.username = Some(name.clone());

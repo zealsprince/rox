@@ -67,7 +67,7 @@ did without a second round trip.
 | `settings.get`                                             | `{"key": ".."}`                               | `{"key", "value"}`                                                     |
 | `settings.set`                                             | `{"key": "..", "value": ..}`                  | `{"key", "value"}`, once the file is written and the app follows       |
 | `tasks.status`                                             |                                               | the analysis passes: switch state, tracks to do, progress while running |
-| `tasks.start`                                              | `{"pass": "acoustic"/"replaygain"/"tempo"/"sortnames"/"romanize"}` | what the pass took on: count, workers, estimate, save mode              |
+| `tasks.start`                                              | `{"pass": "acoustic"/"replaygain"/"tempo"/"sortnames"/"romanize"/"recordings"}` | what the pass took on: count, workers, estimate, save mode              |
 | `tasks.stop`                                               | `{"pass": ..}`                                | `{"stopping": true}`; the pass drops out at the next file               |
 | `workspace.import`                                         | `{"path": ".."}`                              | `{"name": ".."}`, the name it was stored under                          |
 | `workspace.save`                                           | `{"name": ".."}`                              | `{"name": ".."}`; the live look saved under a name no workspace holds yet |
@@ -356,7 +356,7 @@ commands:
   rescan                     scan the library folders again
   tasks                      the long analysis passes and their progress
   task-start <pass>          start a pass: acoustic, replaygain, tempo,
-                             sortnames, romanize
+                             sortnames, romanize, recordings
   task-stop <pass>           stop a running pass at the next file
   watch                      follow playback, track, and queue events
   art <path> <out-file>      save a track's cover art

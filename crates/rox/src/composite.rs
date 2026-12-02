@@ -10,7 +10,7 @@ use gpui::{
     Window, div, prelude::*, px, svg,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_component::{Icon, Sizable as _};
 use rox_dock::{DockArea, Panel, PanelEvent, PanelRegistry, PanelState, PanelView, TabPanel};
 
@@ -21,6 +21,7 @@ use rox_core::settings;
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_api::panel::{AppState, PanelSettings};
+use serde::Serialize;
 
 pub type Slot = Option<Arc<dyn PanelView>>;
 
@@ -103,7 +104,7 @@ pub fn menu_routed_slot(
         return body;
     }
     let Some(tabs) = tab_panel.clone() else {
-        return body;
+        return own_menu(body, child);
     };
     let target = child.clone();
     body.on_mouse_down(
@@ -117,6 +118,22 @@ pub fn menu_routed_slot(
             });
         },
     )
+}
+
+/// A popped-out arrangement has no tab group to raise a child's menu, so the slot raises it.
+fn own_menu(body: Div, child: &Arc<dyn PanelView>) -> Div {
+    let target = child.clone();
+    let id = child.view().entity_id();
+    let menu = body.context_menu(move |menu, window, cx| {
+        let _hosted = rox_panel_api::panel::HostedMenu::enter(id);
+        target.dropdown_menu(menu, window, cx)
+    });
+
+    // Keyed by the child: two cells' menus would otherwise share one element state.
+    let key = gpui::ElementId::NamedInteger("hosted-menu".into(), id.as_u64());
+    div()
+        .size_full()
+        .child(div().id(key).size_full().child(menu))
 }
 
 #[derive(Default)]
@@ -183,6 +200,20 @@ pub fn layout_changed(tab_panel: &Option<WeakEntity<TabPanel>>, cx: &mut App) {
     }
 }
 
+pub fn edit_config<C: Serialize>(
+    config: &mut C,
+    tab_panel: &Option<WeakEntity<TabPanel>>,
+    cx: &mut App,
+    edit: impl FnOnce(&mut C),
+) {
+    let before = serde_json::to_value(&*config).ok();
+    edit(config);
+
+    if serde_json::to_value(&*config).ok() != before {
+        layout_changed(tab_panel, cx);
+    }
+}
+
 fn dock_of<P: Hosting>(host: &Entity<P>, cx: &App) -> Option<WeakEntity<DockArea>> {
     let home = host.read(cx).workspace().upgrade()?;
     Some(home.read(cx).dock().downgrade())
@@ -194,6 +225,7 @@ fn leave<P: Slots>(
     child: EntityId,
     leaving: Leaving,
     dock: Option<WeakEntity<DockArea>>,
+    keep: Option<FocusHandle>,
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
@@ -202,6 +234,9 @@ fn leave<P: Slots>(
     };
 
     forget(child, cx);
+    if let Some(keep) = keep {
+        keep_focus(keep, panel.focus_handle(cx), window);
+    }
     panel.on_removed(window, cx);
     let Some(dock) = dock.filter(|_| leaving == Leaving::Closed) else {
         return true;
@@ -215,6 +250,15 @@ fn leave<P: Slots>(
     });
     crate::workspace::closed::hosted_removed(state, window.window_handle(), dock, refill, cx);
     true
+}
+
+/// A child that leaves takes the focus with it, and a pop-out's Undo key then reaches nothing.
+fn keep_focus(keep: FocusHandle, gone: FocusHandle, window: &Window) {
+    window.on_next_frame(move |window, cx| {
+        if window.focused(cx).is_none_or(|now| now == gone) {
+            window.focus(&keep);
+        }
+    });
 }
 
 pub fn slot_of(slots: &[Slot], id: EntityId) -> Option<usize> {
@@ -337,7 +381,8 @@ pub fn report_hosted<'a, P: Hosting>(
             return false;
         };
         let dock = dock_of(&host, cx);
-        leave(&host, old, leaving, dock, window, cx)
+        let keep = host.read(cx).focus_handle(cx);
+        leave(&host, old, leaving, dock, Some(keep), window, cx)
     });
 
     let weak = cx.entity().downgrade();
@@ -863,9 +908,13 @@ pub fn parent_button<P: Panel>(
         .small()
         .ghost()
         .tooltip(tooltip)
-        .dropdown_menu(move |menu, window, cx| match weak.upgrade() {
-            Some(this) => this.update(cx, |this, cx| this.dropdown_menu(menu, window, cx)),
-            None => menu,
+        .dropdown_menu(move |menu, window, cx| {
+            let Some(this) = weak.upgrade() else {
+                return menu;
+            };
+            let id = this.entity_id();
+            let _hosted = hosts(id, cx).then(|| rox_panel_api::panel::HostedMenu::enter(id));
+            this.update(cx, |this, cx| this.dropdown_menu(menu, window, cx))
         })
 }
 
@@ -951,7 +1000,16 @@ pub fn slot_button<P: Hosting>(
                     .on_click(move |_, window, cx| {
                         if let Some(this) = remove_weak.upgrade() {
                             let dock = dock_of(&this, cx);
-                            leave(&this, removed, Leaving::Closed, dock, window, cx);
+                            let keep = this.read(cx).focus_handle(cx);
+                            leave(
+                                &this,
+                                removed,
+                                Leaving::Closed,
+                                dock,
+                                Some(keep),
+                                window,
+                                cx,
+                            );
                         }
                     }),
             )
@@ -992,17 +1050,21 @@ impl DividerState {
     }
 }
 
+/// `settle` runs once when the drag ends: arming the save from `apply` would save on every pixel.
 pub fn divider_on_paint(
     divider: &DividerState,
     axis: Axis,
     window: &mut Window,
     apply: impl Fn(f32, &mut App) + 'static,
+    settle: impl Fn(&mut App) + 'static,
 ) {
     if !divider.is_dragging() {
         return;
     }
+    let settle = Rc::new(settle);
     window.on_mouse_event({
         let divider = divider.clone();
+        let settle = settle.clone();
         move |event: &MouseMoveEvent, phase, _, cx| {
             if !phase.bubble() || !divider.is_dragging() {
                 return;
@@ -1010,6 +1072,7 @@ pub fn divider_on_paint(
             // A release outside the window never arrives; a buttonless move ends the drag.
             if event.pressed_button != Some(MouseButton::Left) {
                 divider.end();
+                settle(cx);
                 return;
             }
             if let Some(fraction) = divider.fraction(event.position, axis) {
@@ -1019,9 +1082,10 @@ pub fn divider_on_paint(
     });
     window.on_mouse_event({
         let divider = divider.clone();
-        move |_: &MouseUpEvent, phase, _, _| {
-            if phase.bubble() {
+        move |_: &MouseUpEvent, phase, _, cx| {
+            if phase.bubble() && divider.is_dragging() {
                 divider.end();
+                settle(cx);
             }
         }
     });
@@ -1492,6 +1556,7 @@ mod tests {
                     old,
                     leaving,
                     Some(WeakEntity::new_invalid()),
+                    None,
                     window,
                     cx,
                 )
@@ -1643,7 +1708,32 @@ mod tests {
     #[gpui::test]
     fn a_slot_change_arms_the_layout_save(cx: &mut TestAppContext) {
         let cx = cx.add_empty_window();
-        let (area, tabs) = cx.update(|window, cx| {
+        let (area, tabs) = docked_tabs(cx);
+        let (seen, _watch) = watch_saves(&area, cx);
+
+        cx.update(|_, cx| layout_changed(&Some(tabs.downgrade()), cx));
+        cx.run_until_parked();
+        assert!(seen.get() > 0, "the dock never heard of the slot change");
+    }
+
+    fn watch_saves(
+        area: &Entity<DockArea>,
+        cx: &mut VisualTestContext,
+    ) -> (Rc<Cell<u32>>, gpui::Subscription) {
+        let seen = Rc::new(Cell::new(0));
+        let watch = cx.update(|_, cx| {
+            let seen = seen.clone();
+            cx.subscribe(area, move |_, event: &DockEvent, _| {
+                if matches!(event, DockEvent::LayoutChanged) {
+                    seen.set(seen.get() + 1);
+                }
+            })
+        });
+        (seen, watch)
+    }
+
+    fn docked_tabs(cx: &mut VisualTestContext) -> (Entity<DockArea>, Entity<TabPanel>) {
+        let docked = cx.update(|window, cx| {
             let area = cx.new(|cx| DockArea::new("area", None, window, cx));
             let weak = area.downgrade();
             let tabs = DockItem::tabs(vec![leaf("drawer", cx)], &weak, window, cx);
@@ -1656,19 +1746,178 @@ mod tests {
             (area, view)
         });
         cx.run_until_parked();
+        docked
+    }
 
-        let seen = Rc::new(Cell::new(0));
-        let _watch = cx.update(|_, cx| {
-            let seen = seen.clone();
-            cx.subscribe(&area, move |_, event: &DockEvent, _| {
-                if matches!(event, DockEvent::LayoutChanged) {
-                    seen.set(seen.get() + 1);
-                }
-            })
-        });
+    #[derive(serde::Serialize)]
+    struct Knobs {
+        edge: &'static str,
+        dim: f32,
+    }
 
-        cx.update(|_, cx| layout_changed(&Some(tabs.downgrade()), cx));
+    #[gpui::test]
+    fn an_arrangements_own_setting_arms_the_save_when_it_changes(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let (area, tabs) = docked_tabs(cx);
+        let (seen, _watch) = watch_saves(&area, cx);
+        let tab_panel = Some(tabs.downgrade());
+        let mut knobs = Knobs {
+            edge: "bottom",
+            dim: 0.0,
+        };
+
+        cx.update(|_, cx| edit_config(&mut knobs, &tab_panel, cx, |k| k.edge = "top"));
         cx.run_until_parked();
-        assert!(seen.get() > 0, "the dock never heard of the slot change");
+        assert!(seen.get() > 0, "a new edge never reached the dock");
+
+        let after_edge = seen.get();
+        cx.update(|_, cx| edit_config(&mut knobs, &tab_panel, cx, |k| k.dim = 0.0));
+        cx.run_until_parked();
+        assert_eq!(
+            seen.get(),
+            after_edge,
+            "an edit that changed nothing saves nothing"
+        );
+        assert_eq!(knobs.edge, "top");
+    }
+
+    struct Seam {
+        divider: DividerState,
+        moves: Rc<Cell<u32>>,
+        settles: Rc<Cell<u32>>,
+    }
+
+    impl Render for Seam {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let (bounds, painted) = (self.divider.clone(), self.divider.clone());
+            let (moves, settles) = (self.moves.clone(), self.settles.clone());
+            let weak = cx.entity().downgrade();
+            gpui::canvas(
+                move |area, _, _| bounds.set_bounds(area),
+                move |_, _, window, _| {
+                    let (moves, settles, weak) = (moves.clone(), settles.clone(), weak.clone());
+                    divider_on_paint(
+                        &painted,
+                        Axis::Horizontal,
+                        window,
+                        move |_, cx| {
+                            moves.set(moves.get() + 1);
+                            weak.update(cx, |_, cx| cx.notify()).ok();
+                        },
+                        move |_| settles.set(settles.get() + 1),
+                    );
+                },
+            )
+            .size_full()
+        }
+    }
+
+    #[gpui::test]
+    fn a_divider_drag_settles_once_when_it_ends(cx: &mut TestAppContext) {
+        let (moves, settles) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let divider = DividerState::default();
+        let (seam, cx) = cx.add_window_view(|_, _| Seam {
+            divider: divider.clone(),
+            moves: moves.clone(),
+            settles: settles.clone(),
+        });
+        let none = gpui::Modifiers::none();
+
+        divider.begin();
+        cx.update(|window, cx| {
+            seam.update(cx, |_, cx| cx.notify());
+            window.refresh();
+        });
+        cx.run_until_parked();
+
+        for x in [100., 120., 140., 160.] {
+            cx.simulate_mouse_move(gpui::point(px(x), px(50.)), MouseButton::Left, none);
+        }
+        assert_eq!(moves.get(), 4, "every move lands");
+        assert_eq!(settles.get(), 0, "and none of them saves");
+
+        cx.simulate_mouse_up(gpui::point(px(160.), px(50.)), MouseButton::Left, none);
+        cx.simulate_mouse_up(gpui::point(px(160.), px(50.)), MouseButton::Left, none);
+        assert_eq!(settles.get(), 1, "the drop saves, once");
+        assert!(!divider.is_dragging());
+
+        divider.begin();
+        cx.update(|window, cx| {
+            seam.update(cx, |_, cx| cx.notify());
+            window.refresh();
+        });
+        cx.run_until_parked();
+        cx.simulate_mouse_move(gpui::point(px(90.), px(50.)), None, none);
+        assert_eq!(settles.get(), 2, "a release outside the window ends it too");
+    }
+
+    struct Probe {
+        asked: Rc<Cell<u32>>,
+        focus: FocusHandle,
+    }
+
+    impl EventEmitter<PanelEvent> for Probe {}
+
+    impl Focusable for Probe {
+        fn focus_handle(&self, _cx: &App) -> FocusHandle {
+            self.focus.clone()
+        }
+    }
+
+    impl Panel for Probe {
+        fn panel_name(&self) -> &'static str {
+            "volume"
+        }
+
+        fn dropdown_menu(
+            &mut self,
+            menu: PopupMenu,
+            _window: &mut Window,
+            _cx: &mut Context<Self>,
+        ) -> PopupMenu {
+            self.asked.set(self.asked.get() + 1);
+            menu
+        }
+    }
+
+    impl Render for Probe {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div().size_full()
+        }
+    }
+
+    struct PoppedOut {
+        child: Arc<dyn PanelView>,
+    }
+
+    impl Render for PoppedOut {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(menu_routed_slot(&self.child, &None, cx))
+        }
+    }
+
+    #[gpui::test]
+    fn a_child_outside_any_tab_group_still_raises_its_own_menu(cx: &mut TestAppContext) {
+        let asked = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view(|_, cx| {
+            let child: Arc<dyn PanelView> = Arc::new(cx.new(|cx| Probe {
+                asked: asked.clone(),
+                focus: cx.focus_handle(),
+            }));
+            PoppedOut { child }
+        });
+        cx.run_until_parked();
+
+        let at = gpui::point(px(40.), px(40.));
+        let none = gpui::Modifiers::none();
+        cx.simulate_mouse_move(at, None, none);
+        cx.simulate_mouse_down(at, MouseButton::Right, none);
+        assert_eq!(
+            asked.get(),
+            1,
+            "a right-click in a pop-out built the child's menu"
+        );
     }
 }

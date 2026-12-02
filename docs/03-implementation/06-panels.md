@@ -567,11 +567,21 @@ first. The child is leased while its own menu is built, so nothing there can rea
 lock. The host copies each child's lock into the `Hosts` global on every render instead
 (`composite::report_hosted`).
 
+A popped-out arrangement has no tab group, so the slot raises a child's menu itself on a
+right-click: the child's own menu, less the tab group's Zoom. Its Pop Out and Close act on the slot
+(`panel::HostedMenu`), where a panel alone in a pop-out would offer Dock Back. A locked
+child's Close asks in the main window, since the pop-out holds no workspace. A child
+that leaves hands the focus to its arrangement, so Undo's key still reaches the window.
+
 The dock never sees a slot, so every slot change emits `LayoutChanged` on the
 arrangement's tab group (`composite::layout_changed`) and saves on the same debounce as a
 dock change: a fill, a replace, a removal, a refill from Undo, a reorder, and a Group cell
-added or dropped. A nested arrangement's tab group is its outer one's, so a change deep
-inside saves the same way.
+added or dropped. An arrangement's own settings are in the same dump, so an edit that
+changes one does the same (`composite::edit_config`): a Drawer's edge, trigger, handle,
+reveal and dim, an Overlay's dim and whether it's showing, a Group's direction, and the
+Slide that's showing. A Group's divider saves once, when its drag ends, not on every
+move. A nested arrangement's tab group is its outer one's, so a change deep inside saves
+the same way.
 
 Arrangements nest: any of the five can sit in a slot of the four. `composite::MAX_NESTING`
 (4) caps how deep they go in one dock, and `composite::level` counts a panel's depth by

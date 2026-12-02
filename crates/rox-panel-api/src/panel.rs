@@ -419,6 +419,25 @@ pub fn dock_back_item(menu: PopupMenu, panel: Arc<dyn PanelView>, state: AppStat
     )
 }
 
+thread_local! {
+    static HOSTED_MENU: std::cell::Cell<Option<gpui::EntityId>> = const { std::cell::Cell::new(None) };
+}
+
+/// Held while an arrangement's child builds its menu outside any tab group, as in a pop-out.
+pub struct HostedMenu(Option<gpui::EntityId>);
+
+impl HostedMenu {
+    pub fn enter(child: gpui::EntityId) -> HostedMenu {
+        HostedMenu(HOSTED_MENU.replace(Some(child)))
+    }
+}
+
+impl Drop for HostedMenu {
+    fn drop(&mut self) {
+        HOSTED_MENU.set(self.0);
+    }
+}
+
 pub fn popout_item<P: Panel>(
     menu: PopupMenu,
     panel: &Entity<P>,
@@ -426,12 +445,15 @@ pub fn popout_item<P: Panel>(
     state: AppState,
     window: &Window,
 ) -> PopupMenu {
-    let Some(tabs) = tab_panel.clone() else {
-        if !dock_back_offered(window) {
-            return menu;
+    // A child's slot is its home, so Dock Back would leave it in two places at once.
+    let hosted = HOSTED_MENU.get() == Some(panel.entity_id());
+    let tabs = match tab_panel.clone() {
+        Some(tabs) => tabs,
+        None if hosted => WeakEntity::new_invalid(),
+        None if dock_back_offered(window) => {
+            return dock_back_item(menu, Arc::new(panel.clone()), state);
         }
-
-        return dock_back_item(menu, Arc::new(panel.clone()), state);
+        None => return menu,
     };
     if !settings::design_mode() {
         return menu;

@@ -154,7 +154,7 @@ impl SlidePanel {
             if let Some(child) = self.slides.get(target) {
                 child.set_active(true, window, cx);
             }
-            self.config.active = target;
+            composite::edit_config(&mut self.config, &self.tab_panel, cx, |c| c.active = target);
         }
         self.from = drag.pos;
         self.slide_at = Instant::now();
@@ -171,7 +171,7 @@ impl SlidePanel {
             child.set_active(false, window, cx);
         }
         self.from = self.pos();
-        self.config.active = target;
+        composite::edit_config(&mut self.config, &self.tab_panel, cx, |c| c.active = target);
         if let Some(child) = self.slides.get(self.config.active) {
             child.set_active(true, window, cx);
         }

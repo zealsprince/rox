@@ -262,6 +262,11 @@ fn confirm_close_locked(
     cx: &mut App,
 ) {
     let Some(ws) = workspace::workspace_for_window(window, cx).and_then(|ws| ws.upgrade()) else {
+        // A pop-out holds no workspace to ask in, so the main window asks.
+        workspace::with_front_workspace(cx, move |ws, window, cx| {
+            window.activate_window();
+            ws.confirm_close_locked(panel, tabs, window, cx);
+        });
         return;
     };
     ws.update(cx, |ws, cx| {

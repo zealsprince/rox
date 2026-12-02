@@ -97,7 +97,9 @@ impl OverlayPanel {
     }
 
     fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.config.revealed = !self.config.revealed;
+        composite::edit_config(&mut self.config, &self.tab_panel, cx, |config| {
+            config.revealed = !config.revealed
+        });
 
         if let Some(overlay) = &self.slots[1] {
             overlay.set_active(self.active && self.config.revealed, window, cx);
@@ -149,7 +151,9 @@ impl OverlayPanel {
     }
 
     fn set_dim(&mut self, fraction: f32, cx: &mut Context<Self>) {
-        self.config.dim = fraction;
+        composite::edit_config(&mut self.config, &self.tab_panel, cx, |config| {
+            config.dim = fraction
+        });
         cx.notify();
     }
 

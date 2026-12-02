@@ -287,14 +287,17 @@ impl DrawerPanel {
         )
     }
 
-    fn set_reveal(&mut self, reveal: f32, cx: &mut Context<Self>) {
-        self.config.reveal = reveal;
+    fn edit(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut DrawerConfig)) {
+        composite::edit_config(&mut self.config, &self.tab_panel, cx, edit);
         cx.notify();
     }
 
+    fn set_reveal(&mut self, reveal: f32, cx: &mut Context<Self>) {
+        self.edit(cx, |config| config.reveal = reveal);
+    }
+
     fn set_dim(&mut self, fraction: f32, cx: &mut Context<Self>) {
-        self.config.dim = fraction;
-        cx.notify();
+        self.edit(cx, |config| config.dim = fraction);
     }
 
     fn main_content(&self, cx: &mut Context<Self>) -> Div {
@@ -660,10 +663,7 @@ impl PanelSettings for DrawerPanel {
                         (rox_i18n::t!("side-right"), DrawerEdge::Right),
                     ],
                     self.config.edge,
-                    |this: &mut Self, edge, cx| {
-                        this.config.edge = edge;
-                        cx.notify();
-                    },
+                    |this: &mut Self, edge, cx| this.edit(cx, |config| config.edge = edge),
                     cx,
                 ),
             )
@@ -679,10 +679,7 @@ impl PanelSettings for DrawerPanel {
                         ),
                     ],
                     self.config.open_on,
-                    |this: &mut Self, trigger, cx| {
-                        this.config.open_on = trigger;
-                        cx.notify();
-                    },
+                    |this: &mut Self, trigger, cx| this.edit(cx, |config| config.open_on = trigger),
                     cx,
                 ),
             )
@@ -693,8 +690,7 @@ impl PanelSettings for DrawerPanel {
                     panel::toggle(
                         !self.config.hide_handle,
                         |this: &mut Self, shown, cx| {
-                            this.config.hide_handle = !shown;
-                            cx.notify();
+                            this.edit(cx, |config| config.hide_handle = !shown)
                         },
                         cx,
                     ),
@@ -708,10 +704,7 @@ impl PanelSettings for DrawerPanel {
                             (rox_i18n::t!("drawer-scope-elsewhere"), DrawerScope::Any),
                         ],
                         self.config.scope,
-                        |this: &mut Self, scope, cx| {
-                            this.config.scope = scope;
-                            cx.notify();
-                        },
+                        |this: &mut Self, scope, cx| this.edit(cx, |config| config.scope = scope),
                         cx,
                     ),
                 )

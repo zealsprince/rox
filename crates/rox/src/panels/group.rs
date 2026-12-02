@@ -439,15 +439,22 @@ impl GroupPanel {
                         let states = self.dividers.clone();
                         move |_, _, window, _| {
                             for (ix, seam) in states.iter().enumerate() {
-                                let weak = weak.clone();
+                                let (dragged, dropped) = (weak.clone(), weak.clone());
                                 composite::divider_on_paint(
                                     seam,
                                     axis,
                                     window,
                                     move |fraction, cx| {
-                                        if let Some(this) = weak.upgrade() {
+                                        if let Some(this) = dragged.upgrade() {
                                             this.update(cx, |this, cx| {
                                                 this.drag_seam(ix, fraction, cx)
+                                            });
+                                        }
+                                    },
+                                    move |cx| {
+                                        if let Some(this) = dropped.upgrade() {
+                                            this.update(cx, |this, cx| {
+                                                composite::layout_changed(&this.tab_panel, cx)
                                             });
                                         }
                                     },
@@ -644,7 +651,12 @@ impl Panel for GroupPanel {
                     .on_click(move |_, _, cx| {
                         if let Some(this) = flip.upgrade() {
                             this.update(cx, |this, cx| {
-                                this.config.stacked = !this.config.stacked;
+                                composite::edit_config(
+                                    &mut this.config,
+                                    &this.tab_panel,
+                                    cx,
+                                    |c| c.stacked = !c.stacked,
+                                );
                                 cx.notify();
                             });
                         }

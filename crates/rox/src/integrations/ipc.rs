@@ -146,7 +146,7 @@ fn route(state: &AppState, method: &str, params: &Value, cx: &mut App) -> Result
             Ok(status(state, cx))
         }
         "transport.prev" => {
-            state.player.read(cx).prev();
+            state.player.update(cx, |player, cx| player.prev(cx));
             Ok(status(state, cx))
         }
         "transport.stop" => {

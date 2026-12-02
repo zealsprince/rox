@@ -68,7 +68,7 @@ impl Workspace {
                 self.state.player.update(cx, |player, cx| player.next(cx));
             }
             MenuAction::Previous => {
-                self.state.player.update(cx, |player, _| player.prev());
+                self.state.player.update(cx, |player, cx| player.prev(cx));
             }
             MenuAction::OpenSettings => crate::settings::window::open(
                 self.state.clone(),

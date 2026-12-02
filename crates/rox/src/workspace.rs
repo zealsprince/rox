@@ -1702,7 +1702,7 @@ pub fn init(cx: &mut App) {
     });
     cx.on_action(|_: &PreviousTrack, cx| {
         with_front_workspace(cx, |ws, _, cx| {
-            ws.state.player.update(cx, |player, _| player.prev());
+            ws.state.player.update(cx, |player, cx| player.prev(cx));
         });
     });
     cx.on_action(|_: &StopPlayback, cx| {

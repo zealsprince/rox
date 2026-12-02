@@ -300,6 +300,9 @@ the seek call is made before the flush, and only the segment it registers waits.
 
 Track skip (next/prev) is the same protocol with a track open in place of the seek
 call.
+A Previous at the front of the queue that continuation fills backward (ADR 17) reaches
+the engine as an insert, a move and then this same Prev, so the engine never sees the
+difference.
 
 ## Decode loop and conversion
 

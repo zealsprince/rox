@@ -232,6 +232,14 @@ fn queue_running_dry(upcoming: usize, loop_mode: LoopMode) -> bool {
     loop_mode == LoopMode::Off && upcoming <= continuation::FLOOR
 }
 
+/// Whether a Previous at queue position `at` may fill backward (ADR 17):
+/// only at the front, where the engine would restart the track, and never
+/// under a loop, where Loop All wraps to the end and the dry-out stays quiet.
+/// Off is ruled out here so the press needs no query.
+fn rewinds_from(at: usize, loop_mode: LoopMode, mode: continuation::Mode) -> bool {
+    at == 0 && loop_mode == LoopMode::Off && mode != continuation::Mode::Off
+}
+
 /// Whether continuation should extend the session (ADR 17). A paused queue
 /// doesn't grow, so the launch restore stays put. An ended queue still reads
 /// as playing, which is how the appended batch wakes it. Stop-after stays
@@ -922,6 +930,9 @@ pub struct Player {
     /// An empty batch doesn't move the queue revision, so this stops the pump
     /// re-asking an exhausted provider every tick.
     continued_rev: Option<u64>,
+    /// A Previous is filling backward. Another press before it lands would
+    /// fill from the same front track twice.
+    rewinding: bool,
     /// What the continuation toggle turns back on, since Off is a mode.
     last_continuation: continuation::Mode,
     /// Where the audible station's current song started, None when nothing
@@ -963,6 +974,7 @@ impl Player {
             heard: VecDeque::new(),
             continuing: false,
             continued_rev: None,
+            rewinding: false,
             last_continuation,
             song_start: None,
             unknown_source: None,
@@ -1657,6 +1669,7 @@ impl Player {
         self.placeholders.reset();
         self.continuing = false;
         self.continued_rev = None;
+        self.rewinding = false;
         // The marker's indices belong to the outgoing pool. The start below
         // orders its own tail, so the first tick adopts it without ranking.
         self.reseeded_at = None;
@@ -3025,8 +3038,159 @@ impl Player {
         snap.entries.get(at).map(|e| e.id)
     }
 
-    pub fn prev(&self) {
-        self.send(Cmd::Prev);
+    /// At the front of the queue Previous fills backward from what the dry-out
+    /// appends from (ADR 17): the track ahead goes in front and plays.
+    /// Anywhere else, or where that draw has no order to walk back, it's the
+    /// engine's Prev.
+    pub fn prev(&mut self, cx: &mut Context<Self>) {
+        if self.rewinding {
+            return;
+        }
+
+        if !self.rewind(cx) {
+            self.send(Cmd::Prev);
+        }
+    }
+
+    /// Starts the backward fill, true when it's out. The lookup is a store
+    /// query like the dry-out's, so it runs on the background executor.
+    fn rewind(&mut self, cx: &mut Context<Self>) -> bool {
+        let mode = self.settings.session.continuation;
+        let Some(session) = self.session.as_ref() else {
+            return false;
+        };
+        let snap = session.shared.queue_snapshot();
+        let at = self.audible_index(&snap).unwrap_or(snap.cursor);
+        if !rewinds_from(at, self.settings.session.loop_mode(), mode) {
+            return false;
+        }
+
+        let Some(head) = snap.entries.get(at) else {
+            return false;
+        };
+        // A stream or a file the library doesn't hold has nothing ahead of it.
+        let Some(track) = self.pool_ids.get(head.idx).copied().flatten() else {
+            return false;
+        };
+
+        let seed = continuation::Seed {
+            track: Some(track),
+            scope: self.scope.clone(),
+            recent: self.pool_ids.iter().flatten().copied().collect(),
+            count: 1,
+            model: String::new(),
+        };
+        let order = self.queue_order();
+        let (head, shared) = (head.id, Arc::clone(&session.shared));
+        let db_path = rox_core::settings::data_dir().join("library.db");
+        self.rewinding = true;
+
+        cx.spawn(async move |this, cx| {
+            let pick = cx
+                .background_executor()
+                .spawn(async move {
+                    let conn = store::open(&db_path).ok()?;
+                    continuation::draw_before(mode, order, &conn, &seed)
+                })
+                .await;
+
+            this.update(cx, |this, cx| this.land_rewind(&shared, head, pick, cx))
+                .ok();
+        })
+        .detach();
+        true
+    }
+
+    /// Puts the pick in front of the track the press was on and steps back
+    /// onto it. Dropped if the listener moved first, since the press belonged
+    /// to a track that's no longer at the front.
+    fn land_rewind(
+        &mut self,
+        shared: &Arc<Shared>,
+        head: u64,
+        pick: Option<Pick>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.same_session(shared) {
+            return;
+        }
+
+        self.rewinding = false;
+        if self.front_entry() != Some(head) {
+            return;
+        }
+
+        let resolved = match pick {
+            Some(pick) => self.resolve_picks(&[pick]),
+            None => Vec::new(),
+        };
+        let Some((key, group)) = resolved.into_iter().next() else {
+            self.send(Cmd::Prev);
+            return;
+        };
+
+        // Context like a dry-out batch. Insert can only go after an entry, so
+        // it lands behind the head and moves in front of it once it has an id.
+        let Some(idx) = self.session.as_ref().map(|s| s.queue.len()) else {
+            return;
+        };
+        self.rewinding = true;
+        self.splice(
+            Some(head),
+            vec![key],
+            Some(vec![group]),
+            false,
+            false,
+            None,
+            cx,
+        );
+
+        let shared = Arc::clone(shared);
+        cx.spawn(async move |this, cx| {
+            for _ in 0..QUEUE_WAIT_TRIES {
+                cx.background_executor().timer(QUEUE_WAIT_STEP).await;
+
+                let snap = shared.queue_snapshot();
+                let Some(id) = snap.entries.iter().find(|e| e.idx == idx).map(|e| e.id) else {
+                    continue;
+                };
+
+                // Then a plain Prev onto it, so the engine steps back exactly
+                // as it does mid-queue, fade direction included.
+                this.update(cx, |this, _| {
+                    if this.same_session(&shared) {
+                        this.rewinding = false;
+                        this.move_in_queue(id, None);
+                        this.send(Cmd::Prev);
+                    }
+                })
+                .ok();
+                return;
+            }
+
+            this.update(cx, |this, _| {
+                if this.same_session(&shared) {
+                    this.rewinding = false;
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn same_session(&self, shared: &Arc<Shared>) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|session| Arc::ptr_eq(&session.shared, shared))
+    }
+
+    /// The audible entry's id while it's the front of the queue.
+    fn front_entry(&self) -> Option<u64> {
+        let session = self.session.as_ref()?;
+        let snap = session.shared.queue_snapshot();
+        let at = self.audible_index(&snap).unwrap_or(snap.cursor);
+
+        (at == 0).then(|| snap.entries.first().map(|e| e.id))?
     }
 
     pub fn is_playing(&self) -> bool {
@@ -4424,6 +4588,22 @@ mod tests {
         let (claim, owed) = SkipReseed::InFlight { passed: false }.abandon();
         assert!(!owed);
         assert!(!claim.spend().1);
+    }
+
+    /// Mid-queue Previous is the engine's step back. At the front it restarts
+    /// the track, which is where the fill takes over, unless a loop or Off
+    /// says otherwise. The position into the track isn't an input either way.
+    #[test]
+    fn previous_fills_backward_only_from_the_front_with_no_loop() {
+        use continuation::Mode as Continuation;
+
+        assert!(rewinds_from(0, LoopMode::Off, Continuation::Continue));
+        assert!(rewinds_from(0, LoopMode::Off, Continuation::Weighted));
+        assert!(!rewinds_from(1, LoopMode::Off, Continuation::Continue));
+        assert!(!rewinds_from(5, LoopMode::Off, Continuation::Continue));
+        assert!(!rewinds_from(0, LoopMode::Off, Continuation::Off));
+        assert!(!rewinds_from(0, LoopMode::All, Continuation::Continue));
+        assert!(!rewinds_from(0, LoopMode::One, Continuation::Continue));
     }
 
     #[test]

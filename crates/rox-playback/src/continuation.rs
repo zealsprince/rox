@@ -90,6 +90,10 @@ pub trait Provider: Send {
     fn saved(&self) -> Option<String> {
         None
     }
+
+    fn before(&self, _conn: &Connection, _seed: &Seed) -> Option<Pick> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,6 +127,27 @@ pub fn draw(mode: Mode, order: Order, conn: &Connection, seed: &Seed) -> Vec<Pic
     provider(mode, order)
         .map(|provider| provider.next(conn, seed))
         .unwrap_or_default()
+}
+
+pub fn draw_before(mode: Mode, order: Order, conn: &Connection, seed: &Seed) -> Option<Pick> {
+    if mode == Mode::Off {
+        return None;
+    }
+
+    if let Scope::Provided(provided) = &seed.scope {
+        return provided.before(conn, seed);
+    }
+
+    provider(mode, order)?.before(conn, seed)
+}
+
+fn rewind(order: &[i64], head: i64, seen: &HashSet<i64>) -> Option<i64> {
+    let at = order.iter().position(|&id| id == head)?;
+    order[..at]
+        .iter()
+        .rev()
+        .copied()
+        .find(|id| !seen.contains(id))
 }
 
 fn resume(order: &[i64], seen: &HashSet<i64>, count: usize) -> Vec<i64> {
@@ -163,6 +188,20 @@ impl Provider for Browse {
             out.extend(all.into_iter().take(seed.count));
         }
         out.into_iter().map(Pick::ungrouped).collect()
+    }
+
+    /// It never goes round: at the very first track Previous restarts it.
+    fn before(&self, conn: &Connection, seed: &Seed) -> Option<Pick> {
+        let head = seed.track?;
+        let seen = seed.seen();
+        if let Scope::View(order) = &seed.scope
+            && let Some(id) = rewind(order, head, &seen)
+        {
+            return Some(Pick::ungrouped(id));
+        }
+
+        let all = store::all_ids(conn).ok()?;
+        rewind(&all, head, &seen).map(Pick::ungrouped)
     }
 }
 
@@ -828,6 +867,116 @@ mod tests {
         assert_eq!(landed, [all[4], all[5]].into_iter().collect());
         let again = picked(shuffled.next(&conn, &seed(Scope::Library, all.clone(), 3)));
         assert_eq!(again.len(), 3);
+    }
+
+    fn front(scope: Scope, head: Option<i64>, held: Vec<i64>) -> Seed {
+        Seed {
+            track: head,
+            scope,
+            recent: held,
+            count: 1,
+            model: MODEL.to_string(),
+        }
+    }
+
+    fn before(conn: &Connection, seed: &Seed) -> Option<i64> {
+        draw_before(Mode::Continue, Order::Browse, conn, seed).map(|pick| pick.id)
+    }
+
+    #[test]
+    fn previous_walks_back_up_the_view_from_the_middle_to_its_first_track() {
+        let conn = library(10);
+        let all = ids(&conn);
+        let view = Scope::View(Arc::new(all.clone()));
+
+        let mut held = all[5..].to_vec();
+        let mut head = all[5];
+        let mut walked = Vec::new();
+        while let Some(id) = before(&conn, &front(view.clone(), Some(head), held.clone())) {
+            walked.push(id);
+            held.push(id);
+            head = id;
+        }
+
+        let expected: Vec<i64> = all[..5].iter().rev().copied().collect();
+        assert_eq!(walked, expected, "back one track a press, to the first");
+    }
+
+    #[test]
+    fn at_the_start_of_the_view_previous_widens_into_the_library() {
+        let conn = album_library();
+        let all = ids(&conn);
+
+        let second_album = Scope::View(Arc::new(all[3..6].to_vec()));
+        let seed = front(second_album, Some(all[3]), all[3..6].to_vec());
+        assert_eq!(before(&conn, &seed), Some(all[2]), "the album before it");
+
+        let one_row = Scope::View(Arc::new(vec![all[4]]));
+        let seed = front(one_row, Some(all[4]), vec![all[4]]);
+        assert_eq!(before(&conn, &seed), Some(all[3]), "the track before it");
+
+        let everything = Scope::View(Arc::new(all.clone()));
+        let seed = front(everything, Some(all[0]), vec![all[0]]);
+        assert_eq!(before(&conn, &seed), None, "the very first track");
+    }
+
+    #[test]
+    fn with_no_view_previous_walks_the_library_order() {
+        let conn = library(6);
+        let all = ids(&conn);
+        let seed = front(Scope::Library, Some(all[3]), all[3..].to_vec());
+        assert_eq!(before(&conn, &seed), Some(all[2]));
+    }
+
+    #[test]
+    fn previous_passes_over_a_track_the_queue_already_holds() {
+        let conn = library(8);
+        let all = ids(&conn);
+        let view = Scope::View(Arc::new(all.clone()));
+        let held = vec![all[5], all[6], all[4]];
+        let seed = front(view, Some(all[5]), held);
+        assert_eq!(before(&conn, &seed), Some(all[3]));
+    }
+
+    #[test]
+    fn only_the_browse_order_fills_backward() {
+        let conn = library(8);
+        let all = ids(&conn);
+        let view = Scope::View(Arc::new(all.clone()));
+        let seed = front(view.clone(), Some(all[4]), vec![all[4]]);
+
+        for order in [Order::Browse, Order::Random, Order::Similar, Order::Albums] {
+            assert_eq!(
+                draw_before(Mode::Off, order, &conn, &seed),
+                None,
+                "{order:?}"
+            );
+            assert_eq!(
+                draw_before(Mode::Weighted, order, &conn, &seed),
+                None,
+                "{order:?}"
+            );
+        }
+        for order in [Order::Random, Order::Similar, Order::Albums] {
+            assert_eq!(
+                draw_before(Mode::Continue, order, &conn, &seed),
+                None,
+                "{order:?}"
+            );
+        }
+
+        let provided = Scope::Provided(Arc::new(Fixed(vec![900])));
+        let station = front(provided, Some(all[4]), vec![all[4]]);
+        assert_eq!(before(&conn, &station), None, "a station");
+
+        let unknown = front(view, None, Vec::new());
+        assert_eq!(before(&conn, &unknown), None, "no library id");
+
+        assert_eq!(
+            before(&conn, &seed),
+            Some(all[3]),
+            "Continue in browse order"
+        );
     }
 
     #[test]

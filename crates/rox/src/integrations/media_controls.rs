@@ -244,7 +244,7 @@ impl MediaSession {
                 }
             }
             MediaCommand::Next => player.next(cx),
-            MediaCommand::Prev => player.prev(),
+            MediaCommand::Prev => player.prev(cx),
             MediaCommand::Stop => player.stop(cx),
             MediaCommand::SeekBy(delta) => player.seek_by(delta),
             MediaCommand::SeekTo(secs) => player.seek_to(secs),

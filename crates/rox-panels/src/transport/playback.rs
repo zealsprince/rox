@@ -1228,7 +1228,7 @@ impl TransportPanel {
                     outro
                         .filter(|(back, _)| *back)
                         .map(|(_, strength)| strength),
-                    |this: &mut Self, cx| this.state.player.update(cx, |p, _| p.prev()),
+                    |this: &mut Self, cx| this.state.player.update(cx, |p, cx| p.prev(cx)),
                     cx,
                 )
                 .into_any_element(),

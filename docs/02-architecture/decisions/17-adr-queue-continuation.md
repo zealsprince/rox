@@ -171,3 +171,26 @@ the session already started comes round for the remainder. A batch runs past the
 requested count rather than cut an album to fit. It lands at the tail as drawn, and the
 engine doesn't permute it again. Weighted keeps its own draw here as it does under
 Random, so its refill under album shuffle arrives track by track.
+
+**Amended 2026-12-01: Previous at the front of the queue fills backward.** Andrew's
+report: a queue started on the sixth track of an album with only that track in it, as a
+search result or a one-row view plays it, runs on into the seventh and never has the
+fifth to step back to, because continuation only ever appended. Previous now mirrors the
+dry-out. When the audible entry is the first in the queue, the player asks
+`continuation::draw_before` for the track ahead of it, picked by the same
+`provider(mode, order)` and scope as the forward draw, and puts it in front as a context
+entry. Only Browse answers. It backs up the view play started in, then the library
+order, skipping anything the pool holds: the same two lists its forward walk resumes.
+Off, Weighted, every shuffled order, a provided scope, a front track with no library id
+and any loop mode leave Previous as it was, restarting the front track.
+
+It doesn't go round at the library's first track the way the dry-out does at its last.
+The dry-out wraps so playback never falls silent, and a Previous with nothing ahead
+restarts the track, which is never silence. At the first row of a view it widens back
+into the library, as the dry-out widens past the view's last row.
+
+The engine gets nothing new. Insert only goes after an entry, so the pick lands behind
+the front entry, moves in front once the published snapshot gives it an id, and a plain
+Prev steps onto it, the same step back as mid-queue. The lookup is a store query on the
+background executor, like the dry-out's. From then on the filled track is an ordinary
+context entry: Next walks over it and the saved queue carries it.

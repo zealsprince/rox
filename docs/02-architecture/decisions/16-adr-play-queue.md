@@ -58,6 +58,10 @@ the decode cursor.
   first, so the rest of the queue plays on behind them.
 - Remove and move edit `order`. Played entries stay behind the cursor, so Back steps
   through real history for free.
+- Previous at the front of the queue, with no history behind it, fills backward from
+  the order continuation appends from and plays that track
+  ([ADR 17](17-adr-queue-continuation.md), amended 2026-12-01). Where continuation has
+  no order to walk back, it restarts the track as before.
 - Clear Queue drops the explicit entries only. The playing track and the context around
   it stay.
 - Starting playback from a track list (a library run, an album or a selection in the

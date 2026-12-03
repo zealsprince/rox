@@ -234,6 +234,11 @@ impl OverlayPanel {
                     .absolute()
                     .inset_0()
                     .overflow_hidden()
+                    .children(crate::composition_window::outline::probe(
+                        cx.entity_id(),
+                        0,
+                        cx,
+                    ))
                     .child(self.slot_content(0, cx)),
             );
 
@@ -252,6 +257,11 @@ impl OverlayPanel {
                         div().absolute().inset_0().p(OVERLAY_INSET).child(
                             div()
                                 .size_full()
+                                .children(crate::composition_window::outline::probe(
+                                    cx.entity_id(),
+                                    1,
+                                    cx,
+                                ))
                                 .rounded(tokens::RADIUS)
                                 .overflow_hidden()
                                 .border_1()

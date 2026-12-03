@@ -1920,7 +1920,7 @@ settings-workspace-card-version-placeholder = Ta propre version, comme tu compte
 settings-workspace-card-website = Site web
 settings-workspace-card-website-placeholder = Où le trouver
 settings-workspace-composition-closed = La fenêtre de l'espace de travail est fermée
-settings-workspace-composition-hint = Les panneaux de la fenêtre tels qu'ils sont agencés dans les séparations et les groupes d'onglets ; les flèches réordonnent une ligne parmi ses voisines, le cadenas fixe un panneau en place, l'engrenage ouvre ses réglages, et la croix le retire (Annuler le rétablit)
+settings-workspace-composition-hint = Les panneaux de la fenêtre dans leurs séparations et groupes d'onglets : survolez une ligne pour l'entourer dans la fenêtre, et cliquez sur le nom d'une séparation ou d'un groupe pour le replier. Les flèches réordonnent une ligne parmi ses voisines, le cadenas fixe un panneau en place, l'engrenage ouvre ses réglages, et la croix le retire (Annuler le rétablit)
 composition-window-title = Composition
 composition-convert-title = Convertir en canevas
 composition-convert-body = Place la disposition de cette fenêtre sur un canevas, en une seule grille ou avec chaque groupe d'onglets comme élément à part, pour la déplacer, la redimensionner et la superposer parmi des images, du texte, des shaders et des cibles de rendu. Les panneaux restent identiques tant que vous ne commencez pas à les agencer.
@@ -1951,9 +1951,26 @@ settings-workspace-section-layouts = Dispositions
 settings-workspace-section-panel-presets = Préréglages de panneau
 settings-workspace-section-workspaces = Espaces de travail
 settings-workspace-tree-empty-slot = Emplacement vide
-settings-workspace-tree-split-column = Séparation, empilée
-settings-workspace-tree-split-row = Séparation, côte à côte
+settings-workspace-tree-split = { $axis ->
+        [rows] Lignes
+       *[columns] Colonnes
+    }
+settings-workspace-tree-split-placed = { $place ->
+        [top] En haut
+        [middle] Milieu
+        [bottom] En bas
+        [left] Gauche
+        [right] Droite
+        [row] Ligne { $n }
+       *[column] Colonne { $n }
+    } : { $axis ->
+        [rows] lignes
+       *[columns] colonnes
+    }
 settings-workspace-tree-tabs = Onglets
+settings-workspace-tree-tabs-showing = Onglets, { $name } affiché
+settings-workspace-tree-summary-join = { $before }, { $after }
+settings-workspace-tree-summary-more = +{ $count }
 
 ## Settings: shared
 settings-acoustic-analysis-heading = Analyse acoustique

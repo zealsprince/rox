@@ -1879,7 +1879,7 @@ settings-workspace-card-version-placeholder = Deine eigene Version, wie auch imm
 settings-workspace-card-website = Website
 settings-workspace-card-website-placeholder = Wo es zu finden ist
 settings-workspace-composition-closed = Das Arbeitsflächenfenster ist geschlossen
-settings-workspace-composition-hint = Die Panels des Fensters, wie sie in Teilern und Reitergruppen angeordnet sind; die Pfeile ordnen eine Zeile unter ihren Geschwistern um, das Schloss heftet ein Panel fest, das Zahnrad öffnet seine Einstellungen, und das Kreuz entfernt es (Rückgängig holt es zurück)
+settings-workspace-composition-hint = Die Panels des Fensters in ihren Teilern und Reitergruppen: Fahre über eine Zeile, um sie im Fenster zu umranden, und klicke auf den Namen eines Teilers oder einer Gruppe, um ihn einzuklappen. Die Pfeile ordnen eine Zeile unter ihren Geschwistern um, das Schloss heftet ein Panel fest, das Zahnrad öffnet seine Einstellungen, und das Kreuz entfernt es (Rückgängig holt es zurück)
 composition-window-title = Aufbau
 composition-convert-title = In Leinwand umwandeln
 composition-convert-body = Legt das Layout dieses Fensters auf eine Leinwand, als ein einziges Raster oder mit jeder Reitergruppe als eigenem Element, zum Verschieben, Skalieren und Schichten zwischen Bildern, Text, Shadern und Render-Zielen. Die Panels sehen gleich aus, bis du mit dem Anordnen anfängst.
@@ -1910,9 +1910,26 @@ settings-workspace-section-layouts = Layouts
 settings-workspace-section-panel-presets = Panel-Vorlagen
 settings-workspace-section-workspaces = Arbeitsflächen
 settings-workspace-tree-empty-slot = Leerer Slot
-settings-workspace-tree-split-column = Geteilt, gestapelt
-settings-workspace-tree-split-row = Geteilt, nebeneinander
+settings-workspace-tree-split = { $axis ->
+        [rows] Zeilen
+       *[columns] Spalten
+    }
+settings-workspace-tree-split-placed = { $place ->
+        [top] Oben
+        [middle] Mitte
+        [bottom] Unten
+        [left] Links
+        [right] Rechts
+        [row] Zeile { $n }
+       *[column] Spalte { $n }
+    }: { $axis ->
+        [rows] Zeilen
+       *[columns] Spalten
+    }
 settings-workspace-tree-tabs = Reiter
+settings-workspace-tree-tabs-showing = Reiter, { $name } sichtbar
+settings-workspace-tree-summary-join = { $before }, { $after }
+settings-workspace-tree-summary-more = +{ $count }
 
 ## Settings: shared
 settings-acoustic-analysis-heading = Akustische Analyse

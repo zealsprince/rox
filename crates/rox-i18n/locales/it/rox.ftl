@@ -1892,7 +1892,7 @@ settings-workspace-card-version-placeholder = La tua versione, comunque tu la co
 settings-workspace-card-website = Sito web
 settings-workspace-card-website-placeholder = Dove vive
 settings-workspace-composition-closed = La finestra dello spazio di lavoro è chiusa
-settings-workspace-composition-hint = I pannelli della finestra come sono disposti in divisioni e gruppi di schede; le frecce riordinano una riga tra i suoi pari, il lucchetto fissa un pannello al suo posto, l'ingranaggio apre le sue impostazioni, e la croce lo rimuove (Annulla lo ripristina)
+settings-workspace-composition-hint = I pannelli della finestra nelle loro divisioni e gruppi di schede: passa sopra una riga per evidenziarla nella finestra, e fai clic sul nome di una divisione o di un gruppo per comprimerlo. Le frecce riordinano una riga tra i suoi pari, il lucchetto fissa un pannello al suo posto, l'ingranaggio apre le sue impostazioni, e la croce lo rimuove (Annulla lo ripristina)
 composition-window-title = Composizione
 composition-convert-title = Converti in tela
 composition-convert-body = Mette il layout di questa finestra su una tela, come un'unica griglia o con ogni gruppo di schede come elemento a sé, da spostare, ridimensionare e sovrapporre tra immagini, testo, shader e target di rendering. I pannelli restano uguali finché non inizi a disporli.
@@ -1923,9 +1923,26 @@ settings-workspace-section-layouts = Layout
 settings-workspace-section-panel-presets = Preimpostazioni di pannello
 settings-workspace-section-workspaces = Spazi di lavoro
 settings-workspace-tree-empty-slot = Slot vuoto
-settings-workspace-tree-split-column = Divisione, impilati
-settings-workspace-tree-split-row = Divisione, affiancati
+settings-workspace-tree-split = { $axis ->
+        [rows] Righe
+       *[columns] Colonne
+    }
+settings-workspace-tree-split-placed = { $place ->
+        [top] In alto
+        [middle] Centro
+        [bottom] In basso
+        [left] Sinistra
+        [right] Destra
+        [row] Riga { $n }
+       *[column] Colonna { $n }
+    }: { $axis ->
+        [rows] righe
+       *[columns] colonne
+    }
 settings-workspace-tree-tabs = Schede
+settings-workspace-tree-tabs-showing = Schede, in vista { $name }
+settings-workspace-tree-summary-join = { $before }, { $after }
+settings-workspace-tree-summary-more = +{ $count }
 
 ## Settings: shared
 settings-acoustic-analysis-heading = Analisi acustica

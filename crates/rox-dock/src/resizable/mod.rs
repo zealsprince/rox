@@ -240,6 +240,14 @@ impl ResizableState {
         self.bounds.size.along(self.axis)
     }
 
+    pub(crate) fn bounds(&self) -> Bounds<Pixels> {
+        self.bounds
+    }
+
+    pub(crate) fn panel_bounds(&self, ix: usize) -> Option<Bounds<Pixels>> {
+        self.panels.get(ix).map(|panel| panel.bounds)
+    }
+
     pub(crate) fn done_resizing(&mut self, cx: &mut Context<Self>) {
         self.resizing_panel_ix = None;
         cx.emit(ResizablePanelEvent::Resized);

@@ -6485,6 +6485,10 @@ impl Render for Workspace {
                 .children(pass_prompt::overlay(self, window, cx).map(overlay_phase))
                 .children(self.queue_modal_overlay(cx).map(overlay_phase))
                 .children(self.drop_zones_overlay(window, cx).map(overlay_phase))
+                .children(
+                    crate::composition_window::outline::layer(cx.entity_id(), cx)
+                        .map(overlay_phase),
+                )
                 .children(rox_panel_api::toast::layer(window, cx))
                 .into_any_element();
 

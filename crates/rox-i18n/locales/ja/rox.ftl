@@ -1842,7 +1842,7 @@ settings-workspace-card-version-placeholder = 自分のバージョン。数え�
 settings-workspace-card-website = ウェブサイト
 settings-workspace-card-website-placeholder = 置いてある場所
 settings-workspace-composition-closed = ワークスペースのウィンドウは閉じられています
-settings-workspace-composition-hint = ウィンドウのパネルが分割とタブグループの中でどう並んでいるか。矢印は同じ階層での並べ替え、鍵はパネルの固定、歯車は設定を開き、×は削除します。削除は取り消しで戻せます
+settings-workspace-composition-hint = 行にポインターを乗せるとウィンドウ内のその場所に枠が付き、分割やグループの名前をクリックすると折りたためます。矢印は同じ階層での並べ替え、鍵はパネルの固定、歯車は設定を開き、×は削除します（取り消しで戻せます）
 composition-window-title = 構成
 composition-convert-title = キャンバスに変換
 composition-convert-body = このウィンドウのレイアウトをキャンバスに載せます。一つのグリッドにまとめるか、タブグループごとに別々のアイテムにするかを選べ、画像、テキスト、シェーダー、レンダーターゲットと一緒に移動、サイズ変更、重ね順の変更ができます。配置を始めるまでパネルの見た目は変わりません。
@@ -1873,9 +1873,26 @@ settings-workspace-section-layouts = レイアウト
 settings-workspace-section-panel-presets = パネルプリセット
 settings-workspace-section-workspaces = ワークスペース
 settings-workspace-tree-empty-slot = 空のスロット
-settings-workspace-tree-split-column = 分割、上下
-settings-workspace-tree-split-row = 分割、左右
+settings-workspace-tree-split = { $axis ->
+        [rows] 上下分割
+       *[columns] 左右分割
+    }
+settings-workspace-tree-split-placed = { $place ->
+        [top] 上
+        [middle] 中
+        [bottom] 下
+        [left] 左
+        [right] 右
+        [row] { $n }行目
+       *[column] { $n }列目
+    }：{ $axis ->
+        [rows] 上下分割
+       *[columns] 左右分割
+    }
 settings-workspace-tree-tabs = タブ
+settings-workspace-tree-tabs-showing = タブ（{ $name }を表示中）
+settings-workspace-tree-summary-join = { $before }、{ $after }
+settings-workspace-tree-summary-more = +{ $count }
 
 ## Settings: shared
 settings-acoustic-analysis-heading = 音響解析

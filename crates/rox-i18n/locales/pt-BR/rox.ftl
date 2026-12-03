@@ -1885,7 +1885,7 @@ settings-workspace-card-version-placeholder = Sua própria versão, do jeito que
 settings-workspace-card-website = Site
 settings-workspace-card-website-placeholder = Onde ele fica
 settings-workspace-composition-closed = A janela do espaço de trabalho está fechada
-settings-workspace-composition-hint = Os painéis da janela como estão nas divisões e nos grupos de abas; as setas reordenam uma linha entre as irmãs, o cadeado fixa um painel no lugar, a engrenagem abre as configurações dele, e o X o remove (Desfazer o traz de volta)
+settings-workspace-composition-hint = Os painéis da janela nas divisões e nos grupos de abas: passe o ponteiro sobre uma linha para destacá-la na janela, e clique no nome de uma divisão ou grupo para recolhê-lo. As setas reordenam uma linha entre as irmãs, o cadeado fixa um painel no lugar, a engrenagem abre as configurações dele, e o X o remove (Desfazer o traz de volta)
 composition-window-title = Composição
 composition-convert-title = Converter em canvas
 composition-convert-body = Coloca o layout desta janela sobre um canvas, como uma única grade ou com cada grupo de abas como um item próprio, para mover, redimensionar e empilhar entre imagens, texto, shaders e alvos de renderização. Os painéis ficam iguais até você começar a organizar.
@@ -1916,9 +1916,26 @@ settings-workspace-section-layouts = Layouts
 settings-workspace-section-panel-presets = Predefinições de painel
 settings-workspace-section-workspaces = Espaços de trabalho
 settings-workspace-tree-empty-slot = Slot vazio
-settings-workspace-tree-split-column = Dividido, empilhado
-settings-workspace-tree-split-row = Dividido, lado a lado
+settings-workspace-tree-split = { $axis ->
+        [rows] Linhas
+       *[columns] Colunas
+    }
+settings-workspace-tree-split-placed = { $place ->
+        [top] Em cima
+        [middle] Meio
+        [bottom] Embaixo
+        [left] Esquerda
+        [right] Direita
+        [row] Linha { $n }
+       *[column] Coluna { $n }
+    }: { $axis ->
+        [rows] linhas
+       *[columns] colunas
+    }
 settings-workspace-tree-tabs = Abas
+settings-workspace-tree-tabs-showing = Abas, mostrando { $name }
+settings-workspace-tree-summary-join = { $before }, { $after }
+settings-workspace-tree-summary-more = +{ $count }
 
 ## Settings: shared
 settings-acoustic-analysis-heading = Análise acústica

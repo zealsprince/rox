@@ -299,6 +299,11 @@ impl SlidePanel {
                     .top_0()
                     .left(relative(offset))
                     .size_full()
+                    .children(crate::composition_window::outline::probe(
+                        cx.entity_id(),
+                        i,
+                        cx,
+                    ))
                     .overflow_hidden()
                     .child(composite::menu_routed_slot(child, &self.tab_panel)),
             )

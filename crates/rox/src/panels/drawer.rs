@@ -379,6 +379,10 @@ impl DrawerPanel {
         let content = div()
             .flex_1()
             .min_h_0()
+            .children(
+                crate::composition_window::outline::probe(cx.entity_id(), 1, cx)
+                    .filter(|_| u > 0.001),
+            )
             .min_w_0()
             .overflow_hidden()
             .when(u > 0.001, |d| {
@@ -485,6 +489,11 @@ impl DrawerPanel {
                         DrawerEdge::Right => d.right(HANDLE),
                     })
                     .overflow_hidden()
+                    .children(crate::composition_window::outline::probe(
+                        cx.entity_id(),
+                        0,
+                        cx,
+                    ))
                     .child(self.main_content(cx))
             });
 

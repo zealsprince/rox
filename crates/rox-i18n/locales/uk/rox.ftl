@@ -1913,7 +1913,7 @@ settings-workspace-card-version-placeholder = Ваша власна версія
 settings-workspace-card-website = Сайт
 settings-workspace-card-website-placeholder = Де це живе
 settings-workspace-composition-closed = Вікно робочого простору закрито
-settings-workspace-composition-hint = Панелі вікна так, як вони розставлені в поділах і групах вкладок; стрілки міняють порядок рядка серед сусідів, замок фіксує панель на місці, шестірня відкриває її налаштування, а хрестик прибирає її (Скасувати її повертає)
+settings-workspace-composition-hint = Панелі вікна в їхніх поділах і групах вкладок: наведіть на рядок, щоб обвести його у вікні, а клацання по назві поділу чи групи згортає його. Стрілки міняють порядок рядка серед сусідів, замок фіксує панель на місці, шестірня відкриває її налаштування, а хрестик прибирає її (Скасувати її повертає)
 composition-window-title = Композиція
 composition-convert-title = Перетворити на полотно
 composition-convert-body = Кладе розкладку цього вікна на полотно, однією сіткою або кожною групою вкладок як окремим елементом, щоб рухати, змінювати розмір і класти шарами серед зображень, тексту, шейдерів і цілей рендеру. Панелі виглядають так само, доки ви не почнете їх розставляти.
@@ -1944,9 +1944,26 @@ settings-workspace-section-layouts = Розкладки
 settings-workspace-section-panel-presets = Пресети панелей
 settings-workspace-section-workspaces = Робочі простори
 settings-workspace-tree-empty-slot = Порожній слот
-settings-workspace-tree-split-column = Поділ, один над одним
-settings-workspace-tree-split-row = Поділ, поруч
+settings-workspace-tree-split = { $axis ->
+        [rows] Рядки
+       *[columns] Стовпці
+    }
+settings-workspace-tree-split-placed = { $place ->
+        [top] Угорі
+        [middle] Посередині
+        [bottom] Унизу
+        [left] Ліворуч
+        [right] Праворуч
+        [row] Рядок { $n }
+       *[column] Стовпець { $n }
+    }: { $axis ->
+        [rows] рядки
+       *[columns] стовпці
+    }
 settings-workspace-tree-tabs = Вкладки
+settings-workspace-tree-tabs-showing = Вкладки, на виду: { $name }
+settings-workspace-tree-summary-join = { $before }, { $after }
+settings-workspace-tree-summary-more = +{ $count }
 
 ## Settings: shared
 settings-acoustic-analysis-heading = Акустичний аналіз

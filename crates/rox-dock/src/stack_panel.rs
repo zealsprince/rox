@@ -10,9 +10,9 @@ use gpui_component::{ActiveTheme, AxisExt as _, Placement, h_flex};
 
 use super::{DockArea, Panel, PanelEvent, PanelState, PanelView, TabPanel};
 use gpui::{
-    Along, App, AppContext as _, Axis, Context, DismissEvent, Entity, EventEmitter, FocusHandle,
-    Focusable, IntoElement, ParentElement, Pixels, Render, Size, StyleRefinement, Styled,
-    Subscription, WeakEntity, Window,
+    Along, App, AppContext as _, Axis, Bounds, Context, DismissEvent, Entity, EventEmitter,
+    FocusHandle, Focusable, IntoElement, ParentElement, Pixels, Render, Size, StyleRefinement,
+    Styled, Subscription, WeakEntity, Window,
 };
 use smallvec::SmallVec;
 
@@ -158,6 +158,17 @@ impl StackPanel {
 
     pub fn panels(&self) -> &[Arc<dyn PanelView>] {
         &self.panels
+    }
+
+    /// Window coordinates from the last paint.
+    pub fn bounds(&self, cx: &App) -> Bounds<Pixels> {
+        self.state.read(cx).bounds()
+    }
+
+    /// The cell holding `panel`, in window coordinates from the last paint.
+    pub fn cell_bounds(&self, panel: &Arc<dyn PanelView>, cx: &App) -> Option<Bounds<Pixels>> {
+        let ix = self.panels.iter().position(|p| p == panel)?;
+        self.state.read(cx).panel_bounds(ix)
     }
 
     pub fn solved_sizes(&self, cx: &App) -> Vec<Pixels> {

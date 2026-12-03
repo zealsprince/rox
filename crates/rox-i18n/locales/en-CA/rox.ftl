@@ -1944,7 +1944,7 @@ settings-workspace-card-version-placeholder = Your own version, whatever you cou
 settings-workspace-card-website = Website
 settings-workspace-card-website-placeholder = Where it lives
 settings-workspace-composition-closed = The workspace window is closed
-settings-workspace-composition-hint = The window's panels as they're arranged in splits and tab groups; the arrows reorder a row among its siblings, the lock pins a panel in place, the gear opens its settings, and the cross removes it (Undo puts it back)
+settings-workspace-composition-hint = The window's panels in their splits and tab groups: hover a row to outline it in the window, and click a split's or group's name to fold it. The arrows reorder a row among its siblings, the lock pins a panel in place, the gear opens its settings, and the cross removes it (Undo puts it back)
 composition-window-title = Composition
 composition-convert-title = Convert to Canvas
 composition-convert-body = Puts this window's layout on a canvas, as one grid or with each tab group an item of its own, to move, resize and layer among images, text, shaders and render targets. The panels look the same until you start arranging.
@@ -1975,9 +1975,26 @@ settings-workspace-section-layouts = Layouts
 settings-workspace-section-panel-presets = Panel Presets
 settings-workspace-section-workspaces = Workspaces
 settings-workspace-tree-empty-slot = Empty slot
-settings-workspace-tree-split-column = Split, stacked
-settings-workspace-tree-split-row = Split, side by side
+settings-workspace-tree-split = { $axis ->
+        [rows] Rows
+       *[columns] Columns
+    }
+settings-workspace-tree-split-placed = { $place ->
+        [top] Top
+        [middle] Middle
+        [bottom] Bottom
+        [left] Left
+        [right] Right
+        [row] Row { $n }
+       *[column] Column { $n }
+    }: { $axis ->
+        [rows] rows
+       *[columns] columns
+    }
 settings-workspace-tree-tabs = Tabs
+settings-workspace-tree-tabs-showing = Tabs, showing { $name }
+settings-workspace-tree-summary-join = { $before }, { $after }
+settings-workspace-tree-summary-more = +{ $count }
 
 ## Settings: shared
 

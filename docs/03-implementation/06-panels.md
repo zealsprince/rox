@@ -70,7 +70,24 @@ The Panels menu's first row opens the Composition window (`composition_window.rs
 window's dock as a tree of splits, tab groups and panels, with arrows to reorder a row,
 a lock and a gear on each panel, and Convert to Canvas (see Canvases below). The
 Layout settings page's Composition section embeds the same `CompositionView`, so the
-two always show the same thing. A panel row in a tab group also has a cross that
+two always show the same thing.
+
+Each row carries an icon (a split's by direction, a tab group's, a panel's from the Add
+Panel catalogue) and a rail per level. A split is named by its direction and its place in
+its parent ("Rows" at the root, then "Top: columns", "Middle: columns", "Row 2: columns"
+past three children), and a tab group names the tab that's showing. Any row with children
+folds from its chevron or name. Fold state is keyed by the container's entity, so it lasts
+through a reorder, a lock and a removal while the view lives, and a rebuilt layout opens
+again. A folded row lists the panels under it, cut with "+N", and an open one shows its
+child count. A split holding one child draws exactly that child, so the tree shows the
+child in the split's place and its arrows move and lift the split. Hovering a row outlines
+the node in the main window (`composition_window/outline.rs`): the row hands over its path
+from the dock down, and the workspace paints one quad over the deepest step that is
+showing, from bounds the dock wrote in that frame's prepaint (`StackPanel::bounds` and
+`cell_bounds`, `TabPanel::content_bounds`). An inactive tab or a closed drawer outlines
+what holds it. An arrangement's cell is measured by `outline::probe`, which each
+arrangement places in its cells and which exists only while that cell is on a hovered
+path. Nothing is outlined and nothing is measured while no row is hovered. A panel row in a tab group also has a cross that
 removes the panel through the same `TabPanel::remove_panel` a close runs. Like the
 arrows, it works with design mode off as well. A locked panel asks first, and Undo
 brings a removed one back (see the next section). Splits and groups have

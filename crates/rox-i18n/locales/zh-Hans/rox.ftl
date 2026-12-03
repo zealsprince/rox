@@ -1842,7 +1842,7 @@ settings-workspace-card-version-placeholder = 你自己的版本号，怎么数�
 settings-workspace-card-website = 网站
 settings-workspace-card-website-placeholder = 它在哪儿能找到
 settings-workspace-composition-closed = 工作区窗口已关闭
-settings-workspace-composition-hint = 窗口里的面板在分隔和标签组里的排布；箭头把某一行在同级中重排，锁把面板钉在原地，齿轮打开它的设置，叉号把它移除，撤销可以把它放回来
+settings-workspace-composition-hint = 指针停在某一行上，会在窗口里框出它的位置，点分隔或组的名字可以把它折叠。箭头把某一行在同级中重排，锁把面板钉在原地，齿轮打开它的设置，叉号把它移除，撤销可以把它放回来
 composition-window-title = 构成
 composition-convert-title = 转换为画布
 composition-convert-body = 把这个窗口的布局放到画布上，可以整个作为一个网格，也可以让每个标签组各成一项，再和图片、文字、着色器、渲染目标一起移动、缩放和分层。开始排布之前，面板看起来不会变。
@@ -1873,9 +1873,26 @@ settings-workspace-section-layouts = 布局
 settings-workspace-section-panel-presets = 面板预设
 settings-workspace-section-workspaces = 工作区
 settings-workspace-tree-empty-slot = 空槽位
-settings-workspace-tree-split-column = 分隔，上下叠放
-settings-workspace-tree-split-row = 分隔，左右并排
+settings-workspace-tree-split = { $axis ->
+        [rows] 上下分隔
+       *[columns] 左右分隔
+    }
+settings-workspace-tree-split-placed = { $place ->
+        [top] 上
+        [middle] 中
+        [bottom] 下
+        [left] 左
+        [right] 右
+        [row] 第 { $n } 行
+       *[column] 第 { $n } 列
+    }：{ $axis ->
+        [rows] 上下分隔
+       *[columns] 左右分隔
+    }
 settings-workspace-tree-tabs = 标签页
+settings-workspace-tree-tabs-showing = 标签页，显示{ $name }
+settings-workspace-tree-summary-join = { $before }、{ $after }
+settings-workspace-tree-summary-more = +{ $count }
 
 ## Settings: shared
 settings-acoustic-analysis-heading = 声学分析

@@ -1908,7 +1908,7 @@ settings-workspace-card-version-placeholder = Tu propia versión, como quieras c
 settings-workspace-card-website = Sitio web
 settings-workspace-card-website-placeholder = Dónde vive
 settings-workspace-composition-closed = La ventana del espacio de trabajo está cerrada
-settings-workspace-composition-hint = Los paneles de la ventana tal como están en divisiones y grupos de pestañas; las flechas reordenan una fila entre sus hermanas, el candado fija un panel en su sitio, el engranaje abre sus ajustes, y la cruz lo quita (Deshacer lo devuelve)
+settings-workspace-composition-hint = Los paneles de la ventana en sus divisiones y grupos de pestañas: pasa el puntero por una fila para resaltarla en la ventana, y haz clic en el nombre de una división o un grupo para plegarlo. Las flechas reordenan una fila entre sus hermanas, el candado fija un panel en su sitio, el engranaje abre sus ajustes, y la cruz lo quita (Deshacer lo devuelve)
 composition-window-title = Composición
 composition-convert-title = Convertir en lienzo
 composition-convert-body = Pone la disposición de esta ventana sobre un lienzo, como una sola cuadrícula o con cada grupo de pestañas como elemento propio, para mover, redimensionar y apilar entre imágenes, texto, shaders y destinos de render. Los paneles se ven igual hasta que empiezas a ordenarlos.
@@ -1939,9 +1939,26 @@ settings-workspace-section-layouts = Disposiciones
 settings-workspace-section-panel-presets = Preajustes de panel
 settings-workspace-section-workspaces = Espacios de trabajo
 settings-workspace-tree-empty-slot = Slot vacío
-settings-workspace-tree-split-column = Dividido, apilado
-settings-workspace-tree-split-row = Dividido, lado a lado
+settings-workspace-tree-split = { $axis ->
+        [rows] Filas
+       *[columns] Columnas
+    }
+settings-workspace-tree-split-placed = { $place ->
+        [top] Arriba
+        [middle] Centro
+        [bottom] Abajo
+        [left] Izquierda
+        [right] Derecha
+        [row] Fila { $n }
+       *[column] Columna { $n }
+    }: { $axis ->
+        [rows] filas
+       *[columns] columnas
+    }
 settings-workspace-tree-tabs = Pestañas
+settings-workspace-tree-tabs-showing = Pestañas, se ve { $name }
+settings-workspace-tree-summary-join = { $before }, { $after }
+settings-workspace-tree-summary-more = +{ $count }
 
 ## Settings: shared
 settings-acoustic-analysis-heading = Análisis acústico

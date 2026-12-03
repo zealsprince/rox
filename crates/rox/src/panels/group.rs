@@ -312,7 +312,12 @@ impl GroupPanel {
             .min_h_0()
             .overflow_hidden()
             .child(content)
-            .children(controls);
+            .children(controls)
+            .children(crate::composition_window::outline::probe(
+                cx.entity_id(),
+                ix,
+                cx,
+            ));
 
         composite::clamp_to_panel(cell, &self.slots[ix], cx)
     }

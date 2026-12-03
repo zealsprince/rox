@@ -966,59 +966,29 @@ fn edit(kind: Kind, id: &str, change: impl FnOnce(&mut PluginRecord) + Send + 's
     });
 }
 
+/// rox's record of it, its approval, its cache and what it put in the library go. Its
+/// files stay where they are.
 pub fn remove(kind: Kind, id: &str, cx: &mut App) -> Task<Result<usize, String>> {
     let Some(library) = cx.try_global::<Wiring>().map(|w| w.library.clone()) else {
         return Task::ready(Err(NO_HOST.to_string()));
     };
 
-    let package = loaded()
-        .into_iter()
-        .find(|folder| folder.is(kind, id))
-        .and_then(|folder| match folder.origin {
-            Origin::Package(archive) => Some(archive),
-            Origin::Folder => None,
-        })
-        .filter(|_| rox_plugins::manifest::valid_id(id))
-        .map(|archive| {
-            let copies = package::copies_of(&settings::plugin_cache_dir(), kind, id);
-            (archive, copies)
-        });
-    let rescans = package.is_some();
-
-    // The plain-name check keeps each delete in its own folder, the kind off the other kind's.
-    let caches: Vec<PathBuf> = match (rox_plugins::manifest::valid_id(id), kind) {
-        (false, _) => Vec::new(),
-        (true, Kind::Renderer) => vec![settings::renderer_cache_dir(id)],
-        (true, Kind::Plugin) => vec![settings::plugin_home_dir(id)],
-    };
-
+    let caches = caches_of(kind, id);
     let source = source_of(id);
-    let stopping = match kind {
-        Kind::Plugin => HOSTS
-            .write()
-            .ok()
-            .and_then(|mut table| table.remove(&source)),
-        Kind::Renderer => None,
-    };
+    let stopping = take_host(kind, id);
 
-    settings::revoke_plugin(kind, id);
+    settings::forget_plugin(kind, id);
     set_developing(kind, id, false);
-    let gone = id.to_string();
-    Settings::update(move |s| s.accounts.plugins.retain(|record| !record.is(kind, &gone)));
 
     live_moved();
     bump();
     crate::renderers::enforce(cx);
 
-    let removed = write(library, cx, move |db_path| {
+    write(library, cx, move |db_path| {
         if let Some(running) = stopping {
             running.host.stop("removed");
         }
 
-        // After the stop, since Windows won't delete a running plugin's files.
-        if let Some((archive, copies)) = &package {
-            remove_package(archive, copies);
-        }
         for cache in &caches {
             remove_cache(cache);
         }
@@ -1029,16 +999,142 @@ pub fn remove(kind: Kind, id: &str, cx: &mut App) -> Task<Result<usize, String>>
 
         let mut conn = store::open(&db_path).map_err(|e| e.to_string())?;
         members::remove_source(&mut conn, &source).map_err(|e| e.to_string())
+    })
+}
+
+/// Moves its package file or folder to the trash, then does everything [`remove`] does. When
+/// the move fails, it's left switched off with its record and approval, and the reason comes back.
+pub fn uninstall(
+    kind: Kind,
+    id: &str,
+    trash: fn(&Path) -> Result<(), String>,
+    cx: &mut App,
+) -> Task<Result<(), String>> {
+    let Some(folder) = loaded().into_iter().find(|folder| folder.is(kind, id)) else {
+        return Task::ready(Err(format!("no {} {id}", kind.noun())));
+    };
+
+    let entry = match &folder.origin {
+        Origin::Package(archive) => archive.clone(),
+        Origin::Folder => folder.dir.clone(),
+    };
+    let roots = roots().map(|(_, dir)| dir);
+
+    let copies = rox_plugins::manifest::valid_id(id)
+        .then(|| package::copies_of(&settings::plugin_cache_dir(), kind, id));
+    let stopping = take_host(kind, id);
+
+    set_enabled(kind, id, false, cx);
+
+    let gone = id.to_string();
+    let trashing = cx.background_executor().spawn(async move {
+        if let Some(running) = stopping {
+            running.host.stop("uninstalled");
+        }
+        if kind == Kind::Renderer {
+            crate::renderers::halt_now(&gone);
+        }
+
+        // After the stop, since Windows won't move a running program's files.
+        trash_entry(&entry, &roots, trash)?;
+        log::info!(
+            "{}: moved {} to the trash",
+            kind.name(&gone),
+            entry.display()
+        );
+
+        if let Some(copies) = &copies {
+            remove_cache(copies);
+        }
+
+        Ok(())
     });
-    if !rescans {
-        return removed;
+
+    let id = id.to_string();
+    cx.spawn(async move |cx| {
+        if let Err(e) = trashing.await {
+            log::warn!("{}: not uninstalled: {e}", kind.name(&id));
+            cx.update(rescan).ok();
+            return Err(e);
+        }
+
+        let removing = cx
+            .update(|cx| {
+                let removing = remove(kind, &id, cx);
+                rescan(cx);
+                removing
+            })
+            .map_err(|e| e.to_string())?;
+
+        if let Err(e) = removing.await {
+            log::warn!("{}: removing its rows failed: {e}", kind.name(&id));
+        }
+
+        Ok(())
+    })
+}
+
+fn take_host(kind: Kind, id: &str) -> Option<Arc<Running>> {
+    match kind {
+        Kind::Plugin => HOSTS
+            .write()
+            .ok()
+            .and_then(|mut table| table.remove(&source_of(id))),
+        Kind::Renderer => None,
+    }
+}
+
+fn caches_of(kind: Kind, id: &str) -> Vec<PathBuf> {
+    // The plain-name check keeps each delete in its own folder, the kind off the other kind's.
+    match (rox_plugins::manifest::valid_id(id), kind) {
+        (false, _) => Vec::new(),
+        (true, Kind::Renderer) => vec![settings::renderer_cache_dir(id)],
+        (true, Kind::Plugin) => vec![settings::plugin_home_dir(id)],
+    }
+}
+
+fn trash_entry(
+    entry: &Path,
+    roots: &[PathBuf],
+    trash: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let entry = inside_package_dirs(entry, roots)?;
+    trash(&entry)
+}
+
+/// Trust boundary: only an entry directly in a kind's folder is trashed, its parent resolved
+/// and the entry not, so a link goes as the link and never what it points at.
+fn inside_package_dirs(entry: &Path, roots: &[PathBuf]) -> Result<PathBuf, String> {
+    let refused = || {
+        format!(
+            "{} isn't in the plugins or renderers folder",
+            entry.display()
+        )
+    };
+
+    let name = entry
+        .file_name()
+        .filter(|name| !name.is_empty() && *name != "." && *name != "..")
+        .ok_or_else(refused)?;
+    let parent = entry
+        .parent()
+        .and_then(|parent| parent.canonicalize().ok())
+        .ok_or_else(refused)?;
+
+    let inside = roots
+        .iter()
+        .filter_map(|root| root.canonicalize().ok())
+        .any(|root| root == parent);
+    if !inside {
+        return Err(refused());
     }
 
-    cx.spawn(async move |cx| {
-        let result = removed.await;
-        cx.update(rescan).ok();
-        result
-    })
+    let entry = parent.join(name);
+    entry
+        .symlink_metadata()
+        .map_err(|e| format!("{}: {e}", entry.display()))?;
+
+    Ok(entry)
 }
 
 fn remove_cache(cache: &Path) {
@@ -1046,21 +1142,6 @@ fn remove_cache(cache: &Path) {
         Ok(()) => log::info!("plugins: removed {}", cache.display()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => log::warn!("plugins: couldn't remove {}: {e}", cache.display()),
-    }
-}
-
-fn remove_package(archive: &Path, copies: &Path) {
-    if let Err(e) = std::fs::remove_file(archive) {
-        log::warn!("plugins: couldn't remove {}: {e}", archive.display());
-    }
-
-    if let Err(e) = std::fs::remove_dir_all(copies)
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        log::debug!(
-            "plugins: leaving {} for the next scan: {e}",
-            copies.display()
-        );
     }
 }
 
@@ -3923,5 +4004,147 @@ mod tests {
         let err = install_into(&scratch.archive(), &scratch.0).unwrap_err();
         assert!(err.contains("old.roxp already holds plugin tones"), "{err}");
         assert!(!scratch.plugins().join("tones.roxp").exists());
+    }
+
+    /// A data folder with both kinds' folders, a folder elsewhere, and a stand-in trash
+    /// that only ever moves into its own scratch folder.
+    struct Trashing(PathBuf);
+
+    impl Trashing {
+        fn new(tag: &str) -> Trashing {
+            let root = std::env::temp_dir()
+                .join(format!("rox-services-trash-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+
+            for dir in ["data/plugins", "data/renderers", "elsewhere/work", "trash"] {
+                std::fs::create_dir_all(root.join(dir)).unwrap();
+            }
+            std::fs::write(root.join("elsewhere/work/renderer.json"), "{}").unwrap();
+
+            Trashing(root)
+        }
+
+        fn roots(&self) -> Vec<PathBuf> {
+            vec![self.0.join("data/plugins"), self.0.join("data/renderers")]
+        }
+
+        fn renderers(&self) -> PathBuf {
+            self.0.join("data/renderers")
+        }
+
+        fn trashed(&self) -> Vec<String> {
+            std::fs::read_dir(self.0.join("trash"))
+                .unwrap()
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        }
+
+        fn trash(&self) -> impl FnOnce(&Path) -> Result<(), String> + '_ {
+            move |entry: &Path| {
+                let name = entry.file_name().unwrap();
+                std::fs::rename(entry, self.0.join("trash").join(name)).map_err(|e| e.to_string())
+            }
+        }
+    }
+
+    impl Drop for Trashing {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn uninstall_trashes_a_folder_or_a_package_in_its_kinds_folder() {
+        let scratch = Trashing::new("both");
+        let folder = scratch.renderers().join("glow");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("renderer.json"), "{}").unwrap();
+        let archive = scratch.0.join("data/plugins/tones.roxp");
+        std::fs::write(&archive, "zip").unwrap();
+
+        trash_entry(&folder, &scratch.roots(), scratch.trash()).unwrap();
+        trash_entry(&archive, &scratch.roots(), scratch.trash()).unwrap();
+
+        let mut trashed = scratch.trashed();
+        trashed.sort();
+        assert_eq!(trashed, ["glow", "tones.roxp"]);
+        assert!(!folder.exists() && !archive.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn uninstall_trashes_a_linked_folder_as_the_link() {
+        let scratch = Trashing::new("link");
+        let link = scratch.renderers().join("work");
+        std::os::unix::fs::symlink(scratch.0.join("elsewhere/work"), &link).unwrap();
+
+        trash_entry(&link, &scratch.roots(), scratch.trash()).unwrap();
+
+        assert_eq!(scratch.trashed(), ["work"]);
+        assert!(link.symlink_metadata().is_err());
+        assert!(
+            scratch.0.join("elsewhere/work/renderer.json").is_file(),
+            "what the link pointed at stays"
+        );
+    }
+
+    #[test]
+    fn uninstall_refuses_a_path_that_escapes_the_kinds_folders() {
+        let scratch = Trashing::new("escape");
+        std::fs::create_dir_all(scratch.renderers().join("glow")).unwrap();
+
+        for path in [
+            scratch.0.join("elsewhere/work"),
+            scratch.renderers().join("glow/../../../elsewhere/work"),
+            scratch.renderers().join(".."),
+            scratch.renderers(),
+            scratch.renderers().join("glow/inner"),
+        ] {
+            let mut called = false;
+            let err = trash_entry(&path, &scratch.roots(), |_| {
+                called = true;
+                Ok(())
+            })
+            .unwrap_err();
+
+            assert!(
+                err.contains("isn't in the plugins or renderers folder"),
+                "{err}"
+            );
+            assert!(!called, "{} reached the trash", path.display());
+        }
+        assert!(scratch.0.join("elsewhere/work/renderer.json").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn uninstall_refuses_a_kinds_folder_reached_through_a_link() {
+        let scratch = Trashing::new("linked-parent");
+        let into = scratch.renderers().join("into");
+        std::os::unix::fs::symlink(scratch.0.join("elsewhere"), &into).unwrap();
+
+        let err = trash_entry(&into.join("work"), &scratch.roots(), scratch.trash()).unwrap_err();
+
+        assert!(
+            err.contains("isn't in the plugins or renderers folder"),
+            "{err}"
+        );
+        assert!(scratch.0.join("elsewhere/work/renderer.json").is_file());
+    }
+
+    #[test]
+    fn a_failed_trash_leaves_the_files_and_says_why() {
+        let scratch = Trashing::new("fails");
+        let folder = scratch.renderers().join("glow");
+        std::fs::create_dir_all(&folder).unwrap();
+
+        let err = trash_entry(&folder, &scratch.roots(), |_| {
+            Err("no trash on this volume".to_string())
+        })
+        .unwrap_err();
+
+        assert_eq!(err, "no trash on this volume");
+        assert!(folder.is_dir());
     }
 }

@@ -1480,15 +1480,21 @@ pub fn approve_plugin(kind: Kind, id: &str, hash: &str) {
     });
 }
 
-pub fn revoke_plugin(kind: Kind, id: &str) {
-    let name = kind.name(id);
-    if APPROVED_PLUGINS.write().unwrap().remove(&name).is_none() {
-        return;
-    }
+/// The approval goes with the record, so installing the same package again asks as a new install does.
+pub fn forget_plugin(kind: Kind, id: &str) {
+    take_approval(kind, id);
 
-    Settings::update(move |s| {
-        s.session.approved_plugins.remove(&name);
-    });
+    let id = id.to_string();
+    Settings::update(move |s| forget_plugin_in(s, kind, &id));
+}
+
+fn take_approval(kind: Kind, id: &str) {
+    APPROVED_PLUGINS.write().unwrap().remove(&kind.name(id));
+}
+
+fn forget_plugin_in(s: &mut Settings, kind: Kind, id: &str) {
+    s.session.approved_plugins.remove(&kind.name(id));
+    s.accounts.plugins.retain(|record| !record.is(kind, id));
 }
 
 static SHADER_POOL: LazyLock<RwLock<Vec<NamedShader>>> =
@@ -5821,6 +5827,47 @@ mod tests {
             .unwrap()
             .remove("renderer/rox-test-shared");
         assert!(!plugin_approved(Kind::Renderer, "rox-test-shared", "beef"));
+    }
+
+    #[test]
+    fn an_approval_doesnt_survive_forgetting_the_plugin() {
+        let name = Kind::Renderer.name("rox-test-gone");
+        APPROVED_PLUGINS
+            .write()
+            .unwrap()
+            .insert(name.clone(), "beef".to_string());
+
+        let mut settings = Settings::default();
+        settings
+            .session
+            .approved_plugins
+            .insert(name.clone(), "beef".to_string());
+        settings.accounts.plugins.push(PluginRecord {
+            id: "rox-test-gone".into(),
+            kind: Kind::Renderer,
+            enabled: true,
+            hash: "beef".into(),
+            ..Default::default()
+        });
+        settings.accounts.plugins.push(PluginRecord {
+            id: "rox-test-gone".into(),
+            kind: Kind::Plugin,
+            ..Default::default()
+        });
+
+        take_approval(Kind::Renderer, "rox-test-gone");
+        forget_plugin_in(&mut settings, Kind::Renderer, "rox-test-gone");
+
+        assert!(!plugin_approved(Kind::Renderer, "rox-test-gone", "beef"));
+        assert!(!settings.session.approved_plugins.contains_key(&name));
+        assert!(
+            settings
+                .accounts
+                .plugins
+                .iter()
+                .all(|record| record.kind == Kind::Plugin),
+            "the plugin sharing its id keeps its record"
+        );
     }
 
     #[test]

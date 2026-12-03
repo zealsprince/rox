@@ -1030,6 +1030,23 @@ pub(crate) fn enforce(cx: &mut App) {
         .detach();
 }
 
+/// Kills each of the renderer's sessions before it returns, where `enforce` sends them off.
+pub(crate) fn halt_now(id: &str) {
+    let running: Vec<Arc<Run>> = LIVE
+        .lock()
+        .map(|live| {
+            live.iter()
+                .filter_map(Weak::upgrade)
+                .filter(|run| run.id == id)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    for run in running {
+        run.halt();
+    }
+}
+
 pub fn stop_all() {
     let running: Vec<Arc<Run>> = LIVE
         .lock()

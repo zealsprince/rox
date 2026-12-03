@@ -86,6 +86,23 @@ kind's extension, manifest name and folder (`Kind`, `rox-package/src/kind.rs`), 
 nothing else names them. An id is unique within its kind, so a renderer and a plugin may
 share one, and each is installed, approved, switched on and removed on its own.
 
+An installed renderer's row on the Renderers page has one control, Uninstall, a trash
+can. It puts nothing in the library, so there's nothing for a separate Remove to take.
+Uninstall kills the renderer's sessions, moves its `.roxr` or its folder to the system
+trash, then drops its record, approval, settings and cache folder and the Catalog's
+record of its install, so the Catalog offers Install again. The row goes, and Renderer
+panels and render targets that named it draw nothing. It runs the plugin's path, with
+the same refusal of anything outside the two folders and the same answer when the trash
+fails ([the plugins doc](10-plugins.md#removing-and-uninstalling)). A renderer whose
+folder is already gone has only Remove, the X, which clears its record.
+
+| Where | The line |
+|---|---|
+| Uninstall tooltip, title, button | Uninstall and move its files to the system trash / Uninstall "{ $name }"? / Uninstall |
+| Uninstall body, folder | Its settings and cache go, and its folder moves to the system trash. Renderer panels and render targets that use it draw nothing. |
+| Uninstall body, `.roxr` | Its settings and cache go, and its .roxr file moves to the system trash. Renderer panels and render targets that use it draw nothing. |
+| Remove tooltip and body, gone from the folder | Remove its settings / Its settings go. It's already gone from the renderers folder, so it won't show here again. |
+
 The names have to agree with what the manifest declares. A `.roxr` must hold a
 `renderer.json` that declares `capabilities.renderer`, and a `.roxp` a `plugin.json` that
 doesn't. Anything else is refused at every way in, the Install button, a drop, a double
@@ -532,8 +549,9 @@ rox stops a session in two ways:
   group (`Session::stop` and `GRACE`, `renderers.rs`). Each of those but the last is a
   new session with a new mapping. Resizing a box that's followed never is.
 - Switching the renderer off, removing it and a change to its files kill it at once
-  (`enforce`, `renderers.rs`). So does quitting rox (`stop_all`). Turning Enable Plugins
-  off doesn't: it stops the plugins and leaves renderers running.
+  (`enforce`, `renderers.rs`). So does quitting rox (`stop_all`). Uninstalling it
+  kills it before its files move (`halt_now`). Turning Enable Plugins off doesn't
+  kill it: it stops the plugins and leaves renderers running.
 
 Kill is `SIGKILL` to the process group on Unix. A renderer has no shutdown to answer
 and nothing to save. Exiting when stdin closes is all rox asks.
@@ -1722,8 +1740,8 @@ named anywhere in its environment.
 
 So the GPU driver's shader cache is the renderer's own, and starts cold the first time
 it runs. Nothing in the folder runs: a renderer can't write a program there and start
-it, though an interpreter can still read a script from it. Removing the renderer on
-the Renderers page deletes the folder, after its sessions are stopped (`remove` and
+it, though an interpreter can still read a script from it. Uninstalling the renderer
+on the Renderers page deletes the folder, after its sessions are stopped (`remove` and
 `remove_cache`, `rox-services/src/plugins.rs`).
 
 ### The interpreter

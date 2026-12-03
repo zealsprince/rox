@@ -232,6 +232,12 @@ enum Pending {
         words: Vec<String>,
     },
     RemovePlugin(rox_plugins::Kind, String),
+    UninstallPlugin {
+        kind: rox_plugins::Kind,
+        id: String,
+        package: bool,
+        data: Option<PathBuf>,
+    },
     RemoveFolder(PathBuf),
     RemoveStation {
         url: String,
@@ -267,6 +273,7 @@ impl Pending {
             | Pending::ClearListens
             | Pending::RemoveSubsonic(_)
             | Pending::RemovePlugin(..)
+            | Pending::UninstallPlugin { .. }
             | Pending::RemoveFolder(_)
             | Pending::RemoveStation { .. }
             | Pending::DeleteWorkspace(_)
@@ -1809,6 +1816,12 @@ mod tests {
             Pending::ClearListens,
             Pending::RemoveSubsonic(1),
             Pending::RemovePlugin(rox_plugins::Kind::Plugin, "p".into()),
+            Pending::UninstallPlugin {
+                kind: rox_plugins::Kind::Renderer,
+                id: "r".into(),
+                package: false,
+                data: None,
+            },
             Pending::RemoveFolder("/music".into()),
             Pending::RemoveStation {
                 url: "http://a".into(),

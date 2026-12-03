@@ -884,17 +884,6 @@ impl SettingsWindow {
                     name = self.plugin_name(*kind, id)
                 ),
                 match self.plugin_folder_present(*kind, id) {
-                    true if *kind == rox_plugins::Kind::Renderer
-                        && self.plugin_is_package(*kind, id) =>
-                    {
-                        rox_i18n::t!("settings-plugins-remove-renderer-package-body")
-                    }
-                    true if *kind == rox_plugins::Kind::Renderer => {
-                        rox_i18n::t!("settings-plugins-remove-renderer-body")
-                    }
-                    true if self.plugin_is_package(*kind, id) => {
-                        rox_i18n::t!("settings-plugins-remove-package-body")
-                    }
                     true => rox_i18n::t!("settings-plugins-remove-body"),
                     false if *kind == rox_plugins::Kind::Renderer => {
                         rox_i18n::t!("settings-plugins-remove-renderer-body-missing")
@@ -904,6 +893,45 @@ impl SettingsWindow {
                 rox_i18n::t!("settings-common-remove"),
                 None,
             ),
+            Pending::UninstallPlugin {
+                kind,
+                id,
+                package,
+                data,
+            } => {
+                let body = match (kind, package) {
+                    (rox_plugins::Kind::Renderer, true) => {
+                        rox_i18n::t!("settings-plugins-uninstall-renderer-package-body")
+                    }
+                    (rox_plugins::Kind::Renderer, false) => {
+                        rox_i18n::t!("settings-plugins-uninstall-renderer-body")
+                    }
+                    (rox_plugins::Kind::Plugin, true) => {
+                        rox_i18n::t!("settings-plugins-uninstall-package-body")
+                    }
+                    (rox_plugins::Kind::Plugin, false) => {
+                        rox_i18n::t!("settings-plugins-uninstall-body")
+                    }
+                };
+                let body = match data {
+                    Some(data) => {
+                        let path = data.to_string_lossy().into_owned();
+                        let kept = rox_i18n::t!("settings-plugins-uninstall-data", path = path);
+                        SharedString::from(format!("{body} {kept}"))
+                    }
+                    None => body,
+                };
+
+                (
+                    rox_i18n::t!(
+                        "settings-plugins-uninstall-title",
+                        name = self.plugin_name(*kind, id)
+                    ),
+                    body,
+                    rox_i18n::t!("settings-plugins-uninstall"),
+                    None,
+                )
+            }
             Pending::RemoveFolder(folder) => (
                 rox_i18n::t!(
                     "workspace-dialog-remove-title",
@@ -1080,6 +1108,7 @@ impl SettingsWindow {
             Some(Pending::EnablePlugin(card)) => self.confirm_enable_plugin(card, cx),
             Some(Pending::AddSignals { id, .. }) => self.add_renderer_signals(&id, cx),
             Some(Pending::RemovePlugin(kind, id)) => self.remove_plugin(kind, id, cx),
+            Some(Pending::UninstallPlugin { kind, id, .. }) => self.uninstall_plugin(kind, id, cx),
             Some(Pending::RemoveFolder(folder)) => {
                 self.library
                     .update(cx, |library, cx| library.remove_root(&folder, cx));

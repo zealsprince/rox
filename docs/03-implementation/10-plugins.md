@@ -50,9 +50,11 @@ guide drawn from this document.
    Keep in the library on a collection syncs it into the library, and Add to Library
    adds a single track. Playing, queueing or adding a track to a playlist plays it
    without adding it.
-7. Remove on the Plugins page drops the plugin's tracks, synced collections, settings
-   and approval. A package's `.roxp` and its unpacked copies are deleted with it. A
-   folder is left alone, and so is the plugin's data folder either way.
+7. A plugin's row on the Plugins page has two controls. Remove, the X, drops its
+   tracks, synced collections, settings and approval, which switches it off, and leaves
+   it installed. Uninstall, the trash can, does the same and moves its `.roxp` or its
+   folder to the system trash ([Removing and uninstalling](#removing-and-uninstalling)).
+   The plugin's data folder stays either way.
 
 The Plugins page links to that guide at the running build's release tag
 (`GUIDE_URL`, `rox/src/settings/window/plugins_page.rs`).
@@ -140,6 +142,35 @@ folder edit. Events are hints to scan again, 500 ms debounced; a scan that finds
 the last one found changes nothing (`rescan`, `rox-services/src/plugins.rs`).
 macOS reports event paths with symlinks resolved, so the watch matches both spellings
 of the folder.
+
+### Removing and uninstalling
+
+Remove keeps a plugin's files and takes everything rox holds for it: the record and
+the approval in one write (`forget_plugin`, `rox-core/src/settings.rs`), its home under
+`plugin-home/<id>`, and its rows through `remove_source` (`remove`,
+`rox-services/src/plugins.rs`). The plugin stays listed, switched off, and switching it
+on again shows the enable card as a new install does. A package that stays installed
+keeps the Catalog's record of its install, so its updates still show. A Missing
+plugin, whose folder is already gone, has only this control, and it clears the
+Catalog's record too.
+
+Uninstall stops the plugin first, the way its switch does, then moves its `.roxp` or
+its folder to the system trash, never straight to deletion, so an author who trashes a
+folder they were writing can get it back (`uninstall`). Only then does it run Remove,
+delete rox's unpacked copies and clear the Catalog's record, so the Catalog offers
+Install again (`forget`, `rox/src/catalog.rs`). The data folder stays, and the
+confirmation names its path when the plugin saved anything there. When the move fails,
+because there's no trash on the platform or the volume or the OS refuses it, nothing
+else runs: the plugin stays switched off with its record and approval, and its row
+says the files couldn't be moved, with the OS's reason (`to_trash`,
+`rox/src/settings/window/plugins_page.rs`).
+
+Uninstall moves only an entry directly in the plugins or renderers folder. The entry's
+parent is resolved and has to be one of those two folders, and the entry itself isn't,
+so a linked folder goes to the trash as the link and what it points at stays
+(`inside_package_dirs`, `rox-services/src/plugins.rs`). A row refused for an id another
+folder or package holds has neither control. The control socket has no verb for
+either.
 
 ## The plugin hash
 
@@ -967,8 +998,8 @@ outside its own sandbox; its own children are inside it. The environment is the
 renderer's (`Profile::environment`): `HOME`, the XDG folders and `TMPDIR` in
 `plugin-home/<id>`, whose `tmp` is emptied at every start, and no display, bus or runtime
 folder variables. `plugin-home` is a folder of its own rather than the data folder so
-that emptying `tmp` never touches what the plugin keeps. Remove deletes it with the
-renderer cache (`remove`, `rox-services/src/plugins.rs`).
+that emptying `tmp` never touches what the plugin keeps. Remove and Uninstall delete
+it, as they do a renderer's cache (`remove`, `rox-services/src/plugins.rs`).
 
 What a plugin runs as is a `Tier`, the renderer's type (`plugin_tier`,
 `rox-services/src/renderers.rs`), from what its manifest asks (`plugin_asks`,
@@ -1225,8 +1256,8 @@ which no node id can be (`PICKED`, `members.rs`).
 - At launch, `expire_picks` deletes picked-only rows neither picked nor played in 30
   days (`PICK_KEEP_SECS`), keeping the saved queue's rows and the last track, which
   restore by row id (`rox-services/src/plugins.rs`).
-- Remove on the Plugins page is `remove_source`: every row, membership and saved entry
-  of the source goes.
+- Remove and Uninstall on the Plugins page run `remove_source`: every row, membership
+  and saved entry of the source goes.
 
 Each of these writes the rows, the membership, the prune and the relinks in one
 transaction. Playlist members and listens snapshot their source beside their path, so a
@@ -1260,7 +1291,7 @@ A plugin's rows show only while it's switched on and its folder is loaded
 (`live_ids`, `rox-services/src/sources.rs`). A switched-off plugin's rows are
 hidden, not deleted. A Missing plugin, whose folder is gone, keeps its switch and its
 rows, hidden, since deleting the old folder is how many people update a plugin. The
-rows go only on Remove.
+rows go only on Remove or Uninstall.
 
 A plugin row scrobbles only when the loaded manifest declares `scrobble: true` and the
 user leaves Scrobble Plays on (`may_scrobble`, `rox-services/src/lastfm.rs`).
@@ -1454,10 +1485,16 @@ The Plugins page's copy, in English, for finding each string in the other locale
 | Pack tooltip | Pack into a .roxp to share |
 | After Pack | Packed into { $path } |
 | Nothing kept | Nothing synced yet. Switch sync on for a collection in the plugin's source browser |
+| Remove tooltip | Remove its tracks and settings, and switch it off / a Missing plugin: Remove its tracks and settings |
 | Remove title | Remove "{ $name }"? |
-| Remove body, folder | Its tracks, synced collections and settings go. Its folder stays in the plugins folder, so delete it there to stop it showing here. |
-| Remove body, package | Its tracks, synced collections and settings go, and so does its .roxp file. The files it saved in its data folder stay. |
+| Remove body | Its tracks, synced collections and settings go, and it switches off. It stays installed and listed here. |
 | Remove body, Missing plugin | Its tracks, synced collections and settings go. It's already gone from the plugins folder, so it won't show here again. |
+| Uninstall tooltip | Uninstall and move its files to the system trash |
+| Uninstall title, button | Uninstall "{ $name }"? / Uninstall |
+| Uninstall body, folder | Its tracks, synced collections and settings go, and its folder moves to the system trash. |
+| Uninstall body, package | Its tracks, synced collections and settings go, and its .roxp file moves to the system trash. |
+| Uninstall body, after either when its data folder exists | The files it saved stay in { $path }. |
+| Uninstall failed, over the OS's reason | Its files couldn't be moved to the trash, so it's still installed |
 
 The keys are `settings-plugins-*` in `crates/rox-i18n/locales/*/rox.ftl`. The manifest's
 own text shows in its author's language, except what its `translations` carry for

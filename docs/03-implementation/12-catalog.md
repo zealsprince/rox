@@ -109,6 +109,11 @@ by the origin a package came from: the index's `latest.sha256` for the kind and 
 differs from the record's, and the record's origin is the one in use (`updates_in`). A
 dismissed update is kept by its kind, id and sha256.
 
+Uninstalling a plugin or a renderer in Settings drops its record once its file is in the
+system trash, so the Catalog offers Install again (`forget`). Removing a plugin that stays
+installed keeps the record, so its updates still show. Removing one whose file is already
+gone drops it.
+
 The index read last is also kept in memory with the origin it came from (`keep` and
 `listed`), read at startup off the main thread (`prime`) and on every refresh. The lines
 that name a required package read only that, so a line drawn every frame never fetches.

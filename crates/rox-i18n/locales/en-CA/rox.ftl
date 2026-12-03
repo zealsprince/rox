@@ -1671,9 +1671,17 @@ settings-plugins-card-unchanged = The manifest says the same as last time. Files
 settings-plugins-change-entry = Starts a different way
 settings-plugins-switch-on = Switch On
 settings-plugins-remove-title = Remove "{ $name }"?
-settings-plugins-remove-body = Its tracks, synced collections and settings go. Its folder stays in the plugins folder, so delete it there to stop it showing here.
+settings-plugins-remove-body = Its tracks, synced collections and settings go, and it switches off. It stays installed and listed here.
 settings-plugins-remove-body-missing = Its tracks, synced collections and settings go. It's already gone from the plugins folder, so it won't show here again.
-settings-plugins-remove-package-body = Its tracks, synced collections and settings go, and so does its .roxp file. The files it saved in its data folder stay.
+settings-plugins-remove-tip = Remove its tracks and settings, and switch it off
+settings-plugins-remove-missing-tip = Remove its tracks and settings
+settings-plugins-uninstall = Uninstall
+settings-plugins-uninstall-tip = Uninstall and move its files to the system trash
+settings-plugins-uninstall-title = Uninstall "{ $name }"?
+settings-plugins-uninstall-body = Its tracks, synced collections and settings go, and its folder moves to the system trash.
+settings-plugins-uninstall-package-body = Its tracks, synced collections and settings go, and its .roxp file moves to the system trash.
+settings-plugins-uninstall-data = The files it saved stay in { $path }.
+settings-plugins-uninstall-failed = Its files couldn't be moved to the trash, so it's still installed
 settings-plugins-renderers-intro = A renderer is a program that draws a picture in rox, in a Renderer panel, a render target on a canvas, or the backdrop behind the panels. Nothing in it runs until you switch it on here, and then only while something shows it. A renderer is a .roxr file in the renderers folder, or a folder while you're writing one
 settings-plugins-renderers-empty = No renderers yet. Install a .roxr, or put a renderer's folder in the renderers folder
 settings-plugins-renderers-guide = Renderer Guide
@@ -1780,9 +1788,10 @@ settings-plugins-renderers-unsandboxed-seccomp = Renderers run as programs with 
 settings-plugins-renderers-unsandboxed-failed = Renderers run as programs with your permissions until rox quits: it couldn't set up the sandbox. { $error }
 settings-plugins-renderer-failed-title = This renderer can't run
 settings-plugins-renderer-developer = Developer mode: until rox quits, a change to this renderer's folder is approved on its own. A change to its manifest still switches it off
-settings-plugins-remove-renderer-body = Its settings go, and Renderer panels and render targets that use it draw nothing. Its folder stays in the renderers folder, so delete it there to stop it showing here.
 settings-plugins-remove-renderer-body-missing = Its settings go. It's already gone from the renderers folder, so it won't show here again.
-settings-plugins-remove-renderer-package-body = Its settings and its .roxr file go, and Renderer panels and render targets that use it draw nothing.
+settings-plugins-remove-renderer-missing-tip = Remove its settings
+settings-plugins-uninstall-renderer-body = Its settings and cache go, and its folder moves to the system trash. Renderer panels and render targets that use it draw nothing.
+settings-plugins-uninstall-renderer-package-body = Its settings and cache go, and its .roxr file moves to the system trash. Renderer panels and render targets that use it draw nothing.
 
 ## Settings: providers
 

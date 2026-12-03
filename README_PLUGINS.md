@@ -48,10 +48,10 @@ stays lit while its collection or track is in the library. Library, beside the p
 search box, lists what the plugin has put there, its kept collections and the tracks
 added one at a time, without asking the plugin.
 
-Remove on the Plugins page drops the plugin's tracks, synced collections, settings and
-approval. An installed package's `.roxp` is deleted along with rox's unpacked copy of
-it. A plugin folder stays where it is. What the plugin wrote to its data folder stays
-either way.
+Remove, the X on the Plugins page, drops the plugin's tracks, synced collections,
+settings and approval, and leaves it installed and switched off. Uninstall, the trash
+can, does the same and moves its `.roxp` or its folder to the system trash. What the
+plugin wrote to its data folder stays either way.
 
 ## Trust
 

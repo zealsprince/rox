@@ -14,7 +14,7 @@ use super::*;
 
 pub(crate) use crate::enable_card::EnableCard;
 
-const PLUGIN_ACTION_W: Pixels = px(120.);
+const PLUGIN_ACTION_W: Pixels = px(150.);
 
 /// gpui sizes a tooltip to its text on one line, so a sentence runs off the window without a cap.
 const TIP_MAX_W: Pixels = px(360.);
@@ -37,8 +37,17 @@ pub(super) struct PluginsPage {
     inputs: HashMap<(Kind, String, String), ConfigInput>,
     syncing: HashSet<String>,
     errors: HashMap<String, String>,
+    trash_failed: HashMap<(Kind, String), String>,
     config_dirty: bool,
     open: HashSet<String>,
+}
+
+fn stored_package(kind: Kind, id: &str) -> std::path::PathBuf {
+    settings::package_dir(kind).join(format!("{id}.{}", kind.ext()))
+}
+
+fn to_trash(path: &std::path::Path) -> Result<(), String> {
+    trash::delete(path).map_err(|e| crate::duplicates::trash_failure(path, &e))
 }
 
 pub(super) const PROGRAM_FOLDERS_KEY: &str = "settings-common-program-folders";
@@ -769,15 +778,13 @@ impl SettingsWindow {
     }
 
     pub(super) fn remove_plugin(&mut self, kind: Kind, id: String, cx: &mut Context<Self>) {
-        let stored = settings::package_dir(kind).join(format!("{id}.{}", kind.ext()));
+        // A package that stays installed keeps the Catalog's record, so its updates still show.
+        if !self.plugin_folder_present(kind, &id) {
+            crate::catalog::forget(&stored_package(kind, &id), cx);
+        }
 
         let removing = host::remove(kind, &id, cx);
-        crate::catalog::forget(&stored, cx);
-
-        self.plugin_page
-            .inputs
-            .retain(|(held, plugin, _), _| !(*held == kind && *plugin == id));
-        self.plugin_page.open.remove(&kind.name(&id));
+        self.forget_plugin_inputs(kind, &id);
         self.refresh_plugins(cx);
 
         cx.spawn(async move |this, cx| {
@@ -796,19 +803,52 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    pub(super) fn uninstall_plugin(&mut self, kind: Kind, id: String, cx: &mut Context<Self>) {
+        self.plugin_page.trash_failed.remove(&(kind, id.clone()));
+
+        let uninstalling = host::uninstall(kind, &id, to_trash, cx);
+        self.refresh_plugins(cx);
+
+        cx.spawn(async move |this, cx| {
+            let outcome = uninstalling.await;
+
+            this.update(cx, |this, cx| {
+                match outcome {
+                    Ok(()) => {
+                        crate::catalog::forget(&stored_package(kind, &id), cx);
+                        this.forget_plugin_inputs(kind, &id);
+                    }
+
+                    Err(e) => {
+                        this.plugin_page.trash_failed.insert((kind, id), e);
+                    }
+                }
+
+                this.refresh_plugins(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+
+        cx.notify();
+    }
+
+    fn forget_plugin_inputs(&mut self, kind: Kind, id: &str) {
+        self.plugin_page
+            .inputs
+            .retain(|(held, plugin, _), _| !(*held == kind && plugin == id));
+        self.plugin_page.open.remove(&kind.name(id));
+        self.plugin_page
+            .trash_failed
+            .remove(&(kind, id.to_string()));
+    }
+
     pub(super) fn plugin_folder_present(&self, kind: Kind, id: &str) -> bool {
         self.plugin_page
             .folders
             .iter()
             .any(|folder| folder.is(kind, id))
-    }
-
-    pub(super) fn plugin_is_package(&self, kind: Kind, id: &str) -> bool {
-        self.plugin_page
-            .folders
-            .iter()
-            .find(|folder| folder.is(kind, id))
-            .is_some_and(|folder| matches!(folder.origin, Origin::Package(_)))
     }
 
     fn pack_plugin(&mut self, kind: Kind, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -1149,18 +1189,55 @@ impl SettingsWindow {
                     .child(standing.text()),
             );
 
-        let remove = record.map(|_| {
-            let key = SharedString::from(format!("plugin-remove-{id}"));
-            let id = id.to_string();
-            icon_button(
-                icons::CLOSE,
-                false,
-                cx.listener(move |this, _, _, cx| {
-                    this.pending = Some(Pending::RemovePlugin(kind, id.clone()));
-                    cx.notify();
-                }),
-            )
-            .keyed(key)
+        let remove_tip = match (renderer, folder.is_some()) {
+            (false, true) => Some("settings-plugins-remove-tip"),
+            (false, false) => Some("settings-plugins-remove-missing-tip"),
+            (true, false) => Some("settings-plugins-remove-renderer-missing-tip"),
+            (true, true) => None,
+        };
+        let remove = record.zip(remove_tip).map(|(_, tip)| {
+            let plugin = id.to_string();
+            div()
+                .id(SharedString::from(format!("plugin-remove-{id}")))
+                .child(
+                    icon_button(
+                        icons::CLOSE,
+                        false,
+                        cx.listener(move |this, _, _, cx| {
+                            this.pending = Some(Pending::RemovePlugin(kind, plugin.clone()));
+                            cx.notify();
+                        }),
+                    )
+                    .keyed(SharedString::from(format!("plugin-remove-button-{id}"))),
+                )
+                .tooltip(move |window, cx| wrapped_tip(rox_i18n::t!(tip), window, cx))
+        });
+
+        let uninstall = folder.filter(|_| refused.is_none()).map(|folder| {
+            let plugin = id.to_string();
+            let package = matches!(folder.origin, Origin::Package(_));
+            div()
+                .id(SharedString::from(format!("plugin-uninstall-{id}")))
+                .child(
+                    icon_button(
+                        icons::TRASH,
+                        false,
+                        cx.listener(move |this, _, _, cx| {
+                            let data = settings::plugin_data_dir(&plugin);
+                            this.pending = Some(Pending::UninstallPlugin {
+                                kind,
+                                id: plugin.clone(),
+                                package,
+                                data: (kind == Kind::Plugin && data.is_dir()).then_some(data),
+                            });
+                            cx.notify();
+                        }),
+                    )
+                    .keyed(SharedString::from(format!("plugin-uninstall-button-{id}"))),
+                )
+                .tooltip(|window, cx| {
+                    wrapped_tip(rox_i18n::t!("settings-plugins-uninstall-tip"), window, cx)
+                })
         });
 
         let is_folder = folder.is_some_and(|f| f.origin == Origin::Folder);
@@ -1253,6 +1330,7 @@ impl SettingsWindow {
                     .children(pack)
                     .children(developer)
                     .children(remove)
+                    .children(uninstall)
                     .children(switch),
             );
 
@@ -1274,6 +1352,16 @@ impl SettingsWindow {
             (None, Kind::Plugin) => self.plugin_page.errors.get(id).cloned(),
             _ => None,
         };
+
+        let trash_failed = refused
+            .is_none()
+            .then(|| {
+                self.plugin_page
+                    .trash_failed
+                    .get(&(kind, id.to_string()))
+                    .cloned()
+            })
+            .flatten();
 
         let upgraded = (on && refused.is_none())
             .then_some(folder)
@@ -1349,6 +1437,7 @@ impl SettingsWindow {
             || failure.is_some()
             || left_out.is_some()
             || sync_error.is_some()
+            || trash_failed.is_some()
             || said.is_some()
             || upgraded.is_some()
             || turned_away.is_some();
@@ -1381,6 +1470,13 @@ impl SettingsWindow {
                 d.child(panel::banner(
                     panel::Tone::Bad,
                     rox_i18n::t!("settings-plugins-sync-failed"),
+                    vec![error.into()],
+                ))
+            })
+            .when_some(trash_failed, |d, error| {
+                d.child(panel::banner(
+                    panel::Tone::Bad,
+                    rox_i18n::t!("settings-plugins-uninstall-failed"),
                     vec![error.into()],
                 ))
             })

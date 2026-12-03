@@ -57,8 +57,8 @@ To update a renderer, install its new `.roxr`. It replaces the old one, and the 
 switches off until you switch it on again, when the card lists what changed. Install
 refuses a package whose id a renderer folder already holds.
 
-Remove on its row drops the renderer's settings and its cache folder, and an installed
-`.roxr` with them. A renderer folder stays where it is. Panels and targets that named
+Uninstall, the trash can on its row, moves the renderer's `.roxr` or its folder to the
+system trash and drops its settings and its cache folder. Panels and targets that named
 the renderer keep its name and say it isn't installed.
 
 A renderer packed as a `.roxp`, or holding a `plugin.json`, is refused with a line saying

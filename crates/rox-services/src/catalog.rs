@@ -171,6 +171,41 @@ pub struct ScanStatus {
     pub stopping: bool,
 }
 
+/// Where the library stands for a panel that has no rows of its own yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// A load or another job is running and nothing has landed in the projection yet.
+    Loading,
+    /// A scan is running and nothing has landed yet; `total` stays 0 while the walk lists files.
+    Scanning {
+        done: usize,
+        total: usize,
+        stopping: bool,
+    },
+    /// Loaded and idle with no tracks; `folders` says whether any library folder is set.
+    Empty { folders: bool },
+    /// The projection holds tracks.
+    Filled,
+}
+
+impl Phase {
+    fn of(tracks: usize, busy: bool, scan: Option<Phase>, folders: bool) -> Phase {
+        if tracks > 0 {
+            return Phase::Filled;
+        }
+
+        match scan {
+            Some(scan) => scan,
+            None if busy => Phase::Loading,
+            None => Phase::Empty { folders },
+        }
+    }
+
+    pub fn waiting(self) -> bool {
+        matches!(self, Phase::Loading | Phase::Scanning { .. })
+    }
+}
+
 enum Refresh {
     Load,
     Scan(Vec<PathBuf>),
@@ -450,6 +485,21 @@ impl Library {
             eta: scan.pace.eta_secs(done, total),
             stopping: scan.cancel.load(Ordering::Relaxed),
         })
+    }
+
+    pub fn phase(&self) -> Phase {
+        let tracks = self.projection.as_ref().map_or(0, |p| p.len());
+        let scan = self.scan.as_ref().map(|scan| Phase::Scanning {
+            done: scan.scanned.load(Ordering::Relaxed),
+            total: scan.total.load(Ordering::Relaxed),
+            stopping: scan.cancel.load(Ordering::Relaxed),
+        });
+        Phase::of(
+            tracks,
+            self.busy.is_some(),
+            scan,
+            !self.scan_roots.is_empty(),
+        )
     }
 
     pub fn abort_scan(&mut self, cx: &mut Context<Self>) {
@@ -2712,9 +2762,39 @@ pub fn browse(library: &Entity<Library>, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Touched, keys_from, resolve_m3u_entry, watch_sync};
+    use super::{Phase, Touched, keys_from, resolve_m3u_entry, watch_sync};
     use rox_library::exclude::Exclusions;
     use rox_library::store;
+
+    const SCAN: Phase = Phase::Scanning {
+        done: 40,
+        total: 900,
+        stopping: false,
+    };
+
+    #[test]
+    fn the_library_phase_tells_loading_scanning_empty_and_filled_apart() {
+        assert_eq!(Phase::of(0, true, None, true), Phase::Loading);
+        assert_eq!(Phase::of(0, true, None, false), Phase::Loading);
+        assert_eq!(Phase::of(0, true, Some(SCAN), true), SCAN);
+        assert_eq!(
+            Phase::of(0, false, None, false),
+            Phase::Empty { folders: false }
+        );
+        assert_eq!(
+            Phase::of(0, false, None, true),
+            Phase::Empty { folders: true }
+        );
+        assert_eq!(Phase::of(12, false, None, true), Phase::Filled);
+    }
+
+    #[test]
+    fn tracks_landing_mid_scan_fill_the_library_before_the_scan_ends() {
+        assert_eq!(Phase::of(512, true, Some(SCAN), true), Phase::Filled);
+        assert_eq!(Phase::of(512, true, None, true), Phase::Filled);
+        assert!(SCAN.waiting() && Phase::Loading.waiting());
+        assert!(!Phase::Filled.waiting() && !Phase::Empty { folders: true }.waiting());
+    }
 
     #[test]
     fn a_play_context_keeps_an_unknown_row_as_its_own_key() {

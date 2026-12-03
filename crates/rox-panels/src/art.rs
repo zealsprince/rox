@@ -19,6 +19,7 @@ use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::TrackKey;
 use rox_library::projection::{Projection, QUERY_FIELDS, QueryField};
 use rox_panel_api::actions::{JumpToPlaying, TypeAheadNext, TypeAheadPrev};
+use rox_panel_api::library_wait::{self, Face, LibraryWait};
 use rox_panel_kit::config::{default_true, is_zero};
 use rox_panel_kit::wall::{TILE_DIM_MAX, default_dim};
 use serde::{Deserialize, Serialize};
@@ -391,6 +392,7 @@ pub struct ArtPanel {
     type_ahead_at: Option<Instant>,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
+    wait: Entity<LibraryWait>,
     _library_changed: Subscription,
     _thumbs_changed: Subscription,
     _search_events: Subscription,
@@ -408,6 +410,7 @@ impl ArtPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let wait = cx.new(|_| LibraryWait::new(state.library.clone()));
         let _library_changed = cx.subscribe(
             &state.library,
             |this: &mut Self, _, event: &LibraryEvent, cx| {
@@ -502,6 +505,7 @@ impl ArtPanel {
             type_ahead_at: None,
             focus,
             tab_panel: None,
+            wait,
             _library_changed,
             _thumbs_changed,
             _search_events,
@@ -2546,7 +2550,15 @@ impl ArtPanel {
             .when(headerless && self.config.search, |d| {
                 d.child(self.toolbar(cx))
             });
-        let content: AnyElement = if self.cells.is_empty() {
+        let phase = self.state.library.read(cx).phase();
+        let searching =
+            !self.effective_query(cx).is_empty() || !self.effective_filter(cx).is_empty();
+        let face = library_wait::face(phase, !self.cells.is_empty(), searching);
+        let content: AnyElement = if face == Face::Wait {
+            library_wait::wait(&self.wait).into_any_element()
+        } else if let Face::Prompt { folders } = face {
+            library_wait::prompt(folders, &self.state.library).into_any_element()
+        } else if face != Face::Rows {
             div()
                 .flex_1()
                 .flex()
@@ -2555,13 +2567,11 @@ impl ArtPanel {
                 .p(tokens::SPACE_MD)
                 .text_center()
                 .text_color(palette::text_muted())
-                .child(
-                    if self.effective_query(cx).is_empty() && self.effective_filter(cx).is_empty() {
-                        rox_i18n::t!("grid-library-empty")
-                    } else {
-                        rox_i18n::t!("picker-no-matches")
-                    },
-                )
+                .child(if face == Face::Bare {
+                    rox_i18n::t!("grid-library-empty")
+                } else {
+                    rox_i18n::t!("picker-no-matches")
+                })
                 .into_any_element()
         } else {
             let (w, h) = self.frame();

@@ -21,6 +21,7 @@ use rox_library::cue::TrackKey;
 use rox_library::projection::{Projection, QUERY_FIELDS, QueryField};
 use rox_library::sort::natural_cmp;
 use rox_panel_api::actions::{JumpToPlaying, TypeAheadNext, TypeAheadPrev};
+use rox_panel_api::library_wait::{self, Face, LibraryWait};
 use rox_panel_kit::config::{default_true, is_zero};
 use rox_panel_kit::wall::{TILE_DIM_MAX, WallLayout, default_dim};
 use serde::{Deserialize, Serialize};
@@ -413,6 +414,7 @@ pub struct GridPanel {
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
     last_played: Option<HashMap<i64, i64>>,
+    wait: Entity<LibraryWait>,
     _library_changed: Subscription,
     _thumbs_changed: Subscription,
     _search_events: Subscription,
@@ -430,6 +432,7 @@ impl GridPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let wait = cx.new(|_| LibraryWait::new(state.library.clone()));
         let _library_changed = cx.subscribe(
             &state.library,
             |this: &mut Self, _, event: &LibraryEvent, cx| match event {
@@ -535,6 +538,7 @@ impl GridPanel {
             focus,
             tab_panel: None,
             last_played: None,
+            wait,
             _library_changed,
             _thumbs_changed,
             _search_events,
@@ -2470,36 +2474,15 @@ impl GridPanel {
                 d.child(self.toolbar(cx))
             });
 
-        let busy = self.state.library.read(cx).busy().is_some();
-        let catalog_empty = self
-            .state
-            .library
-            .read(cx)
-            .projection()
-            .is_some_and(|p| p.is_empty());
-        let content: AnyElement = if catalog_empty && !busy {
-            div()
-                .id("grid-empty")
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(tokens::SPACE_SM)
-                .p(tokens::SPACE_MD)
-                .text_center()
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    crate::catalog::browse(&this.state.library, cx);
-                }))
-                .child(div().text_lg().child(rox_i18n::t!("library-empty-title")))
-                .child(
-                    div()
-                        .text_color(palette::text_muted())
-                        .child(rox_i18n::t!("library-empty-note")),
-                )
-                .into_any_element()
-        } else if self.cells.is_empty() {
+        let phase = self.state.library.read(cx).phase();
+        let searching =
+            !self.effective_query(cx).is_empty() || !self.effective_filter(cx).is_empty();
+        let face = library_wait::face(phase, !self.cells.is_empty(), searching);
+        let content: AnyElement = if face == Face::Wait {
+            library_wait::wait(&self.wait).into_any_element()
+        } else if let Face::Prompt { folders } = face {
+            library_wait::prompt(folders, &self.state.library).into_any_element()
+        } else if face != Face::Rows {
             div()
                 .flex_1()
                 .flex()
@@ -2508,13 +2491,11 @@ impl GridPanel {
                 .p(tokens::SPACE_MD)
                 .text_center()
                 .text_color(palette::text_muted())
-                .child(
-                    if self.effective_query(cx).is_empty() && self.effective_filter(cx).is_empty() {
-                        rox_i18n::t!("grid-library-empty")
-                    } else {
-                        rox_i18n::t!("picker-no-matches")
-                    },
-                )
+                .child(if face == Face::Bare {
+                    rox_i18n::t!("grid-library-empty")
+                } else {
+                    rox_i18n::t!("picker-no-matches")
+                })
                 .into_any_element()
         } else {
             let entity = cx.entity();

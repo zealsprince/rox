@@ -21,6 +21,7 @@ use rox_library::folders::{Node, build_roots, node_at, sum_counts};
 use rox_library::projection::{FilterField, Projection};
 use rox_library::sort::natural_cmp;
 use rox_panel_api::actions::{JumpToPlaying, TypeAheadNext, TypeAheadPrev};
+use rox_panel_api::library_wait::{self, Face, LibraryWait};
 use serde::{Deserialize, Serialize};
 
 use crate::assets::icons;
@@ -358,6 +359,7 @@ pub struct FolderTreePanel {
     type_ahead: String,
     type_ahead_at: Option<Instant>,
     tab_panel: Option<WeakEntity<TabPanel>>,
+    wait: Entity<LibraryWait>,
     _library_changed: Subscription,
     _query_changed: Subscription,
     _player_changed: Subscription,
@@ -382,6 +384,7 @@ impl FolderTreePanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let wait = cx.new(|_| LibraryWait::new(state.library.clone()));
         let _library_changed = cx.subscribe(
             &state.library,
             |this: &mut Self, _, event: &LibraryEvent, cx| {
@@ -458,6 +461,7 @@ impl FolderTreePanel {
             type_ahead: String::new(),
             type_ahead_at: None,
             tab_panel: None,
+            wait,
             _library_changed,
             _query_changed,
             _player_changed,
@@ -2259,11 +2263,15 @@ impl FolderTreePanel {
         if self.visible.is_empty() {
             let searching =
                 !self.effective_query(cx).is_empty() || !self.effective_filter(cx).is_empty();
-            let message = if searching {
-                rox_i18n::t!("picker-no-matches")
-            } else {
-                rox_i18n::t!("folder-tree-empty")
-            };
+            let message =
+                match library_wait::face(self.state.library.read(cx).phase(), false, searching) {
+                    Face::Wait => return root.child(library_wait::wait(&self.wait)),
+                    Face::Prompt { folders } => {
+                        return root.child(library_wait::prompt(folders, &self.state.library));
+                    }
+                    Face::NoMatches => rox_i18n::t!("picker-no-matches"),
+                    Face::Bare | Face::Rows => rox_i18n::t!("folder-tree-empty"),
+                };
             return root.child(
                 div()
                     .flex_1()

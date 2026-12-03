@@ -5,6 +5,7 @@ pub mod charts;
 pub mod cue_ui;
 pub mod fallback_chrome;
 pub mod group_head;
+pub mod library_wait;
 pub mod marks;
 pub mod openers;
 pub mod panel;

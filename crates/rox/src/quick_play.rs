@@ -19,6 +19,7 @@ use rox_playback::engine::shuffle_slice;
 use rox_core::settings::{QuickPlayConfig, Settings};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
+use rox_panel_api::library_wait::{self, Face, LibraryWait};
 use rox_panel_api::panel::{self, AppState};
 use rox_panel_api::query::search::{SearchBox, SearchEvent};
 use rox_panel_api::suggest;
@@ -221,6 +222,7 @@ pub struct QuickPlay {
     seed_rows: Option<SeedRows>,
     show_syntax: bool,
     hosted: bool,
+    wait: Entity<LibraryWait>,
     _input_events: Subscription,
     _library_changed: Subscription,
     _thumbs_changed: Subscription,
@@ -250,6 +252,7 @@ impl QuickPlay {
             },
         );
         let _thumbs_changed = cx.observe(&state.thumbs, |_: &mut QuickPlay, _, cx| cx.notify());
+        let wait = cx.new(|_| LibraryWait::new(state.library.clone()));
         let mut this = QuickPlay {
             state,
             search,
@@ -269,6 +272,7 @@ impl QuickPlay {
             seed_rows: None,
             show_syntax: false,
             hosted: false,
+            wait,
             _input_events,
             _library_changed,
             _thumbs_changed,
@@ -1010,23 +1014,40 @@ impl Render for QuickPlay {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let len = self.len();
 
+        let face = library_wait::face(
+            self.state.library.read(cx).phase(),
+            len > 0,
+            !self.query.is_empty(),
+        );
+
+        let shown_rows = if face == Face::Wait {
+            3
+        } else {
+            len.clamp(1, VISIBLE_ROWS)
+        };
         let list_h: gpui::Length = if self.hosted {
             relative(1.).into()
         } else {
-            px(self.row_h() * len.clamp(1, VISIBLE_ROWS) as f32).into()
+            px(self.row_h() * shown_rows as f32).into()
         };
         let this = cx.entity().downgrade();
-        let list = if len == 0 {
+        let list = if face == Face::Wait {
+            div()
+                .h(list_h)
+                .flex()
+                .child(library_wait::wait(&self.wait))
+                .into_any_element()
+        } else if face != Face::Rows {
             div()
                 .h(list_h)
                 .flex()
                 .items_center()
                 .justify_center()
                 .text_color(palette::text_muted())
-                .child(if self.query.is_empty() {
-                    rox_i18n::t!("quick-play-library-empty")
-                } else {
+                .child(if face == Face::NoMatches {
                     rox_i18n::t!("picker-no-matches")
+                } else {
+                    rox_i18n::t!("quick-play-library-empty")
                 })
                 .into_any_element()
         } else {

@@ -283,11 +283,20 @@ The sequence, driven by the library panel in `crates/rox-panels/src/library.rs`:
    update. The previous projection stays alive until the last in-flight render drops
    its `Arc`, then frees.
 
-Because the swap is whole, the projection cannot half-reflect a scan. Because upserts
-keep rowids, identity is preserved across the swap: a queue built against the old
-projection still resolves. The view re-derives on every search keystroke. An empty
+A scan also swaps in interim projections while it runs (`refresh_during_scan`): once a
+second until the first batch of 512 files is committed, then 15 seconds later and every
+30 after that, so a first scan fills the panels as it goes. Each batch is one
+transaction, so an interim projection holds whole batches, never part of one. Because
+upserts keep rowids, identity is preserved across the swap: a queue built against the
+old projection still resolves. The view re-derives on every search keystroke. An empty
 query shares the canonical order's `Arc`, and a non-empty one allocates a fresh hit
 vector.
+
+Until a projection holds tracks, `Library::phase` says why it's empty: `Loading` while a
+load or another job runs, `Scanning` with the files read and the total while a scan
+runs (the total stays 0 while the walk is still listing), and `Empty` only once the
+library is loaded and idle, split by whether any library folder is set. The library
+panels pick their spinner or folder prompt from it (see the panels doc).
 
 ## Watch patches
 

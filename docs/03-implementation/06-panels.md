@@ -287,6 +287,43 @@ Coming back is symmetric. The host's context menu offers Dock Back, which re-add
 panel to the last live tab host and removes the window; the dock's middle-drag-out hook
 sends a panel dragged out of the window straight into `pop_out_view`.
 
+## Library panels before their first rows
+
+The panels that list the library (Library, Album Grid, Album Carousel, Artist Grid, Genre
+Grid, Folder Tree) and Quick Play pick what to show without rows from one function,
+`library_wait::face`. It reads `Library::phase` (see the library doc), whether the panel
+has rows, and whether a search or filter narrows it:
+
+- Loading, or scanning with nothing in the projection yet: a spinner and a line where
+  the empty line sits. The line is "Loading the library", "Looking for music files"
+  while the walk lists files, "Read 300 of 2,000 files" while it reads them, and
+  "Stopping the scan" after Stop. The Library list shows it under its column headers.
+- Loaded and idle with no tracks: the folder prompt. It's "Open a music folder" with no
+  folder set and "The library is empty" when the set folders held nothing, and a click
+  opens the folder picker.
+- Tracks in the projection: rows, "No matches" under a search, and the panel's own empty
+  line when none of the tracks are its to show.
+
+Rows replace the spinner at a scan's first interim swap. `LibraryWait` steps the spinner
+on a 60 ms timer rather than every frame, and only a drawn spinner books its next step, so
+a hidden tab or a panel that has rows stops it within one step. Under Reduce Motion it
+holds still and steps every 500 ms only to refresh the count.
+
+Measured 2026-12-03, debug build, the Default layout without its Biography tab in a
+headless sway at 1170x910, nothing playing, no compiler running. A first scan was held
+before its first batch landed, which shows the spinner in three panels at once. Each row
+is `debug.frames` over 3 s, then three 10 s CPU readings taken 150 s after the scan began:
+
+| Build | Frames in 3 s | Main thread | Whole process |
+|---|---|---|---|
+| Before, "The library is empty" | 30 | 2.5% to 2.6% of a core | 64% to 74% |
+| Spinner moving | 61 | 8.4% to 8.5% | 74% to 82% |
+| Spinner, Reduce Motion on | 34 | 3.3% to 3.4% | 70% to 77% |
+
+The 30 frames are the scan's own progress poll redrawing the window ten times a second.
+Most of the process figure is off the main thread and the same in both builds. Once rows arrived the frames fell back to
+30 while the scan ran on, and to none when it ended.
+
 ## Workspaces
 
 A layout is one arrangement of panels and their configs. A workspace is the wider
@@ -1339,7 +1376,8 @@ mode toggle), `crates/rox/src/workspace/closed.rs` (the closed-panel list and
 `reopen_closed_panel`), `crates/rox/src/composition_window.rs` (the Composition view and
 window, its cross and the `LayoutTree` context),
 `crates/rox-panel-api/src/panel.rs` (`PanelChrome`, `AppState`, `pop_out`,
-`PopoutHost`), `crates/rox/src/panel_settings.rs` (the customize windows),
+`PopoutHost`), `crates/rox-panel-api/src/library_wait.rs` (`face`, `LibraryWait`, the
+folder prompt), `crates/rox/src/panel_settings.rs` (the customize windows),
 `crates/rox-core/src/settings.rs` (`NamedLayout`, `WorkspaceBundle`, `Asset`,
 `ShaderAsset`), `crates/rox-design/src/palette.rs` (`PanelTheme`, the eased theme switch
 and `theme_ease`), and

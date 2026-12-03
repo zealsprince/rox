@@ -18,6 +18,7 @@ use gpui_component::table::{Column, ColumnSort, Table, TableDelegate, TableEvent
 use gpui_component::{Icon, IconName, Root, Side, Sizable, Size};
 use rox_dock::{Panel, PanelEvent, PanelInfo, PanelState, TabPanel};
 use rox_panel_api::actions::{JumpToPlaying, TypeAheadNext, TypeAheadPrev};
+use rox_panel_api::library_wait::{self, LibraryWait};
 use rox_panel_api::toast::Toast;
 
 use rox_core::fmt::{fmt_ago, fmt_ms, fmt_num, fmt_track_no};
@@ -28,7 +29,7 @@ use rox_library::view::{self, CollapseState, Group, Grouping, Row, View, ViewSpe
 use rox_services::backdrop::WindowBackdrop;
 
 use crate::assets::icons;
-use crate::catalog::LibraryEvent;
+use crate::catalog::{LibraryEvent, Phase};
 use crate::continuation;
 use crate::design::{palette, tokens};
 use crate::group_head::{
@@ -295,6 +296,7 @@ struct TrackTable {
     added_now: i64,
     added_now_at: Instant,
     drag_set: Option<DragSet>,
+    wait: Entity<LibraryWait>,
 }
 
 type DragSet = (u64, Arc<[TrackKey]>, Arc<[i64]>);
@@ -1857,7 +1859,7 @@ impl TableDelegate for TrackTable {
         _: &mut Window,
         _: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        div()
+        library_wait::wait(&self.wait)
     }
 }
 
@@ -2050,6 +2052,7 @@ impl LibraryPanel {
                 .unwrap_or(0),
             added_now_at: Instant::now(),
             drag_set: None,
+            wait: cx.new(|_| LibraryWait::new(state.library.clone())),
         };
 
         let table = cx.new(|cx| {
@@ -2893,10 +2896,6 @@ impl LibraryPanel {
         }
     }
 
-    fn browse(&mut self, cx: &mut Context<Self>) {
-        crate::catalog::browse(&self.state.library, cx);
-    }
-
     fn column_specs(&self, cx: &App) -> Vec<ColumnSpec> {
         let delegate = self.table.read(cx).delegate();
         delegate
@@ -3620,27 +3619,6 @@ impl LibraryPanel {
                 )
             })
         })
-    }
-
-    fn empty_state(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        div()
-            .id("library-empty")
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(tokens::SPACE_SM)
-            .p(tokens::SPACE_MD)
-            .text_center()
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _, _, cx| this.browse(cx)))
-            .child(div().text_lg().child(rox_i18n::t!("library-empty-title")))
-            .child(
-                div()
-                    .text_color(palette::text_muted())
-                    .child(rox_i18n::t!("library-empty-note")),
-            )
     }
 }
 
@@ -4477,18 +4455,11 @@ impl LibraryPanel {
             }
         }
 
-        let busy = self.state.library.read(cx).busy().is_some();
-
-        let catalog_empty = self
-            .state
-            .library
-            .read(cx)
-            .projection()
-            .is_some_and(|p| p.is_empty());
-        let body = if catalog_empty && !busy {
-            self.empty_state(cx).into_any_element()
-        } else {
-            self.track_list().into_any_element()
+        let body = match self.state.library.read(cx).phase() {
+            Phase::Empty { folders } => {
+                library_wait::prompt(folders, &self.state.library).into_any_element()
+            }
+            _ => self.track_list().into_any_element(),
         };
 
         let headerless = self

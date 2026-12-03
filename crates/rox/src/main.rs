@@ -36,6 +36,7 @@ mod matching;
 mod milkdrop_picker;
 mod needs;
 mod objects;
+mod package_card;
 mod panel_catalog;
 mod panel_presets;
 mod panel_settings;

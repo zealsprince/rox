@@ -17,14 +17,11 @@ use rox_plugins::shown::{DESCRIPTION_MAX, NAME_MAX, VERSION_MAX, plain};
 use rox_plugins::{Kind, Loaded};
 use rox_services::plugins::{self as host, Change, Grant, Since};
 
+use crate::package_card;
+
 pub(crate) const WIDTH: f32 = 560.;
 
 const HOSTS_OPEN: usize = 5;
-
-const DESCRIPTION_FOLD: usize = 160;
-const DESCRIPTION_LINES: usize = 3;
-
-const DESCRIPTION_OPEN_H: f32 = 160.;
 
 pub(crate) struct EnableCard {
     pub(crate) name: String,
@@ -41,7 +38,6 @@ pub(crate) struct EnableCard {
 
 #[derive(Default)]
 struct Open {
-    description: Cell<bool>,
     signals: Cell<bool>,
 }
 
@@ -94,23 +90,23 @@ pub(crate) enum Mark {
 pub(crate) enum Part {
     Head,
     Why,
-    Description,
-    Previews,
+    Authors,
     Runs,
     Sections,
 }
 
-pub(crate) const ORDER: [Part; 6] = [
+pub(crate) const ORDER: [Part; 5] = [
     Part::Head,
     Part::Why,
-    Part::Description,
-    Part::Previews,
+    Part::Authors,
     Part::Runs,
     Part::Sections,
 ];
 
 pub(crate) struct Model {
     pub(crate) title: SharedString,
+    pub(crate) name: SharedString,
+    pub(crate) renderer: bool,
     pub(crate) kind: SharedString,
     pub(crate) byline: SharedString,
     pub(crate) purpose: Option<SharedString>,
@@ -297,6 +293,8 @@ impl EnableCard {
 
         Model {
             title: self.title(),
+            name: plain(&self.name, NAME_MAX, false).into(),
+            renderer,
             kind: self.kind(),
             byline: self.byline(),
             purpose: renderer.then(|| rox_i18n::t!("settings-plugins-card-purpose-renderer")),
@@ -813,7 +811,7 @@ impl EnableCard {
         div().flex().flex_col().min_h_0().child(CardView {
             model: self.model(),
             open: self.open.clone(),
-            previews: crate::previews::Strip::new(crate::previews::Set::of_plugin(&self.folder)),
+            previews: crate::previews::Set::of_plugin(&self.folder),
         })
     }
 
@@ -1138,14 +1136,15 @@ fn domain_name(domain: ProviderDomain) -> SharedString {
 struct CardView {
     model: Model,
     open: Rc<Open>,
-    previews: Option<crate::previews::Strip>,
+    previews: Option<crate::previews::Set>,
 }
 
 impl RenderOnce for CardView {
     fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let host = window.current_view();
         let Model {
-            title,
+            name,
+            renderer,
             kind,
             byline,
             purpose,
@@ -1153,31 +1152,43 @@ impl RenderOnce for CardView {
             description,
             runs,
             sections,
+            ..
         } = self.model;
         let open = self.open;
-        let previews = self.previews;
+        let key = format!("enable-{name}");
 
-        let mut card = div().flex().flex_col().min_h_0().gap(tokens::SPACE_MD);
-        let mut head = Some((title, kind, byline, purpose));
+        let mut card = div()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .gap(tokens::SPACE_MD + tokens::SPACE_XS);
+        let mut head = Some(package_card::Head {
+            icon: match renderer {
+                true => icons::MONITOR_PLAY,
+                false => icons::PLUG,
+            },
+            kind,
+            name,
+            byline: Some(byline),
+            purpose,
+        });
         let mut why = Some(why);
-        let mut description = description;
-        let mut previews = previews;
+        let mut authors = package_card::Authors::of(self.previews, description, None);
         let mut runs = Some(runs);
         let mut sections = Some(sections);
 
         for part in ORDER {
             let drawn: Option<AnyElement> = match part {
-                Part::Head => head.take().map(|(title, kind, byline, purpose)| {
-                    head_view(title, kind, byline, purpose).into_any_element()
-                }),
+                Part::Head => head
+                    .take()
+                    .map(|head| package_card::head(head).into_any_element()),
                 Part::Why => why
                     .take()
                     .filter(|items| !items.is_empty())
                     .map(|items| why_view(items).into_any_element()),
-                Part::Description => description
-                    .take()
-                    .map(|text| description_view(text, &open, host).into_any_element()),
-                Part::Previews => previews.take().map(IntoElement::into_any_element),
+                Part::Authors => authors.take().map(|authors| {
+                    package_card::AuthorsView::new(authors, key.clone()).into_any_element()
+                }),
                 Part::Runs => runs
                     .take()
                     .map(|runs| runs_view(runs, &open, host).into_any_element()),
@@ -1204,42 +1215,6 @@ fn chip(text: SharedString, color: Rgba, bg: Rgba) -> Div {
         .child(text)
 }
 
-fn head_view(
-    title: SharedString,
-    kind: SharedString,
-    byline: SharedString,
-    purpose: Option<SharedString>,
-) -> Div {
-    div()
-        .flex_none()
-        .flex()
-        .flex_col()
-        .gap(tokens::SPACE_XS)
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(tokens::SPACE_SM)
-                .child(
-                    div()
-                        .min_w_0()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette::text_bright())
-                        .child(title),
-                )
-                .child(chip(kind, palette::text_muted(), palette::bg_control())),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(palette::text_faint())
-                .child(byline),
-        )
-        .children(purpose.map(|purpose| div().text_xs().text_color(palette::text()).child(purpose)))
-}
-
 fn why_view(items: Vec<Item>) -> Div {
     let accent = palette::accent();
 
@@ -1248,12 +1223,11 @@ fn why_view(items: Vec<Item>) -> Div {
         .flex()
         .flex_col()
         .gap(tokens::SPACE_XS)
-        .p(tokens::SPACE_SM)
-        .pl(tokens::SPACE_MD)
+        .p(tokens::SPACE_MD)
         .rounded(tokens::RADIUS)
         .bg(palette::alpha(accent, 0x1c))
-        .border_l(px(2.))
-        .border_color(accent)
+        .border_1()
+        .border_color(palette::alpha(accent, 0x66))
         .child(
             div()
                 .flex()
@@ -1303,111 +1277,6 @@ fn why_view(items: Vec<Item>) -> Div {
         }))
 }
 
-pub(crate) fn authors_words(text: SharedString, id: &'static str) -> Div {
-    div()
-        .flex_none()
-        .flex()
-        .flex_col()
-        .items_start()
-        .gap(tokens::SPACE_XS)
-        .pl(tokens::SPACE_SM)
-        .border_l(px(2.))
-        .border_color(palette::border_light())
-        .child(
-            div()
-                .text_xs()
-                .text_color(palette::text_faint())
-                .child(rox_i18n::t!("settings-plugins-card-description")),
-        )
-        .child(
-            div()
-                .id(id)
-                .w_full()
-                .text_xs()
-                .italic()
-                .text_color(palette::text_muted())
-                .max_h(px(DESCRIPTION_OPEN_H))
-                .overflow_y_scroll()
-                .child(text),
-        )
-}
-
-fn description_view(text: SharedString, open: &Rc<Open>, host: EntityId) -> Div {
-    let folds = text.chars().count() > DESCRIPTION_FOLD || text.lines().count() > DESCRIPTION_LINES;
-    let shown = open.description.get();
-
-    let toggle = folds.then(|| {
-        let open = open.clone();
-        settings_ui::small_button(
-            match shown {
-                true => rox_i18n::t!("settings-plugins-card-less"),
-                false => rox_i18n::t!("settings-plugins-card-more"),
-            },
-            match shown {
-                true => icons::CHEVRON_UP,
-                false => icons::CHEVRON_DOWN,
-            },
-            false,
-            move |_, window, cx| {
-                open.description.set(!open.description.get());
-                cx.notify(host);
-                window.refresh();
-            },
-        )
-        .keyed("enable-card-description")
-    });
-
-    let text: SharedString = match folds && !shown {
-        true => folded(&text).into(),
-        false => text,
-    };
-
-    let words = div()
-        .id("enable-card-description-text")
-        .w_full()
-        .text_xs()
-        .italic()
-        .text_color(palette::text_muted())
-        .map(|d| match (folds, shown) {
-            (true, true) => d.max_h(px(DESCRIPTION_OPEN_H)).overflow_y_scroll(),
-            _ => d,
-        })
-        .child(text);
-
-    div()
-        .flex_none()
-        .flex()
-        .flex_col()
-        .items_start()
-        .gap(tokens::SPACE_XS)
-        .pl(tokens::SPACE_SM)
-        .border_l(px(2.))
-        .border_color(palette::border_light())
-        .child(
-            div()
-                .text_xs()
-                .text_color(palette::text_faint())
-                .child(rox_i18n::t!("settings-plugins-card-description")),
-        )
-        .child(words)
-        .children(toggle)
-}
-
-/// gpui's clamp measures the ellipsis against unwrapped width and drops the line it lands on.
-fn folded(text: &str) -> String {
-    let head = text
-        .lines()
-        .take(DESCRIPTION_LINES)
-        .collect::<Vec<_>>()
-        .join("\n");
-    let cut = plain(&head, DESCRIPTION_FOLD, true);
-
-    match cut.ends_with("...") {
-        true => cut,
-        false => format!("{}...", cut.trim_end()),
-    }
-}
-
 fn runs_view(runs: Runs, open: &Rc<Open>, host: EntityId) -> Div {
     let color = runs.tone.color();
     let strong = runs.tone == Tone::Strong;
@@ -1449,13 +1318,13 @@ fn runs_view(runs: Runs, open: &Rc<Open>, host: EntityId) -> Div {
         .flex()
         .flex_col()
         .gap(tokens::SPACE_SM)
-        .p(tokens::SPACE_SM)
-        .pl(tokens::SPACE_MD)
+        .p(tokens::SPACE_MD)
         .rounded(tokens::RADIUS)
         .bg(palette::alpha(color, if strong { 0x30 } else { 0x1c }))
-        .map(|d| match strong {
-            true => d.border_1().border_color(color),
-            false => d.border_l(px(2.)).border_color(color),
+        .border_1()
+        .border_color(match strong {
+            true => color,
+            false => palette::alpha(color, 0x66),
         })
         .child(sentence)
         .children(
@@ -1537,7 +1406,10 @@ fn row_view(row: Row, tint: Rgba, open: &Rc<Open>, host: EntityId) -> Div {
             })
     });
 
+    let said = row.text.clone();
+
     div()
+        .debug_selector(move || format!("enable-card-row:{said}"))
         .flex()
         .flex_row()
         .items_start()
@@ -1603,17 +1475,6 @@ fn sends_view(sends: SharedString) -> Div {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
-
-    #[test]
-    fn a_folded_description_always_ends_in_an_ellipsis() {
-        let long = "word ".repeat(80);
-        let cut = folded(long.trim());
-        assert!(cut.ends_with("..."), "{cut}");
-        assert!(cut.chars().count() <= DESCRIPTION_FOLD + 3, "{cut}");
-
-        let lines = "one\ntwo\nthree\nfour";
-        assert_eq!(folded(lines), "one\ntwo\nthree...");
-    }
 
     fn folder(programs: &[(&str, bool)]) -> Loaded {
         let manifest = rox_plugins::manifest::parse(
@@ -1749,7 +1610,7 @@ mod tests {
             words
         };
 
-        let mut words: Vec<String> = [&model.title, &model.kind, &model.byline]
+        let mut words: Vec<String> = [&model.title, &model.name, &model.kind, &model.byline]
             .into_iter()
             .chain(&model.purpose)
             .chain(&model.description)
@@ -2425,11 +2286,8 @@ mod tests {
 
         assert_eq!(ORDER[0], Part::Head);
 
-        assert!(at(Part::Why) < at(Part::Description));
-        assert_eq!(at(Part::Description), at(Part::Why) + 1);
-
-        assert_eq!(at(Part::Previews), at(Part::Description) + 1);
-        assert_eq!(at(Part::Runs), at(Part::Previews) + 1);
+        assert_eq!(at(Part::Authors), at(Part::Why) + 1);
+        assert_eq!(at(Part::Runs), at(Part::Authors) + 1);
         assert_eq!(*ORDER.last().unwrap(), Part::Sections);
 
         for part in ORDER {
@@ -2756,6 +2614,108 @@ mod tests {
         assert!(sends_of(&card.model()).is_some());
         assert!(card.model().why.is_empty(), "nothing moved");
         assert_eq!(card.tier.as_ref().map(Tier::key), Some(record.sandbox));
+    }
+
+    struct Host(Box<dyn Fn() -> AnyElement>);
+
+    impl gpui::Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            div().w(px(WIDTH)).child((self.0)())
+        }
+    }
+
+    fn all_rows(model: &Model) -> Vec<String> {
+        rows(&model.runs.asks)
+            .iter()
+            .chain(rows(&model.runs.gaps))
+            .chain(model.sections.iter().flat_map(|section| &section.rows))
+            .map(|row| row.text.to_string())
+            .collect()
+    }
+
+    /// Every row the model holds is on the drawn card, outside the author's panel, and the
+    /// description is inside it under its label.
+    fn draws_every_row(cx: &mut gpui::TestAppContext, make: impl Fn() -> EnableCard + 'static) {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let model = make().model();
+        let expected = all_rows(&model);
+        assert!(model.description.is_some());
+
+        let (_, cx) =
+            cx.add_window_view(|_, _| Host(Box::new(move || make().body().into_any_element())));
+        cx.update(|window, cx| window.draw(cx).clear());
+
+        let panel = cx
+            .debug_bounds("package-card-authors")
+            .expect("the author's panel");
+        let label = cx
+            .debug_bounds("package-card-authors-label")
+            .expect("its label");
+        let words = cx
+            .debug_bounds("package-card-description")
+            .expect("the description");
+        let within = |inner: gpui::Bounds<gpui::Pixels>| {
+            panel.origin.x <= inner.origin.x
+                && panel.origin.y <= inner.origin.y
+                && inner.bottom_right().x <= panel.bottom_right().x
+                && inner.bottom_right().y <= panel.bottom_right().y
+        };
+        assert!(
+            within(label) && within(words),
+            "{label:?} {words:?} in {panel:?}"
+        );
+
+        for text in expected {
+            let key: &'static str = Box::leak(format!("enable-card-row:{text}").into_boxed_str());
+            let row = cx
+                .debug_bounds(key)
+                .unwrap_or_else(|| panic!("no row: {text}"));
+            assert!(!panel.intersects(&row), "{text} inside the author's panel");
+        }
+    }
+
+    #[gpui::test]
+    fn a_renderers_card_draws_every_grant_ask_and_gap(cx: &mut gpui::TestAppContext) {
+        let make = || {
+            let mut document = renderer_with(everything()).document;
+            document["meta"]["description"] = json!("Pretty bars.");
+            let tier = sandboxed(
+                true,
+                vec![Folder::Library, Folder::Pictures, Folder::Videos],
+                2,
+            );
+            card(with_document(folder(&[]), document), None, Some(tier))
+        };
+
+        let model = make().model();
+        assert_eq!(asks(&model).len(), 3);
+        assert_eq!(gaps(&model).len(), 2);
+        assert_eq!(access(&model).len(), 6);
+
+        draws_every_row(cx, make);
+    }
+
+    #[gpui::test]
+    fn a_plugins_card_draws_every_ask_addition_and_program(cx: &mut gpui::TestAppContext) {
+        let make = || {
+            let mut document = plugin_with(json!({
+                "source": { "label": "T", "scrobble": true, "lyrics": true },
+                "panels": [{ "name": "Shelf", "preset": { "panel_name": "library", "info": { "panel": {} } } }],
+                "providers": { "lyrics": true },
+                "sandbox": { "network": ["api.example.org"], "read": ["music"] },
+            }))
+            .document;
+            document["meta"]["description"] = json!("A source.");
+            let loaded = with_document(folder(&[("fetcher", true), ("ffmpeg", false)]), document);
+            card(loaded, None, Some(hosts_tier(&["api.example.org"], true)))
+        };
+
+        let model = make().model();
+        assert!(!asks(&model).is_empty());
+        assert_eq!(gaps(&model).len(), 1);
+        assert_eq!(headings(&model).len(), 2, "what it adds, and its programs");
+
+        draws_every_row(cx, make);
     }
 
     #[test]

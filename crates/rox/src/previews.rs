@@ -30,7 +30,7 @@ const JOBS: usize = 3;
 
 const ROW_W: f32 = 56.;
 const ROW_H: f32 = 35.;
-const STRIP_W: f32 = 112.;
+pub(crate) const STRIP_W: f32 = 112.;
 const STRIP_H: f32 = 70.;
 
 #[derive(Clone, Debug)]
@@ -471,6 +471,7 @@ impl RenderOnce for Strip {
             |_, _| None::<f32>,
         );
         let (count, more) = strip_layout(shown.len(), *room.read(cx));
+        let tip = rox_i18n::t!("previews-thumb-tip", name = set.name.to_string());
 
         let mut thumbs: Vec<AnyElement> = shown
             .iter()
@@ -478,18 +479,19 @@ impl RenderOnce for Strip {
             .map(|&index| {
                 let picture = framed(&set, index, STRIP_W, STRIP_H, cx);
                 let open_set = set.clone();
+                let tip = tip.clone();
                 div()
                     .id(("preview-strip", index))
                     .flex_none()
                     .cursor_pointer()
                     .child(picture)
+                    .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                     .on_click(move |_, _, cx| open(open_set.clone(), index, cx))
                     .into_any_element()
             })
             .collect();
 
         if let Some(&next) = shown.get(count).filter(|_| more > 0) {
-            let tip = rox_i18n::t!("previews-thumb-tip", name = set.name.to_string());
             let open_set = set.clone();
             thumbs.push(
                 div()
@@ -531,37 +533,19 @@ impl RenderOnce for Strip {
         )
         .absolute()
         .top_0()
-        .left(tokens::SPACE_SM)
+        .left_0()
         .right_0()
         .h(px(0.));
 
-        div()
-            .relative()
-            .w_full()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .items_start()
-            .gap(tokens::SPACE_XS)
-            .pl(tokens::SPACE_SM)
-            .border_l(px(2.))
-            .border_color(palette::border_light())
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(palette::text_faint())
-                    .child(rox_i18n::t!("previews-from", name = set.name.to_string())),
-            )
-            .child(probe)
-            .child(
-                div()
-                    .max_w_full()
-                    .overflow_hidden()
-                    .flex()
-                    .flex_row()
-                    .gap(tokens::SPACE_XS)
-                    .children(thumbs),
-            )
+        div().relative().w_full().flex_none().child(probe).child(
+            div()
+                .max_w_full()
+                .overflow_hidden()
+                .flex()
+                .flex_row()
+                .gap(tokens::SPACE_XS)
+                .children(thumbs),
+        )
     }
 }
 

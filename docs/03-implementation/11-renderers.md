@@ -223,9 +223,10 @@ signal.
 `id`, `name`, `version`, `api` and `entry` are required, and a key at the top level the
 manifest doesn't know refuses it. `meta` can be left out, and so can each key in it
 (`Meta`, `manifest.rs`). The enable card shows `meta.author` and `meta.description`
-when they're there, with the top-level `version`. The description sits apart under "From
-the package", folded to three lines behind More when it's long. Every piece of the
-manifest's text the card shows has its control and direction characters dropped and is
+when they're there, with the top-level `version`. The description sits apart in the
+author's panel under "From the author", folded to four lines behind More when it's
+long. Every piece of the manifest's text the card shows has its control and direction
+characters dropped and is
 capped, 64 characters for a name, 32 for the version and 1000 for the description
 (`plain`, `rox/src/enable_card.rs`), so the package's words can't reorder or push aside
 rox's own. rox reads `meta.website`,
@@ -2685,7 +2686,8 @@ page is `backdrop_renderer_section` in `crates/rox/src/settings/window/appearanc
 and the look's `BackdropRendererConfig` is in `crates/rox-core/src/settings.rs`. The Renderers settings page is
 `crates/rox/src/settings/window/renderers_page.rs`, drawing its rows with the row code in
 `plugins_page.rs`, and the enable card both pages and both hosts raise is
-`crates/rox/src/enable_card.rs`.
+`crates/rox/src/enable_card.rs`, drawn from the parts in `crates/rox/src/package_card.rs`
+that the apply and place cards share.
 
 The examples are `examples/renderers/bars/bars.py` and
 `examples/renderers/plasma/src/main.rs`, each with a `renderer.json` and a README. The

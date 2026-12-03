@@ -2859,31 +2859,7 @@ pub(crate) fn object_dialog(
 
         Dialog::Place { card, .. } => {
             let shaders = card.shader_line();
-            let body = div()
-                .flex()
-                .flex_col()
-                .gap(tokens::SPACE_SM)
-                .child(div().child(rox_i18n::t!(
-                    "canvas-object-place-title",
-                    name = card.title.as_str()
-                )))
-                .children(card.byline.clone().map(line))
-                .children(
-                    card.description
-                        .clone()
-                        .map(|text| crate::enable_card::authors_words(text, "place-card-words")),
-                )
-                .children(crate::previews::Strip::new(card.previews.clone()))
-                .children(card.needs.iter().map(crate::needs::row))
-                .children(card.heavy.clone().map(line))
-                .children(card.weight.iter().cloned().map(line))
-                .child(line(rox_i18n::t!("canvas-object-place-body")))
-                .children(shaders.clone().map(line))
-                .children(
-                    shaders
-                        .is_some()
-                        .then(|| line(rox_i18n::t!("canvas-object-shaders-body"))),
-                );
+            let body = crate::package_card::place_body(card);
 
             let mut buttons = vec![
                 cancel,
@@ -2905,7 +2881,7 @@ pub(crate) fn object_dialog(
                 ));
             }
 
-            (body, buttons, 380.)
+            (body, buttons, crate::package_card::WIDTH)
         }
 
         Dialog::Remove { name, .. } => {

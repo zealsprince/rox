@@ -769,7 +769,6 @@ impl SettingsWindow {
             _ => None,
         };
         let shaders = card.and_then(|card| card.shader_line());
-        let screen = card.and_then(|card| card.screen_shader.clone());
 
         let plugin = match self.pending.as_ref()? {
             Pending::EnablePlugin(card) => Some(card),
@@ -786,7 +785,9 @@ impl SettingsWindow {
 
         let width = if plugin.is_some() {
             crate::enable_card::WIDTH
-        } else if split || screen.is_some() {
+        } else if card.is_some() {
+            crate::package_card::WIDTH
+        } else if split {
             380.
         } else {
             320.
@@ -813,17 +814,14 @@ impl SettingsWindow {
                 rox_i18n::t!("workspace-dialog-overwrite"),
                 None,
             ),
-            Pending::ApplyWorkspace {
-                card,
-                imported: true,
-            } => (
-                rox_i18n::t!("workspace-apply-imported-title", name = card.name.as_str()),
+            Pending::ApplyWorkspace { imported: true, .. } => (
+                SharedString::default(),
                 rox_i18n::t!("settings-confirm-apply-imported-body"),
                 apply_yes(split),
                 apply_second_yes(split, shaders.is_some()),
             ),
-            Pending::ApplyWorkspace { card, .. } => (
-                rox_i18n::t!("workspace-dialog-apply-title", name = card.name.as_str()),
+            Pending::ApplyWorkspace { .. } => (
+                SharedString::default(),
                 rox_i18n::t!("settings-confirm-apply-body"),
                 apply_yes(split),
                 apply_second_yes(split, shaders.is_some()),
@@ -1002,55 +1000,25 @@ impl SettingsWindow {
                 .child(
                     dialog_card(
                         "settings-confirm-body",
-                        match plugin {
-                            Some(card) => card.body(),
-                            None => div()
+                        match (plugin, card) {
+                            (Some(card), _) => card.body(),
+                            (None, Some(card)) => crate::package_card::apply_body(
+                                card,
+                                crate::package_card::ApplyText {
+                                    lead: body,
+                                    version: None,
+                                    notes: None,
+                                    acts: false,
+                                },
+                            ),
+                            (None, None) => div()
                                 .flex()
                                 .flex_col()
                                 .gap(tokens::SPACE_MD)
                                 .child(div().child(title))
-                                .children(card.and_then(|card| card.byline.clone()).map(line))
-                                .children(card.and_then(|card| card.description.clone()).map(line))
-                                .children(card.and_then(|card| {
-                                    crate::previews::Strip::new(card.previews.clone())
-                                }))
-                                .children(
-                                    card.map(|card| card.requires.clone())
-                                        .unwrap_or_default()
-                                        .into_iter()
-                                        .map(line),
-                                )
-                                .children(card.and_then(|card| card.heavy.clone()).map(line))
-                                .children(
-                                    card.into_iter()
-                                        .flat_map(|card| card.weight.iter().cloned())
-                                        .map(line),
-                                )
                                 .child(line(body))
                                 .children(signals.into_iter().map(|word| line(word.into())))
-                                .children(self.export_both_row(cx))
-                                .children(screen.clone().map(line))
-                                .children(screen.map(|_| {
-                                    kbd_line([
-                                        Seg::Text(rox_i18n::t!(
-                                            "workspace-screen-shader-hint-before"
-                                        )),
-                                        Seg::Key(chord("Shift+X")),
-                                        Seg::Text(rox_i18n::t!("workspace-hint-or")),
-                                        Seg::Key(rox_i18n::t!("menu-window")),
-                                        Seg::Text(rox_i18n::t!("workspace-hint-then")),
-                                        Seg::Key(rox_i18n::t!("menu-overlay-shader")),
-                                    ])
-                                    .text_xs()
-                                }))
-                                .children(shaders.clone().map(line))
-                                .children((split && card.is_some()).then(|| {
-                                    line(if shaders.is_some() {
-                                        rox_i18n::t!("workspace-apply-shaders-approve-body")
-                                    } else {
-                                        rox_i18n::t!("workspace-apply-shaders-plain-body")
-                                    })
-                                })),
+                                .children(self.export_both_row(cx)),
                         },
                         div()
                             .flex()

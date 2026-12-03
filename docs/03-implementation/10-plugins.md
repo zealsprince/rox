@@ -320,7 +320,7 @@ Where they show:
 | Place | What it draws |
 |---|---|
 | A Plugins or Renderers row | The picture that suits the theme, 56 by 35, beside the name, and a count of the others after it, "+2", when there are others. A click on the picture opens the viewer on it, and one on the count opens it on the next |
-| The enable card, and a workspace's or an object's apply card | The pictures small, 112 by 70, in one row after the description, under "Screenshots from" and the package's name. When they don't all fit the card's width, the last place in the row is a tile of the same size counting the rest, "+3", which opens the viewer on the first of them (`strip_layout`). A click on a picture opens the viewer on it |
+| The enable card, and a workspace's or an object's apply card | The pictures small, 112 by 70, in one row at the top of the author's panel, under its "From the author" label and above the description. A lone picture sits beside the description instead. When they don't all fit the panel's width, the last place in the row is a tile of the same size counting the rest, "+3", which opens the viewer on the first of them (`strip_layout`). Each picture's tooltip names whose screenshots they are, and a click on one opens the viewer on it |
 | The viewer | A window of rox's own: its header names whose pictures they are, with the count, the caption under the picture, Previous, Next and Close. Left and Right step through, Escape closes |
 | The Catalog | The record's pictures, the one for the theme large with its caption, the rest small, under the same label. A click opens the viewer |
 
@@ -1428,7 +1428,8 @@ The Plugins page's copy, in English, for finding each string in the other locale
 | Empty page | No plugins yet. Install one, or drop a .roxp into the plugins folder |
 | Row status | Missing, Failed, Changed on disk, Stopped after repeated crashes, Needs { $programs }, On, Off |
 | Under a failed row | This plugin can't run |
-| Card title | Switch on "{ $name }"?, with a chip: Plugin: { $roles } (Source, Panels, Providers) |
+| Card head | The kind, Plugin: { $roles } (Source, Panels, Providers), over the name and the byline. `rox --check` prints the card's title, Switch on "{ $name }"? |
+| Author's panel | From the author, over the package's screenshots and description, on a surface of its own |
 | Card banner | It runs as a program on this computer with your permissions. rox doesn't sandbox it. / It can read and change your files, use the network, and reach your desktop and the other programs you run. A plugin that asks for the sandbox reads [the sandbox's](#the-sandbox) banner instead. |
 | Card, description | From the package, then the manifest's description, folded behind More / Less when long |
 | Card rows | Each a label over a clause: Source, Scrobbling, Lyrics, Favourites, Menu actions, Panels, Providers, Program |
@@ -1560,6 +1561,8 @@ approvals are `PluginRecord`, `SyncedCollection` and `approved_plugins` in
 `crates/rox-playback/src/plugin.rs` (`Opener`, `PluginSource`, recovery, live streams)
 and `download.rs` (whole-track download). The UI is
 `crates/rox/src/settings/window/plugins_page.rs` (the Plugins page and the enable card),
+`crates/rox/src/package_card.rs` (the head, the author's panel and the rows every
+package card is built from),
 `application_page.rs` (Enable Plugins), `crates/rox/src/previews.rs` (the thumbnails,
 the strip, the viewer and the screenshot capture), `crates/rox-panels/src/source_browser.rs`
 (the External Sources panel), `crates/rox/src/panel_catalog.rs` (`plugin_sections`) and

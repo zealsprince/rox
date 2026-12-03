@@ -53,7 +53,7 @@ use rox_panel_api::panel::{self, AppState, Jumps, TabHosts, Tone};
 use rox_panel_api::query::shared_query::SharedQuery;
 use rox_panel_api::toast::Toast;
 use rox_panel_api::track_ui::track_drag::PlayDrag;
-use rox_panel_kit::ui::{Seg, chord, kbd_line};
+use rox_panel_kit::ui::dialog_card;
 use rox_panels::art::{ArtConfig, ArtPanel};
 use rox_panels::artist_grid::{ArtistGridConfig, ArtistGridPanel};
 use rox_panels::biography::BiographyPanel;
@@ -5764,32 +5764,17 @@ impl Workspace {
                 update,
             } => {
                 let shaders = bundle_card.shader_line();
-                let screen = bundle_card.screen_shader.clone();
-
                 let split = bundle_card.splits_apply();
-                let line = |text: SharedString| {
-                    div()
-                        .text_xs()
-                        .text_color(palette::text_muted())
-                        .child(text)
-                };
-                card.when(split || screen.is_some(), |d| d.w(px(380.)))
-                    .child(div().child(match (update, *imported) {
-                        (Some(_), _) => rox_i18n::t!(
-                            "workspace-apply-updated-title",
-                            name = bundle_card.name.as_str()
-                        ),
-                        (None, true) => rox_i18n::t!(
-                            "workspace-apply-imported-title",
-                            name = bundle_card.name.as_str()
-                        ),
-                        (None, false) => rox_i18n::t!(
-                            "workspace-dialog-apply-title",
-                            name = bundle_card.name.as_str()
-                        ),
-                    }))
-                    .children(update.as_ref().map(|update| {
-                        line(match update.from.is_empty() {
+
+                let body = crate::package_card::apply_body(
+                    bundle_card,
+                    crate::package_card::ApplyText {
+                        lead: match (update, *imported) {
+                            (Some(_), _) => rox_i18n::t!("workspace-apply-updated-body"),
+                            (None, true) => rox_i18n::t!("workspace-apply-imported-body"),
+                            (None, false) => rox_i18n::t!("workspace-apply-body"),
+                        },
+                        version: update.as_ref().map(|update| match update.from.is_empty() {
                             true => rox_i18n::t!(
                                 "workspace-apply-updated-version",
                                 to = update.to.as_str()
@@ -5799,95 +5784,58 @@ impl Workspace {
                                 from = update.from.as_str(),
                                 to = update.to.as_str()
                             ),
-                        })
-                    }))
-                    .children(
-                        update
-                            .as_ref()
-                            .filter(|update| !update.notes.is_empty())
-                            .map(|update| line(update.notes.clone().into())),
-                    )
-                    .children(bundle_card.byline.clone().map(line))
-                    .children(
-                        bundle_card.description.clone().map(|text| {
-                            crate::enable_card::authors_words(text, "apply-card-words")
                         }),
-                    )
-                    .children(crate::previews::Strip::new(bundle_card.previews.clone()))
-                    .children(bundle_card.needs.iter().map(crate::needs::row))
-                    .children(bundle_card.heavy.clone().map(line))
-                    .children(bundle_card.weight.iter().cloned().map(line))
-                    .child(line(match (update, *imported) {
-                        (Some(_), _) => rox_i18n::t!("workspace-apply-updated-body"),
-                        (None, true) => rox_i18n::t!("workspace-apply-imported-body"),
-                        (None, false) => rox_i18n::t!("workspace-apply-body"),
-                    }))
-                    .children(screen.clone().map(line))
-                    .children(screen.map(|_| {
-                        kbd_line([
-                            Seg::Text(rox_i18n::t!("workspace-screen-shader-hint-before")),
-                            Seg::Key(chord("Shift+X")),
-                            Seg::Text(rox_i18n::t!("workspace-hint-or")),
-                            Seg::Key(rox_i18n::t!("menu-window")),
-                            Seg::Text(rox_i18n::t!("workspace-hint-then")),
-                            Seg::Key(rox_i18n::t!("menu-overlay-shader")),
-                        ])
-                        .text_xs()
-                    }))
-                    .children(shaders.clone().map(line))
-                    .children(split.then(|| {
-                        line(if shaders.is_some() {
-                            rox_i18n::t!("workspace-apply-shaders-approve-body")
+                        notes: update
+                            .as_ref()
+                            .map(|update| SharedString::from(update.notes.clone())),
+                        acts: true,
+                    },
+                );
+
+                let footer = div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap(tokens::SPACE_SM)
+                    .child(dialog_button(
+                        if *imported {
+                            rox_i18n::t!("workspace-dialog-not-now")
                         } else {
-                            rox_i18n::t!("workspace-apply-shaders-plain-body")
-                        })
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .justify_end()
-                            .gap(tokens::SPACE_SM)
-                            .child(dialog_button(
-                                if *imported {
-                                    rox_i18n::t!("workspace-dialog-not-now")
-                                } else {
-                                    rox_i18n::t!("workspace-dialog-cancel")
-                                },
-                                false,
-                                cx.listener(|this, _, window, cx| {
-                                    this.close_layout_dialog(window, cx)
-                                }),
-                            ))
-                            .child(dialog_button(
-                                if split {
-                                    rox_i18n::t!("workspace-dialog-without-shaders")
-                                } else {
-                                    rox_i18n::t!("workspace-dialog-apply")
-                                },
-                                !split,
-                                cx.listener(|this, _, window, cx| {
-                                    this.apply_workspace_confirmed(ApplyShaders::Skip, window, cx)
-                                }),
-                            ))
-                            .children(split.then(|| {
-                                dialog_button(
-                                    if shaders.is_some() {
-                                        rox_i18n::t!("workspace-dialog-approve-apply")
-                                    } else {
-                                        rox_i18n::t!("workspace-dialog-with-shaders")
-                                    },
-                                    true,
-                                    cx.listener(|this, _, window, cx| {
-                                        this.apply_workspace_confirmed(
-                                            ApplyShaders::Wear,
-                                            window,
-                                            cx,
-                                        )
-                                    }),
-                                )
-                            })),
-                    )
+                            rox_i18n::t!("workspace-dialog-cancel")
+                        },
+                        false,
+                        cx.listener(|this, _, window, cx| this.close_layout_dialog(window, cx)),
+                    ))
+                    .child(dialog_button(
+                        if split {
+                            rox_i18n::t!("workspace-dialog-without-shaders")
+                        } else {
+                            rox_i18n::t!("workspace-dialog-apply")
+                        },
+                        !split,
+                        cx.listener(|this, _, window, cx| {
+                            this.apply_workspace_confirmed(ApplyShaders::Skip, window, cx)
+                        }),
+                    ))
+                    .children(split.then(|| {
+                        dialog_button(
+                            if shaders.is_some() {
+                                rox_i18n::t!("workspace-dialog-approve-apply")
+                            } else {
+                                rox_i18n::t!("workspace-dialog-with-shaders")
+                            },
+                            true,
+                            cx.listener(|this, _, window, cx| {
+                                this.apply_workspace_confirmed(ApplyShaders::Wear, window, cx)
+                            }),
+                        )
+                    }));
+
+                dialog_card("workspace-apply-card", body, footer)
+                    .w(px(crate::package_card::WIDTH))
+                    .track_focus(&self.dialog_focus)
+                    .occlude()
             }
             LayoutDialog::ConfirmCloseLocked { name, .. } => card
                 .child(div().child(rox_i18n::t!(
@@ -6023,6 +5971,7 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .justify_center()
+                .p(tokens::SPACE_MD)
                 .bg(rgba(0x00000066))
                 .child(card)
                 .into_any_element(),

@@ -418,8 +418,8 @@ the file they came in; one that's missing or fails a rule leaves the card with a
 the log. Applying a look clears `meta.previews` from the live bundle, which has no folder
 for them, so a save of the live look carries none until it's exported with a capture. An
 imported workspace's pictures show on its apply confirm in the settings window and the
-main window, under "Screenshots from" and its name, and a shipped look's apply confirm
-shows its `_Light` and `_Dark` pictures the same way.
+main window, in the panel that holds what its author wrote, and a shipped look's apply
+confirm shows its `_Light` and `_Dark` pictures the same way.
 
 The export confirm (`Pending::ExportWorkspace`, `workspace_page.rs`) offers Export Without
 and Export with a Screenshot, with Take One in Each Theme. The capture

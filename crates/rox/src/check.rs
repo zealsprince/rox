@@ -764,14 +764,17 @@ fn model_text(model: &Model, previews: &[Value]) -> String {
                 }
             }
 
-            Part::Description => {
+            Part::Authors => {
                 if let Some(text) = &model.description {
-                    out.push(rox_i18n::t!("settings-plugins-card-description").to_string());
-                    out.extend(text.lines().map(|line| format!("> {line}")));
+                    blocks.push(
+                        std::iter::once(
+                            rox_i18n::t!("settings-plugins-card-description").to_string(),
+                        )
+                        .chain(text.lines().map(|line| format!("> {line}")))
+                        .collect(),
+                    );
                 }
-            }
 
-            Part::Previews => {
                 for picture in previews {
                     let file = picture["file"].as_str().unwrap_or_default();
                     match picture["caption"]

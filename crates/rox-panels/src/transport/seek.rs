@@ -1048,9 +1048,8 @@ pub(crate) fn insert_position_ms(fraction: f32, duration_secs: f64) -> u32 {
     (secs * 1000.0).round().clamp(0.0, u32::MAX as f64) as u32
 }
 
-/// Registration order matters: the press stores the position for a menu built a frame later, stops
-/// so the dock doesn't open its dropdown, and goes in before the mark overlays so a chevron gets
-/// its own menu.
+/// Registration order matters: the press stores the position for a menu built once the press is
+/// dispatched, and goes in before the mark overlays so a chevron's own menu offers first.
 pub(crate) fn insert_layer<V: Panel>(
     state: &AppState,
     key: &TrackKey,
@@ -1071,14 +1070,13 @@ pub(crate) fn insert_layer<V: Panel>(
         .inset_0()
         .on_mouse_down(
             MouseButton::Right,
-            cx.listener(move |_, event: &gpui::MouseDownEvent, _, cx| {
+            cx.listener(move |_, event: &gpui::MouseDownEvent, _, _| {
                 if let Some(fraction) = press_scrub.fraction(event.position.x) {
                     press_at.store(
                         insert_position_ms(fraction, duration_secs),
                         Ordering::Relaxed,
                     );
                 }
-                cx.stop_propagation();
             }),
         )
         .context_menu(move |menu, window, cx| {

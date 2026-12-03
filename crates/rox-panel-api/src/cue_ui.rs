@@ -158,10 +158,6 @@ pub fn overlay<V: 'static>(
                     cx.stop_propagation();
                 }),
             )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|_, _: &MouseDownEvent, _, cx| cx.stop_propagation()),
-            )
             .context_menu(move |menu, _, _| {
                 let cues = cues.clone();
                 let key = menu_key.clone();

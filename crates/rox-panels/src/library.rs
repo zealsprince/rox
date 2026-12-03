@@ -4140,10 +4140,6 @@ impl Panel for LibraryPanel {
         false
     }
 
-    fn content_context_menu(&self, _cx: &App) -> bool {
-        true
-    }
-
     fn min_size(&self, _cx: &App) -> gpui::Size<gpui::Pixels> {
         crate::panel::chrome_min_size(
             &self.chrome,

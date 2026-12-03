@@ -199,10 +199,6 @@ pub fn overlay<V: 'static>(
                     cx.stop_propagation();
                 }),
             )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|_, _: &MouseDownEvent, _, cx| cx.stop_propagation()),
-            )
             .context_menu(move |menu, window, cx| {
                 menu_for(menu, menu_state.clone(), menu_key.clone(), id, window, cx)
             });

@@ -1,0 +1,20 @@
+A right press clears the table's last right-clicked row before the row
+under it sets it again, so a press below the rows doesn't reopen the
+previous row's menu. Droppable if upstream resets the row itself.
+
+--- a/src/table/state.rs
++++ b/src/table/state.rs
+@@ -1381,6 +1381,13 @@
+             .when(self.options.header_visible, |this| {
+                 this.child(self.render_table_header(left_columns_count, window, cx))
+             })
++            // rox patch: a right press anywhere forgets the last row pressed, so
++            // one off the rows doesn't open that row's menu again.
++            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, _| {
++                if event.button == MouseButton::Right {
++                    this.right_clicked_row = None;
++                }
++            }))
+             .context_menu({
+                 let view = cx.entity().clone();
+                 move |this, window: &mut Window, cx: &mut Context<PopupMenu>| {

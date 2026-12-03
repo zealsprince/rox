@@ -659,6 +659,23 @@ impl TabPanel {
         cx.notify();
     }
 
+    /// Offers `panel`'s menu for a right press, so a menu inside the panel that takes the press
+    /// opens instead of it.
+    pub fn offer_panel_menu(
+        tabs: WeakEntity<TabPanel>,
+        panel: Arc<dyn PanelView>,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        gpui_component::menu::offer_menu(window, cx, move |window, cx| {
+            tabs.update(cx, |tabs, cx| {
+                tabs.open_panel_menu(panel, position, window, cx)
+            })
+            .is_ok()
+        });
+    }
+
     fn dismiss_context_menu(
         &mut self,
         _: &MouseDownEvent,
@@ -1232,16 +1249,11 @@ impl TabPanel {
                 .absolute()
                 .size_full()
             })
-            .when(!active_panel.content_context_menu(cx), |this| {
-                this.on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener({
-                        let panel = active_panel.clone();
-                        move |this, event: &MouseDownEvent, window, cx| {
-                            this.open_panel_menu(panel.clone(), event.position, window, cx);
-                        }
-                    }),
-                )
+            .on_mouse_down(MouseButton::Right, {
+                let (tabs, panel) = (cx.entity().downgrade(), active_panel.clone());
+                move |event: &MouseDownEvent, window, cx| {
+                    Self::offer_panel_menu(tabs.clone(), panel.clone(), event.position, window, cx);
+                }
             })
             .when(is_render_in_tabs, |this| this.pt_2())
             .child(

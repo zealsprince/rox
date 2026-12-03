@@ -97,12 +97,8 @@ pub fn introduce_slots<'a>(
 pub fn menu_routed_slot(
     child: &Arc<dyn PanelView>,
     tab_panel: &Option<WeakEntity<TabPanel>>,
-    cx: &App,
 ) -> Div {
     let body = div().size_full().child(child.view());
-    if child.content_context_menu(cx) {
-        return body;
-    }
     let Some(tabs) = tab_panel.clone() else {
         return own_menu(body, child);
     };
@@ -110,12 +106,7 @@ pub fn menu_routed_slot(
     body.on_mouse_down(
         MouseButton::Right,
         move |event: &gpui::MouseDownEvent, window, cx| {
-            let Some(tabs) = tabs.upgrade() else {
-                return;
-            };
-            tabs.update(cx, |tabs, cx| {
-                tabs.open_panel_menu(target.clone(), event.position, window, cx)
-            });
+            TabPanel::offer_panel_menu(tabs.clone(), target.clone(), event.position, window, cx);
         },
     )
 }
@@ -1891,10 +1882,10 @@ mod tests {
     }
 
     impl Render for PoppedOut {
-        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
             div()
                 .size_full()
-                .child(menu_routed_slot(&self.child, &None, cx))
+                .child(menu_routed_slot(&self.child, &None))
         }
     }
 
@@ -1919,5 +1910,271 @@ mod tests {
             1,
             "a right-click in a pop-out built the child's menu"
         );
+    }
+
+    fn probe(asked: &Rc<Cell<u32>>, cx: &mut App) -> Arc<dyn PanelView> {
+        let asked = asked.clone();
+        Arc::new(cx.new(|cx| Probe {
+            asked,
+            focus: cx.focus_handle(),
+        }))
+    }
+
+    /// An arrangement with one filled cell and one empty one, both 200px wide.
+    struct Pair {
+        child: Arc<dyn PanelView>,
+        tab_panel: Option<WeakEntity<TabPanel>>,
+        asked: Rc<Cell<u32>>,
+        focus: FocusHandle,
+    }
+
+    impl EventEmitter<PanelEvent> for Pair {}
+
+    impl Focusable for Pair {
+        fn focus_handle(&self, _cx: &App) -> FocusHandle {
+            self.focus.clone()
+        }
+    }
+
+    impl Panel for Pair {
+        fn panel_name(&self) -> &'static str {
+            "group"
+        }
+
+        fn on_added_to(
+            &mut self,
+            tabs: WeakEntity<TabPanel>,
+            _: &mut Window,
+            _: &mut Context<Self>,
+        ) {
+            self.tab_panel = Some(tabs);
+        }
+
+        fn dropdown_menu(
+            &mut self,
+            menu: PopupMenu,
+            _window: &mut Window,
+            _cx: &mut Context<Self>,
+        ) -> PopupMenu {
+            self.asked.set(self.asked.get() + 1);
+            menu
+        }
+    }
+
+    impl Render for Pair {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .flex()
+                .child(
+                    div()
+                        .w(px(200.))
+                        .h_full()
+                        .child(menu_routed_slot(&self.child, &self.tab_panel)),
+                )
+                .child(
+                    div()
+                        .w(px(200.))
+                        .h_full()
+                        .child(svg().path(icons::SQUARE_DASHED).size(px(28.))),
+                )
+        }
+    }
+
+    /// The library table's shape: one menu over the whole body that only has items for a row,
+    /// a row 30px tall at the top, and a header cell inside it with its own menu.
+    struct Rows {
+        pressed: Rc<Cell<bool>>,
+        row_menus: Rc<Cell<u32>>,
+        header_menus: Rc<Cell<u32>>,
+        asked: Rc<Cell<u32>>,
+        focus: FocusHandle,
+    }
+
+    impl EventEmitter<PanelEvent> for Rows {}
+
+    impl Focusable for Rows {
+        fn focus_handle(&self, _cx: &App) -> FocusHandle {
+            self.focus.clone()
+        }
+    }
+
+    impl Panel for Rows {
+        fn panel_name(&self) -> &'static str {
+            "library"
+        }
+
+        fn dropdown_menu(
+            &mut self,
+            menu: PopupMenu,
+            _window: &mut Window,
+            _cx: &mut Context<Self>,
+        ) -> PopupMenu {
+            self.asked.set(self.asked.get() + 1);
+            menu
+        }
+    }
+
+    impl Render for Rows {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let (reset, press) = (self.pressed.clone(), self.pressed.clone());
+            let (pressed, row_menus) = (self.pressed.clone(), self.row_menus.clone());
+            let header_menus = self.header_menus.clone();
+
+            let header = div()
+                .w(px(100.))
+                .h(px(30.))
+                .context_menu(move |menu, _, _| {
+                    header_menus.set(header_menus.get() + 1);
+                    menu.label("header")
+                });
+            let row = div()
+                .h(px(30.))
+                .flex()
+                .child(header)
+                .on_mouse_down(MouseButton::Right, move |_, _, _| press.set(true));
+
+            div()
+                .size_full()
+                .capture_any_mouse_down(move |_, _, _| reset.set(false))
+                .child(row)
+                .context_menu(move |menu, _, _| {
+                    if !pressed.get() {
+                        return menu;
+                    }
+                    row_menus.set(row_menus.get() + 1);
+                    menu.label("row")
+                })
+        }
+    }
+
+    struct Shown {
+        area: Entity<DockArea>,
+    }
+
+    impl Render for Shown {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.area.clone())
+        }
+    }
+
+    fn docked(
+        cx: &mut TestAppContext,
+        panel: impl FnOnce(&mut App) -> Arc<dyn PanelView>,
+    ) -> &mut VisualTestContext {
+        cx.update(gpui_component::init);
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let area = cx.new(|cx| DockArea::new("area", None, window, cx));
+            let weak = area.downgrade();
+            let tabs = DockItem::tabs(vec![panel(cx)], &weak, window, cx);
+            let center = DockItem::split(Axis::Vertical, vec![tabs], &weak, window, cx);
+            area.update(cx, |area, cx| area.set_center(center, window, cx));
+            Shown { area }
+        });
+        cx.run_until_parked();
+        cx
+    }
+
+    fn right_click(cx: &mut VisualTestContext, x: f32, y: f32) {
+        let at = gpui::point(px(x), px(y));
+        let none = gpui::Modifiers::none();
+        cx.simulate_mouse_move(at, None, none);
+        cx.simulate_mouse_down(at, MouseButton::Right, none);
+        cx.simulate_mouse_up(at, MouseButton::Right, none);
+        cx.run_until_parked();
+
+        // An open menu's layer takes the next press to close it, so shut it here.
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn an_empty_slot_raises_its_arrangements_menu(cx: &mut TestAppContext) {
+        let (host, child) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let cx = docked(cx, |cx| {
+            let child = probe(&child, cx);
+            Arc::new(cx.new(|cx| Pair {
+                child,
+                tab_panel: None,
+                asked: host.clone(),
+                focus: cx.focus_handle(),
+            }))
+        });
+
+        right_click(cx, 300., 100.);
+        assert_eq!(
+            host.get(),
+            1,
+            "the empty slot raised the arrangement's menu"
+        );
+        assert_eq!(child.get(), 0, "and not the other slot's");
+    }
+
+    #[gpui::test]
+    fn a_filled_slot_raises_only_its_childs_menu(cx: &mut TestAppContext) {
+        let (host, child) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let cx = docked(cx, |cx| {
+            let child = probe(&child, cx);
+            Arc::new(cx.new(|cx| Pair {
+                child,
+                tab_panel: None,
+                asked: host.clone(),
+                focus: cx.focus_handle(),
+            }))
+        });
+
+        right_click(cx, 100., 100.);
+        assert_eq!(child.get(), 1, "the filled slot raised its child's menu");
+        assert_eq!(host.get(), 0, "and the arrangement's stayed shut");
+    }
+
+    fn rows(cx: &mut TestAppContext) -> (&mut VisualTestContext, [Rc<Cell<u32>>; 3]) {
+        let counts = [
+            Rc::new(Cell::new(0)),
+            Rc::new(Cell::new(0)),
+            Rc::new(Cell::new(0)),
+        ];
+        let [asked, row_menus, header_menus] = counts.clone();
+        let cx = docked(cx, move |cx| {
+            Arc::new(cx.new(|cx| Rows {
+                pressed: Rc::new(Cell::new(false)),
+                row_menus,
+                header_menus,
+                asked,
+                focus: cx.focus_handle(),
+            }))
+        });
+        (cx, counts)
+    }
+
+    #[gpui::test]
+    fn a_panel_body_with_no_row_raises_the_panel_menu(cx: &mut TestAppContext) {
+        let (cx, [asked, row_menus, _]) = rows(cx);
+
+        right_click(cx, 50., 200.);
+        assert_eq!(
+            asked.get(),
+            1,
+            "the space under the rows raised the panel's menu"
+        );
+        assert_eq!(row_menus.get(), 0);
+    }
+
+    #[gpui::test]
+    fn one_right_click_opens_one_menu(cx: &mut TestAppContext) {
+        let (cx, [asked, row_menus, header_menus]) = rows(cx);
+
+        right_click(cx, 200., 15.);
+        assert_eq!(row_menus.get(), 1, "a row raised its own menu");
+        assert_eq!(asked.get(), 0, "and the panel's stayed shut");
+
+        right_click(cx, 50., 15.);
+        assert_eq!(header_menus.get(), 1, "the innermost menu took the click");
+        assert_eq!(row_menus.get(), 1, "so the row's around it wasn't built");
+        assert_eq!(asked.get(), 0);
+
+        right_click(cx, 50., 200.);
+        assert_eq!(asked.get(), 1, "a press off the rows forgot the last row");
+        assert_eq!(row_menus.get(), 1);
     }
 }

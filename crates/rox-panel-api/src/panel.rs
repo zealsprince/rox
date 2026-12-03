@@ -1891,13 +1891,15 @@ impl Render for PopoutHost {
                 .bg(palette::bg_elevated())
                 .text_color(palette::text_bright())
                 .text_sm()
-                .when(!self.panel_view.content_context_menu(cx), |body| {
-                    body.on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                            this.open_menu(event.position, window, cx);
-                        }),
-                    )
+                .on_mouse_down(MouseButton::Right, {
+                    let host = cx.entity().downgrade();
+                    move |event: &MouseDownEvent, window, cx| {
+                        let (host, position) = (host.clone(), event.position);
+                        gpui_component::menu::offer_menu(window, cx, move |window, cx| {
+                            host.update(cx, |host, cx| host.open_menu(position, window, cx))
+                                .is_ok()
+                        });
+                    }
                 })
                 .children(self.backdrop.layer(&self.state.now_art, window, cx))
                 .child(self.panel_view.view())

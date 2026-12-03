@@ -1,0 +1,213 @@
+One right press opens one menu: the innermost one that has items. A context
+menu offers itself while the press bubbles, and once the press is dispatched
+the first offer that opens a menu takes it. rox's panel hosts offer the panel
+menu the same way, so it opens wherever no content menu does. The listener
+moves ahead of the content's paint, so a nested menu offers first. A text
+field's own menu claims its press. rox-specific, not for upstream.
+
+--- a/src/input/popovers/context_menu.rs
++++ b/src/input/popovers/context_menu.rs
+@@ -87,6 +87,9 @@
+ 
+             cx.notify();
+         });
++
++        // rox patch: the field's own menu, so the panel around it opens none.
++        crate::menu::claim_right_press(window, cx);
+     }
+ }
+ 
+--- a/src/menu/context_menu.rs
++++ b/src/menu/context_menu.rs
+@@ -9,6 +9,52 @@
+ 
+ use crate::menu::PopupMenu;
+ 
++type Offer = Box<dyn FnOnce(&mut Window, &mut App) -> bool>;
++
++thread_local! {
++    static OFFERS: RefCell<Vec<Offer>> = const { RefCell::new(Vec::new()) };
++}
++
++/// rox patch: one right press opens one menu. Every menu under the press
++/// offers itself while the press bubbles, so the innermost offers first, and
++/// once the press is dispatched the first offer that opens a menu takes it.
++/// An offer that returns false (a menu with no items) passes the press on.
++pub fn offer_menu(
++    window: &mut Window,
++    cx: &mut App,
++    open: impl FnOnce(&mut Window, &mut App) -> bool + 'static,
++) {
++    let first = OFFERS.with_borrow_mut(|offers| {
++        offers.push(Box::new(open));
++        offers.len() == 1
++    });
++    if !first {
++        return;
++    }
++
++    // An app-level defer always runs, so the list is drained even if the
++    // window goes away before it does.
++    let handle = window.window_handle();
++    cx.defer(move |cx| {
++        let offers = OFFERS.take();
++        handle
++            .update(cx, |_, window, cx| {
++                for open in offers {
++                    if open(window, cx) {
++                        break;
++                    }
++                }
++            })
++            .ok();
++    });
++}
++
++/// rox patch: for a menu opened straight from the press, so no menu outside
++/// it opens as well.
++pub fn claim_right_press(window: &mut Window, cx: &mut App) {
++    offer_menu(window, cx, |_, _| true);
++}
++
+ /// A extension trait for adding a context menu to an element.
+ pub trait ContextMenuExt: ParentElement + Styled {
+     /// Add a context menu to the element.
+@@ -286,13 +332,13 @@
+         cx: &mut App,
+     ) {
+         let hitbox = hitbox.clone();
+-        if let Some(element) = &mut request_layout.element {
+-            element.paint(window, cx);
+-        }
+ 
+         // Take the builder before setting up element state to avoid borrow issues
+         let builder = self.menu.clone();
+ 
++        // rox patch: registered before the content paints, as an element's own
++        // listeners are, so the press reaches this menu after any inside it and
++        // a nested menu offers first.
+         self.with_element_state(
+             id.unwrap(),
+             window,
+@@ -316,61 +362,62 @@
+                         && bounds.contains(&event.position)
+                         && on_top
+                     {
+-                        {
+-                            let mut shared_state = shared_state.borrow_mut();
+-                            // Clear any existing menu view to allow immediate replacement
+-                            // Set the new position and open the menu
+-                            shared_state.menu_view = None;
+-                            shared_state._subscription = None;
+-                            shared_state.position = event.position;
+-                            shared_state.open = true;
+-                        }
+-
+-                        // Use defer to build the menu in the next frame, avoiding race conditions
+-                        window.defer(cx, {
+-                            let shared_state = shared_state.clone();
+-                            let builder = builder.clone();
+-                            move |window, cx| {
+-                                // rox patch: without an action context the menu
+-                                // kept focus after it closed, and the element it
+-                                // opened over went deaf until clicked. Taken here
+-                                // rather than at the press, so a focus the press
+-                                // itself moved counts.
+-                                let before = window.focused(cx);
+-                                let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
+-                                    let Some(build) = &builder else {
+-                                        return menu;
+-                                    };
+-                                    let menu = build(menu, window, cx);
+-                                    match before {
+-                                        Some(before) if menu.action_context.is_none() => {
+-                                            menu.action_context(before)
+-                                        }
+-                                        _ => menu,
+-                                    }
+-                                });
+-
+-                                // Set up the subscription for dismiss handling
+-                                let _subscription = window.subscribe(&menu, cx, {
+-                                    let shared_state = shared_state.clone();
+-                                    move |_, _: &DismissEvent, window, _cx| {
+-                                        shared_state.borrow_mut().open = false;
+-                                        window.refresh();
++                        let position = event.position;
++                        let shared_state = shared_state.clone();
++                        let builder = builder.clone();
++
++                        // Built once the press is dispatched, as before, and
++                        // only opened when it has items.
++                        offer_menu(window, cx, move |window, cx| {
++                            // rox patch: without an action context the menu
++                            // kept focus after it closed, and the element it
++                            // opened over went deaf until clicked. Taken here
++                            // rather than at the press, so a focus the press
++                            // itself moved counts.
++                            let before = window.focused(cx);
++                            let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
++                                let Some(build) = &builder else {
++                                    return menu;
++                                };
++                                let menu = build(menu, window, cx);
++                                match before {
++                                    Some(before) if menu.action_context.is_none() => {
++                                        menu.action_context(before)
+                                     }
+-                                });
++                                    _ => menu,
++                                }
++                            });
++                            if menu.read(cx).is_empty() {
++                                return false;
++                            }
+ 
+-                                // Update the shared state with the built menu and subscription
+-                                {
+-                                    let mut state = shared_state.borrow_mut();
+-                                    state.menu_view = Some(menu.clone());
+-                                    state._subscription = Some(_subscription);
++                            // Set up the subscription for dismiss handling
++                            let _subscription = window.subscribe(&menu, cx, {
++                                let shared_state = shared_state.clone();
++                                move |_, _: &DismissEvent, window, _cx| {
++                                    shared_state.borrow_mut().open = false;
+                                     window.refresh();
+                                 }
++                            });
++
++                            // Update the shared state with the built menu and subscription
++                            {
++                                let mut state = shared_state.borrow_mut();
++                                state.menu_view = Some(menu.clone());
++                                state._subscription = Some(_subscription);
++                                state.position = position;
++                                state.open = true;
++                                window.refresh();
+                             }
++                            true
+                         });
+                     }
+                 });
+             },
+         );
++
++        if let Some(element) = &mut request_layout.element {
++            element.paint(window, cx);
++        }
+     }
+ }
+--- a/src/menu/mod.rs
++++ b/src/menu/mod.rs
+@@ -7,7 +7,9 @@
+ mod popup_menu;
+ 
+ pub use app_menu_bar::AppMenuBar;
+-pub use context_menu::{ContextMenu, ContextMenuExt, ContextMenuState};
++pub use context_menu::{
++    ContextMenu, ContextMenuExt, ContextMenuState, claim_right_press, offer_menu,
++};
+ pub use dropdown_menu::DropdownMenu;
+ pub use popup_menu::{PopupMenu, PopupMenuItem};
+ 

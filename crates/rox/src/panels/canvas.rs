@@ -1304,8 +1304,13 @@ impl CanvasPanel {
             .when(!design, |d| {
                 d.on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                        this.open_panel_menu(event, window, cx)
+                    cx.listener(|_, event: &MouseDownEvent, window, cx| {
+                        let (canvas, event) = (cx.entity().downgrade(), event.clone());
+                        gpui_component::menu::offer_menu(window, cx, move |window, cx| {
+                            canvas
+                                .update(cx, |this, cx| this.open_panel_menu(&event, window, cx))
+                                .is_ok()
+                        });
                     }),
                 )
             })
@@ -3845,10 +3850,6 @@ impl Panel for CanvasPanel {
 
     fn inner_padding(&self, _cx: &App) -> bool {
         false
-    }
-
-    fn content_context_menu(&self, _cx: &App) -> bool {
-        true
     }
 
     fn accepts_drop(&self, cx: &App) -> bool {

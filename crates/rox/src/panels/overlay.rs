@@ -159,7 +159,7 @@ impl OverlayPanel {
 
     fn slot_content(&self, ix: usize, cx: &mut Context<Self>) -> Div {
         match &self.slots[ix] {
-            Some(child) => composite::menu_routed_slot(child, &self.tab_panel, cx),
+            Some(child) => composite::menu_routed_slot(child, &self.tab_panel),
             None => {
                 let weak = cx.entity().downgrade();
                 composite::empty_slot(
@@ -415,10 +415,6 @@ impl Panel for OverlayPanel {
 
     fn inner_padding(&self, _cx: &App) -> bool {
         false
-    }
-
-    fn content_context_menu(&self, _cx: &App) -> bool {
-        true
     }
 
     fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {

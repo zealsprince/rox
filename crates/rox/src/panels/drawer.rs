@@ -302,7 +302,7 @@ impl DrawerPanel {
 
     fn main_content(&self, cx: &mut Context<Self>) -> Div {
         match &self.slots[0] {
-            Some(child) => composite::menu_routed_slot(child, &self.tab_panel, cx),
+            Some(child) => composite::menu_routed_slot(child, &self.tab_panel),
             None => {
                 let weak = cx.entity().downgrade();
                 composite::empty_slot(
@@ -382,7 +382,7 @@ impl DrawerPanel {
             .min_w_0()
             .overflow_hidden()
             .when(u > 0.001, |d| {
-                d.child(composite::menu_routed_slot(&child, &self.tab_panel, cx))
+                d.child(composite::menu_routed_slot(&child, &self.tab_panel))
             });
 
         let boxed = div()
@@ -811,10 +811,6 @@ impl Panel for DrawerPanel {
 
     fn inner_padding(&self, _cx: &App) -> bool {
         false
-    }
-
-    fn content_context_menu(&self, _cx: &App) -> bool {
-        true
     }
 
     fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {

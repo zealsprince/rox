@@ -25,6 +25,18 @@ resizable split, `TabPanel` a tab group, and the leaves are the panels themselve
 Split ratios are dragged at the split level, tabs are dragged between groups, and a
 middle-drag out of the window pops a panel into its own OS window (see below).
 
+A right-click in a panel opens the panel's menu, the one its tab opens, wherever nothing
+inside the panel opens a menu of its own: an empty state, a loading face, the space under
+the last row. One press opens one menu. Every menu under the pointer offers itself while the
+press bubbles, innermost first. Once the press is dispatched, the first offer that opens a
+menu with items takes it (`offer_menu`, from the `c6-context-menu-one-per-press` patch to
+gpui-component). A row's menu, a text field's and a canvas's sit inside the panel, so they
+win. A content menu with nothing for the spot, such as the library table's off its rows,
+passes the press on. The tab group makes its offer through `TabPanel::offer_panel_menu`, and
+`PopoutHost` makes the same one for a popped-out panel. A press that something inside stops
+from propagating reaches no offer outside it, which is how a volume slider keeps the
+panel's menu shut.
+
 A middle-button or Alt drag of a panel is the dock's own, held in `DockArea::middle_drag`
 from the moment `TabPanel::armed_move` starts it. A tab dragged with the left button is
 gpui's active drag. Escape ends either while it's in flight and leaves the panel where it
@@ -579,9 +591,11 @@ in the catalog. Each holds child panels in slots inside one dock slot and saves 
 `PanelState.children` (`crates/rox/src/composite.rs`). A Drawer has a main slot and a
 drawer slot, an Overlay a main slot and an overlay slot, a Group two or more cells, and a
 Slide a strip of slides with no empty ones. The dock never sees a child. The host
-introduces each child to its own tab group (`introduce_slots`), sends a right-click on a
-child with no menu of its own to that child's panel menu (`menu_routed_slot`), and records
-itself as the child's host in the `Hosts` global (`report_hosted`).
+introduces each child to its own tab group (`introduce_slots`), offers the child's panel
+menu for a right-click in its slot (`menu_routed_slot`), and records itself as the child's
+host in the `Hosts` global (`report_hosted`). An empty slot, a divider or a gap offers
+nothing of its own, so the press reaches the arrangement's own offer from its tab group or
+from the slot it fills in an outer arrangement. That menu is the one its tab opens.
 
 A child is worked on from two places, both only in design mode. The arrangement floats its
 own button in the top-left corner and one button per filled slot in the top-right. A slot's
@@ -604,8 +618,9 @@ first. The child is leased while its own menu is built, so nothing there can rea
 lock. The host copies each child's lock into the `Hosts` global on every render instead
 (`composite::report_hosted`).
 
-A popped-out arrangement has no tab group, so the slot raises a child's menu itself on a
-right-click: the child's own menu, less the tab group's Zoom. Its Pop Out and Close act on the slot
+A popped-out arrangement has no tab group, so the slot offers a child's menu itself as a
+content menu: the child's own menu, less the tab group's Zoom. The `PopoutHost` offers the
+arrangement's own menu for an empty slot. Its Pop Out and Close act on the slot
 (`panel::HostedMenu`), where a panel alone in a pop-out would offer Dock Back. A locked
 child's Close asks in the main window, since the pop-out holds no workspace. A child
 that leaves hands the focus to its arrangement, so Undo's key still reaches the window.

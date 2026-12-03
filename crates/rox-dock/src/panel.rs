@@ -144,10 +144,6 @@ pub trait Panel: EventEmitter<PanelEvent> + Render + Focusable {
     fn inner_padding(&self, cx: &App) -> bool {
         true
     }
-
-    fn content_context_menu(&self, cx: &App) -> bool {
-        false
-    }
 }
 
 #[allow(unused_variables)]
@@ -176,7 +172,6 @@ pub trait PanelView: 'static + Send + Sync {
     fn focus_handle(&self, cx: &App) -> FocusHandle;
     fn dump(&self, cx: &App) -> PanelState;
     fn inner_padding(&self, cx: &App) -> bool;
-    fn content_context_menu(&self, cx: &App) -> bool;
 
     fn notify_on_change(&self, watcher: EntityId, cx: &mut App) -> Subscription;
 }
@@ -283,10 +278,6 @@ impl<T: Panel> PanelView for Entity<T> {
 
     fn inner_padding(&self, cx: &App) -> bool {
         self.read(cx).inner_padding(cx)
-    }
-
-    fn content_context_menu(&self, cx: &App) -> bool {
-        self.read(cx).content_context_menu(cx)
     }
 
     fn notify_on_change(&self, watcher: EntityId, cx: &mut App) -> Subscription {

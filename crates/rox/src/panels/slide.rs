@@ -300,7 +300,7 @@ impl SlidePanel {
                     .left(relative(offset))
                     .size_full()
                     .overflow_hidden()
-                    .child(composite::menu_routed_slot(child, &self.tab_panel, cx)),
+                    .child(composite::menu_routed_slot(child, &self.tab_panel)),
             )
         });
         let root = root.children(strip);
@@ -673,10 +673,6 @@ impl Panel for SlidePanel {
 
     fn inner_padding(&self, _cx: &App) -> bool {
         false
-    }
-
-    fn content_context_menu(&self, _cx: &App) -> bool {
-        true
     }
 
     fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {

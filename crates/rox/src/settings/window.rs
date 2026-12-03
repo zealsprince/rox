@@ -195,13 +195,6 @@ const PAGES: &[(Page, &str, &str)] = &[
     (Page::Providers, "settings-page-providers", icons::DOWNLOAD),
     (Page::Radio, "settings-page-radio", icons::RADIO),
     (Page::Storage, "settings-page-storage", icons::DATABASE),
-    (Page::Plugins, "settings-page-plugins", icons::PLUG),
-    (
-        Page::Renderers,
-        "settings-page-renderers",
-        icons::MONITOR_PLAY,
-    ),
-    (Page::Shader, "settings-page-shader", icons::BLEND),
     (
         Page::Workspace,
         "settings-page-workspace",
@@ -211,6 +204,13 @@ const PAGES: &[(Page, &str, &str)] = &[
         Page::Layout,
         "settings-page-layout",
         icons::LAYOUT_DASHBOARD,
+    ),
+    (Page::Shader, "settings-page-shader", icons::BLEND),
+    (Page::Plugins, "settings-page-plugins", icons::PLUG),
+    (
+        Page::Renderers,
+        "settings-page-renderers",
+        icons::MONITOR_PLAY,
     ),
 ];
 
@@ -1730,7 +1730,7 @@ mod tests {
     }
 
     #[test]
-    fn the_custom_content_pages_are_plugins_renderers_shader_workspace_and_layout() {
+    fn the_custom_content_pages_are_workspace_layout_shader_plugins_and_renderers() {
         let custom: Vec<&str> = PAGES
             .iter()
             .filter(|&&(page, ..)| page.holds_custom_content())
@@ -1739,17 +1739,17 @@ mod tests {
         assert_eq!(
             custom,
             [
-                "settings-page-plugins",
-                "settings-page-renderers",
-                "settings-page-shader",
                 "settings-page-workspace",
                 "settings-page-layout",
+                "settings-page-shader",
+                "settings-page-plugins",
+                "settings-page-renderers",
             ]
         );
     }
 
     #[test]
-    fn the_nav_sorts_rox_pages_alphabetically_then_custom_content_with_layout_under_workspace() {
+    fn the_nav_sorts_rox_pages_alphabetically_then_lists_the_custom_content_pages() {
         let split = PAGES
             .iter()
             .position(|&(page, ..)| page.holds_custom_content())
@@ -1764,29 +1764,6 @@ mod tests {
         let mut want = labels.clone();
         want.sort();
         assert_eq!(labels, want, "the rox pages are out of alphabetical order");
-
-        let labels: Vec<&str> = custom.iter().map(|&(_, l, _)| l).collect();
-        let workspace = labels
-            .iter()
-            .position(|&l| l == "settings-page-workspace")
-            .expect("a Workspace page");
-        assert_eq!(
-            labels.get(workspace + 1),
-            Some(&"settings-page-layout"),
-            "Layout belongs directly under Workspace"
-        );
-
-        let rest: Vec<&str> = labels
-            .iter()
-            .copied()
-            .filter(|&l| l != "settings-page-layout")
-            .collect();
-        let mut want = rest.clone();
-        want.sort();
-        assert_eq!(
-            rest, want,
-            "the custom content pages are out of alphabetical order"
-        );
     }
 
     #[test]

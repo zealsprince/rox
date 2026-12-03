@@ -12,7 +12,6 @@ use gpui::{
 };
 use gpui_component::button::Button;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
-use gpui_component::spinner::Spinner;
 use gpui_component::{Icon, Sizable, VirtualListScrollHandle, v_virtual_list};
 use rox_core::QUEUE_CAP;
 use rox_core::fmt::fmt_track_no;
@@ -22,6 +21,7 @@ use rox_library::cue::{TrackKey, source_id};
 use rox_library::members::{self, PluginTrack};
 use rox_panel_api::actions::JumpToPlaying;
 use rox_panel_api::plugin_actions;
+use rox_panel_api::spin::Spinner;
 use rox_panel_api::toast::Toast;
 use rox_services::plugins::{
     self, Entry, Field, FieldKind, FieldValue, GoTo, NodeKind, Notice, NoticeLink, Page, RadioSeed,

@@ -107,12 +107,12 @@ fn worded(kind: Kind, id: &str, here: Here, name: Option<&str>, listed: Listed) 
         Here::Ready => return None,
         Here::Missing => match listed {
             Listed::Entry(summary) => (
-                named("need-missing", &summary.name, summary.kind),
+                not_installed("need-missing", kind, id, Some(&summary.name)),
                 Some(Act::Catalog(summary.key())),
             ),
-            Listed::Unlisted => (rox_i18n::t!("need-unlisted", id = written.clone()), None),
+            Listed::Unlisted => (not_installed("need-unlisted", kind, id, None), None),
             Listed::NoIndex => (
-                rox_i18n::t!("need-unknown", id = written.clone()),
+                not_installed("need-unknown", kind, id, None),
                 Some(Act::Catalog(written.clone())),
             ),
         },
@@ -129,13 +129,24 @@ fn worded(kind: Kind, id: &str, here: Here, name: Option<&str>, listed: Listed) 
     })
 }
 
+/// The package's name where rox knows it, else its bare id, with its kind as a word: never the
+/// `<kind>/<id>` that keys it.
+fn not_installed(key: &str, kind: Kind, id: &str, name: Option<&str>) -> SharedString {
+    let name = name
+        .map(|name| rox_package::text::plain(name, NAME_MAX, false))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| id.to_string());
+
+    rox_i18n::t!(key, name = name, kind = kind.noun())
+}
+
 pub(crate) fn missing(id: &str) -> Need {
     let listed = catalog::listed(Listing::Renderer, id);
     let need = worded(Kind::Renderer, id, Here::Missing, None, listed);
 
     need.unwrap_or_else(|| Need {
         name: Kind::Renderer.name(id),
-        words: rox_i18n::t!("need-unknown", id = Kind::Renderer.name(id)),
+        words: not_installed("need-unknown", Kind::Renderer, id, None),
         act: None,
     })
 }
@@ -278,15 +289,7 @@ mod tests {
             listed("roxr-bars", "Bars", "renderer"),
         )
         .unwrap();
-        assert_eq!(
-            need.words,
-            rox_i18n::t!(
-                "need-missing",
-                name = "Bars",
-                kind = rox_i18n::t!("catalog-kind-renderer").to_string()
-            )
-        );
-        assert!(!need.words.contains("roxr-bars"), "{}", need.words);
+        assert_eq!(need.words, "The renderer Bars isn't installed");
         assert_eq!(need.act, Some(Act::Catalog("renderer/roxr-bars".into())));
 
         let need = worded(
@@ -297,10 +300,7 @@ mod tests {
             listed("tones", "Tones", "plugin"),
         )
         .unwrap();
-        assert!(
-            need.words
-                .contains(rox_i18n::t!("catalog-kind-plugin").as_ref())
-        );
+        assert_eq!(need.words, "The plugin Tones isn't installed");
     }
 
     #[test]
@@ -317,16 +317,52 @@ mod tests {
         .unwrap();
         assert_eq!(
             need.words,
-            rox_i18n::t!("need-unlisted", id = "renderer/gone")
+            "The renderer gone isn't installed, and the catalog doesn't list it"
         );
         assert_eq!(need.act, None);
 
-        let need = worded(Kind::Renderer, "gone", Here::Missing, None, Listed::NoIndex).unwrap();
+        let need = worded(
+            Kind::Renderer,
+            "zealsprince-aero",
+            Here::Missing,
+            None,
+            Listed::NoIndex,
+        )
+        .unwrap();
+        assert_eq!(need.words, "The renderer zealsprince-aero isn't installed");
         assert_eq!(
-            need.words,
-            rox_i18n::t!("need-unknown", id = "renderer/gone")
+            need.act,
+            Some(Act::Catalog("renderer/zealsprince-aero".into()))
         );
-        assert_eq!(need.act, Some(Act::Catalog("renderer/gone".into())));
+
+        let plugin = worded(Kind::Plugin, "gone", Here::Missing, None, Listed::NoIndex).unwrap();
+        assert_eq!(plugin.words, "The plugin gone isn't installed");
+    }
+
+    #[test]
+    fn a_missing_package_reads_as_a_sentence_in_every_language() {
+        let lines = |locale: &str| {
+            rox_i18n::pin_thread_locale(locale);
+            let found = listed("aero", "Aero", "renderer");
+            [
+                worded(Kind::Renderer, "aero", Here::Missing, None, found),
+                worded(Kind::Plugin, "aero", Here::Missing, None, Listed::Unlisted),
+                worded(Kind::Renderer, "aero", Here::Missing, None, Listed::NoIndex),
+            ]
+            .map(|need| need.unwrap().words.to_string())
+        };
+        let source = lines(rox_i18n::SOURCE_LOCALE);
+
+        for locale in ["de", "es", "fr", "it", "ja", "pt-BR", "ru", "uk", "zh-Hans"] {
+            for (line, english) in lines(locale).iter().zip(&source) {
+                assert!(
+                    !line.contains('/') && !line.contains("need-"),
+                    "{locale}: {line}"
+                );
+                assert_ne!(line, english, "{locale} reads the English");
+            }
+        }
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
     }
 
     #[test]

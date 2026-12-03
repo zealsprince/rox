@@ -1,19 +1,12 @@
-use std::f32::consts::TAU;
-use std::time::Duration;
-
 use gpui::{
     Context, Div, Entity, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Transformation, Window, div, radians,
+    StatefulInteractiveElement, Styled, Window, div,
 };
-use gpui_component::{Icon, IconName, Sizable};
+use gpui_component::Sizable;
 use rox_design::{palette, tokens};
 use rox_services::catalog::{self, Library, Phase};
 
-const SPIN_STEPS: u8 = 16;
-
-const SPIN_TICK: Duration = Duration::from_millis(60);
-
-const STILL_TICK: Duration = Duration::from_millis(500);
+use crate::spin::Spinner;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Face {
@@ -59,60 +52,13 @@ pub fn wait_line(phase: Phase) -> Option<SharedString> {
     }
 }
 
-#[derive(Default)]
-struct Spin {
-    step: u8,
-}
-
-impl Spin {
-    fn advance(&mut self, still: bool) {
-        if !still {
-            self.step = (self.step + 1) % SPIN_STEPS;
-        }
-    }
-
-    fn turn(&self, still: bool) -> f32 {
-        if still {
-            0.
-        } else {
-            self.step as f32 / SPIN_STEPS as f32
-        }
-    }
-}
-
-// Steps on a timer: an animation here would repaint the window every frame while it shows.
 pub struct LibraryWait {
     library: Entity<Library>,
-    spin: Spin,
-    ticking: bool,
 }
 
 impl LibraryWait {
     pub fn new(library: Entity<Library>) -> Self {
-        Self {
-            library,
-            spin: Spin::default(),
-            ticking: false,
-        }
-    }
-
-    fn tick(&mut self, still: bool, cx: &mut Context<Self>) {
-        if self.ticking {
-            return;
-        }
-        self.ticking = true;
-
-        let every = if still { STILL_TICK } else { SPIN_TICK };
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(every).await;
-            this.update(cx, |this, cx| {
-                this.ticking = false;
-                this.spin.advance(rox_core::settings::reduce_motion());
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+        Self { library }
     }
 }
 
@@ -121,15 +67,13 @@ impl Render for LibraryWait {
         let Some(line) = wait_line(self.library.read(cx).phase()) else {
             return div();
         };
-        let still = rox_core::settings::reduce_motion();
 
-        // Only a drawn wait books its next tick, so a hidden or replaced one stops by itself.
-        self.tick(still, cx);
-        wait_face(line, self.spin.turn(still))
+        // The mark's steps re-render this view, and that keeps the line current while a scan runs.
+        wait_face(line)
     }
 }
 
-fn wait_face(line: SharedString, turn: f32) -> Div {
+fn wait_face(line: SharedString) -> Div {
     div()
         .size_full()
         .flex()
@@ -140,11 +84,7 @@ fn wait_face(line: SharedString, turn: f32) -> Div {
         .p(tokens::SPACE_MD)
         .text_center()
         .text_color(palette::text_muted())
-        .child(
-            Icon::new(IconName::LoaderCircle)
-                .with_size(gpui_component::Size::Small)
-                .transform(Transformation::rotate(radians(turn * TAU))),
-        )
+        .child(Spinner::new().with_size(gpui_component::Size::Small))
         .child(div().child(line))
 }
 
@@ -252,20 +192,5 @@ mod tests {
         rox_i18n::pin_thread_locale("en-CA");
         assert_eq!(prompt_text(false).0.as_ref(), "Open a music folder");
         assert_eq!(prompt_text(true).0.as_ref(), "The library is empty");
-    }
-
-    #[test]
-    fn reduce_motion_holds_the_spinner_still() {
-        let mut spin = Spin::default();
-        for _ in 0..5 {
-            spin.advance(true);
-        }
-        assert_eq!(spin.turn(true), 0.);
-
-        for _ in 0..4 {
-            spin.advance(false);
-        }
-        assert_eq!(spin.turn(false), 0.25);
-        assert_eq!(spin.turn(true), 0.);
     }
 }

@@ -10,9 +10,9 @@ use gpui::{
 use gpui_component::input::{Enter, Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
-use gpui_component::spinner::Spinner;
 use gpui_component::table::{Column, ColumnSort, Table, TableDelegate, TableEvent, TableState};
 use gpui_component::{Root, Sizable, Size};
+use rox_panel_api::spin::Spinner;
 
 use rox_library::cue::{TrackKey, local};
 use rox_library::rating;

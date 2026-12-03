@@ -668,6 +668,23 @@ pub(crate) fn pressable<E: InteractiveElement>(element: E, on_press: OnPress) ->
         })
 }
 
+// Enter and Space are swallowed, not passed on: a key on this button must mean nothing anywhere.
+fn pointer_only<E: InteractiveElement>(element: E, on_press: OnPress) -> E {
+    element
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            note_pointer_press(cx);
+            on_press(&Press, window, cx)
+        })
+        .on_key_down(|event: &KeyDownEvent, _, cx| {
+            if event.keystroke.modifiers.modified() {
+                return;
+            }
+            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                cx.stop_propagation();
+            }
+        })
+}
+
 struct FocusVisible(bool);
 
 impl Global for FocusVisible {}
@@ -812,6 +829,7 @@ pub fn dialog_button(
             }),
         label,
         primary,
+        click_only: false,
         on_click: Rc::new(on_click),
     }
 }
@@ -822,12 +840,19 @@ pub struct DialogButton {
     base: Div,
     label: SharedString,
     primary: bool,
+    click_only: bool,
     on_click: OnPress,
 }
 
 impl DialogButton {
     pub fn keyed(mut self, id: impl Into<ElementId>) -> Self {
         self.id = id.into();
+        self
+    }
+
+    /// Tab still reaches it, but Enter and Space on it do nothing: only a pointer press fires it.
+    pub fn click_only(mut self) -> Self {
+        self.click_only = true;
         self
     }
 }
@@ -860,8 +885,12 @@ impl RenderOnce for DialogButton {
                     d.hover(|d| d.bg(palette::bg_control_hover()))
                 }
             });
-        pressable(base, self.on_click)
-            .child(self.label)
+        let base = match self.click_only {
+            true => pointer_only(base, self.on_click),
+            false => pressable(base, self.on_click),
+        };
+
+        base.child(self.label)
             .children(focus_ring(focused, tokens::RADIUS, cx))
     }
 }

@@ -1,0 +1,120 @@
+use std::collections::HashSet;
+use std::f32::consts::TAU;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    App, EntityId, Global, Hsla, IntoElement, RenderOnce, Styled, Transformation, Window,
+    prelude::FluentBuilder as _, radians,
+};
+use gpui_component::{Icon, IconName, Sizable, Size};
+
+const STEPS: u128 = 16;
+
+const TICK: Duration = Duration::from_millis(60);
+
+const STILL_TICK: Duration = Duration::from_millis(500);
+
+#[derive(IntoElement)]
+pub struct Spinner {
+    size: Size,
+    color: Option<Hsla>,
+}
+
+impl Spinner {
+    pub fn new() -> Self {
+        Self {
+            size: Size::Medium,
+            color: None,
+        }
+    }
+
+    pub fn color(mut self, color: Hsla) -> Self {
+        self.color = Some(color);
+        self
+    }
+}
+
+impl Default for Spinner {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Sizable for Spinner {
+    fn with_size(mut self, size: impl Into<Size>) -> Self {
+        self.size = size.into();
+        self
+    }
+}
+
+pub fn turn(still: bool, since: Duration) -> f32 {
+    if still {
+        return 0.;
+    }
+
+    let step = since.as_millis() / TICK.as_millis() % STEPS;
+    step as f32 / STEPS as f32
+}
+
+fn epoch() -> Instant {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    *EPOCH.get_or_init(Instant::now)
+}
+
+#[derive(Default)]
+struct Booked(HashSet<EntityId>);
+
+impl Global for Booked {}
+
+// One wake-up per view, booked only while a mark is drawn, so a hidden one costs no frames.
+fn book(view: EntityId, still: bool, cx: &mut App) {
+    if !cx.default_global::<Booked>().0.insert(view) {
+        return;
+    }
+
+    let every = if still { STILL_TICK } else { TICK };
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(every).await;
+        cx.update(|cx| {
+            cx.default_global::<Booked>().0.remove(&view);
+            cx.notify(view);
+        })
+        .ok();
+    })
+    .detach();
+}
+
+impl RenderOnce for Spinner {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let still = rox_core::settings::reduce_motion();
+        book(window.current_view(), still, cx);
+
+        Icon::new(IconName::LoaderCircle)
+            .with_size(self.size)
+            .when_some(self.color, |icon, color| icon.text_color(color))
+            .transform(Transformation::rotate(radians(
+                turn(still, epoch().elapsed()) * TAU,
+            )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reduce_motion_holds_the_mark_still() {
+        for millis in [0, 59, 60, 500, 959, 10_000, 86_400_000] {
+            assert_eq!(turn(true, Duration::from_millis(millis)), 0.);
+        }
+    }
+
+    #[test]
+    fn the_mark_steps_a_sixteenth_each_tick_and_comes_round() {
+        assert_eq!(turn(false, Duration::ZERO), 0.);
+        assert_eq!(turn(false, Duration::from_millis(59)), 0.);
+        assert_eq!(turn(false, Duration::from_millis(240)), 0.25);
+        assert_eq!(turn(false, Duration::from_millis(960)), 0.);
+    }
+}

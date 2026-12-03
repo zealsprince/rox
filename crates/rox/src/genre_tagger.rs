@@ -9,8 +9,8 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::scroll::Scrollbar;
-use gpui_component::spinner::Spinner;
 use gpui_component::{Root, Sizable, Size};
+use rox_panel_api::spin::Spinner;
 
 use rox_core::fmt::fmt_ms;
 use rox_design::assets::icons;

@@ -6,8 +6,8 @@ use gpui::{
 };
 use gpui_component::button::Button;
 use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::spinner::Spinner;
 use gpui_component::{Icon, Root, Sizable as _};
+use rox_panel_api::spin::Spinner;
 
 use rox_core::settings;
 use rox_design::assets::icons;

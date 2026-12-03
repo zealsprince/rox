@@ -5409,9 +5409,18 @@ catalog-update-wider = Это обновление просит больше, ч
 catalog-wider-hosts = Больше хостов, чем у вашей версии
 catalog-update-changed = Это обновление меняет то, как он работает, но не получает доступа ни к чему новому. Ваша версия: { $was }
 catalog-update-uncompared = rox не может определить, как работает ваша версия, поэтому не может сказать, что меняет это обновление. Это скажет его карточка.
-need-missing = { $name } ({ $kind }) не установлен
-need-unlisted = { $id } не установлен, и в каталоге его нет
-need-unknown = { $id } не установлен
+need-missing = { $kind ->
+    [renderer] Рендерер { $name } не установлен
+   *[plugin] Плагин { $name } не установлен
+}
+need-unlisted = { $kind ->
+    [renderer] Рендерер { $name } не установлен, и в каталоге его нет
+   *[plugin] Плагин { $name } не установлен, и в каталоге его нет
+}
+need-unknown = { $kind ->
+    [renderer] Рендерер { $name } не установлен
+   *[plugin] Плагин { $name } не установлен
+}
 need-off = { $name } ({ $kind }) выключен
 need-not-running = { $name } ({ $kind }) не запущен
 need-broken = { $name } ({ $kind }) не загружается

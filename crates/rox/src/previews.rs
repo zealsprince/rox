@@ -9,8 +9,8 @@ use gpui::{
     AnyElement, App, Bounds, Context, FocusHandle, Global, KeyDownEvent, ObjectFit, RenderImage,
     SharedString, Window, canvas, div, img, prelude::*, px, size, svg,
 };
-use gpui_component::spinner::Spinner;
 use gpui_component::tooltip::Tooltip;
+use rox_panel_api::spin::Spinner;
 
 use rox_core::settings::{roxo, roxw};
 use rox_design::assets::icons;

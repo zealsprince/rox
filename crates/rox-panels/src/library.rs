@@ -13,12 +13,12 @@ use gpui::{
 use gpui_component::button::Button;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
-use gpui_component::spinner::Spinner;
 use gpui_component::table::{Column, ColumnSort, Table, TableDelegate, TableEvent, TableState};
 use gpui_component::{Icon, IconName, Root, Side, Sizable, Size};
 use rox_dock::{Panel, PanelEvent, PanelInfo, PanelState, TabPanel};
 use rox_panel_api::actions::{JumpToPlaying, TypeAheadNext, TypeAheadPrev};
 use rox_panel_api::library_wait::{self, LibraryWait};
+use rox_panel_api::spin::Spinner;
 use rox_panel_api::toast::Toast;
 
 use rox_core::fmt::{fmt_ago, fmt_ms, fmt_num, fmt_track_no};

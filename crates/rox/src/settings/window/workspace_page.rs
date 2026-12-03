@@ -98,6 +98,23 @@ pub(crate) enum Yes {
     Second,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Enter {
+    Swallow,
+    Cancel,
+    Pass,
+    Confirm,
+}
+
+fn enter_on(pending: &Pending, splits: bool) -> Enter {
+    match pending {
+        Pending::EnablePlugin(_) => Enter::Swallow,
+        _ if pending.destructive() => Enter::Cancel,
+        _ if splits => Enter::Pass,
+        _ => Enter::Confirm,
+    }
+}
+
 fn apply_yes(split: bool) -> SharedString {
     if split {
         rox_i18n::t!("workspace-dialog-without-shaders")
@@ -741,20 +758,32 @@ impl SettingsWindow {
                 cx.notify();
                 true
             }
-            // Only while the dialog holds focus: Enter on a focused Cancel must not mean yes.
-            "enter" if self.dialog_focus.is_focused(window) => {
-                if pending.destructive() {
-                    self.pending = None;
-                    cx.notify();
-                    return true;
-                }
 
-                if self.splits_yes(pending) {
+            "enter" => {
+                let does = enter_on(pending, self.splits_yes(pending));
+                // Only while the dialog holds focus: Enter on a focused Cancel must not mean yes.
+                if does != Enter::Swallow && !self.dialog_focus.is_focused(window) {
                     return false;
                 }
-                self.confirm_pending(Yes::First, window, cx);
-                true
+
+                match does {
+                    Enter::Swallow => true,
+
+                    Enter::Cancel => {
+                        self.pending = None;
+                        cx.notify();
+                        true
+                    }
+
+                    Enter::Pass => false,
+
+                    Enter::Confirm => {
+                        self.confirm_pending(Yes::First, window, cx);
+                        true
+                    }
+                }
             }
+
             _ => false,
         }
     }
@@ -1065,13 +1094,17 @@ impl SettingsWindow {
                                     cx.notify();
                                 }),
                             ))
-                            .child(dialog_button(
-                                confirm,
-                                !split && !destructive,
-                                cx.listener(|this, _, window, cx| {
+                            .child({
+                                let yes = cx.listener(|this, _, window, cx| {
                                     this.confirm_pending(Yes::First, window, cx)
-                                }),
-                            ))
+                                });
+                                match plugin {
+                                    Some(card) => {
+                                        crate::enable_card::switch_on_button(card.cautious(), yes)
+                                    }
+                                    None => dialog_button(confirm, !split && !destructive, yes),
+                                }
+                            })
                             .children(second.map(|label| {
                                 dialog_button(
                                     label,
@@ -1545,6 +1578,31 @@ fn tag(text: SharedString) -> Div {
 mod tests {
     use super::*;
     use rox_package::preview::{CAPTION_MAX, Preview, Theme};
+
+    #[test]
+    fn enter_never_accepts_a_consent_card_and_other_confirms_keep_it() {
+        for card in [
+            crate::enable_card::tests::calm_renderer_card(),
+            crate::enable_card::tests::plugin_card(),
+        ] {
+            let pending = Pending::EnablePlugin(Box::new(card));
+            assert_eq!(enter_on(&pending, false), Enter::Swallow);
+            assert_eq!(enter_on(&pending, true), Enter::Swallow);
+        }
+
+        assert_eq!(
+            enter_on(&Pending::DeletePreset("Mine".into()), false),
+            Enter::Cancel
+        );
+
+        let signals = || Pending::AddSignals {
+            id: "bars".into(),
+            name: "Bars".into(),
+            words: Vec::new(),
+        };
+        assert_eq!(enter_on(&signals(), false), Enter::Confirm);
+        assert_eq!(enter_on(&signals(), true), Enter::Pass);
+    }
 
     fn taken(theme: Option<Theme>) -> (Preview, Vec<u8>) {
         let preview = Preview {

@@ -53,7 +53,7 @@ and the copy rox keeps of its frame across a resize through `Window::copy_user_t
    behind the panels, and gets the music's signals and the playing position, the pointer
    while it's over its picture, the colours of the current theme, since its manifest
    asks for the palette, and the music's spectrum and the playing track's tempo, since it
-   asks for the spectrum too. Switch On
+   asks for the spectrum too. A click on Switch On
    approves exactly the files in the
    package and switches it on, as the switch on the Renderers page does, and the panel
    starts it.
@@ -1855,9 +1855,11 @@ The tier sets the card's banner. A sandboxed renderer that asks for nothing, on 
 that enforces everything, gets the calm one, green with a lock. One with an ask or a
 kernel gap gets the cautious one, amber with an open lock, and its asks and gaps as rows
 under it. Unconfined and your permissions get the strongest, amber filled and outlined
-with a struck-out shield, the tone a plugin's card has. Past the calm tier, over the
-settings window and a canvas, Cancel is the default: Enter backs out, Cancel takes the
-accent and Switch On takes a click, as on a destructive confirm (`EnableCard::cautious`).
+with a struck-out shield, the tone a plugin's card has. Past the calm tier, Cancel takes
+the accent, as on a destructive confirm (`EnableCard::cautious`). On every tier and every
+surface, Switch On takes a pointer click and nothing else: Enter on the card does nothing,
+a focused Switch On ignores Enter and Space, and Escape cancels (`switch_on_button` and
+`card_key`, `rox/src/enable_card.rs`; ADR 35, amended 2026-12-03).
 
 | Tier | When | The banner says |
 |---|---|---|

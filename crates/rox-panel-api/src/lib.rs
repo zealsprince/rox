@@ -18,6 +18,7 @@ pub mod query;
 pub mod rating_ui;
 pub mod signal_ui;
 pub mod source;
+pub mod spin;
 pub mod suggest;
 pub mod toast;
 pub mod track_ui;

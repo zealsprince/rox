@@ -5136,9 +5136,18 @@ catalog-update-wider = 这个更新比你现有的版本要求更多：
 catalog-wider-hosts = 比你现有的版本更多的主机
 catalog-update-changed = 这个更新改变了它的运行方式，但没有触及新的内容。你现有的版本：{ $was }
 catalog-update-uncompared = rox 无法判断你现有的版本如何运行，所以说不出这个更新改变了什么。它的卡片会说明。
-need-missing = { $name }（{ $kind }）未安装
-need-unlisted = { $id } 未安装，目录中也没有它
-need-unknown = { $id } 未安装
+need-missing = { $kind ->
+    [renderer] 渲染器 { $name } 未安装
+   *[plugin] 插件 { $name } 未安装
+}
+need-unlisted = { $kind ->
+    [renderer] 渲染器 { $name } 未安装，目录中也没有它
+   *[plugin] 插件 { $name } 未安装，目录中也没有它
+}
+need-unknown = { $kind ->
+    [renderer] 渲染器 { $name } 未安装
+   *[plugin] 插件 { $name } 未安装
+}
 need-off = { $name }（{ $kind }）已关闭
 need-not-running = { $name }（{ $kind }）没有运行
 need-broken = { $name }（{ $kind }）无法加载

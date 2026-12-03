@@ -821,6 +821,36 @@ impl EnableCard {
     }
 }
 
+/// The card's Switch On, the same on every surface that raises it.
+pub(crate) fn switch_on_button(
+    cautious: bool,
+    on_click: impl Fn(&settings_ui::Press, &mut Window, &mut App) + 'static,
+) -> settings_ui::DialogButton {
+    // No key accepts this card: an Enter meant for something else once approved packages.
+    settings_ui::dialog_button(
+        rox_i18n::t!("settings-plugins-switch-on"),
+        !cautious,
+        on_click,
+    )
+    .click_only()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CardKey {
+    Cancel,
+    Swallow,
+    Pass,
+}
+
+/// Enter is swallowed, so it neither accepts the card nor reaches whatever is under it.
+pub(crate) fn card_key(key: &str) -> CardKey {
+    match key {
+        "escape" => CardKey::Cancel,
+        "enter" => CardKey::Swallow,
+        _ => CardKey::Pass,
+    }
+}
+
 pub(crate) fn is_ask(grant: Grant) -> bool {
     matches!(
         grant,
@@ -1472,7 +1502,7 @@ fn sends_view(sends: SharedString) -> Div {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::{Value, json};
 
@@ -2744,5 +2774,155 @@ mod tests {
 
         assert!(seen[6].contains("вашей папки"), "{}", seen[6]);
         assert!(seen[7].contains("вашої папки"), "{}", seen[7]);
+    }
+
+    pub(crate) fn calm_renderer_card() -> EnableCard {
+        let bare = renderer_with(json!({ "label": "Bars" }));
+        let card = card(bare, None, Some(sandboxed(false, Vec::new(), 7)));
+        assert!(!card.cautious());
+        card
+    }
+
+    pub(crate) fn plugin_card() -> EnableCard {
+        let card = card(
+            plugin_with(json!({ "source": { "label": "T" } })),
+            None,
+            None,
+        );
+        assert!(card.cautious());
+        card
+    }
+
+    #[derive(Default)]
+    struct Presses {
+        accepted: Cell<u32>,
+        cancelled: Cell<u32>,
+    }
+
+    /// A card raised the way the renderer panel and a canvas raise theirs: the dialog layer
+    /// holding focus, Cancel and Switch On, and the card's own keys.
+    struct Consent {
+        card: EnableCard,
+        focus: gpui::FocusHandle,
+        presses: Rc<Presses>,
+    }
+
+    impl gpui::Render for Consent {
+        fn render(&mut self, window: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let cautious = self.card.cautious();
+            let count = |pick: fn(&Presses) -> &Cell<u32>| {
+                let presses = self.presses.clone();
+                move || pick(&presses).set(pick(&presses).get() + 1)
+            };
+
+            let cancel = count(|presses| &presses.cancelled);
+            let cancel = settings_ui::dialog_button("Cancel", cautious, move |_, _, _| cancel());
+            let accept = count(|presses| &presses.accepted);
+            let switch_on = switch_on_button(cautious, move |_, _, _| accept())
+                .debug_selector(|| "consent-switch-on".into());
+
+            let escape = count(|presses| &presses.cancelled);
+            let keys =
+                move |event: &gpui::KeyDownEvent, _: &mut Window, cx: &mut App| match card_key(
+                    &event.keystroke.key,
+                ) {
+                    CardKey::Cancel => {
+                        escape();
+                        cx.stop_propagation();
+                    }
+                    CardKey::Swallow => cx.stop_propagation(),
+                    CardKey::Pass => {}
+                };
+
+            div()
+                .size_full()
+                .child(crate::canvas::overlay::dialog_layer(
+                    "consent-test",
+                    Some(&self.focus),
+                    self.card.body(),
+                    vec![cancel, switch_on],
+                    WIDTH,
+                    window.bounds().size,
+                    keys,
+                ))
+        }
+    }
+
+    fn no_key_accepts(cx: &mut gpui::TestAppContext, make: fn() -> EnableCard) {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let presses = Rc::new(Presses::default());
+        let (view, cx) = cx.add_window_view({
+            let presses = presses.clone();
+            move |_, cx| Consent {
+                card: make(),
+                focus: cx.focus_handle(),
+                presses,
+            }
+        });
+        let focus_card = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.focus(&view.read(cx).focus));
+            cx.run_until_parked();
+        };
+
+        focus_card(cx);
+        cx.simulate_keystrokes("enter space enter");
+        assert_eq!(presses.accepted.get(), 0, "a key on the card");
+        assert_eq!(presses.cancelled.get(), 0, "Enter backs nothing out either");
+
+        // Tab reaches Cancel first, whose keys still work, then Switch On, whose keys don't.
+        cx.update(|window, _| window.focus_next());
+        cx.simulate_keystrokes("enter");
+        assert_eq!(presses.cancelled.get(), 1, "Enter on a focused Cancel");
+        cx.update(|window, _| window.focus_next());
+        cx.simulate_keystrokes("enter space");
+        assert_eq!(presses.accepted.get(), 0, "a key on a focused Switch On");
+        assert_eq!(presses.cancelled.get(), 1);
+
+        focus_card(cx);
+        cx.simulate_keystrokes("escape");
+        assert_eq!(presses.cancelled.get(), 2, "Escape cancels");
+
+        let at = cx
+            .debug_bounds("consent-switch-on")
+            .expect("the Switch On button")
+            .center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        assert_eq!(presses.accepted.get(), 1, "a click accepts");
+    }
+
+    #[gpui::test]
+    fn no_key_accepts_a_renderers_calm_card(cx: &mut gpui::TestAppContext) {
+        no_key_accepts(cx, calm_renderer_card);
+    }
+
+    #[gpui::test]
+    fn no_key_accepts_a_plugins_card(cx: &mut gpui::TestAppContext) {
+        no_key_accepts(cx, plugin_card);
+    }
+
+    #[gpui::test]
+    fn no_key_accepts_a_card_asking_again_after_its_files_changed(cx: &mut gpui::TestAppContext) {
+        no_key_accepts(cx, || {
+            let loaded = plugin_with(json!({ "source": { "label": "T" } }));
+            let was = record("cafe", loaded.document.clone());
+            let card = card(
+                loaded,
+                Some(&PluginRecord {
+                    id: "tones".into(),
+                    ..was
+                }),
+                None,
+            );
+            assert!(!card.model().why.is_empty(), "it says why it asks again");
+            card
+        });
+    }
+
+    #[test]
+    fn escape_cancels_and_enter_is_swallowed_on_a_consent_card() {
+        assert_eq!(card_key("escape"), CardKey::Cancel);
+        assert_eq!(card_key("enter"), CardKey::Swallow);
+        assert_eq!(card_key("space"), CardKey::Pass);
+        assert_eq!(card_key("tab"), CardKey::Pass);
     }
 }

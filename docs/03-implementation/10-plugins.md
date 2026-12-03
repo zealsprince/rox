@@ -1413,8 +1413,11 @@ choices, the kept collections and the config.
 Switching a plugin on checks the folder's current hash against the machine's approval
 (`switch_plugin`, `rox/src/settings/window/plugins_page.rs`). The same hash switches on
 with no card. Any other hash opens the enable card, built from the folder as scanned
-when the switch was pressed, so what gets approved is what the card showed. Confirming
-it writes the approval and the record (`approve`, `rox-services/src/plugins.rs`).
+when the switch was pressed, so what gets approved is what the card showed. Only a
+pointer click on the card's Switch On confirms it: Enter on the card does nothing, a
+focused Switch On ignores Enter and Space, and Escape cancels (`switch_on_button` and
+`card_key`, `rox/src/enable_card.rs`; ADR 35, amended 2026-12-03). Confirming writes the
+approval and the record (`approve`, `rox-services/src/plugins.rs`).
 
 Whenever the folders, the records or the approvals change, a switched-on plugin whose folder no longer
 matches its approval is switched off (`apply`, `plugins.rs`). Its row reads

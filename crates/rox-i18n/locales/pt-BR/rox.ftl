@@ -5333,9 +5333,18 @@ catalog-update-wider = Esta atualização pede mais que a versão que você tem:
 catalog-wider-hosts = Mais hosts que a versão que você tem
 catalog-update-changed = Esta atualização muda como ele roda, e não alcança nada novo. A versão que você tem: { $was }
 catalog-update-uncompared = O rox não sabe como roda a versão que você tem, então não pode dizer o que esta atualização muda. O cartão dele dirá.
-need-missing = { $name } ({ $kind }) não está instalado
-need-unlisted = { $id } não está instalado, e o catálogo não o lista
-need-unknown = { $id } não está instalado
+need-missing = { $kind ->
+    [renderer] O renderizador { $name } não está instalado
+   *[plugin] O plugin { $name } não está instalado
+}
+need-unlisted = { $kind ->
+    [renderer] O renderizador { $name } não está instalado, e o catálogo não o lista
+   *[plugin] O plugin { $name } não está instalado, e o catálogo não o lista
+}
+need-unknown = { $kind ->
+    [renderer] O renderizador { $name } não está instalado
+   *[plugin] O plugin { $name } não está instalado
+}
 need-off = { $name } ({ $kind }) está desligado
 need-not-running = { $name } ({ $kind }) não está em execução
 need-broken = { $name } ({ $kind }) não carrega

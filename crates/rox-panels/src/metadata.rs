@@ -11,7 +11,6 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
-use gpui_component::spinner::Spinner;
 use gpui_component::{Icon, Side, Sizable, Size};
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::{Origin, TrackKey};
@@ -21,6 +20,7 @@ use rox_library::writer::{self, Change, Field};
 use rox_net::providers::TrackQuery;
 use rox_net::providers::lastfm::TrackStats;
 use rox_net::providers::musicbrainz::ReleaseFacts;
+use rox_panel_api::spin::Spinner;
 use rox_romanize::{Japanese, Reading};
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;

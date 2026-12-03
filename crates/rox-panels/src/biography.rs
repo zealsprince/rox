@@ -10,7 +10,6 @@ use gpui::{
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
-use gpui_component::spinner::Spinner;
 use gpui_component::text::{TextView, TextViewStyle};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, Sizable, Size};
@@ -19,6 +18,7 @@ use rox_library::cue::TrackKey;
 use rox_library::projection::FilterField;
 use rox_net::providers::lastfm::{BioLink, TopTrack};
 use rox_net::providers::theaudiodb::ArtistProfile;
+use rox_panel_api::spin::Spinner;
 use rox_services::plugins;
 use serde::{Deserialize, Serialize};
 

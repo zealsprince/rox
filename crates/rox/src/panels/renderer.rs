@@ -28,7 +28,7 @@ use crate::canvas::target::{
     self, Ask, CoverAsk, Fix, Key, Place, Pointer, Readiness, Reading, Shown,
 };
 use crate::canvas::target_settings::{self, fit_choices, scale_choices};
-use crate::enable_card::EnableCard;
+use crate::enable_card::{CardKey, EnableCard, card_key};
 use crate::panels::canvas::{RENDERERS_PAGE, button_name, scroll_lines, suggests_rest};
 
 pub const PANEL_NAME: &str = rox_core::settings::RENDERER_PANEL;
@@ -579,9 +579,8 @@ impl RendererPanel {
 
         let (body, buttons, width) = match prompt {
             Prompt::Enable { card, .. } => {
-                let switch_on = settings_ui::dialog_button(
-                    rox_i18n::t!("settings-plugins-switch-on"),
-                    !cautious,
+                let switch_on = crate::enable_card::switch_on_button(
+                    cautious,
                     cx.listener(|this, _, window, cx| this.confirm_enable(window, cx)),
                 );
                 (
@@ -627,14 +626,20 @@ impl RendererPanel {
         };
 
         let keys = cx.listener(|this: &mut Self, event: &gpui::KeyDownEvent, window, cx| {
-            let enter = event.keystroke.key == "enter"
-                && this
-                    .prompt
-                    .as_ref()
-                    .is_some_and(|prompt| prompt.cautious() && prompt.focus().is_focused(window));
-            if event.keystroke.key == "escape" || enter {
-                this.close_prompt(window, cx);
-                cx.stop_propagation();
+            let key = event.keystroke.key.as_str();
+            let does = match this.prompt {
+                Some(Prompt::Enable { .. }) => card_key(key),
+                _ if key == "escape" => CardKey::Cancel,
+                _ => CardKey::Pass,
+            };
+
+            match does {
+                CardKey::Cancel => {
+                    this.close_prompt(window, cx);
+                    cx.stop_propagation();
+                }
+                CardKey::Swallow => cx.stop_propagation(),
+                CardKey::Pass => {}
             }
         });
 

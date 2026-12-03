@@ -29,6 +29,7 @@ use rox_panel_kit::{PickRow, Tip, search_picker};
 
 use crate::canvas::shader::{self as shader_item, RowState};
 use crate::canvas::{cost, looks, states, target, text};
+use crate::enable_card::{CardKey, card_key};
 use crate::keymap;
 use crate::objects::{self, Dialog};
 use crate::panels::canvas::{self, CanvasPanel};
@@ -2935,9 +2936,8 @@ pub(crate) fn object_dialog(
         }
 
         Dialog::Enable { card, .. } => {
-            let switch_on = settings_ui::dialog_button(
-                rox_i18n::t!("settings-plugins-switch-on"),
-                !destructive,
+            let switch_on = crate::enable_card::switch_on_button(
+                destructive,
                 cx.listener(|this, _, window, cx| this.confirm_enable(window, cx)),
             );
 
@@ -2951,6 +2951,16 @@ pub(crate) fn object_dialog(
 
     let keys = cx.listener(
         |this: &mut CanvasPanel, event: &gpui::KeyDownEvent, window, cx| {
+            if let Some(Dialog::Enable { .. }) = this.object_dialog {
+                match card_key(&event.keystroke.key) {
+                    CardKey::Cancel => this.close_object_dialog(window, cx),
+                    CardKey::Swallow => {}
+                    CardKey::Pass => return,
+                }
+                cx.stop_propagation();
+                return;
+            }
+
             let enter = event.keystroke.key == "enter"
                 && this.object_dialog.as_ref().is_some_and(|dialog| {
                     dialog.destructive() && dialog.focus().is_some_and(|f| f.is_focused(window))

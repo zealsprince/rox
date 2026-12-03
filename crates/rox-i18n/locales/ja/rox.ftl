@@ -5137,9 +5137,18 @@ catalog-update-wider = この更新は、今あるバージョンより多くを
 catalog-wider-hosts = 今あるバージョンより多いホスト
 catalog-update-changed = この更新で動き方は変わりますが、新たに届くものはありません。今あるバージョン: { $was }
 catalog-update-uncompared = 今あるバージョンの動き方が rox にはわからないため、この更新で何が変わるかは言えません。カードに出ます。
-need-missing = { $name } ({ $kind }) はインストールされていません
-need-unlisted = { $id } はインストールされておらず、カタログにも載っていません
-need-unknown = { $id } はインストールされていません
+need-missing = { $kind ->
+    [renderer] レンダラー { $name } はインストールされていません
+   *[plugin] プラグイン { $name } はインストールされていません
+}
+need-unlisted = { $kind ->
+    [renderer] レンダラー { $name } はインストールされておらず、カタログにも載っていません
+   *[plugin] プラグイン { $name } はインストールされておらず、カタログにも載っていません
+}
+need-unknown = { $kind ->
+    [renderer] レンダラー { $name } はインストールされていません
+   *[plugin] プラグイン { $name } はインストールされていません
+}
 need-off = { $name } ({ $kind }) はオフです
 need-not-running = { $name } ({ $kind }) は動いていません
 need-broken = { $name } ({ $kind }) を読み込めません

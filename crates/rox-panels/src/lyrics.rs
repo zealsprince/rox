@@ -8,11 +8,11 @@ use gpui::{
     Subscription, WeakEntity, Window, canvas, div, prelude::*, px,
 };
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
-use gpui_component::spinner::Spinner;
 use gpui_component::{Icon, Sizable};
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::TrackKey;
 use rox_library::lyrics::{self, Lyrics, Subject, active_line, weave_rests};
+use rox_panel_api::spin::Spinner;
 use rox_services::lyrics::LyricsTarget;
 use rox_services::player::song_clock;
 use rox_viz::curve;

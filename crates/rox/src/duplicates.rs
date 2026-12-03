@@ -12,10 +12,10 @@ use gpui_component::button::Button;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
-use gpui_component::spinner::Spinner;
 use gpui_component::{Disableable, Root, Sizable, Size};
 use rox_core::fmt::fmt_ms;
 use rox_library::duplicates::match_duplicates;
+use rox_panel_api::spin::Spinner;
 
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};

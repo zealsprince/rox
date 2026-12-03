@@ -6,9 +6,9 @@ use gpui::{
     deferred, div, prelude::*, px, svg,
 };
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
-use gpui_component::spinner::Spinner;
 use gpui_component::{Icon, Side};
 use rox_dock::{Panel, PanelEvent, TabPanel};
+use rox_panel_api::spin::Spinner;
 use serde::{Deserialize, Serialize};
 
 use rox_playback::StreamState;

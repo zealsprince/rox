@@ -320,11 +320,11 @@ Where they show:
 | Place | What it draws |
 |---|---|
 | A Plugins or Renderers row | The picture that suits the theme, 56 by 35, beside the name, and a count of the others after it, "+2", when there are others. A click on the picture opens the viewer on it, and one on the count opens it on the next |
-| The enable card, and a workspace's or an object's apply card | The pictures small, 112 by 70, in one row at the top of the author's panel, under its "From the author" label and above the description. A lone picture sits beside the description instead. When they don't all fit the panel's width, the last place in the row is a tile of the same size counting the rest, "+3", which opens the viewer on the first of them (`strip_layout`). Each picture's tooltip names whose screenshots they are, and a click on one opens the viewer on it |
+| The enable card, and a workspace's or an object's apply card | The pictures in one row at the top of the author's panel, under its "From the author" label and above the description. They share the row's width edge to edge with even gaps, each in the strip's 8 by 5 shape, no narrower than 88 and no wider than 256. A lone picture sits beside the description instead, at 112 by 70. When they don't all fit at 88, the last place in the row is a tile of the same size counting the rest, "+3", which opens the viewer on the first of them (`strip_layout`). Each picture's tooltip names whose screenshots they are, and a click on one opens the viewer on it |
 | The viewer | A window of rox's own: its header names whose pictures they are, with the count, the caption under the picture, Previous, Next and Close. Left and Right step through, Escape closes |
 | The Catalog | The record's pictures, the one for the theme large with its caption, the rest small, under the same label. A click opens the viewer |
 
-A picture is only ever drawn inside a frame of its own at a fixed size, never over rox's
+A picture is only ever drawn inside a frame of its own at a fixed or bounded size, never over rox's
 words and never in the card's banner, and clicking one only ever opens the viewer.
 
 A catalog record's `previews` takes the same entries, with `file` a plain path on the
@@ -1428,10 +1428,10 @@ The Plugins page's copy, in English, for finding each string in the other locale
 | Empty page | No plugins yet. Install one, or drop a .roxp into the plugins folder |
 | Row status | Missing, Failed, Changed on disk, Stopped after repeated crashes, Needs { $programs }, On, Off |
 | Under a failed row | This plugin can't run |
-| Card head | The kind, Plugin: { $roles } (Source, Panels, Providers), over the name and the byline. `rox --check` prints the card's title, Switch on "{ $name }"? |
+| Card head | The kind, Plugin: { $roles } (Source, Panels, Providers), over the name and the byline, beside a tile as tall as those lines. A renderer's line on where it draws sits under the head at the card's edge. `rox --check` prints the card's title, Switch on "{ $name }"? |
 | Author's panel | From the author, over the package's screenshots and description, on a surface of its own |
 | Card banner | It runs as a program on this computer with your permissions. rox doesn't sandbox it. / It can read and change your files, use the network, and reach your desktop and the other programs you run. A plugin that asks for the sandbox reads [the sandbox's](#the-sandbox) banner instead. |
-| Card, description | From the package, then the manifest's description, folded behind More / Less when long |
+| Card, description | From the package, then the manifest's description, folded behind More / Less after four drawn lines, only when that hides three lines or more. The fold ends on a sentence that closes in its last two lines, or on a word with dots |
 | Card rows | Each a label over a clause: Source, Scrobbling, Lyrics, Favourites, Menu actions, Panels, Providers, Program |
 | Card, source | Adds { $label } as a source: rox browses, searches, syncs and plays it through the plugin. |
 | Card, scrobbling | Asks to scrobble what it plays. |

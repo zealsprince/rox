@@ -6,7 +6,8 @@
 //! a surface of their own under rox's label, so they can't pass for rox's (ADR 35).
 
 use gpui::{
-    AnyElement, App, Div, FontWeight, Rgba, SharedString, Window, div, prelude::*, px, svg,
+    AnyElement, App, Div, FontWeight, Rgba, SharedString, Window, canvas, div, prelude::*, px,
+    rems, svg,
 };
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
@@ -17,11 +18,13 @@ use crate::workspaces::ApplyCard;
 
 pub(crate) const WIDTH: f32 = 440.;
 
-const TILE: f32 = 40.;
+const SMALL_LINE: f32 = 1.125;
+const NAME_LINE: f32 = 1.75;
 const ICON: f32 = 14.;
 
-const DESCRIPTION_FOLD: usize = 240;
-const DESCRIPTION_LINES: usize = 4;
+const FOLD_LINES: usize = 4;
+const FOLD_HIDES_AT_LEAST: usize = 3;
+const FOLD_GUESS_CHARS: usize = 64;
 const DESCRIPTION_OPEN_H: f32 = 160.;
 
 pub(crate) struct Head {
@@ -35,15 +38,21 @@ pub(crate) struct Head {
 pub(crate) fn head(head: Head) -> Div {
     let accent = palette::accent();
 
+    // The lines carry set heights so the tile can be exactly as tall as the block beside it.
+    let (side, icon) = match head.byline.is_some() {
+        true => (SMALL_LINE * 2. + NAME_LINE, 1.5),
+        false => (SMALL_LINE + NAME_LINE, 1.25),
+    };
+
     let tile = div()
         .flex_none()
-        .size(px(TILE))
+        .size(rems(side))
         .rounded(tokens::RADIUS)
         .bg(palette::alpha(accent, 0x24))
         .flex()
         .items_center()
         .justify_center()
-        .child(svg().path(head.icon).size(px(20.)).text_color(accent));
+        .child(svg().path(head.icon).size(rems(icon)).text_color(accent));
 
     let words = div()
         .min_w_0()
@@ -53,12 +62,14 @@ pub(crate) fn head(head: Head) -> Div {
         .child(
             div()
                 .text_xs()
+                .line_height(rems(SMALL_LINE))
                 .text_color(palette::text_muted())
                 .child(head.kind),
         )
         .child(
             div()
                 .text_lg()
+                .line_height(rems(NAME_LINE))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(palette::text_bright())
                 .child(head.name),
@@ -66,25 +77,32 @@ pub(crate) fn head(head: Head) -> Div {
         .children(head.byline.map(|byline| {
             div()
                 .text_xs()
+                .line_height(rems(SMALL_LINE))
                 .text_color(palette::text_muted())
                 .child(byline)
-        }))
-        .children(head.purpose.map(|purpose| {
-            div()
-                .pt(tokens::SPACE_XS)
-                .text_xs()
-                .text_color(palette::text())
-                .child(purpose)
         }));
 
     div()
         .flex_none()
         .flex()
-        .flex_row()
-        .items_center()
-        .gap(tokens::SPACE_MD)
-        .child(tile)
-        .child(words)
+        .flex_col()
+        .gap(tokens::SPACE_SM)
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap(tokens::SPACE_MD)
+                .child(tile)
+                .child(words),
+        )
+        .children(head.purpose.map(|purpose| {
+            div()
+                .debug_selector(|| "package-card-purpose".into())
+                .text_xs()
+                .text_color(palette::text())
+                .child(purpose)
+        }))
 }
 
 /// What a package says and shows about itself, already cleaned where it was read.
@@ -166,9 +184,56 @@ impl RenderOnce for AuthorsView {
             )
             .child(Authors::label());
 
+        let measured = window.use_keyed_state(
+            SharedString::from(format!("package-card-fold-{}", self.key)),
+            cx,
+            |_, _| None::<(f32, SharedString, Vec<usize>)>,
+        );
+
         let description = description.map(|text| {
-            let folds =
-                text.chars().count() > DESCRIPTION_FOLD || text.lines().count() > DESCRIPTION_LINES;
+            let text: SharedString = plain(&text, DESCRIPTION_MAX, true).into();
+            let fold = match measured.read(cx) {
+                Some((_, of, starts)) if *of == text => fold_at(&text, starts),
+                _ => fold_at(&text, &guessed_starts(&text)),
+            };
+            let folds = fold.is_some();
+
+            let probe = {
+                let text = text.clone();
+                let measured = measured.clone();
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(0.))
+                    .text_xs()
+                    .child(
+                        canvas(
+                            move |bounds, window, cx| {
+                                let width = f32::from(bounds.size.width);
+                                let known = measured
+                                    .read(cx)
+                                    .as_ref()
+                                    .is_some_and(|(w, of, _)| *w == width && *of == text);
+                                if known || width <= 0. {
+                                    return;
+                                }
+
+                                let starts = line_starts(&text, bounds.size.width, window);
+                                let text = text.clone();
+                                cx.defer(move |cx| {
+                                    measured.update(cx, |measured, cx| {
+                                        *measured = Some((width, text, starts));
+                                        cx.notify();
+                                    });
+                                });
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .size_full(),
+                    )
+            };
 
             let toggle = folds.then(|| {
                 settings_ui::small_button(
@@ -191,12 +256,13 @@ impl RenderOnce for AuthorsView {
                 .keyed("package-card-description")
             });
 
-            let text: SharedString = match folds && !shown {
-                true => folded(&text).into(),
-                false => text,
+            let text: SharedString = match fold.filter(|_| !shown) {
+                Some(fold) => fold.of(&text).into(),
+                None => text,
             };
 
             div()
+                .relative()
                 .flex()
                 .flex_col()
                 .items_start()
@@ -214,6 +280,7 @@ impl RenderOnce for AuthorsView {
                         .child(text),
                 )
                 .children(toggle)
+                .child(probe)
         });
 
         let notes = notes.map(|notes| {
@@ -284,25 +351,109 @@ impl RenderOnce for AuthorsView {
     }
 }
 
-/// gpui's clamp measures the ellipsis against unwrapped width and drops the line it lands on.
-fn folded(text: &str) -> String {
-    let head = text
-        .lines()
-        .take(DESCRIPTION_LINES)
-        .collect::<Vec<_>>()
-        .join("\n");
-    let head = plain(&head, DESCRIPTION_MAX, true);
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Fold {
+    cut: usize,
+    dots: bool,
+}
 
-    let kept: String = head.chars().take(DESCRIPTION_FOLD).collect();
-    let cut = match head.chars().count() > DESCRIPTION_FOLD {
-        true => match kept.rfind(char::is_whitespace) {
-            Some(at) if at > kept.len() / 2 => &kept[..at],
-            _ => kept.as_str(),
-        },
-        false => kept.as_str(),
+impl Fold {
+    fn of(self, text: &str) -> String {
+        let head = text[..self.cut].trim_end();
+        match self.dots {
+            true => format!("{}...", head.trim_end_matches("...")),
+            false => head.to_string(),
+        }
+    }
+}
+
+/// Where a description folds, given the byte each drawn line starts at, or None to show it whole.
+/// gpui's own clamp measures the ellipsis against unwrapped width and drops the line it lands on.
+fn fold_at(text: &str, starts: &[usize]) -> Option<Fold> {
+    if starts.len() < FOLD_LINES + FOLD_HIDES_AT_LEAST {
+        return None;
+    }
+
+    let end = starts[FOLD_LINES];
+    let shown = &text[..end];
+
+    // A sentence or paragraph that ends on the last two lines reads whole without dots.
+    let tail = starts[FOLD_LINES - 2];
+    let ends = shown[tail..].char_indices().rfind(|&(at, c)| {
+        let next = shown[tail + at + c.len_utf8()..].chars().next();
+        c == '\n' || (matches!(c, '.' | '!' | '?') && next.is_none_or(char::is_whitespace))
+    });
+    if let Some((at, c)) = ends {
+        let cut = tail + at + if c == '\n' { 0 } else { c.len_utf8() };
+        return Some(Fold { cut, dots: false });
+    }
+
+    // Leave the last word of the line room for the dots, so they don't wrap onto a fifth line.
+    let last = starts[FOLD_LINES - 1];
+    let line = shown[last..].trim_end();
+    let mut cut = line.len();
+    while line.len() - cut < "...".len() + 1 {
+        match line[..cut].trim_end().rfind(char::is_whitespace) {
+            Some(at) if at > 0 => cut = at,
+            _ => break,
+        }
+    }
+    let cut = match cut {
+        0 => end,
+        _ => last + cut,
     };
+    Some(Fold { cut, dots: true })
+}
 
-    format!("{}...", cut.trim_end().trim_end_matches("..."))
+fn guessed_starts(text: &str) -> Vec<usize> {
+    let mut starts = vec![0];
+    let mut offset = 0;
+
+    for line in text.split('\n') {
+        if offset > 0 {
+            starts.push(offset);
+        }
+
+        let mut from = 0;
+        while line.len() - from > FOLD_GUESS_CHARS {
+            let window = line[from..].char_indices().nth(FOLD_GUESS_CHARS);
+            let limit = window.map(|(at, _)| from + at).unwrap_or(line.len());
+            let at = line[from..limit]
+                .rfind(' ')
+                .map(|at| from + at + 1)
+                .filter(|&at| at > from)
+                .unwrap_or(limit);
+            starts.push(offset + at);
+            from = at;
+        }
+
+        offset += line.len() + 1;
+    }
+
+    starts
+}
+
+fn line_starts(text: &str, width: gpui::Pixels, window: &mut Window) -> Vec<usize> {
+    let style = window.text_style();
+    let size = style.font_size.to_pixels(window.rem_size());
+    let mut wrapper = window.text_system().line_wrapper(style.font(), size);
+
+    let mut starts = vec![0];
+    let mut offset = 0;
+    for line in text.split('\n') {
+        if offset > 0 {
+            starts.push(offset);
+        }
+        let fragments = [gpui::LineFragment::text(line)];
+        starts.extend(
+            wrapper
+                .wrap_line(&fragments, width)
+                .map(|boundary| offset + boundary.ix),
+        );
+        offset += line.len() + 1;
+    }
+
+    starts
 }
 
 // ── What rox says ──
@@ -529,21 +680,68 @@ fn body(head_of: Head, authors: Option<Authors>, key: String, rows: Vec<AnyEleme
 mod tests {
     use super::*;
 
+    /// Drawn lines of `words` words of four letters each, a line of `per` words at a time.
+    fn wrapped(words: usize, per: usize) -> (String, Vec<usize>) {
+        let text = vec!["word"; words].join(" ");
+        let starts = (0..words).step_by(per).map(|word| word * 5).collect();
+        (text, starts)
+    }
+
     #[test]
-    fn a_folded_description_always_ends_in_an_ellipsis() {
-        let long = "word ".repeat(80);
-        let cut = folded(long.trim());
-        assert!(cut.ends_with("..."), "{cut}");
-        assert!(cut.chars().count() <= DESCRIPTION_FOLD + 3, "{cut}");
+    fn a_description_just_past_the_fold_shows_whole() {
+        let lines = FOLD_LINES + FOLD_HIDES_AT_LEAST - 1;
+        let (text, starts) = wrapped(lines * 10, 10);
+        assert_eq!(starts.len(), lines);
+        assert_eq!(fold_at(&text, &starts), None);
 
-        let lines = "one\ntwo\nthree\nfour\nfive";
-        assert_eq!(folded(lines), "one\ntwo\nthree\nfour...");
+        let short = "one\ntwo\nthree\nfour\nfive\nsix";
+        assert_eq!(fold_at(short, &guessed_starts(short)), None);
+    }
 
-        let words = format!("{} tail", "a".repeat(DESCRIPTION_FOLD - 3));
-        assert_eq!(
-            folded(&words),
-            format!("{}...", "a".repeat(DESCRIPTION_FOLD - 3))
+    #[test]
+    fn a_long_description_folds_after_four_lines_on_a_word() {
+        let (text, starts) = wrapped(200, 10);
+        let fold = fold_at(&text, &starts).expect("folds");
+        let shown = fold.of(&text);
+
+        assert!(fold.dots && shown.ends_with("word..."), "{shown}");
+        assert!(fold.cut <= starts[FOLD_LINES] && fold.cut > starts[FOLD_LINES - 1]);
+        assert!(
+            shown.len() < starts[FOLD_LINES] + 3,
+            "the dots stay on the fourth line"
         );
+    }
+
+    #[test]
+    fn a_fold_ends_on_a_sentence_when_one_closes_near_it() {
+        let text = format!(
+            "{} Ends here. {}",
+            vec!["word"; 34].join(" "),
+            vec!["more"; 60].join(" ")
+        );
+        let starts: Vec<usize> = (0..text.len()).step_by(50).collect();
+
+        let fold = fold_at(&text, &starts).expect("folds");
+        assert!(!fold.dots);
+        assert!(fold.of(&text).ends_with("Ends here."), "{}", fold.of(&text));
+    }
+
+    #[test]
+    fn the_folded_text_is_the_start_of_the_whole_cleaned_text() {
+        let raw = format!(
+            "  Glass \u{202e}over  hills.\n\n\n{}",
+            "Long words here. ".repeat(40)
+        );
+        let text = plain(&raw, DESCRIPTION_MAX, true);
+
+        for starts in [guessed_starts(&text), wrapped(400, 9).1] {
+            let starts: Vec<usize> = starts.into_iter().filter(|&s| s < text.len()).collect();
+            let Some(fold) = fold_at(&text, &starts) else {
+                panic!("{text} doesn't fold");
+            };
+            let shown = fold.of(&text);
+            assert!(text.starts_with(shown.trim_end_matches("...")), "{shown}");
+        }
     }
 
     #[test]

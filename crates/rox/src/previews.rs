@@ -1,5 +1,5 @@
-//! A preview can show anything, a fake of rox's consent card included, so it's only drawn
-//! small in a frame of its own under a label naming whose it is.
+//! A preview can show anything, a fake of rox's consent card included, so it's only drawn in a
+//! frame of its own, no larger than a bounded tile, under a label naming whose it is.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -32,6 +32,9 @@ const ROW_W: f32 = 56.;
 const ROW_H: f32 = 35.;
 pub(crate) const STRIP_W: f32 = 112.;
 const STRIP_H: f32 = 70.;
+
+const TILE_MIN: f32 = 88.;
+const TILE_MAX: f32 = 256.;
 
 #[derive(Clone, Debug)]
 enum Source {
@@ -433,17 +436,48 @@ pub(crate) fn row_thumb(set: Option<Set>, id: &str, cx: &mut App) -> Option<AnyE
     )
 }
 
-fn strip_layout(count: usize, room: Option<f32>) -> (usize, usize) {
-    let Some(room) = room else {
-        return (count, 0);
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct StripRow {
+    pictures: usize,
+    more: usize,
+    w: f32,
+}
+
+impl StripRow {
+    fn h(&self) -> f32 {
+        self.w * STRIP_H / STRIP_W
+    }
+
+    fn tiles(&self) -> usize {
+        self.pictures + usize::from(self.more > 0)
+    }
+}
+
+fn strip_layout(count: usize, room: Option<f32>) -> StripRow {
+    let Some(room) = room.filter(|_| count > 1) else {
+        return StripRow {
+            pictures: count,
+            more: 0,
+            w: STRIP_W,
+        };
     };
 
     let gap = f32::from(tokens::SPACE_XS);
-    let fits = (((room + gap) / (STRIP_W + gap)).floor() as usize).max(2);
-    match count <= fits {
+    let fits = (((room + gap) / (TILE_MIN + gap)).floor() as usize).max(2);
+    let (pictures, more) = match count <= fits {
         true => (count, 0),
         false => (fits - 1, count - (fits - 1)),
-    }
+    };
+
+    let mut row = StripRow {
+        pictures,
+        more,
+        w: 0.,
+    };
+    let tiles = row.tiles() as f32;
+    row.w = ((room - gap * (tiles - 1.)) / tiles).min(TILE_MAX);
+
+    row
 }
 
 #[derive(IntoElement)]
@@ -470,14 +504,15 @@ impl RenderOnce for Strip {
             cx,
             |_, _| None::<f32>,
         );
-        let (count, more) = strip_layout(shown.len(), *room.read(cx));
+        let row = strip_layout(shown.len(), *room.read(cx));
+        let (count, more, w, h) = (row.pictures, row.more, row.w, row.h());
         let tip = rox_i18n::t!("previews-thumb-tip", name = set.name.to_string());
 
         let mut thumbs: Vec<AnyElement> = shown
             .iter()
             .take(count)
             .map(|&index| {
-                let picture = framed(&set, index, STRIP_W, STRIP_H, cx);
+                let picture = framed(&set, index, w, h, cx);
                 let open_set = set.clone();
                 let tip = tip.clone();
                 div()
@@ -497,8 +532,8 @@ impl RenderOnce for Strip {
                 div()
                     .id("preview-strip-more")
                     .flex_none()
-                    .w(px(STRIP_W))
-                    .h(px(STRIP_H))
+                    .w(px(w))
+                    .h(px(h))
                     .rounded(tokens::RADIUS)
                     .border_1()
                     .border_color(palette::border_light())
@@ -1023,17 +1058,51 @@ mod tests {
         assert_eq!(plain("\u{200f}\u{2066}", 10), "");
     }
 
+    /// The author's panel inside each card: the card's width less its padding and the panel's.
+    const ROOMS: [f32; 2] = [
+        crate::package_card::WIDTH - 52.,
+        crate::enable_card::WIDTH - 52.,
+    ];
+
+    #[test]
+    fn a_strip_fills_the_row_with_even_tiles() {
+        let gap = f32::from(tokens::SPACE_XS);
+
+        for room in ROOMS {
+            for count in 2..=preview::MAX_COUNT {
+                let row = strip_layout(count, Some(room));
+                let tiles = row.tiles() as f32;
+                let used = row.w * tiles + gap * (tiles - 1.);
+
+                assert_eq!(row.pictures + row.more, count, "{count} at {room}");
+                assert!((used - room).abs() < 0.01, "{count} at {room}: {used}");
+                assert!(row.w <= TILE_MAX, "{count} at {room}: {}", row.w);
+                assert!(row.w >= TILE_MIN, "{count} at {room}: {}", row.w);
+                assert!((row.h() * STRIP_W / STRIP_H - row.w).abs() < 0.01);
+            }
+        }
+    }
+
     #[test]
     fn a_strip_counts_what_doesnt_fit_in_a_tile_after_the_rest() {
-        assert_eq!(strip_layout(3, Some(344.)), (3, 0));
-        assert_eq!(strip_layout(5, Some(344.)), (2, 3), "two, then +3");
-        assert_eq!(strip_layout(6, Some(344.)), (2, 4));
+        let [apply, consent] = ROOMS;
 
-        assert_eq!(strip_layout(6, Some(600.)), (4, 2));
-        assert_eq!(strip_layout(6, Some(700.)), (6, 0));
+        assert_eq!((strip_layout(4, Some(apply)).pictures), 4);
+        assert_eq!(strip_layout(5, Some(apply)).more, 2, "three, then +2");
+        assert_eq!(strip_layout(6, Some(apply)).more, 3);
 
-        assert_eq!(strip_layout(5, Some(200.)), (1, 4));
+        assert_eq!(strip_layout(5, Some(consent)).more, 0);
+        assert_eq!(strip_layout(6, Some(consent)).pictures, 4, "four, then +2");
+        assert_eq!(strip_layout(6, Some(consent)).more, 2);
+    }
 
-        assert_eq!(strip_layout(5, None), (5, 0));
+    #[test]
+    fn a_strip_tile_stops_growing_at_the_bound() {
+        assert_eq!(strip_layout(2, Some(1200.)).w, TILE_MAX);
+
+        let lone = strip_layout(1, Some(ROOMS[1]));
+        assert_eq!((lone.pictures, lone.more, lone.w), (1, 0, STRIP_W));
+
+        assert_eq!(strip_layout(5, None).w, STRIP_W);
     }
 }

@@ -7,7 +7,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_component::scroll::Scrollbar;
+use gpui_component::scroll::{Scrollbar, ScrollbarShow};
 use gpui_component::{Icon, Selectable, Sizable as _};
 
 use rox_design::assets::icons;
@@ -910,16 +910,10 @@ pub fn dialog_card(
         .border_1()
         .border_color(palette::border_light())
         .shadow_md()
-        .child(
-            div()
-                .id(id)
-                .flex()
-                .flex_col()
-                .min_h_0()
-                .overflow_y_scroll()
-                .p(tokens::SPACE_MD)
-                .child(body),
-        )
+        .child(DialogBody {
+            id: id.into(),
+            body: body.into_any_element(),
+        })
         .child(
             div()
                 .flex_none()
@@ -929,6 +923,51 @@ pub fn dialog_card(
                 .border_color(palette::border())
                 .child(footer),
         )
+}
+
+const DIALOG_SCROLL_LANE: Pixels = px(16.);
+
+#[derive(IntoElement)]
+struct DialogBody {
+    id: ElementId,
+    body: AnyElement,
+}
+
+impl RenderOnce for DialogBody {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let scroll = window
+            .with_id(self.id.clone(), |window| {
+                window.use_keyed_state("dialog-body-scroll", cx, |_, _| ScrollHandle::new())
+            })
+            .read(cx)
+            .clone();
+        let cut_off = scroll.max_offset().height > px(0.);
+
+        // A body allowed to shrink squeezes its own min_h_0 parts to nothing and never overflows.
+        let column = div()
+            .id(self.id)
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&scroll)
+            .p(tokens::SPACE_MD)
+            .when(cut_off, |d| d.pr(DIALOG_SCROLL_LANE))
+            .child(div().flex_none().flex().flex_col().child(self.body));
+
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .child(column)
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(Scrollbar::vertical(&scroll).scrollbar_show(ScrollbarShow::Always)),
+            )
+    }
 }
 
 pub struct ConfirmText {

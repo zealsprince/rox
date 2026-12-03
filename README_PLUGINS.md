@@ -103,17 +103,22 @@ It asks for more under `sandbox`, and the card names each ask:
   the user sets in one of its config fields ([A folder the user picks](#a-folder-the-user-picks)).
   Each is read-only. A name this rox doesn't know is skipped.
 
-With an ask, the banner reads "Sandboxed: it can't read your files or use the network,
-except for what it asks for below." and each ask is a row under "It also asks for".
+With an ask, the banner's first line says what it reads and what it reaches, one clause
+each. A plugin with `"network": true` reads "Sandboxed: it can't read your files. It can
+reach any computer on the network.", and one that also reads `music` reads "Sandboxed: it
+reads only the folders listed below. It can reach any computer on the network." Where
+this system can't hold a host list, the banner says any computer. Each ask is a row under
+"It asks for".
 
 Under the network's row, one line says what the plugin could send to the computers it
 reaches, built from what your manifest makes rox hand it: what's in the folders it
-reads, what the user types into its settings (with passwords named when a field has
-`"format": "password"`), what the user browses, searches for, plays and keeps through a
-source, what they fill in for an action with `params`, the tags of tracks rox asks a
-lyrics or tag provider about and the artists it asks an artist provider about, each
-while that switch is on, and the paths of its own folders, which can show the user's
-name. Declare only what you use: each capability adds to that line.
+reads, what the user sets in its settings on the Plugins page (with passwords named when
+a field has `"format": "password"`), what the user opens, searches for, plays and keeps
+in your source, named by your plugin's name, the artist and title of songs not in the
+library that rox looks for there, what they fill in for the menu items whose action has
+`params`, the tags of tracks rox asks a lyrics or tag provider about and the artists it
+asks an artist provider about, each while that switch is on, and the paths of its own
+folders, which can show the user's name. Declare only what you use: each capability adds to that line.
 
 What changes for the plugin:
 

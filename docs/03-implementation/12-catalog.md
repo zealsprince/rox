@@ -143,7 +143,7 @@ A row and the card word a tier as the enable card's banner does, with its icon a
 | Tier | Row | Card's banner |
 |---|---|---|
 | Sandboxed | Sandboxed | Sandboxed: it can't read your files or use the network. |
-| Sandboxed, asking | Sandboxed, uses the network (or reads your folders) | Sandboxed: it can't read your files or use the network, except for what it asks for below. Then each ask as the card words it, hosts folded after three with the count kept |
+| Sandboxed, asking | Sandboxed, uses the network (or reads your folders) | The enable card's first line for those asks (`sandboxed_line`), one clause for files and one for the network, with a host list this system can't hold read as any computer. Then each ask as the card words it under "It asks for", hosts folded after three with the count kept |
 | Unconfined | Runs with your permissions | Not sandboxed: it runs with your permissions... |
 | Unknown | Doesn't say whether it's sandboxed | The catalog doesn't say whether it runs in the sandbox... |
 | Any, on a system rox can't sandbox | Runs with your permissions here | Not sandboxed, then the card's own reason for this system |

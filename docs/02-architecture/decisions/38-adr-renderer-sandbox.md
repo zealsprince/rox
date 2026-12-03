@@ -145,3 +145,5 @@ for it or ships it, and the profile's system paths are tested on NixOS only.
 **Amended 2026-11-28: plugins sandboxed by default.** Andrew's call. [ADR 39](39-adr-plugin-sandbox.md) is decided: a plugin runs in this sandbox unless it asks for `unconfined`, and a plugin with a host list is held to it by a proxy in rox. Decision 6 no longer describes plugins. A renderer's tier, its key and its card are unchanged.
 
 **Amended 2026-11-28: what a renderer with the network could send.** [ADR 39](39-adr-plugin-sandbox.md)'s card line applies to a renderer: under its network ask, one line names what it could send to any computer, from what it reads and what rox sends it. Its tier, key and change list are unchanged.
+
+**Amended 2026-12-03: the banner's words.** A renderer that asks reads a first line built from its asks under [ADR 35](35-adr-package-security.md)'s amendment of the same date, in place of the banner quoted in the 2026-11-27 amendments, and its asks sit under "It asks for". The tiers, the keys and the second line are unchanged.

@@ -25,7 +25,7 @@ use rox_plugins::sandbox::{Support, Unavailable};
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
 
 use crate::catalog;
-use crate::enable_card::{Tone, no_sandbox};
+use crate::enable_card::{Reach, Tone, no_sandbox, sandboxed_line};
 use crate::startup::updates::CURRENT;
 use rox_package::preview::Preview;
 use rox_panel_kit::PlaceholderKey as _;
@@ -360,6 +360,7 @@ struct Listing {
     asking: HashSet<String>,
     from_file: HashSet<String>,
     unavailable: Option<Unavailable>,
+    hosts_unheld: bool,
     platform: String,
     found: HashSet<String>,
     was: HashMap<String, Option<Tier>>,
@@ -431,9 +432,9 @@ fn listing(index: Index) -> Listing {
         .collect();
     listing.updates = updates.iter().map(Summary::key).collect();
 
-    listing.unavailable = match rox_plugins::sandbox::support() {
-        Support::Sandbox { .. } => None,
-        Support::Unavailable(why) => Some(why),
+    (listing.unavailable, listing.hosts_unheld) = match rox_plugins::sandbox::support() {
+        Support::Sandbox { gaps, .. } => (None, gaps.hosts),
+        Support::Unavailable(why) => (Some(why), false),
     };
     listing.platform = catalog::platform();
 
@@ -2363,6 +2364,16 @@ fn ask_row(icon: &'static str, text: SharedString, note: SharedString, tint: Rgb
         )
 }
 
+fn asks_line(asks: &wire::Asks, hosts_unheld: bool) -> SharedString {
+    let reach = match (asks.network, asks.hosts.is_empty()) {
+        (false, _) => None,
+        (true, false) if !hosts_unheld => Some(Reach::Listed),
+        (true, _) => Some(Reach::Any),
+    };
+
+    sandboxed_line(!asks.read.is_empty(), reach)
+}
+
 fn runs_block(entry: &Entry, listing: &Listing) -> Option<Div> {
     let tier = entry.tier.as_ref()?;
     let renderer = entry.kind == Kind::Renderer;
@@ -2381,7 +2392,7 @@ fn runs_block(entry: &Entry, listing: &Listing) -> Option<Div> {
             no_sandbox(why, renderer),
         ],
         (Tier::Sandboxed, None) => vec![rox_i18n::t!("settings-plugins-card-sandboxed"), uses()],
-        (Tier::Asks(_), None) => vec![rox_i18n::t!("settings-plugins-card-sandboxed-asks"), uses()],
+        (Tier::Asks(asks), None) => vec![asks_line(asks, listing.hosts_unheld), uses()],
         (Tier::Unconfined, _) => vec![rox_i18n::t!("settings-plugins-card-not-sandboxed")],
         (Tier::Unknown, _) => vec![rox_i18n::t!("catalog-runs-unknown")],
     };
@@ -3129,6 +3140,42 @@ mod tests {
             .map(|entry| listing.installed.contains(&entry.key))
             .collect();
         assert_eq!(installed, [false, true]);
+    }
+
+    #[test]
+    fn a_catalog_entrys_headline_is_the_one_its_card_will_show() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let asks = |network: bool, hosts: &[&str], read: &[&str]| wire::Asks {
+            network,
+            hosts: hosts.iter().map(|host| host.to_string()).collect(),
+            read: read.iter().map(|folder| folder.to_string()).collect(),
+        };
+        let key = |asks: wire::Asks, unheld: bool| asks_line(&asks, unheld);
+
+        assert_eq!(
+            key(asks(true, &[], &[]), false),
+            rox_i18n::t!("settings-plugins-card-sandboxed-network")
+        );
+        assert_eq!(
+            key(asks(true, &["example.org"], &[]), false),
+            rox_i18n::t!("settings-plugins-card-sandboxed-hosts")
+        );
+        assert_eq!(
+            key(asks(true, &["example.org"], &[]), true),
+            rox_i18n::t!("settings-plugins-card-sandboxed-network")
+        );
+        assert_eq!(
+            key(asks(false, &[], &["music"]), false),
+            rox_i18n::t!("settings-plugins-card-sandboxed-folders")
+        );
+        assert_eq!(
+            key(asks(true, &["example.org"], &["library"]), false),
+            rox_i18n::t!("settings-plugins-card-sandboxed-folders-hosts")
+        );
+        assert_eq!(
+            key(asks(true, &[], &["music"]), false),
+            rox_i18n::t!("settings-plugins-card-sandboxed-folders-network")
+        );
     }
 
     #[test]

@@ -1103,9 +1103,10 @@ a renderer's card uses. Each item is a call or a grant in the host:
 | Item | Where rox hands it over |
 |---|---|
 | What's in the library's folders, the folders it names, the folder a config field picks | The `read` grants (`plugin_confinement`, `renderers.rs`) |
-| What you type into its settings, passwords included when a field has `"format": "password"` | `config` in `hello` (`Host::start`, `rox-plugins/src/host.rs`) |
-| What you browse, search for, play and keep from a source | `source.browse`, `source.search`, `source.open`, `source.radio`, `source.sync` and `source.flags` (`plugins.rs`, `stream.rs`), and the artist and title of an Unknown row played from it (`find_track`) |
-| What you fill in for its menu items, when an action declares `params` | `source.action` (`plugin_actions.rs`) |
+| What you set in its settings on the Plugins page, the passwords you enter there included when a field has `"format": "password"` | `config` in `hello` (`Host::start`, `rox-plugins/src/host.rs`) |
+| What you open, search for, play and keep in a source, named by the plugin's name | `source.browse`, `source.search`, `source.open`, `source.radio`, `source.sync` and `source.flags` (`plugins.rs`, `stream.rs`) |
+| The artist and title of songs not in your library that rox looks for in it | `find_track` (`plugins.rs`), from a History row, a Biography panel or the queue's resolver (`unknown_play.rs`, `biography.rs`, `unknown_resolver.rs`) |
+| What you fill in for the menu items it adds, when an action declares `params` | `source.action` (`plugin_actions.rs`) |
 | The artist, title, album and length of tracks rox looks up lyrics or tags for | `provider.lyrics` and `provider.metadata`, only while the record's switch is on (`providers_on`, `plugins.rs`) |
 | The artists a Biography panel shows | `provider.artist`, only while Artist Info is on (`artists.rs`) |
 | The paths of its own folders | `data_dir` in `hello` and the folder it runs in |
@@ -1133,7 +1134,9 @@ The card's words for a plugin, past the renderer's ones it shares:
 
 | Where | English |
 |---|---|
+| Banner, first line | One clause for files and one for the network (`sandboxed_line`, `rox/src/enable_card.rs`): Sandboxed: it can't read your files or use the network. / ...it can't read your files. It can reach any computer on the network. / ...it can't read your files and reaches only the computers listed below. / ...it can't use the network and reads only the folders listed below. / ...it reads only the folders and reaches only the computers listed below. / ...it reads only the folders listed below. It can reach any computer on the network. A picked folder or an interpreter counts as a folder, and a host list this system can't hold as any computer |
 | Banner, second line | It can keep files in a data folder of its own. |
+| Asks heading | It asks for |
 | Banner, no sandbox here | rox has no sandbox for plugins on this system. |
 | Ask, any host | The network: Any computer, on the internet, your local network or this one. |
 | Ask, a list | Only these { $count } computers on the network, each host as written below it, folded behind "{ $count } computers" past five |

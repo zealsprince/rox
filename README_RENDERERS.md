@@ -78,8 +78,9 @@ line saying where a renderer draws. Then, in this order:
 - how it runs, in a banner whose colour and icon follow what it can reach: a lock for
   the sandbox with nothing extra, an open lock when it asks for more or this kernel
   can't stop something, and a struck-out shield when nothing confines it (see
-  [The sandbox](#the-sandbox)). The banner says first what it can't reach. Each ask past
-  the sandbox is a row of its own under "It also asks for": the network, your library's
+  [The sandbox](#the-sandbox)). The banner's first line says what it reads and what it
+  reaches, one clause each, so it never names a limit and takes it back. Each ask past
+  the sandbox is a row of its own under "It asks for": the network, your library's
   folders, the folders it names, and an interpreter outside the system's folders with
   its paths. Under the network's row, one line says what it could send to any computer:
   what it reads and what rox sends it, each named. Anything an older kernel can't stop

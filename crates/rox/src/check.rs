@@ -1042,9 +1042,9 @@ mod tests {
             "{text}"
         );
         let banner = text
-            .find("Sandboxed: it can't read your files or use the network, except")
+            .find("Sandboxed: it reads only the folders listed below. It can reach any computer")
             .unwrap();
-        let asks = text.find("It also asks for\n- The network").unwrap();
+        let asks = text.find("It asks for\n- The network").unwrap();
         let gets = text.find("It will have access to").unwrap();
         assert!(banner < asks && asks < gets, "{text}");
         assert_eq!(report["card"]["runs"]["tone"], "caution");

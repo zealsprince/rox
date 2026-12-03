@@ -516,11 +516,23 @@ impl EnableCard {
         };
 
         let lines = match tier {
-            Tier::Sandboxed { interpreter, .. } => vec![
-                match asks_past(tier) || !interpreter.is_empty() {
-                    true => rox_i18n::t!("settings-plugins-card-sandboxed-asks"),
-                    false => rox_i18n::t!("settings-plugins-card-sandboxed"),
-                },
+            Tier::Sandboxed {
+                network,
+                hosts,
+                folders,
+                picked,
+                interpreter,
+                gaps,
+            } => vec![
+                sandboxed_line(
+                    !folders.is_empty() || !picked.is_empty() || !interpreter.is_empty(),
+                    match (*network, hosts.is_empty()) {
+                        (true, _) => Some(Reach::Any),
+                        (false, true) => None,
+                        (false, false) if gaps.hosts => Some(Reach::Any),
+                        (false, false) => Some(Reach::Listed),
+                    },
+                ),
                 match renderer {
                     true => rox_i18n::t!("settings-plugins-card-sandboxed-uses"),
                     false => rox_i18n::t!("settings-plugins-card-sandboxed-uses-plugin"),
@@ -808,7 +820,7 @@ impl EnableCard {
     }
 
     pub(crate) fn body(&self) -> Div {
-        div().flex().flex_col().min_h_0().child(CardView {
+        div().flex().flex_col().child(CardView {
             model: self.model(),
             open: self.open.clone(),
             previews: crate::previews::Set::of_plugin(&self.folder),
@@ -862,6 +874,18 @@ pub(crate) fn is_ask(grant: Grant) -> bool {
     )
 }
 
+/// One clause for files and one for the network, so it never states a limit and takes it back.
+pub(crate) fn sandboxed_line(reads: bool, reach: Option<Reach>) -> SharedString {
+    rox_i18n::t!(match (reads, reach) {
+        (false, None) => "settings-plugins-card-sandboxed",
+        (false, Some(Reach::Any)) => "settings-plugins-card-sandboxed-network",
+        (false, Some(Reach::Listed)) => "settings-plugins-card-sandboxed-hosts",
+        (true, None) => "settings-plugins-card-sandboxed-folders",
+        (true, Some(Reach::Any)) => "settings-plugins-card-sandboxed-folders-network",
+        (true, Some(Reach::Listed)) => "settings-plugins-card-sandboxed-folders-hosts",
+    })
+}
+
 fn asks_past(tier: &Tier) -> bool {
     match tier {
         Tier::Sandboxed {
@@ -887,7 +911,8 @@ pub(crate) enum Given {
     Folders { names: String, count: usize },
     Picked,
     Settings { secret: bool },
-    Browsing,
+    Browsing(String),
+    Unknown(String),
     ActionParams,
     Lyrics,
     Tags,
@@ -939,7 +964,9 @@ pub(crate) fn given(manifest: &Manifest) -> Vec<Given> {
     }
 
     if let Some(source) = &caps.source {
-        given.push(Given::Browsing);
+        let name = plain(&manifest.name, NAME_MAX, false);
+        given.push(Given::Browsing(name.clone()));
+        given.push(Given::Unknown(name));
         let asks = |params: &serde_json::Value| {
             params["properties"]
                 .as_object()
@@ -994,7 +1021,12 @@ pub(crate) fn sends(given: &[Given], reach: Reach) -> SharedString {
             Given::Settings { secret: true } => {
                 rox_i18n::t!("settings-plugins-card-sends-settings-secret")
             }
-            Given::Browsing => rox_i18n::t!("settings-plugins-card-sends-browsing"),
+            Given::Browsing(name) => {
+                rox_i18n::t!("settings-plugins-card-sends-browsing", name = name.as_str())
+            }
+            Given::Unknown(name) => {
+                rox_i18n::t!("settings-plugins-card-sends-unknown", name = name.as_str())
+            }
             Given::ActionParams => rox_i18n::t!("settings-plugins-card-sends-action-params"),
             Given::Lyrics => rox_i18n::t!("settings-plugins-card-sends-lyrics"),
             Given::Tags => rox_i18n::t!("settings-plugins-card-sends-tags"),
@@ -1190,7 +1222,6 @@ impl RenderOnce for CardView {
         let mut card = div()
             .flex()
             .flex_col()
-            .min_h_0()
             .gap(tokens::SPACE_MD + tokens::SPACE_XS);
         let mut head = Some(package_card::Head {
             icon: match renderer {
@@ -1365,11 +1396,9 @@ fn runs_view(runs: Runs, open: &Rc<Open>, host: EntityId) -> Div {
         )
 }
 
-fn sections_view(sections: Vec<Section>, open: &Rc<Open>, host: EntityId) -> impl IntoElement {
+fn sections_view(sections: Vec<Section>, open: &Rc<Open>, host: EntityId) -> Div {
     div()
-        .id("enable-card-list")
-        .min_h_0()
-        .overflow_y_scroll()
+        .flex_none()
         .flex()
         .flex_col()
         .gap(tokens::SPACE_MD)
@@ -2185,7 +2214,7 @@ pub(crate) mod tests {
         assert_eq!(
             model.runs.lines,
             [
-                rox_i18n::t!("settings-plugins-card-sandboxed-asks"),
+                rox_i18n::t!("settings-plugins-card-sandboxed-network"),
                 rox_i18n::t!("settings-plugins-card-sandboxed-uses-plugin"),
             ]
         );
@@ -2401,7 +2430,7 @@ pub(crate) mod tests {
         assert!(others.iter().all(|w| !w.contains("Pretty bars")));
         assert_eq!(
             model.runs.lines[0],
-            rox_i18n::t!("settings-plugins-card-sandboxed-asks")
+            rox_i18n::t!("settings-plugins-card-sandboxed-folders-network")
         );
         assert_eq!(asks(&model).len(), 3);
     }
@@ -2453,7 +2482,8 @@ pub(crate) mod tests {
         assert_eq!(
             text(&row.sends),
             Some(
-                "What it could send there: what you browse, search for, play and keep from it; \
+                "What it could send there: what you open, search for, play and keep in Tones; \
+                 the artist and title of songs not in your library that rox looks for in Tones; \
                  the paths of its own folders, which can show your user name."
             )
         );
@@ -2505,7 +2535,7 @@ pub(crate) mod tests {
             Some(
                 "What it could send to any computer: what's in your library's folders; \
                  what's in your Music, Pictures folders; \
-                 what you type into its settings, passwords included; \
+                 what you enter in its settings on the Plugins page, passwords included; \
                  the artist, title, album and length of tracks rox looks up lyrics for, \
                  while its Lyrics switch is on; \
                  the artist, title, album and length of tracks you look up tags for, \
@@ -2542,7 +2572,8 @@ pub(crate) mod tests {
             [
                 Given::Picked,
                 Given::Settings { secret: false },
-                Given::Browsing,
+                Given::Browsing("Tones".into()),
+                Given::Unknown("Tones".into()),
                 Given::ActionParams,
                 Given::Paths,
             ]
@@ -2776,6 +2807,321 @@ pub(crate) mod tests {
         assert!(seen[7].contains("вашої папки"), "{}", seen[7]);
     }
 
+    fn plugin_headline(sandbox: Value, tier: Tier) -> SharedString {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let loaded = plugin_with(json!({ "source": { "label": "T" }, "sandbox": sandbox }));
+        card(loaded, None, Some(tier)).model().runs.lines[0].clone()
+    }
+
+    fn folders_and_hosts(hosts: &[&str], hosts_gap: bool) -> Tier {
+        let Tier::Sandboxed {
+            network,
+            hosts,
+            picked,
+            interpreter,
+            gaps,
+            ..
+        } = hosts_tier(hosts, hosts_gap)
+        else {
+            unreachable!()
+        };
+
+        Tier::Sandboxed {
+            network,
+            hosts,
+            folders: vec![Folder::Music],
+            picked,
+            interpreter,
+            gaps,
+        }
+    }
+
+    #[test]
+    fn a_plugin_that_asks_for_nothing_says_it_reaches_nothing() {
+        assert_eq!(
+            plugin_headline(json!({}), sandboxed(false, Vec::new(), 7)),
+            "Sandboxed: it can't read your files or use the network."
+        );
+    }
+
+    #[test]
+    fn a_plugin_with_the_network_never_says_it_cant_use_it() {
+        assert_eq!(
+            plugin_headline(json!({ "network": true }), sandboxed(true, Vec::new(), 7)),
+            "Sandboxed: it can't read your files. It can reach any computer on the network."
+        );
+    }
+
+    #[test]
+    fn a_plugin_with_a_host_list_reaches_only_those() {
+        let hosts = ["api.example.org"];
+        assert_eq!(
+            plugin_headline(json!({ "network": hosts }), hosts_tier(&hosts, false)),
+            "Sandboxed: it can't read your files and reaches only the computers listed below."
+        );
+    }
+
+    #[test]
+    fn a_plugin_that_reads_folders_reads_only_those() {
+        assert_eq!(
+            plugin_headline(
+                json!({ "read": ["music"] }),
+                sandboxed(false, vec![Folder::Music], 7)
+            ),
+            "Sandboxed: it can't use the network and reads only the folders listed below."
+        );
+    }
+
+    #[test]
+    fn a_plugin_with_folders_and_a_host_list_names_both_limits() {
+        let hosts = ["api.example.org"];
+        assert_eq!(
+            plugin_headline(
+                json!({ "read": ["music"], "network": hosts }),
+                folders_and_hosts(&hosts, false)
+            ),
+            "Sandboxed: it reads only the folders and reaches only the computers listed below."
+        );
+    }
+
+    #[test]
+    fn a_plugin_with_folders_and_the_network_reaches_any_computer() {
+        assert_eq!(
+            plugin_headline(
+                json!({ "read": ["music"], "network": true }),
+                sandboxed(true, vec![Folder::Music], 7)
+            ),
+            "Sandboxed: it reads only the folders listed below. It can reach any computer on \
+             the network."
+        );
+    }
+
+    #[test]
+    fn a_host_list_this_system_cant_hold_isnt_called_a_limit() {
+        let hosts = ["api.example.org"];
+        assert_eq!(
+            plugin_headline(json!({ "network": hosts }), hosts_tier(&hosts, true)),
+            rox_i18n::t!("settings-plugins-card-sandboxed-network")
+        );
+        assert_eq!(
+            plugin_headline(
+                json!({ "read": ["music"], "network": hosts }),
+                folders_and_hosts(&hosts, true)
+            ),
+            rox_i18n::t!("settings-plugins-card-sandboxed-folders-network")
+        );
+    }
+
+    #[test]
+    fn a_picked_folder_or_an_interpreter_is_a_read() {
+        let picked = Tier::Sandboxed {
+            network: false,
+            hosts: Vec::new(),
+            folders: Vec::new(),
+            picked: vec!["folder".into()],
+            interpreter: Vec::new(),
+            gaps: rox_plugins::sandbox::Gaps::of_abi(7),
+        };
+        assert_eq!(
+            plugin_headline(json!({}), picked),
+            rox_i18n::t!("settings-plugins-card-sandboxed-folders")
+        );
+
+        let interpreter = Tier::Sandboxed {
+            network: false,
+            hosts: Vec::new(),
+            folders: Vec::new(),
+            picked: Vec::new(),
+            interpreter: vec!["/opt/python/bin/python3".into()],
+            gaps: rox_plugins::sandbox::Gaps::of_abi(7),
+        };
+        assert_eq!(
+            plugin_headline(json!({}), interpreter),
+            rox_i18n::t!("settings-plugins-card-sandboxed-folders")
+        );
+    }
+
+    #[test]
+    fn a_renderers_headline_follows_its_asks_and_keeps_its_second_line() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let lines = |access: Value, tier: Tier| {
+            let loaded = renderer_with(json!({ "label": "Bars", "access": access }));
+            card(loaded, None, Some(tier)).model().runs.lines
+        };
+        let uses = rox_i18n::t!("settings-plugins-card-sandboxed-uses");
+
+        for (access, tier, headline) in [
+            (
+                json!({}),
+                sandboxed(false, Vec::new(), 7),
+                "Sandboxed: it can't read your files or use the network.",
+            ),
+            (
+                json!({ "network": true }),
+                sandboxed(true, Vec::new(), 7),
+                "Sandboxed: it can't read your files. It can reach any computer on the network.",
+            ),
+            (
+                json!({ "read": ["library"] }),
+                sandboxed(false, vec![Folder::Library], 7),
+                "Sandboxed: it can't use the network and reads only the folders listed below.",
+            ),
+            (
+                json!({ "network": true, "read": ["pictures"] }),
+                sandboxed(true, vec![Folder::Pictures], 7),
+                "Sandboxed: it reads only the folders listed below. It can reach any computer \
+                 on the network.",
+            ),
+        ] {
+            assert_eq!(
+                lines(access, tier),
+                [SharedString::from(headline), uses.clone()]
+            );
+        }
+
+        let loose = lines(
+            json!({ "network": true }),
+            Tier::Permissions(Unavailable::NoLandlock),
+        );
+        assert_eq!(
+            loose,
+            [
+                rox_i18n::t!("settings-plugins-card-not-sandboxed"),
+                rox_i18n::t!("settings-plugins-card-no-sandbox-kernel"),
+            ]
+        );
+    }
+
+    #[test]
+    fn no_headline_says_a_limit_and_takes_it_back() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        for reads in [false, true] {
+            for reach in [None, Some(Reach::Listed), Some(Reach::Any)] {
+                let line = sandboxed_line(reads, reach).to_string();
+                assert!(!line.contains("except"), "{line}");
+                assert_eq!(
+                    line.contains("can't use the network"),
+                    reach.is_none() && reads,
+                    "{line}"
+                );
+                assert_eq!(line.contains("can't read your files"), !reads, "{line}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_you_browse_is_what_you_do_in_the_plugin_itself() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let line = sends(&[Given::Browsing("Wavelength".into())], Reach::Any);
+        assert_eq!(
+            line,
+            "What it could send to any computer: what you open, search for, play and keep in \
+             Wavelength."
+        );
+        assert!(!line.contains("browse"), "{line}");
+    }
+
+    #[test]
+    fn a_song_rox_looks_for_in_it_is_named_by_artist_and_title() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        assert_eq!(
+            sends(&[Given::Unknown("Wavelength".into())], Reach::Listed),
+            "What it could send there: the artist and title of songs not in your library that \
+             rox looks for in Wavelength."
+        );
+    }
+
+    #[test]
+    fn its_settings_are_the_ones_on_the_plugins_page() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        assert_eq!(
+            sends(&[Given::Settings { secret: false }], Reach::Any),
+            "What it could send to any computer: what you enter in its settings on the Plugins \
+             page."
+        );
+        assert_eq!(
+            sends(&[Given::Settings { secret: true }], Reach::Any),
+            "What it could send to any computer: what you enter in its settings on the Plugins \
+             page, passwords included."
+        );
+    }
+
+    #[test]
+    fn what_you_fill_in_is_for_the_menu_items_it_adds() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        assert_eq!(
+            sends(&[Given::ActionParams], Reach::Any),
+            "What it could send to any computer: what you fill in when you run the menu items \
+             it adds."
+        );
+    }
+
+    #[test]
+    fn every_language_names_the_plugin_in_what_you_browse() {
+        for locale in rox_i18n::LOCALES.iter().map(|info| info.id) {
+            rox_i18n::pin_thread_locale(locale);
+            for given in [
+                Given::Browsing("Wavelength".into()),
+                Given::Unknown("Wavelength".into()),
+            ] {
+                let line = sends(&[given], Reach::Any);
+                assert!(line.contains("Wavelength"), "{locale}: {line}");
+            }
+        }
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+    }
+
+    #[gpui::test]
+    fn every_line_of_a_tall_card_scrolls_into_view_above_its_buttons(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let make = || {
+            let mut document = plugin_with(json!({
+                "source": { "label": "T", "scrobble": true, "lyrics": true },
+                "providers": { "lyrics": true },
+                "sandbox": { "network": true },
+            }))
+            .document;
+            document["meta"]["description"] = json!("A source.");
+            card(
+                with_document(folder(&[("fetcher", true), ("ffmpeg", false)]), document),
+                None,
+                Some(sandboxed(true, Vec::new(), 7)),
+            )
+        };
+        cx.update(gpui_component::theme::init);
+        let last = all_rows(&make().model()).pop().unwrap();
+        let last: &'static str = Box::leak(format!("enable-card-row:{last}").into_boxed_str());
+
+        let (_, cx) = cx.add_window_view(move |_, cx| Consent {
+            card: make(),
+            focus: cx.focus_handle(),
+            presses: Rc::default(),
+        });
+        cx.simulate_resize(gpui::size(px(600.), px(320.)));
+        cx.update(|window, cx| window.draw(cx).clear());
+
+        let buttons = |cx: &mut gpui::VisualTestContext| {
+            cx.debug_bounds("consent-switch-on").unwrap().origin.y
+        };
+        let row = cx.debug_bounds(last).expect("the last row");
+        assert!(row.size.height > px(0.));
+        assert!(row.bottom_right().y > buttons(cx), "cut off at first");
+
+        let over = cx.debug_bounds("package-card-authors").unwrap().center();
+        cx.simulate_event(gpui::ScrollWheelEvent {
+            position: over,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-4000.))),
+            ..Default::default()
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+
+        let row = cx.debug_bounds(last).expect("the last row");
+        assert!(row.bottom_right().y <= buttons(cx), "{row:?} reached");
+        assert!(row.origin.y > px(0.), "{row:?} on screen");
+    }
+
     pub(crate) fn calm_renderer_card() -> EnableCard {
         let bare = renderer_with(json!({ "label": "Bars" }));
         let card = card(bare, None, Some(sandboxed(false, Vec::new(), 7)));
@@ -2850,6 +3196,7 @@ pub(crate) mod tests {
 
     fn no_key_accepts(cx: &mut gpui::TestAppContext, make: fn() -> EnableCard) {
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        cx.update(gpui_component::theme::init);
         let presses = Rc::new(Presses::default());
         let (view, cx) = cx.add_window_view({
             let presses = presses.clone();

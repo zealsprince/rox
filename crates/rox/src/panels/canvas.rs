@@ -2056,7 +2056,7 @@ impl CanvasPanel {
     }
 
     pub(crate) fn shows_inspector_toggle(&self) -> bool {
-        self.design && !self.config.chrome.locked
+        self.design
     }
 
     fn inspector_toggle(&self, cx: &mut Context<Self>) -> AnyElement {

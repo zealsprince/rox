@@ -619,7 +619,7 @@ pub fn rename_item<P: PanelSettings>(
     if !settings::design_mode() {
         return menu.separator().label(rox_i18n::t!("panel-menu-label"));
     }
-    let menu = crate::openers::add_panel_submenu(menu, tab_panel, window, cx);
+    let menu = crate::openers::add_panel_submenu(menu, panel.entity_id(), tab_panel, window, cx);
     let menu = crate::openers::host_items(menu, panel.entity_id(), window, cx);
     let saving = panel.clone();
     let panel = panel.clone();

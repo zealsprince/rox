@@ -166,6 +166,11 @@ pub(crate) fn render(
     signal_ui::sync(panel);
     sync_pattern(panel, window, cx);
     let left = panel.inspector.left;
+    // Hosts' corner buttons sit over a hosted canvas's top edge, one row per level.
+    let top = match crate::composite::level(cx.entity_id(), cx) {
+        0 => tokens::SPACE_SM,
+        level => crate::composite::nest_offset(level),
+    };
 
     let mut context = KeyContext::default();
     context.add(canvas::KEY_CONTEXT);
@@ -177,7 +182,7 @@ pub(crate) fn render(
         .id("canvas-inspector")
         .key_context(context)
         .absolute()
-        .top(tokens::SPACE_SM)
+        .top(top)
         .when(left, |d| d.left(tokens::SPACE_SM))
         .when(!left, |d| d.right(tokens::SPACE_SM))
         .occlude()
@@ -192,7 +197,7 @@ pub(crate) fn render(
         .text_sm()
         .text_color(palette::text());
 
-    let height = (f32::from(panel_height(panel)) - 16.).max(120.);
+    let height = (f32::from(panel_height(panel) - top) - 8.).max(120.);
     let weight = weight(panel);
 
     let several = panel.selected.several();

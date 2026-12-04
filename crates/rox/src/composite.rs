@@ -864,7 +864,7 @@ pub fn clamp_to_panel(cell: Div, child: &Slot, cx: &App) -> Div {
 
 /// Nested arrangements drop their floating controls a row per level, so an outer one's never
 /// covers an inner one's in the same corner.
-fn nest_offset(level: usize) -> Pixels {
+pub(crate) fn nest_offset(level: usize) -> Pixels {
     tokens::SPACE_XS + px(28.) * level as f32
 }
 

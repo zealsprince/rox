@@ -214,6 +214,10 @@ pub struct CanvasConfig {
     pub routes: Vec<Route>,
 }
 
+pub(crate) fn is_active(id: EntityId) -> bool {
+    ACTIVE.get() == Some(id)
+}
+
 pub(crate) fn selected_empty_grid(ws: &Workspace, cx: &App) -> Option<Entity<TabPanel>> {
     let active = ACTIVE.get()?;
     objects::canvases(ws, cx)

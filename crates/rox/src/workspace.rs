@@ -4,7 +4,7 @@ use std::sync::{Arc, LazyLock, RwLock};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Axis, Bounds, Context, DismissEvent, Div, Entity,
+    AnyElement, AnyWindowHandle, App, Axis, Bounds, Context, DismissEvent, Div, Entity, EntityId,
     ExternalPaths, FocusHandle, Focusable as _, FontFeatures, Global, KeyDownEvent, Modifiers,
     ModifiersChangedEvent, MouseButton, PathPromptOptions, Pixels, Point, ScrollHandle,
     SharedString, Subscription, Task, WeakEntity, Window, WindowBounds, actions, canvas, deferred,
@@ -830,6 +830,7 @@ pub(crate) fn workspace_for_window(window: &Window, cx: &App) -> Option<WeakEnti
 
 pub(crate) fn add_panel_submenu(
     menu: PopupMenu,
+    owner: EntityId,
     tab_panel: Option<WeakEntity<TabPanel>>,
     window: &mut Window,
     cx: &mut App,
@@ -851,6 +852,7 @@ pub(crate) fn add_panel_submenu(
     let workspace = entity.downgrade();
     let submenu = PopupMenu::build(window, cx, move |mut menu, window, cx| {
         let tabs_for_preset = tabs.clone();
+        let workspace_for_preset = workspace.clone();
         menu = panel_presets::pick_submenu(
             menu,
             dock.clone(),
@@ -858,22 +860,33 @@ pub(crate) fn add_panel_submenu(
             window,
             cx,
             move |panel, window, cx| {
-                if let Some(tabs) = tabs_for_preset.upgrade() {
-                    tabs.update(cx, |tabs, cx| tabs.add_panel(panel, window, cx));
-                }
+                add_beside(
+                    &workspace_for_preset,
+                    owner,
+                    &tabs_for_preset,
+                    panel,
+                    window,
+                    cx,
+                );
             },
         );
         let tabs_for_plugin = tabs.clone();
+        let workspace_for_plugin = workspace.clone();
         let add_plugin_panel = move |panel, window: &mut Window, cx: &mut App| {
-            if let Some(tabs) = tabs_for_plugin.upgrade() {
-                tabs.update(cx, |tabs, cx| tabs.add_panel(panel, window, cx));
-            }
+            add_beside(
+                &workspace_for_plugin,
+                owner,
+                &tabs_for_plugin,
+                panel,
+                window,
+                cx,
+            );
         };
         for section in catalog::sections() {
             match section.group {
                 None => {
                     for def in section.panels {
-                        menu = add_panel_item(menu, def, workspace.clone(), tabs.clone());
+                        menu = add_panel_item(menu, def, workspace.clone(), owner, tabs.clone());
                     }
                 }
                 Some((label, icon)) => {
@@ -886,7 +899,13 @@ pub(crate) fn add_panel_submenu(
                         cx,
                         move |mut menu, _, _| {
                             for def in section.panels {
-                                menu = add_panel_item(menu, def, workspace.clone(), tabs.clone());
+                                menu = add_panel_item(
+                                    menu,
+                                    def,
+                                    workspace.clone(),
+                                    owner,
+                                    tabs.clone(),
+                                );
                             }
                             menu
                         },
@@ -1013,6 +1032,7 @@ fn add_panel_item(
     menu: PopupMenu,
     def: &'static PanelDef,
     workspace: WeakEntity<Workspace>,
+    owner: EntityId,
     tabs: WeakEntity<TabPanel>,
 ) -> PopupMenu {
     let item = if catalog::supports_signals(def) {
@@ -1037,14 +1057,35 @@ fn add_panel_item(
     menu.item(
         item.icon(Icon::default().path(def.icon))
             .on_click(move |_, window, cx| {
-                let (Some(ws), Some(tabs)) = (workspace.upgrade(), tabs.upgrade()) else {
+                let Some(ws) = workspace.upgrade() else {
                     return;
                 };
                 let state = ws.read(cx).state.clone();
                 let panel = (def.build)(&state, workspace.clone(), window, cx);
-                tabs.update(cx, |tabs, cx| tabs.add_panel(panel, window, cx));
+                add_beside(&workspace, owner, &tabs, panel, window, cx);
             }),
     )
+}
+
+/// Only the active canvas's own menu fills its picked empty grid. Any other panel's adds beside it.
+fn add_beside(
+    workspace: &WeakEntity<Workspace>,
+    owner: EntityId,
+    tabs: &WeakEntity<TabPanel>,
+    panel: Arc<dyn PanelView>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let panel = match workspace.upgrade() {
+        Some(ws) if crate::panels::canvas::is_active(owner) => {
+            ws.update(cx, |ws, cx| ws.add_to_selected_grid(panel, window, cx))
+        }
+        _ => Some(panel),
+    };
+
+    if let (Some(panel), Some(tabs)) = (panel, tabs.upgrade()) {
+        tabs.update(cx, |tabs, cx| tabs.add_panel(panel, window, cx));
+    }
 }
 
 /// Bump on incompatible panel or schema changes; a dump from another version is ignored.

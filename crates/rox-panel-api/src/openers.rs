@@ -67,7 +67,7 @@ pub struct Openers {
     pub lyrics_saved: fn(&Subject, &mut App),
     pub lyrics_preview: fn(&Subject, Option<&str>, &mut App),
     pub add_panel_submenu:
-        fn(PopupMenu, Option<WeakEntity<TabPanel>>, &mut Window, &mut App) -> PopupMenu,
+        fn(PopupMenu, EntityId, Option<WeakEntity<TabPanel>>, &mut Window, &mut App) -> PopupMenu,
     pub preset_sources: fn(&str) -> Vec<PresetEntry>,
     pub apply_panel_preset: fn(Arc<dyn PanelView>, PresetApply, AppState, Rebuilt, &mut App),
     pub host_settings_item: fn(PopupMenu, EntityId, &App) -> PopupMenu,
@@ -270,12 +270,13 @@ pub fn lyrics_preview(subject: &Subject, text: Option<&str>, cx: &mut App) {
 
 pub fn add_panel_submenu(
     menu: PopupMenu,
+    owner: EntityId,
     tab_panel: Option<WeakEntity<TabPanel>>,
     window: &mut Window,
     cx: &mut App,
 ) -> PopupMenu {
     match openers("the Add Panel flyout") {
-        Some(openers) => (openers.add_panel_submenu)(menu, tab_panel, window, cx),
+        Some(openers) => (openers.add_panel_submenu)(menu, owner, tab_panel, window, cx),
         None => menu,
     }
 }

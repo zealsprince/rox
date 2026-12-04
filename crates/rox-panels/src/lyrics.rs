@@ -603,10 +603,18 @@ impl LyricsPanel {
         }
 
         let lyrics = self.display_lyrics(&lyrics);
-        let active = self
-            .playback_position(&key, cx)
-            .and_then(|secs| active_line(&lyrics, secs));
-        active != self.active_line
+        let position = self.playback_position(&key, cx);
+        let active = position.and_then(|secs| active_line(&lyrics, secs));
+        if active != self.active_line {
+            return true;
+        }
+
+        // A paused sheet asks for no frames, so a resume or a seek inside the line wakes the head here.
+        let (true, Some(pos), Some(ix)) = (self.config.word_by_word, position, active) else {
+            return false;
+        };
+        let until = lyrics.lines[ix + 1..].iter().find_map(|line| line.at);
+        self.head != Some(lyrics::read_head(&lyrics.lines[ix], pos, until))
     }
 
     /// Nothing is written until the user confirms a pick.
@@ -1859,14 +1867,17 @@ impl LyricsPanel {
                 let running = is_active && word_by_word && !text.is_empty();
 
                 let content: AnyElement = match (running.then_some(head).flatten(), word_style) {
-                    (Some(head), WordStyle::Fill) => gpui::StyledText::new(text.clone())
-                        .with_highlights([(
+                    // Bare in the flex row the text takes its unwrapped width and runs past the panel.
+                    (Some(head), WordStyle::Fill) => div()
+                        .max_w_full()
+                        .when(!wrap, |d| d.truncate())
+                        .child(gpui::StyledText::new(text.clone()).with_highlights([(
                             head..text.len(),
                             gpui::HighlightStyle {
                                 color: Some(unsung.into()),
                                 ..Default::default()
                             },
-                        )])
+                        )]))
                         .into_any_element(),
 
                     (Some(_), WordStyle::Build) => {

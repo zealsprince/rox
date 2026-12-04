@@ -2060,12 +2060,13 @@ impl MilkdropPanel {
             .filter(|(_, _, until)| Instant::now() < *until)
             .map(|(headline, reason, _)| (headline.clone(), reason.clone()));
 
+        let covered = rox_panel_api::panel::under_inspector(cx.entity_id());
         let no_presets = self.library.as_ref().is_some_and(PresetLibrary::is_empty);
-        let banner = banner.filter(|_| notice.is_none() && !no_presets);
+        let banner = banner.filter(|_| notice.is_none() && !no_presets && !covered);
         let no_presets = no_presets && notice.is_none();
         let choose = cx.entity().downgrade();
         let error = self.error();
-        let controls = self.config.show_controls && error.is_none();
+        let controls = self.config.show_controls && error.is_none() && !covered;
 
         let overlay = match error {
             Some(message) => Some((rox_i18n::t!("milkdrop-no-gl"), SharedString::from(message))),

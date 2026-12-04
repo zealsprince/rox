@@ -166,10 +166,13 @@ pub(crate) fn render(
     signal_ui::sync(panel);
     sync_pattern(panel, window, cx);
     let left = panel.inspector.left;
-    // Hosts' corner buttons sit over a hosted canvas's top edge, one row per level.
-    let top = match crate::composite::level(cx.entity_id(), cx) {
+    // Hosts' corner buttons sit over a hosted canvas's top edge, one row per level, and the
+    // canvas's own inspector toggle takes the row under them.
+    let rows =
+        crate::composite::level(cx.entity_id(), cx) + usize::from(panel.shows_inspector_toggle());
+    let top = match rows {
         0 => tokens::SPACE_SM,
-        level => crate::composite::nest_offset(level),
+        rows => crate::composite::nest_offset(rows),
     };
 
     let mut context = KeyContext::default();

@@ -109,6 +109,7 @@ pub struct DrawerPanel {
     open: bool,
     pinned: bool,
     entered: bool,
+    held_shut: bool,
     pending_open: Option<bool>,
     primed: bool,
     from: f32,
@@ -158,6 +159,7 @@ impl DrawerPanel {
             open: false,
             pinned: false,
             entered: false,
+            held_shut: false,
             pending_open: None,
             primed: false,
             from: 0.0,
@@ -340,6 +342,7 @@ impl DrawerPanel {
                 Axis::Horizontal => d.w(px(4.)).h(px(32.)),
             });
         let handle = div()
+            .id("drawer-handle")
             .flex_none()
             .map(|d| match axis {
                 Axis::Vertical => d.h(HANDLE).w_full().flex_row(),
@@ -352,15 +355,28 @@ impl DrawerPanel {
             .bg(palette::alpha(palette::bg_control(), 0xa0))
             .hover(|d| d.bg(palette::bg_control()))
             .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, window, cx| {
+                // A click closed it under the pointer, so resting there mustn't reopen it.
+                if this.held_shut {
+                    return;
+                }
+
                 this.entered = true;
                 this.set_open(true, window, cx);
+            }))
+            .on_hover(cx.listener(|this, hovered: &bool, _, _| {
+                if !*hovered {
+                    this.held_shut = false;
+                }
             }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
                     if this.open {
-                        this.toggle_pin(cx);
+                        this.pinned = false;
+                        this.held_shut = true;
+                        this.set_open(false, window, cx);
                     } else {
+                        this.held_shut = false;
                         this.entered = true;
                         this.set_open(true, window, cx);
                     }

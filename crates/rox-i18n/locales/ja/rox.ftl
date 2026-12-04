@@ -4712,6 +4712,7 @@ canvas-panel-title = キャンバス
 canvas-tree-grid = グリッド、{ $name }
 canvas-image-missing = 画像がありません: { $asset }
 canvas-inspector-title = キャンバス
+canvas-inspector-toggle = インスペクターを表示または非表示
 canvas-inspector-items = アイテム
 canvas-add-grid = グリッドを追加
 canvas-add-group = グループを追加

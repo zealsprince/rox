@@ -4939,6 +4939,7 @@ canvas-panel-title = Tela
 canvas-tree-grid = Griglia, { $name }
 canvas-image-missing = Immagine mancante: { $asset }
 canvas-inspector-title = Tela
+canvas-inspector-toggle = Mostra o nascondi l'ispettore
 canvas-inspector-items = Elementi
 canvas-add-grid = Aggiungi griglia
 canvas-add-group = Aggiungi gruppo

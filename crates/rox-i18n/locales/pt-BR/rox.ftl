@@ -4899,6 +4899,7 @@ canvas-panel-title = Canvas
 canvas-tree-grid = Grade, { $name }
 canvas-image-missing = Imagem ausente: { $asset }
 canvas-inspector-title = Canvas
+canvas-inspector-toggle = Mostrar ou ocultar o inspetor
 canvas-inspector-items = Itens
 canvas-add-grid = Adicionar grade
 canvas-add-group = Adicionar grupo

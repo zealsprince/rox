@@ -4969,6 +4969,7 @@ canvas-panel-title = Canevas
 canvas-tree-grid = Grille, { $name }
 canvas-image-missing = Image manquante : { $asset }
 canvas-inspector-title = Canevas
+canvas-inspector-toggle = Afficher ou masquer l'inspecteur
 canvas-inspector-items = Éléments
 canvas-add-grid = Ajouter une grille
 canvas-add-group = Ajouter un groupe

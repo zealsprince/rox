@@ -4711,6 +4711,7 @@ canvas-panel-title = 画布
 canvas-tree-grid = 网格：{ $name }
 canvas-image-missing = 缺少图片：{ $asset }
 canvas-inspector-title = 画布
+canvas-inspector-toggle = 显示或隐藏检查器
 canvas-inspector-items = 项目
 canvas-add-grid = 添加网格
 canvas-add-group = 添加组

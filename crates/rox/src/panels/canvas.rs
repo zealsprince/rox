@@ -14,8 +14,9 @@ use gpui::{
     StyleRefinement, Subscription, WeakEntity, Window, actions, anchored, canvas, deferred, div,
     point, prelude::*, px,
 };
-use gpui_component::Icon;
+use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use gpui_component::{Icon, Sizable as _};
 use rox_canvas::{
     Anchor, Camera, CanvasItem, CanvasState, Content, Frame, Hit as HitTest, ImageFit, Length,
     Live, Place, Position, Viewport, child_frame, inside, paint_order, project, unit_point,
@@ -631,6 +632,39 @@ impl CanvasPanel {
         out
     }
 
+    fn panels_on(&self, cx: &App) -> Vec<EntityId> {
+        fn walk(node: &Arc<dyn PanelView>, cx: &App, out: &mut Vec<EntityId>) {
+            let view = node.view();
+            if let Ok(stack) = view.clone().downcast::<StackPanel>() {
+                for child in stack.read(cx).panels() {
+                    walk(child, cx, out);
+                }
+                return;
+            }
+            if let Ok(tabs) = view.downcast::<TabPanel>() {
+                for child in tabs.read(cx).panels() {
+                    walk(child, cx, out);
+                }
+                return;
+            }
+
+            out.push(node.panel_id(cx));
+            for child in crate::composite::hosted_children(node, cx)
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                walk(&child, cx, out);
+            }
+        }
+
+        let mut out = Vec::new();
+        for area in self.grids() {
+            walk(&area.read(cx).items().view(), cx, &mut out);
+        }
+        out
+    }
+
     pub(crate) fn grid_names(&self) -> Vec<String> {
         let mut out = Vec::new();
         canvas::each_grid(&self.config.canvas.items, &self.bodies, &mut |item, _| {
@@ -1110,6 +1144,19 @@ impl CanvasPanel {
         }
 
         let active = design && self.is_active(cx);
+        let changed = if active {
+            panel::cover_with_inspector(cx.entity_id(), self.panels_on(cx))
+        } else {
+            panel::uncover_inspector(cx.entity_id())
+        };
+        if !changed.is_empty() {
+            cx.defer(move |cx| {
+                for id in changed {
+                    cx.notify(id);
+                }
+            });
+        }
+
         let view = self.view(active);
         let preview = view
             .preview
@@ -1245,6 +1292,9 @@ impl CanvasPanel {
             .then(|| self.click_layer(cx));
         let inspector = active.then(|| crate::canvas::overlay::render(self, window, cx));
         let tab = (design && !active && self.near_edge.get()).then(|| self.edge_tab(cx));
+        let toggle = self
+            .shows_inspector_toggle()
+            .then(|| self.inspector_toggle(cx));
         let menu = self.menu_overlay(window);
         let dialog = crate::canvas::overlay::object_dialog(self, window, cx);
 
@@ -1329,6 +1379,7 @@ impl CanvasPanel {
             .children(chrome)
             .children(inspector)
             .children(tab)
+            .children(toggle)
             .children(menu)
             .children(dialog)
     }
@@ -2001,6 +2052,37 @@ impl CanvasPanel {
             .child(canvas)
             .children(strips)
             .children(handles)
+            .into_any_element()
+    }
+
+    pub(crate) fn shows_inspector_toggle(&self) -> bool {
+        self.design && !self.config.chrome.locked
+    }
+
+    fn inspector_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
+        let level = crate::composite::level(cx.entity_id(), cx);
+        let me = cx.entity().downgrade();
+
+        crate::composite::corner_controls(level)
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                Button::new("canvas-inspector-toggle")
+                    .icon(Icon::default().path(icons::LAYERS))
+                    .small()
+                    .ghost()
+                    .tooltip(rox_i18n::t!("canvas-inspector-toggle"))
+                    .on_click(move |_, window, cx| {
+                        me.update(cx, |this, cx| {
+                            if this.is_active(cx) {
+                                this.put_away(cx);
+                            } else {
+                                this.select(None, window, cx);
+                            }
+                        })
+                        .ok();
+                    }),
+            )
             .into_any_element()
     }
 

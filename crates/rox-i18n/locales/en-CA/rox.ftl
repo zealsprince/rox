@@ -4992,6 +4992,7 @@ canvas-panel-title = Canvas
 canvas-tree-grid = Grid, { $name }
 canvas-image-missing = Missing image: { $asset }
 canvas-inspector-title = Canvas
+canvas-inspector-toggle = Show or hide the inspector
 canvas-inspector-items = Items
 canvas-add-grid = Add Grid
 canvas-add-group = Add Group

@@ -4984,6 +4984,7 @@ canvas-panel-title = Полотно
 canvas-tree-grid = Сітка: { $name }
 canvas-image-missing = Немає зображення: { $asset }
 canvas-inspector-title = Полотно
+canvas-inspector-toggle = Показати або сховати інспектор
 canvas-inspector-items = Елементи
 canvas-add-grid = Додати сітку
 canvas-add-group = Додати групу

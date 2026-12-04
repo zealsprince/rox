@@ -4973,6 +4973,7 @@ canvas-panel-title = Lienzo
 canvas-tree-grid = Cuadrícula, { $name }
 canvas-image-missing = Falta la imagen: { $asset }
 canvas-inspector-title = Lienzo
+canvas-inspector-toggle = Mostrar u ocultar el inspector
 canvas-inspector-items = Elementos
 canvas-add-grid = Añadir cuadrícula
 canvas-add-group = Añadir grupo

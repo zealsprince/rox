@@ -438,6 +438,51 @@ impl Drop for HostedMenu {
     }
 }
 
+thread_local! {
+    static INSPECTED: std::cell::RefCell<Option<(gpui::EntityId, Vec<gpui::EntityId>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Whether `panel` sits on the canvas whose inspector is open. Its deferred controls would
+/// paint over the inspector, since every deferred draw lands after the plain tree.
+pub fn under_inspector(panel: gpui::EntityId) -> bool {
+    INSPECTED.with_borrow(|held| {
+        held.as_ref()
+            .is_some_and(|(_, panels)| panels.contains(&panel))
+    })
+}
+
+/// Returns the panels whose answer changed, which want a notify.
+pub fn cover_with_inspector(
+    canvas: gpui::EntityId,
+    panels: Vec<gpui::EntityId>,
+) -> Vec<gpui::EntityId> {
+    INSPECTED.with_borrow_mut(|held| {
+        let was = held.take().map(|(_, ids)| ids).unwrap_or_default();
+        let changed = was
+            .iter()
+            .filter(|id| !panels.contains(id))
+            .chain(panels.iter().filter(|id| !was.contains(id)))
+            .copied()
+            .collect();
+
+        *held = Some((canvas, panels));
+        changed
+    })
+}
+
+/// Only the canvas that set the cover takes it off, so one handing the inspector to another
+/// leaves the newcomer's in place.
+pub fn uncover_inspector(canvas: gpui::EntityId) -> Vec<gpui::EntityId> {
+    INSPECTED.with_borrow_mut(|held| {
+        if held.as_ref().is_some_and(|(owner, _)| *owner == canvas) {
+            held.take().map(|(_, ids)| ids).unwrap_or_default()
+        } else {
+            Vec::new()
+        }
+    })
+}
+
 pub fn popout_item<P: Panel>(
     menu: PopupMenu,
     panel: &Entity<P>,
@@ -2129,5 +2174,39 @@ mod tests {
 
         assert_eq!(pill_side(strip(40., 24.), 1.0), PillSide::Above);
         assert_eq!(pill_side(strip(40., 24.), 2.0), PillSide::Below);
+    }
+
+    #[test]
+    fn only_the_inspected_canvas_covers_its_own_panels() {
+        use super::{cover_with_inspector, uncover_inspector, under_inspector};
+        use gpui::EntityId;
+
+        let (one, two) = (EntityId::from(1u64), EntityId::from(2u64));
+        let (milkdrop, lyrics, docked) = (
+            EntityId::from(10u64),
+            EntityId::from(11u64),
+            EntityId::from(12u64),
+        );
+
+        let mut changed = cover_with_inspector(one, vec![milkdrop, lyrics]);
+        changed.sort();
+        assert_eq!(changed, [milkdrop, lyrics]);
+        assert!(under_inspector(milkdrop));
+        assert!(!under_inspector(docked));
+
+        // The inspector moving to another canvas hands the cover over in one step.
+        assert_eq!(
+            cover_with_inspector(two, vec![lyrics, docked]),
+            [milkdrop, docked]
+        );
+        assert!(!under_inspector(milkdrop));
+
+        assert!(uncover_inspector(one).is_empty());
+        assert!(under_inspector(docked));
+
+        let mut changed = uncover_inspector(two);
+        changed.sort();
+        assert_eq!(changed, [lyrics, docked]);
+        assert!(!under_inspector(lyrics));
     }
 }

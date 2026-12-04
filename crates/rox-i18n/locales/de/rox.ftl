@@ -4877,6 +4877,7 @@ canvas-panel-title = Leinwand
 canvas-tree-grid = Raster, { $name }
 canvas-image-missing = Bild fehlt: { $asset }
 canvas-inspector-title = Leinwand
+canvas-inspector-toggle = Inspektor ein- oder ausblenden
 canvas-inspector-items = Elemente
 canvas-add-grid = Raster hinzufügen
 canvas-add-group = Gruppe hinzufügen

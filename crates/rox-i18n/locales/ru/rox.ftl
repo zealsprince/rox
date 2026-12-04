@@ -4962,6 +4962,7 @@ canvas-panel-title = Холст
 canvas-tree-grid = Сетка: { $name }
 canvas-image-missing = Нет изображения: { $asset }
 canvas-inspector-title = Холст
+canvas-inspector-toggle = Показать или скрыть инспектор
 canvas-inspector-items = Элементы
 canvas-add-grid = Добавить сетку
 canvas-add-group = Добавить группу

@@ -1593,8 +1593,16 @@ pub fn themed(chrome: &PanelChrome, build: impl FnOnce() -> Div) -> AnyElement {
 
         let border = theme.border_sides(app.border).positive();
         let font = theme.font.clone();
+        let shadow = palette::PanelTheme {
+            text_shadow: theme.text_shadow,
+            shadow_strength: theme.shadow_strength,
+            shadow_color: theme.shadow_color.clone(),
+            ..Default::default()
+        };
         move || {
-            let mut body = build();
+            // Always set, even off: the shadow cascades, and a panel nested in a shadowed one
+            // keeps its own setting.
+            let mut body = build().text_shadow(shadow.text_shadow());
             if let Some(font) = font {
                 body = body.font_family(font);
             }

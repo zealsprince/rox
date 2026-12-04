@@ -1,0 +1,28 @@
+The input's text and placeholder carry the cascaded text shadow.
+
+The input shapes its own lines and paints them with `ShapedLine::paint`,
+which never sees `TextStyle::shadow`, so text in an input stayed crisp
+inside a shadowed container. `LineLayout::paint` now reads the shadow
+from the window's text style and paints through gpui's
+`ShapedLine::paint_with_shadow` (gpui patch f5). The selection is
+painted before the text and the caret after it, so neither changes.
+Line numbers and inline completion ghost lines stay unshadowed.
+Droppable with f5.
+
+--- a/src/input/text_wrapper.rs
++++ b/src/input/text_wrapper.rs
+@@ -486,10 +486,13 @@
+         window: &mut Window,
+         cx: &mut App,
+     ) {
++        // rox patch: the input shapes its own lines, so it passes the cascaded text shadow on.
++        let shadow = window.text_style().shadow;
+         for (ix, line) in self.wrapped_lines.iter().enumerate() {
+-            _ = line.paint(
++            _ = line.paint_with_shadow(
+                 pos + point(px(0.), ix * line_height),
+                 line_height,
++                shadow,
+                 window,
+                 cx,
+             );

@@ -44,10 +44,6 @@ const WORD_RISE_SECS: f32 = 0.25;
 
 const WORD_RISE: f32 = 0.35;
 
-const SHADOW_OFFSET: f32 = 0.08;
-
-const SHADOW_BLUR: f32 = 0.3;
-
 const OVERSCAN: f32 = 0.5;
 
 /// A wheel notch arrives as three lines.
@@ -124,7 +120,6 @@ pub struct LyricsConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<String>,
     pub bold: bool,
-    pub text_shadow: bool,
     pub font_size: f32,
     pub line_spacing: f32,
     pub follow: bool,
@@ -157,7 +152,6 @@ impl Default for LyricsConfig {
             align: Align::Center,
             font: None,
             bold: false,
-            text_shadow: false,
             font_size: 18.0,
             line_spacing: 1.9,
             follow: true,
@@ -1044,7 +1038,6 @@ impl PanelSettings for LyricsPanel {
                 let default = LyricsConfig::default();
                 this.config.font = default.font;
                 this.config.bold = default.bold;
-                this.config.text_shadow = default.text_shadow;
                 this.config.font_size = default.font_size;
                 this.config.line_spacing = default.line_spacing;
                 cx.notify();
@@ -1076,18 +1069,6 @@ impl PanelSettings for LyricsPanel {
                         self.config.bold,
                         |this: &mut Self, on, cx| {
                             this.config.bold = on;
-                            cx.notify();
-                        },
-                        cx,
-                    ),
-                )
-                .keyed(
-                    "lyrics-text-shadow",
-                    &["outline", "contrast", "readable"],
-                    panel::toggle(
-                        self.config.text_shadow,
-                        |this: &mut Self, on, cx| {
-                            this.config.text_shadow = on;
                             cx.notify();
                         },
                         cx,
@@ -1352,20 +1333,6 @@ impl LyricsPanel {
         .size_full()
     }
 
-    // On the text, not the rows: a row's hover replaces its whole text style.
-    fn shadowed<E: Styled>(&self, element: E) -> E {
-        if !self.config.text_shadow {
-            return element;
-        }
-
-        let offset = px((self.config.font_size * SHADOW_OFFSET).max(1.0));
-        element.text_shadow(gpui::TextShadow {
-            color: palette::bg_root_opaque().into(),
-            offset: gpui::point(offset, offset),
-            blur: px(self.config.font_size * SHADOW_BLUR),
-        })
-    }
-
     fn content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let Some(key) = self.resolved.get(self.config.source, &self.state, cx) else {
             return if self.config.show_name || self.config.hide_notices {
@@ -1449,7 +1416,7 @@ impl LyricsPanel {
         let show_notice = name.is_none() && !self.config.hide_notices;
         face.when_some(name, |d, name| {
             d.child(
-                self.shadowed(div())
+                div()
                     .max_w_full()
                     .truncate()
                     .text_color(palette::text_bright())
@@ -1462,11 +1429,7 @@ impl LyricsPanel {
             } else {
                 rox_i18n::t!("lyrics-no-lyrics-notice")
             };
-            d.child(
-                self.shadowed(div())
-                    .text_color(palette::text_faint())
-                    .child(notice),
-            )
+            d.child(div().text_color(palette::text_faint()).child(notice))
         })
         .when_some(button, |d, button| d.child(button))
         .child(
@@ -1623,7 +1586,7 @@ impl LyricsPanel {
                 (Some(head), Some(ix)) => head < lyrics.lines[ix].text.len(),
                 _ => false,
             };
-        animating |= self.track_rise(&lyrics, active);
+        animating |= self.track_rise(&lyrics, active, still);
 
         self.pad = self.pad_height(line_height(self.config.font_size, self.config.line_spacing));
 
@@ -1664,7 +1627,7 @@ impl LyricsPanel {
         });
         let rows = self.line_rows(only, cx);
         let lines = if one_line {
-            self.shadowed(div())
+            div()
                 .size_full()
                 .relative()
                 .flex()
@@ -1675,7 +1638,7 @@ impl LyricsPanel {
                 .child(self.line_box_probe(cx))
                 .into_any_element()
         } else {
-            self.shadowed(div())
+            div()
                 .id("lyrics-lines")
                 .size_full()
                 .overflow_y_scroll()
@@ -1723,7 +1686,7 @@ impl LyricsPanel {
             .child(lines)
     }
 
-    fn track_rise(&mut self, lyrics: &Lyrics, active: Option<usize>) -> bool {
+    fn track_rise(&mut self, lyrics: &Lyrics, active: Option<usize>, still: bool) -> bool {
         let (Some(head), Some(ix), WordStyle::Build) = (self.head, active, self.config.word_style)
         else {
             self.rise_line = None;
@@ -1741,7 +1704,7 @@ impl LyricsPanel {
             self.risen = vec![None; pieces.len()];
         }
 
-        stamp_rise(&mut self.risen, &pieces, head, Instant::now())
+        stamp_rise(&mut self.risen, &pieces, head, Instant::now()) && !still
     }
 
     /// The handle records bounds during prepaint, before the scroll offset applies. Don't
@@ -1877,11 +1840,8 @@ impl LyricsPanel {
         });
 
         let now = Instant::now();
-        let lifts: Vec<f32> = self
-            .risen
-            .iter()
-            .map(|at| at.map_or(0.0, |at| rise(now.duration_since(at).as_secs_f32())))
-            .collect();
+        let still = rox_core::settings::reduce_motion();
+        let lifts: Vec<f32> = self.risen.iter().map(|at| lift(*at, now, still)).collect();
 
         let heights = std::mem::take(&mut self.heights);
         let rows = range
@@ -2040,8 +2000,7 @@ impl LyricsPanel {
         if self.config.one_line {
             // No clock to pick a line by, so this face holds only what Title on Unsynced asks for.
             let title = self.config.show_title.then(|| self.track_name(key, cx));
-            return self
-                .shadowed(justify(div().size_full().flex().items_center(), align))
+            return justify(div().size_full().flex().items_center(), align)
                 .px(tokens::SPACE_MD)
                 .text_size(px(font))
                 .text_color(palette::text_bright())
@@ -2070,7 +2029,7 @@ impl LyricsPanel {
                 }
             }));
         let title = self.config.show_title.then(|| self.track_name(key, cx));
-        self.shadowed(div())
+        div()
             .size_full()
             .flex()
             .flex_col()
@@ -2205,6 +2164,14 @@ fn stamp_rise(
     moving
 }
 
+fn lift(at: Option<Instant>, now: Instant, still: bool) -> f32 {
+    match at {
+        None => 0.0,
+        Some(_) if still => 1.0,
+        Some(at) => rise(now.duration_since(at).as_secs_f32()),
+    }
+}
+
 fn rise(elapsed: f32) -> f32 {
     let t = (elapsed / WORD_RISE_SECS).clamp(0.0, 1.0);
     1.0 - (1.0 - t).powi(3)
@@ -2269,24 +2236,52 @@ mod tests {
     }
 
     #[test]
-    fn shadow_and_one_line_start_off_and_round_trip() {
+    fn one_line_starts_off_and_round_trips() {
         let config = LyricsConfig::default();
-        assert!(!config.text_shadow);
         assert!(!config.one_line);
 
         let on = LyricsConfig {
-            text_shadow: true,
             one_line: true,
             ..config
         };
         let info = rox_dock::PanelInfo::panel(serde_json::to_value(&on).unwrap());
         let back: LyricsConfig = panel::config_from_info(&info);
-        assert!(back.text_shadow);
         assert!(back.one_line);
 
         let old = rox_dock::PanelInfo::panel(serde_json::json!({ "bold": true }));
         let back: LyricsConfig = panel::config_from_info(&old);
-        assert!(!back.text_shadow && !back.one_line);
+        assert!(back.bold && !back.one_line);
+    }
+
+    #[test]
+    fn a_saved_text_shadow_key_is_ignored() {
+        let old = rox_dock::PanelInfo::panel(
+            serde_json::json!({ "text_shadow": true, "bold": true, "one_line": true }),
+        );
+        let back: LyricsConfig = panel::config_from_info(&old);
+        assert!(back.bold && back.one_line, "the rest still loads");
+
+        let saved = serde_json::to_value(&back).unwrap();
+        assert!(saved.get("text_shadow").is_none());
+    }
+
+    #[test]
+    fn build_words_appear_in_place_under_reduce_motion() {
+        let now = Instant::now();
+        assert_eq!(lift(None, now, true), 0.0, "an unsung word stays hidden");
+        assert_eq!(lift(Some(now), now, true), 1.0, "a sung word lands at once");
+        assert_eq!(
+            lift(Some(now), now, false),
+            0.0,
+            "and rises from the start without it"
+        );
+
+        let spans = word_spans("slow sung line");
+        let mut risen = vec![None; spans.len()];
+        assert!(
+            stamp_rise(&mut risen, &spans, 1, now),
+            "still moving with motion on"
+        );
     }
 
     #[test]

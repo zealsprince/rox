@@ -1,0 +1,81 @@
+A process-wide still switch for the two motions rox doesn't set itself.
+
+gpui-component has no reduced-motion setting. `set_still` is the app's
+Reduce Motion, mirrored in from outside. Under it an idle scrollbar's
+thumb disappears when the fade's 2 s delay ends, with no 1 s fade and
+no animation frames, and the input caret stays on instead of blinking.
+Droppable if upstream grows its own switch.
+
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -91,6 +91,18 @@
+ 
+ rust_i18n::i18n!("locales", fallback = "en");
+ 
++// rox patch: the app's Reduce Motion, mirrored in from outside, since this crate has no setting for it.
++static STILL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++/// rox patch: hide an idle scrollbar's thumb in one frame and hold the input caret steady.
++pub fn set_still(still: bool) {
++    STILL.store(still, std::sync::atomic::Ordering::Relaxed);
++}
++
++pub(crate) fn still() -> bool {
++    STILL.load(std::sync::atomic::Ordering::Relaxed)
++}
++
+ /// Initialize the components.
+ ///
+ /// You must initialize the components at your application's entry point.
+--- a/src/input/blink_cursor.rs
++++ b/src/input/blink_cursor.rs
+@@ -51,6 +51,13 @@
+             return;
+         }
+ 
++        // rox patch: Reduce Motion holds the caret on and schedules no more blinks.
++        if crate::still() {
++            self.visible = true;
++            cx.notify();
++            return;
++        }
++
+         self.visible = !self.visible;
+         cx.notify();
+ 
+--- a/src/scroll/scrollbar.rs
++++ b/src/scroll/scrollbar.rs
+@@ -32,6 +32,15 @@
+ const FADE_OUT_DURATION: f32 = 3.0;
+ const FADE_OUT_DELAY: f32 = 2.0;
+ 
++// rox patch: under Reduce Motion the thumb goes when the delay ends, with no fade.
++fn fade_out_end() -> f32 {
++    if crate::still() {
++        FADE_OUT_DELAY
++    } else {
++        FADE_OUT_DURATION
++    }
++}
++
+ /// Scrollbar show mode.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Hash, Default, JsonSchema)]
+ pub enum ScrollbarShow {
+@@ -236,7 +245,7 @@
+ 
+         if let Some(last_time) = self.last_scroll_time {
+             let elapsed = Instant::now().duration_since(last_time).as_secs_f32();
+-            elapsed < FADE_OUT_DURATION
++            elapsed < fade_out_end()
+         } else {
+             false
+         }
+@@ -656,7 +665,7 @@
+                                     })
+                                     .detach();
+                             }
+-                        } else if elapsed < FADE_OUT_DURATION {
++                        } else if elapsed < fade_out_end() {
+                             let opacity = 1.0 - (elapsed - FADE_OUT_DELAY).powi(10);
+                             idle_state.0 = cx.theme().scrollbar_thumb.opacity(opacity);
+ 

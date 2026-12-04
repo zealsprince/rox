@@ -1049,11 +1049,20 @@ fn split_knob(value: Sides) -> bool {
     value.uniform().is_none()
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum ShadowChoice {
+    Background,
+    Black,
+    Custom,
+}
+
 struct PanelSettingsWindow<P: PanelSettings> {
     panel: WeakEntity<P>,
     page: usize,
     pickers: Vec<Entity<ColorPickerState>>,
+    shadow_picker: Entity<ColorPickerState>,
     opacity_scrub: ScrubState,
+    shadow_strength_scrub: ScrubState,
     value_edit: panel::ValueEdit,
     margin_scrub: SidesScrub,
     padding_scrub: SidesScrub,
@@ -1145,6 +1154,24 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
             pickers.push(picker);
         }
 
+        let shadow_seed = match theme.shadow_pick() {
+            palette::ShadowPick::Custom(color) => color,
+            _ => palette::bg_root_solid(),
+        };
+        let shadow_picker =
+            cx.new(|cx| ColorPickerState::new(window, cx).default_value(shadow_seed));
+        _picker_changes.push(cx.subscribe_in(
+            &shadow_picker,
+            window,
+            |this, _picker, event: &ColorPickerEvent, _, cx| {
+                let ColorPickerEvent::Change(color) = event;
+                if let Some(color) = color {
+                    let hex = palette::to_hex(color.to_rgb());
+                    this.update_theme(|theme| theme.shadow_color = Some(hex), cx);
+                }
+            },
+        ));
+
         let chrome = panel
             .upgrade()
             .map(|panel| panel.read(cx).chrome().clone())
@@ -1202,7 +1229,9 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
             panel,
             page: 0,
             pickers,
+            shadow_picker,
             opacity_scrub: ScrubState::default(),
+            shadow_strength_scrub: ScrubState::default(),
             value_edit: panel::ValueEdit::default(),
             margin_scrub: SidesScrub::default(),
             padding_scrub: SidesScrub::default(),
@@ -1404,6 +1433,28 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
 
     fn set_opacity(&mut self, value: f32, cx: &mut Context<Self>) {
         self.update_theme(|theme| theme.surface_opacity = Some(value), cx);
+    }
+
+    fn set_text_shadow(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.update_theme(|theme| theme.text_shadow = on.then_some(true), cx);
+    }
+
+    fn set_shadow_strength(&mut self, percent: f32, cx: &mut Context<Self>) {
+        self.update_theme(|theme| theme.shadow_strength = Some(percent / 100.0), cx);
+    }
+
+    fn set_shadow_choice(&mut self, choice: ShadowChoice, cx: &mut Context<Self>) {
+        let color = match choice {
+            ShadowChoice::Background => None,
+            ShadowChoice::Black => Some(palette::SHADOW_BLACK.to_string()),
+            ShadowChoice::Custom => Some(palette::to_hex(
+                self.shadow_picker
+                    .read(cx)
+                    .value()
+                    .map_or_else(palette::bg_root_solid, |c| c.to_rgb()),
+            )),
+        };
+        self.update_theme(|theme| theme.shadow_color = color, cx);
     }
 
     fn set_margin(&mut self, side: Option<Side>, value: f32, cx: &mut Context<Self>) {
@@ -2361,6 +2412,60 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
                             cx,
                         ),
                     )
+                })
+                .keyed(
+                    "panel-text-shadow",
+                    &["outline", "contrast", "readable", "drop shadow"],
+                    panel::toggle(theme.text_shadow == Some(true), Self::set_text_shadow, cx),
+                )
+                .when(theme.text_shadow == Some(true), |rows| {
+                    let pick = theme.shadow_pick();
+                    let choice = match pick {
+                        palette::ShadowPick::Background => ShadowChoice::Background,
+                        palette::ShadowPick::Black => ShadowChoice::Black,
+                        palette::ShadowPick::Custom(_) => ShadowChoice::Custom,
+                    };
+                    rows.keyed(
+                        "panel-shadow-strength",
+                        &["shadow", "dark", "heavy", "faint"],
+                        settings_ui::scalar(
+                            &self.shadow_strength_scrub,
+                            &self.value_edit,
+                            theme.shadow_strength() * 100.0,
+                            settings_ui::span(
+                                palette::SHADOW_STRENGTH_MIN * 100.0,
+                                palette::SHADOW_STRENGTH_MAX * 100.0,
+                                "%",
+                            )
+                            .hard(),
+                            Self::set_shadow_strength,
+                            cx,
+                        ),
+                    )
+                    .keyed(
+                        "panel-shadow-color",
+                        &["shadow", "black", "background", "custom"],
+                        panel::choices_shared(
+                            &[
+                                (
+                                    rox_i18n::t!("panel-shadow-background"),
+                                    ShadowChoice::Background,
+                                ),
+                                (rox_i18n::t!("panel-shadow-black"), ShadowChoice::Black),
+                                (rox_i18n::t!("shader-pick-custom"), ShadowChoice::Custom),
+                            ],
+                            choice,
+                            Self::set_shadow_choice,
+                            cx,
+                        ),
+                    )
+                    .when(choice == ShadowChoice::Custom, |rows| {
+                        rows.keyed(
+                            "panel-shadow-custom-color",
+                            &["shadow", "pick"],
+                            ColorPicker::new(&self.shadow_picker).small(),
+                        )
+                    })
                 })
             },
         );

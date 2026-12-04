@@ -449,6 +449,13 @@ pub struct PanelTheme {
     pub slider_rounding: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slider_knob: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_shadow: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_strength: Option<f32>,
+    /// `black`, a hex, or unset for the panel's background.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_color: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -465,6 +472,9 @@ struct PanelThemeRepr {
     font_scale: Option<f32>,
     slider_rounding: Option<f32>,
     slider_knob: Option<bool>,
+    text_shadow: Option<bool>,
+    shadow_strength: Option<f32>,
+    shadow_color: Option<String>,
 }
 
 impl<'de> Deserialize<'de> for PanelTheme {
@@ -482,6 +492,9 @@ impl<'de> Deserialize<'de> for PanelTheme {
             font_scale: repr.font_scale,
             slider_rounding: repr.slider_rounding,
             slider_knob: repr.slider_knob,
+            text_shadow: repr.text_shadow,
+            shadow_strength: repr.shadow_strength,
+            shadow_color: repr.shadow_color,
         })
     }
 }
@@ -507,6 +520,49 @@ impl PanelTheme {
             && self.font_scale.is_none()
             && self.slider_rounding.is_none()
             && self.slider_knob.is_none()
+            && self.text_shadow.is_none()
+            && self.shadow_strength.is_none()
+            && self.shadow_color.is_none()
+    }
+
+    pub fn shadow_strength(&self) -> f32 {
+        self.shadow_strength
+            .filter(|s| s.is_finite())
+            .map_or(1.0, |s| s.clamp(SHADOW_STRENGTH_MIN, SHADOW_STRENGTH_MAX))
+    }
+
+    pub fn shadow_pick(&self) -> ShadowPick {
+        match self.shadow_color.as_deref().map(str::trim) {
+            None => ShadowPick::Background,
+            Some(value) if value.eq_ignore_ascii_case(SHADOW_BLACK) => ShadowPick::Black,
+            Some(value) => match parse_hex(value) {
+                Some(color) => ShadowPick::Custom(color),
+                None => ShadowPick::Background,
+            },
+        }
+    }
+
+    /// The shadow this panel's text paints, or a transparent one that switches off a shadow
+    /// cascading from an enclosing panel. Read it under the panel's scope: Background follows it.
+    pub fn text_shadow(&self) -> gpui::TextShadow {
+        if self.text_shadow != Some(true) {
+            return gpui::TextShadow::default();
+        }
+
+        let color = match self.shadow_pick() {
+            ShadowPick::Background => bg_root_solid(),
+            ShadowPick::Black => gpui::rgb(0x000000),
+            ShadowPick::Custom(color) => color,
+        };
+
+        // Past full opacity the strength turns into gain, which thickens the blurred core.
+        let strength = self.shadow_strength();
+        gpui::TextShadow {
+            color: gpui::Hsla::from(color).opacity(strength.min(1.0)),
+            offset: gpui::point(SHADOW_OFFSET, SHADOW_OFFSET),
+            blur: SHADOW_BLUR,
+            gain: strength.max(1.0),
+        }
     }
 
     pub fn color(&self, role: &str) -> Option<Rgba> {
@@ -1154,6 +1210,7 @@ static STILL: AtomicBool = AtomicBool::new(false);
 
 pub fn set_still(still: bool) {
     STILL.store(still, Ordering::Relaxed);
+    gpui_component::set_still(still);
 }
 
 fn tint_ease() -> Duration {
@@ -1553,6 +1610,25 @@ pub fn bg_control_hover_opaque() -> Rgba {
 // Ink lifts to text_bright as the surface clears, so a contrast against bright text needs this.
 pub fn text_muted_opaque() -> Rgba {
     scope_color("text_muted").unwrap_or_else(|| active_role(|p| p.text_muted))
+}
+
+pub const SHADOW_STRENGTH_MIN: f32 = 0.1;
+pub const SHADOW_STRENGTH_MAX: f32 = 4.0;
+pub const SHADOW_BLACK: &str = "black";
+
+const SHADOW_OFFSET: f32 = 0.08;
+const SHADOW_BLUR: f32 = 0.3;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ShadowPick {
+    Background,
+    Black,
+    Custom(Rgba),
+}
+
+// The panel's background with no surface fade: a text shadow needs it solid even on a clear panel.
+pub fn bg_root_solid() -> Rgba {
+    scope_color("bg_root").unwrap_or_else(|| active_role(|p| p.bg_root))
 }
 
 const TINT_STRENGTH: f32 = 0.35;
@@ -2404,6 +2480,82 @@ mod tests {
         assert!(theme.is_empty());
         assert!(theme.scope().is_none());
         assert_eq!(serde_json::to_string(&theme).unwrap(), "{}");
+    }
+
+    #[test]
+    fn text_shadow_starts_off_and_draws_nothing() {
+        let theme = PanelTheme::default();
+        assert_eq!(theme.text_shadow, None);
+        assert_eq!(theme.shadow_strength(), 1.0);
+        assert_eq!(theme.shadow_pick(), ShadowPick::Background);
+        assert_eq!(
+            theme.text_shadow().color.a,
+            0.0,
+            "transparent turns a cascade off"
+        );
+    }
+
+    #[test]
+    fn default_strength_draws_the_lyrics_shadow_it_replaced() {
+        let theme = PanelTheme {
+            text_shadow: Some(true),
+            ..Default::default()
+        };
+        let shadow = theme.text_shadow();
+        assert_rgb_eq(shadow.color.to_rgb(), bg_root_solid(), "background");
+        assert_eq!(shadow.color.a, 1.0);
+        assert_eq!(shadow.offset, gpui::point(0.08, 0.08));
+        assert_eq!(shadow.blur, 0.3);
+        assert_eq!(shadow.gain, 1.0);
+    }
+
+    #[test]
+    fn shadow_strength_fades_below_full_and_thickens_above() {
+        let at = |strength: f32| {
+            PanelTheme {
+                text_shadow: Some(true),
+                shadow_strength: Some(strength),
+                ..Default::default()
+            }
+            .text_shadow()
+        };
+
+        let faint = at(0.25);
+        assert_eq!((faint.color.a, faint.gain), (0.25, 1.0));
+
+        let heavy = at(3.0);
+        assert_eq!((heavy.color.a, heavy.gain), (1.0, 3.0));
+
+        assert_eq!(at(99.0).gain, SHADOW_STRENGTH_MAX, "clamped");
+        assert_eq!(at(f32::NAN).gain, 1.0, "a bad value falls back");
+    }
+
+    #[test]
+    fn shadow_settings_round_trip_and_pick_their_colour() {
+        let theme = PanelTheme {
+            text_shadow: Some(true),
+            shadow_strength: Some(2.5),
+            shadow_color: Some("#336699".into()),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&theme).unwrap();
+        let back: PanelTheme = serde_json::from_str(&json).unwrap();
+        assert!(back == theme);
+        assert!(!back.is_empty());
+        assert_eq!(back.shadow_pick(), ShadowPick::Custom(rgb(0x336699)));
+        assert_rgb_eq(back.text_shadow().color.to_rgb(), rgb(0x336699), "custom");
+
+        let black = PanelTheme {
+            shadow_color: Some(SHADOW_BLACK.into()),
+            ..Default::default()
+        };
+        assert_eq!(black.shadow_pick(), ShadowPick::Black);
+
+        let junk = PanelTheme {
+            shadow_color: Some("plum".into()),
+            ..Default::default()
+        };
+        assert_eq!(junk.shadow_pick(), ShadowPick::Background);
     }
 
     #[test]

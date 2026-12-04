@@ -871,7 +871,7 @@ impl WaveformPanel {
             self.to = shape;
             return;
         }
-        if self.morph_at.elapsed().as_secs_f32() >= tokens::EASE_SECS {
+        if rox_core::settings::motion_progress(self.morph_at, tokens::EASE_SECS) >= 1.0 {
             self.from = self.to.clone();
         }
         self.to = shape;
@@ -1030,8 +1030,9 @@ impl WaveformPanel {
         let player = self.state.player.clone();
         let from = self.from.clone();
         let to = self.to.clone();
-        let u = (self.morph_at.elapsed().as_secs_f32() / tokens::EASE_SECS).min(1.0);
+        let u = rox_core::settings::motion_progress(self.morph_at, tokens::EASE_SECS);
         let t = self.epoch.elapsed().as_secs_f32();
+        let still = rox_core::settings::reduce_motion();
         let config = self.config.clone();
         canvas(
             {
@@ -1040,7 +1041,8 @@ impl WaveformPanel {
             },
             move |bounds, _, window, _| {
                 paint_morph(
-                    &from, &to, u, t, marker, ab, &marks, &cues, &gaps, &config, bounds, window,
+                    &from, &to, u, t, still, marker, ab, &marks, &cues, &gaps, &config, bounds,
+                    window,
                 );
                 panel::scrub_on_paint(&scrub, window, {
                     let player = player.clone();
@@ -1333,15 +1335,23 @@ fn sample(
     x_mid: f32,
     w: f32,
     t: f32,
+    still: bool,
     center: f32,
     max_bar: f32,
     layers: Layers,
 ) -> Bar {
+    // Reduce Motion holds the stand-in's ripple and lands each arriving bin at once.
+    let (fade_t, pulse_t) = if still { (f32::MAX, 0.0) } else { (t, t) };
     match shape {
         Shape::Blank => Bar::flat(center, palette::alpha(palette::text_muted(), 0)),
-        Shape::Placeholder(since) => {
-            placeholder_sample(i, lane, count, stand_in_clock(t, *since), center, max_bar)
-        }
+        Shape::Placeholder(since) => placeholder_sample(
+            i,
+            lane,
+            count,
+            stand_in_clock(pulse_t, *since),
+            center,
+            max_bar,
+        ),
 
         Shape::Live(cols) => {
             let bin = if cols.len() == count {
@@ -1380,7 +1390,7 @@ fn sample(
             count,
             x_mid,
             w,
-            (t, stand_in_clock(t, *since)),
+            (fade_t, stand_in_clock(pulse_t, *since)),
             center,
             max_bar,
             layers,
@@ -1494,6 +1504,7 @@ fn paint_morph(
     to: &Shape,
     u: f32,
     t: f32,
+    still: bool,
     marker: Option<f32>,
     ab: Option<(f32, Option<f32>)>,
     marks: &[bookmark_ui::Mark],
@@ -1550,11 +1561,11 @@ fn paint_morph(
             let x_mid = x + step * 0.5;
             let sampled = {
                 let b = sample(
-                    to, lane, lanes, i, count, x_mid, w, t, center, max_bar, layers,
+                    to, lane, lanes, i, count, x_mid, w, t, still, center, max_bar, layers,
                 );
                 if u < 1.0 {
                     let a = sample(
-                        from, lane, lanes, i, count, x_mid, w, t, center, max_bar, layers,
+                        from, lane, lanes, i, count, x_mid, w, t, still, center, max_bar, layers,
                     );
                     a.mix(&b, u)
                 } else {
@@ -2299,7 +2310,7 @@ impl WaveformPanel {
             self.live.reset(&self.feed);
         }
 
-        let morphing = self.morph_at.elapsed().as_secs_f32() < tokens::EASE_SECS;
+        let morphing = rox_core::settings::motion_progress(self.morph_at, tokens::EASE_SECS) < 1.0;
 
         let still = match &self.to {
             Shape::Placeholder(since) | Shape::Building(_, _, since, ..) => {
@@ -2308,8 +2319,11 @@ impl WaveformPanel {
             _ => false,
         };
         let tapped = matches!(&self.peaks, Peaks::Building(building) if !building.trails());
-        let generating =
-            matches!(self.to, Shape::Placeholder(_) | Shape::Building(..)) && !(still && tapped);
+        let generating = match self.to {
+            Shape::Placeholder(_) => !rox_core::settings::reduce_motion() && !(still && tapped),
+            Shape::Building(..) => !(still && tapped),
+            _ => false,
+        };
         let settling = between_tracks || morphing || generating;
         if wants_frames(self.config.live, live && playing, playing, settling) {
             window.request_animation_frame();
@@ -2439,6 +2453,7 @@ mod tests {
                 i as f32 + 0.5,
                 4.0,
                 t,
+                false,
                 50.0,
                 40.0,
                 layers,
@@ -2486,6 +2501,31 @@ mod tests {
     }
 
     #[test]
+    fn reduce_motion_holds_the_stand_in_and_lands_a_bin_at_once() {
+        let lanes = Arc::new(vec![vec![PeakBin {
+            lo: -0.8,
+            hi: 0.8,
+            rms: 0.4,
+        }]]);
+        let layers = Layers {
+            played: (palette::accent(), palette::accent()),
+            unplayed: (palette::accent(), palette::accent()),
+        };
+        let top = |shape: &Shape, t, still| {
+            sample(shape, 0, 1, 0, 1, 0.5, 1.0, t, still, 50.0, 40.0, layers).top
+        };
+
+        let waiting = Shape::Placeholder(None);
+        assert_eq!(top(&waiting, 0.3, true), top(&waiting, 2.9, true));
+        assert!(top(&waiting, 0.3, false) != top(&waiting, 0.5, false));
+
+        let arrived = Shape::Building(lanes, Arc::new(vec![Some(1.0)]), None, false, 1.0);
+        let full = top(&arrived, 1.0 + tokens::EASE_SECS, false);
+        assert_eq!(top(&arrived, 1.0, true), full);
+        assert!(top(&arrived, 1.0, false) != full);
+    }
+
+    #[test]
     fn a_bar_eases_in_from_the_stand_in() {
         let bin = |reach: f32| PeakBin {
             lo: -reach,
@@ -2498,7 +2538,9 @@ mod tests {
             played: (palette::accent(), palette::accent()),
             unplayed: (palette::accent(), palette::accent()),
         };
-        let top = |shape: &Shape, t| sample(shape, 0, 1, 0, 1, 0.5, 1.0, t, 50.0, 40.0, layers).top;
+        let top = |shape: &Shape, t| {
+            sample(shape, 0, 1, 0, 1, 0.5, 1.0, t, false, 50.0, 40.0, layers).top
+        };
 
         let both = shape(vec![Some(0.0), Some(0.0)]);
         let stand_in = |t| placeholder_sample(0, 0, 1, t, 50.0, 40.0).top;
@@ -2713,6 +2755,7 @@ mod tests {
                 i as f32 + 0.5,
                 2.0,
                 0.0,
+                false,
                 50.0,
                 40.0,
                 layers,

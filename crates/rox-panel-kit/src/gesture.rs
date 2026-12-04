@@ -268,12 +268,13 @@ impl FlickState {
         inner.samples.clear();
     }
 
-    pub fn coast(&self, dt: f32) -> Option<f32> {
+    /// `still` is Reduce Motion: a release lands where it was let go.
+    pub fn coast(&self, dt: f32, still: bool) -> Option<f32> {
         if self.is_dragging() {
             return None;
         }
         let mut inner = self.inner.lock().unwrap();
-        if inner.velocity.abs() < FLICK_REST {
+        if still || inner.velocity.abs() < FLICK_REST {
             inner.velocity = 0.0;
             return None;
         }
@@ -448,7 +449,7 @@ pub fn scrub_on_paint(
 
 #[cfg(test)]
 mod tests {
-    use super::{ScrubState, forget_press_scrub, press_scrubs};
+    use super::{FlickState, ScrubState, forget_press_scrub, press_scrubs};
 
     #[test]
     fn a_scrub_claims_the_press_it_began_on() {
@@ -464,5 +465,14 @@ mod tests {
 
         forget_press_scrub();
         assert!(!press_scrubs());
+    }
+
+    #[test]
+    fn reduce_motion_lands_a_flick_where_it_was_let_go() {
+        let flick = FlickState::default();
+        flick.inner.lock().unwrap().velocity = 800.0;
+        assert_eq!(flick.coast(0.5, false), Some(400.0));
+        assert!(flick.coast(0.5, true).is_none());
+        assert!(flick.coast(0.5, false).is_none());
     }
 }

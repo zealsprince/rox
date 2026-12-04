@@ -624,6 +624,23 @@ impl RowCycle {
     fn reset(&mut self) {
         *self = RowCycle::new();
     }
+
+    /// Reduce Motion's cycle: a cut every `period`, and the seconds until the next one.
+    fn hold(&mut self, period: f32, rows: usize) -> (usize, f32) {
+        if self.ix >= rows {
+            self.reset();
+        }
+
+        let t = self.at.elapsed().as_secs_f32();
+        if t < period {
+            return (self.ix, period - t);
+        }
+
+        self.ix = (self.ix + 1) % rows;
+        self.at = Instant::now();
+        self.fade_at = None;
+        (self.ix, period)
+    }
 }
 
 struct PieceTexts {
@@ -1461,7 +1478,12 @@ impl TrackInfoPanel {
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let items = self.config.items.clone();
         let align = self.config.align;
-        let mode = self.config.marquee;
+        let still = rox_core::settings::reduce_motion();
+        let mode = if still {
+            MarqueeMode::Off
+        } else {
+            self.config.marquee
+        };
         let swap = self.config.swap;
         let scales = self.config.scales.clone();
         let speed = self.config.marquee_speed.clamp(
@@ -1682,7 +1704,14 @@ impl TrackInfoPanel {
         }
 
         let cycling = swap && plans.len() > 1;
-        let (active, cycle_fade) = if cycling {
+        let mut held = Motion::Still;
+        let (active, cycle_fade) = if cycling && still {
+            let (ix, wait) = self
+                .cycle
+                .hold(dwell + SWAP_FADE_SECS * 2.0, row_runs.len());
+            held = Motion::Resting(wait);
+            (ix, 1.0)
+        } else if cycling {
             self.advance_cycle(mode, dwell, &row_runs, window)
         } else {
             (0, 1.0)
@@ -1728,7 +1757,7 @@ impl TrackInfoPanel {
         let entity_id = cx.entity_id();
         let mut chip_iter = chips.into_iter();
         let mut run_ix = 0usize;
-        let mut motion = Motion::Still;
+        let mut motion = held;
         let mut rows: Vec<Div> = Vec::new();
         for (row_ord, (scale_ix, bits)) in plans.into_iter().enumerate() {
             if cycling && row_ord != active {
@@ -2057,7 +2086,7 @@ mod tests {
 
     use super::{
         CountText, DividerStyle, GapLength, InfoPiece, MarqueeScroll, Motion, PieceTexts, RowBit,
-        ScrobbleStyle, TrackInfoConfig, editor_rows, icons, row_bits,
+        RowCycle, ScrobbleStyle, TrackInfoConfig, editor_rows, icons, row_bits,
     };
     use crate::panel::Align;
 
@@ -2483,6 +2512,20 @@ mod tests {
         let rows = editor_rows(&items);
         assert!(rows == vec![vec![InfoPiece::Title], vec![]]);
         assert!(rows.join(&InfoPiece::Break) == items);
+    }
+
+    #[test]
+    fn reduce_motion_swaps_rows_with_a_cut_on_the_same_period() {
+        let mut cycle = RowCycle::new();
+        let (ix, wait) = cycle.hold(4.8, 3);
+        assert_eq!(ix, 0);
+        assert!(wait > 4.7 && wait <= 4.8);
+
+        cycle.at = Instant::now() - Duration::from_secs(5);
+        assert_eq!(cycle.hold(4.8, 3), (1, 4.8));
+
+        cycle.ix = 5;
+        assert_eq!(cycle.hold(4.8, 3).0, 0);
     }
 
     #[test]

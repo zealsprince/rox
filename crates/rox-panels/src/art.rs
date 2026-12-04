@@ -2459,9 +2459,10 @@ impl ArtPanel {
         let dt = self.last_tick.elapsed().as_secs_f32().min(0.05);
         self.last_tick = Instant::now();
         let mut moving = false;
+        let still = rox_core::settings::reduce_motion();
         if self.flick.is_dragging() {
             moving = true;
-        } else if let Some(dx) = self.flick.coast(dt) {
+        } else if let Some(dx) = self.flick.coast(dt, still) {
             self.pos = (self.pos - dx / step).clamp(0., max);
             moving = true;
         } else {
@@ -2470,7 +2471,7 @@ impl ArtPanel {
                 self.coasting = false;
             }
             let diff = self.goal - self.pos;
-            if diff.abs() > 0.001 {
+            if diff.abs() > 0.001 && !still {
                 let ease = 1.0 - (0.08_f32).powf(dt * 10.0);
                 self.pos += diff * ease.clamp(0., 1.);
                 moving = true;
@@ -2489,7 +2490,11 @@ impl ArtPanel {
 
         self.warm_discs(cx);
 
-        let dim_step = 1.0 - (0.08_f32).powf(dt * 10.0);
+        let dim_step = if still {
+            1.0
+        } else {
+            1.0 - (0.08_f32).powf(dt * 10.0)
+        };
         let last = self.cells.len().saturating_sub(1) as i64;
         let lo = (self.pos.floor() as i64 - self.visible()).clamp(0, last);
         let hi = (self.pos.ceil() as i64 + self.visible()).clamp(0, last);

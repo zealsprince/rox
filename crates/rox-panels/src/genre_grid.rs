@@ -2220,7 +2220,8 @@ impl GenreGridPanel {
 
         let dt = self.last_tick.elapsed().as_secs_f32().min(0.05);
         self.last_tick = Instant::now();
-        if let Some(d) = self.flick.coast(dt) {
+        let still = rox_core::settings::reduce_motion();
+        if let Some(d) = self.flick.coast(dt, still) {
             let base = self.scroll.base_handle().clone();
             let offset = base.offset().apply_along(axis, |v| v + px(d));
             base.set_offset(offset);
@@ -2229,7 +2230,7 @@ impl GenreGridPanel {
         if let Some(line) = self.glide_to {
             let handle = self.scroll.base_handle().clone();
             let arrived = match panel::glide_target_axis(&handle, axis, line, line_count) {
-                Some(target) if self.config.smooth_follow => {
+                Some(target) if self.config.smooth_follow && !still => {
                     !panel::glide_step_axis(&handle, axis, target, dt)
                 }
                 Some(target) => panel::glide_snap_axis(&handle, axis, target),
@@ -2252,7 +2253,11 @@ impl GenreGridPanel {
         }
 
         if self.dim_fading {
-            let step = 1.0 - (0.08_f32).powf(dt * 10.0);
+            let step = if still {
+                1.0
+            } else {
+                1.0 - (0.08_f32).powf(dt * 10.0)
+            };
             let mut dimming = false;
             for ix in 0..self.cells.len() {
                 if let Some(current) = self.cells[ix].dim {

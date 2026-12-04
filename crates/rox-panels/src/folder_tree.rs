@@ -753,7 +753,7 @@ impl FolderTreePanel {
         let Some(ix) = self.reveal_playing(cx) else {
             return;
         };
-        if self.config.smooth_follow {
+        if self.config.smooth_follow && !rox_core::settings::reduce_motion() {
             self.glide_to = Some(ix);
         } else {
             self.scroll.scroll_to_item(ix, ScrollStrategy::Center);

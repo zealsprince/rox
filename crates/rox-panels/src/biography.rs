@@ -1416,7 +1416,7 @@ impl BiographyPanel {
         let mut opacity = 1.0;
         let mut outgoing = None;
         if let Some((from, at)) = self.fade.clone() {
-            let u = (at.elapsed().as_secs_f32() / HEADER_FADE_SECS).min(1.0);
+            let u = rox_core::settings::motion_progress(at, HEADER_FADE_SECS);
             if u < 1.0 {
                 window.request_animation_frame();
                 opacity = u * u * (3.0 - 2.0 * u);

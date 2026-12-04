@@ -20,6 +20,10 @@ use crate::panels::renderer::playing_cover;
 
 const FADE: Duration = Duration::from_millis(700);
 
+fn fade_length() -> Duration {
+    rox_core::settings::motion_length(FADE)
+}
+
 #[derive(Default)]
 struct Hosts(HashMap<WindowId, Entity<BackdropRenderer>>);
 
@@ -199,7 +203,7 @@ impl Layer {
     }
 
     fn dark(&self) -> bool {
-        self.fade.to == 0.0 && !self.fade.running(FADE)
+        self.fade.to == 0.0 && !self.fade.running(fade_length())
     }
 
     fn paint(
@@ -212,10 +216,10 @@ impl Layer {
     ) -> Option<AnyElement> {
         let stopped = self.stopped();
         if stopped {
-            self.fade.retarget(0.0, FADE);
+            self.fade.retarget(0.0, fade_length());
         }
 
-        let opacity = opacity(self.strength, self.fade.opacity(FADE));
+        let opacity = opacity(self.strength, self.fade.opacity(fade_length()));
         let place = Place {
             face: Projected {
                 corners: [[0., 0.], [size[0], 0.], [size[0], size[1]], [0., size[1]]],
@@ -233,7 +237,7 @@ impl Layer {
         let (view, showing) = self.shown.paint(place, rest, feed, cx);
 
         if showing && !stopped && !self.leaving {
-            self.fade.retarget(1.0, FADE);
+            self.fade.retarget(1.0, fade_length());
         }
         view
     }
@@ -363,7 +367,7 @@ impl Render for BackdropRenderer {
             && let Some(mut old) = self.current.take()
         {
             old.leaving = true;
-            old.fade.retarget(0.0, FADE);
+            old.fade.retarget(0.0, fade_length());
             self.leaving.push(old);
         }
         if self.current.is_none()
@@ -403,7 +407,7 @@ impl Render for BackdropRenderer {
         let fading = leaving
             .iter()
             .chain(current.iter())
-            .any(|layer| layer.fade.running(FADE));
+            .any(|layer| layer.fade.running(fade_length()));
         if fading {
             window.request_animation_frame();
         }

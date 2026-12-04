@@ -961,7 +961,13 @@ fn clock(text: String) -> Div {
 
 const PULSE_SECS: f32 = 1.6;
 
-fn pulse(t: f32) -> f32 {
+const HELD_PULSE: f32 = 0.725;
+
+fn pulse(t: f32, still: bool) -> f32 {
+    if still {
+        return HELD_PULSE;
+    }
+
     let phase = t / PULSE_SECS * std::f32::consts::TAU;
     0.45 + 0.55 * (phase.sin() * 0.5 + 0.5)
 }
@@ -999,9 +1005,10 @@ pub(crate) fn live_tint(stream: Option<StreamState>, paused: bool, t: f32) -> (g
     }
 
     match stream {
-        Some(StreamState::Opening) | Some(StreamState::Reconnecting) => {
-            (palette::text_muted(), pulse(t))
-        }
+        Some(StreamState::Opening) | Some(StreamState::Reconnecting) => (
+            palette::text_muted(),
+            pulse(t, rox_core::settings::reduce_motion()),
+        ),
 
         Some(StreamState::Dropped) => (palette::tone_bad(), 1.0),
 
@@ -1641,7 +1648,9 @@ impl SeekStripPanel {
                 Some(StreamState::Opening) | Some(StreamState::Reconnecting)
             );
 
-        let sweeping = live
+        let still = rox_core::settings::reduce_motion();
+        let sweeping = !still
+            && live
             && !paused
             && self.config.live_sweep
             && self.config.live_lead_in != LeadIn::Hidden
@@ -1652,7 +1661,7 @@ impl SeekStripPanel {
             false => buffered_fractions(self.state.player.read(cx)),
         };
         let filling = !buffered.is_empty() && buffered != [(0.0, 1.0)];
-        if waiting || sweeping || filling {
+        if (waiting && !still) || sweeping || filling {
             window.request_animation_frame();
         }
         let phase = self.epoch.elapsed().as_secs_f32();
@@ -2100,6 +2109,15 @@ mod tests {
         assert!(back.live_lead_in == LeadIn::Hidden);
         assert!(back.live_dash_len == 9.0);
         assert!(back.live_sweep);
+    }
+
+    #[test]
+    fn reduce_motion_holds_the_waiting_pulse_still() {
+        let held = super::pulse(0.0, true);
+        for t in [0.3, 0.8, 1.6, 100.0] {
+            assert_eq!(super::pulse(t, true), held);
+        }
+        assert!(super::pulse(0.0, false) != super::pulse(0.4, false));
     }
 
     #[test]

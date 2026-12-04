@@ -901,7 +901,7 @@ impl PlaylistsPanel {
         let Some(row) = self.followed_row else {
             return;
         };
-        if self.smooth_follow {
+        if self.smooth_follow && !rox_core::settings::reduce_motion() {
             self.glide_to = Some(row);
         } else {
             self.scroll.scroll_to_item(row, ScrollStrategy::Center);

@@ -613,7 +613,7 @@ fn paint(bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App, 
     );
 
     let hold = !config.fade;
-    let duration = if hold {
+    let duration = settings::motion_length(if hold {
         FADE
     } else {
         Duration::from_secs_f32(
@@ -621,7 +621,7 @@ fn paint(bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App, 
                 .fade_secs
                 .clamp(0.0, settings::BACKDROP_VISUAL_FADE_MAX),
         )
-    };
+    });
     let pane = visual.panes.entry(id).or_insert_with(|| Pane {
         size: wants,
         at: now,

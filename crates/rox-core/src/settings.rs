@@ -790,13 +790,37 @@ fn resolve_reduce_motion(choice: ReduceMotion, system: bool) -> bool {
     }
 }
 
+/// How far a transition started at `since` has run, 0 to 1. Reduce Motion lands it at once.
+pub fn motion_progress(since: std::time::Instant, secs: f32) -> f32 {
+    progress(since.elapsed(), secs, reduce_motion())
+}
+
+/// A transition's length, or zero under Reduce Motion.
+pub fn motion_length(length: std::time::Duration) -> std::time::Duration {
+    if reduce_motion() {
+        std::time::Duration::ZERO
+    } else {
+        length
+    }
+}
+
+fn progress(elapsed: std::time::Duration, secs: f32, still: bool) -> f32 {
+    if still || secs <= 0.0 {
+        return 1.0;
+    }
+
+    (elapsed.as_secs_f32() / secs).min(1.0)
+}
+
 pub fn set_reduce_motion(choice: ReduceMotion, cx: &mut App) {
     *REDUCE_MOTION.write().unwrap() = choice;
+    palette::set_still(reduce_motion());
     cx.refresh_windows();
 }
 
 pub fn note_system_reduces_motion(reduces: bool, cx: &mut App) {
     let was = SYSTEM_REDUCES_MOTION.swap(reduces, Ordering::Relaxed);
+    palette::set_still(reduce_motion());
     if was != reduces && reduce_motion_choice() == ReduceMotion::System {
         cx.refresh_windows();
     }
@@ -3641,6 +3665,16 @@ mod tests {
             SYSTEM_REPORTS_MOTION
         );
         assert!(!resolve_reduce_motion(ReduceMotion::System, false));
+    }
+
+    #[test]
+    fn reduce_motion_lands_a_transition_in_its_first_frame() {
+        let second = std::time::Duration::from_secs(1);
+        assert_eq!(progress(std::time::Duration::ZERO, 1.0, true), 1.0);
+        assert_eq!(progress(std::time::Duration::ZERO, 1.0, false), 0.0);
+        assert_eq!(progress(second / 2, 1.0, false), 0.5);
+        assert_eq!(progress(second * 3, 1.0, false), 1.0);
+        assert_eq!(progress(std::time::Duration::ZERO, 0.0, false), 1.0);
     }
 
     #[test]

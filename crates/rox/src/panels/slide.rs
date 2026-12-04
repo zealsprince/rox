@@ -100,7 +100,7 @@ impl SlidePanel {
         if let Some(drag) = &self.drag {
             return drag.pos;
         }
-        let u = (self.slide_at.elapsed().as_secs_f32() / tokens::EASE_SECS).min(1.0);
+        let u = rox_core::settings::motion_progress(self.slide_at, tokens::EASE_SECS);
         let u = u * u * (3.0 - 2.0 * u);
         self.from + (self.config.active as f32 - self.from) * u
     }

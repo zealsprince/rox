@@ -1361,6 +1361,19 @@ triangle fade from 0, and a bubble whose phase sits near the start of its cycle 
 otherwise rest unseen. A canvas whose only motion is time then asks for no frames. Music
 routes, render targets, the visualizers and Milkdrop are content and keep moving.
 
+Outside the canvas the same switch lands every transition in its first frame through
+`settings::motion_progress` and `settings::motion_length`: fades become cuts (cover art, the
+window backdrops, the album-art tint, Milkdrop's play fade and tint, the overlay, waveform
+morphs, fresh source rows, toasts), and slides become jumps (the drawer, the slide panel, the
+art carousel, Smooth Follow, a flick's coast). Motion that carries meaning keeps it without
+moving: the spinner steps slowly, the A-B dot and a waiting stream's mark hold at a steady
+strength, and Track Info still swaps rows on its period with a cut. Decoration that would
+otherwise loop stops: the spinning disc, the Track Info marquee (it truncates as with
+Overflow off), the live lead-in sweep and the Welcome preview's pan. Each of these asks for
+no frames while it holds. The palette sits below rox-core, so `set_reduce_motion` mirrors
+the resolved value into `palette::set_still`. gpui-component's scrollbar still fades its
+thumb out after scrolling, since only a patch reaches it.
+
 Measured 2026-11-26 on a Ryzen 9 5950X with a Navi 21 Radeon, release build, a 1920x1080
 window in a headless sway, design mode off, nothing playing, a canvas of 50 image items
 with routes on the first N of them. `debug.frames` over 3 s, three runs each:

@@ -450,11 +450,12 @@ impl WindowBackdrop {
         if self.to.as_ref().map(|i| i.id) == image.as_ref().map(|i| i.id) {
             return;
         }
-        let abandoned = if self.fade_at.elapsed().as_secs_f32() >= tokens::EASE_SECS {
-            std::mem::replace(&mut self.from, self.to.take())
-        } else {
-            self.to.take()
-        };
+        let abandoned =
+            if rox_core::settings::motion_progress(self.fade_at, tokens::EASE_SECS) >= 1.0 {
+                std::mem::replace(&mut self.from, self.to.take())
+            } else {
+                self.to.take()
+            };
         if let Some(old) = abandoned {
             let _ = window.drop_image(old);
         }
@@ -479,7 +480,7 @@ impl WindowBackdrop {
             None
         };
         self.retarget(image, window);
-        let u = (self.fade_at.elapsed().as_secs_f32() / tokens::EASE_SECS).min(1.0);
+        let u = rox_core::settings::motion_progress(self.fade_at, tokens::EASE_SECS);
         if u < 1.0 {
             window.request_animation_frame();
         } else {

@@ -328,7 +328,7 @@ fn workspace_tile(
                         .grayscale(!hovered)
                         .rounded(tokens::RADIUS)
                 };
-                if hovered {
+                if hovered && !rox_core::settings::reduce_motion() {
                     let duration = Duration::from_secs_f32((pan / 12.).clamp(4., 16.));
                     d.child(
                         frame(0.).with_animation(

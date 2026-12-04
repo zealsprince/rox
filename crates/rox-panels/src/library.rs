@@ -2309,7 +2309,7 @@ impl LibraryPanel {
 
     fn scroll_to_playing(&mut self, cx: &mut Context<Self>) {
         self.followed_row = self.table.read(cx).delegate().playing_row;
-        if self.smooth_follow {
+        if self.smooth_follow && !rox_core::settings::reduce_motion() {
             if let Some(row) = self.table.read(cx).delegate().playing_row {
                 self.glide_to = Some(row);
                 cx.notify();

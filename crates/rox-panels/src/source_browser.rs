@@ -1922,12 +1922,17 @@ impl SourceBrowserPanel {
             return shell.child(view).children(paging);
         };
 
-        let dimmed = view.with_animation(
-            ElementId::NamedInteger("source-veil".into(), generation),
-            Animation::new(Duration::from_secs_f32(tokens::EASE_SECS))
-                .with_easing(ease_out_quint()),
-            |view, delta| view.opacity(1. - VEIL * delta),
-        );
+        let dimmed = if rox_core::settings::reduce_motion() {
+            view.opacity(1. - VEIL).into_any_element()
+        } else {
+            view.with_animation(
+                ElementId::NamedInteger("source-veil".into(), generation),
+                Animation::new(Duration::from_secs_f32(tokens::EASE_SECS))
+                    .with_easing(ease_out_quint()),
+                |view, delta| view.opacity(1. - VEIL * delta),
+            )
+            .into_any_element()
+        };
 
         shell.child(dimmed).child(
             div()
@@ -2742,14 +2747,14 @@ impl SourceBrowserPanel {
 
     fn fade(&self, ix: usize) -> Option<f32> {
         let (from, at) = self.fresh?;
-        let t = at.elapsed().as_secs_f32() / tokens::EASE_SECS;
+        let t = rox_core::settings::motion_progress(at, tokens::EASE_SECS);
 
         (ix >= from && t < 1.).then(|| gpui::ease_in_out(t))
     }
 
     fn fading(&self) -> bool {
         self.fresh
-            .is_some_and(|(_, at)| at.elapsed().as_secs_f32() < tokens::EASE_SECS)
+            .is_some_and(|(_, at)| rox_core::settings::motion_progress(at, tokens::EASE_SECS) < 1.)
     }
 
     fn row(&mut self, visuals: &[Visual], ix: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -2908,7 +2913,7 @@ impl SourceBrowserPanel {
             return;
         };
 
-        if let Some(d) = self.flick.coast(dt) {
+        if let Some(d) = self.flick.coast(dt, rox_core::settings::reduce_motion()) {
             slide(shelf, px(d));
             window.request_animation_frame();
         }

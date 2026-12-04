@@ -257,6 +257,12 @@ impl ToastStack {
             return;
         };
 
+        if rox_core::settings::reduce_motion() {
+            self.items.retain(|item| item.id != id);
+            cx.notify();
+            return;
+        }
+
         item.closing = true;
         cx.notify();
 
@@ -357,6 +363,10 @@ impl ToastStack {
                     })
                     .child(close),
             );
+
+        if rox_core::settings::reduce_motion() {
+            return card.into_any_element();
+        }
 
         let closing = item.closing;
         let phase = if closing { "toast-out" } else { "toast-in" };

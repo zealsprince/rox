@@ -705,7 +705,9 @@ impl MilkdropPanel {
         if !self.config.fade {
             return Duration::ZERO;
         }
-        Duration::from_secs_f32(self.config.fade_secs.clamp(0.0, FADE_MAX))
+        rox_core::settings::motion_length(Duration::from_secs_f32(
+            self.config.fade_secs.clamp(0.0, FADE_MAX),
+        ))
     }
 
     fn opacity(&self) -> f32 {
@@ -762,7 +764,11 @@ impl MilkdropPanel {
             .filter(|_| self.config.tint_strength > 0.0);
         let elapsed = self.tint_at.elapsed();
         self.tint_at = Instant::now();
-        let step = elapsed.as_secs_f32() / TINT_EASE.as_secs_f32();
+        let step = if rox_core::settings::reduce_motion() {
+            1.0
+        } else {
+            elapsed.as_secs_f32() / TINT_EASE.as_secs_f32()
+        };
         self.tint = ease_tint(self.tint, goal, step);
         match goal {
             Some(hue) => {

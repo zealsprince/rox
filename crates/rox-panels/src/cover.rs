@@ -452,11 +452,12 @@ impl CoverArtPanel {
         if self.to.same(&slide) {
             return;
         }
-        let abandoned = if self.fade_at.elapsed().as_secs_f32() >= tokens::EASE_SECS {
-            std::mem::replace(&mut self.from, self.to.clone())
-        } else {
-            self.to.clone()
-        };
+        let abandoned =
+            if rox_core::settings::motion_progress(self.fade_at, tokens::EASE_SECS) >= 1.0 {
+                std::mem::replace(&mut self.from, self.to.clone())
+            } else {
+                self.to.clone()
+            };
         self.to = slide;
         self.fade_at = Instant::now();
         self.retire(abandoned, cx);
@@ -1096,16 +1097,17 @@ impl CoverArtPanel {
         panel::shader::note_content_shape(cx.entity().entity_id(), shape);
 
         let has_disc = self.to.disc_base().is_some() || self.from.disc_base().is_some();
+        let still = rox_core::settings::reduce_motion();
         let mut spinning = false;
         if has_disc {
             let dt = self.spin_tick.elapsed().as_secs_f32().min(0.1);
             let full = self.config.spin_rpm.max(0.0) * TAU / 60.0;
-            let target = if self.config.spin && self.state.player.read(cx).is_playing() {
+            let target = if self.config.spin && !still && self.state.player.read(cx).is_playing() {
                 full
             } else {
                 0.0
             };
-            if self.config.spin_ramp <= f32::EPSILON || full <= f32::EPSILON {
+            if still || self.config.spin_ramp <= f32::EPSILON || full <= f32::EPSILON {
                 self.velocity = target;
             } else {
                 let step = full / self.config.spin_ramp * dt;
@@ -1116,7 +1118,7 @@ impl CoverArtPanel {
         }
         self.spin_tick = Instant::now();
 
-        let u = (self.fade_at.elapsed().as_secs_f32() / tokens::EASE_SECS).min(1.0);
+        let u = rox_core::settings::motion_progress(self.fade_at, tokens::EASE_SECS);
         if u < 1.0 || spinning {
             window.request_animation_frame();
         }

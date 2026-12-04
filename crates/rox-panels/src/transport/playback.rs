@@ -1054,7 +1054,8 @@ impl Render for TransportPanel {
         let focus = self.focus.clone();
         let body = panel::themed(&chrome, || self.body(window, cx).track_focus(&focus));
 
-        if self.outro.is_some() || self.ab_waiting.is_some() {
+        let pulses = self.ab_waiting.is_some() && !rox_core::settings::reduce_motion();
+        if self.outro.is_some() || pulses {
             window.request_animation_frame();
         }
         body
@@ -1167,7 +1168,12 @@ impl TransportPanel {
             }
             _ => self.ab_waiting = None,
         }
+        let still = rox_core::settings::reduce_motion();
         let ab_pulse = self.ab_waiting.map(|since| {
+            if still {
+                return 1.0;
+            }
+
             let phase = since.elapsed().as_secs_f32() * std::f32::consts::TAU / AB_PULSE_SECS;
             AB_PULSE_FLOOR + (1.0 - AB_PULSE_FLOOR) * (0.5 + 0.5 * phase.cos())
         });
@@ -1192,7 +1198,7 @@ impl TransportPanel {
         }
 
         let outro = self.outro.and_then(|(at, back)| {
-            let t = at.elapsed().as_secs_f32() / tokens::EASE_SECS;
+            let t = rox_core::settings::motion_progress(at, tokens::EASE_SECS);
             (t < 1.0).then_some((back, (1.0 - t) * (1.0 - t)))
         });
         if outro.is_none() {

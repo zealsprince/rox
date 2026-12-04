@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, RwLock};
 use std::time::{Duration, Instant};
 
@@ -1149,6 +1149,25 @@ pub fn theme_ease() -> Duration {
     *THEME_EASE.read().unwrap()
 }
 
+// rox-core owns Reduce Motion and mirrors it here, since this crate sits below it.
+static STILL: AtomicBool = AtomicBool::new(false);
+
+pub fn set_still(still: bool) {
+    STILL.store(still, Ordering::Relaxed);
+}
+
+fn tint_ease() -> Duration {
+    ease_for(STILL.load(Ordering::Relaxed))
+}
+
+fn ease_for(still: bool) -> Duration {
+    if still {
+        Duration::ZERO
+    } else {
+        Duration::from_secs_f32(EASE_SECS)
+    }
+}
+
 static BASE: LazyLock<RwLock<Base>> = LazyLock::new(|| {
     RwLock::new(Base {
         dark: Palette::default(),
@@ -1243,7 +1262,7 @@ fn retarget_all(tinted: Duration, untinted: Duration) {
 }
 
 fn retarget_edit() {
-    retarget_all(Duration::from_secs_f32(EASE_SECS), Duration::ZERO);
+    retarget_all(tint_ease(), Duration::ZERO);
 }
 
 pub fn set(palette: Palette, cx: &mut App) {
@@ -1374,7 +1393,7 @@ pub fn set_seed(player: EntityId, seed: Option<Seed>, cx: &mut App) {
         if !base.art_theming {
             return;
         }
-        tint.retarget(&base, Duration::from_secs_f32(EASE_SECS));
+        tint.retarget(&base, tint_ease());
     }
     drive(cx);
 }
@@ -1971,6 +1990,12 @@ mod tests {
                 "{at} outside {start}+{span}"
             );
         }
+    }
+
+    #[test]
+    fn reduce_motion_cuts_the_art_tint() {
+        assert_eq!(ease_for(true), Duration::ZERO);
+        assert_eq!(ease_for(false), Duration::from_secs_f32(EASE_SECS));
     }
 
     #[test]

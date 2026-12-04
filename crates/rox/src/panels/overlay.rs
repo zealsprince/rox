@@ -193,7 +193,7 @@ impl OverlayPanel {
             cx,
         );
 
-        let u = (self.fade_at.elapsed().as_secs_f32() / tokens::EASE_SECS).min(1.0);
+        let u = rox_core::settings::motion_progress(self.fade_at, tokens::EASE_SECS);
         if u < 1.0 {
             window.request_animation_frame();
         }

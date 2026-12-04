@@ -178,7 +178,7 @@ impl DrawerPanel {
     }
 
     fn openness(&self) -> f32 {
-        let u = (self.open_at.elapsed().as_secs_f32() / tokens::EASE_SECS).min(1.0);
+        let u = rox_core::settings::motion_progress(self.open_at, tokens::EASE_SECS);
         let u = u * u * (3.0 - 2.0 * u);
         let target = if self.open { 1.0 } else { 0.0 };
         self.from + (target - self.from) * u

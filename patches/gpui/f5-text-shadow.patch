@@ -1,0 +1,249 @@
+Text shadow: a crisp copy of the glyphs painted under the text, offset.
+
+gpui 0.2.2's `TextStyle` has no shadow or stroke, so text over a busy
+backdrop (rox's Lyrics panel over a visualizer) has nothing to set it
+off. `TextStyle::shadow` takes a `TextShadow` (a color and an offset)
+and cascades like the other text properties, with `Styled::text_shadow`
+to set it. `TextLayout::paint` hands it to `WrappedLine::paint_with_shadow`,
+which runs the line's paint twice: a shadow pass first, at the offset,
+every glyph in the shadow's color scaled by its run's alpha, then the
+normal pass. The whole shadow pass goes first so a glyph's shadow never
+lands on its neighbour. The shadow pass skips emoji and decorations.
+Element opacity applies to both passes through `paint_glyph`.
+
+It reuses the glyph sprites the atlas already holds, so there is no
+blur: the atlas keeps one alpha mask per glyph, and a soft shadow would
+need a blurred raster or a blur shader. Text with no shadow pays one
+`Option` check per line.
+
+Droppable if upstream grows a text shadow.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/style.rs
++++ b/src/style.rs
+@@ -396,6 +396,19 @@
+ 
+     /// The number of lines to display before truncating the text
+     pub line_clamp: Option<usize>,
++
++    /// rox patch: a copy of the glyphs painted under the text, offset.
++    pub shadow: Option<TextShadow>,
++}
++
++/// rox patch: a crisp shadow under text, its glyphs painted once more in `color` at `offset`.
++#[derive(Copy, Clone, Default, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
++pub struct TextShadow {
++    /// The shadow's color, scaled by each glyph's own alpha.
++    pub color: Hsla,
++
++    /// How far the shadow sits from the text.
++    pub offset: Point<Pixels>,
+ }
+ 
+ impl Default for TextStyle {
+@@ -417,6 +430,7 @@
+             text_overflow: None,
+             text_align: TextAlign::default(),
+             line_clamp: None,
++            shadow: None,
+         }
+     }
+ }
+--- a/src/styled.rs
++++ b/src/styled.rs
+@@ -2,7 +2,8 @@
+     self as gpui, AbsoluteLength, AlignContent, AlignItems, BorderStyle, CursorStyle,
+     DefiniteLength, Display, Fill, FlexDirection, FlexWrap, Font, FontStyle, FontWeight,
+     GridPlacement, Hsla, JustifyContent, Length, SharedString, StrikethroughStyle, StyleRefinement,
+-    TextAlign, TextOverflow, TextStyleRefinement, UnderlineStyle, WhiteSpace, px, relative, rems,
++    TextAlign, TextOverflow, TextShadow, TextStyleRefinement, UnderlineStyle, WhiteSpace, px,
++    relative, rems,
+ };
+ pub use gpui_macros::{
+     border_style_methods, box_shadow_style_methods, cursor_style_methods, margin_style_methods,
+@@ -408,6 +409,14 @@
+         self
+     }
+ 
++    /// rox patch: paints a crisp shadow under this element's text.
++    ///
++    /// This value cascades to its child elements.
++    fn text_shadow(mut self, shadow: TextShadow) -> Self {
++        self.text_style().get_or_insert_with(Default::default).shadow = Some(shadow);
++        self
++    }
++
+     /// Sets the background color of this element.
+     ///
+     /// This value cascades to its child elements.
+--- a/src/text_system/line.rs
++++ b/src/text_system/line.rs
+@@ -1,7 +1,7 @@
+ use crate::{
+     App, Bounds, Half, Hsla, LineLayout, Pixels, Point, Result, SharedString, StrikethroughStyle,
+-    TextAlign, UnderlineStyle, Window, WrapBoundary, WrappedLineLayout, black, fill, point, px,
+-    size,
++    TextAlign, TextShadow, UnderlineStyle, Window, WrapBoundary, WrappedLineLayout, black, fill,
++    point, px, size,
+ };
+ use derive_more::{Deref, DerefMut};
+ use smallvec::SmallVec;
+@@ -75,6 +75,7 @@
+             None,
+             &self.decoration_runs,
+             &[],
++            None,
+             window,
+             cx,
+         )?;
+@@ -134,6 +135,20 @@
+         window: &mut Window,
+         cx: &mut App,
+     ) -> Result<()> {
++        self.paint_with_shadow(origin, line_height, align, bounds, None, window, cx)
++    }
++
++    /// rox patch: paint this line of text with an optional shadow under it.
++    pub fn paint_with_shadow(
++        &self,
++        origin: Point<Pixels>,
++        line_height: Pixels,
++        align: TextAlign,
++        bounds: Option<Bounds<Pixels>>,
++        shadow: Option<TextShadow>,
++        window: &mut Window,
++        cx: &mut App,
++    ) -> Result<()> {
+         let align_width = match bounds {
+             Some(bounds) => Some(bounds.size.width),
+             None => self.layout.wrap_width,
+@@ -147,6 +162,7 @@
+             align_width,
+             &self.decoration_runs,
+             &self.wrap_boundaries,
++            shadow,
+             window,
+             cx,
+         )?;
+@@ -193,6 +209,49 @@
+     align_width: Option<Pixels>,
+     decoration_runs: &[DecorationRun],
+     wrap_boundaries: &[WrapBoundary],
++    shadow: Option<TextShadow>,
++    window: &mut Window,
++    cx: &mut App,
++) -> Result<()> {
++    // rox patch: the whole shadow pass goes first, so no glyph's shadow lands on a neighbour.
++    if let Some(shadow) = shadow {
++        paint_line_pass(
++            origin + shadow.offset,
++            layout,
++            line_height,
++            align,
++            align_width,
++            decoration_runs,
++            wrap_boundaries,
++            Some(shadow.color),
++            window,
++            cx,
++        )?;
++    }
++
++    paint_line_pass(
++        origin,
++        layout,
++        line_height,
++        align,
++        align_width,
++        decoration_runs,
++        wrap_boundaries,
++        None,
++        window,
++        cx,
++    )
++}
++
++fn paint_line_pass(
++    origin: Point<Pixels>,
++    layout: &LineLayout,
++    line_height: Pixels,
++    align: TextAlign,
++    align_width: Option<Pixels>,
++    decoration_runs: &[DecorationRun],
++    wrap_boundaries: &[WrapBoundary],
++    shadow_color: Option<Hsla>,
+     window: &mut Window,
+     cx: &mut App,
+ ) -> Result<()> {
+@@ -297,7 +356,10 @@
+                         {
+                             finished_underline = current_underline.take();
+                         }
+-                        if let Some(run_underline) = style_run.underline.as_ref() {
++                        // rox patch: the shadow pass paints glyphs only, never decorations.
++                        if let Some(run_underline) = style_run.underline.as_ref()
++                            && shadow_color.is_none()
++                        {
+                             current_underline.get_or_insert((
+                                 point(
+                                     glyph_origin.x,
+@@ -315,7 +377,9 @@
+                         {
+                             finished_strikethrough = current_strikethrough.take();
+                         }
+-                        if let Some(run_strikethrough) = style_run.strikethrough.as_ref() {
++                        if let Some(run_strikethrough) = style_run.strikethrough.as_ref()
++                            && shadow_color.is_none()
++                        {
+                             current_strikethrough.get_or_insert((
+                                 point(
+                                     glyph_origin.x,
+@@ -369,20 +433,23 @@
+ 
+                 let content_mask = window.content_mask();
+                 if max_glyph_bounds.intersects(&content_mask.bounds) {
++                    // rox patch: the shadow pass skips emoji and takes each run's alpha.
+                     if glyph.is_emoji {
+-                        window.paint_emoji(
+-                            glyph_origin + baseline_offset,
+-                            run.font_id,
+-                            glyph.id,
+-                            layout.font_size,
+-                        )?;
++                        if shadow_color.is_none() {
++                            window.paint_emoji(
++                                glyph_origin + baseline_offset,
++                                run.font_id,
++                                glyph.id,
++                                layout.font_size,
++                            )?;
++                        }
+                     } else {
+                         window.paint_glyph(
+                             glyph_origin + baseline_offset,
+                             run.font_id,
+                             glyph.id,
+                             layout.font_size,
+-                            color,
++                            shadow_color.map_or(color, |shadow| shadow.opacity(color.a)),
+                         )?;
+                     }
+                 }
+--- a/src/elements/text.rs
++++ b/src/elements/text.rs
+@@ -481,11 +481,13 @@
+                 cx,
+             )
+             .log_err();
+-            line.paint(
++            // rox patch: the style's shadow, if any, is painted under the line.
++            line.paint_with_shadow(
+                 line_origin,
+                 line_height,
+                 text_style.text_align,
+                 Some(bounds),
++                text_style.shadow,
+                 window,
+                 cx,
+             )

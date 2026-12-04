@@ -46,6 +46,8 @@ const WORD_RISE: f32 = 0.35;
 
 const SHADOW_OFFSET: f32 = 0.08;
 
+const SHADOW_BLUR: f32 = 0.3;
+
 const OVERSCAN: f32 = 0.5;
 
 /// A wheel notch arrives as three lines.
@@ -1360,6 +1362,7 @@ impl LyricsPanel {
         element.text_shadow(gpui::TextShadow {
             color: palette::bg_root_opaque().into(),
             offset: gpui::point(offset, offset),
+            blur: px(self.config.font_size * SHADOW_BLUR),
         })
     }
 
@@ -1591,8 +1594,8 @@ impl LyricsPanel {
         let mut animating = false;
         let one_line = self.config.one_line;
 
-        // The sheet's fade and glide predate Reduce Motion; one line at a time honours it.
-        let fades = self.config.fade_lines && !(one_line && rox_core::settings::reduce_motion());
+        let still = rox_core::settings::reduce_motion();
+        let fades = self.config.fade_lines && !still;
         if fades {
             if self.faded_line != active {
                 self.faded_line = active;
@@ -1633,6 +1636,10 @@ impl LyricsPanel {
         }
         if let Some(row) = self.glide_to {
             let arrived = match self.center_target(row) {
+                Some(target) if still => {
+                    panel::glide_snap_axis(&self.wrap_scroll, Axis::Vertical, target)
+                }
+
                 Some(target) => {
                     !panel::glide_step_axis(&self.wrap_scroll, Axis::Vertical, target, dt)
                 }
@@ -1853,7 +1860,11 @@ impl LyricsPanel {
         let dim = self.config.dim;
         let dim_edge = self.config.dim_edge;
         let rest_mark = self.config.rest_mark.str();
-        let unsung = palette::mix(palette::text_bright(), palette::text_muted(), word_dim);
+        let unsung = palette::mix(
+            palette::text_bright(),
+            palette::text_muted_opaque(),
+            word_dim,
+        );
 
         let falloff_from = active.or_else(|| {
             positioned.then(|| {

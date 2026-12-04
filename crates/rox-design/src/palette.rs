@@ -1531,6 +1531,11 @@ pub fn bg_control_hover_opaque() -> Rgba {
     active_role(|p| p.bg_control_hover)
 }
 
+// Ink lifts to text_bright as the surface clears, so a contrast against bright text needs this.
+pub fn text_muted_opaque() -> Rgba {
+    scope_color("text_muted").unwrap_or_else(|| active_role(|p| p.text_muted))
+}
+
 const TINT_STRENGTH: f32 = 0.35;
 const TINT_CAP: f32 = 0.045;
 
@@ -2316,6 +2321,21 @@ mod tests {
         });
         assert_rgb_eq(accent(), outside_accent, "accent after the scope");
         assert!((bg_root().a - 1.0).abs() < 0.001, "opacity after the scope");
+    }
+
+    #[test]
+    fn muted_ink_keeps_its_contrast_on_a_clear_surface() {
+        let theme = PanelTheme {
+            surface_opacity: Some(0.0),
+            ..Default::default()
+        };
+        let scope = theme.scope().unwrap();
+
+        let outside_muted = text_muted();
+        scoped(&scope, || {
+            assert_rgb_eq(text_muted(), text_bright(), "lifted all the way");
+            assert_rgb_eq(text_muted_opaque(), outside_muted, "unlifted");
+        });
     }
 
     #[test]

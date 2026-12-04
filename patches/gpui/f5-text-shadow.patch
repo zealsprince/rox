@@ -1,20 +1,26 @@
-Text shadow: a crisp copy of the glyphs painted under the text, offset.
+Text shadow: a copy of the glyphs painted under the text, offset and blurred.
 
 gpui 0.2.2's `TextStyle` has no shadow or stroke, so text over a busy
 backdrop (rox's Lyrics panel over a visualizer) has nothing to set it
-off. `TextStyle::shadow` takes a `TextShadow` (a color and an offset)
-and cascades like the other text properties, with `Styled::text_shadow`
-to set it. `TextLayout::paint` hands it to `WrappedLine::paint_with_shadow`,
-which runs the line's paint twice: a shadow pass first, at the offset,
-every glyph in the shadow's color scaled by its run's alpha, then the
-normal pass. The whole shadow pass goes first so a glyph's shadow never
-lands on its neighbour. The shadow pass skips emoji and decorations.
-Element opacity applies to both passes through `paint_glyph`.
+off. `TextStyle::shadow` takes a `TextShadow` (a color, an offset and a
+CSS-style blur radius) and cascades like the other text properties,
+with `Styled::text_shadow` to set it. `TextLayout::paint` hands it to
+`WrappedLine::paint_with_shadow`, which runs the line's paint twice: a
+shadow pass first, at the offset, every glyph in the shadow's color
+scaled by its run's alpha, then the normal pass. The whole shadow pass
+goes first so a glyph's shadow never lands on its neighbour. The shadow
+pass skips emoji and decorations. Element opacity applies to both
+passes.
 
-It reuses the glyph sprites the atlas already holds, so there is no
-blur: the atlas keeps one alpha mask per glyph, and a soft shadow would
-need a blurred raster or a blur shader. Text with no shadow pays one
-`Option` check per line.
+The shadow pass paints through `Window::paint_glyph_shadow`. The blur is
+done on the CPU, once per glyph: the glyph's alpha mask is rasterized as
+usual, padded and run through three box blurs (close to a gaussian), and
+the result is cached in the sprite atlas under its own
+`AtlasKey::BlurredGlyph`, a monochrome tile like any glyph. Nothing in
+the renderers or shaders changes, so it works on blade, Metal and
+DirectX alike. A blur under one device pixel, or a mask that isn't one
+byte a pixel, paints the crisp copy instead. Text with no shadow pays
+one `Option` check per line.
 
 Droppable if upstream grows a text shadow.
 
@@ -22,16 +28,16 @@ Diffed against the tree with every earlier patch applied.
 
 --- a/src/style.rs
 +++ b/src/style.rs
-@@ -396,6 +396,19 @@
+@@ -396,6 +396,22 @@
  
      /// The number of lines to display before truncating the text
      pub line_clamp: Option<usize>,
 +
-+    /// rox patch: a copy of the glyphs painted under the text, offset.
++    /// rox patch: a copy of the glyphs painted under the text, offset and optionally blurred.
 +    pub shadow: Option<TextShadow>,
 +}
 +
-+/// rox patch: a crisp shadow under text, its glyphs painted once more in `color` at `offset`.
++/// rox patch: a shadow under text, its glyphs painted once more in `color` at `offset`, blurred by `blur`.
 +#[derive(Copy, Clone, Default, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 +pub struct TextShadow {
 +    /// The shadow's color, scaled by each glyph's own alpha.
@@ -39,10 +45,13 @@ Diffed against the tree with every earlier patch applied.
 +
 +    /// How far the shadow sits from the text.
 +    pub offset: Point<Pixels>,
++
++    /// The blur radius, as in CSS `text-shadow`. Zero paints the shadow crisp.
++    pub blur: Pixels,
  }
  
  impl Default for TextStyle {
-@@ -417,6 +430,7 @@
+@@ -417,6 +433,7 @@
              text_overflow: None,
              text_align: TextAlign::default(),
              line_clamp: None,
@@ -66,7 +75,7 @@ Diffed against the tree with every earlier patch applied.
          self
      }
  
-+    /// rox patch: paints a crisp shadow under this element's text.
++    /// rox patch: paints a shadow under this element's text.
 +    ///
 +    /// This value cascades to its child elements.
 +    fn text_shadow(mut self, shadow: TextShadow) -> Self {
@@ -144,7 +153,7 @@ Diffed against the tree with every earlier patch applied.
 +            align_width,
 +            decoration_runs,
 +            wrap_boundaries,
-+            Some(shadow.color),
++            Some(shadow),
 +            window,
 +            cx,
 +        )?;
@@ -172,7 +181,7 @@ Diffed against the tree with every earlier patch applied.
 +    align_width: Option<Pixels>,
 +    decoration_runs: &[DecorationRun],
 +    wrap_boundaries: &[WrapBoundary],
-+    shadow_color: Option<Hsla>,
++    shadow: Option<TextShadow>,
      window: &mut Window,
      cx: &mut App,
  ) -> Result<()> {
@@ -183,7 +192,7 @@ Diffed against the tree with every earlier patch applied.
 -                        if let Some(run_underline) = style_run.underline.as_ref() {
 +                        // rox patch: the shadow pass paints glyphs only, never decorations.
 +                        if let Some(run_underline) = style_run.underline.as_ref()
-+                            && shadow_color.is_none()
++                            && shadow.is_none()
 +                        {
                              current_underline.get_or_insert((
                                  point(
@@ -194,24 +203,19 @@ Diffed against the tree with every earlier patch applied.
                          }
 -                        if let Some(run_strikethrough) = style_run.strikethrough.as_ref() {
 +                        if let Some(run_strikethrough) = style_run.strikethrough.as_ref()
-+                            && shadow_color.is_none()
++                            && shadow.is_none()
 +                        {
                              current_strikethrough.get_or_insert((
                                  point(
                                      glyph_origin.x,
-@@ -369,20 +433,23 @@
+@@ -369,12 +433,24 @@
  
                  let content_mask = window.content_mask();
                  if max_glyph_bounds.intersects(&content_mask.bounds) {
 +                    // rox patch: the shadow pass skips emoji and takes each run's alpha.
                      if glyph.is_emoji {
 -                        window.paint_emoji(
--                            glyph_origin + baseline_offset,
--                            run.font_id,
--                            glyph.id,
--                            layout.font_size,
--                        )?;
-+                        if shadow_color.is_none() {
++                        if shadow.is_none() {
 +                            window.paint_emoji(
 +                                glyph_origin + baseline_offset,
 +                                run.font_id,
@@ -219,17 +223,17 @@ Diffed against the tree with every earlier patch applied.
 +                                layout.font_size,
 +                            )?;
 +                        }
-                     } else {
-                         window.paint_glyph(
++                    } else if let Some(shadow) = shadow {
++                        window.paint_glyph_shadow(
                              glyph_origin + baseline_offset,
                              run.font_id,
                              glyph.id,
                              layout.font_size,
--                            color,
-+                            shadow_color.map_or(color, |shadow| shadow.opacity(color.a)),
++                            shadow.color.opacity(color.a),
++                            shadow.blur,
                          )?;
-                     }
-                 }
+                     } else {
+                         window.paint_glyph(
 --- a/src/elements/text.rs
 +++ b/src/elements/text.rs
 @@ -481,11 +481,13 @@
@@ -247,3 +251,201 @@ Diffed against the tree with every earlier patch applied.
                  window,
                  cx,
              )
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -870,6 +870,8 @@
+ #[derive(PartialEq, Eq, Hash, Clone)]
+ pub(crate) enum AtlasKey {
+     Glyph(RenderGlyphParams),
++    // rox patch: a text shadow's glyph mask, blurred by a box radius in device pixels.
++    BlurredGlyph(RenderGlyphParams, u8),
+     Svg(RenderSvgParams),
+     Image(RenderImageParams),
+ }
+@@ -891,6 +893,7 @@
+                     AtlasTextureKind::Monochrome
+                 }
+             }
++            AtlasKey::BlurredGlyph(..) => AtlasTextureKind::Monochrome,
+             AtlasKey::Svg(_) => AtlasTextureKind::Monochrome,
+             AtlasKey::Image(_) => AtlasTextureKind::Polychrome,
+         }
+--- a/src/text_system.rs
++++ b/src/text_system.rs
+@@ -782,6 +782,97 @@
+     }
+ }
+ 
++// rox patch: three box passes approximate a gaussian with sigma near the box radius, and CSS takes
++// sigma as half the blur radius. Capped so one glyph's mask stays small.
++pub(crate) fn shadow_box_radius(blur: Pixels, scale_factor: f32) -> u8 {
++    (blur.0 * scale_factor / 2.).round().clamp(0., 16.) as u8
++}
++
++/// rox patch: a glyph's alpha mask blurred by three box passes of `radius`, padded by the reach of
++/// the blur. `None` if the mask isn't one byte a pixel.
++pub(crate) fn blur_glyph_mask(
++    mask_size: Size<DevicePixels>,
++    mask: &[u8],
++    radius: u8,
++) -> Option<(Size<DevicePixels>, Vec<u8>)> {
++    let (width, height) = (mask_size.width.0 as usize, mask_size.height.0 as usize);
++    if mask.len() != width * height {
++        return None;
++    }
++
++    let radius = radius as usize;
++    let pad = 3 * radius;
++    let (padded_width, padded_height) = (width + 2 * pad, height + 2 * pad);
++    let mut buffer = vec![0f32; padded_width * padded_height];
++    for (y, row) in mask.chunks_exact(width.max(1)).enumerate() {
++        let start = (y + pad) * padded_width + pad;
++        for (out, alpha) in buffer[start..start + width].iter_mut().zip(row) {
++            *out = *alpha as f32;
++        }
++    }
++
++    let mut line = vec![0f32; padded_width.max(padded_height)];
++    for _ in 0..3 {
++        for y in 0..padded_height {
++            box_blur_line(
++                &mut buffer,
++                y * padded_width,
++                1,
++                padded_width,
++                radius,
++                &mut line,
++            );
++        }
++
++        for x in 0..padded_width {
++            box_blur_line(
++                &mut buffer,
++                x,
++                padded_width,
++                padded_height,
++                radius,
++                &mut line,
++            );
++        }
++    }
++
++    let size = Size {
++        width: DevicePixels(padded_width as i32),
++        height: DevicePixels(padded_height as i32),
++    };
++    let bytes = buffer
++        .into_iter()
++        .map(|alpha| alpha.round().clamp(0., 255.) as u8)
++        .collect();
++    Some((size, bytes))
++}
++
++fn box_blur_line(
++    buffer: &mut [f32],
++    start: usize,
++    step: usize,
++    len: usize,
++    radius: usize,
++    line: &mut [f32],
++) {
++    for (ix, value) in line[..len].iter_mut().enumerate() {
++        *value = buffer[start + ix * step];
++    }
++
++    // A running sum over the window, with zero past either end.
++    let window = (2 * radius + 1) as f32;
++    let mut sum: f32 = line[..(radius + 1).min(len)].iter().sum();
++    for ix in 0..len {
++        buffer[start + ix * step] = sum / window;
++        if ix + radius + 1 < len {
++            sum += line[ix + radius + 1];
++        }
++        if ix >= radius {
++            sum -= line[ix - radius];
++        }
++    }
++}
++
+ /// The configuration details for identifying a specific font.
+ #[derive(Clone, Debug, Eq, PartialEq, Hash)]
+ pub struct Font {
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -3086,6 +3086,76 @@
+         Ok(())
+     }
+ 
++    /// rox patch: paints a text shadow's glyph, its mask blurred by `blur` (a CSS blur radius) and
++    /// cached in the atlas under its own key. A blur under one device pixel paints it crisp.
++    pub fn paint_glyph_shadow(
++        &mut self,
++        origin: Point<Pixels>,
++        font_id: FontId,
++        glyph_id: GlyphId,
++        font_size: Pixels,
++        color: Hsla,
++        blur: Pixels,
++    ) -> Result<()> {
++        let scale_factor = self.scale_factor();
++        let radius = crate::text_system::shadow_box_radius(blur, scale_factor);
++        if radius == 0 {
++            return self.paint_glyph(origin, font_id, glyph_id, font_size, color);
++        }
++
++        self.invalidator.debug_assert_paint();
++
++        let element_opacity = self.element_opacity();
++        let glyph_origin = origin.scale(scale_factor);
++        let subpixel_variant = Point {
++            x: (glyph_origin.x.0.fract() * SUBPIXEL_VARIANTS_X as f32).floor() as u8,
++            y: (glyph_origin.y.0.fract() * SUBPIXEL_VARIANTS_Y as f32).floor() as u8,
++        };
++        let params = RenderGlyphParams {
++            font_id,
++            glyph_id,
++            font_size,
++            subpixel_variant,
++            scale_factor,
++            is_emoji: false,
++        };
++
++        let raster_bounds = self.text_system().raster_bounds(&params)?;
++        if raster_bounds.is_zero() {
++            return Ok(());
++        }
++
++        let key = crate::AtlasKey::BlurredGlyph(params.clone(), radius);
++        let tile = self.sprite_atlas.get_or_insert_with(&key, &mut || {
++            let (size, bytes) = self.text_system().rasterize_glyph(&params)?;
++            Ok(crate::text_system::blur_glyph_mask(size, &bytes, radius)
++                .map(|(size, bytes)| (size, Cow::Owned(bytes))))
++        })?;
++
++        // A mask that isn't one byte a pixel can't be blurred here, so its shadow stays crisp.
++        let Some(tile) = tile else {
++            return self.paint_glyph(origin, font_id, glyph_id, font_size, color);
++        };
++
++        let pad = DevicePixels(3 * radius as i32);
++        let bounds = Bounds {
++            origin: glyph_origin.map(|px| px.floor())
++                + raster_bounds.origin.map(|origin| (origin - pad).into()),
++            size: tile.bounds.size.map(Into::into),
++        };
++        let content_mask = self.content_mask().scale(scale_factor);
++        self.next_frame.scene.insert_primitive(MonochromeSprite {
++            order: 0,
++            pad: 0,
++            bounds,
++            content_mask,
++            color: color.opacity(element_opacity),
++            tile,
++            transformation: TransformationMatrix::unit(),
++        });
++        Ok(())
++    }
++
+     /// Paints an emoji glyph into the scene for the next frame at the current z-index.
+     ///
+     /// The y component of the origin is the baseline of the glyph.

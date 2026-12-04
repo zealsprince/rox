@@ -1054,12 +1054,21 @@ impl Render for TransportPanel {
         let focus = self.focus.clone();
         let body = panel::themed(&chrome, || self.body(window, cx).track_focus(&focus));
 
-        let pulses = self.ab_waiting.is_some() && !rox_core::settings::reduce_motion();
+        let pulses = ab_pulses(
+            self.ab_waiting.is_some(),
+            &self.config.items,
+            rox_core::settings::reduce_motion(),
+        );
         if self.outro.is_some() || pulses {
             window.request_animation_frame();
         }
         body
     }
+}
+
+// A strip without the A-B button has no dot to pulse, so it asks for no frames.
+fn ab_pulses(waiting: bool, items: &[PlaybackItem], still: bool) -> bool {
+    waiting && !still && items.contains(&PlaybackItem::AbRepeat)
 }
 
 impl TransportPanel {
@@ -1509,8 +1518,20 @@ transport_panel!(
 mod tests {
     use super::{
         CROSSFADE_LENGTHS, DividerStyle, GapLength, PlaybackItem, RandomMode, TransportConfig,
-        is_length, length_label,
+        ab_pulses, is_length, length_label,
     };
+
+    #[test]
+    fn the_a_b_dot_pulses_only_where_it_is_drawn_and_motion_is_on() {
+        let stock = TransportConfig::default().items;
+        let mut with_ab = stock.clone();
+        with_ab.push(PlaybackItem::AbRepeat);
+
+        assert!(ab_pulses(true, &with_ab, false));
+        assert!(!ab_pulses(true, &stock, false), "no button, no frames");
+        assert!(!ab_pulses(true, &with_ab, true), "Reduce Motion holds it");
+        assert!(!ab_pulses(false, &with_ab, false), "nothing to wait for");
+    }
 
     #[test]
     fn a_length_between_the_presets_reads_as_itself() {

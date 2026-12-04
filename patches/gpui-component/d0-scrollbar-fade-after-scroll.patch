@@ -1,0 +1,20 @@
+The frame after a scroll asks for the next one, so the idle thumb fades.
+
+The paint that records a new scroll offset notified its view, but a
+notify made during a draw schedules no frame. Prepaint had drawn that
+frame in the scrolled style, and the idle branch that arms the fade
+timer only runs on a later frame. In a panel nothing else redrew, the
+thumb stayed until something did. Droppable if upstream schedules it.
+
+--- a/src/scroll/scrollbar.rs
++++ b/src/scroll/scrollbar.rs
+@@ -759,7 +759,8 @@
+                     .get()
+                     .with_last_scroll(self.scroll_handle.offset(), Some(Instant::now())),
+             );
+-            cx.notify(view_id);
++            // rox patch: a notify from paint draws no next frame, and that frame starts the fade.
++            window.request_animation_frame();
+         }
+ 
+         window.with_content_mask(

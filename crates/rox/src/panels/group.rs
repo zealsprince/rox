@@ -632,6 +632,32 @@ impl Panel for GroupPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PopupMenu {
+        let menu = if reshapes(rox_dock::design_mode(), self.config.chrome.locked) {
+            self.arrangement_items(menu, cx)
+        } else {
+            menu
+        };
+
+        let menu =
+            panel_settings::rename_item(menu, &cx.entity(), self.tab_panel.clone(), window, cx);
+        let menu = panel_settings::settings_item(menu, &cx.entity(), cx);
+        panel::popout_item(
+            menu,
+            &cx.entity(),
+            self.tab_panel.clone(),
+            self.state.clone(),
+            window,
+        )
+    }
+}
+
+// A right-click on an empty slot reaches this menu even with the layout locked.
+fn reshapes(design_mode: bool, locked: bool) -> bool {
+    design_mode && !locked
+}
+
+impl GroupPanel {
+    fn arrangement_items(&self, menu: PopupMenu, cx: &mut Context<Self>) -> PopupMenu {
         let (flip_label, flip_icon) = if self.config.stacked {
             (
                 rox_i18n::t!("group-panel-split-side-by-side"),
@@ -672,29 +698,19 @@ impl Panel for GroupPanel {
                         }
                     }),
             );
-        let menu = if self.slots.len() == 2 {
-            let swap = cx.entity().downgrade();
-            menu.item(
-                PopupMenuItem::new(rox_i18n::t!("group-panel-swap-panels"))
-                    .icon(Icon::default().path(icons::REFRESH_CW))
-                    .on_click(move |_, _, cx| {
-                        if let Some(this) = swap.upgrade() {
-                            this.update(cx, |this, cx| this.shift(0, true, cx));
-                        }
-                    }),
-            )
-        } else {
-            menu
-        };
-        let menu =
-            panel_settings::rename_item(menu, &cx.entity(), self.tab_panel.clone(), window, cx);
-        let menu = panel_settings::settings_item(menu, &cx.entity(), cx);
-        panel::popout_item(
-            menu,
-            &cx.entity(),
-            self.tab_panel.clone(),
-            self.state.clone(),
-            window,
+        if self.slots.len() != 2 {
+            return menu;
+        }
+
+        let swap = cx.entity().downgrade();
+        menu.item(
+            PopupMenuItem::new(rox_i18n::t!("group-panel-swap-panels"))
+                .icon(Icon::default().path(icons::REFRESH_CW))
+                .on_click(move |_, _, cx| {
+                    if let Some(this) = swap.upgrade() {
+                        this.update(cx, |this, cx| this.shift(0, true, cx));
+                    }
+                }),
         )
     }
 }
@@ -710,5 +726,17 @@ impl Render for GroupPanel {
         );
         let chrome = self.config.chrome.clone();
         panel::themed(&chrome, || self.body(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reshapes;
+
+    #[test]
+    fn a_locked_layout_or_group_offers_no_arrangement_edits() {
+        assert!(reshapes(true, false));
+        assert!(!reshapes(false, false), "layout locked");
+        assert!(!reshapes(true, true), "group locked");
     }
 }

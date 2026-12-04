@@ -73,11 +73,18 @@ pub(crate) fn arranged(
             out.anchor = anchor_at(fraction);
 
             // A scale draws about the box's centre, so a scaled box sits inside its anchor edge.
-            // The `+ 0.` turns a -0 into 0, which the inspector would show as "-0".
-            let units = size[axis] * (scale - 1.) * (0.5 - end) + 0.;
-            out.position.xy[axis] = out.position.xy[axis]
-                .zeroed()
-                .with_units(units, parent[axis]);
+            let inset = (scale - 1.) * (0.5 - end);
+            let follows = place.aspect().is_none()
+                && place.min_size[axis].is_none()
+                && place.max_size[axis].is_none();
+
+            out.position.xy[axis] = if inset != 0. && follows {
+                share(place.size[axis], inset)
+            } else {
+                out.position.xy[axis]
+                    .zeroed()
+                    .with_units(size[axis] * inset + 0., parent[axis])
+            };
         }
 
         // Fractions of the parent and the centre anchor, so the item keeps filling at any size.
@@ -90,6 +97,21 @@ pub(crate) fn arranged(
     }
 
     Some(out)
+}
+
+// The inset in the size's own unit, so it follows the size through a resize.
+// The `+ 0.` turns a -0 into 0, which the inspector would show as "-0".
+fn share(size: Length, of: f32) -> Length {
+    match size {
+        Length::Units(units) => Length::Units(units * of + 0.),
+
+        Length::Stage(stage) => Length::Stage(stage * of + 0.),
+
+        Length::Mixed { stage, units } => Length::Mixed {
+            stage: stage * of + 0.,
+            units: units * of + 0.,
+        },
+    }
 }
 
 fn filled(place: &mut Place, scale: f32) {
@@ -603,6 +625,63 @@ mod tests {
                     assert!(on_line(b, parent, line), "{line:?} at {parent:?}: {b:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_scaled_item_stays_on_its_line_whatever_unit_its_size_is_in() {
+        let sizes = [
+            [Length::Stage(0.2), Length::Stage(0.1)],
+            [
+                Length::Mixed {
+                    stage: 0.1,
+                    units: 40.,
+                },
+                Length::Mixed {
+                    stage: 0.05,
+                    units: 20.,
+                },
+            ],
+            units(200., 100.),
+        ];
+        let positions = [
+            [Length::Units(10.), Length::Units(10.)],
+            [Length::Stage(0.3), Length::Stage(0.4)],
+        ];
+
+        for line in Line::ALL {
+            for size in sizes {
+                for position in positions {
+                    let mut item = place(Anchor::Center, [0., 0.], size);
+                    item.position.xy = position;
+                    item.scale = 1.5;
+
+                    let out = arranged(&item, STAGE, None, false, Arrange::Align(line)).unwrap();
+                    for parent in WINDOWS {
+                        let b = drawn_box(&out, parent, None, false);
+                        assert!(on_line(b, parent, line), "{line:?} at {parent:?}: {b:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_scaled_item_with_a_limit_lands_on_its_line_and_keeps_its_unit() {
+        let mut item = place(
+            Anchor::Center,
+            [10., 10.],
+            [Length::Stage(0.5), Length::Stage(0.5)],
+        );
+        item.scale = 1.5;
+        item.max_size = [Some(300.), Some(200.)];
+
+        for line in Line::ALL {
+            let out = arranged(&item, STAGE, None, false, Arrange::Align(line)).unwrap();
+            let (axis, _) = line.axis_and_end();
+
+            assert!(on_line(drawn_box(&out, STAGE, None, false), STAGE, line));
+            assert!(matches!(out.position.xy[axis], Length::Units(_)));
         }
     }
 

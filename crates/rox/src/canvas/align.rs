@@ -55,13 +55,29 @@ pub(crate) fn arranged(
 
     let mut out = *place;
     match arrange {
-        Arrange::Align(line) => {
+        // A stack places its children from their cells and never reads the anchor.
+        Arrange::Align(line) if cell.is_some() => {
             let (axis, end) = line.axis_and_end();
             let drawn = size[axis] * scale;
             let mut at = center(place, parent, cell, size);
             at[axis] = drawn / 2. + end * (parent[axis] - drawn);
             let units = position_for(place, parent, cell, size, at)[axis];
             out.position.xy[axis] = out.position.xy[axis].with_units(units, parent[axis]);
+        }
+
+        // The anchor moves to the line, so the item stays on it at any size.
+        Arrange::Align(line) => {
+            let (axis, end) = line.axis_and_end();
+            let mut fraction = place.anchor.fraction();
+            fraction[axis] = end;
+            out.anchor = anchor_at(fraction);
+
+            // A scale draws about the box's centre, so a scaled box sits inside its anchor edge.
+            // The `+ 0.` turns a -0 into 0, which the inspector would show as "-0".
+            let units = size[axis] * (scale - 1.) * (0.5 - end) + 0.;
+            out.position.xy[axis] = out.position.xy[axis]
+                .zeroed()
+                .with_units(units, parent[axis]);
         }
 
         // Fractions of the parent and the centre anchor, so the item keeps filling at any size.
@@ -80,6 +96,23 @@ fn filled(place: &mut Place, scale: f32) {
     place.size = [Length::Stage(1. / scale); 2];
     place.anchor = Anchor::Center;
     place.position.xy = [Length::Stage(0.); 2];
+}
+
+fn anchor_at([fx, fy]: [f32; 2]) -> Anchor {
+    const GRID: [Anchor; 9] = [
+        Anchor::TopLeft,
+        Anchor::Top,
+        Anchor::TopRight,
+        Anchor::Left,
+        Anchor::Center,
+        Anchor::Right,
+        Anchor::BottomLeft,
+        Anchor::Bottom,
+        Anchor::BottomRight,
+    ];
+    let step = |f: f32| (f * 2.).round().clamp(0., 2.) as usize;
+
+    GRID[step(fy) * 3 + step(fx)]
 }
 
 pub(crate) fn free_in(arrange: Arrange, stack: Stack) -> bool {
@@ -179,11 +212,11 @@ mod tests {
     fn after(place: &Place, flat: bool, arrange: Arrange) -> [f32; 4] {
         let out = arranged(place, STAGE, None, flat, arrange).expect("an item with an area");
         assert_eq!(out.position.z, 7., "an arrange never moves depth");
-        if let Arrange::Align(_) = arrange {
-            assert_eq!(
-                out.anchor, place.anchor,
-                "nor does an align move the anchor"
-            );
+        if let Arrange::Align(line) = arrange {
+            let (axis, end) = line.axis_and_end();
+            let (from, to) = (place.anchor.fraction(), out.anchor.fraction());
+            assert_eq!(to[axis], end, "an align anchors the item on its line");
+            assert_eq!(to[1 - axis], from[1 - axis], "and keeps the other axis");
         }
         drawn_box(&out, STAGE, None, flat)
     }
@@ -243,7 +276,7 @@ mod tests {
     }
 
     #[test]
-    fn an_align_keeps_percent_sizes_and_moves_only_the_position() {
+    fn an_align_keeps_percent_sizes_and_the_other_axis() {
         let item = place(
             Anchor::Center,
             [120., 40.],
@@ -269,7 +302,8 @@ mod tests {
         item.position.xy = [Length::Stage(0.1), Length::Stage(0.3)];
 
         let out = arranged(&item, STAGE, None, true, Arrange::Align(Line::Right)).unwrap();
-        assert_eq!(out.position.xy[0], Length::Stage(0.8));
+        assert_eq!(out.anchor, Anchor::TopRight);
+        assert_eq!(out.position.xy[0], Length::Stage(0.));
         assert_eq!(
             out.position.xy[1],
             Length::Stage(0.3),
@@ -458,7 +492,7 @@ mod tests {
     }
 
     #[test]
-    fn an_align_moves_a_mixed_axis_by_its_units() {
+    fn an_align_zeroes_a_mixed_axis_and_keeps_it_mixed() {
         let mut item = place(Anchor::TopLeft, [0., 0.], units(100., 50.));
         item.position.xy[0] = Length::Mixed {
             stage: 0.5,
@@ -469,13 +503,117 @@ mod tests {
         assert_eq!(
             out.position.xy[0],
             Length::Mixed {
-                stage: 0.5,
-                units: 400.
+                stage: 0.,
+                units: 0.
             }
         );
         assert!(close(
             drawn_box(&out, STAGE, None, true),
             [900., 0., 100., 50.]
         ));
+    }
+    const WINDOWS: [[f32; 2]; 4] = [[800., 500.], [2560., 1440.], [2400., 700.], [900., 1400.]];
+
+    fn on_line(b: [f32; 4], parent: [f32; 2], line: Line) -> bool {
+        let (axis, end) = line.axis_and_end();
+        let want = end * (parent[axis] - b[axis + 2]);
+        (b[axis] - want).abs() < 1e-3
+    }
+
+    #[test]
+    fn each_align_stays_on_its_line_at_any_window_size() {
+        for line in Line::ALL {
+            let item = place(Anchor::Center, [33., -21.], units(200., 100.));
+            let out = arranged(&item, STAGE, None, true, Arrange::Align(line)).unwrap();
+            let (axis, _) = line.axis_and_end();
+            assert_eq!(out.position.xy[axis], Length::Units(0.), "{line:?}");
+
+            for parent in std::iter::once(STAGE).chain(WINDOWS) {
+                let b = drawn_box(&out, parent, None, true);
+                assert!(on_line(b, parent, line), "{line:?} at {parent:?}: {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_align_changes_only_its_own_axis_of_the_anchor() {
+        let corner = place(Anchor::BottomLeft, [0., 0.], units(40., 20.));
+        let out = arranged(&corner, STAGE, None, true, Arrange::Align(Line::CenterX)).unwrap();
+        assert_eq!(out.anchor, Anchor::Bottom);
+
+        let lines = [Line::Left, Line::CenterX, Line::Right];
+        let rows = [Line::Top, Line::CenterY, Line::Bottom];
+        let grid = [
+            [Anchor::TopLeft, Anchor::Top, Anchor::TopRight],
+            [Anchor::Left, Anchor::Center, Anchor::Right],
+            [Anchor::BottomLeft, Anchor::Bottom, Anchor::BottomRight],
+        ];
+        for (row, &across) in rows.iter().enumerate() {
+            for (col, &along) in lines.iter().enumerate() {
+                let item = place(Anchor::Center, [7., 7.], units(40., 20.));
+                let once = arranged(&item, STAGE, None, true, Arrange::Align(across)).unwrap();
+                let twice = arranged(&once, STAGE, None, true, Arrange::Align(along)).unwrap();
+                assert_eq!(twice.anchor, grid[row][col], "{across:?} then {along:?}");
+                assert_eq!(twice.position.xy, [Length::Units(0.); 2]);
+            }
+        }
+    }
+
+    #[test]
+    fn an_align_never_moves_the_item_and_a_margin_counts_from_the_line() {
+        for anchor in [Anchor::Center, Anchor::TopRight, Anchor::Left] {
+            let item = place(anchor, [57., 31.], units(200., 100.));
+            let start = drawn_box(&item, STAGE, None, true);
+            let out = arranged(&item, STAGE, None, true, Arrange::Align(Line::Bottom)).unwrap();
+            assert!(close(
+                drawn_box(&out, STAGE, None, true),
+                [start[0], 400., 200., 100.]
+            ));
+        }
+
+        let small = place(Anchor::Center, [120., -80.], units(300., 60.));
+        let low = arranged(&small, STAGE, None, true, Arrange::Align(Line::Bottom)).unwrap();
+        let mut cinema = arranged(&low, STAGE, None, true, Arrange::Align(Line::CenterX)).unwrap();
+        assert_eq!(cinema.anchor, Anchor::Bottom);
+        cinema.position.xy[1] = Length::Units(-32.);
+        for [w, h] in std::iter::once(STAGE).chain(WINDOWS) {
+            assert!(close(
+                drawn_box(&cinema, [w, h], None, true),
+                [(w - 300.) / 2., h - 60. - 32., 300., 60.]
+            ));
+        }
+    }
+
+    #[test]
+    fn a_scaled_or_fractional_item_stays_on_its_line_when_resized() {
+        let mut scaled = place(Anchor::Center, [10., 10.], units(200., 100.));
+        scaled.scale = 2.;
+        let mut fraction = place(
+            Anchor::TopLeft,
+            [0., 0.],
+            [Length::Stage(0.2), Length::Stage(0.1)],
+        );
+        fraction.position.xy = [Length::Stage(0.3), Length::Stage(0.4)];
+
+        for line in Line::ALL {
+            for item in [scaled, fraction] {
+                let out = arranged(&item, STAGE, None, false, Arrange::Align(line)).unwrap();
+                for parent in WINDOWS {
+                    let b = drawn_box(&out, parent, None, false);
+                    assert!(on_line(b, parent, line), "{line:?} at {parent:?}: {b:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn in_a_stack_an_align_keeps_the_anchor() {
+        let item = place(Anchor::BottomRight, [5., 3.], units(40., 20.));
+        let cell = Some(StackCell {
+            at: [100., 50.],
+            size: [40., 20.],
+        });
+        let out = arranged(&item, STAGE, cell, true, Arrange::Align(Line::Left)).unwrap();
+        assert_eq!(out.anchor, Anchor::BottomRight);
     }
 }

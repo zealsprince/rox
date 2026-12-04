@@ -772,6 +772,16 @@ and also locks the shape the item had, or keeps a lock it already has, so it bec
 largest box of that shape inside the parent. A full-window visualizer on a canvas is a
 grid with the visualizer in it and Fill pressed.
 
+Align Left, Right, Top, Bottom and the two centres move the item's anchor to that line
+on their own axis and keep the other axis of the anchor, so Align Bottom on a
+bottom-left item leaves it bottom-left and Align Centre (horizontal) then makes it
+bottom-centre. The position on that axis becomes zero in its own unit, so nothing jumps,
+the item stays on the line at any window size, and a margin typed afterwards (Position Y
+-32 under the bottom anchor) is measured from that line. A scaled item keeps the small
+offset that puts what it draws on the line. Under Contain and Cover the line is the fixed
+stage's, and in a group the group's box. In a stack the aligns across the axis move the
+item from its cell and leave the anchor alone, since a stack never reads it.
+
 The inspector's Keep Shape row sits under the width and height
 (`crates/rox/src/canvas/overlay/place_rows.rs`). Its switch locks the shape the space has
 in this window, so nothing moves until the window does, and switching it off drops the
@@ -783,7 +793,7 @@ In the editor every axis keeps its unit. A drag works out the move in the parent
 units at the item's depth and adds it to each axis in its own unit, so dragging a
 fractional axis writes a fraction, and so do a resize from a handle, an arrow-key nudge
 (one unit, ten with shift, divided by the parent's length on a fractional axis), the
-aligns, a change of anchor, and grouping or moving into a group. Fill and Fit write
+aligns (a zero on the aligned axis), a change of anchor, and grouping or moving into a group. Fill and Fit write
 fractions on every axis, whatever unit it had. A
 resize stops at a side's limits, measured from the edge not dragged. A locked item
 resizes by one factor (`edit::locked_box`): a corner by the drag along the box's diagonal,
@@ -813,8 +823,9 @@ It's a form of its own, kept even while its units are zero, so a drag through ze
 turns it into a bare fraction, and a length saved as one key reads and writes the same
 bytes as before. Limits and the aspect lock work on what it resolves to, as on any size.
 Every edit that moves or resizes a mixed axis keeps its fraction and puts the change on
-its units: a drag, a nudge, a resize from a handle, the aligns, a change of anchor, and
-grouping or moving into a group. Fill and Fit replace it with a bare fraction. The item goes on following its
+its units: a drag, a nudge, a resize from a handle, a change of anchor, and grouping or
+moving into a group. An align zeroes both terms on its axis and keeps the form. Fill and
+Fit replace it with a bare fraction. The item goes on following its
 parent the same way. The inspector's unit choice is Units, Percent or Both, and a switch
 keeps the length where it is: units or a fraction gaining the other term starts it at
 zero, and Both shows the percentage and the units as two numbers. Convert to Canvas

@@ -760,8 +760,17 @@ lock makes. A place without one writes no key, and a zero, a negative or a NaN r
 no lock. Everything that sizes an item reads the locked box: the projection, a group's box
 for its children, a sliced image's face, an image's fit, a grid's dock, a render target's
 rest size when it follows its box, the align, fill, fit and distribute tools, and the
-drag snapping. Fill on a locked item fills as far as the shape allows, centred. Moving a
-set is unchanged, since it moves positions only.
+drag snapping. Moving a set is unchanged, since it moves positions only.
+
+Fill (`canvas::align`) writes the whole parent as fractions on both axes, the centre
+anchor and a zero position, so the item keeps filling the parent at any window size. The
+parent is the stage, a group's box or a canvas grid's own canvas. Under Contain and Cover
+that's the fixed stage, so a filled item fills the letterboxed or cropped stage. A scaled
+item gets a fraction that undoes its scale, a turned one fills by its box before the
+turn, and a lock or a maximum keeps the box centred inside the parent. Fit does the same
+and also locks the shape the item had, or keeps a lock it already has, so it becomes the
+largest box of that shape inside the parent. A full-window visualizer on a canvas is a
+grid with the visualizer in it and Fill pressed.
 
 The inspector's Keep Shape row sits under the width and height
 (`crates/rox/src/canvas/overlay/place_rows.rs`). Its switch locks the shape the space has
@@ -774,7 +783,8 @@ In the editor every axis keeps its unit. A drag works out the move in the parent
 units at the item's depth and adds it to each axis in its own unit, so dragging a
 fractional axis writes a fraction, and so do a resize from a handle, an arrow-key nudge
 (one unit, ten with shift, divided by the parent's length on a fractional axis), the
-align, fill and fit tools, a change of anchor, and grouping or moving into a group. A
+aligns, a change of anchor, and grouping or moving into a group. Fill and Fit write
+fractions on every axis, whatever unit it had. A
 resize stops at a side's limits, measured from the edge not dragged. A locked item
 resizes by one factor (`edit::locked_box`): a corner by the drag along the box's diagonal,
 keeping the opposite corner, and an edge by the drag across it, keeping the opposite edge
@@ -803,8 +813,8 @@ It's a form of its own, kept even while its units are zero, so a drag through ze
 turns it into a bare fraction, and a length saved as one key reads and writes the same
 bytes as before. Limits and the aspect lock work on what it resolves to, as on any size.
 Every edit that moves or resizes a mixed axis keeps its fraction and puts the change on
-its units: a drag, a nudge, a resize from a handle, the align, fill and fit tools, a
-change of anchor, and grouping or moving into a group. The item goes on following its
+its units: a drag, a nudge, a resize from a handle, the aligns, a change of anchor, and
+grouping or moving into a group. Fill and Fit replace it with a bare fraction. The item goes on following its
 parent the same way. The inspector's unit choice is Units, Percent or Both, and a switch
 keeps the length where it is: units or a fraction gaining the other term starts it at
 zero, and Both shows the percentage and the units as two numbers. Convert to Canvas
@@ -906,7 +916,9 @@ resize changes only the size and leaves the stack to move the box, and a side no
 moved keeps its length as saved. On a child that grows, the stack sets its length along
 the axis, and both sides for one with an aspect, so the handles that would move those
 sides are greyed and their tooltip says why. A change of anchor moves nothing, and the
-aligns along the axis, Fill and Fit are off with a tooltip saying why, as are the set's
+aligns along the axis, Fill and Fit are off with a tooltip saying why (the stack sizes a
+child along its axis, Grow is how a child fills there, and a hugging stack has no size of
+its own to fill), as are the set's
 aligns and distribute along it. Switching a stack on puts every child's x and y back to
 zero so the stack alone places them, and switching it off re-places each child where the
 stack had it, a grown child at its grown size. An item moved into a stack, lifted into
@@ -1011,6 +1023,12 @@ clamps to its own patch's texels, so the edge texels of neighbouring patches don
 across a seam. The preview of the picture the item draws now, its case's or its own,
 with the cut drawn over it sits under the four inset fields in the inspector, and each inset is one undo step. The weight line counts items,
 not quads, so a sliced image weighs what any image does.
+
+The weight line (`cost::tally`) sits under the item list. An empty canvas says so and
+points at the add button. Otherwise it reads "Draws 4 items: 2 panel grids, 1 of them
+moving, nested 1 level deep", naming only the counts that aren't zero: panel grids and how
+many move, shader items, panels drawing through a shader and the nesting depth. The
+warnings at the limits follow it as before.
 
 An item can follow a piece of state from the table Custom Controls picks from (`STATES`
 in `crates/rox-panel-api/src/buttons.rs`). It names one state id, and for each of that
@@ -1373,7 +1391,12 @@ pop-out hook. Its tab groups are real tab groups, so they report into the worksp
 `TabHosts`, and Add Panel and focus lookups reach them. A grid emptied of its last
 panel keeps one empty tab group to drop onto. It draws nothing to click, so Add Panel
 reaches it while its grid item is selected in design mode. Zoom covers only the grid it
-happens in. Each grid's dump sits in its item's `dock` value inside the canvas's
+happens in. A grid's tab groups and splits paint no background of their own
+(`in_nested_area` in `rox-dock`), so what shows behind a panel is the canvas items under
+it, through as much of its surface as its Surface Opacity leaves. A Lyrics panel at 0%
+over a Milkdrop grid shows the visualizer with the app's surfaces fully opaque. A panel
+that paints no surface at all (Spacer, Transport, Theme Toggle, Menu, Window Controls)
+shows the items behind it on a canvas. Each grid's dump sits in its item's `dock` value inside the canvas's
 `info.panel`, never in `PanelState.children`: the dock's restore builds every child
 before handing a panel its state, so children there would be built twice. A dump that
 doesn't restore keeps its item as saved. The dump walkers (shader sources, shader

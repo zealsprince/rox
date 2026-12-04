@@ -138,6 +138,7 @@ pub struct LyricsConfig {
     pub search_button: bool,
     pub auto_search: bool,
     pub show_name: bool,
+    pub hide_notices: bool,
     pub show_title: bool,
     pub rest_mark: RestMark,
 }
@@ -168,6 +169,7 @@ impl Default for LyricsConfig {
             search_button: true,
             auto_search: false,
             show_name: false,
+            hide_notices: false,
             show_title: false,
             rest_mark: RestMark::default(),
         }
@@ -959,6 +961,18 @@ impl PanelSettings for LyricsPanel {
                 ),
             )
             .keyed(
+                "lyrics-hide-notices",
+                &["empty", "no lyrics", "no track", "overlay"],
+                panel::toggle(
+                    self.config.hide_notices,
+                    |this: &mut Self, on, cx| {
+                        this.config.hide_notices = on;
+                        cx.notify();
+                    },
+                    cx,
+                ),
+            )
+            .keyed(
                 "lyrics-title-unsynced",
                 &["title", "plain"],
                 panel::toggle(
@@ -1286,7 +1300,7 @@ impl LyricsPanel {
 
     fn content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let Some(key) = self.resolved.get(self.config.source, &self.state, cx) else {
-            return if self.config.show_name {
+            return if self.config.show_name || self.config.hide_notices {
                 div().size_full()
             } else {
                 placeholder(rox_i18n::t!("content-no-track"))
@@ -1364,7 +1378,7 @@ impl LyricsPanel {
         } else {
             items(face.flex_col().justify_center(), align)
         };
-        let show_notice = name.is_none();
+        let show_notice = name.is_none() && !self.config.hide_notices;
         face.when_some(name, |d, name| {
             d.child(
                 div()

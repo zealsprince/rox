@@ -3458,6 +3458,8 @@ lyrics-rest-in-gaps = Descansar en los huecos
     .description = Pasa a un descanso en blanco durante un hueco instrumental largo en vez de mantener la última línea
 lyrics-rest-marker = Marca de descanso
     .description = Qué muestra una línea sin palabras en una letra sincronizada, los huecos y las líneas en blanco
+lyrics-hide-notices = Ocultar avisos vacíos
+    .description = Deja la cara en blanco sin pista o sin letra; el botón de búsqueda y el nombre de la canción siguen sus propios interruptores
 lyrics-search-button = Botón de búsqueda en línea
     .description = Muestra el botón de búsqueda en la cara vacía; el menú del clic derecho sigue encontrando letras
 lyrics-search-online = Buscar en línea
@@ -5136,7 +5138,33 @@ canvas-object-approve-place = Aprobar y colocar
 canvas-object-place-failed = No se pudo colocar { $name }
 canvas-object-add-failed = No se pudo añadir { $file }
 canvas-object-needs-canvas = { $name } añadido. Los objetos van en un lienzo, y esta disposición aún no tiene ninguno.
-canvas-weight-counts = Elementos { $items }, cuadrículas { $grids }, elementos shader { $shaders }, shaders de panel { $surfaces }, cuadrículas en movimiento { $moving }, anidamiento { $depth }
+canvas-weight-empty = Aún no hay nada en este lienzo. Añade un elemento con el + de arriba.
+canvas-weight-items = { $count ->
+    [one] Dibuja { $count } elemento
+   *[other] Dibuja { $count } elementos
+}
+canvas-weight-tally = { $items }: { $parts }
+canvas-weight-joiner = { ", " }
+canvas-weight-grids = { $count ->
+    [one] { $count } cuadrícula de paneles
+   *[other] { $count } cuadrículas de paneles
+}
+canvas-weight-grids-moving = { $count ->
+    [one] { $count } cuadrícula de paneles, en movimiento
+   *[other] { $count } cuadrículas de paneles, { $moving } en movimiento
+}
+canvas-weight-shaders = { $count ->
+    [one] { $count } elemento shader
+   *[other] { $count } elementos shader
+}
+canvas-weight-surfaces = { $count ->
+    [one] { $count } shader de panel
+   *[other] { $count } shaders de panel
+}
+canvas-weight-depth = { $count ->
+    [one] anidado { $count } nivel
+   *[other] anidado { $count } niveles
+}
 canvas-weight-many-grids = Elementos de cuadrícula: { $count }, más de los que se dibujan con fluidez
 canvas-weight-many-shaders = Shaders de paneles y de la ventana: { $count }, más de los que se dibujan con fluidez
 canvas-case-show = Mostrar

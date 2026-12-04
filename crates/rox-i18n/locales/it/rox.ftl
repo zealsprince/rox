@@ -3430,6 +3430,8 @@ lyrics-rest-in-gaps = Pausa negli stacchi
     .description = Passa a una pausa vuota durante un lungo stacco strumentale invece di tenere l'ultima riga
 lyrics-rest-marker = Segno di pausa
     .description = Cosa mostra una riga senza parole in un testo sincronizzato, gli stacchi e le righe vuote
+lyrics-hide-notices = Nascondi avvisi vuoti
+    .description = Lascia vuota la faccia senza brano o senza testo; il pulsante di ricerca e il nome del brano seguono i loro interruttori
 lyrics-search-button = Pulsante di ricerca online
     .description = Mostra il pulsante di ricerca sulla schermata vuota; il menu col clic destro trova comunque i testi
 lyrics-search-online = Cerca online
@@ -5102,7 +5104,33 @@ canvas-object-approve-place = Approva e posiziona
 canvas-object-place-failed = Impossibile posizionare { $name }
 canvas-object-add-failed = Impossibile aggiungere { $file }
 canvas-object-needs-canvas = { $name } aggiunto. Gli oggetti vanno su una tela, e questo layout non ne ha ancora.
-canvas-weight-counts = Elementi { $items }, griglie { $grids }, elementi shader { $shaders }, shader dei pannelli { $surfaces }, griglie in movimento { $moving }, annidamento { $depth }
+canvas-weight-empty = Ancora niente su questa tela. Aggiungi un elemento con il + qui sopra.
+canvas-weight-items = { $count ->
+    [one] Disegna { $count } elemento
+   *[other] Disegna { $count } elementi
+}
+canvas-weight-tally = { $items }: { $parts }
+canvas-weight-joiner = { ", " }
+canvas-weight-grids = { $count ->
+    [one] { $count } griglia di pannelli
+   *[other] { $count } griglie di pannelli
+}
+canvas-weight-grids-moving = { $count ->
+    [one] { $count } griglia di pannelli, in movimento
+   *[other] { $count } griglie di pannelli, { $moving } in movimento
+}
+canvas-weight-shaders = { $count ->
+    [one] { $count } elemento shader
+   *[other] { $count } elementi shader
+}
+canvas-weight-surfaces = { $count ->
+    [one] { $count } shader di pannello
+   *[other] { $count } shader di pannello
+}
+canvas-weight-depth = { $count ->
+    [one] annidato di { $count } livello
+   *[other] annidato di { $count } livelli
+}
 canvas-weight-many-grids = Elementi griglia: { $count }, più di quanti se ne disegnano in modo fluido
 canvas-weight-many-shaders = Shader di pannelli e finestra: { $count }, più di quanti se ne disegnano in modo fluido
 canvas-case-show = Mostra

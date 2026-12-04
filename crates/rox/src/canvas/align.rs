@@ -1,4 +1,4 @@
-use rox_canvas::{Length, Place, Stack, StackCell};
+use rox_canvas::{Anchor, Length, Place, Stack, StackCell};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Line {
@@ -64,32 +64,22 @@ pub(crate) fn arranged(
             out.position.xy[axis] = out.position.xy[axis].with_units(units, parent[axis]);
         }
 
-        Arrange::Fill => {
-            let want = [parent[0] / scale, parent[1] / scale];
-            out.size = [
-                resized(place.size[0], parent[0], want[0]),
-                resized(place.size[1], parent[1], want[1]),
-            ];
-            let size = out.size_in(parent);
-            let middle = [parent[0] / 2., parent[1] / 2.];
-            let units = position_for(&out, parent, cell, size, middle);
-            moved_to(&mut out, parent, units);
-        }
+        // Fractions of the parent and the centre anchor, so the item keeps filling at any size.
+        Arrange::Fill => filled(&mut out, scale),
 
         Arrange::Fit => {
-            let k = (parent[0] / (size[0] * scale)).min(parent[1] / (size[1] * scale));
-            out.size = [
-                resized(place.size[0], parent[0], size[0] * k),
-                resized(place.size[1], parent[1], size[1] * k),
-            ];
-            let size = out.size_in(parent);
-            let middle = [parent[0] / 2., parent[1] / 2.];
-            let units = position_for(&out, parent, cell, size, middle);
-            moved_to(&mut out, parent, units);
+            out.aspect = Some(place.aspect().unwrap_or(size[0] / size[1]));
+            filled(&mut out, scale);
         }
     }
 
     Some(out)
+}
+
+fn filled(place: &mut Place, scale: f32) {
+    place.size = [Length::Stage(1. / scale); 2];
+    place.anchor = Anchor::Center;
+    place.position.xy = [Length::Stage(0.); 2];
 }
 
 pub(crate) fn free_in(arrange: Arrange, stack: Stack) -> bool {
@@ -122,12 +112,6 @@ fn sizes(place: &Place, parent: [f32; 2], cell: Option<StackCell>) -> [f32; 2] {
     match cell {
         Some(cell) => cell.size,
         None => place.size_in(parent),
-    }
-}
-
-fn moved_to(place: &mut Place, parent: [f32; 2], units: [f32; 2]) {
-    for axis in 0..2 {
-        place.position.xy[axis] = place.position.xy[axis].with_units(units[axis], parent[axis]);
     }
 }
 
@@ -169,18 +153,9 @@ fn position_for(
     ]
 }
 
-fn resized(length: Length, parent_axis: f32, units: f32) -> Length {
-    match length {
-        Length::Units(_) => Length::Units(units),
-        Length::Stage(_) => Length::Stage(units / parent_axis),
-        Length::Mixed { .. } => length.with_units(units, parent_axis),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rox_canvas::Anchor;
 
     const STAGE: [f32; 2] = [1000., 500.];
 
@@ -204,7 +179,12 @@ mod tests {
     fn after(place: &Place, flat: bool, arrange: Arrange) -> [f32; 4] {
         let out = arranged(place, STAGE, None, flat, arrange).expect("an item with an area");
         assert_eq!(out.position.z, 7., "an arrange never moves depth");
-        assert_eq!(out.anchor, place.anchor, "nor the anchor");
+        if let Arrange::Align(_) = arrange {
+            assert_eq!(
+                out.anchor, place.anchor,
+                "nor does an align move the anchor"
+            );
+        }
         drawn_box(&out, STAGE, None, flat)
     }
 
@@ -327,42 +307,74 @@ mod tests {
         ));
     }
 
+    const RESIZED: [f32; 2] = [640., 900.];
+
     #[test]
-    fn fill_covers_the_stage_in_the_items_own_units() {
+    fn fill_follows_the_parent_at_any_size() {
         let item = place(Anchor::BottomRight, [-5., -5.], units(200., 100.));
         let out = arranged(&item, STAGE, None, true, Arrange::Fill).unwrap();
-        assert_eq!(out.size, units(1000., 500.));
+        assert_eq!(out.size, [Length::Stage(1.); 2]);
+        assert_eq!(out.anchor, Anchor::Center);
+        assert_eq!(out.position.xy, [Length::Stage(0.); 2]);
         assert!(close(
             drawn_box(&out, STAGE, None, true),
             [0., 0., 1000., 500.]
         ));
-
-        let percent = place(
-            Anchor::Center,
-            [9., 9.],
-            [Length::Stage(0.1), Length::Units(40.)],
-        );
-        let out = arranged(&percent, STAGE, None, true, Arrange::Fill).unwrap();
-        assert_eq!(out.size, [Length::Stage(1.), Length::Units(500.)]);
         assert!(close(
-            drawn_box(&out, STAGE, None, true),
-            [0., 0., 1000., 500.]
+            drawn_box(&out, RESIZED, None, true),
+            [0., 0., 640., 900.]
         ));
 
         let mut scaled = place(Anchor::TopLeft, [0., 0.], units(10., 10.));
         scaled.scale = 2.;
+        let out = arranged(&scaled, STAGE, None, false, Arrange::Fill).unwrap();
+        assert_eq!(
+            out.size,
+            [Length::Stage(0.5); 2],
+            "a scaled item draws the rest"
+        );
         assert!(close(
-            after(&scaled, false, Arrange::Fill),
-            [0., 0., 1000., 500.]
+            drawn_box(&out, RESIZED, None, false),
+            [0., 0., 640., 900.]
         ));
     }
 
     #[test]
-    fn fit_keeps_the_shape_and_centres_it() {
-        let wide = place(Anchor::TopLeft, [70., 10.], units(400., 100.));
+    fn fill_on_a_limited_or_locked_item_stays_centred() {
+        let mut capped = place(Anchor::TopLeft, [30., 30.], units(200., 100.));
+        capped.max_size = [Some(400.), None];
+        let out = arranged(&capped, STAGE, None, true, Arrange::Fill).unwrap();
         assert!(close(
-            after(&wide, true, Arrange::Fit),
+            drawn_box(&out, STAGE, None, true),
+            [300., 0., 400., 500.]
+        ));
+        assert!(close(
+            drawn_box(&out, RESIZED, None, true),
+            [120., 0., 400., 900.]
+        ));
+
+        let mut locked = place(Anchor::Left, [0., 0.], units(200., 100.));
+        locked.aspect = Some(2.);
+        let out = arranged(&locked, STAGE, None, true, Arrange::Fill).unwrap();
+        assert_eq!(out.aspect, Some(2.));
+        assert!(close(
+            drawn_box(&out, RESIZED, None, true),
+            [0., 290., 640., 320.]
+        ));
+    }
+
+    #[test]
+    fn fit_locks_the_shape_and_follows_the_parent() {
+        let wide = place(Anchor::TopLeft, [70., 10.], units(400., 100.));
+        let out = arranged(&wide, STAGE, None, true, Arrange::Fit).unwrap();
+        assert_eq!(out.aspect, Some(4.));
+        assert!(close(
+            drawn_box(&out, STAGE, None, true),
             [0., 125., 1000., 250.]
+        ));
+        assert!(close(
+            drawn_box(&out, RESIZED, None, true),
+            [0., 370., 640., 160.]
         ));
 
         let tall = place(
@@ -370,12 +382,19 @@ mod tests {
             [0., 0.],
             [Length::Stage(0.1), Length::Stage(0.4)],
         );
-        let out = arranged(&tall, STAGE, None, true, Arrange::Fit).unwrap();
-        assert!(matches!(out.size, [Length::Stage(_), Length::Stage(_)]));
         assert!(close(
-            drawn_box(&out, STAGE, None, true),
+            after(&tall, true, Arrange::Fit),
             [375., 0., 250., 500.]
         ));
+
+        let mut kept = place(Anchor::Center, [0., 0.], units(300., 300.));
+        kept.aspect = Some(0.5);
+        let out = arranged(&kept, STAGE, None, true, Arrange::Fit).unwrap();
+        assert_eq!(
+            out.aspect,
+            Some(0.5),
+            "a lock it already has is the shape it keeps"
+        );
     }
 
     #[test]

@@ -3374,6 +3374,8 @@ lyrics-rest-in-gaps = Pause in Lücken
     .description = Bei einer langen Instrumentallücke auf eine leere Pause wechseln, statt die letzte Zeile zu halten
 lyrics-rest-marker = Pausenzeichen
     .description = Was eine wortlose Zeile in einem synchronen Blatt zeigt, die Lücken und Leerzeilen
+lyrics-hide-notices = Leerhinweise ausblenden
+    .description = Lässt die Fläche ohne Titel oder ohne Songtext leer; Suchknopf und Songname folgen weiter ihren eigenen Schaltern
 lyrics-search-button = Online-Suchtaste
     .description = Die Suchtaste auf der leeren Fläche zeigen; das Rechtsklick-Menü findet Songtexte trotzdem
 lyrics-search-online = Online suchen
@@ -5040,7 +5042,30 @@ canvas-object-approve-place = Freigeben und platzieren
 canvas-object-place-failed = { $name } konnte nicht platziert werden
 canvas-object-add-failed = { $file } konnte nicht hinzugefügt werden
 canvas-object-needs-canvas = { $name } hinzugefügt. Objekte gehören auf eine Leinwand, und dieses Layout hat noch keine.
-canvas-weight-counts = Elemente { $items }, Raster { $grids }, Shader-Elemente { $shaders }, Panel-Shader { $surfaces }, bewegte Raster { $moving }, Verschachtelung { $depth }
+canvas-weight-empty = Noch nichts auf dieser Leinwand. Füge mit dem + oben ein Element hinzu.
+canvas-weight-items = { $count ->
+    [one] Zeichnet { $count } Element
+   *[other] Zeichnet { $count } Elemente
+}
+canvas-weight-tally = { $items }: { $parts }
+canvas-weight-joiner = { ", " }
+canvas-weight-grids = { $count ->
+    [one] { $count } Panel-Raster
+   *[other] { $count } Panel-Raster
+}
+canvas-weight-grids-moving = { $count ->
+    [one] { $count } Panel-Raster, bewegt
+   *[other] { $count } Panel-Raster, davon { $moving } bewegt
+}
+canvas-weight-shaders = { $count ->
+    [one] { $count } Shader-Element
+   *[other] { $count } Shader-Elemente
+}
+canvas-weight-surfaces = { $count } Panel-Shader
+canvas-weight-depth = { $count ->
+    [one] { $count } Ebene tief verschachtelt
+   *[other] { $count } Ebenen tief verschachtelt
+}
 canvas-weight-many-grids = Raster-Elemente: { $count }, mehr als sich flüssig zeichnen lässt
 canvas-weight-many-shaders = Panel- und Fenster-Shader: { $count }, mehr als sich flüssig zeichnen lässt
 canvas-case-show = Anzeigen

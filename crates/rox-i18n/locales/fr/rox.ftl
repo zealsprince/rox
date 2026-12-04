@@ -3454,6 +3454,8 @@ lyrics-rest-in-gaps = Pause dans les blancs
     .description = Passer à une pause vide pendant un long passage instrumental au lieu de tenir la dernière ligne
 lyrics-rest-marker = Marqueur de pause
     .description = Ce qu'affiche une ligne sans mots dans une feuille synchronisée, les blancs et les lignes vides
+lyrics-hide-notices = Masquer les avis vides
+    .description = Laisse la face vide sans morceau ou sans paroles ; le bouton de recherche et le nom du morceau suivent toujours leurs propres interrupteurs
 lyrics-search-button = Bouton de recherche en ligne
     .description = Afficher le bouton de recherche sur la face vide ; le menu contextuel trouve toujours les paroles
 lyrics-search-online = Chercher en ligne
@@ -5132,7 +5134,33 @@ canvas-object-approve-place = Approuver et placer
 canvas-object-place-failed = Impossible de placer { $name }
 canvas-object-add-failed = Impossible d'ajouter { $file }
 canvas-object-needs-canvas = { $name } ajouté. Les objets vont sur un canevas, et cette disposition n'en a pas encore.
-canvas-weight-counts = Éléments { $items }, grilles { $grids }, éléments shader { $shaders }, shaders de panneau { $surfaces }, grilles en mouvement { $moving }, imbrication { $depth }
+canvas-weight-empty = Rien sur ce canevas pour l'instant. Ajoutez un élément avec le + ci-dessus.
+canvas-weight-items = { $count ->
+    [one] Dessine { $count } élément
+   *[other] Dessine { $count } éléments
+}
+canvas-weight-tally = { $items } : { $parts }
+canvas-weight-joiner = { ", " }
+canvas-weight-grids = { $count ->
+    [one] { $count } grille de panneaux
+   *[other] { $count } grilles de panneaux
+}
+canvas-weight-grids-moving = { $count ->
+    [one] { $count } grille de panneaux, en mouvement
+   *[other] { $count } grilles de panneaux, dont { $moving } en mouvement
+}
+canvas-weight-shaders = { $count ->
+    [one] { $count } élément shader
+   *[other] { $count } éléments shader
+}
+canvas-weight-surfaces = { $count ->
+    [one] { $count } shader de panneau
+   *[other] { $count } shaders de panneau
+}
+canvas-weight-depth = { $count ->
+    [one] imbriqué sur { $count } niveau
+   *[other] imbriqué sur { $count } niveaux
+}
 canvas-weight-many-grids = Éléments grille : { $count }, plus que ce qui s'affiche de façon fluide
 canvas-weight-many-shaders = Shaders de panneaux et de la fenêtre : { $count }, plus que ce qui s'affiche de façon fluide
 canvas-case-show = Afficher

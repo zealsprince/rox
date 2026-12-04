@@ -3392,6 +3392,8 @@ lyrics-rest-in-gaps = Pausa nos intervalos
     .description = Ir para uma pausa em branco num intervalo instrumental longo em vez de segurar a última linha
 lyrics-rest-marker = Marca de pausa
     .description = O que uma linha sem palavras mostra numa letra sincronizada, os intervalos e as linhas em branco
+lyrics-hide-notices = Ocultar avisos vazios
+    .description = Deixa a face em branco sem faixa ou sem letra; o botão de busca e o nome da música seguem seus próprios interruptores
 lyrics-search-button = Botão de busca online
     .description = Mostrar o botão de busca na face vazia; o menu do botão direito continua encontrando letras
 lyrics-search-online = Buscar online
@@ -5062,7 +5064,33 @@ canvas-object-approve-place = Aprovar e colocar
 canvas-object-place-failed = Não foi possível colocar { $name }
 canvas-object-add-failed = Não foi possível adicionar { $file }
 canvas-object-needs-canvas = { $name } adicionado. Objetos vão num canvas, e este layout ainda não tem nenhum.
-canvas-weight-counts = Itens { $items }, grades { $grids }, itens de shader { $shaders }, shaders de painel { $surfaces }, grades em movimento { $moving }, aninhamento { $depth }
+canvas-weight-empty = Ainda não há nada nesta tela. Adicione um item com o + acima.
+canvas-weight-items = { $count ->
+    [one] Desenha { $count } item
+   *[other] Desenha { $count } itens
+}
+canvas-weight-tally = { $items }: { $parts }
+canvas-weight-joiner = { ", " }
+canvas-weight-grids = { $count ->
+    [one] { $count } grade de painéis
+   *[other] { $count } grades de painéis
+}
+canvas-weight-grids-moving = { $count ->
+    [one] { $count } grade de painéis, em movimento
+   *[other] { $count } grades de painéis, { $moving } em movimento
+}
+canvas-weight-shaders = { $count ->
+    [one] { $count } item de shader
+   *[other] { $count } itens de shader
+}
+canvas-weight-surfaces = { $count ->
+    [one] { $count } shader de painel
+   *[other] { $count } shaders de painel
+}
+canvas-weight-depth = { $count ->
+    [one] aninhado em { $count } nível
+   *[other] aninhado em { $count } níveis
+}
 canvas-weight-many-grids = Itens de grade: { $count }, mais do que se desenha com fluidez
 canvas-weight-many-shaders = Shaders de painéis e da janela: { $count }, mais do que se desenha com fluidez
 canvas-case-show = Mostrar

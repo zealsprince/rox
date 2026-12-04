@@ -572,7 +572,11 @@ impl TabPanel {
     }
 
     pub(crate) fn empty_in_nested_area(&self, cx: &App) -> bool {
-        self.panels.is_empty() && crate::is_nested_area(self.dock_area.entity_id(), cx)
+        self.panels.is_empty() && self.in_nested_area(cx)
+    }
+
+    pub(crate) fn in_nested_area(&self, cx: &App) -> bool {
+        crate::is_nested_area(self.dock_area.entity_id(), cx)
     }
 
     /// The raw count: a visibility filter reads every panel entity, and a panel asking from its own
@@ -1842,7 +1846,8 @@ impl Render for TabPanel {
             .tab_group()
             .size_full()
             .overflow_hidden()
-            .bg(cx.theme().background)
+            // A canvas grid draws over other items: each panel's own surface decides what shows.
+            .when(!self.in_nested_area(cx), |d| d.bg(cx.theme().background))
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
                 let chrome = !this.content_bounds.get().contains(&event.position);
                 this.note_press(chrome, window, cx);

@@ -12,7 +12,7 @@ use super::{DockArea, Panel, PanelEvent, PanelState, PanelView, TabPanel};
 use gpui::{
     Along, App, AppContext as _, Axis, Bounds, Context, DismissEvent, Entity, EventEmitter,
     FocusHandle, Focusable, IntoElement, ParentElement, Pixels, Render, Size, StyleRefinement,
-    Styled, Subscription, WeakEntity, Window,
+    Styled, Subscription, WeakEntity, Window, prelude::FluentBuilder as _,
 };
 use smallvec::SmallVec;
 
@@ -169,6 +169,17 @@ impl StackPanel {
     pub fn cell_bounds(&self, panel: &Arc<dyn PanelView>, cx: &App) -> Option<Bounds<Pixels>> {
         let ix = self.panels.iter().position(|p| p == panel)?;
         self.state.read(cx).panel_bounds(ix)
+    }
+
+    fn in_nested_area(&self, cx: &App) -> bool {
+        self.panels.iter().any(|panel| {
+            let view = panel.view();
+            if let Ok(tabs) = view.clone().downcast::<TabPanel>() {
+                return tabs.read(cx).in_nested_area(cx);
+            }
+            view.downcast::<StackPanel>()
+                .is_ok_and(|stack| stack.read(cx).in_nested_area(cx))
+        })
     }
 
     pub fn solved_sizes(&self, cx: &App) -> Vec<Pixels> {
@@ -528,7 +539,7 @@ impl Render for StackPanel {
             .size_full()
             .overflow_hidden()
             // `background`, not `tab_bar`: the palette drops it when surfaces go translucent.
-            .bg(cx.theme().background)
+            .when(!self.in_nested_area(cx), |d| d.bg(cx.theme().background))
             .child(
                 ResizablePanelGroup::new("stack-panel-group")
                     .with_state(&self.state)

@@ -986,10 +986,24 @@ pub(crate) fn canvases(ws: &Workspace, cx: &App) -> Vec<Entity<CanvasPanel>> {
         }
         if let Ok(tabs) = view.downcast::<TabPanel>() {
             for panel in tabs.read(cx).panels() {
-                if let Ok(canvas) = panel.view().downcast::<CanvasPanel>() {
-                    out.push(canvas);
-                }
+                held(panel, cx, out);
             }
+        }
+    }
+
+    // A canvas can sit in an arrangement's slot, not only straight in a tab group.
+    fn held(panel: &Arc<dyn PanelView>, cx: &App, out: &mut Vec<Entity<CanvasPanel>>) {
+        if let Ok(canvas) = panel.view().downcast::<CanvasPanel>() {
+            out.push(canvas);
+            return;
+        }
+
+        for child in crate::composite::hosted_children(panel, cx)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            held(&child, cx, out);
         }
     }
 

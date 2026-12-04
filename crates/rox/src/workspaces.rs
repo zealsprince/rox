@@ -1783,7 +1783,7 @@ mod tests {
         assert!(
             crate::canvas::cost::warnings(&weight).is_empty(),
             "{}",
-            crate::canvas::cost::counts(&weight)
+            crate::canvas::cost::tally(&weight)
         );
         assert!(bundle.requires.is_empty());
         assert!(required(&bundle).is_empty(), "{:?}", required(&bundle));

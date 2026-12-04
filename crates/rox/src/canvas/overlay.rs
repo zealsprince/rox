@@ -367,7 +367,7 @@ fn weight(panel: &mut CanvasPanel) -> AnyElement {
 
     let weight = weighed.weight;
     let weight = cost::drawing(weight, &panel.config.canvas, |id| panel.target_drawn(id));
-    let counts = cost::counts(&weight);
+    let counts = cost::tally(&weight);
     let targets = cost::target_counts(&weight);
     let animates = cost::animates(&weight, rox_core::settings::reduce_motion());
     let lines = cost::warnings(&weight);

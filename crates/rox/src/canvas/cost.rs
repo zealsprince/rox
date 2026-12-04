@@ -225,15 +225,53 @@ pub(crate) fn drawing(
     weight
 }
 
-pub(crate) fn counts(weight: &Weight) -> SharedString {
+pub(crate) fn tally(weight: &Weight) -> SharedString {
+    let cost = &weight.cost;
+    if cost.items == 0 {
+        return rox_i18n::t!("canvas-weight-empty");
+    }
+
+    let count = |n: usize| n as u64;
+    let mut parts: Vec<String> = Vec::new();
+    if cost.grids > 0 {
+        parts.push(
+            match weight.moving_grids {
+                0 => rox_i18n::t!("canvas-weight-grids", count = count(cost.grids)),
+                moving => rox_i18n::t!(
+                    "canvas-weight-grids-moving",
+                    count = count(cost.grids),
+                    moving = count(moving)
+                ),
+            }
+            .to_string(),
+        );
+    }
+    if cost.shaders > 0 {
+        parts.push(rox_i18n::t!("canvas-weight-shaders", count = count(cost.shaders)).to_string());
+    }
+    if weight.shader_surfaces > 0 {
+        parts.push(
+            rox_i18n::t!(
+                "canvas-weight-surfaces",
+                count = count(weight.shader_surfaces)
+            )
+            .to_string(),
+        );
+    }
+    if cost.depth > 0 {
+        parts.push(rox_i18n::t!("canvas-weight-depth", count = count(cost.depth)).to_string());
+    }
+
+    let items = rox_i18n::t!("canvas-weight-items", count = count(cost.items));
+    if parts.is_empty() {
+        return items;
+    }
+
+    let joiner = rox_i18n::t!("canvas-weight-joiner");
     rox_i18n::t!(
-        "canvas-weight-counts",
-        items = weight.cost.items as u64,
-        grids = weight.cost.grids as u64,
-        shaders = weight.cost.shaders as u64,
-        surfaces = weight.shader_surfaces as u64,
-        moving = weight.moving_grids as u64,
-        depth = weight.cost.depth as u64
+        "canvas-weight-tally",
+        items = items.to_string(),
+        parts = parts.join(joiner.as_ref())
     )
 }
 
@@ -492,6 +530,35 @@ mod tests {
         assert_eq!(still.time_routes, 0);
         assert!(animates(&still, false).is_none());
         assert!(animates(&still, true).is_none());
+    }
+
+    #[test]
+    fn the_tally_names_only_what_a_canvas_has() {
+        rox_i18n::pin_thread_locale("en-CA");
+        assert_eq!(
+            tally(&weigh_canvas(json!({ "items": [] }))),
+            "Nothing on this canvas yet. Add an item with the + above."
+        );
+
+        let text = json!({ "id": "t", "content": {
+            "kind": "text", "text": "a", "size": 12.0, "color": "text",
+        } });
+        assert_eq!(
+            tally(&weigh_canvas(json!({ "items": [text.clone()] }))),
+            "Draws 1 item"
+        );
+
+        let group = json!({ "id": "g", "content": { "kind": "group", "items": [
+            grid("inside", plain_dock()), text
+        ] } });
+        let weight = weigh_canvas(json!({
+            "items": [grid("a", plain_dock()), group],
+            "routes": [route("a.x", true)],
+        }));
+        assert_eq!(
+            tally(&weight),
+            "Draws 4 items: 2 panel grids, 1 of them moving, nested 1 level deep"
+        );
     }
 
     #[test]

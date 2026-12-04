@@ -3434,6 +3434,8 @@ lyrics-rest-in-gaps = Rest in Gaps
     .description = Move to a blank rest through a long instrumental gap instead of holding the last line
 lyrics-rest-marker = Rest Marker
     .description = What a wordless line shows in a synced sheet, the gaps and blank lines
+lyrics-hide-notices = Hide Empty Notices
+    .description = Leave the face blank with no track or no lyrics; the search button and song name still follow their own switches
 lyrics-search-button = Online Search Button
     .description = Show the search button on the empty face; the right-click menu still finds lyrics
 lyrics-search-online = Search Online
@@ -5155,7 +5157,33 @@ canvas-object-approve-place = Approve and Place
 canvas-object-place-failed = Couldn't place { $name }
 canvas-object-add-failed = Couldn't add { $file }
 canvas-object-needs-canvas = Added { $name }. Objects go onto a canvas, and this layout has none yet.
-canvas-weight-counts = Items { $items }, grids { $grids }, shader items { $shaders }, panel shaders { $surfaces }, moving grids { $moving }, nesting { $depth }
+canvas-weight-empty = Nothing on this canvas yet. Add an item with the + above.
+canvas-weight-items = { $count ->
+    [one] Draws { $count } item
+   *[other] Draws { $count } items
+}
+canvas-weight-tally = { $items }: { $parts }
+canvas-weight-joiner = { ", " }
+canvas-weight-grids = { $count ->
+    [one] { $count } panel grid
+   *[other] { $count } panel grids
+}
+canvas-weight-grids-moving = { $count ->
+    [one] { $count } panel grid, moving
+   *[other] { $count } panel grids, { $moving } of them moving
+}
+canvas-weight-shaders = { $count ->
+    [one] { $count } shader item
+   *[other] { $count } shader items
+}
+canvas-weight-surfaces = { $count ->
+    [one] { $count } panel shader
+   *[other] { $count } panel shaders
+}
+canvas-weight-depth = { $count ->
+    [one] nested { $count } level deep
+   *[other] nested { $count } levels deep
+}
 canvas-weight-many-grids = Grid items: { $count }, more than draws smoothly
 canvas-weight-many-shaders = Panel and window shaders: { $count }, more than draws smoothly
 canvas-case-show = Show

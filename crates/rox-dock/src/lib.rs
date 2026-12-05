@@ -45,7 +45,7 @@ use gpui::{
     px,
 };
 use gpui_component::{ActiveTheme, Placement};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -148,13 +148,76 @@ pub(crate) fn hosts_docks(panel: EntityId, cx: &App) -> bool {
 
 /// A tab group asks here because its area is mid-update on some paths that empty a group.
 #[derive(Default)]
-struct NestedAreas(HashSet<EntityId>);
+struct NestedAreas(HashMap<EntityId, WeakEntity<DockArea>>);
 
 impl Global for NestedAreas {}
 
 pub(crate) fn is_nested_area(area: EntityId, cx: &App) -> bool {
     cx.try_global::<NestedAreas>()
-        .is_some_and(|areas| areas.0.contains(&area))
+        .is_some_and(|areas| areas.0.contains_key(&area))
+}
+
+pub(crate) fn nested_area_at(panel: EntityId, at: Point<Pixels>, cx: &App) -> bool {
+    let Some(areas) = cx.try_global::<NestedAreas>() else {
+        return false;
+    };
+
+    areas
+        .0
+        .values()
+        .filter_map(WeakEntity::upgrade)
+        .any(|area| {
+            let area = area.read(cx);
+            area.bounds.contains(&at) && lives_inside(panel, area.nested, cx)
+        })
+}
+
+/// The tab group each panel was last added to. Arrangements pass theirs on to their slots.
+#[derive(Default)]
+struct PanelOwners(HashMap<EntityId, WeakEntity<TabPanel>>);
+
+impl Global for PanelOwners {}
+
+pub(crate) fn note_owner(panel: EntityId, tabs: WeakEntity<TabPanel>, cx: &mut App) {
+    let owners = &mut cx.default_global::<PanelOwners>().0;
+    owners.retain(|_, tabs| tabs.upgrade().is_some());
+    owners.insert(panel, tabs);
+}
+
+/// Whether a nested area hosted by `host` lives inside `panel`, however deep.
+pub(crate) fn lives_inside(panel: EntityId, mut host: Option<EntityId>, cx: &App) -> bool {
+    for _ in 0..64 {
+        let Some(at) = host else {
+            return false;
+        };
+        if at == panel {
+            return true;
+        }
+
+        let Some(owner) = cx
+            .try_global::<PanelOwners>()
+            .and_then(|owners| owners.0.get(&at))
+            .and_then(WeakEntity::upgrade)
+        else {
+            return false;
+        };
+
+        // A group shows only its active panel, so a host that's on screen sits inside that one.
+        let owner = owner.read(cx);
+        if owner
+            .active_panel(cx)
+            .is_some_and(|shown| shown.view().entity_id() == panel)
+        {
+            return true;
+        }
+
+        host = owner
+            .dock_area
+            .upgrade()
+            .and_then(|area| area.read(cx).nested);
+    }
+
+    false
 }
 
 pub enum DockEvent {
@@ -768,8 +831,10 @@ impl DockArea {
     pub fn set_nested(&mut self, host: EntityId, cx: &mut Context<Self>) {
         self.nested = Some(host);
         cx.default_global::<DockHosts>().0.insert(host);
-        let area = cx.entity_id();
-        cx.default_global::<NestedAreas>().0.insert(area);
+        let area = cx.entity();
+        cx.default_global::<NestedAreas>()
+            .0
+            .insert(area.entity_id(), area.downgrade());
     }
 
     pub fn is_nested(&self) -> bool {
@@ -781,6 +846,12 @@ impl DockArea {
     }
 
     pub(crate) fn start_middle_drag(&mut self, drag: MiddleDrag, cx: &mut Context<Self>) {
+        if let Some(previous) = Self::middle_drag_holder(cx)
+            && previous != cx.entity()
+        {
+            previous.update(cx, |area, _| area.middle_drag = None);
+        }
+
         self.middle_drag = Some(drag);
         let holder = cx.entity().downgrade();
         cx.set_global(MiddleDragHolder(Some(holder)));
@@ -852,6 +923,9 @@ impl DockArea {
         };
         let root = root.clone();
         if root.read(cx).axis != placement.axis() {
+            return;
+        }
+        if lives_inside(drag.panel.view().entity_id(), self.nested, cx) {
             return;
         }
         let Some(source) = drag.source.upgrade() else {

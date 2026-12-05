@@ -245,6 +245,7 @@ impl<T: Panel> PanelView for Entity<T> {
     }
 
     fn on_added_to(&self, tab_panel: WeakEntity<TabPanel>, window: &mut Window, cx: &mut App) {
+        crate::note_owner(self.entity_id(), tab_panel.clone(), cx);
         self.update(cx, |this, cx| this.on_added_to(tab_panel, window, cx));
     }
 

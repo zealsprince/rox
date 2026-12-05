@@ -79,7 +79,7 @@ impl Render for DragPanel {
 
 pub struct TabPanel {
     focus_handle: FocusHandle,
-    dock_area: WeakEntity<DockArea>,
+    pub(crate) dock_area: WeakEntity<DockArea>,
     stack_panel: Option<WeakEntity<StackPanel>>,
     pub(crate) panels: Vec<Arc<dyn PanelView>>,
     pub(crate) active_ix: usize,
@@ -973,6 +973,7 @@ impl TabPanel {
                                 cx.listener({
                                     let panel = panel.clone();
                                     move |this, event: &MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
                                         this.arm_move(
                                             event.position,
                                             panel.clone(),
@@ -1059,6 +1060,7 @@ impl TabPanel {
                             cx.listener({
                                 let panel = panel.clone();
                                 move |this, event: &MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
                                     this.arm_move(
                                         event.position,
                                         panel.clone(),
@@ -1276,6 +1278,8 @@ impl TabPanel {
                 this.on_mouse_down(
                     MouseButton::Middle,
                     cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                        // Bubble runs innermost first, so an outer group holding this one stays put.
+                        cx.stop_propagation();
                         if let Some(panel) = this.active_panel(cx) {
                             this.arm_move(event.position, panel, MouseButton::Middle, cx);
                         }
@@ -1283,17 +1287,30 @@ impl TabPanel {
                 )
                 // Capture phase: panel content must not react to a grab, and without the down event
                 // no click fires on release.
-                .capture_any_mouse_down(cx.listener(
-                    |this, event: &MouseDownEvent, _, cx| {
+                .capture_any_mouse_down({
+                    let this = cx.entity().downgrade();
+                    move |event: &MouseDownEvent, _, cx| {
                         if event.button != MouseButton::Left || !event.modifiers.alt {
                             return;
                         }
-                        cx.stop_propagation();
-                        if let Some(panel) = this.active_panel(cx) {
-                            this.arm_move(event.position, panel, MouseButton::Left, cx);
+                        let Some(this) = this.upgrade() else {
+                            return;
+                        };
+                        let Some(panel) = this.read(cx).active_panel(cx) else {
+                            return;
+                        };
+
+                        // Capture runs outermost first: a grid inside this panel takes its own grab.
+                        if crate::nested_area_at(panel.view().entity_id(), event.position, cx) {
+                            return;
                         }
-                    },
-                ))
+
+                        cx.stop_propagation();
+                        this.update(cx, |this, cx| {
+                            this.arm_move(event.position, panel, MouseButton::Left, cx)
+                        });
+                    }
+                })
             })
             .when(droppable, |this| {
                 this.on_drag_move(cx.listener(Self::on_panel_drag_move))
@@ -1509,6 +1526,15 @@ impl TabPanel {
     ) {
         let panel = drag.panel.clone();
         let is_same_tab = drag.tab_panel == cx.entity();
+
+        // A panel dropped into a group inside itself is held only by itself, and leaves the layout.
+        let host = self
+            .dock_area
+            .upgrade()
+            .and_then(|area| area.read(cx).nested);
+        if crate::lives_inside(panel.view().entity_id(), host, cx) {
+            return;
+        }
 
         if is_same_tab
             && ix.is_none()
@@ -2915,5 +2941,239 @@ mod tests {
                 assert!(!crate::cancel_panel_drag(window, cx));
             })
             .unwrap();
+    }
+
+    /// An outer group showing an arrangement at 0 beside a sibling at 1, a grid hosted from the
+    /// arrangement's slot, and a second grid hosted by the first grid's panel.
+    struct SelfDrop {
+        root: Entity<DockArea>,
+        outer: Entity<TabPanel>,
+        grids: [Entity<DockArea>; 2],
+        inner: Entity<TabPanel>,
+        deep: Entity<TabPanel>,
+    }
+
+    fn self_drop(window: &mut Window, cx: &mut App) -> SelfDrop {
+        let (root, outer) = area_of(2, window, cx);
+        outer.update(cx, |outer, cx| outer.set_active_ix(0, window, cx));
+
+        // A slot child learns the arrangement's group, as composite::introduce_slots tells it.
+        let host: Arc<dyn PanelView> = Arc::new(cx.new(|cx| Leaf(cx.focus_handle())));
+        host.on_added_to(outer.downgrade(), window, cx);
+        let (grid, inner) = area_of(1, window, cx);
+        grid.update(cx, |grid, cx| grid.set_nested(host.view().entity_id(), cx));
+
+        let deep_host = inner.read(cx).panels[0].view().entity_id();
+        let (deeper, deep) = area_of(1, window, cx);
+        deeper.update(cx, |deeper, cx| deeper.set_nested(deep_host, cx));
+
+        SelfDrop {
+            root,
+            outer,
+            grids: [grid, deeper],
+            inner,
+            deep,
+        }
+    }
+
+    #[gpui::test]
+    fn a_panel_never_drops_into_a_group_inside_itself(cx: &mut gpui::TestAppContext) {
+        let window = cx.add_window(|_, _| Host);
+
+        for route in 0..6 {
+            window
+                .update(cx, |_, window, cx| {
+                    let at = self_drop(window, cx);
+                    let arrangement = at.outer.read(cx).panels[0].clone();
+                    let drag = DragPanel::new(arrangement.clone(), at.outer.clone());
+                    let chip = cx.new(|_| drag.clone());
+                    let middle = MiddleDrag {
+                        panel: arrangement.clone(),
+                        source: at.outer.downgrade(),
+                        chip,
+                        position: point(px(10.), px(10.)),
+                        button: MouseButton::Middle,
+                    };
+
+                    match route {
+                        0 => at
+                            .inner
+                            .update(cx, |to, cx| to.on_drop(&drag, None, true, window, cx)),
+
+                        1 => at.inner.update(cx, |to, cx| {
+                            to.will_split_placement = Some(Placement::Left);
+                            to.on_drop(&drag, None, true, window, cx);
+                        }),
+
+                        2 => at
+                            .deep
+                            .update(cx, |to, cx| to.on_drop(&drag, None, true, window, cx)),
+
+                        3 => at.deep.update(cx, |to, cx| {
+                            to.will_split_placement = Some(Placement::Right);
+                            to.on_drop(&drag, None, true, window, cx);
+                        }),
+
+                        4 => at.grids[0].update(cx, |grid, cx| {
+                            grid.dock_at_root(middle, Placement::Top, window, cx)
+                        }),
+
+                        _ => at.grids[1].update(cx, |grid, cx| {
+                            grid.dock_at_root(middle, Placement::Bottom, window, cx)
+                        }),
+                    }
+                    cx.refresh_windows();
+
+                    let id = arrangement.view().entity_id();
+                    let outer = at.outer.read(cx);
+                    assert!(
+                        outer.panels.iter().any(|p| p.view().entity_id() == id),
+                        "route {route}: the arrangement left its group"
+                    );
+                    assert!(
+                        holds(&root_children(&at.root, cx), &at.outer),
+                        "route {route}"
+                    );
+                    for grid in &at.grids {
+                        let held = grid.read(cx).dump(cx).center.children.len();
+                        assert_eq!(held, 1, "route {route}: a grid gained a group");
+                    }
+                    assert_eq!(at.inner.read(cx).panels.len(), 1, "route {route}");
+                    assert_eq!(at.deep.read(cx).panels.len(), 1, "route {route}");
+                })
+                .unwrap();
+            cx.run_until_parked();
+        }
+    }
+
+    #[gpui::test]
+    fn a_sibling_still_drops_into_a_nested_group(cx: &mut gpui::TestAppContext) {
+        let window = cx.add_window(|_, _| Host);
+        let at = window
+            .update(cx, |_, window, cx| self_drop(window, cx))
+            .unwrap();
+        cx.run_until_parked();
+
+        window
+            .update(cx, |_, window, cx| {
+                let sibling = at.outer.read(cx).panels[1].clone();
+                let drag = DragPanel::new(sibling, at.outer.clone());
+                at.deep
+                    .update(cx, |to, cx| to.on_drop(&drag, None, true, window, cx));
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        window
+            .update(cx, |_, _, cx| {
+                assert_eq!(at.outer.read(cx).panels.len(), 1);
+                assert_eq!(at.deep.read(cx).panels.len(), 2);
+            })
+            .unwrap();
+    }
+
+    struct Shell {
+        area: Entity<DockArea>,
+        focus: FocusHandle,
+    }
+
+    impl EventEmitter<PanelEvent> for Shell {}
+
+    impl Focusable for Shell {
+        fn focus_handle(&self, _: &App) -> FocusHandle {
+            self.focus.clone()
+        }
+    }
+
+    impl Render for Shell {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.area.clone())
+        }
+    }
+
+    impl Panel for Shell {
+        fn panel_name(&self) -> &'static str {
+            "Shell"
+        }
+    }
+
+    struct Shown {
+        root: Entity<DockArea>,
+        grid: Entity<DockArea>,
+        inner: Entity<TabPanel>,
+    }
+
+    impl Render for Shown {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.root.clone())
+        }
+    }
+
+    #[gpui::test]
+    fn one_press_arms_one_move_of_the_innermost_group(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let alt = gpui::Modifiers {
+            alt: true,
+            ..Default::default()
+        };
+
+        for (button, modifiers) in [
+            (MouseButton::Middle, gpui::Modifiers::none()),
+            (MouseButton::Left, alt),
+        ] {
+            let (shown, cx) = cx.add_window_view(|window, cx| {
+                let (grid, inner) = area_of(1, window, cx);
+                let shell: Arc<dyn PanelView> = Arc::new(cx.new(|cx| Shell {
+                    area: grid.clone(),
+                    focus: cx.focus_handle(),
+                }));
+
+                let root = cx.new(|cx| DockArea::new("root", None, window, cx));
+                let weak = root.downgrade();
+                let tabs = DockItem::tabs(vec![shell], &weak, window, cx);
+                let DockItem::Tabs { view: outer, .. } = &tabs else {
+                    unreachable!();
+                };
+
+                // The grid's host sits in the shell's slot, so the shell isn't a dock host itself.
+                let host: Arc<dyn PanelView> = Arc::new(cx.new(|cx| Leaf(cx.focus_handle())));
+                host.on_added_to(outer.downgrade(), window, cx);
+                grid.update(cx, |grid, cx| grid.set_nested(host.view().entity_id(), cx));
+
+                let center = DockItem::split(Axis::Vertical, vec![tabs], &weak, window, cx);
+                root.update(cx, |root, cx| root.set_center(center, window, cx));
+                Shown { root, grid, inner }
+            });
+            cx.run_until_parked();
+
+            let (root, grid, inner) = cx.update(|_, cx| {
+                let shown = shown.read(cx);
+                (shown.root.clone(), shown.grid.clone(), shown.inner.clone())
+            });
+            // The groups first render before set_center gives them a stack, locked until notified.
+            cx.update(|_, cx| {
+                let outer = root_children(&root, cx)[0].view().entity_id();
+                cx.notify(outer);
+                cx.notify(inner.entity_id());
+            });
+            cx.run_until_parked();
+
+            let at = cx.update(|_, cx| grid.read(cx).bounds.center());
+            cx.simulate_mouse_move(at, None, modifiers);
+            cx.simulate_mouse_down(at, button, modifiers);
+            cx.simulate_mouse_move(at + point(px(40.), px(0.)), button, modifiers);
+
+            cx.update(|_, cx| {
+                let holder = DockArea::middle_drag_holder(cx).expect("the press started a move");
+                assert_eq!(holder, grid, "{button:?}: the move went to an outer area");
+
+                let moving = holder.read(cx).middle_drag.as_ref().unwrap();
+                let leaf = inner.read(cx).panels[0].view().entity_id();
+                assert_eq!(moving.panel.view().entity_id(), leaf, "{button:?}");
+                assert!(root.read(cx).middle_drag.is_none(), "{button:?}: two moves");
+            });
+
+            cx.simulate_mouse_up(at, button, modifiers);
+        }
     }
 }

@@ -4,9 +4,9 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Context, Div, EntityId, EventEmitter, FocusHandle, Focusable, MouseButton, SharedString,
-    Subscription, UserShaderChain, UserShaderId, UserShaderPass, UserTextureId, WeakEntity, Window,
-    canvas, deferred, div, prelude::*, px,
+    AnyElement, App, Context, Div, EntityId, EventEmitter, FocusHandle, Focusable, MouseButton,
+    SharedString, Subscription, UserShaderChain, UserShaderId, UserShaderPass, UserTextureId,
+    WeakEntity, Window, canvas, deferred, div, prelude::*, px,
 };
 use gpui_component::Icon;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
@@ -2079,6 +2079,15 @@ impl MilkdropPanel {
         let draw = self.draw.clone();
         let panel = cx.entity().entity_id();
 
+        // A deferred draw paints after the whole window, inspector included.
+        let over = move |element: AnyElement| {
+            if covered {
+                element
+            } else {
+                deferred(element).into_any_element()
+            }
+        };
+
         div().size_full().relative().bg(palette::bg_root()).child(
             div()
                 .id("milkdrop-body")
@@ -2111,9 +2120,8 @@ impl MilkdropPanel {
                         .size_full(),
                     )
                 })
-                // Everything over the visual is deferred: DirectX runs shader regions after
-                // every ordinary primitive, so anything painted in tree order sits under the
-                // frame. Blade runs them in paint order.
+                // Blade and DirectX both run the frame's shader region at its paint order, so
+                // a later plain child already draws over it.
                 .children(banner.map(|text| {
                     let pill = Self::pill().child(text);
                     if noted.is_empty() {
@@ -2129,17 +2137,18 @@ impl MilkdropPanel {
                     )
                 }))
                 .children(notice.map(|(headline, reason)| {
-                    deferred(
+                    over(
                         Self::pill()
                             .max_w(px(420.))
                             .flex()
                             .flex_col()
                             .child(headline)
-                            .child(div().text_color(palette::text_muted()).child(reason)),
+                            .child(div().text_color(palette::text_muted()).child(reason))
+                            .into_any_element(),
                     )
                 }))
                 .when(no_presets, |body| {
-                    body.child(deferred(
+                    body.child(over(
                         Self::pill()
                             .id("milkdrop-no-presets")
                             .cursor_pointer()
@@ -2150,14 +2159,15 @@ impl MilkdropPanel {
                                     Box::new(PanelHost(choose.clone())),
                                     cx,
                                 );
-                            }),
+                            })
+                            .into_any_element(),
                     ))
                 })
                 .when(controls, |body| {
                     body.child(deferred(self.controls(starred, cx)))
                 })
                 .children(overlay.map(|(headline, detail)| {
-                    deferred(
+                    over(
                         div()
                             .absolute()
                             .inset_0()
@@ -2171,7 +2181,8 @@ impl MilkdropPanel {
                             .text_xs()
                             .text_color(palette::text_muted())
                             .child(headline)
-                            .child(detail),
+                            .child(detail)
+                            .into_any_element(),
                     )
                 })),
         )

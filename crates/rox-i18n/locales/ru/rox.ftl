@@ -1320,6 +1320,8 @@ settings-integrations-subsonic-url-placeholder = https://music.example.com
 settings-integrations-subsonic-use = Использовать этот сервер
     .description = Читать его медиатеку и играть с него; если выключить, треки останутся в медиатеке, но скрытыми
 settings-integrations-subsonic-user-placeholder = Имя пользователя
+settings-integrations-subsonic-report-plays = Сообщать о прослушиваниях
+    .description = Сообщать серверу, что играет, и засчитывать там прослушивание, когда трек переходит порог скробблинга; только пока включено «Скробблить треки»
 
 ## Settings: keymap
 settings-keymap-clash = { $chord } — это ещё и { $other }; сработает только одно из двух

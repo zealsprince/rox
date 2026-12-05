@@ -3197,6 +3197,7 @@ impl Workspace {
                 crate::canvas::target::renderers_moved(cx);
             });
             let scrobbler = cx.new(|cx| Scrobbler::new(&player, &library, &radio, cx));
+            rox_services::sources::follow_plays(&scrobbler, cx);
             let discord = cx.new(|cx| DiscordPresence::new(&player, &library, cx));
             let listenbrainz = cx.new(|cx| ListenBrainz::new(&scrobbler, cx));
             let librefm = cx.new(|cx| LibreFm::new(&scrobbler, cx));

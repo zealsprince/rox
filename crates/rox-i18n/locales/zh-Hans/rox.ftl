@@ -1285,6 +1285,8 @@ settings-integrations-subsonic-url-placeholder = https://music.example.com
 settings-integrations-subsonic-use = 使用这个服务器
     .description = 读取它的媒体库并播放；关闭后它的曲目仍留在媒体库里，只是隐藏
 settings-integrations-subsonic-user-placeholder = 用户名
+settings-integrations-subsonic-report-plays = 报告播放
+    .description = 告诉服务器正在播放什么，曲目越过 Scrobble 阈值后在服务器上计一次播放；仅在 Scrobble 曲目开启时生效
 
 ## Settings: keymap
 settings-keymap-clash = { $chord } 也绑给了{ $other }；只有一个会触发

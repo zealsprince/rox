@@ -129,6 +129,12 @@ impl Server {
         Ok(radio_stations_of(&body))
     }
 
+    /// `played_at` is the start in unix seconds; without it this is a now-playing note.
+    pub fn scrobble(&self, song_id: &str, played_at: Option<u64>) -> Result<(), String> {
+        self.get("scrobble", &scrobble_params(song_id, played_at))
+            .map(|_| ())
+    }
+
     pub fn cover_id(&self, song_id: &str) -> Result<String, String> {
         let body = self.get("getSong", &[("id", song_id.to_string())])?;
 
@@ -309,6 +315,22 @@ fn error_reason(code: i64, message: &str) -> String {
 
         _ => "the server returned an error".to_string(),
     }
+}
+
+/// The protocol wants the play's start in milliseconds.
+fn scrobble_params(song_id: &str, played_at: Option<u64>) -> Vec<(&'static str, String)> {
+    let mut params = vec![("id", song_id.to_string())];
+
+    match played_at {
+        Some(at) => {
+            params.push(("submission", "true".to_string()));
+            params.push(("time", at.saturating_mul(1000).to_string()));
+        }
+
+        None => params.push(("submission", "false".to_string())),
+    }
+
+    params
 }
 
 fn server_info(body: &Value) -> ServerInfo {
@@ -810,6 +832,25 @@ mod tests {
 
         assert!(url.contains("id=sg%201%2F2"));
         assert!(url.contains("u=andrew%20lake"));
+    }
+
+    #[test]
+    fn a_play_is_a_submission_stamped_in_milliseconds() {
+        let now_playing = scrobble_params("sg-1", None);
+        let played = scrobble_params("sg-1", Some(1_700_000_000));
+
+        assert_eq!(
+            now_playing,
+            vec![("id", "sg-1".into()), ("submission", "false".into())]
+        );
+        assert_eq!(
+            played,
+            vec![
+                ("id", "sg-1".into()),
+                ("submission", "true".into()),
+                ("time", "1700000000000".into()),
+            ]
+        );
     }
 
     #[test]

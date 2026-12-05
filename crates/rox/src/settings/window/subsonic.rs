@@ -41,6 +41,7 @@ pub(crate) struct SubsonicForm {
     user: Entity<InputState>,
     password: Entity<InputState>,
     enabled: bool,
+    report_plays: bool,
     fresh: bool,
     status: Option<SharedString>,
     checked: Option<(String, String, String)>,
@@ -119,6 +120,7 @@ impl SubsonicForm {
             user,
             password,
             enabled: account.enabled,
+            report_plays: account.report_plays,
             fresh: false,
             status: None,
             checked: None,
@@ -137,6 +139,7 @@ impl SubsonicForm {
             user: self.user.read(cx).value().trim().to_string(),
             password: self.password.read(cx).value().to_string(),
             last_sync: self.last_sync,
+            report_plays: self.report_plays,
         }
     }
 
@@ -414,7 +417,16 @@ impl SettingsWindow {
                     ))
                     .child(self.subsonic_connect_row(ix, cx))
                     .when(!form.fresh, |block| {
-                        block.child(self.subsonic_sync_row(ix, cx))
+                        block.child(self.subsonic_sync_row(ix, cx)).child(block_row(
+                            "settings-integrations-subsonic-report-plays",
+                            panel::toggle(
+                                form.report_plays,
+                                move |this: &mut Self, on, cx| {
+                                    this.set_subsonic_report_plays(id, on, cx)
+                                },
+                                cx,
+                            ),
+                        ))
                     })
             })
     }
@@ -641,6 +653,21 @@ impl SettingsWindow {
         let pass = rox_services::sources::follow_accounts(self.library.clone(), cx);
         let this = cx.weak_entity();
         self.subsonic_follow = Some(follow(this, pass, cx));
+
+        cx.notify();
+    }
+
+    fn set_subsonic_report_plays(&mut self, id: u64, on: bool, cx: &mut Context<Self>) {
+        let Some(ix) = self.subsonic_index(id) else {
+            return;
+        };
+
+        self.subsonic[ix].report_plays = on;
+        Settings::update(move |s| {
+            if let Some(account) = s.accounts.subsonic_servers.get_mut(ix) {
+                account.report_plays = on;
+            }
+        });
 
         cx.notify();
     }

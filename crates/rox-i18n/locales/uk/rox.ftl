@@ -1325,6 +1325,8 @@ settings-integrations-subsonic-url-placeholder = https://music.example.com
 settings-integrations-subsonic-use = Використовувати цей сервер
     .description = Читати його медіатеку і грати з нього; якщо вимкнути, треки лишаться в медіатеці, але приховані
 settings-integrations-subsonic-user-placeholder = Ім'я користувача
+settings-integrations-subsonic-report-plays = Повідомляти про прослуховування
+    .description = Повідомляти серверу, що грає, і зараховувати там прослуховування, коли трек переходить поріг скроблу; лише поки ввімкнено «Скроблити треки»
 
 ## Settings: keymap
 settings-keymap-clash = { $chord } - це також { $other }; спрацює лише одне з них

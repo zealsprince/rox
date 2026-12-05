@@ -1342,6 +1342,8 @@ settings-integrations-subsonic-url-placeholder = https://music.example.com
 settings-integrations-subsonic-use = Use This Server
     .description = Read its library and play from it; off keeps its tracks in the library, hidden
 settings-integrations-subsonic-user-placeholder = Username
+settings-integrations-subsonic-report-plays = Report Plays
+    .description = Tell the server what's playing, and count a play there once a track crosses the scrobble threshold; only while Scrobble Tracks is on
 
 ## Settings: keymap
 

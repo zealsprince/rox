@@ -1299,6 +1299,8 @@ settings-integrations-subsonic-url-placeholder = https://musik.example.com
 settings-integrations-subsonic-use = Diesen Server nutzen
     .description = Seine Bibliothek lesen und daraus abspielen; ausgeschaltet bleiben seine Titel in der Bibliothek, nur versteckt
 settings-integrations-subsonic-user-placeholder = Benutzername
+settings-integrations-subsonic-report-plays = Wiedergaben melden
+    .description = Dem Server sagen, was gerade läuft, und dort eine Wiedergabe zählen, sobald ein Titel die Scrobble-Schwelle überschreitet; nur solange Titel scrobbeln an ist
 
 ## Settings: keymap
 settings-keymap-clash = { $chord } ist auch { $other }; nur eines von beiden löst aus

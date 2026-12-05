@@ -1309,6 +1309,8 @@ settings-integrations-subsonic-url-placeholder = https://musica.example.com
 settings-integrations-subsonic-use = Usa questo server
     .description = Legge la sua libreria e riproduce da lì; disattivato, le sue tracce restano nella libreria, nascoste
 settings-integrations-subsonic-user-placeholder = Nome utente
+settings-integrations-subsonic-report-plays = Segnala gli ascolti
+    .description = Dice al server cosa sta suonando e vi conta un ascolto quando una traccia supera la soglia di scrobbling; solo finché Scrobbla le tracce è attivo
 
 ## Settings: keymap
 settings-keymap-clash = { $chord } è anche { $other }; solo una delle due scatterà

@@ -23,6 +23,7 @@ use rox_net::sources::{SourceStation, SourceTrack};
 use rox_plugins::Kind;
 
 use crate::catalog::Library;
+use crate::lastfm::{Crossed, Scrobbler, Started};
 use crate::sources_registry;
 
 const COVER_SIZE: u32 = 512;
@@ -380,6 +381,52 @@ fn remove_rows(conn: &mut Connection, source: Option<&str>, left: &AccountsState
     let departed = drop_departed(conn, &kept);
 
     own + departed
+}
+
+/// The scrobbler only emits these while the shared scrobble switch is on.
+pub fn follow_plays(scrobbler: &Entity<Scrobbler>, cx: &mut App) {
+    App::subscribe(cx, scrobbler, |_, event: &Started, cx| {
+        report_play(&event.key.source, event.key.path.to_str(), None, cx);
+    })
+    .detach();
+
+    App::subscribe(cx, scrobbler, |_, event: &Crossed, cx| {
+        report_play(
+            &event.key.source,
+            event.key.path.to_str(),
+            Some(event.started),
+            cx,
+        );
+    })
+    .detach();
+}
+
+fn report_play(source: &str, song_id: Option<&str>, played_at: Option<u64>, cx: &mut App) {
+    let Some(server) = reporter(&accounts_state(), source) else {
+        return;
+    };
+
+    let Some(song_id) = song_id.map(str::to_string) else {
+        return;
+    };
+
+    cx.background_executor()
+        .spawn(async move {
+            if let Err(e) = server.scrobble(&song_id, played_at) {
+                log::warn!("subsonic: reporting a play failed: {e}");
+            }
+        })
+        .detach();
+}
+
+/// Only the server the track came from hears about it, and only while it's on.
+fn reporter(accounts: &AccountsState, source: &str) -> Option<Server> {
+    accounts
+        .subsonic_servers
+        .iter()
+        .filter(|account| account.enabled && account.report_plays)
+        .filter_map(server_of)
+        .find(|server| server.source_id() == source)
 }
 
 pub fn hidden_sources() -> impl Fn(&str) -> bool {
@@ -1082,6 +1129,25 @@ mod tests {
             assert!(!hides(&live, source));
             assert!(!hides(&HashSet::new(), source));
         }
+    }
+
+    #[test]
+    fn a_play_goes_only_to_the_server_it_came_from() {
+        let (home, work) = (id(HOME), id(WORK));
+        let mut quiet = account(true, WORK);
+        quiet.report_plays = false;
+
+        let accounts = servers(&[account(true, HOME), quiet]);
+
+        let heard = reporter(&accounts, &home).map(|server| server.source_id());
+        assert_eq!(heard, Some(home));
+
+        assert!(reporter(&accounts, &work).is_none(), "its reporting is off");
+        assert!(reporter(&accounts, "local").is_none());
+        assert!(reporter(&accounts, "subsonic:old").is_none());
+
+        let off = servers(&[account(false, HOME)]);
+        assert!(reporter(&off, &id(HOME)).is_none(), "a switched-off server");
     }
 
     #[test]

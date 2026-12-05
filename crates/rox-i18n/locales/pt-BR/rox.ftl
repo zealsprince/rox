@@ -1305,6 +1305,8 @@ settings-integrations-subsonic-url-placeholder = https://musica.example.com
 settings-integrations-subsonic-use = Usar este servidor
     .description = Lê a biblioteca dele e toca a partir dela; desativado, as faixas dele ficam na biblioteca, ocultas
 settings-integrations-subsonic-user-placeholder = Usuário
+settings-integrations-subsonic-report-plays = Informar reproduções
+    .description = Diz ao servidor o que está tocando e conta uma reprodução lá quando a faixa passa do limiar de scrobble; só enquanto Fazer scrobble das faixas estiver ligado
 
 ## Settings: keymap
 settings-keymap-clash = { $chord } também é { $other }; só um dos dois vai disparar

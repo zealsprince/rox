@@ -1988,7 +1988,7 @@ pub struct LibreFm {
 }
 
 /// Stored in the clear because the protocol derives a per-request token from it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SubsonicAccount {
     pub enabled: bool,
@@ -1997,6 +1997,22 @@ pub struct SubsonicAccount {
     pub user: String,
     pub password: String,
     pub last_sync: i64,
+    pub report_plays: bool,
+}
+
+/// By hand so an account saved before `report_plays` existed reads it as on.
+impl Default for SubsonicAccount {
+    fn default() -> Self {
+        SubsonicAccount {
+            enabled: false,
+            name: String::new(),
+            url: String::new(),
+            user: String::new(),
+            password: String::new(),
+            last_sync: 0,
+            report_plays: true,
+        }
+    }
 }
 
 impl SubsonicAccount {
@@ -4156,6 +4172,17 @@ mod tests {
         };
         assert_eq!(bare.label(), "music.example.com");
         assert_eq!(SubsonicAccount::default().label(), "");
+    }
+
+    #[test]
+    fn a_server_saved_before_play_reporting_reports_plays() {
+        let old: SubsonicAccount = serde_json::from_value(serde_json::json!({
+            "enabled": true, "url": "http://127.0.0.1:4533", "user": "admin"
+        }))
+        .unwrap();
+
+        assert!(old.report_plays);
+        assert!(old.enabled);
     }
 
     #[test]

@@ -7,6 +7,7 @@ use lofty::file::{AudioFile, FileType};
 use lofty::flac::FlacFile;
 use lofty::id3::v2::Frame;
 use lofty::mpeg::MpegFile;
+use lofty::ogg::OpusFile;
 use lofty::probe::Probe;
 
 pub const PREFIX: &str = "ROX_ACOUSTIC:";
@@ -22,9 +23,11 @@ pub fn is_key(key: &str) -> bool {
 }
 
 pub fn writable(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("mp3") || e.eq_ignore_ascii_case("flac"))
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        ["mp3", "flac", "opus"]
+            .iter()
+            .any(|ok| e.eq_ignore_ascii_case(ok))
+    })
 }
 
 pub fn encode(vec: &[f32]) -> String {
@@ -95,6 +98,15 @@ fn read_value(path: &Path, key: &str) -> Option<String> {
             let file = FlacFile::read_from(&mut source, opts).ok()?;
 
             file.vorbis_comments()?
+                .items()
+                .find(|(k, _)| k.eq_ignore_ascii_case(key))
+                .map(|(_, v)| v.to_string())
+        }
+        FileType::Opus => {
+            let mut source = std::fs::File::open(path).ok()?;
+            let file = OpusFile::read_from(&mut source, opts).ok()?;
+
+            file.vorbis_comments()
                 .items()
                 .find(|(k, _)| k.eq_ignore_ascii_case(key))
                 .map(|(_, v)| v.to_string())

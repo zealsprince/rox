@@ -924,4 +924,57 @@ mod tests {
             out.frames
         );
     }
+
+    #[test]
+    fn tagging_an_opus_file_leaves_its_samples_alone() {
+        use rox_library::writer::{self, Change, Field, PicChange, PicKind};
+
+        let fx = Fixtures::new("opus-tagged");
+        let path = fx.missing("tone.opus");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tone-440.opus"),
+            &path,
+        )
+        .expect("copying the fixture");
+        let (rate, before) = decode_mono(&path, 0.0, 10.0, || true).expect("the copy decodes");
+
+        let set = |field, value: &str| Change {
+            field,
+            value: Some(value.to_string()),
+        };
+        writer::commit_with(
+            &path,
+            &[
+                set(Field::Title, "Tagged"),
+                set(Field::Custom("LONG".into()), &"x".repeat(20_000)),
+            ],
+            &[PicChange {
+                kind: PicKind::Front,
+                data: Some((
+                    vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x2A, 0xFF, 0xD9],
+                    "image/jpeg".into(),
+                )),
+            }],
+        )
+        .expect("the tags write");
+        writer::commit_replay_gain(
+            &path,
+            rox_library::replaygain::ReplayGain {
+                track_db: Some(-4.25),
+                ..Default::default()
+            },
+        )
+        .expect("the gain writes");
+
+        let (rate_after, after) = decode_mono(&path, 0.0, 10.0, || true).expect("it still decodes");
+        assert_eq!(rate_after, rate);
+        assert_eq!(after.len(), before.len());
+        assert!(
+            before
+                .iter()
+                .zip(&after)
+                .all(|(a, b)| a.to_bits() == b.to_bits()),
+            "every decoded sample is bit for bit the same"
+        );
+    }
 }

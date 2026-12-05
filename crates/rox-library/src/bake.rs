@@ -81,7 +81,7 @@ impl Candidate {
                 field: Field::Lyrics,
                 value: Some(text.clone()),
             }],
-            Value::Gain(gain) => writer::replay_gain_additions(*gain),
+            Value::Gain(gain) => writer::replay_gain_additions(&self.path, *gain),
             Value::Acoustic { model, vec } => vec![Change {
                 field: Field::Custom(embed_tag::key(model)),
                 value: Some(embed_tag::encode(vec)),

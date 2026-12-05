@@ -320,7 +320,7 @@ position-bound-streaming = ストリーミング中は使用できません
 bake-window-title = rox - 保存済みメタデータの埋め込み
 bake-title = 保存済みメタデータの埋め込み
 bake-intro = 保存済みのメタデータをファイル自体に書き込み、他のプレイヤーからも読めるようにします。再計算はしません。
-bake-formats = MP3 と FLAC のみ。他の形式と CUE のトラックはスキップされます
+bake-formats = MP3、FLAC、Opus のみ。他の形式と CUE のトラックはスキップされます
 bake-source-lyrics = 歌詞
 bake-source-gain = ReplayGain
 bake-source-acoustic = 音響的な記述
@@ -1310,7 +1310,7 @@ settings-library-acoustic-partial = { $label } はスキャン済み { $total } 
 settings-library-acoustic-progress = { $running }: { $total } 件中 { $done } 件
 settings-library-acoustic-progress-start = { $running }: 何が未処理か調べています...
 settings-library-acoustic-save = 記述の保存先
-    .description = 解析結果をどこに置くか。データベースだけならファイルには触らない。タグなら各ファイルにも写しが入るので、ライブラリを作り直しても、フォルダーを別のマシンに移しても記述が残る。ただし音声ファイルを書き直すことになる。タグに書けるのは MP3 と FLAC だけで、他の形式はデータベースの写しだけになる
+    .description = 解析結果をどこに置くか。データベースだけならファイルには触らない。タグなら各ファイルにも写しが入るので、ライブラリを作り直しても、フォルダーを別のマシンに移しても記述が残る。ただし音声ファイルを書き直すことになる。タグに書けるのは MP3、FLAC、Opus だけで、他の形式はデータベースの写しだけになる
 settings-library-add-folder = フォルダー...
 settings-library-add-subsonic = Subsonic サーバー...
 settings-library-col-source = ソース
@@ -3298,7 +3298,7 @@ lyrics-preset-quiet = 控えめ
 ## Analysis passes
 pass-acoustic-body = { $model } が各曲の響きを割り出し、再生中の曲に似た音楽をライブラリから探せるようにします。処理はすべてこのマシンで走り、既に記述済みのものは飛ばします。{ $lands }
 pass-acoustic-lands-database = 結果はライブラリのデータベースに入り、ファイルには触れません。
-pass-acoustic-lands-tags = 結果はライブラリのデータベースに入り、MP3 と FLAC については各ファイルのタグにも入るので、データベースを作り直しても残ります。他の形式はデータベースの写しだけになります。
+pass-acoustic-lands-tags = 結果はライブラリのデータベースに入り、MP3、FLAC、Opus については各ファイルのタグにも入るので、データベースを作り直しても残ります。他の形式はデータベースの写しだけになります。
 pass-acoustic-title = { $count ->
    *[other] { $count } 曲を解析しますか?
 }

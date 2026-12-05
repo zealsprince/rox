@@ -66,6 +66,12 @@ pub fn parse_r128(value: &str) -> Option<f32> {
     db.is_finite().then_some(db)
 }
 
+/// The inverse of `parse_r128`, clamped to Q7.8's sixteen bits.
+pub fn format_r128(db: f32) -> String {
+    let q78 = ((db - 5.0) * 256.0).round();
+    (q78.clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16).to_string()
+}
+
 pub fn parse_gain(value: &str) -> Option<f32> {
     let value = value.trim();
     let end = value
@@ -98,6 +104,22 @@ mod tests {
         assert_eq!(parse_gain("+2.10 dB"), Some(2.10));
         assert_eq!(parse_gain("  0.00  "), Some(0.0));
         assert_eq!(parse_gain("0 dB"), Some(0.0));
+    }
+
+    #[test]
+    fn an_r128_gain_reads_back_within_the_q78_step() {
+        assert_eq!(format_r128(-6.5), "-2944");
+        assert_eq!(parse_r128("-2944"), Some(-6.5));
+        for step in -4000..=4000 {
+            let db = step as f32 * 0.0137;
+            let back = parse_r128(&format_r128(db)).unwrap();
+            assert!(
+                (back - db).abs() <= 1.0 / 512.0 + 1e-4,
+                "{db} came back as {back}"
+            );
+        }
+        assert_eq!(format_r128(500.0), "32767", "clamped to sixteen bits");
+        assert_eq!(format_r128(-500.0), "-32768");
     }
 
     #[test]

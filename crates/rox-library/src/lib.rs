@@ -24,6 +24,7 @@ pub mod m3u;
 pub mod members;
 pub mod migrate;
 pub mod mp4;
+pub(crate) mod ogg;
 pub mod open_files;
 pub mod peaks;
 pub mod playlist_file;

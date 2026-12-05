@@ -249,7 +249,10 @@ A setting picks where the numbers go. The default writes them to the library dat
 through `store::set_measured_replaygain`, marked in `rg_source` as rox's own, so nothing
 rewrites a file or bumps an mtime. The opt-in writes the four tags into the files
 themselves through `writer::commit_replay_gain`, the tag editor's atomic layer, and then
-reindexes the written paths so the row converges from disk. The precedence is one SQL
+reindexes the written paths so the row converges from disk. An Opus file takes
+`R128_TRACK_GAIN` and `R128_ALBUM_GAIN` instead, per RFC 7845: Q7.8 dB against -23
+LUFS, five below the RG2 reference, with no peaks. The write drops the file's
+`REPLAYGAIN_*` comments, since the scan reads those first. The precedence is one SQL
 condition in the scanner's upsert: tags win over a measurement whenever a file has
 them, and a measurement is kept through a rescan that still finds no tags. So a
 library measured into the database stays measured, and a file someone later tags with

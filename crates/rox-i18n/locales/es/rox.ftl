@@ -321,7 +321,7 @@ position-bound-streaming = No disponible durante la emisión
 bake-window-title = rox - Incrustar metadatos guardados
 bake-title = Incrustar metadatos guardados
 bake-intro = Escribe los metadatos guardados en los propios archivos, para que otro reproductor también los lea. No se recalcula nada.
-bake-formats = Solo MP3 y FLAC; se omiten los demás formatos y las pistas de CUE
+bake-formats = Solo MP3, FLAC y Opus; se omiten los demás formatos y las pistas de CUE
 bake-source-lyrics = Letras
 bake-source-gain = ReplayGain
 bake-source-acoustic = Descripciones acústicas
@@ -1347,7 +1347,7 @@ settings-library-acoustic-partial = { $label } describe { $done } de { $total } 
 settings-library-acoustic-progress = { $running } va por { $done } de { $total }
 settings-library-acoustic-progress-start = { $running }: calculando lo que falta...
 settings-library-acoustic-save = Guardar las descripciones
-    .description = Dónde deja la pasada lo que averigua. La base de datos sola deja tus archivos intactos; las etiquetas ponen además una copia en cada archivo, así que las descripciones se conservan si se reconstruye la biblioteca o si la carpeta se mueve a otra máquina, a costa de reescribir los archivos de audio. Las etiquetas solo funcionan en MP3 y FLAC; cualquier otro formato se queda con la copia de la base de datos
+    .description = Dónde deja la pasada lo que averigua. La base de datos sola deja tus archivos intactos; las etiquetas ponen además una copia en cada archivo, así que las descripciones se conservan si se reconstruye la biblioteca o si la carpeta se mueve a otra máquina, a costa de reescribir los archivos de audio. Las etiquetas solo funcionan en MP3, FLAC y Opus; cualquier otro formato se queda con la copia de la base de datos
 settings-library-add-folder = Carpeta...
 settings-library-add-subsonic = Servidor Subsonic...
 settings-library-col-source = Fuente
@@ -3499,7 +3499,7 @@ lyrics-preset-quiet = Discreto
 ## Analysis passes
 pass-acoustic-body = { $model } averigua a qué suena cada una, para que la biblioteca pueda encontrar música parecida a lo que está sonando. Todo corre en esta máquina, y se omite lo que ya esté descrito. { $lands }
 pass-acoustic-lands-database = Los resultados van a la base de datos de la biblioteca y tus archivos quedan intactos.
-pass-acoustic-lands-tags = Los resultados van a la base de datos de la biblioteca y, en MP3 y FLAC, también a las etiquetas de cada archivo, así que se conservan si se reconstruye la base de datos. Los demás formatos se quedan solo con la copia de la base de datos.
+pass-acoustic-lands-tags = Los resultados van a la base de datos de la biblioteca y, en MP3, FLAC y Opus, también a las etiquetas de cada archivo, así que se conservan si se reconstruye la base de datos. Los demás formatos se quedan solo con la copia de la base de datos.
 pass-acoustic-title = { $count ->
     [one] ¿Analizar 1 pista?
    *[other] ¿Analizar { $count } pistas?

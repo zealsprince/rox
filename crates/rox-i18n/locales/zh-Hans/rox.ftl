@@ -319,7 +319,7 @@ position-bound-streaming = 直播播放时不可用
 bake-window-title = rox - 嵌入已存储的元数据
 bake-title = 嵌入已存储的元数据
 bake-intro = 把已存储的元数据写进文件本身，别的播放器也能读到。不会重新计算任何内容。
-bake-formats = 仅限 MP3 和 FLAC；其他格式和 CUE 曲目会跳过
+bake-formats = 仅限 MP3、FLAC 和 Opus；其他格式和 CUE 曲目会跳过
 bake-source-lyrics = 歌词
 bake-source-gain = ReplayGain
 bake-source-acoustic = 声学描述
@@ -1310,7 +1310,7 @@ settings-library-acoustic-partial = { $label } 描述了扫描到的 { $total } 
 settings-library-acoustic-progress = { $running }：{ $done } / { $total }
 settings-library-acoustic-progress-start = { $running }：先算出缺哪些…
 settings-library-acoustic-save = 保存描述
-    .description = 这一轮算出来的结果放在哪里。只用数据库不动你的文件；标签则在每个文件里也放一份，媒体库重建或文件夹换到别的机器上时描述还在，代价是重写音频文件。标签只支持 MP3 和 FLAC，其他格式一律只保留数据库那一份
+    .description = 这一轮算出来的结果放在哪里。只用数据库不动你的文件；标签则在每个文件里也放一份，媒体库重建或文件夹换到别的机器上时描述还在，代价是重写音频文件。标签只支持 MP3、FLAC 和 Opus，其他格式一律只保留数据库那一份
 settings-library-add-folder = 文件夹...
 settings-library-add-subsonic = Subsonic 服务器...
 settings-library-col-source = 来源
@@ -3297,7 +3297,7 @@ lyrics-preset-quiet = 安静
 ## Analysis passes
 pass-acoustic-body = { $model } 会算出每一首听起来是什么样，媒体库就能找到和正在播放的相像的音乐。全部在这台机器上跑，已经描述过的会跳过。{ $lands }
 pass-acoustic-lands-database = 结果进媒体库数据库，你的文件不动。
-pass-acoustic-lands-tags = 结果保存到媒体库数据库；MP3 和 FLAC 还会写进各自文件的标签，数据库重建后它们也还在。其他格式只保留数据库那一份。
+pass-acoustic-lands-tags = 结果保存到媒体库数据库；MP3、FLAC 和 Opus 还会写进各自文件的标签，数据库重建后它们也还在。其他格式只保留数据库那一份。
 pass-acoustic-title = { $count ->
    *[other] 分析 { $count } 首曲目？
 }

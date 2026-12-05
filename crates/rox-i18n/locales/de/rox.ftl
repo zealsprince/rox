@@ -322,7 +322,7 @@ position-bound-streaming = Während eines Streams nicht verfügbar
 bake-window-title = rox - Gespeicherte Metadaten einbetten
 bake-title = Gespeicherte Metadaten einbetten
 bake-intro = Schreibt gespeicherte Metadaten in die Dateien selbst, damit auch ein anderer Player sie liest. Nichts wird neu berechnet.
-bake-formats = Nur MP3 und FLAC; andere Formate und CUE-Titel werden übersprungen
+bake-formats = Nur MP3, FLAC und Opus; andere Formate und CUE-Titel werden übersprungen
 bake-source-lyrics = Songtexte
 bake-source-gain = ReplayGain
 bake-source-acoustic = Akustische Beschreibungen
@@ -1324,7 +1324,7 @@ settings-library-acoustic-partial = { $label } beschreibt { $done } von { $total
 settings-library-acoustic-progress = { $running } ist bei { $done } von { $total }
 settings-library-acoustic-progress-start = { $running }: ermittelt, was fehlt...
 settings-library-acoustic-save = Beschreibungen speichern
-    .description = Wohin der Durchgang legt, was er ermittelt. Die Datenbank allein lässt deine Dateien unberührt; Tags legen zusätzlich eine Kopie in jede Datei, damit die Beschreibungen einen Neuaufbau der Bibliothek oder einen Umzug des Ordners auf einen anderen Rechner überleben, um den Preis, die Audiodateien neu zu schreiben. Tags erreichen nur MP3 und FLAC, jedes andere Format behält die Kopie in der Datenbank
+    .description = Wohin der Durchgang legt, was er ermittelt. Die Datenbank allein lässt deine Dateien unberührt; Tags legen zusätzlich eine Kopie in jede Datei, damit die Beschreibungen einen Neuaufbau der Bibliothek oder einen Umzug des Ordners auf einen anderen Rechner überleben, um den Preis, die Audiodateien neu zu schreiben. Tags erreichen nur MP3, FLAC und Opus, jedes andere Format behält die Kopie in der Datenbank
 settings-library-add-folder = Ordner...
 settings-library-add-subsonic = Subsonic-Server...
 settings-library-col-source = Quelle
@@ -3415,7 +3415,7 @@ lyrics-preset-quiet = Ruhig
 ## Analysis passes
 pass-acoustic-body = { $model } ermittelt, wie jeder Titel klingt, damit die Bibliothek Musik finden kann, die dem Laufenden ähnelt. Alles läuft auf diesem Rechner, und schon Beschriebenes wird übersprungen. { $lands }
 pass-acoustic-lands-database = Die Ergebnisse landen in der Bibliotheksdatenbank, deine Dateien bleiben unangetastet.
-pass-acoustic-lands-tags = Die Ergebnisse landen in der Bibliotheksdatenbank und bei MP3 und FLAC zusätzlich in den Tags jeder Datei, damit sie einen Neuaufbau der Datenbank überstehen. Andere Formate behalten nur die Kopie in der Datenbank.
+pass-acoustic-lands-tags = Die Ergebnisse landen in der Bibliotheksdatenbank und bei MP3, FLAC und Opus zusätzlich in den Tags jeder Datei, damit sie einen Neuaufbau der Datenbank überstehen. Andere Formate behalten nur die Kopie in der Datenbank.
 pass-acoustic-title = { $count ->
     [one] 1 Titel analysieren?
    *[other] { $count } Titel analysieren?

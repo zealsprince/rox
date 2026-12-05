@@ -335,7 +335,7 @@ position-bound-streaming = Not available while streaming
 bake-window-title = rox - Embed Stored Metadata
 bake-title = Embed Stored Metadata
 bake-intro = Writes stored metadata into the files themselves, so another player reads it too. Nothing is recalculated.
-bake-formats = MP3 and FLAC only; other formats and CUE tracks are skipped
+bake-formats = MP3, FLAC and Opus only; other formats and CUE tracks are skipped
 bake-source-lyrics = Lyrics
 bake-source-gain = ReplayGain
 bake-source-acoustic = Acoustic descriptions
@@ -1372,7 +1372,7 @@ settings-library-acoustic-partial = { $label } describes { $done } of { $total }
 settings-library-acoustic-progress = { $running } is on { $done } of { $total }
 settings-library-acoustic-progress-start = { $running }: working out what's missing...
 settings-library-acoustic-save = Save Descriptions
-    .description = Where the pass puts what it works out. The database alone keeps your files untouched; tags put a copy in each file as well, so the descriptions are kept if the library is rebuilt or the folder moves to another machine, at the cost of rewriting the audio files. Tags work for MP3 and FLAC only; every other format keeps the database copy
+    .description = Where the pass puts what it works out. The database alone keeps your files untouched; tags put a copy in each file as well, so the descriptions are kept if the library is rebuilt or the folder moves to another machine, at the cost of rewriting the audio files. Tags work for MP3, FLAC and Opus only; every other format keeps the database copy
 settings-library-add-folder = Folder...
 settings-library-add-subsonic = Subsonic Server...
 settings-library-col-source = Source
@@ -3476,7 +3476,7 @@ lyrics-preset-quiet = Quiet
 
 pass-acoustic-body = { $model } works out what each one sounds like, so the library can find music that resembles what's playing. Everything runs on this machine, and anything already described is skipped. { $lands }
 pass-acoustic-lands-database = The results go in the library database and your files are left alone.
-pass-acoustic-lands-tags = The results go in the library database and, for MP3 and FLAC, into each file's own tags as well, so they're kept if the database is rebuilt. Other formats keep the database copy only.
+pass-acoustic-lands-tags = The results go in the library database and, for MP3, FLAC and Opus, into each file's own tags as well, so they're kept if the database is rebuilt. Other formats keep the database copy only.
 pass-acoustic-title = { $count ->
     [one] Analyze 1 track?
    *[other] Analyze { $count } tracks?

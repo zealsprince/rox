@@ -780,7 +780,7 @@ pub fn bpm_breakdown(conn: &Connection) -> rusqlite::Result<BpmCoverage> {
     )
 }
 
-pub const WRITABLE_EXTENSIONS: &[&str] = &["flac", "m4a", "m4b", "mp3", "mp4"];
+pub const WRITABLE_EXTENSIONS: &[&str] = &["flac", "m4a", "m4b", "mp3", "mp4", "opus"];
 
 const EXT_EXPR: &str = "CASE WHEN tail = path OR instr(tail, '/') > 0 OR instr(tail, '\\') > 0
                              THEN '' ELSE lower(tail) END";
@@ -3132,6 +3132,7 @@ mod tests {
             let path = match *ext {
                 "mp3" => crate::writer::mp3_file(&dir, &format!("track.{ext}")),
                 "flac" => crate::writer::flac_file(&dir, &format!("track.{ext}")),
+                "opus" => crate::writer::opus_file(&dir, &format!("track.{ext}")),
                 _ => crate::writer::m4a_file(&dir, &format!("track.{ext}")),
             };
             assert!(

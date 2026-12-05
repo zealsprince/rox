@@ -13,7 +13,7 @@ use lofty::flac::FlacFile;
 use lofty::id3::v2::{Frame, Id3v2Tag};
 use lofty::mp4::{Atom, AtomData, AtomIdent, Ilst, Mp4File};
 use lofty::mpeg::MpegFile;
-use lofty::ogg::OggPictureStorage;
+use lofty::ogg::{OggPictureStorage, OpusFile, VorbisComments};
 use lofty::picture::{MimeType, Picture, PictureInformation, PictureType};
 use lofty::prelude::*;
 use lofty::probe::Probe;
@@ -22,6 +22,7 @@ use lofty::tag::{ItemKey, ItemValue, Tag, TagItem};
 use crate::art;
 use crate::embed_tag;
 use crate::genre;
+use crate::ogg;
 use crate::rating;
 use crate::replaygain::{self, ReplayGain};
 
@@ -199,11 +200,8 @@ fn read_inner(path: &Path) -> Result<Vec<(Field, String)>, String> {
                 }
             }
         }
-        FileType::Flac => {
-            let tag = parse_flac(path)?
-                .vorbis_comments()
-                .cloned()
-                .unwrap_or_default();
+        FileType::Flac | FileType::Opus => {
+            let tag = vorbis_comments(path, kind)?;
             named_fields(tag.clone().split_tag().1, &mut out);
             for (key, value) in tag.items() {
                 if key.eq_ignore_ascii_case(rating::FMPS_KEY)
@@ -355,11 +353,8 @@ fn read_unknown_inner(path: &Path) -> Result<Vec<(String, UnknownValue)>, String
                 push_unknown(&mut out, key, value);
             }
         }
-        FileType::Flac => {
-            let tag = parse_flac(path)?
-                .vorbis_comments()
-                .cloned()
-                .unwrap_or_default();
+        FileType::Flac | FileType::Opus => {
+            let tag = vorbis_comments(path, kind)?;
             let vendor = tag.vendor().to_string();
             let (remainder, generic) = tag.split_tag();
             mapped_unknowns(
@@ -485,6 +480,12 @@ fn embedded_pictures(
             .iter()
             .map(|(picture, _)| pic_tuple(picture))
             .collect(),
+        FileType::Opus => parse_opus(path)?
+            .vorbis_comments()
+            .pictures()
+            .iter()
+            .map(|(picture, _)| pic_tuple(picture))
+            .collect(),
         // MP4 has no picture type: every `covr` reads back as `Other`, which the front slot owns.
         FileType::Mp4 => parse_mp4(path)?
             .ilst()
@@ -579,7 +580,10 @@ pub fn commit_batch(edits: &[Edit]) -> Vec<(PathBuf, Result<(), String>)> {
 }
 
 pub fn commit_replay_gain(path: &Path, gain: ReplayGain) -> Result<(), String> {
-    commit(path, &replay_gain_changes(gain))
+    match file_type(path) {
+        Ok(FileType::Opus) => commit(path, &r128_changes(gain, false)),
+        _ => commit(path, &replay_gain_changes(gain)),
+    }
 }
 
 pub fn commit_embedding(path: &Path, model: &str, vec: &[f32]) -> Result<(), String> {
@@ -592,11 +596,70 @@ pub fn commit_embedding(path: &Path, model: &str, vec: &[f32]) -> Result<(), Str
     )
 }
 
-pub fn replay_gain_additions(gain: ReplayGain) -> Vec<Change> {
+pub fn replay_gain_additions(path: &Path, gain: ReplayGain) -> Vec<Change> {
+    if let Ok(FileType::Opus) = file_type(path) {
+        let before = parse_opus(path)
+            .ok()
+            .map(|opus| replaygain::read(&Tag::from(opus.vorbis_comments().clone())));
+        return r128_additions(gain, before);
+    }
+
     replay_gain_changes(gain)
         .into_iter()
         .filter(|change| change.value.is_some())
         .collect()
+}
+
+const REPLAYGAIN_KEYS: [&str; 4] = [
+    "REPLAYGAIN_TRACK_GAIN",
+    "REPLAYGAIN_TRACK_PEAK",
+    "REPLAYGAIN_ALBUM_GAIN",
+    "REPLAYGAIN_ALBUM_PEAK",
+];
+
+/// A gain the addition isn't given keeps the value the library showed, moved into R128.
+fn r128_additions(gain: ReplayGain, before: Option<ReplayGain>) -> Vec<Change> {
+    if !gain.any() {
+        return Vec::new();
+    }
+
+    // The scanner shows REPLAYGAIN_* over R128 whenever either REPLAYGAIN_* gain is there.
+    let carried = match before.filter(|tags| tags.any()) {
+        Some(tags) => ReplayGain {
+            track_db: gain.track_db.or(tags.track_db),
+            album_db: gain.album_db.or(tags.album_db),
+            ..gain
+        },
+        None => gain,
+    };
+    r128_changes(carried, true)
+}
+
+/// RFC 7845 gives Opus R128 gains and no peaks.
+fn r128_changes(gain: ReplayGain, additions: bool) -> Vec<Change> {
+    let mut out: Vec<Change> = [
+        ("R128_TRACK_GAIN", gain.track_db),
+        ("R128_ALBUM_GAIN", gain.album_db),
+    ]
+    .into_iter()
+    .map(|(key, db)| Change {
+        field: Field::Custom(key.into()),
+        value: db.filter(|d| d.is_finite()).map(replaygain::format_r128),
+    })
+    .filter(|change| !additions || change.value.is_some())
+    .collect();
+
+    if out.is_empty() {
+        return out;
+    }
+
+    // The scanner reads REPLAYGAIN_* ahead of R128, so a stale pair would hide the new gain.
+    // Peaks go with them: R128 has nowhere to keep one.
+    out.extend(REPLAYGAIN_KEYS.map(|key| Change {
+        field: Field::Custom(key.into()),
+        value: None,
+    }));
+    out
 }
 
 fn replay_gain_changes(gain: ReplayGain) -> Vec<Change> {
@@ -644,7 +707,7 @@ fn resolve_tempo(kind: FileType, changes: Vec<Change>) -> Result<Vec<Change>, St
 
             let key = match kind {
                 FileType::Mpeg => "TBPM",
-                FileType::Flac => "BPM",
+                FileType::Flac | FileType::Opus => "BPM",
                 other => return Err(format!("writing a tempo into {other:?} is not supported")),
             };
             Ok(Change {
@@ -662,16 +725,32 @@ fn commit_inner(
     pictures: &[PicChange],
 ) -> Result<(), String> {
     let kind = file_type(path)?;
+    let stream = match kind {
+        FileType::Opus => Some(opus_stream(path)?),
+        _ => None,
+    };
     let changes = resolve_tempo(kind, expand_rating(changes))?;
     let changes = changes.as_slice();
-    let audio_hash = hash_span(path, audio_span(path, kind)?)?;
+    if kind == FileType::Opus
+        && changes
+            .iter()
+            .any(|c| matches!(c.field, Field::ReplayGain(_)))
+    {
+        return Err(
+            "writing ReplayGain tags into Opus is not supported: Opus takes R128 gains".into(),
+        );
+    }
+    let audio_hash = match &stream {
+        Some(_) => 0,
+        None => hash_span(path, audio_span(path, kind)?)?,
+    };
     let rescue = if kind == FileType::Mpeg {
         art::unsync_apic(path, art::ArtKind::Front)
     } else {
         None
     };
 
-    let check_pictures = kind == FileType::Mpeg || !pictures.is_empty();
+    let check_pictures = matches!(kind, FileType::Mpeg | FileType::Opus) || !pictures.is_empty();
     let expected_pictures = if check_pictures {
         expected_pictures(path, kind, rescue.as_ref(), pictures)?
     } else {
@@ -685,7 +764,9 @@ fn commit_inner(
     if check_pictures {
         verify_pictures(tmp, kind, &expected_pictures)?;
     }
-    if hash_span(tmp, audio_span(tmp, kind)?)? != audio_hash {
+    if let Some(before) = &stream {
+        verify_opus(before, tmp, changes)?;
+    } else if hash_span(tmp, audio_span(tmp, kind)?)? != audio_hash {
         return Err("audio stream changed across the write".into());
     }
 
@@ -755,25 +836,45 @@ fn write_tags(
             let mut flac = FlacFile::read_from(&mut source, parse_opts())
                 .map_err(|e| format!("parse: {e}"))?;
             let mut tag = flac.vorbis_comments().cloned().unwrap_or_default();
-            for change in changes {
-                match &change.field {
-                    Field::Custom(key) | Field::Unknown(key) => {
-                        tag.remove(key).for_each(drop);
-                        if let Some(v) = &change.value {
-                            tag.push(key.clone(), v.clone());
-                        }
-                    }
-                    _ => {}
-                }
-            }
+            apply_raw_vorbis(&mut tag, changes);
             let (remainder, mut generic) = tag.split_tag();
             preserve_bare_rating(&mut generic, changes);
             apply_named(&mut generic, changes);
             apply_rating(&mut generic, changes);
             flac.set_vorbis_comments(remainder.merge_tag(generic));
-            apply_pictures_flac(&mut flac, pictures);
+            apply_pictures_ogg(&mut flac, pictures);
             file.rewind().map_err(|e| format!("rewind: {e}"))?;
             flac.save_to(&mut file, WriteOptions::default())
+                .map_err(|e| format!("write: {e}"))
+        }
+        FileType::Opus => {
+            // Unconverted, or an untouched TRACKNUMBER=3/12 comes back as two comments.
+            let mut opus = parse_opus_with(tmp, parse_opts().implicit_conversions(false))?;
+            let tag = opus.vorbis_comments_mut();
+            apply_raw_vorbis(tag, changes);
+
+            // lofty's generic tag renames keys and eats ENCODER, so only named fields go through it.
+            let touched = Touched::new(changes);
+            let mut named = VorbisComments::default();
+            let items: Vec<(String, String)> = tag.take_items().collect();
+            for (key, value) in items {
+                if touched.owns_named(&key) {
+                    named.push(key, value);
+                } else {
+                    tag.push(key, value);
+                }
+            }
+
+            let (remainder, mut generic) = named.split_tag();
+            apply_named(&mut generic, changes);
+            apply_rating(&mut generic, changes);
+            for (key, value) in remainder.merge_tag(generic).items() {
+                tag.push(key.to_string(), value.to_string());
+            }
+
+            apply_pictures_ogg(tag, pictures);
+            file.rewind().map_err(|e| format!("rewind: {e}"))?;
+            opus.save_to(&mut file, WriteOptions::default())
                 .map_err(|e| format!("write: {e}"))
         }
         FileType::Mp4 => {
@@ -1067,10 +1168,24 @@ fn apply_pictures(generic: &mut Tag, pictures: &[PicChange]) {
     }
 }
 
-fn apply_pictures_flac(flac: &mut FlacFile, pictures: &[PicChange]) {
+fn apply_raw_vorbis(tag: &mut VorbisComments, changes: &[Change]) {
+    for change in changes {
+        match &change.field {
+            Field::Custom(key) | Field::Unknown(key) => {
+                tag.remove(key).for_each(drop);
+                if let Some(v) = &change.value {
+                    tag.push(key.clone(), v.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn apply_pictures_ogg(store: &mut impl OggPictureStorage, pictures: &[PicChange]) {
     for change in pictures {
         for &pic_type in change.kind.owned_types() {
-            flac.remove_picture_type(pic_type);
+            store.remove_picture_type(pic_type);
         }
         if let Some((data, mime)) = &change.data {
             let picture = Picture::unchecked(data.clone())
@@ -1079,9 +1194,153 @@ fn apply_pictures_flac(flac: &mut FlacFile, pictures: &[PicChange]) {
                 .build();
 
             let info = PictureInformation::from_picture(&picture).unwrap_or_default();
-            let _ = flac.insert_picture(picture, Some(info));
+            let _ = store.insert_picture(picture, Some(info));
         }
     }
+}
+
+/// The comments a commit may rewrite; every other comment must come out byte for byte.
+struct Touched {
+    keys: Vec<String>,
+    items: Vec<ItemKey>,
+    rating: bool,
+}
+
+impl Touched {
+    fn new(changes: &[Change]) -> Self {
+        let mut touched = Touched {
+            keys: Vec::new(),
+            items: Vec::new(),
+            rating: false,
+        };
+        for change in changes {
+            match &change.field {
+                Field::Custom(key) | Field::Unknown(key) => touched.keys.push(key.clone()),
+
+                Field::Rating => {
+                    touched.rating = true;
+                    touched.items.push(ItemKey::Popularimeter);
+                }
+
+                Field::Lyrics => touched
+                    .items
+                    .extend([ItemKey::UnsyncLyrics, ItemKey::Lyrics]),
+
+                field => touched.items.extend(item_key(field)),
+            }
+        }
+        touched
+    }
+
+    fn owns_named(&self, key: &str) -> bool {
+        ItemKey::from_key(lofty::tag::TagType::VorbisComments, key)
+            .is_some_and(|item| self.items.contains(&item))
+            || (self.rating
+                && key
+                    .get(..7)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("RATING:")))
+    }
+
+    fn owns(&self, key: &str) -> bool {
+        self.keys.iter().any(|k| k.eq_ignore_ascii_case(key)) || self.owns_named(key)
+    }
+}
+
+fn is_picture_key(key: &[u8]) -> bool {
+    key.eq_ignore_ascii_case(b"METADATA_BLOCK_PICTURE") || key.eq_ignore_ascii_case(b"COVERART")
+}
+
+/// Refuses, before anything is copied, every shape lofty would rewrite lossily.
+fn opus_stream(path: &Path) -> Result<ogg::Stream, String> {
+    let stream = ogg::Stream::read(path)?;
+    let refuse = |what: &str| {
+        Err(format!(
+            "writing tags into an Opus file with {what} is not supported: {}",
+            path.display()
+        ))
+    };
+
+    if let Some(problem) = stream.problem() {
+        return refuse(problem);
+    }
+    let Some(comments) = ogg::comments(&stream.tags) else {
+        return refuse("a malformed comment header");
+    };
+    if std::str::from_utf8(comments.vendor).is_err() {
+        return refuse("a vendor string that isn't UTF-8");
+    }
+    // RFC 7845 keeps trailing data whose first bit is set, and lofty drops it.
+    if comments.trailing.first().is_some_and(|b| b & 1 == 1) {
+        return refuse("binary data after the comments");
+    }
+
+    let mut covers = 0;
+    for item in &comments.items {
+        let Some((key, value)) = ogg::split_comment(item) else {
+            return refuse("a comment that has no key");
+        };
+        if key.is_empty() || !key.iter().all(|b| (0x20..=0x7d).contains(b)) {
+            return refuse("a comment key outside the Vorbis character set");
+        }
+        if value.is_empty() {
+            return refuse("an empty comment");
+        }
+        if std::str::from_utf8(value).is_err() {
+            return refuse("a comment that isn't UTF-8");
+        }
+        covers += usize::from(is_picture_key(key));
+    }
+    if parse_opus(path)?.vorbis_comments().pictures().len() != covers {
+        return refuse("a cover that can't be decoded");
+    }
+    Ok(stream)
+}
+
+fn verify_opus(before: &ogg::Stream, tmp: &Path, changes: &[Change]) -> Result<(), String> {
+    let after = ogg::Stream::read(tmp)?;
+    if let Some(problem) = after.problem() {
+        return Err(format!("verify: the rewritten stream has {problem}"));
+    }
+    before.same_audio(&after)?;
+
+    let (Some(old), Some(new)) = (ogg::comments(&before.tags), ogg::comments(&after.tags)) else {
+        return Err("verify: the rewritten comment header doesn't parse".into());
+    };
+    if old.vendor != new.vendor {
+        return Err("verify: the vendor string changed across the write".into());
+    }
+
+    // Pictures are left to verify_pictures: lofty re-encodes every one.
+    let touched = Touched::new(changes);
+    let kept = |items: &[&[u8]]| -> Vec<Vec<u8>> {
+        items
+            .iter()
+            .filter(|item| {
+                let key = ogg::split_comment(item).map_or(&item[..], |(key, _)| key);
+                !is_picture_key(key) && !std::str::from_utf8(key).is_ok_and(|k| touched.owns(k))
+            })
+            .map(|item| item.to_vec())
+            .collect()
+    };
+    let (old_kept, new_kept) = (kept(&old.items), kept(&new.items));
+    if old_kept != new_kept {
+        let at = old_kept
+            .iter()
+            .zip(&new_kept)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let item = old_kept
+            .get(at)
+            .or(new_kept.get(at))
+            .cloned()
+            .unwrap_or_default();
+        let key = ogg::split_comment(&item).map_or(&item[..], |(key, _)| key);
+        return Err(format!(
+            "verify: a comment the commit didn't touch changed across the write: {}",
+            String::from_utf8_lossy(key)
+        ));
+    }
+    Ok(())
 }
 
 fn verify_fields(tmp: &Path, kind: FileType, changes: &[Change]) -> Result<(), String> {
@@ -1100,11 +1359,8 @@ fn verify_fields(tmp: &Path, kind: FileType, changes: &[Change]) -> Result<(), S
                 .collect();
             (tag.split_tag().1, customs)
         }
-        FileType::Flac => {
-            let tag = parse_flac(tmp)?
-                .vorbis_comments()
-                .cloned()
-                .unwrap_or_default();
+        FileType::Flac | FileType::Opus => {
+            let tag = vorbis_comments(tmp, kind)?;
             let customs = custom_keys
                 .map(|key| {
                     let value = tag.get(&key).map(str::to_string);
@@ -1271,7 +1527,7 @@ fn file_type(path: &Path) -> Result<FileType, String> {
         .file_type()
         .ok_or_else(|| format!("unrecognized format: {}", path.display()))?;
     match kind {
-        FileType::Mpeg | FileType::Flac => Ok(kind),
+        FileType::Mpeg | FileType::Flac | FileType::Opus => Ok(kind),
         // Refuse absolute fragment offsets and `sidx`: lofty patches one moof's base offset and
         // never a sidx, so verify would pass a silently unplayable file.
         FileType::Mp4 if crate::mp4::has_absolute_fragment_offsets(path) => Err(format!(
@@ -1309,6 +1565,7 @@ pub fn readable(path: &Path) -> Result<(), String> {
             FileType::Mpeg => parse_mpeg(path).map(drop),
             FileType::Flac => parse_flac(path).map(drop),
             FileType::Mp4 => parse_mp4(path).map(drop),
+            FileType::Opus => parse_opus(path).map(drop),
             _ => Ok(()),
         }
     }))
@@ -1332,6 +1589,25 @@ fn parse_flac(path: &Path) -> Result<FlacFile, String> {
 fn parse_mp4(path: &Path) -> Result<Mp4File, String> {
     let mut file = fs::File::open(path).map_err(|e| format!("open: {e}"))?;
     Mp4File::read_from(&mut file, parse_opts()).map_err(|e| format!("parse: {e}"))
+}
+
+fn parse_opus(path: &Path) -> Result<OpusFile, String> {
+    parse_opus_with(path, parse_opts())
+}
+
+fn parse_opus_with(path: &Path, opts: ParseOptions) -> Result<OpusFile, String> {
+    let mut file = fs::File::open(path).map_err(|e| format!("open: {e}"))?;
+    OpusFile::read_from(&mut file, opts).map_err(|e| format!("parse: {e}"))
+}
+
+fn vorbis_comments(path: &Path, kind: FileType) -> Result<VorbisComments, String> {
+    Ok(match kind {
+        FileType::Opus => parse_opus(path)?.vorbis_comments().clone(),
+        _ => parse_flac(path)?
+            .vorbis_comments()
+            .cloned()
+            .unwrap_or_default(),
+    })
 }
 
 pub const CLONE_SUFFIX: &str = ".rox-write";
@@ -1452,7 +1728,7 @@ fn hash_span(path: &Path, spans: Vec<(u64, u64)>) -> Result<u64, String> {
 }
 
 #[cfg(test)]
-pub(crate) use tests::{flac_file, m4a_file, mp3_file, scratch};
+pub(crate) use tests::{flac_file, m4a_file, mp3_file, opus_file, scratch};
 
 #[cfg(test)]
 mod tests {
@@ -1501,6 +1777,16 @@ mod tests {
         bytes.extend((0..600u32).map(|i| (i * 11 % 253) as u8));
         let path = dir.join(name);
         fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    fn opus_fixture() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../rox-playback/tests/fixtures/tone-440.opus")
+    }
+
+    pub(crate) fn opus_file(dir: &Path, name: &str) -> PathBuf {
+        let path = dir.join(name);
+        fs::copy(opus_fixture(), &path).unwrap();
         path
     }
 
@@ -3059,5 +3345,721 @@ mod tests {
         assert!(err.contains("tempo"), "{err}");
         assert_eq!(fs::read(&path).unwrap(), before);
         assert!(!tmp_path(&path).exists());
+    }
+
+    fn raw_pages(bytes: &[u8]) -> Vec<Vec<u8>> {
+        let mut pages = Vec::new();
+        let mut at = 0;
+        while at < bytes.len() {
+            let segments = usize::from(bytes[at + 26]);
+            let body: usize = bytes[at + 27..at + 27 + segments]
+                .iter()
+                .map(|&s| usize::from(s))
+                .sum();
+            let end = at + 27 + segments + body;
+            pages.push(bytes[at..end].to_vec());
+            at = end;
+        }
+        pages
+    }
+
+    fn reseal(page: &mut [u8]) {
+        page[22..26].fill(0);
+        let crc = ogg::crc(page);
+        page[22..26].copy_from_slice(&crc.to_le_bytes());
+    }
+
+    fn renumber(pages: &mut [Vec<u8>], from: u32) {
+        for (i, page) in pages.iter_mut().enumerate() {
+            page[18..22].copy_from_slice(&(from + i as u32).to_le_bytes());
+            reseal(page);
+        }
+    }
+
+    fn ogg_page(serial: u32, sequence: u32, packets: &[&[u8]]) -> Vec<u8> {
+        let mut lacing = Vec::new();
+        let mut body = Vec::new();
+        for packet in packets {
+            lacing.extend(std::iter::repeat_n(255u8, packet.len() / 255));
+            lacing.push((packet.len() % 255) as u8);
+            body.extend_from_slice(packet);
+        }
+        assert!(lacing.len() <= 255, "the test page fits one page");
+
+        let mut page = b"OggS\0\0".to_vec();
+        page.extend(0u64.to_le_bytes());
+        page.extend(serial.to_le_bytes());
+        page.extend(sequence.to_le_bytes());
+        page.extend([0u8; 4]);
+        page.push(lacing.len() as u8);
+        page.extend(lacing);
+        page.extend(body);
+        reseal(&mut page);
+        page
+    }
+
+    fn opus_tags(vendor: &[u8], items: &[&[u8]], trailing: &[u8]) -> Vec<u8> {
+        let mut tags = b"OpusTags".to_vec();
+        tags.extend((vendor.len() as u32).to_le_bytes());
+        tags.extend_from_slice(vendor);
+        tags.extend((items.len() as u32).to_le_bytes());
+        for item in items {
+            tags.extend((item.len() as u32).to_le_bytes());
+            tags.extend_from_slice(item);
+        }
+        tags.extend_from_slice(trailing);
+        tags
+    }
+
+    fn opus_with_page(dir: &Path, name: &str, tags_page: Vec<u8>) -> PathBuf {
+        let pages = raw_pages(&fs::read(opus_fixture()).unwrap());
+        let mut audio = pages[2..].to_vec();
+        renumber(&mut audio, 2);
+
+        let mut bytes = pages[0].clone();
+        bytes.extend(tags_page);
+        bytes.extend(audio.concat());
+        let path = dir.join(name);
+        fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    fn opus_serial() -> u32 {
+        let bytes = fs::read(opus_fixture()).unwrap();
+        u32::from_le_bytes(bytes[14..18].try_into().unwrap())
+    }
+
+    fn opus_with(dir: &Path, name: &str, tags: &[u8]) -> PathBuf {
+        opus_with_page(dir, name, ogg_page(opus_serial(), 1, &[tags]))
+    }
+
+    /// The fixture has two audio pages, so this cuts its first into pages of ten packets.
+    fn opus_paged(dir: &Path, name: &str) -> PathBuf {
+        let pages = raw_pages(&fs::read(opus_fixture()).unwrap());
+        let big = &pages[2];
+        let lacing = &big[27..27 + usize::from(big[26])];
+        let body = &big[27 + lacing.len()..];
+
+        let mut packets: Vec<&[u8]> = Vec::new();
+        let (mut start, mut len) = (0, 0);
+        for &lace in lacing {
+            len += usize::from(lace);
+            if lace < 255 {
+                packets.push(&body[start..start + len]);
+                start += len;
+                len = 0;
+            }
+        }
+
+        let last_granule = u64::from_le_bytes(big[6..14].try_into().unwrap());
+        let mut out = vec![pages[0].clone(), pages[1].clone()];
+        for (i, chunk) in packets.chunks(10).enumerate() {
+            let done = (i * 10 + chunk.len()) as u64;
+            let mut page = ogg_page(opus_serial(), 0, chunk);
+            let granule = last_granule * done / packets.len() as u64;
+            page[6..14].copy_from_slice(&granule.to_le_bytes());
+            out.push(page);
+        }
+        out.extend(pages[3..].iter().cloned());
+        renumber(&mut out[2..], 2);
+
+        let path = dir.join(name);
+        fs::write(&path, out.concat()).unwrap();
+        path
+    }
+
+    fn raw_comments(path: &Path) -> (Vec<u8>, Vec<String>, Vec<u8>) {
+        let stream = ogg::Stream::read(path).unwrap();
+        let comments = ogg::comments(&stream.tags).unwrap();
+        (
+            comments.vendor.to_vec(),
+            comments
+                .items
+                .iter()
+                .map(|item| String::from_utf8(item.to_vec()).unwrap())
+                .collect(),
+            comments.trailing.to_vec(),
+        )
+    }
+
+    #[test]
+    fn opus_writes_every_field_and_reads_it_back() {
+        let dir = scratch("opus-fields");
+        let path = opus_file(&dir, "track.opus");
+        let fields = [
+            (Field::Title, "Ninety"),
+            (Field::Artist, "Nine"),
+            (Field::Album, "Numbers"),
+            (Field::AlbumArtist, "Various"),
+            (Field::Genre, "Electronic; Ambient"),
+            (Field::Year, "2020"),
+            (Field::TrackNo, "07"),
+            (Field::DiscNo, "2"),
+            (Field::Comment, "a note"),
+            (Field::Composer, "Someone"),
+            (Field::TitleSort, "Ninety, The"),
+            (Field::ArtistSort, "Nine, The"),
+            (Field::AlbumArtistSort, "Various, The"),
+            (Field::AlbumSort, "Numbers, The"),
+            (Field::Lyrics, "la la la"),
+            (Field::Rating, "7.5"),
+            (Field::Custom("ROX_TEST".into()), "kept"),
+            (Field::Unknown("MY NOTE".into()), "unknown"),
+        ];
+        let mut changes: Vec<Change> = fields.iter().map(|(f, v)| set(f.clone(), v)).collect();
+        changes.push(tempo_change(127.6));
+        commit(&path, &changes).unwrap();
+
+        let got = read(&path).unwrap();
+        for (field, value) in &fields {
+            let expected = match field {
+                Field::TrackNo => "7",
+                Field::Unknown(_) => continue,
+                _ => value,
+            };
+            assert_eq!(
+                value_of(&got, field).as_deref(),
+                Some(expected),
+                "{field:?}"
+            );
+        }
+        let rows = read_unknown(&path).unwrap();
+        assert_eq!(text_of(&rows, "MY NOTE").as_deref(), Some("unknown"));
+        assert_eq!(text_of(&rows, "BPM").as_deref(), Some("128"));
+
+        let row = crate::scanner::read_one(&path).unwrap();
+        assert_eq!(row.title, "Ninety");
+        assert_eq!(row.bpm, Some(128.0));
+        assert_eq!(row.rating, 75);
+        assert_eq!(crate::rating::read_path(&path), Some(75));
+
+        let (_, items, _) = raw_comments(&path);
+        assert!(
+            items.iter().any(|c| c == "FMPS_Rating=0.75"),
+            "the rating rides FMPS_Rating like FLAC's: {items:?}"
+        );
+        assert_eq!(
+            items.iter().filter(|c| c.starts_with("GENRE=")).count(),
+            2,
+            "a genre list writes one comment per genre"
+        );
+
+        commit(&path, &[clear(Field::Title), clear(Field::Rating)]).unwrap();
+        let got = read(&path).unwrap();
+        assert_eq!(value_of(&got, &Field::Title), None);
+        assert_eq!(value_of(&got, &Field::Rating), None);
+        assert_eq!(value_of(&got, &Field::Artist).as_deref(), Some("Nine"));
+    }
+
+    #[test]
+    fn opus_cover_reads_back_with_its_bytes_and_type() {
+        let dir = scratch("opus-cover");
+        let path = opus_file(&dir, "track.opus");
+        let front = jpeg(0x11);
+        let back = jpeg(0x22);
+        commit_with(
+            &path,
+            &[set(Field::Title, "Covered")],
+            &[
+                set_pic(PicKind::Front, front.clone()),
+                set_pic(PicKind::Back, back.clone()),
+            ],
+        )
+        .unwrap();
+
+        let pics = read_pictures(&path).unwrap();
+        assert_eq!(pics.len(), 2);
+        for (kind, bytes) in [(PicKind::Front, &front), (PicKind::Back, &back)] {
+            let (_, data, mime) = pics.iter().find(|(k, _, _)| *k == kind).unwrap();
+            assert_eq!(data, bytes, "{kind:?}");
+            assert_eq!(mime, "image/jpeg");
+        }
+
+        let stored = parse_opus(&path).unwrap();
+        let types: Vec<PictureType> = stored
+            .vorbis_comments()
+            .pictures()
+            .iter()
+            .map(|(p, _)| p.pic_type())
+            .collect();
+        assert_eq!(types, [PictureType::CoverFront, PictureType::CoverBack]);
+        let (_, items, _) = raw_comments(&path);
+        assert_eq!(
+            items
+                .iter()
+                .filter(|c| c.starts_with("METADATA_BLOCK_PICTURE="))
+                .count(),
+            2
+        );
+        assert_eq!(crate::art::cover_art(&path).unwrap().0, front);
+
+        commit_with(
+            &path,
+            &[],
+            &[PicChange {
+                kind: PicKind::Front,
+                data: None,
+            }],
+        )
+        .unwrap();
+        let pics = read_pictures(&path).unwrap();
+        assert_eq!(pics.len(), 1);
+        assert_eq!((pics[0].0, &pics[0].1), (PicKind::Back, &back));
+    }
+
+    #[test]
+    fn opus_gains_go_in_as_r128_and_read_back_as_measured() {
+        let dir = scratch("opus-gain");
+        let path = opus_with(
+            &dir,
+            "track.opus",
+            &opus_tags(
+                b"rox",
+                &[
+                    b"replaygain_track_gain=-3.00 dB",
+                    b"REPLAYGAIN_TRACK_PEAK=0.5",
+                    b"TITLE=Levelled",
+                ],
+                &[],
+            ),
+        );
+        let head = ogg::Stream::read(&path).unwrap().head;
+
+        commit_replay_gain(
+            &path,
+            ReplayGain {
+                track_db: Some(-6.5),
+                track_peak: Some(0.998762),
+                album_db: Some(-8.1),
+                album_peak: Some(1.023),
+            },
+        )
+        .unwrap();
+
+        let (_, items, _) = raw_comments(&path);
+        assert!(
+            items.contains(&"R128_TRACK_GAIN=-2944".to_string()),
+            "{items:?}"
+        );
+        assert!(
+            items.contains(&"R128_ALBUM_GAIN=-3354".to_string()),
+            "{items:?}"
+        );
+        assert!(
+            !items
+                .iter()
+                .any(|c| c.to_ascii_uppercase().starts_with("REPLAYGAIN_")),
+            "no REPLAYGAIN_* and no peaks in an Opus file: {items:?}"
+        );
+        assert!(items.contains(&"TITLE=Levelled".to_string()));
+        assert_eq!(
+            ogg::Stream::read(&path).unwrap().head,
+            head,
+            "OpusHead, output gain included, is untouched"
+        );
+
+        let rg = crate::scanner::read_one(&path).unwrap().replay_gain;
+        assert_eq!(rg.track_db, Some(-6.5));
+        assert!((rg.album_db.unwrap() - -8.1).abs() <= 1.0 / 512.0, "{rg:?}");
+        assert_eq!((rg.track_peak, rg.album_peak), (None, None));
+
+        let measured = -6.537_f32;
+        commit_replay_gain(
+            &path,
+            ReplayGain {
+                track_db: Some(measured),
+                ..ReplayGain::default()
+            },
+        )
+        .unwrap();
+        let rg = crate::scanner::read_one(&path).unwrap().replay_gain;
+        assert!(
+            (rg.track_db.unwrap() - measured).abs() <= 1.0 / 512.0,
+            "{rg:?}"
+        );
+        assert_eq!(rg.album_db, None, "a None clears the album gain");
+
+        let additions = replay_gain_additions(
+            &path,
+            ReplayGain {
+                album_db: Some(-9.0),
+                ..ReplayGain::default()
+            },
+        );
+        commit(&path, &additions).unwrap();
+        let rg = crate::scanner::read_one(&path).unwrap().replay_gain;
+        assert_eq!(rg.album_db, Some(-9.0));
+        assert!(
+            (rg.track_db.unwrap() - measured).abs() <= 1.0 / 512.0,
+            "an addition leaves the track gain alone"
+        );
+
+        let err = commit(
+            &path,
+            &[set(Field::ReplayGain(GainKind::TrackDb), "-1.00 dB")],
+        )
+        .unwrap_err();
+        assert!(err.contains("R128"), "{err}");
+    }
+
+    #[test]
+    fn opus_gain_additions_keep_the_gain_they_werent_given() {
+        let step = 1.0 / 512.0;
+        let track_only = ReplayGain {
+            track_db: Some(-6.5),
+            ..ReplayGain::default()
+        };
+        let album_only = ReplayGain {
+            album_db: Some(-9.0),
+            ..ReplayGain::default()
+        };
+        let replaygain: [&[u8]; 4] = [
+            b"REPLAYGAIN_TRACK_GAIN=-7.00 dB",
+            b"REPLAYGAIN_TRACK_PEAK=0.9",
+            b"replaygain_album_gain=-8.25 dB",
+            b"REPLAYGAIN_ALBUM_PEAK=1.1",
+        ];
+        let both: Vec<&[u8]> = replaygain
+            .iter()
+            .copied()
+            .chain([&b"R128_TRACK_GAIN=-1000"[..], b"R128_ALBUM_GAIN=-500"])
+            .collect();
+        let cases: [(&str, &[&[u8]], ReplayGain); 3] = [
+            ("track-only", &replaygain, track_only),
+            ("album-only", &replaygain, album_only),
+            ("both-schemes", &both, track_only),
+        ];
+
+        for (name, items, gain) in cases {
+            let dir = scratch(&format!("opus-gain-carry-{name}"));
+            let path = opus_with(&dir, "track.opus", &opus_tags(b"rox", items, &[]));
+            let before = crate::scanner::read_one(&path).unwrap().replay_gain;
+            assert_eq!(
+                (before.track_db, before.album_db),
+                (Some(-7.0), Some(-8.25)),
+                "{name}: the scanner starts on the REPLAYGAIN_* pair"
+            );
+
+            commit(&path, &replay_gain_additions(&path, gain)).unwrap();
+
+            let after = crate::scanner::read_one(&path).unwrap().replay_gain;
+            let expect = |given: Option<f32>, old: Option<f32>| given.or(old).unwrap();
+            for (label, got, want) in [
+                (
+                    "track",
+                    after.track_db,
+                    expect(gain.track_db, before.track_db),
+                ),
+                (
+                    "album",
+                    after.album_db,
+                    expect(gain.album_db, before.album_db),
+                ),
+            ] {
+                let got = got.unwrap_or_else(|| panic!("{name}: the {label} gain is gone"));
+                assert!(
+                    (got - want).abs() <= step,
+                    "{name} {label}: {got} vs {want}"
+                );
+            }
+
+            let (_, items, _) = raw_comments(&path);
+            assert!(
+                !items
+                    .iter()
+                    .any(|c| c.to_ascii_uppercase().starts_with("REPLAYGAIN_")),
+                "{name}: {items:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn opus_replaygain_comments_survive_an_unrelated_edit() {
+        let dir = scratch("opus-replaygain-kept");
+        let path = opus_with(
+            &dir,
+            "track.opus",
+            &opus_tags(b"rox", &[b"REPLAYGAIN_TRACK_GAIN=-7.35 dB"], &[]),
+        );
+        commit(&path, &[set(Field::Title, "Levelled")]).unwrap();
+        let rg = crate::scanner::read_one(&path).unwrap().replay_gain;
+        assert_eq!(rg.track_db, Some(-7.35));
+    }
+
+    #[test]
+    fn opus_keeps_what_the_commit_didnt_touch() {
+        let dir = scratch("opus-survivors");
+        let vendor = "rox test vendor \u{2603}".as_bytes();
+        let items: [&[u8]; 9] = [
+            b"encoder=Lavc62.28.102 libopus",
+            b"zeta=last",
+            b"MY NOTE=one",
+            b"TITLE=Old",
+            b"MY NOTE=two",
+            b"alpha=first",
+            b"TRACKNUMBER=03/12",
+            b"RATING=80",
+            b"Artist=Mixed Case Key",
+        ];
+        let path = opus_with(&dir, "track.opus", &opus_tags(vendor, &items, &[0u8; 64]));
+
+        commit(&path, &[set(Field::Title, "New")]).unwrap();
+
+        let (got_vendor, got, trailing) = raw_comments(&path);
+        assert_eq!(
+            got_vendor, vendor,
+            "the vendor string is kept byte for byte"
+        );
+        let expected: Vec<String> = items
+            .iter()
+            .filter(|c| !c.starts_with(b"TITLE="))
+            .map(|c| String::from_utf8(c.to_vec()).unwrap())
+            .chain(["TITLE=New".to_string()])
+            .collect();
+        assert_eq!(
+            got, expected,
+            "repeats, order, case and unconverted numbers all survive"
+        );
+        assert!(
+            trailing.is_empty(),
+            "lofty drops zero padding, which RFC 7845 allows"
+        );
+        assert_eq!(
+            value_of(&read(&path).unwrap(), &Field::Rating).as_deref(),
+            Some("8")
+        );
+    }
+
+    #[test]
+    fn opus_refuses_shapes_lofty_cant_round_trip() {
+        let dir = scratch("opus-refusals");
+        let serial = opus_serial();
+        let fixture = fs::read(opus_fixture()).unwrap();
+        let tags = |items: &[&[u8]], trailing: &[u8]| opus_tags(b"rox", items, trailing);
+
+        let mut cases: Vec<(&str, PathBuf)> = Vec::new();
+
+        let mut other: Vec<Vec<u8>> = raw_pages(&fixture);
+        for page in &mut other {
+            page[14..18].copy_from_slice(&(serial ^ 1).to_le_bytes());
+            reseal(page);
+        }
+        let chained = dir.join("chained.opus");
+        fs::write(&chained, [fixture.clone(), other.concat()].concat()).unwrap();
+        cases.push(("more than one logical stream", chained));
+
+        let mut interleaved = Vec::new();
+        for (a, b) in raw_pages(&fixture).into_iter().zip(&other) {
+            interleaved.extend(a);
+            interleaved.extend_from_slice(b);
+        }
+        let multiplexed = dir.join("multiplexed.opus");
+        fs::write(&multiplexed, interleaved).unwrap();
+        cases.push(("more than one logical stream", multiplexed));
+
+        cases.push((
+            "binary data after the comments",
+            opus_with(&dir, "binary.opus", &tags(&[b"TITLE=x"], &[1, 2, 3])),
+        ));
+        cases.push((
+            "a vendor string that isn't UTF-8",
+            opus_with(&dir, "vendor.opus", &opus_tags(&[0xff, 0xfe], &[], &[])),
+        ));
+        cases.push((
+            "an empty comment",
+            opus_with(&dir, "empty.opus", &tags(&[b"MOOD="], &[])),
+        ));
+        cases.push((
+            "a comment that has no key",
+            opus_with(&dir, "keyless.opus", &tags(&[b"just words"], &[])),
+        ));
+        cases.push((
+            "a comment that isn't UTF-8",
+            opus_with(&dir, "latin1.opus", &tags(&[b"TITLE=caf\xe9"], &[])),
+        ));
+        cases.push((
+            "a comment key outside the Vorbis character set",
+            opus_with(&dir, "key.opus", &tags(&[b"MO~OD=x"], &[])),
+        ));
+        cases.push((
+            "a cover that can't be decoded",
+            opus_with(
+                &dir,
+                "cover.opus",
+                &tags(&[b"METADATA_BLOCK_PICTURE=not a picture"], &[]),
+            ),
+        ));
+        cases.push((
+            "audio on the last page of the tags",
+            opus_with_page(
+                &dir,
+                "shared.opus",
+                ogg_page(serial, 1, &[&tags(&[], &[]), b"audio"]),
+            ),
+        ));
+
+        let mut corrupt = fixture.clone();
+        let last = corrupt.len() - 1;
+        corrupt[last] ^= 0x40;
+        let crc = dir.join("crc.opus");
+        fs::write(&crc, corrupt).unwrap();
+        cases.push(("a page that fails its checksum", crc));
+
+        let junk = dir.join("junk.opus");
+        fs::write(&junk, [fixture.clone(), vec![b'T'; 128]].concat()).unwrap();
+        cases.push(("bytes that aren't an Ogg page", junk));
+
+        let mut gapped = raw_pages(&fixture);
+        renumber(&mut gapped[2..], 3);
+        let gap = dir.join("gap.opus");
+        fs::write(&gap, gapped.concat()).unwrap();
+        cases.push(("a gap in the page sequence", gap));
+
+        for (reason, path) in cases {
+            let before = fs::read(&path).unwrap();
+            let err = commit_with(
+                &path,
+                &[set(Field::Title, "Nope")],
+                &[set_pic(PicKind::Front, jpeg(0x55))],
+            )
+            .expect_err(reason);
+            assert_eq!(
+                err,
+                format!(
+                    "writing tags into an Opus file with {reason} is not supported: {}",
+                    path.display()
+                )
+            );
+            assert_eq!(fs::read(&path).unwrap(), before, "{reason}");
+            assert!(!tmp_path(&path).exists(), "{reason}");
+        }
+    }
+
+    #[test]
+    fn opus_coverart_comes_back_as_a_block_picture_with_its_bytes() {
+        use base64::Engine as _;
+
+        let dir = scratch("opus-coverart");
+        let image = jpeg(0x66);
+        let item = format!(
+            "COVERART={}",
+            base64::engine::general_purpose::STANDARD.encode(&image)
+        );
+        let path = opus_with(
+            &dir,
+            "track.opus",
+            &opus_tags(b"rox", &[item.as_bytes()], &[]),
+        );
+
+        commit(&path, &[set(Field::Title, "Converted")]).unwrap();
+        let (_, items, _) = raw_comments(&path);
+        assert!(
+            items.iter().all(|c| !c.starts_with("COVERART=")),
+            "{items:?}"
+        );
+        let pics = read_pictures(&path).unwrap();
+        assert_eq!(pics.len(), 1);
+        assert_eq!((pics[0].0, &pics[0].1), (PicKind::Front, &image));
+    }
+
+    #[test]
+    fn opus_audio_check_catches_damage() {
+        let dir = scratch("opus-damage");
+        let path = opus_paged(&dir, "track.opus");
+        let original = ogg::Stream::read(&path).unwrap();
+        commit(&path, &[set(Field::Title, "Checked")]).unwrap();
+        let written = ogg::Stream::read(&path).unwrap();
+        original
+            .same_audio(&written)
+            .expect("a clean rewrite passes");
+
+        let pages = raw_pages(&fs::read(&path).unwrap());
+        let damaged = |name: &str, pages: Vec<Vec<u8>>| {
+            let out = dir.join(name);
+            fs::write(&out, pages.concat()).unwrap();
+            let stream = ogg::Stream::read(&out).unwrap();
+            assert_eq!(stream.problem(), None, "{name} is a well formed file");
+            original.same_audio(&stream).unwrap_err()
+        };
+
+        let mut byte = pages.clone();
+        let page = &mut byte[3];
+        let at = page.len() - 10;
+        page[at] ^= 0x01;
+        reseal(page);
+        assert!(
+            damaged("byte.opus", byte).starts_with("audio packets changed"),
+            "one flipped audio byte"
+        );
+
+        let mut dropped = pages.clone();
+        dropped.remove(4);
+        renumber(&mut dropped[4..], 4);
+        assert!(
+            damaged("dropped.opus", dropped).starts_with("audio packets changed"),
+            "a dropped page"
+        );
+
+        let mut granule = pages.clone();
+        let page = &mut granule[3];
+        let value = u64::from_le_bytes(page[6..14].try_into().unwrap()) + 960;
+        page[6..14].copy_from_slice(&value.to_le_bytes());
+        reseal(page);
+        assert_eq!(
+            damaged("granule.opus", granule),
+            "granule positions changed across the write"
+        );
+
+        let mut head = pages.clone();
+        let page = &mut head[0];
+        page[28 + 16] ^= 0x01;
+        reseal(page);
+        assert_eq!(
+            damaged("head.opus", head),
+            "OpusHead changed across the write"
+        );
+    }
+
+    #[test]
+    fn opus_tags_grow_past_a_page_and_shrink_back() {
+        let dir = scratch("opus-pages");
+        let path = opus_file(&dir, "track.opus");
+        let original = ogg::Stream::read(&path).unwrap();
+        let pages_before = raw_pages(&fs::read(&path).unwrap()).len();
+
+        let long = "x".repeat(20_000);
+        commit(&path, &[set(Field::Custom("LONG".into()), &long)]).unwrap();
+        let grown = raw_pages(&fs::read(&path).unwrap()).len();
+        assert!(
+            grown >= pages_before + 2,
+            "the tags now span three pages: {pages_before} then {grown}"
+        );
+        original
+            .same_audio(&ogg::Stream::read(&path).unwrap())
+            .unwrap();
+        assert_eq!(
+            value_of(&read(&path).unwrap(), &Field::Custom("LONG".into())).as_deref(),
+            Some(long.as_str())
+        );
+
+        commit(&path, &[clear(Field::Custom("LONG".into()))]).unwrap();
+        assert_eq!(raw_pages(&fs::read(&path).unwrap()).len(), pages_before);
+        original
+            .same_audio(&ogg::Stream::read(&path).unwrap())
+            .unwrap();
+        assert_eq!(
+            value_of(&read(&path).unwrap(), &Field::Custom("LONG".into())),
+            None
+        );
+    }
+
+    #[test]
+    fn opus_carries_an_acoustic_vector() {
+        let dir = scratch("opus-embedding");
+        let path = opus_file(&dir, "track.opus");
+        let vec: Vec<f32> = (0..16).map(|i| i as f32 * 0.25 - 2.0).collect();
+        assert!(embed_tag::writable(&path));
+        commit_embedding(&path, "builtin-v1", &vec).unwrap();
+        assert_eq!(embed_tag::read(&path, "builtin-v1", vec.len()), Some(vec));
     }
 }

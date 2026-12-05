@@ -23,6 +23,8 @@ pub struct SourceTrack {
     pub size: i64,
     pub stream_url: String,
     pub cover_id: String,
+    pub starred: bool,
+    pub rating: u8,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

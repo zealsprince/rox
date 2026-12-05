@@ -135,6 +135,22 @@ impl Server {
             .map(|_| ())
     }
 
+    pub fn star(&self, song_id: &str, on: bool) -> Result<(), String> {
+        let method = if on { "star" } else { "unstar" };
+
+        self.get(method, &[("id", song_id.to_string())]).map(|_| ())
+    }
+
+    /// `stars` is 1 to 5, or 0 to clear the rating.
+    pub fn set_rating(&self, song_id: &str, stars: u8) -> Result<(), String> {
+        let params = [
+            ("id", song_id.to_string()),
+            ("rating", stars.min(5).to_string()),
+        ];
+
+        self.get("setRating", &params).map(|_| ())
+    }
+
     pub fn cover_id(&self, song_id: &str) -> Result<String, String> {
         let body = self.get("getSong", &[("id", song_id.to_string())])?;
 
@@ -236,6 +252,8 @@ impl Server {
                     bitrate_kbps: number(song, "bitRate") as u16,
                     size: number(song, "size"),
                     cover_id: text(song, "coverArt"),
+                    starred: !text(song, "starred").is_empty(),
+                    rating: number(song, "userRating").clamp(0, 5) as u8,
                     id,
                 })
             })
@@ -660,6 +678,25 @@ mod tests {
                 .iter()
                 .all(|song| song.album_artist == "Various Artists")
         );
+    }
+
+    #[test]
+    fn a_star_and_a_rating_come_off_the_song() {
+        let body = parse_response(
+            r#"{"subsonic-response":{"status":"ok","version":"1.16.1","album":{
+               "id":"0Is53pUSXFXXUh43hIsNAl","name":"Vocal Best","userRating":0,"song":[
+               {"id":"6XN643E9Veol57rNIorJWP","title":"Voice","artist":"Cloud",
+                "playCount":1,"starred":"2026-12-05T15:14:16.587685339-06:00"},
+               {"id":"6JubGFPcy43EoEoXG7zjAl","title":"Shuffle","artist":"Masami Okui",
+                "userRating":4},
+               {"id":"5VVYQW0HStqpWzLsy30N4Q","title":"Paradise","artist":"Cave"}]}}}"#,
+        )
+        .unwrap();
+
+        let songs = server().songs_of(&body);
+        let marks: Vec<(bool, u8)> = songs.iter().map(|s| (s.starred, s.rating)).collect();
+
+        assert_eq!(marks, vec![(true, 0), (false, 4), (false, 0)]);
     }
 
     #[test]

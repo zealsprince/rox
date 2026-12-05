@@ -1,13 +1,14 @@
 //! A sync is scoped to its source string, so it can never reach a local row.
 //! Credentials never go in SQLite.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use gpui::{App, Entity, Task};
+use gpui::{App, Entity, Global, Task};
+use serde::{Deserialize, Serialize};
 
 use rox_core::settings::{AccountsState, PluginRecord, Settings, SubsonicAccount};
 use rox_library::TrackRow;
@@ -22,7 +23,7 @@ use rox_net::sources::subsonic::{Server, ServerInfo};
 use rox_net::sources::{SourceStation, SourceTrack};
 use rox_plugins::Kind;
 
-use crate::catalog::Library;
+use crate::catalog::{Library, LibraryEvent};
 use crate::lastfm::{Crossed, Scrobbler, Started};
 use crate::sources_registry;
 
@@ -35,6 +36,14 @@ const RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
 const MISSES_SWEEP: usize = 4096;
 
 const SOURCE_PREFIX: &str = "subsonic:";
+
+const MARKS_FILE: &str = "subsonic-marks.json";
+
+const PUSH_BACKOFF: [Duration; 3] = [
+    Duration::from_secs(5),
+    Duration::from_secs(30),
+    Duration::from_secs(120),
+];
 
 struct Progress {
     running: AtomicBool,
@@ -356,6 +365,10 @@ pub fn remove(index: usize, library: Entity<Library>, cx: &mut App) -> Task<usiz
                     }
                 };
 
+                if let Some(source) = &gone_source {
+                    forget_marks(source);
+                }
+
                 remove_rows(&mut conn, gone_source.as_deref(), &accounts)
             })
             .await;
@@ -427,6 +440,351 @@ fn reporter(accounts: &AccountsState, source: &str) -> Option<Server> {
         .filter(|account| account.enabled && account.report_plays)
         .filter_map(server_of)
         .find(|server| server.source_id() == source)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct Mark {
+    starred: bool,
+    stars: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Change {
+    Star(bool),
+    Rate(u8),
+}
+
+#[derive(Debug, PartialEq)]
+enum Merge<T> {
+    Keep,
+    Take(T),
+    Push(T),
+}
+
+/// Whichever side moved since the last sync wins, and rox wins when both did.
+fn merge<T: PartialEq + Copy>(server: T, local: T, base: T) -> Merge<T> {
+    if server == local {
+        Merge::Keep
+    } else if local == base {
+        Merge::Take(server)
+    } else {
+        Merge::Push(local)
+    }
+}
+
+fn stars_of(rating: u8) -> u8 {
+    match rating {
+        0 => 0,
+        rating => rox_library::rating::stars(rating),
+    }
+}
+
+struct Marked {
+    id: i64,
+    source: String,
+    path: String,
+    mark: Mark,
+}
+
+fn subsonic_marks(conn: &Connection) -> Vec<Marked> {
+    let favourites: HashSet<i64> = playlists::favourite_track_ids(conn)
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT id, source, path, rating FROM tracks WHERE source LIKE 'subsonic:%' AND sub = 0",
+    ) else {
+        return Vec::new();
+    };
+
+    let rows = stmt.query_map([], |row| {
+        let id: i64 = row.get(0)?;
+        let rating: i64 = row.get(3)?;
+
+        Ok(Marked {
+            id,
+            source: row.get(1)?,
+            path: row.get(2)?,
+            mark: Mark {
+                starred: favourites.contains(&id),
+                stars: stars_of(rating.clamp(0, 100) as u8),
+            },
+        })
+    });
+
+    rows.map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+}
+
+/// Returns what the server holds afterwards, which is the next sync's baseline.
+fn sync_marks(
+    conn: &mut Connection,
+    source: &str,
+    tracks: &[SourceTrack],
+    was: &HashMap<String, Mark>,
+    now: i64,
+    mut push: impl FnMut(&str, Change) -> Result<(), String>,
+) -> HashMap<String, Mark> {
+    let local: HashMap<String, Marked> = subsonic_marks(conn)
+        .into_iter()
+        .filter(|row| row.source == source)
+        .map(|row| (row.path.clone(), row))
+        .collect();
+
+    let mut settled = HashMap::new();
+
+    for track in tracks {
+        let Some(row) = local.get(&track.id) else {
+            continue;
+        };
+
+        let remote = Mark {
+            starred: track.starred,
+            stars: track.rating,
+        };
+        let base = was.get(&track.id).copied().unwrap_or_default();
+        let mut after = remote;
+
+        match merge(remote.starred, row.mark.starred, base.starred) {
+            Merge::Keep => {}
+
+            Merge::Take(on) => {
+                if let Err(e) = playlists::set_favourite(conn, row.id, on, now) {
+                    log::warn!("subsonic: taking a star failed: {e}");
+                }
+            }
+
+            Merge::Push(on) => match push(&track.id, Change::Star(on)) {
+                Ok(()) => after.starred = on,
+                Err(e) => {
+                    log::warn!("subsonic: sending a star failed: {e}");
+                    after.starred = base.starred;
+                }
+            },
+        }
+
+        match merge(remote.stars, row.mark.stars, base.stars) {
+            Merge::Keep => {}
+
+            Merge::Take(stars) => {
+                if let Err(e) = store::set_rating(conn, row.id, stars * 20) {
+                    log::warn!("subsonic: taking a rating failed: {e}");
+                }
+            }
+
+            Merge::Push(stars) => match push(&track.id, Change::Rate(stars)) {
+                Ok(()) => after.stars = stars,
+                Err(e) => {
+                    log::warn!("subsonic: sending a rating failed: {e}");
+                    after.stars = base.stars;
+                }
+            },
+        }
+
+        if after != Mark::default() {
+            settled.insert(track.id.clone(), after);
+        }
+    }
+
+    settled
+}
+
+fn push(server: &Server, song_id: &str, change: Change) -> Result<(), String> {
+    match change {
+        Change::Star(on) => server.star(song_id, on),
+        Change::Rate(stars) => server.set_rating(song_id, stars),
+    }
+}
+
+type Baselines = HashMap<String, HashMap<String, Mark>>;
+
+/// What each server last said, per song; only starred or rated songs are kept.
+fn load_marks() -> Baselines {
+    std::fs::read(rox_core::settings::data_dir().join(MARKS_FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn save_marks(all: &Baselines) {
+    let path = rox_core::settings::data_dir().join(MARKS_FILE);
+
+    let written = serde_json::to_vec(all)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string()));
+
+    if let Err(e) = written {
+        log::warn!("subsonic: saving {MARKS_FILE} failed: {e}");
+    }
+}
+
+fn forget_marks(source: &str) {
+    let mut all = load_marks();
+
+    if all.remove(source).is_some() {
+        save_marks(&all);
+    }
+}
+
+static SEEN: Mutex<Option<HashMap<i64, Marked>>> = Mutex::new(None);
+
+pub fn follow_library(library: &Entity<Library>, cx: &mut App) {
+    App::subscribe(cx, library, |library, event, cx| match event {
+        LibraryEvent::Updated => watch_marks(&library, false, cx),
+
+        LibraryEvent::Rated | LibraryEvent::PlaylistsChanged => watch_marks(&library, true, cx),
+
+        _ => {}
+    })
+    .detach();
+}
+
+/// A reload only reseeds: what a sync wrote came from the server already.
+fn watch_marks(library: &Entity<Library>, send: bool, cx: &mut App) {
+    let db_path = library.read(cx).db_path();
+
+    let changes = cx.background_executor().spawn(async move {
+        // The read below is every Subsonic row, on every library event.
+        if !accounts().iter().any(|account| account.enabled) {
+            return None;
+        }
+
+        let conn = store::open(&db_path).ok()?;
+        let now: HashMap<i64, Marked> = subsonic_marks(&conn)
+            .into_iter()
+            .map(|row| (row.id, row))
+            .collect();
+
+        let mut seen = SEEN.lock().ok()?;
+        let before = seen.replace(now)?;
+        if !send {
+            return None;
+        }
+
+        Some(changed_marks(&before, seen.as_ref()?))
+    });
+
+    cx.spawn(async move |cx| {
+        let Some(changes) = changes.await else {
+            return;
+        };
+
+        cx.update(|cx| queue_pushes(changes, cx)).ok();
+    })
+    .detach();
+}
+
+fn changed_marks(
+    before: &HashMap<i64, Marked>,
+    now: &HashMap<i64, Marked>,
+) -> Vec<(String, String, Change)> {
+    let mut changes = Vec::new();
+
+    for (id, row) in now {
+        let Some(old) = before.get(id).filter(|old| old.path == row.path) else {
+            continue;
+        };
+
+        if old.mark.starred != row.mark.starred {
+            changes.push((
+                row.source.clone(),
+                row.path.clone(),
+                Change::Star(row.mark.starred),
+            ));
+        }
+
+        if old.mark.stars != row.mark.stars {
+            changes.push((
+                row.source.clone(),
+                row.path.clone(),
+                Change::Rate(row.mark.stars),
+            ));
+        }
+    }
+
+    changes
+}
+
+#[derive(Default)]
+struct Pushes {
+    queue: BTreeMap<(String, String, bool), (Change, usize)>,
+    sending: bool,
+}
+
+impl Global for Pushes {}
+
+/// Keyed per song and field, so only the latest change to each is ever sent.
+fn queue_pushes(changes: Vec<(String, String, Change)>, cx: &mut App) {
+    let pushes = cx.default_global::<Pushes>();
+
+    for (source, song_id, change) in changes {
+        let field = matches!(change, Change::Star(_));
+        pushes.queue.insert((source, song_id, field), (change, 0));
+    }
+
+    drain_pushes(cx);
+}
+
+fn drain_pushes(cx: &mut App) {
+    let pushes = cx.default_global::<Pushes>();
+    if pushes.sending {
+        return;
+    }
+
+    let Some((key, (change, tries))) = pushes.queue.pop_first() else {
+        return;
+    };
+    pushes.sending = true;
+
+    let server = live_server(&key.0);
+
+    cx.spawn(async move |cx| {
+        let song_id = key.1.clone();
+        let result = match server {
+            Some(server) => {
+                cx.background_executor()
+                    .spawn(async move { push(&server, &song_id, change) })
+                    .await
+            }
+
+            None => Ok(()),
+        };
+
+        let wait = match result {
+            Ok(()) => None,
+
+            Err(e) => match PUSH_BACKOFF.get(tries) {
+                Some(wait) => {
+                    let requeue = (key, (change, tries + 1));
+                    cx.update(|cx| {
+                        let queue = &mut cx.default_global::<Pushes>().queue;
+                        queue.entry(requeue.0).or_insert(requeue.1);
+                    })
+                    .ok();
+
+                    Some(*wait)
+                }
+
+                None => {
+                    log::warn!("subsonic: sending {change:?} gave up: {e}");
+                    None
+                }
+            },
+        };
+
+        if let Some(wait) = wait {
+            cx.background_executor().timer(wait).await;
+        }
+
+        cx.update(|cx| {
+            cx.default_global::<Pushes>().sending = false;
+            drain_pushes(cx);
+        })
+        .ok();
+    })
+    .detach();
 }
 
 pub fn hidden_sources() -> impl Fn(&str) -> bool {
@@ -533,6 +891,14 @@ fn run(
 
     let keep: HashSet<String> = tracks.iter().map(|track| track.id.clone()).collect();
     let (pruned, departed) = reconcile(conn, &source, &rows, &keep, accounts)?;
+
+    let mut all_marks = load_marks();
+    let was = all_marks.remove(&source).unwrap_or_default();
+    let settled = sync_marks(conn, &source, &tracks, &was, now, |id, change| {
+        push(server, id, change)
+    });
+    all_marks.insert(source.clone(), settled);
+    save_marks(&all_marks);
 
     let playlists = sync_playlists(server, conn, &source, now);
     let stations = sync_stations(server, conn);
@@ -860,6 +1226,8 @@ mod tests {
             size: 7_261_184,
             stream_url: "https://music.example.com/rest/stream.view?id=sg-1&format=raw".into(),
             cover_id: "al-1".into(),
+            starred: false,
+            rating: 0,
         }
     }
 
@@ -1129,6 +1497,158 @@ mod tests {
             assert!(!hides(&live, source));
             assert!(!hides(&HashSet::new(), source));
         }
+    }
+
+    #[test]
+    fn the_side_that_moved_since_the_last_sync_wins() {
+        assert_eq!(merge(4, 4, 0), Merge::Keep);
+        assert_eq!(merge(4, 0, 0), Merge::Take(4), "only the server moved");
+        assert_eq!(merge(0, 3, 0), Merge::Push(3), "only rox moved");
+        assert_eq!(merge(4, 3, 2), Merge::Push(3), "both moved, rox wins");
+        assert_eq!(
+            merge(false, true, true),
+            Merge::Take(false),
+            "unstarred elsewhere"
+        );
+    }
+
+    fn remote(id: &str, starred: bool, rating: u8) -> SourceTrack {
+        SourceTrack {
+            id: id.into(),
+            starred,
+            rating,
+            ..track()
+        }
+    }
+
+    fn marks_of(conn: &Connection, source: &str) -> HashMap<String, Mark> {
+        subsonic_marks(conn)
+            .into_iter()
+            .filter(|row| row.source == source)
+            .map(|row| (row.path, row.mark))
+            .collect()
+    }
+
+    fn mark(starred: bool, stars: u8) -> Mark {
+        Mark { starred, stars }
+    }
+
+    #[test]
+    fn a_first_sync_takes_the_servers_marks_and_sends_rox_s_own() {
+        let home = id(HOME);
+        let mut conn = library(&[&home]);
+        let ids: Vec<i64> = ["sg-1", "sg-2"]
+            .map(|path| store::id_for_path(&conn, &home, path).unwrap().unwrap())
+            .into();
+
+        playlists::set_favourite(&mut conn, ids[0], true, 0).unwrap();
+        store::set_rating(&conn, ids[1], 60).unwrap();
+
+        let server = [remote("sg-1", false, 0), remote("sg-2", true, 5)];
+        let mut sent = Vec::new();
+        let settled = sync_marks(
+            &mut conn,
+            &home,
+            &server,
+            &HashMap::new(),
+            0,
+            |id, change| {
+                sent.push((id.to_string(), change));
+                Ok(())
+            },
+        );
+
+        assert_eq!(
+            sent,
+            vec![
+                ("sg-1".to_string(), Change::Star(true)),
+                ("sg-2".to_string(), Change::Rate(3)),
+            ]
+        );
+
+        let local = marks_of(&conn, &home);
+        assert_eq!(local["sg-1"], mark(true, 0));
+        assert_eq!(local["sg-2"], mark(true, 3), "the server's star arrived");
+
+        assert_eq!(settled["sg-1"], mark(true, 0));
+        assert_eq!(settled["sg-2"], mark(true, 3));
+    }
+
+    #[test]
+    fn a_change_the_server_never_got_is_sent_again_next_sync() {
+        let home = id(HOME);
+        let mut conn = library(&[&home]);
+        let id = store::id_for_path(&conn, &home, "sg-1").unwrap().unwrap();
+        store::set_rating(&conn, id, 80).unwrap();
+
+        let server = [remote("sg-1", false, 2)];
+        let was = HashMap::from([("sg-1".to_string(), mark(false, 2))]);
+
+        let settled = sync_marks(&mut conn, &home, &server, &was, 0, |_, _| {
+            Err("no connection".into())
+        });
+        assert_eq!(settled["sg-1"], mark(false, 2), "the baseline stays put");
+        assert_eq!(
+            marks_of(&conn, &home)["sg-1"],
+            mark(false, 4),
+            "rox keeps its own"
+        );
+
+        let mut sent = Vec::new();
+        sync_marks(&mut conn, &home, &server, &settled, 0, |id, change| {
+            sent.push((id.to_string(), change));
+            Ok(())
+        });
+        assert_eq!(sent, vec![("sg-1".to_string(), Change::Rate(4))]);
+    }
+
+    #[test]
+    fn an_unstar_on_the_server_reaches_rox() {
+        let home = id(HOME);
+        let mut conn = library(&[&home]);
+        let id = store::id_for_path(&conn, &home, "sg-1").unwrap().unwrap();
+        playlists::set_favourite(&mut conn, id, true, 0).unwrap();
+
+        let was = HashMap::from([("sg-1".to_string(), mark(true, 0))]);
+        let settled = sync_marks(
+            &mut conn,
+            &home,
+            &[remote("sg-1", false, 0)],
+            &was,
+            0,
+            |_, _| panic!("nothing to send"),
+        );
+
+        assert_eq!(marks_of(&conn, &home)["sg-1"], mark(false, 0));
+        assert!(settled.is_empty(), "an unmarked song isn't kept");
+    }
+
+    #[test]
+    fn only_a_mark_that_moved_is_pushed_live() {
+        let row = |id: i64, starred: bool, stars: u8| {
+            (
+                id,
+                Marked {
+                    id,
+                    source: "subsonic:a".into(),
+                    path: format!("sg-{id}"),
+                    mark: mark(starred, stars),
+                },
+            )
+        };
+
+        let before = HashMap::from([row(1, false, 0), row(2, true, 3)]);
+        let now = HashMap::from([row(1, true, 0), row(2, true, 3), row(3, true, 5)]);
+
+        assert_eq!(
+            changed_marks(&before, &now),
+            vec![(
+                "subsonic:a".to_string(),
+                "sg-1".to_string(),
+                Change::Star(true)
+            )],
+            "a row that wasn't there before came from a sync"
+        );
     }
 
     #[test]

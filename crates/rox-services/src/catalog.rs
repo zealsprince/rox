@@ -2010,7 +2010,12 @@ impl Library {
                 });
                 let Ok(Some((id, rating))) = next else { break };
                 let Ok(Some(key)) = this.update(cx, |this, _| {
-                    let key = this.keys_for(&[id]).ok().and_then(|mut keys| keys.pop());
+                    // A remote row's path is a server id, which would open as a relative file.
+                    let key = this
+                        .keys_for(&[id])
+                        .ok()
+                        .and_then(|mut keys| keys.pop())
+                        .filter(|key| key.origin() == rox_library::cue::Origin::Local);
                     if let Some(key) = &key {
                         this.note_self_write([key.path.clone()]);
                     }

@@ -3184,6 +3184,7 @@ impl Workspace {
             crate::tempo_job::follow(&library, cx);
             crate::canvas::spectrum::follow(&player, cx);
             rox_services::plugin_favourites::follow(&library, cx);
+            rox_services::sources::follow_library(&library, cx);
 
             let thumbs = cx.new(|cx| Thumbs::new(&library, cx));
             let radio = cx.new(|cx| Radio::new(&player, &library, &thumbs, cx));

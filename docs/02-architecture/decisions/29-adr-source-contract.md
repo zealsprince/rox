@@ -231,7 +231,9 @@ scrobbling is on. A local copy of the same song reports nothing.
 Stars and ratings sync both ways. A server star is a favourite in rox and a server rating
 of 1 to 5 is rox's 0 to 100 in steps of 20. Each sync merges against a per-song baseline
 kept beside the library in `subsonic-marks.json`: the side that moved since the last sync
-wins, and rox wins when both did. A change made in rox goes to the server at once, retried
+wins, and rox wins when both did. A server's first sync has no baseline, so where both
+sides hold a mark and they differ, the server's replaces rox's, and a mark only rox holds
+goes to the server. A change made in rox goes to the server at once, retried
 after 5, 30 and 120 seconds. Anything still owed is sent again at the next sync, because
 its baseline never advanced.
 

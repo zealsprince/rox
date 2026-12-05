@@ -478,6 +478,14 @@ fn merge<T: PartialEq + Copy>(server: T, local: T, base: T) -> Merge<T> {
     }
 }
 
+/// With no baseline yet, a mark the server holds counts as the one rox last saw, so the server's wins.
+fn first_base(remote: Mark, local: Mark) -> Mark {
+    Mark {
+        starred: if remote.starred { local.starred } else { false },
+        stars: if remote.stars > 0 { local.stars } else { 0 },
+    }
+}
+
 fn stars_of(rating: u8) -> u8 {
     match rating {
         0 => 0,
@@ -524,11 +532,12 @@ fn subsonic_marks(conn: &Connection) -> Vec<Marked> {
 }
 
 /// Returns what the server holds afterwards, which is the next sync's baseline.
+/// `was` is `None` on a first sync; an empty map is a baseline with nothing marked.
 fn sync_marks(
     conn: &mut Connection,
     source: &str,
     tracks: &[SourceTrack],
-    was: &HashMap<String, Mark>,
+    was: Option<&HashMap<String, Mark>>,
     now: i64,
     mut push: impl FnMut(&str, Change) -> Result<(), String>,
 ) -> HashMap<String, Mark> {
@@ -549,7 +558,10 @@ fn sync_marks(
             starred: track.starred,
             stars: track.rating,
         };
-        let base = was.get(&track.id).copied().unwrap_or_default();
+        let base = match was {
+            Some(was) => was.get(&track.id).copied().unwrap_or_default(),
+            None => first_base(remote, row.mark),
+        };
         let mut after = remote;
 
         match merge(remote.starred, row.mark.starred, base.starred) {
@@ -1033,8 +1045,8 @@ fn run(
     let (pruned, departed) = reconcile(conn, &source, &rows, &keep, accounts)?;
 
     let mut all_marks = load_marks();
-    let was = all_marks.remove(&source).unwrap_or_default();
-    let settled = sync_marks(conn, &source, &tracks, &was, now, |id, change| {
+    let was = all_marks.remove(&source);
+    let settled = sync_marks(conn, &source, &tracks, was.as_ref(), now, |id, change| {
         push(server, id, change)
     });
     all_marks.insert(source.clone(), settled);
@@ -1673,8 +1685,8 @@ mod tests {
         Mark { starred, stars }
     }
 
-    #[test]
-    fn a_first_sync_takes_the_servers_marks_and_sends_rox_s_own() {
+    /// sg-1 is marked only in rox; sg-2 is starred and rated 5 on the server, rated 2 in rox.
+    fn conflicted() -> (Connection, String) {
         let home = id(HOME);
         let mut conn = library(&[&home]);
         let ids: Vec<i64> = ["sg-1", "sg-2"]
@@ -1682,15 +1694,26 @@ mod tests {
             .into();
 
         playlists::set_favourite(&mut conn, ids[0], true, 0).unwrap();
-        store::set_rating(&conn, ids[1], 60).unwrap();
+        store::set_rating(&conn, ids[0], 60).unwrap();
+        store::set_rating(&conn, ids[1], 40).unwrap();
 
-        let server = [remote("sg-1", false, 0), remote("sg-2", true, 5)];
+        (conn, home)
+    }
+
+    fn conflicted_server() -> [SourceTrack; 2] {
+        [remote("sg-1", false, 0), remote("sg-2", true, 5)]
+    }
+
+    #[test]
+    fn a_first_sync_lets_the_server_win_a_conflict_and_sends_rox_s_own() {
+        let (mut conn, home) = conflicted();
+
         let mut sent = Vec::new();
         let settled = sync_marks(
             &mut conn,
             &home,
-            &server,
-            &HashMap::new(),
+            &conflicted_server(),
+            None,
             0,
             |id, change| {
                 sent.push((id.to_string(), change));
@@ -1702,16 +1725,47 @@ mod tests {
             sent,
             vec![
                 ("sg-1".to_string(), Change::Star(true)),
-                ("sg-2".to_string(), Change::Rate(3)),
-            ]
+                ("sg-1".to_string(), Change::Rate(3)),
+            ],
+            "only marks the server doesn't hold go out"
         );
 
         let local = marks_of(&conn, &home);
-        assert_eq!(local["sg-1"], mark(true, 0));
-        assert_eq!(local["sg-2"], mark(true, 3), "the server's star arrived");
+        assert_eq!(local["sg-1"], mark(true, 3));
+        assert_eq!(
+            local["sg-2"],
+            mark(true, 5),
+            "the server's star and rating replace rox's"
+        );
 
-        assert_eq!(settled["sg-1"], mark(true, 0));
-        assert_eq!(settled["sg-2"], mark(true, 3));
+        assert_eq!(settled["sg-1"], mark(true, 3));
+        assert_eq!(settled["sg-2"], mark(true, 5));
+    }
+
+    #[test]
+    fn an_empty_baseline_still_lets_rox_win_a_conflict() {
+        let (mut conn, home) = conflicted();
+
+        let mut sent = Vec::new();
+        let was = HashMap::new();
+        sync_marks(
+            &mut conn,
+            &home,
+            &conflicted_server(),
+            Some(&was),
+            0,
+            |id, change| {
+                sent.push((id.to_string(), change));
+                Ok(())
+            },
+        );
+
+        assert!(sent.contains(&("sg-2".to_string(), Change::Rate(2))));
+        assert_eq!(
+            marks_of(&conn, &home)["sg-2"],
+            mark(true, 2),
+            "rox keeps its rating"
+        );
     }
 
     #[test]
@@ -1724,7 +1778,7 @@ mod tests {
         let server = [remote("sg-1", false, 2)];
         let was = HashMap::from([("sg-1".to_string(), mark(false, 2))]);
 
-        let settled = sync_marks(&mut conn, &home, &server, &was, 0, |_, _| {
+        let settled = sync_marks(&mut conn, &home, &server, Some(&was), 0, |_, _| {
             Err("no connection".into())
         });
         assert_eq!(settled["sg-1"], mark(false, 2), "the baseline stays put");
@@ -1735,10 +1789,17 @@ mod tests {
         );
 
         let mut sent = Vec::new();
-        sync_marks(&mut conn, &home, &server, &settled, 0, |id, change| {
-            sent.push((id.to_string(), change));
-            Ok(())
-        });
+        sync_marks(
+            &mut conn,
+            &home,
+            &server,
+            Some(&settled),
+            0,
+            |id, change| {
+                sent.push((id.to_string(), change));
+                Ok(())
+            },
+        );
         assert_eq!(sent, vec![("sg-1".to_string(), Change::Rate(4))]);
     }
 
@@ -1754,7 +1815,7 @@ mod tests {
             &mut conn,
             &home,
             &[remote("sg-1", false, 0)],
-            &was,
+            Some(&was),
             0,
             |_, _| panic!("nothing to send"),
         );

@@ -116,8 +116,8 @@ impl Render for Framed {
             None => inner,
         };
 
-        let body = framed(asked, inner, window, player, |_, window, _| {
-            window.remove_window()
+        let body = framed(asked, inner, window, player, |_, window, cx| {
+            crate::windows::close(window, cx)
         });
 
         let floor = match player {
@@ -129,7 +129,7 @@ impl Render for Framed {
             .relative()
             .size_full()
             // The app-wide handler closes the active window, which isn't always the one keyed.
-            .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            .on_action(|_: &CloseWindow, window, cx| crate::windows::close(window, cx))
             .bg(floor)
             .child(body)
             .children(crate::toast::layer(window, cx))

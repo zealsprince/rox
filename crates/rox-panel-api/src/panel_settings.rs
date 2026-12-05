@@ -1126,9 +1126,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
         let opened_named = cx
             .try_global::<PresetMarks>()
             .and_then(|marks| marks.applied(panel.entity_id()).cloned());
-        // The OS close button runs no teardown of ours, so save the frame from the should-close
-        // hook.
-        window.on_window_should_close(cx, move |window, _| {
+        crate::windows::on_close(window, cx, move |window, _| {
             let frame = window.window_bounds().get_bounds();
             settings::Settings::update(move |s| {
                 s.windows.panel_settings = Some(settings::LayoutSize {
@@ -1219,7 +1217,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
             |_: &mut Self, _, event, window, cx| match event {
                 SearchEvent::Changed => cx.notify(),
                 // An empty search has no use for Escape, so it closes the window like anywhere else.
-                SearchEvent::Dismissed => window.remove_window(),
+                SearchEvent::Dismissed => crate::windows::close(window, cx),
                 SearchEvent::Submitted | SearchEvent::FocusChanged => {}
             },
         );

@@ -241,7 +241,7 @@ impl ConvertDialog {
         window.focus(&pattern.read(cx).focus_handle(cx));
         let _backdrop_changed = cx.observe(&state.now_art, |_, _, cx| cx.notify());
         let this = cx.entity().downgrade();
-        window.on_window_should_close(cx, move |window, cx| {
+        rox_panel_api::windows::on_close(window, cx, move |window, cx| {
             if let Some(this) = this.upgrade() {
                 this.update(cx, |this, cx| this.persist_frame(window, cx));
             }

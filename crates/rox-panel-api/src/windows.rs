@@ -108,6 +108,55 @@ pub fn retitle(cx: &mut App) {
     cx.default_global::<TitleSources>().0.extend(kept);
 }
 
+type CloseHook = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
+
+#[derive(Default)]
+struct CloseHooks(HashMap<u64, CloseHook>);
+
+impl Global for CloseHooks {}
+
+/// The hook runs on the OS close button and on every in-app [`close`]; `false` keeps the window.
+pub fn on_close(
+    window: &Window,
+    cx: &mut App,
+    hook: impl Fn(&mut Window, &mut App) -> bool + 'static,
+) {
+    let id = window.window_handle().window_id().as_u64();
+    let hook: CloseHook = Rc::new(hook);
+
+    // A window closed by a button of its own never runs its hook, so its entry would stay.
+    let open: Vec<u64> = cx
+        .windows()
+        .iter()
+        .map(|open| open.window_id().as_u64())
+        .collect();
+    let hooks = &mut cx.default_global::<CloseHooks>().0;
+    hooks.retain(|id, _| open.contains(id));
+    hooks.insert(id, hook.clone());
+
+    // gpui runs the should-close callback only for the OS close, never for remove_window.
+    window.on_window_should_close(cx, move |window, cx| closing(id, &hook, window, cx));
+}
+
+/// Closes a window from inside the app the way its OS close button would.
+pub fn close(window: &mut Window, cx: &mut App) {
+    let id = window.window_handle().window_id().as_u64();
+    let hook = cx.default_global::<CloseHooks>().0.get(&id).cloned();
+    let goes = hook.is_none_or(|hook| closing(id, &hook, window, cx));
+
+    if goes {
+        window.remove_window();
+    }
+}
+
+fn closing(id: u64, hook: &CloseHook, window: &mut Window, cx: &mut App) -> bool {
+    let goes = hook(window, cx);
+    if goes {
+        cx.default_global::<CloseHooks>().0.remove(&id);
+    }
+    goes
+}
+
 #[derive(Debug, PartialEq)]
 enum Escape {
     Close,
@@ -148,7 +197,7 @@ pub fn close_on_escape(
 
         Some(Escape::Close) => {
             cx.stop_propagation();
-            window.remove_window();
+            close(window, cx);
         }
 
         None => {}

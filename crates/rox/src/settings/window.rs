@@ -621,8 +621,7 @@ impl SettingsWindow {
             this.language = Settings::load().language;
             cx.notify();
         });
-        // The OS close button never runs our teardown, so the should-close hook saves the frame.
-        window.on_window_should_close(cx, move |window, _| {
+        rox_panel_api::windows::on_close(window, cx, move |window, _| {
             let frame = window.window_bounds().get_bounds();
             Settings::update(move |s| {
                 s.windows.settings = Some(LayoutSize {
@@ -1004,7 +1003,7 @@ impl SettingsWindow {
                     cx.notify();
                 }
                 // An empty search has no use for Escape, so it closes the window like anywhere else.
-                SearchEvent::Dismissed => window.remove_window(),
+                SearchEvent::Dismissed => rox_panel_api::windows::close(window, cx),
                 SearchEvent::Submitted | SearchEvent::FocusChanged => {}
             },
         );

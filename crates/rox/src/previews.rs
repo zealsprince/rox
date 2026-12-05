@@ -632,7 +632,7 @@ impl Viewer {
         window.focus(&focus);
 
         let me = cx.entity().downgrade();
-        window.on_window_should_close(cx, move |_, cx| {
+        rox_panel_api::windows::on_close(window, cx, move |_, cx| {
             if let Some(me) = me.upgrade() {
                 me.update(cx, |this, cx| this.release(cx));
             }

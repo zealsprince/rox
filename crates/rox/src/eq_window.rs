@@ -189,8 +189,7 @@ enum Ask {
 
 impl EqWindow {
     fn new(state: Option<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // The OS close button never runs remove_window, so the size persists here.
-        window.on_window_should_close(cx, move |window, _| {
+        rox_panel_api::windows::on_close(window, cx, move |window, _| {
             let frame = window.window_bounds().get_bounds();
             Settings::update(move |s| {
                 let size = s.windows.eq.get_or_insert_with(LayoutSize::default);

@@ -687,8 +687,7 @@ impl TasksWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // The OS close button never runs remove_window, so persist the size here.
-        window.on_window_should_close(cx, |window, _| {
+        rox_panel_api::windows::on_close(window, cx, |window, _| {
             let frame = window.window_bounds().get_bounds();
             Settings::update(move |s| {
                 s.windows.tasks = Some(LayoutSize {

@@ -121,7 +121,7 @@ struct ConsoleWindow {
 
 impl ConsoleWindow {
     fn new(player: Option<EntityId>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        window.on_window_should_close(cx, |window, _| {
+        rox_panel_api::windows::on_close(window, cx, |window, _| {
             let frame = window.window_bounds().get_bounds();
             Settings::update(move |s| {
                 s.windows.console = Some(LayoutSize {

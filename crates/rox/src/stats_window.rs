@@ -248,8 +248,7 @@ impl StatsWindow {
         let _thumbs_changed = cx.observe(&state.thumbs, |_, _, cx| cx.notify());
         let _portraits_changed = cx.observe(&state.portraits, |_, _, cx| cx.notify());
         let _backdrop_changed = cx.observe(&state.now_art, |_, _, cx| cx.notify());
-        // The OS close button never runs remove_window, so persist the frame here.
-        window.on_window_should_close(cx, move |window, _| {
+        rox_panel_api::windows::on_close(window, cx, move |window, _| {
             let frame = window.window_bounds().get_bounds();
             Settings::update(move |s| {
                 let state = s.windows.stats.get_or_insert_with(Default::default);

@@ -119,8 +119,7 @@ struct SearchWindow {
 
 impl SearchWindow {
     fn new(state: AppState, reopen: Reopen, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // The OS close button never runs remove_window, so the frame persists here.
-        window.on_window_should_close(cx, |window, _| {
+        rox_panel_api::windows::on_close(window, cx, |window, _| {
             save_frame(window);
             true
         });

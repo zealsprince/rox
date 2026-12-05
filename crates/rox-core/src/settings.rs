@@ -445,6 +445,7 @@ pub struct Settings {
     pub capture: CaptureSettings,
     pub live_buffer_secs: u32,
     pub quit_to_tray: bool,
+    pub track_notifications: bool,
     pub design_mode: bool,
     pub resize_lock: bool,
     pub check_updates: bool,
@@ -1110,6 +1111,16 @@ pub fn quit_to_tray() -> bool {
 pub fn set_quit_to_tray(on: bool, cx: &mut App) {
     QUIT_TO_TRAY.store(on, Ordering::Relaxed);
     menu_states_moved(cx);
+}
+
+static TRACK_NOTIFICATIONS: AtomicBool = AtomicBool::new(false);
+
+pub fn track_notifications() -> bool {
+    TRACK_NOTIFICATIONS.load(Ordering::Relaxed)
+}
+
+pub fn set_track_notifications(on: bool) {
+    TRACK_NOTIFICATIONS.store(on, Ordering::Relaxed);
 }
 
 static PLUGINS_ENABLED: AtomicBool = AtomicBool::new(false);
@@ -3386,6 +3397,7 @@ impl Default for Settings {
             capture: CaptureSettings::default(),
             live_buffer_secs: DEFAULT_LIVE_BUFFER_SECS,
             quit_to_tray: false,
+            track_notifications: false,
             design_mode: true,
             resize_lock: false,
             check_updates: true,

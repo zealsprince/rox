@@ -32,8 +32,9 @@ Peripheral. These can exist without being the point:
 - ReplayGain. A large-library person relies on it, which puts it closer to core than the
   rest. It still ranks below tagging and browsing.
 - DSP / audio effect chain. Foobar has one. Most people never touch it.
-- System integration. Media keys and the OS transport surface (MPRIS on Linux), and a
-  tray presence with quit-to-tray. Expected of a desktop player, invisible until missing.
+- System integration. Media keys and the OS transport surface (MPRIS on Linux), a tray
+  presence with quit-to-tray, and on Linux an opt-in notification when a new track
+  starts. Expected of a desktop player, invisible until missing.
 
 ## Plugins
 

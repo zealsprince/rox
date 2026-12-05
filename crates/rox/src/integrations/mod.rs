@@ -12,6 +12,7 @@ mod ipc_track;
 mod kwin;
 pub mod media_controls;
 pub(crate) mod motion;
+pub(crate) mod notifications;
 pub mod placement;
 pub mod taskbar;
 pub mod tray;

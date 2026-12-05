@@ -1,6 +1,7 @@
 use rox_net::sources::catalog::Origin;
 
 use super::*;
+use crate::integrations::notifications;
 
 pub(super) struct CatalogAddress {
     pub(super) input: Entity<InputState>,
@@ -112,6 +113,13 @@ impl SettingsWindow {
         settings::set_quit_to_tray(on, cx);
         Settings::update(move |s| s.quit_to_tray = on);
         tray::sync(cx);
+        cx.notify();
+    }
+
+    fn set_track_notifications(&mut self, on: bool, cx: &mut Context<Self>) {
+        settings::set_track_notifications(on);
+        Settings::update(move |s| s.track_notifications = on);
+        notifications::sync(cx);
         cx.notify();
     }
 
@@ -306,6 +314,23 @@ impl SettingsWindow {
                             "settings-application-remain-in-tray",
                             &["quit", "minimize", "background"],
                             panel::toggle(settings::quit_to_tray(), Self::set_quit_to_tray, cx),
+                        )
+                    })
+                    .when(notifications::supported(), |rows| {
+                        rows.keyed(
+                            "settings-application-track-notifications",
+                            &[
+                                "notification",
+                                "notify",
+                                "popup",
+                                "now playing",
+                                "track change",
+                            ],
+                            panel::toggle(
+                                settings::track_notifications(),
+                                Self::set_track_notifications,
+                                cx,
+                            ),
                         )
                     })
                     .when_some(mini_pin, |rows, pinned| {

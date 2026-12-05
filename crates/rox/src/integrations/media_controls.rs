@@ -7,6 +7,7 @@ use souvlaki::{
     SeekDirection,
 };
 
+use crate::integrations::notifications::{self, Announcer, Notice};
 use rox_core::APP_ID;
 use rox_library::cue::TrackKey;
 use rox_library::hash::fnv1a;
@@ -164,6 +165,9 @@ pub struct MediaSession {
     state: AppState,
     track: Option<TrackKey>,
     live_rev: Option<u64>,
+    announcer: Announcer<TrackKey>,
+    notice_cover: Option<Option<String>>,
+    notice_waiting: Option<(TrackKey, Notice)>,
     _player: Subscription,
     _events: Task<()>,
 }
@@ -171,6 +175,7 @@ pub struct MediaSession {
 impl MediaSession {
     pub fn new(state: AppState, window: &Window, cx: &mut App) -> Option<Entity<MediaSession>> {
         let keys = MediaKeys::new(window)?;
+        let current = state.player.read(cx).now_playing().map(|now| now.key);
         Some(cx.new(|cx| {
             let events = keys.events();
             let mut session = MediaSession {
@@ -194,6 +199,9 @@ impl MediaSession {
                 state,
                 track: None,
                 live_rev: None,
+                announcer: Announcer::new(current),
+                notice_cover: None,
+                notice_waiting: None,
             };
             #[cfg(target_os = "linux")]
             session.attach_when_bus_answers(cx);
@@ -265,9 +273,18 @@ impl MediaSession {
             self.keys.set_track(meta);
 
             if moved {
+                self.notice_cover = None;
                 self.publish_cover(key.clone(), cx);
             }
         }
+
+        if self
+            .announcer
+            .due(key.as_ref(), live_rev.is_none(), playing)
+        {
+            self.announce(now.as_ref(), cx);
+        }
+
         let position = now
             .as_ref()
             .map(|now| Duration::from_secs_f64(now.position_secs.max(0.0)));
@@ -298,15 +315,35 @@ impl MediaSession {
                     art.and_then(|(bytes, mime)| cache_now_playing_art(&resolved, &bytes, &mime))
                 })
                 .await;
-            this.update(cx, |this, _| {
+            this.update(cx, |this, cx| {
                 if this.track.as_ref() != Some(&track) {
                     return;
                 }
-                this.keys.set_cover(cover);
+                this.keys.set_cover(cover.clone());
+
+                this.notice_cover = Some(cover.clone());
+                if let Some((_, notice)) = this.notice_waiting.take_if(|(key, _)| *key == track) {
+                    notifications::show(notice, cover, cx);
+                }
             })
             .ok();
         })
         .detach();
+    }
+
+    fn announce(&mut self, now: Option<&NowPlaying>, cx: &mut Context<Self>) {
+        let Some(now) = now else {
+            return;
+        };
+        if !notifications::wanted(cx) {
+            return;
+        }
+
+        let notice = Notice::of(&self.now_playing_meta(now, cx));
+        match self.notice_cover.clone() {
+            Some(cover) => notifications::show(notice, cover, cx),
+            None => self.notice_waiting = Some((now.key.clone(), notice)),
+        }
     }
 
     fn now_playing_meta(&self, now: &NowPlaying, cx: &App) -> NowPlayingMeta {

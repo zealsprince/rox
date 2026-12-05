@@ -380,6 +380,17 @@ static KEYS: &[Key] = &[
         },
     },
     Key {
+        name: "track_notifications",
+        kind: Kind::Bool,
+        read: |s| Val::Bool(s.track_notifications),
+        write: |s, v| s.track_notifications = v.on(),
+        apply: |v, cx| {
+            settings::set_track_notifications(v.on());
+            crate::integrations::notifications::sync(cx);
+            cx.refresh_windows();
+        },
+    },
+    Key {
         name: "check_updates",
         kind: Kind::Bool,
         read: |s| Val::Bool(s.check_updates),

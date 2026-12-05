@@ -79,7 +79,8 @@ use rox_core::settings::{
     set_menubar_buttons, set_os_decorations, set_plugin_favourites, set_plugins_enabled,
     set_quit_to_tray, set_rating_dots, set_rating_style, set_reduce_motion, set_resize_border,
     set_resize_lock, set_seams, set_show_readings, set_tempo_analysis, set_theme,
-    set_unknown_plugin, set_workspace_migrator, split_folders, window_decorations,
+    set_track_notifications, set_unknown_plugin, set_workspace_migrator, split_folders,
+    window_decorations,
 };
 use rox_core::{APP_ID, logging};
 use rox_design::assets::Assets;
@@ -474,6 +475,7 @@ fn main() {
         set_leading_zero(settings.leading_zero, cx);
         rox_library::genre::set_split_compounds(settings.split_genre_compounds);
         set_quit_to_tray(settings.quit_to_tray, cx);
+        set_track_notifications(settings.track_notifications);
         set_design_mode(settings.design_mode, cx);
         set_resize_lock(settings.resize_lock, cx);
         set_plugins_enabled(settings.plugins_enabled, cx);

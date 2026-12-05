@@ -490,6 +490,9 @@ fn main() {
         set_gain_mode(settings.replay_gain.mode, cx);
         set_acoustic_model(&settings.acoustic_model, cx);
         integrations::tray::sync(cx);
+        if settings.track_notifications {
+            integrations::notifications::sync(cx);
+        }
         providers::set_lyrics_online(settings.accounts.providers.lrclib);
         providers::set_metadata_online(settings.accounts.providers.musicbrainz);
         providers::set_acoustid_online(settings.accounts.providers.acoustid);

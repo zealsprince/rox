@@ -125,6 +125,21 @@ sys-locale = "0.3.2"
 # it goes back to the Metal renderer and shaders stop running.
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui = { workspace = true, features = ["macos-blade"] }
+# Track notifications, on the objc2 family gpui already locks.
+objc2 = "0.6.4"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSError", "NSString", "NSURL"] }
+block2 = "0.6.2"
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "bitflags",
+    "block2",
+    "UNError",
+    "UNNotificationAttachment",
+    "UNNotificationContent",
+    "UNNotificationRequest",
+    "UNNotificationTrigger",
+    "UNUserNotificationCenter",
+] }
 
 # The Win32 HWND souvlaki's SMTC backend binds to.
 [target.'cfg(windows)'.dependencies]
@@ -146,6 +161,9 @@ windows = { version = "0.61", features = [
     "Win32_System_Com",
     "Win32_System_Registry",
     "Win32_UI_Shell",
+    # Track notifications are toasts.
+    "Data_Xml_Dom",
+    "UI_Notifications",
 ] }
 
 [target.'cfg(windows)'.build-dependencies]

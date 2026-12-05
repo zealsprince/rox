@@ -1105,6 +1105,7 @@ settings-application-mini-on-top = Player mini sempre no topo
     .description = Manter a janela acima das outras enquanto ela está no layout mini. É a mesma fixação que o botão de fixar dos controles de janela define ali
 settings-application-track-notifications = Notificações de faixa
     .description = Mostrar uma notificação com o título, o artista e a capa quando uma nova faixa começa. Nenhuma aparece enquanto uma janela do rox está em foco
+settings-application-track-notifications-blocked = As notificações do rox estão desativadas nas configurações do sistema, então nenhuma vai aparecer até você permiti-las lá
 settings-application-section-ai = IA
 settings-application-section-control-socket = Socket de controle
 settings-application-section-data = Dados

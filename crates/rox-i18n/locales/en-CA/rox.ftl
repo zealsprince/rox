@@ -1134,6 +1134,7 @@ settings-application-mini-on-top = Mini Player on Top
     .description = Keep the window above others while it's on the mini layout. It's the same pin the window controls' pin button sets there
 settings-application-track-notifications = Track Notifications
     .description = Show a notification with the title, artist, and cover when a new track starts playing. Nothing shows while a rox window has focus
+settings-application-track-notifications-blocked = Notifications for rox are turned off in the system settings, so none will show until you allow them there
 settings-application-section-ai = AI
 settings-application-section-control-socket = Control Socket
 settings-application-section-data = Data

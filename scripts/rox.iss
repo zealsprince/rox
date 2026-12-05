@@ -62,6 +62,8 @@ Root: HKA; Subkey: "Software\Classes\rox.object\shell\open\command"; ValueType: 
 Root: HKA; Subkey: "Software\Classes\rox"; ValueType: string; ValueName: ""; ValueData: "URL:rox"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\rox"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\rox\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\rox.exe"" ""%1"""; Flags: uninsdeletekey
+; rox writes this key itself while track notifications are on (integrations/notifications.rs). This only cleans it up on uninstall.
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\com.zealsprince.rox"; Flags: dontcreatekey uninsdeletekey
 
 [Icons]
 Name: "{autoprograms}\rox"; Filename: "{app}\rox.exe"

@@ -329,21 +329,31 @@ impl SettingsWindow {
                         })
                     })
                     .when(notifications::supported(), |rows| {
-                        rows.keyed(
-                            "settings-application-track-notifications",
-                            &[
-                                "notification",
-                                "notify",
-                                "popup",
-                                "now playing",
-                                "track change",
-                            ],
-                            panel::toggle(
-                                settings::track_notifications(),
-                                Self::set_track_notifications,
-                                cx,
+                        let key = "settings-application-track-notifications";
+                        let keywords = [
+                            "notification",
+                            "notify",
+                            "popup",
+                            "now playing",
+                            "track change",
+                        ];
+                        let toggle = panel::toggle(
+                            settings::track_notifications(),
+                            Self::set_track_notifications,
+                            cx,
+                        );
+
+                        match notifications::blocked() {
+                            true => rows.row_dyn(
+                                &keywords,
+                                rox_i18n::t!(key),
+                                Some(rox_i18n::t!(
+                                    "settings-application-track-notifications-blocked"
+                                )),
+                                toggle,
                             ),
-                        )
+                            false => rows.keyed(key, &keywords, toggle),
+                        }
                     })
                     .when_some(mini_pin, |rows, pinned| {
                         rows.keyed(

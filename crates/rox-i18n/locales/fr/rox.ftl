@@ -1114,6 +1114,7 @@ settings-application-mini-on-top = Mini-lecteur au premier plan
     .description = Garder la fenêtre au-dessus des autres quand elle est sur la disposition mini. C'est le même épinglage que le bouton des contrôles de fenêtre y règle
 settings-application-track-notifications = Notifications de piste
     .description = Afficher une notification avec le titre, l'artiste et la pochette quand une nouvelle piste commence. Rien ne s'affiche tant qu'une fenêtre de rox a le focus
+settings-application-track-notifications-blocked = Les notifications de rox sont désactivées dans les réglages du système, donc aucune ne s'affichera tant que tu ne les autorises pas là-bas
 settings-application-section-ai = IA
 settings-application-section-control-socket = Socket de contrôle
 settings-application-section-data = Données

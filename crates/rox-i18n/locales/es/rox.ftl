@@ -1113,6 +1113,7 @@ settings-application-mini-on-top = Reproductor mini siempre encima
     .description = Mantén la ventana sobre las demás mientras está en la disposición mini. Es el mismo fijado que pone ahí el botón de fijar de los controles de ventana
 settings-application-track-notifications = Notificaciones de pista
     .description = Muestra una notificación con el título, el artista y la portada cuando empieza una pista nueva. No aparece ninguna mientras una ventana de rox tiene el foco
+settings-application-track-notifications-blocked = Las notificaciones de rox están desactivadas en los ajustes del sistema, así que no aparecerá ninguna hasta que las permitas allí
 settings-application-section-ai = IA
 settings-application-section-control-socket = Socket de control
 settings-application-section-data = Datos

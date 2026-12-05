@@ -1116,6 +1116,7 @@ settings-application-mini-on-top = Мини-плеер поверх окон
     .description = Держать окно поверх остальных, пока оно на мини-макете. Это то же закрепление, что ставит там кнопка закрепления в управлении окном
 settings-application-track-notifications = Уведомления о треках
     .description = Показывать уведомление с названием, исполнителем и обложкой, когда начинается новый трек. Пока окно rox в фокусе, уведомления не появляются
+settings-application-track-notifications-blocked = Уведомления rox отключены в системных настройках, поэтому они не появятся, пока вы не разрешите их там
 settings-application-section-ai = ИИ
 settings-application-section-control-socket = Управляющий сокет
 settings-application-section-data = Данные

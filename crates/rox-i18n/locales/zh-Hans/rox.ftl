@@ -1087,6 +1087,7 @@ settings-application-mini-on-top = 迷你播放器置顶
     .description = 窗口处于迷你布局时保持在其他窗口之上。和窗口控制的置顶按钮在那里设置的是同一个状态
 settings-application-track-notifications = 曲目通知
     .description = 新曲目开始播放时显示包含标题、艺人和封面的通知。rox 窗口处于焦点时不显示
+settings-application-track-notifications-blocked = rox 的通知已在系统设置中关闭，在那里允许之前不会显示任何通知
 settings-application-section-ai = AI
 settings-application-section-control-socket = 控制套接字
 settings-application-section-data = 数据

@@ -1121,6 +1121,7 @@ settings-application-mini-on-top = Міні-плеєр поверх вікон
     .description = Тримати вікно поверх інших, поки воно на міні-розкладці. Це те саме закріплення, що його там ставить кнопка закріплення в керуванні вікном
 settings-application-track-notifications = Сповіщення про треки
     .description = Показувати сповіщення з назвою, виконавцем і обкладинкою, коли починається новий трек. Поки вікно rox у фокусі, сповіщення не з'являються
+settings-application-track-notifications-blocked = Сповіщення rox вимкнено в системних налаштуваннях, тому вони не з'являться, доки ви не дозволите їх там
 settings-application-section-ai = ШІ
 settings-application-section-control-socket = Керувальний сокет
 settings-application-section-data = Дані

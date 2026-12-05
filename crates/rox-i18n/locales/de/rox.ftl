@@ -1099,6 +1099,7 @@ settings-application-mini-on-top = Mini-Player im Vordergrund
     .description = Das Fenster über anderen halten, solange es auf dem Mini-Layout ist. Dieselbe Anheftung, die die Anheften-Schaltfläche der Fenstersteuerung dort setzt
 settings-application-track-notifications = Titelbenachrichtigungen
     .description = Eine Benachrichtigung mit Titel, Interpret und Cover anzeigen, wenn ein neuer Titel startet. Solange ein rox-Fenster den Fokus hat, erscheint keine
+settings-application-track-notifications-blocked = Benachrichtigungen für rox sind in den Systemeinstellungen ausgeschaltet. Erst wenn du sie dort erlaubst, erscheinen welche
 settings-application-section-ai = KI
 settings-application-section-control-socket = Steuersocket
 settings-application-section-data = Daten

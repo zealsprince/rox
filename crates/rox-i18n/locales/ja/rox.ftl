@@ -1087,6 +1087,7 @@ settings-application-mini-on-top = ミニプレーヤーを最前面に
     .description = ミニレイアウトの間はウィンドウを他のウィンドウより前面に保つ。ウィンドウコントロールの固定ボタンがそこで切り替えるのと同じ設定
 settings-application-track-notifications = トラック通知
     .description = 新しいトラックの再生が始まったら、タイトル、アーティスト、カバーを通知で表示する。rox のウィンドウにフォーカスがある間は表示しない
+settings-application-track-notifications-blocked = rox の通知はシステム設定でオフになっている。そこで許可するまで通知は表示されない
 settings-application-section-ai = AI
 settings-application-section-control-socket = 制御ソケット
 settings-application-section-data = データ

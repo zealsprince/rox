@@ -1,11 +1,39 @@
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+use std::sync::Arc;
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use gpui::App;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 use gpui::Global;
 
 use crate::integrations::media_controls::NowPlayingMeta;
 
+#[cfg(target_os = "macos")]
+mod mac;
+
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn supported() -> bool {
-    cfg!(target_os = "linux")
+    cfg!(any(target_os = "linux", target_os = "windows"))
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn supported() -> bool {
+    static BUNDLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *BUNDLED.get_or_init(mac::bundled)
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+static BLOCKED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+pub(crate) fn blocked() -> bool {
+    BLOCKED.load(Ordering::Relaxed)
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+pub(crate) fn blocked() -> bool {
+    false
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -83,41 +111,51 @@ pub(crate) fn wanted(cx: &mut App) -> bool {
     !focused
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 #[derive(Default)]
 struct Notifier {
     tx: Option<async_channel::Sender<Push>>,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 impl Global for Notifier {}
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 enum Push {
     Show(Notice, Option<String>),
     Close,
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    Enable,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 pub(crate) fn show(notice: Notice, cover: Option<String>, cx: &mut App) {
-    if !rox_core::settings::track_notifications() {
+    if !supported() || !rox_core::settings::track_notifications() {
         return;
     }
 
-    let tx = match cx.default_global::<Notifier>().tx.clone() {
-        Some(tx) => tx,
-        None => {
-            let (tx, rx) = async_channel::unbounded();
-            cx.background_executor().spawn(serve(rx)).detach();
-            cx.default_global::<Notifier>().tx = Some(tx.clone());
-            tx
-        }
-    };
-    let _ = tx.try_send(Push::Show(notice, cover));
+    let _ = sender(cx).try_send(Push::Show(notice, cover));
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 pub(crate) fn show(_notice: Notice, _cover: Option<String>, _cx: &mut App) {}
+
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+fn sender(cx: &mut App) -> async_channel::Sender<Push> {
+    if let Some(tx) = cx.default_global::<Notifier>().tx.clone() {
+        return tx;
+    }
+
+    let (tx, rx) = async_channel::unbounded();
+    spawn(rx, cx);
+    cx.default_global::<Notifier>().tx = Some(tx.clone());
+    tx
+}
+
+#[cfg(target_os = "linux")]
+fn spawn(rx: async_channel::Receiver<Push>, cx: &mut App) {
+    cx.background_executor().spawn(serve(rx)).detach();
+}
 
 #[cfg(target_os = "linux")]
 pub(crate) fn sync(cx: &mut App) {
@@ -130,7 +168,20 @@ pub(crate) fn sync(cx: &mut App) {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+pub(crate) fn sync(cx: &mut App) {
+    if !supported() {
+        return;
+    }
+
+    let push = match rox_core::settings::track_notifications() {
+        true => Push::Enable,
+        false => Push::Close,
+    };
+    let _ = sender(cx).try_send(push);
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 pub(crate) fn sync(_cx: &mut App) {}
 
 #[cfg(target_os = "linux")]
@@ -247,6 +298,288 @@ fn escape_markup(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+pub(crate) enum Heard {
+    Allowed,
+    Blocked,
+    Failed(String),
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+pub(crate) type Report = Arc<dyn Fn(Heard) + Send + Sync>;
+
+#[cfg(target_os = "macos")]
+use mac::Toaster;
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn spawn(rx: async_channel::Receiver<Push>, cx: &mut App) {
+    let (heard_tx, heard_rx) = async_channel::unbounded();
+    cx.spawn(async move |cx| listen(heard_rx, cx).await)
+        .detach();
+    let report: Report = Arc::new(move |heard| {
+        let _ = heard_tx.try_send(heard);
+    });
+
+    // The platform calls block, so they get a thread of their own instead of an executor's.
+    let spawned = std::thread::Builder::new()
+        .name("notifications".into())
+        .spawn(move || {
+            let mut toaster = Toaster::new(report);
+            while let Ok(push) = rx.recv_blocking() {
+                match push {
+                    Push::Enable => toaster.enable(),
+
+                    Push::Show(notice, cover) => {
+                        let cover =
+                            cover.and_then(|url| url::Url::parse(&url).ok()?.to_file_path().ok());
+                        toaster.show(&notice.summary, &notice.body, cover.as_deref());
+                    }
+
+                    Push::Close => toaster.close(),
+                }
+            }
+        });
+
+    if let Err(err) = spawned {
+        log::warn!("notifications: no worker thread, no track notifications: {err}");
+    }
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+async fn listen(rx: async_channel::Receiver<Heard>, cx: &mut gpui::AsyncApp) {
+    let mut warned = false;
+    while let Ok(heard) = rx.recv().await {
+        let blocked = match heard {
+            Heard::Allowed => false,
+
+            Heard::Blocked => true,
+
+            Heard::Failed(err) => {
+                if warned {
+                    log::debug!("notifications: {err}");
+                } else {
+                    log::warn!("notifications: the system refused a notification: {err}");
+                    warned = true;
+                }
+                continue;
+            }
+        };
+
+        if BLOCKED.swap(blocked, Ordering::Relaxed) == blocked {
+            continue;
+        }
+
+        if blocked {
+            log::warn!("notifications: turned off for rox in the system settings");
+        }
+        cx.update(|cx| cx.refresh_windows()).ok();
+    }
+}
+
+#[cfg(target_os = "windows")]
+const AUMID: &str = rox_core::install::APP_ID_RDNS;
+
+#[cfg(target_os = "windows")]
+const TAG: &str = "now-playing";
+
+#[cfg(target_os = "windows")]
+const GROUP: &str = "rox";
+
+#[cfg(target_os = "windows")]
+struct Toaster {
+    report: Report,
+    notifier: Option<windows::UI::Notifications::ToastNotifier>,
+    shown: Option<windows::UI::Notifications::ToastNotification>,
+    current: Arc<std::sync::atomic::AtomicU64>,
+}
+
+#[cfg(target_os = "windows")]
+impl Toaster {
+    fn new(report: Report) -> Toaster {
+        Toaster {
+            report,
+            notifier: None,
+            shown: None,
+            current: Arc::default(),
+        }
+    }
+
+    fn enable(&mut self) {
+        if let Err(err) = self.notifier() {
+            (self.report)(Heard::Failed(err.message()));
+        }
+    }
+
+    fn show(&mut self, summary: &str, body: &str, cover: Option<&std::path::Path>) {
+        if let Err(err) = self.toast(summary, body, cover) {
+            (self.report)(Heard::Failed(err.message()));
+        }
+    }
+
+    fn close(&mut self) {
+        use windows::UI::Notifications::ToastNotificationManager;
+
+        let notifier = self.notifier.take();
+        if let (Some(notifier), Some(toast)) = (notifier, self.shown.take()) {
+            let _ = notifier.Hide(&toast);
+        }
+        let _ = ToastNotificationManager::History().and_then(|history| {
+            history.RemoveGroupedTagWithId(&TAG.into(), &GROUP.into(), &AUMID.into())
+        });
+
+        if let Err(err) = identity::remove() {
+            (self.report)(Heard::Failed(err.message()));
+        }
+    }
+
+    fn notifier(&mut self) -> windows::core::Result<windows::UI::Notifications::ToastNotifier> {
+        use windows::UI::Notifications::{NotificationSetting, ToastNotificationManager};
+
+        if let Some(notifier) = &self.notifier {
+            return Ok(notifier.clone());
+        }
+
+        identity::register()?;
+        let notifier = ToastNotificationManager::CreateToastNotifierWithId(&AUMID.into())?;
+        let blocked = notifier
+            .Setting()
+            .is_ok_and(|setting| setting != NotificationSetting::Enabled);
+        (self.report)(match blocked {
+            true => Heard::Blocked,
+            false => Heard::Allowed,
+        });
+
+        self.notifier = Some(notifier.clone());
+        Ok(notifier)
+    }
+
+    fn toast(
+        &mut self,
+        summary: &str,
+        body: &str,
+        cover: Option<&std::path::Path>,
+    ) -> windows::core::Result<()> {
+        use windows::Data::Xml::Dom::XmlDocument;
+        use windows::Foundation::TypedEventHandler;
+        use windows::UI::Notifications::{
+            ToastDismissalReason, ToastDismissedEventArgs, ToastNotification,
+            ToastNotificationManager,
+        };
+
+        let notifier = self.notifier()?;
+        let cover = cover
+            .and_then(|path| url::Url::from_file_path(path).ok())
+            .map(String::from);
+
+        let doc = XmlDocument::new()?;
+        doc.LoadXml(&toast_xml(summary, body, cover.as_deref()).into())?;
+        let toast = ToastNotification::CreateToastNotification(&doc)?;
+        // The same tag and group replace the toast already up.
+        toast.SetTag(&TAG.into())?;
+        toast.SetGroup(&GROUP.into())?;
+
+        // A toast that times out would otherwise stay in the notification centre.
+        let generation = self.current.fetch_add(1, Ordering::Relaxed) + 1;
+        let current = self.current.clone();
+        toast.Dismissed(&TypedEventHandler::new(
+            move |_, args: windows::core::Ref<'_, ToastDismissedEventArgs>| {
+                let timed_out = args.ok()?.Reason()? == ToastDismissalReason::TimedOut;
+                if timed_out && current.load(Ordering::Relaxed) == generation {
+                    ToastNotificationManager::History()?.RemoveGroupedTagWithId(
+                        &TAG.into(),
+                        &GROUP.into(),
+                        &AUMID.into(),
+                    )?;
+                }
+                Ok(())
+            },
+        ))?;
+
+        notifier.Show(&toast)?;
+        self.shown = Some(toast);
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod identity {
+    use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+    use windows::Win32::System::Registry::{
+        HKEY_CURRENT_USER, REG_SZ, RegDeleteTreeW, RegSetKeyValueW,
+    };
+    use windows::core::{PCWSTR, w};
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    // An unpackaged app's toasts are dropped unless its AppUserModelID is registered here.
+    fn key() -> Vec<u16> {
+        wide(&format!(
+            "Software\\Classes\\AppUserModelId\\{}",
+            super::AUMID
+        ))
+    }
+
+    pub(super) fn register() -> windows::core::Result<()> {
+        let key = key();
+        let name = wide(rox_core::APP_ID);
+
+        // SAFETY: every pointer is NUL-terminated and outlives the call; the count covers `name`.
+        unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                PCWSTR(key.as_ptr()),
+                w!("DisplayName"),
+                REG_SZ.0,
+                Some(name.as_ptr().cast()),
+                (name.len() * 2) as u32,
+            )
+        }
+        .ok()
+    }
+
+    pub(super) fn remove() -> windows::core::Result<()> {
+        let key = key();
+
+        // SAFETY: the key is NUL-terminated and outlives the call.
+        match unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr())) } {
+            ERROR_SUCCESS | ERROR_FILE_NOT_FOUND => Ok(()),
+            status => status.ok(),
+        }
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn toast_xml(summary: &str, body: &str, cover: Option<&str>) -> String {
+    // ToastGeneric shows three text lines at most.
+    let texts: String = std::iter::once(summary)
+        .chain(body.lines().take(2))
+        .map(|line| format!("<text>{}</text>", escape_xml(line)))
+        .collect();
+    let image = cover
+        .map(|src| {
+            format!(
+                r#"<image placement="appLogoOverride" src="{}"/>"#,
+                escape_xml(src)
+            )
+        })
+        .unwrap_or_default();
+
+    format!(
+        r#"<toast duration="short"><visual><binding template="ToastGeneric">{texts}{image}</binding></visual><audio silent="true"/></toast>"#
+    )
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn escape_xml(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -338,6 +671,28 @@ mod tests {
 
         assert!(!gate.due(Some(&1), false, true));
         assert!(gate.due(Some(&2), false, true));
+    }
+
+    #[test]
+    fn a_toast_escapes_its_text_and_keeps_three_lines() {
+        let xml = toast_xml(
+            "Rock & <Roll>",
+            "Tom \"T\" O'Neil\nAlbum\nExtra",
+            Some("file:///C:/a&b.jpg"),
+        );
+
+        assert!(xml.contains("<text>Rock &amp; &lt;Roll&gt;</text>"));
+        assert!(xml.contains("<text>Tom &quot;T&quot; O&apos;Neil</text><text>Album</text><image"));
+        assert!(!xml.contains("Extra"));
+        assert!(xml.contains(r#"src="file:///C:/a&amp;b.jpg""#));
+        assert!(xml.contains(r#"<audio silent="true"/>"#));
+    }
+
+    #[test]
+    fn a_toast_without_a_body_or_cover_is_only_its_title() {
+        let xml = toast_xml("Song", "", None);
+
+        assert!(xml.contains(r#"<binding template="ToastGeneric"><text>Song</text></binding>"#));
     }
 
     #[cfg(target_os = "linux")]

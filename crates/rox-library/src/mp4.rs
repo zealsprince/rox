@@ -63,6 +63,43 @@ pub(crate) fn has_absolute_fragment_offsets(path: &Path) -> bool {
         .any(|moof| moof_has_base_offset(&mut file, moof))
 }
 
+/// Every child of `moov.udta.meta.ilst` as stored, header included. No ilst reads as none.
+pub(crate) fn ilst_children(path: &Path) -> Option<Vec<Vec<u8>>> {
+    let mut file = File::open(path).ok()?;
+    let end = file.seek(SeekFrom::End(0)).ok()?;
+
+    let moov = find(&mut file, 0..end, b"moov")?;
+    let Some(udta) = find(&mut file, moov, b"udta") else {
+        return Some(Vec::new());
+    };
+    let Some(meta) = find(&mut file, udta, b"meta") else {
+        return Some(Vec::new());
+    };
+
+    // An ISO meta is a full box; a QuickTime one starts straight on its first child.
+    let full = head(&mut file, meta.clone(), 8)?.get(4..8) != Some(b"hdlr");
+    let children = if full { meta.start + 4..meta.end } else { meta };
+    let Some(ilst) = find(&mut file, children, b"ilst") else {
+        return Some(Vec::new());
+    };
+
+    // Children sit back to back, so each one starts where the last ended.
+    let mut spans = Vec::new();
+    let mut start = ilst.start;
+    walk(&mut file, ilst, |_, body| {
+        spans.push(start..body.end);
+        start = body.end;
+        ControlFlow::Continue(())
+    })?;
+
+    let mut out = Vec::with_capacity(spans.len());
+    for span in spans {
+        let len = usize::try_from(span.end - span.start).ok()?;
+        out.push(head(&mut file, span, len)?);
+    }
+    Some(out)
+}
+
 fn moof_has_base_offset(file: &mut File, moof: Range<u64>) -> bool {
     let mut trafs = Vec::new();
     let _ = walk(file, moof, |kind, body| {

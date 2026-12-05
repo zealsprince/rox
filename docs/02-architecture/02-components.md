@@ -125,6 +125,10 @@ Contract:
 - Custom and arbitrary tag fields go through lofty's format-specific tag types (ID3v2
   TXXX, MP4 freeform atoms, Vorbis keys), not the generic key abstraction, which has no
   slot for unknown keys and can drop them.
+- A commit rewrites only the frames, atoms and comments its changes own. Everything else
+  goes back as the file stored it, in its order, and a write that would change any of it
+  fails and leaves the file as it was. The exceptions are an ID3v2.3 tag, written as v2.4
+  with its date frames converted, and the broken ID3 shapes the tag source repairs.
 
 ## Artwork service
 

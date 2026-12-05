@@ -733,6 +733,18 @@ fn commit_inner(
         FileType::Flac => Some(flac_comments(path)?),
         _ => None,
     };
+    let id3_before = match kind {
+        FileType::Mpeg => id3_frames(path).ok().flatten(),
+        _ => None,
+    };
+    let tail_before = match kind {
+        FileType::Mpeg => Some(mpeg_tail(path)?),
+        _ => None,
+    };
+    let ilst_before = match kind {
+        FileType::Mp4 => crate::mp4::ilst_children(path),
+        _ => None,
+    };
     let changes = resolve_tempo(kind, expand_rating(changes))?;
     let changes = changes.as_slice();
     if kind == FileType::Opus
@@ -761,6 +773,7 @@ fn commit_inner(
         Vec::new()
     };
 
+    let rescued = rescue.is_some();
     rox_package::fresh::copy(path, tmp).map_err(|e| format!("copy for write: {e}"))?;
     write_tags(tmp, kind, changes, rescue, pictures)?;
 
@@ -775,6 +788,20 @@ fn commit_inner(
     }
     if let Some(before) = &flac_before {
         verify_comments(before, &flac_comments(tmp)?, changes)?;
+    }
+
+    let touched = Touched::new(changes);
+    if let Some(before) = &id3_before {
+        let owned_pictures = !pictures.is_empty() || rescued;
+        verify_id3(before, tmp, &touched, owned_pictures)?;
+    }
+    if let Some(before) = &tail_before
+        && *before != mpeg_tail(tmp)?
+    {
+        return Err("verify: the ID3v1 or APE tag changed across the write".into());
+    }
+    if let Some(before) = &ilst_before {
+        verify_mp4(before, tmp, &touched, !pictures.is_empty())?;
     }
 
     // Flush before the rename, or a power cut can leave a truncated file. Needs write access:
@@ -803,6 +830,10 @@ fn write_tags(
         FileType::Mpeg => {
             // Padding past the tag's declared size makes lofty's write probe miss the audio.
             fold_tag_gap(&mut file)?;
+
+            // A tag this can't walk goes through lofty alone, without the frame check.
+            let before = id3_frames(tmp).ok().flatten();
+            let owned_pictures = !pictures.is_empty() || rescue.is_some();
 
             let mut source = crate::tag_source::open(tmp).map_err(|e| format!("open: {e}"))?;
             let mut mpeg = MpegFile::read_from(&mut source, parse_opts())
@@ -833,7 +864,14 @@ fn write_tags(
             let mut flags = *tag.flags();
             flags.unsynchronisation = false;
             tag.set_flags(flags);
+            if let Some(before) = &before {
+                tag = keep_unowned_frames(tag, before, &Touched::new(changes), owned_pictures)?;
+            }
             mpeg.set_id3v2(tag);
+
+            // Left out of the save, lofty leaves these tags' bytes where they are.
+            mpeg.remove_id3v1();
+            mpeg.remove_ape();
             file.rewind().map_err(|e| format!("rewind: {e}"))?;
             mpeg.save_to(&mut file, WriteOptions::default())
                 .map_err(|e| format!("write: {e}"))
@@ -862,6 +900,7 @@ fn write_tags(
                 .map_err(|e| format!("write: {e}"))
         }
         FileType::Mp4 => {
+            let before = crate::mp4::ilst_children(tmp);
             let mut mp4 = parse_mp4(tmp)?;
             let mut tag = mp4.ilst().cloned().unwrap_or_default();
             for change in changes {
@@ -884,7 +923,12 @@ fn write_tags(
             // No apply_rating on MP4: lofty maps the popularimeter to the `rate` atom, which no
             // player reads as stars.
             apply_pictures(&mut generic, pictures);
-            mp4.set_ilst(remainder.merge_tag(generic));
+            let mut ilst = remainder.merge_tag(generic);
+            if let Some(before) = &before {
+                let touched = Touched::new(changes);
+                ilst = keep_unowned_atoms(ilst, before, &touched, !pictures.is_empty())?;
+            }
+            mp4.set_ilst(ilst);
             file.rewind().map_err(|e| format!("rewind: {e}"))?;
             mp4.save_to(&mut file, WriteOptions::default())
                 .map_err(|e| format!("write: {e}"))
@@ -1263,6 +1307,33 @@ impl Touched {
 
     fn owns(&self, key: &str) -> bool {
         self.keys.iter().any(|k| k.eq_ignore_ascii_case(key)) || self.owns_named(key)
+    }
+
+    /// `key` is the frame's `mpeg_unknown_key`: a TXXX by its description, a PRIV by its owner.
+    fn owns_frame(&self, id: &str, key: &str, pictures: bool) -> bool {
+        if id == "APIC" {
+            return pictures;
+        }
+        self.keys.iter().any(|k| k.eq_ignore_ascii_case(key))
+            || [id, key, &key.to_ascii_uppercase()]
+                .into_iter()
+                .filter_map(|k| ItemKey::from_key(lofty::tag::TagType::Id3v2, k))
+                .any(|item| self.items.contains(&item))
+    }
+
+    fn owns_atom(&self, ident: &AtomIdent<'_>, pictures: bool) -> bool {
+        let full = match ident {
+            AtomIdent::Fourcc(fourcc) => fourcc.iter().copied().map(char::from).collect(),
+            AtomIdent::Freeform { mean, name } => format!("----:{mean}:{name}"),
+        };
+        match full.as_str() {
+            "covr" => return pictures,
+            "gnre" => return self.items.contains(&ItemKey::Genre),
+            _ => {}
+        }
+        self.keys.iter().any(|k| ilst_addresses(ident, k))
+            || ItemKey::from_key(lofty::tag::TagType::Mp4Ilst, &full)
+                .is_some_and(|item| self.items.contains(&item))
     }
 }
 
@@ -1773,6 +1844,439 @@ fn flac_comments(path: &Path) -> Result<Vec<u8>, String> {
 
     // No comment block reads as an empty vendor and no comments.
     Ok([&b"OpusTags"[..], &[0u8; 8]].concat())
+}
+
+/// One ID3v2 frame as stored, after any tag-wide unsynchronisation is undone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RawFrame {
+    id: [u8; 4],
+    flags: [u8; 2],
+    body: Vec<u8>,
+}
+
+/// The ID3v2 version and frames at the head of the file, read through `tag_source` so its repairs
+/// count as the starting point. No tag reads as none.
+fn id3_frames(path: &Path) -> Result<Option<(u8, Vec<RawFrame>)>, String> {
+    let mut source = crate::tag_source::open(path).map_err(|e| format!("open: {e}"))?;
+    let mut header = [0u8; 10];
+    if source.read_exact(&mut header).is_err() || &header[..3] != b"ID3" {
+        return Ok(None);
+    }
+
+    let version = header[3];
+    if !matches!(version, 3 | 4) {
+        return Ok(None);
+    }
+    let size = art::synchsafe(&header[6..10]).ok_or("malformed ID3v2 size")?;
+    let mut tag = vec![0u8; size as usize];
+    source
+        .read_exact(&mut tag)
+        .map_err(|e| format!("read: {e}"))?;
+    if version == 3 && header[5] & 0x80 != 0 {
+        tag = undo_unsync(&tag);
+    }
+
+    let mut pos = 0;
+    if header[5] & 0x40 != 0 {
+        let stated = tag.get(..4).ok_or("truncated extended header")?;
+        pos = match version {
+            3 => 4 + u32::from_be_bytes(stated.try_into().unwrap()) as usize,
+            _ => art::synchsafe(stated).ok_or("malformed extended header")? as usize,
+        };
+    }
+
+    let mut frames = Vec::new();
+    while let Some(head) = tag.get(pos..pos + 10) {
+        if !head[..4]
+            .iter()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        {
+            // Padding is zeros. Anything else means the walk lost its place, and a short frame
+            // list would drop every frame after this one from the rewrite.
+            if tag[pos..].iter().any(|&b| b != 0) {
+                return Err(
+                    "the ID3v2 tag has bytes after its last frame that aren't padding".into(),
+                );
+            }
+
+            break;
+        }
+        let stated = &head[4..8];
+        let len = match version {
+            4 => art::synchsafe(stated).ok_or("malformed frame size")?,
+            _ => u32::from_be_bytes(stated.try_into().unwrap()),
+        } as usize;
+        let body = tag
+            .get(pos + 10..pos + 10 + len)
+            .ok_or("a frame runs past the end of the tag")?;
+        frames.push(RawFrame {
+            id: head[..4].try_into().unwrap(),
+            flags: head[8..10].try_into().unwrap(),
+            body: body.to_vec(),
+        });
+        pos += 10 + len;
+    }
+    Ok(Some((version, frames)))
+}
+
+/// v2.3 frames lofty folds into v2.4 ones on read, and what it folds them into. The rewrite as
+/// v2.4 needs them converted, so they're the one exception to keeping a frame as stored.
+const ID3V23_UPGRADED: [&str; 5] = ["TYER", "TDAT", "TIME", "TORY", "IPLS"];
+const ID3V24_UPGRADES: [&str; 5] = ["TDRC", "TDOR", "TIPL", "TDAT", "TIME"];
+
+/// A frame as a reader sees it: per-frame unsynchronisation and length prefix undone, and the
+/// status flags in a form both versions share.
+#[derive(Debug, PartialEq, Eq)]
+struct PlainFrame {
+    id: [u8; 4],
+    status: [bool; 3],
+    body: Vec<u8>,
+}
+
+impl PlainFrame {
+    fn id(&self) -> &str {
+        std::str::from_utf8(&self.id).unwrap_or_default()
+    }
+
+    /// The frame's `mpeg_unknown_key`, read off the stored bytes.
+    fn key(&self) -> String {
+        let body = &self.body;
+        match &self.id {
+            b"TXXX" | b"WXXX" => id3_text(
+                body.first().copied().unwrap_or(0),
+                &body[1.min(body.len())..],
+            ),
+            b"PRIV" | b"UFID" => format!("{}:{}", self.id(), id3_text(0, body)),
+            _ => self.id().to_string(),
+        }
+    }
+
+    fn carried(&self) -> Frame<'static> {
+        let mut frame = lofty::id3::v2::BinaryFrame::new(
+            lofty::id3::v2::FrameId::Valid(Cow::Owned(self.id().to_string())),
+            self.body.clone(),
+        );
+        frame.set_flags(lofty::id3::v2::FrameFlags {
+            tag_alter_preservation: self.status[0],
+            file_alter_preservation: self.status[1],
+            read_only: self.status[2],
+            ..Default::default()
+        });
+        Frame::Binary(frame)
+    }
+}
+
+/// None for a frame lofty can't write back unchanged: compressed, encrypted, grouped, or with a
+/// flag it doesn't know.
+fn plain_frame(version: u8, frame: &RawFrame) -> Option<PlainFrame> {
+    let [a, b] = frame.flags;
+    let (status, unsync, length) = match version {
+        4 => {
+            if a & 0x8F != 0 || b & !0x03 != 0 {
+                return None;
+            }
+            (
+                [a & 0x40 != 0, a & 0x20 != 0, a & 0x10 != 0],
+                b & 0x02 != 0,
+                b & 0x01 != 0,
+            )
+        }
+        _ => {
+            if a & 0x1F != 0 || b != 0 {
+                return None;
+            }
+            ([a & 0x80 != 0, a & 0x40 != 0, a & 0x20 != 0], false, false)
+        }
+    };
+
+    let body = if length {
+        frame.body.get(4..)?
+    } else {
+        &frame.body[..]
+    };
+    let body = if unsync {
+        undo_unsync(body)
+    } else {
+        body.to_vec()
+    };
+    Some(PlainFrame {
+        id: frame.id,
+        status,
+        body,
+    })
+}
+
+/// The first string in an ID3v2 text field, up to its terminator.
+fn id3_text(encoding: u8, bytes: &[u8]) -> String {
+    match encoding {
+        1 | 2 => {
+            let mut units: Vec<u16> = bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&pair| match encoding {
+                    2 => u16::from_be_bytes(pair),
+                    _ => u16::from_le_bytes(pair),
+                })
+                .take_while(|&unit| unit != 0)
+                .collect();
+            match units.first() {
+                Some(0xFFFE) => {
+                    units.remove(0);
+                    units.iter_mut().for_each(|unit| *unit = unit.swap_bytes());
+                }
+                Some(0xFEFF) => drop(units.remove(0)),
+                _ => {}
+            }
+            String::from_utf16_lossy(&units)
+        }
+
+        3 => String::from_utf8_lossy(bytes.split(|&b| b == 0).next().unwrap_or_default())
+            .into_owned(),
+
+        _ => bytes
+            .iter()
+            .take_while(|&&b| b != 0)
+            .map(|&b| char::from(b))
+            .collect(),
+    }
+}
+
+/// `merged` is the tag the edit produced through lofty's generic tag. Every frame the edit
+/// doesn't own goes back as the file stored it instead.
+fn keep_unowned_frames(
+    merged: Id3v2Tag,
+    before: &(u8, Vec<RawFrame>),
+    touched: &Touched,
+    pictures: bool,
+) -> Result<Id3v2Tag, String> {
+    let (version, frames) = before;
+    let mut out = Id3v2Tag::default();
+    out.set_flags(*merged.flags());
+
+    for frame in frames {
+        let id = String::from_utf8_lossy(&frame.id).into_owned();
+        if *version == 3 && ID3V23_UPGRADED.contains(&id.as_str()) {
+            continue;
+        }
+        let plain = plain_frame(*version, frame);
+        let key = plain.as_ref().map_or_else(|| id.clone(), PlainFrame::key);
+        if touched.owns_frame(&id, &key, pictures) {
+            continue;
+        }
+        let Some(plain) = plain else {
+            return Err(format!(
+                "writing tags into an MP3 file with a compressed, encrypted or grouped {id} frame \
+                 is not supported"
+            ));
+        };
+        let _ = out.insert(plain.carried());
+    }
+
+    for frame in merged {
+        let id = frame.id_str().to_string();
+        let upgrade = *version == 3 && ID3V24_UPGRADES.contains(&id.as_str());
+        if upgrade || touched.owns_frame(&id, &mpeg_unknown_key(&frame), pictures) {
+            let _ = out.insert(frame);
+        }
+    }
+    Ok(out)
+}
+
+fn verify_id3(
+    before: &(u8, Vec<RawFrame>),
+    tmp: &Path,
+    touched: &Touched,
+    pictures: bool,
+) -> Result<(), String> {
+    // lofty strips a tag left with no frames.
+    let (version, after) = id3_frames(tmp)?.unwrap_or((4, Vec::new()));
+    let kept = |version: u8, frames: &[RawFrame], skip: &[&str]| -> Vec<PlainFrame> {
+        frames
+            .iter()
+            .filter_map(|frame| plain_frame(version, frame))
+            .filter(|frame| {
+                !(before.0 == 3 && skip.contains(&frame.id()))
+                    && !touched.owns_frame(frame.id(), &frame.key(), pictures)
+            })
+            .collect()
+    };
+
+    let old = kept(before.0, &before.1, &ID3V23_UPGRADED);
+    let new = kept(version, &after, &ID3V24_UPGRADES);
+    if old != new {
+        let at = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+        let id = old.get(at).or(new.get(at)).map_or("", PlainFrame::id);
+        return Err(format!(
+            "verify: a frame the commit didn't touch changed across the write: {id}"
+        ));
+    }
+    Ok(())
+}
+
+/// What follows the audio of an MP3: an ID3v1 or APE tag, which a commit never rewrites.
+fn mpeg_tail(path: &Path) -> Result<Vec<u8>, String> {
+    let end = audio_span(path, FileType::Mpeg)?
+        .last()
+        .map_or(0, |&(_, end)| end);
+    let mut file = fs::File::open(path).map_err(|e| format!("open: {e}"))?;
+    file.seek(SeekFrom::Start(end))
+        .map_err(|e| format!("seek: {e}"))?;
+
+    let mut tail = Vec::new();
+    file.read_to_end(&mut tail)
+        .map_err(|e| format!("read: {e}"))?;
+    Ok(tail)
+}
+
+/// The ident an ilst child is filed under, read off its stored bytes.
+fn atom_ident(raw: &[u8]) -> Option<AtomIdent<'static>> {
+    let fourcc: [u8; 4] = raw.get(4..8)?.try_into().ok()?;
+    if &fourcc != b"----" {
+        return Some(AtomIdent::Fourcc(fourcc));
+    }
+
+    let children = atom_children(raw.get(8..)?)?;
+    let text = |kind: &[u8; 4], child: Option<&(&[u8; 4], &[u8])>| -> Option<String> {
+        let (found, body) = child?;
+        (*found == kind)
+            .then(|| String::from_utf8(body.get(4..)?.to_vec()).ok())
+            .flatten()
+    };
+    Some(AtomIdent::Freeform {
+        mean: Cow::Owned(text(b"mean", children.first())?),
+        name: Cow::Owned(text(b"name", children.get(1))?),
+    })
+}
+
+fn atom_children(mut bytes: &[u8]) -> Option<Vec<(&[u8; 4], &[u8])>> {
+    let mut out = Vec::new();
+    while !bytes.is_empty() {
+        let size = u32::from_be_bytes(bytes.get(..4)?.try_into().ok()?) as usize;
+        if size < 8 || size > bytes.len() {
+            return None;
+        }
+        out.push((bytes[4..8].try_into().ok()?, &bytes[8..size]));
+        bytes = &bytes[size..];
+    }
+    Some(out)
+}
+
+/// The child as lofty will write it back, or None when that wouldn't reproduce its bytes: lofty
+/// zeroes the locale and version fields and drops any child that isn't `data`.
+fn carried_atom(raw: &[u8]) -> Option<Atom<'static>> {
+    if u32::from_be_bytes(raw.get(..4)?.try_into().ok()?) as usize != raw.len() {
+        return None;
+    }
+    let ident = atom_ident(raw)?;
+    let mut children = atom_children(&raw[8..])?;
+    if matches!(ident, AtomIdent::Freeform { .. }) {
+        let header = children
+            .drain(..2)
+            .all(|(_, body)| body.get(..4) == Some(&[0; 4]));
+        if !header {
+            return None;
+        }
+    }
+
+    let mut data = Vec::with_capacity(children.len());
+    for (kind, body) in children {
+        if kind != b"data" || body.len() < 8 || body[0] != 0 || body[4..8] != [0; 4] {
+            return None;
+        }
+        let code = u32::from_be_bytes([0, body[1], body[2], body[3]]);
+        data.push(AtomData::Unknown {
+            code: lofty::mp4::DataType::from(code),
+            data: body[8..].to_vec(),
+        });
+    }
+    Atom::from_collection(ident, data)
+}
+
+fn is_ilst_padding(raw: &[u8]) -> bool {
+    matches!(raw.get(4..8), Some(b"free" | b"skip"))
+}
+
+/// The MP4 counterpart of `keep_unowned_frames`.
+fn keep_unowned_atoms(
+    merged: Ilst,
+    before: &[Vec<u8>],
+    touched: &Touched,
+    pictures: bool,
+) -> Result<Ilst, String> {
+    let mut out = Ilst::default();
+
+    for raw in before.iter().filter(|raw| !is_ilst_padding(raw)) {
+        let Some(ident) = atom_ident(raw) else {
+            return Err(
+                "writing tags into an MP4 file with an ilst entry that doesn't parse is \
+                        not supported"
+                    .into(),
+            );
+        };
+        if touched.owns_atom(&ident, pictures) {
+            continue;
+        }
+        let Some(atom) = carried_atom(raw) else {
+            return Err(format!(
+                "writing tags into an MP4 file with a {} atom that can't be written back unchanged \
+                 is not supported",
+                ilst_key(&ident)
+            ));
+        };
+        out.insert(atom);
+    }
+
+    for atom in merged {
+        if touched.owns_atom(atom.ident(), pictures) {
+            out.insert(atom);
+        }
+    }
+    Ok(out)
+}
+
+fn verify_mp4(
+    before: &[Vec<u8>],
+    tmp: &Path,
+    touched: &Touched,
+    pictures: bool,
+) -> Result<(), String> {
+    let after = crate::mp4::ilst_children(tmp).ok_or("verify: the rewritten ilst doesn't parse")?;
+    let kept = |atoms: &[Vec<u8>]| -> Vec<Vec<u8>> {
+        atoms
+            .iter()
+            .filter(|raw| {
+                !is_ilst_padding(raw)
+                    && !atom_ident(raw).is_some_and(|ident| touched.owns_atom(&ident, pictures))
+            })
+            .cloned()
+            .collect()
+    };
+
+    let (old, new) = (kept(before), kept(&after));
+    if old != new {
+        let at = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+        let key = old
+            .get(at)
+            .or(new.get(at))
+            .and_then(|raw| atom_ident(raw))
+            .map_or_else(String::new, |ident| ilst_key(&ident));
+        return Err(format!(
+            "verify: an atom the commit didn't touch changed across the write: {key}"
+        ));
+    }
+    Ok(())
+}
+
+fn undo_unsync(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == 0 && i > 0 && bytes[i - 1] == 0xFF {
+            continue;
+        }
+        out.push(b);
+    }
+    out
 }
 
 fn hash_span(path: &Path, spans: Vec<(u64, u64)>) -> Result<u64, String> {
@@ -3779,6 +4283,391 @@ mod tests {
         assert!(err.contains("NO SEPARATOR"), "{err}");
         assert_eq!(fs::read(&path).unwrap(), before);
         assert!(!tmp_path(&path).exists());
+    }
+
+    fn id3_frame(version: u8, id: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = id.to_vec();
+        match version {
+            4 => out.extend(synch(body.len() as u32)),
+            _ => out.extend((body.len() as u32).to_be_bytes()),
+        }
+        out.extend([0, 0]);
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn latin1(text: &str) -> Vec<u8> {
+        let mut out = vec![0];
+        out.extend(text.bytes());
+        out
+    }
+
+    /// The shapes real libraries carry, as each version stores them.
+    fn library_frames(version: u8) -> Vec<Vec<u8>> {
+        let mut utf16 = vec![1, 0xFF, 0xFE];
+        for unit in "\u{c4}rtist \u{2603}".encode_utf16() {
+            utf16.extend(unit.to_le_bytes());
+        }
+        let mut popm = b"Windows Media Player 9 Series\0".to_vec();
+        popm.extend([196, 0, 0, 0, 3]);
+        let mut apic = b"\0image/jpeg\0\x03\0".to_vec();
+        apic.extend(jpeg(0x11));
+        let mut private = b"WM/MediaClassPrimaryID\0".to_vec();
+        private.extend([0xBC, 0x7D, 0x60, 0xD1, 0x23, 0xE3, 0xE2, 0x4B]);
+
+        let mut frames = vec![
+            id3_frame(version, b"TIT2", &latin1("Old")),
+            id3_frame(version, b"TPE1", &utf16),
+            id3_frame(version, b"TCON", &latin1("(17)Rock")),
+            id3_frame(version, b"TRCK", &latin1("03/12")),
+            id3_frame(version, b"TPOS", &latin1("01/02")),
+            id3_frame(version, b"TKEY", &latin1("Am")),
+            id3_frame(version, b"TXXX", b"\0MY NOTE\0kept"),
+            id3_frame(version, b"COMM", b"\0eng\0hi"),
+            id3_frame(version, b"POPM", &popm),
+            id3_frame(version, b"APIC", &apic),
+            id3_frame(version, b"PRIV", &private),
+            id3_frame(version, b"MCDI", &[1, 2, 3, 4, 5, 6, 7, 8]),
+            id3_frame(version, b"TSSE", &latin1("LAME 3.100")),
+        ];
+        match version {
+            3 => {
+                frames.push(id3_frame(version, b"TYER", &latin1("2020")));
+                frames.push(id3_frame(version, b"TDAT", &latin1("0105")));
+            }
+            _ => frames.push(id3_frame(version, b"TDRC", &latin1("2020-05-01"))),
+        }
+        frames
+    }
+
+    fn id3v1() -> Vec<u8> {
+        let mut tag = b"TAG".to_vec();
+        for (text, len) in [("Old", 30), ("Artist", 30), ("Album", 30), ("2020", 4)] {
+            let mut field = text.as_bytes().to_vec();
+            field.resize(len, 0);
+            tag.extend(field);
+        }
+        tag.extend([0u8; 28]);
+        tag.extend([0, 3, 17]);
+        tag
+    }
+
+    fn mp3_with(dir: &Path, name: &str, version: u8, frames: &[Vec<u8>], v1: bool) -> PathBuf {
+        let body = frames.concat();
+        let mut bytes = vec![b'I', b'D', b'3', version, 0, 0];
+        bytes.extend(synch(body.len() as u32 + 64));
+        bytes.extend(body);
+        bytes.extend([0u8; 64]);
+        bytes.extend(mpeg_audio());
+        if v1 {
+            bytes.extend(id3v1());
+        }
+        let path = dir.join(name);
+        fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    fn ilst_data(kind: u32, payload: &[u8]) -> Vec<u8> {
+        let mut body = kind.to_be_bytes().to_vec();
+        body.extend([0u8; 4]);
+        body.extend_from_slice(payload);
+        m4a_atom(b"data", &body)
+    }
+
+    fn ilst_freeform(name: &str, payload: &[u8]) -> Vec<u8> {
+        let mut body = m4a_atom(b"mean", &[&[0u8; 4][..], ITUNES_MEAN.as_bytes()].concat());
+        body.extend(m4a_atom(
+            b"name",
+            &[&[0u8; 4][..], name.as_bytes()].concat(),
+        ));
+        body.extend(ilst_data(1, payload));
+        m4a_atom(b"----", &body)
+    }
+
+    /// The atoms an iTunes or ffmpeg file carries, stored as those tools store them.
+    fn library_atoms() -> Vec<Vec<u8>> {
+        vec![
+            m4a_atom(b"\xa9nam", &ilst_data(1, b"Old")),
+            m4a_atom(b"\xa9ART", &ilst_data(1, b"Artist")),
+            m4a_atom(b"\xa9too", &ilst_data(1, b"Lavf61.7.100")),
+            m4a_atom(b"trkn", &ilst_data(0, &[0, 0, 0, 3, 0, 12, 0, 0])),
+            m4a_atom(b"disk", &ilst_data(0, &[0, 0, 0, 1, 0, 2])),
+            m4a_atom(b"gnre", &ilst_data(0, &[0, 18])),
+            m4a_atom(b"tmpo", &ilst_data(21, &[0, 120])),
+            m4a_atom(b"cpil", &ilst_data(21, &[1])),
+            m4a_atom(b"rtng", &ilst_data(21, &[0])),
+            ilst_freeform("MY NOTE", "\u{dc}n\u{ef}c\u{f6}d\u{e9}".as_bytes()),
+            ilst_freeform("iTunNORM", b" 00000A2B 00000A2B"),
+            ilst_freeform("FMPS_Rating", b"0.8"),
+            m4a_atom(b"covr", &ilst_data(13, &jpeg(0x11))),
+            m4a_atom(b"xid ", &ilst_data(1, b"label:isrc:XX0000000000")),
+        ]
+    }
+
+    fn m4a_with(dir: &Path, name: &str, atoms: &[Vec<u8>]) -> PathBuf {
+        let mut hdlr = vec![0u8; 8];
+        hdlr.extend(b"mdirappl");
+        hdlr.extend([0u8; 9]);
+        let mut meta = vec![0u8; 4];
+        meta.extend(m4a_atom(b"hdlr", &hdlr));
+        meta.extend(m4a_atom(b"ilst", &atoms.concat()));
+        let udta = m4a_atom(b"udta", &m4a_atom(b"meta", &meta));
+
+        let path = dir.join(name);
+        fs::write(&path, m4a_bytes(&[m4a_mvhd(), udta])).unwrap();
+        path
+    }
+
+    fn plain_frames(path: &Path) -> (u8, Vec<PlainFrame>) {
+        let (version, frames) = id3_frames(path).unwrap().unwrap();
+        let plain = frames
+            .iter()
+            .map(|frame| plain_frame(version, frame).unwrap())
+            .collect();
+        (version, plain)
+    }
+
+    fn tail(path: &Path) -> Vec<u8> {
+        let bytes = fs::read(path).unwrap();
+        bytes[bytes.len() - 128..].to_vec()
+    }
+
+    #[test]
+    fn mp3_keeps_what_the_commit_didnt_touch() {
+        for version in [3u8, 4] {
+            let dir = scratch(&format!("mp3-survivors-{version}"));
+            let path = mp3_with(&dir, "track.mp3", version, &library_frames(version), true);
+            let (_, before) = plain_frames(&path);
+
+            commit(&path, &[set(Field::Title, "New")]).unwrap();
+
+            let (written, after) = plain_frames(&path);
+            assert_eq!(
+                written, 4,
+                "a v2.{version} tag is written as v2.4, as before this fix"
+            );
+            assert_eq!(tail(&path), id3v1(), "the ID3v1 tag is left as it was");
+
+            let survivors: Vec<&PlainFrame> = before
+                .iter()
+                .filter(|f| !matches!(f.id(), "TIT2" | "TYER" | "TDAT"))
+                .collect();
+            let kept: Vec<&PlainFrame> = after
+                .iter()
+                .filter(|f| !matches!(f.id(), "TIT2") && !(version == 3 && f.id() == "TDRC"))
+                .collect();
+            assert_eq!(
+                kept, survivors,
+                "v2.{version}: order, encodings and values survive"
+            );
+
+            let fields = read(&path).unwrap();
+            assert_eq!(value_of(&fields, &Field::Title).as_deref(), Some("New"));
+            assert_eq!(
+                value_of(&fields, &Field::Year).as_deref(),
+                Some("2020-05-01")
+            );
+            assert_eq!(value_of(&fields, &Field::TrackNo).as_deref(), Some("03"));
+            assert_eq!(crate::art::cover_art(&path).unwrap().0, jpeg(0x11));
+        }
+    }
+
+    #[test]
+    fn mp3_named_edits_change_only_their_own_frames() {
+        let cases: [(Field, &str, &[&str]); 16] = [
+            (Field::Title, "New", &["TIT2"]),
+            (Field::Artist, "New", &["TPE1"]),
+            (Field::Album, "New", &["TALB"]),
+            (Field::AlbumArtist, "New", &["TPE2"]),
+            (Field::Genre, "Jazz; Funk", &["TCON"]),
+            (Field::Year, "1999", &["TDRC"]),
+            (Field::TrackNo, "5", &["TRCK"]),
+            (Field::DiscNo, "2", &["TPOS"]),
+            (Field::Comment, "New", &["COMM"]),
+            (Field::Composer, "New", &["TCOM"]),
+            (Field::TitleSort, "New", &["TSOT"]),
+            (Field::ArtistSort, "New", &["TSOP"]),
+            (Field::AlbumArtistSort, "New", &["TSO2"]),
+            (Field::AlbumSort, "New", &["TSOA"]),
+            (Field::Lyrics, "New", &["USLT"]),
+            (Field::Rating, "7.5", &["POPM", rating::FMPS_KEY]),
+        ];
+
+        for (field, value, owned) in &cases {
+            let dir = scratch(&format!("mp3-owned-{field:?}"));
+            let path = mp3_with(&dir, "track.mp3", 4, &library_frames(4), true);
+            let others = |path: &Path| -> Vec<PlainFrame> {
+                plain_frames(path)
+                    .1
+                    .into_iter()
+                    .filter(|f| !owned.contains(&f.key().as_str()))
+                    .collect()
+            };
+            let before = others(&path);
+
+            commit(&path, &[set(field.clone(), value)]).unwrap();
+            assert_eq!(others(&path), before, "{field:?} set");
+            assert_eq!(
+                value_of(&read(&path).unwrap(), field).as_deref(),
+                Some(*value),
+                "{field:?} reads back"
+            );
+
+            // Clearing a number that carries a total writes `0/12`, which verify_fields refuses.
+            // That predates this check: the owned frame goes through lofty as it always did.
+            if matches!(field, Field::TrackNo | Field::DiscNo) {
+                continue;
+            }
+            commit(&path, &[clear(field.clone())]).unwrap();
+            assert_eq!(others(&path), before, "{field:?} cleared");
+            assert_eq!(value_of(&read(&path).unwrap(), field), None, "{field:?}");
+            assert_eq!(tail(&path), id3v1());
+        }
+    }
+
+    #[test]
+    fn mp3_number_edits_keep_the_total() {
+        let dir = scratch("mp3-track-number");
+        let path = mp3_with(&dir, "track.mp3", 4, &library_frames(4), false);
+
+        commit(&path, &[set(Field::TrackNo, "5"), set(Field::DiscNo, "2")]).unwrap();
+        let frames = plain_frames(&path).1;
+        let text = |id: &str| frames.iter().find(|f| f.id() == id).map(|f| f.body.clone());
+        assert_eq!(text("TRCK"), Some(b"\x035/12".to_vec()));
+        assert_eq!(text("TPOS"), Some(b"\x032/2".to_vec()));
+    }
+
+    #[test]
+    fn mp3_refuses_a_frame_lofty_cant_write_back() {
+        let dir = scratch("mp3-compressed");
+        let zlib = [0, 0, 0, 3, 120, 156, 99, 112, 204, 5, 0, 0, 242, 0, 175];
+        let mut compressed = id3_frame(4, b"TKEY", &zlib);
+        compressed[9] = 0x09;
+        let frames = [id3_frame(4, b"TIT2", &latin1("Old")), compressed];
+        let path = mp3_with(&dir, "track.mp3", 4, &frames, false);
+        let before = fs::read(&path).unwrap();
+
+        let err = commit(&path, &[set(Field::Title, "New")]).unwrap_err();
+        assert!(err.contains("TKEY"), "{err}");
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(!tmp_path(&path).exists());
+    }
+
+    #[test]
+    fn m4a_keeps_what_the_commit_didnt_touch() {
+        let dir = scratch("m4a-survivors");
+        let atoms = library_atoms();
+        let path = m4a_with(&dir, "track.m4a", &atoms);
+
+        commit(&path, &[set(Field::Title, "New")]).unwrap();
+
+        let after = crate::mp4::ilst_children(&path).unwrap();
+        let expected: Vec<Vec<u8>> = atoms[1..]
+            .iter()
+            .cloned()
+            .chain([m4a_atom(b"\xa9nam", &ilst_data(1, b"New"))])
+            .collect();
+        assert_eq!(
+            after, expected,
+            "every other atom keeps its bytes and its place"
+        );
+        assert_eq!(
+            value_of(&read(&path).unwrap(), &Field::Genre).as_deref(),
+            Some("Rock"),
+            "the numeric gnre still reads as its genre"
+        );
+    }
+
+    #[test]
+    fn m4a_named_edits_change_only_their_own_atoms() {
+        let cases: [(Field, &str, &[&[u8; 4]]); 4] = [
+            (Field::Genre, "Jazz", &[b"\xa9gen", b"gnre"]),
+            (Field::TrackNo, "5", &[b"trkn"]),
+            (Field::DiscNo, "2", &[b"disk"]),
+            (Field::Artist, "New", &[b"\xa9ART"]),
+        ];
+
+        for (field, value, owned) in &cases {
+            let dir = scratch(&format!("m4a-owned-{field:?}"));
+            let path = m4a_with(&dir, "track.m4a", &library_atoms());
+            let others = |path: &Path| -> Vec<Vec<u8>> {
+                crate::mp4::ilst_children(path)
+                    .unwrap()
+                    .into_iter()
+                    .filter(|raw| !owned.iter().any(|kind| &raw[4..8] == *kind))
+                    .collect()
+            };
+            let before = others(&path);
+
+            commit(&path, &[set(field.clone(), value)]).unwrap();
+            assert_eq!(others(&path), before, "{field:?}");
+            assert_eq!(
+                value_of(&read(&path).unwrap(), field).as_deref(),
+                Some(*value),
+                "{field:?} reads back"
+            );
+        }
+
+        let dir = scratch("m4a-owned-total");
+        let path = m4a_with(&dir, "track.m4a", &library_atoms());
+        commit(&path, &[set(Field::TrackNo, "5")]).unwrap();
+        let mp4 = parse_mp4(&path).unwrap();
+        let ilst = mp4.ilst().unwrap();
+        assert_eq!((ilst.track(), ilst.track_total()), (Some(5), Some(12)));
+    }
+
+    #[test]
+    fn m4a_refuses_an_atom_lofty_cant_write_back() {
+        let dir = scratch("m4a-locale");
+        let mut localised = m4a_atom(b"\xa9too", &ilst_data(1, b"Lavf"));
+        localised[23] = 0x01;
+        let atoms = [m4a_atom(b"\xa9nam", &ilst_data(1, b"Old")), localised];
+        let path = m4a_with(&dir, "track.m4a", &atoms);
+        let before = fs::read(&path).unwrap();
+
+        let err = commit(&path, &[set(Field::Title, "New")]).unwrap_err();
+        assert!(err.contains("\u{a9}too"), "{err}");
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(!tmp_path(&path).exists());
+    }
+
+    #[test]
+    fn an_id3_walk_that_loses_its_place_reads_as_an_error() {
+        let dir = scratch("id3-lost-walk");
+
+        let clean = mp3_with(&dir, "clean.mp3", 4, &library_frames(4), false);
+        let whole = id3_frames(&clean).unwrap().unwrap().1.len();
+        assert_eq!(whole, library_frames(4).len());
+
+        // Bytes that are neither a frame id nor padding, with real frames after them.
+        let mut frames = vec![id3_frame(4, b"TIT2", &latin1("Kept"))];
+        frames.push(b"\x01\x02not a frame".to_vec());
+        frames.extend(library_frames(4));
+        let lost = mp3_with(&dir, "lost.mp3", 4, &frames, false);
+
+        assert!(id3_frames(&lost).is_err());
+    }
+
+    #[test]
+    fn id3_and_ilst_checks_catch_a_changed_neighbour() {
+        let dir = scratch("verify-neighbours");
+        let touched = Touched::new(&[set(Field::Title, "New")]);
+
+        let mp3 = mp3_with(&dir, "a.mp3", 4, &library_frames(4), false);
+        let before = id3_frames(&mp3).unwrap().unwrap();
+        let mut frames = library_frames(4);
+        frames[5] = id3_frame(4, b"TKEY", &latin1("Bm"));
+        let changed = mp3_with(&dir, "b.mp3", 4, &frames, false);
+        let err = verify_id3(&before, &changed, &touched, false).unwrap_err();
+        assert!(err.contains("TKEY"), "{err}");
+
+        let m4a = m4a_with(&dir, "a.m4a", &library_atoms());
+        let before = crate::mp4::ilst_children(&m4a).unwrap();
+        let mut atoms = library_atoms();
+        atoms[6] = m4a_atom(b"tmpo", &ilst_data(21, &[0, 0, 0, 120]));
+        let changed = m4a_with(&dir, "b.m4a", &atoms);
+        let err = verify_mp4(&before, &changed, &touched, false).unwrap_err();
+        assert!(err.contains("tmpo"), "{err}");
     }
 
     #[test]

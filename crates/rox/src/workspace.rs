@@ -3540,6 +3540,9 @@ impl Workspace {
 
         this.refresh_selection_status(cx);
 
+        // A window that adopts a playing player gets no player change to title it from.
+        this.refresh_title(window, cx);
+
         panel::shader::note_window(window, &this.state, cx);
 
         this.apply_post_shader(window, cx);

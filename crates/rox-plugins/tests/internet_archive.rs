@@ -150,9 +150,6 @@ fn links_point_at_the_archive_and_places_have_none() {
 const SEARCH_URL: &str = "https://archive.org/advancedsearch.php";
 
 fn stand_in_search() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
-    let address = listener.local_addr().unwrap();
-
     let body = json!({
         "response": {
             "numFound": 1,
@@ -166,6 +163,13 @@ fn stand_in_search() -> String {
         },
     })
     .to_string();
+
+    format!("{}/advancedsearch.php", serve(body))
+}
+
+fn serve(body: String) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let address = listener.local_addr().unwrap();
 
     std::thread::spawn(move || {
         for stream in listener.incoming() {
@@ -188,10 +192,14 @@ fn stand_in_search() -> String {
         }
     });
 
-    format!("http://{address}/advancedsearch.php")
+    format!("http://{address}")
 }
 
 fn host_searching(tag: &str, search_url: &str) -> Option<Host> {
+    host_reaching(tag, &[(SEARCH_URL, search_url)])
+}
+
+fn host_reaching(tag: &str, swaps: &[(&str, &str)]) -> Option<Host> {
     let source = examples().join(ID);
     let root =
         std::env::temp_dir().join(format!("rox-plugins-archive-{tag}-{}", std::process::id()));
@@ -202,13 +210,12 @@ fn host_searching(tag: &str, search_url: &str) -> Option<Host> {
         std::fs::copy(source.join(name), dir.join(name)).unwrap();
     }
 
-    let script = std::fs::read_to_string(source.join("archive.py")).unwrap();
-    assert!(script.contains(SEARCH_URL), "the search URL moved");
-    std::fs::write(
-        dir.join("archive.py"),
-        script.replace(SEARCH_URL, search_url),
-    )
-    .unwrap();
+    let mut script = std::fs::read_to_string(source.join("archive.py")).unwrap();
+    for (url, stand_in) in swaps {
+        assert!(script.contains(url), "{url} moved");
+        script = script.replace(url, stand_in);
+    }
+    std::fs::write(dir.join("archive.py"), script).unwrap();
 
     let manifest = manifest::load(&dir, Kind::Plugin).expect("the copy's manifest loads");
     if let Err(e) = manifest::entry_for(&manifest, &dir) {
@@ -252,6 +259,117 @@ fn every_search_view_declares_the_fields_its_rows_carry() {
         if let Err(e) = wire::decode::<wire::Page>(page) {
             panic!("{view:?}: {e}");
         }
+    }
+
+    host.stop("test over");
+}
+
+const METADATA_URL: &str = "https://archive.org/metadata/";
+
+fn song(track: u32, title: &str, tags: Value) -> Value {
+    let mut file = json!({
+        "name": format!("{track:02}-{title}.mp3"),
+        "source": "original",
+        "format": "VBR MP3",
+        "title": title,
+        "track": format!("{track}/12"),
+        "length": "200.5",
+        "size": "4000000",
+    });
+    file.as_object_mut()
+        .unwrap()
+        .extend(tags.as_object().unwrap().clone());
+    file
+}
+
+fn stand_in_metadata() -> String {
+    // The service sends some files' `creator` encoded twice over, as on laridae031.
+    let damaged = "Iambic\u{00c3}\u{0082}\u{00c2}\u{00b2}";
+    let fine = [
+        "Plain Name",
+        "Bj\u{00f6}rk",
+        "Sigur R\u{00f3}s",
+        "M\u{00f6}tley Cr\u{00fc}e",
+        "S\u{00e3}o Paulo",
+        "Jo\u{00e3}o",
+        "\u{5742}\u{672c}\u{9f8d}\u{4e00}",
+        "\u{041a}\u{0438}\u{043d}\u{043e}",
+    ];
+
+    let mut files = vec![
+        song(
+            1,
+            "Regulus",
+            json!({"artist": "Iambic\u{00b2}", "creator": damaged}),
+        ),
+        song(2, "Touch The Sky", json!({"creator": damaged})),
+        song(3, "Enigma", json!({"creator": "Bj\u{00c3}\u{00b6}rk"})),
+        song(4, "Situla", json!({})),
+    ];
+    for (n, name) in fine.iter().enumerate() {
+        files.push(song(
+            5 + n as u32,
+            &format!("Fine {n}"),
+            json!({"creator": name}),
+        ));
+    }
+
+    let body = json!({
+        "metadata": {
+            "identifier": "laridae031",
+            "title": "iambic2 - under these stars, we'll sleep again [laridae031]",
+            "creator": "iambic2",
+            "subject": "ambient; electronic",
+            "year": "2007",
+            "licenseurl": "http://creativecommons.org/licenses/by-nc-nd/2.5/",
+        },
+        "files": files,
+    })
+    .to_string();
+
+    format!("{}/metadata/", serve(body))
+}
+
+#[test]
+fn a_release_shows_each_artist_as_its_tag_spells_it() {
+    let Some(host) = host_reaching("artists", &[(METADATA_URL, &stand_in_metadata())]) else {
+        return;
+    };
+    host.ensure().expect("hello answers");
+
+    let page = call(
+        &host,
+        "source.browse",
+        json!({"node": "item:laridae031", "cursor": null}),
+    );
+    let artists: Vec<&str> = page["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["track"]["artist"].as_str().unwrap())
+        .collect();
+
+    assert_eq!(
+        artists,
+        [
+            "Iambic\u{00b2}",
+            "Iambic\u{00b2}",
+            "Bj\u{00f6}rk",
+            "iambic2",
+            "Plain Name",
+            "Bj\u{00f6}rk",
+            "Sigur R\u{00f3}s",
+            "M\u{00f6}tley Cr\u{00fc}e",
+            "S\u{00e3}o Paulo",
+            "Jo\u{00e3}o",
+            "\u{5742}\u{672c}\u{9f8d}\u{4e00}",
+            "\u{041a}\u{0438}\u{043d}\u{043e}",
+        ],
+        "{page}"
+    );
+
+    if let Err(e) = wire::decode::<wire::Page>(page) {
+        panic!("{e}");
     }
 
     host.stop("test over");

@@ -140,6 +140,24 @@ def log(text):
     sys.stderr.flush()
 
 
+# A UTF-8 lead byte and a continuation byte, each read as Latin-1.
+MOJIBAKE_RE = re.compile("[\u00c2-\u00f4][\u0080-\u00bf]")
+
+
+def unmangle(text):
+    """Undoes UTF-8 read as Latin-1, however many times over, and leaves any other text alone."""
+    for _ in range(4):
+        if not MOJIBAKE_RE.search(text):
+            break
+
+        try:
+            text = text.encode("latin-1").decode("utf-8")
+        except UnicodeError:
+            break
+
+    return text
+
+
 def clip(text):
     text = str(text or "").strip()
     return text[:STRING_CAP]
@@ -280,10 +298,14 @@ def songs(item):
         size = int(best.get("size") or 0)
 
         name = about.get("title") or re.sub(r"\.[^.]+$", "", root.rsplit("/", 1)[-1]).replace("_", " ")
+
+        # A file's `creator` can arrive encoded twice over beside a good `artist`.
+        artist = about.get("artist") or unmangle(str(about.get("creator") or "")) or album_artist
+
         found.append(({
             "key": f"{item}/{best['name']}",
             "title": clip(name),
-            "artist": clip(about.get("creator") or album_artist),
+            "artist": clip(artist),
             "album_artist": album_artist,
             "album": album,
             "genre": genre,

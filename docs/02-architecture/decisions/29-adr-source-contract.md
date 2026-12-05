@@ -220,3 +220,26 @@ That settles the open question above. A row held only by the picked collection t
 hasn't been picked or played in 30 days, and isn't in the saved queue, is pruned at
 startup. Playlist entries and history keep their snapshots and reattach if the track is
 picked again.
+
+**Amended 2026-12-05: a Subsonic server hears back from rox.** Sync used to be one way and
+on demand. Four things now flow the other way or on their own.
+
+Plays go to the server they came from. The scrobbler's start and threshold events become a
+now-playing note and a counted play, per server behind its own switch, and only while
+scrobbling is on. A local copy of the same song reports nothing.
+
+Stars and ratings sync both ways. A server star is a favourite in rox and a server rating
+of 1 to 5 is rox's 0 to 100 in steps of 20. Each sync merges against a per-song baseline
+kept beside the library in `subsonic-marks.json`: the side that moved since the last sync
+wins, and rox wins when both did. A change made in rox goes to the server at once, retried
+after 5, 30 and 120 seconds. Anything still owed is sent again at the next sync, because
+its baseline never advanced.
+
+Lyrics come from the server first. A Subsonic track's own source answers ahead of the
+online providers, through the structured endpoint when the server lists the `songLyrics`
+extension, where timed lines arrive as LRC, and the classic by-name endpoint otherwise. A
+local file is never asked about.
+
+Each switched-on server syncs once at launch, after the library's first load. A sync walks
+every album artist and album, so it isn't cheap enough to repeat on a timer. A launch sync
+that fails says so in the status line and on the server's row, the way Sync Now does.

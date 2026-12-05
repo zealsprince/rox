@@ -1,6 +1,7 @@
 //! Streaming asks for `format=raw`: a server transcode would put gapless and
 //! ReplayGain to work on something other than the user's file.
 
+use std::collections::HashSet;
 use std::io::Read;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -91,8 +92,9 @@ impl Server {
         let mut album_ids = Vec::new();
         for artist in &artists {
             let body = self.get("getArtist", &[("id", artist.clone())])?;
-            album_ids.extend(album_ids_of(&body));
+            album_ids.push(album_ids_of(&body));
         }
+        let album_ids = unique_albums(album_ids);
 
         let total = album_ids.len();
         let mut tracks = Vec::new();
@@ -472,6 +474,17 @@ fn album_ids_of(body: &Value) -> Vec<String> {
         .collect()
 }
 
+/// An album with several album artists is listed under each of them.
+fn unique_albums(per_artist: Vec<Vec<String>>) -> Vec<String> {
+    let mut seen = HashSet::new();
+
+    per_artist
+        .into_iter()
+        .flatten()
+        .filter(|id| seen.insert(id.clone()))
+        .collect()
+}
+
 fn playlist_index(body: &Value) -> Vec<(String, String)> {
     let Some(lists) = body
         .pointer("/playlists/playlist")
@@ -666,6 +679,17 @@ mod tests {
         .unwrap();
 
         assert_eq!(album_ids_of(&body), vec!["al-1", "al-2"]);
+    }
+
+    #[test]
+    fn an_album_shared_by_two_album_artists_is_walked_once() {
+        let first = vec!["quiet-room".to_string(), "two-hands".to_string()];
+        let second = vec!["two-hands".to_string(), "sequel-ost".to_string()];
+
+        assert_eq!(
+            unique_albums(vec![first, second]),
+            vec!["quiet-room", "two-hands", "sequel-ost"]
+        );
     }
 
     #[test]

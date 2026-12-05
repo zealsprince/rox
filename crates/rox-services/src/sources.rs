@@ -68,6 +68,11 @@ pub struct SyncOutcome {
 
 static SYNCING: Mutex<Option<String>> = Mutex::new(None);
 
+static LAUNCH_SYNC: AtomicBool = AtomicBool::new(false);
+
+static SYNC_FAILURES: LazyLock<Mutex<HashMap<String, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
 pub fn progress() -> Option<(usize, usize)> {
     if !PROGRESS.running.load(Ordering::Relaxed) {
         return None;
@@ -916,6 +921,13 @@ pub fn sync(
             *syncing = None;
         }
 
+        if let Ok(mut failures) = SYNC_FAILURES.lock() {
+            match &outcome {
+                Ok(_) => failures.remove(&source),
+                Err(e) => failures.insert(source.clone(), e.clone()),
+            };
+        }
+
         if outcome.is_ok() {
             let now = now_secs();
             Settings::update(move |s| {
@@ -936,6 +948,69 @@ pub fn sync(
 
         outcome
     })
+}
+
+/// The last sync of this server failed with this, until one succeeds.
+pub fn sync_failure(account: &SubsonicAccount) -> Option<String> {
+    let source = source_of(account)?;
+
+    SYNC_FAILURES.lock().ok()?.get(&source).cloned()
+}
+
+/// Once per launch, after the library's first load so the walk doesn't compete with it.
+pub fn sync_at_launch(library: &Entity<Library>, cx: &mut App) {
+    cx.subscribe(library, |library, event, cx| {
+        if !matches!(event, LibraryEvent::Updated) {
+            return;
+        }
+
+        let loaded = {
+            let catalog = library.read(cx);
+            catalog.projection().is_some() && catalog.busy().is_none()
+        };
+        if !loaded || LAUNCH_SYNC.swap(true, Ordering::SeqCst) {
+            return;
+        }
+
+        sync_all(library, cx);
+    })
+    .detach();
+}
+
+fn sync_all(library: Entity<Library>, cx: &mut App) {
+    let due: Vec<(usize, String)> = accounts()
+        .iter()
+        .enumerate()
+        .filter(|(_, account)| account.enabled && server_of(account).is_some())
+        .map(|(index, account)| (index, account.label()))
+        .collect();
+
+    cx.spawn(async move |cx| {
+        for (index, label) in due {
+            // Sync Now may have the one sync slot; take this server after it.
+            while syncing() {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+            }
+
+            let Ok(task) = cx.update(|cx| sync(index, library.clone(), cx)) else {
+                return;
+            };
+
+            let Err(e) = task.await else {
+                continue;
+            };
+
+            log::warn!("subsonic: syncing {label} at launch failed: {e}");
+
+            let line = rox_i18n::t!("settings-integrations-subsonic-sync-failed", error = e);
+            library
+                .update(cx, |library, cx| {
+                    library.show_status(format!("{label}: {line}"), cx)
+                })
+                .ok();
+        }
+    })
+    .detach();
 }
 
 fn run(

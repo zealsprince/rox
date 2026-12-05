@@ -455,6 +455,11 @@ impl Library {
         self.busy.clone()
     }
 
+    pub fn show_status(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.status = StatusLine::Text(text.into());
+        cx.notify();
+    }
+
     pub fn status(&self) -> SharedString {
         match &self.status {
             StatusLine::Text(text) => text.clone(),

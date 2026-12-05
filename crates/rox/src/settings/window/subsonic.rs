@@ -122,7 +122,8 @@ impl SubsonicForm {
             enabled: account.enabled,
             report_plays: account.report_plays,
             fresh: false,
-            status: None,
+            status: rox_services::sources::sync_failure(account)
+                .map(|e| rox_i18n::t!("settings-integrations-subsonic-sync-failed", error = e)),
             checked: None,
             stats: source_stats(library, account, cx),
             last_sync: account.last_sync,

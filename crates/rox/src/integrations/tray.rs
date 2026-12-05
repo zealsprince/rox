@@ -9,6 +9,8 @@ struct TrayService {
     hold: Option<Held>,
     #[cfg(target_os = "linux")]
     handle: Option<ksni::blocking::Handle<RoxTray>>,
+    #[cfg(target_os = "linux")]
+    shown: bool,
     #[cfg(target_os = "windows")]
     icon: Option<WindowsTray>,
 
@@ -34,7 +36,8 @@ pub(crate) fn supported() -> bool {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn resident(cx: &mut App) -> bool {
-    cx.default_global::<TrayService>().handle.is_some()
+    let service = cx.default_global::<TrayService>();
+    service.handle.is_some() && service.shown
 }
 
 #[cfg(target_os = "macos")]
@@ -50,6 +53,10 @@ pub(crate) fn resident(cx: &mut App) -> bool {
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub(crate) fn resident(_cx: &mut App) -> bool {
     false
+}
+
+pub(crate) fn closing_quits(last: bool, remain_in_tray: bool, resident: bool) -> bool {
+    last && !(remain_in_tray && resident)
 }
 
 pub(crate) fn hold(state: AppState, media: Option<Entity<MediaSession>>, cx: &mut App) {
@@ -86,6 +93,10 @@ enum TrayCommand {
     Open,
     Toggle,
     Quit,
+    #[cfg(target_os = "linux")]
+    WatcherOnline,
+    #[cfg(target_os = "linux")]
+    WatcherOffline(String),
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -183,6 +194,19 @@ impl ksni::Tray for RoxTray {
             .into(),
         ]
     }
+
+    fn watcher_online(&self) {
+        let _ = self.tx.try_send(TrayCommand::WatcherOnline);
+    }
+
+    fn watcher_offline(&self, reason: ksni::OfflineReason) -> bool {
+        let why = match reason {
+            ksni::OfflineReason::Error(err) => err.to_string(),
+            _ => "the watcher left the bus".into(),
+        };
+        let _ = self.tx.try_send(TrayCommand::WatcherOffline(why));
+        true
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -197,10 +221,12 @@ pub(crate) fn sync(cx: &mut App) {
             playing: false,
             tx,
         };
-        match tray.spawn() {
+        // ksni then keeps the item alive with no watcher and re-registers when one appears.
+        match tray.assume_sni_available(true).spawn() {
             Ok(handle) => {
                 let service = cx.default_global::<TrayService>();
                 service.handle = Some(handle);
+                service.shown = true;
                 service.pushed = None;
                 drain(events, cx);
             }
@@ -462,7 +488,52 @@ fn apply(command: TrayCommand, cx: &mut App) -> bool {
             cx.quit();
             true
         }
+
+        #[cfg(target_os = "linux")]
+        TrayCommand::WatcherOnline => {
+            watcher_moved(None, cx);
+            false
+        }
+
+        #[cfg(target_os = "linux")]
+        TrayCommand::WatcherOffline(why) => {
+            watcher_moved(Some(why), cx);
+            false
+        }
     }
+}
+
+/// Whether the tray's state flips, and whether a window comes back since nothing else leads in.
+#[cfg(target_os = "linux")]
+fn watcher_change(shown: bool, online: bool, window_open: bool) -> (bool, bool) {
+    let flips = shown != online;
+    (flips, flips && !online && !window_open)
+}
+
+#[cfg(target_os = "linux")]
+fn watcher_moved(offline: Option<String>, cx: &mut App) {
+    let window_open = rox_panel_api::windows::front_workspace(cx).is_some();
+    let service = cx.default_global::<TrayService>();
+    if service.handle.is_none() {
+        return;
+    }
+
+    let online = offline.is_none();
+    let (flips, reopens) = watcher_change(service.shown, online, window_open);
+    if !flips {
+        return;
+    }
+    service.shown = online;
+
+    match offline {
+        Some(why) => log::warn!("tray: no status notifier host, staying window-bound: {why}"),
+        None => log::info!("tray: status notifier host appeared, icon registered"),
+    }
+
+    if reopens {
+        reopen(cx);
+    }
+    cx.refresh_windows();
 }
 
 #[cfg(target_os = "linux")]
@@ -512,3 +583,27 @@ pub(crate) fn relabel(cx: &mut App) {
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 pub(crate) fn relabel(_cx: &mut App) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_the_last_window_stays_only_with_a_tray_showing() {
+        assert!(!closing_quits(true, true, true));
+        assert!(closing_quits(true, true, false));
+        assert!(closing_quits(true, false, true));
+        assert!(!closing_quits(false, true, false));
+        assert!(!closing_quits(false, false, false));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn losing_the_tray_brings_a_window_back_only_when_none_is_open() {
+        assert_eq!(watcher_change(true, false, false), (true, true));
+        assert_eq!(watcher_change(true, false, true), (true, false));
+        assert_eq!(watcher_change(false, false, false), (false, false));
+        assert_eq!(watcher_change(false, true, false), (true, false));
+        assert_eq!(watcher_change(true, true, false), (false, false));
+    }
+}

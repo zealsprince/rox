@@ -1116,6 +1116,7 @@ settings-application-portable-not-writable = Тека застосунку не�
 settings-application-portable-restart-note = Застосується при наступному запуску; цей сеанс лишається на поточній теці
 settings-application-remain-in-tray = Лишатися в лотку
     .description = Не спиняти музику, коли закрито останнє вікно; значок у лотку (док на macOS) - шлях назад
+settings-application-remain-in-tray-unavailable = Ця стільниця зараз не показує значків у лотку, тож закриття останнього вікна завершить rox
 settings-application-mini-on-top = Міні-плеєр поверх вікон
     .description = Тримати вікно поверх інших, поки воно на міні-розкладці. Це те саме закріплення, що його там ставить кнопка закріплення в керуванні вікном
 settings-application-track-notifications = Сповіщення про треки

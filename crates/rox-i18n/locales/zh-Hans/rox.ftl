@@ -1082,6 +1082,7 @@ settings-application-portable-not-writable = 应用所在的文件夹不可写
 settings-application-portable-restart-note = 下次启动生效；这次运行仍用当前文件夹
 settings-application-remain-in-tray = 留在托盘
     .description = 最后一个窗口关闭时音乐继续播，托盘图标（macOS 上是程序坞）是回去的路
+settings-application-remain-in-tray-unavailable = 这个桌面现在不显示托盘图标，所以关闭最后一个窗口会退出 rox
 settings-application-mini-on-top = 迷你播放器置顶
     .description = 窗口处于迷你布局时保持在其他窗口之上。和窗口控制的置顶按钮在那里设置的是同一个状态
 settings-application-track-notifications = 曲目通知

@@ -184,6 +184,7 @@ impl SettingsWindow {
             .as_deref()
             .filter(|_| placement::available(cx))
             .map(settings::layout_pinned);
+        let tray_missing = settings::quit_to_tray() && !tray::resident(cx);
         let portable_control: AnyElement = if !self.portable_writable {
             readout(rox_i18n::t!("settings-application-portable-not-writable").to_string())
                 .into_any_element()
@@ -315,6 +316,17 @@ impl SettingsWindow {
                             &["quit", "minimize", "background"],
                             panel::toggle(settings::quit_to_tray(), Self::set_quit_to_tray, cx),
                         )
+                        .when(tray_missing, |rows| {
+                            rows.custom(&["tray", "icon", "quit"], || {
+                                div()
+                                    .text_xs()
+                                    .text_color(palette::tone_warn())
+                                    .child(rox_i18n::t!(
+                                        "settings-application-remain-in-tray-unavailable"
+                                    ))
+                                    .into_any_element()
+                            })
+                        })
                     })
                     .when(notifications::supported(), |rows| {
                         rows.keyed(

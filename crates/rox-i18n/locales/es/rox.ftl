@@ -1108,6 +1108,7 @@ settings-application-portable-not-writable = No se puede escribir en la carpeta 
 settings-application-portable-restart-note = Se aplica en el siguiente arranque; esta ejecución sigue con su carpeta actual
 settings-application-remain-in-tray = Quedarse en la bandeja
     .description = Mantén la música sonando cuando se cierra la última ventana, con el icono de la bandeja (el dock en macOS) como forma de volver
+settings-application-remain-in-tray-unavailable = Este escritorio no muestra iconos de bandeja ahora mismo, así que cerrar la última ventana cerrará rox
 settings-application-mini-on-top = Reproductor mini siempre encima
     .description = Mantén la ventana sobre las demás mientras está en la disposición mini. Es el mismo fijado que pone ahí el botón de fijar de los controles de ventana
 settings-application-track-notifications = Notificaciones de pista

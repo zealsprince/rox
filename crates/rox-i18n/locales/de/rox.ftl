@@ -1094,6 +1094,7 @@ settings-application-portable-not-writable = Der Ordner der App ist nicht beschr
 settings-application-portable-restart-note = Gilt ab dem nächsten Start; dieser Lauf bleibt bei seinem aktuellen Ordner
 settings-application-remain-in-tray = Im Tray bleiben
     .description = Die Musik weiterlaufen lassen, wenn das letzte Fenster schließt, mit dem Tray-Symbol (unter macOS dem Dock) als Weg zurück
+settings-application-remain-in-tray-unavailable = Dieser Desktop zeigt gerade keine Tray-Symbole an, also beendet das Schließen des letzten Fensters rox
 settings-application-mini-on-top = Mini-Player im Vordergrund
     .description = Das Fenster über anderen halten, solange es auf dem Mini-Layout ist. Dieselbe Anheftung, die die Anheften-Schaltfläche der Fenstersteuerung dort setzt
 settings-application-track-notifications = Titelbenachrichtigungen

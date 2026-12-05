@@ -1129,6 +1129,7 @@ settings-application-portable-not-writable = The app's folder is not writable
 settings-application-portable-restart-note = Applies on the next launch; this run stays on its current folder
 settings-application-remain-in-tray = Remain in Tray
     .description = Keep the music playing when the last window closes, with the tray icon (the dock on macOS) as the way back in
+settings-application-remain-in-tray-unavailable = This desktop isn't showing tray icons right now, so closing the last window will quit rox
 settings-application-mini-on-top = Mini Player on Top
     .description = Keep the window above others while it's on the mini layout. It's the same pin the window controls' pin button sets there
 settings-application-track-notifications = Track Notifications

@@ -1111,6 +1111,7 @@ settings-application-portable-not-writable = Папка приложения н�
 settings-application-portable-restart-note = Применится при следующем запуске; этот сеанс останется на текущей папке
 settings-application-remain-in-tray = Оставаться в трее
     .description = Не останавливать музыку, когда закрыто последнее окно; вернуться можно через значок в трее, на macOS через док
+settings-application-remain-in-tray-unavailable = Этот рабочий стол сейчас не показывает значки в трее, поэтому закрытие последнего окна завершит rox
 settings-application-mini-on-top = Мини-плеер поверх окон
     .description = Держать окно поверх остальных, пока оно на мини-макете. Это то же закрепление, что ставит там кнопка закрепления в управлении окном
 settings-application-track-notifications = Уведомления о треках

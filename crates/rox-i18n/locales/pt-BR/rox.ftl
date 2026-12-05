@@ -1100,6 +1100,7 @@ settings-application-portable-not-writable = A pasta do aplicativo não permite 
 settings-application-portable-restart-note = Vale a partir do próximo início; esta execução continua na pasta atual
 settings-application-remain-in-tray = Continuar na bandeja
     .description = Manter a música tocando quando a última janela fecha, com o ícone da bandeja (o dock no macOS) como o caminho de volta
+settings-application-remain-in-tray-unavailable = Esta área de trabalho não está mostrando ícones na bandeja agora, então fechar a última janela vai encerrar o rox
 settings-application-mini-on-top = Player mini sempre no topo
     .description = Manter a janela acima das outras enquanto ela está no layout mini. É a mesma fixação que o botão de fixar dos controles de janela define ali
 settings-application-track-notifications = Notificações de faixa

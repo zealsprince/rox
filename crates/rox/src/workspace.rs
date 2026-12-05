@@ -672,7 +672,8 @@ pub(crate) fn close_workspace_window(
     let open = cx.default_global::<WorkspaceWindows>();
     open.open.retain(|w| w.handle != handle);
     let last = open.open.is_empty();
-    let stay = last && settings::quit_to_tray() && tray::resident(cx) && workspace.is_some();
+    let quits = tray::closing_quits(last, settings::quit_to_tray(), tray::resident(cx));
+    let stay = last && !quits && workspace.is_some();
     let mut media = None;
     if let Some(ws) = workspace {
         let player = ws.read(cx).state.player.entity_id();
@@ -726,7 +727,8 @@ fn close_active_window(cx: &mut App) {
         let _ = handle.update(cx, |_, window, cx| {
             if is_workspace_window(window, cx) {
                 let last = cx.default_global::<WorkspaceWindows>().open.len() <= 1;
-                let would_quit = last && !(settings::quit_to_tray() && tray::resident(cx));
+                let would_quit =
+                    tray::closing_quits(last, settings::quit_to_tray(), tray::resident(cx));
                 if !would_quit {
                     let workspace = workspace_for_window(window, cx).and_then(|ws| ws.upgrade());
                     close_workspace_window(workspace, window, cx);

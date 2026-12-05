@@ -1109,6 +1109,7 @@ settings-application-portable-not-writable = Le dossier de l'application n'est p
 settings-application-portable-restart-note = S'applique au prochain lancement ; cette session reste sur son dossier actuel
 settings-application-remain-in-tray = Rester dans la zone de notification
     .description = Garder la musique en lecture quand la dernière fenêtre se ferme, avec l'icône de la zone de notification (le dock sur macOS) comme moyen de revenir
+settings-application-remain-in-tray-unavailable = Ce bureau n'affiche pas d'icônes dans la zone de notification pour l'instant, donc fermer la dernière fenêtre quittera rox
 settings-application-mini-on-top = Mini-lecteur au premier plan
     .description = Garder la fenêtre au-dessus des autres quand elle est sur la disposition mini. C'est le même épinglage que le bouton des contrôles de fenêtre y règle
 settings-application-track-notifications = Notifications de piste

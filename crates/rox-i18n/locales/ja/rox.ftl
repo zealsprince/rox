@@ -1082,6 +1082,7 @@ settings-application-portable-not-writable = アプリのフォルダーに書�
 settings-application-portable-restart-note = 次回の起動から効きます。今回の実行は今のフォルダーのままです
 settings-application-remain-in-tray = トレイに残す
     .description = 最後のウィンドウを閉じても音楽を止めず、トレイアイコン (macOS では Dock) から戻れるようにする
+settings-application-remain-in-tray-unavailable = このデスクトップは今トレイアイコンを表示していないため、最後のウィンドウを閉じると rox が終了します
 settings-application-mini-on-top = ミニプレーヤーを最前面に
     .description = ミニレイアウトの間はウィンドウを他のウィンドウより前面に保つ。ウィンドウコントロールの固定ボタンがそこで切り替えるのと同じ設定
 settings-application-track-notifications = トラック通知

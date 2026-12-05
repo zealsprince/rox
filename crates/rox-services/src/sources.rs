@@ -787,6 +787,70 @@ fn drain_pushes(cx: &mut App) {
     .detach();
 }
 
+/// Names a switched-on server for the lyrics it holds; a local track never gets here.
+pub fn lyrics_label(source: &str) -> Option<String> {
+    accounts()
+        .iter()
+        .filter(|account| account.enabled)
+        .find(|account| source_of(account).as_deref() == Some(source))
+        .map(SubsonicAccount::label)
+}
+
+static STRUCTURED_LYRICS: LazyLock<Mutex<HashMap<String, bool>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub fn lyrics(
+    source: &str,
+    song_id: &str,
+    artist: &str,
+    title: &str,
+) -> Result<Option<(String, bool)>, String> {
+    let Some(server) = live_server(source) else {
+        return Ok(None);
+    };
+
+    if structured_lyrics(&server) {
+        return server.lyrics(song_id);
+    }
+
+    if artist.is_empty() || title.is_empty() {
+        return Ok(None);
+    }
+
+    Ok(server
+        .lyrics_by_name(artist, title)?
+        .map(|text| (text, false)))
+}
+
+/// Asked once per server per launch: the answer only changes with a server upgrade.
+fn structured_lyrics(server: &Server) -> bool {
+    let source = server.source_id();
+
+    let cached = STRUCTURED_LYRICS
+        .lock()
+        .ok()
+        .and_then(|seen| seen.get(&source).copied());
+    if let Some(known) = cached {
+        return known;
+    }
+
+    // Only a server that says it speaks OpenSubsonic is asked for its extensions.
+    let answer = match server.ping() {
+        Ok(info) if !info.open_subsonic => Some(false),
+        Ok(_) => server
+            .extensions()
+            .ok()
+            .map(|names| names.iter().any(|name| name == "songLyrics")),
+        Err(_) => None,
+    };
+
+    if let (Some(answer), Ok(mut seen)) = (answer, STRUCTURED_LYRICS.lock()) {
+        seen.insert(source, answer);
+    }
+
+    answer.unwrap_or(false)
+}
+
 pub fn hidden_sources() -> impl Fn(&str) -> bool {
     let live = live_ids(&accounts_state());
 

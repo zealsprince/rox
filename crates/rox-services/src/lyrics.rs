@@ -17,6 +17,7 @@ pub struct LyricsTarget {
     pub plugin: Option<PluginLyrics>,
 }
 
+/// The track's own source: a plugin, or the Subsonic server it streams from.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PluginLyrics {
     pub source: String,
@@ -26,7 +27,15 @@ pub struct PluginLyrics {
 
 impl PluginLyrics {
     pub fn ask(&self, query: &TrackQuery) -> Result<Option<LyricsCandidate>, String> {
-        let Some((text, synced)) = crate::plugins::lyrics(&self.source, &self.key)? else {
+        let found = match Origin::of(&self.source) {
+            Origin::Subsonic => {
+                crate::sources::lyrics(&self.source, &self.key, &query.artist, &query.title)?
+            }
+
+            _ => crate::plugins::lyrics(&self.source, &self.key)?,
+        };
+
+        let Some((text, synced)) = found else {
             return Ok(None);
         };
 
@@ -94,14 +103,16 @@ pub fn target_for(
     }
 
     let subject = shared_subject(library, key, cx).or_else(|| subject_for(key, live))?;
-    let plugin = (key.origin() == Origin::Plugin)
-        .then(|| crate::plugins::lyrics_from(key.source.as_ref()))
-        .flatten()
-        .map(|label| PluginLyrics {
-            source: key.source.as_ref().to_string(),
-            key: key.path.to_string_lossy().into_owned(),
-            label,
-        });
+    let label = match key.origin() {
+        Origin::Plugin => crate::plugins::lyrics_from(key.source.as_ref()),
+        Origin::Subsonic => crate::sources::lyrics_label(key.source.as_ref()),
+        Origin::Local | Origin::Radio | Origin::Unknown => None,
+    };
+    let plugin = label.map(|label| PluginLyrics {
+        source: key.source.as_ref().to_string(),
+        key: key.path.to_string_lossy().into_owned(),
+        label,
+    });
 
     Some(LyricsTarget {
         subject,

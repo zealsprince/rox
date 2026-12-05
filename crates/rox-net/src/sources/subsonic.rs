@@ -151,6 +151,32 @@ impl Server {
         self.get("setRating", &params).map(|_| ())
     }
 
+    pub fn extensions(&self) -> Result<Vec<String>, String> {
+        let body = self.get("getOpenSubsonicExtensions", &[])?;
+
+        Ok(extension_names(&body))
+    }
+
+    /// The text and whether it's timed: synced lines come back as LRC.
+    pub fn lyrics(&self, song_id: &str) -> Result<Option<(String, bool)>, String> {
+        let body = self.get("getLyricsBySongId", &[("id", song_id.to_string())])?;
+
+        Ok(structured_lyrics(&body))
+    }
+
+    /// The classic endpoint goes by name and never carries timing.
+    pub fn lyrics_by_name(&self, artist: &str, title: &str) -> Result<Option<String>, String> {
+        let params = [("artist", artist.to_string()), ("title", title.to_string())];
+        let body = self.get("getLyrics", &params)?;
+
+        let text = body
+            .get("lyrics")
+            .map(|lyrics| text(lyrics, "value"))
+            .unwrap_or_default();
+
+        Ok((!text.is_empty()).then_some(text))
+    }
+
     pub fn cover_id(&self, song_id: &str) -> Result<String, String> {
         let body = self.get("getSong", &[("id", song_id.to_string())])?;
 
@@ -349,6 +375,63 @@ fn scrobble_params(song_id: &str, played_at: Option<u64>) -> Vec<(&'static str, 
     }
 
     params
+}
+
+fn extension_names(body: &Value) -> Vec<String> {
+    let Some(list) = body.get("openSubsonicExtensions").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+
+    list.iter()
+        .map(|extension| text(extension, "name"))
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+/// A timed sheet is preferred when the server holds several.
+fn structured_lyrics(body: &Value) -> Option<(String, bool)> {
+    let sheets = body
+        .pointer("/lyricsList/structuredLyrics")
+        .and_then(Value::as_array)?;
+
+    let sheet = sheets
+        .iter()
+        .find(|sheet| sheet.get("synced").and_then(Value::as_bool) == Some(true))
+        .or(sheets.first())?;
+
+    let synced = sheet.get("synced").and_then(Value::as_bool) == Some(true);
+    let lines = sheet.get("line").and_then(Value::as_array)?;
+
+    let text: Vec<String> = lines
+        .iter()
+        .map(|line| {
+            let value = text_of(line.get("value"));
+
+            if synced {
+                format!("{}{value}", lrc_stamp(number(line, "start")))
+            } else {
+                value
+            }
+        })
+        .collect();
+
+    let text = text.join("\n");
+    if text.trim().is_empty() {
+        return None;
+    }
+
+    Some((text, synced))
+}
+
+fn lrc_stamp(ms: i64) -> String {
+    let ms = ms.max(0);
+
+    format!(
+        "[{:02}:{:02}.{:02}]",
+        ms / 60_000,
+        ms % 60_000 / 1000,
+        ms % 1000 / 10
+    )
 }
 
 fn server_info(body: &Value) -> ServerInfo {
@@ -888,6 +971,63 @@ mod tests {
                 ("time", "1700000000000".into()),
             ]
         );
+    }
+
+    #[test]
+    fn the_extension_list_names_lyrics_support() {
+        let body = parse_response(
+            r#"{"subsonic-response":{"status":"ok","version":"1.16.1","type":"navidrome",
+               "serverVersion":"0.65.0 (v0.65.0)","openSubsonic":true,
+               "openSubsonicExtensions":[{"name":"transcodeOffset","versions":[1]},
+               {"name":"songLyrics","versions":[1,2]},{"name":"playbackReport","versions":[1]}]}}"#,
+        )
+        .unwrap();
+
+        let names = extension_names(&body);
+
+        assert!(names.iter().any(|name| name == "songLyrics"));
+        assert_eq!(names.len(), 3);
+    }
+
+    #[test]
+    fn timed_lyrics_come_back_as_lrc() {
+        let body = parse_response(
+            r#"{"subsonic-response":{"status":"ok","version":"1.16.1","lyricsList":{
+               "structuredLyrics":[{"displayArtist":"Aoi","displayTitle":"Timed Words",
+               "lang":"xxx","line":[{"start":1000,"value":"First timed line"},
+               {"start":5500,"value":"Second timed line"},{"start":70000,"value":"Later"}],
+               "synced":true}]}}}"#,
+        )
+        .unwrap();
+
+        let (text, synced) = structured_lyrics(&body).unwrap();
+
+        assert!(synced);
+        assert_eq!(
+            text,
+            "[00:01.00]First timed line\n[00:05.50]Second timed line\n[01:10.00]Later"
+        );
+    }
+
+    #[test]
+    fn plain_lyrics_stay_plain_and_none_is_nothing() {
+        let plain = parse_response(
+            r#"{"subsonic-response":{"status":"ok","version":"1.16.1","lyricsList":{
+               "structuredLyrics":[{"displayArtist":"Aoi","displayTitle":"Plain Words",
+               "lang":"xxx","line":[{"value":"First plain line"},{"value":"Second plain line"}],
+               "synced":false}]}}}"#,
+        )
+        .unwrap();
+        let none = parse_response(
+            r#"{"subsonic-response":{"status":"ok","version":"1.16.1","lyricsList":{}}}"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            structured_lyrics(&plain),
+            Some(("First plain line\nSecond plain line".to_string(), false))
+        );
+        assert_eq!(structured_lyrics(&none), None);
     }
 
     #[test]

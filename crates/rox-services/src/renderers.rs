@@ -558,7 +558,10 @@ pub fn start(
         host,
         locale: rox_i18n::locale(),
     };
-    let started = launch(folder, &tier, handle, cover, spectrum, texture, &hello);
+    let cache = settings::renderer_cache_dir(&folder.id);
+    let started = launch(
+        folder, &tier, &cache, handle, cover, spectrum, texture, &hello,
+    );
     if started.is_err() {
         note_exit(id);
     }
@@ -610,9 +613,11 @@ struct Hello<'a> {
 
 type Launched = (Process, ChildStdin, ChildStdout);
 
+#[allow(clippy::too_many_arguments)]
 fn launch(
     folder: &Loaded,
     tier: &Tier,
+    cache: &std::path::Path,
     handle: Lent,
     cover: Option<Lent>,
     spectrum: Option<Lent>,
@@ -625,12 +630,11 @@ fn launch(
 
     let mut command = manifest::entry_for(manifest, &folder.dir)?;
 
-    let cache = settings::renderer_cache_dir(&folder.id);
-    std::fs::create_dir_all(&cache).map_err(|e| format!("cache folder: {e}"))?;
+    std::fs::create_dir_all(cache).map_err(|e| format!("cache folder: {e}"))?;
 
     let [frames_w, frames_h] = said.sizes.frames;
     command
-        .env("ROX_CACHE_DIR", &cache)
+        .env("ROX_CACHE_DIR", cache)
         .env("ROX_RENDER_API", API.to_string())
         .env("ROX_FRAMES_WIDTH", frames_w.to_string())
         .env("ROX_FRAMES_HEIGHT", frames_h.to_string());
@@ -658,7 +662,7 @@ fn launch(
         }
     }
 
-    let (mut process, pipes) = spawn(folder, tier, &cache, command, Extra::Handles(lent))?;
+    let (mut process, pipes) = spawn(folder, tier, cache, command, Extra::Handles(lent))?;
     let mut stdin = pipes.stdin;
 
     let [width, height] = said.sizes.draw;
@@ -1906,6 +1910,7 @@ done
         let (mut process, stdin, mut stdout) = launch(
             &folder,
             &Tier::Unconfined,
+            &dir.join("cache"),
             frames.as_fd(),
             cover.then(|| cover_file.as_fd()),
             spectrum.then(|| spectrum_file.as_fd()),

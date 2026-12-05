@@ -1003,10 +1003,8 @@ impl SettingsWindow {
                     }
                     cx.notify();
                 }
-                SearchEvent::Dismissed => {
-                    window.blur();
-                    cx.notify();
-                }
+                // An empty search has no use for Escape, so it closes the window like anywhere else.
+                SearchEvent::Dismissed => window.remove_window(),
                 SearchEvent::Submitted | SearchEvent::FocusChanged => {}
             },
         );
@@ -1558,7 +1556,7 @@ impl Render for SettingsWindow {
                     div()
                         .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                             if this.search.read(cx).is_focused(window, cx) {
-                                window.blur();
+                                window.focus(&this.focus);
                             }
                         }))
                         .child(search),
@@ -1637,6 +1635,9 @@ impl Render for SettingsWindow {
                     if matches!(event.keystroke.key.as_str(), "f" | "l") {
                         window.focus(&this.search.read(cx).focus_handle(cx));
                     }
+                }))
+                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                    rox_panel_api::windows::close_on_escape(event, &this.focus, window, cx);
                 }))
                 .flex()
                 .flex_row()

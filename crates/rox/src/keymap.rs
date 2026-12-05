@@ -9,7 +9,8 @@ use rox_core::settings::Settings;
 
 use rox_dock::{NextTab, OpenPanelSettings, PrevTab, ToggleZoom};
 use rox_panel_api::actions::{
-    JumpToPlaying, SeekBackward, SeekForward, TogglePlayback, TypeAheadNext, TypeAheadPrev,
+    CloseWindow, JumpToPlaying, SeekBackward, SeekForward, TogglePlayback, TypeAheadNext,
+    TypeAheadPrev,
 };
 use rox_panels::lyrics::StampLine;
 
@@ -20,8 +21,8 @@ use crate::panels::canvas::{
 
 use crate::workspace::{
     AbClear, AbRepeat, AbortScan, AddBookmark, AddNamedBookmark, AddToQueue, AnalyzeTempo,
-    BuildAcoustic, ClearQueue, ClosePanelAction, CloseWindow, ConvertLayoutToCanvas, Cue, CueClear,
-    CueNext, CuePrev, CycleLoop, CycleReplayGainMode, CycleShuffleMode, DecreaseFontSize, EditTags,
+    BuildAcoustic, ClearQueue, ClosePanelAction, ConvertLayoutToCanvas, Cue, CueClear, CueNext,
+    CuePrev, CycleLoop, CycleReplayGainMode, CycleShuffleMode, DecreaseFontSize, EditTags,
     FillSortNames, FindDuplicates, FlattenEq, FocusSearch, ImportWorkspace, IncreaseFontSize,
     MeasureReplayGain, NewEmptyWindow, NewWindow, NextBookmark, NextTrack, OpenAbout, OpenCatalog,
     OpenChat, OpenComposition, OpenConsole, OpenDiscussions, OpenEqualizer, OpenGoTo, OpenHealth,

@@ -157,6 +157,12 @@ impl LyricsEdit {
         this
     }
 
+    fn dirty(&self, cx: &App) -> bool {
+        self.baseline
+            .as_ref()
+            .is_some_and(|baseline| self.input.read(cx).value() != baseline.as_str())
+    }
+
     fn publish(&self, cx: &mut Context<Self>) {
         if self.baseline.is_none() {
             return;
@@ -460,8 +466,8 @@ impl Render for LyricsEdit {
                 this.stamp_line(window, cx);
             }))
             .on_action(cx.listener(|this, _: &Save, window, cx| this.save(window, cx)))
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, _| {
-                if event.keystroke.key != "escape" {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key != "escape" || this.dirty(cx) {
                     return;
                 }
                 window.remove_window();

@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::RwLock;
 
-use gpui::{AnyWeakEntity, AnyWindowHandle, App, Global, SharedString, Window};
+use gpui::{
+    AnyWeakEntity, AnyWindowHandle, App, FocusHandle, Global, KeyDownEvent, SharedString, Window,
+};
 
 use crate::panel::AppState;
 
@@ -104,4 +106,72 @@ pub fn retitle(cx: &mut App) {
     }
 
     cx.default_global::<TitleSources>().0.extend(kept);
+}
+
+#[derive(Debug, PartialEq)]
+enum Escape {
+    Close,
+    LeaveField,
+}
+
+fn escape(key: &str, modified: bool, in_text_field: bool) -> Option<Escape> {
+    if key != "escape" || modified {
+        return None;
+    }
+
+    if in_text_field {
+        Some(Escape::LeaveField)
+    } else {
+        Some(Escape::Close)
+    }
+}
+
+/// From a window root's key down, so every control inside has had Escape first.
+pub fn close_on_escape(
+    event: &KeyDownEvent,
+    root: &FocusHandle,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    // A text field passes on an Escape it doesn't use, and its typed value would go with the window.
+    let in_text_field = window
+        .context_stack()
+        .iter()
+        .any(|context| context.contains("Input"));
+
+    let keys = &event.keystroke;
+    match escape(&keys.key, keys.modifiers.modified(), in_text_field) {
+        Some(Escape::LeaveField) => {
+            cx.stop_propagation();
+            window.focus(root);
+        }
+
+        Some(Escape::Close) => {
+            cx.stop_propagation();
+            window.remove_window();
+        }
+
+        None => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Escape, escape};
+
+    #[test]
+    fn a_bare_escape_closes_the_window() {
+        assert_eq!(escape("escape", false, false), Some(Escape::Close));
+    }
+
+    #[test]
+    fn a_text_field_gives_up_focus_before_the_window_closes() {
+        assert_eq!(escape("escape", false, true), Some(Escape::LeaveField));
+    }
+
+    #[test]
+    fn other_keys_and_chords_leave_the_window_open() {
+        assert_eq!(escape("escape", true, false), None);
+        assert_eq!(escape("w", false, false), None);
+    }
 }

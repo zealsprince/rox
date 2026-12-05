@@ -1107,7 +1107,9 @@ struct DropReveal {
     revealed: bool,
 }
 
-use rox_panel_api::actions::{JumpToPlaying, SeekBackward, SeekForward, TogglePlayback};
+use rox_panel_api::actions::{
+    CloseWindow, JumpToPlaying, SeekBackward, SeekForward, TogglePlayback,
+};
 
 actions!(
     rox,
@@ -1123,7 +1125,6 @@ actions!(
         DecreaseFontSize,
         ResetFontSize,
         TogglePostShader,
-        CloseWindow,
         Quit,
         NewWindow,
         OpenConsole,

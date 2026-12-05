@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Entity, EntityId, Focusable as _, Global, Hsla,
-    KeyBinding, MouseButton, PathPromptOptions, ScrollHandle, SharedString, Subscription,
+    AnyElement, App, Bounds, Context, Div, Entity, EntityId, FocusHandle, Focusable as _, Global,
+    Hsla, KeyBinding, MouseButton, PathPromptOptions, ScrollHandle, SharedString, Subscription,
     WeakEntity, Window, WindowHandle, actions, div, prelude::*, px, size, svg,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -1089,6 +1089,8 @@ struct PanelSettingsWindow<P: PanelSettings> {
     nav_scroll: ScrollHandle,
     search: Entity<SearchBox>,
     _search_changes: Subscription,
+    /// A window with focus nowhere gets no keys at all.
+    focus: FocusHandle,
     state: AppState,
     backdrop: WindowBackdrop,
     _picker_changes: Vec<Subscription>,
@@ -1216,13 +1218,13 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
             window,
             |_: &mut Self, _, event, window, cx| match event {
                 SearchEvent::Changed => cx.notify(),
-                SearchEvent::Dismissed => {
-                    window.blur();
-                    cx.notify();
-                }
+                // An empty search has no use for Escape, so it closes the window like anywhere else.
+                SearchEvent::Dismissed => window.remove_window(),
                 SearchEvent::Submitted | SearchEvent::FocusChanged => {}
             },
         );
+        let focus = cx.focus_handle();
+        window.focus(&focus);
 
         let app_frame = settings::app_frame();
         PanelSettingsWindow {
@@ -1258,6 +1260,7 @@ impl<P: PanelSettings> PanelSettingsWindow<P> {
             nav_scroll: ScrollHandle::new(),
             search,
             _search_changes,
+            focus,
             state,
             backdrop: WindowBackdrop::default(),
             _picker_changes,
@@ -3194,7 +3197,7 @@ impl<P: PanelSettings> Render for PanelSettingsWindow<P> {
                 .border_color(palette::border())
                 .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                     if this.search.read(cx).is_focused(window, cx) {
-                        window.blur();
+                        window.focus(&this.focus);
                     }
                 }))
                 .child(search);
@@ -3282,6 +3285,10 @@ impl<P: PanelSettings> Render for PanelSettingsWindow<P> {
 
             div()
                 .size_full()
+                .track_focus(&self.focus)
+                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                    crate::windows::close_on_escape(event, &this.focus, window, cx);
+                }))
                 .flex()
                 .flex_row()
                 .bg(palette::bg_elevated())

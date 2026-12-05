@@ -1129,6 +1129,8 @@ fn slider_edit_reaching<P: 'static>(
                             }
                         });
                         window.focus(&input.read(cx).focus_handle(cx));
+                        // A focus-tracking ancestor, like a settings window's root, would take it back.
+                        window.prevent_default();
                         edit.begin(id, input, events);
                         cx.notify();
                     }

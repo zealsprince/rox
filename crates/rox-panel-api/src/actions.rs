@@ -8,7 +8,8 @@ actions!(
         SeekForward,
         TypeAheadNext,
         TypeAheadPrev,
-        JumpToPlaying
+        JumpToPlaying,
+        CloseWindow
     ]
 );
 

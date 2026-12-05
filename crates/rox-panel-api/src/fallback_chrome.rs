@@ -9,6 +9,8 @@ use rox_core::settings::{self, ChromeSide, ChromeStyle};
 use rox_design::{palette, tokens};
 use rox_panel_kit::{chrome_missing, icon_controls, resize_grips, titlebar_press, traffic_lights};
 
+use crate::actions::CloseWindow;
+
 const BAR_HEIGHT: gpui::Pixels = px(32.);
 
 pub fn framed(
@@ -126,6 +128,8 @@ impl Render for Framed {
         div()
             .relative()
             .size_full()
+            // The app-wide handler closes the active window, which isn't always the one keyed.
+            .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .bg(floor)
             .child(body)
             .children(crate::toast::layer(window, cx))

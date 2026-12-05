@@ -729,6 +729,10 @@ fn commit_inner(
         FileType::Opus => Some(opus_stream(path)?),
         _ => None,
     };
+    let flac_before = match kind {
+        FileType::Flac => Some(flac_comments(path)?),
+        _ => None,
+    };
     let changes = resolve_tempo(kind, expand_rating(changes))?;
     let changes = changes.as_slice();
     if kind == FileType::Opus
@@ -768,6 +772,9 @@ fn commit_inner(
         verify_opus(before, tmp, changes)?;
     } else if hash_span(tmp, audio_span(tmp, kind)?)? != audio_hash {
         return Err("audio stream changed across the write".into());
+    }
+    if let Some(before) = &flac_before {
+        verify_comments(before, &flac_comments(tmp)?, changes)?;
     }
 
     // Flush before the rename, or a power cut can leave a truncated file. Needs write access:
@@ -833,45 +840,22 @@ fn write_tags(
         }
         FileType::Flac => {
             let mut source = crate::tag_source::open(tmp).map_err(|e| format!("open: {e}"))?;
-            let mut flac = FlacFile::read_from(&mut source, parse_opts())
-                .map_err(|e| format!("parse: {e}"))?;
+            // Unconverted, or an untouched TRACKNUMBER=3/12 comes back as two comments.
+            let mut flac =
+                FlacFile::read_from(&mut source, parse_opts().implicit_conversions(false))
+                    .map_err(|e| format!("parse: {e}"))?;
             let mut tag = flac.vorbis_comments().cloned().unwrap_or_default();
-            apply_raw_vorbis(&mut tag, changes);
-            let (remainder, mut generic) = tag.split_tag();
-            preserve_bare_rating(&mut generic, changes);
-            apply_named(&mut generic, changes);
-            apply_rating(&mut generic, changes);
-            flac.set_vorbis_comments(remainder.merge_tag(generic));
+            write_vorbis(&mut tag, changes);
+            flac.set_vorbis_comments(tag);
             apply_pictures_ogg(&mut flac, pictures);
             file.rewind().map_err(|e| format!("rewind: {e}"))?;
             flac.save_to(&mut file, WriteOptions::default())
                 .map_err(|e| format!("write: {e}"))
         }
         FileType::Opus => {
-            // Unconverted, or an untouched TRACKNUMBER=3/12 comes back as two comments.
             let mut opus = parse_opus_with(tmp, parse_opts().implicit_conversions(false))?;
             let tag = opus.vorbis_comments_mut();
-            apply_raw_vorbis(tag, changes);
-
-            // lofty's generic tag renames keys and eats ENCODER, so only named fields go through it.
-            let touched = Touched::new(changes);
-            let mut named = VorbisComments::default();
-            let items: Vec<(String, String)> = tag.take_items().collect();
-            for (key, value) in items {
-                if touched.owns_named(&key) {
-                    named.push(key, value);
-                } else {
-                    tag.push(key, value);
-                }
-            }
-
-            let (remainder, mut generic) = named.split_tag();
-            apply_named(&mut generic, changes);
-            apply_rating(&mut generic, changes);
-            for (key, value) in remainder.merge_tag(generic).items() {
-                tag.push(key.to_string(), value.to_string());
-            }
-
+            write_vorbis(tag, changes);
             apply_pictures_ogg(tag, pictures);
             file.rewind().map_err(|e| format!("rewind: {e}"))?;
             opus.save_to(&mut file, WriteOptions::default())
@@ -906,6 +890,47 @@ fn write_tags(
                 .map_err(|e| format!("write: {e}"))
         }
         _ => unreachable!("file_type only passes writable formats"),
+    }
+}
+
+fn write_vorbis(tag: &mut VorbisComments, changes: &[Change]) {
+    apply_raw_vorbis(tag, changes);
+
+    // lofty's generic tag renames keys and eats ENCODER, so only named fields go through it.
+    let touched = Touched::new(changes);
+    let mut named = VorbisComments::default();
+    let items: Vec<(String, String)> = tag.take_items().collect();
+    for (key, value) in items {
+        if touched.owns_named(&key) {
+            named.push(key, value);
+        } else {
+            tag.push(key, value);
+        }
+    }
+    split_joined(&mut named, "TRACKNUMBER", ["TRACKTOTAL", "TOTALTRACKS"]);
+    split_joined(&mut named, "DISCNUMBER", ["DISCTOTAL", "TOTALDISCS"]);
+
+    let (remainder, mut generic) = named.split_tag();
+    apply_named(&mut generic, changes);
+    apply_rating(&mut generic, changes);
+    for (key, value) in remainder.merge_tag(generic).items() {
+        tag.push(key.to_string(), value.to_string());
+    }
+}
+
+/// Parsed unconverted, a `3/12` reaches the generic tag whole and a number edit would drop the 12.
+fn split_joined(named: &mut VorbisComments, number: &str, totals: [&str; 2]) {
+    let Some((n, total)) = named
+        .get(number)
+        .and_then(|v| v.split_once('/'))
+        .map(|(n, total)| (n.to_string(), total.to_string()))
+    else {
+        return;
+    };
+
+    named.insert(number.to_string(), n);
+    if !total.is_empty() && totals.iter().all(|key| named.get(key).is_none()) {
+        named.push(totals[0].to_string(), total);
     }
 }
 
@@ -1112,26 +1137,6 @@ fn apply_rating(generic: &mut Tag, changes: &[Change]) {
     }
 }
 
-/// lofty's Vorbis merge only writes the email|stars|counter form, so a commit would drop another
-/// app's bare RATING. Reformat it when this commit brings no rating.
-fn preserve_bare_rating(generic: &mut Tag, changes: &[Change]) {
-    if changes.iter().any(|c| c.field == Field::Rating) {
-        return;
-    }
-    let Some(raw) = generic
-        .get_string(ItemKey::Popularimeter)
-        .map(str::to_string)
-    else {
-        return;
-    };
-    if raw.contains('|') {
-        return;
-    }
-    if let Some(value) = rating::parse_popm_text(&raw).filter(|v| *v > 0) {
-        generic.insert_text(ItemKey::Popularimeter, rating::popm_text(value));
-    }
-}
-
 fn set_front_picture(generic: &mut Tag, data: Vec<u8>, mime: &str) {
     let ix = generic
         .pictures()
@@ -1172,7 +1177,14 @@ fn apply_raw_vorbis(tag: &mut VorbisComments, changes: &[Change]) {
     for change in changes {
         match &change.field {
             Field::Custom(key) | Field::Unknown(key) => {
-                tag.remove(key).for_each(drop);
+                // Not tag.remove: it swaps the matches to the front and reorders every other comment.
+                let items: Vec<(String, String)> = tag
+                    .take_items()
+                    .filter(|(k, _)| !k.eq_ignore_ascii_case(key))
+                    .collect();
+                for (k, v) in items {
+                    tag.push(k, v);
+                }
                 if let Some(v) = &change.value {
                     tag.push(key.clone(), v.clone());
                 }
@@ -1225,6 +1237,14 @@ impl Touched {
                 Field::Lyrics => touched
                     .items
                     .extend([ItemKey::UnsyncLyrics, ItemKey::Lyrics]),
+
+                Field::TrackNo => touched
+                    .items
+                    .extend([ItemKey::TrackNumber, ItemKey::TrackTotal]),
+
+                Field::DiscNo => touched
+                    .items
+                    .extend([ItemKey::DiscNumber, ItemKey::DiscTotal]),
 
                 field => touched.items.extend(item_key(field)),
             }
@@ -1302,8 +1322,12 @@ fn verify_opus(before: &ogg::Stream, tmp: &Path, changes: &[Change]) -> Result<(
         return Err(format!("verify: the rewritten stream has {problem}"));
     }
     before.same_audio(&after)?;
+    verify_comments(&before.tags, &after.tags, changes)
+}
 
-    let (Some(old), Some(new)) = (ogg::comments(&before.tags), ogg::comments(&after.tags)) else {
+/// `before` and `after` are comment packets in the `OpusTags` shape.
+fn verify_comments(before: &[u8], after: &[u8], changes: &[Change]) -> Result<(), String> {
+    let (Some(old), Some(new)) = (ogg::comments(before), ogg::comments(after)) else {
         return Err("verify: the rewritten comment header doesn't parse".into());
     };
     if old.vendor != new.vendor {
@@ -1317,9 +1341,25 @@ fn verify_opus(before: &ogg::Stream, tmp: &Path, changes: &[Change]) -> Result<(
             .iter()
             .filter(|item| {
                 let key = ogg::split_comment(item).map_or(&item[..], |(key, _)| key);
-                !is_picture_key(key) && !std::str::from_utf8(key).is_ok_and(|k| touched.owns(k))
+                // lofty never writes a comment with an empty value.
+                let empty = ogg::split_comment(item).is_some_and(|(_, value)| value.is_empty());
+                !empty
+                    && !is_picture_key(key)
+                    && !std::str::from_utf8(key).is_ok_and(|k| touched.owns(k))
             })
-            .map(|item| item.to_vec())
+            .map(|item| {
+                // lofty's reader capitalises these two keys whatever case the file had.
+                let mut item = item.to_vec();
+                let upper = ogg::split_comment(&item)
+                    .map(|(key, _)| key)
+                    .filter(|key| {
+                        key.eq_ignore_ascii_case(b"TRACKNUMBER")
+                            || key.eq_ignore_ascii_case(b"DISCNUMBER")
+                    })
+                    .map_or(0, <[u8]>::len);
+                item[..upper].make_ascii_uppercase();
+                item
+            })
             .collect()
     };
     let (old_kept, new_kept) = (kept(&old.items), kept(&new.items));
@@ -1700,6 +1740,39 @@ fn audio_span(path: &Path, kind: FileType) -> Result<Vec<(u64, u64)>, String> {
         }
         _ => unreachable!("file_type only passes writable formats"),
     }
+}
+
+/// The VORBIS_COMMENT block's body behind an `OpusTags` magic, so `ogg::comments` reads it too.
+fn flac_comments(path: &Path) -> Result<Vec<u8>, String> {
+    let mut file = fs::File::open(path).map_err(|e| format!("open: {e}"))?;
+    let mut magic = [0u8; 4];
+    file.read_exact(&mut magic)
+        .map_err(|e| format!("read: {e}"))?;
+    if &magic != b"fLaC" {
+        return Err("not a flac stream".into());
+    }
+
+    loop {
+        let mut header = [0u8; 4];
+        file.read_exact(&mut header)
+            .map_err(|e| format!("read: {e}"))?;
+        let size = u32::from_be_bytes([0, header[1], header[2], header[3]]);
+        if header[0] & 0x7f == 4 {
+            let mut out = b"OpusTags".to_vec();
+            file.take(u64::from(size))
+                .read_to_end(&mut out)
+                .map_err(|e| format!("read: {e}"))?;
+            return Ok(out);
+        }
+        if header[0] & 0x80 != 0 {
+            break;
+        }
+        file.seek(SeekFrom::Current(i64::from(size)))
+            .map_err(|e| format!("seek: {e}"))?;
+    }
+
+    // No comment block reads as an empty vendor and no comments.
+    Ok([&b"OpusTags"[..], &[0u8; 8]].concat())
 }
 
 fn hash_span(path: &Path, spans: Vec<(u64, u64)>) -> Result<u64, String> {
@@ -3480,6 +3553,232 @@ mod tests {
                 .collect(),
             comments.trailing.to_vec(),
         )
+    }
+
+    fn flac_with(dir: &Path, name: &str, vendor: &[u8], items: &[&[u8]]) -> PathBuf {
+        let body = opus_tags(vendor, items, &[]);
+        let body = &body[b"OpusTags".len()..];
+
+        let path = flac_file(dir, name);
+        let bytes = fs::read(&path).unwrap();
+        let mut out = b"fLaC\x00\x00\x00\x22".to_vec();
+        out.extend_from_slice(&bytes[8..42]);
+        out.push(0x84);
+        out.extend_from_slice(&(body.len() as u32).to_be_bytes()[1..]);
+        out.extend_from_slice(body);
+        out.extend_from_slice(&bytes[42..]);
+        fs::write(&path, out).unwrap();
+        path
+    }
+
+    fn raw_flac(path: &Path) -> (Vec<u8>, Vec<String>) {
+        let tags = flac_comments(path).unwrap();
+        let comments = ogg::comments(&tags).unwrap();
+        (
+            comments.vendor.to_vec(),
+            comments
+                .items
+                .iter()
+                .map(|item| String::from_utf8(item.to_vec()).unwrap())
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn flac_keeps_what_the_commit_didnt_touch() {
+        let dir = scratch("flac-survivors");
+        let vendor = "reference libFLAC 1.4.3 20230623 \u{2603}".as_bytes();
+        let items: [&[u8]; 12] = [
+            b"TITLE=Old",
+            b"ENCODER=Lavf61.7.100",
+            b"TRACKNUMBER=03/12",
+            b"DESCRIPTION=",
+            b"ZETA_UNKNOWN=kept",
+            b"ARTIST=First",
+            b"ARTIST=Second",
+            b"Album=Mixed Case Key",
+            "LABEL=\u{dc}n\u{ef}c\u{f6}d\u{e9} \u{2603}".as_bytes(),
+            b"DATE=2020",
+            b"RATING=80",
+            b"discnumber=1/2",
+        ];
+        let path = flac_with(&dir, "track.flac", vendor, &items);
+
+        commit(&path, &[set(Field::Title, "New")]).unwrap();
+
+        let (got_vendor, got) = raw_flac(&path);
+        assert_eq!(
+            got_vendor, vendor,
+            "the vendor string is kept byte for byte"
+        );
+        let expected: Vec<String> = items
+            .iter()
+            .filter(|c| !c.starts_with(b"TITLE=") && !c.ends_with(b"="))
+            .map(|c| String::from_utf8(c.to_vec()).unwrap())
+            .map(|c| c.replace("discnumber=", "DISCNUMBER="))
+            .chain(["TITLE=New".to_string()])
+            .collect();
+        assert_eq!(
+            got, expected,
+            "repeats, order, case and unconverted numbers survive; lofty drops the empty comment \
+             and capitalises DISCNUMBER"
+        );
+        assert_eq!(
+            value_of(&read(&path).unwrap(), &Field::Rating).as_deref(),
+            Some("8")
+        );
+    }
+
+    #[test]
+    fn flac_named_edits_change_only_their_own_comments() {
+        let items: [&[u8]; 20] = [
+            b"ENCODER=Lavf61.7.100",
+            b"TITLE=Old",
+            b"ARTIST=Old",
+            b"ALBUM=Old",
+            b"ALBUMARTIST=Old",
+            b"GENRE=Old",
+            b"GENRE=Older",
+            b"DATE=1999",
+            b"TRACKNUMBER=03/12",
+            b"DISCNUMBER=1/2",
+            b"COMMENT=Old",
+            b"COMPOSER=Old",
+            b"TITLESORT=Old",
+            b"ARTISTSORT=Old",
+            b"ALBUMARTISTSORT=Old",
+            b"ALBUMSORT=Old",
+            b"UNSYNCEDLYRICS=Old",
+            b"FMPS_Rating=0.4",
+            b"RATING=80",
+            b"ZETA_UNKNOWN=kept",
+        ];
+        let cases: [(Field, &str, &[&str]); 15] = [
+            (Field::Title, "New", &["TITLE"]),
+            (Field::Artist, "New", &["ARTIST"]),
+            (Field::Album, "New", &["ALBUM"]),
+            (Field::AlbumArtist, "New", &["ALBUMARTIST"]),
+            (Field::Genre, "Jazz; Funk", &["GENRE"]),
+            (Field::Year, "2020", &["DATE"]),
+            (Field::TrackNo, "5", &["TRACKNUMBER", "TRACKTOTAL"]),
+            (Field::DiscNo, "2", &["DISCNUMBER", "DISCTOTAL"]),
+            (Field::Comment, "New", &["COMMENT"]),
+            (Field::Composer, "New", &["COMPOSER"]),
+            (Field::TitleSort, "New", &["TITLESORT"]),
+            (Field::ArtistSort, "New", &["ARTISTSORT"]),
+            (Field::AlbumArtistSort, "New", &["ALBUMARTISTSORT"]),
+            (Field::AlbumSort, "New", &["ALBUMSORT"]),
+            (Field::Lyrics, "New", &["LYRICS", "UNSYNCEDLYRICS"]),
+        ];
+        let rating: (Field, &str, &[&str]) = (Field::Rating, "7.5", &["RATING", "FMPS_RATING"]);
+
+        for (field, value, owned) in cases.iter().chain([&rating]) {
+            let dir = scratch(&format!("flac-owned-{field:?}"));
+            let path = flac_with(&dir, "track.flac", b"rox", &items);
+            let others = |comments: &[String]| -> Vec<String> {
+                comments
+                    .iter()
+                    .filter(|c| {
+                        let key = c.split(['=', ':']).next().unwrap().to_ascii_uppercase();
+                        !owned.contains(&key.as_str())
+                    })
+                    .cloned()
+                    .collect()
+            };
+            let before = others(&raw_flac(&path).1);
+
+            commit(&path, &[set(field.clone(), value)])
+                .unwrap_or_else(|e| panic!("{field:?}: {e}"));
+            assert_eq!(others(&raw_flac(&path).1), before, "{field:?} set");
+            assert_eq!(
+                value_of(&read(&path).unwrap(), field).as_deref(),
+                Some(*value),
+                "{field:?} reads back"
+            );
+
+            commit(&path, &[clear(field.clone())]).unwrap_or_else(|e| panic!("{field:?}: {e}"));
+            assert_eq!(others(&raw_flac(&path).1), before, "{field:?} cleared");
+            assert_eq!(value_of(&read(&path).unwrap(), field), None, "{field:?}");
+        }
+    }
+
+    #[test]
+    fn flac_track_number_edits_stay_coherent() {
+        let dir = scratch("flac-track-number");
+        let joined = flac_with(&dir, "joined.flac", b"rox", &[b"TRACKNUMBER=03/12"]);
+        let split = flac_with(
+            &dir,
+            "split.flac",
+            b"rox",
+            &[b"TRACKNUMBER=3", b"TRACKTOTAL=12"],
+        );
+        let both = flac_with(
+            &dir,
+            "both.flac",
+            b"rox",
+            &[b"TRACKNUMBER=03/12", b"TRACKTOTAL=12"],
+        );
+
+        for path in [&joined, &split, &both] {
+            commit(path, &[set(Field::TrackNo, "5")]).unwrap();
+            let (_, got) = raw_flac(path);
+            let mut got = got;
+            got.sort();
+            assert_eq!(
+                got,
+                ["TRACKNUMBER=5", "TRACKTOTAL=12"],
+                "{}",
+                path.display()
+            );
+            assert_eq!(
+                value_of(&read(path).unwrap(), &Field::TrackNo).as_deref(),
+                Some("5")
+            );
+        }
+    }
+
+    #[test]
+    fn opus_number_edits_keep_the_total_and_lowercase_keys_dont_block_a_write() {
+        let dir = scratch("opus-track-number");
+        let path = opus_with(
+            &dir,
+            "track.opus",
+            &opus_tags(b"rox", &[b"TRACKNUMBER=03/12", b"discnumber=1/2"], &[]),
+        );
+
+        commit(&path, &[set(Field::Title, "New")]).unwrap();
+        let (_, got, _) = raw_comments(&path);
+        assert_eq!(got, ["TRACKNUMBER=03/12", "DISCNUMBER=1/2", "TITLE=New"]);
+
+        commit(&path, &[set(Field::TrackNo, "5")]).unwrap();
+        let (_, mut got, _) = raw_comments(&path);
+        got.sort();
+        assert_eq!(
+            got,
+            [
+                "DISCNUMBER=1/2",
+                "TITLE=New",
+                "TRACKNUMBER=5",
+                "TRACKTOTAL=12"
+            ]
+        );
+    }
+
+    #[test]
+    fn flac_refuses_a_write_that_would_lose_a_comment() {
+        let dir = scratch("flac-lossy");
+        let path = flac_with(
+            &dir,
+            "track.flac",
+            b"rox",
+            &[b"TITLE=Old", b"NO SEPARATOR", b"MY NOTE=kept"],
+        );
+        let before = fs::read(&path).unwrap();
+
+        let err = commit(&path, &[set(Field::Title, "New")]).unwrap_err();
+        assert!(err.contains("NO SEPARATOR"), "{err}");
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(!tmp_path(&path).exists());
     }
 
     #[test]

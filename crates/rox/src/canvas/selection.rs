@@ -262,12 +262,19 @@ pub(crate) fn aligned(members: &[Member], parent: [f32; 2], line: Line) -> Optio
         .map(|b| b[axis] + b[axis + 2])
         .fold(f32::NEG_INFINITY, f32::max);
 
+    let at = lo + end * (hi - lo);
+
+    // A stack places its children from their cells and never reads the anchor.
     let out = members
         .iter()
         .zip(&boxes)
-        .map(|(member, b)| {
-            let want = lo + end * (hi - lo - b[axis + 2]);
-            shifted(member.place, parent, axis, want - b[axis])
+        .map(|(member, b)| match member.cell {
+            Some(_) => {
+                let want = lo + end * (hi - lo - b[axis + 2]);
+                shifted(member.place, parent, axis, want - b[axis])
+            }
+
+            None => align::onto_line(&member.place, parent, member.flat, line, at),
         })
         .collect();
 
@@ -699,7 +706,7 @@ mod tests {
     }
 
     #[test]
-    fn align_lines_up_on_the_sets_bounds_in_each_items_unit() {
+    fn align_lines_up_on_the_sets_bounds() {
         let set = [
             member(Anchor::TopLeft, Length::Units(100.), 0., [50., 50.]),
             member(Anchor::Center, Length::Stage(0.1), 30., [200., 40.]),
@@ -711,9 +718,9 @@ mod tests {
         let left = aligned(&set, PARENT, Line::Left).unwrap();
         assert!(close(&lefts(&left, true), &[100., 100., 100.]));
         assert!(
-            matches!(left[1].position.xy[0], Length::Stage(f) if (f - -0.3).abs() < 1e-5),
-            "a fractional x stays a fraction: {:?}",
-            left[1].position.xy[0]
+            left.iter()
+                .all(|place| place.position.xy[0] == Length::Units(100.)),
+            "every x counts from the left edge in units"
         );
         assert_eq!(left[2].position.xy[1], Length::Units(-10.), "y stays");
         assert!(left.iter().all(|place| place.position.z == 3.));

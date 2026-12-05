@@ -68,22 +68,13 @@ pub(crate) fn arranged(
         // The anchor moves to the line, so the item stays on it at any size.
         Arrange::Align(line) => {
             let (axis, end) = line.axis_and_end();
-            let mut fraction = place.anchor.fraction();
-            fraction[axis] = end;
-            out.anchor = anchor_at(fraction);
+            out.anchor = anchored(place.anchor, axis, end);
 
-            // A scale draws about the box's centre, so a scaled box sits inside its anchor edge.
-            let inset = (scale - 1.) * (0.5 - end);
-            let follows = place.aspect().is_none()
-                && place.min_size[axis].is_none()
-                && place.max_size[axis].is_none();
-
-            out.position.xy[axis] = if inset != 0. && follows {
-                share(place.size[axis], inset)
-            } else {
-                out.position.xy[axis]
+            out.position.xy[axis] = match followed_inset(place, axis, size[axis], scale, end) {
+                Ok(share) => share,
+                Err(units) => out.position.xy[axis]
                     .zeroed()
-                    .with_units(size[axis] * inset + 0., parent[axis])
+                    .with_units(units, parent[axis]),
             };
         }
 
@@ -97,6 +88,65 @@ pub(crate) fn arranged(
     }
 
     Some(out)
+}
+
+// Anchored on the line with the position counted from that parent edge or centre in units,
+// so items whose sizes are in different units share the line at any parent size.
+pub(crate) fn onto_line(place: &Place, parent: [f32; 2], flat: bool, line: Line, at: f32) -> Place {
+    let (axis, end) = line.axis_and_end();
+    let from_end = at - end * parent[axis];
+
+    let size = place.size_in(parent)[axis];
+    let scale = drawn_scale(place, flat);
+
+    let mut out = *place;
+    out.anchor = anchored(place.anchor, axis, end);
+    out.position.xy[axis] = match followed_inset(place, axis, size, scale, end) {
+        Ok(share) => plus_units(share, from_end),
+        Err(units) => Length::Units(from_end + units),
+    };
+    out
+}
+
+fn anchored(anchor: Anchor, axis: usize, end: f32) -> Anchor {
+    let mut fraction = anchor.fraction();
+    fraction[axis] = end;
+    anchor_at(fraction)
+}
+
+// A scale draws about the box's centre, so a scaled box sits inside its anchor edge.
+// `Err` is the inset in units, which a locked or limited size doesn't follow through a resize.
+fn followed_inset(
+    place: &Place,
+    axis: usize,
+    size: f32,
+    scale: f32,
+    end: f32,
+) -> Result<Length, f32> {
+    let inset = (scale - 1.) * (0.5 - end);
+    let follows = place.aspect().is_none()
+        && place.min_size[axis].is_none()
+        && place.max_size[axis].is_none();
+
+    if inset != 0. && follows {
+        return Ok(share(place.size[axis], inset));
+    }
+    Err(size * inset + 0.)
+}
+
+fn plus_units(length: Length, units: f32) -> Length {
+    match length {
+        _ if units == 0. => length,
+
+        Length::Units(own) => Length::Units(own + units),
+
+        Length::Stage(stage) => Length::Mixed { stage, units },
+
+        Length::Mixed { stage, units: own } => Length::Mixed {
+            stage,
+            units: own + units,
+        },
+    }
 }
 
 // The inset in the size's own unit, so it follows the size through a resize.
@@ -211,6 +261,7 @@ fn position_for(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::canvas::selection::{self, Member};
 
     const STAGE: [f32; 2] = [1000., 500.];
 
@@ -682,6 +733,155 @@ mod tests {
 
             assert!(on_line(drawn_box(&out, STAGE, None, false), STAGE, line));
             assert!(matches!(out.position.xy[axis], Length::Units(_)));
+        }
+    }
+
+    fn member(anchor: Anchor, xy: [Length; 2], size: [Length; 2], scale: f32) -> Member {
+        let mut place = place(anchor, [0., 0.], size);
+        place.position.xy = xy;
+        place.scale = scale;
+
+        Member {
+            place,
+            cell: None,
+            flat: scale == 1.,
+        }
+    }
+
+    fn mixed_set() -> [Member; 4] {
+        let mixed = |stage, units| Length::Mixed { stage, units };
+        [
+            member(
+                Anchor::TopLeft,
+                [Length::Units(120.), Length::Units(40.)],
+                units(200., 100.),
+                1.,
+            ),
+            member(
+                Anchor::BottomRight,
+                [Length::Stage(-0.1), Length::Stage(-0.2)],
+                [Length::Stage(0.2), Length::Stage(0.1)],
+                1.,
+            ),
+            member(
+                Anchor::Center,
+                [mixed(0.05, 30.), mixed(-0.1, 10.)],
+                [mixed(0.1, 40.), mixed(0.05, 20.)],
+                1.,
+            ),
+            member(
+                Anchor::Right,
+                [Length::Units(-80.), Length::Stage(0.1)],
+                [Length::Stage(0.15), Length::Units(60.)],
+                1.5,
+            ),
+        ]
+    }
+
+    fn set_boxes(places: &[Place], set: &[Member], parent: [f32; 2]) -> Vec<[f32; 4]> {
+        places
+            .iter()
+            .zip(set)
+            .map(|(place, member)| drawn_box(place, parent, member.cell, member.flat))
+            .collect()
+    }
+
+    fn edges(boxes: &[[f32; 4]], line: Line) -> Vec<f32> {
+        let (axis, end) = line.axis_and_end();
+        boxes.iter().map(|b| b[axis] + end * b[axis + 2]).collect()
+    }
+
+    fn shared(edges: &[f32]) -> bool {
+        edges.iter().all(|edge| (edge - edges[0]).abs() < 1e-3)
+    }
+
+    #[test]
+    fn a_set_holds_its_shared_line_at_any_window_size() {
+        let set = mixed_set();
+        let places = set.map(|member| member.place);
+
+        for line in Line::ALL {
+            let (axis, end) = line.axis_and_end();
+            let boxes = set_boxes(&places, &set, STAGE);
+            let lo = boxes.iter().map(|b| b[axis]).fold(f32::INFINITY, f32::min);
+            let hi = boxes
+                .iter()
+                .map(|b| b[axis] + b[axis + 2])
+                .fold(f32::NEG_INFINITY, f32::max);
+            let want = lo + end * (hi - lo);
+
+            let out = selection::aligned(&set, STAGE, line).unwrap();
+            let now = edges(&set_boxes(&out, &set, STAGE), line);
+            assert!(
+                now.iter().all(|edge| (edge - want).abs() < 1e-3),
+                "{line:?} at the click: {now:?}, want {want}"
+            );
+
+            for parent in WINDOWS {
+                let resized = edges(&set_boxes(&out, &set, parent), line);
+                assert!(shared(&resized), "{line:?} at {parent:?}: {resized:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn aligning_a_set_already_on_its_line_moves_nothing_and_then_holds() {
+        let set = mixed_set();
+
+        for line in Line::ALL {
+            let (axis, end) = line.axis_and_end();
+            let boxes = set_boxes(&set.map(|m| m.place), &set, STAGE);
+            let lo = boxes.iter().map(|b| b[axis]).fold(f32::INFINITY, f32::min);
+            let hi = boxes
+                .iter()
+                .map(|b| b[axis] + b[axis + 2])
+                .fold(f32::NEG_INFINITY, f32::max);
+
+            // Lined up by hand with the anchors untouched, as a user drags them.
+            let mut lined = set;
+            for (member, b) in lined.iter_mut().zip(&boxes) {
+                let mut by = [0.; 2];
+                by[axis] = lo + end * (hi - lo - b[axis + 2]) - b[axis];
+                member.place.position = member.place.position.shifted(by, STAGE);
+            }
+            let start = set_boxes(&lined.map(|m| m.place), &lined, STAGE);
+            assert!(shared(&edges(&start, line)), "{line:?}");
+
+            let out = selection::aligned(&lined, STAGE, line).unwrap();
+            let now = set_boxes(&out, &lined, STAGE);
+            for (a, b) in start.iter().zip(&now) {
+                assert!(close(*a, *b), "{line:?} moved {a:?} to {b:?}");
+            }
+
+            for parent in WINDOWS {
+                let resized = edges(&set_boxes(&out, &lined, parent), line);
+                assert!(shared(&resized), "{line:?} at {parent:?}: {resized:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_stacked_set_aligns_in_its_own_units_and_keeps_its_anchors() {
+        let mut set = mixed_set();
+        for (ix, member) in set.iter_mut().enumerate() {
+            let size = drawn_box(&member.place, STAGE, None, true);
+            member.cell = Some(StackCell {
+                at: [10., 60. * ix as f32],
+                size: [size[2], size[3]],
+            });
+        }
+
+        let out = selection::aligned(&set, STAGE, Line::Right).unwrap();
+        let right = edges(&set_boxes(&out, &set, STAGE), Line::Right);
+        assert!(shared(&right), "{right:?}");
+
+        for (member, place) in set.iter().zip(&out) {
+            assert_eq!(place.anchor, member.place.anchor);
+            assert_eq!(place.position.xy[1], member.place.position.xy[1]);
+            assert_eq!(
+                place.position.xy[0].kind(),
+                member.place.position.xy[0].kind()
+            );
         }
     }
 

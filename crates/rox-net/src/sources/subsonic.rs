@@ -196,7 +196,11 @@ impl Server {
     }
 
     fn songs_of(&self, body: &Value) -> Vec<SourceTrack> {
-        let Some(songs) = body.pointer("/album/song").and_then(Value::as_array) else {
+        let Some(album) = body.get("album") else {
+            return Vec::new();
+        };
+
+        let Some(songs) = album.get("song").and_then(Value::as_array) else {
             return Vec::new();
         };
 
@@ -209,15 +213,7 @@ impl Server {
                 }
 
                 let artist = text(song, "artist");
-                let album_artist = {
-                    let credited = text(song, "albumArtist");
-
-                    if credited.is_empty() {
-                        artist.clone()
-                    } else {
-                        credited
-                    }
-                };
+                let album_artist = album_artist_of(album, song).unwrap_or_else(|| artist.clone());
 
                 Some(SourceTrack {
                     stream_url: self.stream_url(&id),
@@ -406,6 +402,33 @@ fn song_cover_id(body: &Value) -> String {
         .unwrap_or_default()
 }
 
+/// The song's own credit first, then the album's. Classic Subsonic has no album
+/// artist on a song at all, so many servers only say it at album level.
+fn album_artist_of(album: &Value, song: &Value) -> Option<String> {
+    let candidates = [
+        text(song, "displayAlbumArtist"),
+        names(song, "albumArtists"),
+        text(song, "albumArtist"),
+        text(album, "displayArtist"),
+        names(album, "artists"),
+        text(album, "artist"),
+    ];
+
+    candidates.into_iter().find(|name| !name.is_empty())
+}
+
+fn names(value: &Value, key: &str) -> String {
+    let Some(list) = value.get(key).and_then(Value::as_array) else {
+        return String::new();
+    };
+
+    list.iter()
+        .map(|entry| text(entry, "name"))
+        .filter(|name| !name.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn codec_of(song: &Value) -> String {
     let suffix = text(song, "suffix");
     if !suffix.is_empty() {
@@ -579,6 +602,80 @@ mod tests {
 
         assert_eq!(song.album_artist, "Unknown");
         assert_eq!(song.codec, "mpeg");
+    }
+
+    #[test]
+    fn a_compilation_keeps_one_album_artist_across_its_track_artists() {
+        let body = parse_response(
+            r#"{"subsonic-response":{"status":"ok","version":"1.16.1","type":"navidrome",
+               "serverVersion":"0.65.0 (v0.65.0)","openSubsonic":true,"album":{
+               "id":"0Is53pUSXFXXUh43hIsNAl","name":"Vocal Best","artist":"Various Artists",
+               "artistId":"63sqASlAfjbGMuLP4JhnZU","isCompilation":true,
+               "artists":[{"id":"63sqASlAfjbGMuLP4JhnZU","name":"Various Artists"}],
+               "displayArtist":"Various Artists","song":[
+               {"id":"6XN643E9Veol57rNIorJWP","title":"Voice","album":"Vocal Best",
+                "artist":"Cloud","track":1,"duration":45,
+                "artists":[{"id":"70NxqqBG1MbqWwDvDmUGU7","name":"Cloud"}],
+                "displayArtist":"Cloud",
+                "albumArtists":[{"id":"63sqASlAfjbGMuLP4JhnZU","name":"Various Artists"}],
+                "displayAlbumArtist":"Various Artists"},
+               {"id":"2yv4XgCkzMSmoCbD3dW1Br","title":"Shuffle","album":"Vocal Best",
+                "artist":"Masami Okui","track":2,"duration":45,
+                "artists":[{"id":"0of0FIBH30L1v4HJ9DbjoZ","name":"Masami Okui"}],
+                "displayArtist":"Masami Okui",
+                "albumArtists":[{"id":"63sqASlAfjbGMuLP4JhnZU","name":"Various Artists"}],
+                "displayAlbumArtist":"Various Artists"}]}}}"#,
+        )
+        .unwrap();
+
+        let songs = server().songs_of(&body);
+
+        assert_eq!(songs[0].artist, "Cloud");
+        assert_eq!(songs[1].artist, "Masami Okui");
+
+        assert!(
+            songs
+                .iter()
+                .all(|song| song.album_artist == "Various Artists")
+        );
+    }
+
+    #[test]
+    fn the_album_level_artist_covers_songs_that_name_none() {
+        let classic = parse_response(
+            r#"{"subsonic-response":{"status":"ok","version":"1.16.1","album":{
+               "id":"2TJfU98wdOVtj84vzsSRpJ","name":"Before the Sequel OST",
+               "artist":"Hiro Tanaka","song":[
+               {"id":"sg-2","title":"Ice Cap","artist":"Falk Konen","track":2}]}}}"#,
+        )
+        .unwrap();
+
+        let structured = parse_response(
+            r#"{"subsonic-response":{"status":"ok","version":"1.16.1","album":{
+               "name":"Split","artists":[{"id":"a","name":"Rin"},{"id":"b","name":"Kou"}],
+               "song":[{"id":"sg-3","title":"Ending","artist":"Rin feat. Kou"}]}}}"#,
+        )
+        .unwrap();
+
+        assert_eq!(server().songs_of(&classic)[0].album_artist, "Hiro Tanaka");
+        assert_eq!(server().songs_of(&structured)[0].album_artist, "Rin, Kou");
+    }
+
+    #[test]
+    fn a_songs_own_album_credit_wins_over_the_albums() {
+        let body = parse_response(
+            r#"{"subsonic-response":{"status":"ok","version":"1.16.1","album":{
+               "name":"Split","artist":"Album Level","song":[
+               {"id":"sg-1","artist":"Track","albumArtist":"Classic Song Field"},
+               {"id":"sg-2","artist":"Track","albumArtists":[{"name":"Listed"}],
+                "albumArtist":"Classic Song Field"}]}}}"#,
+        )
+        .unwrap();
+
+        let songs = server().songs_of(&body);
+
+        assert_eq!(songs[0].album_artist, "Classic Song Field");
+        assert_eq!(songs[1].album_artist, "Listed");
     }
 
     #[test]

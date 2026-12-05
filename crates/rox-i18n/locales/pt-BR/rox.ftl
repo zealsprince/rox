@@ -1307,6 +1307,8 @@ settings-integrations-subsonic-use = Usar este servidor
 settings-integrations-subsonic-user-placeholder = Usuário
 settings-integrations-subsonic-report-plays = Informar reproduções
     .description = Diz ao servidor o que está tocando e conta uma reprodução lá quando a faixa passa do limiar de scrobble; só enquanto Fazer scrobble das faixas estiver ligado
+settings-integrations-subsonic-sync-at-launch = Sincronizar ao iniciar
+    .description = Alinha a biblioteca com este servidor toda vez que o rox abre; desligado, só Sincronizar agora faz isso
 
 ## Settings: keymap
 settings-keymap-clash = { $chord } também é { $other }; só um dos dois vai disparar

@@ -1998,9 +1998,10 @@ pub struct SubsonicAccount {
     pub password: String,
     pub last_sync: i64,
     pub report_plays: bool,
+    pub sync_at_launch: bool,
 }
 
-/// By hand so an account saved before `report_plays` existed reads it as on.
+/// By hand so an account saved before `report_plays` or `sync_at_launch` existed reads them as on.
 impl Default for SubsonicAccount {
     fn default() -> Self {
         SubsonicAccount {
@@ -2011,6 +2012,7 @@ impl Default for SubsonicAccount {
             password: String::new(),
             last_sync: 0,
             report_plays: true,
+            sync_at_launch: true,
         }
     }
 }
@@ -4175,13 +4177,14 @@ mod tests {
     }
 
     #[test]
-    fn a_server_saved_before_play_reporting_reports_plays() {
+    fn a_server_saved_before_its_switches_existed_has_them_on() {
         let old: SubsonicAccount = serde_json::from_value(serde_json::json!({
             "enabled": true, "url": "http://127.0.0.1:4533", "user": "admin"
         }))
         .unwrap();
 
         assert!(old.report_plays);
+        assert!(old.sync_at_launch);
         assert!(old.enabled);
     }
 

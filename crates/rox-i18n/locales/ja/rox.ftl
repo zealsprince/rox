@@ -1287,6 +1287,8 @@ settings-integrations-subsonic-use = このサーバーを使う
 settings-integrations-subsonic-user-placeholder = ユーザー名
 settings-integrations-subsonic-report-plays = 再生を報告
     .description = 再生中の曲をサーバーに伝え、スクロブルのしきい値を越えたらサーバー側で再生回数に数えます。曲をスクロブルがオンのときだけ働きます
+settings-integrations-subsonic-sync-at-launch = 起動時に同期
+    .description = rox を起動するたびにライブラリーをこのサーバーに合わせます。オフにすると今すぐ同期でのみ合わせます
 
 ## Settings: keymap
 settings-keymap-clash = { $chord } は { $other } にも割り当てられています。どちらか一方しか発火しません

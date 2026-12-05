@@ -1344,6 +1344,8 @@ settings-integrations-subsonic-use = Use This Server
 settings-integrations-subsonic-user-placeholder = Username
 settings-integrations-subsonic-report-plays = Report Plays
     .description = Tell the server what's playing, and count a play there once a track crosses the scrobble threshold; only while Scrobble Tracks is on
+settings-integrations-subsonic-sync-at-launch = Sync at Launch
+    .description = Bring the library in line with this server each time rox starts; with it off, only Sync Now does
 
 ## Settings: keymap
 

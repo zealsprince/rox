@@ -42,6 +42,7 @@ pub(crate) struct SubsonicForm {
     password: Entity<InputState>,
     enabled: bool,
     report_plays: bool,
+    sync_at_launch: bool,
     fresh: bool,
     status: Option<SharedString>,
     checked: Option<(String, String, String)>,
@@ -49,6 +50,12 @@ pub(crate) struct SubsonicForm {
     last_sync: i64,
     dirty: bool,
     _changes: Vec<Subscription>,
+}
+
+#[derive(Clone, Copy)]
+enum Switch {
+    ReportPlays,
+    SyncAtLaunch,
 }
 
 impl SubsonicForm {
@@ -121,6 +128,7 @@ impl SubsonicForm {
             password,
             enabled: account.enabled,
             report_plays: account.report_plays,
+            sync_at_launch: account.sync_at_launch,
             fresh: false,
             status: rox_services::sources::sync_failure(account)
                 .map(|e| rox_i18n::t!("settings-integrations-subsonic-sync-failed", error = e)),
@@ -141,6 +149,7 @@ impl SubsonicForm {
             password: self.password.read(cx).value().to_string(),
             last_sync: self.last_sync,
             report_plays: self.report_plays,
+            sync_at_launch: self.sync_at_launch,
         }
     }
 
@@ -418,16 +427,28 @@ impl SettingsWindow {
                     ))
                     .child(self.subsonic_connect_row(ix, cx))
                     .when(!form.fresh, |block| {
-                        block.child(self.subsonic_sync_row(ix, cx)).child(block_row(
-                            "settings-integrations-subsonic-report-plays",
-                            panel::toggle(
-                                form.report_plays,
-                                move |this: &mut Self, on, cx| {
-                                    this.set_subsonic_report_plays(id, on, cx)
-                                },
-                                cx,
-                            ),
-                        ))
+                        block
+                            .child(self.subsonic_sync_row(ix, cx))
+                            .child(block_row(
+                                "settings-integrations-subsonic-sync-at-launch",
+                                panel::toggle(
+                                    form.sync_at_launch,
+                                    move |this: &mut Self, on, cx| {
+                                        this.set_subsonic_switch(id, Switch::SyncAtLaunch, on, cx)
+                                    },
+                                    cx,
+                                ),
+                            ))
+                            .child(block_row(
+                                "settings-integrations-subsonic-report-plays",
+                                panel::toggle(
+                                    form.report_plays,
+                                    move |this: &mut Self, on, cx| {
+                                        this.set_subsonic_switch(id, Switch::ReportPlays, on, cx)
+                                    },
+                                    cx,
+                                ),
+                            ))
                     })
             })
     }
@@ -658,15 +679,25 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    fn set_subsonic_report_plays(&mut self, id: u64, on: bool, cx: &mut Context<Self>) {
+    fn set_subsonic_switch(&mut self, id: u64, switch: Switch, on: bool, cx: &mut Context<Self>) {
         let Some(ix) = self.subsonic_index(id) else {
             return;
         };
 
-        self.subsonic[ix].report_plays = on;
+        let form = &mut self.subsonic[ix];
+        match switch {
+            Switch::ReportPlays => form.report_plays = on,
+            Switch::SyncAtLaunch => form.sync_at_launch = on,
+        }
+
         Settings::update(move |s| {
-            if let Some(account) = s.accounts.subsonic_servers.get_mut(ix) {
-                account.report_plays = on;
+            let Some(account) = s.accounts.subsonic_servers.get_mut(ix) else {
+                return;
+            };
+
+            match switch {
+                Switch::ReportPlays => account.report_plays = on,
+                Switch::SyncAtLaunch => account.sync_at_launch = on,
             }
         });
 

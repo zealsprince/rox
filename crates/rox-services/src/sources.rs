@@ -981,7 +981,8 @@ fn sync_all(library: Entity<Library>, cx: &mut App) {
     let due: Vec<(usize, String)> = accounts()
         .iter()
         .enumerate()
-        .filter(|(_, account)| account.enabled && server_of(account).is_some())
+        .filter(|(_, account)| account.enabled && account.sync_at_launch)
+        .filter(|(_, account)| server_of(account).is_some())
         .map(|(index, account)| (index, account.label()))
         .collect();
 

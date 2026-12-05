@@ -1301,6 +1301,8 @@ settings-integrations-subsonic-use = Diesen Server nutzen
 settings-integrations-subsonic-user-placeholder = Benutzername
 settings-integrations-subsonic-report-plays = Wiedergaben melden
     .description = Dem Server sagen, was gerade läuft, und dort eine Wiedergabe zählen, sobald ein Titel die Scrobble-Schwelle überschreitet; nur solange Titel scrobbeln an ist
+settings-integrations-subsonic-sync-at-launch = Beim Start abgleichen
+    .description = Die Bibliothek bei jedem Start von rox mit diesem Server abgleichen; aus gleicht nur noch Jetzt abgleichen ab
 
 ## Settings: keymap
 settings-keymap-clash = { $chord } ist auch { $other }; nur eines von beiden löst aus

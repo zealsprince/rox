@@ -1327,6 +1327,8 @@ settings-integrations-subsonic-use = Використовувати цей се�
 settings-integrations-subsonic-user-placeholder = Ім'я користувача
 settings-integrations-subsonic-report-plays = Повідомляти про прослуховування
     .description = Повідомляти серверу, що грає, і зараховувати там прослуховування, коли трек переходить поріг скроблу; лише поки ввімкнено «Скроблити треки»
+settings-integrations-subsonic-sync-at-launch = Синхронізувати під час запуску
+    .description = Приводити медіатеку до цього сервера під час кожного запуску rox; якщо вимкнено, це робить лише «Синхронізувати»
 
 ## Settings: keymap
 settings-keymap-clash = { $chord } - це також { $other }; спрацює лише одне з них

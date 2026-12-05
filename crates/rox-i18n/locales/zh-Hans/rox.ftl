@@ -1287,6 +1287,8 @@ settings-integrations-subsonic-use = 使用这个服务器
 settings-integrations-subsonic-user-placeholder = 用户名
 settings-integrations-subsonic-report-plays = 报告播放
     .description = 告诉服务器正在播放什么，曲目越过 Scrobble 阈值后在服务器上计一次播放；仅在 Scrobble 曲目开启时生效
+settings-integrations-subsonic-sync-at-launch = 启动时同步
+    .description = 每次启动 rox 时把媒体库与这台服务器对齐；关闭后只有立即同步会这样做
 
 ## Settings: keymap
 settings-keymap-clash = { $chord } 也绑给了{ $other }；只有一个会触发

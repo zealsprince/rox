@@ -7,6 +7,7 @@ use gpui::{
 };
 use gpui_component::input::{Enter, Input, InputEvent, InputState, MoveDown, MoveUp};
 use gpui_component::popover::Popover;
+use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, Sizable as _};
 
 use rox_design::assets::icons;
@@ -235,7 +236,8 @@ impl RenderOnce for SearchPicker {
                         .child(empty.clone())
                         .into_any_element()
                 } else {
-                    uniform_list("search-picker-rows", count, {
+                    let scroll = search.read(cx).scroll.clone();
+                    let rows = uniform_list("search-picker-rows", count, {
                         let search = search.clone();
                         let current = current.clone();
                         let commit = commit.clone();
@@ -260,10 +262,20 @@ impl RenderOnce for SearchPicker {
                                 .collect()
                         }
                     })
-                    .track_scroll(search.read(cx).scroll.clone())
+                    .track_scroll(scroll.clone())
                     .h(ROW_H * count.min(ROWS) as f32)
-                    .w_full()
-                    .into_any_element()
+                    .w_full();
+
+                    div()
+                        .relative()
+                        .child(rows)
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .child(Scrollbar::vertical(&scroll)),
+                        )
+                        .into_any_element()
                 };
                 div()
                     .w(LIST_W)

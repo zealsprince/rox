@@ -108,6 +108,11 @@ fn entry_items(entry: &'static MenuEntry, playing: bool) -> Vec<gpui::MenuItem> 
                 items: panel_window_items(),
             })]
         }
+        MenuEntry::KeptLooksSubmenu { .. } if !kept_looks_show() => Vec::new(),
+        MenuEntry::KeptLooksSubmenu { label, .. } => vec![gpui::MenuItem::submenu(gpui::Menu {
+            name: rox_i18n::t!(*label),
+            items: kept_look_items(),
+        })],
         MenuEntry::PluginsSubmenu { .. } if !plugins_show() => Vec::new(),
         MenuEntry::PluginsSubmenu { label, target, .. } => {
             vec![gpui::MenuItem::submenu(gpui::Menu {
@@ -269,6 +274,24 @@ fn workspace_items(target: WorkspaceTarget, with_new: bool) -> Vec<gpui::MenuIte
         }));
     }
     items
+}
+
+#[cfg(target_os = "macos")]
+fn kept_look_items() -> Vec<gpui::MenuItem> {
+    let now = rox_core::settings::look_history::now();
+
+    rox_core::settings::look_history::list()
+        .into_iter()
+        .filter_map(|kept| {
+            let file = kept.path.file_name()?.to_str()?.to_string();
+            Some(gpui::MenuItem::action(
+                kept_look_label(kept.at, now),
+                MenuCommand {
+                    command: format!("kept-look:{file}"),
+                },
+            ))
+        })
+        .collect()
 }
 
 #[cfg(target_os = "macos")]

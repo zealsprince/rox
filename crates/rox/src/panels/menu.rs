@@ -14,8 +14,9 @@ use crate::workspace::menubar::{
 };
 use crate::workspace::{
     LayoutTarget, MENUS, Menu, MenuAction, MenuEntry, MenuItem, PanelTarget, PluginPanel,
-    Workspace, WorkspaceTarget, bar_menus, flyout_leftward, flyout_side, menu_item_display,
-    menu_section, panel_menu_item, plugin_panels, plugins_show, shortcut_for, signal_marked,
+    Workspace, WorkspaceTarget, bar_menus, flyout_leftward, flyout_side, kept_look_label,
+    kept_looks_show, menu_item_display, menu_section, panel_menu_item, plugin_panels, plugins_show,
+    restore_kept_look_in_front, shortcut_for, signal_marked,
 };
 use rox_core::settings::{self, Settings};
 use rox_design::assets::icons;
@@ -450,6 +451,12 @@ impl MenuPanel {
                     MenuEntry::PanelWindowsSubmenu { label, icon } => self
                         .panel_windows_row(i, label, icon, cx)
                         .into_any_element(),
+                    MenuEntry::KeptLooksSubmenu { .. } if !kept_looks_show() => {
+                        div().into_any_element()
+                    }
+                    MenuEntry::KeptLooksSubmenu { label, icon } => {
+                        self.kept_looks_row(i, label, icon, cx).into_any_element()
+                    }
                     MenuEntry::PluginsSubmenu { .. } if !plugins_show() => div().into_any_element(),
                     MenuEntry::PluginsSubmenu {
                         label,
@@ -664,6 +671,50 @@ impl MenuPanel {
                     }))
                 })
             })
+    }
+
+    fn kept_looks_row(
+        &self,
+        index: usize,
+        label: &'static str,
+        icon_path: &'static str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let open = self.open_sub == Some(index);
+        self.sub_row(index, label, icon_path, open, cx)
+            .when(open, |d| {
+                let now = settings::look_history::now();
+                let flyout =
+                    flyout_side(dropdown(px(240.)).absolute(), self.flyout_left(1)).top(px(-5.));
+                d.child(
+                    flyout.children(settings::look_history::list().into_iter().enumerate().map(
+                        |(row, kept)| {
+                            self.kept_look_row(kept, now, cx)
+                                .when(self.nav_on_sub(row), nav_lit)
+                        },
+                    )),
+                )
+            })
+    }
+
+    fn kept_look_row(
+        &self,
+        kept: settings::look_history::Kept,
+        now: chrono::NaiveDateTime,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let label = kept_look_label(kept.at, now);
+        let path = kept.path;
+        row()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    this.close(cx);
+                    restore_kept_look_in_front(path.clone(), cx);
+                }),
+            )
+            .child(icon(icons::CLOCK))
+            .child(label)
     }
 
     fn plugins_row(

@@ -2314,6 +2314,14 @@ fn run_menu_command(command: &str, cx: &mut App) {
         "layout-apply" => with_front_workspace(cx, move |ws, _, cx| {
             ws.run_layout(name, LayoutTarget::Apply, cx)
         }),
+        "kept-look" => {
+            if let Some(kept) = settings::look_history::list()
+                .into_iter()
+                .find(|kept| kept.path.file_name().is_some_and(|file| *file == *name))
+            {
+                restore_kept_look_in_front(kept.path, cx);
+            }
+        }
         "panel-preset"
         | "panel-preset-window"
         | "panel-preset-global"
@@ -2417,6 +2425,10 @@ pub(crate) enum MenuEntry {
         icon: &'static str,
         target: WorkspaceTarget,
         with_new: bool,
+    },
+    KeptLooksSubmenu {
+        label: &'static str,
+        icon: &'static str,
     },
 }
 
@@ -2700,6 +2712,10 @@ pub(crate) const MENUS: &[Menu] = &[
                 icon: icons::UPLOAD,
                 action: MenuAction::ImportWorkspace,
             }),
+            MenuEntry::KeptLooksSubmenu {
+                label: "menu-restore-earlier-layout",
+                icon: icons::ITERATION_CCW,
+            },
             MenuEntry::Section("menu-section-layouts"),
             MenuEntry::LayoutsSubmenu {
                 label: "menu-new-window-from-layout",
@@ -2752,6 +2768,33 @@ pub(crate) const MENUS: &[Menu] = &[
 
 pub(crate) fn plugins_show() -> bool {
     !catalog::plugin_sections().is_empty()
+}
+
+pub(crate) fn kept_looks_show() -> bool {
+    !settings::look_history::list().is_empty()
+}
+
+pub(crate) fn kept_look_label(at: chrono::NaiveDateTime, now: chrono::NaiveDateTime) -> String {
+    use chrono::{Datelike, Timelike};
+
+    let shown = settings::look_history::local(at);
+    let when = rox_i18n::format::format_datetime_seconds(
+        shown.year(),
+        shown.month() as u8,
+        shown.day() as u8,
+        shown.hour() as u8,
+        shown.minute() as u8,
+        shown.second() as u8,
+    );
+    let ago = rox_core::fmt::fmt_ago((now - at).num_seconds());
+
+    rox_i18n::t!("menu-earlier-layout", when = when, ago = ago).to_string()
+}
+
+pub(crate) fn restore_kept_look_in_front(path: PathBuf, cx: &mut App) {
+    with_front_workspace(cx, move |ws, window, cx| {
+        ws.restore_kept_look(path, window, cx)
+    });
 }
 
 pub(crate) const PANELS_MENU: usize = 5;
@@ -4059,6 +4102,34 @@ impl Workspace {
             self.offer_restore("workspace-restored-title", &name, window, cx);
         }
         applied
+    }
+
+    /// Only on the front workspace: the live look's dock is the one it holds.
+    pub(crate) fn restore_kept_look(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Read before anything is kept: keeping the current look can prune this very copy.
+        let look = match crate::workspaces::read_kept_look(&path) {
+            Ok(look) => look,
+            Err(e) => {
+                log::warn!("look history: restoring {}: {e}", path.display());
+                Toast::new(Tone::Bad, e)
+                    .title(rox_i18n::t!("workspace-restore-earlier-failed"))
+                    .show(window, cx);
+                return;
+            }
+        };
+
+        self.persist(window, cx);
+        settings::look_history::keep_now(&settings::look_path());
+        Settings::update(move |s| s.look = look);
+
+        let look = Settings::load().look;
+        crate::workspaces::show_live_look(&look, cx);
+        self.reload_live_look(&look, true, window, cx);
     }
 
     fn apply_resolved(

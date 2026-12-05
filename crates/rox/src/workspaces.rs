@@ -1381,6 +1381,11 @@ fn reload_live(file: &Path, seen: &mut LiveSeen, cx: &mut App) {
     let dock_moved = edited.layout != seen.layout;
     seen.layout = edited.layout;
 
+    show_live_look(&look, cx);
+    crate::workspace::reload_live_look_in_front(&look, dock_moved, cx);
+}
+
+pub(crate) fn show_live_look(look: &LookState, cx: &mut App) {
     for problem in asset_problems(&asset_store::dir(), &look.bundle.assets) {
         log::warn!("look: {problem}");
     }
@@ -1390,7 +1395,15 @@ fn reload_live(file: &Path, seen: &mut LiveSeen, cx: &mut App) {
     settings::note_shader_pool(look.bundle.shaders.clone());
     settings::note_backdrop_shader(look.bundle.backdrop_shader.clone());
     settings::note_backdrop_renderer(look.bundle.backdrop_renderer.clone());
-    crate::workspace::reload_live_look_in_front(&look, dock_moved, cx);
+}
+
+pub(crate) fn read_kept_look(path: &Path) -> Result<LookState, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+
+    match read_live(&text, |_| false) {
+        LiveChange::Edited(look) | LiveChange::Own(look) => Ok(*look),
+        LiveChange::Unreadable(e) => Err(e),
+    }
 }
 
 #[cfg(test)]

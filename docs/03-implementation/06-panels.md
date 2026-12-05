@@ -475,6 +475,21 @@ naming a file outside the folder.
   `roxw::WARN_BYTES` (256 MiB) unpacked, opens the apply confirm, whose card then shows
   the size. A heavy workspace still imports.
 
+Every write of `workspace.json` goes through `Settings::update`, and before one replaces
+the file `look_history` copies what's on disk into `<data>/workspace-history/`, named
+`workspace-<YYYYMMDD-HHMMSS>.json` in UTC. The bytes are read on the saving thread
+and written on a thread of their own, in order. A copy is skipped when the file doesn't
+exist yet, when it matches the newest copy byte for byte, and when the newest is less than
+`SPACING` (a minute) old, so a burst of edits keeps the file from before it. `KEEP` (five)
+are kept and older ones deleted. A failed copy is logged and the save goes ahead. The
+copies hold the whole file: every layout, the live dock and the appearance, but none of
+the asset store's files. Workspace > Restore Earlier Layout lists them newest first and
+is hidden while there are none. Restoring one (`Workspace::restore_kept_look`) reads it
+the way the file watch reads an edited `workspace.json`, version check included, keeps
+the current file as a copy regardless of the minute, writes the copy's look over the live
+one and rebuilds the front window the way the watch does. A copy that doesn't read
+leaves the look alone and says why in a toast.
+
 A workspace's card can name screenshots in `meta.previews`, in the shape and under the
 rules a plugin's use (`rox_package::preview`, and [the plugins
 doc](10-plugins.md#screenshots)), each a file under `previews/` in the archive. A preview

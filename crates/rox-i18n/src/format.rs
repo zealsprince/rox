@@ -76,11 +76,22 @@ pub fn format_date(year: i32, month: u8, day: u8) -> String {
 }
 
 pub fn format_datetime(year: i32, month: u8, day: u8, hour: u8, minute: u8) -> String {
+    format_datetime_seconds(year, month, day, hour, minute, 0)
+}
+
+pub fn format_datetime_seconds(
+    year: i32,
+    month: u8,
+    day: u8,
+    hour: u8,
+    minute: u8,
+    second: u8,
+) -> String {
     let (Ok(date), Ok(time)) = (
         Date::try_new_iso(year, month, day),
-        Time::try_new(hour, minute, 0, 0),
+        Time::try_new(hour, minute, second, 0),
     ) else {
-        return format!("{year}-{month:02}-{day:02} {hour:02}:{minute:02}");
+        return format!("{year}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}");
     };
     with(|f| f.datetime.format(&DateTime { date, time }).to_string())
 }

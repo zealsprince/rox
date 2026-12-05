@@ -1,6 +1,7 @@
 pub mod assets;
 pub mod layouts;
 pub mod live_look;
+pub mod look_history;
 pub mod panel_presets;
 pub mod roxo;
 pub mod roxw;
@@ -3600,7 +3601,10 @@ impl Settings {
             &after.look,
             forced,
             &self.look,
-            live_look::note_written,
+            |text| {
+                look_history::keep_before_write(&look_path());
+                live_look::note_written(text);
+            },
         );
         write_shard(
             windows_path(),

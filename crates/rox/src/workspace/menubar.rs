@@ -16,6 +16,7 @@ pub(crate) enum NavRun {
     PanelWindow(&'static PanelDef),
     SaveLayout,
     SaveWorkspace,
+    KeptLook(PathBuf),
 }
 
 pub(crate) enum NavRow {
@@ -427,6 +428,7 @@ impl Workspace {
             NavRun::PanelWindow(def) => self.open_panel_window(def, window, cx),
             NavRun::SaveLayout => self.open_save_dialog(window, cx),
             NavRun::SaveWorkspace => self.open_save_workspace_dialog(window, cx),
+            NavRun::KeptLook(path) => restore_kept_look_in_front(path, cx),
         }
     }
 
@@ -486,6 +488,7 @@ pub(crate) fn menu_entry_rows(menu: usize) -> Vec<(NavSlot, NavRow)> {
                     }),
             ),
             MenuEntry::PluginsSubmenu { .. } if !plugins_show() => {}
+            MenuEntry::KeptLooksSubmenu { .. } if !kept_looks_show() => {}
             _ => rows.push(((i, None), NavRow::Open(i))),
         }
     }
@@ -537,6 +540,10 @@ pub(crate) fn submenu_rows(menu: usize, entry: usize) -> Vec<NavRow> {
         MenuEntry::PresetsSubmenu { target, .. } => panel_presets::saved()
             .into_iter()
             .map(|entry| NavRow::Run(preset_run(entry, *target)))
+            .collect(),
+        MenuEntry::KeptLooksSubmenu { .. } => settings::look_history::list()
+            .into_iter()
+            .map(|kept| NavRow::Run(NavRun::KeptLook(kept.path)))
             .collect(),
         MenuEntry::PluginsSubmenu { target, .. } => plugin_panels()
             .into_iter()
@@ -1444,6 +1451,11 @@ impl Workspace {
                                 self.panel_windows_submenu_row(i, label, icon, cx)
                                     .into_any_element(),
                             ],
+                            MenuEntry::KeptLooksSubmenu { .. } if !kept_looks_show() => Vec::new(),
+                            MenuEntry::KeptLooksSubmenu { label, icon } => vec![
+                                self.kept_looks_submenu_row(i, label, icon, cx)
+                                    .into_any_element(),
+                            ],
                             MenuEntry::PluginsSubmenu { .. } if !plugins_show() => Vec::new(),
                             MenuEntry::PluginsSubmenu {
                                 label,
@@ -1772,6 +1784,55 @@ impl Workspace {
                 self.menu_frame(level, px(200.), list),
             ))
         })
+    }
+
+    fn kept_looks_submenu_row(
+        &self,
+        index: usize,
+        label: &'static str,
+        icon: &'static str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let open = self.open_submenu == Some(index);
+        let lit = open || self.nav_on(index, None);
+        submenu_shell(index, label, icon, lit, cx).when(open, |d| {
+            let now = settings::look_history::now();
+            let level = self.level(1);
+            let list = self.menu_list(level).children(
+                settings::look_history::list()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(row, kept)| {
+                        self.kept_look_item(kept, now, cx)
+                            .when(self.nav_sub(row), nav_lit)
+                    }),
+            );
+            d.child(Self::flyout_at(
+                self.flyout_left(self.level(0)),
+                self.menu_frame(level, px(240.), list),
+            ))
+        })
+    }
+
+    fn kept_look_item(
+        &self,
+        kept: settings::look_history::Kept,
+        now: chrono::NaiveDateTime,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let label = kept_look_label(kept.at, now);
+        let path = kept.path;
+        menu_row(cx.listener(move |this, _, _, cx| {
+            this.picked(cx);
+            restore_kept_look_in_front(path.clone(), cx);
+        }))
+        .child(
+            svg()
+                .path(icons::CLOCK)
+                .size_3p5()
+                .text_color(palette::text_muted()),
+        )
+        .child(label)
     }
 
     fn panel_windows_submenu_row(
@@ -2207,6 +2268,7 @@ pub(crate) fn dropdown_child_index(menu: &Menu, slot: NavSlot) -> usize {
                 catalog::live(section).panels.len()
             }
             MenuEntry::PluginsSubmenu { .. } if !plugins_show() => 0,
+            MenuEntry::KeptLooksSubmenu { .. } if !kept_looks_show() => 0,
             _ => 1,
         })
         .sum();

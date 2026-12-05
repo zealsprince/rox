@@ -502,6 +502,7 @@ struct SettingsWindow {
     _library_changed: Subscription,
     _library_repaint: Subscription,
     _library_jobs: Subscription,
+    _subsonic_synced: Subscription,
     _backdrop_changed: Subscription,
     _language_changed: Subscription,
     _dock_changes: Vec<Subscription>,
@@ -615,6 +616,12 @@ impl SettingsWindow {
                     LibraryJob::WatchSettled => {}
                 },
             );
+        let _subsonic_synced = cx.subscribe(
+            &library,
+            |this: &mut Self, _, synced: &rox_services::sources::SourceSynced, cx| {
+                this.subsonic_synced(synced, cx)
+            },
+        );
         let _record_keys = Self::record_keys(window, cx);
         let _backdrop_changed = cx.observe(&state.now_art, |_, _, cx| cx.notify());
         let _language_changed = cx.observe_global::<settings::LanguageSwitch>(|this, cx| {
@@ -1250,6 +1257,7 @@ impl SettingsWindow {
             _library_changed,
             _library_repaint,
             _library_jobs,
+            _subsonic_synced,
             _backdrop_changed,
             _language_changed,
             _dock_changes,

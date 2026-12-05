@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use gpui::{App, Entity, Global, Task};
+use gpui::{App, Entity, EventEmitter, Global, Task};
 use serde::{Deserialize, Serialize};
 
 use rox_core::settings::{AccountsState, PluginRecord, Settings, SubsonicAccount};
@@ -69,6 +69,15 @@ pub struct SyncOutcome {
 static SYNCING: Mutex<Option<String>> = Mutex::new(None);
 
 static LAUNCH_SYNC: AtomicBool = AtomicBool::new(false);
+
+/// Every sync that ran says how it ended, so an open Settings window can show it.
+#[derive(Clone, Debug)]
+pub struct SourceSynced {
+    pub source: String,
+    pub error: Option<String>,
+}
+
+impl EventEmitter<SourceSynced> for Library {}
 
 static SYNC_FAILURES: LazyLock<Mutex<HashMap<String, String>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -933,6 +942,7 @@ pub fn sync(
             *syncing = None;
         }
 
+        let synced_source = source.clone();
         if let Ok(mut failures) = SYNC_FAILURES.lock() {
             match &outcome {
                 Ok(_) => failures.remove(&source),
@@ -957,6 +967,13 @@ pub fn sync(
                 .update(cx, |library, cx| library.reload_projection(cx))
                 .ok();
         }
+
+        // Last, so a row redrawn on this already reads the new sync time.
+        let synced = SourceSynced {
+            source: synced_source,
+            error: outcome.as_ref().err().cloned(),
+        };
+        library.update(cx, |_, cx| cx.emit(synced)).ok();
 
         outcome
     })

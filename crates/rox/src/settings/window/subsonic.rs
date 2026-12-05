@@ -5,6 +5,7 @@ use super::*;
 use gpui::Focusable;
 use rox_core::settings::{PluginRecord, SubsonicAccount};
 use rox_panel_kit::PlaceholderKey as _;
+use rox_services::sources::{SourceSynced, source_of};
 
 const SUBSONIC_SYNC_POLL: Duration = Duration::from_millis(500);
 
@@ -510,6 +511,34 @@ impl SettingsWindow {
         )
     }
 
+    /// Any sync, Sync Now's or the launch's, lands on its server's row here.
+    pub(super) fn subsonic_synced(&mut self, synced: &SourceSynced, cx: &mut Context<Self>) {
+        let accounts = Settings::load().accounts.subsonic_servers;
+        let Some(ix) = accounts
+            .iter()
+            .position(|account| source_of(account).as_deref() == Some(synced.source.as_str()))
+        else {
+            return;
+        };
+
+        // A window opened mid-sync took its busy flag from that sync, and only this clears it.
+        self.subsonic_syncing = rox_services::sources::syncing();
+
+        self.refresh_subsonic_rows(cx);
+        self.show_sync_result(ix, synced.error.clone());
+
+        cx.notify();
+    }
+
+    fn show_sync_result(&mut self, ix: usize, error: Option<String>) {
+        let Some(form) = self.subsonic.get_mut(ix) else {
+            return;
+        };
+
+        form.status =
+            error.map(|e| rox_i18n::t!("settings-integrations-subsonic-sync-failed", error = e));
+    }
+
     pub(super) fn subsonic_label(&self, id: u64, cx: &App) -> SharedString {
         match self.subsonic_index(id) {
             Some(ix) => self.subsonic[ix].label(cx),
@@ -826,11 +855,9 @@ impl SettingsWindow {
                 this.subsonic_syncing = false;
                 this.refresh_subsonic_rows(cx);
 
+                // A sync that never started has no event behind it, so its error lands here.
                 if let (Err(e), Some(ix)) = (outcome, this.subsonic_index(id)) {
-                    this.subsonic[ix].status = Some(rox_i18n::t!(
-                        "settings-integrations-subsonic-sync-failed",
-                        error = e
-                    ));
+                    this.show_sync_result(ix, Some(e));
                 }
 
                 cx.notify();

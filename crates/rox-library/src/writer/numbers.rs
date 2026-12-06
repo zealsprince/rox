@@ -5,8 +5,9 @@ use lofty::file::FileType;
 use lofty::id3::v2::{Frame, FrameId, Id3v2Tag};
 use lofty::tag::{ItemKey, Tag};
 
+use super::mp4::{mapped_key, split_ilst};
 use super::vorbis::vorbis_raw;
-use super::{Change, Field, file_type, mapped_key, parse_mp4, parse_mpeg, split_ilst};
+use super::{Change, Field, file_type, parse_mp4, parse_mpeg};
 
 /// TRCK and TPOS hold the total beside the number, so a total left alone would write `0/12`,
 /// which reads back as track 0.

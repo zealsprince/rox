@@ -1,9 +1,12 @@
 use super::commit::{STALE_CLONE, stale_clone};
 use super::id3::{PlainFrame, plain_frame, verify_id3};
+use super::mp4::{ITUNES_MEAN, atom_children, ilst_key, is_fmps_atom, verify_mp4};
 use super::numbers::{numbers, verify_numbers};
 use super::*;
 use crate::embed_tag;
 use lofty::id3::v2::Frame;
+use lofty::mp4::Ilst;
+use std::borrow::Cow;
 
 pub(crate) fn scratch(tmp: &tempfile::TempDir, name: &str) -> PathBuf {
     let dir = tmp.path().join(format!("rox-writer-{name}"));

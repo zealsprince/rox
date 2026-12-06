@@ -3088,6 +3088,17 @@ tag-write-refused-tempo = rox は MP4 ファイルにテンポを書き込めま
 ## Tag write refusals: links, layouts and file access
 tag-write-refused-hard-linked = このファイルにはディスク上に複数の名前があります (ハードリンク)。保存するとそれらが別々のコピーに分かれてしまうため、rox は変更しませんでした。ファイルは変更されていません。
 tag-write-refused-mp4-cover-kind = MP4 ファイルはカバー画像をどれが何かを区別せずに保存するため、rox が設定できるのは表カバーだけです。ファイルは変更されていません。
+tag-write-failed-missing = ファイルがもう存在しないため、何も書き込みませんでした。
+tag-write-failed-not-a-file = これは音楽ファイルではなくフォルダーなので、何も書き込みませんでした。
+tag-write-failed-unreadable = このファイルのタグを読めなかったため、rox は何も書き込みませんでした。ファイルは変更されていません: { $detail }
+tag-write-failed-read-only = ファイルが読み取り専用なので、rox は変更しませんでした。書き込みできるようにしてから、もう一度保存してください。
+tag-write-failed-folder-read-only = rox はこのファイルのフォルダーにファイルを作成できません。保存にはそこに作るコピーを使います。ファイルは変更されていません。
+tag-write-failed-disk-full = rox が保存に使うコピーのための空き容量が足りません。ファイルは変更されていません。
+tag-write-failed-copy = rox は保存に使うコピーを作成できませんでした。ファイルは変更されていません: { $detail }
+tag-write-failed-write = rox はコピーにタグを書き込めませんでした。ファイルは変更されていません: { $detail }
+tag-write-failed-verify = 保存したコピーを読み直した結果が想定と違ったため、rox は元のファイルを残しました: { $detail }
+tag-write-failed-replace = rox は保存したコピーを元のファイルと置き換えられませんでした。ファイルは変更されていません: { $detail }
+tag-write-failed-crashed = このファイルの中の何かでタグの読み取りが止まりました。ファイルは変更されていません。
 
 
 ## Convert

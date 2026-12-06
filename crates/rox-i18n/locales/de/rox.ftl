@@ -3181,6 +3181,17 @@ tag-write-refused-tempo = rox kann kein Tempo in eine MP4-Datei schreiben. Die D
 ## Tag write refusals: links, layouts and file access
 tag-write-refused-hard-linked = Diese Datei hat mehr als einen Namen auf dem Datenträger (einen harten Link). Beim Speichern würden diese Namen zu getrennten Kopien, deshalb hat rox sie nicht angerührt. Die Datei wurde nicht geändert.
 tag-write-refused-mp4-cover-kind = MP4-Dateien speichern Cover, ohne anzugeben, welches welches ist, deshalb kann rox in ihnen nur das Frontcover setzen. Die Datei wurde nicht geändert.
+tag-write-failed-missing = Die Datei ist nicht mehr da, deshalb wurde nichts geschrieben.
+tag-write-failed-not-a-file = Das ist ein Ordner, keine Musikdatei, deshalb wurde nichts geschrieben.
+tag-write-failed-unreadable = rox konnte die Tags dieser Datei nicht lesen und hat deshalb keine geschrieben. Die Datei wurde nicht geändert: { $detail }
+tag-write-failed-read-only = Die Datei ist schreibgeschützt, deshalb hat rox sie nicht angerührt. Mach sie beschreibbar und speichere noch einmal.
+tag-write-failed-folder-read-only = rox kann im Ordner dieser Datei keine Dateien anlegen und speichert über eine Kopie dort. Die Datei wurde nicht geändert.
+tag-write-failed-disk-full = Es ist nicht genug Platz für die Kopie frei, über die rox speichert. Die Datei wurde nicht geändert.
+tag-write-failed-copy = rox konnte die Kopie, über die es speichert, nicht anlegen. Die Datei wurde nicht geändert: { $detail }
+tag-write-failed-write = rox konnte die Tags nicht in seine Kopie schreiben. Die Datei wurde nicht geändert: { $detail }
+tag-write-failed-verify = Die gespeicherte Kopie ließ sich nicht wie erwartet zurücklesen, deshalb hat rox das Original behalten: { $detail }
+tag-write-failed-replace = rox konnte die gespeicherte Kopie nicht an die Stelle der Datei setzen. Die Datei wurde nicht geändert: { $detail }
+tag-write-failed-crashed = Der Tag-Leser ist an etwas in dieser Datei gescheitert. Die Datei wurde nicht geändert.
 
 
 ## Convert

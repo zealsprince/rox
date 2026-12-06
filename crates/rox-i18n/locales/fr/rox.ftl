@@ -3253,6 +3253,17 @@ tag-write-refused-tempo = rox ne peut pas écrire de tempo dans un fichier MP4. 
 ## Tag write refusals: links, layouts and file access
 tag-write-refused-hard-linked = Ce fichier porte plus d'un nom sur le disque (un lien physique). L'enregistrer séparerait ces noms en copies distinctes, alors rox n'y a pas touché. Le fichier n'a pas été modifié.
 tag-write-refused-mp4-cover-kind = Les fichiers MP4 stockent les pochettes sans préciser laquelle est laquelle, alors rox ne peut y définir que la pochette avant. Le fichier n'a pas été modifié.
+tag-write-failed-missing = Le fichier n'est plus là, donc rien n'a été écrit.
+tag-write-failed-not-a-file = C'est un dossier, pas un fichier de musique, donc rien n'a été écrit.
+tag-write-failed-unreadable = rox n'a pas pu lire les tags de ce fichier, donc il n'en a écrit aucun. Le fichier n'a pas été modifié : { $detail }
+tag-write-failed-read-only = Le fichier est en lecture seule, alors rox n'y a pas touché. Rendez-le modifiable et enregistrez à nouveau.
+tag-write-failed-folder-read-only = rox ne peut pas créer de fichiers dans le dossier de ce fichier, et il enregistre via une copie placée là. Le fichier n'a pas été modifié.
+tag-write-failed-disk-full = Il n'y a pas assez d'espace libre pour la copie via laquelle rox enregistre. Le fichier n'a pas été modifié.
+tag-write-failed-copy = rox n'a pas pu créer la copie via laquelle il enregistre. Le fichier n'a pas été modifié : { $detail }
+tag-write-failed-write = rox n'a pas pu écrire les tags dans sa copie. Le fichier n'a pas été modifié : { $detail }
+tag-write-failed-verify = La copie enregistrée ne s'est pas relue comme prévu, alors rox a gardé l'original : { $detail }
+tag-write-failed-replace = rox n'a pas pu mettre la copie enregistrée à la place du fichier. Le fichier n'a pas été modifié : { $detail }
+tag-write-failed-crashed = Le lecteur de tags a buté sur quelque chose dans ce fichier. Le fichier n'a pas été modifié.
 
 
 ## Convert

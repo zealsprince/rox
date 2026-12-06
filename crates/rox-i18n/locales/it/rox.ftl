@@ -3216,6 +3216,17 @@ tag-write-refused-tempo = rox non può scrivere un tempo in un file MP4. Il file
 ## Tag write refusals: links, layouts and file access
 tag-write-refused-hard-linked = Questo file ha più di un nome sul disco (un collegamento fisico). Salvarlo separerebbe quei nomi in copie distinte, quindi rox non l'ha toccato. Il file non è stato modificato.
 tag-write-refused-mp4-cover-kind = I file MP4 salvano le copertine senza dire quale sia quale, quindi rox può impostare solo la copertina anteriore. Il file non è stato modificato.
+tag-write-failed-missing = Il file non c'è più, quindi non è stato scritto nulla.
+tag-write-failed-not-a-file = Questa è una cartella, non un file musicale, quindi non è stato scritto nulla.
+tag-write-failed-unreadable = rox non è riuscito a leggere i tag di questo file, quindi non ne ha scritto nessuno. Il file non è stato modificato: { $detail }
+tag-write-failed-read-only = Il file è di sola lettura, quindi rox non l'ha toccato. Rendilo modificabile e salva di nuovo.
+tag-write-failed-folder-read-only = rox non può creare file nella cartella di questo file, e salva tramite una copia lì. Il file non è stato modificato.
+tag-write-failed-disk-full = Non c'è abbastanza spazio libero per la copia tramite cui salva rox. Il file non è stato modificato.
+tag-write-failed-copy = rox non è riuscito a creare la copia tramite cui salva. Il file non è stato modificato: { $detail }
+tag-write-failed-write = rox non è riuscito a scrivere i tag nella sua copia. Il file non è stato modificato: { $detail }
+tag-write-failed-verify = La copia salvata non si è riletta come doveva, quindi rox ha tenuto l'originale: { $detail }
+tag-write-failed-replace = rox non è riuscito a mettere la copia salvata al posto del file. Il file non è stato modificato: { $detail }
+tag-write-failed-crashed = Il lettore di tag si è fermato su qualcosa in questo file. Il file non è stato modificato.
 
 
 ## Convert

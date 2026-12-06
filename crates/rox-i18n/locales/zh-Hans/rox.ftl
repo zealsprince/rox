@@ -3087,6 +3087,17 @@ tag-write-refused-tempo = rox 无法向 MP4 文件写入速度。文件未被修
 ## Tag write refusals: links, layouts and file access
 tag-write-refused-hard-linked = 这个文件在磁盘上有多个名称（硬链接）。保存会把这些名称拆成各自独立的副本，所以 rox 没有改动它。文件未被修改。
 tag-write-refused-mp4-cover-kind = MP4 文件保存封面时不标明是哪一张，所以 rox 只能在其中设置正面封面。文件未被修改。
+tag-write-failed-missing = 文件已经不在了，所以没有写入任何内容。
+tag-write-failed-not-a-file = 这是一个文件夹，不是音乐文件，所以没有写入任何内容。
+tag-write-failed-unreadable = rox 无法读取这个文件的标签，所以没有写入任何标签。文件未被修改：{ $detail }
+tag-write-failed-read-only = 这个文件是只读的，所以 rox 没有改动它。请将它设为可写后再保存。
+tag-write-failed-folder-read-only = rox 无法在这个文件所在的文件夹中创建文件，而它要借助放在那里的副本来保存。文件未被修改。
+tag-write-failed-disk-full = 可用空间不足，放不下 rox 保存时使用的副本。文件未被修改。
+tag-write-failed-copy = rox 无法创建保存时使用的副本。文件未被修改：{ $detail }
+tag-write-failed-write = rox 无法把标签写入它的副本。文件未被修改：{ $detail }
+tag-write-failed-verify = 保存的副本读回的结果与预期不符，所以 rox 保留了原文件：{ $detail }
+tag-write-failed-replace = rox 无法用保存的副本替换这个文件。文件未被修改：{ $detail }
+tag-write-failed-crashed = 读取标签时在这个文件里遇到问题而停止了。文件未被修改。
 
 
 ## Convert

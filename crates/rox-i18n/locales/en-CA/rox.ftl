@@ -3241,6 +3241,17 @@ tag-write-refused-tempo = rox can't write a tempo into an MP4 file. The file was
 ## Tag write refusals: links, layouts and file access
 tag-write-refused-hard-linked = This file has more than one name on disk (a hard link). Saving would split those names into separate copies, so rox left it alone. The file wasn't changed.
 tag-write-refused-mp4-cover-kind = MP4 files store covers without saying which is which, so rox can only set the front cover in them. The file wasn't changed.
+tag-write-failed-missing = The file isn't there any more, so nothing was written.
+tag-write-failed-not-a-file = This is a folder, not a music file, so nothing was written.
+tag-write-failed-unreadable = rox couldn't read this file's tags, so it didn't write any. The file wasn't changed: { $detail }
+tag-write-failed-read-only = The file is read-only, so rox left it alone. Make it writable and save again.
+tag-write-failed-folder-read-only = rox can't create files in this file's folder, and it saves through a copy there. The file wasn't changed.
+tag-write-failed-disk-full = There isn't enough free space for the copy rox saves through. The file wasn't changed.
+tag-write-failed-copy = rox couldn't make the copy it saves through. The file wasn't changed: { $detail }
+tag-write-failed-write = rox couldn't write the tags into its copy. The file wasn't changed: { $detail }
+tag-write-failed-verify = The saved copy didn't read back the way it should, so rox kept the original: { $detail }
+tag-write-failed-replace = rox couldn't put the saved copy in place of the file. The file wasn't changed: { $detail }
+tag-write-failed-crashed = The tag reader stopped on something in this file. The file wasn't changed.
 
 
 ## Convert

@@ -3244,6 +3244,17 @@ tag-write-refused-tempo = rox no puede escribir un tempo en un archivo MP4. El a
 ## Tag write refusals: links, layouts and file access
 tag-write-refused-hard-linked = Este archivo tiene más de un nombre en el disco (un enlace duro). Guardarlo separaría esos nombres en copias distintas, así que rox no lo tocó. El archivo no se modificó.
 tag-write-refused-mp4-cover-kind = Los archivos MP4 guardan las portadas sin indicar cuál es cuál, así que rox solo puede poner la portada frontal en ellos. El archivo no se modificó.
+tag-write-failed-missing = El archivo ya no está, así que no se escribió nada.
+tag-write-failed-not-a-file = Esto es una carpeta, no un archivo de música, así que no se escribió nada.
+tag-write-failed-unreadable = rox no pudo leer las etiquetas de este archivo, así que no escribió ninguna. El archivo no se modificó: { $detail }
+tag-write-failed-read-only = El archivo es de solo lectura, así que rox no lo tocó. Hazlo editable y vuelve a guardar.
+tag-write-failed-folder-read-only = rox no puede crear archivos en la carpeta de este archivo, y guarda a través de una copia allí. El archivo no se modificó.
+tag-write-failed-disk-full = No hay espacio libre suficiente para la copia a través de la que guarda rox. El archivo no se modificó.
+tag-write-failed-copy = rox no pudo crear la copia a través de la que guarda. El archivo no se modificó: { $detail }
+tag-write-failed-write = rox no pudo escribir las etiquetas en su copia. El archivo no se modificó: { $detail }
+tag-write-failed-verify = La copia guardada no se leyó como debía, así que rox conservó el original: { $detail }
+tag-write-failed-replace = rox no pudo poner la copia guardada en lugar del archivo. El archivo no se modificó: { $detail }
+tag-write-failed-crashed = El lector de etiquetas se detuvo por algo de este archivo. El archivo no se modificó.
 
 
 ## Convert

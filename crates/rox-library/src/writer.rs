@@ -2,6 +2,7 @@
 //! and verifies a clone, then renames it over the original.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -544,6 +545,7 @@ fn read_pictures_inner(path: &Path) -> Result<Vec<(PicKind, Vec<u8>, String)>, S
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WriteError {
     refusal: Option<Refusal>,
+    failure: Option<Failure>,
     detail: String,
 }
 
@@ -567,12 +569,44 @@ pub enum Refusal {
     Mp4CoverKind,
 }
 
+/// A commit that stopped for a reason other than the file's layout, by the step it stopped at.
+/// The file was left as it was.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failure {
+    Missing,
+    NotAFile,
+    /// The file's tags or structure couldn't be read. The detail is the reader's text.
+    Unreadable,
+    ReadOnly,
+    FolderReadOnly,
+    DiskFull,
+    Copy,
+    Write,
+    /// The rewritten copy didn't read back as it should.
+    Verify,
+    Replace,
+    Crashed,
+}
+
 impl WriteError {
-    fn refused(refusal: Refusal, detail: String) -> Self {
+    pub fn refused(refusal: Refusal, detail: String) -> Self {
         WriteError {
             refusal: Some(refusal),
+            failure: None,
             detail,
         }
+    }
+
+    pub fn failed(failure: Failure, detail: String) -> Self {
+        WriteError {
+            refusal: None,
+            failure: Some(failure),
+            detail,
+        }
+    }
+
+    pub fn failure(&self) -> Option<&Failure> {
+        self.failure.as_ref()
     }
 
     pub fn refusal(&self) -> Option<&Refusal> {
@@ -581,6 +615,27 @@ impl WriteError {
 
     pub fn detail(&self) -> &str {
         &self.detail
+    }
+}
+
+impl WriteError {
+    fn stopped_at(self, stage: Stage, path: &Path) -> WriteError {
+        if self.refusal.is_some() || self.failure.is_some() {
+            return self;
+        }
+
+        let failure = match stage {
+            Stage::Read => match fs::metadata(path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Failure::Missing,
+                Ok(meta) if meta.is_dir() => Failure::NotAFile,
+                _ => Failure::Unreadable,
+            },
+            Stage::Copy => Failure::Copy,
+            Stage::Write => Failure::Write,
+            Stage::Verify => Failure::Verify,
+            Stage::Land => Failure::Replace,
+        };
+        WriteError::failed(failure, self.detail)
     }
 }
 
@@ -594,6 +649,7 @@ impl From<String> for WriteError {
     fn from(detail: String) -> Self {
         WriteError {
             refusal: None,
+            failure: None,
             detail,
         }
     }
@@ -620,18 +676,33 @@ pub fn commit_with(
     changes: &[Change],
     pictures: &[PicChange],
 ) -> Result<(), WriteError> {
-    let real = landing(path)?;
+    let real = landing(path).map_err(|e| e.stopped_at(Stage::Read, path))?;
     let tmp = tmp_path(&real);
     let _writing = Writing::start(&tmp);
 
+    let stage = Cell::new(Stage::Read);
     let result = catch_unwind(AssertUnwindSafe(|| {
-        commit_inner(&real, &tmp, changes, pictures)
+        commit_inner(&real, &tmp, changes, pictures, &stage)
     }))
-    .unwrap_or_else(|_| Err(format!("tag parser panicked on {}", path.display()).into()));
+    .unwrap_or_else(|_| {
+        let detail = format!("tag parser panicked on {}", path.display());
+        Err(WriteError::failed(Failure::Crashed, detail))
+    });
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
-    result
+    result.map_err(|e| e.stopped_at(stage.get(), &real))
+}
+
+/// Where a commit had got to, so an error without a reason of its own still says which step
+/// stopped it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    Read,
+    Copy,
+    Write,
+    Verify,
+    Land,
 }
 
 /// The clones this rox is writing right now, which a sweep never touches however old they look.
@@ -936,6 +1007,7 @@ fn commit_inner(
     tmp: &Path,
     changes: &[Change],
     pictures: &[PicChange],
+    stage: &Cell<Stage>,
 ) -> Result<(), WriteError> {
     let kind = file_type(path)?;
     let stream = match kind {
@@ -999,10 +1071,29 @@ fn commit_inner(
         Vec::new()
     };
 
+    // A read-only file is the user saying no. The rename would replace it anyway, since that
+    // only needs the folder to be writable.
+    let meta = fs::metadata(path).map_err(|e| format!("stat: {e}"))?;
+    if meta.permissions().readonly() {
+        let detail = format!("{} is read-only", path.display());
+        return Err(WriteError::failed(Failure::ReadOnly, detail));
+    }
+
+    stage.set(Stage::Copy);
     let rescued = rescue.is_some();
-    rox_package::fresh::copy_replacing(path, tmp).map_err(|e| format!("copy for write: {e}"))?;
+    rox_package::fresh::copy_replacing(path, tmp).map_err(|e| {
+        let failure = match e.kind() {
+            std::io::ErrorKind::PermissionDenied => Failure::FolderReadOnly,
+            std::io::ErrorKind::StorageFull => Failure::DiskFull,
+            _ => Failure::Copy,
+        };
+        WriteError::failed(failure, format!("copy for write: {e}"))
+    })?;
+
+    stage.set(Stage::Write);
     write_tags(tmp, kind, changes, rescue, pictures)?;
 
+    stage.set(Stage::Verify);
     verify_fields(tmp, kind, changes)?;
     verify_numbers(&numbers_before, tmp, changes)?;
     if check_pictures {
@@ -1035,6 +1126,8 @@ fn commit_inner(
     if let Some(before) = &ilst_before {
         verify_mp4(before, tmp, &touched, !pictures.is_empty())?;
     }
+
+    stage.set(Stage::Land);
 
     // Flush before the rename, or a power cut can leave a truncated file. Needs write access:
     // Windows' FlushFileBuffers rejects a read-only handle.
@@ -1202,11 +1295,22 @@ fn write_vorbis(tag: &mut VorbisComments, changes: &[Change]) {
     // total stays out too: a number edit leaves it alone, and lofty would rename TOTALDISCS.
     let touched = Touched::new(changes);
     let mut named = VorbisComments::default();
+    let mut places: Vec<Place> = Vec::new();
     let items: Vec<(String, String)> = tag.take_items().collect();
     for (key, value) in items {
         if touched.owns_named(&key)
             && total_row(lofty::tag::TagType::VorbisComments, &key).is_none()
         {
+            if !places
+                .iter()
+                .any(|place| place.key.eq_ignore_ascii_case(&key))
+            {
+                let at = tag.items().count();
+                places.push(Place {
+                    at,
+                    key: key.clone(),
+                });
+            }
             named.push(key, value);
         } else {
             tag.push(key, value);
@@ -1218,9 +1322,50 @@ fn write_vorbis(tag: &mut VorbisComments, changes: &[Change]) {
     let (remainder, mut generic) = named.split_tag();
     apply_named(&mut generic, changes);
     apply_rating(&mut generic, changes);
-    for (key, value) in remainder.merge_tag(generic).items() {
-        tag.push(key.to_string(), value.to_string());
+    let written: Vec<(String, String)> = remainder
+        .merge_tag(generic)
+        .items()
+        .map(|(key, value)| (key.to_string(), value.to_string()))
+        .collect();
+
+    put_back(tag, &places, written);
+}
+
+/// lofty's generic tag hands every edited comment back under an uppercase key, so this puts each
+/// one where the file had its first comment of that name, spelled the way the file spelled it.
+/// A name the file didn't have goes at the end.
+fn put_back(tag: &mut VorbisComments, places: &[Place], written: Vec<(String, String)>) {
+    let mut written: Vec<Option<(String, String)>> = written.into_iter().map(Some).collect();
+    let items: Vec<(String, String)> = tag.take_items().collect();
+    let mut items = items.into_iter();
+
+    let mut kept = 0;
+    for place in places {
+        for item in items.by_ref().take(place.at - kept) {
+            tag.push(item.0, item.1);
+        }
+        kept = place.at;
+
+        for slot in written.iter_mut() {
+            if let Some((_, value)) = slot.take_if(|(key, _)| key.eq_ignore_ascii_case(&place.key))
+            {
+                tag.push(place.key.clone(), value);
+            }
+        }
     }
+
+    for item in items {
+        tag.push(item.0, item.1);
+    }
+    for (key, value) in written.into_iter().flatten() {
+        tag.push(key, value);
+    }
+}
+
+/// An edited name's first comment: how many kept comments came before it, and its key as stored.
+struct Place {
+    at: usize,
+    key: String,
 }
 
 /// lofty's reader capitalises TRACKNUMBER and DISCNUMBER whatever case the file had. Each one
@@ -4612,6 +4757,73 @@ mod tests {
     }
 
     #[test]
+    fn a_read_only_file_is_refused_in_words_and_left_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "read-only");
+        let path = flac_file(&dir, "track.flac");
+        let mut perms = fs::metadata(&path).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&path, perms).unwrap();
+        let before = fs::read(&path).unwrap();
+
+        let failed = commit(&path, &[set(Field::Title, "New")]).unwrap_err();
+
+        assert_eq!(failed.failure(), Some(&Failure::ReadOnly));
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(!tmp_path(&path).exists());
+    }
+
+    #[test]
+    fn a_failed_commit_says_which_step_stopped_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "failures");
+        let failure = |path: &Path, value: &str| {
+            commit(path, &[set(Field::Title, value)])
+                .unwrap_err()
+                .failure()
+                .cloned()
+        };
+
+        assert_eq!(failure(&dir.join("gone.flac"), "x"), Some(Failure::Missing));
+
+        let folder = dir.join("folder.flac");
+        fs::create_dir(&folder).unwrap();
+        assert_eq!(failure(&folder, "x"), Some(Failure::NotAFile));
+
+        let empty = dir.join("empty.flac");
+        fs::write(&empty, b"").unwrap();
+        assert_eq!(failure(&empty, "x"), Some(Failure::Unreadable));
+
+        // ID3 splits values on a NUL, so this one can't read back as it was written.
+        let mp3 = mp3_file(&dir, "nul.mp3");
+        assert_eq!(failure(&mp3, "a\0b"), Some(Failure::Verify));
+    }
+
+    /// Run as a plain user: root writes into a read-only folder anyway.
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_folder_is_refused_in_words() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "read-only-folder");
+        let path = flac_file(&dir, "track.flac");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+        let probe = dir.join("probe");
+        if fs::write(&probe, b"").is_ok() {
+            let _ = fs::remove_file(&probe);
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+            eprintln!("skipped: this user writes into read-only folders");
+            return;
+        }
+
+        let failed = commit(&path, &[set(Field::Title, "New")]).unwrap_err();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert_eq!(failed.failure(), Some(&Failure::FolderReadOnly));
+    }
+
+    #[test]
     fn batch_isolates_the_malformed_file() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = scratch(&tmp, "batch");
@@ -5261,9 +5473,11 @@ mod tests {
         );
         let expected: Vec<String> = items
             .iter()
-            .filter(|c| !c.starts_with(b"TITLE=") && !c.ends_with(b"="))
-            .map(|c| String::from_utf8(c.to_vec()).unwrap())
-            .chain(["TITLE=New".to_string()])
+            .filter(|c| !c.ends_with(b"="))
+            .map(|c| match c.starts_with(b"TITLE=") {
+                true => "TITLE=New".to_string(),
+                false => String::from_utf8(c.to_vec()).unwrap(),
+            })
             .collect();
         assert_eq!(
             got, expected,
@@ -5450,6 +5664,39 @@ mod tests {
                     "DISCTOTAL=2"
                 ],
                 "{}",
+                path.display()
+            );
+        }
+    }
+
+    #[test]
+    fn edited_vorbis_keys_keep_their_case_and_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "named-key-case");
+        let items: [&[u8]; 4] = [b"tracknumber=4", b"title=x", b"album=y", b"Title=second"];
+        let flac = flac_with(&dir, "case.flac", b"rox", &items);
+        let opus = opus_with(&dir, "case.opus", &opus_tags(b"rox", &items, &[]));
+        type Raw = fn(&Path) -> Vec<String>;
+        let files: [(&PathBuf, Raw); 2] =
+            [(&flac, |p| raw_flac(p).1), (&opus, |p| raw_comments(p).1)];
+
+        for (path, raw) in files {
+            let edit = [set(Field::TrackNo, "5"), set(Field::Title, "New")];
+            commit(path, &edit).unwrap();
+
+            // Both title comments are the one field, so the edit leaves one, where the first was.
+            assert_eq!(
+                raw(path),
+                ["tracknumber=5", "title=New", "album=y"],
+                "{}",
+                path.display()
+            );
+
+            commit(path, &[set(Field::Artist, "Added")]).unwrap();
+            assert_eq!(
+                raw(path).last().map(String::as_str),
+                Some("ARTIST=Added"),
+                "a new key goes at the end, {}",
                 path.display()
             );
         }
@@ -6277,11 +6524,11 @@ mod tests {
             raw_flac(&flac).1,
             [
                 "TITLE=Old",
+                "TRACKNUMBER=5",
                 "totaltracks=12",
                 "TRACKTOTAL=12",
                 "DISCNUMBER=1",
-                "TOTALDISCS=2",
-                "TRACKNUMBER=5"
+                "TOTALDISCS=2"
             ]
         );
     }
@@ -6782,9 +7029,10 @@ mod tests {
         );
         let expected: Vec<String> = items
             .iter()
-            .filter(|c| !c.starts_with(b"TITLE="))
-            .map(|c| String::from_utf8(c.to_vec()).unwrap())
-            .chain(["TITLE=New".to_string()])
+            .map(|c| match c.starts_with(b"TITLE=") {
+                true => "TITLE=New".to_string(),
+                false => String::from_utf8(c.to_vec()).unwrap(),
+            })
             .collect();
         assert_eq!(
             got, expected,

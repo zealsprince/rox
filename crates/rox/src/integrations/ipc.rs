@@ -1161,4 +1161,111 @@ mod tests {
         assert_eq!(back["behind_secs"], json!(45.5));
         assert_eq!(back["timeshifted"], json!(true));
     }
+
+    /// Method names as the routers match them, read from source: `dispatch` and `route` here and
+    /// the debug table in drive.rs. The flag says whether `#[cfg(debug_assertions)]` gates the arm.
+    fn routed_methods() -> std::collections::BTreeMap<String, bool> {
+        let ipc = include_str!("ipc.rs");
+        let drive = include_str!("drive.rs");
+        let mut routed = std::collections::BTreeMap::new();
+
+        for (source, signature) in [
+            (ipc, "\nfn dispatch("),
+            (ipc, "\nfn route("),
+            (drive, "\npub fn handler("),
+        ] {
+            // A top-level fn ends at the first closing brace in column 0.
+            let start = source.find(signature).expect(signature);
+            let body = &source[start..];
+            let body = &body[..body.find("\n}\n").expect("the fn closes")];
+
+            let mut gated = false;
+            for line in body.lines().map(str::trim).filter(|line| !line.is_empty()) {
+                if line == "#[cfg(debug_assertions)]" {
+                    gated = true;
+                    continue;
+                }
+
+                if let Some(name) = arm_name(line) {
+                    routed.insert(name.to_string(), gated);
+                }
+                gated = false;
+            }
+        }
+
+        // The socket server answers this one itself, before a router sees the request.
+        routed.insert("subscribe".to_string(), false);
+        routed
+    }
+
+    fn arm_name(line: &str) -> Option<&str> {
+        let rest = line.strip_prefix('"')?;
+        let (name, after) = rest.split_once('"')?;
+        let method = name.contains('.')
+            && name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c == '_' || c == '.');
+
+        (method && after.trim_start().starts_with("=>")).then_some(name)
+    }
+
+    /// The README's methods table, each name with whether its row says debug builds only.
+    fn documented_methods() -> std::collections::BTreeMap<String, bool> {
+        let readme = include_str!("../../../../README_IPC.md");
+        let table = readme
+            .split("\n## Methods\n")
+            .nth(1)
+            .expect("a methods section");
+        let table = table.split("\n## ").next().unwrap_or(table);
+        let mut documented = std::collections::BTreeMap::new();
+
+        for row in table.lines().filter(|line| line.starts_with("| `")) {
+            let debug_only = row.contains("debug builds only");
+            let cell = row.split('|').nth(1).unwrap_or_default();
+
+            // `transport.toggle` `.play` names transport.play too.
+            let mut namespace = "";
+            for name in cell.split('`').skip(1).step_by(2) {
+                let name = match name.strip_prefix('.') {
+                    Some(verb) => format!("{namespace}.{verb}"),
+                    None => {
+                        namespace = name.split('.').next().unwrap_or(name);
+                        name.to_string()
+                    }
+                };
+                documented.insert(name, debug_only);
+            }
+        }
+        documented
+    }
+
+    #[test]
+    fn the_readme_lists_every_routed_method_and_no_other() {
+        let routed = routed_methods();
+        let documented = documented_methods();
+
+        let undocumented: Vec<_> = routed
+            .keys()
+            .filter(|m| !documented.contains_key(*m))
+            .collect();
+        let unrouted: Vec<_> = documented
+            .keys()
+            .filter(|m| !routed.contains_key(*m))
+            .collect();
+        assert!(
+            undocumented.is_empty() && unrouted.is_empty(),
+            "routed but not in README_IPC.md: {undocumented:?}; \
+             in README_IPC.md but not routed: {unrouted:?}"
+        );
+
+        let mislabelled: Vec<_> = routed
+            .iter()
+            .filter(|(method, gated)| documented.get(*method) != Some(*gated))
+            .map(|(method, gated)| (method, if *gated { "debug only" } else { "every build" }))
+            .collect();
+        assert!(
+            mislabelled.is_empty(),
+            "README rows that miss the build they answer in: {mislabelled:?}"
+        );
+    }
 }

@@ -216,9 +216,10 @@ impl MediaSession {
         use crate::integrations::session_bus::{self, Waiter};
 
         cx.spawn(async move |this, cx| {
+            let executor = cx.background_executor().clone();
             let bus = cx
                 .background_executor()
-                .spawn(async { zbus::Connection::session().await })
+                .spawn(async move { session_bus::connect(retried, &executor).await })
                 .await;
             if let Err(err) = bus {
                 if retried {

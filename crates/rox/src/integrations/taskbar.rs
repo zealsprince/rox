@@ -131,9 +131,10 @@ fn retry(cx: &mut App) {
         return;
     };
 
+    let executor = cx.background_executor().clone();
     cx.background_executor()
         .spawn(async move {
-            match zbus::Connection::session().await {
+            match crate::integrations::session_bus::connect(true, &executor).await {
                 Ok(conn) => {
                     log::info!("taskbar: the session bus appeared, launcher progress on");
                     let _ = tx.send(Push::Bus(conn)).await;

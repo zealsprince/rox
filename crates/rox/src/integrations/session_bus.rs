@@ -1,7 +1,11 @@
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::pin;
+use std::task::Poll;
+use std::time::Duration;
 
-use gpui::{App, Global};
+use gpui::{App, BackgroundExecutor, Global};
 use notify_debouncer_full::notify::{self, EventKind, RecommendedWatcher, RecursiveMode};
 
 /// Who gave up on the session bus at launch and wants one more try when it appears.
@@ -15,6 +19,10 @@ pub(crate) enum Waiter {
 }
 
 type Retry = Box<dyn FnOnce(&mut App)>;
+
+/// How long a retry waits on the bus. A socket that takes the connection and never speaks would
+/// hold it forever otherwise.
+const ANSWER: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 struct BusWatch {
@@ -40,6 +48,49 @@ pub(crate) fn when_bus_appears(
 ) {
     let socket = session_socket();
     wait_for(socket, waiter, cx, retry);
+}
+
+/// The session bus. A retry gives up once it has waited `ANSWER`, while a launch waits as long as
+/// it always has.
+pub(crate) async fn connect(
+    retried: bool,
+    executor: &BackgroundExecutor,
+) -> zbus::Result<zbus::Connection> {
+    if !retried {
+        return zbus::Connection::session().await;
+    }
+
+    answered(executor, zbus::Connection::session())
+        .await
+        .unwrap_or_else(|| Err(no_answer()))
+}
+
+/// `work`'s output, or None once `ANSWER` has passed without it.
+pub(crate) async fn answered<T>(
+    executor: &BackgroundExecutor,
+    work: impl Future<Output = T>,
+) -> Option<T> {
+    let mut work = pin!(work);
+    let mut timer = pin!(executor.timer(ANSWER));
+
+    std::future::poll_fn(|cx| {
+        if let Poll::Ready(out) = work.as_mut().poll(cx) {
+            return Poll::Ready(Some(out));
+        }
+
+        if timer.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(None);
+        }
+        Poll::Pending
+    })
+    .await
+}
+
+pub(crate) fn no_answer() -> zbus::Error {
+    zbus::Error::Failure(format!(
+        "the socket took the connection and said nothing for {} s",
+        ANSWER.as_secs()
+    ))
 }
 
 fn wait_for(

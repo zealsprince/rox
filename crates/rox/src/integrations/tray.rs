@@ -277,7 +277,31 @@ pub(crate) fn sync(cx: &mut App) {
 fn retry(cx: &mut App) {
     cx.spawn(async move |cx| {
         // The spawn connects to the bus and blocks until it has, so it stays off the UI thread.
-        let (spawned, events) = cx.background_executor().spawn(async { launch() }).await;
+        let executor = cx.background_executor().clone();
+        let (tx, launched) = async_channel::bounded(1);
+        executor
+            .spawn(async move {
+                let _ = tx.send(launch()).await;
+            })
+            .detach();
+
+        let Some(Ok((spawned, events))) = session_bus::answered(&executor, launched.recv()).await
+        else {
+            log::warn!(
+                "tray: still no tray after the session bus appeared: {}",
+                session_bus::no_answer()
+            );
+
+            // The launch stays blocked on the socket. If it ever gets through, nobody wants it.
+            executor
+                .spawn(async move {
+                    if let Ok((Ok(handle), _)) = launched.recv().await {
+                        let _ = handle.shutdown();
+                    }
+                })
+                .detach();
+            return;
+        };
 
         cx.update(|cx| {
             // The setting may have gone off, or another sync started a tray, while that ran.

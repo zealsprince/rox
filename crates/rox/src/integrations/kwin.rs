@@ -117,9 +117,10 @@ fn attach(
     use crate::integrations::session_bus::{self, Waiter};
 
     cx.spawn(async move |cx| {
+        let executor = cx.background_executor().clone();
         let bus = cx
             .background_executor()
-            .spawn(async { zbus::Connection::session().await })
+            .spawn(async move { session_bus::connect(retried, &executor).await })
             .await;
 
         let conn = match bus {

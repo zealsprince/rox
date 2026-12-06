@@ -9,11 +9,12 @@ use lofty::file::FileType;
 
 use super::id3::{id3_frames, mpeg_tail, verify_id3};
 use super::layout::{audio_span, hash_span};
+use super::numbers::{numbers, verify_numbers};
 use super::vorbis::{flac_comments, flac_id3_prefix, verify_comments};
 use super::{
     Change, Edit, Field, PicChange, PicKind, Touched, expand_rating, expected_pictures, file_type,
-    numbers, opus_stream, r128_changes, replay_gain_changes, resolve_tempo, verify_fields,
-    verify_mp4, verify_numbers, verify_opus, verify_pictures, write_tags,
+    opus_stream, r128_changes, replay_gain_changes, resolve_tempo, verify_fields, verify_mp4,
+    verify_opus, verify_pictures, write_tags,
 };
 use crate::replaygain::ReplayGain;
 use crate::{art, embed_tag};

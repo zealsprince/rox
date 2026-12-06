@@ -1,7 +1,9 @@
 use super::commit::{STALE_CLONE, stale_clone};
 use super::id3::{PlainFrame, plain_frame, verify_id3};
+use super::numbers::{numbers, verify_numbers};
 use super::*;
 use crate::embed_tag;
+use lofty::id3::v2::Frame;
 
 pub(crate) fn scratch(tmp: &tempfile::TempDir, name: &str) -> PathBuf {
     let dir = tmp.path().join(format!("rox-writer-{name}"));

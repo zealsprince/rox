@@ -9,9 +9,10 @@ use lofty::prelude::*;
 use lofty::tag::ItemKey;
 
 use super::layout::leading_id3_len;
+use super::numbers::total_row;
 use super::{
     Change, Field, Touched, apply_named, apply_rating, parse_flac, parse_opts, parse_opus,
-    parse_opus_with, total_row,
+    parse_opus_with,
 };
 use crate::ogg;
 

@@ -8,7 +8,8 @@ use lofty::id3::v2::{Frame, Id3v2Tag};
 
 use super::commit::{Refusal, WriteError};
 use super::layout::audio_span;
-use super::{Touched, mapped_key, total_row};
+use super::numbers::total_row;
+use super::{Touched, mapped_key};
 use crate::art;
 
 fn mpeg_unknown_key(frame: &Frame<'_>) -> String {

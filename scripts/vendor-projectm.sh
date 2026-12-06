@@ -8,6 +8,7 @@ export LC_ALL=C
 
 # projectM master, not 4.1.7, whose RenderFrame rebinds the default framebuffer a surfaceless
 # context doesn't have. Columns: repo commit sha256-of-the-codeload-tarball.
+# flake.nix duplicates these in projectmSources: bump both together.
 projectm_commit="88f23c76743a38c6d8456a8c354c62186270f661"
 projectm_sha256="4b6bf022dafbb8eba86bb150bd46e7fabc175ab2cc9279e521b30dd980f1ec70"
 
@@ -38,8 +39,24 @@ trap 'rm -rf "$tmp"' EXIT
 
 fetch() {
     local repo=$1 commit=$2 sha256=$3 dest=$4
-    curl -fsSL "https://codeload.github.com/projectM-visualizer/$repo/tar.gz/$commit" \
-        -o "$tmp/$repo.tar.gz"
+
+    # The nix dev shell lists the store's copies of these tarballs, named
+    # <hash>-<repo>-<commit>.tar.gz. Outside nix the list is empty and codeload serves them.
+    local cached="" c
+    for c in ${ROX_VENDOR_PROJECTM:-}; do
+        if [[ $c == */*-"$repo-$commit.tar.gz" ]]; then
+            cached=$c
+            break
+        fi
+    done
+
+    if [[ -n $cached ]]; then
+        cp "$cached" "$tmp/$repo.tar.gz"
+    else
+        curl -fsSL "https://codeload.github.com/projectM-visualizer/$repo/tar.gz/$commit" \
+            -o "$tmp/$repo.tar.gz"
+    fi
+
     if [[ $(checksum <"$tmp/$repo.tar.gz") != "$sha256" ]]; then
         echo "vendor-projectm: checksum mismatch for $repo at $commit" >&2
         exit 1

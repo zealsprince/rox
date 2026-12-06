@@ -80,9 +80,12 @@
 
       crateTarball =
         pkgs: name:
+        let
+          inherit (vendoredCrates.${name}) version sha256;
+        in
         pkgs.fetchurl {
-          url = "https://static.crates.io/crates/${name}/${name}-${vendoredCrates.${name}.version}.crate";
-          inherit (vendoredCrates.${name}) sha256;
+          url = "https://static.crates.io/crates/${name}/${name}-${version}.crate";
+          inherit sha256;
         };
 
       vendoredCrate =
@@ -105,8 +108,33 @@
           installPhase = "cp -r . $out";
         };
 
-      # The commit is duplicated from scripts/vendor-projectm.sh: bump both together. The build
-      # needs vendor/projectm-eval, from fetchSubmodules, since ENABLE_SYSTEM_PROJECTM_EVAL is off.
+      # Commits and codeload tarball checksums are duplicated from scripts/vendor-projectm.sh:
+      # bump both together.
+      projectmSources = {
+        projectm = {
+          commit = "88f23c76743a38c6d8456a8c354c62186270f661";
+          sha256 = "4b6bf022dafbb8eba86bb150bd46e7fabc175ab2cc9279e521b30dd980f1ec70";
+        };
+        projectm-eval = {
+          commit = "22fb0cfd8f2dfbcd2b68f2443e7f44e19b32c09a";
+          sha256 = "48002253353392393a1a5a4d2b0fc04497cfff774f3a9df084ef5078aa4f28ee";
+        };
+      };
+
+      # The tarballs the script downloads, for the dev shell to hand it from the store.
+      projectmTarball =
+        pkgs: repo:
+        let
+          inherit (projectmSources.${repo}) commit sha256;
+        in
+        pkgs.fetchurl {
+          name = "${repo}-${commit}.tar.gz";
+          url = "https://codeload.github.com/projectM-visualizer/${repo}/tar.gz/${commit}";
+          inherit sha256;
+        };
+
+      # The build needs vendor/projectm-eval, from fetchSubmodules, since
+      # ENABLE_SYSTEM_PROJECTM_EVAL is off.
       projectmSrc =
         pkgs:
         pkgs.applyPatches {
@@ -114,7 +142,7 @@
           src = pkgs.fetchFromGitHub {
             owner = "projectM-visualizer";
             repo = "projectm";
-            rev = "88f23c76743a38c6d8456a8c354c62186270f661";
+            rev = projectmSources.projectm.commit;
             fetchSubmodules = true;
             hash = "sha256-vWVT5SF6SueykBX0NM5LLJGwWzxXsXzis2uMorBmN9w=";
           };
@@ -229,6 +257,8 @@
         pkgs:
         let
           inherit (pkgs) stdenv;
+          # One fetch per table entry, as a space-separated list of store paths.
+          storePaths = fetch: table: toString (map (fetch pkgs) (lib.attrNames table));
           rustToolchain =
             (pkgs.extend rust-overlay.overlays.default).rust-bin.stable.latest.default.override
               {
@@ -254,9 +284,9 @@
             env = {
               # The store's copies of the crate tarballs, so scripts/vendor-gpui.sh vendors a
               # fresh tree without the network.
-              ROX_VENDOR_CRATES = lib.concatMapStringsSep " " (name: "${crateTarball pkgs name}") (
-                lib.attrNames vendoredCrates
-              );
+              ROX_VENDOR_CRATES = storePaths crateTarball vendoredCrates;
+              # The same for scripts/vendor-projectm.sh's codeload tarballs.
+              ROX_VENDOR_PROJECTM = storePaths projectmTarball projectmSources;
             }
             // lib.optionalAttrs stdenv.hostPlatform.isLinux {
               LD_LIBRARY_PATH = lib.makeLibraryPath (runtimeLibs pkgs);

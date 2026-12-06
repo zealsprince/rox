@@ -4,7 +4,7 @@
 #
 # What it mirrors and where the pins are duplicated from:
 # - gpui, gpui-component and blade-graphics are the crates.io tarballs with patches/<crate>
-#   applied, the table in scripts/vendor-gpui.sh and flake.nix (vendoredCrate).
+#   applied, the table in scripts/vendor-gpui.sh and flake.nix (vendoredCrates).
 # - libprojectM is the commit scripts/vendor-projectm.sh and flake.nix pin,
 #   submodule included, with patches/projectm on top.
 # Bump all three places together.

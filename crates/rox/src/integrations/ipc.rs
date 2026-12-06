@@ -13,16 +13,29 @@ use rox_services::player::AbState;
 const SEARCH_LIMIT_DEFAULT: usize = 50;
 const SEARCH_LIMIT_MAX: usize = 500;
 
+static LISTENING_AT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Where this rox serves its control socket, which isn't the runtime folder when that was
+/// unusable.
+pub fn listening_at() -> PathBuf {
+    LISTENING_AT
+        .get()
+        .cloned()
+        .unwrap_or_else(|| rox_ipc::socket_path(&rox_core::settings::data_dir()))
+}
+
 pub fn serve(state: &AppState, cx: &mut App) {
-    let path = rox_ipc::socket_path(&rox_core::settings::data_dir());
-    let server = match rox_ipc::Server::bind(&path) {
+    let paths = rox_ipc::socket_paths(&rox_core::settings::data_dir());
+    let server = match rox_ipc::Server::bind_first(&paths) {
         Ok(server) => server,
         Err(err) => {
             log::warn!("control socket: not serving: {err}");
             return;
         }
     };
+    let path = server.path().to_path_buf();
     log::info!("control socket: listening at {}", path.display());
+    let _ = LISTENING_AT.set(path);
     let (requests, events, cleanup) = server.spawn();
     publish_events(state, events, cx);
     let state = state.clone();

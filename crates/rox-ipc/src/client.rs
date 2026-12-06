@@ -30,6 +30,19 @@ impl Client {
         Ok(client)
     }
 
+    /// Connects to the first of `paths` that answers, in the order `socket_paths` gives them.
+    pub fn connect_first(paths: &[std::path::PathBuf]) -> Result<Client, String> {
+        let mut failed = Vec::new();
+        for path in paths {
+            match Client::connect(path) {
+                Ok(client) => return Ok(client),
+                Err(err) => failed.push(err),
+            }
+        }
+
+        Err(failed.join("; "))
+    }
+
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
         self.next_id += 1;
         let frame = json!({

@@ -70,6 +70,38 @@ impl Cleanup {
     }
 }
 
+impl Server {
+    /// Binds the first of `paths` that takes it, unless a rox already answers at any of them.
+    pub fn bind_first(paths: &[PathBuf]) -> Result<Server, String> {
+        // Checked across all of them first: a rox that fell back past the runtime folder must
+        // not have a second one bind in front of it.
+        #[cfg(unix)]
+        if let Some(live) = paths
+            .iter()
+            .find(|path| std::os::unix::net::UnixStream::connect(path).is_ok())
+        {
+            return Err(format!(
+                "another instance already serves {}",
+                live.display()
+            ));
+        }
+
+        let mut failed = Vec::new();
+        for path in paths {
+            match Server::bind(path) {
+                Ok(server) => return Ok(server),
+                Err(err) => failed.push(format!("{}: {err}", path.display())),
+            }
+        }
+
+        Err(failed.join("; "))
+    }
+
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+}
+
 #[cfg(unix)]
 impl Server {
     pub fn bind(path: &std::path::Path) -> Result<Server, String> {
@@ -504,5 +536,40 @@ mod tests {
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         drop(server);
+    }
+
+    #[test]
+    fn a_place_that_wont_bind_falls_through_to_the_next() {
+        // A path under a regular file can never be bound.
+        let blocker = scratch_socket("blocker");
+        std::fs::write(&blocker.0, b"").unwrap();
+        let unusable = blocker.0.join("rox-ipc.sock");
+        let fallback = scratch_socket("fallback");
+
+        let server = Server::bind_first(&[unusable, fallback.0.clone()]).expect("falls back");
+
+        assert_eq!(server.path(), fallback.0.as_path());
+        let _ = std::fs::remove_file(&blocker.0);
+    }
+
+    #[test]
+    fn a_rox_in_the_fallback_keeps_the_first_place_free() {
+        let (live, _events) = serve("live-fallback");
+        let first = scratch_socket("first-free");
+
+        let refused = Server::bind_first(&[first.0.clone(), live.0.clone()]);
+
+        assert!(refused.is_err());
+        assert!(!first.0.exists());
+    }
+
+    #[test]
+    fn a_client_finds_the_rox_in_the_fallback() {
+        let (live, _events) = serve("client-fallback");
+        let nobody = scratch_socket("nobody");
+
+        let client = crate::client::Client::connect_first(&[nobody.0.clone(), live.0.clone()]);
+
+        assert!(client.is_ok());
     }
 }

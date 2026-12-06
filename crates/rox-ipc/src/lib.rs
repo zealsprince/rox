@@ -12,17 +12,45 @@ pub use server::{Cleanup, Request, Responder, Server};
 
 use std::path::{Path, PathBuf};
 
+/// Where the control socket goes when the runtime folder can be used.
 pub fn socket_path(data_dir: &Path) -> PathBuf {
+    socket_paths(data_dir).swap_remove(0)
+}
+
+/// Every place the control socket may be, in the order a server binds and a client looks.
+pub fn socket_paths(data_dir: &Path) -> Vec<PathBuf> {
     let hash = data_dir_hash(data_dir);
     if cfg!(windows) {
-        return PathBuf::from(format!(r"\\.\pipe\rox-ipc-{hash:016x}"));
+        return vec![PathBuf::from(format!(r"\\.\pipe\rox-ipc-{hash:016x}"))];
     }
-    socket_in(data_dir, &format!("rox-ipc-{hash:016x}.sock"))
+    sockets_in(data_dir, &format!("rox-ipc-{hash:016x}.sock"))
 }
 
 /// Never a shared temp dir, where another user could squat the name.
 pub fn socket_in(data_dir: &Path, name: &str) -> PathBuf {
-    choose_socket_dir(dirs::runtime_dir(), data_dir, dirs::cache_dir(), name)
+    sockets_in(data_dir, name).swap_remove(0)
+}
+
+/// The runtime folder first, then beside the data dir. A runtime folder that can't be written
+/// still leaves a second place a launch, roxctl and the MCP server all try.
+pub fn sockets_in(data_dir: &Path, name: &str) -> Vec<PathBuf> {
+    socket_candidates(dirs::runtime_dir(), data_dir, dirs::cache_dir(), name)
+}
+
+fn socket_candidates(
+    runtime: Option<PathBuf>,
+    data_dir: &Path,
+    cache: Option<PathBuf>,
+    name: &str,
+) -> Vec<PathBuf> {
+    let first = choose_socket_dir(runtime, data_dir, cache.clone(), name);
+    let fallback = choose_socket_dir(None, data_dir, cache, name);
+
+    if fallback == first {
+        vec![first]
+    } else {
+        vec![first, fallback]
+    }
 }
 
 fn choose_socket_dir(
@@ -141,6 +169,30 @@ mod tests {
 
         assert_eq!(path, Path::new("/Users/me/Library/Caches/rox").join(NAME));
         assert!(fits(&path));
+    }
+
+    #[test]
+    fn behind_the_runtime_folder_the_data_dir_waits() {
+        let data_dir = Path::new("/home/me/.local/share/rox");
+        let paths = socket_candidates(
+            Some("/run/user/1000".into()),
+            data_dir,
+            Some("/home/me/.cache".into()),
+            NAME,
+        );
+
+        assert_eq!(
+            paths,
+            [Path::new("/run/user/1000").join(NAME), data_dir.join(NAME)]
+        );
+    }
+
+    #[test]
+    fn without_a_runtime_folder_there_is_one_place() {
+        let data_dir = Path::new("/home/me/.local/share/rox");
+        let paths = socket_candidates(None, data_dir, None, NAME);
+
+        assert_eq!(paths, [data_dir.join(NAME)]);
     }
 
     #[test]

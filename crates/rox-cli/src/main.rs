@@ -174,15 +174,15 @@ fn main() -> ExitCode {
     };
     let args = &args[1..];
 
-    let socket = socket.unwrap_or_else(|| {
+    let sockets = socket.map(|socket| vec![socket]).unwrap_or_else(|| {
         let data_dir = data_dir.unwrap_or_else(|| {
             dirs::data_dir()
                 .unwrap_or_else(|| PathBuf::from("."))
                 .join("rox")
         });
-        rox_ipc::socket_path(&data_dir)
+        rox_ipc::socket_paths(&data_dir)
     });
-    let mut client = match Client::connect(&socket) {
+    let mut client = match Client::connect_first(&sockets) {
         Ok(client) => client,
         Err(err) => {
             eprintln!("{err}");

@@ -51,54 +51,83 @@ pub struct Server {
     listener: Option<std::os::unix::net::UnixListener>,
 
     #[cfg(unix)]
+    path: Option<PathBuf>,
+
+    #[cfg(unix)]
     inode: Option<u64>,
     #[cfg(windows)]
     listener: Option<rox_ipc::instance::Listener>,
 
-    #[cfg(windows)]
+    #[cfg(any(unix, windows))]
     unguarded: Option<String>,
 }
 
 #[cfg(unix)]
 pub fn claim(args: &LaunchArgs) -> Option<Server> {
-    use std::io::Write as _;
-    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
-    use std::os::unix::net::{UnixListener, UnixStream};
-
-    let unguarded = || {
+    let unguarded = |reason: Option<String>| {
         Some(Server {
             listener: None,
+            path: None,
             inode: None,
+            unguarded: reason,
         })
     };
     if rox_core::settings::launch_flag("--new-instance") {
-        return unguarded();
+        return unguarded(None);
     }
-    let path = socket_path();
-    let launch = Launch::new(args);
-    if let Ok(mut stream) = UnixStream::connect(&path) {
-        let payload = serde_json::to_vec(&launch).unwrap_or_default();
 
-        if stream.write_all(&payload).is_ok() && stream.flush().is_ok() {
-            return None;
+    // A running rox may have fallen back past the runtime folder, so every place gets asked.
+    let paths = socket_paths();
+    let launch = Launch::new(args);
+    if paths.iter().any(|path| hand_off(path, &launch)) {
+        return None;
+    }
+
+    let mut failed = Vec::new();
+    for path in &paths {
+        match bind(path) {
+            Ok(server) => return Some(server),
+            Err(err) => failed.push(format!("{}: {err}", path.display())),
         }
     }
-    // Bind under our own name and rename into place, so two cold launches can't unlink each other.
-    rox_ipc::ensure_socket_dir(&path);
+
+    unguarded(Some(failed.join("; ")))
+}
+
+#[cfg(unix)]
+fn hand_off(path: &Path, launch: &Launch) -> bool {
+    use std::io::Write as _;
+
+    let Ok(mut stream) = std::os::unix::net::UnixStream::connect(path) else {
+        return false;
+    };
+    let payload = serde_json::to_vec(launch).unwrap_or_default();
+
+    stream.write_all(&payload).is_ok() && stream.flush().is_ok()
+}
+
+/// Binds under our own name and renames into place, so two cold launches can't unlink each other.
+#[cfg(unix)]
+fn bind(path: &Path) -> std::io::Result<Server> {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+    rox_ipc::ensure_socket_dir(path);
     let staging = path.with_extension(format!("{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&staging);
-    let Ok(listener) = UnixListener::bind(&staging) else {
-        return unguarded();
-    };
+    let listener = std::os::unix::net::UnixListener::bind(&staging)?;
+
     // The data dir isn't guaranteed private, and this socket sends the paths of files to play.
     let _ = std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o600));
-    if std::fs::rename(&staging, &path).is_err() {
+    if let Err(err) = std::fs::rename(&staging, path) {
         let _ = std::fs::remove_file(&staging);
-        return unguarded();
+        return Err(err);
     }
-    Some(Server {
+
+    Ok(Server {
         listener: Some(listener),
-        inode: std::fs::metadata(&path).ok().map(|meta| meta.ino()),
+        path: Some(path.to_path_buf()),
+        inode: std::fs::metadata(path).ok().map(|meta| meta.ino()),
+        unguarded: None,
     })
 }
 
@@ -137,7 +166,10 @@ pub fn serve(server: Server, cx: &mut App) {
     use std::io::Read as _;
     use std::os::unix::fs::MetadataExt as _;
 
-    let Some(listener) = server.listener else {
+    if let Some(reason) = server.unguarded {
+        log::warn!("single instance: running without the guard: {reason}");
+    }
+    let (Some(listener), Some(path)) = (server.listener, server.path) else {
         return;
     };
     let inode = server.inode;
@@ -170,7 +202,7 @@ pub fn serve(server: Server, cx: &mut App) {
     })
     .detach();
     cx.on_app_quit(move |_| {
-        let path = socket_path();
+        let path = path.clone();
         async move {
             // Only if it's still ours: taking a racing launch's would leave a rox nobody can reach.
             let live = std::fs::metadata(&path).ok().map(|meta| meta.ino());
@@ -253,14 +285,14 @@ fn raise(cx: &mut App) {
 }
 
 #[cfg(unix)]
-fn socket_path() -> PathBuf {
+fn socket_paths() -> Vec<PathBuf> {
     use std::hash::{Hash as _, Hasher as _};
 
     let data_dir = rox_core::settings::data_dir();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     data_dir.hash(&mut hasher);
 
-    rox_ipc::socket_in(&data_dir, &format!("rox-{:016x}.sock", hasher.finish()))
+    rox_ipc::sockets_in(&data_dir, &format!("rox-{:016x}.sock", hasher.finish()))
 }
 
 #[cfg(test)]

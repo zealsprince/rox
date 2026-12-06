@@ -382,7 +382,7 @@ impl SettingsWindow {
                 None,
                 |rows| {
                     rows.custom(&["socket", "ipc", "control", "roxctl", "mcp"], || {
-                        let path = rox_ipc::socket_path(&settings::data_dir());
+                        let path = crate::integrations::ipc::listening_at();
                         let text = path.display().to_string();
                         let copy = text.clone();
                         div()

@@ -36,13 +36,13 @@ fn main() {
             }
         }
     }
-    let socket = socket.unwrap_or_else(|| {
+    let sockets = socket.map(|socket| vec![socket]).unwrap_or_else(|| {
         let data_dir = data_dir.unwrap_or_else(|| {
             dirs::data_dir()
                 .unwrap_or_else(|| PathBuf::from("."))
                 .join("rox")
         });
-        rox_ipc::socket_path(&data_dir)
+        rox_ipc::socket_paths(&data_dir)
     });
 
     let stdin = std::io::stdin();
@@ -69,7 +69,7 @@ fn main() {
             "initialize" => Ok(initialize(&params)),
             "ping" => Ok(json!({})),
             "tools/list" => Ok(json!({ "tools": tools(dev) })),
-            "tools/call" => Ok(call(&mut rox, &socket, &params, dev)),
+            "tools/call" => Ok(call(&mut rox, &sockets, &params, dev)),
             other => Err(json!({
                 "code": -32601,
                 "message": format!("method not found: {other}"),
@@ -522,7 +522,7 @@ fn dev_tools() -> Value {
     ])
 }
 
-fn call(rox: &mut Option<Client>, socket: &std::path::Path, params: &Value, dev: bool) -> Value {
+fn call(rox: &mut Option<Client>, sockets: &[PathBuf], params: &Value, dev: bool) -> Value {
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
 
@@ -544,7 +544,7 @@ fn call(rox: &mut Option<Client>, socket: &std::path::Path, params: &Value, dev:
             "scroll" => "debug.scroll",
             _ => return refusal(&format!("no such tool: {name}")),
         };
-        return match proxy(rox, socket, method, args, false) {
+        return match proxy(rox, sockets, method, args, false) {
             Ok(reply) => text(&reply.result),
             Err(reason) => refusal(&reason),
         };
@@ -632,7 +632,7 @@ fn call(rox: &mut Option<Client>, socket: &std::path::Path, params: &Value, dev:
         other => return refusal(&format!("no such tool: {other}")),
     };
 
-    match proxy(rox, socket, method, params, needs_plugins) {
+    match proxy(rox, sockets, method, params, needs_plugins) {
         Ok(mut reply) => {
             // Job labels and status lines are plugin text, held back with the switch off.
             if name == "get_tasks"
@@ -731,7 +731,7 @@ struct Reply {
 /// Checked on every call, so a toggle flipped mid-session applies at once.
 fn proxy(
     rox: &mut Option<Client>,
-    socket: &std::path::Path,
+    sockets: &[PathBuf],
     method: &str,
     params: Value,
     needs_plugins: bool,
@@ -739,7 +739,7 @@ fn proxy(
     for _ in 0..2 {
         if rox.is_none() {
             *rox =
-                Some(Client::connect(socket).map_err(|err| {
+                Some(Client::connect_first(sockets).map_err(|err| {
                     format!("{err}. Is rox running, and on this data directory?")
                 })?);
         }

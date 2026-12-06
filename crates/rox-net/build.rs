@@ -12,9 +12,12 @@ fn load_identities() {
         println!("cargo:rerun-if-env-changed={key}");
     }
 
-    // Declared even when absent, so cargo rebuilds when a .env first appears.
+    // Only when it's there: cargo reruns a script that watches a missing path on every build,
+    // which rebuilt six crates each time in a checkout with no .env.
     let env_file = workspace_root().join(".env");
-    println!("cargo:rerun-if-changed={}", env_file.display());
+    if env_file.exists() {
+        println!("cargo:rerun-if-changed={}", env_file.display());
+    }
 
     for (key, value) in identities::resolve(&env_file, |key| std::env::var(key).ok()) {
         println!("cargo:rustc-env={key}={value}");

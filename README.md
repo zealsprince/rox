@@ -291,6 +291,9 @@ identifying tracks by sound. Exported environment variables win over the file. A
 build without any of them works the same minus those integrations, and the
 settings pages take your own Last.fm pair and AcoustID key at runtime either way.
 
+A `.env` added after a first build is picked up once rox-net's build script
+runs again: `touch crates/rox-net/build.rs`.
+
 Last.fm ties its API to a Pro subscription on the account that owns the key.
 Using rox with the pair a release build carries needs nothing from you. A pair
 you register yourself needs Pro to create. Without Pro on its account it still

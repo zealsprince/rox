@@ -927,7 +927,7 @@ fn write_tags(
             let mut ilst = remainder.merge_tag(generic);
             if let Some(before) = &before {
                 let touched = Touched::new(changes);
-                ilst = keep_unowned_atoms(ilst, before, &touched, !pictures.is_empty())?;
+                ilst = keep_unowned_atoms(ilst, before, tmp, &touched, !pictures.is_empty())?;
             }
             mp4.set_ilst(ilst);
             file.rewind().map_err(|e| format!("rewind: {e}"))?;
@@ -2218,10 +2218,11 @@ fn is_ilst_padding(raw: &[u8]) -> bool {
 fn keep_unowned_atoms(
     merged: Ilst,
     before: &[Vec<u8>],
+    tmp: &Path,
     touched: &Touched,
     pictures: bool,
 ) -> Result<Ilst, String> {
-    let mut out = Ilst::default();
+    let mut kept = Vec::new();
 
     for raw in before.iter().filter(|raw| !is_ilst_padding(raw)) {
         let Some(ident) = atom_ident(raw) else {
@@ -2241,7 +2242,32 @@ fn keep_unowned_atoms(
                 ilst_key(&ident)
             ));
         };
-        out.insert(atom);
+        kept.push((raw.as_slice(), atom));
+    }
+
+    // lofty's insert folds a second atom of one ident into the first, but the tag lofty parsed
+    // keeps them apart. The repeats come from there when lofty writes them back byte for byte:
+    // in place if everything up to the last repeat survives that, or else ahead of the rest.
+    // Failing both they fold. verify_mp4 accepts exactly these three shapes.
+    let idents: Vec<&AtomIdent<'_>> = kept.iter().map(|(_, atom)| atom.ident()).collect();
+    let repeated = repeated_idents(&idents);
+
+    let mut held = vec![false; kept.len()];
+    let mut out = Ilst::default();
+    if let Some(last) = repeated.iter().rposition(|r| *r) {
+        let in_place: Vec<bool> = (0..kept.len()).map(|ix| ix <= last).collect();
+        for candidate in [in_place, repeated] {
+            if let Some(ilst) = parsed_atoms(tmp, &kept, &candidate) {
+                (out, held) = (ilst, candidate);
+                break;
+            }
+        }
+    }
+
+    for ((_, atom), held) in kept.into_iter().zip(held) {
+        if !held {
+            out.insert(atom);
+        }
     }
 
     for atom in merged {
@@ -2250,6 +2276,94 @@ fn keep_unowned_atoms(
         }
     }
     Ok(out)
+}
+
+fn repeated_idents(idents: &[&AtomIdent<'_>]) -> Vec<bool> {
+    idents
+        .iter()
+        .map(|ident| idents.iter().filter(|other| other == &ident).count() > 1)
+        .collect()
+}
+
+/// The kept atoms marked in `take`, as lofty parsed them, or None when lofty wouldn't write them
+/// back as they're stored.
+fn parsed_atoms(tmp: &Path, kept: &[(&[u8], Atom<'static>)], take: &[bool]) -> Option<Ilst> {
+    let wanted: Vec<&(&[u8], Atom<'static>)> = kept
+        .iter()
+        .zip(take)
+        .filter_map(|(atom, take)| take.then_some(atom))
+        .collect();
+
+    let mut file = fs::File::open(tmp).ok()?;
+    let mp4 = Mp4File::read_from(&mut file, parse_opts().implicit_conversions(false)).ok()?;
+    let mut ilst = mp4.ilst()?.clone();
+
+    // Both lists are in file order, so one pass pairs them. An atom lofty skipped leaves the
+    // pass short, and the byte comparison below then fails.
+    let mut next = 0;
+    ilst.retain(|atom| {
+        let matched = wanted
+            .get(next)
+            .is_some_and(|(_, kept)| kept.ident() == atom.ident());
+        next += usize::from(matched);
+        matched
+    });
+
+    let mut dumped = Vec::new();
+    ilst.dump_to(&mut dumped, WriteOptions::default()).ok()?;
+    let stored: Vec<u8> = wanted
+        .iter()
+        .flat_map(|(raw, _)| raw.iter().copied())
+        .collect();
+    (dumped.get(8..) == Some(stored.as_slice())).then_some(ilst)
+}
+
+/// The atoms with every repeated ident moved ahead of the rest, each group keeping its order.
+fn repeats_first(atoms: &[Vec<u8>]) -> Option<Vec<Vec<u8>>> {
+    let idents = atoms
+        .iter()
+        .map(|raw| atom_ident(raw))
+        .collect::<Option<Vec<_>>>()?;
+    let repeated = repeated_idents(&idents.iter().collect::<Vec<_>>());
+
+    let (mut first, mut rest) = (Vec::new(), Vec::new());
+    for (raw, repeated) in atoms.iter().zip(repeated) {
+        if repeated {
+            first.push(raw.clone());
+        } else {
+            rest.push(raw.clone());
+        }
+    }
+
+    first.extend(rest);
+    Some(first)
+}
+
+/// The atoms as lofty's insert leaves them: each repeat's data children appended to the first
+/// atom of its ident.
+fn fold_repeats(atoms: &[Vec<u8>]) -> Option<Vec<Vec<u8>>> {
+    let mut out: Vec<(AtomIdent<'static>, Vec<u8>)> = Vec::new();
+
+    for raw in atoms {
+        let ident = atom_ident(raw)?;
+        let Some((_, first)) = out.iter_mut().find(|(seen, _)| *seen == ident) else {
+            out.push((ident, raw.clone()));
+            continue;
+        };
+
+        // A freeform atom's mean and name come before its data.
+        let mut start = 8;
+        if matches!(ident, AtomIdent::Freeform { .. }) {
+            for _ in 0..2 {
+                start += u32::from_be_bytes(raw.get(start..start + 4)?.try_into().ok()?) as usize;
+            }
+        }
+        first.extend_from_slice(raw.get(start..)?);
+        let size = u32::try_from(first.len()).ok()?;
+        first[..4].copy_from_slice(&size.to_be_bytes());
+    }
+
+    Some(out.into_iter().map(|(_, raw)| raw).collect())
 }
 
 fn verify_mp4(
@@ -2271,7 +2385,8 @@ fn verify_mp4(
     };
 
     let (old, new) = (kept(before), kept(&after));
-    if old != new {
+    let shaped = |shape: Option<Vec<Vec<u8>>>| shape.as_ref() == Some(&new);
+    if old != new && !shaped(repeats_first(&old)) && !shaped(fold_repeats(&old)) {
         let at = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
         let key = old
             .get(at)
@@ -4708,6 +4823,154 @@ mod tests {
         assert!(err.contains("\u{a9}too"), "{err}");
         assert_eq!(fs::read(&path).unwrap(), before);
         assert!(!tmp_path(&path).exists());
+    }
+
+    fn repeated_atoms(between: Vec<u8>) -> Vec<Vec<u8>> {
+        vec![
+            m4a_atom(b"\xa9nam", &ilst_data(1, b"Old")),
+            m4a_atom(b"\xa9ART", &ilst_data(1, b"One")),
+            ilst_freeform("MY NOTE", b"a"),
+            between,
+            m4a_atom(b"\xa9ART", &ilst_data(1, b"Two")),
+            ilst_freeform("MY NOTE", b"b"),
+            m4a_atom(b"cpil", &ilst_data(21, &[1])),
+        ]
+    }
+
+    fn artists(path: &Path) -> Vec<String> {
+        read(path)
+            .unwrap()
+            .into_iter()
+            .filter(|(field, _)| *field == Field::Artist)
+            .map(|(_, value)| value)
+            .collect()
+    }
+
+    #[test]
+    fn m4a_keeps_repeated_atoms_apart() {
+        let dir = scratch("m4a-repeats");
+        let atoms = repeated_atoms(m4a_atom(b"\xa9too", &ilst_data(1, b"Lavf")));
+        let path = m4a_with(&dir, "track.m4a", &atoms);
+
+        commit(&path, &[set(Field::Title, "New")]).unwrap();
+
+        let expected: Vec<Vec<u8>> = atoms[1..]
+            .iter()
+            .cloned()
+            .chain([m4a_atom(b"\xa9nam", &ilst_data(1, b"New"))])
+            .collect();
+        assert_eq!(crate::mp4::ilst_children(&path).unwrap(), expected);
+        assert_eq!(artists(&path), ["One", "Two"]);
+    }
+
+    #[test]
+    fn m4a_moves_repeats_ahead_when_a_neighbour_cant_stay_in_place() {
+        // lofty parses a two byte tmpo and writes four, so the stretch can't stay as parsed.
+        let dir = scratch("m4a-moved-repeats");
+        let atoms = repeated_atoms(m4a_atom(b"tmpo", &ilst_data(21, &[0, 99])));
+        let path = m4a_with(&dir, "track.m4a", &atoms);
+
+        commit(&path, &[set(Field::Title, "New")]).unwrap();
+
+        let order = [1, 2, 4, 5, 3, 6];
+        let expected: Vec<Vec<u8>> = order
+            .iter()
+            .map(|&ix| atoms[ix].clone())
+            .chain([m4a_atom(b"\xa9nam", &ilst_data(1, b"New"))])
+            .collect();
+        assert_eq!(crate::mp4::ilst_children(&path).unwrap(), expected);
+        assert_eq!(artists(&path), ["One", "Two"]);
+    }
+
+    #[test]
+    fn m4a_folds_repeats_lofty_cant_write_back_apart() {
+        let dir = scratch("m4a-folded-repeats");
+        let tmpo = |bpm: u8| m4a_atom(b"tmpo", &ilst_data(21, &[0, bpm]));
+        let tool = m4a_atom(b"\xa9too", &ilst_data(1, b"Lavf"));
+        let atoms = [
+            m4a_atom(b"\xa9nam", &ilst_data(1, b"Old")),
+            tmpo(99),
+            tool.clone(),
+            tmpo(120),
+        ];
+        let path = m4a_with(&dir, "track.m4a", &atoms);
+
+        commit(&path, &[set(Field::Title, "New")]).unwrap();
+
+        let both = [ilst_data(21, &[0, 99]), ilst_data(21, &[0, 120])].concat();
+        let expected = vec![
+            m4a_atom(b"tmpo", &both),
+            tool,
+            m4a_atom(b"\xa9nam", &ilst_data(1, b"New")),
+        ];
+        assert_eq!(crate::mp4::ilst_children(&path).unwrap(), expected);
+    }
+
+    #[test]
+    fn m4a_edits_that_own_a_repeated_ident_replace_every_copy() {
+        let tool = || m4a_atom(b"\xa9too", &ilst_data(1, b"Lavf"));
+        let cases = [
+            (set(Field::Artist, "New"), b"\xa9ART".to_vec()),
+            (set(Field::Custom("MY NOTE".into()), "c"), b"----".to_vec()),
+            (
+                Change {
+                    field: Field::Unknown("MY NOTE".into()),
+                    value: Some("c".into()),
+                },
+                b"----".to_vec(),
+            ),
+        ];
+
+        for (ix, (change, kind)) in cases.into_iter().enumerate() {
+            let dir = scratch(&format!("m4a-owned-repeats-{ix}"));
+            let atoms = repeated_atoms(tool());
+            let path = m4a_with(&dir, "track.m4a", &atoms);
+
+            commit(&path, std::slice::from_ref(&change)).unwrap();
+
+            let after = crate::mp4::ilst_children(&path).unwrap();
+            let owned: Vec<&Vec<u8>> = after.iter().filter(|raw| raw[4..8] == kind[..]).collect();
+            assert_eq!(owned.len(), 1, "{change:?}");
+            let others: Vec<&Vec<u8>> = after.iter().filter(|raw| raw[4..8] != kind[..]).collect();
+            let expected: Vec<&Vec<u8>> =
+                atoms.iter().filter(|raw| raw[4..8] != kind[..]).collect();
+            assert_eq!(others, expected, "{change:?}");
+        }
+    }
+
+    #[test]
+    fn the_ilst_check_accepts_a_fold_and_nothing_looser() {
+        let dir = scratch("verify-folds");
+        let touched = Touched::new(&[set(Field::Title, "New")]);
+        let one = m4a_atom(b"\xa9ART", &ilst_data(1, b"One"));
+        let two = m4a_atom(b"\xa9ART", &ilst_data(1, b"Two"));
+        let tool = m4a_atom(b"\xa9too", &ilst_data(1, b"Lavf"));
+        let both = m4a_atom(
+            b"\xa9ART",
+            &[ilst_data(1, b"One"), ilst_data(1, b"Two")].concat(),
+        );
+        let swapped = m4a_atom(
+            b"\xa9ART",
+            &[ilst_data(1, b"Two"), ilst_data(1, b"One")].concat(),
+        );
+
+        let source = m4a_with(
+            &dir,
+            "source.m4a",
+            &[one.clone(), tool.clone(), two.clone()],
+        );
+        let before = crate::mp4::ilst_children(&source).unwrap();
+        let check = |name: &str, atoms: &[Vec<u8>]| {
+            let path = m4a_with(&dir, name, atoms);
+            verify_mp4(&before, &path, &touched, false)
+        };
+
+        assert!(check("kept.m4a", &[one.clone(), tool.clone(), two.clone()]).is_ok());
+        assert!(check("folded.m4a", &[both, tool.clone()]).is_ok());
+        assert!(check("ahead.m4a", &[one.clone(), two.clone(), tool.clone()]).is_ok());
+        assert!(check("swapped.m4a", &[swapped, tool.clone()]).is_err());
+        assert!(check("moved.m4a", &[tool.clone(), one.clone(), two]).is_err());
+        assert!(check("lost.m4a", &[one, tool]).is_err());
     }
 
     #[test]

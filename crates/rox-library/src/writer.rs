@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use lofty::config::{ParseOptions, WriteOptions};
 use lofty::file::{AudioFile, FileType};
 use lofty::flac::FlacFile;
-use lofty::id3::v2::{Frame, Id3v2Tag};
+use lofty::id3::v2::{Frame, FrameId, Id3v2Tag};
 use lofty::mp4::{Atom, AtomData, AtomIdent, Ilst, Mp4File};
 use lofty::mpeg::MpegFile;
 use lofty::ogg::{OggPictureStorage, OpusFile, VorbisComments};
@@ -932,6 +932,7 @@ fn write_tags(
             let mut mpeg = MpegFile::read_from(&mut source, parse_opts())
                 .map_err(|e| format!("parse: {e}"))?;
             let mut tag = mpeg.id3v2().cloned().unwrap_or_default();
+            let stored = tag.clone();
             for change in changes {
                 match &change.field {
                     Field::Custom(key) => match &change.value {
@@ -953,6 +954,8 @@ fn write_tags(
 
             apply_pictures(&mut generic, pictures);
             let mut tag = remainder.merge_tag(generic);
+            keep_number_text(&mut tag, &stored, changes);
+
             // lofty keeps the read tag's unsync header flag but writes raw frames, so the next read
             // would collapse byte pairs that were never stuffed.
             let mut flags = *tag.flags();
@@ -1033,6 +1036,7 @@ fn write_tags(
 
 fn write_vorbis(tag: &mut VorbisComments, changes: &[Change]) {
     apply_raw_vorbis(tag, changes);
+    let changes = &set_joined_numbers(tag, changes);
 
     // lofty's generic tag renames keys and eats ENCODER, so only named fields go through it. A
     // total stays out too: a number edit leaves it alone, and lofty would rename TOTALDISCS.
@@ -1057,6 +1061,50 @@ fn write_vorbis(tag: &mut VorbisComments, changes: &[Change]) {
     for (key, value) in remainder.merge_tag(generic).items() {
         tag.push(key.to_string(), value.to_string());
     }
+}
+
+/// A number set on a lone joined comment like `03/12` rewrites the number part in place, so the
+/// total keeps its text and its place. Returns the changes still left for the generic tag.
+fn set_joined_numbers(tag: &mut VorbisComments, changes: &[Change]) -> Vec<Change> {
+    let mut rest = Vec::with_capacity(changes.len());
+    for change in changes {
+        let number = match change.field {
+            Field::TrackNo => "TRACKNUMBER",
+            Field::DiscNo => "DISCNUMBER",
+            _ => {
+                rest.push(change.clone());
+                continue;
+            }
+        };
+
+        let Some(new) = change.value.as_deref() else {
+            rest.push(change.clone());
+            continue;
+        };
+
+        let mut items: Vec<(String, String)> = tag.take_items().collect();
+        let mut comments = items
+            .iter_mut()
+            .filter(|(k, _)| k.eq_ignore_ascii_case(number));
+        let lone = match (comments.next(), comments.next()) {
+            (Some((_, v)), None) => Some(v),
+            _ => None,
+        };
+        let total = lone
+            .as_ref()
+            .and_then(|v| v.split_once('/'))
+            .map(|(_, total)| total.to_string());
+        match (lone, total) {
+            (Some(v), Some(total)) => *v = format!("{new}/{total}"),
+            _ => rest.push(change.clone()),
+        }
+
+        for (k, v) in items {
+            tag.push(k, v);
+        }
+    }
+
+    rest
 }
 
 /// Parsed unconverted, a `3/12` reaches the generic tag whole and a number edit would drop the 12.
@@ -1130,6 +1178,66 @@ fn drop_cleared_totals(generic: &mut Tag, changes: &[Change]) {
             Field::DiscNo => generic.remove_key(ItemKey::DiscTotal),
             _ => {}
         }
+    }
+}
+
+/// lofty writes TRCK and TPOS back from parsed integers, so `03/12` comes out `3/12`. Each part
+/// that still holds the same number takes back its text: the typed value where the commit set
+/// it, the stored one where it didn't.
+fn keep_number_text(tag: &mut Id3v2Tag, stored: &Id3v2Tag, changes: &[Change]) {
+    let pairs = [
+        ("TRCK", Field::TrackNo, ItemKey::TrackTotal),
+        ("TPOS", Field::DiscNo, ItemKey::DiscTotal),
+    ];
+    for (id, number_field, total_key) in pairs {
+        let id = FrameId::Valid(Cow::Borrowed(id));
+        let Some(Frame::Text(mut frame)) = tag.get(&id).cloned() else {
+            continue;
+        };
+
+        let typed_number = changes
+            .iter()
+            .find(|c| c.field == number_field)
+            .map(|c| c.value.clone());
+        let typed_total = changes
+            .iter()
+            .find(|c| match &c.field {
+                Field::Unknown(key) => {
+                    total_row(lofty::tag::TagType::Id3v2, key) == Some(total_key)
+                }
+                _ => false,
+            })
+            .map(|c| c.value.clone());
+
+        let old = stored.get_text(&id).unwrap_or_default();
+        let (old_number, old_total) = split_pair(old);
+        let number = typed_number.unwrap_or(old_number);
+        let total = typed_total.unwrap_or(old_total);
+
+        // A part only takes the text back when it reads as the number lofty wrote.
+        let (written_number, written_total) = split_pair(&frame.value);
+        let part = |text: Option<String>, written: Option<String>| match (text, written) {
+            (Some(text), Some(written)) if number_form(text.trim()) == written => Some(text),
+            (_, written) => written,
+        };
+        let value = match (part(number, written_number), part(total, written_total)) {
+            (Some(n), Some(t)) => format!("{n}/{t}"),
+            (Some(n), None) => n,
+            _ => continue,
+        };
+
+        if value != frame.value {
+            frame.value = Cow::Owned(value);
+            tag.insert(Frame::Text(frame));
+        }
+    }
+}
+
+fn split_pair(text: &str) -> (Option<String>, Option<String>) {
+    let part = |s: &str| Some(s.to_string()).filter(|s| !s.is_empty());
+    match text.split_once('/') {
+        Some((n, t)) => (part(n), part(t)),
+        None => (part(text), None),
     }
 }
 
@@ -1766,9 +1874,12 @@ fn verify_fields(tmp: &Path, kind: FileType, changes: &[Change]) -> Result<(), S
                 .map(|(_, v)| v.display()),
             named => read_named(&generic, named),
         };
-        let expected = match change.field {
-            Field::TrackNo | Field::DiscNo => change.value.as_deref().map(number_form),
-            _ => change.value.clone(),
+        let (read_back, expected) = match change.field {
+            Field::TrackNo | Field::DiscNo => (
+                read_back.as_deref().map(number_form),
+                change.value.as_deref().map(number_form),
+            ),
+            _ => (read_back, change.value.clone()),
         };
         if read_back != expected {
             return Err(format!(
@@ -1780,33 +1891,94 @@ fn verify_fields(tmp: &Path, kind: FileType, changes: &[Change]) -> Result<(), S
     Ok(())
 }
 
-fn numbers(path: &Path) -> Result<Vec<(Field, Option<String>)>, String> {
-    let fields = read_inner(path)?;
-    Ok([Field::TrackNo, Field::DiscNo]
-        .into_iter()
-        .map(|field| {
-            let value = fields
-                .iter()
-                .find(|(f, _)| *f == field)
-                .map(|(_, v)| v.clone());
-            (field, value)
-        })
-        .collect())
+/// The track and disc numbers and totals as the file stores their text, so `03` and `3` differ.
+fn numbers(path: &Path) -> Result<Vec<(ItemKey, Option<String>)>, String> {
+    let kind = file_type(path)?;
+    let pairs: [(Option<String>, Option<String>); 2] = match kind {
+        FileType::Mpeg => {
+            let tag = parse_mpeg(path)?.id3v2().cloned().unwrap_or_default();
+            ["TRCK", "TPOS"].map(|id| {
+                tag.get_text(&FrameId::Valid(Cow::Borrowed(id)))
+                    .map_or((None, None), split_pair)
+            })
+        }
+
+        FileType::Flac | FileType::Opus => {
+            let tag = vorbis_raw(path, kind)?;
+            [
+                ("TRACKNUMBER", ItemKey::TrackTotal),
+                ("DISCNUMBER", ItemKey::DiscTotal),
+            ]
+            .map(|(number, total)| {
+                let (n, joined) = tag.get(number).map_or((None, None), split_pair);
+
+                // A total comment stands in when the number carries none of its own.
+                let comment = tag
+                    .items()
+                    .find(|(k, _)| total_row(lofty::tag::TagType::VorbisComments, k) == Some(total))
+                    .map(|(_, v)| v.to_string());
+                (n, joined.or(comment))
+            })
+        }
+
+        FileType::Mp4 => {
+            let generic = parse_mp4(path)?
+                .ilst()
+                .cloned()
+                .unwrap_or_default()
+                .split_tag()
+                .1;
+            let text = |key| generic.get_string(key).map(str::to_string);
+            [
+                (text(ItemKey::TrackNumber), text(ItemKey::TrackTotal)),
+                (text(ItemKey::DiscNumber), text(ItemKey::DiscTotal)),
+            ]
+        }
+
+        _ => unreachable!("file_type only passes writable formats"),
+    };
+
+    let [(track, tracks), (disc, discs)] = pairs;
+    Ok(vec![
+        (ItemKey::TrackNumber, track),
+        (ItemKey::TrackTotal, tracks),
+        (ItemKey::DiscNumber, disc),
+        (ItemKey::DiscTotal, discs),
+    ])
 }
 
-/// A track or disc number the commit didn't set must read back as it was. A total row shares
-/// its frame or atom with the number, so this is what catches an edit that drops it.
+/// A number or total the commit didn't set must read back as the same text. A total row shares
+/// its frame or atom with the number, so this is what catches an edit that drops one or
+/// rewrites the other's digits.
 fn verify_numbers(
-    before: &[(Field, Option<String>)],
+    before: &[(ItemKey, Option<String>)],
     tmp: &Path,
     changes: &[Change],
 ) -> Result<(), String> {
+    let kind = file_type(tmp)?;
+    let tag_type = match kind {
+        FileType::Mpeg => lofty::tag::TagType::Id3v2,
+        FileType::Mp4 => lofty::tag::TagType::Mp4Ilst,
+        _ => lofty::tag::TagType::VorbisComments,
+    };
+
+    // Clearing a number takes the total in the same frame or atom with it.
+    let set = |key: &ItemKey| {
+        changes.iter().any(|c| match (&c.field, key) {
+            (Field::TrackNo, ItemKey::TrackNumber) | (Field::DiscNo, ItemKey::DiscNumber) => true,
+            (Field::TrackNo, ItemKey::TrackTotal) | (Field::DiscNo, ItemKey::DiscTotal) => {
+                c.value.is_none()
+            }
+            (Field::Unknown(row), total) => total_row(tag_type, row).as_ref() == Some(total),
+            _ => false,
+        })
+    };
+
     let after = numbers(tmp)?;
-    for ((field, old), (_, new)) in before.iter().zip(&after) {
-        let same = old.as_deref().map(number_form) == new.as_deref().map(number_form);
-        if !same && !changes.iter().any(|c| c.field == *field) {
+    for ((key, old), (_, new)) in before.iter().zip(&after) {
+        if old != new && !set(key) {
             return Err(format!(
-                "verify: {field:?} changed across the write: {old:?} to {new:?}"
+                "verify: {key:?} changed across the write: {old:?} to {new:?}"
             ));
         }
     }
@@ -1972,6 +2144,22 @@ fn parse_opus(path: &Path) -> Result<OpusFile, String> {
 fn parse_opus_with(path: &Path, opts: ParseOptions) -> Result<OpusFile, String> {
     let mut file = fs::File::open(path).map_err(|e| format!("open: {e}"))?;
     OpusFile::read_from(&mut file, opts).map_err(|e| format!("parse: {e}"))
+}
+
+/// The comments as stored: lofty's reader otherwise splits `3/12` and drops number padding.
+fn vorbis_raw(path: &Path, kind: FileType) -> Result<VorbisComments, String> {
+    let opts = parse_opts().implicit_conversions(false);
+    Ok(match kind {
+        FileType::Opus => parse_opus_with(path, opts)?.vorbis_comments().clone(),
+        _ => {
+            let mut source = crate::tag_source::open(path).map_err(|e| format!("open: {e}"))?;
+            FlacFile::read_from(&mut source, opts)
+                .map_err(|e| format!("parse: {e}"))?
+                .vorbis_comments()
+                .cloned()
+                .unwrap_or_default()
+        }
+    })
 }
 
 fn vorbis_comments(path: &Path, kind: FileType) -> Result<VorbisComments, String> {
@@ -3129,9 +3317,12 @@ mod tests {
         for path in &files {
             commit(path, &[set(Field::TrackNo, "01"), set(Field::DiscNo, "02")])
                 .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            // ID3 keeps the text as typed. The others read the number back as an integer.
+            let mpeg = path.extension().is_some_and(|e| e == "mp3");
+            let (track, disc) = if mpeg { ("01", "02") } else { ("1", "2") };
             let fields = read(path).unwrap();
-            assert_eq!(value_of(&fields, &Field::TrackNo).as_deref(), Some("1"));
-            assert_eq!(value_of(&fields, &Field::DiscNo).as_deref(), Some("2"));
+            assert_eq!(value_of(&fields, &Field::TrackNo).as_deref(), Some(track));
+            assert_eq!(value_of(&fields, &Field::DiscNo).as_deref(), Some(disc));
         }
     }
 
@@ -4649,17 +4840,18 @@ mod tests {
             &[b"TRACKNUMBER=03/12", b"TRACKTOTAL=12"],
         );
 
-        for path in [&joined, &split, &both] {
+        // A joined number keeps its total in the same comment.
+        let cases: [(&PathBuf, &[&str]); 3] = [
+            (&joined, &["TRACKNUMBER=5/12"]),
+            (&split, &["TRACKNUMBER=5", "TRACKTOTAL=12"]),
+            (&both, &["TRACKNUMBER=5/12", "TRACKTOTAL=12"]),
+        ];
+        for (path, expected) in cases {
             commit(path, &[set(Field::TrackNo, "5")]).unwrap();
             let (_, got) = raw_flac(path);
             let mut got = got;
             got.sort();
-            assert_eq!(
-                got,
-                ["TRACKNUMBER=5", "TRACKTOTAL=12"],
-                "{}",
-                path.display()
-            );
+            assert_eq!(got, expected, "{}", path.display());
             assert_eq!(
                 value_of(&read(path).unwrap(), &Field::TrackNo).as_deref(),
                 Some("5")
@@ -4684,15 +4876,7 @@ mod tests {
         commit(&path, &[set(Field::TrackNo, "5")]).unwrap();
         let (_, mut got, _) = raw_comments(&path);
         got.sort();
-        assert_eq!(
-            got,
-            [
-                "DISCNUMBER=1/2",
-                "TITLE=New",
-                "TRACKNUMBER=5",
-                "TRACKTOTAL=12"
-            ]
-        );
+        assert_eq!(got, ["DISCNUMBER=1/2", "TITLE=New", "TRACKNUMBER=5/12"]);
     }
 
     #[test]
@@ -4961,7 +5145,7 @@ mod tests {
         let frames = plain_frames(&path).1;
         let text = |id: &str| frames.iter().find(|f| f.id() == id).map(|f| f.body.clone());
         assert_eq!(text("TRCK"), Some(b"\x035/12".to_vec()));
-        assert_eq!(text("TPOS"), Some(b"\x032/2".to_vec()));
+        assert_eq!(text("TPOS"), Some(b"\x032/02".to_vec()));
     }
 
     #[test]
@@ -5312,8 +5496,7 @@ mod tests {
 
         for (id, total) in [("TRCK", "13"), ("TPOS", "5")] {
             let mp3 = mp3_with(&dir, &format!("{id}.mp3"), 4, &library_frames(4), false);
-            // lofty writes the owned frame's number back as an integer, so `03` becomes `3`.
-            let number = if id == "TRCK" { "3" } else { "1" };
+            let number = if id == "TRCK" { "03" } else { "01" };
 
             commit(&mp3, &[row(id, Some(total))]).unwrap();
             assert_eq!(
@@ -5394,8 +5577,82 @@ mod tests {
 
         let before = numbers(&with).unwrap();
         let err = verify_numbers(&before, &without, &[row("TRCK", Some("13"))]).unwrap_err();
-        assert!(err.contains("TrackNo"), "{err}");
+        assert!(err.contains("TrackNumber"), "{err}");
         assert!(verify_numbers(&before, &without, &[clear(Field::TrackNo)]).is_ok());
+
+        // Same numbers, different digits: `03/12` read back as `3/12` is a change.
+        let frames: Vec<Vec<u8>> = library_frames(4)
+            .into_iter()
+            .map(|f| match &f[..4] {
+                b"TRCK" => id3_frame(4, b"TRCK", &latin1("3/12")),
+                _ => f,
+            })
+            .collect();
+        let unpadded = mp3_with(&dir, "unpadded.mp3", 4, &frames, false);
+        let err = verify_numbers(&before, &unpadded, &[row("TPOS", Some("3"))]).unwrap_err();
+        assert!(err.contains("TrackNumber"), "{err}");
+        assert!(verify_numbers(&before, &unpadded, &[set(Field::TrackNo, "3")]).is_ok());
+    }
+
+    #[test]
+    fn number_and_total_edits_keep_the_other_part_as_stored() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "number-text");
+        let trck = |path: &Path| {
+            plain_frames(path)
+                .1
+                .into_iter()
+                .find(|f| f.id() == "TRCK")
+                .map(|f| String::from_utf8_lossy(&f.body[1..]).to_string())
+        };
+        let mp3 = |name: &str, text: &str| {
+            let frames: Vec<Vec<u8>> = library_frames(4)
+                .into_iter()
+                .map(|f| match &f[..4] {
+                    b"TRCK" => id3_frame(4, b"TRCK", &latin1(text)),
+                    _ => f,
+                })
+                .collect();
+            mp3_with(&dir, name, 4, &frames, false)
+        };
+
+        // The total edit keeps `03`, and the typed `013` keeps its zero too.
+        let path = mp3("total.mp3", "03/12");
+        commit(&path, &[row("TRCK", Some("013"))]).unwrap();
+        assert_eq!(trck(&path).as_deref(), Some("03/013"));
+
+        // The number edit keeps `012` and writes the number as typed.
+        let path = mp3("number.mp3", "3/012");
+        commit(&path, &[set(Field::TrackNo, "05")]).unwrap();
+        assert_eq!(trck(&path).as_deref(), Some("05/012"));
+
+        // Both at once.
+        let path = mp3("both.mp3", "03/12");
+        commit(&path, &[set(Field::TrackNo, "4"), row("TRCK", Some("09"))]).unwrap();
+        assert_eq!(trck(&path).as_deref(), Some("4/09"));
+
+        // A Vorbis number edit on a joined comment keeps the total in that comment.
+        let items: [&[u8]; 3] = [b"TITLE=Old", b"TRACKNUMBER=03/012", b"ARTIST=A"];
+        let flac = flac_with(&dir, "joined.flac", b"rox", &items);
+        commit(&flac, &[set(Field::TrackNo, "05")]).unwrap();
+        assert_eq!(
+            raw_flac(&flac).1,
+            ["TITLE=Old", "TRACKNUMBER=05/012", "ARTIST=A"]
+        );
+
+        let opus = opus_with(&dir, "joined.opus", &opus_tags(b"rox", &items, &[]));
+        commit(&opus, &[set(Field::TrackNo, "05")]).unwrap();
+        assert_eq!(
+            raw_comments(&opus).1,
+            ["TITLE=Old", "TRACKNUMBER=05/012", "ARTIST=A"]
+        );
+
+        // A clear still leaves the total as a comment of its own.
+        commit(&flac, &[clear(Field::TrackNo)]).unwrap();
+        assert_eq!(
+            raw_flac(&flac).1,
+            ["TITLE=Old", "ARTIST=A", "TRACKTOTAL=012"]
+        );
     }
 
     #[test]

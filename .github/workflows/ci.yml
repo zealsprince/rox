@@ -53,5 +53,18 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace -- -D warnings
 
+      # The suite runs against an empty scratch data home, and anything it
+      # leaves there fails the job: no test may touch the real data folder.
       - name: Tests
-        run: cargo test --workspace
+        env:
+          XDG_DATA_HOME: ${{ runner.temp }}/data-home
+        run: |
+          mkdir -p "$XDG_DATA_HOME"
+          cargo test --workspace
+
+          left="$(find "$XDG_DATA_HOME" -mindepth 1)"
+          if [ -n "$left" ]; then
+            echo "::error::the test suite left files in the data home"
+            echo "$left"
+            exit 1
+          fi

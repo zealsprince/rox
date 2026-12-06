@@ -1,3 +1,4 @@
+use super::commit::{STALE_CLONE, stale_clone};
 use super::*;
 
 pub(crate) fn scratch(tmp: &tempfile::TempDir, name: &str) -> PathBuf {

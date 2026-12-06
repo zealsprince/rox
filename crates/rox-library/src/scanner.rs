@@ -260,6 +260,12 @@ fn process_file(path: &Path, known: &HashMap<String, (i64, u64)>) -> Outcome {
     let Ok(meta) = std::fs::metadata(path) else {
         return Outcome::Missing;
     };
+
+    // The watcher hands paths straight in, so a pipe can get here without the walk.
+    if !meta.is_file() {
+        return Outcome::Missing;
+    }
+
     let size = meta.len();
     let mtime = meta
         .modified()
@@ -396,10 +402,20 @@ fn collect_into(
             continue;
         }
 
-        let is_dir = match entry.file_type() {
-            Ok(ft) if !ft.is_symlink() => ft.is_dir(),
-            _ => path.is_dir(),
+        // A symlink is judged by its target. One that dangles is kept as a name, as before,
+        // and the per-file read finds it gone.
+        let kind = match entry.file_type() {
+            Ok(ft) if !ft.is_symlink() => Some(ft),
+            _ => std::fs::metadata(&path).ok().map(|meta| meta.file_type()),
         };
+        let is_dir = kind.is_some_and(|kind| kind.is_dir());
+
+        // Pipes, sockets and devices can't be read like a file, and opening a pipe waits
+        // for a writer that may never come.
+        if !is_dir && kind.is_some_and(|kind| !kind.is_file()) {
+            continue;
+        }
+
         if is_dir {
             if is_junk_dir(&path) {
                 continue;
@@ -444,6 +460,11 @@ fn claims(cues: &[PathBuf], audio: &[PathBuf]) -> HashMap<PathBuf, Claim> {
         let Some(dir) = cue_path.parent() else {
             continue;
         };
+
+        if !std::fs::metadata(cue_path).is_ok_and(|meta| meta.is_file()) {
+            continue;
+        }
+
         let Ok(bytes) = std::fs::read(cue_path) else {
             continue;
         };
@@ -528,6 +549,11 @@ fn process_cue(
     let Ok(meta) = std::fs::metadata(image) else {
         return CueOutcome::Missing;
     };
+
+    if !meta.is_file() {
+        return CueOutcome::Missing;
+    }
+
     let size = meta.len();
     let image_mtime = meta
         .modified()
@@ -1489,6 +1515,68 @@ mod tests {
         assert_eq!(row.replay_gain.track_db, Some(-4.20));
         assert_eq!(row.replay_gain.track_peak, Some(0.912));
         assert_eq!(row.replay_gain.album_db, None);
+    }
+
+    /// Opening a pipe waits for a writer, so a scan that tried would never come back.
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_named_like_audio_is_skipped_and_symlinks_still_count() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("music");
+        std::fs::create_dir_all(dir.join("album")).unwrap();
+        std::fs::create_dir_all(tmp.path().join("elsewhere")).unwrap();
+        for name in ["album/1.mp3", "album/2.mp3"] {
+            std::fs::write(dir.join(name), b"not audio").unwrap();
+        }
+        std::fs::write(tmp.path().join("elsewhere/3.mp3"), b"not audio").unwrap();
+
+        // A linked file and a linked folder, both counted today.
+        std::os::unix::fs::symlink(dir.join("album/1.mp3"), dir.join("linked.mp3")).unwrap();
+        std::os::unix::fs::symlink(tmp.path().join("elsewhere"), dir.join("linked")).unwrap();
+
+        let made = std::process::Command::new("mkfifo")
+            .arg(dir.join("album/hold.wav"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+
+        let db = tmp.path().join("library.db");
+        let root = dir.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut conn = store::open(&db).unwrap();
+            store::init_schema(&conn).unwrap();
+            let s = scan(&mut conn, &root, &Exclusions::default(), |_, _, _| true).unwrap();
+            let _ = tx.send((s.indexed, store::count(&conn).unwrap()));
+        });
+
+        // Fails here instead of hanging the run if the scan opened the pipe.
+        let outcome = rx.recv_timeout(std::time::Duration::from_secs(20));
+        assert_eq!(outcome.expect("the scan finished"), (4, 4));
+    }
+
+    /// The watcher hands changed paths to reindex without a walk.
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_handed_to_reindex_is_skipped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pipe = tmp.path().join("hold.flac");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap();
+        assert!(made.success());
+
+        let db = tmp.path().join("library.db");
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut conn = store::open(&db).unwrap();
+            store::init_schema(&conn).unwrap();
+            let _ = tx.send(reindex(&mut conn, &[pipe]).unwrap());
+        });
+
+        let outcome = rx.recv_timeout(std::time::Duration::from_secs(20));
+        assert_eq!(outcome.expect("the reindex finished"), 0);
     }
 
     #[test]

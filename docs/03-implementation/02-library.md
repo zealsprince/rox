@@ -337,9 +337,10 @@ a memo that lives as long as its view and clears when a new projection lands.
 The service is in `crates/rox-library`: `store.rs` (schema, upsert, range reads),
 `migrate.rs` (the user_version ladder both databases run), `projection.rs` (arena,
 interning, search, sort, sharded load), `scanner.rs` (walk, change key, lofty),
-`genre.rs` and `genre_meta.rs` (the multi-value convention and the alias table behind
-it), `replaygain.rs` (the tag values and where they came from), `art.rs` (cover art off
-a track's tags, with a folder image as the fallback), `playlist_undo.rs` (playlist
+`genre.rs` and `genre_meta.rs` (the multi-value convention, re-exported from the leaf
+`rox-genre` crate, and the alias table behind it), `replaygain.rs` (the tag values and
+where they came from), `art.rs` (cover art off a track's tags, with a folder image as
+the fallback), `playlist_undo.rs` (playlist
 undo steps; the stack is `Library::playlist_undo` in `crates/rox-services/src/catalog.rs`).
 The app wires it in
 `crates/rox-panels/src/library.rs`. The scale harness was `crates/rox-prototype-library`

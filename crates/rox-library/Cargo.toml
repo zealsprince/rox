@@ -9,11 +9,14 @@ license.workspace = true
 doctest = false
 
 [dependencies]
-# The one exception to this crate taking no sibling crates. The tag writer's
-# clone and the lyrics temp file sit beside music files, and `fresh` creates
-# them so a symlink planted at that name is replaced, never written through.
-# rox-package is a leaf with no rox deps of its own, so nothing reaches up.
+# This crate takes only leaf siblings, ones with no rox deps of their own, so
+# nothing reaches up. The tag writer's clone and the lyrics temp file sit
+# beside music files, and rox-package's `fresh` creates them so a symlink
+# planted at that name is replaced, never written through.
 rox-package = { path = "../rox-package" }
+# Genre values live in their own leaf so rox-design can read them without
+# building this crate. `genre` re-exports them.
+rox-genre = { path = "../rox-genre" }
 # Durable store per ADR 5: bundled SQLite, WAL.
 rusqlite = { version = "0.34", features = ["bundled"] }
 # Parallel projection load, sort-index builds, and search scans.

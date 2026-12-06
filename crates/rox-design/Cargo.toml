@@ -10,7 +10,7 @@ doctest = false
 
 [dependencies]
 # A genre's color keys on the alias-resolved name, folded the way the library does.
-rox-library = { path = "../rox-library" }
+rox-genre = { path = "../rox-genre" }
 gpui = { workspace = true }
 gpui-component = { workspace = true }
 gpui-component-assets = { workspace = true }

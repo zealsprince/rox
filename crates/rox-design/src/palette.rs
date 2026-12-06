@@ -67,7 +67,7 @@ pub fn genre_seed(name: &str) -> u64 {
 /// rotation 55-59. Never `% 8` or `% 16` of the raw value: both divide 360, so it would track the
 /// hue.
 fn genre_hash(name: &str) -> Option<u64> {
-    let key = rox_library::genre::resolve(name).to_lowercase();
+    let key = rox_genre::resolve(name).to_lowercase();
     if key.is_empty() {
         return None;
     }

@@ -1,0 +1,9 @@
+[package]
+name = "rox-genre"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+# No doc examples in this crate, so rustdoc's test pass would only cost a build.
+doctest = false

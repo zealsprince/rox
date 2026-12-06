@@ -286,7 +286,7 @@ impl Library {
         let (mut conn, status) =
             match store::open(&db_path).and_then(|conn| store::init_schema(&conn).map(|_| conn)) {
                 Ok(conn) => (Some(conn), SharedString::default()),
-                Err(e) => (None, SharedString::from(format!("library db: {e}"))),
+                Err(e) => (None, Failed::Open.line(e)),
             };
 
         if let Some(conn) = &mut conn {
@@ -538,7 +538,7 @@ impl Library {
         };
         for source in sources {
             if let Err(e) = rox_library::genre_meta::set_alias(conn, source, target) {
-                self.status = format!("genre merge: {e}").into();
+                self.status = Failed::GenreMerge { source, target }.line(e).into();
             }
         }
         self.refresh_genre_aliases(cx);
@@ -549,7 +549,7 @@ impl Library {
             return;
         };
         if let Err(e) = rox_library::genre_meta::clear_aliases_into(conn, target) {
-            self.status = format!("genre unmerge: {e}").into();
+            self.status = Failed::GenreUnmerge { target }.line(e).into();
         }
         self.refresh_genre_aliases(cx);
     }
@@ -681,8 +681,10 @@ impl Library {
                 this.busy = None;
                 this.settle_owed_load(cx);
                 this.status = match dropped {
-                    Ok(n) => format!("cleared {n} vectors").into(),
-                    Err(e) => format!("library: {e}").into(),
+                    Ok(n) => {
+                        rox_i18n::t!("library-status-cleared-vectors", count = n as u64).into()
+                    }
+                    Err(e) => Failed::ClearVectors.line(e).into(),
                 };
                 let described = this.analyzed(crate::acoustic::acoustic_source().id());
                 rox_core::settings::set_acoustic_described(described, cx);
@@ -713,8 +715,8 @@ impl Library {
             this.update(cx, |this, cx| {
                 this.busy = None;
                 this.status = match cleared {
-                    Ok(n) => format!("forgot {n} measured tempos").into(),
-                    Err(e) => format!("library: {e}").into(),
+                    Ok(n) => rox_i18n::t!("library-status-cleared-tempos", count = n as u64).into(),
+                    Err(e) => Failed::ClearTempos.line(e).into(),
                 };
                 this.reload_projection(cx);
                 cx.emit(LibraryEvent::Updated);
@@ -745,8 +747,10 @@ impl Library {
                 this.busy = None;
                 this.settle_owed_load(cx);
                 this.status = match cleared {
-                    Ok(n) => format!("cleared {n} listens").into(),
-                    Err(e) => format!("library: {e}").into(),
+                    Ok(n) => {
+                        rox_i18n::t!("library-status-cleared-listens", count = n as u64).into()
+                    }
+                    Err(e) => Failed::ClearListens.line(e).into(),
                 };
                 this.reload_plays(cx);
                 cx.emit(LibraryEvent::Updated);
@@ -931,7 +935,7 @@ impl Library {
         let change = match links::link(conn, ids) {
             Ok(change) => change,
             Err(e) => {
-                self.status = format!("library: {e}").into();
+                self.status = Failed::Link.line(e).into();
                 cx.notify();
                 return;
             }
@@ -947,7 +951,7 @@ impl Library {
             return;
         };
         if let Err(e) = links::unlink(conn, ids) {
-            self.status = format!("library: {e}").into();
+            self.status = Failed::Unlink.line(e).into();
             cx.notify();
             return;
         }
@@ -1854,7 +1858,7 @@ impl Library {
         if let Some((id, conn)) = self.id_for_key(key).zip(self.conn.as_ref())
             && let Err(e) = store::apply_changes(conn, id, changes)
         {
-            self.status = format!("library: {e}").into();
+            self.status = Failed::RecordEdit.line(e).into();
             cx.notify();
         }
         self.reload(Refresh::Reindex(vec![key.path.clone()]), cx);
@@ -1872,7 +1876,7 @@ impl Library {
             };
             let Some(conn) = &self.conn else { return };
             if let Err(e) = store::apply_changes(conn, id, &edit.changes) {
-                self.status = format!("library: {e}").into();
+                self.status = Failed::RecordEdit.line(e).into();
                 cx.notify();
             }
         }
@@ -1896,7 +1900,7 @@ impl Library {
         if let Some(conn) = self.conn.as_mut() {
             for (from, to) in &moves {
                 if let Err(e) = store::rename_within(conn, from, to) {
-                    failure = Some(format!("library: {e}"));
+                    failure = Some(Failed::RecordRename.line(e));
                     break;
                 }
             }
@@ -1905,7 +1909,7 @@ impl Library {
                     .and_then(|_| listens::reattach(conn))
                     .and_then(|_| bookmarks::reattach(conn))
             {
-                failure = Some(format!("library: {e}"));
+                failure = Some(Failed::RecordRename.line(e));
             }
         }
         if let Some(e) = failure {
@@ -1926,7 +1930,7 @@ impl Library {
         let group = links::members(conn, id).unwrap_or_else(|_| vec![id]);
         for &id in &group {
             if let Err(e) = store::set_rating(conn, id, rating) {
-                self.status = format!("library: {e}").into();
+                self.status = Failed::Rate.line(e).into();
                 cx.notify();
                 return;
             }
@@ -2166,7 +2170,7 @@ impl Library {
                         }
                     }
                     Err(e) => {
-                        this.status = format!("library: {e}").into();
+                        this.status = Failed::Load.line(e).into();
                         if let Some((paths, renames)) = retry {
                             this.pending.extend(paths);
                             this.pending_renames.extend(renames);
@@ -2692,6 +2696,60 @@ fn plugin_holds(
     ))
 }
 
+/// A library step that failed, as the status line words it. The reason is the database's own
+/// message, which comes in English.
+enum Failed<'a> {
+    Open,
+    GenreMerge { source: &'a str, target: &'a str },
+    GenreUnmerge { target: &'a str },
+    ClearVectors,
+    ClearTempos,
+    ClearListens,
+    Link,
+    Unlink,
+    RecordEdit,
+    RecordRename,
+    Rate,
+    Load,
+}
+
+impl Failed<'_> {
+    fn line(&self, reason: impl std::fmt::Display) -> SharedString {
+        let reason = reason.to_string();
+        let key = match self {
+            Failed::GenreMerge { source, target } => {
+                return rox_i18n::t!(
+                    "library-error-genre-merge",
+                    source = source.to_string(),
+                    target = target.to_string(),
+                    reason = reason
+                );
+            }
+
+            Failed::GenreUnmerge { target } => {
+                return rox_i18n::t!(
+                    "library-error-genre-unmerge",
+                    target = target.to_string(),
+                    reason = reason
+                );
+            }
+
+            Failed::Open => "library-error-open",
+            Failed::ClearVectors => "library-error-clear-vectors",
+            Failed::ClearTempos => "library-error-clear-tempos",
+            Failed::ClearListens => "library-error-clear-listens",
+            Failed::Link => "library-error-link",
+            Failed::Unlink => "library-error-unlink",
+            Failed::RecordEdit => "library-error-record-edit",
+            Failed::RecordRename => "library-error-record-rename",
+            Failed::Rate => "library-error-rate",
+            Failed::Load => "library-error-load",
+        };
+
+        rox_i18n::t!(key, reason = reason)
+    }
+}
+
 fn status_line(
     total: usize,
     summary: Option<&ScanSummary>,
@@ -2778,7 +2836,7 @@ pub fn browse(library: &Entity<Library>, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Phase, Touched, keys_from, resolve_m3u_entry, watch_sync};
+    use super::{Failed, Phase, Touched, keys_from, resolve_m3u_entry, watch_sync};
     use rox_library::exclude::Exclusions;
     use rox_library::store;
 
@@ -2787,6 +2845,55 @@ mod tests {
         total: 900,
         stopping: false,
     };
+
+    #[test]
+    fn library_failures_read_as_localised_lines() {
+        rox_i18n::pin_thread_locale("en-CA");
+        let reason = "database is locked";
+
+        let failures = [
+            Failed::Open,
+            Failed::GenreMerge {
+                source: "Synthpop",
+                target: "Synth-pop",
+            },
+            Failed::GenreUnmerge {
+                target: "Synth-pop",
+            },
+            Failed::ClearVectors,
+            Failed::ClearTempos,
+            Failed::ClearListens,
+            Failed::Link,
+            Failed::Unlink,
+            Failed::RecordEdit,
+            Failed::RecordRename,
+            Failed::Rate,
+            Failed::Load,
+        ];
+        for failed in &failures {
+            let line = failed.line(reason);
+
+            // A missing key comes back bracketed, so this also proves the key exists.
+            assert!(!line.contains('\u{27e6}'), "{line}");
+            assert!(line.ends_with(reason), "{line}");
+            assert!(line.len() > reason.len() + 2, "{line}");
+        }
+
+        let merge = failures[1].line(reason);
+        assert!(
+            merge.contains("Synthpop") && merge.contains("Synth-pop"),
+            "{merge}"
+        );
+
+        for key in [
+            "library-status-cleared-vectors",
+            "library-status-cleared-tempos",
+            "library-status-cleared-listens",
+        ] {
+            let line = rox_i18n::t!(key, count = 42u64);
+            assert!(line.contains("42") && !line.contains('\u{27e6}'), "{line}");
+        }
+    }
 
     #[test]
     fn the_library_phase_tells_loading_scanning_empty_and_filled_apart() {

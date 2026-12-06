@@ -6,7 +6,7 @@ use rox_core::settings::Settings;
 use rox_net::lastfm::AuthPhase;
 use rox_net::librefm::{self, API_KEY, AUTH_URL};
 
-use crate::lastfm::{Crossed, Scrobbler, Started};
+use crate::lastfm::{AuthStep, Crossed, Scrobbler, Started, reply_missing};
 
 pub struct LibreFm {
     config: rox_core::settings::LibreFm,
@@ -66,7 +66,7 @@ impl LibreFm {
                         .get("token")
                         .and_then(|t| t.as_str())
                         .map(str::to_string)
-                        .ok_or_else(|| "no token in the response".to_string())
+                        .ok_or_else(|| reply_missing("token"))
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -79,7 +79,7 @@ impl LibreFm {
                         );
                         this.phase = AuthPhase::Waiting(token);
                     }
-                    Err(e) => this.phase = AuthPhase::Failed(format!("getting a token: {e}")),
+                    Err(e) => this.phase = AuthPhase::Failed(AuthStep::Token.failed(e)),
                 }
                 cx.notify();
             })
@@ -106,13 +106,13 @@ impl LibreFm {
                         librefm::call("auth.getSession", params).map_err(|e| e.to_string())?;
                     let session = value
                         .get("session")
-                        .ok_or_else(|| "no session in the response".to_string())?;
+                        .ok_or_else(|| reply_missing("session"))?;
                     let read = |field: &str| {
                         session
                             .get(field)
                             .and_then(|v| v.as_str())
                             .map(str::to_string)
-                            .ok_or_else(|| format!("no session {field} in the response"))
+                            .ok_or_else(|| reply_missing(&format!("session {field}")))
                     };
                     Ok::<_, String>((read("key")?, read("name")?))
                 })
@@ -125,7 +125,7 @@ impl LibreFm {
                         this.phase = AuthPhase::Idle;
                         this.persist();
                     }
-                    Err(e) => this.phase = AuthPhase::Failed(format!("confirming: {e}")),
+                    Err(e) => this.phase = AuthPhase::Failed(AuthStep::Session.failed(e)),
                 }
                 cx.notify();
             })

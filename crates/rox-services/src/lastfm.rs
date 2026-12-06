@@ -16,6 +16,33 @@ use crate::radio::{Radio, TitleChanged, live_tags};
 
 pub use rox_net::lastfm::{ApiError, AuthPhase, call, has_builtin_keys, keys};
 
+/// A sign-in step that failed, worded for the connect line. The reason is the server's or the
+/// network's own text. Shared with the other scrobbler, which signs in the same way.
+pub(crate) enum AuthStep {
+    Token,
+    Session,
+}
+
+impl AuthStep {
+    pub(crate) fn failed(&self, reason: impl std::fmt::Display) -> String {
+        let key = match self {
+            AuthStep::Token => "settings-integrations-scrobble-failed-token",
+            AuthStep::Session => "settings-integrations-scrobble-failed-session",
+        };
+
+        rox_i18n::t!(key, reason = reason.to_string()).to_string()
+    }
+}
+
+/// A sign-in reply that lacks a field the flow needs.
+pub(crate) fn reply_missing(field: &str) -> String {
+    rox_i18n::t!(
+        "settings-integrations-scrobble-reply-missing",
+        field = field.to_string()
+    )
+    .to_string()
+}
+
 const MIN_TRACK_SECS: f64 = 30.0;
 
 const LISTEN_FRACTION: f64 = 0.5;
@@ -469,7 +496,7 @@ impl Scrobbler {
                         .get("token")
                         .and_then(|t| t.as_str())
                         .map(str::to_string)
-                        .ok_or_else(|| "no token in the response".to_string())
+                        .ok_or_else(|| reply_missing("token"))
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -482,7 +509,7 @@ impl Scrobbler {
                         );
                         this.phase = AuthPhase::Waiting(token);
                     }
-                    Err(e) => this.phase = AuthPhase::Failed(format!("getting a token: {e}")),
+                    Err(e) => this.phase = AuthPhase::Failed(AuthStep::Token.failed(e)),
                 }
                 cx.notify();
             })
@@ -511,13 +538,13 @@ impl Scrobbler {
                         call("auth.getSession", &secret, params).map_err(|e| e.to_string())?;
                     let session = value
                         .get("session")
-                        .ok_or_else(|| "no session in the response".to_string())?;
+                        .ok_or_else(|| reply_missing("session"))?;
                     let read = |field: &str| {
                         session
                             .get(field)
                             .and_then(|v| v.as_str())
                             .map(str::to_string)
-                            .ok_or_else(|| format!("no session {field} in the response"))
+                            .ok_or_else(|| reply_missing(&format!("session {field}")))
                     };
                     Ok::<_, String>((read("key")?, read("name")?))
                 })
@@ -532,7 +559,7 @@ impl Scrobbler {
 
                         this.seed_favourites(cx);
                     }
-                    Err(e) => this.phase = AuthPhase::Failed(format!("confirming: {e}")),
+                    Err(e) => this.phase = AuthPhase::Failed(AuthStep::Session.failed(e)),
                 }
                 cx.notify();
             })
@@ -988,6 +1015,30 @@ fn back_to_the_top(delta: f64, position: f64, duration: Option<f64>) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn sign_in_failures_read_as_localised_lines() {
+        rox_i18n::pin_thread_locale("en-CA");
+        let reason = "Invalid API key";
+
+        for step in [super::AuthStep::Token, super::AuthStep::Session] {
+            let line = step.failed(reason);
+
+            // A missing key comes back bracketed, so this also proves the key exists.
+            assert!(!line.contains('\u{27e6}'), "{line}");
+            assert!(
+                line.ends_with(reason) && line.len() > reason.len() + 2,
+                "{line}"
+            );
+        }
+
+        let missing = super::reply_missing("session key");
+        assert!(
+            missing.contains("session key") && !missing.contains('\u{27e6}'),
+            "{missing}"
+        );
+    }
+
     use super::*;
 
     fn track(title: &str) -> (String, String) {

@@ -1021,19 +1021,22 @@ fn write_tags(
 fn write_vorbis(tag: &mut VorbisComments, changes: &[Change]) {
     apply_raw_vorbis(tag, changes);
 
-    // lofty's generic tag renames keys and eats ENCODER, so only named fields go through it.
+    // lofty's generic tag renames keys and eats ENCODER, so only named fields go through it. A
+    // total stays out too: a number edit leaves it alone, and lofty would rename TOTALDISCS.
     let touched = Touched::new(changes);
     let mut named = VorbisComments::default();
     let items: Vec<(String, String)> = tag.take_items().collect();
     for (key, value) in items {
-        if touched.owns_named(&key) {
+        if touched.owns_named(&key)
+            && total_row(lofty::tag::TagType::VorbisComments, &key).is_none()
+        {
             named.push(key, value);
         } else {
             tag.push(key, value);
         }
     }
-    split_joined(&mut named, "TRACKNUMBER", ["TRACKTOTAL", "TOTALTRACKS"]);
-    split_joined(&mut named, "DISCNUMBER", ["DISCTOTAL", "TOTALDISCS"]);
+    split_joined(&mut named, tag, "TRACKNUMBER", ItemKey::TrackTotal);
+    split_joined(&mut named, tag, "DISCNUMBER", ItemKey::DiscTotal);
 
     let (remainder, mut generic) = named.split_tag();
     apply_named(&mut generic, changes);
@@ -1044,7 +1047,13 @@ fn write_vorbis(tag: &mut VorbisComments, changes: &[Change]) {
 }
 
 /// Parsed unconverted, a `3/12` reaches the generic tag whole and a number edit would drop the 12.
-fn split_joined(named: &mut VorbisComments, number: &str, totals: [&str; 2]) {
+/// The 12 becomes a TRACKTOTAL only when `kept` has no total comment of its own.
+fn split_joined(
+    named: &mut VorbisComments,
+    kept: &VorbisComments,
+    number: &str,
+    total_key: ItemKey,
+) {
     let Some((n, total)) = named
         .get(number)
         .and_then(|v| v.split_once('/'))
@@ -1054,8 +1063,15 @@ fn split_joined(named: &mut VorbisComments, number: &str, totals: [&str; 2]) {
     };
 
     named.insert(number.to_string(), n);
-    if !total.is_empty() && totals.iter().all(|key| named.get(key).is_none()) {
-        named.push(totals[0].to_string(), total);
+    let has_total = kept
+        .items()
+        .any(|(key, _)| total_row(lofty::tag::TagType::VorbisComments, key) == Some(total_key));
+    if !total.is_empty() && !has_total {
+        let key = match total_key {
+            ItemKey::DiscTotal => "DISCTOTAL",
+            _ => "TRACKTOTAL",
+        };
+        named.push(key.to_string(), total);
     }
 }
 
@@ -4931,7 +4947,7 @@ mod tests {
         commit(&flac, &numbers).unwrap();
         assert_eq!(
             raw_flac(&flac).1,
-            ["TITLE=Old", "TRACKTOTAL=12", "DISCTOTAL=2"]
+            ["TITLE=Old", "DISCTOTAL=2", "TRACKTOTAL=12"]
         );
         gone(&flac);
 
@@ -5314,6 +5330,61 @@ mod tests {
         let err = verify_numbers(&before, &without, &[row("TRCK", Some("13"))]).unwrap_err();
         assert!(err.contains("TrackNo"), "{err}");
         assert!(verify_numbers(&before, &without, &[clear(Field::TrackNo)]).is_ok());
+    }
+
+    #[test]
+    fn number_edits_leave_the_total_comments_as_stored() {
+        let dir = scratch("vorbis-total-keys");
+        let items: [&[u8]; 6] = [
+            b"TITLE=Old",
+            b"TRACKNUMBER=3",
+            b"totaltracks=12",
+            b"TRACKTOTAL=12",
+            b"DISCNUMBER=1",
+            b"TOTALDISCS=2",
+        ];
+        let totals = |comments: Vec<String>| -> Vec<String> {
+            comments
+                .into_iter()
+                .filter(|c| c.to_ascii_uppercase().contains("TOTAL"))
+                .collect()
+        };
+        let stored = ["totaltracks=12", "TRACKTOTAL=12", "TOTALDISCS=2"];
+
+        let edits = [
+            set(Field::TrackNo, "5"),
+            clear(Field::TrackNo),
+            set(Field::DiscNo, "4"),
+            clear(Field::DiscNo),
+        ];
+        for (ix, change) in edits.iter().enumerate() {
+            let flac = flac_with(&dir, &format!("{ix}.flac"), b"rox", &items);
+            commit(&flac, std::slice::from_ref(change)).unwrap();
+            assert_eq!(totals(raw_flac(&flac).1), stored, "flac {change:?}");
+
+            let opus = opus_with(
+                &dir,
+                &format!("{ix}.opus"),
+                &opus_tags(b"rox", &items[1..], &[]),
+            );
+            commit(&opus, std::slice::from_ref(change)).unwrap();
+            assert_eq!(totals(raw_comments(&opus).1), stored, "opus {change:?}");
+        }
+
+        // A total comment holds its place among the others too.
+        let flac = flac_with(&dir, "order.flac", b"rox", &items);
+        commit(&flac, &[set(Field::TrackNo, "5")]).unwrap();
+        assert_eq!(
+            raw_flac(&flac).1,
+            [
+                "TITLE=Old",
+                "totaltracks=12",
+                "TRACKTOTAL=12",
+                "DISCNUMBER=1",
+                "TOTALDISCS=2",
+                "TRACKNUMBER=5"
+            ]
+        );
     }
 
     #[test]

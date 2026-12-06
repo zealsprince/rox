@@ -464,6 +464,8 @@ struct SettingsWindow {
     acoustic_local_checking: bool,
     model_job: Option<Arc<rox_acoustic::models::Progress>>,
     model_sizes: Vec<(&'static str, u64)>,
+    model_sizes_running: Option<bool>,
+    dictionary_disk: Option<library_page::DictionaryDisk>,
     dictionary_job: Option<Arc<rox_romanize::dictionary::Progress>>,
     language: Option<String>,
     post_shader_path: Option<PathBuf>,
@@ -1209,6 +1211,8 @@ impl SettingsWindow {
             acoustic_local_checking: false,
             model_job,
             model_sizes: Self::measure_models(),
+            model_sizes_running: None,
+            dictionary_disk: None,
             dictionary_job,
             language: settings.language.clone(),
             post_shader_path: settings.post_shader.path.clone(),
@@ -1305,6 +1309,10 @@ impl SettingsWindow {
         if page == Page::Storage {
             self.refresh_storage(cx);
         }
+
+        // Disk state can change behind the window, so opening the page measures it fresh.
+        self.dictionary_disk = None;
+        self.model_sizes_running = None;
         cx.notify();
     }
 
@@ -1527,7 +1535,7 @@ impl Render for SettingsWindow {
 
         self.sync_plugins(window, cx);
 
-        self.sync_model_sizes();
+        self.sync_model_sizes(cx);
 
         self.post_shader_route_ui.sync(&self.post_shader_routes);
 
@@ -1536,6 +1544,7 @@ impl Render for SettingsWindow {
         let scoped = self.search_scoped;
 
         self.sync_layout_lists(self.page == Page::Layout || (q.active() && !scoped));
+        self.sync_dictionary_disk(self.page == Page::Library || (q.active() && !scoped), cx);
 
         let pages: Vec<(Page, &str, &str)> = PAGES
             .iter()

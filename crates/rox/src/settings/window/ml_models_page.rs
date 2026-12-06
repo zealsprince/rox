@@ -279,19 +279,19 @@ impl SettingsWindow {
             .collect()
     }
 
-    pub(super) fn sync_model_sizes(&mut self) {
+    /// Remeasures as the page opens and when a download starts or ends, wherever it was started.
+    pub(super) fn sync_model_sizes(&mut self, cx: &App) {
         if self.page != Page::MlModels {
             return;
         }
 
-        let stale = rox_acoustic::models::CATALOG.iter().any(|model| {
-            model.weights.as_ref().is_some_and(|weights| {
-                model.installed() != (self.model_size(model.id) == weights.bytes)
-            })
-        });
-        if stale {
-            self.model_sizes = Self::measure_models();
+        let running = embeddings::models::progress(cx).is_some();
+        if self.model_sizes_running == Some(running) {
+            return;
         }
+
+        self.model_sizes_running = Some(running);
+        self.model_sizes = Self::measure_models();
     }
 
     fn model_size(&self, id: &str) -> u64 {

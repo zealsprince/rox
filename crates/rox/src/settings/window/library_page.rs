@@ -555,8 +555,32 @@ impl SettingsWindow {
         .detach();
     }
 
+    /// Measures the dictionary folder while the page can build, again only when a download
+    /// starts or ends, the page is opened, or the dictionary is deleted.
+    pub(super) fn sync_dictionary_disk(&mut self, building: bool, cx: &App) {
+        if !building {
+            return;
+        }
+
+        let running = crate::romanize_job::dictionary::progress(cx).is_some();
+        if self
+            .dictionary_disk
+            .is_some_and(|disk| disk.running == running)
+        {
+            return;
+        }
+
+        let dictionary = &rox_romanize::dictionary::IPADIC;
+        self.dictionary_disk = Some(DictionaryDisk {
+            running,
+            installed: dictionary.installed(),
+            size: dictionary.size_on_disk(),
+        });
+    }
+
     fn dictionary_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
         let dictionary = &rox_romanize::dictionary::IPADIC;
+        let disk = self.dictionary_disk.unwrap_or_default();
         let note = self.dictionary_note(cx);
         Section::new(
             q,
@@ -564,8 +588,9 @@ impl SettingsWindow {
             rox_i18n::t!("settings-dictionary-heading"),
             None,
             move |rows| {
-                let installed = dictionary.installed();
-                let size = dictionary.size_on_disk();
+                let DictionaryDisk {
+                    installed, size, ..
+                } = disk;
                 let summary =
                     rox_i18n::try_translate(&format!("dictionary-summary-{}", dictionary.id))
                         .map(|s| s.to_string())
@@ -591,7 +616,7 @@ impl SettingsWindow {
                     &["dictionary", "japanese", "romanize", "kanji", "download"],
                     dictionary.label,
                     Some(description.into()),
-                    self.dictionary_controls(dictionary, cx),
+                    self.dictionary_controls(dictionary, installed, cx),
                 );
                 match note {
                     Some(note) => rows.custom(&["dictionary", "download", "progress"], || {
@@ -606,6 +631,7 @@ impl SettingsWindow {
     fn dictionary_controls(
         &self,
         dictionary: &'static rox_romanize::dictionary::Dictionary,
+        installed: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let downloading = self
@@ -647,7 +673,7 @@ impl SettingsWindow {
                     false,
                     cx.listener(|_, _, _, cx| crate::romanize_job::dictionary::stop(cx)),
                 )
-            } else if dictionary.installed() {
+            } else if installed {
                 small_button(
                     rox_i18n::t!("settings-common-delete"),
                     icons::TRASH,
@@ -706,6 +732,7 @@ impl SettingsWindow {
             log::error!("deleting {}: {e}", dictionary.id);
         }
 
+        self.dictionary_disk = None;
         rox_romanize::reload();
         cx.notify();
     }
@@ -726,6 +753,13 @@ impl SettingsWindow {
         })
         .detach();
     }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct DictionaryDisk {
+    running: bool,
+    installed: bool,
+    size: u64,
 }
 
 fn add_source_menu(

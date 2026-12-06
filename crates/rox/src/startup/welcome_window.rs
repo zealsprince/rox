@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use gpui::{
@@ -19,6 +20,18 @@ use rox_services::backdrop::WindowBackdrop;
 struct OpenWelcome(WindowHandle<Root>);
 
 impl Global for OpenWelcome {}
+
+static SHOWN_FOR_FIRST_RUN: AtomicBool = AtomicBool::new(false);
+
+/// Welcome opens by itself once per run. A window opened later, the one the tray brings back
+/// included, doesn't open it again.
+pub fn open_for_first_run(state: AppState, cx: &mut App) {
+    if SHOWN_FOR_FIRST_RUN.swap(true, Ordering::Relaxed) {
+        return;
+    }
+
+    open(state, cx);
+}
 
 pub fn open(state: AppState, cx: &mut App) {
     if let Some(open) = cx.try_global::<OpenWelcome>() {

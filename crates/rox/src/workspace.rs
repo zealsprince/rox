@@ -3306,7 +3306,7 @@ impl Workspace {
         if is_primary && settings::first_run() {
             cx.spawn(async move |this, cx| {
                 this.update(cx, |this, cx| {
-                    crate::startup::welcome_window::open(this.state.clone(), cx);
+                    crate::startup::welcome_window::open_for_first_run(this.state.clone(), cx);
                 })
                 .ok();
             })

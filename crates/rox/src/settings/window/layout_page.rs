@@ -38,7 +38,7 @@ impl SettingsWindow {
             .child(Input::new(&self.layout_name).small().w(px(150.)))
             .child(small_button(
                 rox_i18n::t!("workspace-save-current"),
-                icons::DOWNLOAD,
+                icons::FOLDER_PLUS,
                 !live,
                 cx.listener(|this, _, window, cx| this.save_layout_preset(window, cx)),
             ))

@@ -2728,7 +2728,7 @@ pub(crate) const MENUS: &[Menu] = &[
             },
             MenuEntry::LayoutsSubmenu {
                 label: "menu-save-layout",
-                icon: icons::UPLOAD,
+                icon: icons::FOLDER_PLUS,
                 target: LayoutTarget::Overwrite,
                 with_new: true,
             },

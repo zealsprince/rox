@@ -63,14 +63,33 @@
 
       # Versions and tarball checksums are duplicated from scripts/vendor-gpui.sh's crates table:
       # bump both together.
+      vendoredCrates = {
+        gpui = {
+          version = "0.2.2";
+          sha256 = "979b45cfa6ec723b6f42330915a1b3769b930d02b2d505f9697f8ca602bee707";
+        };
+        gpui-component = {
+          version = "0.5.1";
+          sha256 = "d021d46b4088d3d93a57ccdf443da85695a77272108caca2f6fe5369f584966a";
+        };
+        blade-graphics = {
+          version = "0.7.1";
+          sha256 = "e71cfb73b98eb9f58ee84048aa1bdf4e7497fd20c141b57523499fa066b48fed";
+        };
+      };
+
+      crateTarball =
+        pkgs: name:
+        pkgs.fetchurl {
+          url = "https://static.crates.io/crates/${name}/${name}-${vendoredCrates.${name}.version}.crate";
+          inherit (vendoredCrates.${name}) sha256;
+        };
+
       vendoredCrate =
-        pkgs: name: version: sha256:
+        pkgs: name:
         pkgs.stdenvNoCC.mkDerivation {
-          name = "${name}-${version}-patched";
-          src = pkgs.fetchurl {
-            url = "https://static.crates.io/crates/${name}/${name}-${version}.crate";
-            inherit sha256;
-          };
+          name = "${name}-${vendoredCrates.${name}.version}-patched";
+          src = crateTarball pkgs name;
           unpackCmd = ''tar -xzf "$curSrc"'';
 
           patches = lib.optionals (builtins.pathExists ./patches/${name}) (
@@ -111,15 +130,9 @@
       mkRox =
         pkgs:
         let
-          gpui =
-            vendoredCrate pkgs "gpui" "0.2.2"
-              "979b45cfa6ec723b6f42330915a1b3769b930d02b2d505f9697f8ca602bee707";
-          gpuiComponent =
-            vendoredCrate pkgs "gpui-component" "0.5.1"
-              "d021d46b4088d3d93a57ccdf443da85695a77272108caca2f6fe5369f584966a";
-          bladeGraphics =
-            vendoredCrate pkgs "blade-graphics" "0.7.1"
-              "e71cfb73b98eb9f58ee84048aa1bdf4e7497fd20c141b57523499fa066b48fed";
+          gpui = vendoredCrate pkgs "gpui";
+          gpuiComponent = vendoredCrate pkgs "gpui-component";
+          bladeGraphics = vendoredCrate pkgs "blade-graphics";
           projectm = projectmSrc pkgs;
         in
         lib.makeOverridable (
@@ -238,7 +251,14 @@
 
               ++ lib.optionals stdenv.hostPlatform.isLinux ([ pkgs.mold ] ++ linuxBuildInputs pkgs);
 
-            env = lib.optionalAttrs stdenv.hostPlatform.isLinux {
+            env = {
+              # The store's copies of the crate tarballs, so scripts/vendor-gpui.sh vendors a
+              # fresh tree without the network.
+              ROX_VENDOR_CRATES = lib.concatMapStringsSep " " (name: "${crateTarball pkgs name}") (
+                lib.attrNames vendoredCrates
+              );
+            }
+            // lib.optionalAttrs stdenv.hostPlatform.isLinux {
               LD_LIBRARY_PATH = lib.makeLibraryPath (runtimeLibs pkgs);
             };
 

@@ -46,8 +46,20 @@ vendor_one() {
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' RETURN
 
-    local cached
-    cached=$(find "${CARGO_HOME:-$HOME/.cargo}/registry/cache" -name "$crate" 2>/dev/null | head -1 || true)
+    # The nix dev shell lists the store's copies of the tarballs, named <hash>-<crate>. Outside nix
+    # the list is empty and the cargo cache or crates.io serve it.
+    local cached="" c
+    for c in ${ROX_VENDOR_CRATES:-}; do
+        if [[ $c == */*-"$crate" ]]; then
+            cached=$c
+            break
+        fi
+    done
+
+    if [[ -z $cached ]]; then
+        cached=$(find "${CARGO_HOME:-$HOME/.cargo}/registry/cache" -name "$crate" 2>/dev/null | head -1 || true)
+    fi
+
     if [[ -n $cached ]]; then
         cp "$cached" "$tmp/$crate"
     else

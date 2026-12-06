@@ -7,12 +7,12 @@ use std::time::Duration;
 
 use lofty::file::FileType;
 
+use super::id3::{id3_frames, mpeg_tail, verify_id3};
 use super::vorbis::{flac_comments, flac_id3_prefix, verify_comments};
 use super::{
     Change, Edit, Field, PicChange, PicKind, Touched, audio_span, expand_rating, expected_pictures,
-    file_type, hash_span, id3_frames, mpeg_tail, numbers, opus_stream, r128_changes,
-    replay_gain_changes, resolve_tempo, verify_fields, verify_id3, verify_mp4, verify_numbers,
-    verify_opus, verify_pictures, write_tags,
+    file_type, hash_span, numbers, opus_stream, r128_changes, replay_gain_changes, resolve_tempo,
+    verify_fields, verify_mp4, verify_numbers, verify_opus, verify_pictures, write_tags,
 };
 use crate::replaygain::ReplayGain;
 use crate::{art, embed_tag};

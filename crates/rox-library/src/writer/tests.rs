@@ -1,4 +1,5 @@
 use super::commit::{STALE_CLONE, stale_clone};
+use super::id3::{PlainFrame, plain_frame, verify_id3};
 use super::*;
 use crate::embed_tag;
 

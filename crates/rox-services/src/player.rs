@@ -39,6 +39,7 @@ use rox_playback::shared::{QueueEntry, QueueSnapshot, Shared};
 use rox_viz::AudioFeed;
 
 use crate::catalog::Library;
+use crate::pending_play::{PendingPlay, Then};
 use crate::queue_undo::{self, EntryRef, Item, Op, Order, QueueStep};
 use crate::sources_registry;
 use crate::undo::History;
@@ -51,6 +52,21 @@ pub use rox_playback::engine::LoopMode;
 /// The tap ring holds 16,384 samples (about 170 ms at 48 kHz stereo), so a
 /// frame-length tick has headroom before the callback drops pushes.
 const PUMP_INTERVAL: Duration = Duration::from_millis(16);
+
+/// How long a play waits on the UI thread for its output before going on without it. Opens took
+/// 20 to 38 ms on a healthy desktop, so a healthy play lands inside this and nothing changes.
+const OPEN_BUDGET: Duration = Duration::from_millis(150);
+
+/// When a play still without an output gives up and says so.
+const OPEN_LIMIT: Duration = Duration::from_secs(10);
+
+/// Opens left stuck past their limit, each one a thread blocked wherever the device left it.
+/// Past this many a new play waits for one to come back. If none does, the new play's own limit
+/// parks it with the stuck error like any other.
+const STUCK_OPENS: usize = 2;
+
+/// How long quit waits for the stream to close, as it did when the close ran in line.
+const QUIT_RELEASE: Duration = Duration::from_millis(200);
 
 const PAUSED_SHIFT_STEPS: f64 = 30.0;
 
@@ -254,13 +270,22 @@ fn skip_band(skips: u32) -> usize {
     SKIP_BAND_BASE.saturating_mul(SKIP_BAND_GROWTH.saturating_pow(skips - 1))
 }
 
+/// The open in flight, for the pending play with the same id.
+struct OutputOpen {
+    id: u64,
+    opening: output::Opening,
+    shared: Arc<Shared>,
+    since: Instant,
+    woke: Task<()>,
+}
+
 struct Session {
     shared: Arc<Shared>,
     tx: mpsc::Sender<Cmd>,
     tap: Consumer<f32>,
     /// A faulted device is released before its replacement opens: a backend asked
     /// for the same card while the dead handle holds it answers busy.
-    stream: Option<Box<dyn output::OutputStream>>,
+    hold: Option<output::Hold>,
     device_rate: u32,
     negotiated: output::Negotiated,
     queue: Vec<TrackKey>,
@@ -272,6 +297,8 @@ struct Session {
 impl Session {
     #[allow(clippy::too_many_arguments)]
     fn start(
+        shared: Arc<Shared>,
+        out: output::Opened,
         queue: StartQueue,
         keys: Vec<TrackKey>,
         volume: f32,
@@ -281,13 +308,10 @@ impl Session {
         paused_at: Option<f64>,
         crossfade: (f32, bool),
         rule: gain::GainRule,
-        output: output::Request,
     ) -> Result<Session, String> {
-        let shared = Arc::new(Shared::new(queue.locators.len()));
         shared
             .volume_bits
             .store(volume.to_bits(), Ordering::Relaxed);
-        let out = output::open(&output, &shared)?;
         let device_rate = out.sample_rate;
         let (tx, rx) = mpsc::channel::<Cmd>();
         let _ = tx.send(Cmd::SetLoop(loop_mode));
@@ -333,7 +357,7 @@ impl Session {
             shared,
             tx,
             tap: out.tap,
-            stream: Some(out.stream),
+            hold: Some(out.hold),
             device_rate,
             negotiated: out.negotiated,
             queue: keys,
@@ -739,6 +763,13 @@ pub type PlayOrder = (Vec<(u64, TrackKey, bool)>, usize);
 
 pub struct Player {
     session: Option<Session>,
+    /// A play waiting on its output, or parked after the open failed or went quiet.
+    pending: Option<PendingPlay>,
+    opener: Option<OutputOpen>,
+    stuck: Vec<output::Opening>,
+    /// The last session's stream on its way out. The next open waits for it on its own thread.
+    released: Option<output::Released>,
+    open_ids: u64,
     error: Option<SharedString>,
     feed: Arc<AudioFeed>,
     settings: Settings,
@@ -780,8 +811,19 @@ impl Player {
             continuation::Mode::Off => continuation::Mode::default(),
             mode => mode,
         };
+        cx.on_app_quit(|this: &mut Player, _| {
+            this.close_for_quit();
+            async {}
+        })
+        .detach();
+
         Player {
             session: None,
+            pending: None,
+            opener: None,
+            stuck: Vec::new(),
+            released: None,
+            open_ids: 0,
             error: None,
             feed: Arc::new(AudioFeed::new()),
             settings,
@@ -906,6 +948,13 @@ impl Player {
     }
 
     pub fn seek_to(&self, secs: f64) {
+        if self.session.is_none() {
+            if let Some(pending) = self.waiting() {
+                pending.seek(secs);
+            }
+            return;
+        }
+
         self.send(Cmd::Seek(secs.max(0.0)));
     }
 
@@ -932,11 +981,29 @@ impl Player {
         let replaced = self.order_model().and_then(|order| order.rebuild_back());
         self.start_session(queue, start, None, Vec::new(), false, cx);
 
-        if let Some(op) = replaced.filter(|_| self.session.is_some()) {
+        if self.session.is_some() {
+            self.finish_play_at(start, queued, replaced, cx);
+        } else if let Some(pending) = self.pending.as_mut() {
+            pending.then = Then::Splice {
+                at: start,
+                queued,
+                replaced,
+            };
+        }
+    }
+
+    fn finish_play_at(
+        &mut self,
+        start: usize,
+        queued: Vec<TrackKey>,
+        replaced: Option<Op>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(op) = replaced {
             self.record_queue(vec![op], None);
         }
 
-        if !queued.is_empty() && self.session.is_some() {
+        if !queued.is_empty() {
             self.splice(
                 Some(start as u64),
                 queued,
@@ -1129,7 +1196,11 @@ impl Player {
     }
 
     pub fn queue_state(&self) -> Option<QueueStatePersist> {
-        let session = self.session.as_ref()?;
+        // A play still waiting on its output, or parked, is the queue: saving nothing here
+        // would wipe the saved queue on the next persist.
+        let Some(session) = self.session.as_ref() else {
+            return self.pending.as_ref().map(PendingPlay::persisted);
+        };
         let snap = session.shared.queue_snapshot();
         if snap.entries.is_empty() {
             return None;
@@ -1257,6 +1328,13 @@ impl Player {
         }
 
         if self.session.is_none() {
+            // A play waiting on its output takes the adds, so they start and persist with it.
+            if !and_play && let Some(pending) = self.pending.as_mut() {
+                pending.added.extend(keys);
+                cx.notify();
+                return None;
+            }
+
             match and_play {
                 true => self.play(keys, cx),
                 false => {
@@ -1671,6 +1749,225 @@ impl Player {
         }
         let start = start.min(queue.len() - 1);
 
+        remember_held(&mut self.heard, self.pool_ids.iter().flatten().copied());
+        self.pool_ids = Vec::new();
+        self.scope = continuation::Scope::default();
+        self.unknown_source = None;
+        self.placeholders.reset();
+        self.continuing = false;
+        self.continued_rev = None;
+        self.rewinding = false;
+
+        self.reseeded_at = None;
+        self.skip_reseed = SkipReseed::Idle;
+        self.song_start = None;
+        self.end_session();
+        self.queue_session += 1;
+
+        // The newest play wins. An open still running for an older one is dropped when it lands.
+        let id = self.next_open_id();
+        self.pending = Some(PendingPlay::new(
+            id,
+            queue,
+            start,
+            explicit,
+            preserve_order,
+            paused_at,
+        ));
+        self.open_pending(cx);
+        cx.notify();
+    }
+
+    fn next_open_id(&mut self) -> u64 {
+        self.open_ids += 1;
+        self.open_ids
+    }
+
+    fn end_session(&mut self) {
+        let Some(mut session) = self.session.take() else {
+            return;
+        };
+
+        // The next open waits on this off the UI thread, so the device is free when it asks.
+        self.released = session.hold.take().map(output::Hold::release);
+    }
+
+    /// Starts the open for the pending play, unless one is already running. A healthy open lands
+    /// inside the budget and the play goes on in line. A slow one lands through `collect`.
+    fn open_pending(&mut self, cx: &mut Context<Self>) {
+        self.stuck.retain(|opening| !opening.settled());
+
+        let Some(pending) = self.pending.as_mut().filter(|p| !p.parked) else {
+            return;
+        };
+
+        if pending.limit.is_none() {
+            let id = pending.id;
+            pending.limit = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(OPEN_LIMIT).await;
+                this.update(cx, |this, cx| this.give_up(id, cx)).ok();
+            }));
+        }
+
+        // One open at a time. With PipeWire every open asks the session bus, and a second ask
+        // behind a stuck first one would only stick too.
+        if self.opener.is_some() || self.stuck.len() >= STUCK_OPENS {
+            return;
+        }
+
+        pending.fold_added();
+        let id = pending.id;
+        let shared = Arc::new(Shared::new(pending.queue.len()));
+        shared
+            .volume_bits
+            .store(self.effective_volume().to_bits(), Ordering::Relaxed);
+
+        let (tx, woke) = async_channel::bounded(1);
+        let opening = output::open_owned(
+            self.output_request(),
+            shared.clone(),
+            self.released.take(),
+            move || {
+                let _ = tx.try_send(());
+            },
+        );
+        let woke = cx.spawn(async move |this, cx| {
+            if woke.recv().await.is_ok() {
+                this.update(cx, |this, cx| this.collect(id, cx)).ok();
+            }
+        });
+        self.opener = Some(OutputOpen {
+            id,
+            opening,
+            shared,
+            since: Instant::now(),
+            woke,
+        });
+
+        let landed = self
+            .opener
+            .as_ref()
+            .and_then(|open| open.opening.wait(OPEN_BUDGET));
+        if let Some(result) = landed {
+            self.settle(result, cx);
+        }
+    }
+
+    fn collect(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.stuck.retain(|opening| !opening.settled());
+
+        let result = self
+            .opener
+            .as_ref()
+            .filter(|open| open.id == id)
+            .and_then(|open| open.opening.take());
+        if let Some(result) = result {
+            self.settle(result, cx);
+        }
+    }
+
+    fn settle(&mut self, result: Result<output::Opened, String>, cx: &mut Context<Self>) {
+        let Some(open) = self.opener.take() else {
+            return;
+        };
+        // This can run inside that task, so it finishes on its own rather than being dropped.
+        open.woke.detach();
+
+        let ours = self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.id == open.id && !p.parked);
+        if !ours {
+            // Replaced or stopped while it opened. Its stream closes on its own thread, and the
+            // next open waits for that.
+            if let Ok(opened) = result {
+                self.released = Some(opened.hold.release());
+            }
+            self.open_pending(cx);
+            return;
+        }
+
+        log::debug!(
+            "audio output: opened in {} ms",
+            open.since.elapsed().as_millis()
+        );
+        match result {
+            Ok(opened) => self.land(open.shared, opened, cx),
+
+            Err(e) => {
+                log::warn!("audio output: {e}");
+                self.park(rox_i18n::t!("player-error-output", reason = e), cx);
+            }
+        }
+    }
+
+    /// The limit for the play `id`. Whatever is still opening has run at least this long and is
+    /// left to finish or not on its own thread.
+    fn give_up(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(pending) = self.pending.as_mut().filter(|p| p.id == id && !p.parked) else {
+            return;
+        };
+
+        // This runs inside the limit's own task.
+        if let Some(limit) = pending.limit.take() {
+            limit.detach();
+        }
+
+        if let Some(open) = self.opener.take() {
+            log::warn!(
+                "audio output: no answer after {} s, leaving that open behind",
+                open.since.elapsed().as_secs()
+            );
+            self.stuck.push(open.opening);
+        }
+
+        let secs = OPEN_LIMIT.as_secs();
+        self.park(rox_i18n::t!("player-error-output-stuck", secs = secs), cx);
+    }
+
+    /// Keeps a failed play for status and persistence. A device change, a new play or stop
+    /// moves it on.
+    fn park(&mut self, error: SharedString, cx: &mut Context<Self>) {
+        if let Some(pending) = self.pending.as_mut() {
+            pending.parked = true;
+            pending.limit = None;
+        }
+
+        self.error = Some(error);
+        cx.notify();
+    }
+
+    /// Opens the pending play again with the current output settings.
+    fn reopen_pending(&mut self, cx: &mut Context<Self>) {
+        let id = self.next_open_id();
+        let Some(pending) = self.pending.as_mut() else {
+            return;
+        };
+
+        pending.id = id;
+        pending.parked = false;
+        pending.limit = None;
+        self.error = None;
+        self.open_pending(cx);
+        cx.notify();
+    }
+
+    fn land(&mut self, shared: Arc<Shared>, opened: output::Opened, cx: &mut Context<Self>) {
+        let Some(pending) = self.pending.take() else {
+            return;
+        };
+        let paused_at = pending.paused_at();
+        let resumes = pending.resumes();
+        let PendingPlay {
+            queue,
+            start,
+            explicit,
+            preserve_order,
+            then,
+            added,
+            ..
+        } = pending;
+
         let meta = self.queue_meta_for(&queue);
         let (groups, gains, spans) = (meta.groups, meta.gains, meta.spans);
 
@@ -1684,27 +1981,16 @@ impl Player {
                 .unwrap_or(0.0);
             (locators[start].clone(), offset + secs.max(0.0))
         });
-
-        remember_held(&mut self.heard, self.pool_ids.iter().flatten().copied());
         self.pool_ids = meta.ids;
-        self.scope = continuation::Scope::default();
-        self.unknown_source = None;
-        self.placeholders.reset();
-        self.continuing = false;
-        self.continued_rev = None;
-        self.rewinding = false;
 
-        self.reseeded_at = None;
-        self.skip_reseed = SkipReseed::Idle;
-        self.song_start = None;
-        self.session = None;
-        self.queue_session += 1;
         let shuffle = match (preserve_order, self.settings.session.shuffle) {
             (true, _) => None,
             (false, false) => Some(Cmd::SetShuffle(false)),
             (false, true) => Some(self.shuffle_cmd()),
         };
         match Session::start(
+            shared,
+            opened,
             StartQueue {
                 locators,
                 start,
@@ -1723,7 +2009,6 @@ impl Player {
             paused_at,
             (self.settings.crossfade_secs, self.settings.crossfade_albums),
             self.settings.replay_gain.rule(),
-            self.output_request(),
         ) {
             Ok(session) => {
                 self.feed.set_sample_rate(session.device_rate);
@@ -1745,14 +2030,52 @@ impl Player {
                 {
                     self.order_tail_by_similarity(1, None, false, cx);
                 }
+
+                // Pressed while it waited.
+                if resumes {
+                    self.send(Cmd::TogglePause);
+                }
+
+                if let Then::Splice {
+                    at,
+                    queued,
+                    replaced,
+                } = then
+                {
+                    self.finish_play_at(at, queued, replaced, cx);
+                }
+
+                if !added.is_empty() {
+                    self.enqueue(added, cx);
+                }
             }
-            Err(e) => self.error = Some(format!("audio output: {e}").into()),
+
+            Err(e) => {
+                log::warn!("audio output: {e}");
+                self.error = Some(rox_i18n::t!("player-error-output", reason = e));
+            }
         }
         cx.notify();
     }
 
+    /// Quit waits for the stream to close, as it did when the close ran in line, up to a limit.
+    fn close_for_quit(&mut self) {
+        let Some(hold) = self.session.as_mut().and_then(|s| s.hold.take()) else {
+            return;
+        };
+
+        if !hold.release().wait(Some(QUIT_RELEASE)) {
+            log::warn!(
+                "audio output: the stream still hadn't closed {} ms into quit",
+                QUIT_RELEASE.as_millis()
+            );
+        }
+    }
+
     pub fn stop(&mut self, cx: &mut Context<Self>) {
-        self.session = None;
+        self.end_session();
+        // Throws a waiting or parked play away on purpose, queue and all.
+        self.pending = None;
         self.queue_undo.borrow_mut().clear();
         self.pump = None;
         self.error = None;
@@ -2169,6 +2492,9 @@ impl Player {
 
     fn rebuild_session(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(session) = self.session.as_ref() else {
+            // An output setting changed with no session: a waiting or parked play tries the new
+            // settings.
+            self.reopen_pending(cx);
             return false;
         };
         let was_playing = session.shared.playing.load(Ordering::Relaxed);
@@ -2199,8 +2525,12 @@ impl Player {
             .collect();
         self.remap_queue_steps(&remap);
 
-        if was_playing && self.session.is_some() {
-            self.send(Cmd::TogglePause);
+        if was_playing {
+            if self.session.is_some() {
+                self.send(Cmd::TogglePause);
+            } else if let Some(pending) = self.pending.as_ref() {
+                pending.set_resume(true);
+            }
         }
         true
     }
@@ -2231,12 +2561,17 @@ impl Player {
 
         session.shared.device_lost.store(false, Ordering::Release);
 
-        drop(session.stream.take());
-
-        let out = match output::open(&request, &session.shared) {
-            Ok(out) => out,
-            Err(e) => {
+        let after = session.hold.take().map(output::Hold::release);
+        let opening = output::open_owned(request, session.shared.clone(), after, || {});
+        let out = match opening.wait(OPEN_LIMIT) {
+            Some(Ok(out)) => out,
+            Some(Err(e)) => {
                 log::warn!("audio output: reopen after device loss failed: {e}");
+
+                return false;
+            }
+            None => {
+                log::warn!("audio output: reopen after device loss didn't answer");
 
                 return false;
             }
@@ -2247,6 +2582,7 @@ impl Player {
                 out.sample_rate,
                 session.device_rate
             );
+            self.released = Some(out.hold.release());
 
             return false;
         }
@@ -2257,7 +2593,7 @@ impl Player {
         );
         session.negotiated = out.negotiated;
         session.tap = out.tap;
-        session.stream = Some(out.stream);
+        session.hold = Some(out.hold);
 
         let _ = session.tx.send(Cmd::SwapOutput(out.producer));
         self.error = None;
@@ -2672,10 +3008,39 @@ impl Player {
     }
 
     pub fn toggle_pause(&self) {
+        if self.session.is_none() {
+            if let Some(pending) = self.waiting() {
+                pending.toggle();
+            }
+            return;
+        }
+
         self.send(Cmd::TogglePause);
     }
 
+    /// The play waiting on its output, if one is. A parked play isn't waiting.
+    fn waiting(&self) -> Option<&PendingPlay> {
+        self.pending.as_ref().filter(|p| !p.parked)
+    }
+
+    /// Next and Previous before the session exists move where it will start.
+    fn step_waiting(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
+        if self.session.is_some() {
+            return false;
+        }
+
+        if let Some(pending) = self.pending.as_mut().filter(|p| !p.parked) {
+            pending.step(forward);
+            cx.notify();
+        }
+        true
+    }
+
     pub fn next(&mut self, cx: &mut Context<Self>) {
+        if self.step_waiting(true, cx) {
+            return;
+        }
+
         if self.hold_for_placeholder(cx) {
             return;
         }
@@ -2909,6 +3274,10 @@ impl Player {
     }
 
     pub fn prev(&mut self, cx: &mut Context<Self>) {
+        if self.step_waiting(false, cx) {
+            return;
+        }
+
         if self.rewinding {
             return;
         }
@@ -3057,10 +3426,11 @@ impl Player {
     }
 
     fn transport_playing(&self) -> bool {
-        self.session
-            .as_ref()
-            .map(|s| s.shared.playing.load(Ordering::Relaxed))
-            .unwrap_or(false)
+        match self.session.as_ref() {
+            Some(s) => s.shared.playing.load(Ordering::Relaxed),
+            // Play and pause presses read this, so a waiting play answers as it will start.
+            None => self.waiting().is_some_and(PendingPlay::will_play),
+        }
     }
 
     pub fn is_active(&self) -> bool {

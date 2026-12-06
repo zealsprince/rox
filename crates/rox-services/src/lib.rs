@@ -15,6 +15,7 @@ pub mod lyrics;
 pub mod names;
 pub mod openers;
 pub mod peaks;
+mod pending_play;
 pub mod player;
 pub mod plugin_actions;
 pub mod plugin_criteria;

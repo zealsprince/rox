@@ -204,7 +204,7 @@ impl MediaSession {
                 notice_waiting: None,
             };
             #[cfg(target_os = "linux")]
-            session.attach_when_bus_answers(cx);
+            session.attach_when_bus_answers(false, cx);
 
             session.publish(cx);
             session
@@ -212,20 +212,40 @@ impl MediaSession {
     }
 
     #[cfg(target_os = "linux")]
-    fn attach_when_bus_answers(&self, cx: &mut Context<Self>) {
+    fn attach_when_bus_answers(&self, retried: bool, cx: &mut Context<Self>) {
+        use crate::integrations::session_bus::{self, Waiter};
+
         cx.spawn(async move |this, cx| {
             let bus = cx
                 .background_executor()
                 .spawn(async { zbus::Connection::session().await })
                 .await;
             if let Err(err) = bus {
+                if retried {
+                    log::warn!(
+                        "media controls: still no media keys after the session bus appeared: {err}"
+                    );
+                    return;
+                }
+
                 log::warn!("media controls: no session bus, no media keys: {err}");
+                cx.update(|cx| {
+                    session_bus::when_bus_appears(Waiter::MediaKeys, cx, move |cx| {
+                        this.update(cx, |this, cx| this.attach_when_bus_answers(true, cx))
+                            .ok();
+                    });
+                })
+                .ok();
                 return;
             }
 
             this.update(cx, |this, cx| {
                 if !this.keys.attach() {
                     return;
+                }
+
+                if retried {
+                    log::info!("media controls: the session bus appeared, media keys attached");
                 }
 
                 this.track = None;

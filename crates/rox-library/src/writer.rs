@@ -823,6 +823,7 @@ fn commit_inner(
         _ => None,
     };
     let changes = resolve_tempo(kind, expand_rating(changes))?;
+    let numbers_before = numbers(path)?;
     let changes = changes.as_slice();
     if kind == FileType::Opus
         && changes
@@ -856,6 +857,7 @@ fn commit_inner(
     write_tags(tmp, kind, changes, rescue, pictures)?;
 
     verify_fields(tmp, kind, changes)?;
+    verify_numbers(&numbers_before, tmp, changes)?;
     if check_pictures {
         verify_pictures(tmp, kind, &expected_pictures)?;
     }
@@ -1207,7 +1209,18 @@ fn atom_unknown(data: &AtomData) -> Option<UnknownValue> {
     })
 }
 
+/// A total row's key maps to the total, but in ID3 and MP4 it names the frame or atom that also
+/// holds the number. These rows edit through the generic tag instead, which keeps the number.
+fn total_row(tag_type: lofty::tag::TagType, key: &str) -> Option<ItemKey> {
+    mapped_key(tag_type, key)
+        .filter(|item| matches!(item, ItemKey::TrackTotal | ItemKey::DiscTotal))
+}
+
 fn apply_unknown_mp4(tag: &mut Ilst, key: &str, value: &Option<String>) {
+    if total_row(lofty::tag::TagType::Mp4Ilst, key).is_some() {
+        return;
+    }
+
     let ident = ilst_ident(tag, key);
     tag.retain(|atom| !ilst_addresses(atom.ident(), key));
     if let Some(v) = value
@@ -1218,6 +1231,10 @@ fn apply_unknown_mp4(tag: &mut Ilst, key: &str, value: &Option<String>) {
 }
 
 fn apply_unknown_mpeg(tag: &mut Id3v2Tag, key: &str, value: &Option<String>) {
+    if total_row(lofty::tag::TagType::Id3v2, key).is_some() {
+        return;
+    }
+
     tag.retain(|frame| mpeg_unknown_key(frame) != key);
     if let Some(v) = value
         && mapped_key(lofty::tag::TagType::Id3v2, key).is_none()
@@ -1231,6 +1248,13 @@ fn apply_unknown_generic(generic: &mut Tag, tag_type: lofty::tag::TagType, chang
         let Field::Unknown(key) = &change.field else {
             continue;
         };
+
+        // Every other cleared row went with its frame or atom in apply_unknown_mpeg or _mp4.
+        if let (Some(total), None) = (total_row(tag_type, key), &change.value) {
+            generic.remove_key(total);
+            continue;
+        }
+
         let Some(v) = &change.value else { continue };
         if let Some(item_key) = mapped_key(tag_type, key) {
             generic.insert_text(item_key, v.clone());
@@ -1315,6 +1339,12 @@ fn apply_pictures(generic: &mut Tag, pictures: &[PicChange]) {
 fn apply_raw_vorbis(tag: &mut VorbisComments, changes: &[Change]) {
     for change in changes {
         match &change.field {
+            Field::Unknown(key)
+                if total_row(lofty::tag::TagType::VorbisComments, key).is_some() =>
+            {
+                apply_vorbis_total(tag, key, change.value.as_deref());
+            }
+
             Field::Custom(key) | Field::Unknown(key) => {
                 // Not tag.remove: it swaps the matches to the front and reorders every other comment.
                 let items: Vec<(String, String)> = tag
@@ -1330,6 +1360,59 @@ fn apply_raw_vorbis(tag: &mut VorbisComments, changes: &[Change]) {
             }
             _ => {}
         }
+    }
+}
+
+/// Edits the total where the file keeps it, under the key it used: a TOTALDISCS stays TOTALDISCS
+/// and a joined `3/12` stays joined.
+fn apply_vorbis_total(tag: &mut VorbisComments, key: &str, value: Option<&str>) {
+    let total = total_row(lofty::tag::TagType::VorbisComments, key);
+    let number = match total {
+        Some(ItemKey::DiscTotal) => "DISCNUMBER",
+        _ => "TRACKNUMBER",
+    };
+    let is_total = |k: &str| ItemKey::from_key(lofty::tag::TagType::VorbisComments, k) == total;
+
+    // The first total comment takes the value. A second would read back beside it, so it goes.
+    let mut found = false;
+    let mut items: Vec<(String, String)> = tag.take_items().collect();
+    items.retain_mut(|(k, v)| {
+        if !is_total(k) {
+            return true;
+        }
+
+        if found {
+            return false;
+        }
+
+        found = true;
+        match value {
+            Some(new) => {
+                *v = new.to_string();
+                true
+            }
+            None => false,
+        }
+    });
+
+    let joined = items
+        .iter_mut()
+        .find(|(k, v)| k.eq_ignore_ascii_case(number) && v.contains('/'));
+    if let Some((_, v)) = joined {
+        let n = v.split_once('/').map_or("", |(n, _)| n).to_string();
+        *v = match value {
+            Some(new) => format!("{n}/{new}"),
+            None => n,
+        };
+        found = true;
+    }
+
+    if !found && let Some(new) = value {
+        items.push((key.to_string(), new.to_string()));
+    }
+
+    for (k, v) in items {
+        tag.push(k, v);
     }
 }
 
@@ -1366,7 +1449,21 @@ impl Touched {
         };
         for change in changes {
             match &change.field {
-                Field::Custom(key) | Field::Unknown(key) => touched.keys.push(key.clone()),
+                Field::Custom(key) | Field::Unknown(key) => {
+                    touched.keys.push(key.clone());
+
+                    // A Vorbis total row may rewrite a joined number or a total under another
+                    // spelling. Owned by key, so write_vorbis still leaves them out of lofty.
+                    let spellings: &[&str] =
+                        match total_row(lofty::tag::TagType::VorbisComments, key) {
+                            Some(ItemKey::TrackTotal) => {
+                                &["TRACKNUMBER", "TRACKTOTAL", "TOTALTRACKS"]
+                            }
+                            Some(ItemKey::DiscTotal) => &["DISCNUMBER", "DISCTOTAL", "TOTALDISCS"],
+                            _ => &[],
+                        };
+                    touched.keys.extend(spellings.iter().map(|k| k.to_string()));
+                }
 
                 Field::Rating => {
                     touched.rating = true;
@@ -1662,6 +1759,40 @@ fn verify_fields(tmp: &Path, kind: FileType, changes: &[Change]) -> Result<(), S
             ));
         }
     }
+    Ok(())
+}
+
+fn numbers(path: &Path) -> Result<Vec<(Field, Option<String>)>, String> {
+    let fields = read_inner(path)?;
+    Ok([Field::TrackNo, Field::DiscNo]
+        .into_iter()
+        .map(|field| {
+            let value = fields
+                .iter()
+                .find(|(f, _)| *f == field)
+                .map(|(_, v)| v.clone());
+            (field, value)
+        })
+        .collect())
+}
+
+/// A track or disc number the commit didn't set must read back as it was. A total row shares
+/// its frame or atom with the number, so this is what catches an edit that drops it.
+fn verify_numbers(
+    before: &[(Field, Option<String>)],
+    tmp: &Path,
+    changes: &[Change],
+) -> Result<(), String> {
+    let after = numbers(tmp)?;
+    for ((field, old), (_, new)) in before.iter().zip(&after) {
+        let same = old.as_deref().map(number_form) == new.as_deref().map(number_form);
+        if !same && !changes.iter().any(|c| c.field == *field) {
+            return Err(format!(
+                "verify: {field:?} changed across the write: {old:?} to {new:?}"
+            ));
+        }
+    }
+
     Ok(())
 }
 
@@ -5072,6 +5203,117 @@ mod tests {
         assert!(check("swapped.m4a", &[swapped, tool.clone()]).is_err());
         assert!(check("moved.m4a", &[tool.clone(), one.clone(), two]).is_err());
         assert!(check("lost.m4a", &[one, tool]).is_err());
+    }
+
+    fn row(key: &str, value: Option<&str>) -> Change {
+        Change {
+            field: Field::Unknown(key.into()),
+            value: value.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn mp3_and_m4a_total_rows_keep_the_number() {
+        let dir = scratch("total-rows");
+        let body = |path: &Path, id: &str| {
+            plain_frames(path)
+                .1
+                .into_iter()
+                .find(|f| f.id() == id)
+                .map(|f| f.body)
+        };
+        let pair = |path: &Path, kind: &[u8; 4]| {
+            crate::mp4::ilst_children(path)
+                .unwrap()
+                .into_iter()
+                .find(|raw| &raw[4..8] == kind)
+                .map(|raw| raw[raw.len() - 8..].to_vec())
+        };
+
+        for (id, total) in [("TRCK", "13"), ("TPOS", "5")] {
+            let mp3 = mp3_with(&dir, &format!("{id}.mp3"), 4, &library_frames(4), false);
+            // lofty writes the owned frame's number back as an integer, so `03` becomes `3`.
+            let number = if id == "TRCK" { "3" } else { "1" };
+
+            commit(&mp3, &[row(id, Some(total))]).unwrap();
+            assert_eq!(
+                body(&mp3, id),
+                Some(format!("\x03{number}/{total}").into_bytes())
+            );
+
+            commit(&mp3, &[row(id, None)]).unwrap();
+            assert_eq!(body(&mp3, id), Some(format!("\x03{number}").into_bytes()));
+        }
+
+        for (kind, number) in [(b"trkn", 3u8), (b"disk", 1u8)] {
+            let name = String::from_utf8_lossy(kind).to_string();
+            let m4a = m4a_with(&dir, &format!("{name}.m4a"), &library_atoms());
+
+            commit(&m4a, &[row(&name, Some("13"))]).unwrap();
+            assert_eq!(pair(&m4a, kind), Some(vec![0, 0, 0, number, 0, 13, 0, 0]));
+
+            commit(&m4a, &[row(&name, None)]).unwrap();
+            assert_eq!(pair(&m4a, kind), Some(vec![0, 0, 0, number, 0, 0, 0, 0]));
+        }
+    }
+
+    #[test]
+    fn vorbis_total_rows_edit_the_total_where_the_file_keeps_it() {
+        let dir = scratch("vorbis-total-rows");
+        let flac = |name: &str, items: &[&[u8]]| flac_with(&dir, name, b"rox", items);
+
+        let joined = flac(
+            "joined.flac",
+            &[b"TITLE=Old", b"TRACKNUMBER=03/12", b"ARTIST=A"],
+        );
+        commit(&joined, &[row("TRACKTOTAL", Some("13"))]).unwrap();
+        assert_eq!(
+            raw_flac(&joined).1,
+            ["TITLE=Old", "TRACKNUMBER=03/13", "ARTIST=A"]
+        );
+        commit(&joined, &[row("TRACKTOTAL", None)]).unwrap();
+        assert_eq!(
+            raw_flac(&joined).1,
+            ["TITLE=Old", "TRACKNUMBER=03", "ARTIST=A"]
+        );
+
+        let spelled = flac(
+            "spelled.flac",
+            &[b"DISCNUMBER=1", b"TOTALDISCS=2", b"ARTIST=A"],
+        );
+        commit(&spelled, &[row("DISCTOTAL", Some("3"))]).unwrap();
+        assert_eq!(
+            raw_flac(&spelled).1,
+            ["DISCNUMBER=1", "TOTALDISCS=3", "ARTIST=A"]
+        );
+
+        let opus = opus_with(
+            &dir,
+            "joined.opus",
+            &opus_tags(b"rox", &[b"TRACKNUMBER=3/12", b"discnumber=1/2"], &[]),
+        );
+        commit(&opus, &[row("DISCTOTAL", Some("4"))]).unwrap();
+        // lofty's reader capitalises DISCNUMBER on any write, this one included.
+        assert_eq!(
+            raw_comments(&opus).1,
+            ["TRACKNUMBER=3/12", "DISCNUMBER=1/4"]
+        );
+    }
+
+    #[test]
+    fn the_number_check_catches_a_dropped_number() {
+        let dir = scratch("number-check");
+        let with = mp3_with(&dir, "with.mp3", 4, &library_frames(4), false);
+        let frames: Vec<Vec<u8>> = library_frames(4)
+            .into_iter()
+            .filter(|f| &f[..4] != b"TRCK")
+            .collect();
+        let without = mp3_with(&dir, "without.mp3", 4, &frames, false);
+
+        let before = numbers(&with).unwrap();
+        let err = verify_numbers(&before, &without, &[row("TRCK", Some("13"))]).unwrap_err();
+        assert!(err.contains("TrackNo"), "{err}");
+        assert!(verify_numbers(&before, &without, &[clear(Field::TrackNo)]).is_ok());
     }
 
     #[test]

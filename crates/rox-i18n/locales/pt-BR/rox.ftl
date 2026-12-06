@@ -3091,6 +3091,19 @@ tags-repair-select-none = Não selecionar nada
 tags-repair-whole-library = Biblioteca inteira
 tags-repair-window-title = rox - Reparo de tags
 
+tag-write-failed = O arquivo ficou intacto: { $detail }
+tag-write-refused-format = O rox não consegue gravar tags neste tipo de arquivo. O arquivo não foi alterado.
+tag-write-refused-fragmented-mp4 = O rox não consegue gravar tags em um MP4 fragmentado que usa deslocamentos absolutos. O arquivo não foi alterado.
+tag-write-refused-mp3-frame = Este MP3 tem um quadro { $frame } compactado, criptografado ou agrupado que o rox não consegue regravar sem mudanças. O arquivo não foi alterado.
+tag-write-refused-mp4-atom = Este MP4 tem uma tag { $atom } que o rox não consegue regravar sem mudanças. O arquivo não foi alterado.
+tag-write-refused-mp4-entry = Este MP4 tem uma entrada de tag que o rox não consegue ler. O arquivo não foi alterado.
+tag-write-refused-opus-comment = Este arquivo Opus tem um comentário que o rox não consegue regravar sem mudanças. O arquivo não foi alterado.
+tag-write-refused-opus-cover = Este arquivo Opus tem uma capa que o rox não consegue decodificar. O arquivo não foi alterado.
+tag-write-refused-opus-header = O cabeçalho de comentários deste arquivo Opus não pode ser regravado sem mudanças. O arquivo não foi alterado.
+tag-write-refused-opus-replaygain = Arquivos Opus usam ganhos R128, então o rox não grava tags ReplayGain neles. O arquivo não foi alterado.
+tag-write-refused-opus-stream = As páginas deste arquivo Opus estão dispostas de um jeito que o rox não consegue regravar com segurança. O arquivo não foi alterado.
+tag-write-refused-tempo = O rox não consegue gravar um andamento em um arquivo MP4. O arquivo não foi alterado.
+
 ## Convert
 convert-arg-names-file = "{ $token }" nomeia um arquivo; o destino vem da pasta e do padrão
 convert-section-output = Saída

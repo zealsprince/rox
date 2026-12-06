@@ -3139,6 +3139,19 @@ tags-repair-select-none = Select none
 tags-repair-whole-library = Whole library
 tags-repair-window-title = rox - Tag Repair
 
+tag-write-failed = The file was left untouched: { $detail }
+tag-write-refused-format = rox can't write tags into this kind of file. The file wasn't changed.
+tag-write-refused-fragmented-mp4 = rox can't write tags into a fragmented MP4 that uses absolute offsets. The file wasn't changed.
+tag-write-refused-mp3-frame = This MP3 has a compressed, encrypted or grouped { $frame } frame that rox can't write back unchanged. The file wasn't changed.
+tag-write-refused-mp4-atom = This MP4 has a { $atom } tag that rox can't write back unchanged. The file wasn't changed.
+tag-write-refused-mp4-entry = This MP4 has a tag entry rox can't read. The file wasn't changed.
+tag-write-refused-opus-comment = This Opus file has a comment rox can't write back unchanged. The file wasn't changed.
+tag-write-refused-opus-cover = This Opus file has a cover rox can't decode. The file wasn't changed.
+tag-write-refused-opus-header = This Opus file's comment header can't be written back unchanged. The file wasn't changed.
+tag-write-refused-opus-replaygain = Opus files take R128 gains, so rox doesn't write ReplayGain tags into them. The file wasn't changed.
+tag-write-refused-opus-stream = This Opus file's pages are laid out in a way rox can't rewrite safely. The file wasn't changed.
+tag-write-refused-tempo = rox can't write a tempo into an MP4 file. The file wasn't changed.
+
 ## Convert
 
 convert-arg-names-file = "{ $token }" names a file; the destination comes from the folder and the pattern

@@ -534,16 +534,88 @@ fn read_pictures_inner(path: &Path) -> Result<Vec<(PicKind, Vec<u8>, String)>, S
     Ok(out)
 }
 
-pub fn commit(path: &Path, changes: &[Change]) -> Result<(), String> {
+/// Why a commit failed. Display is the English detail, for logs. Whatever the cause, the file was
+/// left as it was.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WriteError {
+    refusal: Option<Refusal>,
+    detail: String,
+}
+
+/// A file the writer won't touch because it couldn't write it back without losing something.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    Format,
+    FragmentedMp4,
+    Tempo,
+    OpusReplayGain,
+    OpusStream,
+    OpusHeader,
+    OpusComment,
+    OpusCover,
+    Mp3Frame(String),
+    Mp4Entry,
+    Mp4Atom(String),
+}
+
+impl WriteError {
+    fn refused(refusal: Refusal, detail: String) -> Self {
+        WriteError {
+            refusal: Some(refusal),
+            detail,
+        }
+    }
+
+    pub fn refusal(&self) -> Option<&Refusal> {
+        self.refusal.as_ref()
+    }
+
+    pub fn detail(&self) -> &str {
+        &self.detail
+    }
+}
+
+impl std::fmt::Display for WriteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.detail)
+    }
+}
+
+impl From<String> for WriteError {
+    fn from(detail: String) -> Self {
+        WriteError {
+            refusal: None,
+            detail,
+        }
+    }
+}
+
+impl From<&str> for WriteError {
+    fn from(detail: &str) -> Self {
+        detail.to_string().into()
+    }
+}
+
+impl From<WriteError> for String {
+    fn from(error: WriteError) -> Self {
+        error.detail
+    }
+}
+
+pub fn commit(path: &Path, changes: &[Change]) -> Result<(), WriteError> {
     commit_with(path, changes, &[])
 }
 
-pub fn commit_with(path: &Path, changes: &[Change], pictures: &[PicChange]) -> Result<(), String> {
+pub fn commit_with(
+    path: &Path,
+    changes: &[Change],
+    pictures: &[PicChange],
+) -> Result<(), WriteError> {
     let tmp = tmp_path(path);
     let result = catch_unwind(AssertUnwindSafe(|| {
         commit_inner(path, &tmp, changes, pictures)
     }))
-    .unwrap_or_else(|_| Err(format!("tag parser panicked on {}", path.display())));
+    .unwrap_or_else(|_| Err(format!("tag parser panicked on {}", path.display()).into()));
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
@@ -560,14 +632,14 @@ pub fn commit_key(
     sub: u16,
     changes: &[Change],
     pictures: &[PicChange],
-) -> Result<(), String> {
+) -> Result<(), WriteError> {
     if !writes_to_file(sub) {
         return Ok(());
     }
     commit_with(path, changes, pictures)
 }
 
-pub fn commit_batch(edits: &[Edit]) -> Vec<(PathBuf, Result<(), String>)> {
+pub fn commit_batch(edits: &[Edit]) -> Vec<(PathBuf, Result<(), WriteError>)> {
     edits
         .iter()
         .map(|edit| {
@@ -579,14 +651,14 @@ pub fn commit_batch(edits: &[Edit]) -> Vec<(PathBuf, Result<(), String>)> {
         .collect()
 }
 
-pub fn commit_replay_gain(path: &Path, gain: ReplayGain) -> Result<(), String> {
+pub fn commit_replay_gain(path: &Path, gain: ReplayGain) -> Result<(), WriteError> {
     match file_type(path) {
         Ok(FileType::Opus) => commit(path, &r128_changes(gain, false)),
         _ => commit(path, &replay_gain_changes(gain)),
     }
 }
 
-pub fn commit_embedding(path: &Path, model: &str, vec: &[f32]) -> Result<(), String> {
+pub fn commit_embedding(path: &Path, model: &str, vec: &[f32]) -> Result<(), WriteError> {
     commit(
         path,
         &[Change {
@@ -697,7 +769,7 @@ pub fn tempo_change(bpm: f32) -> Change {
 }
 
 /// MP4 is refused: lofty's generic tag drops `tmpo`, so it can't verify.
-fn resolve_tempo(kind: FileType, changes: Vec<Change>) -> Result<Vec<Change>, String> {
+fn resolve_tempo(kind: FileType, changes: Vec<Change>) -> Result<Vec<Change>, WriteError> {
     changes
         .into_iter()
         .map(|change| {
@@ -708,7 +780,12 @@ fn resolve_tempo(kind: FileType, changes: Vec<Change>) -> Result<Vec<Change>, St
             let key = match kind {
                 FileType::Mpeg => "TBPM",
                 FileType::Flac | FileType::Opus => "BPM",
-                other => return Err(format!("writing a tempo into {other:?} is not supported")),
+                other => {
+                    return Err(WriteError::refused(
+                        Refusal::Tempo,
+                        format!("writing a tempo into {other:?} is not supported"),
+                    ));
+                }
             };
             Ok(Change {
                 field: Field::Unknown(key.into()),
@@ -723,7 +800,7 @@ fn commit_inner(
     tmp: &Path,
     changes: &[Change],
     pictures: &[PicChange],
-) -> Result<(), String> {
+) -> Result<(), WriteError> {
     let kind = file_type(path)?;
     let stream = match kind {
         FileType::Opus => Some(opus_stream(path)?),
@@ -752,9 +829,10 @@ fn commit_inner(
             .iter()
             .any(|c| matches!(c.field, Field::ReplayGain(_)))
     {
-        return Err(
+        return Err(WriteError::refused(
+            Refusal::OpusReplayGain,
             "writing ReplayGain tags into Opus is not supported: Opus takes R128 gains".into(),
-        );
+        ));
     }
     let audio_hash = match &stream {
         Some(_) => 0,
@@ -811,7 +889,7 @@ fn commit_inner(
         .open(tmp)
         .and_then(|f| f.sync_all())
         .map_err(|e| format!("sync clone: {e}"))?;
-    fs::rename(tmp, path).map_err(|e| format!("rename over original: {e}"))
+    fs::rename(tmp, path).map_err(|e| format!("rename over original: {e}").into())
 }
 
 fn write_tags(
@@ -820,7 +898,7 @@ fn write_tags(
     changes: &[Change],
     rescue: Option<(Vec<u8>, String)>,
     pictures: &[PicChange],
-) -> Result<(), String> {
+) -> Result<(), WriteError> {
     let mut file = fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -875,7 +953,7 @@ fn write_tags(
             mpeg.remove_ape();
             file.rewind().map_err(|e| format!("rewind: {e}"))?;
             mpeg.save_to(&mut file, WriteOptions::default())
-                .map_err(|e| format!("write: {e}"))
+                .map_err(|e| format!("write: {e}").into())
         }
         FileType::Flac => {
             let mut source = crate::tag_source::open(tmp).map_err(|e| format!("open: {e}"))?;
@@ -889,7 +967,7 @@ fn write_tags(
             apply_pictures_ogg(&mut flac, pictures);
             file.rewind().map_err(|e| format!("rewind: {e}"))?;
             flac.save_to(&mut file, WriteOptions::default())
-                .map_err(|e| format!("write: {e}"))
+                .map_err(|e| format!("write: {e}").into())
         }
         FileType::Opus => {
             let mut opus = parse_opus_with(tmp, parse_opts().implicit_conversions(false))?;
@@ -898,7 +976,7 @@ fn write_tags(
             apply_pictures_ogg(tag, pictures);
             file.rewind().map_err(|e| format!("rewind: {e}"))?;
             opus.save_to(&mut file, WriteOptions::default())
-                .map_err(|e| format!("write: {e}"))
+                .map_err(|e| format!("write: {e}").into())
         }
         FileType::Mp4 => {
             let before = crate::mp4::ilst_children(tmp);
@@ -932,7 +1010,7 @@ fn write_tags(
             mp4.set_ilst(ilst);
             file.rewind().map_err(|e| format!("rewind: {e}"))?;
             mp4.save_to(&mut file, WriteOptions::default())
-                .map_err(|e| format!("write: {e}"))
+                .map_err(|e| format!("write: {e}").into())
         }
         _ => unreachable!("file_type only passes writable formats"),
     }
@@ -1359,47 +1437,53 @@ fn is_picture_key(key: &[u8]) -> bool {
 }
 
 /// Refuses, before anything is copied, every shape lofty would rewrite lossily.
-fn opus_stream(path: &Path) -> Result<ogg::Stream, String> {
+fn opus_stream(path: &Path) -> Result<ogg::Stream, WriteError> {
     let stream = ogg::Stream::read(path)?;
-    let refuse = |what: &str| {
-        Err(format!(
-            "writing tags into an Opus file with {what} is not supported: {}",
-            path.display()
+    let refuse = |refusal: Refusal, what: &str| {
+        Err(WriteError::refused(
+            refusal,
+            format!(
+                "writing tags into an Opus file with {what} is not supported: {}",
+                path.display()
+            ),
         ))
     };
 
     if let Some(problem) = stream.problem() {
-        return refuse(problem);
+        return refuse(Refusal::OpusStream, problem);
     }
     let Some(comments) = ogg::comments(&stream.tags) else {
-        return refuse("a malformed comment header");
+        return refuse(Refusal::OpusHeader, "a malformed comment header");
     };
     if std::str::from_utf8(comments.vendor).is_err() {
-        return refuse("a vendor string that isn't UTF-8");
+        return refuse(Refusal::OpusHeader, "a vendor string that isn't UTF-8");
     }
     // RFC 7845 keeps trailing data whose first bit is set, and lofty drops it.
     if comments.trailing.first().is_some_and(|b| b & 1 == 1) {
-        return refuse("binary data after the comments");
+        return refuse(Refusal::OpusHeader, "binary data after the comments");
     }
 
     let mut covers = 0;
     for item in &comments.items {
         let Some((key, value)) = ogg::split_comment(item) else {
-            return refuse("a comment that has no key");
+            return refuse(Refusal::OpusComment, "a comment that has no key");
         };
         if key.is_empty() || !key.iter().all(|b| (0x20..=0x7d).contains(b)) {
-            return refuse("a comment key outside the Vorbis character set");
+            return refuse(
+                Refusal::OpusComment,
+                "a comment key outside the Vorbis character set",
+            );
         }
         if value.is_empty() {
-            return refuse("an empty comment");
+            return refuse(Refusal::OpusComment, "an empty comment");
         }
         if std::str::from_utf8(value).is_err() {
-            return refuse("a comment that isn't UTF-8");
+            return refuse(Refusal::OpusComment, "a comment that isn't UTF-8");
         }
         covers += usize::from(is_picture_key(key));
     }
     if parse_opus(path)?.vorbis_comments().pictures().len() != covers {
-        return refuse("a cover that can't be decoded");
+        return refuse(Refusal::OpusCover, "a cover that can't be decoded");
     }
     Ok(stream)
 }
@@ -1647,23 +1731,36 @@ fn verify_pictures(tmp: &Path, kind: FileType, expected: &[Vec<u8>]) -> Result<(
     Ok(())
 }
 
-fn file_type(path: &Path) -> Result<FileType, String> {
+fn file_type(path: &Path) -> Result<FileType, WriteError> {
     let kind = Probe::open(path)
         .map_err(|e| format!("open: {e}"))?
         .guess_file_type()
         .map_err(|e| format!("probe: {e}"))?
         .file_type()
-        .ok_or_else(|| format!("unrecognized format: {}", path.display()))?;
+        .ok_or_else(|| {
+            WriteError::refused(
+                Refusal::Format,
+                format!("unrecognized format: {}", path.display()),
+            )
+        })?;
     match kind {
         FileType::Mpeg | FileType::Flac | FileType::Opus => Ok(kind),
         // Refuse absolute fragment offsets and `sidx`: lofty patches one moof's base offset and
         // never a sidx, so verify would pass a silently unplayable file.
-        FileType::Mp4 if crate::mp4::has_absolute_fragment_offsets(path) => Err(format!(
-            "writing tags into a fragmented MP4 with absolute offsets is not supported: {}",
-            path.display()
-        )),
+        FileType::Mp4 if crate::mp4::has_absolute_fragment_offsets(path) => {
+            Err(WriteError::refused(
+                Refusal::FragmentedMp4,
+                format!(
+                    "writing tags into a fragmented MP4 with absolute offsets is not supported: {}",
+                    path.display()
+                ),
+            ))
+        }
         FileType::Mp4 => Ok(kind),
-        other => Err(format!("writing {other:?} tags is not supported yet")),
+        other => Err(WriteError::refused(
+            Refusal::Format,
+            format!("writing {other:?} tags is not supported yet"),
+        )),
     }
 }
 
@@ -2066,7 +2163,7 @@ fn keep_unowned_frames(
     before: &(u8, Vec<RawFrame>),
     touched: &Touched,
     pictures: bool,
-) -> Result<Id3v2Tag, String> {
+) -> Result<Id3v2Tag, WriteError> {
     let (version, frames) = before;
     let mut out = Id3v2Tag::default();
     out.set_flags(*merged.flags());
@@ -2082,10 +2179,11 @@ fn keep_unowned_frames(
             continue;
         }
         let Some(plain) = plain else {
-            return Err(format!(
+            let detail = format!(
                 "writing tags into an MP3 file with a compressed, encrypted or grouped {id} frame \
                  is not supported"
-            ));
+            );
+            return Err(WriteError::refused(Refusal::Mp3Frame(id), detail));
         };
         let _ = out.insert(plain.carried());
     }
@@ -2221,26 +2319,28 @@ fn keep_unowned_atoms(
     tmp: &Path,
     touched: &Touched,
     pictures: bool,
-) -> Result<Ilst, String> {
+) -> Result<Ilst, WriteError> {
     let mut kept = Vec::new();
 
     for raw in before.iter().filter(|raw| !is_ilst_padding(raw)) {
         let Some(ident) = atom_ident(raw) else {
-            return Err(
-                "writing tags into an MP4 file with an ilst entry that doesn't parse is \
-                        not supported"
+            return Err(WriteError::refused(
+                Refusal::Mp4Entry,
+                "writing tags into an MP4 file with an ilst entry that doesn't parse is not \
+                 supported"
                     .into(),
-            );
+            ));
         };
         if touched.owns_atom(&ident, pictures) {
             continue;
         }
         let Some(atom) = carried_atom(raw) else {
-            return Err(format!(
-                "writing tags into an MP4 file with a {} atom that can't be written back unchanged \
-                 is not supported",
-                ilst_key(&ident)
-            ));
+            let key = ilst_key(&ident);
+            let detail = format!(
+                "writing tags into an MP4 file with a {key} atom that can't be written back \
+                 unchanged is not supported"
+            );
+            return Err(WriteError::refused(Refusal::Mp4Atom(key), detail));
         };
         kept.push((raw.as_slice(), atom));
     }
@@ -3222,7 +3322,7 @@ mod tests {
         for path in [&offset, &indexed] {
             assert!(!supported(path), "{}", path.display());
             let error = commit(path, &[set(Field::Title, "Nope")]).unwrap_err();
-            assert!(error.contains("fragmented"), "{error}");
+            assert_eq!(error.refusal(), Some(&Refusal::FragmentedMp4), "{error}");
             assert!(read(path).is_err());
         }
         assert!(fs::read(&offset).unwrap().ends_with(&m4a_audio()));
@@ -4051,7 +4151,7 @@ mod tests {
         let before = fs::read(&path).unwrap();
 
         let err = commit(&path, &[tempo_change(120.0)]).unwrap_err();
-        assert!(err.contains("tempo"), "{err}");
+        assert_eq!(err.refusal(), Some(&Refusal::Tempo), "{err}");
         assert_eq!(fs::read(&path).unwrap(), before);
         assert!(!tmp_path(&path).exists());
     }
@@ -4412,7 +4512,8 @@ mod tests {
         let before = fs::read(&path).unwrap();
 
         let err = commit(&path, &[set(Field::Title, "New")]).unwrap_err();
-        assert!(err.contains("NO SEPARATOR"), "{err}");
+        assert!(err.detail().contains("NO SEPARATOR"), "{err}");
+        assert_eq!(err.refusal(), None, "a verify failure isn't a refusal");
         assert_eq!(fs::read(&path).unwrap(), before);
         assert!(!tmp_path(&path).exists());
     }
@@ -4742,7 +4843,7 @@ mod tests {
         let before = fs::read(&path).unwrap();
 
         let err = commit(&path, &[set(Field::Title, "New")]).unwrap_err();
-        assert!(err.contains("TKEY"), "{err}");
+        assert_eq!(err.refusal(), Some(&Refusal::Mp3Frame("TKEY".into())));
         assert_eq!(fs::read(&path).unwrap(), before);
         assert!(!tmp_path(&path).exists());
     }
@@ -4820,7 +4921,7 @@ mod tests {
         let before = fs::read(&path).unwrap();
 
         let err = commit(&path, &[set(Field::Title, "New")]).unwrap_err();
-        assert!(err.contains("\u{a9}too"), "{err}");
+        assert_eq!(err.refusal(), Some(&Refusal::Mp4Atom("\u{a9}too".into())));
         assert_eq!(fs::read(&path).unwrap(), before);
         assert!(!tmp_path(&path).exists());
     }
@@ -5229,7 +5330,7 @@ mod tests {
             &[set(Field::ReplayGain(GainKind::TrackDb), "-1.00 dB")],
         )
         .unwrap_err();
-        assert!(err.contains("R128"), "{err}");
+        assert_eq!(err.refusal(), Some(&Refusal::OpusReplayGain), "{err}");
     }
 
     #[test]
@@ -5454,12 +5555,13 @@ mod tests {
             )
             .expect_err(reason);
             assert_eq!(
-                err,
+                err.detail(),
                 format!(
                     "writing tags into an Opus file with {reason} is not supported: {}",
                     path.display()
                 )
             );
+            assert!(err.refusal().is_some(), "{reason}");
             assert_eq!(fs::read(&path).unwrap(), before, "{reason}");
             assert!(!tmp_path(&path).exists(), "{reason}");
         }

@@ -1237,7 +1237,7 @@ impl MetadataPanel {
                             && edit.key == key
                         {
                             edit.saving = false;
-                            edit.error = Some(e.into());
+                            edit.error = Some(rox_services::tag_errors::describe(&e));
                         }
                     }
                 }

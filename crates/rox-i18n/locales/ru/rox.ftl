@@ -3097,6 +3097,19 @@ tags-repair-select-none = Снять выбор
 tags-repair-whole-library = Вся медиатека
 tags-repair-window-title = rox - Починка тегов
 
+tag-write-failed = Файл остался нетронутым: { $detail }
+tag-write-refused-format = rox не умеет записывать теги в файлы такого типа. Файл не изменён.
+tag-write-refused-fragmented-mp4 = rox не умеет записывать теги во фрагментированный MP4 с абсолютными смещениями. Файл не изменён.
+tag-write-refused-mp3-frame = В этом MP3 есть сжатый, зашифрованный или сгруппированный фрейм { $frame }, который rox не может записать обратно без изменений. Файл не изменён.
+tag-write-refused-mp4-atom = В этом MP4 есть тег { $atom }, который rox не может записать обратно без изменений. Файл не изменён.
+tag-write-refused-mp4-entry = В этом MP4 есть запись тега, которую rox не может прочитать. Файл не изменён.
+tag-write-refused-opus-comment = В этом файле Opus есть комментарий, который rox не может записать обратно без изменений. Файл не изменён.
+tag-write-refused-opus-cover = В этом файле Opus есть обложка, которую rox не может декодировать. Файл не изменён.
+tag-write-refused-opus-header = Заголовок комментариев этого файла Opus нельзя записать обратно без изменений. Файл не изменён.
+tag-write-refused-opus-replaygain = Файлы Opus используют усиление R128, поэтому rox не записывает в них теги ReplayGain. Файл не изменён.
+tag-write-refused-opus-stream = Страницы этого файла Opus расположены так, что rox не может безопасно их перезаписать. Файл не изменён.
+tag-write-refused-tempo = rox не умеет записывать темп в файл MP4. Файл не изменён.
+
 ## Convert
 convert-arg-names-file = «{ $token }» называет файл; путь назначения берётся из папки и шаблона
 convert-section-output = Вывод

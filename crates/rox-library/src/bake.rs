@@ -142,7 +142,7 @@ pub fn apply(item: &Item) -> Result<(), String> {
     if item.changes.is_empty() {
         return Ok(());
     }
-    writer::commit(&item.path, &item.changes)
+    writer::commit(&item.path, &item.changes).map_err(String::from)
 }
 
 pub fn candidates(

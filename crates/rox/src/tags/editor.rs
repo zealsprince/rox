@@ -2146,7 +2146,8 @@ impl TagEditor {
                                 .file_name()
                                 .map(|n| n.to_string_lossy().into_owned())
                                 .unwrap_or_else(|| edit.path.display().to_string());
-                            first_error = Some((ix, format!("{name}: {e}")));
+                            let reason = rox_services::tag_errors::describe(&e);
+                            first_error = Some((ix, format!("{name}: {reason}")));
                         }
                     }
                 }

@@ -2986,6 +2986,19 @@ tags-repair-select-none = 選択を解除
 tags-repair-whole-library = ライブラリ全体
 tags-repair-window-title = rox - タグの修復
 
+tag-write-failed = ファイルは変更されていません: { $detail }
+tag-write-refused-format = rox はこの種類のファイルにタグを書き込めません。ファイルは変更されていません。
+tag-write-refused-fragmented-mp4 = rox は絶対オフセットを使う断片化 MP4 にタグを書き込めません。ファイルは変更されていません。
+tag-write-refused-mp3-frame = この MP3 には、rox がそのまま書き戻せない圧縮・暗号化・グループ化された { $frame } フレームがあります。ファイルは変更されていません。
+tag-write-refused-mp4-atom = この MP4 には、rox がそのまま書き戻せない { $atom } タグがあります。ファイルは変更されていません。
+tag-write-refused-mp4-entry = この MP4 には、rox が読めないタグ項目があります。ファイルは変更されていません。
+tag-write-refused-opus-comment = この Opus ファイルには、rox がそのまま書き戻せないコメントがあります。ファイルは変更されていません。
+tag-write-refused-opus-cover = この Opus ファイルには、rox がデコードできないカバーがあります。ファイルは変更されていません。
+tag-write-refused-opus-header = この Opus ファイルのコメントヘッダーはそのまま書き戻せません。ファイルは変更されていません。
+tag-write-refused-opus-replaygain = Opus ファイルは R128 ゲインを使うため、rox は ReplayGain タグを書き込みません。ファイルは変更されていません。
+tag-write-refused-opus-stream = この Opus ファイルのページ構成は、rox が安全に書き直せない形になっています。ファイルは変更されていません。
+tag-write-refused-tempo = rox は MP4 ファイルにテンポを書き込めません。ファイルは変更されていません。
+
 ## Convert
 convert-arg-names-file = "{ $token }" はファイルを指しています。出力先はフォルダーとパターンから決まります
 convert-section-output = 出力

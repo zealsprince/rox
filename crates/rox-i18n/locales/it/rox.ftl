@@ -3114,6 +3114,19 @@ tags-repair-select-none = Deseleziona tutto
 tags-repair-whole-library = Tutta la libreria
 tags-repair-window-title = rox - Riparazione tag
 
+tag-write-failed = Il file è rimasto intatto: { $detail }
+tag-write-refused-format = rox non può scrivere tag in questo tipo di file. Il file non è stato modificato.
+tag-write-refused-fragmented-mp4 = rox non può scrivere tag in un MP4 frammentato che usa offset assoluti. Il file non è stato modificato.
+tag-write-refused-mp3-frame = Questo MP3 ha un frame { $frame } compresso, cifrato o raggruppato che rox non può riscrivere invariato. Il file non è stato modificato.
+tag-write-refused-mp4-atom = Questo MP4 ha un tag { $atom } che rox non può riscrivere invariato. Il file non è stato modificato.
+tag-write-refused-mp4-entry = Questo MP4 ha una voce di tag che rox non riesce a leggere. Il file non è stato modificato.
+tag-write-refused-opus-comment = Questo file Opus ha un commento che rox non può riscrivere invariato. Il file non è stato modificato.
+tag-write-refused-opus-cover = Questo file Opus ha una copertina che rox non riesce a decodificare. Il file non è stato modificato.
+tag-write-refused-opus-header = L'intestazione dei commenti di questo file Opus non si può riscrivere invariata. Il file non è stato modificato.
+tag-write-refused-opus-replaygain = I file Opus usano guadagni R128, quindi rox non vi scrive tag ReplayGain. Il file non è stato modificato.
+tag-write-refused-opus-stream = Le pagine di questo file Opus sono disposte in un modo che rox non può riscrivere in sicurezza. Il file non è stato modificato.
+tag-write-refused-tempo = rox non può scrivere un tempo in un file MP4. Il file non è stato modificato.
+
 ## Convert
 convert-arg-names-file = "{ $token }" nomina un file; la destinazione viene dalla cartella e dallo schema
 convert-section-output = Output

@@ -2046,7 +2046,8 @@ impl Library {
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_else(|| path.display().to_string());
                     this.update(cx, |this, cx| {
-                        this.status = format!("rating: {name}: {e}").into();
+                        let reason = crate::tag_errors::describe(&e);
+                        this.status = format!("rating: {name}: {reason}").into();
                         cx.notify();
                     })
                     .ok();

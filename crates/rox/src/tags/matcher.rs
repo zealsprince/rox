@@ -407,7 +407,7 @@ impl TagMatch {
                         }
                         Some(Err(e)) => {
                             this.saving = false;
-                            this.error = Some(e.into());
+                            this.error = Some(rox_services::tag_errors::describe(&e));
                             cx.notify();
                         }
                         None => {

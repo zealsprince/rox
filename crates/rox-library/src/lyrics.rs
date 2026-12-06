@@ -174,6 +174,7 @@ pub fn save(
                     value,
                 }],
             )
+            .map_err(String::from)
         }
         Source::Sidecar(file) => save_file(file, text, false),
         Source::Store(file) => save_file(file, text, true),

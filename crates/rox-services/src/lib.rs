@@ -31,6 +31,7 @@ pub mod selection;
 pub mod sources;
 pub mod sources_registry;
 pub mod station_art;
+pub mod tag_errors;
 pub mod thumbs;
 pub mod track_stats;
 pub mod undo;

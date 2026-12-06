@@ -593,8 +593,9 @@ impl GenreTagger {
                                 .file_name()
                                 .map(|n| n.to_string_lossy().into_owned())
                                 .unwrap_or_else(|| job.key.path.display().to_string());
+                            let reason = rox_services::tag_errors::describe(&e).to_string();
                             failure = Some(
-                                rox_i18n::t!("tag-genres-write-error", name = name, error = e)
+                                rox_i18n::t!("tag-genres-write-error", name = name, error = reason)
                                     .to_string()
                                     .into(),
                             );

@@ -454,7 +454,8 @@ impl CoverEditor {
                                 .file_name()
                                 .map(|n| n.to_string_lossy().into_owned())
                                 .unwrap_or_else(|| edit.path.display().to_string());
-                            first_error = Some(format!("{name}: {e}"));
+                            let reason = rox_services::tag_errors::describe(&e);
+                            first_error = Some(format!("{name}: {reason}"));
                         }
                     }
                 }

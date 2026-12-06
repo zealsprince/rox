@@ -2985,6 +2985,19 @@ tags-repair-select-none = 全不选
 tags-repair-whole-library = 整个媒体库
 tags-repair-window-title = rox - 标签修复
 
+tag-write-failed = 文件未被改动：{ $detail }
+tag-write-refused-format = rox 无法向这类文件写入标签。文件未被修改。
+tag-write-refused-fragmented-mp4 = rox 无法向使用绝对偏移的分片 MP4 写入标签。文件未被修改。
+tag-write-refused-mp3-frame = 这个 MP3 含有压缩、加密或分组的 { $frame } 帧，rox 无法原样写回。文件未被修改。
+tag-write-refused-mp4-atom = 这个 MP4 含有 rox 无法原样写回的 { $atom } 标签。文件未被修改。
+tag-write-refused-mp4-entry = 这个 MP4 含有 rox 无法读取的标签条目。文件未被修改。
+tag-write-refused-opus-comment = 这个 Opus 文件含有 rox 无法原样写回的注释。文件未被修改。
+tag-write-refused-opus-cover = 这个 Opus 文件含有 rox 无法解码的封面。文件未被修改。
+tag-write-refused-opus-header = 这个 Opus 文件的注释头无法原样写回。文件未被修改。
+tag-write-refused-opus-replaygain = Opus 文件使用 R128 增益，因此 rox 不向其写入 ReplayGain 标签。文件未被修改。
+tag-write-refused-opus-stream = 这个 Opus 文件的页面排布方式让 rox 无法安全地重写。文件未被修改。
+tag-write-refused-tempo = rox 无法向 MP4 文件写入速度。文件未被修改。
+
 ## Convert
 convert-arg-names-file = “{ $token }”指的是一个文件；目标位置由文件夹和模式决定
 convert-section-output = 输出

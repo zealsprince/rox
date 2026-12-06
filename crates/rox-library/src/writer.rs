@@ -417,6 +417,19 @@ fn mapped_unknowns(
             Some(mapped) => mapped.to_string(),
             None => format!("{key:?}"),
         };
+
+        // TRACKTOTAL and TOTALTRACKS both land on one row. Two that agree are one total.
+        let total = matches!(key, ItemKey::TrackTotal | ItemKey::DiscTotal);
+        if total && let UnknownValue::Text(text) = &value {
+            let repeat = out.iter().any(|(k, v)| {
+                k == &label
+                    && matches!(v, UnknownValue::Text(prior) if prior.split("; ").any(|p| p == text))
+            });
+            if repeat {
+                continue;
+            }
+        }
+
         push_unknown(out, label, value);
     }
 }
@@ -1389,27 +1402,16 @@ fn apply_vorbis_total(tag: &mut VorbisComments, key: &str, value: Option<&str>) 
     };
     let is_total = |k: &str| ItemKey::from_key(lofty::tag::TagType::VorbisComments, k) == total;
 
-    // The first total comment takes the value. A second would read back beside it, so it goes.
-    let mut found = false;
+    // Every total comment takes the value in its own key and place, so equal totals read as one.
     let mut items: Vec<(String, String)> = tag.take_items().collect();
-    items.retain_mut(|(k, v)| {
-        if !is_total(k) {
-            return true;
-        }
-
-        if found {
-            return false;
-        }
-
-        found = true;
-        match value {
-            Some(new) => {
-                *v = new.to_string();
-                true
-            }
-            None => false,
-        }
-    });
+    let mut found = items.iter().any(|(k, _)| is_total(k));
+    match value {
+        Some(new) => items
+            .iter_mut()
+            .filter(|(k, _)| is_total(k))
+            .for_each(|(_, v)| *v = new.to_string()),
+        None => items.retain(|(k, _)| !is_total(k)),
+    }
 
     let joined = items
         .iter_mut()
@@ -5450,6 +5452,125 @@ mod tests {
                 "TRACKNUMBER=5"
             ]
         );
+    }
+
+    #[test]
+    fn two_total_comments_edit_together_and_read_as_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "two-totals");
+        let text = |path: &Path, key: &str| {
+            read_unknown(path)
+                .unwrap()
+                .into_iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| match v {
+                    UnknownValue::Text(text) => text,
+                    UnknownValue::Binary(_) => panic!("{key} read as binary"),
+                })
+        };
+
+        let items: [&[u8]; 7] = [
+            b"TRACKNUMBER=3",
+            b"totaltracks=12",
+            b"MOOD=Calm",
+            b"TRACKTOTAL=12",
+            b"DISCNUMBER=1/2",
+            b"TOTALDISCS=2",
+            b"MOOD=Calm",
+        ];
+        let differ: [&[u8]; 3] = [b"TRACKNUMBER=3", b"TRACKTOTAL=12", b"TOTALTRACKS=13"];
+
+        // Each format gets the same files: equal totals, a joined number beside a total, and
+        // totals that disagree.
+        type Raw = fn(&Path) -> Vec<String>;
+        let make = |name: &str, items: &[&[u8]], opus: bool| -> PathBuf {
+            if opus {
+                opus_with(
+                    &dir,
+                    &format!("{name}.opus"),
+                    &opus_tags(b"rox", items, &[]),
+                )
+            } else {
+                flac_with(&dir, &format!("{name}.flac"), b"rox", items)
+            }
+        };
+        let formats: [(bool, Raw); 2] = [(false, |p| raw_flac(p).1), (true, |p| raw_comments(p).1)];
+
+        for (opus, raw) in formats {
+            let path = make("equal", &items, opus);
+            assert_eq!(
+                text(&path, "TRACKTOTAL").as_deref(),
+                Some("12"),
+                "opus {opus}"
+            );
+            assert_eq!(
+                text(&path, "DISCTOTAL").as_deref(),
+                Some("2"),
+                "opus {opus}"
+            );
+            // Any other repeated comment still reads as two values, equal or not.
+            assert_eq!(
+                text(&path, "MOOD").as_deref(),
+                Some("Calm; Calm"),
+                "opus {opus}"
+            );
+
+            commit(
+                &path,
+                &[row("TRACKTOTAL", Some("13")), row("DISCTOTAL", Some("3"))],
+            )
+            .unwrap();
+            assert_eq!(
+                raw(&path),
+                [
+                    "TRACKNUMBER=3",
+                    "totaltracks=13",
+                    "MOOD=Calm",
+                    "TRACKTOTAL=13",
+                    "DISCNUMBER=1/3",
+                    "TOTALDISCS=3",
+                    "MOOD=Calm"
+                ],
+                "opus {opus}"
+            );
+            assert_eq!(
+                text(&path, "TRACKTOTAL").as_deref(),
+                Some("13"),
+                "opus {opus}"
+            );
+            assert_eq!(
+                text(&path, "DISCTOTAL").as_deref(),
+                Some("3"),
+                "opus {opus}"
+            );
+
+            commit(&path, &[row("TRACKTOTAL", None), row("DISCTOTAL", None)]).unwrap();
+            assert_eq!(
+                raw(&path),
+                ["TRACKNUMBER=3", "MOOD=Calm", "DISCNUMBER=1", "MOOD=Calm"],
+                "opus {opus}"
+            );
+            assert_eq!(text(&path, "TRACKTOTAL"), None, "opus {opus}");
+
+            // Totals that disagree show both, and an edit gives them one value.
+            let path = make("differ", &differ, opus);
+            assert_eq!(
+                text(&path, "TRACKTOTAL").as_deref(),
+                Some("12; 13"),
+                "opus {opus}"
+            );
+            commit(&path, &[row("TRACKTOTAL", Some("14"))]).unwrap();
+            assert_eq!(
+                raw(&path),
+                ["TRACKNUMBER=3", "TRACKTOTAL=14", "TOTALTRACKS=14"],
+                "opus {opus}"
+            );
+            assert_eq!(
+                text(&path, "TRACKTOTAL").as_deref(),
+                Some("14"),
+                "opus {opus}"
+            );
+        }
     }
 
     #[test]

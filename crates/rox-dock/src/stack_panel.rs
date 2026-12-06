@@ -182,8 +182,40 @@ impl StackPanel {
         })
     }
 
+    /// What the last paint drew each child at along the axis. A child the split doesn't draw
+    /// is 0, whatever weight it still holds.
     pub fn solved_sizes(&self, cx: &App) -> Vec<Pixels> {
-        self.state.read(cx).sizes().clone()
+        let lone = self.is_last_panel(cx);
+        let state = self.state.read(cx);
+
+        self.panels
+            .iter()
+            .enumerate()
+            .map(|(ix, panel)| {
+                if !self.shows(panel, lone, cx) {
+                    return Pixels::ZERO;
+                }
+
+                // Before a first paint there are no bounds, so the stored size stands in.
+                state
+                    .panel_bounds(ix)
+                    .map(|bounds| bounds.size.along(self.axis))
+                    .filter(|size| *size > Pixels::ZERO)
+                    .or_else(|| state.sizes().get(ix).copied())
+                    .unwrap_or(Pixels::ZERO)
+            })
+            .collect()
+    }
+
+    /// An empty group is drawn at no size, except the lone one in a nested area, which stays
+    /// as the place to fill.
+    fn shows(&self, panel: &Arc<dyn PanelView>, lone: bool, cx: &App) -> bool {
+        panel.visible(cx)
+            || lone
+                && panel
+                    .view()
+                    .downcast::<TabPanel>()
+                    .is_ok_and(|tabs| tabs.read(cx).empty_in_nested_area(cx))
     }
 
     pub fn shares(&self, cx: &App) -> Shares {
@@ -528,12 +560,6 @@ impl Render for StackPanel {
         self.watch.sync(cx.entity_id(), &watched, cx);
 
         let lone = self.is_last_panel(cx);
-        let kept = |panel: &Arc<dyn PanelView>, cx: &App| {
-            lone && panel
-                .view()
-                .downcast::<TabPanel>()
-                .is_ok_and(|tabs| tabs.read(cx).empty_in_nested_area(cx))
-        };
 
         h_flex()
             .size_full()
@@ -556,7 +582,7 @@ impl Render for StackPanel {
                                     .view()
                                     .cached(StyleRefinement::default().absolute().size_full()),
                             )
-                            .visible(panel.visible(cx) || kept(&panel, cx))
+                            .visible(self.shows(&panel, lone, cx))
                     })),
             )
     }

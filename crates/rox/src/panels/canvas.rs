@@ -301,6 +301,12 @@ fn boxes_in(node: &Value, edges: [f32; 4], out: &mut Vec<GroupBox>) {
     let stack = node.pointer("/info/stack");
     let children = node.get("children").and_then(Value::as_array);
     let (Some(stack), Some(children)) = (stack, children) else {
+        // The dock draws a group with nothing in it at no size, and an item of no size has
+        // nothing to show or fill.
+        if edges[2] - edges[0] <= 0. || edges[3] - edges[1] <= 0. {
+            return;
+        }
+
         out.push(GroupBox {
             edges,
             node: node.clone(),
@@ -4415,6 +4421,86 @@ mod tests {
         assert_eq!(items[0].place.anchor, Anchor::TopLeft);
         assert_eq!(items[0].place.position.resolve([1280., 720.]), [0.; 3]);
         assert_eq!(items[0].place.size, [Length::Stage(1.), Length::Stage(1.)]);
+    }
+
+    fn assert_drawn_at(items: &[CanvasItem], want: &[[f32; 4]], area: [f32; 2]) {
+        assert_eq!(items.len(), want.len(), "{items:?}");
+
+        for (item, want) in items.iter().zip(want) {
+            let px = at(*want, area);
+            let got = drawn(item, area);
+            assert!(
+                got.iter().zip(px).all(|(a, b)| (a - b).abs() < 0.01),
+                "{} at {got:?}, the group at {px:?}",
+                item.id
+            );
+        }
+    }
+
+    #[test]
+    fn one_panel_filling_the_window_fills_the_stage() {
+        let area = [1600., 970.];
+        let layout = dump(split(1, &[970.], vec![tabs("a", &["milkdrop"], 0)]));
+
+        assert_drawn_at(&split_items(layout, area), &[[0., 0., 1., 1.]], area);
+    }
+
+    #[test]
+    fn a_split_of_two_keeps_both_where_they_were_drawn() {
+        let area = [1600., 970.];
+        let layout = dump(split(
+            0,
+            &[400., 1200.],
+            vec![tabs("a", &["library"], 0), tabs("b", &["milkdrop"], 0)],
+        ));
+
+        assert_drawn_at(
+            &split_items(layout, area),
+            &[[0., 0., 0.25, 1.], [0.25, 0., 1., 1.]],
+            area,
+        );
+    }
+
+    #[test]
+    fn an_empty_group_drawn_at_no_size_becomes_no_item() {
+        let area = [1600., 970.];
+        let empty = tabs("empty", &[], 0);
+
+        // The empty window's layout with one panel added below its empty group.
+        let layout = dump(split(
+            1,
+            &[0., 970.],
+            vec![
+                empty.clone(),
+                split(0, &[1600.], vec![tabs("a", &["milkdrop"], 0)]),
+            ],
+        ));
+        let items = split_items(layout, area);
+        assert_drawn_at(&items, &[[0., 0., 1., 1.]], area);
+
+        let Content::Grid { dock } = &items[0].content else {
+            panic!("a grid");
+        };
+        assert_eq!(
+            dock["center"]["children"][0]["children"][0]["panel_name"],
+            "milkdrop"
+        );
+        assert_eq!(items[0].id, "grid");
+
+        let beside = dump(split(
+            0,
+            &[600., 0., 1000.],
+            vec![
+                tabs("a", &["library"], 0),
+                empty,
+                tabs("b", &["milkdrop"], 0),
+            ],
+        ));
+        assert_drawn_at(
+            &split_items(beside, area),
+            &[[0., 0., 0.375, 1.], [0.375, 0., 1., 1.]],
+            area,
+        );
     }
 
     #[test]

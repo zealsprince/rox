@@ -104,8 +104,9 @@ trash = { version = "5", default-features = false, features = ["coinit_multithre
 url = "2"
 
 [target.'cfg(unix)'.dependencies]
-# The glibc malloc knobs (see tune_allocator), and the termination signal
-# handler in startup/signals.rs.
+# The glibc malloc knobs (see tune_allocator), the termination signal
+# handler in startup/signals.rs, and the handoff peer's process id in
+# startup/single_instance.rs.
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]

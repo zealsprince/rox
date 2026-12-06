@@ -2393,6 +2393,8 @@ launch-no-wayland = { $socket } の Wayland コンポジターに接続できま
 launch-no-wayland-x11 = DISPLAY も設定されています。WAYLAND_DISPLAY を外すと rox は X11 で起動します。
 launch-no-x11 = X11 ディスプレイ { $display } に接続できませんでした: { $reason }。X サーバーが動いているか、このユーザーが接続できるか確認してください。
 launch-no-gpu = グラフィックドライバーを起動できませんでした: { $reason }。この GPU 用の Vulkan ドライバーがインストールされているか確認してください。
+launch-not-answering = rox はこのデータフォルダーですでに動いていますが、5 秒以内に応答しませんでした。ウィンドウが応答しない場合は、閉じるかプロセスを終了してから rox をもう一度起動してください。
+launch-not-answering-pid = プロセス ID は { $pid } です。
 
 ## Welcome window
 welcome-add-folder = フォルダーを追加

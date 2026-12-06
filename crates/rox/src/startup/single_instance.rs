@@ -78,9 +78,15 @@ pub fn claim(args: &LaunchArgs) -> Option<Server> {
 
     // A running rox may have fallen back past the runtime folder, so every place gets asked.
     let paths = socket_paths();
-    let launch = Launch::new(args);
-    if paths.iter().any(|path| hand_off(path, &launch)) {
-        return None;
+    let payload = serde_json::to_vec(&Launch::new(args)).unwrap_or_default();
+    for path in &paths {
+        match hand_off(path, &payload, ANSWER_WAIT) {
+            HandOff::Taken => return None,
+            HandOff::Nobody => {}
+
+            // Starting beside it would put two rox on one data folder, the thing the guard is for.
+            HandOff::Silent(pid) => crate::startup::no_window::give_up(|| not_answering(pid)),
+        }
     }
 
     let mut failed = Vec::new();
@@ -94,16 +100,98 @@ pub fn claim(args: &LaunchArgs) -> Option<Server> {
     unguarded(Some(failed.join("; ")))
 }
 
+/// How long a launch waits for the running rox to take its files. A rox still starting answers
+/// once its first window is up, which takes under a second.
 #[cfg(unix)]
-fn hand_off(path: &Path, launch: &Launch) -> bool {
-    use std::io::Write as _;
+const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The running rox's answer once it has taken a launch.
+#[cfg(unix)]
+const TAKEN: &[u8] = b"ok\n";
+
+#[cfg(unix)]
+#[derive(Debug, PartialEq)]
+enum HandOff {
+    Taken,
+
+    /// No rox there, or a socket left by one that's gone.
+    Nobody,
+
+    /// A rox holds the socket but didn't answer in time, the peer's process id with it when known.
+    Silent(Option<u32>),
+}
+
+#[cfg(unix)]
+fn hand_off(path: &Path, payload: &[u8], wait: std::time::Duration) -> HandOff {
+    use std::io::{ErrorKind, Read as _, Write as _};
 
     let Ok(mut stream) = std::os::unix::net::UnixStream::connect(path) else {
-        return false;
+        return HandOff::Nobody;
     };
-    let payload = serde_json::to_vec(launch).unwrap_or_default();
 
-    stream.write_all(&payload).is_ok() && stream.flush().is_ok()
+    // Closing our half tells the running rox the payload is whole.
+    let sent =
+        stream.write_all(payload).is_ok() && stream.shutdown(std::net::Shutdown::Write).is_ok();
+    if !sent {
+        return HandOff::Nobody;
+    }
+
+    // A connect and a write both land in the socket's backlog even when the rox behind it is
+    // stopped, so only a reply says it's alive. A build from before the reply reads the payload
+    // and closes without one, which arrives as an empty read and counts as taken.
+    let _ = stream.set_read_timeout(Some(wait));
+    let mut answer = [0; TAKEN.len()];
+    match stream.read(&mut answer) {
+        Ok(_) => HandOff::Taken,
+        Err(err) if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+            HandOff::Silent(peer_pid(&stream))
+        }
+        Err(_) => HandOff::Nobody,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn peer_pid(stream: &std::os::unix::net::UnixStream) -> Option<u32> {
+    use std::os::fd::AsRawFd as _;
+
+    let mut cred = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: the fd is open for the stream's lifetime, and cred and len are sized for
+    // SO_PEERCRED.
+    let read = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut cred).cast(),
+            &mut len,
+        )
+    };
+
+    (read == 0 && cred.pid > 0).then_some(cred.pid as u32)
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn peer_pid(_stream: &std::os::unix::net::UnixStream) -> Option<u32> {
+    None
+}
+
+#[cfg(unix)]
+fn not_answering(pid: Option<u32>) -> String {
+    let line = rox_i18n::t!("launch-not-answering");
+
+    // As text, so the id isn't grouped like a count.
+    match pid {
+        Some(pid) => format!(
+            "{line} {}",
+            rox_i18n::t!("launch-not-answering-pid", pid = pid.to_string())
+        ),
+        None => line.to_string(),
+    }
 }
 
 /// Binds under our own name and renames into place, so two cold launches can't unlink each other.
@@ -163,7 +251,7 @@ pub fn claim(_args: &LaunchArgs) -> Option<Server> {
 
 #[cfg(unix)]
 pub fn serve(server: Server, cx: &mut App) {
-    use std::io::Read as _;
+    use std::io::{Read as _, Write as _};
     use std::os::unix::fs::MetadataExt as _;
 
     if let Some(reason) = server.unguarded {
@@ -185,7 +273,7 @@ pub fn serve(server: Server, cx: &mut App) {
             }
             match serde_json::from_slice::<Launch>(&payload) {
                 Ok(launch) => {
-                    if tx.send_blocking(launch).is_err() {
+                    if tx.send_blocking((launch, stream)).is_err() {
                         break;
                     }
                 }
@@ -194,10 +282,14 @@ pub fn serve(server: Server, cx: &mut App) {
         }
     });
     cx.spawn(async move |cx| {
-        while let Ok(launch) = launches.recv().await {
+        while let Ok((launch, mut stream)) = launches.recv().await {
             if cx.update(|cx| adopt(launch, cx)).is_err() {
                 break;
             }
+
+            // Answered once the launch is adopted, so a rox whose window thread is stuck stays
+            // silent and the waiting launch says so.
+            let _ = stream.write_all(TAKEN);
         }
     })
     .detach();
@@ -319,5 +411,99 @@ mod tests {
         };
 
         assert_eq!(Launch::new(&args).documents, ["rox://install/x"]);
+    }
+
+    #[cfg(unix)]
+    mod hand_off {
+        use super::super::*;
+        use std::io::{Read as _, Write as _};
+        use std::os::unix::net::UnixListener;
+        use std::time::Duration;
+
+        const SHORT: Duration = Duration::from_millis(300);
+
+        fn scratch(name: &str) -> PathBuf {
+            let path =
+                std::env::temp_dir().join(format!("rox-si-{name}-{}.sock", std::process::id()));
+            let _ = std::fs::remove_file(&path);
+            path
+        }
+
+        /// A running rox that reads the whole launch, then answers or (an older build) doesn't.
+        fn running(path: &Path, answer: bool) -> std::thread::JoinHandle<Vec<u8>> {
+            let listener = UnixListener::bind(path).unwrap();
+
+            std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut payload = Vec::new();
+                stream.read_to_end(&mut payload).unwrap();
+                if answer {
+                    stream.write_all(TAKEN).unwrap();
+                }
+                payload
+            })
+        }
+
+        #[test]
+        fn an_answer_means_the_launch_was_taken() {
+            let path = scratch("answer");
+            let rox = running(&path, true);
+
+            assert_eq!(hand_off(&path, b"{}", SHORT), HandOff::Taken);
+            assert_eq!(rox.join().unwrap(), b"{}");
+            let _ = std::fs::remove_file(&path);
+        }
+
+        #[test]
+        fn an_older_rox_closing_without_an_answer_still_took_it() {
+            let path = scratch("older");
+            let rox = running(&path, false);
+
+            assert_eq!(hand_off(&path, b"{}", SHORT), HandOff::Taken);
+            rox.join().unwrap();
+            let _ = std::fs::remove_file(&path);
+        }
+
+        #[test]
+        fn a_rox_that_never_reads_is_silent() {
+            let path = scratch("stopped");
+            // Bound and listening but never accepting, the way a stopped process looks.
+            let _listener = UnixListener::bind(&path).unwrap();
+
+            let answer = hand_off(&path, b"{}", SHORT);
+
+            assert!(matches!(answer, HandOff::Silent(_)), "{answer:?}");
+            let _ = std::fs::remove_file(&path);
+        }
+
+        #[test]
+        fn a_socket_nobody_holds_is_nobody() {
+            let path = scratch("stale");
+            drop(UnixListener::bind(&path).unwrap());
+
+            assert_eq!(hand_off(&path, b"{}", SHORT), HandOff::Nobody);
+            let _ = std::fs::remove_file(&path);
+        }
+
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn the_silent_peer_names_its_process() {
+            let path = scratch("pid");
+            let _listener = UnixListener::bind(&path).unwrap();
+
+            let answer = hand_off(&path, b"{}", SHORT);
+
+            assert_eq!(answer, HandOff::Silent(Some(std::process::id())));
+            let _ = std::fs::remove_file(&path);
+        }
+
+        #[test]
+        fn a_place_that_cant_hold_a_socket_wont_bind() {
+            let blocker = scratch("blocker");
+            std::fs::write(&blocker, b"").unwrap();
+
+            assert!(bind(&blocker.join("rox.sock")).is_err());
+            let _ = std::fs::remove_file(&blocker);
+        }
     }
 }

@@ -2392,6 +2392,8 @@ launch-no-wayland = rox 无法连接位于 { $socket } 的 Wayland 合成器。�
 launch-no-wayland-x11 = DISPLAY 也已设置：取消设置 WAYLAND_DISPLAY 即可让 rox 改用 X11 启动。
 launch-no-x11 = rox 无法连接 X11 显示 { $display }：{ $reason }。请确认 X 服务器正在运行，并且此用户可以连接。
 launch-no-gpu = rox 无法启动显卡驱动：{ $reason }。请确认已为这块 GPU 安装 Vulkan 驱动。
+launch-not-answering = rox 已在使用这个数据文件夹运行，但 5 秒内没有响应。如果它的窗口已无响应，请关闭它或结束该进程，然后重新启动 rox。
+launch-not-answering-pid = 它的进程 ID 是 { $pid }。
 
 ## Welcome window
 welcome-add-folder = 添加文件夹

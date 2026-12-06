@@ -2531,6 +2531,8 @@ launch-no-wayland = rox couldn't reach the Wayland compositor at { $socket }. Ch
 launch-no-wayland-x11 = DISPLAY is set too: unset WAYLAND_DISPLAY to start rox on X11 instead.
 launch-no-x11 = rox couldn't connect to the X11 display { $display }: { $reason }. Check that the X server is running and that this user may connect to it.
 launch-no-gpu = rox couldn't start the graphics driver: { $reason }. Check that a Vulkan driver for this GPU is installed.
+launch-not-answering = rox is already running on this data folder but didn't answer within 5 seconds. If its window has stopped responding, close it or end the process, then start rox again.
+launch-not-answering-pid = Its process id is { $pid }.
 
 ## Welcome window
 

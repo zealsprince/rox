@@ -2450,6 +2450,8 @@ launch-no-wayland = rox konnte den Wayland-Compositor unter { $socket } nicht er
 launch-no-wayland-x11 = DISPLAY ist ebenfalls gesetzt: entferne WAYLAND_DISPLAY, um rox stattdessen unter X11 zu starten.
 launch-no-x11 = rox konnte keine Verbindung zum X11-Display { $display } herstellen: { $reason }. Prüfe, ob der X-Server läuft und dieser Benutzer sich verbinden darf.
 launch-no-gpu = rox konnte den Grafiktreiber nicht starten: { $reason }. Prüfe, ob ein Vulkan-Treiber für diese GPU installiert ist.
+launch-not-answering = rox läuft bereits mit diesem Datenordner, hat aber nicht innerhalb von 5 Sekunden geantwortet. Wenn sein Fenster nicht mehr reagiert, schließe es oder beende den Prozess und starte rox dann neu.
+launch-not-answering-pid = Seine Prozess-ID ist { $pid }.
 
 ## Welcome window
 welcome-add-folder = Ordner hinzufügen

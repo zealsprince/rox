@@ -49,6 +49,45 @@ macro_rules! opens_settings {
     };
 }
 
+/// The chrome methods most panels share: `tab_name`, `locked`, `max_size` and `dump`, all read
+/// from a `config` field that holds a `chrome: PanelChrome` and serializes. The panel still
+/// writes `min_size`, since `max_size` builds on it.
+///
+/// `chrome_panel!(own dump)` leaves `dump` out, for a panel that saves more than its config.
+/// A panel whose title, lock or size works any other way writes these methods by hand instead.
+#[macro_export]
+macro_rules! chrome_panel {
+    () => {
+        $crate::chrome_panel!(own dump);
+
+        fn dump(&self, _cx: &gpui::App) -> rox_dock::PanelState {
+            let mut state = rox_dock::PanelState::new(self);
+            state.info = rox_dock::PanelInfo::panel(
+                serde_json::to_value(&self.config).unwrap_or(serde_json::Value::Null),
+            );
+            state
+        }
+    };
+
+    (own dump) => {
+        fn tab_name(&self, _cx: &gpui::App) -> Option<gpui::SharedString> {
+            self.config
+                .chrome
+                .title
+                .clone()
+                .map(gpui::SharedString::from)
+        }
+
+        fn locked(&self, _cx: &gpui::App) -> bool {
+            self.config.chrome.locked
+        }
+
+        fn max_size(&self, cx: &gpui::App) -> gpui::Size<gpui::Pixels> {
+            $crate::panel::chrome_max_size(&self.config.chrome, self.min_size(cx))
+        }
+    };
+}
+
 const RENAME_CONTEXT: &str = "PanelRename";
 const PRESET_CONTEXT: &str = "PanelSavePreset";
 

@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lib]
+# No doc examples in this crate, so rustdoc's test pass would only cost a build.
+doctest = false
+
 [dependencies]
 # ryu is the f64-to-decimal path behind format_float.
 fixed_decimal = { version = "0.7", features = ["ryu"] }

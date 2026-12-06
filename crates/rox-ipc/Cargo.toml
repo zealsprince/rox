@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lib]
+# No doc examples in this crate, so rustdoc's test pass would only cost a build.
+doctest = false
+
 [dependencies]
 # The wire format: one JSON-RPC object per line.
 serde = { version = "1", features = ["derive"] }

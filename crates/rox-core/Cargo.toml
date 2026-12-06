@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lib]
+# No doc examples in this crate, so rustdoc's test pass would only cost a build.
+doctest = false
+
 [dependencies]
 # The live setters push the palette, locale, and dock flags straight through.
 rox-design = { path = "../rox-design" }

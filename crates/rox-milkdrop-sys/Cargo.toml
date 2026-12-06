@@ -8,6 +8,10 @@ license.workspace = true
 # static C++ library with global state into one binary.
 links = "projectM"
 
+[lib]
+# No doc examples in this crate, so rustdoc's test pass would only cost a build.
+doctest = false
+
 [build-dependencies]
 # libprojectM only ships a CMake build, and it pulls in its own vendored glm,
 # glad and projectm-eval, so build.rs drives cmake over the vendored tree

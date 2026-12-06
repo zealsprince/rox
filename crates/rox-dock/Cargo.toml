@@ -9,6 +9,10 @@ version.workspace = true
 edition = "2024"
 license = "Apache-2.0"
 
+[lib]
+# No doc examples in this crate, so rustdoc's test pass would only cost a build.
+doctest = false
+
 [dependencies]
 gpui = { workspace = true }
 gpui-component = { workspace = true }

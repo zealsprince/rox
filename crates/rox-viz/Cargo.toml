@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lib]
+# No doc examples in this crate, so rustdoc's test pass would only cost a build.
+doctest = false
+
 [dependencies]
 # Pure-Rust sin, cos and pow for the window, twiddles and band edges. The
 # platform libms round a few of those differently in the last bit, and

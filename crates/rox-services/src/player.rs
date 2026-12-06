@@ -766,6 +766,9 @@ pub struct Player {
     /// A play waiting on its output, or parked after the open failed or went quiet.
     pending: Option<PendingPlay>,
     opener: Option<OutputOpen>,
+    /// A lost device reopening under the running engine.
+    swapping: Option<OutputOpen>,
+    swap_limit: Option<Task<()>>,
     stuck: Vec<output::Opening>,
     /// The last session's stream on its way out. The next open waits for it on its own thread.
     released: Option<output::Released>,
@@ -821,6 +824,8 @@ impl Player {
             session: None,
             pending: None,
             opener: None,
+            swapping: None,
+            swap_limit: None,
             stuck: Vec::new(),
             released: None,
             open_ids: 0,
@@ -1881,6 +1886,7 @@ impl Player {
             // Replaced or stopped while it opened. Its stream closes on its own thread, and the
             // next open waits for that.
             if let Ok(opened) = result {
+                log::info!("audio output: an open nobody wants any more landed, closing it");
                 self.released = Some(opened.hold.release());
             }
             self.open_pending(cx);
@@ -2539,42 +2545,100 @@ impl Player {
         if self.session.is_none() {
             return false;
         }
-        if self.swap_output(cx) {
-            return true;
-        }
-        if self.rebuild_session(cx) {
-            return false;
-        }
 
-        self.stop(cx);
-        self.error = Some(rox_i18n::t!("player-error-device-lost").to_string().into());
-        cx.notify();
-
-        false
+        self.swap_output(cx);
+        true
     }
 
-    fn swap_output(&mut self, cx: &mut Context<Self>) -> bool {
+    /// Reopens a lost device under the running engine. Healthy, it lands inside the budget. If it
+    /// doesn't, the session plays into the ring until the swap lands or gives up.
+    fn swap_output(&mut self, cx: &mut Context<Self>) {
+        if self.swapping.is_some() {
+            return;
+        }
+
         let request = self.output_request();
+        let id = self.next_open_id();
         let Some(session) = self.session.as_mut() else {
-            return false;
+            return;
         };
 
         session.shared.device_lost.store(false, Ordering::Release);
 
         let after = session.hold.take().map(output::Hold::release);
-        let opening = output::open_owned(request, session.shared.clone(), after, || {});
-        let out = match opening.wait(OPEN_LIMIT) {
-            Some(Ok(out)) => out,
-            Some(Err(e)) => {
+        let shared = session.shared.clone();
+        let (tx, woke) = async_channel::bounded(1);
+        let opening = output::open_owned(request, shared.clone(), after, move || {
+            let _ = tx.try_send(());
+        });
+        let woke = cx.spawn(async move |this, cx| {
+            if woke.recv().await.is_ok() {
+                this.update(cx, |this, cx| this.collect_swap(id, cx)).ok();
+            }
+        });
+        self.swap_limit = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(OPEN_LIMIT).await;
+            this.update(cx, |this, cx| this.give_up_swap(id, cx)).ok();
+        }));
+        self.swapping = Some(OutputOpen {
+            id,
+            opening,
+            shared,
+            since: Instant::now(),
+            woke,
+        });
+
+        let landed = self
+            .swapping
+            .as_ref()
+            .and_then(|open| open.opening.wait(OPEN_BUDGET));
+        if let Some(result) = landed {
+            self.settle_swap(result, cx);
+        }
+    }
+
+    fn collect_swap(&mut self, id: u64, cx: &mut Context<Self>) {
+        let result = self
+            .swapping
+            .as_ref()
+            .filter(|open| open.id == id)
+            .and_then(|open| open.opening.take());
+        if let Some(result) = result {
+            self.settle_swap(result, cx);
+        }
+    }
+
+    fn settle_swap(&mut self, result: Result<output::Opened, String>, cx: &mut Context<Self>) {
+        let Some(open) = self.swapping.take() else {
+            return;
+        };
+        open.woke.detach();
+        self.swap_limit = None;
+
+        // The session it was for may have been stopped or replaced while it opened.
+        let current = self
+            .session
+            .as_ref()
+            .is_some_and(|s| Arc::ptr_eq(&s.shared, &open.shared));
+        if !current {
+            if let Ok(out) = result {
+                self.released = Some(out.hold.release());
+            }
+            return;
+        }
+
+        let out = match result {
+            Ok(out) => out,
+            Err(e) => {
                 log::warn!("audio output: reopen after device loss failed: {e}");
+                self.rebuild_after_loss(cx);
 
-                return false;
+                return;
             }
-            None => {
-                log::warn!("audio output: reopen after device loss didn't answer");
+        };
 
-                return false;
-            }
+        let Some(session) = self.session.as_mut() else {
+            return;
         };
         if out.sample_rate != session.device_rate {
             log::info!(
@@ -2583,8 +2647,9 @@ impl Player {
                 session.device_rate
             );
             self.released = Some(out.hold.release());
+            self.rebuild_after_loss(cx);
 
-            return false;
+            return;
         }
 
         log::info!(
@@ -2598,8 +2663,35 @@ impl Player {
         let _ = session.tx.send(Cmd::SwapOutput(out.producer));
         self.error = None;
         cx.notify();
+    }
 
-        true
+    fn give_up_swap(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.swapping.as_ref().is_none_or(|open| open.id != id) {
+            return;
+        }
+
+        // This runs inside the limit's own task.
+        if let Some(limit) = self.swap_limit.take() {
+            limit.detach();
+        }
+
+        if let Some(open) = self.swapping.take() {
+            log::warn!("audio output: reopen after device loss didn't answer, leaving it behind");
+            self.stuck.push(open.opening);
+        }
+        self.rebuild_after_loss(cx);
+    }
+
+    /// The engine can't keep going on what came back, so the session starts over on the output
+    /// as it is now. With no queue to start, playback stops.
+    fn rebuild_after_loss(&mut self, cx: &mut Context<Self>) {
+        if self.rebuild_session(cx) {
+            return;
+        }
+
+        self.stop(cx);
+        self.error = Some(rox_i18n::t!("player-error-device-lost").to_string().into());
+        cx.notify();
     }
 
     fn follow_source_rate(&mut self, cx: &mut Context<Self>) -> bool {

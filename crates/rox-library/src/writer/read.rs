@@ -8,9 +8,10 @@ use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::prelude::*;
 use lofty::tag::{ItemKey, ItemValue, Tag};
 
+use super::vorbis::vorbis_comments;
 use super::{
     Field, PicKind, atom_text, atom_unknown, field_of, file_type, ilst_key, ilst_label,
-    is_fmps_atom, parse_flac, parse_mp4, parse_mpeg, parse_opus, split_ilst, vorbis_comments,
+    is_fmps_atom, parse_flac, parse_mp4, parse_mpeg, parse_opus, split_ilst,
 };
 use crate::{art, embed_tag, genre, rating};
 

@@ -30,8 +30,8 @@ pub use self::commit::{
 };
 
 mod read;
+use self::read::read_unknown_inner;
 pub use self::read::{UnknownValue, read, read_pictures, read_unknown, supported};
-use self::read::{embedded_pictures, read_unknown_inner};
 
 mod vorbis;
 use self::vorbis::{
@@ -54,6 +54,9 @@ use self::mp4::{
     apply_mp4_covers, apply_unknown_mp4, atom_text, ilst_addresses, ilst_ident, keep_unowned_atoms,
     mapped_key, split_ilst,
 };
+
+mod pictures;
+use self::pictures::{apply_pictures, set_front_picture};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Field {
@@ -547,42 +550,6 @@ fn apply_rating(generic: &mut Tag, changes: &[Change]) {
     }
 }
 
-fn set_front_picture(generic: &mut Tag, data: Vec<u8>, mime: &str) {
-    let ix = generic
-        .pictures()
-        .iter()
-        .position(|p| p.pic_type() == PictureType::CoverFront)
-        .unwrap_or(0);
-    let pic_type = generic
-        .pictures()
-        .get(ix)
-        .map_or(PictureType::CoverFront, Picture::pic_type);
-    let picture = Picture::unchecked(data)
-        .pic_type(pic_type)
-        .mime_type(MimeType::from_str(mime))
-        .build();
-    if generic.pictures().is_empty() {
-        generic.push_picture(picture);
-    } else {
-        generic.set_picture(ix, picture);
-    }
-}
-
-fn apply_pictures(generic: &mut Tag, pictures: &[PicChange]) {
-    for change in pictures {
-        for &pic_type in change.kind.owned_types() {
-            generic.remove_picture_type(pic_type);
-        }
-        if let Some((data, mime)) = &change.data {
-            let picture = Picture::unchecked(data.clone())
-                .pic_type(change.kind.primary_type())
-                .mime_type(MimeType::from_str(mime))
-                .build();
-            generic.push_picture(picture);
-        }
-    }
-}
-
 fn apply_pictures_ogg(store: &mut impl OggPictureStorage, pictures: &[PicChange]) {
     for change in pictures {
         for &pic_type in change.kind.owned_types() {
@@ -879,65 +846,6 @@ fn read_named(generic: &Tag, field: &Field) -> Option<String> {
             _ => None,
         })
         .map(str::to_string)
-}
-
-fn expected_pictures(
-    path: &Path,
-    kind: FileType,
-    rescue: Option<&(Vec<u8>, String)>,
-    pictures: &[PicChange],
-) -> Result<Vec<Vec<u8>>, String> {
-    let mut items: Vec<(PictureType, Vec<u8>)> = embedded_pictures(path, kind)?
-        .into_iter()
-        .map(|(pic_type, data, _)| (pic_type, data))
-        .collect();
-    if let Some((data, _)) = rescue {
-        let ix = items
-            .iter()
-            .position(|(t, _)| *t == PictureType::CoverFront)
-            .unwrap_or(0);
-        match items.get_mut(ix) {
-            Some(slot) => slot.1 = data.clone(),
-            None => items.push((PictureType::CoverFront, data.clone())),
-        }
-    }
-    for change in pictures {
-        if kind == FileType::Mp4 {
-            match &change.data {
-                Some((data, _)) if !items.is_empty() => items[0].1 = data.clone(),
-                Some((data, _)) => items.push((PictureType::Other, data.clone())),
-                None if !items.is_empty() => drop(items.remove(0)),
-                None => {}
-            }
-            continue;
-        }
-
-        for &pic_type in change.kind.owned_types() {
-            items.retain(|(t, _)| *t != pic_type);
-        }
-        if let Some((data, _)) = &change.data {
-            items.push((change.kind.primary_type(), data.clone()));
-        }
-    }
-    Ok(items.into_iter().map(|(_, data)| data).collect())
-}
-
-fn verify_pictures(tmp: &Path, kind: FileType, expected: &[Vec<u8>]) -> Result<(), String> {
-    let mut got: Vec<Vec<u8>> = embedded_pictures(tmp, kind)?
-        .into_iter()
-        .map(|(_, data, _)| data)
-        .collect();
-    let mut want = expected.to_vec();
-    got.sort();
-    want.sort();
-    if got != want {
-        return Err(format!(
-            "pictures changed across the write: {} in, {} out",
-            want.len(),
-            got.len()
-        ));
-    }
-    Ok(())
 }
 
 fn file_type(path: &Path) -> Result<FileType, WriteError> {

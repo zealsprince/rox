@@ -11,11 +11,11 @@ use super::id3::{id3_frames, mpeg_tail, verify_id3};
 use super::layout::{audio_span, hash_span};
 use super::mp4::verify_mp4;
 use super::numbers::{numbers, verify_numbers};
+use super::pictures::{expected_pictures, verify_pictures};
 use super::vorbis::{flac_comments, flac_id3_prefix, verify_comments};
 use super::{
-    Change, Edit, Field, PicChange, PicKind, Touched, expand_rating, expected_pictures, file_type,
-    opus_stream, r128_changes, replay_gain_changes, resolve_tempo, verify_fields, verify_opus,
-    verify_pictures, write_tags,
+    Change, Edit, Field, PicChange, PicKind, Touched, expand_rating, file_type, opus_stream,
+    r128_changes, replay_gain_changes, resolve_tempo, verify_fields, verify_opus, write_tags,
 };
 use crate::replaygain::ReplayGain;
 use crate::{art, embed_tag};

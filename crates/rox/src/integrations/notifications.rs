@@ -159,9 +159,10 @@ fn spawn(rx: async_channel::Receiver<Push>, cx: &mut App) {
     use crate::integrations::session_bus::{self, Waiter};
 
     cx.spawn(async move |cx| {
+        let executor = cx.background_executor().clone();
         let bus = cx
             .background_executor()
-            .spawn(async { zbus::Connection::session().await })
+            .spawn(async move { session_bus::connect(&executor).await })
             .await;
 
         if let Err(err) = &bus {
@@ -184,7 +185,7 @@ fn retry(cx: &mut App) {
     let executor = cx.background_executor().clone();
     cx.background_executor()
         .spawn(async move {
-            match crate::integrations::session_bus::connect(true, &executor).await {
+            match crate::integrations::session_bus::connect(&executor).await {
                 Ok(conn) => {
                     log::info!("notifications: the session bus appeared, track notifications on");
                     let _ = tx.send(Push::Bus(conn)).await;

@@ -32,8 +32,9 @@ mod platform {
         let first = !READ_BEFORE.swap(true, Ordering::Relaxed);
         let missed = APPEARANCE_MISSED.load(Ordering::Relaxed);
 
+        let executor = cx.background_executor().clone();
         let asked = cx.background_executor().spawn(async move {
-            let conn = connection().await?;
+            let conn = connection(&executor).await?;
             let reduces = ask(&conn).await;
             let dark = if missed {
                 prefers_dark(&conn).await
@@ -89,13 +90,13 @@ mod platform {
         color_scheme_dark(&value)
     }
 
-    async fn connection() -> Option<zbus::Connection> {
+    async fn connection(executor: &gpui::BackgroundExecutor) -> Option<zbus::Connection> {
         let held = BUS.lock().unwrap().clone();
         if held.is_some() {
             return held;
         }
 
-        match zbus::Connection::session().await {
+        match session_bus::connect(executor).await {
             Ok(conn) => {
                 *BUS.lock().unwrap() = Some(conn.clone());
                 Some(conn)

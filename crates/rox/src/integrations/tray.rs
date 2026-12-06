@@ -254,16 +254,7 @@ pub(crate) fn sync(cx: &mut App) {
 
     let has = cx.default_global::<TrayService>().handle.is_some();
     if on && !has {
-        let (spawned, events) = launch();
-        match spawned {
-            Ok(handle) => install(handle, events, cx),
-            Err(err) => {
-                log::warn!("tray: no status notifier host, staying window-bound: {err}");
-                if matches!(err, ksni::Error::Dbus(_)) {
-                    session_bus::when_bus_appears(session_bus::Waiter::Tray, cx, retry);
-                }
-            }
-        }
+        start(false, cx);
     } else if !on && has {
         let service = cx.default_global::<TrayService>();
         service.pushed = None;
@@ -274,7 +265,7 @@ pub(crate) fn sync(cx: &mut App) {
 }
 
 #[cfg(target_os = "linux")]
-fn retry(cx: &mut App) {
+fn start(retried: bool, cx: &mut App) {
     cx.spawn(async move |cx| {
         // The spawn connects to the bus and blocks until it has, so it stays off the UI thread.
         let executor = cx.background_executor().clone();
@@ -287,10 +278,7 @@ fn retry(cx: &mut App) {
 
         let Some(Ok((spawned, events))) = session_bus::answered(&executor, launched.recv()).await
         else {
-            log::warn!(
-                "tray: still no tray after the session bus appeared: {}",
-                session_bus::no_answer()
-            );
+            gave_up(retried, &session_bus::no_answer());
 
             // The launch stays blocked on the socket. If it ever gets through, nobody wants it.
             executor
@@ -309,7 +297,9 @@ fn retry(cx: &mut App) {
                 && cx.default_global::<TrayService>().handle.is_none();
             match spawned {
                 Ok(handle) if wanted => {
-                    log::info!("tray: the session bus appeared, tray started");
+                    if retried {
+                        log::info!("tray: the session bus appeared, tray started");
+                    }
                     install(handle, events, cx);
                     cx.refresh_windows();
                 }
@@ -318,12 +308,29 @@ fn retry(cx: &mut App) {
                     let _ = handle.shutdown();
                 }
 
-                Err(err) => log::warn!("tray: still no tray after the session bus appeared: {err}"),
+                Err(err) => {
+                    gave_up(retried, &err);
+
+                    if !retried && matches!(err, ksni::Error::Dbus(_)) {
+                        session_bus::when_bus_appears(session_bus::Waiter::Tray, cx, |cx| {
+                            start(true, cx)
+                        });
+                    }
+                }
             }
         })
         .ok();
     })
     .detach();
+}
+
+#[cfg(target_os = "linux")]
+fn gave_up(retried: bool, err: &dyn std::fmt::Display) {
+    if retried {
+        log::warn!("tray: still no tray after the session bus appeared: {err}");
+    } else {
+        log::warn!("tray: no status notifier host, staying window-bound: {err}");
+    }
 }
 
 #[cfg(target_os = "windows")]

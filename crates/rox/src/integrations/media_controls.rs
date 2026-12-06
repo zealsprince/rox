@@ -219,7 +219,7 @@ impl MediaSession {
             let executor = cx.background_executor().clone();
             let bus = cx
                 .background_executor()
-                .spawn(async move { session_bus::connect(retried, &executor).await })
+                .spawn(async move { session_bus::connect(&executor).await })
                 .await;
             if let Err(err) = bus {
                 if retried {

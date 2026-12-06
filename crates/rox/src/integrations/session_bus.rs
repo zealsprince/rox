@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::Poll;
 use std::time::Duration;
 
@@ -21,9 +22,13 @@ pub(crate) enum Waiter {
 
 type Retry = Box<dyn FnOnce(&mut App)>;
 
-/// How long a retry waits on the bus. A socket that takes the connection and never speaks would
+/// How long a connect waits on the bus. A socket that takes the connection and never speaks would
 /// hold it forever otherwise.
 const ANSWER: Duration = Duration::from_secs(10);
+
+// Set once a socket has taken a connection and said nothing. The file is already there, so the
+// watch has nothing to see, and a retry would only wait out the same silence.
+static WENT_QUIET: AtomicBool = AtomicBool::new(false);
 
 #[derive(Default)]
 struct BusWatch {
@@ -47,20 +52,16 @@ pub(crate) fn when_bus_appears(
     cx: &mut App,
     retry: impl FnOnce(&mut App) + 'static,
 ) {
+    if WENT_QUIET.load(Ordering::Relaxed) {
+        return;
+    }
+
     let socket = session_socket();
     wait_for(socket, waiter, cx, retry);
 }
 
-/// The session bus. A retry gives up once it has waited `ANSWER`, while a launch waits as long as
-/// it always has.
-pub(crate) async fn connect(
-    retried: bool,
-    executor: &BackgroundExecutor,
-) -> zbus::Result<zbus::Connection> {
-    if !retried {
-        return zbus::Connection::session().await;
-    }
-
+/// The session bus, or an error once it has taken `ANSWER` without finishing the handshake.
+pub(crate) async fn connect(executor: &BackgroundExecutor) -> zbus::Result<zbus::Connection> {
     answered(executor, zbus::Connection::session())
         .await
         .unwrap_or_else(|| Err(no_answer()))
@@ -87,7 +88,9 @@ pub(crate) async fn answered<T>(
     .await
 }
 
+/// The error for a socket that said nothing, which also stops anyone waiting on it from now on.
 pub(crate) fn no_answer() -> zbus::Error {
+    WENT_QUIET.store(true, Ordering::Relaxed);
     zbus::Error::Failure(format!(
         "the socket took the connection and said nothing for {} s",
         ANSWER.as_secs()

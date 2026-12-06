@@ -413,7 +413,7 @@
                               "gap_secs": 5.0,
                               "dim": 0.0,
                               "dim_edge": "both",
-                              "search_button": true,
+                              "search_button": false,
                               "auto_search": false,
                               "show_name": false,
                               "show_title": false,

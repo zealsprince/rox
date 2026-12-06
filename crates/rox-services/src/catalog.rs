@@ -125,6 +125,11 @@ const PATCH_MAX_ROWS: usize = 5_000;
 
 const CATCH_UP_STALE: i64 = 24 * 60 * 60;
 
+// The launch-time writes wait this long on a lock before they step aside, so the window draws.
+const LAUNCH_WAIT: Duration = Duration::from_millis(100);
+const LOCK_RETRY: Duration = Duration::from_secs(1);
+const LOCK_TRIES: u32 = 120;
+
 /// inotify's per-user `max_user_watches` is shared with every watching app,
 /// so the library claims at most half. None off Linux.
 pub fn watch_limit_dirs() -> Option<u64> {
@@ -244,6 +249,8 @@ pub struct Library {
     rating_write_running: bool,
     link_on: bool,
     status: StatusLine,
+    // Shown over the status while another program holds the database at launch.
+    locked: Option<SharedString>,
     watch_on: bool,
     watcher: Option<LibraryWatcher>,
     watch_task: Option<Task<()>>,
@@ -289,11 +296,13 @@ impl Library {
                 Err(e) => (None, Failed::Open.line(e)),
             };
 
+        let mut locked = false;
         if let Some(conn) = &mut conn {
-            crate::sources::depart_at_startup(conn);
-            let _ = playlists::ensure_favourites(conn, now_secs());
-
-            let _ = playlists::dedupe_favourites(conn, now_secs());
+            // Reads go past another program's lock, writes wait on it. These writes are
+            // housekeeping, so they get a short wait here and retry off the UI thread.
+            let _ = conn.busy_timeout(LAUNCH_WAIT);
+            locked = tidy_at_launch(conn).is_err_and(|e| store::is_busy(&e));
+            let _ = conn.busy_timeout(store::BUSY_WAIT);
 
             if let Ok(aliases) = rox_library::genre_meta::aliases(conn) {
                 rox_library::genre::set_aliases(aliases);
@@ -343,6 +352,7 @@ impl Library {
             rating_write_running: false,
             link_on: rox_core::settings::Settings::load().link_recordings,
             status: status.into(),
+            locked: None,
             watch_on: rox_core::settings::Settings::load().watch_library,
             watcher: None,
             watch_task: None,
@@ -366,7 +376,51 @@ impl Library {
         if this.watch_on {
             this.arm_watch(cx);
         }
+
+        if locked {
+            this.wait_for_lock(cx);
+        }
         this
+    }
+
+    /// Retries the launch-time writes until the other program lets go, or gives up.
+    fn wait_for_lock(&mut self, cx: &mut Context<Self>) {
+        self.locked = Some(rox_i18n::t!("library-locked-waiting"));
+        cx.notify();
+
+        let db_path = self.db_path.clone();
+        cx.spawn(async move |this, cx| {
+            for _ in 0..LOCK_TRIES {
+                cx.background_executor().timer(LOCK_RETRY).await;
+
+                let path = db_path.clone();
+                let tidied = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let mut conn = store::open(&path)?;
+                        conn.busy_timeout(LAUNCH_WAIT)?;
+                        tidy_at_launch(&mut conn)
+                    })
+                    .await;
+
+                // Any other failure is no longer a lock, and it never stopped a launch before.
+                if !tidied.is_err_and(|e| store::is_busy(&e)) {
+                    this.update(cx, |this, cx| {
+                        this.locked = None;
+                        cx.notify();
+                    })
+                    .ok();
+                    return;
+                }
+            }
+
+            this.update(cx, |this, cx| {
+                this.locked = Some(rox_i18n::t!("library-locked-gave-up"));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn projection(&self) -> Option<&Arc<Projection>> {
@@ -461,6 +515,10 @@ impl Library {
     }
 
     pub fn status(&self) -> SharedString {
+        if let Some(locked) = &self.locked {
+            return locked.clone();
+        }
+
         match &self.status {
             StatusLine::Text(text) => text.clone(),
             StatusLine::Scan {
@@ -2699,6 +2757,16 @@ fn plugin_holds(
 /// The line a panel shows when it can't look up the tracks it was asked to play.
 pub fn read_failed(reason: impl std::fmt::Display) -> SharedString {
     Failed::Load.line(reason)
+}
+
+/// The writes a launch makes on a library that may already be tidy. Errors other than a lock
+/// were always shrugged off here, and still are by the caller.
+fn tidy_at_launch(conn: &mut Connection) -> rusqlite::Result<()> {
+    crate::sources::depart_at_startup(conn);
+
+    let ensured = playlists::ensure_favourites(conn, now_secs()).map(|_| ());
+    let deduped = playlists::dedupe_favourites(conn, now_secs()).map(|_| ());
+    ensured.and(deduped)
 }
 
 /// A library step that failed, as the status line words it. The reason is the database's own

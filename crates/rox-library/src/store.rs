@@ -12,6 +12,16 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
+/// How long a statement waits on another program's lock. rusqlite's own default.
+pub const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Another connection holds the lock. Waiting can fix it; nothing about the file is wrong.
+pub fn is_busy(err: &rusqlite::Error) -> bool {
+    use rusqlite::ErrorCode::{DatabaseBusy, DatabaseLocked};
+
+    matches!(err.sqlite_error_code(), Some(DatabaseBusy | DatabaseLocked))
+}
+
 const MIGRATIONS: &[crate::migrate::Migration] = &[
     crate::migrate::Migration {
         name: "baseline",
@@ -1954,6 +1964,26 @@ pub fn cue_spans_for_ids(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_write_against_a_held_lock_is_busy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("library.db");
+        let holder = open(&path).unwrap();
+        init_schema(&holder).unwrap();
+        holder.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+
+        let conn = open(&path).unwrap();
+        conn.busy_timeout(std::time::Duration::ZERO).unwrap();
+
+        // Reads go past the lock in WAL mode. Only the write waits.
+        assert!(
+            conn.query_row("SELECT count(*) FROM tracks", [], |_| Ok(()))
+                .is_ok()
+        );
+        let err = conn.execute("DELETE FROM tracks", []).unwrap_err();
+        assert!(is_busy(&err), "{err}");
+    }
 
     fn row(path: &str, album_artist: &str, album: &str, size: u64) -> TrackRow {
         TrackRow {

@@ -271,7 +271,7 @@ pub(super) fn install_plugins(window: &mut Window, cx: &mut App) {
                     Err(e) => Toast::new(panel::Tone::Bad, crate::documents::load_error_line(&e))
                         .title(rox_i18n::t!(
                             "settings-plugins-install-failed",
-                            file = file_name(&path)
+                            file = crate::documents::file_name(&path)
                         )),
                 };
                 toast.post(origin, cx);
@@ -280,12 +280,6 @@ pub(super) fn install_plugins(window: &mut Window, cx: &mut App) {
         }
     })
     .detach();
-}
-
-fn file_name(path: &std::path::Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.display().to_string())
 }
 
 fn standing(
@@ -1161,7 +1155,7 @@ impl SettingsWindow {
                 cx,
             ))
             .child(div().min_w_0().truncate().child(match refused {
-                Some((folder, _)) => file_name(&folder.dir),
+                Some((folder, _)) => crate::documents::file_name(&folder.dir),
                 None => self.plugin_name(kind, id),
             }))
             .when(!version.is_empty(), |d| {

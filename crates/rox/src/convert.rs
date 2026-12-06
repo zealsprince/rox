@@ -1386,8 +1386,8 @@ mod runtime {
         false
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rox-convert-{name}"));
+    fn scratch(tmp: &tempfile::TempDir, name: &str) -> PathBuf {
+        let dir = tmp.path().join(format!("rox-convert-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -1461,7 +1461,8 @@ mod runtime {
         if !ffmpeg_here("the plain conversion") {
             return;
         }
-        let dir = scratch("plain");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "plain");
         let src = tone(&dir, "source.flac", 4);
         let item = Item {
             dest: dir.join("out/Tone.opus"),
@@ -1496,7 +1497,8 @@ mod runtime {
         assert!(check_with(&nonsense, ffmpeg).is_err());
         assert_eq!(checked(&vorbis), Some(Ok(())));
 
-        let dir = scratch("custom");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "custom");
         let src = tone(&dir, "source.flac", 3);
         let item = Item {
             dest: dir.join("out/Tone.ogg"),
@@ -1523,7 +1525,8 @@ mod runtime {
         if !ffmpeg_here("the cover art") {
             return;
         }
-        let dir = scratch("art");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "art");
         let bare = tone(&dir, "bare.flac", 2);
         let with_art = dir.join("art.flac");
         let cover = dir.join("cover.png");
@@ -1604,7 +1607,8 @@ mod runtime {
         if !ffmpeg_here("the cue span conversion") {
             return;
         }
-        let dir = scratch("span");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "span");
         let src = tone(&dir, "image.flac", 12);
         let item = Item {
             dest: dir.join("out/04 - Julie.flac"),
@@ -1644,7 +1648,8 @@ mod runtime {
         if !ffmpeg_here("the overwrite refusal") {
             return;
         }
-        let dir = scratch("overwrite");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "overwrite");
         let src = tone(&dir, "source.flac", 2);
         let dest = dir.join("taken.flac");
         std::fs::write(&dest, b"not audio").unwrap();
@@ -1668,7 +1673,8 @@ mod runtime {
         if !ffmpeg_here("the cancel") {
             return;
         }
-        let dir = scratch("cancel");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "cancel");
         let src = tone(&dir, "long.flac", 3_600);
         let item = Item {
             dest: dir.join("out/long.flac"),

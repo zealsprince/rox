@@ -970,7 +970,8 @@ mod tests {
 
     #[test]
     fn a_move_digs_its_folders_and_takes_the_sidecar_along() {
-        let dir = std::env::temp_dir().join("rox-rename-move");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-rename-move");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let from = dir.join("old.flac");

@@ -1433,8 +1433,10 @@ mod tests {
         }
     }
 
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rox-catalog-{tag}-{}", std::process::id()));
+    fn scratch(tmp: &tempfile::TempDir, tag: &str) -> PathBuf {
+        let dir = tmp
+            .path()
+            .join(format!("rox-catalog-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("workspaces")).unwrap();
         std::fs::create_dir_all(dir.join("objects")).unwrap();
@@ -1588,7 +1590,8 @@ mod tests {
 
     #[test]
     fn an_update_of_an_object_asks_and_a_workspace_or_a_plugin_doesnt() {
-        let data = scratch("asks");
+        let tmp = tempfile::tempdir().unwrap();
+        let data = scratch(&tmp, "asks");
         std::fs::write(data.join("workspaces/Look.roxw"), b"saved").unwrap();
         std::fs::write(data.join("objects/Lamp.roxo"), b"saved").unwrap();
 
@@ -1624,7 +1627,8 @@ mod tests {
 
     #[test]
     fn a_replace_writes_only_a_plain_file_in_its_kinds_folder() {
-        let data = scratch("replaceable");
+        let tmp = tempfile::tempdir().unwrap();
+        let data = scratch(&tmp, "replaceable");
         std::fs::write(data.join("workspaces/Look.roxw"), b"saved").unwrap();
         std::fs::write(data.join("objects/Lamp.roxo"), b"saved").unwrap();
         std::fs::write(data.join("settings.json"), b"{}").unwrap();
@@ -1681,7 +1685,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_replace_never_follows_a_symlink() {
-        let data = scratch("symlink");
+        let tmp = tempfile::tempdir().unwrap();
+        let data = scratch(&tmp, "symlink");
         std::fs::write(data.join("settings.json"), b"{}").unwrap();
         std::os::unix::fs::symlink(
             data.join("settings.json"),

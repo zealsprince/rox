@@ -207,8 +207,8 @@ mod tests {
         assert_eq!(url("file://"), PathBuf::from("file://"));
     }
 
-    fn scratch(name: &str, names: &[&str]) -> PathBuf {
-        let dir = std::env::temp_dir().join(name);
+    fn scratch(tmp: &tempfile::TempDir, name: &str, names: &[&str]) -> PathBuf {
+        let dir = tmp.path().join(name);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for name in names {
@@ -219,7 +219,9 @@ mod tests {
 
     #[test]
     fn documents_split_off_before_the_audio_filter() {
+        let tmp = tempfile::tempdir().unwrap();
         let dir = scratch(
+            &tmp,
             "rox-open-files-split",
             &[
                 "one.flac",
@@ -256,7 +258,9 @@ mod tests {
 
     #[test]
     fn an_extension_matches_in_any_case() {
+        let tmp = tempfile::tempdir().unwrap();
         let dir = scratch(
+            &tmp,
             "rox-open-files-case",
             &["A.ROXW", "b.RoxP", "c.roxO", "d.ROXR"],
         );
@@ -279,7 +283,8 @@ mod tests {
 
     #[test]
     fn a_missing_document_is_dropped() {
-        let dir = scratch("rox-open-files-missing", &[]);
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "rox-open-files-missing", &[]);
 
         let (documents, rest) = split_documents([dir.join("Gone.roxw")]);
 
@@ -290,7 +295,8 @@ mod tests {
 
     #[test]
     fn a_document_url_becomes_its_path() {
-        let dir = scratch("rox-open-files-url", &["My Look.roxw"]);
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "rox-open-files-url", &["My Look.roxw"]);
         let url = url::Url::from_file_path(dir.join("My Look.roxw")).unwrap();
 
         let args = from_arg_list([url.as_str().into()]);
@@ -333,7 +339,8 @@ mod tests {
 
     #[test]
     fn an_object_is_a_document() {
-        let dir = scratch("rox-open-files-object", &["Lamp.roxo"]);
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "rox-open-files-object", &["Lamp.roxo"]);
 
         let (documents, _) = split_documents([dir.join("Lamp.roxo")]);
 
@@ -345,7 +352,8 @@ mod tests {
 
     #[test]
     fn a_dropped_folder_skips_os_junk() {
-        let dir = std::env::temp_dir().join("rox-open-files-junk");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-open-files-junk");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for name in [
@@ -368,7 +376,8 @@ mod tests {
 
     #[test]
     fn a_playlist_expands_to_its_tracks() {
-        let dir = std::env::temp_dir().join("rox-open-files-playlist");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-open-files-playlist");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for name in ["one.flac", "two.flac"] {

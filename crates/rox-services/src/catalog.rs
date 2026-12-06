@@ -2834,7 +2834,8 @@ mod tests {
 
     #[test]
     fn watch_sync_reindexes_present_and_prunes_gone() {
-        let dir = std::env::temp_dir().join("rox-watch-sync");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-watch-sync");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("Album")).unwrap();
         let roots = vec![dir.clone()];
@@ -2955,7 +2956,10 @@ mod tests {
 
     #[test]
     fn watch_sync_renames_across_an_exclusion() {
-        let dir = std::env::temp_dir().join(format!("rox-watch-exclude-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-watch-exclude-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("Album")).unwrap();
         let roots = vec![dir.clone()];

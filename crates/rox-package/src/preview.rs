@@ -537,7 +537,10 @@ mod tests {
 
     #[test]
     fn a_folder_check_is_strict_and_reports_sizes() {
-        let dir = std::env::temp_dir().join(format!("rox-preview-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-preview-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("previews")).unwrap();
         std::fs::write(dir.join("previews/a.png"), png(20, 10)).unwrap();
@@ -561,7 +564,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_linked_picture_is_never_followed() {
-        let dir = std::env::temp_dir().join(format!("rox-preview-link-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-preview-link-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("previews")).unwrap();
         std::fs::write(dir.join("outside.png"), png(4, 4)).unwrap();

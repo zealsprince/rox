@@ -1040,7 +1040,10 @@ mod tests {
 
     #[test]
     fn a_rescan_takes_in_a_preset_dropped_in_after_the_first_scan() {
-        let dir = std::env::temp_dir().join(format!("rox-backdrop-rescan-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-backdrop-rescan-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("Pack")).unwrap();
         let roots = [dir.clone()];

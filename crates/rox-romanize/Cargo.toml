@@ -47,3 +47,7 @@ rox-package = { path = "../rox-package" }
 # Saying so when a dictionary fails to load. Rare enough that the facade
 # costs nothing without a logger behind it.
 log = "0.4"
+
+[dev-dependencies]
+# A scratch folder per test that deletes itself, on a pass or a panic.
+tempfile = "3"

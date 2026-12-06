@@ -3516,7 +3516,8 @@ mod tests {
 
     #[test]
     fn stream_format_columns_load_and_sort() {
-        let dir = std::env::temp_dir().join("rox-projection-stream-format");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-projection-stream-format");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("library.db");
@@ -3569,8 +3570,12 @@ mod tests {
         assert_eq!(parallel.bit_depth, p.bit_depth);
     }
 
-    fn sorted_library(name: &str, rows: &[TrackRow]) -> (std::path::PathBuf, rusqlite::Connection) {
-        let dir = std::env::temp_dir().join(format!("rox-projection-{name}"));
+    fn sorted_library(
+        tmp: &tempfile::TempDir,
+        name: &str,
+        rows: &[TrackRow],
+    ) -> (std::path::PathBuf, rusqlite::Connection) {
+        let dir = tmp.path().join(format!("rox-projection-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("library.db");
@@ -3582,7 +3587,9 @@ mod tests {
 
     #[test]
     fn a_source_is_searched_filtered_and_sorted_by_name() {
+        let tmp = tempfile::tempdir().unwrap();
         let (_db, mut conn) = sorted_library(
+            &tmp,
             "by-source",
             &[track("/m/one.flac", "So What", "Miles Davis", 1959)],
         );
@@ -3637,7 +3644,9 @@ mod tests {
 
     #[test]
     fn a_held_out_row_leaves_browse_and_search_but_still_resolves() {
+        let tmp = tempfile::tempdir().unwrap();
         let (_db, mut conn) = sorted_library(
+            &tmp,
             "held-out",
             &[track("/m/one.flac", "So What", "Miles Davis", 1959)],
         );
@@ -3673,7 +3682,9 @@ mod tests {
 
     #[test]
     fn a_hidden_source_leaves_browse_and_search() {
+        let tmp = tempfile::tempdir().unwrap();
         let (_db, mut conn) = sorted_library(
+            &tmp,
             "hidden-source",
             &[track("/m/one.flac", "So What", "Miles Davis", 1959)],
         );
@@ -3713,7 +3724,9 @@ mod tests {
 
     #[test]
     fn a_song_name_finds_its_local_file() {
+        let tmp = tempfile::tempdir().unwrap();
         let (_db, mut conn) = sorted_library(
+            &tmp,
             "find-local",
             &[
                 track("/m/one.flac", "So What", "Miles Davis", 1959),
@@ -3739,7 +3752,9 @@ mod tests {
 
     #[test]
     fn a_list_of_songs_answers_in_order() {
+        let tmp = tempfile::tempdir().unwrap();
         let (_db, conn) = sorted_library(
+            &tmp,
             "find-locals",
             &[
                 track("/m/one.flac", "So What", "Miles Davis", 1959),
@@ -3767,7 +3782,9 @@ mod tests {
 
     #[test]
     fn a_row_resolves_its_own_source() {
+        let tmp = tempfile::tempdir().unwrap();
         let (_db, mut conn) = sorted_library(
+            &tmp,
             "mixed-sources",
             &[track("/m/local.flac", "At Home", "Aviary", 1991)],
         );
@@ -3790,7 +3807,9 @@ mod tests {
 
     #[test]
     fn a_remote_row_has_no_folder() {
+        let tmp = tempfile::tempdir().unwrap();
         let (_db, mut conn) = sorted_library(
+            &tmp,
             "remote-folders",
             &[track("/m/local.flac", "At Home", "Aviary", 1991)],
         );
@@ -3824,7 +3843,8 @@ mod tests {
         let mut other = track("/m/2.mp3", "Other", "Someone", 2018);
         other.album_artist = "Someone".into();
         other.album = "Elsewhere".into();
-        let (db, conn) = sorted_library("sort-search", &[row, other]);
+        let tmp = tempfile::tempdir().unwrap();
+        let (db, conn) = sorted_library(&tmp, "sort-search", &[row, other]);
 
         for p in [
             Projection::load_serial(&conn, false).unwrap(),
@@ -3862,7 +3882,9 @@ mod tests {
         };
         let mut titled = named("/m/4.mp3", "ゆめうつつ", "Zzz", "");
         titled.title_sort = "Yumeutsutsu".into();
+        let tmp = tempfile::tempdir().unwrap();
         let (_, conn) = sorted_library(
+            &tmp,
             "sort-order",
             &[
                 named("/m/1.mp3", "One", "Zebra", ""),
@@ -3897,7 +3919,9 @@ mod tests {
             row.artist_sort = artist_sort.into();
             row
         };
+        let tmp = tempfile::tempdir().unwrap();
         let (_, conn) = sorted_library(
+            &tmp,
             "sort-column-order",
             &[
                 named("/m/1.mp3", "One", "Zebra", "", 1),
@@ -3935,7 +3959,9 @@ mod tests {
             row.title_sort = title_sort.into();
             row
         };
+        let tmp = tempfile::tempdir().unwrap();
         let (_, conn) = sorted_library(
+            &tmp,
             "title-sort-column-order",
             &[
                 titled("/m/1.mp3", "Ichi", "Bravo", 1),
@@ -3961,7 +3987,9 @@ mod tests {
             ["Ichi", "Ni", "San", "Shi"]
         );
 
+        let tmp = tempfile::tempdir().unwrap();
         let (_, conn) = sorted_library(
+            &tmp,
             "title-sort-column-none",
             &[
                 titled("/m/1.mp3", "Ichi", "", 1),
@@ -3985,7 +4013,9 @@ mod tests {
             row.track_no = track_no;
             row
         };
+        let tmp = tempfile::tempdir().unwrap();
         let (_db, conn) = sorted_library(
+            &tmp,
             "canonical-key",
             &[
                 numbered("/m/b2-1.flac", "B", 2, 1),
@@ -4009,7 +4039,8 @@ mod tests {
         lead.genre = "Rhythm & Blues".into();
         let mut german = track("/m/2.mp3", "Sonne", "Rammstein", 2001);
         german.album = "Straße der Besten".into();
-        let (db, conn) = sorted_library("fold-search", &[lead, german]);
+        let tmp = tempfile::tempdir().unwrap();
+        let (db, conn) = sorted_library(&tmp, "fold-search", &[lead, german]);
 
         for p in [
             Projection::load_serial(&conn, false).unwrap(),
@@ -4093,7 +4124,9 @@ mod tests {
 
     #[test]
     fn ordering_folds_accents_into_the_latin_run() {
+        let tmp = tempfile::tempdir().unwrap();
         let (_, conn) = sorted_library(
+            &tmp,
             "fold-order",
             &[
                 track("/m/1.mp3", "One", "Frank", 2018),
@@ -4114,7 +4147,9 @@ mod tests {
 
     #[test]
     fn a_library_without_sort_tags_carries_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
         let (db, conn) = sorted_library(
+            &tmp,
             "sort-absent",
             &[
                 track("/m/1.mp3", "One", "Alpha", 2000),
@@ -4143,7 +4178,8 @@ mod tests {
         looked_up.album_artist = "崎山蒼志".into();
         let mut bare = track("/m/2.mp3", "Two", "Zebra", 2018);
         bare.album_artist = "Zebra".into();
-        let (db, conn) = sorted_library("sort-meta-fill", &[looked_up, bare]);
+        let tmp = tempfile::tempdir().unwrap();
+        let (db, conn) = sorted_library(&tmp, "sort-meta-fill", &[looked_up, bare]);
         crate::artist_meta::set(
             &conn,
             "崎山蒼志",
@@ -4179,7 +4215,8 @@ mod tests {
     fn a_file_sort_name_beats_the_meta_table() {
         let mut tagged = track("/m/1.mp3", "One", "米津玄師", 2018);
         tagged.artist_sort = "Yonezu, Kenshi".into();
-        let (_, conn) = sorted_library("sort-meta-loses", &[tagged]);
+        let tmp = tempfile::tempdir().unwrap();
+        let (_, conn) = sorted_library(&tmp, "sort-meta-loses", &[tagged]);
         crate::artist_meta::set(
             &conn,
             "米津玄師",
@@ -4198,7 +4235,8 @@ mod tests {
         ja.album = "打上花火".into();
         let mut latin = track("/m/2.mp3", "Two", "Zebra", 2017);
         latin.album = "Aardvark".into();
-        let (db, conn) = sorted_library("sort-album-meta", &[ja, latin]);
+        let tmp = tempfile::tempdir().unwrap();
+        let (db, conn) = sorted_library(&tmp, "sort-album-meta", &[ja, latin]);
         crate::album_meta::set(
             &conn,
             "打上花火",
@@ -4226,7 +4264,9 @@ mod tests {
 
     #[test]
     fn a_track_meta_row_fills_a_row_the_files_left_bare() {
+        let tmp = tempfile::tempdir().unwrap();
         let (db, conn) = sorted_library(
+            &tmp,
             "sort-track-meta",
             &[
                 track("/m/1.mp3", "レモン", "Zebra", 2018),
@@ -4269,7 +4309,8 @@ mod tests {
     fn a_file_sort_title_beats_the_track_meta_table() {
         let mut tagged = track("/m/1.mp3", "レモン", "Zebra", 2018);
         tagged.title_sort = "Lemon".into();
-        let (_, conn) = sorted_library("sort-track-meta-loses", &[tagged]);
+        let tmp = tempfile::tempdir().unwrap();
+        let (_, conn) = sorted_library(&tmp, "sort-track-meta-loses", &[tagged]);
         let id = Projection::load_serial(&conn, false).unwrap().db_id[0];
         crate::track_meta::set(&conn, id, "remon", crate::artist_meta::ROMANIZED).unwrap();
         let p = Projection::load_serial(&conn, false).unwrap();
@@ -4279,7 +4320,8 @@ mod tests {
 
     #[test]
     fn replay_gain_loads_and_sorts_by_the_mode() {
-        let dir = std::env::temp_dir().join("rox-projection-replay-gain");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-projection-replay-gain");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("library.db");
@@ -4340,7 +4382,8 @@ mod tests {
 
     #[test]
     fn tempo_loads_with_the_source_that_filled_it() {
-        let dir = std::env::temp_dir().join("rox-projection-tempo");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-projection-tempo");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("library.db");
@@ -4386,7 +4429,8 @@ mod tests {
 
     #[test]
     fn tempo_sorts_slowest_first_with_the_untimed_ahead() {
-        let dir = std::env::temp_dir().join("rox-projection-tempo-sort");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-projection-tempo-sort");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("library.db");
@@ -5291,8 +5335,12 @@ mod tests {
         }
     }
 
-    fn library_for(name: &str, rows: &[TrackRow]) -> (std::path::PathBuf, rusqlite::Connection) {
-        sorted_library(name, rows)
+    fn library_for(
+        tmp: &tempfile::TempDir,
+        name: &str,
+        rows: &[TrackRow],
+    ) -> (std::path::PathBuf, rusqlite::Connection) {
+        sorted_library(tmp, name, rows)
     }
 
     fn id_of(conn: &rusqlite::Connection, path: &str) -> i64 {
@@ -5459,7 +5507,9 @@ mod tests {
 
     #[test]
     fn an_upsert_swaps_what_search_finds() {
+        let tmp = tempfile::tempdir().unwrap();
         let (_db, mut conn) = library_for(
+            &tmp,
             "upsert-search",
             &[
                 full_row("/m/A/1.flac", "Sunset Drive", "Aviary", "First", 1, 1),
@@ -5494,7 +5544,9 @@ mod tests {
 
     #[test]
     fn a_removed_row_leaves_search_filter_and_sort() {
+        let tmp = tempfile::tempdir().unwrap();
         let (_db, conn) = library_for(
+            &tmp,
             "remove-hides",
             &[
                 full_row("/m/A/1.flac", "Sunset Drive", "Aviary", "First", 1, 1),
@@ -5528,7 +5580,9 @@ mod tests {
 
     #[test]
     fn inserts_land_in_canonical_order() {
+        let tmp = tempfile::tempdir().unwrap();
         let (_db, mut conn) = library_for(
+            &tmp,
             "insert-order",
             &[
                 full_row("/m/C/1.flac", "Cedar", "Cormorant", "Third", 1, 1),
@@ -5569,7 +5623,8 @@ mod tests {
         seed[3].album_artist_sort = "Bellwether, The".into();
         seed[4].artist_sort = "Bellwether, The".into();
         seed[4].album_artist_sort = "Bellwether, The".into();
-        let (_db, mut conn) = library_for("patch-equals-load", &seed);
+        let tmp = tempfile::tempdir().unwrap();
+        let (_db, mut conn) = library_for(&tmp, "patch-equals-load", &seed);
         let mut live = Live::load(&conn, false);
 
         let played = id_of(&conn, "/m/A/2.flac");
@@ -5671,7 +5726,9 @@ mod tests {
 
     #[test]
     fn a_patch_keeps_a_folded_library_folded() {
+        let tmp = tempfile::tempdir().unwrap();
         let (_db, mut conn) = library_for(
+            &tmp,
             "patch-folded",
             &[
                 full_row("/m/A/1.flac", "Alder", "Aviary", "First", 1, 1),
@@ -5695,7 +5752,9 @@ mod tests {
 
     #[test]
     fn a_patch_matches_an_accented_symbol_without_merging_it() {
+        let tmp = tempfile::tempdir().unwrap();
         let (_db, mut conn) = library_for(
+            &tmp,
             "patch-accents",
             &[full_row("/m/A/1.flac", "First", "Beyoncé", "B'Day", 1, 1)],
         );
@@ -5751,7 +5810,8 @@ mod tests {
                 )
             })
             .collect();
-        let (_db, mut conn) = library_for("order-ties", &seed);
+        let tmp = tempfile::tempdir().unwrap();
+        let (_db, mut conn) = library_for(&tmp, "order-ties", &seed);
         let mut live = Live::load(&conn, false);
 
         let mut gone = Vec::new();
@@ -5816,7 +5876,8 @@ mod tests {
             full_row("/m/C/1.flac", "Cedar", "Cormorant", "Third", 1, 1),
             full_row("/m/D/1.flac", "Dogwood", "Dovetail", "Fourth", 1, 1),
         ];
-        let (_db, mut conn) = library_for("patch-adopts-a-sort-name", &seed);
+        let tmp = tempfile::tempdir().unwrap();
+        let (_db, mut conn) = library_for(&tmp, "patch-adopts-a-sort-name", &seed);
         let mut live = Live::load(&conn, false);
 
         let mut edited = full_row("/m/B/2.flac", "Beech", "Bellwether", "Second", 1, 2);
@@ -5840,7 +5901,8 @@ mod tests {
     #[test]
     fn only_an_adopted_sort_name_marks_a_patch_reordered() {
         let seed = vec![full_row("/m/A/1.flac", "Alder", "Aviary", "First", 1, 1)];
-        let (_db, mut conn) = library_for("patch-reordered-flag", &seed);
+        let tmp = tempfile::tempdir().unwrap();
+        let (_db, mut conn) = library_for(&tmp, "patch-reordered-flag", &seed);
         let mut live = Live::load(&conn, false);
 
         store::insert_batch(
@@ -5912,7 +5974,8 @@ mod tests {
             full_row("/m/A/1.flac", "Alder", "Aviary", "First", 1, 1),
             full_row("/m/A/2.flac", "Ash", "Aviary", "First", 1, 2),
         ];
-        let (_db, mut conn) = library_for("patch-keeps-meta-sorts", &seed);
+        let tmp = tempfile::tempdir().unwrap();
+        let (_db, mut conn) = library_for(&tmp, "patch-keeps-meta-sorts", &seed);
         let one = id_of(&conn, "/m/A/1.flac");
         crate::track_meta::set(&conn, one, "Romanized Alder", "romanized").unwrap();
         crate::artist_meta::set(&conn, "Dovetail", "Dovetail, The", "musicbrainz").unwrap();
@@ -5974,7 +6037,9 @@ mod tests {
 
     #[test]
     fn a_shard_reads_a_repeated_id_once() {
+        let tmp = tempfile::tempdir().unwrap();
         let (_db, conn) = library_for(
+            &tmp,
             "shard-dedups-ids",
             &[full_row("/m/A/1.flac", "Alder", "Aviary", "First", 1, 1)],
         );
@@ -5989,8 +6054,12 @@ mod tests {
         row
     }
 
-    fn comment_library(name: &str) -> (std::path::PathBuf, rusqlite::Connection) {
+    fn comment_library(
+        tmp: &tempfile::TempDir,
+        name: &str,
+    ) -> (std::path::PathBuf, rusqlite::Connection) {
         sorted_library(
+            tmp,
             name,
             &[
                 commented("/m/1.flac", "One", "P_dnb, P_chill"),
@@ -6003,7 +6072,9 @@ mod tests {
 
     #[test]
     fn a_library_without_comments_carries_no_comment_column() {
+        let tmp = tempfile::tempdir().unwrap();
         let (db, conn) = sorted_library(
+            &tmp,
             "comment-absent",
             &[
                 track("/m/1.mp3", "One", "Alpha", 2000),
@@ -6024,7 +6095,8 @@ mod tests {
 
     #[test]
     fn comments_intern_into_one_column_when_any_row_has_one() {
-        let (db, conn) = comment_library("comment-interned");
+        let tmp = tempfile::tempdir().unwrap();
+        let (db, conn) = comment_library(&tmp, "comment-interned");
         for p in [
             Projection::load_serial(&conn, false).unwrap(),
             Projection::load_parallel(&db, 2, false).unwrap(),
@@ -6041,7 +6113,9 @@ mod tests {
 
     #[test]
     fn a_folded_library_interns_comment_casings_together() {
+        let tmp = tempfile::tempdir().unwrap();
         let (_db, conn) = sorted_library(
+            &tmp,
             "comment-folded",
             &[
                 commented("/m/1.flac", "One", "P_dnb"),
@@ -6058,7 +6132,8 @@ mod tests {
 
     #[test]
     fn only_a_pinned_term_reaches_the_comment() {
-        let (_db, conn) = comment_library("comment-pinned");
+        let tmp = tempfile::tempdir().unwrap();
+        let (_db, conn) = comment_library(&tmp, "comment-pinned");
         let p = Projection::load_serial(&conn, false).unwrap();
 
         assert!(
@@ -6100,7 +6175,8 @@ mod tests {
 
     #[test]
     fn the_comment_column_sorts_by_comment() {
-        let (_db, conn) = comment_library("comment-sort");
+        let tmp = tempfile::tempdir().unwrap();
+        let (_db, conn) = comment_library(&tmp, "comment-sort");
         let p = Projection::load_serial(&conn, false).unwrap();
         let view: Vec<u32> = (0..p.len() as u32).collect();
         let titles = |order: Vec<u32>| -> Vec<&str> {
@@ -6119,7 +6195,8 @@ mod tests {
 
     #[test]
     fn a_comment_pick_takes_one_item_of_the_list() {
-        let (_db, conn) = comment_library("comment-filter");
+        let tmp = tempfile::tempdir().unwrap();
+        let (_db, conn) = comment_library(&tmp, "comment-filter");
         let p = Projection::load_serial(&conn, false).unwrap();
         let picked = |value: &str| -> Vec<&str> {
             let mut filter = FilterSet::default();
@@ -6153,7 +6230,9 @@ mod tests {
 
     #[test]
     fn a_patch_turns_the_comment_column_on() {
+        let tmp = tempfile::tempdir().unwrap();
         let (_db, mut conn) = library_for(
+            &tmp,
             "comment-patch",
             &[
                 full_row("/m/A/1.flac", "Alder", "Aviary", "First", 1, 1),

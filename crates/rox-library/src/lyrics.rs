@@ -712,7 +712,10 @@ mod tests {
 
     #[test]
     fn clearing_a_store_sheet_marks_the_track_and_writing_lifts_it() {
-        let dir = std::env::temp_dir().join(format!("rox-lyrics-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-lyrics-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let track = Subject::File(PathBuf::from("/music/instrumental.flac"));
         let target = Source::Store(store_file(&dir, &track));
@@ -734,7 +737,8 @@ mod tests {
 
     #[test]
     fn wipe_clears_every_home_including_the_tag() {
-        let dir = crate::writer::scratch("lyrics-wipe");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = crate::writer::scratch(&tmp, "lyrics-wipe");
         let track = crate::writer::flac_file(&dir, "track.flac");
         let store = dir.join("store");
         writer::commit(
@@ -771,7 +775,10 @@ mod tests {
 
     #[test]
     fn the_mark_outranks_a_sidecar() {
-        let dir = std::env::temp_dir().join(format!("rox-lyrics-mark-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-lyrics-mark-{}", std::process::id()));
         let side = dir.join("track.lrc");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -790,7 +797,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_symlink_planted_at_the_sheet_temp_name_is_replaced_and_the_save_still_lands() {
-        let dir = std::env::temp_dir().join(format!("rox-lyrics-planted-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-lyrics-planted-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let side = dir.join("track.lrc");
@@ -816,7 +826,8 @@ mod tests {
 
     #[test]
     fn a_save_says_whether_the_tag_writer_refused_it() {
-        let dir = crate::writer::scratch("lyrics-save-errors");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = crate::writer::scratch(&tmp, "lyrics-save-errors");
         let junk = dir.join("junk.flac");
         fs::write(&junk, b"not audio").unwrap();
 

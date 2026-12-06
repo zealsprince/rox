@@ -735,8 +735,8 @@ mod tests {
         conn
     }
 
-    fn file_conn(name: &str) -> Connection {
-        let dir = std::env::temp_dir().join(format!("rox-embeddings-{name}"));
+    fn file_conn(tmp: &tempfile::TempDir, name: &str) -> Connection {
+        let dir = tmp.path().join(format!("rox-embeddings-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let conn = crate::store::open(&dir.join("library.db")).unwrap();
@@ -960,7 +960,8 @@ mod tests {
 
     #[test]
     fn a_measured_tempo_puts_the_held_corpus_back_on_the_table() {
-        let mut conn = file_conn("tempo");
+        let tmp = tempfile::tempdir().unwrap();
+        let mut conn = file_conn(&tmp, "tempo");
         let points = [
             [1.0f32, 1.0],
             [0.9, 1.1],
@@ -1149,7 +1150,8 @@ mod tests {
 
     #[test]
     fn a_held_answer_stands_until_a_write_says_otherwise() {
-        let conn = file_conn("cache");
+        let tmp = tempfile::tempdir().unwrap();
+        let conn = file_conn(&tmp, "cache");
         let points = [
             [1.0f32, 1.0],
             [0.9, 1.1],
@@ -1412,7 +1414,8 @@ mod tests {
 
     #[test]
     fn clearing_a_model_shrinks_the_file() {
-        let dir = std::env::temp_dir().join("rox-embeddings-vacuum");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-embeddings-vacuum");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 

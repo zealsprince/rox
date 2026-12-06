@@ -647,7 +647,8 @@ mod tests {
 
     #[test]
     fn a_file_on_disk_reads_back_at_its_tempo() {
-        let dir = std::env::temp_dir().join(format!("rox-tempo-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(format!("rox-tempo-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("clicks.wav");
         let secs = 70.0;
@@ -663,7 +664,10 @@ mod tests {
 
     #[test]
     fn a_bridge_under_one_probe_is_outvoted() {
-        let dir = std::env::temp_dir().join(format!("rox-tempo-bridge-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-tempo-bridge-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("bridge.wav");
         let mut audio = band(128.0, 85.0);
@@ -685,7 +689,10 @@ mod tests {
 
     #[test]
     fn a_track_that_changes_tempo_splits_every_vote_and_refuses() {
-        let dir = std::env::temp_dir().join(format!("rox-tempo-seam-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-tempo-seam-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("seam.wav");
         let mut audio = band(128.0, 75.0);
@@ -704,7 +711,10 @@ mod tests {
 
     #[test]
     fn a_file_that_wont_decode_is_told_apart_from_one_with_no_tempo() {
-        let dir = std::env::temp_dir().join(format!("rox-tempo-unread-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-tempo-unread-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(
             estimate(&dir.join("nothing-here.wav"), 200_000),

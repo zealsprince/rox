@@ -266,8 +266,8 @@ mod tests {
         out
     }
 
-    fn written(name: &str, bytes: &[u8]) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rox-mp4-{}", std::process::id()));
+    fn written(tmp: &tempfile::TempDir, name: &str, bytes: &[u8]) -> PathBuf {
+        let dir = tmp.path().join(format!("rox-mp4-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(name);
         std::fs::write(&path, bytes).unwrap();
@@ -277,7 +277,8 @@ mod tests {
     #[test]
     fn reads_the_fragment_duration() {
         let mvex = atom(b"mvex", &mehd(5_722_380));
-        let path = written("fragmented.m4a", &file(&[mvhd(44_100), mvex]));
+        let tmp = tempfile::tempdir().unwrap();
+        let path = written(&tmp, "fragmented.m4a", &file(&[mvhd(44_100), mvex]));
         let secs = fragment_duration_secs(&path).expect("the mehd states the length");
         assert!((secs - 129.759_183).abs() < 1e-5, "{secs}");
     }
@@ -287,33 +288,38 @@ mod tests {
         let mvex = atom(b"mvex", &mehd64(88_200));
         let mut bytes = large_atom(b"free", &[0u8; 32]);
         bytes.extend(file(&[mvhd(44_100), mvex]));
-        let path = written("large.m4a", &bytes);
+        let tmp = tempfile::tempdir().unwrap();
+        let path = written(&tmp, "large.m4a", &bytes);
         assert_eq!(fragment_duration_secs(&path), Some(2.0));
     }
 
     #[test]
     fn plain_mp4_reads_nothing() {
-        let path = written("plain.m4a", &file(&[mvhd(44_100)]));
+        let tmp = tempfile::tempdir().unwrap();
+        let path = written(&tmp, "plain.m4a", &file(&[mvhd(44_100)]));
         assert_eq!(fragment_duration_secs(&path), None);
     }
 
     #[test]
     fn a_zero_duration_is_no_answer() {
         let mvex = atom(b"mvex", &mehd(0));
-        let path = written("zero.m4a", &file(&[mvhd(44_100), mvex]));
+        let tmp = tempfile::tempdir().unwrap();
+        let path = written(&tmp, "zero.m4a", &file(&[mvhd(44_100), mvex]));
         assert_eq!(fragment_duration_secs(&path), None);
     }
 
     #[test]
     fn no_mehd_reads_nothing() {
         let mvex = atom(b"mvex", &atom(b"trex", &[0u8; 24]));
-        let path = written("no-mehd.m4a", &file(&[mvhd(44_100), mvex]));
+        let tmp = tempfile::tempdir().unwrap();
+        let path = written(&tmp, "no-mehd.m4a", &file(&[mvhd(44_100), mvex]));
         assert_eq!(fragment_duration_secs(&path), None);
     }
 
     #[test]
     fn junk_reads_nothing() {
-        let path = written("junk.m4a", &[0xFFu8; 4096]);
+        let tmp = tempfile::tempdir().unwrap();
+        let path = written(&tmp, "junk.m4a", &[0xFFu8; 4096]);
         assert_eq!(fragment_duration_secs(&path), None);
     }
 
@@ -323,7 +329,8 @@ mod tests {
         let second = bytes.len() as u64;
         bytes.extend(atom(b"moof", &[0u8; 16]));
         bytes.extend(atom(b"mdat", &[1u8; 32]));
-        let path = written("spans.m4a", &bytes);
+        let tmp = tempfile::tempdir().unwrap();
+        let path = written(&tmp, "spans.m4a", &bytes);
 
         let spans = stream_spans(&path).expect("both fragments");
         assert_eq!(spans.len(), 4);
@@ -334,20 +341,26 @@ mod tests {
 
     #[test]
     fn no_mdat_is_no_span() {
-        let path = written("tagless.m4a", &atom(b"ftyp", b"isom\0\0\0\0iso5"));
+        let tmp = tempfile::tempdir().unwrap();
+        let path = written(&tmp, "tagless.m4a", &atom(b"ftyp", b"isom\0\0\0\0iso5"));
         assert_eq!(stream_spans(&path), None);
         let mut headless = atom(b"ftyp", b"isom\0\0\0\0iso5");
         headless.extend(moof(0x02_0000));
-        assert_eq!(stream_spans(&written("headless.m4a", &headless)), None);
+        assert_eq!(
+            stream_spans(&written(&tmp, "headless.m4a", &headless)),
+            None
+        );
     }
 
     #[test]
     fn absolute_offsets_are_the_tfhd_flag_or_a_sidx() {
+        let tmp = tempfile::tempdir().unwrap();
         let mvex = atom(b"mvex", &mehd(5_722_380));
         let mut relative = file(&[mvhd(44_100), mvex.clone()]);
         relative.extend(moof(0x02_0000));
         relative.extend(atom(b"mdat", &[1u8; 32]));
         assert!(!has_absolute_fragment_offsets(&written(
+            &tmp,
             "relative.m4a",
             &relative
         )));
@@ -355,20 +368,27 @@ mod tests {
         let mut later = relative.clone();
         later.extend(moof(0x02_0001));
         later.extend(atom(b"mdat", &[1u8; 32]));
-        assert!(has_absolute_fragment_offsets(&written("later.m4a", &later)));
+        assert!(has_absolute_fragment_offsets(&written(
+            &tmp,
+            "later.m4a",
+            &later
+        )));
 
         let mut indexed = file(&[mvhd(44_100), mvex]);
         indexed.extend(atom(b"sidx", &[0u8; 32]));
         assert!(has_absolute_fragment_offsets(&written(
+            &tmp,
             "indexed.m4a",
             &indexed
         )));
 
         assert!(!has_absolute_fragment_offsets(&written(
+            &tmp,
             "plain.m4a",
             &file(&[mvhd(44_100)])
         )));
         assert!(!has_absolute_fragment_offsets(&written(
+            &tmp,
             "junk-check.m4a",
             &[0xFFu8; 4096]
         )));

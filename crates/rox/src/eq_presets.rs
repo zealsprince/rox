@@ -150,8 +150,10 @@ mod tests {
 
     use super::*;
 
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rox-eq-presets-{tag}-{}", std::process::id()));
+    fn scratch(tmp: &tempfile::TempDir, tag: &str) -> PathBuf {
+        let dir = tmp
+            .path()
+            .join(format!("rox-eq-presets-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }
@@ -168,7 +170,8 @@ mod tests {
 
     #[test]
     fn a_saved_curve_comes_back_by_name() {
-        let dir = scratch("round-trip");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "round-trip");
         let mut bands = shaped();
         bands[5] = BandSetting {
             hz: 1350.0,
@@ -192,7 +195,8 @@ mod tests {
 
     #[test]
     fn a_second_save_replaces_and_delete_removes() {
-        let dir = scratch("replace");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "replace");
         let mut bands = shaped();
         assert!(save_in(&dir, "Warm", &bands, None).is_some());
         bands[0].gain_db = 9.5;
@@ -228,7 +232,8 @@ mod tests {
         assert_eq!(file_name("Drum & Bass / Neuro"), "Drum & Bass   Neuro.txt");
         assert_eq!(file_name("..."), "preset.txt");
 
-        let dir = scratch("folded");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "folded");
         assert_eq!(
             save_in(&dir, "Bass / Boost", &shaped(), None).as_deref(),
             Some("Bass   Boost")

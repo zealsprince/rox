@@ -11,7 +11,7 @@ fn examples() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins")
 }
 
-fn host(tag: &str) -> Option<Host> {
+fn host(tmp: &tempfile::TempDir, tag: &str) -> Option<Host> {
     let dir = examples().join(ID);
     let manifest = manifest::load(&dir, Kind::Plugin).expect("the example's manifest loads");
 
@@ -20,8 +20,9 @@ fn host(tag: &str) -> Option<Host> {
         return None;
     }
 
-    let data_dir =
-        std::env::temp_dir().join(format!("rox-plugins-archive-{tag}-{}", std::process::id()));
+    let data_dir = tmp
+        .path()
+        .join(format!("rox-plugins-archive-{tag}-{}", std::process::id()));
 
     Some(Host::new(HostConfig::new(
         dir,
@@ -38,9 +39,11 @@ fn call(host: &Host, method: &'static str, params: Value) -> Value {
 
 #[test]
 fn the_folder_loads_with_its_icon_radio_and_links() {
+    let tmp = tempfile::tempdir().unwrap();
     let found = loader::scan(
         &[(Kind::Plugin, &examples())],
-        &std::env::temp_dir().join(format!("rox-plugins-cache-{}", std::process::id())),
+        &tmp.path()
+            .join(format!("rox-plugins-cache-{}", std::process::id())),
     );
     let archive = found
         .iter()
@@ -73,7 +76,8 @@ fn the_folder_loads_with_its_icon_radio_and_links() {
 
 #[test]
 fn download_refuses_what_it_cant_download_without_the_network() {
-    let Some(host) = host("download") else {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host(&tmp, "download") else {
         return;
     };
 
@@ -100,7 +104,8 @@ fn download_refuses_what_it_cant_download_without_the_network() {
 
 #[test]
 fn the_roots_mark_the_home_and_carry_a_notice() {
-    let Some(host) = host("roots") else {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host(&tmp, "roots") else {
         return;
     };
     let before = hash::folder_hash(&examples().join(ID)).unwrap();
@@ -128,7 +133,8 @@ fn the_roots_mark_the_home_and_carry_a_notice() {
 
 #[test]
 fn links_point_at_the_archive_and_places_have_none() {
-    let Some(host) = host("links") else {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host(&tmp, "links") else {
         return;
     };
     host.ensure().expect("hello answers");
@@ -195,14 +201,15 @@ fn serve(body: String) -> String {
     format!("http://{address}")
 }
 
-fn host_searching(tag: &str, search_url: &str) -> Option<Host> {
-    host_reaching(tag, &[(SEARCH_URL, search_url)])
+fn host_searching(tmp: &tempfile::TempDir, tag: &str, search_url: &str) -> Option<Host> {
+    host_reaching(tmp, tag, &[(SEARCH_URL, search_url)])
 }
 
-fn host_reaching(tag: &str, swaps: &[(&str, &str)]) -> Option<Host> {
+fn host_reaching(tmp: &tempfile::TempDir, tag: &str, swaps: &[(&str, &str)]) -> Option<Host> {
     let source = examples().join(ID);
-    let root =
-        std::env::temp_dir().join(format!("rox-plugins-archive-{tag}-{}", std::process::id()));
+    let root = tmp
+        .path()
+        .join(format!("rox-plugins-archive-{tag}-{}", std::process::id()));
     let dir = root.join(ID);
     std::fs::create_dir_all(&dir).unwrap();
 
@@ -233,7 +240,8 @@ fn host_reaching(tag: &str, swaps: &[(&str, &str)]) -> Option<Host> {
 
 #[test]
 fn every_search_view_declares_the_fields_its_rows_carry() {
-    let Some(host) = host_searching("search", &stand_in_search()) else {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host_searching(&tmp, "search", &stand_in_search()) else {
         return;
     };
     host.ensure().expect("hello answers");
@@ -332,7 +340,8 @@ fn stand_in_metadata() -> String {
 
 #[test]
 fn a_release_shows_each_artist_as_its_tag_spells_it() {
-    let Some(host) = host_reaching("artists", &[(METADATA_URL, &stand_in_metadata())]) else {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host_reaching(&tmp, "artists", &[(METADATA_URL, &stand_in_metadata())]) else {
         return;
     };
     host.ensure().expect("hello answers");

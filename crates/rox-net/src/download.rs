@@ -370,8 +370,10 @@ mod tests {
         hex(&Sha256::digest(bytes))
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rox-download-{name}-{}", std::process::id()));
+    fn scratch(tmp: &tempfile::TempDir, name: &str) -> PathBuf {
+        let dir = tmp
+            .path()
+            .join(format!("rox-download-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -390,7 +392,8 @@ mod tests {
     #[test]
     fn a_good_file_lands() {
         let body = "a package's bytes";
-        let dir = scratch("good");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "good");
         let dest = dir.join("package.roxw");
         let progress = Progress::new();
 
@@ -413,7 +416,8 @@ mod tests {
     #[test]
     fn a_wrong_hash_leaves_nothing() {
         let body = "not the reviewed bytes";
-        let dir = scratch("hash");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "hash");
 
         let e = save(
             answer(&canned::ok(body)),
@@ -434,7 +438,8 @@ mod tests {
     #[test]
     fn a_body_past_its_size_stops_early() {
         let body = "7".repeat(4 * CHUNK);
-        let dir = scratch("long");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "long");
         let dest = dir.join("package.roxw");
         let progress = Progress::new();
 
@@ -471,7 +476,8 @@ mod tests {
 
     #[test]
     fn a_short_body_fails() {
-        let dir = scratch("short");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "short");
 
         let e = save(
             answer(&canned::open_ended("half")),
@@ -497,7 +503,8 @@ mod tests {
 
     #[test]
     fn a_redirect_to_another_host_is_refused() {
-        let dir = scratch("redirect");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "redirect");
 
         let e = save(
             answer(&canned::redirect("http://127.0.0.1:9/f")),
@@ -519,7 +526,8 @@ mod tests {
     #[test]
     fn a_cancelled_download_leaves_nothing() {
         let body = "1".repeat(4 * CHUNK);
-        let dir = scratch("cancel");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "cancel");
         let progress = Progress::new();
         progress.cancel();
 

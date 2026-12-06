@@ -32,3 +32,5 @@ jsonschema = { version = "0.33", default-features = false }
 # The executor panic test stands up its own PlatformDispatcher.
 async-task = "4.7"
 futures = "0.3"
+# A scratch folder per test that deletes itself, on a pass or a panic.
+tempfile = "3"

@@ -37,3 +37,5 @@ windows-sys = { version = "0.61", features = [
 # Same pin as rox-playback's, trimmed to the one container and codec.
 [dev-dependencies]
 symphonia = { version = "0.6", default-features = false, features = ["pcm", "wav"] }
+# A scratch folder per test that deletes itself, on a pass or a panic.
+tempfile = "3"

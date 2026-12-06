@@ -928,7 +928,10 @@ mod tests {
 
     #[test]
     fn the_walk_yields_only_real_audio() {
-        let dir = std::env::temp_dir().join(format!("rox-scanner-junk-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-scanner-junk-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for sub in ["Album", ".Trashes/501", "@eaDir"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
@@ -965,7 +968,10 @@ mod tests {
 
     #[test]
     fn an_excluded_folder_leaves_and_returns_with_its_pattern() {
-        let dir = std::env::temp_dir().join(format!("rox-scanner-exclude-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-scanner-exclude-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for sub in ["Album", "Live/2019"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
@@ -1003,7 +1009,10 @@ mod tests {
 
     #[test]
     fn a_vanished_root_keeps_its_rows_and_says_so() {
-        let dir = std::env::temp_dir().join(format!("rox-scanner-vanished-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-scanner-vanished-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let root = dir.join("Music");
         std::fs::create_dir_all(root.join("Album")).unwrap();
@@ -1028,7 +1037,8 @@ mod tests {
 
     #[test]
     fn reindex_rereads_named_files() {
-        let dir = std::env::temp_dir().join("rox-scanner-reindex");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-scanner-reindex");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut audio = Vec::new();
@@ -1088,7 +1098,8 @@ mod tests {
 
     #[test]
     fn reindex_reads_sort_names() {
-        let dir = std::env::temp_dir().join("rox-scanner-sortnames");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-scanner-sortnames");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut audio = Vec::new();
@@ -1169,7 +1180,8 @@ mod tests {
 
     #[test]
     fn a_borrowed_album_artist_borrows_its_sort_name() {
-        let dir = std::env::temp_dir().join("rox-scanner-borrowed-sort");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-scanner-borrowed-sort");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut audio = Vec::new();
@@ -1214,7 +1226,8 @@ mod tests {
 
     #[test]
     fn a_folder_of_credited_artists_scans_as_one_album() {
-        let dir = std::env::temp_dir().join("rox-scanner-folder-compilation");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-scanner-folder-compilation");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut audio = Vec::new();
@@ -1280,7 +1293,8 @@ mod tests {
 
     #[test]
     fn rating_matches_across_read_paths() {
-        let dir = std::env::temp_dir().join("rox-scanner-rating-parity");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-scanner-rating-parity");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut audio = Vec::new();
@@ -1312,8 +1326,10 @@ mod tests {
         use lofty::config::{ParseOptions, WriteOptions};
         use lofty::file::AudioFile;
 
-        let dir =
-            std::env::temp_dir().join(format!("rox-scanner-opus-rating-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-scanner-opus-rating-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("tone.opus");
@@ -1334,7 +1350,8 @@ mod tests {
 
     #[test]
     fn multi_genre_scans_joined() {
-        let dir = std::env::temp_dir().join("rox-scanner-multi-genre");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-scanner-multi-genre");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut audio = Vec::new();
@@ -1364,7 +1381,8 @@ mod tests {
         use lofty::id3::v2::{CommentFrame, Frame, Id3v2Tag};
         use lofty::prelude::TagExt;
 
-        let dir = std::env::temp_dir().join("rox-scanner-comment");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-scanner-comment");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut audio = Vec::new();
@@ -1412,7 +1430,8 @@ mod tests {
         use lofty::prelude::TagExt;
         use lofty::tag::{ItemKey, Tag, TagType};
 
-        let dir = std::env::temp_dir().join("rox-scanner-replaygain");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-scanner-replaygain");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut audio = Vec::new();
@@ -1443,7 +1462,8 @@ mod tests {
         use lofty::prelude::TagExt;
         use lofty::tag::{ItemKey, Tag, TagType};
 
-        let dir = std::env::temp_dir().join("rox-scanner-replaygain-ape");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-scanner-replaygain-ape");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut audio = Vec::new();
@@ -1473,7 +1493,8 @@ mod tests {
 
     #[test]
     fn rescan_prunes_deleted_files() {
-        let dir = std::env::temp_dir().join("rox-scanner-prune");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-scanner-prune");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("a")).unwrap();
         std::fs::create_dir_all(dir.join("b")).unwrap();
@@ -1524,7 +1545,8 @@ mod tests {
 
     #[test]
     fn a_rescan_keeps_files_whose_names_straddle_a_folder() {
-        let dir = std::env::temp_dir().join("rox-scanner-prune-order");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-scanner-prune-order");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("a")).unwrap();
         std::fs::create_dir_all(dir.join("a b")).unwrap();
@@ -1570,7 +1592,8 @@ mod tests {
 
     #[test]
     fn an_aborted_scan_prunes_nothing() {
-        let dir = std::env::temp_dir().join("rox-scanner-prune-aborted");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-scanner-prune-aborted");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for name in ["1.mp3", "2.mp3", "3.mp3"] {
@@ -1598,7 +1621,8 @@ mod tests {
 
     #[test]
     fn read_one_fills_path_on_loose_file() {
-        let dir = std::env::temp_dir().join("rox-scanner-read-one");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-scanner-read-one");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("loose track.mp3");
@@ -1616,7 +1640,8 @@ mod tests {
 
     #[test]
     fn read_one_reads_sample_rate_and_depth() {
-        let dir = std::env::temp_dir().join("rox-scanner-properties");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-scanner-properties");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("tone.wav");
@@ -1645,8 +1670,8 @@ FILE "disc.wav" WAVE
     INDEX 01 00:06:00
 "#;
 
-    fn cue_fixture(name: &str) -> (PathBuf, Connection) {
-        let dir = std::env::temp_dir().join(name);
+    fn cue_fixture(tmp: &tempfile::TempDir, name: &str) -> (PathBuf, Connection) {
+        let dir = tmp.path().join(name);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("disc.wav"), pcm_wav(44100, 16, 2, 12)).unwrap();
@@ -1688,7 +1713,8 @@ FILE "disc.wav" WAVE
 
     #[test]
     fn a_cue_sheet_splits_its_image_into_tracks() {
-        let (dir, mut conn) = cue_fixture("rox-scanner-cue-split");
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, mut conn) = cue_fixture(&tmp, "rox-scanner-cue-split");
         let image = dir.join("disc.wav");
         std::fs::write(dir.join("disc.cue"), SHEET).unwrap();
 
@@ -1766,7 +1792,8 @@ FILE "disc.wav" WAVE
 
     #[test]
     fn a_cue_sheet_resolves_its_image_by_stem() {
-        let (dir, mut conn) = cue_fixture("rox-scanner-cue-stem");
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, mut conn) = cue_fixture(&tmp, "rox-scanner-cue-stem");
         std::fs::write(dir.join("disc.cue"), SHEET.replace("disc.wav", "DISC.aiff")).unwrap();
 
         scan(&mut conn, &dir, &Exclusions::default(), |_, _, _| true).unwrap();
@@ -1776,7 +1803,8 @@ FILE "disc.wav" WAVE
 
     #[test]
     fn a_deleted_cue_sheet_gives_the_image_back_whole() {
-        let (dir, mut conn) = cue_fixture("rox-scanner-cue-deleted");
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, mut conn) = cue_fixture(&tmp, "rox-scanner-cue-deleted");
         let image = dir.join("disc.wav");
         std::fs::write(dir.join("disc.cue"), SHEET).unwrap();
         scan(&mut conn, &dir, &Exclusions::default(), |_, _, _| true).unwrap();
@@ -1796,7 +1824,8 @@ FILE "disc.wav" WAVE
 
     #[test]
     fn a_new_cue_sheet_replaces_the_plain_row() {
-        let (dir, mut conn) = cue_fixture("rox-scanner-cue-added");
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, mut conn) = cue_fixture(&tmp, "rox-scanner-cue-added");
         let image = dir.join("disc.wav");
         scan(&mut conn, &dir, &Exclusions::default(), |_, _, _| true).unwrap();
         assert_eq!(subsongs(&conn, &image).len(), 1, "one plain row to start");
@@ -1812,7 +1841,8 @@ FILE "disc.wav" WAVE
 
     #[test]
     fn editing_a_cue_sheet_reindexes_the_image() {
-        let (dir, mut conn) = cue_fixture("rox-scanner-cue-edited");
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, mut conn) = cue_fixture(&tmp, "rox-scanner-cue-edited");
         let image = dir.join("disc.wav");
         let cue = dir.join("disc.cue");
         std::fs::write(&cue, SHEET).unwrap();
@@ -1829,7 +1859,8 @@ FILE "disc.wav" WAVE
 
     #[test]
     fn a_shortened_cue_sheet_drops_the_track_it_no_longer_lists() {
-        let (dir, mut conn) = cue_fixture("rox-scanner-cue-shortened");
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, mut conn) = cue_fixture(&tmp, "rox-scanner-cue-shortened");
         let image = dir.join("disc.wav");
         let cue = dir.join("disc.cue");
         std::fs::write(&cue, SHEET).unwrap();
@@ -1856,7 +1887,8 @@ FILE "disc.wav" WAVE
 
     #[test]
     fn reindex_takes_a_cue_sheet_as_a_re_cut() {
-        let (dir, mut conn) = cue_fixture("rox-scanner-cue-reindex");
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, mut conn) = cue_fixture(&tmp, "rox-scanner-cue-reindex");
         let image = dir.join("disc.wav");
         scan(&mut conn, &dir, &Exclusions::default(), |_, _, _| true).unwrap();
         assert_eq!(subsongs(&conn, &image).len(), 1);
@@ -2070,7 +2102,8 @@ FILE "disc.wav" WAVE
 
     #[test]
     fn a_riff_track_number_reads_past_its_total() {
-        let dir = std::env::temp_dir().join("rox-scanner-riff-track");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-scanner-riff-track");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
@@ -2126,8 +2159,10 @@ FILE "disc.wav" WAVE
         use lofty::config::{ParseOptions, WriteOptions};
         use lofty::file::AudioFile;
 
-        let dir =
-            std::env::temp_dir().join(format!("rox-scanner-opus-r128-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-scanner-opus-r128-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("tone.opus");
@@ -2158,7 +2193,10 @@ FILE "disc.wav" WAVE
         use lofty::config::{ParseOptions, WriteOptions};
         use lofty::file::AudioFile;
 
-        let dir = std::env::temp_dir().join(format!("rox-scanner-date-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-scanner-date-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("tone.opus");

@@ -383,8 +383,10 @@ pub(super) fn out_param(params: &Value, key: &str) -> Result<PathBuf, RpcError> 
 mod tests {
     use super::*;
 
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rox-ipc-docs-{tag}-{}", std::process::id()));
+    fn scratch(tmp: &tempfile::TempDir, tag: &str) -> PathBuf {
+        let dir = tmp
+            .path()
+            .join(format!("rox-ipc-docs-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("look.roxw"), b"zip").unwrap();
@@ -397,7 +399,8 @@ mod tests {
 
     #[test]
     fn a_file_to_read_has_to_be_an_absolute_file_that_exists() {
-        let dir = scratch("file");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "file");
         let at = |path: &Path| json!({ "path": path });
 
         assert_eq!(
@@ -419,7 +422,8 @@ mod tests {
 
     #[test]
     fn a_folder_has_to_be_an_absolute_plain_folder_that_exists() {
-        let dir = scratch("dir");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "dir");
         let at = |path: &Path| json!({ "path": path });
 
         assert_eq!(
@@ -442,7 +446,8 @@ mod tests {
 
     #[test]
     fn an_export_goes_to_a_new_file_in_a_folder_that_exists() {
-        let dir = scratch("out");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "out");
         let at = |path: &Path| json!({ "path": path });
 
         assert_eq!(

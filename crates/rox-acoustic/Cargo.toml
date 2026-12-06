@@ -29,3 +29,7 @@ libm = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 candle-core = { version = "0.11", features = ["metal"] }
 candle-nn = { version = "0.11", features = ["metal"] }
+
+[dev-dependencies]
+# A scratch folder per test that deletes itself, on a pass or a panic.
+tempfile = "3"

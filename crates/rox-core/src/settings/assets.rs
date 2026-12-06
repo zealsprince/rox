@@ -494,8 +494,10 @@ fn sweep_in(dir: &Path, table: &[Asset]) {
 mod tests {
     use super::*;
 
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rox-assets-{tag}-{}", std::process::id()));
+    fn scratch(tmp: &tempfile::TempDir, tag: &str) -> PathBuf {
+        let dir = tmp
+            .path()
+            .join(format!("rox-assets-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -511,7 +513,8 @@ mod tests {
 
     #[test]
     fn importing_the_same_bytes_twice_gives_one_entry() {
-        let dir = scratch("twice");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "twice");
         let mut table = Vec::new();
 
         let first = import_in(&dir, &table, "frame.png", b"one frame").unwrap();
@@ -530,7 +533,8 @@ mod tests {
 
     #[test]
     fn a_taken_name_gets_the_next_one() {
-        let dir = scratch("taken");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "taken");
         let mut table = Vec::new();
 
         let first = import_in(&dir, &table, "Frame.PNG", b"first").unwrap();
@@ -557,7 +561,8 @@ mod tests {
 
     #[test]
     fn a_staged_import_lands_once_and_leaves_no_copy() {
-        let root = scratch("staged");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scratch(&tmp, "staged");
         let (dir, staging) = (root.join("assets"), root.join("assets.import"));
         let src = root.join("Plate.PNG");
         std::fs::write(&src, b"a plate").unwrap();
@@ -590,7 +595,8 @@ mod tests {
 
     #[test]
     fn staging_refuses_past_its_cap_and_an_unknown_kind() {
-        let root = scratch("staged-cap");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scratch(&tmp, "staged-cap");
         let staging = root.join("assets.import");
         let font = root.join("big.ttf");
         std::fs::write(&font, [0u8; 64]).unwrap();
@@ -607,7 +613,8 @@ mod tests {
 
     #[test]
     fn an_unknown_kind_is_refused() {
-        let dir = scratch("kind");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "kind");
 
         assert!(import_in(&dir, &[], "run.sh", b"#!/bin/sh").is_err());
         assert_eq!(kind_for("Song.OTF"), Some(AssetKind::Font));
@@ -657,7 +664,8 @@ mod tests {
 
     #[test]
     fn swap_in_replaces_the_folder_and_the_table() {
-        let root = scratch("swap");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scratch(&tmp, "swap");
         let live = root.join("assets");
         let staged = root.join("staged");
 
@@ -686,7 +694,8 @@ mod tests {
 
     #[test]
     fn an_edited_file_takes_its_new_hash() {
-        let dir = scratch("refresh");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "refresh");
         let mut table = vec![
             import_in(&dir, &[], "plate.png", b"one").unwrap(),
             import_in(&dir, &[], "frame.png", b"frame").unwrap(),
@@ -714,7 +723,8 @@ mod tests {
 
     #[test]
     fn sweep_removes_only_unnamed_files() {
-        let dir = scratch("sweep");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "sweep");
         std::fs::write(dir.join("kept.png"), b"kept").unwrap();
         std::fs::write(dir.join("stray.png"), b"stray").unwrap();
         std::fs::write(dir.join(".half.png.tmp"), b"half").unwrap();

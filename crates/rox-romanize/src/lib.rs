@@ -345,7 +345,8 @@ mod tests {
     #[test]
     fn the_shared_dictionary_is_stable_across_calls() {
         let slot = Slot::new(None);
-        let models = std::env::temp_dir().join("rox-romanize-no-models");
+        let tmp = tempfile::tempdir().unwrap();
+        let models = tmp.path().join("rox-romanize-no-models");
         let shared = || japanese_in(&slot, || models.clone());
 
         assert!(

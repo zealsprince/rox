@@ -31,3 +31,5 @@ dotenvy = "0.15"
 # tests/build_identities.rs compiles the build script's own module, so the test
 # binary needs what that module uses.
 dotenvy = "0.15"
+# A scratch folder per test that deletes itself, on a pass or a panic.
+tempfile = "3"

@@ -260,7 +260,8 @@ mod tests {
 
     #[test]
     fn a_measured_gain_and_a_stored_sheet_land_in_the_file() {
-        let dir = scratch("bake-round-trip");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "bake-round-trip");
         let store = dir.join("lyrics");
         let path = mp3_file(&dir, "track.mp3");
         let sheet = "[00:12.00] the first line\nthe second";
@@ -320,7 +321,8 @@ mod tests {
 
     #[test]
     fn a_tag_sourced_gain_and_an_unwritable_file_are_left_alone() {
-        let dir = scratch("bake-refusals");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "bake-refusals");
         let mp3 = mp3_file(&dir, "measured.mp3");
         let ogg = dir.join("measured.ogg");
         std::fs::write(&ogg, b"not a file the writer opens").unwrap();
@@ -368,7 +370,8 @@ mod tests {
 
     #[test]
     fn a_vector_already_in_the_file_and_a_cue_track_are_skipped() {
-        let dir = scratch("bake-vectors");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "bake-vectors");
         let fresh = flac_file(&dir, "fresh.flac");
         let already = flac_file(&dir, "already.flac");
         let image = flac_file(&dir, "disc.flac");
@@ -418,7 +421,8 @@ mod tests {
 
     #[test]
     fn a_measured_tempo_lands_in_the_file_and_a_tagged_one_is_left_alone() {
-        let dir = scratch("bake-tempo");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "bake-tempo");
         let measured = mp3_file(&dir, "measured.mp3");
         let tagged = flac_file(&dir, "tagged.flac");
         let image = flac_file(&dir, "disc.flac");

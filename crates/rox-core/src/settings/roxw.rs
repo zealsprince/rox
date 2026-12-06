@@ -358,8 +358,10 @@ mod tests {
     use super::*;
     use crate::settings::{NamedShader, ShaderAsset};
 
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rox-roxw-{tag}-{}", std::process::id()));
+    fn scratch(tmp: &tempfile::TempDir, tag: &str) -> PathBuf {
+        let dir = tmp
+            .path()
+            .join(format!("rox-roxw-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -432,7 +434,8 @@ mod tests {
 
     #[test]
     fn a_hostile_archive_reads_plain() {
-        let root = scratch("hostile");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scratch(&tmp, "hostile");
         let archive = root.join("hostile.roxw");
         let manifest = serde_json::json!({
             "version": 2,
@@ -471,7 +474,8 @@ mod tests {
 
     #[test]
     fn a_hostile_version_1_export_reads_plain() {
-        let root = scratch("hostile-v1");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scratch(&tmp, "hostile-v1");
         let json = root.join("old.json");
         let manifest = serde_json::json!({
             "version": 1,
@@ -490,7 +494,8 @@ mod tests {
 
     #[test]
     fn a_written_archive_reads_back() {
-        let root = scratch("roundtrip");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scratch(&tmp, "roundtrip");
         let bundle = carrying(&root.join("live"), b"frame bytes");
         let archive = root.join("framed.roxw");
 
@@ -531,7 +536,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_link_planted_at_the_manifest_name_is_not_followed() {
-        let root = scratch("manifest-link");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scratch(&tmp, "manifest-link");
         let bundle = carrying(&root.join("live"), b"frame bytes");
         let archive = root.join("framed.roxw");
         let target = root.join("target");
@@ -549,7 +555,8 @@ mod tests {
 
     #[test]
     fn a_stale_manifest_file_is_replaced() {
-        let root = scratch("manifest-stale");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scratch(&tmp, "manifest-stale");
         let bundle = carrying(&root.join("live"), b"frame bytes");
         let archive = root.join("framed.roxw");
         std::fs::write(suffixed(&archive, ".manifest"), b"{ half a manifest").unwrap();
@@ -562,7 +569,8 @@ mod tests {
 
     #[test]
     fn write_refuses_a_file_that_doesnt_match_its_hash() {
-        let root = scratch("write-hash");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scratch(&tmp, "write-hash");
         let bundle = carrying(&root.join("live"), b"frame bytes");
         std::fs::write(root.join("live/frame.png"), b"other bytes").unwrap();
 
@@ -575,7 +583,8 @@ mod tests {
 
     #[test]
     fn extract_refuses_a_file_that_doesnt_match_its_hash() {
-        let root = scratch("extract-hash");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scratch(&tmp, "extract-hash");
         let bundle = carrying(&root.join("live"), b"frame bytes");
         let manifest = serde_json::to_vec(&bundle).unwrap();
 
@@ -599,7 +608,8 @@ mod tests {
 
     #[test]
     fn extract_refuses_a_missing_file() {
-        let root = scratch("extract-missing");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scratch(&tmp, "extract-missing");
         let bundle = carrying(&root.join("live"), b"frame bytes");
         let manifest = serde_json::to_vec(&bundle).unwrap();
 
@@ -615,7 +625,8 @@ mod tests {
 
     #[test]
     fn extract_skips_entries_the_table_doesnt_name() {
-        let root = scratch("extract-skip");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scratch(&tmp, "extract-skip");
         let bundle = carrying(&root.join("live"), b"frame bytes");
         let manifest = serde_json::to_vec(&bundle).unwrap();
 
@@ -646,7 +657,8 @@ mod tests {
 
     #[test]
     fn a_table_naming_a_path_is_refused() {
-        let root = scratch("table-path");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scratch(&tmp, "table-path");
         let mut bundle = carrying(&root.join("live"), b"frame bytes");
         bundle.assets[0].file = "../frame.png".to_string();
         let manifest = serde_json::to_vec(&bundle).unwrap();
@@ -662,7 +674,8 @@ mod tests {
 
     #[test]
     fn an_archive_of_another_version_is_refused() {
-        let root = scratch("newer");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scratch(&tmp, "newer");
         let bundle = WorkspaceBundle {
             version: WORKSPACE_VERSION + 1,
             ..WorkspaceBundle::default()
@@ -685,7 +698,8 @@ mod tests {
 
     #[test]
     fn an_archive_carrying_inline_images_is_refused() {
-        let root = scratch("inline");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scratch(&tmp, "inline");
         let json = serde_json::json!({
             "version": WORKSPACE_VERSION,
             "shaders": [{
@@ -791,7 +805,8 @@ mod tests {
 
     #[test]
     fn upgrading_a_v2_bundle_changes_nothing() {
-        let root = scratch("v2");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scratch(&tmp, "v2");
         let mut bundle = carrying(&root.join("live"), b"frame bytes");
         bundle.shaders = vec![shader(
             "Framed",
@@ -811,7 +826,8 @@ mod tests {
 
     #[test]
     fn read_v1_upgrades_and_refuses_a_newer_file() {
-        let root = scratch("v1");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scratch(&tmp, "v1");
         let path = root.join("Old.json");
         let json = serde_json::json!({
             "version": 1,

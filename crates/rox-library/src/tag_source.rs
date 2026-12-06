@@ -313,7 +313,8 @@ mod tests {
             "the raw shape should not read the title back intact"
         );
 
-        let dir = std::env::temp_dir().join("rox-tag-source-test");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-tag-source-test");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("07 Back from the Edge.mp3");
         std::fs::write(&path, &file).unwrap();
@@ -328,7 +329,8 @@ mod tests {
 
     #[test]
     fn needs_repair_flags_only_the_broken_shape() {
-        let dir = std::env::temp_dir().join("rox-tag-source-needs-repair");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-tag-source-needs-repair");
         std::fs::create_dir_all(&dir).unwrap();
 
         let broken = dir.join("broken.mp3");
@@ -382,7 +384,8 @@ mod tests {
             "the raw shape should abort the tag read"
         );
 
-        let dir = std::env::temp_dir().join("rox-tag-source-stray-null");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-tag-source-stray-null");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("Everybody's Safe Until.mp3");
         std::fs::write(&path, &file).unwrap();
@@ -398,7 +401,8 @@ mod tests {
 
     #[test]
     fn healthy_v23_file_is_left_alone() {
-        let dir = std::env::temp_dir().join("rox-tag-source-healthy-v23");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-tag-source-healthy-v23");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("plain.mp3");
         std::fs::write(&path, v23_file("Closed Caption", false, 0)).unwrap();
@@ -412,7 +416,8 @@ mod tests {
 
     #[test]
     fn needs_repair_flags_only_the_deep_gap() {
-        let dir = std::env::temp_dir().join("rox-tag-source-gap");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-tag-source-gap");
         std::fs::create_dir_all(&dir).unwrap();
 
         let deep = dir.join("deep.mp3");

@@ -689,7 +689,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_plugin_gets_the_python_variables_and_its_bin_first_on_path() {
-        let dir = std::env::temp_dir().join(format!("rox-plugins-env-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-plugins-env-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
 
         let mut command = Command::new("sh");
@@ -718,7 +721,10 @@ mod tests {
 
     #[cfg(unix)]
     fn child_env(tag: &str, parent: &[(&str, &str)], escape: &[&str]) -> Vec<(String, String)> {
-        let dir = std::env::temp_dir().join(format!("rox-plugins-{tag}-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-plugins-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
 
         let mut command = Command::new("env");
@@ -805,8 +811,10 @@ mod tests {
 
     #[cfg(unix)]
     fn lend_with(tag: &str, extra: Extra, script: &str) -> String {
-        let dir =
-            std::env::temp_dir().join(format!("rox-plugins-lend-{tag}-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-plugins-lend-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
 
         let mut command = Command::new("sh");
@@ -825,8 +833,14 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn scratch_file(tag: &str, text: &str) -> (std::path::PathBuf, std::fs::File) {
-        let path = std::env::temp_dir().join(format!("rox-plugins-{tag}-{}", std::process::id()));
+    fn scratch_file(
+        tmp: &tempfile::TempDir,
+        tag: &str,
+        text: &str,
+    ) -> (std::path::PathBuf, std::fs::File) {
+        let path = tmp
+            .path()
+            .join(format!("rox-plugins-{tag}-{}", std::process::id()));
         std::fs::write(&path, text).unwrap();
         let file = std::fs::File::open(&path).unwrap();
 
@@ -836,7 +850,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_extra_handle_arrives_as_fd_three() {
-        let (path, file) = scratch_file("fd-three", "the frames\n");
+        let tmp = tempfile::tempdir().unwrap();
+        let (path, file) = scratch_file(&tmp, "fd-three", "the frames\n");
 
         let out = lend_to("fd-three", &file, "cat <&3");
         let _ = std::fs::remove_file(&path);
@@ -854,7 +869,8 @@ mod tests {
     fn careless_fd(tag: &str) -> (std::path::PathBuf, std::os::fd::OwnedFd) {
         use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
-        let (path, file) = scratch_file(tag, "secret\n");
+        let tmp = tempfile::tempdir().unwrap();
+        let (path, file) = scratch_file(&tmp, tag, "secret\n");
         // SAFETY: F_DUPFD makes a fresh fd, close-on-exec clear, owned here.
         let held = unsafe {
             let raw = libc::fcntl(file.as_raw_fd(), libc::F_DUPFD, 64);
@@ -879,7 +895,8 @@ mod tests {
 
         let (path, held) = careless_fd("no-leak");
         let raw = held.as_raw_fd();
-        let (lent_path, lent) = scratch_file("no-leak-lent", "frames\n");
+        let tmp = tempfile::tempdir().unwrap();
+        let (lent_path, lent) = scratch_file(&tmp, "no-leak-lent", "frames\n");
 
         let top = raw.max(lent.as_raw_fd()) + 16;
         let out = lend_to("no-leak", &lent, &fd_probe(top));
@@ -900,8 +917,9 @@ mod tests {
 
         let (path, held) = careless_fd("two-leak");
         let raw = held.as_raw_fd();
-        let (frames_path, frames) = scratch_file("two-frames", "frames\n");
-        let (cover_path, cover) = scratch_file("two-cover", "cover\n");
+        let tmp = tempfile::tempdir().unwrap();
+        let (frames_path, frames) = scratch_file(&tmp, "two-frames", "frames\n");
+        let (cover_path, cover) = scratch_file(&tmp, "two-cover", "cover\n");
 
         let top = raw.max(frames.as_raw_fd()).max(cover.as_raw_fd()) + 16;
         let script = format!("cat <&3; cat <&4; {}", fd_probe(top));
@@ -935,7 +953,10 @@ mod tests {
         let (path, held) = careless_fd("plain-no-leak");
         let raw = held.as_raw_fd();
 
-        let dir = std::env::temp_dir().join(format!("rox-plugins-plain-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-plugins-plain-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
 
         let mut command = Command::new("sh");

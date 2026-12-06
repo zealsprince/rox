@@ -1352,7 +1352,10 @@ mod tests {
 
     #[test]
     fn install_copies_under_a_deduped_name_and_refuses_what_fails_to_read() {
-        let root = std::env::temp_dir().join(format!("rox-objects-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp
+            .path()
+            .join(format!("rox-objects-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let dir = root.join("objects");
@@ -1382,7 +1385,10 @@ mod tests {
 
     #[test]
     fn a_replace_keeps_the_name_and_a_failed_read_leaves_the_old_file() {
-        let root = std::env::temp_dir().join(format!("rox-objects-replace-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp
+            .path()
+            .join(format!("rox-objects-replace-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let dir = root.join("objects");

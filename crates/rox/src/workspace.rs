@@ -6997,7 +6997,8 @@ mod post_shader_program_tests {
             None
         );
 
-        let dir = std::env::temp_dir().join("rox-post-shader-origin");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-post-shader-origin");
         std::fs::create_dir_all(&dir).expect("scratch dir");
         let path = dir.join("post.wgsl");
         std::fs::write(&path, SOURCE).expect("write");

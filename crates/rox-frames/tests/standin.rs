@@ -205,6 +205,9 @@ out.close()
 #[cfg(unix)]
 #[test]
 fn the_stand_in_writes_the_spectrum_and_the_cover_as_rox_does() {
+    // The stand-in keeps its cache in the temp folder unless told otherwise.
+    let tmp = tempfile::tempdir().unwrap();
+
     let Some(python) = python3() else {
         eprintln!("skipped: no python3 on PATH to run the stand-in");
         return;
@@ -215,6 +218,7 @@ fn the_stand_in_writes_the_spectrum_and_the_cover_as_rox_does() {
 
     let out = Command::new(python)
         .arg(examples().join("standin.py"))
+        .env("TMPDIR", tmp.path())
         .args([
             "--seconds",
             "4",
@@ -282,6 +286,8 @@ fn the_stand_in_writes_the_spectrum_and_the_cover_as_rox_does() {
 #[cfg(unix)]
 #[test]
 fn the_bars_example_runs_against_the_stand_in() {
+    let tmp = tempfile::tempdir().unwrap();
+
     let Some(python) = python3() else {
         eprintln!("skipped: no python3 on PATH to run the stand-in and the bars example");
         return;
@@ -289,6 +295,7 @@ fn the_bars_example_runs_against_the_stand_in() {
 
     let out = Command::new(python)
         .arg(examples().join("standin.py"))
+        .env("TMPDIR", tmp.path())
         .args([
             "--seconds",
             "1",
@@ -361,6 +368,8 @@ while True:
 #[cfg(unix)]
 #[test]
 fn a_renderer_that_resizes_follows_and_one_that_doesnt_is_left_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+
     let Some(python) = python3() else {
         eprintln!("skipped: no python3 on PATH to run the stand-in");
         return;
@@ -368,6 +377,7 @@ fn a_renderer_that_resizes_follows_and_one_that_doesnt_is_left_alone() {
 
     let out = Command::new(python)
         .arg(examples().join("standin.py"))
+        .env("TMPDIR", tmp.path())
         .args([
             "--seconds",
             "2",
@@ -395,6 +405,7 @@ fn a_renderer_that_resizes_follows_and_one_that_doesnt_is_left_alone() {
 
     let out = Command::new(python)
         .arg(examples().join("standin.py"))
+        .env("TMPDIR", tmp.path())
         .args([
             "--seconds",
             "1",
@@ -431,6 +442,8 @@ while True:
 #[cfg(unix)]
 #[test]
 fn the_stand_in_says_where_the_picture_is_shown() {
+    let tmp = tempfile::tempdir().unwrap();
+
     let Some(python) = python3() else {
         eprintln!("skipped: no python3 on PATH to run the stand-in");
         return;
@@ -442,6 +455,7 @@ fn the_stand_in_says_where_the_picture_is_shown() {
         let _ = std::fs::remove_file(&at);
 
         let mut command = Command::new(python);
+        command.env("TMPDIR", tmp.path());
         command.arg(examples().join("standin.py")).args([
             "--seconds",
             "1",
@@ -487,6 +501,7 @@ fn the_stand_in_says_where_the_picture_is_shown() {
 
     let refused = Command::new(python)
         .arg(examples().join("standin.py"))
+        .env("TMPDIR", tmp.path())
         .args(["--host", "window", "--", "true"])
         .output()
         .expect("the stand-in starts");
@@ -497,6 +512,8 @@ fn the_stand_in_says_where_the_picture_is_shown() {
 #[cfg(unix)]
 #[test]
 fn the_stand_in_tells_the_tempo_with_the_spectrum() {
+    let tmp = tempfile::tempdir().unwrap();
+
     let Some(python) = python3() else {
         eprintln!("skipped: no python3 on PATH to run the stand-in");
         return;
@@ -509,6 +526,7 @@ fn the_stand_in_tells_the_tempo_with_the_spectrum() {
 
         Command::new(python)
             .arg(examples().join("standin.py"))
+            .env("TMPDIR", tmp.path())
             .args([
                 "--seconds",
                 "2",
@@ -552,6 +570,7 @@ fn the_stand_in_tells_the_tempo_with_the_spectrum() {
 
     let alone = Command::new(python)
         .arg(examples().join("standin.py"))
+        .env("TMPDIR", tmp.path())
         .args(["--tempo", "128", "--", "true"])
         .output()
         .expect("the stand-in starts");

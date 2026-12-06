@@ -1734,7 +1734,8 @@ mod tests {
 
     #[test]
     fn the_art_probe_trusts_a_verdict_until_the_disk_moves() {
-        let dir = std::env::temp_dir().join(format!(
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(format!(
             "rox-health-art-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

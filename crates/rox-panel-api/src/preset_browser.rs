@@ -2195,7 +2195,10 @@ mod tests {
 
     #[test]
     fn a_failure_reads_without_projectms_tag_or_the_whole_path() {
-        let dir = std::env::temp_dir().join(format!("rox-failure-text-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-failure-text-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let preset = dir.join("Geiss - Bloom.milk");

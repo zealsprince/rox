@@ -3127,7 +3127,8 @@ mod tests {
 
     #[test]
     fn writable_extensions_match_the_writer() {
-        let dir = crate::writer::scratch("store-writable-extensions");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = crate::writer::scratch(&tmp, "store-writable-extensions");
         for ext in WRITABLE_EXTENSIONS {
             let path = match *ext {
                 "mp3" => crate::writer::mp3_file(&dir, &format!("track.{ext}")),

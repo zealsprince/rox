@@ -1676,7 +1676,10 @@ mod tests {
 
     #[test]
     fn a_grant_never_holds_home_or_the_data_folder() {
-        let root = std::env::temp_dir().join(format!("rox-sandbox-grant-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp
+            .path()
+            .join(format!("rox-sandbox-grant-{}", std::process::id()));
         let home = root.join("home");
         let data = home.join(".local/share/rox");
         let music = home.join("Music");
@@ -1744,7 +1747,10 @@ mod tests {
     fn a_picked_folder_is_granted_unless_a_step_to_it_leads_into_roxs_data() {
         use std::os::unix::fs::symlink;
 
-        let root = std::env::temp_dir().join(format!("rox-sandbox-picked-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp
+            .path()
+            .join(format!("rox-sandbox-picked-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let dir = |rel: &str| {
             let path = root.join(rel);
@@ -1794,7 +1800,10 @@ mod tests {
     fn an_interpreter_gets_its_install_and_nothing_around_it() {
         use std::os::unix::fs::symlink;
 
-        let root = std::env::temp_dir().join(format!("rox-sandbox-install-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp
+            .path()
+            .join(format!("rox-sandbox-install-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let dir = |rel: &str| {
             let path = root.join(rel);

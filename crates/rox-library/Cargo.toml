@@ -74,6 +74,9 @@ criterion = { version = "0.8", default-features = false, features = [
 
 # Criterion brings its own argument parsing, so the stock libtest harness has
 # to stay out of the way.
+# A scratch folder per test that deletes itself, on a pass or a panic.
+tempfile = "3"
+
 [[bench]]
 name = "scale"
 harness = false

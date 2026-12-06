@@ -1468,15 +1468,16 @@ mod tests {
         assert!(approved(&read));
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rox-shader-watch-{name}"));
+    fn scratch(tmp: &tempfile::TempDir, name: &str) -> PathBuf {
+        let dir = tmp.path().join(format!("rox-shader-watch-{name}"));
         std::fs::create_dir_all(&dir).expect("scratch dir");
         dir.join("shader.wgsl")
     }
 
     #[test]
     fn an_unseeded_watch_reads_once_then_waits_for_the_file_to_move() {
-        let path = scratch("unseeded");
+        let tmp = tempfile::tempdir().unwrap();
+        let path = scratch(&tmp, "unseeded");
         std::fs::write(&path, "one").expect("write");
         let mut watch = SourceWatch::default();
         assert_eq!(watch.poll(&path).as_deref(), Some("one"));
@@ -1493,7 +1494,8 @@ mod tests {
 
     #[test]
     fn a_seeded_watch_waits_for_the_next_edit() {
-        let path = scratch("seeded");
+        let tmp = tempfile::tempdir().unwrap();
+        let path = scratch(&tmp, "seeded");
         std::fs::write(&path, "one").expect("write");
         let mut watch = SourceWatch::seeded(Some(path.as_path()));
         watch.checked = None;
@@ -1517,15 +1519,16 @@ mod tests {
         assert!(watch.stamp.is_none());
     }
 
-    fn eject_root(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("rox-shader-eject-{name}"));
+    fn eject_root(tmp: &tempfile::TempDir, name: &str) -> PathBuf {
+        let root = tmp.path().join(format!("rox-shader-eject-{name}"));
         std::fs::remove_dir_all(&root).ok();
         root
     }
 
     #[test]
     fn ejecting_over_a_diverged_file_takes_the_next_name() {
-        let root = eject_root("collision");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = eject_root(&tmp, "collision");
         let named = |stem: &str| rox_core::settings::shader_eject_path_in(&root, "Nightfall", stem);
 
         let first = eject_in(&root, "Nightfall", "Grain", "// one").expect("eject");
@@ -1553,7 +1556,8 @@ mod tests {
 
     #[test]
     fn the_pool_watch_pulls_an_edit_into_its_entry() {
-        let dir = eject_root("pool-watch");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = eject_root(&tmp, "pool-watch");
         std::fs::create_dir_all(&dir).expect("scratch dir");
         let path = dir.join("grain.wgsl");
         std::fs::write(&path, "// one").expect("write");
@@ -1589,7 +1593,8 @@ mod tests {
 
     #[test]
     fn ejecting_writes_only_the_source() {
-        let root = eject_root("assets");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = eject_root(&tmp, "assets");
         let source = "// @asset plate: plate.png\nfn fs_user() {}";
 
         let path = eject_in(&root, "Nightfall", "Stamp", source).expect("eject");
@@ -1605,7 +1610,8 @@ mod tests {
 
     #[test]
     fn an_edited_asset_file_bumps_the_rev() {
-        let dir = eject_root("asset-watch");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = eject_root(&tmp, "asset-watch");
         std::fs::create_dir_all(&dir).expect("scratch dir");
         std::fs::write(dir.join("plate.png"), b"one").expect("write");
 

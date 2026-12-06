@@ -613,7 +613,8 @@ mod tests {
     fn a_rescan_keeps_a_looked_up_id_until_the_tags_name_one() {
         let mut conn = library();
 
-        let file = std::env::temp_dir().join("rox-links-rescan-test.flac");
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("rox-links-rescan-test.flac");
         std::fs::write(&file, b"stand-in for audio").unwrap();
         let mut row = crate::scanner::read_one(&file).expect("a fallback row");
         std::fs::remove_file(&file).unwrap();

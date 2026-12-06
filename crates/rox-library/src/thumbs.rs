@@ -334,7 +334,8 @@ mod tests {
 
     #[test]
     fn migrates_pre_art_columns_and_serves_existing_rows() {
-        let dir = std::env::temp_dir().join("rox-thumbs-migrate");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-thumbs-migrate");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("thumbs.db");
@@ -384,7 +385,8 @@ mod tests {
 
     #[test]
     fn migration_pools_existing_duplicate_rows() {
-        let dir = std::env::temp_dir().join("rox-thumbs-pool-migrate");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-thumbs-pool-migrate");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("thumbs.db");
@@ -429,7 +431,8 @@ mod tests {
 
     #[test]
     fn identical_covers_pool_one_image() {
-        let dir = std::env::temp_dir().join("rox-thumbs-pool");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-thumbs-pool");
         let _ = std::fs::remove_dir_all(&dir);
         let (a, b) = (dir.join("a"), dir.join("b"));
         std::fs::create_dir_all(&a).unwrap();
@@ -457,7 +460,8 @@ mod tests {
 
     #[test]
     fn a_half_written_cover_caches_nothing() {
-        let dir = std::env::temp_dir().join("rox-thumbs-partial");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-thumbs-partial");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let track = dir.join("1.mp3");
@@ -480,7 +484,8 @@ mod tests {
 
     #[test]
     fn a_cover_with_no_image_bytes_yet_caches_nothing() {
-        let dir = std::env::temp_dir().join("rox-thumbs-preallocated");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-thumbs-preallocated");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let track = dir.join("1.mp3");
@@ -499,7 +504,8 @@ mod tests {
 
     #[test]
     fn an_artless_folder_caches_its_answer() {
-        let dir = std::env::temp_dir().join("rox-thumbs-artless");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-thumbs-artless");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let track = dir.join("1.mp3");
@@ -579,7 +585,8 @@ mod tests {
 
     #[test]
     fn changed_cover_regenerates_and_open_sweeps_orphans() {
-        let dir = std::env::temp_dir().join("rox-thumbs-sweep");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-thumbs-sweep");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("thumbs.db");

@@ -2690,8 +2690,8 @@ pub(crate) use tests::{flac_file, m4a_file, mp3_file, opus_file, scratch};
 mod tests {
     use super::*;
 
-    pub(crate) fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rox-writer-{name}"));
+    pub(crate) fn scratch(tmp: &tempfile::TempDir, name: &str) -> PathBuf {
+        let dir = tmp.path().join(format!("rox-writer-{name}"));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -2839,7 +2839,8 @@ mod tests {
         };
         use std::borrow::Cow;
 
-        let dir = scratch("mp3-unknown");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "mp3-unknown");
         let path = mp3_file(&dir, "track.mp3");
         let txxx = |description: &str, content: &str| {
             Frame::UserText(ExtendedTextFrame::new(
@@ -2907,7 +2908,8 @@ mod tests {
     fn flac_unknown_tags_cover_the_tiers_and_exclusions() {
         use lofty::ogg::VorbisComments;
 
-        let dir = scratch("flac-unknown");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "flac-unknown");
         let path = flac_file(&dir, "track.flac");
         let mut tag = VorbisComments::default();
         tag.push("TITLE".into(), "Known".into());
@@ -2950,7 +2952,8 @@ mod tests {
         };
         use std::borrow::Cow;
 
-        let dir = scratch("mp3-unknown-edit");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "mp3-unknown-edit");
         let path = mp3_file(&dir, "track.mp3");
         let mut tag = Id3v2Tag::default();
         tag.insert(Frame::UserText(ExtendedTextFrame::new(
@@ -3002,7 +3005,8 @@ mod tests {
     fn flac_unknown_edits_write_and_clear_by_key() {
         use lofty::ogg::VorbisComments;
 
-        let dir = scratch("flac-unknown-edit");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "flac-unknown-edit");
         let path = flac_file(&dir, "track.flac");
         let mut tag = VorbisComments::default();
         tag.push("MY NOTE".into(), "old".into());
@@ -3037,7 +3041,8 @@ mod tests {
 
     #[test]
     fn unknown_tags_refuse_an_unsupported_format() {
-        let dir = scratch("unknown-unsupported");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "unknown-unsupported");
         let path = dir.join("track.wav");
         let mut bytes = b"RIFF".to_vec();
         bytes.extend(36u32.to_le_bytes());
@@ -3057,7 +3062,8 @@ mod tests {
 
     #[test]
     fn mp3_fields_round_trip_over_untouched_audio() {
-        let dir = scratch("mp3-round-trip");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "mp3-round-trip");
         let path = mp3_file(&dir, "track.mp3");
         commit(
             &path,
@@ -3083,7 +3089,8 @@ mod tests {
 
     #[test]
     fn flac_fields_round_trip_over_untouched_audio() {
-        let dir = scratch("flac-round-trip");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "flac-round-trip");
         let path = flac_file(&dir, "track.flac");
         commit(
             &path,
@@ -3110,7 +3117,8 @@ mod tests {
 
     #[test]
     fn zero_padded_numbers_verify_as_their_integer() {
-        let dir = scratch("zero-padded");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "zero-padded");
         let files = [
             mp3_file(&dir, "track.mp3"),
             flac_file(&dir, "track.flac"),
@@ -3127,7 +3135,8 @@ mod tests {
 
     #[test]
     fn sort_names_round_trip_on_both_carriers() {
-        let dir = scratch("sort-names");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "sort-names");
         let fields = [
             (Field::TitleSort, "Lemon"),
             (Field::ArtistSort, "Yonezu, Kenshi"),
@@ -3169,7 +3178,8 @@ mod tests {
 
     #[test]
     fn m4a_fields_round_trip_over_untouched_audio() {
-        let dir = scratch("m4a-round-trip");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "m4a-round-trip");
         let path = m4a_file(&dir, "track.m4a");
         let fields = [
             (Field::Title, "Lemon"),
@@ -3222,7 +3232,8 @@ mod tests {
 
     #[test]
     fn m4a_custom_edits_change_one_atom_rather_than_growing_a_twin() {
-        let dir = scratch("m4a-custom");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "m4a-custom");
         let path = m4a_file(&dir, "track.m4a");
         let bare = Field::Custom("ROX_TEST".into());
         let owned = Field::Custom("com.rox.test:NOTE".into());
@@ -3254,7 +3265,8 @@ mod tests {
 
     #[test]
     fn m4a_unknown_tags_read_and_edit_under_one_key() {
-        let dir = scratch("m4a-unknown");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "m4a-unknown");
         let path = m4a_file(&dir, "track.m4a");
         let freeform = |name: &str, value: &str| {
             Atom::new(
@@ -3313,7 +3325,8 @@ mod tests {
 
     #[test]
     fn m4a_rating_round_trips_through_fmps_alone() {
-        let dir = scratch("m4a-rating");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "m4a-rating");
         let path = m4a_file(&dir, "track.m4a");
 
         commit(&path, &[set(Field::Rating, "7.5")]).unwrap();
@@ -3336,7 +3349,8 @@ mod tests {
 
     #[test]
     fn m4a_rating_edits_a_foreign_mean_fmps_atom_in_place() {
-        let dir = scratch("m4a-rating-mean");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "m4a-rating-mean");
         let path = m4a_file(&dir, "track.m4a");
         let mut tag = Ilst::default();
         tag.insert(Atom::new(
@@ -3376,7 +3390,8 @@ mod tests {
 
     #[test]
     fn m4a_cover_round_trips() {
-        let dir = scratch("m4a-cover");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "m4a-cover");
         let path = m4a_file(&dir, "track.m4a");
 
         commit_with(&path, &[], &[set_pic(PicKind::Front, jpeg(0x11))]).unwrap();
@@ -3400,7 +3415,8 @@ mod tests {
 
     #[test]
     fn m4a_audio_hashes_the_same_after_the_tag_moves_it() {
-        let dir = scratch("m4a-span");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "m4a-span");
         let path = m4a_file(&dir, "track.m4a");
         let before = crate::mp4::stream_spans(&path).unwrap();
 
@@ -3421,7 +3437,8 @@ mod tests {
 
     #[test]
     fn fragmented_m4a_with_relative_offsets_commits() {
-        let dir = scratch("m4a-fragmented-relative");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "m4a-fragmented-relative");
         let path = dir.join("track.m4a");
         fs::write(&path, m4a_fragmented_bytes(0x02_0000)).unwrap();
         let before = crate::mp4::stream_spans(&path).unwrap();
@@ -3458,7 +3475,8 @@ mod tests {
 
     #[test]
     fn fragmented_m4a_with_absolute_offsets_is_refused() {
-        let dir = scratch("m4a-fragmented-absolute");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "m4a-fragmented-absolute");
         let offset = dir.join("offset.m4a");
         fs::write(&offset, m4a_fragmented_bytes(0x02_0001)).unwrap();
         let indexed = dir.join("indexed.m4a");
@@ -3478,7 +3496,8 @@ mod tests {
 
     #[test]
     fn replaygain_survives_a_field_edit() {
-        let dir = scratch("replaygain-kept");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "replaygain-kept");
 
         for path in [mp3_file(&dir, "track.mp3"), flac_file(&dir, "track.flac")] {
             commit(
@@ -3501,7 +3520,8 @@ mod tests {
     fn a_vector_written_into_a_file_outlives_its_database_row() {
         use crate::embeddings;
 
-        let dir = scratch("embedding-round-trip");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "embedding-round-trip");
         let vec: Vec<f32> = (0..64)
             .map(|i| (i as f32 - 32.0) * 0.37 + (i as f32) * (i as f32) * 0.02)
             .collect();
@@ -3576,7 +3596,8 @@ mod tests {
 
     #[test]
     fn replay_gain_writes_the_four_tags_and_clears_on_none() {
-        let dir = scratch("replay-gain-write");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "replay-gain-write");
         for path in [mp3_file(&dir, "track.mp3"), flac_file(&dir, "track.flac")] {
             let file = path.display().to_string();
             commit(
@@ -3681,7 +3702,8 @@ mod tests {
         bytes.extend(&frames);
         bytes.extend(mpeg_audio());
 
-        let dir = scratch("replay-gain-case");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "replay-gain-case");
         let path = dir.join("track.mp3");
         fs::write(&path, bytes).unwrap();
         assert_eq!(
@@ -3716,7 +3738,8 @@ mod tests {
 
     #[test]
     fn genre_list_round_trips_as_native_multiples() {
-        let dir = scratch("genre-multi");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "genre-multi");
 
         let mp3 = mp3_file(&dir, "track.mp3");
         commit(&mp3, &[set(Field::Genre, "Electronic; Ambient")]).unwrap();
@@ -3763,7 +3786,8 @@ mod tests {
 
     #[test]
     fn unrelated_commit_keeps_other_fields() {
-        let dir = scratch("retention");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "retention");
         let path = mp3_file(&dir, "track.mp3");
         commit(
             &path,
@@ -3787,7 +3811,8 @@ mod tests {
 
     #[test]
     fn rating_round_trips_with_half_points() {
-        let dir = scratch("rating");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "rating");
         for path in [mp3_file(&dir, "track.mp3"), flac_file(&dir, "track.flac")] {
             commit(&path, &[set(Field::Rating, "7.5")]).unwrap();
             let fields = read(&path).unwrap();
@@ -3808,7 +3833,8 @@ mod tests {
 
     #[test]
     fn unrelated_flac_commit_keeps_a_bare_rating() {
-        let dir = scratch("bare-rating");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "bare-rating");
         let path = flac_file(&dir, "track.flac");
         commit(&path, &[set(Field::Custom("RATING".into()), "80")]).unwrap();
         commit(&path, &[set(Field::Title, "Untouched rating")]).unwrap();
@@ -3820,7 +3846,8 @@ mod tests {
 
     #[test]
     fn clearing_removes_the_field() {
-        let dir = scratch("clear");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "clear");
         let path = mp3_file(&dir, "track.mp3");
         commit(&path, &[set(Field::Comment, "temporary")]).unwrap();
         commit(&path, &[clear(Field::Comment)]).unwrap();
@@ -3829,7 +3856,8 @@ mod tests {
 
     #[test]
     fn failure_leaves_the_original_and_no_clone() {
-        let dir = scratch("failure");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "failure");
         let path = dir.join("bad.mp3");
         fs::write(&path, b"nothing resembling an audio stream").unwrap();
         let before = fs::read(&path).unwrap();
@@ -3841,7 +3869,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_symlink_planted_at_the_clone_name_is_replaced_and_the_write_still_lands() {
-        let dir = scratch("planted-clone");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "planted-clone");
         let path = mp3_file(&dir, "track.mp3");
         let decoy = dir.join("decoy");
         fs::write(&decoy, b"not yours").unwrap();
@@ -3862,7 +3891,8 @@ mod tests {
 
     #[test]
     fn batch_isolates_the_malformed_file() {
-        let dir = scratch("batch");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "batch");
         let good = mp3_file(&dir, "good.mp3");
         let bad = dir.join("bad.mp3");
         fs::write(&bad, b"nothing resembling an audio stream").unwrap();
@@ -3922,7 +3952,8 @@ mod tests {
         bytes.extend(&frames);
         bytes.extend(mpeg_audio());
 
-        let dir = scratch("bad-date");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "bad-date");
         let path = dir.join("track.mp3");
         fs::write(&path, bytes).unwrap();
 
@@ -3959,7 +3990,8 @@ mod tests {
         tag.extend(synch(frame.len() as u32));
         tag.extend(&frame);
 
-        let dir = scratch("unsync-apic");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "unsync-apic");
         let path = dir.join("track.mp3");
         let mut bytes = tag;
         bytes.extend(mpeg_audio());
@@ -3995,7 +4027,8 @@ mod tests {
         tag.extend(synch(frame.len() as u32));
         tag.extend(&frame);
 
-        let dir = scratch("no-op-repair");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "no-op-repair");
         let path = dir.join("track.mp3");
         let mut bytes = tag;
         bytes.extend(mpeg_audio());
@@ -4029,7 +4062,8 @@ mod tests {
         bytes.extend(std::iter::repeat_n(0u8, 1500));
         bytes.extend(mpeg_audio());
 
-        let dir = scratch("fold-gap");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "fold-gap");
         let path = dir.join("track.mp3");
         fs::write(&path, bytes).unwrap();
 
@@ -4070,7 +4104,8 @@ mod tests {
         bytes.extend(&frames);
         bytes.extend(mpeg_audio());
 
-        let dir = scratch("stray-null");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "stray-null");
         let path = dir.join("track.mp3");
         fs::write(&path, bytes).unwrap();
 
@@ -4101,7 +4136,8 @@ mod tests {
 
     #[test]
     fn cover_set_replace_remove_round_trips() {
-        let dir = scratch("covers");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "covers");
         for (path, audio) in [
             (mp3_file(&dir, "track.mp3"), mpeg_audio()),
             (
@@ -4174,7 +4210,8 @@ mod tests {
         tag.extend(synch(frame.len() as u32));
         tag.extend(&frame);
 
-        let dir = scratch("unsync-cover");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "unsync-cover");
         let path = dir.join("track.mp3");
         let mut bytes = tag;
         bytes.extend(mpeg_audio());
@@ -4204,7 +4241,8 @@ mod tests {
         tag.extend(synch(frame.len() as u32));
         tag.extend(&frame);
 
-        let dir = scratch("untyped-cover");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "untyped-cover");
         let path = dir.join("track.mp3");
         let mut bytes = tag;
         bytes.extend(mpeg_audio());
@@ -4248,7 +4286,8 @@ mod tests {
 
     #[test]
     fn cover_art_trusts_the_bytes_over_the_declared_mime() {
-        let dir = scratch("mislabelled-cover-art");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "mislabelled-cover-art");
         let (path, image) = mislabelled_png_mp3(&dir);
 
         let (bytes, mime) = crate::art::cover_art_of(&path, crate::art::ArtKind::Front)
@@ -4259,7 +4298,8 @@ mod tests {
 
     #[test]
     fn read_pictures_trusts_the_bytes_over_the_declared_mime() {
-        let dir = scratch("mislabelled-read-pictures");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "mislabelled-read-pictures");
         let (path, image) = mislabelled_png_mp3(&dir);
 
         let pics = read_pictures(&path).unwrap();
@@ -4271,7 +4311,8 @@ mod tests {
 
     #[test]
     fn a_tempo_lands_in_each_formats_own_key_as_whole_beats() {
-        let dir = scratch("tempo-round-trip");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "tempo-round-trip");
         let mp3 = mp3_file(&dir, "track.mp3");
         let flac = flac_file(&dir, "track.flac");
 
@@ -4293,7 +4334,8 @@ mod tests {
 
     #[test]
     fn a_tempo_into_an_mp4_is_refused_before_the_file_is_touched() {
-        let dir = scratch("tempo-mp4");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "tempo-mp4");
         let path = m4a_file(&dir, "track.m4a");
         let before = fs::read(&path).unwrap();
 
@@ -4469,7 +4511,8 @@ mod tests {
 
     #[test]
     fn flac_keeps_what_the_commit_didnt_touch() {
-        let dir = scratch("flac-survivors");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "flac-survivors");
         let vendor = "reference libFLAC 1.4.3 20230623 \u{2603}".as_bytes();
         let items: [&[u8]; 12] = [
             b"TITLE=Old",
@@ -4556,7 +4599,8 @@ mod tests {
         let rating: (Field, &str, &[&str]) = (Field::Rating, "7.5", &["RATING", "FMPS_RATING"]);
 
         for (field, value, owned) in cases.iter().chain([&rating]) {
-            let dir = scratch(&format!("flac-owned-{field:?}"));
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = scratch(&tmp, &format!("flac-owned-{field:?}"));
             let path = flac_with(&dir, "track.flac", b"rox", &items);
             let others = |comments: &[String]| -> Vec<String> {
                 comments
@@ -4587,7 +4631,8 @@ mod tests {
 
     #[test]
     fn flac_track_number_edits_stay_coherent() {
-        let dir = scratch("flac-track-number");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "flac-track-number");
         let joined = flac_with(&dir, "joined.flac", b"rox", &[b"TRACKNUMBER=03/12"]);
         let split = flac_with(
             &dir,
@@ -4622,7 +4667,8 @@ mod tests {
 
     #[test]
     fn opus_number_edits_keep_the_total_and_lowercase_keys_dont_block_a_write() {
-        let dir = scratch("opus-track-number");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "opus-track-number");
         let path = opus_with(
             &dir,
             "track.opus",
@@ -4649,7 +4695,8 @@ mod tests {
 
     #[test]
     fn flac_refuses_a_write_that_would_lose_a_comment() {
-        let dir = scratch("flac-lossy");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "flac-lossy");
         let path = flac_with(
             &dir,
             "track.flac",
@@ -4815,7 +4862,8 @@ mod tests {
     #[test]
     fn mp3_keeps_what_the_commit_didnt_touch() {
         for version in [3u8, 4] {
-            let dir = scratch(&format!("mp3-survivors-{version}"));
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = scratch(&tmp, &format!("mp3-survivors-{version}"));
             let path = mp3_with(&dir, "track.mp3", version, &library_frames(version), true);
             let (_, before) = plain_frames(&path);
 
@@ -4874,7 +4922,8 @@ mod tests {
         ];
 
         for (field, value, owned) in &cases {
-            let dir = scratch(&format!("mp3-owned-{field:?}"));
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = scratch(&tmp, &format!("mp3-owned-{field:?}"));
             let path = mp3_with(&dir, "track.mp3", 4, &library_frames(4), true);
             let others = |path: &Path| -> Vec<PlainFrame> {
                 plain_frames(path)
@@ -4902,7 +4951,8 @@ mod tests {
 
     #[test]
     fn mp3_number_edits_keep_the_total() {
-        let dir = scratch("mp3-track-number");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "mp3-track-number");
         let path = mp3_with(&dir, "track.mp3", 4, &library_frames(4), false);
 
         commit(&path, &[set(Field::TrackNo, "5"), set(Field::DiscNo, "2")]).unwrap();
@@ -4914,7 +4964,8 @@ mod tests {
 
     #[test]
     fn clearing_a_number_with_a_total_follows_each_format() {
-        let dir = scratch("clear-totals");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "clear-totals");
         let numbers = [clear(Field::TrackNo), clear(Field::DiscNo)];
         let gone = |path: &Path| {
             let fields = read(path).unwrap();
@@ -4981,7 +5032,8 @@ mod tests {
 
     #[test]
     fn mp3_refuses_a_frame_lofty_cant_write_back() {
-        let dir = scratch("mp3-compressed");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "mp3-compressed");
         let zlib = [0, 0, 0, 3, 120, 156, 99, 112, 204, 5, 0, 0, 242, 0, 175];
         let mut compressed = id3_frame(4, b"TKEY", &zlib);
         compressed[9] = 0x09;
@@ -4997,7 +5049,8 @@ mod tests {
 
     #[test]
     fn m4a_keeps_what_the_commit_didnt_touch() {
-        let dir = scratch("m4a-survivors");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "m4a-survivors");
         let atoms = library_atoms();
         let path = m4a_with(&dir, "track.m4a", &atoms);
 
@@ -5030,7 +5083,8 @@ mod tests {
         ];
 
         for (field, value, owned) in &cases {
-            let dir = scratch(&format!("m4a-owned-{field:?}"));
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = scratch(&tmp, &format!("m4a-owned-{field:?}"));
             let path = m4a_with(&dir, "track.m4a", &library_atoms());
             let others = |path: &Path| -> Vec<Vec<u8>> {
                 crate::mp4::ilst_children(path)
@@ -5050,7 +5104,8 @@ mod tests {
             );
         }
 
-        let dir = scratch("m4a-owned-total");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "m4a-owned-total");
         let path = m4a_with(&dir, "track.m4a", &library_atoms());
         commit(&path, &[set(Field::TrackNo, "5")]).unwrap();
         let mp4 = parse_mp4(&path).unwrap();
@@ -5060,7 +5115,8 @@ mod tests {
 
     #[test]
     fn m4a_refuses_an_atom_lofty_cant_write_back() {
-        let dir = scratch("m4a-locale");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "m4a-locale");
         let mut localised = m4a_atom(b"\xa9too", &ilst_data(1, b"Lavf"));
         localised[23] = 0x01;
         let atoms = [m4a_atom(b"\xa9nam", &ilst_data(1, b"Old")), localised];
@@ -5096,7 +5152,8 @@ mod tests {
 
     #[test]
     fn m4a_keeps_repeated_atoms_apart() {
-        let dir = scratch("m4a-repeats");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "m4a-repeats");
         let atoms = repeated_atoms(m4a_atom(b"\xa9too", &ilst_data(1, b"Lavf")));
         let path = m4a_with(&dir, "track.m4a", &atoms);
 
@@ -5114,7 +5171,8 @@ mod tests {
     #[test]
     fn m4a_moves_repeats_ahead_when_a_neighbour_cant_stay_in_place() {
         // lofty parses a two byte tmpo and writes four, so the stretch can't stay as parsed.
-        let dir = scratch("m4a-moved-repeats");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "m4a-moved-repeats");
         let atoms = repeated_atoms(m4a_atom(b"tmpo", &ilst_data(21, &[0, 99])));
         let path = m4a_with(&dir, "track.m4a", &atoms);
 
@@ -5132,7 +5190,8 @@ mod tests {
 
     #[test]
     fn m4a_folds_repeats_lofty_cant_write_back_apart() {
-        let dir = scratch("m4a-folded-repeats");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "m4a-folded-repeats");
         let tmpo = |bpm: u8| m4a_atom(b"tmpo", &ilst_data(21, &[0, bpm]));
         let tool = m4a_atom(b"\xa9too", &ilst_data(1, b"Lavf"));
         let atoms = [
@@ -5170,7 +5229,8 @@ mod tests {
         ];
 
         for (ix, (change, kind)) in cases.into_iter().enumerate() {
-            let dir = scratch(&format!("m4a-owned-repeats-{ix}"));
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = scratch(&tmp, &format!("m4a-owned-repeats-{ix}"));
             let atoms = repeated_atoms(tool());
             let path = m4a_with(&dir, "track.m4a", &atoms);
 
@@ -5188,7 +5248,8 @@ mod tests {
 
     #[test]
     fn the_ilst_check_accepts_a_fold_and_nothing_looser() {
-        let dir = scratch("verify-folds");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "verify-folds");
         let touched = Touched::new(&[set(Field::Title, "New")]);
         let one = m4a_atom(b"\xa9ART", &ilst_data(1, b"One"));
         let two = m4a_atom(b"\xa9ART", &ilst_data(1, b"Two"));
@@ -5230,7 +5291,8 @@ mod tests {
 
     #[test]
     fn mp3_and_m4a_total_rows_keep_the_number() {
-        let dir = scratch("total-rows");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "total-rows");
         let body = |path: &Path, id: &str| {
             plain_frames(path)
                 .1
@@ -5275,7 +5337,8 @@ mod tests {
 
     #[test]
     fn vorbis_total_rows_edit_the_total_where_the_file_keeps_it() {
-        let dir = scratch("vorbis-total-rows");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "vorbis-total-rows");
         let flac = |name: &str, items: &[&[u8]]| flac_with(&dir, name, b"rox", items);
 
         let joined = flac(
@@ -5318,7 +5381,8 @@ mod tests {
 
     #[test]
     fn the_number_check_catches_a_dropped_number() {
-        let dir = scratch("number-check");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "number-check");
         let with = mp3_with(&dir, "with.mp3", 4, &library_frames(4), false);
         let frames: Vec<Vec<u8>> = library_frames(4)
             .into_iter()
@@ -5334,7 +5398,8 @@ mod tests {
 
     #[test]
     fn number_edits_leave_the_total_comments_as_stored() {
-        let dir = scratch("vorbis-total-keys");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "vorbis-total-keys");
         let items: [&[u8]; 6] = [
             b"TITLE=Old",
             b"TRACKNUMBER=3",
@@ -5389,7 +5454,8 @@ mod tests {
 
     #[test]
     fn an_id3_walk_that_loses_its_place_reads_as_an_error() {
-        let dir = scratch("id3-lost-walk");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "id3-lost-walk");
 
         let clean = mp3_with(&dir, "clean.mp3", 4, &library_frames(4), false);
         let whole = id3_frames(&clean).unwrap().unwrap().1.len();
@@ -5406,7 +5472,8 @@ mod tests {
 
     #[test]
     fn id3_and_ilst_checks_catch_a_changed_neighbour() {
-        let dir = scratch("verify-neighbours");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "verify-neighbours");
         let touched = Touched::new(&[set(Field::Title, "New")]);
 
         let mp3 = mp3_with(&dir, "a.mp3", 4, &library_frames(4), false);
@@ -5428,7 +5495,8 @@ mod tests {
 
     #[test]
     fn opus_writes_every_field_and_reads_it_back() {
-        let dir = scratch("opus-fields");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "opus-fields");
         let path = opus_file(&dir, "track.opus");
         let fields = [
             (Field::Title, "Ninety"),
@@ -5497,7 +5565,8 @@ mod tests {
 
     #[test]
     fn opus_cover_reads_back_with_its_bytes_and_type() {
-        let dir = scratch("opus-cover");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "opus-cover");
         let path = opus_file(&dir, "track.opus");
         let front = jpeg(0x11);
         let back = jpeg(0x22);
@@ -5553,7 +5622,8 @@ mod tests {
 
     #[test]
     fn opus_gains_go_in_as_r128_and_read_back_as_measured() {
-        let dir = scratch("opus-gain");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "opus-gain");
         let path = opus_with(
             &dir,
             "track.opus",
@@ -5675,7 +5745,8 @@ mod tests {
         ];
 
         for (name, items, gain) in cases {
-            let dir = scratch(&format!("opus-gain-carry-{name}"));
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = scratch(&tmp, &format!("opus-gain-carry-{name}"));
             let path = opus_with(&dir, "track.opus", &opus_tags(b"rox", items, &[]));
             let before = crate::scanner::read_one(&path).unwrap().replay_gain;
             assert_eq!(
@@ -5719,7 +5790,8 @@ mod tests {
 
     #[test]
     fn opus_replaygain_comments_survive_an_unrelated_edit() {
-        let dir = scratch("opus-replaygain-kept");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "opus-replaygain-kept");
         let path = opus_with(
             &dir,
             "track.opus",
@@ -5732,7 +5804,8 @@ mod tests {
 
     #[test]
     fn opus_keeps_what_the_commit_didnt_touch() {
-        let dir = scratch("opus-survivors");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "opus-survivors");
         let vendor = "rox test vendor \u{2603}".as_bytes();
         let items: [&[u8]; 9] = [
             b"encoder=Lavc62.28.102 libopus",
@@ -5776,7 +5849,8 @@ mod tests {
 
     #[test]
     fn opus_refuses_shapes_lofty_cant_round_trip() {
-        let dir = scratch("opus-refusals");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "opus-refusals");
         let serial = opus_serial();
         let fixture = fs::read(opus_fixture()).unwrap();
         let tags = |items: &[&[u8]], trailing: &[u8]| opus_tags(b"rox", items, trailing);
@@ -5884,7 +5958,8 @@ mod tests {
     fn opus_coverart_comes_back_as_a_block_picture_with_its_bytes() {
         use base64::Engine as _;
 
-        let dir = scratch("opus-coverart");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "opus-coverart");
         let image = jpeg(0x66);
         let item = format!(
             "COVERART={}",
@@ -5909,7 +5984,8 @@ mod tests {
 
     #[test]
     fn opus_audio_check_catches_damage() {
-        let dir = scratch("opus-damage");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "opus-damage");
         let path = opus_paged(&dir, "track.opus");
         let original = ogg::Stream::read(&path).unwrap();
         commit(&path, &[set(Field::Title, "Checked")]).unwrap();
@@ -5967,7 +6043,8 @@ mod tests {
 
     #[test]
     fn opus_tags_grow_past_a_page_and_shrink_back() {
-        let dir = scratch("opus-pages");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "opus-pages");
         let path = opus_file(&dir, "track.opus");
         let original = ogg::Stream::read(&path).unwrap();
         let pages_before = raw_pages(&fs::read(&path).unwrap()).len();
@@ -6000,7 +6077,8 @@ mod tests {
 
     #[test]
     fn opus_carries_an_acoustic_vector() {
-        let dir = scratch("opus-embedding");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "opus-embedding");
         let path = opus_file(&dir, "track.opus");
         let vec: Vec<f32> = (0..16).map(|i| i as f32 * 0.25 - 2.0).collect();
         assert!(embed_tag::writable(&path));

@@ -5806,9 +5806,16 @@ mod tests {
         );
     }
 
-    fn store_with(key: &str, width: u32, height: u32, rgba: [u8; 4]) -> Store {
-        let dir =
-            std::env::temp_dir().join(format!("rox-target-cover-{key}-{}", std::process::id()));
+    fn store_with(
+        tmp: &tempfile::TempDir,
+        key: &str,
+        width: u32,
+        height: u32,
+        rgba: [u8; 4],
+    ) -> Store {
+        let dir = tmp
+            .path()
+            .join(format!("rox-target-cover-{key}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let conn = rox_library::thumbs::open(&dir.join("thumbs.db")).unwrap();
@@ -5841,7 +5848,8 @@ mod tests {
         let mut got = Vec::new();
 
         let key = "target-test-wide-red";
-        let store = store_with(key, 64, 32, [255, 0, 0, 255]);
+        let tmp = tempfile::tempdir().unwrap();
+        let store = store_with(&tmp, key, 64, 32, [255, 0, 0, 255]);
         let playing = CoverAsk::new(Some(key.into()), Some(store.clone()));
 
         rig.source.feed(&full_feed("{}", playing.clone()));

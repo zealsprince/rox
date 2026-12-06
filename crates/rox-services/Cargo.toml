@@ -34,3 +34,5 @@ dirs = "5"
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+# A scratch folder per test that deletes itself, on a pass or a panic.
+tempfile = "3"

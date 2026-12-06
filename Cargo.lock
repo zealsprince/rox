@@ -6979,6 +6979,7 @@ dependencies = [
  "souvlaki",
  "sys-locale",
  "tar",
+ "tempfile",
  "trash",
  "tray-icon",
  "ureq",
@@ -7005,6 +7006,7 @@ dependencies = [
  "rox-playback",
  "rox-viz",
  "sha2 0.10.9",
+ "tempfile",
  "ureq",
 ]
 
@@ -7049,6 +7051,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
 ]
 
 [[package]]
@@ -7085,6 +7088,7 @@ name = "rox-frames"
 version = "2.0.0"
 dependencies = [
  "libc",
+ "tempfile",
  "windows-sys 0.61.2",
 ]
 
@@ -7145,6 +7149,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "tempfile",
  "url",
 ]
 
@@ -7192,6 +7197,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "ureq",
 ]
 
@@ -7205,6 +7211,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "tempfile",
  "zip",
 ]
 
@@ -7231,6 +7238,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
 ]
 
 [[package]]
@@ -7310,6 +7318,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "symphonia",
+ "tempfile",
  "windows-sys 0.61.2",
 ]
 
@@ -7323,6 +7332,7 @@ dependencies = [
  "rox-core",
  "rox-package",
  "sha2 0.10.9",
+ "tempfile",
  "ureq",
  "zip",
 ]
@@ -7350,6 +7360,7 @@ dependencies = [
  "rox-viz",
  "serde",
  "serde_json",
+ "tempfile",
  "url",
 ]
 

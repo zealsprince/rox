@@ -27,3 +27,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Memory",
     "Win32_System_Threading",
 ] }
+
+[dev-dependencies]
+# A scratch folder per test that deletes itself, on a pass or a panic.
+tempfile = "3"

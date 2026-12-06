@@ -630,7 +630,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_old_temp_dir_staging_is_swept_and_a_link_there_is_not_followed() {
-        let dir = std::env::temp_dir().join(format!("rox-legacy-test-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-legacy-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
@@ -653,7 +656,10 @@ mod tests {
 
     #[test]
     fn a_wrong_body_never_lands() {
-        let dir = std::env::temp_dir().join(format!("rox-updater-test-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-updater-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let part = dir.join("artifact.part");
         let sum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
@@ -713,7 +719,10 @@ mod tests {
     fn an_appimage_swaps_in_as_one_executable_file() {
         use std::os::unix::fs::PermissionsExt;
 
-        let dir = std::env::temp_dir().join(format!("rox-appimage-test-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-appimage-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let target = dir.join("rox.AppImage");

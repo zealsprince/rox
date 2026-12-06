@@ -9,11 +9,11 @@ fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/echo")
 }
 
-fn host(tag: &str, config: Value) -> Option<Host> {
-    host_in(tag, config, "")
+fn host(tmp: &tempfile::TempDir, tag: &str, config: Value) -> Option<Host> {
+    host_in(tmp, tag, config, "")
 }
 
-fn host_in(tag: &str, config: Value, locale: &str) -> Option<Host> {
+fn host_in(tmp: &tempfile::TempDir, tag: &str, config: Value, locale: &str) -> Option<Host> {
     let dir = fixture();
     let manifest = manifest::load(&dir, Kind::Plugin).expect("the fixture's manifest loads");
 
@@ -22,8 +22,9 @@ fn host_in(tag: &str, config: Value, locale: &str) -> Option<Host> {
         return None;
     }
 
-    let data_dir =
-        std::env::temp_dir().join(format!("rox-plugins-echo-{tag}-{}", std::process::id()));
+    let data_dir = tmp
+        .path()
+        .join(format!("rox-plugins-echo-{tag}-{}", std::process::id()));
     let mut config = HostConfig::new(dir, manifest, config, data_dir);
     config.backoff = [Duration::ZERO; 4];
     config.locale = locale.to_string();
@@ -44,7 +45,8 @@ fn pattern(offset: u64, len: usize) -> Vec<u8> {
 #[test]
 fn hello_carries_the_locale_only_when_there_is_one() {
     let said = |locale: &str| {
-        let host = host_in(&format!("locale-{locale}"), json!({}), locale)?;
+        let tmp = tempfile::tempdir().unwrap();
+        let host = host_in(&tmp, &format!("locale-{locale}"), json!({}), locale)?;
         Some(host.call("echo.hello", json!({}), listing(&host)).unwrap())
     };
 
@@ -59,7 +61,8 @@ fn hello_carries_the_locale_only_when_there_is_one() {
 
 #[test]
 fn it_starts_and_says_hello() {
-    let Some(host) = host("hello", json!({})) else {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host(&tmp, "hello", json!({})) else {
         return;
     };
 
@@ -81,7 +84,8 @@ fn it_starts_and_says_hello() {
 
 #[test]
 fn a_slow_answer_times_out_and_the_plugin_keeps_serving() {
-    let Some(host) = host("timeout", json!({"sleep": {"source.search": 2}})) else {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host(&tmp, "timeout", json!({"sleep": {"source.search": 2}})) else {
         return;
     };
 
@@ -108,7 +112,8 @@ fn a_slow_answer_times_out_and_the_plugin_keeps_serving() {
 
 #[test]
 fn answers_pair_by_id_in_whatever_order_they_come() {
-    let Some(host) = host("order", json!({"sleep": {"source.search": 1}})) else {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host(&tmp, "order", json!({"sleep": {"source.search": 1}})) else {
         return;
     };
     host.ensure().unwrap();
@@ -144,7 +149,8 @@ fn answers_pair_by_id_in_whatever_order_they_come() {
 
 #[test]
 fn a_crash_fails_the_call_and_the_next_call_restarts_it() {
-    let Some(host) = host("crash", json!({"crash_on": "source.cover"})) else {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host(&tmp, "crash", json!({"crash_on": "source.cover"})) else {
         return;
     };
     host.ensure().unwrap();
@@ -174,7 +180,8 @@ fn a_crash_fails_the_call_and_the_next_call_restarts_it() {
 
 #[test]
 fn five_crashes_in_a_row_stop_the_plugin() {
-    let Some(host) = host("stopped", json!({"hello_crash": true})) else {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host(&tmp, "stopped", json!({"hello_crash": true})) else {
         return;
     };
 
@@ -212,7 +219,8 @@ fn a_plugin_exits_when_its_stdin_closes() {
 #[cfg(unix)]
 #[test]
 fn stop_leaves_nothing_running() {
-    let Some(host) = host("stop", json!({})) else {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host(&tmp, "stop", json!({})) else {
         return;
     };
     host.ensure().unwrap();
@@ -234,7 +242,8 @@ unsafe extern "C" {
 
 #[test]
 fn a_stream_reads_whole_and_ends() {
-    let Some(host) = host("stream", json!({"size": 300_000})) else {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host(&tmp, "stream", json!({"size": 300_000})) else {
         return;
     };
 
@@ -262,7 +271,8 @@ fn a_stream_reads_whole_and_ends() {
 
 #[test]
 fn the_next_chunk_is_already_on_its_way() {
-    let Some(host) = host("ahead", json!({"size": 1 << 20})) else {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host(&tmp, "ahead", json!({"size": 1 << 20})) else {
         return;
     };
 
@@ -293,7 +303,12 @@ fn the_next_chunk_is_already_on_its_way() {
 
 #[test]
 fn an_unseekable_stream_reads_in_order_one_at_a_time() {
-    let Some(host) = host("unseekable", json!({"size": 200_000, "unseekable": true})) else {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host(
+        &tmp,
+        "unseekable",
+        json!({"size": 200_000, "unseekable": true}),
+    ) else {
         return;
     };
 
@@ -322,7 +337,8 @@ fn an_unseekable_stream_reads_in_order_one_at_a_time() {
 
 #[test]
 fn a_stream_from_a_dead_process_fails_without_restarting_it() {
-    let Some(host) = host("dead-stream", json!({"crash_on": "source.cover"})) else {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host(&tmp, "dead-stream", json!({"crash_on": "source.cover"})) else {
         return;
     };
 

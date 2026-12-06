@@ -368,8 +368,10 @@ mod tests {
     use super::*;
     use crate::settings::AssetKind;
 
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rox-roxo-{tag}-{}", std::process::id()));
+    fn scratch(tmp: &tempfile::TempDir, tag: &str) -> PathBuf {
+        let dir = tmp
+            .path()
+            .join(format!("rox-roxo-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -417,7 +419,8 @@ mod tests {
 
     #[test]
     fn a_hostile_object_reads_plain() {
-        let root = scratch("hostile");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scratch(&tmp, "hostile");
         let archive = root.join("hostile.roxo");
 
         let long: String = (0..10_000u32)
@@ -453,7 +456,8 @@ mod tests {
 
     #[test]
     fn an_object_round_trips() {
-        let root = scratch("roundtrip");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scratch(&tmp, "roundtrip");
         let (mut bundle, files) = carrying(&root.join("live"), b"frame bytes");
         bundle.meta.author = "Someone".to_string();
         bundle.routes = vec![Route {
@@ -489,7 +493,8 @@ mod tests {
 
     #[test]
     fn only_the_manifest_and_assets_are_read() {
-        let root = scratch("only");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scratch(&tmp, "only");
         let (bundle, _) = carrying(&root.join("live"), b"frame bytes");
         let manifest = serde_json::to_vec(&bundle).unwrap();
 
@@ -552,7 +557,8 @@ mod tests {
 
     #[test]
     fn a_newer_object_is_refused() {
-        let root = scratch("newer");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scratch(&tmp, "newer");
         let bundle = ObjectBundle {
             version: OBJECT_VERSION + 1,
             item: serde_json::json!({ "id": "x" }),
@@ -571,7 +577,8 @@ mod tests {
 
     #[test]
     fn a_broken_field_costs_only_itself() {
-        let root = scratch("lenient");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scratch(&tmp, "lenient");
         let json = serde_json::json!({
             "version": 1,
             "name": "Loose",

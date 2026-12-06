@@ -12,7 +12,7 @@ fn examples() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins")
 }
 
-fn host(tag: &str) -> Option<Host> {
+fn host(tmp: &tempfile::TempDir, tag: &str) -> Option<Host> {
     let dir = examples().join("tones");
     let manifest = manifest::load(&dir, Kind::Plugin).expect("the example's manifest loads");
 
@@ -21,8 +21,9 @@ fn host(tag: &str) -> Option<Host> {
         return None;
     }
 
-    let data_dir =
-        std::env::temp_dir().join(format!("rox-plugins-tones-{tag}-{}", std::process::id()));
+    let data_dir = tmp
+        .path()
+        .join(format!("rox-plugins-tones-{tag}-{}", std::process::id()));
 
     Some(Host::new(HostConfig::new(
         dir,
@@ -39,9 +40,11 @@ fn call(host: &Host, method: &'static str, params: Value) -> Value {
 
 #[test]
 fn the_folder_loads_as_a_plugin_and_hashes() {
+    let tmp = tempfile::tempdir().unwrap();
     let found = loader::scan(
         &[(Kind::Plugin, &examples())],
-        &std::env::temp_dir().join(format!("rox-plugins-cache-{}", std::process::id())),
+        &tmp.path()
+            .join(format!("rox-plugins-cache-{}", std::process::id())),
     );
     let tones = found
         .iter()
@@ -64,7 +67,8 @@ fn the_folder_loads_as_a_plugin_and_hashes() {
 
 #[test]
 fn it_says_hello_and_lists_two_collections() {
-    let Some(host) = host("roots") else {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host(&tmp, "roots") else {
         return;
     };
     let before = hash::folder_hash(&examples().join("tones")).unwrap();
@@ -108,7 +112,8 @@ fn it_says_hello_and_lists_two_collections() {
 
 #[test]
 fn a_sync_pages_then_answers_unchanged() {
-    let Some(host) = host("sync") else {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host(&tmp, "sync") else {
         return;
     };
 
@@ -150,7 +155,8 @@ fn a_sync_pages_then_answers_unchanged() {
 
 #[test]
 fn a_track_reads_whole_as_a_wav_of_its_stated_length() {
-    let Some(host) = host("read") else {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host(&tmp, "read") else {
         return;
     };
 
@@ -185,7 +191,8 @@ fn a_track_reads_whole_as_a_wav_of_its_stated_length() {
 
 #[test]
 fn a_chord_names_its_notes_as_chapters_and_lyrics() {
-    let Some(host) = host("notes") else {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host(&tmp, "notes") else {
         return;
     };
 
@@ -218,7 +225,8 @@ fn a_chord_names_its_notes_as_chapters_and_lyrics() {
 
 #[test]
 fn export_runs_as_a_job_and_reveals_its_folder() {
-    let Some(host) = host("export") else {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(host) = host(&tmp, "export") else {
         return;
     };
 

@@ -1876,7 +1876,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_texture_in_hello_says_everything_an_importer_repeats() {
-        let path = std::env::temp_dir().join(format!("rox-renderers-hello-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp
+            .path()
+            .join(format!("rox-renderers-hello-{}", std::process::id()));
         std::fs::write(&path, "texture").unwrap();
         let texture = external(&path);
         let _ = std::fs::remove_file(&path);
@@ -1948,7 +1951,10 @@ mod tests {
         use std::io::Read as _;
         use std::os::fd::AsFd;
 
-        let dir = std::env::temp_dir().join(format!("rox-renderers-{tag}-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-renderers-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("draw.sh"),

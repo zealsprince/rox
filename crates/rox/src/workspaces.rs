@@ -1428,8 +1428,10 @@ mod tests {
         ApplyCard::of_in(&std::env::temp_dir().join("rox-ws-nothing-saved"), bundle)
     }
 
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rox-ws-{tag}-{}", std::process::id()));
+    fn scratch(tmp: &tempfile::TempDir, tag: &str) -> PathBuf {
+        let dir = tmp
+            .path()
+            .join(format!("rox-ws-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -2538,7 +2540,8 @@ mod tests {
 
     #[test]
     fn a_save_over_a_workspace_keeps_its_card() {
-        let dir = scratch("card");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "card");
         let mut first = named_bundle("Nightfall");
         first.meta.author = "Nova".into();
         first.meta.description = "Warm and quiet.".into();
@@ -2565,7 +2568,8 @@ mod tests {
 
     #[test]
     fn saved_authors_reads_the_cards_that_name_somebody() {
-        let dir = scratch("authors");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "authors");
         let mut signed = named_bundle("Nightfall");
         signed.meta.author = "Nova".into();
         store_in(&dir, &signed, None);
@@ -2580,7 +2584,8 @@ mod tests {
 
     #[test]
     fn presets_elsewhere_skips_the_live_workspace_and_inlines_pool_names() {
-        let dir = scratch("elsewhere");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "elsewhere");
         let lyrics = |name: &str, shader: serde_json::Value| settings::PanelPreset {
             name: name.into(),
             panel: serde_json::json!({
@@ -2625,7 +2630,8 @@ mod tests {
 
     #[test]
     fn relink_takes_only_a_file_that_still_matches() {
-        let root = scratch("relink");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scratch(&tmp, "relink");
         let dir = root.join("Nightfall");
         std::fs::create_dir_all(&dir).unwrap();
 
@@ -2684,7 +2690,8 @@ mod tests {
 
     #[test]
     fn store_lists_and_resolves_by_name() {
-        let dir = scratch("store");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "store");
         assert!(store_in(&dir, &named_bundle("Nightfall"), None));
 
         let list = saved_in(&dir);
@@ -2709,7 +2716,8 @@ mod tests {
 
     #[test]
     fn saved_lists_roxw_files_by_name() {
-        let dir = scratch("list");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "list");
         for name in ["Zephyr", "Alpha", "Mid"] {
             store_in(&dir, &named_bundle(name), None);
         }
@@ -2727,7 +2735,8 @@ mod tests {
 
     #[test]
     fn resolve_prefers_saved_over_shipped() {
-        let dir = scratch("resolve");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "resolve");
         let shipped_name = shipped()
             .first()
             .map(|e| e.name.clone())
@@ -2752,7 +2761,8 @@ mod tests {
 
     #[test]
     fn all_appends_user_bundles_after_shipped() {
-        let dir = scratch("all");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "all");
         std::fs::write(dir.join("Mine.roxw"), b"").unwrap();
 
         let list = all_in(&dir);
@@ -2766,11 +2776,13 @@ mod tests {
 
     #[test]
     fn an_import_names_from_stem_and_dedupes() {
-        let dir = scratch("import");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "import");
         let path = dir.join("Nightfall.json");
         std::fs::write(&path, serde_json::to_string(&v1_bundle("")).unwrap()).unwrap();
 
-        let empty = scratch("import-empty");
+        let tmp = tempfile::tempdir().unwrap();
+        let empty = scratch(&tmp, "import-empty");
         let bundle = import_file_in(&empty, &path).expect("nameless bundle reads");
         assert_eq!(bundle.name, "Nightfall");
         assert!(empty.join("Nightfall.roxw").is_file());
@@ -2791,7 +2803,8 @@ mod tests {
 
     #[test]
     fn an_import_refuses_a_newer_format() {
-        let dir = scratch("newer");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "newer");
         let mut future = named_bundle("Future");
         future.version = WORKSPACE_VERSION + 1;
 
@@ -2820,8 +2833,9 @@ mod tests {
 
     #[test]
     fn a_replace_keeps_the_recorded_file_and_its_name() {
-        let saved = scratch("replace-saved");
-        let incoming = scratch("replace-incoming");
+        let tmp = tempfile::tempdir().unwrap();
+        let saved = scratch(&tmp, "replace-saved");
+        let incoming = scratch(&tmp, "replace-incoming");
         let stored = versioned(&saved, "Catalog Look.roxw", "Catalog Look", "1");
 
         let download = versioned(&incoming, "download-0.roxw", "Renamed Look", "2");
@@ -2841,8 +2855,9 @@ mod tests {
 
     #[test]
     fn a_replace_whose_name_inside_points_elsewhere_takes_the_file_stem() {
-        let saved = scratch("replace-stem");
-        let incoming = scratch("replace-stem-incoming");
+        let tmp = tempfile::tempdir().unwrap();
+        let saved = scratch(&tmp, "replace-stem");
+        let incoming = scratch(&tmp, "replace-stem-incoming");
 
         let stored = versioned(&saved, "Mine.roxw", "Catalog Look", "1");
         let download = versioned(&incoming, "download-0.roxw", "Catalog Look", "2");
@@ -2856,8 +2871,9 @@ mod tests {
 
     #[test]
     fn a_replace_that_fails_its_check_leaves_the_old_file_as_it_was() {
-        let saved = scratch("replace-fail");
-        let incoming = scratch("replace-fail-incoming");
+        let tmp = tempfile::tempdir().unwrap();
+        let saved = scratch(&tmp, "replace-fail");
+        let incoming = scratch(&tmp, "replace-fail-incoming");
         let stored = versioned(&saved, "Catalog Look.roxw", "Catalog Look", "1");
         let before = std::fs::read(&stored).unwrap();
 
@@ -2885,8 +2901,9 @@ mod tests {
 
     #[test]
     fn keep_both_stores_a_deduped_copy_and_leaves_the_old_file() {
-        let saved = scratch("keep-both");
-        let incoming = scratch("keep-both-incoming");
+        let tmp = tempfile::tempdir().unwrap();
+        let saved = scratch(&tmp, "keep-both");
+        let incoming = scratch(&tmp, "keep-both-incoming");
         let stored = versioned(&saved, "Catalog Look.roxw", "Catalog Look", "1");
         let before = std::fs::read(&stored).unwrap();
 
@@ -2928,8 +2945,9 @@ mod tests {
 
     #[test]
     fn a_v1_json_imports_with_its_images() {
-        let dir = scratch("import-v1");
-        let into = scratch("import-v1-into");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "import-v1");
+        let into = scratch(&tmp, "import-v1-into");
         let json = dir.join("Lacework.json");
         std::fs::write(&json, plated_v1("Lacework", b"a frame").to_string()).unwrap();
 
@@ -2971,8 +2989,9 @@ mod tests {
             .decode(source["shaders"][2]["assets"][0]["data"].as_str().unwrap())
             .unwrap();
 
-        let dir = scratch("import-1362");
-        let into = scratch("import-1362-into");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "import-1362");
+        let into = scratch(&tmp, "import-1362-into");
         let json = dir.join("Etching.json");
         std::fs::write(&json, source.to_string()).unwrap();
 
@@ -3034,14 +3053,16 @@ mod tests {
 
     #[test]
     fn a_card_edit_keeps_the_files_of_a_workspace_that_isnt_live() {
-        let dir = scratch("card-files");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "card-files");
         let json = dir.join("Lacework.json");
         std::fs::write(&json, plated_v1("Lacework", b"a frame").to_string()).unwrap();
         import_file_in(&dir, &json).unwrap();
 
         let (mut bundle, _) = resolve_in(&dir, "Lacework").unwrap();
         bundle.meta.author = "Nova".into();
-        let live = scratch("card-files-live");
+        let tmp = tempfile::tempdir().unwrap();
+        let live = scratch(&tmp, "card-files-live");
         assert!(
             store_in(&dir, &bundle, Some(&live)),
             "the old archive has the file"
@@ -3066,7 +3087,8 @@ mod tests {
 
     #[test]
     fn the_folder_migration_converts_once_and_keeps_the_json() {
-        let dir = scratch("migrate-v1");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "migrate-v1");
         let json = dir.join("Lacework.json");
         let text = plated_v1("Lacework", b"a frame").to_string();
         std::fs::write(&json, &text).unwrap();
@@ -3110,7 +3132,8 @@ mod tests {
 
     #[test]
     fn a_filename_collision_survives_the_migration() {
-        let dir = scratch("migrate-v1-collide");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "migrate-v1-collide");
         let mut theirs = named_bundle("Nightfall");
         theirs
             .palette_dark
@@ -3146,7 +3169,8 @@ mod tests {
 
     #[test]
     fn applying_a_workspace_swaps_its_files_in() {
-        let dir = scratch("apply-files");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "apply-files");
         let json = dir.join("Lacework.json");
         std::fs::write(&json, plated_v1("Lacework", b"a frame").to_string()).unwrap();
         import_file_in(&dir, &json).unwrap();
@@ -3197,7 +3221,8 @@ mod tests {
 
     #[test]
     fn migrate_skips_a_name_already_on_disk() {
-        let dir = scratch("migrate");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "migrate");
         let mut first = named_bundle("Nightfall");
         first.palette_dark.insert("accent".into(), "#111111".into());
         migrate_saved_in(&dir, first);
@@ -3219,7 +3244,8 @@ mod tests {
 
     #[test]
     fn migrate_keeps_both_sides_of_a_filename_collision() {
-        let dir = scratch("collide");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "collide");
         let mut first = named_bundle("Live/Studio");
         first.palette_dark.insert("accent".into(), "#111111".into());
         let mut second = named_bundle("Live Studio");
@@ -3256,7 +3282,8 @@ mod tests {
 
     #[test]
     fn the_look_an_apply_replaces_is_kept_and_taken_back_once() {
-        let dir = scratch("previous");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "previous");
         let assets = dir.join("assets");
         std::fs::create_dir_all(&assets).unwrap();
         std::fs::write(assets.join("plate.png"), b"a plate").unwrap();
@@ -3306,7 +3333,8 @@ mod tests {
 
     #[test]
     fn a_very_large_look_is_not_kept_to_restore() {
-        let dir = scratch("previous-large");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "previous-large");
         let mut s = Settings::default();
         s.look.bundle.name = "Huge".into();
         s.look.bundle.assets = vec![Asset {
@@ -3355,7 +3383,8 @@ mod tests {
 
     #[test]
     fn an_edited_table_names_the_files_that_dont_match() {
-        let dir = scratch("live-assets");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "live-assets");
         std::fs::write(dir.join("plate.png"), b"plate").unwrap();
         std::fs::write(dir.join("moved.png"), b"other bytes").unwrap();
 

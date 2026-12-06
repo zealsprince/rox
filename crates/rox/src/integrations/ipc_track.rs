@@ -932,8 +932,8 @@ mod tests {
         assert!(tags_section(&cue).unwrap_err().contains("cue"));
     }
 
-    fn fixture(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rox-ipc-track-{name}"));
+    fn fixture(tmp: &tempfile::TempDir, name: &str) -> PathBuf {
+        let dir = tmp.path().join(format!("rox-ipc-track-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("library.db");
@@ -961,7 +961,8 @@ mod tests {
 
     #[test]
     fn history_pages_through_the_socket_answer_and_narrows_by_key() {
-        let db = fixture("history");
+        let tmp = tempfile::tempdir().unwrap();
+        let db = fixture(&tmp, "history");
 
         let mut played = Vec::new();
         let mut before = Cursor::START;
@@ -995,7 +996,8 @@ mod tests {
 
     #[test]
     fn a_reused_track_id_doesnt_answer_for_an_older_listen() {
-        let db = fixture("history-reused-id");
+        let tmp = tempfile::tempdir().unwrap();
+        let db = fixture(&tmp, "history-reused-id");
         let conn = store::open(&db).unwrap();
 
         conn.execute(
@@ -1014,7 +1016,8 @@ mod tests {
 
     #[test]
     fn a_track_answer_carries_the_row_its_sections_and_their_reasons() {
-        let db = fixture("track");
+        let tmp = tempfile::tempdir().unwrap();
+        let db = fixture(&tmp, "track");
         let ask = |fragment: &str, include: Vec<Include>| TrackAsk {
             key: local(fragment, 0),
             fragment: fragment.to_owned(),

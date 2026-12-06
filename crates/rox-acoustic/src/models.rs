@@ -410,7 +410,10 @@ mod tests {
 
     #[test]
     fn a_short_or_wrong_body_never_becomes_an_installed_model() {
-        let dir = std::env::temp_dir().join(format!("rox-models-test-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-models-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let part = dir.join("test.part");
         let weights = Weights {

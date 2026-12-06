@@ -302,7 +302,10 @@ mod tests {
 
     #[test]
     fn a_short_or_wrong_body_never_gets_unpacked() {
-        let dir = std::env::temp_dir().join(format!("rox-dictionary-test-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-dictionary-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let part = dir.join("test.part");
         let descriptor = Dictionary {

@@ -204,7 +204,8 @@ mod tests {
         use lofty::prelude::TagExt;
         use std::borrow::Cow;
 
-        let dir = crate::writer::scratch("rating-m4a");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = crate::writer::scratch(&tmp, "rating-m4a");
         let path = crate::writer::m4a_file(&dir, "track.m4a");
         assert_eq!(read_path(&path), None);
 

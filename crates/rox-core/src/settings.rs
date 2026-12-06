@@ -3767,8 +3767,10 @@ mod tests {
         assert!(flags_before_link(args(&["rox://x", "--new-instance"])).is_empty());
     }
 
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rox-portable-{tag}-{}", std::process::id()));
+    fn scratch(tmp: &tempfile::TempDir, tag: &str) -> PathBuf {
+        let dir = tmp
+            .path()
+            .join(format!("rox-portable-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -3777,7 +3779,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_link_planted_at_the_json_temp_name_is_not_followed() {
-        let dir = scratch("json-link");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "json-link");
         let path = dir.join("settings.json");
         let target = dir.join("target");
         std::fs::write(&target, b"not yours").unwrap();
@@ -3795,7 +3798,8 @@ mod tests {
 
     #[test]
     fn a_stale_json_temp_file_is_replaced() {
-        let dir = scratch("json-stale");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "json-stale");
         let path = dir.join("settings.json");
         std::fs::write(path.with_extension("json.tmp"), b"{ \"half\": ").unwrap();
 
@@ -3822,7 +3826,8 @@ mod tests {
 
     #[test]
     fn portable_takes_a_writable_exe_folder() {
-        let dir = scratch("writable");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "writable");
         let (chosen, portable) = choose_data_dir(true, Some(&dir));
         assert!(portable);
         assert_eq!(chosen, dir.join(PORTABLE_DATA));
@@ -3831,7 +3836,8 @@ mod tests {
 
     #[test]
     fn a_stock_run_ignores_the_exe_folder() {
-        let dir = scratch("stock");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "stock");
         let (chosen, portable) = choose_data_dir(false, Some(&dir));
         assert!(!portable);
         assert!(!chosen.starts_with(&dir));
@@ -3840,7 +3846,8 @@ mod tests {
 
     #[test]
     fn portable_falls_back_when_the_exe_folder_is_read_only() {
-        let dir = scratch("readonly");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "readonly");
         let original = std::fs::metadata(&dir).unwrap().permissions();
         let mut perms = original.clone();
         perms.set_readonly(true);
@@ -4578,7 +4585,8 @@ mod tests {
 
     #[test]
     fn from_settings_takes_the_screen_shader_along() {
-        let file = std::env::temp_dir().join("rox-test-from-settings-shader.wgsl");
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("rox-test-from-settings-shader.wgsl");
         std::fs::write(&file, "// scanlines\n").expect("write the working copy");
 
         let src = Settings {
@@ -5106,7 +5114,8 @@ mod tests {
 
     #[test]
     fn an_export_inlines_the_screen_shader() {
-        let file = std::env::temp_dir().join("rox-test-export-shader.wgsl");
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("rox-test-export-shader.wgsl");
         std::fs::write(&file, "// crt\n").expect("write the working copy");
 
         let mut bundle = WorkspaceBundle {
@@ -5504,7 +5513,10 @@ mod tests {
 
     #[test]
     fn a_missing_presets_file_is_not_a_migration_sentinel() {
-        let dir = std::env::temp_dir().join(format!("rox-presets-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-presets-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for file in ["workspace.json", "windows.json", "session.json"] {
             std::fs::write(dir.join(file), "{}").unwrap();
@@ -6255,7 +6267,8 @@ mod tests {
 
     #[test]
     fn a_rewritten_weights_file_stamps_differently() {
-        let dir = std::env::temp_dir().join(format!("rox-stamp-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(format!("rox-stamp-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("weights.safetensors");
         std::fs::write(&path, b"one checkpoint").unwrap();
@@ -6270,7 +6283,8 @@ mod tests {
 
     #[test]
     fn a_migrated_load_rewrites_an_unmoved_file() {
-        let dir = std::env::temp_dir().join(format!("rox-shard-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(format!("rox-shard-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("shard.json");
         std::fs::write(&path, r#"{"stale": true}"#).unwrap();
@@ -6303,7 +6317,8 @@ mod tests {
 
     #[test]
     fn a_v1_look_moves_its_assets_to_files_once() {
-        let dir = std::env::temp_dir().join(format!("rox-drain-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(format!("rox-drain-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let shard = dir.join("workspace.json");
@@ -6350,7 +6365,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_dangling_link_at_a_backup_name_is_replaced_and_never_written_through() {
-        let dir = std::env::temp_dir().join(format!("rox-backup-link-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-backup-link-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let backup = dir.join("settings.json.bak-presplit");
@@ -6368,7 +6386,10 @@ mod tests {
 
     #[test]
     fn an_existing_backup_is_the_original_and_is_never_overwritten() {
-        let dir = std::env::temp_dir().join(format!("rox-backup-kept-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-backup-kept-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let backup = dir.join("settings.json.bak-presplit");
@@ -6384,7 +6405,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_v1_look_backs_up_past_a_dangling_link_at_the_backup_name() {
-        let dir = std::env::temp_dir().join(format!("rox-drain-link-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp
+            .path()
+            .join(format!("rox-drain-link-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let shard = dir.join("workspace.json");

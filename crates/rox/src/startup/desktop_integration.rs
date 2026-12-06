@@ -265,9 +265,10 @@ fn refresh_databases(layout: &Layout) {
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> Layout {
-        let root =
-            std::env::temp_dir().join(format!("rox-desktop-test-{}-{name}", std::process::id()));
+    fn scratch(tmp: &tempfile::TempDir, name: &str) -> Layout {
+        let root = tmp
+            .path()
+            .join(format!("rox-desktop-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
 
@@ -283,7 +284,8 @@ mod tests {
 
     #[test]
     fn install_writes_both_files_with_quoted_exec_lines() {
-        let layout = scratch("install");
+        let tmp = tempfile::tempdir().unwrap();
+        let layout = scratch(&tmp, "install");
 
         install_in(&layout).unwrap();
 
@@ -322,7 +324,8 @@ mod tests {
 
     #[test]
     fn status_round_trips_the_path_and_reads_the_flag() {
-        let layout = scratch("status");
+        let tmp = tempfile::tempdir().unwrap();
+        let layout = scratch(&tmp, "status");
 
         assert_eq!(status_in(&layout, false), Status::NotOffered);
         assert_eq!(status_in(&layout, true), Status::Declined);
@@ -340,7 +343,8 @@ mod tests {
 
     #[test]
     fn heal_rewrites_after_the_file_moves() {
-        let layout = scratch("heal");
+        let tmp = tempfile::tempdir().unwrap();
+        let layout = scratch(&tmp, "heal");
         install_in(&layout).unwrap();
         assert_eq!(heal_in(&layout).unwrap(), None, "current entry, no rewrite");
 
@@ -381,7 +385,8 @@ mod tests {
 
     #[test]
     fn install_writes_the_mime_file() {
-        let layout = scratch("mime");
+        let tmp = tempfile::tempdir().unwrap();
+        let layout = scratch(&tmp, "mime");
 
         install_in(&layout).unwrap();
 
@@ -427,7 +432,8 @@ mod tests {
 
     #[test]
     fn remove_takes_it_back() {
-        let layout = scratch("mime-remove");
+        let tmp = tempfile::tempdir().unwrap();
+        let layout = scratch(&tmp, "mime-remove");
         install_in(&layout).unwrap();
         assert!(layout.mime_types().exists());
 
@@ -445,7 +451,8 @@ mod tests {
 
     #[test]
     fn remove_leaves_nothing_behind() {
-        let layout = scratch("remove");
+        let tmp = tempfile::tempdir().unwrap();
+        let layout = scratch(&tmp, "remove");
         install_in(&layout).unwrap();
         assert!(layout.entry().exists() && layout.icon().exists());
 

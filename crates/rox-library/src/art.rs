@@ -435,7 +435,8 @@ mod tests {
         tag.extend(synch(frame.len() as u32));
         tag.extend(&frame);
 
-        let dir = std::env::temp_dir().join("rox-art-unsync-test");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-art-unsync-test");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("track.mp3");
         std::fs::write(&path, &tag).unwrap();
@@ -449,7 +450,8 @@ mod tests {
 
     #[test]
     fn a_picture_named_after_the_track_wins() {
-        let dir = std::env::temp_dir().join("rox-art-sidecar-test");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox-art-sidecar-test");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 

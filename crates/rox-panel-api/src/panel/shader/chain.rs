@@ -673,8 +673,8 @@ fn fs_user(uv: vec2<f32>) -> vec4<f32> { return vec4<f32>(drift); }";
         bytes.into_inner()
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rox-shader-assets-{name}"));
+    fn scratch(tmp: &tempfile::TempDir, name: &str) -> PathBuf {
+        let dir = tmp.path().join(format!("rox-shader-assets-{name}"));
         std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).expect("scratch dir");
         dir
@@ -706,7 +706,8 @@ fn fs_user(uv: vec2<f32>) -> vec4<f32> { return vec4<f32>(drift); }";
             }],
         }]);
 
-        let store = scratch("resolve-store");
+        let tmp = tempfile::tempdir().unwrap();
+        let store = scratch(&tmp, "resolve-store");
         std::fs::write(store.join("stamp-plate.png"), plate()).expect("write");
         let read = |id: &str| match id {
             "stamp-plate" => {
@@ -727,7 +728,8 @@ fn fs_user(uv: vec2<f32>) -> vec4<f32> { return vec4<f32>(drift); }";
             .expect_err("not in the store");
         assert!(missing.contains("no asset stamp-plate"), "{missing}");
 
-        let dir = scratch("resolve");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "resolve");
         let wgsl = dir.join("stamp.wgsl");
         std::fs::write(&wgsl, &source).expect("write");
         std::fs::write(dir.join("plate.png"), plate()).expect("write");
@@ -735,7 +737,8 @@ fn fs_user(uv: vec2<f32>) -> vec4<f32> { return vec4<f32>(drift); }";
             resolve_assets(&spec, &ProgramCtx::file(&wgsl), None).expect("from the folder");
         assert_eq!(sibling[0].1.width, 2);
 
-        let empty = scratch("resolve-empty");
+        let tmp = tempfile::tempdir().unwrap();
+        let empty = scratch(&tmp, "resolve-empty");
         let missing = resolve_assets(&spec, &ProgramCtx::file(empty.join("stamp.wgsl")), None)
             .expect_err("nothing there");
         assert!(missing.contains("plate.png isn't"), "{missing}");

@@ -314,7 +314,10 @@ impl Library {
             }
         }
 
-        let loaded = rox_core::settings::Settings::load().library_roots;
+        // One read of settings.json for the whole launch. The roots update below touches no field
+        // read after it.
+        let settings = rox_core::settings::Settings::load();
+        let loaded = settings.library_roots.clone();
         let before = loaded.len();
         let mut scan_roots: Vec<PathBuf> = Vec::with_capacity(before);
         for root in loaded {
@@ -346,20 +349,18 @@ impl Library {
             order: Arc::new(Vec::new()),
             row_by_id: HashMap::new(),
             scan_roots,
-            exclude: Arc::new(Exclusions::new(
-                &rox_core::settings::Settings::load().library_exclude,
-            )),
+            exclude: Arc::new(Exclusions::new(&settings.library_exclude)),
             busy: None,
             interim_loading: false,
             load_owed: false,
             scan: None,
             pending_ratings: HashMap::new(),
             rating_write_running: false,
-            link_on: rox_core::settings::Settings::load().link_recordings,
+            link_on: settings.link_recordings,
             status: status.into(),
             locked: None,
             damaged,
-            watch_on: rox_core::settings::Settings::load().watch_library,
+            watch_on: settings.watch_library,
             watcher: None,
             watch_task: None,
             pending: HashSet::new(),
@@ -369,7 +370,7 @@ impl Library {
             playlist_undo: History::default(),
         };
 
-        let last_scan = rox_core::settings::Settings::load().session.last_scan;
+        let last_scan = settings.session.last_scan;
         let stale = now_secs().saturating_sub(last_scan) > CATCH_UP_STALE;
         let catch_up = this.watch_on && !this.scan_roots.is_empty() && stale;
         if this.conn.is_some() {

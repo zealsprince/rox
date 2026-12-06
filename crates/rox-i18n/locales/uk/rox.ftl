@@ -3108,6 +3108,8 @@ tags-repair-whole-library = Уся медіатека
 tags-repair-window-title = rox - Лагодження тегів
 
 tag-write-failed = Файл лишився недоторканим: { $detail }
+tag-write-lyrics-wipe-failed = Не вдалося стерти текст: { $reason }
+tag-write-rating-failed = Не вдалося зберегти оцінку для { $file }: { $reason }
 tag-write-refused-format = rox не вміє записувати теги у файли такого типу. Файл не змінено.
 tag-write-refused-fragmented-mp4 = rox не вміє записувати теги у фрагментований MP4 з абсолютними зміщеннями. Файл не змінено.
 tag-write-refused-mp3-frame = У цьому MP3 є стиснений, зашифрований або згрупований фрейм { $frame }, який rox не може записати назад без змін. Файл не змінено.

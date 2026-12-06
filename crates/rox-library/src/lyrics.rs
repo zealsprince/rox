@@ -124,7 +124,7 @@ pub(crate) fn tag_lyrics(path: &Path) -> Option<String> {
         .filter(|text| !text.trim().is_empty())
 }
 
-pub fn wipe(subject: &Subject, store_dir: Option<&Path>) -> Result<(), String> {
+pub fn wipe(subject: &Subject, store_dir: Option<&Path>) -> Result<(), SaveError> {
     if let Some(path) = subject.file() {
         for side in sidecar_candidates(path) {
             remove_if_present(&side).map_err(|e| format!("remove lyrics file: {e}"))?;
@@ -837,6 +837,18 @@ mod tests {
         let missing = dir.join("missing").join("track.lrc");
         let track = Subject::File(dir.join("track.flac"));
         let err = save(&track, &Source::Sidecar(missing), "words", None).unwrap_err();
+        assert!(matches!(err, SaveError::Other(_)), "{err}");
+    }
+
+    #[test]
+    fn a_wipe_that_cant_remove_a_file_says_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = crate::writer::scratch(&tmp, "lyrics-wipe-errors");
+        let track = crate::writer::flac_file(&dir, "track.flac");
+
+        // A folder where the sidecar would be can't be removed as a file.
+        fs::create_dir(track.with_extension("lrc")).unwrap();
+        let err = wipe(&Subject::File(track), None).unwrap_err();
         assert!(matches!(err, SaveError::Other(_)), "{err}");
     }
 

@@ -658,6 +658,8 @@ impl LyricsPanel {
         if !on && self.auto_tried.as_ref() == Some(&subject) {
             self.auto_tried = None;
         }
+
+        let library = self.state.library.clone();
         cx.spawn(async move |_, cx| {
             let done = cx
                 .background_executor()
@@ -668,14 +670,22 @@ impl LyricsPanel {
                         if on {
                             lyrics::wipe(&subject, Some(&dir))?;
                         }
-                        lyrics::set_marked_none(&subject, &dir, on)
+                        Ok::<(), lyrics::SaveError>(lyrics::set_marked_none(&subject, &dir, on)?)
                     }
                 })
                 .await;
-            if done.is_ok() {
-                cx.update(|cx| rox_panel_api::openers::lyrics_saved(&subject, cx))
-                    .ok();
-            }
+
+            // An unmark that fails stays quiet, as it always has. Only a failed wipe gets a line.
+            cx.update(|cx| match done {
+                Ok(()) => rox_panel_api::openers::lyrics_saved(&subject, cx),
+                Err(_) if !on => {}
+                Err(e) => {
+                    let reason = rox_services::tag_errors::describe_lyrics(&e).to_string();
+                    let line = rox_i18n::t!("tag-write-lyrics-wipe-failed", reason = reason);
+                    library.update(cx, |library, cx| library.show_status(line, cx));
+                }
+            })
+            .ok();
         })
         .detach();
     }

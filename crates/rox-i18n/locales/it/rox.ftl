@@ -3115,6 +3115,8 @@ tags-repair-whole-library = Tutta la libreria
 tags-repair-window-title = rox - Riparazione tag
 
 tag-write-failed = Il file è rimasto intatto: { $detail }
+tag-write-lyrics-wipe-failed = Impossibile cancellare i testi: { $reason }
+tag-write-rating-failed = Impossibile salvare la valutazione di { $file }: { $reason }
 tag-write-refused-format = rox non può scrivere tag in questo tipo di file. Il file non è stato modificato.
 tag-write-refused-fragmented-mp4 = rox non può scrivere tag in un MP4 frammentato che usa offset assoluti. Il file non è stato modificato.
 tag-write-refused-mp3-frame = Questo MP3 ha un frame { $frame } compresso, cifrato o raggruppato che rox non può riscrivere invariato. Il file non è stato modificato.

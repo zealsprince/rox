@@ -2986,6 +2986,8 @@ tags-repair-whole-library = 整个媒体库
 tags-repair-window-title = rox - 标签修复
 
 tag-write-failed = 文件未被改动：{ $detail }
+tag-write-lyrics-wipe-failed = 无法清除歌词：{ $reason }
+tag-write-rating-failed = 无法保存 { $file } 的评分：{ $reason }
 tag-write-refused-format = rox 无法向这类文件写入标签。文件未被修改。
 tag-write-refused-fragmented-mp4 = rox 无法向使用绝对偏移的分片 MP4 写入标签。文件未被修改。
 tag-write-refused-mp3-frame = 这个 MP3 含有压缩、加密或分组的 { $frame } 帧，rox 无法原样写回。文件未被修改。

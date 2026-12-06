@@ -2987,6 +2987,8 @@ tags-repair-whole-library = ライブラリ全体
 tags-repair-window-title = rox - タグの修復
 
 tag-write-failed = ファイルは変更されていません: { $detail }
+tag-write-lyrics-wipe-failed = 歌詞を消せませんでした: { $reason }
+tag-write-rating-failed = { $file } のレーティングを保存できませんでした: { $reason }
 tag-write-refused-format = rox はこの種類のファイルにタグを書き込めません。ファイルは変更されていません。
 tag-write-refused-fragmented-mp4 = rox は絶対オフセットを使う断片化 MP4 にタグを書き込めません。ファイルは変更されていません。
 tag-write-refused-mp3-frame = この MP3 には、rox がそのまま書き戻せない圧縮・暗号化・グループ化された { $frame } フレームがあります。ファイルは変更されていません。

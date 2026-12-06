@@ -2047,7 +2047,12 @@ impl Library {
                         .unwrap_or_else(|| path.display().to_string());
                     this.update(cx, |this, cx| {
                         let reason = crate::tag_errors::describe(&e);
-                        this.status = format!("rating: {name}: {reason}").into();
+                        this.status = rox_i18n::t!(
+                            "tag-write-rating-failed",
+                            file = name,
+                            reason = reason.to_string()
+                        )
+                        .into();
                         cx.notify();
                     })
                     .ok();

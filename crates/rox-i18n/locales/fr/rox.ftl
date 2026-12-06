@@ -3152,6 +3152,8 @@ tags-repair-whole-library = Toute la bibliothèque
 tags-repair-window-title = rox - Réparation des tags
 
 tag-write-failed = Le fichier est resté intact : { $detail }
+tag-write-lyrics-wipe-failed = Impossible d'effacer les paroles : { $reason }
+tag-write-rating-failed = Impossible d'enregistrer la note de { $file } : { $reason }
 tag-write-refused-format = rox ne peut pas écrire de tags dans ce type de fichier. Le fichier n'a pas été modifié.
 tag-write-refused-fragmented-mp4 = rox ne peut pas écrire de tags dans un MP4 fragmenté qui utilise des décalages absolus. Le fichier n'a pas été modifié.
 tag-write-refused-mp3-frame = Ce MP3 contient une trame { $frame } compressée, chiffrée ou groupée que rox ne peut pas réécrire à l'identique. Le fichier n'a pas été modifié.

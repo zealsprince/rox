@@ -3,7 +3,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::writer::{self, Change, Field};
+use crate::writer::{self, Change, Field, WriteError};
 
 const SIDECAR_EXTS: [&str; 2] = ["lrc", "txt"];
 
@@ -155,12 +155,40 @@ fn remove_if_present(file: &Path) -> Result<(), std::io::Error> {
     }
 }
 
+/// Why a lyrics save failed. Only a save into the tag goes through the tag writer.
+#[derive(Debug)]
+pub enum SaveError {
+    Tag(WriteError),
+    Other(String),
+}
+
+impl std::fmt::Display for SaveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SaveError::Tag(e) => e.fmt(f),
+            SaveError::Other(detail) => f.write_str(detail),
+        }
+    }
+}
+
+impl From<WriteError> for SaveError {
+    fn from(error: WriteError) -> Self {
+        SaveError::Tag(error)
+    }
+}
+
+impl From<String> for SaveError {
+    fn from(detail: String) -> Self {
+        SaveError::Other(detail)
+    }
+}
+
 pub fn save(
     subject: &Subject,
     target: &Source,
     text: &str,
     store_dir: Option<&Path>,
-) -> Result<(), String> {
+) -> Result<(), SaveError> {
     match target {
         Source::Tag => {
             let path = subject
@@ -173,17 +201,16 @@ pub fn save(
                     field: Field::Lyrics,
                     value,
                 }],
-            )
-            .map_err(String::from)
+            )?;
         }
-        Source::Sidecar(file) => save_file(file, text, false),
-        Source::Store(file) => save_file(file, text, true),
-    }?;
-
-    match store_dir {
-        Some(dir) => set_marked_none(subject, dir, text.trim().is_empty()),
-        None => Ok(()),
+        Source::Sidecar(file) => save_file(file, text, false)?,
+        Source::Store(file) => save_file(file, text, true)?,
     }
+
+    if let Some(dir) = store_dir {
+        set_marked_none(subject, dir, text.trim().is_empty())?;
+    }
+    Ok(())
 }
 
 pub fn marked_none(subject: &Subject, store_dir: Option<&Path>) -> bool {
@@ -785,6 +812,21 @@ mod tests {
         assert!(writer::tmp_path(&side).symlink_metadata().is_err());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_save_says_whether_the_tag_writer_refused_it() {
+        let dir = crate::writer::scratch("lyrics-save-errors");
+        let junk = dir.join("junk.flac");
+        fs::write(&junk, b"not audio").unwrap();
+
+        let err = save(&Subject::File(junk), &Source::Tag, "words", None).unwrap_err();
+        assert!(matches!(err, SaveError::Tag(_)), "{err}");
+
+        let missing = dir.join("missing").join("track.lrc");
+        let track = Subject::File(dir.join("track.flac"));
+        let err = save(&track, &Source::Sidecar(missing), "words", None).unwrap_err();
+        assert!(matches!(err, SaveError::Other(_)), "{err}");
     }
 
     #[test]

@@ -138,11 +138,11 @@ pub fn merge(candidates: &[Candidate], sources: &[Source]) -> Vec<Item> {
     items
 }
 
-pub fn apply(item: &Item) -> Result<(), String> {
+pub fn apply(item: &Item) -> Result<(), writer::WriteError> {
     if item.changes.is_empty() {
         return Ok(());
     }
-    writer::commit(&item.path, &item.changes).map_err(String::from)
+    writer::commit(&item.path, &item.changes)
 }
 
 pub fn candidates(

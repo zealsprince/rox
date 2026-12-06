@@ -219,8 +219,8 @@ pub fn start(library: Entity<Library>, items: Vec<Item>, skipped: usize, cx: &mu
                 failed: progress.failed(),
                 stopped: progress.stopping(),
             })));
+            // The worker logged it in English already.
             if let Some(failure) = failure {
-                log::warn!("bake: {failure}");
                 cx.set_global(LastFailure(Some(failure)));
             }
             library.update(cx, |library, cx| library.reindex_written(written, cx));
@@ -257,7 +257,13 @@ fn run(items: &[Item], progress: &Progress) -> (Vec<PathBuf>, Option<String>) {
                             progress.failed.fetch_add(1, Ordering::Relaxed);
                             let mut failure = failure.lock().unwrap();
                             if failure.is_none() {
-                                *failure = Some(e);
+                                let name = item
+                                    .path
+                                    .file_name()
+                                    .map(|n| n.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|| item.path.display().to_string());
+                                let reason = rox_services::tag_errors::describe(&e);
+                                *failure = Some(format!("{name}: {reason}"));
                             }
                         }
                     }

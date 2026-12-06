@@ -980,6 +980,7 @@ fn write_tags(
                 FlacFile::read_from(&mut source, parse_opts().implicit_conversions(false))
                     .map_err(|e| format!("parse: {e}"))?;
             let mut tag = flac.vorbis_comments().cloned().unwrap_or_default();
+            restore_number_keys(&mut tag, &flac_comments(tmp)?);
             write_vorbis(&mut tag, changes);
             flac.set_vorbis_comments(tag);
             apply_pictures_ogg(&mut flac, pictures);
@@ -990,6 +991,7 @@ fn write_tags(
         FileType::Opus => {
             let mut opus = parse_opus_with(tmp, parse_opts().implicit_conversions(false))?;
             let tag = opus.vorbis_comments_mut();
+            restore_number_keys(tag, &ogg::Stream::read(tmp)?.tags);
             write_vorbis(tag, changes);
             apply_pictures_ogg(tag, pictures);
             file.rewind().map_err(|e| format!("rewind: {e}"))?;
@@ -1060,6 +1062,36 @@ fn write_vorbis(tag: &mut VorbisComments, changes: &[Change]) {
     apply_rating(&mut generic, changes);
     for (key, value) in remainder.merge_tag(generic).items() {
         tag.push(key.to_string(), value.to_string());
+    }
+}
+
+/// lofty's reader capitalises TRACKNUMBER and DISCNUMBER whatever case the file had. Each one
+/// takes back the key the file stored, matched in order against the raw comment packet.
+fn restore_number_keys(tag: &mut VorbisComments, raw: &[u8]) {
+    let Some(comments) = ogg::comments(raw) else {
+        return;
+    };
+
+    let is_number =
+        |k: &[u8]| k.eq_ignore_ascii_case(b"TRACKNUMBER") || k.eq_ignore_ascii_case(b"DISCNUMBER");
+    let mut stored = comments
+        .items
+        .iter()
+        .filter_map(|item| ogg::split_comment(item).map(|(key, _)| key))
+        .filter(|key| is_number(key))
+        .filter_map(|key| std::str::from_utf8(key).ok())
+        .peekable();
+
+    let items: Vec<(String, String)> = tag.take_items().collect();
+    for (mut key, value) in items {
+        // Matched by name too, in case lofty skipped a comment the packet still has.
+        if is_number(key.as_bytes())
+            && let Some(original) = stored.next_if(|k| k.eq_ignore_ascii_case(&key))
+        {
+            key = original.to_string();
+        }
+
+        tag.push(key, value);
     }
 }
 
@@ -1742,19 +1774,7 @@ fn verify_comments(before: &[u8], after: &[u8], changes: &[Change]) -> Result<()
                     && !is_picture_key(key)
                     && !std::str::from_utf8(key).is_ok_and(|k| touched.owns(k))
             })
-            .map(|item| {
-                // lofty's reader capitalises these two keys whatever case the file had.
-                let mut item = item.to_vec();
-                let upper = ogg::split_comment(&item)
-                    .map(|(key, _)| key)
-                    .filter(|key| {
-                        key.eq_ignore_ascii_case(b"TRACKNUMBER")
-                            || key.eq_ignore_ascii_case(b"DISCNUMBER")
-                    })
-                    .map_or(0, <[u8]>::len);
-                item[..upper].make_ascii_uppercase();
-                item
-            })
+            .map(|item| item.to_vec())
             .collect()
     };
     let (old_kept, new_kept) = (kept(&old.items), kept(&new.items));
@@ -4734,13 +4754,11 @@ mod tests {
             .iter()
             .filter(|c| !c.starts_with(b"TITLE=") && !c.ends_with(b"="))
             .map(|c| String::from_utf8(c.to_vec()).unwrap())
-            .map(|c| c.replace("discnumber=", "DISCNUMBER="))
             .chain(["TITLE=New".to_string()])
             .collect();
         assert_eq!(
             got, expected,
-            "repeats, order, case and unconverted numbers survive; lofty drops the empty comment \
-             and capitalises DISCNUMBER"
+            "repeats, order, case and unconverted numbers survive; lofty drops the empty comment"
         );
         assert_eq!(
             value_of(&read(&path).unwrap(), &Field::Rating).as_deref(),
@@ -4871,12 +4889,61 @@ mod tests {
 
         commit(&path, &[set(Field::Title, "New")]).unwrap();
         let (_, got, _) = raw_comments(&path);
-        assert_eq!(got, ["TRACKNUMBER=03/12", "DISCNUMBER=1/2", "TITLE=New"]);
+        assert_eq!(got, ["TRACKNUMBER=03/12", "discnumber=1/2", "TITLE=New"]);
 
         commit(&path, &[set(Field::TrackNo, "5")]).unwrap();
         let (_, mut got, _) = raw_comments(&path);
         got.sort();
-        assert_eq!(got, ["DISCNUMBER=1/2", "TITLE=New", "TRACKNUMBER=5/12"]);
+        assert_eq!(got, ["TITLE=New", "TRACKNUMBER=5/12", "discnumber=1/2"]);
+    }
+
+    #[test]
+    fn number_keys_keep_their_case_across_a_write() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "number-key-case");
+        let items: [&[u8]; 4] = [
+            b"tracknumber=03/12",
+            b"Title=Old",
+            b"DiscNumber=1",
+            b"tracknumber=4",
+        ];
+        let flac = flac_with(&dir, "case.flac", b"rox", &items);
+        let opus = opus_with(&dir, "case.opus", &opus_tags(b"rox", &items, &[]));
+        type Raw = fn(&Path) -> Vec<String>;
+        let files: [(&PathBuf, Raw); 2] =
+            [(&flac, |p| raw_flac(p).1), (&opus, |p| raw_comments(p).1)];
+
+        for (path, raw) in files {
+            commit(path, &[set(Field::Album, "New")]).unwrap();
+            assert_eq!(
+                raw(path),
+                [
+                    "tracknumber=03/12",
+                    "Title=Old",
+                    "DiscNumber=1",
+                    "tracknumber=4",
+                    "ALBUM=New"
+                ],
+                "{}",
+                path.display()
+            );
+
+            // A total row rewrites the joined number in place, under the key it had.
+            commit(path, &[row("DISCTOTAL", Some("2"))]).unwrap();
+            assert_eq!(
+                raw(path),
+                [
+                    "tracknumber=03/12",
+                    "Title=Old",
+                    "DiscNumber=1",
+                    "tracknumber=4",
+                    "ALBUM=New",
+                    "DISCTOTAL=2"
+                ],
+                "{}",
+                path.display()
+            );
+        }
     }
 
     #[test]
@@ -5557,10 +5624,9 @@ mod tests {
             &opus_tags(b"rox", &[b"TRACKNUMBER=3/12", b"discnumber=1/2"], &[]),
         );
         commit(&opus, &[row("DISCTOTAL", Some("4"))]).unwrap();
-        // lofty's reader capitalises DISCNUMBER on any write, this one included.
         assert_eq!(
             raw_comments(&opus).1,
-            ["TRACKNUMBER=3/12", "DISCNUMBER=1/4"]
+            ["TRACKNUMBER=3/12", "discnumber=1/4"]
         );
     }
 

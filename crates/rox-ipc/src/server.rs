@@ -105,29 +105,15 @@ impl Server {
 #[cfg(unix)]
 impl Server {
     pub fn bind(path: &std::path::Path) -> Result<Server, String> {
-        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
-        use std::os::unix::net::{UnixListener, UnixStream};
-
-        if UnixStream::connect(path).is_ok() {
+        if std::os::unix::net::UnixStream::connect(path).is_ok() {
             return Err("another instance already serves this socket".into());
         }
-        // Bind under our own name and rename into place: two racing binds can't delete each other's
-        // socket.
-        crate::ensure_socket_dir(path);
-        let staging = path.with_extension(format!("{}.sock", std::process::id()));
-        let _ = std::fs::remove_file(&staging);
-        let listener = UnixListener::bind(&staging).map_err(|e| e.to_string())?;
-        // User-only: the socket drives playback, and the data dir standing in for a runtime dir
-        // isn't private.
-        let _ = std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o600));
-        if let Err(err) = std::fs::rename(&staging, path) {
-            let _ = std::fs::remove_file(&staging);
-            return Err(err.to_string());
-        }
+
+        let (listener, inode) = crate::bind_staged(path).map_err(|e| e.to_string())?;
         Ok(Server {
             listener,
             path: path.to_path_buf(),
-            inode: std::fs::metadata(path).ok().map(|meta| meta.ino()),
+            inode,
         })
     }
 

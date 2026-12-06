@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 /// What a Linux launch is missing before gpui is asked for a window.
 #[derive(Debug, PartialEq)]
+#[cfg_attr(not(any(target_os = "linux", target_os = "freebsd")), allow(dead_code))]
 pub enum Missing {
     /// Neither WAYLAND_DISPLAY nor DISPLAY is set, so gpui would start without a window system.
     Display,

@@ -98,6 +98,33 @@ pub fn ensure_socket_dir(path: &Path) {
     }
 }
 
+/// Binds under `<name>.<pid>.sock` and renames into place, so two racing binds can't delete each
+/// other's socket. User-only: the socket drives playback and sends the paths of files to play, and
+/// the data dir standing in for a runtime folder isn't private. Hands back the bound inode, so a
+/// quitting rox removes the socket only while it's still its own.
+#[cfg(unix)]
+pub fn bind_staged(
+    path: &Path,
+) -> std::io::Result<(std::os::unix::net::UnixListener, Option<u64>)> {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+    ensure_socket_dir(path);
+    let staging = path.with_extension(format!("{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&staging);
+    let listener = std::os::unix::net::UnixListener::bind(&staging)?;
+
+    let _ = std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o600));
+    if let Err(err) = std::fs::rename(&staging, path) {
+        let _ = std::fs::remove_file(&staging);
+        return Err(err);
+    }
+
+    Ok((
+        listener,
+        std::fs::metadata(path).ok().map(|meta| meta.ino()),
+    ))
+}
+
 fn data_dir_hash(data_dir: &Path) -> u64 {
     use std::hash::{Hash as _, Hasher as _};
 

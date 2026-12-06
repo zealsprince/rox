@@ -194,27 +194,14 @@ fn not_answering(pid: Option<u32>) -> String {
     }
 }
 
-/// Binds under our own name and renames into place, so two cold launches can't unlink each other.
 #[cfg(unix)]
 fn bind(path: &Path) -> std::io::Result<Server> {
-    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
-
-    rox_ipc::ensure_socket_dir(path);
-    let staging = path.with_extension(format!("{}.sock", std::process::id()));
-    let _ = std::fs::remove_file(&staging);
-    let listener = std::os::unix::net::UnixListener::bind(&staging)?;
-
-    // The data dir isn't guaranteed private, and this socket sends the paths of files to play.
-    let _ = std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o600));
-    if let Err(err) = std::fs::rename(&staging, path) {
-        let _ = std::fs::remove_file(&staging);
-        return Err(err);
-    }
+    let (listener, inode) = rox_ipc::bind_staged(path)?;
 
     Ok(Server {
         listener: Some(listener),
         path: Some(path.to_path_buf()),
-        inode: std::fs::metadata(path).ok().map(|meta| meta.ino()),
+        inode,
         unguarded: None,
     })
 }

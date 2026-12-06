@@ -3260,7 +3260,7 @@ impl LibraryPanel {
                 player.set_scope(scope);
             }),
             Err(e) => {
-                self.error = Some(format!("library: {e}").into());
+                self.error = Some(crate::catalog::read_failed(e));
                 cx.notify();
                 self.refresh_title_bar(cx);
             }

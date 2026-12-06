@@ -568,7 +568,7 @@ impl QuickPlay {
                 }
             }
             Err(e) => {
-                self.error = Some(format!("library: {e}").into());
+                self.error = Some(rox_services::catalog::read_failed(e));
                 cx.notify();
             }
         }

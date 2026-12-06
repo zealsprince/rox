@@ -1248,7 +1248,7 @@ impl GridPanel {
                     .update(cx, |player, cx| player.play(keys, cx));
             }
             Err(e) => {
-                self.error = Some(format!("library: {e}").into());
+                self.error = Some(crate::catalog::read_failed(e));
                 cx.notify();
             }
         }

@@ -2696,6 +2696,11 @@ fn plugin_holds(
     ))
 }
 
+/// The line a panel shows when it can't look up the tracks it was asked to play.
+pub fn read_failed(reason: impl std::fmt::Display) -> SharedString {
+    Failed::Load.line(reason)
+}
+
 /// A library step that failed, as the status line words it. The reason is the database's own
 /// message, which comes in English.
 enum Failed<'a> {
@@ -2836,7 +2841,7 @@ pub fn browse(library: &Entity<Library>, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Failed, Phase, Touched, keys_from, resolve_m3u_entry, watch_sync};
+    use super::{Failed, Phase, Touched, keys_from, read_failed, resolve_m3u_entry, watch_sync};
     use rox_library::exclude::Exclusions;
     use rox_library::store;
 
@@ -2878,6 +2883,9 @@ mod tests {
             assert!(line.ends_with(reason), "{line}");
             assert!(line.len() > reason.len() + 2, "{line}");
         }
+
+        // Panels that can't look up the tracks to play show the same line as a failed load.
+        assert_eq!(read_failed(reason), Failed::Load.line(reason));
 
         let merge = failures[1].line(reason);
         assert!(

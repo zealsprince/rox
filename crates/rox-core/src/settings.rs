@@ -359,7 +359,7 @@ mod lenient {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Shards {
     core: Option<String>,
     look: Option<String>,
@@ -417,7 +417,7 @@ fn write_shard_noted<T: Serialize>(
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     #[serde(skip)]
@@ -525,7 +525,7 @@ pub fn file_stamp(path: &Path) -> Option<(u64, i64)> {
     Some((meta.len(), mtime))
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WindowsState {
     #[serde(alias = "window", deserialize_with = "lenient::option")]
@@ -568,7 +568,7 @@ pub struct WindowsState {
     pub placements: BTreeMap<String, LayoutPlacement>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionState {
     pub volume: f32,
@@ -615,7 +615,7 @@ fn is_zero(value: &f32) -> bool {
     *value == 0.0
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AccountsState {
     pub lastfm: Lastfm,
@@ -2895,7 +2895,7 @@ impl BackdropRendererConfig {
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LookState {
     pub bundle: WorkspaceBundle,
@@ -2933,7 +2933,7 @@ impl LookState {
 
 /// Shaders are inlined at save: the pool is per workspace, so a name would resolve elsewhere after
 /// a switch.
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PresetsState {
     #[serde(

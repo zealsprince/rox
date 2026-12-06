@@ -852,6 +852,7 @@ fn write_tags(
             let (remainder, mut generic) = tag.split_tag();
             apply_unknown_generic(&mut generic, lofty::tag::TagType::Id3v2, changes);
             apply_named(&mut generic, changes);
+            drop_cleared_totals(&mut generic, changes);
             apply_rating(&mut generic, changes);
             if let Some((data, mime)) = rescue {
                 set_front_picture(&mut generic, data, &mime);
@@ -1003,6 +1004,22 @@ fn apply_named(generic: &mut Tag, changes: &[Change]) {
         match &change.value {
             Some(v) => drop(generic.insert_text(key, v.clone())),
             None => generic.remove_key(key),
+        }
+    }
+}
+
+/// TRCK and TPOS hold the total beside the number, so a total left alone would write `0/12`,
+/// which reads back as track 0.
+fn drop_cleared_totals(generic: &mut Tag, changes: &[Change]) {
+    for change in changes {
+        if change.value.is_some() {
+            continue;
+        }
+
+        match change.field {
+            Field::TrackNo => generic.remove_key(ItemKey::TrackTotal),
+            Field::DiscNo => generic.remove_key(ItemKey::DiscTotal),
+            _ => {}
         }
     }
 }
@@ -4513,11 +4530,6 @@ mod tests {
                 "{field:?} reads back"
             );
 
-            // Clearing a number that carries a total writes `0/12`, which verify_fields refuses.
-            // That predates this check: the owned frame goes through lofty as it always did.
-            if matches!(field, Field::TrackNo | Field::DiscNo) {
-                continue;
-            }
             commit(&path, &[clear(field.clone())]).unwrap();
             assert_eq!(others(&path), before, "{field:?} cleared");
             assert_eq!(value_of(&read(&path).unwrap(), field), None, "{field:?}");
@@ -4535,6 +4547,73 @@ mod tests {
         let text = |id: &str| frames.iter().find(|f| f.id() == id).map(|f| f.body.clone());
         assert_eq!(text("TRCK"), Some(b"\x035/12".to_vec()));
         assert_eq!(text("TPOS"), Some(b"\x032/2".to_vec()));
+    }
+
+    #[test]
+    fn clearing_a_number_with_a_total_follows_each_format() {
+        let dir = scratch("clear-totals");
+        let numbers = [clear(Field::TrackNo), clear(Field::DiscNo)];
+        let gone = |path: &Path| {
+            let fields = read(path).unwrap();
+            assert_eq!(value_of(&fields, &Field::TrackNo), None, "{path:?}");
+            assert_eq!(value_of(&fields, &Field::DiscNo), None, "{path:?}");
+        };
+
+        // ID3 keeps the total inside the frame, so the frame goes whole.
+        let mp3 = mp3_with(&dir, "track.mp3", 4, &library_frames(4), false);
+        commit(&mp3, &numbers).unwrap();
+        let frames = plain_frames(&mp3).1;
+        let ids: Vec<&str> = frames.iter().map(PlainFrame::id).collect();
+        assert!(
+            !ids.iter().any(|id| ["TRCK", "TPOS"].contains(id)),
+            "{ids:?}"
+        );
+        gone(&mp3);
+
+        let flac = flac_with(
+            &dir,
+            "track.flac",
+            b"rox",
+            &[
+                b"TITLE=Old",
+                b"TRACKNUMBER=03/12",
+                b"DISCNUMBER=1",
+                b"DISCTOTAL=2",
+            ],
+        );
+        commit(&flac, &numbers).unwrap();
+        assert_eq!(
+            raw_flac(&flac).1,
+            ["TITLE=Old", "TRACKTOTAL=12", "DISCTOTAL=2"]
+        );
+        gone(&flac);
+
+        let opus = opus_with(
+            &dir,
+            "track.opus",
+            &opus_tags(b"rox", &[b"TRACKNUMBER=03/12", b"DISCNUMBER=1/2"], &[]),
+        );
+        commit(&opus, &numbers).unwrap();
+        let (_, mut comments, _) = raw_comments(&opus);
+        comments.sort();
+        assert_eq!(comments, ["DISCTOTAL=2", "TRACKTOTAL=12"]);
+        gone(&opus);
+
+        let m4a = m4a_with(&dir, "track.m4a", &library_atoms());
+        commit(&m4a, &numbers).unwrap();
+        let numbered: Vec<Vec<u8>> = crate::mp4::ilst_children(&m4a)
+            .unwrap()
+            .into_iter()
+            .filter(|raw| &raw[4..8] == b"trkn" || &raw[4..8] == b"disk")
+            .collect();
+        assert_eq!(
+            numbered,
+            [
+                m4a_atom(b"trkn", &ilst_data(0, &[0, 0, 0, 0, 0, 12, 0, 0])),
+                m4a_atom(b"disk", &ilst_data(0, &[0, 0, 0, 0, 0, 2, 0, 0])),
+            ]
+        );
+        gone(&m4a);
     }
 
     #[test]

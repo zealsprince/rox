@@ -78,13 +78,12 @@ impl Global for Kwin {}
 pub(crate) fn start(cx: &mut App) {
     let (commands, queue) = async_channel::unbounded();
     let (events, inbox) = async_channel::unbounded();
-    let (quit, quit_rx) = async_channel::bounded::<async_channel::Sender<()>>(1);
     cx.set_global(Kwin {
         commands: Some(commands.clone()),
         ..Default::default()
     });
 
-    attach(queue, events, quit_rx, false, cx);
+    attach(queue, events, false, cx);
 
     cx.spawn(async move |cx| {
         while let Ok(event) = inbox.recv().await {
@@ -107,23 +106,11 @@ pub(crate) fn start(cx: &mut App) {
         }
     })
     .detach();
-
-    cx.on_app_quit(move |_| {
-        let quit = quit.clone();
-        async move {
-            let (done, landed) = async_channel::bounded(1);
-            if quit.send(done).await.is_ok() {
-                let _ = landed.recv().await;
-            }
-        }
-    })
-    .detach();
 }
 
 fn attach(
     queue: async_channel::Receiver<Option<Command>>,
     events: async_channel::Sender<Event>,
-    quit: async_channel::Receiver<async_channel::Sender<()>>,
     retried: bool,
     cx: &mut App,
 ) {
@@ -150,7 +137,7 @@ fn attach(
                     session_bus::when_bus_appears(Waiter::Kwin, cx, move |cx| {
                         // Places queued while waiting are for windows that have settled since.
                         while queue.try_recv().is_ok() {}
-                        attach(queue, events, quit, true, cx);
+                        attach(queue, events, true, cx);
                     });
                 })
                 .ok();
@@ -158,8 +145,25 @@ fn attach(
             }
         };
 
+        // The quit hook comes with the connection, so a quit while still waiting doesn't wait
+        // on it.
+        let (quit, quit_rx) = async_channel::bounded::<async_channel::Sender<()>>(1);
+        cx.update(|cx| {
+            cx.on_app_quit(move |_| {
+                let quit = quit.clone();
+                async move {
+                    let (done, landed) = async_channel::bounded(1);
+                    if quit.send(done).await.is_ok() {
+                        let _ = landed.recv().await;
+                    }
+                }
+            })
+            .detach();
+        })
+        .ok();
+
         cx.background_executor()
-            .spawn(serve(conn, queue, events, quit))
+            .spawn(serve(conn, queue, events, quit_rx))
             .detach();
     })
     .detach();

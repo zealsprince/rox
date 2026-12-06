@@ -1149,9 +1149,7 @@ impl Panel for LyricsPanel {
         )
     }
 
-    fn tab_name(&self, _cx: &App) -> Option<SharedString> {
-        self.config.chrome.title.clone().map(SharedString::from)
-    }
+    rox_panel_api::chrome_panel!();
 
     fn title_suffix(
         &mut self,
@@ -1171,10 +1169,6 @@ impl Panel for LyricsPanel {
         ))
     }
 
-    fn locked(&self, _cx: &App) -> bool {
-        self.config.chrome.locked
-    }
-
     fn inner_padding(&self, _cx: &App) -> bool {
         false
     }
@@ -1187,18 +1181,6 @@ impl Panel for LyricsPanel {
                 rox_dock::resizable::PANEL_MIN_SIZE,
             ),
         )
-    }
-
-    fn max_size(&self, cx: &App) -> gpui::Size<Pixels> {
-        crate::panel::chrome_max_size(&self.config.chrome, self.min_size(cx))
-    }
-
-    fn dump(&self, _cx: &App) -> rox_dock::PanelState {
-        let mut state = rox_dock::PanelState::new(self);
-        state.info = rox_dock::PanelInfo::panel(
-            serde_json::to_value(self.config.clone()).unwrap_or(serde_json::Value::Null),
-        );
-        state
     }
 
     fn on_added_to(

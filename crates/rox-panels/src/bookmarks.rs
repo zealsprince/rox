@@ -4,8 +4,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
     AnyElement, App, Context, Div, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Modifiers,
-    MouseButton, MouseDownEvent, ScrollStrategy, SharedString, Stateful, Subscription,
-    UniformListScrollHandle, WeakEntity, Window, div, prelude::*, px, uniform_list,
+    MouseButton, MouseDownEvent, ScrollStrategy, Stateful, Subscription, UniformListScrollHandle,
+    WeakEntity, Window, div, prelude::*, px, uniform_list,
 };
 use gpui_component::Icon;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
@@ -777,13 +777,7 @@ impl Panel for BookmarksPanel {
         )
     }
 
-    fn tab_name(&self, _cx: &App) -> Option<SharedString> {
-        self.config.chrome.title.clone().map(SharedString::from)
-    }
-
-    fn locked(&self, _cx: &App) -> bool {
-        self.config.chrome.locked
-    }
+    rox_panel_api::chrome_panel!();
 
     fn inner_padding(&self, _cx: &App) -> bool {
         false
@@ -797,18 +791,6 @@ impl Panel for BookmarksPanel {
                 rox_dock::resizable::PANEL_MIN_SIZE,
             ),
         )
-    }
-
-    fn max_size(&self, cx: &App) -> gpui::Size<gpui::Pixels> {
-        crate::panel::chrome_max_size(&self.config.chrome, self.min_size(cx))
-    }
-
-    fn dump(&self, _cx: &App) -> rox_dock::PanelState {
-        let mut state = rox_dock::PanelState::new(self);
-        state.info = rox_dock::PanelInfo::panel(
-            serde_json::to_value(self.config.clone()).unwrap_or(serde_json::Value::Null),
-        );
-        state
     }
 
     fn on_added_to(

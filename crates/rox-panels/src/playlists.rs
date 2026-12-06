@@ -2449,9 +2449,7 @@ impl Panel for PlaylistsPanel {
         )
     }
 
-    fn tab_name(&self, _cx: &App) -> Option<SharedString> {
-        self.config.chrome.title.clone().map(SharedString::from)
-    }
+    rox_panel_api::chrome_panel!(own dump);
 
     fn title_suffix(
         &mut self,
@@ -2468,10 +2466,6 @@ impl Panel for PlaylistsPanel {
         )
     }
 
-    fn locked(&self, _cx: &App) -> bool {
-        self.config.chrome.locked
-    }
-
     fn inner_padding(&self, _cx: &App) -> bool {
         false
     }
@@ -2484,10 +2478,6 @@ impl Panel for PlaylistsPanel {
                 rox_dock::resizable::PANEL_MIN_SIZE,
             ),
         )
-    }
-
-    fn max_size(&self, cx: &App) -> gpui::Size<gpui::Pixels> {
-        crate::panel::chrome_max_size(&self.config.chrome, self.min_size(cx))
     }
 
     fn dump(&self, _cx: &App) -> rox_dock::PanelState {

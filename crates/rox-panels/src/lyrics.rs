@@ -168,7 +168,7 @@ impl Default for LyricsConfig {
             gap_secs: 5.0,
             dim: 0.0,
             dim_edge: DimEdge::default(),
-            search_button: true,
+            search_button: false,
             auto_search: false,
             show_name: false,
             hide_notices: false,
@@ -2262,6 +2262,19 @@ mod tests {
         let old = rox_dock::PanelInfo::panel(serde_json::json!({ "bold": true }));
         let back: LyricsConfig = panel::config_from_info(&old);
         assert!(back.bold && !back.one_line);
+    }
+
+    #[test]
+    fn the_search_button_starts_off_and_a_saved_choice_survives() {
+        assert!(!LyricsConfig::default().search_button);
+
+        let saved = rox_dock::PanelInfo::panel(serde_json::json!({ "search_button": true }));
+        let back: LyricsConfig = panel::config_from_info(&saved);
+        assert!(back.search_button);
+
+        let unset = rox_dock::PanelInfo::panel(serde_json::json!({ "bold": true }));
+        let back: LyricsConfig = panel::config_from_info(&unset);
+        assert!(!back.search_button);
     }
 
     #[test]

@@ -7,6 +7,7 @@ pub mod panel_presets;
 pub mod roxo;
 pub mod roxw;
 pub mod shown;
+mod snapshot;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -1662,7 +1663,7 @@ pub fn note_post_shader_on(on: bool) {
     POST_SHADER_ON.store(on, Ordering::Relaxed);
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BackdropVisualConfig {
     #[serde(skip)]
@@ -3514,71 +3515,110 @@ impl Default for Settings {
 
 impl Settings {
     pub fn load() -> Settings {
-        let (mut settings, raw, value) = Self::read_core(&settings_path());
+        snapshot::STORE.load(&data_dir_unmade(), data_dir)
+    }
 
-        settings.migrated = raw.is_some() && Self::shard_missing();
+    /// The six files as they are on disk, through the guard.
+    fn read_in(paths: &snapshot::Paths) -> Settings {
+        let (mut settings, raw, value) = Self::read_core(&paths.core);
+
+        settings.migrated = raw.is_some() && Self::shard_missing_in(&paths.dir);
         if let Some(text) = raw.as_deref()
             && settings.migrated
         {
-            Self::migrate_split(&value, text);
+            Self::migrate_split(&value, text, &paths.core);
         }
-        settings.look = live_look::load(&look_path(), &value);
+        settings.look = live_look::load(&paths.look, &value);
 
-        settings.migrated |= Self::drain_v1_look(&mut settings.look);
-        settings.windows = load_shard(&windows_path(), "windows", &value, from_legacy);
-        settings.session = load_shard(&session_path(), "session", &value, from_legacy);
-        settings.accounts = Self::read_accounts(&accounts_path(), &value);
+        settings.migrated |= Self::drain_v1_look(&mut settings.look, paths);
+        settings.windows = load_shard(&paths.windows, "windows", &value, from_legacy);
+        settings.session = load_shard(&paths.session, "session", &value, from_legacy);
+        settings.accounts = Self::read_accounts(&paths.accounts, &value);
         // Never from the legacy map: its `panel_presets` are the workspace's, not the global
         // tier's.
-        settings.presets = load_shard(&presets_path(), "presets", &value, |_| {
+        settings.presets = load_shard(&paths.presets, "presets", &value, |_| {
             PresetsState::default()
         });
 
-        settings.session.volume = if settings.session.volume.is_finite() {
-            settings.session.volume.clamp(0.0, 2.0)
-        } else {
-            1.0
-        };
-        let appearance = &mut settings.look.bundle.appearance;
-        for scalar in [
-            &mut appearance.surface_opacity,
-            &mut appearance.backdrop_strength,
-        ] {
-            *scalar = if scalar.is_finite() {
-                scalar.clamp(0.0, 1.0)
+        settings.normalize(&value);
+        settings
+    }
+
+    /// Brings back in range what a hand edit or an old file can carry, and folds legacy keys.
+    /// Says whether anything changed, so a snapshot knows its prints still hold.
+    fn normalize(&mut self, core: &serde_json::Value) -> bool {
+        fn fix(slot: &mut f32, fix: impl FnOnce(f32) -> f32) -> bool {
+            let value = fix(*slot);
+            let changed = slot.to_bits() != value.to_bits();
+            *slot = value;
+            changed
+        }
+
+        fn unit(value: f32) -> f32 {
+            if value.is_finite() {
+                value.clamp(0.0, 1.0)
             } else {
                 1.0
-            };
+            }
         }
-        appearance.frame = appearance.frame.clamped();
 
-        settings.backdrop_visual = settings
+        let mut changed = fix(&mut self.session.volume, |volume| {
+            if volume.is_finite() {
+                volume.clamp(0.0, 2.0)
+            } else {
+                1.0
+            }
+        });
+
+        let appearance = &mut self.look.bundle.appearance;
+        changed |= fix(&mut appearance.surface_opacity, unit);
+        changed |= fix(&mut appearance.backdrop_strength, unit);
+        let frame = appearance.frame.clamped();
+        changed |= frame != appearance.frame;
+        appearance.frame = frame;
+
+        let visual = self
             .backdrop_visual
             .clone()
-            .with_look(&settings.look.bundle.appearance.milkdrop);
-        seed_threshold(&mut settings, &value);
-        seed_scrobbling(&mut settings, &value);
-        settings.scrobble_threshold = clamp_threshold(settings.scrobble_threshold);
-        settings.accounts.lastfm.fold_legacy_session();
-        settings.accounts.fold_legacy_subsonic();
+            .with_look(&self.look.bundle.appearance.milkdrop);
+        changed |= visual != self.backdrop_visual;
+        self.backdrop_visual = visual;
+
+        // The legacy keys are taken on the first read, so these only change an old file's read.
+        let lastfm = &self.accounts.lastfm;
+        changed |= lastfm.threshold.is_some()
+            || lastfm.scrobbling.is_some()
+            || !lastfm.session_key.is_empty()
+            || !lastfm.username.is_empty()
+            || self.accounts.subsonic.is_some();
+        seed_threshold(self, core);
+        seed_scrobbling(self, core);
+        changed |= fix(&mut self.scrobble_threshold, clamp_threshold);
+        self.accounts.lastfm.fold_legacy_session();
+        self.accounts.fold_legacy_subsonic();
+
         // Negative origins are real on multi-monitor setups, so only the size gets floored.
-        let bad_frame = settings
+        let bad_frame = self
             .windows
             .main
             .as_ref()
             .is_some_and(|w| [w.x, w.y, w.width, w.height].iter().any(|v| !v.is_finite()));
         if bad_frame {
-            settings.windows.main = None;
-        } else if let Some(w) = settings.windows.main.as_mut() {
-            w.width = w.width.max(f32::from(MIN_WINDOW_SIZE.width));
-            w.height = w.height.max(f32::from(MIN_WINDOW_SIZE.height));
+            self.windows.main = None;
+            changed = true;
+        } else if let Some(w) = self.windows.main.as_mut() {
+            changed |= fix(&mut w.width, |v| v.max(f32::from(MIN_WINDOW_SIZE.width)));
+            changed |= fix(&mut w.height, |v| v.max(f32::from(MIN_WINDOW_SIZE.height)));
         }
-        if settings.library_roots.is_empty()
-            && let Some(root) = settings.library_root.take()
+
+        if self.library_roots.is_empty()
+            && let Some(root) = self.library_root.take()
         {
-            settings.library_roots.push(root);
+            self.library_roots.push(root);
+            changed = true;
         }
-        settings
+
+        changed
     }
 
     /// The settings, the raw text and its map. A file set aside or held gives the defaults and
@@ -3608,10 +3648,6 @@ impl Settings {
         }
     }
 
-    fn shard_missing() -> bool {
-        Self::shard_missing_in(&data_dir())
-    }
-
     /// `presets.json` stays off the list, or an install split before it existed would migrate
     /// again.
     fn shard_missing_in(dir: &Path) -> bool {
@@ -3625,7 +3661,7 @@ impl Settings {
         .any(|file| !dir.join(file).exists())
     }
 
-    fn migrate_split(value: &serde_json::Value, raw: &str) {
+    fn migrate_split(value: &serde_json::Value, raw: &str, core: &Path) {
         let Some(migrate) = WORKSPACE_MIGRATOR.get() else {
             return;
         };
@@ -3633,7 +3669,7 @@ impl Settings {
         if DONE.swap(true, Ordering::Relaxed) {
             return;
         }
-        back_up_presplit(&settings_path().with_extension("json.bak-presplit"), raw);
+        back_up_presplit(&core.with_extension("json.bak-presplit"), raw);
         let saved: Vec<WorkspaceBundle> = value
             .get("workspaces")
             .cloned()
@@ -3650,11 +3686,11 @@ impl Settings {
 
     /// Every load, not once: a later load's save would drop the images, since `data` is never
     /// written.
-    fn drain_v1_look(look: &mut LookState) -> bool {
+    fn drain_v1_look(look: &mut LookState, paths: &snapshot::Paths) -> bool {
         static LOGGED: AtomicBool = AtomicBool::new(false);
         let logged = LOGGED.load(Ordering::Relaxed);
 
-        let drained = drain_v1_look_in(look, &assets::dir(), &look_path(), !logged);
+        let drained = drain_v1_look_in(look, &assets::dir_in(&paths.dir), &paths.look, !logged);
         if drained {
             LOGGED.store(true, Ordering::Relaxed);
         }
@@ -3667,11 +3703,15 @@ impl Settings {
         // other's change.
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let mut settings = Settings::load();
+        Self::update_in(&snapshot::Paths::in_dir(data_dir()), f);
+    }
+
+    fn update_in(paths: &snapshot::Paths, f: impl FnOnce(&mut Settings)) {
+        let mut settings = Settings::read_in(paths);
 
         let before = settings.prints();
         f(&mut settings);
-        settings.save_changed(&before);
+        settings.save_changed_in(paths, &before);
     }
 
     fn prints(&self) -> Shards {
@@ -3685,11 +3725,11 @@ impl Settings {
         }
     }
 
-    fn save_changed(&self, before: &Shards) {
+    fn save_changed_in(&self, paths: &snapshot::Paths, before: &Shards) {
         let after = self.prints();
         let forced = self.migrated;
         write_shard(
-            settings_path(),
+            paths.core.clone(),
             "settings",
             &before.core,
             &after.core,
@@ -3698,19 +3738,19 @@ impl Settings {
         );
 
         write_shard_noted(
-            look_path(),
+            paths.look.clone(),
             "look",
             &before.look,
             &after.look,
             forced,
             &self.look,
             |text| {
-                look_history::keep_before_write(&look_path());
+                look_history::keep_before_write(&paths.look);
                 live_look::note_written(text);
             },
         );
         write_shard(
-            windows_path(),
+            paths.windows.clone(),
             "windows",
             &before.windows,
             &after.windows,
@@ -3718,7 +3758,7 @@ impl Settings {
             &self.windows,
         );
         write_shard(
-            session_path(),
+            paths.session.clone(),
             "session",
             &before.session,
             &after.session,
@@ -3726,7 +3766,7 @@ impl Settings {
             &self.session,
         );
         write_shard(
-            accounts_path(),
+            paths.accounts.clone(),
             "accounts",
             &before.accounts,
             &after.accounts,
@@ -3734,7 +3774,7 @@ impl Settings {
             &self.accounts,
         );
         write_shard(
-            presets_path(),
+            paths.presets.clone(),
             "presets",
             &before.presets,
             &after.presets,

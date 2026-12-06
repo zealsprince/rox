@@ -160,6 +160,11 @@ fn read_shard(shard: &Path) -> Option<Vec<u8>> {
 
 /// Reads the file on the caller's thread so the copy is the file before the write replaces it.
 pub(crate) fn keep_before_write(shard: &Path) {
+    // The copy thread writes into the real data folder, and a test saves in a scratch one.
+    if cfg!(test) {
+        return;
+    }
+
     queue(shard, false);
 }
 

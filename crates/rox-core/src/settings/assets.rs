@@ -19,7 +19,11 @@ static TABLE: LazyLock<RwLock<Vec<Asset>>> =
 static REV: AtomicU64 = AtomicU64::new(0);
 
 pub fn dir() -> PathBuf {
-    data_dir().join("assets")
+    dir_in(&data_dir())
+}
+
+pub(crate) fn dir_in(data: &Path) -> PathBuf {
+    data.join("assets")
 }
 
 pub fn kind_for(file: &str) -> Option<AssetKind> {

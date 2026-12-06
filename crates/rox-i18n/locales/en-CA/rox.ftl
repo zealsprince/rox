@@ -3238,6 +3238,10 @@ tag-write-refused-opus-replaygain = Opus files take R128 gains, so rox doesn't w
 tag-write-refused-opus-stream = This Opus file's pages are laid out in a way rox can't rewrite safely. The file wasn't changed.
 tag-write-refused-tempo = rox can't write a tempo into an MP4 file. The file wasn't changed.
 
+## Tag write refusals: links, layouts and file access
+tag-write-refused-hard-linked = This file has more than one name on disk (a hard link). Saving would split those names into separate copies, so rox left it alone. The file wasn't changed.
+
+
 ## Convert
 
 convert-arg-names-file = "{ $token }" names a file; the destination comes from the folder and the pattern

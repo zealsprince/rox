@@ -3084,6 +3084,10 @@ tag-write-refused-opus-replaygain = Opus 文件使用 R128 增益，因此 rox �
 tag-write-refused-opus-stream = 这个 Opus 文件的页面排布方式让 rox 无法安全地重写。文件未被修改。
 tag-write-refused-tempo = rox 无法向 MP4 文件写入速度。文件未被修改。
 
+## Tag write refusals: links, layouts and file access
+tag-write-refused-hard-linked = 这个文件在磁盘上有多个名称（硬链接）。保存会把这些名称拆成各自独立的副本，所以 rox 没有改动它。文件未被修改。
+
+
 ## Convert
 convert-arg-names-file = “{ $token }”指的是一个文件；目标位置由文件夹和模式决定
 convert-section-output = 输出

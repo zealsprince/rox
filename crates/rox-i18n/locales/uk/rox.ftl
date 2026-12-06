@@ -3206,6 +3206,10 @@ tag-write-refused-opus-replaygain = Файли Opus використовують
 tag-write-refused-opus-stream = Сторінки цього файлу Opus розташовані так, що rox не може безпечно їх переписати. Файл не змінено.
 tag-write-refused-tempo = rox не вміє записувати темп у файл MP4. Файл не змінено.
 
+## Tag write refusals: links, layouts and file access
+tag-write-refused-hard-linked = Цей файл має більше одного імені на диску (жорстке посилання). Збереження розділило б ці імена на окремі копії, тому rox його не чіпав. Файл не змінено.
+
+
 ## Convert
 convert-arg-names-file = «{ $token }» називає файл; призначення береться з теки й шаблону
 convert-section-output = Вихід

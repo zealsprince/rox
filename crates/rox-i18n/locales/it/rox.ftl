@@ -3213,6 +3213,10 @@ tag-write-refused-opus-replaygain = I file Opus usano guadagni R128, quindi rox 
 tag-write-refused-opus-stream = Le pagine di questo file Opus sono disposte in un modo che rox non può riscrivere in sicurezza. Il file non è stato modificato.
 tag-write-refused-tempo = rox non può scrivere un tempo in un file MP4. Il file non è stato modificato.
 
+## Tag write refusals: links, layouts and file access
+tag-write-refused-hard-linked = Questo file ha più di un nome sul disco (un collegamento fisico). Salvarlo separerebbe quei nomi in copie distinte, quindi rox non l'ha toccato. Il file non è stato modificato.
+
+
 ## Convert
 convert-arg-names-file = "{ $token }" nomina un file; la destinazione viene dalla cartella e dallo schema
 convert-section-output = Output

@@ -569,6 +569,8 @@ pub enum Refusal {
     Mp3Frame(String),
     Mp4Entry,
     Mp4Atom(String),
+    /// More than one name points at the file, and the rename would leave the others behind.
+    HardLinked,
 }
 
 impl WriteError {
@@ -624,15 +626,55 @@ pub fn commit_with(
     changes: &[Change],
     pictures: &[PicChange],
 ) -> Result<(), WriteError> {
-    let tmp = tmp_path(path);
+    let real = landing(path)?;
+    let tmp = tmp_path(&real);
+
     let result = catch_unwind(AssertUnwindSafe(|| {
-        commit_inner(path, &tmp, changes, pictures)
+        commit_inner(&real, &tmp, changes, pictures)
     }))
     .unwrap_or_else(|_| Err(format!("tag parser panicked on {}", path.display()).into()));
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
     result
+}
+
+/// The file a commit lands on. A rename onto a symlink would swap the link for a copy and leave
+/// its target with the old tags, so a link is followed to its target and the clone is made beside
+/// that, where the rename stays on one filesystem. The scanner follows links the same way, so
+/// this is the file the library already shows.
+fn landing(path: &Path) -> Result<PathBuf, WriteError> {
+    let linked = fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
+    let real = match linked {
+        true => fs::canonicalize(path).map_err(|e| format!("open: {e}"))?,
+        false => path.to_path_buf(),
+    };
+
+    if hard_links(&real) > 1 {
+        return Err(WriteError::refused(
+            Refusal::HardLinked,
+            format!("{} has more than one hard link", real.display()),
+        ));
+    }
+
+    Ok(real)
+}
+
+/// How many names the file has. Windows can't tell through std, so it reads as one there.
+fn hard_links(path: &Path) -> u64 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+
+        // A folder's count is its subfolders, which isn't what this is asking.
+        fs::metadata(path).map_or(1, |meta| if meta.is_file() { meta.nlink() } else { 1 })
+    }
+
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        1
+    }
 }
 
 /// Only sub 0 is writable: a title or rating written into a cue image would apply to every track.
@@ -4100,6 +4142,49 @@ mod tests {
             tmp_path(&path).symlink_metadata().is_err(),
             "no clone or link is left behind"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_through_a_symlink_lands_on_its_target_and_keeps_the_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "symlinked");
+        let store = dir.join("store");
+        let library = dir.join("library");
+        fs::create_dir_all(&store).unwrap();
+        fs::create_dir_all(&library).unwrap();
+
+        let target = flac_file(&store, "real.flac");
+        let link = library.join("link.flac");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        commit(&link, &[set(Field::Title, "Through the link")]).unwrap();
+
+        assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
+        assert_eq!(fs::read_link(&link).unwrap(), target);
+        assert_eq!(
+            value_of(&read(&target).unwrap(), &Field::Title).as_deref(),
+            Some("Through the link")
+        );
+        assert!(!tmp_path(&link).exists() && !tmp_path(&target).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hard_linked_file_is_refused_and_both_names_keep_their_bytes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "hard-linked");
+        let real = flac_file(&dir, "real.flac");
+        let other = dir.join("other.flac");
+        fs::hard_link(&real, &other).unwrap();
+        let before = fs::read(&real).unwrap();
+
+        let refused = commit(&real, &[set(Field::Title, "Split")]).unwrap_err();
+
+        assert_eq!(refused.refusal(), Some(&Refusal::HardLinked));
+        assert_eq!(fs::read(&real).unwrap(), before);
+        assert_eq!(fs::read(&other).unwrap(), before);
+        assert!(!tmp_path(&real).exists());
     }
 
     #[test]

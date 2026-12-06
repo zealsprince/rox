@@ -2474,6 +2474,9 @@ about-version-available = Доступна версия { $version }
 about-version-ready = Версия { $version } готова
 about-window-title = rox - О программе
 
+## Launch failures
+launch-window-failed = rox не удалось открыть окно: { $reason }. Проверьте, что rox запущен внутри сеанса рабочего стола.
+
 ## Welcome window
 welcome-add-folder = Добавить папку
 welcome-and = и

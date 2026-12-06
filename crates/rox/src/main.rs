@@ -162,6 +162,21 @@ fn open_workspace_window(
             size: s,
         });
     }
+
+    // Any of the sizes above can be past what a display or the GPU surface holds.
+    let asked = window_bounds.get_bounds().size;
+    let fitted = rox_panel_api::windows::fit_to_displays(asked, cx);
+    if fitted != asked {
+        log::warn!(
+            "main window: {} by {} won't fit any display, opening at {} by {}",
+            f32::from(asked.width),
+            f32::from(asked.height),
+            f32::from(fitted.width),
+            f32::from(fitted.height),
+        );
+        window_bounds = with_size(window_bounds, fitted);
+    }
+
     let options = WindowOptions {
         window_bounds: Some(window_bounds),
         window_min_size: Some(MIN_WINDOW_SIZE),
@@ -176,7 +191,7 @@ fn open_workspace_window(
         app_id: Some(APP_ID.into()),
         ..Default::default()
     };
-    cx.open_window(options, move |window, cx| {
+    let opened = cx.open_window(options, move |window, cx| {
         // Wayland ignores the creation-time title.
         rox_panel_api::windows::set_window_title(window, "rox");
 
@@ -199,8 +214,25 @@ fn open_workspace_window(
 
         documents::drain(cx);
         cx.new(|cx| Root::new(workspace, window, cx))
-    })
-    .expect("failed to open the main window");
+    });
+
+    if let Err(err) = opened {
+        log::error!("main window: couldn't open: {err:#}");
+
+        // A later workspace window failing leaves the ones already open to carry on.
+        if rox_panel_api::windows::front_workspace(cx).is_none() {
+            eprintln!("{}", startup::no_window::window_failed(&format!("{err:#}")));
+            std::process::exit(1);
+        }
+    }
+}
+
+fn with_size(bounds: WindowBounds, size: gpui::Size<gpui::Pixels>) -> WindowBounds {
+    match bounds {
+        WindowBounds::Windowed(b) => WindowBounds::Windowed(Bounds { size, ..b }),
+        WindowBounds::Maximized(b) => WindowBounds::Maximized(Bounds { size, ..b }),
+        WindowBounds::Fullscreen(b) => WindowBounds::Fullscreen(Bounds { size, ..b }),
+    }
 }
 
 fn install_openers() {

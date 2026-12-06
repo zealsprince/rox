@@ -2386,6 +2386,9 @@ about-version-available = バージョン { $version } が利用できます
 about-version-ready = バージョン { $version } の準備ができました
 about-window-title = rox - バージョン情報
 
+## Launch failures
+launch-window-failed = rox はウィンドウを開けませんでした: { $reason }。rox をデスクトップセッション内で起動したか確認してください。
+
 ## Welcome window
 welcome-add-folder = フォルダーを追加
 welcome-and = と

@@ -2385,6 +2385,9 @@ about-version-available = 有新版本 { $version }
 about-version-ready = 版本 { $version } 已就绪
 about-window-title = rox - 关于
 
+## Launch failures
+launch-window-failed = rox 无法打开窗口：{ $reason }。请确认 rox 是在桌面会话中启动的。
+
 ## Welcome window
 welcome-add-folder = 添加文件夹
 welcome-and = 和

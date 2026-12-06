@@ -3,7 +3,8 @@ use std::rc::Rc;
 use std::sync::RwLock;
 
 use gpui::{
-    AnyWeakEntity, AnyWindowHandle, App, FocusHandle, Global, KeyDownEvent, SharedString, Window,
+    AnyWeakEntity, AnyWindowHandle, App, FocusHandle, Global, KeyDownEvent, Pixels, SharedString,
+    Size, Window, px,
 };
 
 use crate::panel::AppState;
@@ -204,9 +205,71 @@ pub fn close_on_escape(
     }
 }
 
+/// Used when no display is known yet, which is every Wayland launch: gpui reads the outputs only
+/// once its event loop runs. Vulkan guarantees 4096 as the smallest surface limit, so a window
+/// this size opens on any GPU at scale 1, and up to scale 4 on the 16384 limit common today.
+const UNKNOWN_DISPLAY_LIMIT: Size<Pixels> = Size {
+    width: px(4096.),
+    height: px(4096.),
+};
+
+/// Caps a window size to the largest display on each axis before the window opens. A size past
+/// the GPU's surface limit makes the swapchain panic, and a saved one does it on every launch.
+pub fn fit_to_displays(size: Size<Pixels>, cx: &App) -> Size<Pixels> {
+    let displays = cx.displays();
+
+    cap_size(size, displays.iter().map(|display| display.bounds().size))
+}
+
+fn cap_size(size: Size<Pixels>, displays: impl IntoIterator<Item = Size<Pixels>>) -> Size<Pixels> {
+    // A display that reports no area yet says nothing about the limit.
+    let limit = displays
+        .into_iter()
+        .filter(|d| d.width > px(0.) && d.height > px(0.))
+        .reduce(|a, b| a.max(&b))
+        .unwrap_or(UNKNOWN_DISPLAY_LIMIT);
+
+    size.min(&limit)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Escape, escape};
+    use super::{Escape, cap_size, escape};
+    use gpui::{px, size};
+
+    #[test]
+    fn a_saved_size_past_every_display_is_cut_to_the_largest() {
+        let displays = vec![size(px(1920.), px(1080.)), size(px(1080.), px(1920.))];
+
+        assert_eq!(
+            cap_size(size(px(17000.), px(5000.)), displays),
+            size(px(1920.), px(1920.))
+        );
+    }
+
+    #[test]
+    fn a_size_that_fits_is_left_alone() {
+        let displays = vec![size(px(2560.), px(1440.))];
+
+        assert_eq!(
+            cap_size(size(px(1280.), px(720.)), displays),
+            size(px(1280.), px(720.))
+        );
+    }
+
+    #[test]
+    fn with_no_display_known_the_safe_limit_applies() {
+        let empty = vec![size(px(0.), px(0.))];
+
+        assert_eq!(
+            cap_size(size(px(40000.), px(900.)), empty),
+            size(px(4096.), px(900.))
+        );
+        assert_eq!(
+            cap_size(size(px(1e9), px(1e9)), Vec::new()),
+            size(px(4096.), px(4096.))
+        );
+    }
 
     #[test]
     fn a_bare_escape_closes_the_window() {

@@ -1299,6 +1299,13 @@ fn open_window<V: 'static + Render>(
     resizable: bool,
     build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
 ) -> WindowHandle<Root> {
+    let bounds = Bounds {
+        size: crate::windows::fit_to_displays(bounds.size, cx),
+        ..bounds
+    };
+    // A fixed window's minimum is its own size, which may just have been cut.
+    let min_size = min_size.map(|min| min.min(&bounds.size));
+
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: min_size,

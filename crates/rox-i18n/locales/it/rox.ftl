@@ -2463,6 +2463,9 @@ about-version-available = La versione { $version } è disponibile
 about-version-ready = La versione { $version } è pronta
 about-window-title = rox - Informazioni
 
+## Launch failures
+launch-window-failed = rox non è riuscito ad aprire la sua finestra: { $reason }. Controlla che rox sia stato avviato in una sessione desktop.
+
 ## Welcome window
 welcome-add-folder = Aggiungi cartella
 welcome-and = e

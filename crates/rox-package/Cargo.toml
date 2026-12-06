@@ -27,6 +27,11 @@ serde_json = "1"
 schemars = "1"
 log = "0.4"
 
+[target.'cfg(unix)'.dependencies]
+# Carrying a file's extended attributes onto the copy that replaces it: ACLs, security labels
+# and Finder tags live there. Already in the lockfile through tar, so no new crate.
+xattr = "1.6"
+
 [dev-dependencies]
 # A scratch folder per test that deletes itself, on a pass or a panic.
 tempfile = "3"

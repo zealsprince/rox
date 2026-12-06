@@ -51,6 +51,8 @@ pub fn scan(
     let stored_cues = store::cue_subs(conn)?;
     let mut walk = Walk::default();
     collect(root, root, exclude, &mut walk);
+    crate::writer::sweep_clones(root, &walk.clones);
+
     // Sort by the string form: the prune binary-searches stored path strings, and PathBuf order
     // puts "/m/a/b.mp3" before "/m/a.mp3".
     walk.audio
@@ -374,6 +376,7 @@ pub fn is_relevant(path: &Path) -> bool {
 struct Walk {
     audio: Vec<PathBuf>,
     cues: Vec<PathBuf>,
+    clones: Vec<PathBuf>,
 }
 
 fn collect(root: &Path, dir: &Path, exclude: &Exclusions, out: &mut Walk) {
@@ -431,6 +434,8 @@ fn collect_into(
             out.audio.push(path);
         } else if is_cue(&path) {
             out.cues.push(path);
+        } else if crate::writer::is_clone_path(&path) {
+            out.clones.push(path);
         }
     }
 }
@@ -929,6 +934,49 @@ fn filename_title(path: &Path) -> String {
 mod tests {
     use super::*;
     use crate::writer::{self, Change, Field};
+
+    fn aged(path: &Path, days: u64) {
+        let then = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86_400);
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(then)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_scan_sweeps_the_clones_a_crashed_write_left_and_nothing_else() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = writer::scratch(&tmp, "sweep");
+        let track = writer::mp3_file(&root, "track.mp3");
+
+        // A crash mid-commit leaves a clone beside the track it was copied from.
+        let stale = writer::tmp_path(&track);
+        std::fs::write(&stale, b"half a copy").unwrap();
+        aged(&stale, 2);
+
+        // One still being written, by this rox or another one.
+        let other = writer::mp3_file(&root, "other.mp3");
+        let fresh = writer::tmp_path(&other);
+        std::fs::write(&fresh, b"in progress").unwrap();
+
+        // A case-only rename's hop: the track itself, with nothing beside it.
+        let hop = root.join("moved.mp3.rox-write");
+        std::fs::write(&hop, b"the only copy").unwrap();
+        aged(&hop, 2);
+
+        let mut conn = Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+        scan(&mut conn, &root, &Exclusions::default(), |_, _, _| true).unwrap();
+
+        assert!(!stale.exists(), "the stale clone is swept");
+        assert!(fresh.exists(), "a recent clone may still be in use");
+        assert!(
+            hop.exists(),
+            "a clone with nothing beside it may be the only copy"
+        );
+    }
 
     #[test]
     fn os_junk_is_neither_audio_nor_a_cue() {

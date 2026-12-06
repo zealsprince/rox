@@ -6,6 +6,8 @@ use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use lofty::config::{ParseOptions, WriteOptions};
 use lofty::file::{AudioFile, FileType};
@@ -620,6 +622,7 @@ pub fn commit_with(
 ) -> Result<(), WriteError> {
     let real = landing(path)?;
     let tmp = tmp_path(&real);
+    let _writing = Writing::start(&tmp);
 
     let result = catch_unwind(AssertUnwindSafe(|| {
         commit_inner(&real, &tmp, changes, pictures)
@@ -629,6 +632,92 @@ pub fn commit_with(
         let _ = fs::remove_file(&tmp);
     }
     result
+}
+
+/// The clones this rox is writing right now, which a sweep never touches however old they look.
+static WRITING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+struct Writing(PathBuf);
+
+impl Writing {
+    fn start(tmp: &Path) -> Writing {
+        WRITING
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(tmp.to_path_buf());
+        Writing(tmp.to_path_buf())
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        let mut writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(ix) = writing.iter().position(|tmp| *tmp == self.0) {
+            writing.swap_remove(ix);
+        }
+    }
+}
+
+/// No commit comes near this. A slower bound costs only disk space for a while, where a faster
+/// one could take a clone that another rox on the same library is still verifying.
+const STALE_CLONE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Removes clones a crashed write left behind, found by a scan of `root`. One goes only when it
+/// is a plain file a day old or more, no write here owns it, it sits inside `root`, and the file
+/// it was cloned from is still beside it. A rename's hop uses the same name and is the track
+/// itself until the second rename, so a clone with nothing beside it stays.
+pub fn sweep_clones(root: &Path, clones: &[PathBuf]) {
+    let Ok(root) = fs::canonicalize(root) else {
+        return;
+    };
+    let writing = WRITING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+
+    for clone in clones {
+        if !stale_clone(&root, clone, &writing) {
+            continue;
+        }
+
+        match fs::remove_file(clone) {
+            Ok(()) => log::info!(
+                "swept {}, left by a write that didn't finish",
+                clone.display()
+            ),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => log::warn!("couldn't sweep {}: {e}", clone.display()),
+        }
+    }
+}
+
+fn stale_clone(root: &Path, clone: &Path, writing: &[PathBuf]) -> bool {
+    let Ok(meta) = fs::symlink_metadata(clone) else {
+        return false;
+    };
+    let old = meta
+        .modified()
+        .ok()
+        .and_then(|at| at.elapsed().ok())
+        .is_some_and(|age| age >= STALE_CLONE);
+    if !meta.is_file() || !old || writing.iter().any(|tmp| tmp == clone) {
+        return false;
+    }
+
+    let inside = clone
+        .parent()
+        .and_then(|folder| fs::canonicalize(folder).ok())
+        .is_some_and(|folder| folder.starts_with(root));
+    let original = clone
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_suffix(CLONE_SUFFIX))
+        .map(|name| clone.with_file_name(name));
+    let beside = original.is_some_and(|original| {
+        fs::symlink_metadata(original).is_ok_and(|meta| meta.is_file() || meta.is_symlink())
+    });
+
+    inside && beside
 }
 
 /// The file a commit lands on. A rename onto a symlink would swap the link for a copy and leave
@@ -911,7 +1000,7 @@ fn commit_inner(
     };
 
     let rescued = rescue.is_some();
-    rox_package::fresh::copy(path, tmp).map_err(|e| format!("copy for write: {e}"))?;
+    rox_package::fresh::copy_replacing(path, tmp).map_err(|e| format!("copy for write: {e}"))?;
     write_tags(tmp, kind, changes, rescue, pictures)?;
 
     verify_fields(tmp, kind, changes)?;
@@ -954,7 +1043,22 @@ fn commit_inner(
         .open(tmp)
         .and_then(|f| f.sync_all())
         .map_err(|e| format!("sync clone: {e}"))?;
-    fs::rename(tmp, path).map_err(|e| format!("rename over original: {e}").into())
+    fs::rename(tmp, path).map_err(|e| format!("rename over original: {e}"))?;
+    sync_folder(path);
+
+    Ok(())
+}
+
+/// The rename is only on disk once the folder is. A failure here can't undo a rename that
+/// already happened, so it's left to the system's own flush.
+fn sync_folder(path: &Path) {
+    #[cfg(unix)]
+    if let Some(folder) = path.parent() {
+        let _ = fs::File::open(folder).and_then(|folder| folder.sync_all());
+    }
+
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 fn write_tags(
@@ -4451,6 +4555,60 @@ mod tests {
         assert_eq!(fs::read(&real).unwrap(), before);
         assert_eq!(fs::read(&other).unwrap(), before);
         assert!(!tmp_path(&real).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_keeps_the_files_extended_attributes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "xattrs");
+        let path = flac_file(&dir, "track.flac");
+        if xattr::set(&path, "user.rox.test", b"kept").is_err() {
+            eprintln!("skipped: {} takes no extended attributes", dir.display());
+            return;
+        }
+
+        commit(&path, &[set(Field::Title, "New")]).unwrap();
+
+        assert_eq!(
+            xattr::get(&path, "user.rox.test").unwrap().as_deref(),
+            Some(&b"kept"[..])
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_sweep_skips_a_clone_outside_the_root_or_one_being_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "sweep-bounds");
+        let (root, elsewhere) = (dir.join("library"), dir.join("elsewhere"));
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, root.join("linked")).unwrap();
+
+        let old = std::time::SystemTime::now() - STALE_CLONE * 2;
+        let stale = |path: &Path| {
+            let clone = tmp_path(path);
+            fs::write(&clone, b"half a copy").unwrap();
+            fs::File::options()
+                .write(true)
+                .open(&clone)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+            clone
+        };
+        let outside = stale(&mp3_file(&elsewhere, "far.mp3"));
+        let through_link = root.join("linked").join(outside.file_name().unwrap());
+        let owned = stale(&mp3_file(&root, "busy.mp3"));
+
+        let canon = fs::canonicalize(&root).unwrap();
+        assert!(!stale_clone(&canon, &through_link, &[]));
+        assert!(!stale_clone(&canon, &owned, std::slice::from_ref(&owned)));
+        assert!(
+            stale_clone(&canon, &owned, &[]),
+            "and only that held it back"
+        );
     }
 
     #[test]

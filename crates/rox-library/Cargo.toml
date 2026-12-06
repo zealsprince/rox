@@ -87,3 +87,7 @@ tempfile = "3"
 [[bench]]
 name = "scale"
 harness = false
+
+[target.'cfg(unix)'.dev-dependencies]
+# Setting an attribute on a test file, to see the writer carry it over. Already in the lockfile.
+xattr = "1.6"

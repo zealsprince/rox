@@ -7153,6 +7153,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "url",
+ "xattr 1.6.1",
 ]
 
 [[package]]
@@ -7214,6 +7215,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "xattr 1.6.1",
  "zip",
 ]
 

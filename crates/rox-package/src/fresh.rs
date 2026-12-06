@@ -20,14 +20,61 @@ pub fn write(path: &Path, bytes: impl AsRef<[u8]>) -> io::Result<()> {
 }
 
 pub fn copy(from: &Path, to: &Path) -> io::Result<u64> {
+    copy_with(from, to, false)
+}
+
+/// `copy` for a file that will replace `from`, so it should look like it to everyone else. Owner,
+/// group and extended attributes (ACLs, security labels and Finder tags live there) come along
+/// where the system allows it. None of that fails the copy: a folder that can't hold them still
+/// takes the file.
+pub fn copy_replacing(from: &Path, to: &Path) -> io::Result<u64> {
+    copy_with(from, to, true)
+}
+
+fn copy_with(from: &Path, to: &Path, replacing: bool) -> io::Result<u64> {
     let mut input = File::open(from)?;
-    let permissions = input.metadata()?.permissions();
+    let meta = input.metadata()?;
 
     let mut out = file(to)?;
     let copied = io::copy(&mut input, &mut out)?;
-    out.set_permissions(permissions)?;
+
+    #[cfg(unix)]
+    if replacing {
+        carry(&input, &meta, &out, to);
+    }
+    #[cfg(not(unix))]
+    let _ = replacing;
+
+    // After the owner change, which can clear the set-id bits.
+    out.set_permissions(meta.permissions())?;
 
     Ok(copied)
+}
+
+#[cfg(unix)]
+fn carry(input: &File, meta: &std::fs::Metadata, out: &File, to: &Path) {
+    use std::os::unix::fs::{MetadataExt, fchown};
+    use xattr::FileExt;
+
+    // Only root can give a file to someone else. Anyone can keep the group, if they're in it.
+    if fchown(out, Some(meta.uid()), Some(meta.gid())).is_err() {
+        let _ = fchown(out, None, Some(meta.gid()));
+    }
+
+    // A filesystem without extended attributes can't list any, and has none to lose.
+    let Ok(names) = input.list_xattr() else {
+        return;
+    };
+    for name in names {
+        let carried = match input.get_xattr(&name) {
+            Ok(Some(value)) => out.set_xattr(&name, &value),
+            Ok(None) => Ok(()),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = carried {
+            log::warn!("{}: couldn't carry {name:?} over: {e}", to.display());
+        }
+    }
 }
 
 /// `create_dir_all` would accept a link to a folder and the writes would land in its target.

@@ -251,6 +251,8 @@ pub struct Library {
     status: StatusLine,
     // Shown over the status while another program holds the database at launch.
     locked: Option<SharedString>,
+    // The file at launch wasn't a readable database. Only the user's choice moves it.
+    damaged: bool,
     watch_on: bool,
     watcher: Option<LibraryWatcher>,
     watch_task: Option<Task<()>>,
@@ -290,11 +292,14 @@ impl EventEmitter<LibraryJob> for Library {}
 impl Library {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let db_path = rox_core::settings::data_dir().join("library.db");
-        let (mut conn, status) =
-            match store::open(&db_path).and_then(|conn| store::init_schema(&conn).map(|_| conn)) {
-                Ok(conn) => (Some(conn), SharedString::default()),
-                Err(e) => (None, Failed::Open.line(e)),
-            };
+        let mut damaged = false;
+        let (mut conn, status) = match open_db(&db_path) {
+            Ok(conn) => (Some(conn), SharedString::default()),
+            Err(e) => {
+                damaged = store::is_damaged(&e);
+                (None, Failed::Open.line(e))
+            }
+        };
 
         let mut locked = false;
         if let Some(conn) = &mut conn {
@@ -353,6 +358,7 @@ impl Library {
             link_on: rox_core::settings::Settings::load().link_recordings,
             status: status.into(),
             locked: None,
+            damaged,
             watch_on: rox_core::settings::Settings::load().watch_library,
             watcher: None,
             watch_task: None,
@@ -381,6 +387,54 @@ impl Library {
             this.wait_for_lock(cx);
         }
         this
+    }
+
+    pub fn damaged(&self) -> bool {
+        self.damaged
+    }
+
+    /// Sets a damaged database aside, keeping it, and starts a fresh one from the folders.
+    pub fn start_fresh(&mut self, cx: &mut Context<Self>) {
+        if !self.damaged {
+            return;
+        }
+
+        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+        let kept = match store::set_aside(&self.db_path, &stamp) {
+            Ok(kept) => kept,
+            Err(e) => {
+                let line = rox_i18n::t!("library-error-set-aside", reason = e.to_string());
+                self.status = line.into();
+                cx.notify();
+                return;
+            }
+        };
+        log::info!(
+            "library: set the damaged database aside as {}",
+            kept.display()
+        );
+
+        let mut conn = match open_db(&self.db_path) {
+            Ok(conn) => conn,
+            Err(e) => {
+                self.status = Failed::Open.line(e).into();
+                cx.notify();
+                return;
+            }
+        };
+        let _ = tidy_at_launch(&mut conn);
+
+        self.conn = Some(conn);
+        self.damaged = false;
+        self.status = SharedString::default().into();
+
+        // The normal first scan of the configured folders, or an empty library without any.
+        if self.scan_roots.is_empty() {
+            self.reload(Refresh::Load, cx);
+        } else {
+            self.reload(Refresh::Scan(self.scan_roots.clone()), cx);
+        }
+        cx.notify();
     }
 
     /// Retries the launch-time writes until the other program lets go, or gives up.
@@ -2757,6 +2811,12 @@ fn plugin_holds(
 /// The line a panel shows when it can't look up the tracks it was asked to play.
 pub fn read_failed(reason: impl std::fmt::Display) -> SharedString {
     Failed::Load.line(reason)
+}
+
+fn open_db(path: &Path) -> rusqlite::Result<Connection> {
+    let conn = store::open(path)?;
+    store::init_schema(&conn)?;
+    Ok(conn)
 }
 
 /// The writes a launch makes on a library that may already be tidy. Errors other than a lock

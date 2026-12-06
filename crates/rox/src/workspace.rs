@@ -2264,6 +2264,22 @@ pub(crate) fn confirm_delete(ask: rox_panel_api::openers::Confirm, cx: &mut App)
     });
 }
 
+/// A library file that isn't a database gets one offer to start over. It never moves unasked.
+fn offer_fresh_library(library: &Entity<Library>, cx: &mut App) {
+    if !library.read(cx).damaged() {
+        return;
+    }
+
+    let library = library.clone();
+    let ask = rox_panel_api::openers::Confirm {
+        title: rox_i18n::t!("library-damaged-title"),
+        body: rox_i18n::t!("library-damaged-body"),
+        yes: rox_i18n::t!("library-damaged-yes"),
+        run: Box::new(move |cx| library.update(cx, |library, cx| library.start_fresh(cx))),
+    };
+    confirm_delete(ask, cx);
+}
+
 pub(crate) fn go_to_source(
     state: AppState,
     source: String,
@@ -3187,6 +3203,7 @@ impl Workspace {
             rox_services::plugin_favourites::follow(&library, cx);
             rox_services::sources::follow_library(&library, cx);
             rox_services::sources::sync_at_launch(&library, cx);
+            offer_fresh_library(&library, cx);
 
             let thumbs = cx.new(|cx| Thumbs::new(&library, cx));
             let radio = cx.new(|cx| Radio::new(&player, &library, &thumbs, cx));

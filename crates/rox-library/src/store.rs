@@ -22,6 +22,53 @@ pub fn is_busy(err: &rusqlite::Error) -> bool {
     matches!(err.sqlite_error_code(), Some(DatabaseBusy | DatabaseLocked))
 }
 
+/// The file isn't a database SQLite can read: garbage, or cut short. A lock, a permission or a
+/// missing folder is never this, and setting the file aside wouldn't fix them.
+pub fn is_damaged(err: &rusqlite::Error) -> bool {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+
+    matches!(
+        err.sqlite_error_code(),
+        Some(NotADatabase | DatabaseCorrupt)
+    )
+}
+
+/// Renames the database and its `-wal` and `-shm` to one free name with `stamp` in it. Nothing
+/// is deleted, and an earlier set-aside with the same stamp keeps its name.
+pub fn set_aside(path: &Path, stamp: &str) -> std::io::Result<PathBuf> {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let dir = path.parent().unwrap_or(Path::new("."));
+
+    let free = |kept: &PathBuf| {
+        [kept.clone(), sidecar(kept, "-wal"), sidecar(kept, "-shm")]
+            .iter()
+            .all(|file| !file.exists())
+    };
+    let kept = (1..)
+        .map(|n| match n {
+            1 => dir.join(format!("{stem}-damaged-{stamp}.db")),
+            n => dir.join(format!("{stem}-damaged-{stamp}-{n}.db")),
+        })
+        .find(free)
+        .expect("an unbounded range always finds a free name");
+
+    std::fs::rename(path, &kept)?;
+
+    for suffix in ["-wal", "-shm"] {
+        let from = sidecar(path, suffix);
+        if from.exists() {
+            std::fs::rename(&from, sidecar(&kept, suffix))?;
+        }
+    }
+    Ok(kept)
+}
+
+fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
 const MIGRATIONS: &[crate::migrate::Migration] = &[
     crate::migrate::Migration {
         name: "baseline",
@@ -1964,6 +2011,89 @@ pub fn cue_spans_for_ids(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What opening `path` the way the library does gives back.
+    fn opened(path: &Path) -> rusqlite::Result<()> {
+        let conn = open(path)?;
+        init_schema(&conn)
+    }
+
+    #[test]
+    fn garbage_and_a_cut_short_file_are_damaged() {
+        let tmp = tempfile::tempdir().unwrap();
+
+        let garbage = tmp.path().join("garbage.db");
+        std::fs::write(&garbage, vec![0x5a; 64 * 1024]).unwrap();
+        let err = opened(&garbage).unwrap_err();
+        assert!(is_damaged(&err) && !is_busy(&err), "{err}");
+
+        // A real library cut to a third of its pages.
+        let cut = tmp.path().join("cut.db");
+        let conn = open(&cut).unwrap();
+        init_schema(&conn).unwrap();
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        drop(conn);
+        let len = std::fs::metadata(&cut).unwrap().len();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&cut)
+            .unwrap()
+            .set_len(len / 3)
+            .unwrap();
+        let err = opened(&cut).unwrap_err();
+        assert!(is_damaged(&err), "{err}");
+    }
+
+    #[test]
+    fn an_empty_file_is_a_fresh_start() {
+        let tmp = tempfile::tempdir().unwrap();
+        let empty = tmp.path().join("library.db");
+        std::fs::write(&empty, b"").unwrap();
+
+        opened(&empty).unwrap();
+    }
+
+    #[test]
+    fn a_held_lock_is_never_damage() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("library.db");
+        let holder = open(&path).unwrap();
+        init_schema(&holder).unwrap();
+        holder.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+
+        let conn = open(&path).unwrap();
+        conn.busy_timeout(std::time::Duration::ZERO).unwrap();
+        let err = conn.execute("DELETE FROM tracks", []).unwrap_err();
+
+        assert!(is_busy(&err) && !is_damaged(&err), "{err}");
+    }
+
+    #[test]
+    fn a_set_aside_moves_all_three_files_and_never_clobbers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("library.db");
+        let write_all = |mark: &str| {
+            for (suffix, text) in [("", "main"), ("-wal", "wal"), ("-shm", "shm")] {
+                std::fs::write(sidecar(&path, suffix), format!("{mark} {text}")).unwrap();
+            }
+        };
+
+        write_all("first");
+        let first = set_aside(&path, "20261206-120000").unwrap();
+        write_all("second");
+        let second = set_aside(&path, "20261206-120000").unwrap();
+
+        assert_ne!(first, second);
+        assert!(!path.exists());
+        assert!(!sidecar(&path, "-wal").exists() && !sidecar(&path, "-shm").exists());
+        for (kept, mark) in [(&first, "first"), (&second, "second")] {
+            for (suffix, text) in [("", "main"), ("-wal", "wal"), ("-shm", "shm")] {
+                let read = std::fs::read_to_string(sidecar(kept, suffix)).unwrap();
+                assert_eq!(read, format!("{mark} {text}"));
+            }
+        }
+    }
 
     #[test]
     fn a_write_against_a_held_lock_is_busy() {

@@ -131,6 +131,16 @@ pub fn progress(cx: &App) -> Option<Arc<Progress>> {
     cx.try_global::<Running>().and_then(|r| r.0.clone())
 }
 
+/// Stands in for a running import, so tests can read its progress without a network.
+#[cfg(test)]
+pub(crate) fn pretend_running(done: usize, total: usize, cx: &mut App) {
+    let progress = Progress::default();
+    progress.done.store(done, Ordering::Relaxed);
+    progress.total.store(total, Ordering::Relaxed);
+
+    cx.set_global(Running(Some(Arc::new(progress))));
+}
+
 pub fn last(cx: &App) -> Option<Result<Summary, SharedString>> {
     cx.try_global::<Last>().and_then(|l| l.0.clone())
 }

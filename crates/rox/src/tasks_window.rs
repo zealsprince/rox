@@ -280,6 +280,9 @@ const JOBS: [Job; 7] = [
     Job::Recordings,
 ];
 
+/// Rows that only show while they run or while their last result stands, above the fixed ones.
+const LATER: [Job; 4] = [Job::LovedImport, Job::PlaysImport, Job::Convert, Job::Bake];
+
 impl Job {
     fn label(self) -> SharedString {
         match self {
@@ -531,45 +534,70 @@ impl Snapshot {
 
 pub(crate) fn aggregate(cx: &mut App) -> Option<(usize, usize)> {
     let library = rox_panel_api::windows::front_workspace(cx).map(|(_, state)| state.library);
-    let scan = library.and_then(|library| library.read(cx).scan_status());
-    let mut running: Vec<Snapshot> = Vec::new();
-    running.extend(scan.map(Snapshot::scan));
-    running.extend(embeddings::progress(cx).as_deref().map(Snapshot::acoustic));
-    running.extend(
-        replaygain_job::progress(cx)
-            .as_deref()
-            .map(Snapshot::replaygain),
-    );
-    running.extend(tempo_job::progress(cx).as_deref().map(Snapshot::tempo));
-    running.extend(
-        sortnames_job::progress(cx)
-            .as_deref()
-            .map(Snapshot::sortnames),
-    );
-    running.extend(
-        romanize_job::progress(cx)
-            .as_deref()
-            .map(Snapshot::romanize),
-    );
-    running.extend(
-        recordings_job::progress(cx)
-            .as_deref()
-            .map(Snapshot::recordings),
-    );
-    running.extend(import::progress(cx).as_deref().map(Snapshot::import));
-    running.extend(convert::progress(cx).as_deref().map(Snapshot::convert));
-    running.extend(bake::progress(cx).as_deref().map(Snapshot::bake));
-    running.extend(
-        plugin_actions::jobs()
-            .iter()
-            .map(|job| Snapshot::plugin(job)),
-    );
+
+    // Every row the window can show, read the way the window reads it, so a job can't
+    // show progress there and be missing from the taskbar's sum.
+    let running: Vec<Snapshot> = every_job()
+        .filter_map(|job| snapshot(job, library.as_ref(), cx))
+        .collect();
+
     if running.is_empty() {
         return None;
     }
+
     Some(running.iter().fold((0, 0), |(done, total), job| {
         (done + job.done.min(job.total), total + job.total)
     }))
+}
+
+fn every_job() -> impl Iterator<Item = Job> {
+    let plugins: Vec<Job> = plugin_actions::jobs()
+        .iter()
+        .map(|job| Job::Plugin(job.serial))
+        .collect();
+
+    JOBS.into_iter().chain(LATER).chain(plugins)
+}
+
+/// Where a job is right now, or None when it isn't running.
+fn snapshot(job: Job, library: Option<&Entity<Library>>, cx: &App) -> Option<Snapshot> {
+    match job {
+        Job::Scan => library
+            .and_then(|library| library.read(cx).scan_status())
+            .map(Snapshot::scan),
+        Job::Acoustic => embeddings::progress(cx).as_deref().map(Snapshot::acoustic),
+        Job::ReplayGain => replaygain_job::progress(cx)
+            .as_deref()
+            .map(Snapshot::replaygain),
+        Job::Tempo => tempo_job::progress(cx).as_deref().map(Snapshot::tempo),
+        Job::SortNames => sortnames_job::progress(cx)
+            .as_deref()
+            .map(Snapshot::sortnames),
+        Job::Romanize => romanize_job::progress(cx)
+            .as_deref()
+            .map(Snapshot::romanize),
+        Job::Recordings => recordings_job::progress(cx)
+            .as_deref()
+            .map(Snapshot::recordings),
+        Job::LovedImport => import::progress(cx).as_deref().map(Snapshot::import),
+        Job::PlaysImport => plays_import::progress(cx)
+            .as_deref()
+            .map(Snapshot::plays_import),
+        Job::Convert => convert::progress(cx).as_deref().map(Snapshot::convert),
+        Job::Bake => bake::progress(cx).as_deref().map(Snapshot::bake),
+        Job::Plugin(serial) => plugin_actions::job(serial).map(|job| Snapshot::plugin(&job)),
+    }
+}
+
+/// A finished job whose result card is still up.
+fn lingers(job: Job, cx: &App) -> bool {
+    match job {
+        Job::LovedImport => import::last(cx).is_some(),
+        Job::PlaysImport => plays_import::last(cx).is_some(),
+        Job::Convert => convert::last(cx).is_some(),
+        Job::Bake => bake::last(cx).is_some(),
+        _ => false,
+    }
 }
 
 #[derive(Clone)]
@@ -901,52 +929,15 @@ impl TasksWindow {
         }
     }
 
+    // render samples first, so the live handles and the globals agree by the time a row asks.
     fn running(&self, job: Job, cx: &App) -> Option<Snapshot> {
-        match job {
-            Job::Scan => self
-                .library()
-                .and_then(|library| library.read(cx).scan_status())
-                .map(Snapshot::scan),
-            Job::Acoustic => self.live.acoustic.as_ref().map(|j| Snapshot::acoustic(j)),
-            Job::ReplayGain => self
-                .live
-                .replaygain
-                .as_ref()
-                .map(|j| Snapshot::replaygain(j)),
-            Job::Tempo => self.live.tempo.as_ref().map(|j| Snapshot::tempo(j)),
-            Job::SortNames => self.live.sortnames.as_ref().map(|j| Snapshot::sortnames(j)),
-            Job::Romanize => self.live.romanize.as_ref().map(|j| Snapshot::romanize(j)),
-            Job::Recordings => self
-                .live
-                .recordings
-                .as_ref()
-                .map(|j| Snapshot::recordings(j)),
-            Job::LovedImport => import::progress(cx).as_deref().map(Snapshot::import),
-            Job::PlaysImport => plays_import::progress(cx)
-                .as_deref()
-                .map(Snapshot::plays_import),
-            Job::Convert => convert::progress(cx).as_deref().map(Snapshot::convert),
-            Job::Bake => bake::progress(cx).as_deref().map(Snapshot::bake),
-            Job::Plugin(serial) => plugin_actions::job(serial).map(|job| Snapshot::plugin(&job)),
-        }
+        snapshot(job, self.library().as_ref(), cx)
     }
 
     fn dynamic(&self, cx: &App) -> Vec<Job> {
-        let import = import::progress(cx).is_some() || import::last(cx).is_some();
-        let plays_import = plays_import::progress(cx).is_some() || plays_import::last(cx).is_some();
-        let convert = convert::progress(cx).is_some() || convert::last(cx).is_some();
-        let bake = bake::progress(cx).is_some() || bake::last(cx).is_some();
-        import
-            .then_some(Job::LovedImport)
-            .into_iter()
-            .chain(plays_import.then_some(Job::PlaysImport))
-            .chain(convert.then_some(Job::Convert))
-            .chain(bake.then_some(Job::Bake))
-            .chain(
-                plugin_actions::jobs()
-                    .iter()
-                    .map(|job| Job::Plugin(job.serial)),
-            )
+        every_job()
+            .filter(|job| !JOBS.contains(job))
+            .filter(|job| snapshot(*job, None, cx).is_some() || lingers(*job, cx))
             .collect()
     }
 
@@ -1542,4 +1533,22 @@ fn icon(path: &'static str) -> impl IntoElement {
         .size(px(14.))
         .flex_none()
         .text_color(palette::text_muted())
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+
+    #[gpui::test]
+    fn a_plays_import_counts_toward_the_taskbar(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            assert_eq!(aggregate(cx), None);
+
+            plays_import::pretend_running(3, 10, cx);
+
+            assert_eq!(aggregate(cx), Some((3, 10)));
+        });
+    }
 }

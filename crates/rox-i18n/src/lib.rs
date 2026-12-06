@@ -390,40 +390,39 @@ fn ftl_text(loc: &LocaleInfo) -> Cow<'static, str> {
     }
 }
 
-static BUNDLES: OnceLock<Vec<(LanguageIdentifier, Bundle)>> = OnceLock::new();
+// Built on first use, so a session parses only the locales its chain reaches.
+static BUNDLES: [OnceLock<Bundle>; LOCALES.len()] = [const { OnceLock::new() }; LOCALES.len()];
 
 static ACTIVE: OnceLock<RwLock<Vec<usize>>> = OnceLock::new();
 
-fn bundles() -> &'static [(LanguageIdentifier, Bundle)] {
-    BUNDLES.get_or_init(|| {
-        LOCALES
-            .iter()
-            .map(|loc| {
-                let lang: LanguageIdentifier =
-                    loc.id.parse().expect("registry ids are static and valid");
-                let resource = match FluentResource::try_new(ftl_text(loc).into_owned()) {
-                    Ok(resource) => resource,
-                    Err((resource, errors)) => {
-                        for error in errors {
-                            log::error!("i18n: parsing {}: {error}", loc.id);
-                        }
-                        resource
-                    }
-                };
-                let mut bundle = Bundle::new_concurrent(vec![lang.clone()]);
-                // Bidi isolate marks render as tofu in width measuring, and no shipped locale is
-                // RTL.
-                bundle.set_use_isolating(false);
+fn lang(loc: &LocaleInfo) -> LanguageIdentifier {
+    loc.id.parse().expect("registry ids are static and valid")
+}
 
-                bundle.set_formatter(Some(format::fluent_number));
-                if let Err(errors) = bundle.add_resource(resource) {
-                    for error in errors {
-                        log::error!("i18n: loading {}: {error}", loc.id);
-                    }
+fn bundle(index: usize) -> &'static Bundle {
+    BUNDLES[index].get_or_init(|| {
+        let loc = &LOCALES[index];
+        let resource = match FluentResource::try_new(ftl_text(loc).into_owned()) {
+            Ok(resource) => resource,
+            Err((resource, errors)) => {
+                for error in errors {
+                    log::error!("i18n: parsing {}: {error}", loc.id);
                 }
-                (lang, bundle)
-            })
-            .collect()
+                resource
+            }
+        };
+
+        let mut bundle = Bundle::new_concurrent(vec![lang(loc)]);
+        // Bidi isolate marks render as tofu in width measuring, and no shipped locale is RTL.
+        bundle.set_use_isolating(false);
+
+        bundle.set_formatter(Some(format::fluent_number));
+        if let Err(errors) = bundle.add_resource(resource) {
+            for error in errors {
+                log::error!("i18n: loading {}: {error}", loc.id);
+            }
+        }
+        bundle
     })
 }
 
@@ -454,8 +453,7 @@ fn negotiate(pref: Option<&str>) -> Vec<usize> {
             .filter_map(|id| id.parse().ok())
             .collect(),
     };
-    let available: Vec<LanguageIdentifier> =
-        bundles().iter().map(|(lang, _)| lang.clone()).collect();
+    let available: Vec<LanguageIdentifier> = LOCALES.iter().map(lang).collect();
     let matched = negotiate_languages(&requested, &available, None, NegotiationStrategy::Filtering);
     let mut chain: Vec<usize> = matched
         .iter()
@@ -494,9 +492,8 @@ pub fn translate(key: &str, args: Option<&FluentArgs>) -> SharedString {
         Some((id, attr)) => (id, Some(attr)),
         None => (key, None),
     };
-    let bundles = bundles();
     for index in chain() {
-        let (_, bundle) = &bundles[index];
+        let bundle = bundle(index);
         let Some(message) = bundle.get_message(id) else {
             continue;
         };
@@ -521,9 +518,8 @@ pub fn try_translate(key: &str) -> Option<SharedString> {
         Some((id, attr)) => (id, Some(attr)),
         None => (key, None),
     };
-    let bundles = bundles();
     for index in chain() {
-        let (_, bundle) = &bundles[index];
+        let bundle = bundle(index);
         let Some(message) = bundle.get_message(id) else {
             continue;
         };

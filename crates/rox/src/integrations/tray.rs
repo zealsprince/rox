@@ -13,6 +13,8 @@ struct TrayService {
     handle: Option<ksni::blocking::Handle<RoxTray>>,
     #[cfg(target_os = "linux")]
     shown: bool,
+    #[cfg(target_os = "linux")]
+    starting: bool,
     #[cfg(target_os = "windows")]
     icon: Option<WindowsTray>,
 
@@ -252,8 +254,9 @@ pub(crate) fn sync(cx: &mut App) {
         session_bus::stop_waiting(session_bus::Waiter::Tray, cx);
     }
 
-    let has = cx.default_global::<TrayService>().handle.is_some();
-    if on && !has {
+    let service = cx.default_global::<TrayService>();
+    let has = service.handle.is_some();
+    if needs_start(on, has, service.starting, session_bus::went_quiet()) {
         start(false, cx);
     } else if !on && has {
         let service = cx.default_global::<TrayService>();
@@ -264,8 +267,21 @@ pub(crate) fn sync(cx: &mut App) {
     }
 }
 
+/// One start at a time: a launch on a silent socket holds its thread for good, and a socket that
+/// went quiet once would only hold another.
+#[cfg(target_os = "linux")]
+fn needs_start(on: bool, has: bool, starting: bool, quiet: bool) -> bool {
+    on && !has && !starting && !quiet
+}
+
 #[cfg(target_os = "linux")]
 fn start(retried: bool, cx: &mut App) {
+    let service = cx.default_global::<TrayService>();
+    if service.starting {
+        return;
+    }
+    service.starting = true;
+
     cx.spawn(async move |cx| {
         // The spawn connects to the bus and blocks until it has, so it stays off the UI thread.
         let executor = cx.background_executor().clone();
@@ -278,6 +294,8 @@ fn start(retried: bool, cx: &mut App) {
 
         let Some(Ok((spawned, events))) = session_bus::answered(&executor, launched.recv()).await
         else {
+            cx.update(|cx| cx.default_global::<TrayService>().starting = false)
+                .ok();
             gave_up(retried, &session_bus::no_answer());
 
             // The launch stays blocked on the socket. If it ever gets through, nobody wants it.
@@ -292,6 +310,8 @@ fn start(retried: bool, cx: &mut App) {
         };
 
         cx.update(|cx| {
+            cx.default_global::<TrayService>().starting = false;
+
             // The setting may have gone off, or another sync started a tray, while that ran.
             let wanted = rox_core::settings::quit_to_tray()
                 && cx.default_global::<TrayService>().handle.is_none();
@@ -697,5 +717,21 @@ mod tests {
         assert_eq!(watcher_change(false, false, false), (false, false));
         assert_eq!(watcher_change(false, true, false), (true, false));
         assert_eq!(watcher_change(true, true, false), (false, false));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_tray_starts_once_and_never_on_a_socket_that_went_quiet() {
+        assert!(needs_start(true, false, false, false));
+        assert!(
+            !needs_start(true, false, true, false),
+            "one already in flight"
+        );
+        assert!(
+            !needs_start(true, false, false, true),
+            "the socket went quiet"
+        );
+        assert!(!needs_start(true, true, false, false));
+        assert!(!needs_start(false, false, false, false));
     }
 }

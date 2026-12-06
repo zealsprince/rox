@@ -88,6 +88,10 @@ pub(crate) async fn answered<T>(
     .await
 }
 
+pub(crate) fn went_quiet() -> bool {
+    WENT_QUIET.load(Ordering::Relaxed)
+}
+
 /// The error for a socket that said nothing, which also stops anyone waiting on it from now on.
 pub(crate) fn no_answer() -> zbus::Error {
     WENT_QUIET.store(true, Ordering::Relaxed);

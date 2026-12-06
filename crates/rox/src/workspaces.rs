@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use gpui::{App, SharedString};
 
@@ -81,35 +82,54 @@ pub fn display_blurb(name: &str, own: &str) -> Option<SharedString> {
         .map(|d| SharedString::from(d.to_string()))
 }
 
-fn shipped_bundle(name: &str) -> Option<(WorkspaceBundle, String)> {
-    assets::shipped_workspaces()
-        .into_iter()
-        .find_map(|(stem, bytes)| {
-            let mut bundle = serde_json::from_slice::<WorkspaceBundle>(&bytes).ok()?;
-            if bundle.version > WORKSPACE_VERSION {
-                return None;
-            }
-            if bundle.name.trim().is_empty() {
-                bundle.name = stem.clone();
-            }
-            (bundle.name == name).then_some((bundle, stem))
-        })
+struct ShippedBundle {
+    stem: String,
+    bundle: WorkspaceBundle,
 }
 
-pub fn shipped() -> Vec<Entry> {
-    let mut out: Vec<Entry> = assets::shipped_workspaces()
-        .into_iter()
-        .filter_map(|(stem, bytes)| {
-            let bundle = serde_json::from_slice::<WorkspaceBundle>(&bytes).ok()?;
-            if bundle.version > WORKSPACE_VERSION {
-                return None;
-            }
+/// Parsed once per run. Debug builds read the embedded files from disk, so an edited shipped
+/// workspace shows after a restart, the same moment `trust_shipped_shaders` picks it up.
+fn shipped_bundles() -> &'static [ShippedBundle] {
+    static PARSED: LazyLock<Vec<ShippedBundle>> = LazyLock::new(|| {
+        assets::shipped_workspaces()
+            .into_iter()
+            .filter_map(|(stem, bytes)| {
+                let bundle = serde_json::from_slice::<WorkspaceBundle>(&bytes).ok()?;
+                (bundle.version <= WORKSPACE_VERSION).then_some(ShippedBundle { stem, bundle })
+            })
+            .collect()
+    });
 
-            let preview_dark = assets::workspace_preview(&stem, palette::Mode::Dark);
-            let preview_light = assets::workspace_preview(&stem, palette::Mode::Light);
+    &PARSED
+}
+
+fn shipped_bundle(name: &str) -> Option<(WorkspaceBundle, String)> {
+    shipped_bundles().iter().find_map(|shipped| {
+        let named = match shipped.bundle.name.trim() {
+            "" => shipped.stem.as_str(),
+            _ => shipped.bundle.name.as_str(),
+        };
+        if named != name {
+            return None;
+        }
+
+        let mut bundle = shipped.bundle.clone();
+        bundle.name = named.to_string();
+        Some((bundle, shipped.stem.clone()))
+    })
+}
+
+/// Built per call: the titles follow the live locale.
+pub fn shipped() -> Vec<Entry> {
+    let mut out: Vec<Entry> = shipped_bundles()
+        .iter()
+        .filter_map(|shipped| {
+            let ShippedBundle { stem, bundle } = shipped;
+            let preview_dark = assets::workspace_preview(stem, palette::Mode::Dark);
+            let preview_light = assets::workspace_preview(stem, palette::Mode::Light);
             let author = Some(bundle.meta.author.clone()).filter(|a| !a.trim().is_empty());
             let name = match bundle.name.trim() {
-                "" => stem,
+                "" => stem.clone(),
                 named => named.to_string(),
             };
             (!name.trim().is_empty()).then_some(Entry {
@@ -205,11 +225,9 @@ fn snapshot_in(dir: &Path, name: &str, s: &Settings) -> WorkspaceBundle {
 
 /// Installing rox is the agreement to run the shipped shaders.
 pub fn trust_shipped_shaders() {
-    let prints = assets::shipped_workspaces()
-        .into_iter()
-        .filter_map(|(_, bytes)| serde_json::from_slice::<WorkspaceBundle>(&bytes).ok())
-        .filter(|bundle| bundle.version <= WORKSPACE_VERSION)
-        .flat_map(|bundle| bundle_fingerprints(&bundle));
+    let prints = shipped_bundles()
+        .iter()
+        .flat_map(|shipped| bundle_fingerprints(&shipped.bundle));
     settings::trust_shipped(prints);
 }
 

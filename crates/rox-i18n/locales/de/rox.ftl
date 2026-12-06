@@ -19,6 +19,11 @@ letter-rail-compact = Kompakte Leiste
 letter-rail-side = Leistenposition
     .description = An welcher Kante der Wand die Leiste hängt
 toast-copied = In die Zwischenablage kopiert
+settings-file-reset = { $file } ließ sich nicht lesen, deshalb wurden diese Einstellungen zurückgesetzt. Die alte Datei liegt daneben als { $copy }
+settings-file-held = { $file } ließ sich nicht öffnen: { $reason }. Die Datei bleibt unverändert, und Änderungen daran werden bis zum nächsten Start nicht gespeichert.
+settings-file-accounts-off = Online-Abfragen bleiben aus, bis du sie in den Einstellungen wieder einschaltest.
+settings-data-folder-unusable = Der Datenordner { $path } lässt sich nicht verwenden: { $reason }. Änderungen an den Einstellungen werden nicht gespeichert.
+settings-file-save-failed = { $file } ließ sich nicht speichern: { $reason }. Spätere Änderungen werden womöglich auch nicht gespeichert.
 matcher-section-matches = Treffer
 
 ## Panel source and search rows

@@ -20,6 +20,11 @@ letter-rail-compact = コンパクトな文字インデックス
 letter-rail-side = インデックスの位置
     .description = 壁のどちらの端にインデックスを配置するか
 toast-copied = クリップボードにコピーしました
+settings-file-reset = { $file } を読み込めなかったため、その設定をリセットしました。元のファイルは同じフォルダーに { $copy } として残しています。
+settings-file-held = { $file } を開けませんでした: { $reason }。ファイルはそのまま残し、次回の起動まで変更は保存されません。
+settings-file-accounts-off = オンライン検索は、設定で再びオンにするまでオフのままです。
+settings-data-folder-unusable = データフォルダー { $path } を使用できません: { $reason }。設定の変更は保存されません。
+settings-file-save-failed = { $file } を保存できませんでした: { $reason }。以降の変更も保存されない可能性があります。
 matcher-section-matches = 候補
 
 ## Panel source and search rows

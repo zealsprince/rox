@@ -1,4 +1,5 @@
 pub mod assets;
+pub mod guard;
 pub mod layouts;
 pub mod live_look;
 pub mod look_history;
@@ -118,7 +119,9 @@ pub fn use_data_dir(dir: PathBuf) -> bool {
 
 pub fn data_dir() -> PathBuf {
     let (dir, _) = DATA_DIR.get_or_init(resolve_data_dir);
-    let _ = std::fs::create_dir_all(dir);
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        guard::data_dir_failed(dir, &e);
+    }
     dir.clone()
 }
 
@@ -256,6 +259,13 @@ fn write_json_noted<T: Serialize>(
     what: &str,
     note: impl FnOnce(&str),
 ) -> bool {
+    // Held because it wouldn't open: whatever is in it stays.
+    if guard::held(path) {
+        log::debug!("{what}: {} is held, not writing", path.display());
+        return false;
+    }
+    guard::before_write(path, what);
+
     let text = match serde_json::to_string_pretty(value) {
         Ok(text) => text,
         // A non-finite f32 fails here. Keep the old file rather than panic.
@@ -268,20 +278,29 @@ fn write_json_noted<T: Serialize>(
         && let Err(e) = std::fs::create_dir_all(dir)
     {
         log::warn!("{what}: creating {}: {e}", dir.display());
+        guard::save_failed(path, &e);
         return false;
     }
     note(&text);
 
+    // A full disk leaves part of the text behind, so the temp file goes either way.
     let tmp = path.with_extension("json.tmp");
     if let Err(e) = rox_package::fresh::write(&tmp, &text) {
         log::warn!("{what}: writing {}: {e}", tmp.display());
+        let _ = std::fs::remove_file(&tmp);
+        guard::save_failed(path, &e);
         return false;
     }
     if let Err(e) = std::fs::rename(&tmp, path) {
         log::warn!("{what}: replacing {}: {e}", path.display());
         let _ = std::fs::remove_file(&tmp);
+        guard::save_failed(path, &e);
         return false;
     }
+
+    // Our own write is the newest good text, or a bad read before the next load would fall back
+    // to the text from before it.
+    guard::note_parsed(path, &text);
     true
 }
 
@@ -356,12 +375,10 @@ where
     T: Default + serde::de::DeserializeOwned,
     F: FnOnce(&serde_json::Value) -> T,
 {
-    match std::fs::read_to_string(path) {
-        Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
-            log::warn!("{what}: resetting {}: {e}", path.display());
-            T::default()
-        }),
-        Err(_) => from_legacy(legacy),
+    match guard::load(path, what) {
+        guard::Loaded::Parsed((value, _)) => value,
+        guard::Loaded::Missing => from_legacy(legacy),
+        guard::Loaded::Reset => T::default(),
     }
 }
 
@@ -614,6 +631,13 @@ pub struct AccountsState {
 }
 
 impl AccountsState {
+    fn lookups_off() -> AccountsState {
+        AccountsState {
+            providers: Providers::off(),
+            ..AccountsState::default()
+        }
+    }
+
     fn fold_legacy_subsonic(&mut self) {
         let Some(legacy) = self.subsonic.take() else {
             return;
@@ -2126,6 +2150,21 @@ pub struct Providers {
     pub acoustid_key: String,
 }
 
+impl Providers {
+    fn off() -> Providers {
+        Providers {
+            lrclib: false,
+            musicbrainz: false,
+            itunes: false,
+            deezer: false,
+            lastfm_art: false,
+            artist: false,
+            acoustid: false,
+            ..Providers::default()
+        }
+    }
+}
+
 impl Default for Providers {
     fn default() -> Self {
         Providers {
@@ -3475,24 +3514,7 @@ impl Default for Settings {
 
 impl Settings {
     pub fn load() -> Settings {
-        let path = settings_path();
-
-        let raw = std::fs::read_to_string(&path).ok();
-        let value: serde_json::Value = match raw.as_deref() {
-            Some(text) => serde_json::from_str(text).unwrap_or_else(|e| {
-                log::warn!("settings: resetting {}: {e}", path.display());
-                serde_json::Value::Null
-            }),
-            None => serde_json::Value::Null,
-        };
-        let mut settings: Settings = if value.is_null() {
-            Settings::default()
-        } else {
-            serde_json::from_value(value.clone()).unwrap_or_else(|e| {
-                log::warn!("settings: resetting {}: {e}", path.display());
-                Settings::default()
-            })
-        };
+        let (mut settings, raw, value) = Self::read_core(&settings_path());
 
         settings.migrated = raw.is_some() && Self::shard_missing();
         if let Some(text) = raw.as_deref()
@@ -3505,7 +3527,7 @@ impl Settings {
         settings.migrated |= Self::drain_v1_look(&mut settings.look);
         settings.windows = load_shard(&windows_path(), "windows", &value, from_legacy);
         settings.session = load_shard(&session_path(), "session", &value, from_legacy);
-        settings.accounts = load_shard(&accounts_path(), "accounts", &value, from_legacy);
+        settings.accounts = Self::read_accounts(&accounts_path(), &value);
         // Never from the legacy map: its `panel_presets` are the workspace's, not the global
         // tier's.
         settings.presets = load_shard(&presets_path(), "presets", &value, |_| {
@@ -3557,6 +3579,33 @@ impl Settings {
             settings.library_roots.push(root);
         }
         settings
+    }
+
+    /// The settings, the raw text and its map. A file set aside or held gives the defaults and
+    /// no text, so nothing migrates from it.
+    fn read_core(path: &Path) -> (Settings, Option<String>, serde_json::Value) {
+        match guard::load::<Settings>(path, "settings") {
+            guard::Loaded::Parsed((settings, text)) => {
+                let value = serde_json::from_str(&text).unwrap_or_default();
+                (settings, Some(text), value)
+            }
+            guard::Loaded::Missing | guard::Loaded::Reset => {
+                (Settings::default(), None, serde_json::Value::Null)
+            }
+        }
+    }
+
+    /// A reset file would turn every online lookup back on, so it reads as all of them off until
+    /// a file that parses says otherwise.
+    fn read_accounts(path: &Path, legacy: &serde_json::Value) -> AccountsState {
+        match guard::load(path, "accounts") {
+            guard::Loaded::Parsed((accounts, _)) => accounts,
+            guard::Loaded::Missing => from_legacy(legacy),
+            guard::Loaded::Reset => {
+                guard::note_accounts_off();
+                AccountsState::lookups_off()
+            }
+        }
     }
 
     fn shard_missing() -> bool {
@@ -6471,5 +6520,145 @@ mod tests {
         assert_eq!(merged.strength, 0.8);
         assert_eq!(merged.color, MilkdropColor::Cover);
         assert!(!merged.locked, "the machine's own field survives the merge");
+    }
+
+    #[test]
+    fn a_damaged_settings_file_loads_as_defaults_and_keeps_its_text() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("settings.json");
+        let damaged = r#"{ "library_roots": ["/music"], "watch_library": "maybe" }"#;
+        std::fs::write(&path, damaged).unwrap();
+
+        let (settings, raw, value) = Settings::read_core(&path);
+
+        assert!(settings.library_roots.is_empty());
+        assert!(raw.is_none());
+        assert!(value.is_null());
+
+        let copies = guard::copies_in(tmp.path(), "settings.damaged-");
+        assert_eq!(std::fs::read_to_string(&copies[0]).unwrap(), damaged);
+    }
+
+    #[test]
+    fn a_settings_file_that_parses_loads_with_its_text() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("settings.json");
+        std::fs::write(&path, r#"{ "library_roots": ["/music"] }"#).unwrap();
+
+        let (settings, raw, value) = Settings::read_core(&path);
+
+        assert_eq!(settings.library_roots, [PathBuf::from("/music")]);
+        assert!(raw.is_some());
+        assert_eq!(value["library_roots"][0], "/music");
+    }
+
+    #[test]
+    fn a_damaged_accounts_file_holds_every_lookup_off_until_one_parses() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("accounts.json");
+        std::fs::write(&path, "{ \"providers\": ").unwrap();
+
+        let reset = Settings::read_accounts(&path, &serde_json::Value::Null);
+        assert!(!reset.providers.musicbrainz && !reset.providers.lrclib);
+
+        // Still off with the file moved aside, where a first run would read them as on.
+        let again = Settings::read_accounts(&path, &serde_json::Value::Null);
+        assert!(!again.providers.acoustid);
+
+        assert!(write_json(&path, &AccountsState::default(), "accounts"));
+        let saved = Settings::read_accounts(&path, &serde_json::Value::Null);
+        assert!(saved.providers.musicbrainz);
+    }
+
+    #[test]
+    fn a_missing_accounts_file_is_still_a_first_run() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("accounts.json");
+
+        let accounts = Settings::read_accounts(&path, &serde_json::Value::Null);
+        assert!(accounts.providers.musicbrainz);
+    }
+
+    #[test]
+    fn a_held_file_is_never_written_over() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("session.json");
+        std::fs::write(&path, "precious").unwrap();
+
+        guard::hold(&path, "session", &std::io::Error::other("test"));
+
+        assert!(!write_json(&path, &SessionState::default(), "session"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "precious");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_file_is_held_and_not_written_over() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("windows.json");
+        std::fs::write(&path, r#"{ "main": null }"#).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        // Root reads it anyway, as inside the gate's namespace. The folder case in guard covers it.
+        if std::fs::read(&path).is_ok() {
+            return;
+        }
+
+        let _: WindowsState = load_shard(&path, "windows", &serde_json::Value::Null, from_legacy);
+        assert!(!write_json(&path, &WindowsState::default(), "windows"));
+
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            r#"{ "main": null }"#
+        );
+    }
+
+    // A folder under a regular file can't be made, for root too.
+    #[test]
+    fn a_save_that_cannot_land_fails_and_leaves_no_temp_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let blocker = tmp.path().join("rox");
+        std::fs::write(&blocker, "a file where the folder goes").unwrap();
+        let path = blocker.join("settings.json");
+
+        assert!(!write_json(&path, &SessionState::default(), "settings"));
+        assert_eq!(
+            std::fs::read_to_string(&blocker).unwrap(),
+            "a file where the folder goes"
+        );
+    }
+
+    #[test]
+    fn a_failed_rename_takes_its_temp_file_with_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("session.json");
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("inside"), "keeps the folder full").unwrap();
+
+        assert!(!write_json(&path, &SessionState::default(), "session"));
+        assert!(!path.with_extension("json.tmp").exists());
+        assert!(path.join("inside").exists());
+    }
+
+    #[test]
+    fn a_bad_read_after_our_own_save_keeps_what_we_saved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("session.json");
+        std::fs::write(&path, r#"{ "volume": 0.5 }"#).unwrap();
+        let _: SessionState = load_shard(&path, "session", &serde_json::Value::Null, from_legacy);
+
+        let saved = SessionState {
+            volume: 0.25,
+            ..SessionState::default()
+        };
+        assert!(write_json(&path, &saved, "session"));
+        std::fs::write(&path, r#"{ "volu"#).unwrap();
+
+        let read: SessionState =
+            load_shard(&path, "session", &serde_json::Value::Null, from_legacy);
+        assert_eq!(read.volume, 0.25);
     }
 }

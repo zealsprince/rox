@@ -20,6 +20,11 @@ letter-rail-compact = Rail compact
 letter-rail-side = Position du rail
     .description = Sur quel bord du mur le rail est accroché
 toast-copied = Copié dans le presse-papiers
+settings-file-reset = Impossible de lire { $file }, ces réglages ont donc été réinitialisés. L'ancien fichier est conservé à côté sous le nom « { $copy } »
+settings-file-held = Impossible d'ouvrir { $file } : { $reason }. Le fichier reste tel quel, et ses modifications ne seront pas enregistrées avant le prochain lancement.
+settings-file-accounts-off = Les recherches en ligne restent désactivées jusqu'à leur réactivation dans les Réglages.
+settings-data-folder-unusable = Impossible d'utiliser le dossier de données { $path } : { $reason }. Les modifications des réglages ne seront pas enregistrées.
+settings-file-save-failed = Impossible d'enregistrer { $file } : { $reason }. Les modifications suivantes risquent de ne pas l'être non plus.
 matcher-section-matches = Correspondances
 
 ## Panel source and search rows

@@ -19,6 +19,11 @@ letter-rail-compact = Компактна смуга
 letter-rail-side = Положення смуги
     .description = На якому боці стіни розташована смуга
 toast-copied = Скопійовано в буфер обміну
+settings-file-reset = Не вдалося прочитати { $file }, тому ці налаштування скинуто. Старий файл збережено поруч під назвою { $copy }
+settings-file-held = Не вдалося відкрити { $file }: { $reason }. Файл залишено як є, і зміни в ньому не зберігатимуться до наступного запуску.
+settings-file-accounts-off = Онлайн-запити вимкнено, доки їх знову не ввімкнуть у налаштуваннях.
+settings-data-folder-unusable = Не вдається використати теку даних { $path }: { $reason }. Зміни налаштувань не зберігатимуться.
+settings-file-save-failed = Не вдалося зберегти { $file }: { $reason }. Наступні зміни теж можуть не зберегтися.
 matcher-section-matches = Збіги
 
 ## Panel source and search rows

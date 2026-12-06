@@ -18,6 +18,11 @@ letter-rail-compact = Barra compacta
 letter-rail-side = Posición de la barra
     .description = En qué borde de la pared cuelga la barra
 toast-copied = Copiado al portapapeles
+settings-file-reset = No se pudo leer { $file }, así que esos ajustes se restablecieron. El archivo anterior se guarda al lado como { $copy }
+settings-file-held = No se pudo abrir { $file }: { $reason }. Se deja tal cual, y sus cambios no se guardarán hasta el próximo inicio.
+settings-file-accounts-off = Las búsquedas en línea quedan desactivadas hasta que se vuelvan a activar en Ajustes.
+settings-data-folder-unusable = No se puede usar la carpeta de datos { $path }: { $reason }. Los cambios en los ajustes no se guardarán.
+settings-file-save-failed = No se pudo guardar { $file }: { $reason }. Puede que los cambios posteriores tampoco se guarden.
 matcher-section-matches = Coincidencias
 
 ## Panel source and search rows

@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use crate::settings::LookState;
+use crate::settings::{LookState, guard};
 
 const OWN_WRITE_WINDOW: Duration = Duration::from_secs(5);
 
@@ -55,25 +55,38 @@ impl Record {
             Ok(look) => {
                 self.parsed = true;
                 self.note_good(text);
+                guard::note_parsed(path, text);
                 return look;
             }
             Err(e) => e,
         };
         self.parsed = false;
 
-        match self.good.as_deref().map(serde_json::from_str::<LookState>) {
-            Some(Ok(look)) => {
+        // A hand edit mid-session keeps the look it broke, and the next save copies the edit
+        // first. With nothing to keep, the file moves aside before the defaults land on it.
+        match self.good_look() {
+            Some(look) => {
+                guard::note_stale(path);
                 log::warn!(
                     "look: {} doesn't parse, keeping the last look that did: {e}",
                     path.display()
                 );
                 look
             }
-            _ => {
-                log::warn!("look: resetting {}: {e}", path.display());
+            None => {
+                guard::set_aside(path, "look", &e);
                 LookState::default()
             }
         }
+    }
+
+    fn good_look(&self) -> Option<LookState> {
+        serde_json::from_str(self.good.as_deref()?).ok()
+    }
+
+    fn fall_back(&mut self) -> LookState {
+        self.parsed = false;
+        self.good_look().unwrap_or_default()
     }
 }
 
@@ -97,12 +110,13 @@ pub fn forget_own_writes() {
 /// Falls back to the last text that parsed: a write built on a defaulted look would save the
 /// defaults over everything.
 pub(crate) fn load(path: &Path, legacy: &serde_json::Value) -> LookState {
-    match std::fs::read_to_string(path) {
-        Ok(text) => RECORD.lock().unwrap().read(&text, path),
-        Err(_) => {
+    match guard::read(path, "look") {
+        guard::Loaded::Parsed(text) => RECORD.lock().unwrap().read(&text, path),
+        guard::Loaded::Missing => {
             RECORD.lock().unwrap().parsed = false;
             LookState::from_legacy(legacy)
         }
+        guard::Loaded::Reset => RECORD.lock().unwrap().fall_back(),
     }
 }
 
@@ -169,11 +183,19 @@ mod tests {
     }
 
     #[test]
-    fn a_broken_file_with_nothing_before_it_resets() {
+    fn a_broken_file_with_nothing_before_it_resets_and_moves_aside() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("workspace.json");
+        std::fs::write(&path, "{").unwrap();
+
         let mut record = record();
-        let look = record.read("{", Path::new("workspace.json"));
+        let look = record.read("{", &path);
 
         assert!(look.bundle.name.is_empty());
         assert!(record.good.is_none());
+        assert!(!path.exists());
+
+        let copies = guard::copies_in(tmp.path(), "workspace.damaged-");
+        assert_eq!(std::fs::read_to_string(&copies[0]).unwrap(), "{");
     }
 }

@@ -23,6 +23,11 @@ letter-rail-compact = Compact Rail
 letter-rail-side = Rail Position
     .description = Which edge of the wall the rail hangs on
 toast-copied = Copied to clipboard
+settings-file-reset = { $file } couldn't be read, so those settings were reset. The old file is kept beside it as { $copy }
+settings-file-held = { $file } couldn't be opened: { $reason }. It's left as it is, and changes to it won't be saved until the next launch.
+settings-file-accounts-off = Online lookups are off until they're turned back on in Settings.
+settings-data-folder-unusable = The data folder { $path } can't be used: { $reason }. Settings changes won't be saved.
+settings-file-save-failed = Couldn't save { $file }: { $reason }. Later changes may not be saved either.
 matcher-section-matches = Matches
 
 ## Panel source and search rows

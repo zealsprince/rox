@@ -20,6 +20,11 @@ letter-rail-compact = Barra compacta
 letter-rail-side = Posição da barra
     .description = Em qual borda da parede a barra fica
 toast-copied = Copiado para a área de transferência
+settings-file-reset = Não foi possível ler { $file }, então essas configurações foram redefinidas. O arquivo antigo fica ao lado como { $copy }
+settings-file-held = Não foi possível abrir { $file }: { $reason }. Ele fica como está, e as alterações nele não serão salvas até a próxima inicialização.
+settings-file-accounts-off = As buscas online ficam desativadas até serem ativadas de novo em Configurações.
+settings-data-folder-unusable = Não é possível usar a pasta de dados { $path }: { $reason }. As alterações nas configurações não serão salvas.
+settings-file-save-failed = Não foi possível salvar { $file }: { $reason }. As próximas alterações também podem não ser salvas.
 matcher-section-matches = Correspondências
 
 ## Panel source and search rows

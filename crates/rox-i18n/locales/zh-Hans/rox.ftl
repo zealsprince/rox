@@ -19,6 +19,11 @@ letter-rail-compact = 紧凑索引
 letter-rail-side = 索引位置
     .description = 索引悬挂在墙的哪一侧
 toast-copied = 已复制到剪贴板
+settings-file-reset = 无法读取 { $file }，因此这些设置已重置。旧文件已保存在同一文件夹中，名为 { $copy }
+settings-file-held = 无法打开 { $file }：{ $reason }。文件保持原样，在下次启动前对它的更改都不会保存。
+settings-file-accounts-off = 在线查询已关闭，需在设置中重新开启。
+settings-data-folder-unusable = 无法使用数据文件夹 { $path }：{ $reason }。设置的更改不会被保存。
+settings-file-save-failed = 无法保存 { $file }：{ $reason }。之后的更改也可能无法保存。
 matcher-section-matches = 匹配
 
 ## Panel source and search rows

@@ -19,6 +19,11 @@ letter-rail-compact = Компактная полоса
 letter-rail-side = Положение полосы
     .description = На какой стороне стены расположена полоса
 toast-copied = Скопировано в буфер обмена
+settings-file-reset = Не удалось прочитать { $file }, поэтому эти настройки сброшены. Старый файл сохранён рядом под именем { $copy }
+settings-file-held = Не удалось открыть { $file }: { $reason }. Файл оставлен как есть, и изменения в нём не будут сохраняться до следующего запуска.
+settings-file-accounts-off = Онлайн-запросы выключены, пока их снова не включат в настройках.
+settings-data-folder-unusable = Не удаётся использовать папку данных { $path }: { $reason }. Изменения настроек не будут сохраняться.
+settings-file-save-failed = Не удалось сохранить { $file }: { $reason }. Следующие изменения тоже могут не сохраниться.
 matcher-section-matches = Совпадения
 
 ## Panel source and search rows

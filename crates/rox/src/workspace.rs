@@ -3178,6 +3178,7 @@ impl Workspace {
             let feed = player.read(cx).feed();
             let library = cx.new(Library::new);
 
+            crate::settings::notices::follow(window.window_handle(), cx);
             crate::integrations::taskbar::follow(&library, cx);
             crate::embeddings::follow(&library, cx);
             crate::replaygain_job::follow(&library, cx);

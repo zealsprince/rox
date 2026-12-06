@@ -53,22 +53,24 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace -- -D warnings
 
-      # The suite runs against an empty scratch data home and temp folder,
-      # and anything it leaves in either fails the job: no test may touch the
-      # real data folder, and every test cleans up its scratch files.
+      # The suite runs against an empty scratch data home, temp folder and
+      # cache home, and anything it leaves in any of them fails the job: no
+      # test may touch the real data folder, and every test cleans up its
+      # scratch files.
       - name: Tests
         env:
           XDG_DATA_HOME: ${{ runner.temp }}/data-home
           SCRATCH_TMP: ${{ runner.temp }}/test-tmp
+          SCRATCH_CACHE: ${{ runner.temp }}/test-cache
         run: |
-          mkdir -p "$XDG_DATA_HOME" "$SCRATCH_TMP"
+          mkdir -p "$XDG_DATA_HOME" "$SCRATCH_TMP" "$SCRATCH_CACHE"
 
           # Build first under the runner's own temp folder, so rustc, linker
           # and build-script files never land in the one being checked.
           cargo test --workspace --no-run
-          TMPDIR="$SCRATCH_TMP" cargo test --workspace
+          TMPDIR="$SCRATCH_TMP" XDG_CACHE_HOME="$SCRATCH_CACHE" cargo test --workspace
 
-          left="$(find "$XDG_DATA_HOME" "$SCRATCH_TMP" -mindepth 1)"
+          left="$(find "$XDG_DATA_HOME" "$SCRATCH_TMP" "$SCRATCH_CACHE" -mindepth 1)"
           if [ -n "$left" ]; then
             echo "::error::the test suite left files behind"
             echo "$left"

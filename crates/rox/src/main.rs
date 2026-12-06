@@ -129,7 +129,8 @@ fn open_workspace_window(
     open: Option<(rox_library::open_files::LaunchMode, Vec<std::path::PathBuf>)>,
     cx: &mut App,
 ) {
-    let saved = Settings::load().windows.main;
+    let settings = Settings::load();
+    let saved = settings.windows.main;
     let mut window_bounds = match saved {
         Some(w) => {
             let bounds = Bounds {
@@ -146,7 +147,7 @@ fn open_workspace_window(
         None => WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(720.)), cx)),
     };
     if let workspace::WorkspaceStart::Preset(name) = &start
-        && let Some(s) = layouts::resolve(&Settings::load(), name).and_then(|p| p.size)
+        && let Some(s) = layouts::resolve(&settings, name).and_then(|p| p.size)
     {
         window_bounds = WindowBounds::Windowed(Bounds {
             origin: window_bounds.get_bounds().origin,

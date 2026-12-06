@@ -247,7 +247,7 @@ fn scan_package(scratch: &Scratch, file: &Path, slot: &str) -> Result<Loaded, St
         .ok_or_else(|| format!("{} didn't scan", peek.manifest.id))?;
 
     match loaded.error.clone() {
-        Some(why) => Err(why),
+        Some(why) => Err(why.to_string()),
         None if loaded.manifest.is_none() => Err(format!("{} doesn't load", loaded.id)),
         None => Ok(loaded),
     }

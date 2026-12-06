@@ -1581,6 +1581,49 @@ package-wrong-folder-plugin = Це плагін. Його тека має леж
 package-wrong-folder-renderer = Це рендерер. Його тека має лежати в теці рендерерів і містити маніфест renderer.json.
 package-wrong-place-plugin = Це плагін. Його файл .roxp має лежати в теці плагінів.
 package-wrong-place-renderer = Це рендерер. Його файл .roxr має лежати в теці рендерерів.
+plugin-error-unreadable = Не вдалося прочитати { $file }: { $reason }
+plugin-error-not-plain = { $file } не є звичайним файлом
+plugin-error-too-large = { $file } більший за { $max } байт
+plugin-error-json = { $file } не є коректним JSON: { $detail }
+plugin-error-not-utf8 = { $file } не є текстом у UTF-8
+plugin-error-bad-id = { $kind ->
+    [renderer] { $file }: «{ $id }» не є допустимим id рендерера
+   *[plugin] { $file }: «{ $id }» не є допустимим id плагіна
+}
+plugin-error-api = { $file } вимагає API { $api }, а ця версія rox підтримує від { $min } до { $max }
+plugin-error-rule = Маніфест порушує правило: { $detail }
+plugin-error-no-interpreter = Інтерпретатор { $interpreter } не знайдено
+plugin-error-no-build = Немає збірки для { $platform }
+plugin-error-entry-leaves = Шлях запуску «{ $path }» виходить за межі теки плагіна
+plugin-error-icon-leaves = Шлях до значка «{ $path }» виходить за межі теки плагіна
+plugin-error-entry-missing = Файл запуску { $path } відсутній
+plugin-error-icon-missing = Значок { $path } відсутній
+plugin-error-icon-not-svg = Значок { $path } не є файлом .svg
+plugin-error-icon-too-large = Значок { $path } більший за { $kib } КіБ
+plugin-error-icon-unreadable = Не вдалося прочитати значок { $path }: { $reason }
+plugin-error-icon-embeds-image = Значок { $path } вбудовує зображення, а значку це заборонено
+plugin-error-action-icon = Дія { $action }: { $reason }
+plugin-error-package-symlink = Пакет є символічним посиланням
+plugin-error-folder-symlink = Тека є символічним посиланням
+plugin-error-held-folder = { $kind ->
+    [renderer] Тека { $holder } уже містить рендерер { $id }
+   *[plugin] Тека { $holder } уже містить плагін { $id }
+}
+plugin-error-held-package = { $kind ->
+    [renderer] { $holder } уже містить рендерер { $id }
+   *[plugin] { $holder } уже містить плагін { $id }
+}
+plugin-error-folder-named = { $kind ->
+    [renderer] Тека називається { $folder }, але містить рендерер { $id }
+   *[plugin] Тека називається { $folder }, але містить плагін { $id }
+}
+plugin-error-reserved = Тека містить { $name }/, ім'я, зарезервоване для підписів
+plugin-error-hash = Не вдалося прочитати теку для перевірки: { $detail }
+plugin-error-not-a-package = Це не файл .roxp чи .roxr
+plugin-error-not-readable = Це не пакет, який rox може прочитати
+plugin-error-no-manifest = У пакеті немає { $file }
+plugin-error-not-at-top = { $file } має лежати в корені пакета, а не в { $folder }/
+plugin-error-archive = Не вдалося відкрити пакет: { $detail }
 previews-from = Знімки екрана від { $name }
 previews-thumb-tip = Знімки екрана від { $name }. Натисніть, щоб збільшити
 previews-window-title = Знімки екрана: { $name }

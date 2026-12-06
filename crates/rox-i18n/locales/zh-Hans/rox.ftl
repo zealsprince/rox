@@ -1541,6 +1541,49 @@ package-wrong-folder-plugin = 这是插件。它的文件夹应放在插件文�
 package-wrong-folder-renderer = 这是渲染器。它的文件夹应放在渲染器文件夹里，并带有 renderer.json 清单。
 package-wrong-place-plugin = 这是插件。它的 .roxp 文件应放在插件文件夹里。
 package-wrong-place-renderer = 这是渲染器。它的 .roxr 文件应放在渲染器文件夹里。
+plugin-error-unreadable = 无法读取 { $file }：{ $reason }
+plugin-error-not-plain = { $file } 不是普通文件
+plugin-error-too-large = { $file } 超过 { $max } 字节
+plugin-error-json = { $file } 不是有效的 JSON：{ $detail }
+plugin-error-not-utf8 = { $file } 不是 UTF-8 文本
+plugin-error-bad-id = { $kind ->
+    [renderer] { $file }：“{ $id }”不是有效的渲染器 ID
+   *[plugin] { $file }：“{ $id }”不是有效的插件 ID
+}
+plugin-error-api = { $file } 要求 API { $api }，而此版本 rox 支持 { $min } 到 { $max }
+plugin-error-rule = 清单违反了一条规则：{ $detail }
+plugin-error-no-interpreter = 找不到解释器 { $interpreter }
+plugin-error-no-build = 没有适用于 { $platform } 的构建
+plugin-error-entry-leaves = 入口路径“{ $path }”指向插件文件夹之外
+plugin-error-icon-leaves = 图标路径“{ $path }”指向插件文件夹之外
+plugin-error-entry-missing = 缺少入口文件 { $path }
+plugin-error-icon-missing = 缺少图标 { $path }
+plugin-error-icon-not-svg = 图标 { $path } 不是 .svg 文件
+plugin-error-icon-too-large = 图标 { $path } 超过 { $kib } KiB
+plugin-error-icon-unreadable = 无法读取图标 { $path }：{ $reason }
+plugin-error-icon-embeds-image = 图标 { $path } 嵌入了图像，而图标不能这样做
+plugin-error-action-icon = 操作 { $action }：{ $reason }
+plugin-error-package-symlink = 该包是符号链接
+plugin-error-folder-symlink = 该文件夹是符号链接
+plugin-error-held-folder = { $kind ->
+    [renderer] 文件夹 { $holder } 已包含渲染器 { $id }
+   *[plugin] 文件夹 { $holder } 已包含插件 { $id }
+}
+plugin-error-held-package = { $kind ->
+    [renderer] { $holder } 已包含渲染器 { $id }
+   *[plugin] { $holder } 已包含插件 { $id }
+}
+plugin-error-folder-named = { $kind ->
+    [renderer] 文件夹名为 { $folder }，但包含的是渲染器 { $id }
+   *[plugin] 文件夹名为 { $folder }，但包含的是插件 { $id }
+}
+plugin-error-reserved = 文件夹包含 { $name }/，这个名称是为签名保留的
+plugin-error-hash = 无法读取文件夹以进行检查：{ $detail }
+plugin-error-not-a-package = 这不是 .roxp 或 .roxr 文件
+plugin-error-not-readable = 这不是 rox 能读取的包
+plugin-error-no-manifest = 包中没有 { $file }
+plugin-error-not-at-top = { $file } 必须位于包的顶层，而不是 { $folder }/ 之中
+plugin-error-archive = 无法打开该包：{ $detail }
 previews-from = 来自 { $name } 的截图
 previews-thumb-tip = 来自 { $name } 的截图。点击查看大图
 previews-window-title = 截图：{ $name }

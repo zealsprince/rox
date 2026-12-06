@@ -1541,6 +1541,49 @@ package-wrong-folder-plugin = これはプラグインです。フォルダー�
 package-wrong-folder-renderer = これはレンダラーです。フォルダーはレンダラーフォルダーに置き、renderer.json マニフェストを入れてください。
 package-wrong-place-plugin = これはプラグインです。.roxp ファイルはプラグインフォルダーに置いてください。
 package-wrong-place-renderer = これはレンダラーです。.roxr ファイルはレンダラーフォルダーに置いてください。
+plugin-error-unreadable = { $file } を読み込めませんでした: { $reason }
+plugin-error-not-plain = { $file } は通常のファイルではありません
+plugin-error-too-large = { $file } が { $max } バイトを超えています
+plugin-error-json = { $file } は正しい JSON ではありません: { $detail }
+plugin-error-not-utf8 = { $file } は UTF-8 のテキストではありません
+plugin-error-bad-id = { $kind ->
+    [renderer] { $file }: 「{ $id }」は有効なレンダラー ID ではありません
+   *[plugin] { $file }: 「{ $id }」は有効なプラグイン ID ではありません
+}
+plugin-error-api = { $file } は API { $api } を求めていますが、この rox が対応するのは { $min } から { $max } です
+plugin-error-rule = マニフェストが規則に反しています: { $detail }
+plugin-error-no-interpreter = インタープリター { $interpreter } が見つかりません
+plugin-error-no-build = { $platform } 向けのビルドがありません
+plugin-error-entry-leaves = エントリーのパス「{ $path }」がプラグインフォルダーの外を指しています
+plugin-error-icon-leaves = アイコンのパス「{ $path }」がプラグインフォルダーの外を指しています
+plugin-error-entry-missing = エントリーファイル { $path } がありません
+plugin-error-icon-missing = アイコン { $path } がありません
+plugin-error-icon-not-svg = アイコン { $path } は .svg ファイルではありません
+plugin-error-icon-too-large = アイコン { $path } が { $kib } KiB を超えています
+plugin-error-icon-unreadable = アイコン { $path } を読み込めませんでした: { $reason }
+plugin-error-icon-embeds-image = アイコン { $path } は画像を埋め込んでいますが、アイコンには使えません
+plugin-error-action-icon = アクション { $action }: { $reason }
+plugin-error-package-symlink = パッケージがシンボリックリンクです
+plugin-error-folder-symlink = フォルダーがシンボリックリンクです
+plugin-error-held-folder = { $kind ->
+    [renderer] フォルダー { $holder } にはすでにレンダラー { $id } があります
+   *[plugin] フォルダー { $holder } にはすでにプラグイン { $id } があります
+}
+plugin-error-held-package = { $kind ->
+    [renderer] { $holder } にはすでにレンダラー { $id } があります
+   *[plugin] { $holder } にはすでにプラグイン { $id } があります
+}
+plugin-error-folder-named = { $kind ->
+    [renderer] フォルダー名は { $folder } ですが、中身はレンダラー { $id } です
+   *[plugin] フォルダー名は { $folder } ですが、中身はプラグイン { $id } です
+}
+plugin-error-reserved = フォルダーに署名用に予約された名前 { $name }/ があります
+plugin-error-hash = 確認のためにフォルダーを読み込めませんでした: { $detail }
+plugin-error-not-a-package = .roxp でも .roxr でもないファイルです
+plugin-error-not-readable = rox が読めるパッケージではありません
+plugin-error-no-manifest = パッケージに { $file } がありません
+plugin-error-not-at-top = { $file } は { $folder }/ の中ではなく、パッケージの最上位に置く必要があります
+plugin-error-archive = パッケージを開けませんでした: { $detail }
 previews-from = { $name } のスクリーンショット
 previews-thumb-tip = { $name } のスクリーンショット。クリックで拡大します
 previews-window-title = スクリーンショット: { $name }

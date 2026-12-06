@@ -1567,6 +1567,49 @@ package-wrong-folder-plugin = Isto é um plugin. A pasta dele vai na pasta de pl
 package-wrong-folder-renderer = Isto é um renderizador. A pasta dele vai na pasta de renderizadores e contém um manifesto renderer.json.
 package-wrong-place-plugin = Isto é um plugin. O arquivo .roxp dele vai na pasta de plugins.
 package-wrong-place-renderer = Isto é um renderizador. O arquivo .roxr dele vai na pasta de renderizadores.
+plugin-error-unreadable = Não foi possível ler { $file }: { $reason }
+plugin-error-not-plain = { $file } não é um arquivo comum
+plugin-error-too-large = { $file } tem mais de { $max } bytes
+plugin-error-json = { $file } não é um JSON válido: { $detail }
+plugin-error-not-utf8 = { $file } não é texto UTF-8
+plugin-error-bad-id = { $kind ->
+    [renderer] { $file }: "{ $id }" não é um id de renderizador válido
+   *[plugin] { $file }: "{ $id }" não é um id de plugin válido
+}
+plugin-error-api = { $file } pede a API { $api }, e este rox aceita de { $min } a { $max }
+plugin-error-rule = O manifesto viola uma regra: { $detail }
+plugin-error-no-interpreter = O interpretador { $interpreter } não foi encontrado
+plugin-error-no-build = Não há uma build para { $platform }
+plugin-error-entry-leaves = O caminho de entrada "{ $path }" sai da pasta do plugin
+plugin-error-icon-leaves = O caminho do ícone "{ $path }" sai da pasta do plugin
+plugin-error-entry-missing = O arquivo de entrada { $path } está faltando
+plugin-error-icon-missing = O ícone { $path } está faltando
+plugin-error-icon-not-svg = O ícone { $path } não é um arquivo .svg
+plugin-error-icon-too-large = O ícone { $path } tem mais de { $kib } KiB
+plugin-error-icon-unreadable = Não foi possível ler o ícone { $path }: { $reason }
+plugin-error-icon-embeds-image = O ícone { $path } incorpora uma imagem, o que um ícone não pode fazer
+plugin-error-action-icon = Ação { $action }: { $reason }
+plugin-error-package-symlink = O pacote é um link simbólico
+plugin-error-folder-symlink = A pasta é um link simbólico
+plugin-error-held-folder = { $kind ->
+    [renderer] A pasta { $holder } já contém o renderizador { $id }
+   *[plugin] A pasta { $holder } já contém o plugin { $id }
+}
+plugin-error-held-package = { $kind ->
+    [renderer] { $holder } já contém o renderizador { $id }
+   *[plugin] { $holder } já contém o plugin { $id }
+}
+plugin-error-folder-named = { $kind ->
+    [renderer] A pasta se chama { $folder }, mas contém o renderizador { $id }
+   *[plugin] A pasta se chama { $folder }, mas contém o plugin { $id }
+}
+plugin-error-reserved = A pasta contém { $name }/, um nome reservado para assinaturas
+plugin-error-hash = Não foi possível ler a pasta para conferi-la: { $detail }
+plugin-error-not-a-package = Não é um arquivo .roxp nem .roxr
+plugin-error-not-readable = Não é um pacote que o rox consiga ler
+plugin-error-no-manifest = O pacote não contém { $file }
+plugin-error-not-at-top = { $file } tem que ficar na raiz do pacote, não dentro de { $folder }/
+plugin-error-archive = Não foi possível abrir o pacote: { $detail }
 previews-from = Capturas de { $name }
 previews-thumb-tip = Capturas de { $name }. Clique para ver maiores
 previews-window-title = Capturas: { $name }

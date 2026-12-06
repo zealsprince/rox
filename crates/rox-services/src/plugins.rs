@@ -21,10 +21,12 @@ use rox_library::store;
 use rox_net::providers::{LyricsCandidate, MetadataCandidate, TrackQuery};
 use rox_playback::continuation::{self, Pick};
 use rox_playback::plugin::{Opened, ReadAt};
+use rox_plugins::load_error::Holder;
 use rox_plugins::manifest::{Capabilities, Manifest, ProviderDomain, RendererCap, SourceCap};
 use rox_plugins::sandbox::{Access, Folder};
 use rox_plugins::{
-    Host, HostConfig, Kind, Loaded, Options, Origin, Status, Stream, loader, package, wire,
+    Host, HostConfig, Kind, LoadError, Loaded, Options, Origin, Status, Stream, loader, package,
+    wire,
 };
 
 use crate::catalog::Library;
@@ -641,7 +643,7 @@ pub fn install(archive: &Path, cx: &mut App) -> Result<String, String> {
     Ok(id)
 }
 
-pub fn install_file(archive: &Path) -> Result<String, String> {
+pub fn install_file(archive: &Path) -> Result<String, LoadError> {
     install_into(archive, &settings::data_dir())
 }
 
@@ -651,7 +653,7 @@ pub fn install_file_as(archive: &Path, kind: Kind) -> Result<String, String> {
         return Err(not_this_verb(peek.manifest.kind()));
     }
 
-    install_file(archive)
+    Ok(install_file(archive)?)
 }
 
 fn not_this_verb(kind: Kind) -> String {
@@ -663,7 +665,7 @@ fn not_this_verb(kind: Kind) -> String {
     )
 }
 
-fn install_into(archive: &Path, data: &Path) -> Result<String, String> {
+fn install_into(archive: &Path, data: &Path) -> Result<String, LoadError> {
     let peek = package::peek(archive)?;
     let id = peek.manifest.id.clone();
     let kind = peek.manifest.kind();
@@ -671,11 +673,11 @@ fn install_into(archive: &Path, data: &Path) -> Result<String, String> {
 
     let folder = into.join(&id);
     if folder.symlink_metadata().is_ok_and(|meta| !meta.is_file()) {
-        return Err(format!(
-            "the folder {}/{id} already holds {} {id}",
-            kind.folder(),
-            kind.noun()
-        ));
+        return Err(LoadError::Held {
+            holder: Holder::Folder(format!("{}/{id}", kind.folder())),
+            kind,
+            id,
+        });
     }
 
     let target = into.join(format!("{id}.{}", kind.ext()));
@@ -688,12 +690,15 @@ fn install_into(archive: &Path, data: &Path) -> Result<String, String> {
         return Ok(id);
     }
 
-    std::fs::create_dir_all(&into).map_err(|e| format!("{}: {e}", into.display()))?;
+    let at = |path: &Path, e: std::io::Error| LoadError::Archive {
+        detail: format!("{}: {e}", path.display()),
+    };
+    std::fs::create_dir_all(&into).map_err(|e| at(&into, e))?;
 
     let tmp = into.join(format!("{id}.{}.tmp", kind.ext()));
     let copied = rox_package::fresh::copy(archive, &tmp)
         .and_then(|_| std::fs::rename(&tmp, &target))
-        .map_err(|e| format!("{}: {e}", target.display()));
+        .map_err(|e| at(&target, e));
     if copied.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -701,7 +706,7 @@ fn install_into(archive: &Path, data: &Path) -> Result<String, String> {
     copied.map(|()| id)
 }
 
-fn other_package(data: &Path, target: &Path, kind: Kind, id: &str) -> Option<String> {
+fn other_package(data: &Path, target: &Path, kind: Kind, id: &str) -> Option<LoadError> {
     Kind::ALL
         .into_iter()
         .flat_map(|kind| {
@@ -718,10 +723,11 @@ fn other_package(data: &Path, target: &Path, kind: Kind, id: &str) -> Option<Str
                 .filter(|peek| peek.manifest.kind() == kind && peek.manifest.id == id)?;
             let name = path.file_name()?.to_string_lossy().into_owned();
 
-            Some(format!(
-                "{name} already holds {} {id}",
-                peek.manifest.kind().noun()
-            ))
+            Some(LoadError::Held {
+                holder: Holder::Package(name),
+                kind: peek.manifest.kind(),
+                id: id.to_string(),
+            })
         })
 }
 
@@ -3991,7 +3997,14 @@ mod tests {
         std::fs::create_dir_all(scratch.plugins().join("tones")).unwrap();
 
         let err = install_into(&scratch.archive(), &scratch.0).unwrap_err();
-        assert!(err.contains("the folder plugins/tones"), "{err}");
+        assert_eq!(
+            err,
+            LoadError::Held {
+                holder: Holder::Folder("plugins/tones".into()),
+                kind: Kind::Plugin,
+                id: "tones".into()
+            }
+        );
         assert!(!scratch.plugins().join("tones.roxp").exists());
     }
 
@@ -4002,7 +4015,7 @@ mod tests {
         std::fs::copy(scratch.archive(), scratch.plugins().join("old.roxp")).unwrap();
 
         let err = install_into(&scratch.archive(), &scratch.0).unwrap_err();
-        assert!(err.contains("old.roxp already holds plugin tones"), "{err}");
+        assert_eq!(err.to_string(), "old.roxp already holds plugin tones");
         assert!(!scratch.plugins().join("tones.roxp").exists());
     }
 

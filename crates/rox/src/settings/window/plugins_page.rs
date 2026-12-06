@@ -5,7 +5,7 @@ use rox_library::members::InLibrary;
 use rox_library::projection::{FilterField, FilterSet};
 use rox_panel_api::toast::Toast;
 use rox_plugins::host::STOPPED_AFTER_CRASHES;
-use rox_plugins::{Kind, Loaded, Origin, Status, package, shown};
+use rox_plugins::{Kind, LoadError, Loaded, Origin, Status, package, shown};
 use rox_services::plugin_library;
 use rox_services::plugins as host;
 use serde_json::Value;
@@ -191,7 +191,8 @@ fn plain(value: &Value) -> String {
 #[derive(Debug, PartialEq)]
 enum Standing {
     Missing,
-    Failed(String),
+    /// `None` when the folder holds nothing to say why, only no manifest.
+    Failed(Option<LoadError>),
     Changed,
     SandboxChanged,
     Stopped(String),
@@ -254,7 +255,7 @@ pub(super) fn install_plugins(window: &mut Window, cx: &mut App) {
                     let peek = package::peek(&archive)?;
                     host::install_file(&archive)?;
 
-                    Ok::<_, String>(shown::plain(&peek.manifest.name, shown::NAME_MAX, false))
+                    Ok::<_, LoadError>(shown::plain(&peek.manifest.name, shown::NAME_MAX, false))
                 })
                 .await;
 
@@ -267,7 +268,7 @@ pub(super) fn install_plugins(window: &mut Window, cx: &mut App) {
                             rox_i18n::t!("settings-plugins-installed", name = name),
                         )
                     }
-                    Err(e) => Toast::new(panel::Tone::Bad, crate::documents::package_reason(&e))
+                    Err(e) => Toast::new(panel::Tone::Bad, crate::documents::load_error_line(&e))
                         .title(rox_i18n::t!(
                             "settings-plugins-install-failed",
                             file = file_name(&path)
@@ -298,10 +299,10 @@ fn standing(
     };
 
     if let Some(error) = &folder.error {
-        return Standing::Failed(error.clone());
+        return Standing::Failed(Some(error.clone()));
     }
     if folder.manifest.is_none() {
-        return Standing::Failed(String::new());
+        return Standing::Failed(None);
     }
 
     let on = record.is_some_and(|record| record.enabled);
@@ -1335,8 +1336,8 @@ impl SettingsWindow {
             );
 
         let failure = match &standing {
-            Standing::Failed(reason) if !reason.is_empty() => {
-                Some(crate::documents::package_reason(reason).to_string())
+            Standing::Failed(Some(error)) => {
+                Some(crate::documents::load_error_line(error).to_string())
             }
             _ => None,
         };
@@ -1954,7 +1955,7 @@ mod tests {
         assert_eq!(parse(&text, " pw "), Some(json!(" pw ")));
     }
 
-    fn folder(error: Option<&str>, programs: &[(&str, bool)]) -> Loaded {
+    fn folder(error: Option<LoadError>, programs: &[(&str, bool)]) -> Loaded {
         let manifest = rox_plugins::manifest::parse(
             r#"{ "id": "tones", "name": "Tones", "version": "1", "api": 1,
                  "entry": { "native": { "linux-x86_64": "a" } } }"#,
@@ -1973,7 +1974,7 @@ mod tests {
                 .iter()
                 .map(|(program, found)| (program.to_string(), *found))
                 .collect(),
-            error: error.map(str::to_string),
+            error,
             icon: None,
             action_icons: Vec::new(),
         }
@@ -1995,8 +1996,13 @@ mod tests {
 
         assert_eq!(standing(None, Some(&on), true, None), Standing::Missing);
         assert_eq!(
-            standing(Some(&folder(Some("bad"), &[])), Some(&on), true, None),
-            Standing::Failed("bad".into())
+            standing(
+                Some(&folder(Some(LoadError::FolderSymlink), &[])),
+                Some(&on),
+                true,
+                None
+            ),
+            Standing::Failed(Some(LoadError::FolderSymlink))
         );
         assert_eq!(
             standing(Some(&ok), Some(&record(false, "cafe")), false, None),

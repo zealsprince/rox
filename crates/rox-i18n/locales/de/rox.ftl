@@ -1561,6 +1561,49 @@ package-wrong-folder-plugin = Das ist ein Plugin. Sein Ordner gehört in den Plu
 package-wrong-folder-renderer = Das ist ein Renderer. Sein Ordner gehört in den Renderer-Ordner und enthält ein renderer.json-Manifest.
 package-wrong-place-plugin = Das ist ein Plugin. Seine .roxp-Datei gehört in den Plugin-Ordner.
 package-wrong-place-renderer = Das ist ein Renderer. Seine .roxr-Datei gehört in den Renderer-Ordner.
+plugin-error-unreadable = { $file } ließ sich nicht lesen: { $reason }
+plugin-error-not-plain = { $file } ist keine normale Datei
+plugin-error-too-large = { $file } ist größer als { $max } Byte
+plugin-error-json = { $file } ist kein gültiges JSON: { $detail }
+plugin-error-not-utf8 = { $file } ist kein UTF-8-Text
+plugin-error-bad-id = { $kind ->
+    [renderer] { $file }: „{ $id }“ ist keine gültige Renderer-ID
+   *[plugin] { $file }: „{ $id }“ ist keine gültige Plugin-ID
+}
+plugin-error-api = { $file } verlangt API { $api }, und dieses rox unterstützt { $min } bis { $max }
+plugin-error-rule = Das Manifest verstößt gegen eine Regel: { $detail }
+plugin-error-no-interpreter = Der Interpreter { $interpreter } wurde nicht gefunden
+plugin-error-no-build = Es gibt keinen Build für { $platform }
+plugin-error-entry-leaves = Der Einstiegspfad „{ $path }“ führt aus dem Plugin-Ordner hinaus
+plugin-error-icon-leaves = Der Symbolpfad „{ $path }“ führt aus dem Plugin-Ordner hinaus
+plugin-error-entry-missing = Die Einstiegsdatei { $path } fehlt
+plugin-error-icon-missing = Das Symbol { $path } fehlt
+plugin-error-icon-not-svg = Das Symbol { $path } ist keine .svg-Datei
+plugin-error-icon-too-large = Das Symbol { $path } ist größer als { $kib } KiB
+plugin-error-icon-unreadable = Das Symbol { $path } ließ sich nicht lesen: { $reason }
+plugin-error-icon-embeds-image = Das Symbol { $path } bettet ein Bild ein, was ein Symbol nicht darf
+plugin-error-action-icon = Aktion { $action }: { $reason }
+plugin-error-package-symlink = Das Paket ist ein symbolischer Link
+plugin-error-folder-symlink = Der Ordner ist ein symbolischer Link
+plugin-error-held-folder = { $kind ->
+    [renderer] Der Ordner { $holder } enthält bereits den Renderer { $id }
+   *[plugin] Der Ordner { $holder } enthält bereits das Plugin { $id }
+}
+plugin-error-held-package = { $kind ->
+    [renderer] { $holder } enthält bereits den Renderer { $id }
+   *[plugin] { $holder } enthält bereits das Plugin { $id }
+}
+plugin-error-folder-named = { $kind ->
+    [renderer] Der Ordner heißt { $folder }, enthält aber den Renderer { $id }
+   *[plugin] Der Ordner heißt { $folder }, enthält aber das Plugin { $id }
+}
+plugin-error-reserved = Der Ordner enthält { $name }/, ein Name, der für Signaturen reserviert ist
+plugin-error-hash = Der Ordner ließ sich zur Prüfung nicht lesen: { $detail }
+plugin-error-not-a-package = Das ist keine .roxp- oder .roxr-Datei
+plugin-error-not-readable = Das ist kein Paket, das rox lesen kann
+plugin-error-no-manifest = Das Paket enthält keine { $file }
+plugin-error-not-at-top = { $file } muss oben im Paket liegen, nicht in { $folder }/
+plugin-error-archive = Das Paket ließ sich nicht öffnen: { $detail }
 previews-from = Screenshots von { $name }
 previews-thumb-tip = Screenshots von { $name }. Klicken, um sie größer zu sehen
 previews-window-title = Screenshots: { $name }

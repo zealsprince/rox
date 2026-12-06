@@ -1602,6 +1602,49 @@ package-wrong-folder-plugin = Ceci est un plugin. Son dossier va dans le dossier
 package-wrong-folder-renderer = Ceci est un moteur de rendu. Son dossier va dans le dossier des moteurs de rendu et contient un manifeste renderer.json.
 package-wrong-place-plugin = Ceci est un plugin. Son fichier .roxp va dans le dossier des plugins.
 package-wrong-place-renderer = Ceci est un moteur de rendu. Son fichier .roxr va dans le dossier des moteurs de rendu.
+plugin-error-unreadable = Impossible de lire { $file } : { $reason }
+plugin-error-not-plain = { $file } n'est pas un fichier ordinaire
+plugin-error-too-large = { $file } dépasse { $max } octets
+plugin-error-json = { $file } n'est pas du JSON valide : { $detail }
+plugin-error-not-utf8 = { $file } n'est pas du texte UTF-8
+plugin-error-bad-id = { $kind ->
+    [renderer] { $file } : « { $id } » n'est pas un identifiant de moteur de rendu valide
+   *[plugin] { $file } : « { $id } » n'est pas un identifiant de plugin valide
+}
+plugin-error-api = { $file } demande l'API { $api }, et cette version de rox prend en charge { $min } à { $max }
+plugin-error-rule = Le manifeste enfreint une règle : { $detail }
+plugin-error-no-interpreter = L'interpréteur { $interpreter } est introuvable
+plugin-error-no-build = Aucune version n'existe pour { $platform }
+plugin-error-entry-leaves = Le chemin d'entrée « { $path } » sort du dossier du plugin
+plugin-error-icon-leaves = Le chemin de l'icône « { $path } » sort du dossier du plugin
+plugin-error-entry-missing = Le fichier d'entrée { $path } est introuvable
+plugin-error-icon-missing = L'icône { $path } est introuvable
+plugin-error-icon-not-svg = L'icône { $path } n'est pas un fichier .svg
+plugin-error-icon-too-large = L'icône { $path } dépasse { $kib } Kio
+plugin-error-icon-unreadable = Impossible de lire l'icône { $path } : { $reason }
+plugin-error-icon-embeds-image = L'icône { $path } contient une image, ce qu'une icône ne peut pas faire
+plugin-error-action-icon = Action { $action } : { $reason }
+plugin-error-package-symlink = Le paquet est un lien symbolique
+plugin-error-folder-symlink = Le dossier est un lien symbolique
+plugin-error-held-folder = { $kind ->
+    [renderer] Le dossier { $holder } contient déjà le moteur de rendu { $id }
+   *[plugin] Le dossier { $holder } contient déjà le plugin { $id }
+}
+plugin-error-held-package = { $kind ->
+    [renderer] { $holder } contient déjà le moteur de rendu { $id }
+   *[plugin] { $holder } contient déjà le plugin { $id }
+}
+plugin-error-folder-named = { $kind ->
+    [renderer] Le dossier s'appelle { $folder } mais contient le moteur de rendu { $id }
+   *[plugin] Le dossier s'appelle { $folder } mais contient le plugin { $id }
+}
+plugin-error-reserved = Le dossier contient { $name }/, un nom réservé aux signatures
+plugin-error-hash = Impossible de lire le dossier pour le vérifier : { $detail }
+plugin-error-not-a-package = Ce n'est pas un fichier .roxp ou .roxr
+plugin-error-not-readable = Ce n'est pas un paquet que rox sait lire
+plugin-error-no-manifest = Le paquet ne contient pas de { $file }
+plugin-error-not-at-top = { $file } doit se trouver à la racine du paquet, pas dans { $folder }/
+plugin-error-archive = Impossible d'ouvrir le paquet : { $detail }
 previews-from = Captures d'écran de { $name }
 previews-thumb-tip = Captures d'écran de { $name }. Cliquez pour les agrandir
 previews-window-title = Captures d'écran : { $name }

@@ -9,6 +9,7 @@ use rox_package::kind::{self, Kind, Wrong};
 use rox_package::{Limits, preview};
 
 use crate::hash;
+use crate::load_error::LoadError;
 use crate::loader::{self, Origin};
 use crate::manifest::{self, Manifest};
 
@@ -30,9 +31,9 @@ type Stamp = (u64, Option<SystemTime>);
 static PEEKS: LazyLock<Mutex<HashMap<PathBuf, (Stamp, Peek)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-pub fn peek(archive: &Path) -> Result<Peek, String> {
-    let kind = Kind::of_path(archive).ok_or_else(not_a_package)?;
-    let meta = std::fs::metadata(archive).map_err(|e| format!("{}: {e}", archive.display()))?;
+pub fn peek(archive: &Path) -> Result<Peek, LoadError> {
+    let kind = Kind::of_path(archive).ok_or(LoadError::NotAPackage)?;
+    let meta = std::fs::metadata(archive).map_err(|e| at(archive, e))?;
     let stamp = (meta.len(), meta.modified().ok());
 
     let remembered = PEEKS
@@ -53,8 +54,14 @@ pub fn peek(archive: &Path) -> Result<Peek, String> {
     Ok(peek)
 }
 
-fn read_peek(archive: &Path, kind: Kind) -> Result<Peek, String> {
-    let entries = rox_package::list(archive, &LIMITS)?;
+fn at(path: &Path, e: impl std::fmt::Display) -> LoadError {
+    LoadError::Archive {
+        detail: format!("{}: {e}", path.display()),
+    }
+}
+
+fn read_peek(archive: &Path, kind: Kind) -> Result<Peek, LoadError> {
+    let entries = rox_package::list(archive, &LIMITS).map_err(LoadError::archive)?;
     let holds = |name: &str| entries.iter().any(|entry| entry.name == name);
 
     let file = kind.manifest();
@@ -65,7 +72,7 @@ fn read_peek(archive: &Path, kind: Kind) -> Result<Peek, String> {
                 .ok()
                 .and_then(|text| kind::declared(&text))
                 .unwrap_or(kind.other());
-            return Err(declared.wrong(Wrong::File));
+            return Err(wrong_file(declared));
         }
         return Err(no_manifest(&entries, file));
     }
@@ -74,10 +81,10 @@ fn read_peek(archive: &Path, kind: Kind) -> Result<Peek, String> {
     if let Some(declared) = kind::declared(&text)
         && declared != kind
     {
-        return Err(declared.wrong(Wrong::File));
+        return Err(wrong_file(declared));
     }
 
-    let hash = hash::archive_hash(archive)?;
+    let hash = hash::archive_hash(archive).map_err(LoadError::archive)?;
     let manifest = manifest::parse_in(&text, file)?;
     let document = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
 
@@ -88,22 +95,23 @@ fn read_peek(archive: &Path, kind: Kind) -> Result<Peek, String> {
     })
 }
 
-fn read_manifest(archive: &Path, file: &str) -> Result<String, String> {
-    let bytes = rox_package::read(archive, file, manifest::MAX_BYTES)?;
-
-    String::from_utf8(bytes).map_err(|_| format!("{file} isn't UTF-8"))
+fn wrong_file(kind: Kind) -> LoadError {
+    LoadError::WrongKind {
+        kind,
+        wrong: Wrong::File,
+    }
 }
 
-fn not_a_package() -> String {
-    let names: Vec<String> = Kind::ALL
-        .iter()
-        .map(|kind| format!(".{}", kind.ext()))
-        .collect();
+fn read_manifest(archive: &Path, file: &str) -> Result<String, LoadError> {
+    let bytes =
+        rox_package::read(archive, file, manifest::MAX_BYTES).map_err(LoadError::archive)?;
 
-    format!("it isn't a {} file", names.join(" or "))
+    String::from_utf8(bytes).map_err(|_| LoadError::NotUtf8 {
+        file: file.to_string(),
+    })
 }
 
-fn no_manifest(entries: &[rox_package::Entry], file: &str) -> String {
+fn no_manifest(entries: &[rox_package::Entry], file: &str) -> LoadError {
     let wrappers: Vec<&str> = entries
         .iter()
         .filter_map(|entry| entry.name.strip_suffix(file)?.strip_suffix('/'))
@@ -111,8 +119,13 @@ fn no_manifest(entries: &[rox_package::Entry], file: &str) -> String {
         .collect();
 
     match wrappers.as_slice() {
-        [folder] => format!("{file} has to sit at the top of the package, not inside {folder}/"),
-        _ => format!("the package holds no {file}"),
+        [folder] => LoadError::NotAtTop {
+            file: file.to_string(),
+            folder: folder.to_string(),
+        },
+        _ => LoadError::NoManifest {
+            file: file.to_string(),
+        },
     }
 }
 
@@ -121,7 +134,7 @@ pub fn copies_of(cache: &Path, kind: Kind, id: &str) -> PathBuf {
     cache.join(kind.folder()).join(id)
 }
 
-pub fn unpack(archive: &Path, cache: &Path) -> Result<PathBuf, String> {
+pub fn unpack(archive: &Path, cache: &Path) -> Result<PathBuf, LoadError> {
     let peek = peek(archive)?;
 
     let home = copies_of(cache, peek.manifest.kind(), &peek.manifest.id);
@@ -130,7 +143,7 @@ pub fn unpack(archive: &Path, cache: &Path) -> Result<PathBuf, String> {
     // A link here would run the plugin from wherever it points.
     for held in [home.parent().unwrap_or(&home), home.as_path()] {
         if held.symlink_metadata().is_ok_and(|meta| !meta.is_dir()) {
-            clear(held).map_err(|e| format!("{}: {e}", held.display()))?;
+            clear(held).map_err(|e| at(held, e))?;
         }
     }
 
@@ -139,11 +152,12 @@ pub fn unpack(archive: &Path, cache: &Path) -> Result<PathBuf, String> {
         return Ok(target);
     }
 
-    clear(&target).map_err(|e| format!("{}: {e}", target.display()))?;
-    std::fs::create_dir_all(&home).map_err(|e| format!("{}: {e}", home.display()))?;
+    clear(&target).map_err(|e| at(&target, e))?;
+    std::fs::create_dir_all(&home).map_err(|e| at(&home, e))?;
     rox_package::unpack(archive, &target, &LIMITS, true, &|entry| {
         hash::hashed(&entry.name)
-    })?;
+    })
+    .map_err(LoadError::archive)?;
 
     // The guard: what landed on disk is what the archive's hash stands for.
     let unpacked = hash::folder_hash(&target);
@@ -152,9 +166,11 @@ pub fn unpack(archive: &Path, cache: &Path) -> Result<PathBuf, String> {
     }
 
     let _ = clear(&target);
-    Err(match unpacked {
-        Err(e) => e,
-        Ok(_) => "the unpacked copy doesn't match its package".to_string(),
+    Err(LoadError::Archive {
+        detail: match unpacked {
+            Err(e) => e,
+            Ok(_) => "the unpacked copy doesn't match its package".to_string(),
+        },
     })
 }
 
@@ -170,7 +186,9 @@ pub fn pack(folder: &Path, kind: Kind, archive: &Path) -> Result<Vec<preview::Pa
 
     let loaded = loader::load(id.to_string(), folder.to_path_buf(), Origin::Folder, kind);
     if !loaded.runs() {
-        return Err(loaded.error.unwrap_or_else(|| format!("{id} doesn't load")));
+        return Err(loaded
+            .error
+            .map_or_else(|| format!("{id} doesn't load"), String::from));
     }
 
     if inside(archive, folder) {

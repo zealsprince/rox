@@ -54,6 +54,8 @@ fn the_folder_loads_with_its_icon_radio_and_links() {
         archive.runs()
             || archive
                 .error
+                .as_ref()
+                .map(ToString::to_string)
                 .as_deref()
                 .is_some_and(|e| e.contains("interpreter"))
     );

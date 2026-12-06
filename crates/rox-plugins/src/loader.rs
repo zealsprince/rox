@@ -7,9 +7,10 @@ use std::time::Duration;
 use notify_debouncer_full::notify::{EventKind, RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
 
-use rox_package::kind::{self, Kind, Wrong};
+use rox_package::kind::{Kind, Wrong};
 
 use crate::hash;
+use crate::load_error::{Holder, LoadError};
 use crate::manifest::{self, Manifest};
 use crate::package;
 
@@ -33,7 +34,7 @@ pub struct Loaded {
     pub document: serde_json::Value,
     pub hash: String,
     pub programs: Vec<(String, bool)>,
-    pub error: Option<String>,
+    pub error: Option<LoadError>,
     pub icon: Option<Vec<u8>>,
     pub action_icons: Vec<(String, Vec<u8>)>,
 }
@@ -47,8 +48,8 @@ impl Loaded {
         self.manifest.is_some() && self.error.is_none()
     }
 
-    fn failed(id: String, dir: PathBuf, origin: Origin, kind: Kind, error: String) -> Loaded {
-        let kind = kind::refused(&error).map_or(kind, |(named, _)| named);
+    fn failed(id: String, dir: PathBuf, origin: Origin, kind: Kind, error: LoadError) -> Loaded {
+        let kind = error.named_kind().unwrap_or(kind);
 
         Loaded {
             id,
@@ -84,10 +85,10 @@ pub fn scan(roots: &[(Kind, &Path)], cache: &Path) -> Vec<Loaded> {
             if file_type.is_symlink() && is_package {
                 let stem = stem_of(&path);
                 let origin = Origin::Package(path.clone());
-                let error = "the package is a symlink".into();
+                let error = LoadError::PackageSymlink;
                 refused.push(Loaded::failed(stem, path, origin, *root, error));
             } else if file_type.is_symlink() {
-                let error = "the folder is a symlink".into();
+                let error = LoadError::FolderSymlink;
                 folders.push(Loaded::failed(name, path, Origin::Folder, *root, error));
             } else if file_type.is_dir() {
                 let loaded = load(name, path, Origin::Folder, *root);
@@ -129,7 +130,10 @@ pub fn scan(roots: &[(Kind, &Path)], cache: &Path) -> Vec<Loaded> {
         let id = peek.manifest.id.clone();
         let kind = peek.manifest.kind();
         if kind != root {
-            let error = kind.wrong(Wrong::Place);
+            let error = LoadError::WrongKind {
+                kind,
+                wrong: Wrong::Place,
+            };
             refused.push(Loaded::failed(id, archive, origin, kind, error));
             continue;
         }
@@ -164,15 +168,15 @@ fn stem_of(archive: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn held(holder: &Loaded, id: &str) -> String {
-    format!(
-        "{} already holds {} {id}",
-        holder_name(holder),
-        holder.kind.noun()
-    )
+fn held(holder: &Loaded, id: &str) -> LoadError {
+    LoadError::Held {
+        holder: holder_name(holder),
+        kind: holder.kind,
+        id: id.to_string(),
+    }
 }
 
-fn holder_name(holder: &Loaded) -> String {
+fn holder_name(holder: &Loaded) -> Holder {
     match &holder.origin {
         Origin::Folder => {
             let parent = holder
@@ -181,12 +185,14 @@ fn holder_name(holder: &Loaded) -> String {
                 .and_then(|parent| parent.file_name())
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            format!("the folder {parent}/{}", holder.id)
+            Holder::Folder(format!("{parent}/{}", holder.id))
         }
-        Origin::Package(archive) => archive
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default(),
+        Origin::Package(archive) => Holder::Package(
+            archive
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        ),
     }
 }
 
@@ -259,7 +265,7 @@ pub(crate) fn load(id: String, dir: PathBuf, origin: Origin, kind: Kind) -> Load
 
     let (hash, hash_error) = match hash::folder_hash(&dir) {
         Ok(hash) => (hash, None),
-        Err(e) => (String::new(), Some(e)),
+        Err(detail) => (String::new(), Some(LoadError::Hash { detail })),
     };
 
     let icon = manifest::icon_for(&manifest, &dir);
@@ -267,11 +273,11 @@ pub(crate) fn load(id: String, dir: PathBuf, origin: Origin, kind: Kind) -> Load
 
     // The source id is fixed by the manifest, so it has to match the id the plugin lists under.
     let error = match manifest.id == id {
-        false => Some(format!(
-            "the folder is named {id} but holds {} {}",
-            kind.noun(),
-            manifest.id
-        )),
+        false => Some(LoadError::FolderNamed {
+            folder: id.clone(),
+            kind,
+            id: manifest.id.clone(),
+        }),
         true => reserved_error(&dir)
             .or(hash_error)
             .or_else(|| manifest::entry_for(&manifest, &dir).err())
@@ -295,7 +301,7 @@ pub(crate) fn load(id: String, dir: PathBuf, origin: Origin, kind: Kind) -> Load
 }
 
 /// `_rox/` sits outside an archive's trust hash yet plugin code could read it, so it never loads.
-fn reserved_error(dir: &Path) -> Option<String> {
+fn reserved_error(dir: &Path) -> Option<LoadError> {
     let holds = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -308,11 +314,8 @@ fn reserved_error(dir: &Path) -> Option<String> {
                 && entry.file_type().is_ok_and(|kind| kind.is_dir())
         });
 
-    holds.then(|| {
-        format!(
-            "the folder holds {}/, a name kept for signatures",
-            hash::RESERVED
-        )
+    holds.then(|| LoadError::Reserved {
+        name: hash::RESERVED.to_string(),
     })
 }
 
@@ -519,7 +522,11 @@ mod tests {
             ("peeks", "embeds an image"),
         ] {
             let plugin = by_id(id);
-            let error = plugin.error.as_deref().unwrap_or_default();
+            let error = plugin
+                .error
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_default();
             assert!(error.contains(words), "{id}: {error}");
             assert!(plugin.icon.is_none(), "{id}");
         }
@@ -565,7 +572,11 @@ mod tests {
             ("escapes", "leaves the plugin folder"),
             ("peeks", "embeds an image"),
         ] {
-            let error = by_id(id).error.as_deref().unwrap_or_default();
+            let error = by_id(id)
+                .error
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_default();
             assert!(
                 error.contains(words) && error.contains("save"),
                 "{id}: {error}"
@@ -610,7 +621,11 @@ mod tests {
         std::fs::rename(scratch.0.join("tones"), scratch.0.join("other")).unwrap();
 
         let found = scan(&[(Kind::Plugin, &scratch.0)], &scratch.cache());
-        let error = found[0].error.as_deref().unwrap_or_default();
+        let error = found[0]
+            .error
+            .as_ref()
+            .map(ToString::to_string)
+            .unwrap_or_default();
         assert!(error.contains("holds plugin tones"), "{error}");
     }
 
@@ -623,7 +638,11 @@ mod tests {
         scratch.write("upper/_ROX/signature", "sig");
 
         for plugin in scan(&[(Kind::Plugin, &scratch.0)], &scratch.cache()) {
-            let error = plugin.error.as_deref().unwrap_or_default();
+            let error = plugin
+                .error
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_default();
             assert!(error.contains("_rox/"), "{}: {error}", plugin.id);
         }
     }
@@ -653,7 +672,7 @@ mod tests {
         let found = scan(&[(Kind::Plugin, &scratch.0)], &scratch.cache());
         let linked = found.iter().find(|l| l.id == "linked").unwrap();
         assert!(linked.manifest.is_none());
-        assert_eq!(linked.error.as_deref(), Some("the folder is a symlink"));
+        assert_eq!(linked.error, Some(LoadError::FolderSymlink));
 
         let tones = found.iter().find(|l| l.id == "tones").unwrap();
         assert!(!tones.runs(), "a link inside the folder refuses it too");

@@ -1,6 +1,7 @@
 pub mod env;
 pub mod hash;
 pub mod host;
+pub mod load_error;
 pub use rox_package::hosts;
 pub mod loader;
 pub mod manifest;
@@ -17,6 +18,7 @@ pub mod translations;
 pub mod wire;
 
 pub use host::{Host, HostConfig, Status, Timeouts};
+pub use load_error::LoadError;
 pub use loader::{Loaded, Origin};
 pub use manifest::Manifest;
 pub use rox_package::kind::{self, Kind};

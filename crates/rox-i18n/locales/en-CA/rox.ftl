@@ -1619,6 +1619,49 @@ package-wrong-folder-plugin = This is a plugin. Its folder goes in the plugins f
 package-wrong-folder-renderer = This is a renderer. Its folder goes in the renderers folder and holds a renderer.json manifest.
 package-wrong-place-plugin = This is a plugin. Its .roxp file goes in the plugins folder.
 package-wrong-place-renderer = This is a renderer. Its .roxr file goes in the renderers folder.
+plugin-error-unreadable = Couldn't read { $file }: { $reason }
+plugin-error-not-plain = { $file } isn't a plain file
+plugin-error-too-large = { $file } is larger than { $max } bytes
+plugin-error-json = { $file } isn't valid JSON: { $detail }
+plugin-error-not-utf8 = { $file } isn't UTF-8 text
+plugin-error-bad-id = { $kind ->
+    [renderer] { $file }: "{ $id }" isn't a valid renderer id
+   *[plugin] { $file }: "{ $id }" isn't a valid plugin id
+}
+plugin-error-api = { $file } asks for API { $api }, and this rox supports { $min } to { $max }
+plugin-error-rule = The manifest breaks a rule: { $detail }
+plugin-error-no-interpreter = The interpreter { $interpreter } wasn't found
+plugin-error-no-build = There's no build for { $platform }
+plugin-error-entry-leaves = The entry path "{ $path }" leaves the plugin folder
+plugin-error-icon-leaves = The icon path "{ $path }" leaves the plugin folder
+plugin-error-entry-missing = The entry file { $path } is missing
+plugin-error-icon-missing = The icon { $path } is missing
+plugin-error-icon-not-svg = The icon { $path } isn't an .svg file
+plugin-error-icon-too-large = The icon { $path } is over { $kib } KiB
+plugin-error-icon-unreadable = Couldn't read the icon { $path }: { $reason }
+plugin-error-icon-embeds-image = The icon { $path } embeds an image, which an icon can't
+plugin-error-action-icon = Action { $action }: { $reason }
+plugin-error-package-symlink = The package is a symlink
+plugin-error-folder-symlink = The folder is a symlink
+plugin-error-held-folder = { $kind ->
+    [renderer] The folder { $holder } already holds the renderer { $id }
+   *[plugin] The folder { $holder } already holds the plugin { $id }
+}
+plugin-error-held-package = { $kind ->
+    [renderer] { $holder } already holds the renderer { $id }
+   *[plugin] { $holder } already holds the plugin { $id }
+}
+plugin-error-folder-named = { $kind ->
+    [renderer] The folder is named { $folder } but holds the renderer { $id }
+   *[plugin] The folder is named { $folder } but holds the plugin { $id }
+}
+plugin-error-reserved = The folder holds { $name }/, a name kept for signatures
+plugin-error-hash = Couldn't read the folder to check it: { $detail }
+plugin-error-not-a-package = It isn't a .roxp or .roxr file
+plugin-error-not-readable = It isn't a package rox can read
+plugin-error-no-manifest = The package holds no { $file }
+plugin-error-not-at-top = { $file } has to sit at the top of the package, not inside { $folder }/
+plugin-error-archive = Couldn't open the package: { $detail }
 previews-from = Screenshots from { $name }
 previews-thumb-tip = Screenshots from { $name }. Click to see them larger
 previews-window-title = Screenshots: { $name }

@@ -360,7 +360,12 @@ fn check<'a>(
         .ok_or(Refused::Missing)?;
 
     let Some(manifest) = folder.manifest.as_ref().filter(|_| folder.runs()) else {
-        return Err(Refused::Broken(folder.error.clone().unwrap_or_default()));
+        let why = folder
+            .error
+            .as_ref()
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        return Err(Refused::Broken(why));
     };
     let Some(cap) = manifest.capabilities.renderer.as_ref() else {
         return Err(Refused::NotRenderer);
@@ -1628,7 +1633,10 @@ mod tests {
         assert_eq!(gate("bars", &on, &other_hash), Err(Refused::NotApproved));
 
         let mut broken = renderer("bars");
-        broken.error = Some("entry draw.sh is missing".into());
+        broken.error = Some(rox_plugins::LoadError::Missing {
+            part: rox_plugins::load_error::Part::Entry,
+            path: "draw.sh".into(),
+        });
         assert_eq!(
             check("bars", &[broken], &on, &all_approved, &full(), None).map(|_| ()),
             Err(Refused::Broken("entry draw.sh is missing".into()))
@@ -1691,7 +1699,9 @@ mod tests {
             let mut capabilities = also.clone();
             capabilities["renderer"] = json!({ "label": "Both" });
 
-            let refused = manifest::parse(&document(capabilities)).unwrap_err();
+            let refused = manifest::parse(&document(capabilities))
+                .unwrap_err()
+                .to_string();
             assert!(
                 refused.contains("declares nothing else"),
                 "{also}: {refused}"

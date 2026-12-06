@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 use rox_package::kind::{self, Kind, Wrong};
 use serde::Deserialize;
 
+use crate::load_error::{LoadError, Part};
+
 pub const SUPPORTED_API: RangeInclusive<u32> = 1..=1;
 
 const PLUGIN: &str = Kind::Plugin.manifest();
@@ -324,7 +326,7 @@ pub fn valid_id(id: &str) -> bool {
         && bytes[1..].iter().all(|b| plain(b) || *b == b'-')
 }
 
-pub fn load(dir: &Path, kind: Kind) -> Result<Manifest, String> {
+pub fn load(dir: &Path, kind: Kind) -> Result<Manifest, LoadError> {
     let file = kind.manifest();
     let path = dir.join(file);
 
@@ -337,29 +339,48 @@ pub fn load(dir: &Path, kind: Kind) -> Result<Manifest, String> {
                     .ok()
                     .and_then(|text| kind::declared(&text))
                     .unwrap_or(kind.other());
-                return Err(declared.wrong(Wrong::Folder));
+                return Err(wrong_folder(declared));
             }
-            return Err(format!("{file}: {e}"));
+            return Err(LoadError::Unreadable {
+                file: file.to_string(),
+                reason: e.to_string(),
+            });
         }
     };
     if !meta.is_file() {
-        return Err(format!("{file} is not a plain file"));
+        return Err(LoadError::NotPlainFile {
+            file: file.to_string(),
+        });
     }
     if meta.len() > MAX_BYTES {
-        return Err(format!("{file} is larger than {MAX_BYTES} bytes"));
+        return Err(too_large(file));
     }
 
     let text = read_capped(&path)?;
     if let Some(declared) = kind::declared(&text)
         && declared != kind
     {
-        return Err(declared.wrong(Wrong::Folder));
+        return Err(wrong_folder(declared));
     }
 
     parse_in(&text, file)
 }
 
-fn read_capped(path: &Path) -> Result<String, String> {
+fn wrong_folder(kind: Kind) -> LoadError {
+    LoadError::WrongKind {
+        kind,
+        wrong: Wrong::Folder,
+    }
+}
+
+fn too_large(file: &str) -> LoadError {
+    LoadError::TooLarge {
+        file: file.to_string(),
+        max: MAX_BYTES,
+    }
+}
+
+fn read_capped(path: &Path) -> Result<String, LoadError> {
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -368,43 +389,51 @@ fn read_capped(path: &Path) -> Result<String, String> {
 
     std::fs::File::open(path)
         .and_then(|file| file.take(MAX_BYTES + 1).read_to_string(&mut text))
-        .map_err(|e| format!("{name}: {e}"))?;
+        .map_err(|e| LoadError::Unreadable {
+            file: name,
+            reason: e.to_string(),
+        })?;
 
     Ok(text)
 }
 
-pub fn parse(text: &str) -> Result<Manifest, String> {
+pub fn parse(text: &str) -> Result<Manifest, LoadError> {
     let kind = kind::declared(text).unwrap_or(Kind::Plugin);
 
     parse_in(text, kind.manifest())
 }
 
-pub(crate) fn parse_in(text: &str, file: &str) -> Result<Manifest, String> {
+pub(crate) fn parse_in(text: &str, file: &str) -> Result<Manifest, LoadError> {
     if text.len() as u64 > MAX_BYTES {
-        return Err(format!("{file} is larger than {MAX_BYTES} bytes"));
+        return Err(too_large(file));
     }
 
-    let mut manifest: Manifest = serde_json::from_str(text).map_err(|e| format!("{file}: {e}"))?;
+    let mut manifest: Manifest = serde_json::from_str(text).map_err(|e| LoadError::Json {
+        file: file.to_string(),
+        detail: e.to_string(),
+    })?;
 
     if !valid_id(&manifest.id) {
-        return Err(format!(
-            "{file}: id {:?} is not a valid {} id",
-            manifest.id,
-            manifest.kind().noun()
-        ));
+        return Err(LoadError::BadId {
+            file: file.to_string(),
+            id: manifest.id.clone(),
+            kind: manifest.kind(),
+        });
     }
     if !SUPPORTED_API.contains(&manifest.api) {
-        return Err(format!(
-            "{file}: api {} is outside what this rox supports ({}..={})",
-            manifest.api,
-            SUPPORTED_API.start(),
-            SUPPORTED_API.end()
-        ));
+        return Err(LoadError::Api {
+            file: file.to_string(),
+            api: manifest.api,
+            min: *SUPPORTED_API.start(),
+            max: *SUPPORTED_API.end(),
+        });
     }
-    check_renderer(&manifest)?;
-    check_confinement(&manifest)?;
-    check_panels(&manifest)?;
-    check_actions(&manifest)?;
+
+    let rule = |detail| LoadError::Rule { detail };
+    check_renderer(&manifest).map_err(rule)?;
+    check_confinement(&manifest).map_err(rule)?;
+    check_panels(&manifest).map_err(rule)?;
+    check_actions(&manifest).map_err(rule)?;
 
     crate::translations::spread(&mut manifest);
 
@@ -695,7 +724,7 @@ pub fn platform() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
-pub fn entry_for(manifest: &Manifest, dir: &Path) -> Result<Command, String> {
+pub fn entry_for(manifest: &Manifest, dir: &Path) -> Result<Command, LoadError> {
     let path = crate::search::search_path(Some(dir));
     entry_with(manifest, dir, &platform(), &path, &probed)
 }
@@ -708,12 +737,14 @@ fn entry_with(
     platform: &str,
     path_var: &OsStr,
     probe: Probe,
-) -> Result<Command, String> {
+) -> Result<Command, LoadError> {
     match &manifest.entry {
         Entry::Script(script) => {
-            let file = inside(dir, &script.path, "entry")?;
+            let file = inside(dir, &script.path, Part::Entry)?;
             let (program, args) = interpreter(&script.interpreter, dir, path_var, probe)
-                .ok_or_else(|| format!("interpreter {} not found", script.interpreter))?;
+                .ok_or_else(|| LoadError::NoInterpreter {
+                    interpreter: script.interpreter.clone(),
+                })?;
 
             let mut command = Command::new(program);
             command.args(args).arg(file);
@@ -722,33 +753,34 @@ fn entry_with(
         }
 
         Entry::Native(builds) => {
-            let rel = builds
-                .get(platform)
-                .ok_or_else(|| format!("no build for {platform}"))?;
+            let rel = builds.get(platform).ok_or_else(|| LoadError::NoBuild {
+                platform: platform.to_string(),
+            })?;
 
-            Ok(Command::new(inside(dir, rel, "entry")?))
+            Ok(Command::new(inside(dir, rel, Part::Entry)?))
         }
     }
 }
 
-fn inside(dir: &Path, rel: &str, what: &str) -> Result<PathBuf, String> {
+fn inside(dir: &Path, rel: &str, part: Part) -> Result<PathBuf, LoadError> {
     let rel_path = Path::new(rel);
     let plain = rel_path
         .components()
         .all(|c| matches!(c, Component::Normal(_)));
+    let path = rel.to_string();
     if rel.is_empty() || !plain {
-        return Err(format!("{what} path {rel:?} leaves the plugin folder"));
+        return Err(LoadError::Leaves { part, path });
     }
 
     let full = dir.join(rel_path);
     if !full.is_file() {
-        return Err(format!("{what} {rel} is missing"));
+        return Err(LoadError::Missing { part, path });
     }
 
     Ok(full)
 }
 
-pub fn icon_for(manifest: &Manifest, dir: &Path) -> Result<Option<Vec<u8>>, String> {
+pub fn icon_for(manifest: &Manifest, dir: &Path) -> Result<Option<Vec<u8>>, LoadError> {
     let Some(rel) = manifest
         .capabilities
         .source
@@ -762,7 +794,10 @@ pub fn icon_for(manifest: &Manifest, dir: &Path) -> Result<Option<Vec<u8>>, Stri
     svg_in(dir, rel).map(Some)
 }
 
-pub fn action_icons_for(manifest: &Manifest, dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
+pub fn action_icons_for(
+    manifest: &Manifest,
+    dir: &Path,
+) -> Result<Vec<(String, Vec<u8>)>, LoadError> {
     let Some(source) = manifest.capabilities.source.as_ref() else {
         return Ok(Vec::new());
     };
@@ -774,25 +809,34 @@ pub fn action_icons_for(manifest: &Manifest, dir: &Path) -> Result<Vec<(String, 
         .map(|action| {
             svg_in(dir, &action.icon)
                 .map(|bytes| (action.id.clone(), bytes))
-                .map_err(|e| format!("action {:?}: {e}", action.id))
+                .map_err(|e| LoadError::ActionIcon {
+                    action: action.id.clone(),
+                    error: Box::new(e),
+                })
         })
         .collect()
 }
 
-fn svg_in(dir: &Path, rel: &str) -> Result<Vec<u8>, String> {
+fn svg_in(dir: &Path, rel: &str) -> Result<Vec<u8>, LoadError> {
+    let named = || rel.to_string();
     if !rel.to_ascii_lowercase().ends_with(".svg") {
-        return Err(format!("icon {rel} isn't an .svg file"));
+        return Err(LoadError::IconNotSvg { path: named() });
     }
 
-    let path = inside(dir, rel, "icon")?;
-    let size = std::fs::metadata(&path)
-        .map_err(|e| format!("icon {rel}: {e}"))?
-        .len();
+    let unreadable = |e: std::io::Error| LoadError::IconUnreadable {
+        path: named(),
+        reason: e.to_string(),
+    };
+    let path = inside(dir, rel, Part::Icon)?;
+    let size = std::fs::metadata(&path).map_err(unreadable)?.len();
     if size > MAX_ICON_BYTES {
-        return Err(format!("icon {rel} is over {} KiB", MAX_ICON_BYTES / 1024));
+        return Err(LoadError::IconTooLarge {
+            path: named(),
+            kib: MAX_ICON_BYTES / 1024,
+        });
     }
 
-    let bytes = std::fs::read(&path).map_err(|e| format!("icon {rel}: {e}"))?;
+    let bytes = std::fs::read(&path).map_err(unreadable)?;
 
     // The SVG renderer reads an <image> or <feImage> from disk, so an icon could draw any file.
     let text = String::from_utf8_lossy(&bytes).to_ascii_lowercase();
@@ -800,7 +844,7 @@ fn svg_in(dir: &Path, rel: &str) -> Result<Vec<u8>, String> {
         .iter()
         .any(|tag| text.contains(tag))
     {
-        return Err(format!("icon {rel} embeds an image, which an icon can't"));
+        return Err(LoadError::IconEmbedsImage { path: named() });
     }
 
     Ok(bytes)
@@ -1187,7 +1231,7 @@ mod tests {
             (r#"{ "add": "add", "remove": "add" }"#, "one action"),
         ];
         for (favourites, why) in cases {
-            let err = parse(&with_favourites(favourites)).unwrap_err();
+            let err = parse(&with_favourites(favourites)).unwrap_err().to_string();
             assert!(err.contains(why), "{favourites}: {err}");
         }
     }
@@ -1217,14 +1261,16 @@ mod tests {
         ];
 
         for (actions, why) in cases {
-            let err = parse(&with_actions(actions)).unwrap_err();
+            let err = parse(&with_actions(actions)).unwrap_err().to_string();
             assert!(err.contains(why), "{actions}: {err}");
         }
     }
 
     #[test]
     fn an_unknown_key_is_refused() {
-        let err = parse(&script_manifest(r#", "tools": []"#)).unwrap_err();
+        let err = parse(&script_manifest(r#", "tools": []"#))
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("unknown field"), "{err}");
 
         let entry = script_manifest("").replace(
@@ -1272,7 +1318,7 @@ mod tests {
     fn an_api_out_of_range_is_refused() {
         for api in [0, 2] {
             let text = script_manifest("").replace(r#""api": 1"#, &format!(r#""api": {api}"#));
-            let err = parse(&text).unwrap_err();
+            let err = parse(&text).unwrap_err().to_string();
             assert!(err.contains(&format!("api {api}")), "{err}");
         }
 
@@ -1307,7 +1353,12 @@ mod tests {
             &accept,
         )
         .unwrap_err();
-        assert_eq!(err, "no build for windows-x86_64");
+        assert_eq!(
+            err,
+            LoadError::NoBuild {
+                platform: "windows-x86_64".into()
+            }
+        );
 
         let command = entry_with(
             &manifest,
@@ -1335,7 +1386,16 @@ mod tests {
                 &accept,
             )
             .unwrap_err();
-            assert!(err.contains("leaves the plugin folder"), "{rel}: {err}");
+            assert!(
+                matches!(
+                    err,
+                    LoadError::Leaves {
+                        part: Part::Entry,
+                        ..
+                    }
+                ),
+                "{rel}: {err}"
+            );
         }
     }
 
@@ -1368,7 +1428,12 @@ mod tests {
             &accept,
         )
         .unwrap_err();
-        assert_eq!(err, "interpreter python3 not found");
+        assert_eq!(
+            err,
+            LoadError::NoInterpreter {
+                interpreter: "python3".into()
+            }
+        );
     }
 
     #[test]
@@ -1439,7 +1504,12 @@ mod tests {
         let none = |_: &Path, _: &[&str]| false;
         let err =
             entry_with(&manifest, &package, "linux-x86_64", bin.as_os_str(), &none).unwrap_err();
-        assert_eq!(err, "interpreter python3 not found");
+        assert_eq!(
+            err,
+            LoadError::NoInterpreter {
+                interpreter: "python3".into()
+            }
+        );
     }
 
     #[test]
@@ -1594,7 +1664,7 @@ mod tests {
     fn a_source_browser_on_another_source_is_refused() {
         for source in ["plugin:someone-else", "", "local"] {
             let text = with_panels(&format!("[{}]", source_browser("Tones", source)));
-            let err = parse(&text).unwrap_err();
+            let err = parse(&text).unwrap_err().to_string();
             assert!(err.contains("its own source"), "{source:?}: {err}");
         }
 
@@ -1609,7 +1679,7 @@ mod tests {
         let text = with_panels(
             r#"[{ "name": "Pair", "preset": { "panel_name": "group", "children": [{ "panel_name": "library", "children": [], "info": { "panel": {} } }], "info": { "panel": {} } } }]"#,
         );
-        let err = parse(&text).unwrap_err();
+        let err = parse(&text).unwrap_err().to_string();
         assert!(err.contains("single panel"), "{err}");
     }
 
@@ -1640,7 +1710,7 @@ mod tests {
             "[{0}, {0}]",
             source_browser("Tones", "plugin:example-tones")
         ));
-        let err = parse(&twice).unwrap_err();
+        let err = parse(&twice).unwrap_err().to_string();
         assert!(err.contains("twice"), "{err}");
     }
 
@@ -1678,13 +1748,17 @@ mod tests {
         );
         assert_eq!(manifest.capabilities.source, None);
 
-        let blank = parse(&renderer_manifest(r#"{ "renderer": { "label": " " } }"#)).unwrap_err();
+        let blank = parse(&renderer_manifest(r#"{ "renderer": { "label": " " } }"#))
+            .unwrap_err()
+            .to_string();
         assert!(blank.contains("no label"), "{blank}");
     }
 
     fn renderer_asking(fields: &str) -> Result<RendererCap, String> {
         let capabilities = format!(r#"{{ "renderer": {{ "label": "Bars", {fields} }} }}"#);
-        parse(&renderer_manifest(&capabilities)).map(|m| m.capabilities.renderer.unwrap())
+        parse(&renderer_manifest(&capabilities))
+            .map(|m| m.capabilities.renderer.unwrap())
+            .map_err(String::from)
     }
 
     #[test]
@@ -1758,6 +1832,7 @@ mod tests {
             r#""capabilities": { "source": { "label": "Tones", "scrobble": false } }"#,
             &format!(r#""capabilities": {{ "source": {{ "label": "Tones" }}{caps} }}"#),
         ))
+        .map_err(String::from)
     }
 
     #[test]
@@ -1864,7 +1939,7 @@ mod tests {
             r#"{ "type": "string" }"#,
             r#"{ "type": "integer", "format": "folder" }"#,
         ] {
-            let err = with_schema(property).unwrap_err();
+            let err = with_schema(property).unwrap_err().to_string();
             assert!(err.contains("format"), "{property}: {err}");
         }
 
@@ -1881,7 +1956,7 @@ mod tests {
             let text = renderer_manifest(&format!(
                 r#"{{ "renderer": {{ "label": "Bars" }}, {caps} }}"#
             ));
-            let err = parse(&text).unwrap_err();
+            let err = parse(&text).unwrap_err().to_string();
             assert!(
                 err.contains("asks under capabilities.renderer"),
                 "{caps}: {err}"
@@ -2069,7 +2144,9 @@ mod tests {
         ];
 
         for (capabilities, named) in cases {
-            let err = parse(&renderer_manifest(capabilities)).unwrap_err();
+            let err = parse(&renderer_manifest(capabilities))
+                .unwrap_err()
+                .to_string();
             assert!(
                 err.contains("a renderer declares nothing else") && err.contains(named),
                 "{capabilities}: {err}"
@@ -2108,6 +2185,12 @@ mod tests {
             &accept,
         )
         .unwrap_err();
-        assert_eq!(err, "entry tones.py is missing");
+        assert_eq!(
+            err,
+            LoadError::Missing {
+                part: Part::Entry,
+                path: "tones.py".into()
+            }
+        );
     }
 }

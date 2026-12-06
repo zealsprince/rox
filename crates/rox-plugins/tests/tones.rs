@@ -55,6 +55,8 @@ fn the_folder_loads_as_a_plugin_and_hashes() {
         tones.runs()
             || tones
                 .error
+                .as_ref()
+                .map(ToString::to_string)
                 .as_deref()
                 .is_some_and(|e| e.contains("interpreter"))
     );

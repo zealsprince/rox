@@ -1576,6 +1576,49 @@ package-wrong-folder-plugin = Это плагин. Его папка должн�
 package-wrong-folder-renderer = Это рендерер. Его папка должна лежать в папке рендереров и содержать манифест renderer.json.
 package-wrong-place-plugin = Это плагин. Его файл .roxp должен лежать в папке плагинов.
 package-wrong-place-renderer = Это рендерер. Его файл .roxr должен лежать в папке рендереров.
+plugin-error-unreadable = Не удалось прочитать { $file }: { $reason }
+plugin-error-not-plain = { $file } не является обычным файлом
+plugin-error-too-large = { $file } больше { $max } байт
+plugin-error-json = { $file } не является корректным JSON: { $detail }
+plugin-error-not-utf8 = { $file } не является текстом в UTF-8
+plugin-error-bad-id = { $kind ->
+    [renderer] { $file }: «{ $id }» не является допустимым id рендерера
+   *[plugin] { $file }: «{ $id }» не является допустимым id плагина
+}
+plugin-error-api = { $file } требует API { $api }, а эта версия rox поддерживает от { $min } до { $max }
+plugin-error-rule = Манифест нарушает правило: { $detail }
+plugin-error-no-interpreter = Интерпретатор { $interpreter } не найден
+plugin-error-no-build = Нет сборки для { $platform }
+plugin-error-entry-leaves = Путь запуска «{ $path }» выходит за пределы папки плагина
+plugin-error-icon-leaves = Путь к значку «{ $path }» выходит за пределы папки плагина
+plugin-error-entry-missing = Файл запуска { $path } отсутствует
+plugin-error-icon-missing = Значок { $path } отсутствует
+plugin-error-icon-not-svg = Значок { $path } не является файлом .svg
+plugin-error-icon-too-large = Значок { $path } больше { $kib } КиБ
+plugin-error-icon-unreadable = Не удалось прочитать значок { $path }: { $reason }
+plugin-error-icon-embeds-image = Значок { $path } встраивает изображение, а значку это запрещено
+plugin-error-action-icon = Действие { $action }: { $reason }
+plugin-error-package-symlink = Пакет является символической ссылкой
+plugin-error-folder-symlink = Папка является символической ссылкой
+plugin-error-held-folder = { $kind ->
+    [renderer] Папка { $holder } уже содержит рендерер { $id }
+   *[plugin] Папка { $holder } уже содержит плагин { $id }
+}
+plugin-error-held-package = { $kind ->
+    [renderer] { $holder } уже содержит рендерер { $id }
+   *[plugin] { $holder } уже содержит плагин { $id }
+}
+plugin-error-folder-named = { $kind ->
+    [renderer] Папка называется { $folder }, но содержит рендерер { $id }
+   *[plugin] Папка называется { $folder }, но содержит плагин { $id }
+}
+plugin-error-reserved = Папка содержит { $name }/, имя, зарезервированное для подписей
+plugin-error-hash = Не удалось прочитать папку для проверки: { $detail }
+plugin-error-not-a-package = Это не файл .roxp или .roxr
+plugin-error-not-readable = Это не пакет, который rox может прочитать
+plugin-error-no-manifest = В пакете нет { $file }
+plugin-error-not-at-top = { $file } должен лежать в корне пакета, а не в { $folder }/
+plugin-error-archive = Не удалось открыть пакет: { $detail }
 previews-from = Скриншоты от { $name }
 previews-thumb-tip = Скриншоты от { $name }. Нажмите, чтобы увеличить
 previews-window-title = Скриншоты: { $name }

@@ -149,7 +149,7 @@ fn a_wrapped_folder_says_where_the_manifest_belongs() {
     let archive = scratch.plugins().join("tones.roxp");
     rox_package::pack(&archive, &files).unwrap();
 
-    let err = package::peek(&archive).unwrap_err();
+    let err = package::peek(&archive).unwrap_err().to_string();
     assert!(
         err.contains("top of the package") && err.contains("tones/"),
         "{err}"
@@ -304,7 +304,11 @@ fn the_scan_lists_a_package_and_a_folder_shadows_it() {
         .collect();
     assert_eq!(origins, [("tones", true), ("tones", false)]);
 
-    let shadowed = found[1].error.as_deref().unwrap_or_default();
+    let shadowed = found[1]
+        .error
+        .as_ref()
+        .map(ToString::to_string)
+        .unwrap_or_default();
     assert!(shadowed.contains("the folder plugins/tones"), "{shadowed}");
     assert!(
         !scratch.copies(Kind::Plugin, "tones").exists(),
@@ -331,7 +335,11 @@ fn two_packages_with_one_id_fail_the_second() {
         found[1].origin,
         Origin::Package(scratch.plugins().join("b.roxp"))
     );
-    let error = found[1].error.as_deref().unwrap_or_default();
+    let error = found[1]
+        .error
+        .as_ref()
+        .map(ToString::to_string)
+        .unwrap_or_default();
     assert!(
         error.contains("a.roxp already holds plugin tones"),
         "{error}"
@@ -424,11 +432,13 @@ fn a_package_under_the_other_kinds_names_says_how_it_ships() {
     ];
 
     for (archive, kind) in cases {
-        let refused = package::peek(&archive).unwrap_err();
+        let refused = package::peek(&archive).unwrap_err().to_string();
         assert_eq!(refused, kind.wrong(Wrong::File), "{}", archive.display());
     }
 
-    let refused = package::peek(&dir.join("look.zip")).unwrap_err();
+    let refused = package::peek(&dir.join("look.zip"))
+        .unwrap_err()
+        .to_string();
     assert_eq!(refused, "it isn't a .roxp or .roxr file");
 }
 
@@ -475,12 +485,20 @@ fn a_package_in_the_other_kinds_folder_lists_on_its_own_page() {
 
     assert_eq!(by_id("bars").kind, Kind::Renderer);
     assert_eq!(
-        by_id("bars").error.as_deref(),
+        by_id("bars")
+            .error
+            .as_ref()
+            .map(ToString::to_string)
+            .as_deref(),
         Some(Kind::Renderer.wrong(Wrong::Place).as_str())
     );
     assert_eq!(by_id("tones").kind, Kind::Plugin);
     assert_eq!(
-        by_id("tones").error.as_deref(),
+        by_id("tones")
+            .error
+            .as_ref()
+            .map(ToString::to_string)
+            .as_deref(),
         Some(Kind::Plugin.wrong(Wrong::Place).as_str())
     );
     assert!(!scratch.cache().exists(), "neither unpacks");
@@ -524,7 +542,7 @@ fn a_folder_under_the_other_kinds_names_says_where_it_goes() {
         };
         assert_eq!(loaded.kind, kind, "{}", loaded.id);
         assert_eq!(
-            loaded.error.as_deref(),
+            loaded.error.as_ref().map(ToString::to_string).as_deref(),
             Some(kind.wrong(Wrong::Folder).as_str()),
             "{}",
             loaded.id
@@ -580,6 +598,8 @@ fn a_plugin_and_a_renderer_share_an_id() {
     assert!(
         found.iter().all(|l| !l
             .error
+            .as_ref()
+            .map(ToString::to_string)
             .as_deref()
             .unwrap_or_default()
             .contains("already holds")),
@@ -634,7 +654,7 @@ fn a_renderer_packed_as_a_plugin_lists_on_the_renderers_page() {
         .unwrap();
     assert_eq!(left.kind, Kind::Renderer);
     assert_eq!(
-        left.error.as_deref(),
+        left.error.as_ref().map(ToString::to_string).as_deref(),
         Some(Kind::Renderer.wrong(Wrong::File).as_str())
     );
     assert!(stuck.exists());

@@ -1590,6 +1590,49 @@ package-wrong-folder-plugin = Esto es un plugin. Su carpeta va en la carpeta de 
 package-wrong-folder-renderer = Esto es un renderizador. Su carpeta va en la carpeta de renderizadores y contiene un manifiesto renderer.json.
 package-wrong-place-plugin = Esto es un plugin. Su archivo .roxp va en la carpeta de plugins.
 package-wrong-place-renderer = Esto es un renderizador. Su archivo .roxr va en la carpeta de renderizadores.
+plugin-error-unreadable = No se pudo leer { $file }: { $reason }
+plugin-error-not-plain = { $file } no es un archivo normal
+plugin-error-too-large = { $file } ocupa más de { $max } bytes
+plugin-error-json = { $file } no es JSON válido: { $detail }
+plugin-error-not-utf8 = { $file } no es texto UTF-8
+plugin-error-bad-id = { $kind ->
+    [renderer] { $file }: «{ $id }» no es un id de renderizador válido
+   *[plugin] { $file }: «{ $id }» no es un id de plugin válido
+}
+plugin-error-api = { $file } pide la API { $api }, y este rox admite de { $min } a { $max }
+plugin-error-rule = El manifiesto incumple una regla: { $detail }
+plugin-error-no-interpreter = No se encontró el intérprete { $interpreter }
+plugin-error-no-build = No hay una compilación para { $platform }
+plugin-error-entry-leaves = La ruta de entrada «{ $path }» sale de la carpeta del plugin
+plugin-error-icon-leaves = La ruta del icono «{ $path }» sale de la carpeta del plugin
+plugin-error-entry-missing = Falta el archivo de entrada { $path }
+plugin-error-icon-missing = Falta el icono { $path }
+plugin-error-icon-not-svg = El icono { $path } no es un archivo .svg
+plugin-error-icon-too-large = El icono { $path } ocupa más de { $kib } KiB
+plugin-error-icon-unreadable = No se pudo leer el icono { $path }: { $reason }
+plugin-error-icon-embeds-image = El icono { $path } incrusta una imagen, y un icono no puede hacerlo
+plugin-error-action-icon = Acción { $action }: { $reason }
+plugin-error-package-symlink = El paquete es un enlace simbólico
+plugin-error-folder-symlink = La carpeta es un enlace simbólico
+plugin-error-held-folder = { $kind ->
+    [renderer] La carpeta { $holder } ya contiene el renderizador { $id }
+   *[plugin] La carpeta { $holder } ya contiene el plugin { $id }
+}
+plugin-error-held-package = { $kind ->
+    [renderer] { $holder } ya contiene el renderizador { $id }
+   *[plugin] { $holder } ya contiene el plugin { $id }
+}
+plugin-error-folder-named = { $kind ->
+    [renderer] La carpeta se llama { $folder } pero contiene el renderizador { $id }
+   *[plugin] La carpeta se llama { $folder } pero contiene el plugin { $id }
+}
+plugin-error-reserved = La carpeta contiene { $name }/, un nombre reservado para firmas
+plugin-error-hash = No se pudo leer la carpeta para comprobarla: { $detail }
+plugin-error-not-a-package = No es un archivo .roxp ni .roxr
+plugin-error-not-readable = No es un paquete que rox pueda leer
+plugin-error-no-manifest = El paquete no contiene { $file }
+plugin-error-not-at-top = { $file } tiene que estar en la raíz del paquete, no dentro de { $folder }/
+plugin-error-archive = No se pudo abrir el paquete: { $detail }
 previews-from = Capturas de { $name }
 previews-thumb-tip = Capturas de { $name }. Haz clic para verlas más grandes
 previews-window-title = Capturas: { $name }

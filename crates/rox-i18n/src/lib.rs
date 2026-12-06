@@ -1,5 +1,6 @@
 pub mod format;
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, OnceLock, RwLock};
@@ -17,7 +18,23 @@ pub struct LocaleInfo {
     pub flag: &'static str,
     pub native: &'static str,
     pub aliases: &'static [&'static str],
+    /// The file's text in a release build. A debug build holds its path under the locales folder
+    /// and reads it at first use, so a string edit doesn't rebuild every crate above this one.
     ftl: &'static str,
+}
+
+#[cfg(not(debug_assertions))]
+macro_rules! ftl {
+    ($id:literal) => {
+        include_str!(concat!("../locales/", $id, "/rox.ftl"))
+    };
+}
+
+#[cfg(debug_assertions)]
+macro_rules! ftl {
+    ($id:literal) => {
+        concat!($id, "/rox.ftl")
+    };
 }
 
 pub const SOURCE_LOCALE: &str = "en-CA";
@@ -57,7 +74,7 @@ pub const LOCALES: &[LocaleInfo] = &[
             "en",
             "en-ca",
         ],
-        ftl: include_str!("../locales/en-CA/rox.ftl"),
+        ftl: ftl!("en-CA"),
     },
     LocaleInfo {
         id: "de",
@@ -95,7 +112,7 @@ pub const LOCALES: &[LocaleInfo] = &[
             "deguo",
             "de",
         ],
-        ftl: include_str!("../locales/de/rox.ftl"),
+        ftl: ftl!("de"),
     },
     LocaleInfo {
         id: "fr",
@@ -133,7 +150,7 @@ pub const LOCALES: &[LocaleInfo] = &[
             "faguo",
             "fr",
         ],
-        ftl: include_str!("../locales/fr/rox.ftl"),
+        ftl: ftl!("fr"),
     },
     LocaleInfo {
         id: "it",
@@ -163,7 +180,7 @@ pub const LOCALES: &[LocaleInfo] = &[
             "yidali",
             "it",
         ],
-        ftl: include_str!("../locales/it/rox.ftl"),
+        ftl: ftl!("it"),
     },
     LocaleInfo {
         id: "es",
@@ -187,7 +204,7 @@ pub const LOCALES: &[LocaleInfo] = &[
             "іспанія",
             "es",
         ],
-        ftl: include_str!("../locales/es/rox.ftl"),
+        ftl: ftl!("es"),
     },
     LocaleInfo {
         id: "pt-BR",
@@ -218,7 +235,7 @@ pub const LOCALES: &[LocaleInfo] = &[
             "pt",
             "pt-br",
         ],
-        ftl: include_str!("../locales/pt-BR/rox.ftl"),
+        ftl: ftl!("pt-BR"),
     },
     LocaleInfo {
         id: "ru",
@@ -242,7 +259,7 @@ pub const LOCALES: &[LocaleInfo] = &[
             "russo",
             "ru",
         ],
-        ftl: include_str!("../locales/ru/rox.ftl"),
+        ftl: ftl!("ru"),
     },
     LocaleInfo {
         id: "uk",
@@ -278,7 +295,7 @@ pub const LOCALES: &[LocaleInfo] = &[
             "uk",
             "ua",
         ],
-        ftl: include_str!("../locales/uk/rox.ftl"),
+        ftl: ftl!("uk"),
     },
     LocaleInfo {
         id: "ja",
@@ -300,7 +317,7 @@ pub const LOCALES: &[LocaleInfo] = &[
             "ja",
             "jp",
         ],
-        ftl: include_str!("../locales/ja/rox.ftl"),
+        ftl: ftl!("ja"),
     },
     LocaleInfo {
         id: "zh-Hans",
@@ -330,9 +347,48 @@ pub const LOCALES: &[LocaleInfo] = &[
             "zh-hans",
             "zh-cn",
         ],
-        ftl: include_str!("../locales/zh-Hans/rox.ftl"),
+        ftl: ftl!("zh-Hans"),
     },
 ];
+
+#[cfg(not(debug_assertions))]
+fn ftl_text(loc: &LocaleInfo) -> Cow<'static, str> {
+    Cow::Borrowed(loc.ftl)
+}
+
+/// A missing folder or file leaves that locale empty, so its keys render the missing-key way.
+#[cfg(debug_assertions)]
+fn ftl_text(loc: &LocaleInfo) -> Cow<'static, str> {
+    use std::path::PathBuf;
+
+    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    let dir = DIR.get_or_init(|| {
+        let dir = std::env::var_os("ROX_LOCALES_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/locales").into());
+        if dir.is_dir() {
+            return Some(dir);
+        }
+
+        eprintln!(
+            "rox: no locale folder at {}, set ROX_LOCALES_DIR",
+            dir.display()
+        );
+        None
+    });
+    let Some(dir) = dir else {
+        return Cow::Borrowed("");
+    };
+
+    let path = dir.join(loc.ftl);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Cow::Owned(text),
+        Err(err) => {
+            eprintln!("rox: couldn't read {}: {err}", path.display());
+            Cow::Borrowed("")
+        }
+    }
+}
 
 static BUNDLES: OnceLock<Vec<(LanguageIdentifier, Bundle)>> = OnceLock::new();
 
@@ -345,7 +401,7 @@ fn bundles() -> &'static [(LanguageIdentifier, Bundle)] {
             .map(|loc| {
                 let lang: LanguageIdentifier =
                     loc.id.parse().expect("registry ids are static and valid");
-                let resource = match FluentResource::try_new(loc.ftl.to_string()) {
+                let resource = match FluentResource::try_new(ftl_text(loc).into_owned()) {
                     Ok(resource) => resource,
                     Err((resource, errors)) => {
                         for error in errors {
@@ -582,9 +638,13 @@ mod tests {
             .iter()
             .find(|loc| loc.id == SOURCE_LOCALE)
             .expect("source locale registered");
-        let want = inventory(source.ftl);
+        let want = inventory(&ftl_text(source));
+        // A debug build that can't find the files reads every locale as empty, and empty matches
+        // empty.
+        assert!(!want.is_empty(), "the source locale has no keys");
+
         for loc in LOCALES {
-            let got = inventory(loc.ftl);
+            let got = inventory(&ftl_text(loc));
             let missing: Vec<_> = want.difference(&got).collect();
             let extra: Vec<_> = got.difference(&want).collect();
             assert!(
@@ -663,12 +723,12 @@ mod tests {
             .iter()
             .find(|loc| loc.id == SOURCE_LOCALE)
             .expect("source locale registered");
-        let want = inventory(source.ftl);
+        let want = inventory(&ftl_text(source));
         for loc in LOCALES {
             if loc.id == SOURCE_LOCALE {
                 continue;
             }
-            for (key, got) in inventory(loc.ftl) {
+            for (key, got) in inventory(&ftl_text(loc)) {
                 let Some(want) = want.get(&key) else { continue };
                 let dropped: Vec<_> = want.difference(&got).collect();
                 let invented: Vec<_> = got.difference(want).collect();
@@ -728,7 +788,7 @@ mod tests {
             let lang: LanguageIdentifier = loc.id.parse().expect("registry ids are valid");
             let want = needed(&lang);
             let resource =
-                FluentResource::try_new(loc.ftl.to_string()).expect("locale file parses");
+                FluentResource::try_new(ftl_text(loc).into_owned()).expect("locale file parses");
             for entry in resource.entries() {
                 let ast::Entry::Message(message) = entry else {
                     continue;

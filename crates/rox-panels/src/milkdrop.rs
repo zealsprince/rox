@@ -2181,7 +2181,9 @@ impl MilkdropPanel {
                             .text_xs()
                             .text_color(palette::text_muted())
                             .child(headline)
-                            .child(detail)
+                            // Wrapped to a column, so a wide panel's message stays clear of
+                            // an inspector open at the canvas edge.
+                            .child(div().max_w(px(420.)).child(detail))
                             .into_any_element(),
                     )
                 })),

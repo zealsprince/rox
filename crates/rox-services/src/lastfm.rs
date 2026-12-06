@@ -43,6 +43,121 @@ pub(crate) fn reply_missing(field: &str) -> String {
     .to_string()
 }
 
+/// A scrobbler that signs in through a browser approval, the flow both scrobblers share.
+pub(crate) trait SignIn: Sized + 'static {
+    fn phase_mut(&mut self) -> &mut AuthPhase;
+}
+
+type Params = BTreeMap<String, String>;
+
+/// Asks for a token, then opens `approve(token)`, the page where the user approves it.
+pub(crate) fn begin_sign_in<T: SignIn, E: std::fmt::Display>(
+    this: &mut T,
+    api_key: String,
+    call: impl FnOnce(&str, Params) -> Result<serde_json::Value, E> + Send + 'static,
+    approve: impl FnOnce(&str) -> String + 'static,
+    label: &'static str,
+    cx: &mut Context<T>,
+) {
+    *this.phase_mut() = AuthPhase::Requesting;
+    cx.notify();
+
+    cx.spawn(async move |this, cx| {
+        let result = cx
+            .background_executor()
+            .spawn(async move { request_token(&api_key, call) })
+            .await;
+        this.update(cx, |this, cx| {
+            match result {
+                Ok(token) => {
+                    rox_core::desktop::open_url(cx, label, &approve(&token));
+                    *this.phase_mut() = AuthPhase::Waiting(token);
+                }
+                Err(e) => *this.phase_mut() = AuthPhase::Failed(AuthStep::Token.failed(e)),
+            }
+            cx.notify();
+        })
+        .ok();
+    })
+    .detach();
+}
+
+/// Trades the approved token for a session and hands `connected` its key and user name.
+pub(crate) fn finish_sign_in<T: SignIn, E: std::fmt::Display>(
+    this: &mut T,
+    api_key: String,
+    call: impl FnOnce(&str, Params) -> Result<serde_json::Value, E> + Send + 'static,
+    connected: impl FnOnce(&mut T, String, String, &mut Context<T>) + 'static,
+    cx: &mut Context<T>,
+) {
+    let AuthPhase::Waiting(token) = this.phase_mut() else {
+        return;
+    };
+    let token = token.clone();
+
+    *this.phase_mut() = AuthPhase::Confirming;
+    cx.notify();
+
+    cx.spawn(async move |this, cx| {
+        let result = cx
+            .background_executor()
+            .spawn(async move { request_session(&api_key, token, call) })
+            .await;
+        this.update(cx, |this, cx| {
+            match result {
+                Ok((session_key, username)) => {
+                    *this.phase_mut() = AuthPhase::Idle;
+                    connected(this, session_key, username, cx);
+                }
+                Err(e) => *this.phase_mut() = AuthPhase::Failed(AuthStep::Session.failed(e)),
+            }
+            cx.notify();
+        })
+        .ok();
+    })
+    .detach();
+}
+
+fn request_token<E: std::fmt::Display>(
+    api_key: &str,
+    call: impl FnOnce(&str, Params) -> Result<serde_json::Value, E>,
+) -> Result<String, String> {
+    let mut params = BTreeMap::new();
+    params.insert("api_key".to_string(), api_key.to_string());
+
+    call("auth.getToken", params)
+        .map_err(|e| e.to_string())?
+        .get("token")
+        .and_then(|t| t.as_str())
+        .map(str::to_string)
+        .ok_or_else(|| reply_missing("token"))
+}
+
+/// The session's key and user name.
+fn request_session<E: std::fmt::Display>(
+    api_key: &str,
+    token: String,
+    call: impl FnOnce(&str, Params) -> Result<serde_json::Value, E>,
+) -> Result<(String, String), String> {
+    let mut params = BTreeMap::new();
+    params.insert("api_key".to_string(), api_key.to_string());
+    params.insert("token".to_string(), token);
+
+    let value = call("auth.getSession", params).map_err(|e| e.to_string())?;
+    let session = value
+        .get("session")
+        .ok_or_else(|| reply_missing("session"))?;
+    let read = |field: &str| {
+        session
+            .get(field)
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| reply_missing(&format!("session {field}")))
+    };
+
+    Ok((read("key")?, read("name")?))
+}
+
 const MIN_TRACK_SECS: f64 = 30.0;
 
 const LISTEN_FRACTION: f64 = 0.5;
@@ -249,6 +364,12 @@ struct LoveSend {
     method: &'static str,
     secret: String,
     params: BTreeMap<String, String>,
+}
+
+impl SignIn for Scrobbler {
+    fn phase_mut(&mut self) -> &mut AuthPhase {
+        &mut self.phase
+    }
 }
 
 pub struct Scrobbler {
@@ -480,92 +601,37 @@ impl Scrobbler {
             cx.notify();
             return;
         }
-        self.phase = AuthPhase::Requesting;
-        cx.notify();
-        let key = self.api_key().to_string();
+        let api_key = self.api_key().to_string();
+        let key = api_key.clone();
         let secret = self.api_secret().to_string();
-        cx.spawn(async move |this, cx| {
-            let request_key = key.clone();
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let mut params = BTreeMap::new();
-                    params.insert("api_key".to_string(), request_key);
-                    call("auth.getToken", &secret, params)
-                        .map_err(|e| e.to_string())?
-                        .get("token")
-                        .and_then(|t| t.as_str())
-                        .map(str::to_string)
-                        .ok_or_else(|| reply_missing("token"))
-                })
-                .await;
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok(token) => {
-                        rox_core::desktop::open_url(
-                            cx,
-                            "lastfm: sign in",
-                            &format!("https://www.Last.fm/api/auth/?api_key={key}&token={token}"),
-                        );
-                        this.phase = AuthPhase::Waiting(token);
-                    }
-                    Err(e) => this.phase = AuthPhase::Failed(AuthStep::Token.failed(e)),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+        let approve =
+            move |token: &str| format!("https://www.Last.fm/api/auth/?api_key={key}&token={token}");
+        begin_sign_in(
+            self,
+            api_key,
+            move |method, params| call(method, &secret, params),
+            approve,
+            "lastfm: sign in",
+            cx,
+        );
     }
 
     pub fn finish_auth(&mut self, cx: &mut Context<Self>) {
-        let AuthPhase::Waiting(token) = &self.phase else {
-            return;
-        };
-        let token = token.clone();
-        self.phase = AuthPhase::Confirming;
-        cx.notify();
-        let key = self.api_key().to_string();
+        let api_key = self.api_key().to_string();
         let secret = self.api_secret().to_string();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let mut params = BTreeMap::new();
-                    params.insert("api_key".to_string(), key);
-                    params.insert("token".to_string(), token);
-                    let value =
-                        call("auth.getSession", &secret, params).map_err(|e| e.to_string())?;
-                    let session = value
-                        .get("session")
-                        .ok_or_else(|| reply_missing("session"))?;
-                    let read = |field: &str| {
-                        session
-                            .get(field)
-                            .and_then(|v| v.as_str())
-                            .map(str::to_string)
-                            .ok_or_else(|| reply_missing(&format!("session {field}")))
-                    };
-                    Ok::<_, String>((read("key")?, read("name")?))
-                })
-                .await;
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok((session_key, username)) => {
-                        let api_key = this.api_key().to_string();
-                        this.config.connect(&api_key, session_key, username);
-                        this.phase = AuthPhase::Idle;
-                        this.persist();
+        finish_sign_in(
+            self,
+            api_key,
+            move |method, params| call(method, &secret, params),
+            |this, session_key, username, cx| {
+                let api_key = this.api_key().to_string();
+                this.config.connect(&api_key, session_key, username);
+                this.persist();
 
-                        this.seed_favourites(cx);
-                    }
-                    Err(e) => this.phase = AuthPhase::Failed(AuthStep::Session.failed(e)),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+                this.seed_favourites(cx);
+            },
+            cx,
+        );
     }
 
     pub fn disconnect(&mut self, cx: &mut Context<Self>) {
@@ -1036,6 +1102,60 @@ mod tests {
         assert!(
             missing.contains("session key") && !missing.contains('\u{27e6}'),
             "{missing}"
+        );
+    }
+
+    #[test]
+    fn a_token_request_carries_the_key_and_reads_the_token() {
+        let token = super::request_token("key", |method, params| {
+            assert_eq!(method, "auth.getToken");
+            assert_eq!(params.get("api_key").map(String::as_str), Some("key"));
+            assert_eq!(params.len(), 1);
+            Ok::<_, String>(serde_json::json!({ "token": "t1" }))
+        });
+        assert_eq!(token, Ok("t1".to_string()));
+    }
+
+    #[test]
+    fn a_token_request_fails_on_an_error_or_a_reply_without_a_token() {
+        rox_i18n::pin_thread_locale("en-CA");
+
+        let refused = super::request_token("key", |_, _| Err("Invalid API key"));
+        assert_eq!(refused, Err("Invalid API key".to_string()));
+
+        let empty = super::request_token("key", |_, _| Ok::<_, String>(serde_json::json!({})));
+        assert_eq!(empty, Err(super::reply_missing("token")));
+    }
+
+    #[test]
+    fn a_session_request_sends_the_token_and_reads_key_and_name() {
+        let session = super::request_session("key", "t1".to_string(), |method, params| {
+            assert_eq!(method, "auth.getSession");
+            assert_eq!(params.get("api_key").map(String::as_str), Some("key"));
+            assert_eq!(params.get("token").map(String::as_str), Some("t1"));
+            Ok::<_, String>(serde_json::json!({ "session": { "key": "sk", "name": "listener" } }))
+        });
+        assert_eq!(session, Ok(("sk".to_string(), "listener".to_string())));
+    }
+
+    #[test]
+    fn a_session_reply_missing_a_field_names_it() {
+        rox_i18n::pin_thread_locale("en-CA");
+
+        let reply = |value: serde_json::Value| {
+            super::request_session("key", "t1".to_string(), move |_, _| Ok::<_, String>(value))
+        };
+        assert_eq!(
+            reply(serde_json::json!({})),
+            Err(super::reply_missing("session"))
+        );
+        assert_eq!(
+            reply(serde_json::json!({ "session": { "key": "sk" } })),
+            Err(super::reply_missing("session name"))
+        );
+        assert_eq!(
+            reply(serde_json::json!({ "session": { "name": "listener" } })),
+            Err(super::reply_missing("session key"))
         );
     }
 

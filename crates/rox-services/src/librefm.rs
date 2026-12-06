@@ -6,13 +6,19 @@ use rox_core::settings::Settings;
 use rox_net::lastfm::AuthPhase;
 use rox_net::librefm::{self, API_KEY, AUTH_URL};
 
-use crate::lastfm::{AuthStep, Crossed, Scrobbler, Started, reply_missing};
+use crate::lastfm::{Crossed, Scrobbler, SignIn, Started, begin_sign_in, finish_sign_in};
 
 pub struct LibreFm {
     config: rox_core::settings::LibreFm,
     phase: AuthPhase,
     _started: Subscription,
     _crossed: Subscription,
+}
+
+impl SignIn for LibreFm {
+    fn phase_mut(&mut self) -> &mut AuthPhase {
+        &mut self.phase
+    }
 }
 
 impl LibreFm {
@@ -53,85 +59,28 @@ impl LibreFm {
     }
 
     pub fn begin_auth(&mut self, cx: &mut Context<Self>) {
-        self.phase = AuthPhase::Requesting;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let mut params = BTreeMap::new();
-                    params.insert("api_key".to_string(), API_KEY.to_string());
-                    librefm::call("auth.getToken", params)
-                        .map_err(|e| e.to_string())?
-                        .get("token")
-                        .and_then(|t| t.as_str())
-                        .map(str::to_string)
-                        .ok_or_else(|| reply_missing("token"))
-                })
-                .await;
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok(token) => {
-                        rox_core::desktop::open_url(
-                            cx,
-                            "librefm: sign in",
-                            &format!("{AUTH_URL}?api_key={API_KEY}&token={token}"),
-                        );
-                        this.phase = AuthPhase::Waiting(token);
-                    }
-                    Err(e) => this.phase = AuthPhase::Failed(AuthStep::Token.failed(e)),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+        begin_sign_in(
+            self,
+            API_KEY.to_string(),
+            librefm::call,
+            |token| format!("{AUTH_URL}?api_key={API_KEY}&token={token}"),
+            "librefm: sign in",
+            cx,
+        );
     }
 
     pub fn finish_auth(&mut self, cx: &mut Context<Self>) {
-        let AuthPhase::Waiting(token) = &self.phase else {
-            return;
-        };
-        let token = token.clone();
-        self.phase = AuthPhase::Confirming;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let mut params = BTreeMap::new();
-                    params.insert("api_key".to_string(), API_KEY.to_string());
-                    params.insert("token".to_string(), token);
-                    let value =
-                        librefm::call("auth.getSession", params).map_err(|e| e.to_string())?;
-                    let session = value
-                        .get("session")
-                        .ok_or_else(|| reply_missing("session"))?;
-                    let read = |field: &str| {
-                        session
-                            .get(field)
-                            .and_then(|v| v.as_str())
-                            .map(str::to_string)
-                            .ok_or_else(|| reply_missing(&format!("session {field}")))
-                    };
-                    Ok::<_, String>((read("key")?, read("name")?))
-                })
-                .await;
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok((session_key, username)) => {
-                        this.config.session_key = session_key;
-                        this.config.username = username;
-                        this.phase = AuthPhase::Idle;
-                        this.persist();
-                    }
-                    Err(e) => this.phase = AuthPhase::Failed(AuthStep::Session.failed(e)),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+        finish_sign_in(
+            self,
+            API_KEY.to_string(),
+            librefm::call,
+            |this, session_key, username, _| {
+                this.config.session_key = session_key;
+                this.config.username = username;
+                this.persist();
+            },
+            cx,
+        );
     }
 
     pub fn disconnect(&mut self, cx: &mut Context<Self>) {

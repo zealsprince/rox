@@ -334,7 +334,23 @@ mod tests {
     use std::io::BufReader;
     use std::os::unix::net::UnixStream;
 
-    fn scratch_socket(name: &str) -> std::path::PathBuf {
+    /// Removes the socket on drop, so a panicking test doesn't leave it in the runtime folder.
+    /// The path stays where `socket_in` puts it, inside the socket path length limit.
+    struct ScratchSocket(PathBuf);
+
+    impl AsRef<std::path::Path> for ScratchSocket {
+        fn as_ref(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for ScratchSocket {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    fn scratch_socket(name: &str) -> ScratchSocket {
         let path = crate::socket_in(
             &std::env::temp_dir(),
             &format!("rox-ipc-test-{name}-{}.sock", std::process::id()),
@@ -342,12 +358,12 @@ mod tests {
         crate::ensure_socket_dir(&path);
         let _ = std::fs::remove_file(&path);
 
-        path
+        ScratchSocket(path)
     }
 
-    fn serve(name: &str) -> (std::path::PathBuf, Events) {
+    fn serve(name: &str) -> (ScratchSocket, Events) {
         let path = scratch_socket(name);
-        let server = Server::bind(&path).expect("bind scratch socket");
+        let server = Server::bind(path.as_ref()).expect("bind scratch socket");
         let (requests, events, _cleanup) = server.spawn();
         std::thread::spawn(move || {
             while let Ok(request) = requests.recv_blocking() {
@@ -402,8 +418,6 @@ mod tests {
 
         let unknown = call(&mut stream, r#"{"id":5,"method":"nope","params":{}}"#);
         assert_eq!(unknown["error"]["code"], -32601);
-
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
@@ -443,8 +457,6 @@ mod tests {
         );
         assert_eq!(echoed["id"], 9);
         assert_eq!(echoed["result"]["x"], 1);
-
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
@@ -482,18 +494,15 @@ mod tests {
             }
             assert!(drained < 10_000, "the whole flood arrived; nobody was cut");
         }
-
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
     fn socket_is_user_only() {
         use std::os::unix::fs::PermissionsExt as _;
         let path = scratch_socket("perm");
-        let server = Server::bind(&path).expect("bind scratch socket");
+        let server = Server::bind(path.as_ref()).expect("bind scratch socket");
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         drop(server);
-        let _ = std::fs::remove_file(&path);
     }
 }

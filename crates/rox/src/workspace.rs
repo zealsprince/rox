@@ -3018,6 +3018,8 @@ pub struct Workspace {
     menu_sub_slot: Option<usize>,
     menu_group_slot: Option<usize>,
     open_submenu: Option<usize>,
+    /// Read as a flyout opens, so the layouts flyout renders without touching settings.
+    menu_layouts: Vec<String>,
     open_subgroup: Option<usize>,
     menu_surfaces: [Option<Bounds<Pixels>>; 3],
     menubar_collapsed: bool,
@@ -3498,6 +3500,7 @@ impl Workspace {
             menu_sub_slot: None,
             menu_group_slot: None,
             open_submenu: None,
+            menu_layouts: Vec::new(),
             open_subgroup: None,
             menu_surfaces: [None; 3],
             menubar_collapsed: false,

@@ -1,8 +1,56 @@
 use super::*;
 
+use std::sync::LazyLock;
+use std::time::SystemTime;
+
+use rox_core::settings::PanelPreset;
 use rox_core::settings::panel_presets::SaveScope;
 
+/// The page's lists, reread only when a file they come from changes, so a render reads no
+/// settings. The legacy settings file is in the set because a missing look file falls back to it.
+#[derive(Default)]
+pub(super) struct LayoutLists {
+    stamps: Option<Vec<Option<(u64, SystemTime)>>>,
+    layouts: Vec<Preset>,
+    panel_presets: Vec<PanelPreset>,
+    global_presets: Vec<PanelPreset>,
+}
+
+/// Every path helper makes the data folder, so the paths are worked out once.
+static SOURCES: LazyLock<[PathBuf; 3]> = LazyLock::new(|| {
+    [
+        settings::look_path(),
+        settings::presets_path(),
+        settings::settings_path(),
+    ]
+});
+
+fn stamp(path: &Path) -> Option<(u64, SystemTime)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
 impl SettingsWindow {
+    /// Runs while the page can build: it's open, or a search spans every page.
+    pub(super) fn sync_layout_lists(&mut self, building: bool) {
+        if !building {
+            return;
+        }
+
+        let stamps: Vec<_> = SOURCES.iter().map(|path| stamp(path)).collect();
+        if self.layout_lists.stamps.as_ref() == Some(&stamps) {
+            return;
+        }
+
+        let settings = Settings::load();
+        self.layout_lists = LayoutLists {
+            stamps: Some(stamps),
+            layouts: rox_core::settings::layouts::all(&settings),
+            panel_presets: rox_core::settings::panel_presets::all(&settings),
+            global_presets: rox_core::settings::panel_presets::global(&settings),
+        };
+    }
+
     pub(crate) fn layout_page(&self, q: &Query, cx: &mut Context<Self>) -> PageBody {
         let live = self.workspace.upgrade().is_some();
         PageBody::new()
@@ -27,8 +75,7 @@ impl SettingsWindow {
     }
 
     fn presets_section(&self, q: &Query, live: bool, cx: &mut Context<Self>) -> Section {
-        let settings = Settings::load();
-        let presets = rox_core::settings::layouts::all(&settings);
+        let presets = &self.layout_lists.layouts;
 
         let save = div()
             .flex()
@@ -74,7 +121,7 @@ impl SettingsWindow {
                             list = list.child(
                                 div().flex().flex_col().children(
                                     presets
-                                        .into_iter()
+                                        .iter()
                                         .map(|preset| self.preset_row(preset, live, cx)),
                                 ),
                             );
@@ -87,7 +134,7 @@ impl SettingsWindow {
     }
 
     fn panel_presets_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
-        let presets = rox_core::settings::panel_presets::all(&Settings::load());
+        let presets = &self.layout_lists.panel_presets;
 
         Section::new(
             q,
@@ -120,8 +167,8 @@ impl SettingsWindow {
                             );
                         } else {
                             list = list.child(div().flex().flex_col().children(
-                                presets.into_iter().map(|preset| {
-                                    self.panel_preset_row(preset, SaveScope::Workspace, cx)
+                                presets.iter().map(|preset| {
+                                    self.panel_preset_row(preset.clone(), SaveScope::Workspace, cx)
                                 }),
                             ));
                         }
@@ -133,7 +180,7 @@ impl SettingsWindow {
     }
 
     fn global_presets_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
-        let presets = rox_core::settings::panel_presets::global(&Settings::load());
+        let presets = &self.layout_lists.global_presets;
 
         Section::new(
             q,
@@ -157,8 +204,8 @@ impl SettingsWindow {
                                 ));
                         } else {
                             list = list.child(div().flex().flex_col().children(
-                                presets.into_iter().map(|preset| {
-                                    self.panel_preset_row(preset, SaveScope::Global, cx)
+                                presets.iter().map(|preset| {
+                                    self.panel_preset_row(preset.clone(), SaveScope::Global, cx)
                                 }),
                             ));
                         }
@@ -225,7 +272,7 @@ impl SettingsWindow {
             .into_any_element()
     }
 
-    fn preset_row(&self, preset: Preset, live: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn preset_row(&self, preset: &Preset, live: bool, cx: &mut Context<Self>) -> AnyElement {
         let is_primary = self.primary_layout.as_deref() == Some(preset.name.as_str());
         let is_mini = self.mini_layout.as_deref() == Some(preset.name.as_str());
         let name = preset.name.clone();

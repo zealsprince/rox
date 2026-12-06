@@ -50,6 +50,8 @@ pub struct MenuPanel {
     nav_sub: Option<usize>,
     nav_group: Option<usize>,
     menu_viewport_w: Pixels,
+    /// Read as a flyout opens, so the layouts flyout renders without touching settings.
+    layout_names: Vec<String>,
 }
 
 impl MenuPanel {
@@ -76,6 +78,7 @@ impl MenuPanel {
             nav_sub: None,
             nav_group: None,
             menu_viewport_w: Pixels::ZERO,
+            layout_names: Vec::new(),
         }
     }
 
@@ -162,6 +165,13 @@ impl MenuPanel {
         self.nav_sub = None;
         self.open_subgroup = None;
         self.nav_group = None;
+
+        if index.is_some() {
+            self.layout_names = rox_core::settings::layouts::all(&Settings::load())
+                .into_iter()
+                .map(|preset| preset.name)
+                .collect();
+        }
     }
 
     /// An open menu owns the keyboard; bindings beat listeners (see `keymap::PLAYBACK`).
@@ -584,7 +594,7 @@ impl MenuPanel {
             .child(label_with_icon(icon_path, label))
             .child(chevron())
             .when(open, |d| {
-                let presets = rox_core::settings::layouts::all(&Settings::load());
+                let presets = &self.layout_names;
                 let mut flyout =
                     flyout_side(dropdown(px(180.)).absolute(), self.flyout_left(1)).top(px(-5.));
                 if with_new {
@@ -601,11 +611,10 @@ impl MenuPanel {
                         );
                     }
                 } else {
-                    flyout =
-                        flyout.children(presets.into_iter().enumerate().map(|(row, preset)| {
-                            self.preset_row(preset.name, target, cx)
-                                .when(self.nav_on_sub(row + usize::from(with_new)), nav_lit)
-                        }));
+                    flyout = flyout.children(presets.iter().enumerate().map(|(row, name)| {
+                        self.preset_row(name.clone(), target, cx)
+                            .when(self.nav_on_sub(row + usize::from(with_new)), nav_lit)
+                    }));
                 }
                 d.child(flyout)
             })

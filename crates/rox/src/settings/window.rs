@@ -423,6 +423,7 @@ struct SettingsWindow {
     workspace_card: Option<workspace_page::CardEditor>,
     workspace_authors: BTreeMap<String, String>,
     primary_layout: Option<String>,
+    layout_lists: layout_page::LayoutLists,
     mini_layout: Option<String>,
     pending: Option<Pending>,
     dialog_focus: FocusHandle,
@@ -1168,6 +1169,7 @@ impl SettingsWindow {
             workspace_card: None,
             workspace_authors: crate::workspaces::saved_authors(),
             primary_layout: settings.look.bundle.primary_layout.clone(),
+            layout_lists: Default::default(),
             mini_layout: settings.look.bundle.mini_layout.clone(),
             pending: None,
             dialog_focus: cx.focus_handle(),
@@ -1532,6 +1534,8 @@ impl Render for SettingsWindow {
         let text = self.search.read(cx).query().trim().to_string();
         let q = Query::parse(&text);
         let scoped = self.search_scoped;
+
+        self.sync_layout_lists(self.page == Page::Layout || (q.active() && !scoped));
 
         let pages: Vec<(Page, &str, &str)> = PAGES
             .iter()

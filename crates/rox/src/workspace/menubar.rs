@@ -1654,7 +1654,7 @@ impl Workspace {
                     .text_color(palette::text_muted()),
             )
             .when(open, |d| {
-                let presets = rox_core::settings::layouts::all(&Settings::load());
+                let presets = &self.menu_layouts;
                 let level = self.level(1);
                 let mut flyout = self.menu_list(level);
                 if with_new {
@@ -1671,11 +1671,10 @@ impl Workspace {
                         );
                     }
                 } else {
-                    flyout =
-                        flyout.children(presets.into_iter().enumerate().map(|(row, preset)| {
-                            self.layout_item(preset.name, target, cx)
-                                .when(self.nav_sub(row + usize::from(with_new)), nav_lit)
-                        }));
+                    flyout = flyout.children(presets.iter().enumerate().map(|(row, name)| {
+                        self.layout_item(name.clone(), target, cx)
+                            .when(self.nav_sub(row + usize::from(with_new)), nav_lit)
+                    }));
                 }
                 d.child(Self::flyout_at(
                     self.flyout_left(self.level(0)),
@@ -2051,6 +2050,13 @@ impl Workspace {
         self.menu_sub_slot = None;
         self.open_subgroup = None;
         self.menu_group_slot = None;
+
+        if index.is_some() {
+            self.menu_layouts = rox_core::settings::layouts::all(&Settings::load())
+                .into_iter()
+                .map(|preset| preset.name)
+                .collect();
+        }
     }
 
     fn workspaces_submenu_row(

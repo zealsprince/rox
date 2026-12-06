@@ -1,5 +1,6 @@
 use super::commit::{STALE_CLONE, stale_clone};
 use super::*;
+use crate::embed_tag;
 
 pub(crate) fn scratch(tmp: &tempfile::TempDir, name: &str) -> PathBuf {
     let dir = tmp.path().join(format!("rox-writer-{name}"));

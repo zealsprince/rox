@@ -1,0 +1,380 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
+
+use lofty::file::FileType;
+use lofty::id3::v2::Frame;
+use lofty::ogg::OggPictureStorage;
+use lofty::picture::{MimeType, Picture, PictureType};
+use lofty::prelude::*;
+use lofty::tag::{ItemKey, ItemValue, Tag};
+
+use super::{
+    Field, PicKind, atom_text, atom_unknown, field_of, file_type, ilst_key, ilst_label,
+    is_fmps_atom, parse_flac, parse_mp4, parse_mpeg, parse_opus, split_ilst, vorbis_comments,
+};
+use crate::{art, embed_tag, genre, rating};
+
+pub fn read(path: &Path) -> Result<Vec<(Field, String)>, String> {
+    catch_unwind(AssertUnwindSafe(|| read_inner(path)))
+        .unwrap_or_else(|_| Err(format!("tag parser panicked on {}", path.display())))
+}
+
+fn read_inner(path: &Path) -> Result<Vec<(Field, String)>, String> {
+    let kind = file_type(path)?;
+    let mut out = Vec::new();
+    match kind {
+        FileType::Mpeg => {
+            let tag = parse_mpeg(path)?.id3v2().cloned().unwrap_or_default();
+            named_fields(tag.clone().split_tag().1, &mut out);
+            for frame in &tag {
+                if let Frame::UserText(f) = frame {
+                    if f.description.eq_ignore_ascii_case(rating::FMPS_KEY) {
+                        continue;
+                    }
+
+                    if embed_tag::is_key(&f.description) {
+                        continue;
+                    }
+                    out.push((
+                        Field::Custom(f.description.to_string()),
+                        f.content.to_string(),
+                    ));
+                }
+            }
+        }
+        FileType::Flac | FileType::Opus => {
+            let tag = vorbis_comments(path, kind)?;
+            named_fields(tag.clone().split_tag().1, &mut out);
+            for (key, value) in tag.items() {
+                if key.eq_ignore_ascii_case(rating::FMPS_KEY)
+                    || key
+                        .get(..7)
+                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("RATING:"))
+                {
+                    continue;
+                }
+                if embed_tag::is_key(key) {
+                    continue;
+                }
+                if ItemKey::from_key(lofty::tag::TagType::VorbisComments, key).is_none() {
+                    out.push((Field::Custom(key.to_string()), value.to_string()));
+                }
+            }
+        }
+        FileType::Mp4 => {
+            let (remainder, generic) =
+                split_ilst(parse_mp4(path)?.ilst().cloned().unwrap_or_default());
+            named_fields(generic, &mut out);
+            for atom in &*remainder {
+                let key = ilst_key(atom.ident());
+
+                if is_fmps_atom(atom.ident()) || embed_tag::is_key(&key) {
+                    continue;
+                }
+                for text in atom.data().filter_map(atom_text) {
+                    out.push((Field::Custom(key.clone()), text));
+                }
+            }
+        }
+        _ => unreachable!("file_type only passes writable formats"),
+    }
+    if let Some(value) = rating::read(path, kind).filter(|v| *v > 0) {
+        out.push((Field::Rating, rating::display(value)));
+    }
+    Ok(out)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UnknownValue {
+    Text(String),
+    Binary(usize),
+}
+
+impl UnknownValue {
+    pub fn display(&self) -> String {
+        match self {
+            UnknownValue::Text(text) => text.clone(),
+            UnknownValue::Binary(bytes) => format!("{} binary", human_bytes(*bytes)),
+        }
+    }
+}
+
+fn human_bytes(bytes: usize) -> String {
+    let mut value = bytes as f64;
+    let mut unit = "B";
+    for next in ["KB", "MB", "GB"] {
+        if value < 1000. {
+            break;
+        }
+        value /= 1000.;
+        unit = next;
+    }
+    match unit {
+        "B" => format!("{bytes} B"),
+        _ => format!("{value:.1} {unit}"),
+    }
+}
+
+fn unknown_excluded(key: &str) -> bool {
+    let name = key.rsplit(':').next().unwrap_or(key);
+    if name.eq_ignore_ascii_case(rating::FMPS_KEY) || embed_tag::is_key(key) {
+        return true;
+    }
+    ["RATING:", "REPLAYGAIN_"].iter().any(|prefix| {
+        key.get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    })
+}
+
+fn unknown_item_excluded(key: ItemKey) -> bool {
+    matches!(
+        key,
+        ItemKey::Popularimeter
+            | ItemKey::ReplayGainTrackGain
+            | ItemKey::ReplayGainTrackPeak
+            | ItemKey::ReplayGainAlbumGain
+            | ItemKey::ReplayGainAlbumPeak
+    )
+}
+
+pub fn read_unknown(path: &Path) -> Result<Vec<(String, UnknownValue)>, String> {
+    catch_unwind(AssertUnwindSafe(|| read_unknown_inner(path)))
+        .unwrap_or_else(|_| Err(format!("tag parser panicked on {}", path.display())))
+}
+
+pub(super) fn read_unknown_inner(path: &Path) -> Result<Vec<(String, UnknownValue)>, String> {
+    let kind = file_type(path)?;
+    let mut out = Vec::new();
+    match kind {
+        FileType::Mpeg => {
+            let (remainder, generic) = parse_mpeg(path)?
+                .id3v2()
+                .cloned()
+                .unwrap_or_default()
+                .split_tag();
+            mapped_unknowns(&generic, lofty::tag::TagType::Id3v2, None, &mut out);
+            for frame in &*remainder {
+                let (key, value) = match frame {
+                    Frame::UserText(f) => (
+                        f.description.to_string(),
+                        UnknownValue::Text(f.content.to_string()),
+                    ),
+                    Frame::UserUrl(f) => (
+                        f.description.to_string(),
+                        UnknownValue::Text(f.content.to_string()),
+                    ),
+                    Frame::Text(f) => (
+                        frame.id_str().to_string(),
+                        UnknownValue::Text(f.value.to_string()),
+                    ),
+                    Frame::Url(f) => (
+                        frame.id_str().to_string(),
+                        UnknownValue::Text(f.url().to_string()),
+                    ),
+                    Frame::Timestamp(f) => (
+                        frame.id_str().to_string(),
+                        UnknownValue::Text(f.timestamp.to_string()),
+                    ),
+                    Frame::Private(f) => (
+                        format!("PRIV:{}", f.owner),
+                        UnknownValue::Binary(f.private_data.len()),
+                    ),
+                    Frame::UniqueFileIdentifier(f) => (
+                        format!("UFID:{}", f.owner),
+                        UnknownValue::Binary(f.identifier.len()),
+                    ),
+                    Frame::Binary(f) => (
+                        frame.id_str().to_string(),
+                        UnknownValue::Binary(f.data.len()),
+                    ),
+                    _ => continue,
+                };
+                push_unknown(&mut out, key, value);
+            }
+        }
+        FileType::Flac | FileType::Opus => {
+            let tag = vorbis_comments(path, kind)?;
+            let vendor = tag.vendor().to_string();
+            let (remainder, generic) = tag.split_tag();
+            mapped_unknowns(
+                &generic,
+                lofty::tag::TagType::VorbisComments,
+                Some(&vendor),
+                &mut out,
+            );
+            for (key, value) in remainder.items() {
+                push_unknown(
+                    &mut out,
+                    key.to_string(),
+                    UnknownValue::Text(value.to_string()),
+                );
+            }
+        }
+        FileType::Mp4 => {
+            let (remainder, generic) =
+                split_ilst(parse_mp4(path)?.ilst().cloned().unwrap_or_default());
+            mapped_unknowns(&generic, lofty::tag::TagType::Mp4Ilst, None, &mut out);
+            for atom in &*remainder {
+                let key = ilst_key(atom.ident());
+                for value in atom.data().filter_map(atom_unknown) {
+                    push_unknown(&mut out, key.clone(), value);
+                }
+            }
+        }
+        _ => unreachable!("file_type only passes writable formats"),
+    }
+    out.retain(|(key, _)| !unknown_excluded(key));
+    Ok(out)
+}
+
+fn mapped_unknowns(
+    generic: &Tag,
+    tag_type: lofty::tag::TagType,
+    vendor: Option<&str>,
+    out: &mut Vec<(String, UnknownValue)>,
+) {
+    for item in generic.items() {
+        let key = item.key();
+        if field_of(key).is_some() || unknown_item_excluded(key) {
+            continue;
+        }
+        let value = match item.value() {
+            ItemValue::Text(text) | ItemValue::Locator(text) => {
+                if key == ItemKey::EncoderSoftware && vendor == Some(text.as_str()) {
+                    continue;
+                }
+                UnknownValue::Text(text.clone())
+            }
+            ItemValue::Binary(bytes) => UnknownValue::Binary(bytes.len()),
+        };
+
+        let label = match key.map_key(tag_type) {
+            Some(mapped) if tag_type == lofty::tag::TagType::Mp4Ilst => ilst_label(mapped),
+            Some(mapped) => mapped.to_string(),
+            None => format!("{key:?}"),
+        };
+
+        // TRACKTOTAL and TOTALTRACKS both land on one row. Two that agree are one total.
+        let total = matches!(key, ItemKey::TrackTotal | ItemKey::DiscTotal);
+        if total && let UnknownValue::Text(text) = &value {
+            let repeat = out.iter().any(|(k, v)| {
+                k == &label
+                    && matches!(v, UnknownValue::Text(prior) if prior.split("; ").any(|p| p == text))
+            });
+            if repeat {
+                continue;
+            }
+        }
+
+        push_unknown(out, label, value);
+    }
+}
+
+fn push_unknown(out: &mut Vec<(String, UnknownValue)>, key: String, value: UnknownValue) {
+    if let UnknownValue::Text(text) = &value {
+        let prior = out
+            .iter_mut()
+            .find(|(k, v)| k == &key && matches!(v, UnknownValue::Text(_)));
+
+        if let Some((_, UnknownValue::Text(existing))) = prior {
+            existing.push_str("; ");
+            existing.push_str(text);
+            return;
+        }
+    }
+
+    out.push((key, value));
+}
+
+pub fn supported(path: &Path) -> bool {
+    file_type(path).is_ok()
+}
+
+fn named_fields(generic: Tag, out: &mut Vec<(Field, String)>) {
+    let genres = genre::join(generic.get_strings(ItemKey::Genre));
+    let mut genre_taken = false;
+    for item in generic.items() {
+        let ItemValue::Text(text) = item.value() else {
+            continue;
+        };
+        match field_of(item.key()) {
+            Some(Field::Genre) if genre_taken => {}
+            Some(Field::Genre) => {
+                genre_taken = true;
+                out.push((Field::Genre, genres.clone()));
+            }
+            Some(field) => out.push((field, text.clone())),
+            None => {}
+        }
+    }
+}
+
+pub(super) fn embedded_pictures(
+    path: &Path,
+    kind: FileType,
+) -> Result<Vec<(PictureType, Vec<u8>, String)>, String> {
+    Ok(match kind {
+        FileType::Mpeg => parse_mpeg(path)?
+            .id3v2()
+            .cloned()
+            .unwrap_or_default()
+            .split_tag()
+            .1
+            .pictures()
+            .iter()
+            .map(pic_tuple)
+            .collect(),
+        FileType::Flac => parse_flac(path)?
+            .pictures()
+            .iter()
+            .map(|(picture, _)| pic_tuple(picture))
+            .collect(),
+        FileType::Opus => parse_opus(path)?
+            .vorbis_comments()
+            .pictures()
+            .iter()
+            .map(|(picture, _)| pic_tuple(picture))
+            .collect(),
+        // MP4 has no picture type: every `covr` reads back as `Other`, which the front slot owns.
+        FileType::Mp4 => split_ilst(parse_mp4(path)?.ilst().cloned().unwrap_or_default())
+            .1
+            .pictures()
+            .iter()
+            .map(pic_tuple)
+            .collect(),
+        _ => unreachable!("file_type only passes writable formats"),
+    })
+}
+
+fn pic_tuple(picture: &Picture) -> (PictureType, Vec<u8>, String) {
+    let mime = match (art::sniff(picture.data()), picture.mime_type()) {
+        (Some(sniffed), _) => sniffed.to_string(),
+        (None, Some(MimeType::Unknown(_)) | None) => String::new(),
+        (None, Some(mime)) => mime.as_str().to_string(),
+    };
+    (picture.pic_type(), picture.data().to_vec(), mime)
+}
+
+pub fn read_pictures(path: &Path) -> Result<Vec<(PicKind, Vec<u8>, String)>, String> {
+    catch_unwind(AssertUnwindSafe(|| read_pictures_inner(path)))
+        .unwrap_or_else(|_| Err(format!("tag parser panicked on {}", path.display())))
+}
+
+fn read_pictures_inner(path: &Path) -> Result<Vec<(PicKind, Vec<u8>, String)>, String> {
+    let kind = file_type(path)?;
+    let mut out: Vec<(PicKind, Vec<u8>, String)> = embedded_pictures(path, kind)?
+        .into_iter()
+        .filter_map(|(pic_type, data, mime)| {
+            PicKind::from_type(pic_type).map(|slot| (slot, data, mime))
+        })
+        .collect();
+
+    if kind == FileType::Mpeg
+        && let Some(front) = out.iter_mut().find(|(k, _, _)| *k == PicKind::Front)
+        && let Some((data, mime)) = art::unsync_apic(path, art::ArtKind::Front)
+    {
+        front.1 = data;
+        front.2 = mime;
+    }
+    Ok(out)
+}

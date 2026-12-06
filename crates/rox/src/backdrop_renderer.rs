@@ -11,11 +11,11 @@ use rox_design::palette;
 use rox_panel_api::panel::AppState;
 use rox_panel_api::windows::WorkspaceWindows;
 use rox_panel_kit::fade::{self, Fade};
-use rox_services::renderers::HostKind;
+use rox_services::renderers::{self, HostKind, Refused, Renderer};
 
 use crate::canvas::target::{self, Key, Place, Readiness, Reading, Shown, Sizing, Status, Target};
 use crate::canvas::target_settings;
-use crate::panels::canvas::suggests_rest;
+use crate::panels::canvas::suggests_rest_in;
 use crate::panels::renderer::playing_cover;
 
 const FADE: Duration = Duration::from_millis(700);
@@ -51,12 +51,13 @@ fn stored(config: BackdropRendererConfig) -> Option<BackdropRendererConfig> {
     (config != BackdropRendererConfig::default()).then_some(config)
 }
 
-pub(crate) fn choose(config: &mut BackdropRendererConfig, owner: String) {
+/// The installed renderers come in, so the tests never list the real ones.
+pub(crate) fn choose(config: &mut BackdropRendererConfig, owner: String, renderers: &[Renderer]) {
     if owner == config.owner {
         return;
     }
 
-    config.rests = suggests_rest(&owner);
+    config.rests = suggests_rest_in(&owner, renderers);
     target_settings::switch(
         &mut config.settings,
         &mut config.aside,
@@ -67,7 +68,12 @@ pub(crate) fn choose(config: &mut BackdropRendererConfig, owner: String) {
 }
 
 pub(crate) fn needs_card(owner: &str) -> bool {
-    target::renderer_id(owner).map(Readiness::of) == Some(Readiness::Off)
+    needs_card_in(owner, renderers::refusal)
+}
+
+/// The refusal comes in, so the tests never read the installed renderers or the settings.
+fn needs_card_in(owner: &str, refusal: impl FnOnce(&str) -> Option<Refused>) -> bool {
+    target::renderer_id(owner).map(|id| Readiness::of_refusal(refusal(id))) == Some(Readiness::Off)
 }
 
 pub(crate) fn status(cx: &App) -> Option<Status> {
@@ -463,7 +469,7 @@ mod tests {
             ..BackdropRendererConfig::default()
         };
 
-        choose(&mut config, "plugin:not-installed".into());
+        choose(&mut config, "plugin:not-installed".into(), &[]);
         assert_eq!(config.owner, "plugin:not-installed");
         assert!(config.settings.is_null(), "a shared key isn't handed over");
         assert_eq!(
@@ -472,15 +478,16 @@ mod tests {
         );
         assert!(!config.rests, "an unknown renderer suggests nothing");
 
-        choose(&mut config, "plugin:plasma".into());
+        choose(&mut config, "plugin:plasma".into(), &[]);
         assert_eq!(config.settings, serde_json::json!({ "look": "ember" }));
         assert!(config.enabled, "a pick moves nothing else");
     }
 
     #[test]
     fn a_renderer_that_isnt_installed_raises_no_card() {
-        assert!(!needs_card("plugin:not-installed-anywhere"));
-        assert!(!needs_card(""));
+        let missing = |_: &str| Some(Refused::Missing);
+        assert!(!needs_card_in("plugin:not-installed-anywhere", missing));
+        assert!(!needs_card_in("", missing));
     }
 
     #[test]

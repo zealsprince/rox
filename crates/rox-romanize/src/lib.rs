@@ -1,3 +1,4 @@
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 pub mod dictionary;
@@ -124,28 +125,40 @@ pub fn needs_dictionary(text: &str, reading: Reading) -> bool {
     japanese && text.chars().any(han::is_han)
 }
 
-static LOADED: Mutex<Option<Option<&'static Japanese>>> = Mutex::new(None);
+type Slot = Mutex<Option<Option<&'static Japanese>>>;
+
+static LOADED: Slot = Mutex::new(None);
 
 pub fn japanese() -> Option<&'static Japanese> {
-    let mut slot = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+    japanese_in(&LOADED, dictionary::dir)
+}
+
+/// The slot and the models folder come from the caller, so the tests keep out of the real one.
+fn japanese_in(slot: &Slot, models: impl FnOnce() -> PathBuf) -> Option<&'static Japanese> {
+    let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(loaded) = *slot {
         return loaded;
     }
-    let loaded = open_installed();
+
+    let loaded = open_installed(&models());
     *slot = Some(loaded);
     loaded
 }
 
 /// Dictionaries already handed out are leaked, not dropped: callers hold `&'static` references.
 pub fn reload() {
-    *LOADED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    reload_in(&LOADED);
 }
 
-fn open_installed() -> Option<&'static Japanese> {
-    if !dictionary::IPADIC.installed() {
+fn reload_in(slot: &Slot) {
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+fn open_installed(models: &Path) -> Option<&'static Japanese> {
+    if !dictionary::IPADIC.installed_in(models) {
         return None;
     }
-    match Japanese::open() {
+    match Japanese::load(&dictionary::IPADIC.path_in(models)) {
         Ok(ja) => Some(Box::leak(Box::new(ja))),
         Err(e) => {
             log::warn!("romanize: the dictionary would not load: {e}");
@@ -331,16 +344,19 @@ mod tests {
 
     #[test]
     fn the_shared_dictionary_is_stable_across_calls() {
-        if dictionary::IPADIC.installed() {
-            assert!(japanese().is_some());
-        } else {
-            assert!(japanese().is_none());
-        }
-        let first = japanese().map(std::ptr::from_ref);
-        let second = japanese().map(std::ptr::from_ref);
+        let slot = Slot::new(None);
+        let models = std::env::temp_dir().join("rox-romanize-no-models");
+        let shared = || japanese_in(&slot, || models.clone());
+
+        assert!(
+            shared().is_none(),
+            "nothing is installed in an empty folder"
+        );
+        let first = shared().map(std::ptr::from_ref);
+        let second = shared().map(std::ptr::from_ref);
         assert_eq!(first, second);
-        reload();
-        assert_eq!(japanese().is_some(), first.is_some());
+        reload_in(&slot);
+        assert_eq!(shared().is_some(), first.is_some());
     }
 
     #[test]

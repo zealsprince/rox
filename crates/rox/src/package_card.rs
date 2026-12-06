@@ -805,7 +805,7 @@ mod tests {
         };
         bundle.meta.author = "someone".into();
         bundle.meta.description = description.into();
-        ApplyCard::of(&bundle)
+        ApplyCard::of_in(&std::env::temp_dir().join("rox-ws-nothing-saved"), &bundle)
     }
 
     #[gpui::test]
@@ -860,7 +860,16 @@ mod tests {
                 ..Default::default()
             };
             bundle.meta.description = "Frosted glass with a gel button in each corner.".into();
-            place_body(&crate::objects::PlaceCard::of("pane", &bundle)).into_any_element()
+            let needs = vec![crate::needs::Need {
+                name: "nowhere".into(),
+                words: "nowhere isn't installed".into(),
+                act: None,
+            }];
+            let objects = std::env::temp_dir().join("rox-objects-nothing-saved");
+            place_body(&crate::objects::PlaceCard::of_in(
+                "pane", &bundle, &objects, needs,
+            ))
+            .into_any_element()
         });
 
         marked(cx, "package-card-description");

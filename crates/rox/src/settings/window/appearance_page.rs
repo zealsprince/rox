@@ -370,7 +370,7 @@ impl SettingsWindow {
     fn pick_backdrop_renderer(&mut self, owner: String, cx: &mut Context<Self>) {
         let card = crate::backdrop_renderer::needs_card(&owner);
         self.backdrop_renderer_edit(cx, |config| {
-            crate::backdrop_renderer::choose(config, owner);
+            crate::backdrop_renderer::choose(config, owner, &rox_services::renderers::all());
         });
 
         let picked = crate::backdrop_renderer::config()

@@ -170,14 +170,7 @@ impl Section {
 
 impl EnableCard {
     pub(crate) fn of(folder: Loaded, record: Option<&PluginRecord>) -> Option<EnableCard> {
-        let tier = folder
-            .manifest
-            .as_ref()?
-            .capabilities
-            .renderer
-            .as_ref()
-            .map(|cap| rox_services::renderers::tier(&folder, cap))
-            .or_else(|| rox_services::renderers::plugin_tier(&folder));
+        let tier = rox_services::renderers::package_tier(&folder);
 
         EnableCard::with_tier(folder, record, tier)
     }
@@ -1612,8 +1605,16 @@ pub(crate) mod tests {
         }
     }
 
+    /// The live sandbox support, but no data folder, so no test reads the real one.
+    fn of(loaded: Loaded, record: Option<&PluginRecord>) -> Option<EnableCard> {
+        let support = rox_plugins::sandbox::support();
+        let tier = rox_services::renderers::package_tier_in(&loaded, &support, None);
+
+        EnableCard::with_tier(loaded, record, tier)
+    }
+
     fn card(loaded: Loaded, record: Option<&PluginRecord>, tier: Option<Tier>) -> EnableCard {
-        let mut card = EnableCard::of(loaded, record).unwrap();
+        let mut card = of(loaded, record).unwrap();
         if card.tier.is_some() {
             card.tier = tier;
         }
@@ -2206,7 +2207,7 @@ pub(crate) mod tests {
 
         let asking = plugin_with(json!({ "source": source, "sandbox": { "network": true } }));
         let model = {
-            let mut card = EnableCard::of(asking.clone(), None).unwrap();
+            let mut card = of(asking.clone(), None).unwrap();
             assert!(card.tier.is_some(), "a plugin that asks has a tier");
             card.tier = Some(sandboxed(true, Vec::new(), 7));
             card.model()
@@ -2227,7 +2228,7 @@ pub(crate) mod tests {
 
         let closed = plugin_with(json!({ "source": source, "sandbox": {} }));
         let model = {
-            let mut card = EnableCard::of(closed.clone(), None).unwrap();
+            let mut card = of(closed.clone(), None).unwrap();
             card.tier = Some(sandboxed(false, Vec::new(), 7));
             card.model()
         };
@@ -2239,7 +2240,7 @@ pub(crate) mod tests {
         assert!(asks(&model).is_empty());
 
         let model = {
-            let mut card = EnableCard::of(closed, None).unwrap();
+            let mut card = of(closed, None).unwrap();
             card.tier = Some(Tier::Permissions(Unavailable::Platform));
             card.model()
         };
@@ -2252,7 +2253,7 @@ pub(crate) mod tests {
         );
         assert_eq!(model.runs.tone, Tone::Strong);
 
-        let mut plain = EnableCard::of(plugin_with(json!({ "source": source })), None).unwrap();
+        let mut plain = of(plugin_with(json!({ "source": source })), None).unwrap();
         assert!(plain.tier.is_some(), "every plugin has a tier");
         plain.tier = Some(sandboxed(false, Vec::new(), 7));
         assert_eq!(
@@ -2260,7 +2261,7 @@ pub(crate) mod tests {
             rox_i18n::t!("settings-plugins-card-sandboxed")
         );
 
-        let loose = EnableCard::of(
+        let loose = of(
             plugin_with(json!({ "source": source, "unconfined": true })),
             None,
         )

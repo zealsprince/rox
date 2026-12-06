@@ -94,8 +94,8 @@ impl Set {
         )
     }
 
-    pub(crate) fn of_workspace(name: &str) -> Option<Set> {
-        match crate::workspaces::resolve_with_origin(name)? {
+    pub(crate) fn of_workspace(dir: &Path, name: &str) -> Option<Set> {
+        match crate::workspaces::resolve_in(dir, name)? {
             (bundle, crate::workspaces::Origin::Saved(archive)) => {
                 let key = format!("workspace:{}", stamp(&archive));
                 Set::new(

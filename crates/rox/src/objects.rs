@@ -583,6 +583,18 @@ pub(crate) struct PlaceCard {
 
 impl PlaceCard {
     pub(crate) fn of(name: &str, bundle: &ObjectBundle) -> PlaceCard {
+        let needs = crate::needs::needs(&required(bundle));
+        PlaceCard::of_in(name, bundle, &roxo::objects_dir(), needs)
+    }
+
+    /// The objects folder and what the package needs come in, so the tests read neither the real
+    /// folder nor the installed plugins.
+    pub(crate) fn of_in(
+        name: &str,
+        bundle: &ObjectBundle,
+        objects: &Path,
+        needs: Vec<crate::needs::Need>,
+    ) -> PlaceCard {
         let look = WorkspaceBundle {
             shaders: bundle.shaders.clone(),
             layouts: vec![NamedLayout {
@@ -607,7 +619,6 @@ impl PlaceCard {
         }
 
         let unpacked = bundle.unpacked();
-        let needs = crate::needs::needs(&required(bundle));
 
         PlaceCard {
             name: name.to_string(),
@@ -633,7 +644,7 @@ impl PlaceCard {
                 } else {
                     &bundle.name
                 },
-                &roxo::objects_dir().join(file_name(name)),
+                &objects.join(file_name(name)),
                 &meta.previews,
             ),
         }

@@ -46,11 +46,19 @@ const MARKERS: [&str; 2] = ["metadata.json", "dict.trie"];
 
 impl Dictionary {
     pub fn path(&self) -> PathBuf {
-        dir().join(self.folder)
+        self.path_in(&dir())
+    }
+
+    pub fn path_in(&self, models: &Path) -> PathBuf {
+        models.join(self.folder)
     }
 
     pub fn installed(&self) -> bool {
-        let path = self.path();
+        self.installed_in(&dir())
+    }
+
+    pub fn installed_in(&self, models: &Path) -> bool {
+        let path = self.path_in(models);
         MARKERS.iter().all(|file| path.join(file).is_file())
     }
 

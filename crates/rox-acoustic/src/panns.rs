@@ -285,6 +285,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs the PANNs weights installed in the data folder"]
     fn the_catalog_recipe_matches_the_filterbank_the_weights_ship() {
         let Some(model) = installed() else { return };
         let net = Cnn10::load(model).expect("the installed weights load");
@@ -296,6 +297,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs the PANNs weights installed in the data folder"]
     fn the_classifier_head_names_sounds_it_was_trained_to_name() {
         const SINE_WAVE: usize = 501;
         const WHITE_NOISE: usize = 520;
@@ -346,6 +348,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs the PANNs weights installed in the data folder"]
     fn the_embedding_is_stable_and_discriminating() {
         let Some(model) = installed() else { return };
         let net = Cnn10::load(model).expect("the installed weights load");

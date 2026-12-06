@@ -2377,7 +2377,11 @@ pub(crate) enum Readiness {
 
 impl Readiness {
     pub(crate) fn of(id: &str) -> Readiness {
-        match renderers::refusal(id) {
+        Readiness::of_refusal(renderers::refusal(id))
+    }
+
+    pub(crate) fn of_refusal(refusal: Option<Refused>) -> Readiness {
+        match refusal {
             Some(Refused::Off | Refused::NotApproved | Refused::Tier) => Readiness::Off,
             Some(Refused::Missing | Refused::Broken(_) | Refused::NotRenderer) => Readiness::Broken,
             Some(Refused::Stopped | Refused::Size | Refused::Start(_) | Refused::NoProgram(_))

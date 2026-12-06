@@ -392,6 +392,7 @@ fn main() {
         serve_open_urls(opened, cx);
 
         note_first_run();
+        rox_core::settings::note_loaded(&Settings::load());
 
         workspaces::migrate_v1_files();
 

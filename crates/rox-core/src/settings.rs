@@ -122,6 +122,12 @@ pub fn data_dir() -> PathBuf {
     dir.clone()
 }
 
+/// Names the folder without making it, for a default that only points inside it. Whatever
+/// writes there makes the folder itself.
+fn data_dir_unmade() -> PathBuf {
+    DATA_DIR.get_or_init(resolve_data_dir).0.clone()
+}
+
 pub fn portable() -> bool {
     DATA_DIR.get_or_init(resolve_data_dir).1
 }
@@ -1452,8 +1458,10 @@ impl PostShaderConfig {
     }
 }
 
+// These three start empty and `note_loaded` fills them at startup. Loading the settings here
+// instead would have every test that touches them read the real data folder.
 static APPROVED_SHADERS: LazyLock<RwLock<BTreeSet<String>>> =
-    LazyLock::new(|| RwLock::new(Settings::load().session.approved_shaders));
+    LazyLock::new(|| RwLock::new(BTreeSet::new()));
 
 /// Trusted by construction. Never persisted, since the set changes with the build.
 static SHIPPED_SHADERS: LazyLock<RwLock<BTreeSet<String>>> =
@@ -1490,7 +1498,7 @@ pub fn forget_approved(fingerprint: &str) {
 }
 
 static APPROVED_PLUGINS: LazyLock<RwLock<BTreeMap<String, String>>> =
-    LazyLock::new(|| RwLock::new(Settings::load().session.approved_plugins));
+    LazyLock::new(|| RwLock::new(BTreeMap::new()));
 
 /// Any other hash, an empty one included, is a plugin nobody agreed to run.
 /// Keyed by `<kind>/<id>`, so a renderer's approval never counts for a plugin with its id.
@@ -1533,10 +1541,26 @@ fn forget_plugin_in(s: &mut Settings, kind: Kind, id: &str) {
     s.accounts.plugins.retain(|record| !record.is(kind, id));
 }
 
-static SHADER_POOL: LazyLock<RwLock<Vec<NamedShader>>> =
-    LazyLock::new(|| RwLock::new(Settings::load().look.bundle.shaders));
+static SHADER_POOL: LazyLock<RwLock<Vec<NamedShader>>> = LazyLock::new(|| RwLock::new(Vec::new()));
 
 static SHADER_POOL_REV: AtomicU64 = AtomicU64::new(0);
+
+/// Once at startup, before anything asks for an approval or the shader pool. The approvals are
+/// added, not swapped, so nothing noted before this call is lost.
+pub fn note_loaded(settings: &Settings) {
+    APPROVED_SHADERS
+        .write()
+        .unwrap()
+        .extend(settings.session.approved_shaders.iter().cloned());
+    APPROVED_PLUGINS.write().unwrap().extend(
+        settings
+            .session
+            .approved_plugins
+            .iter()
+            .map(|(name, hash)| (name.clone(), hash.clone())),
+    );
+    *SHADER_POOL.write().unwrap() = settings.look.bundle.shaders.clone();
+}
 
 pub fn shader_pool() -> Vec<NamedShader> {
     SHADER_POOL.read().unwrap().clone()
@@ -2326,7 +2350,7 @@ impl CaptureSettings {
 pub fn default_capture_folder() -> PathBuf {
     dirs::audio_dir()
         .map(|dir| dir.join("rox Captures"))
-        .unwrap_or_else(|| data_dir().join("captures"))
+        .unwrap_or_else(|| data_dir_unmade().join("captures"))
 }
 
 pub const DEFAULT_PRESENCE_FIRST_LINE: &str = "%artist% - %title%";
@@ -5175,8 +5199,12 @@ mod tests {
         assert_eq!(folder["shader"]["source"], "// the surface one");
     }
 
+    // The pool is one process-wide list, so the tests that replace it take turns.
+    static POOL_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn the_shader_pool_answers_by_name_and_bumps_its_rev() {
+        let _turn = POOL_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let before = shader_pool_rev();
         note_shader_pool(vec![NamedShader {
             name: "Grain".to_string(),
@@ -5197,6 +5225,37 @@ mod tests {
         assert!(shader_pool_rev() > between);
         assert!(shader_pool().is_empty());
         assert!(shader_pool_get("Grain").is_none(), "an apply replaces it");
+    }
+
+    #[test]
+    fn loaded_settings_fill_the_approvals_and_the_pool() {
+        let _turn = POOL_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let print = "note-loaded-approved-not-a-real-hash";
+        let mut settings = Settings::default();
+        settings.session.approved_shaders.insert(print.to_string());
+        settings
+            .session
+            .approved_plugins
+            .insert(Kind::Plugin.name("rox-note-loaded"), "f00d".to_string());
+        settings.look.bundle.shaders.push(NamedShader {
+            name: "Note Loaded Grain".to_string(),
+            source: "// note loaded".to_string(),
+            path: None,
+            assets: Vec::new(),
+        });
+
+        note_loaded(&settings);
+
+        assert!(shader_approved(print));
+        assert!(plugin_approved(Kind::Plugin, "rox-note-loaded", "f00d"));
+        assert_eq!(
+            shader_pool_get("Note Loaded Grain").map(|s| s.source),
+            Some("// note loaded".to_string())
+        );
+
+        forget_approved(print);
+        take_approval(Kind::Plugin, "rox-note-loaded");
+        note_shader_pool(Vec::new());
     }
 
     #[test]

@@ -445,7 +445,9 @@ impl Workspace {
     }
 
     fn menu_rows(&self) -> Vec<(NavSlot, NavRow)> {
-        self.open_menu.map(menu_entry_rows).unwrap_or_default()
+        self.open_menu
+            .map(|menu| menu_entry_rows(menu, kept_looks_show()))
+            .unwrap_or_default()
     }
 
     fn flyout_rows(&self) -> Vec<NavRow> {
@@ -464,7 +466,8 @@ pub(crate) fn nav_row_at(rows: Vec<NavRow>, at: Option<usize>) -> Option<NavRow>
     rows.into_iter().nth(at?)
 }
 
-pub(crate) fn menu_entry_rows(menu: usize) -> Vec<(NavSlot, NavRow)> {
+/// Whether the kept looks show comes in, so the tests never list the real history folder.
+pub(crate) fn menu_entry_rows(menu: usize, kept_looks: bool) -> Vec<(NavSlot, NavRow)> {
     let Some(menu) = MENUS.get(menu) else {
         return Vec::new();
     };
@@ -488,7 +491,7 @@ pub(crate) fn menu_entry_rows(menu: usize) -> Vec<(NavSlot, NavRow)> {
                     }),
             ),
             MenuEntry::PluginsSubmenu { .. } if !plugins_show() => {}
-            MenuEntry::KeptLooksSubmenu { .. } if !kept_looks_show() => {}
+            MenuEntry::KeptLooksSubmenu { .. } if !kept_looks => {}
             _ => rows.push(((i, None), NavRow::Open(i))),
         }
     }
@@ -1352,9 +1355,11 @@ impl Workspace {
         } else if self.open_submenu.is_some() {
             (self.level(1), self.menu_sub_slot)
         } else if let Some(menu) = self.open_menu {
-            let child = self
-                .menu_slot
-                .and_then(|slot| MENUS.get(menu).map(|menu| dropdown_child_index(menu, slot)));
+            let child = self.menu_slot.and_then(|slot| {
+                MENUS
+                    .get(menu)
+                    .map(|menu| dropdown_child_index(menu, slot, kept_looks_show()))
+            });
             (self.level(0), child)
         } else {
             return;
@@ -2257,7 +2262,7 @@ fn submenu_shell(
         )
 }
 
-pub(crate) fn dropdown_child_index(menu: &Menu, slot: NavSlot) -> usize {
+pub(crate) fn dropdown_child_index(menu: &Menu, slot: NavSlot, kept_looks: bool) -> usize {
     let (entry, row) = slot;
     let before: usize = menu
         .entries
@@ -2268,7 +2273,7 @@ pub(crate) fn dropdown_child_index(menu: &Menu, slot: NavSlot) -> usize {
                 catalog::live(section).panels.len()
             }
             MenuEntry::PluginsSubmenu { .. } if !plugins_show() => 0,
-            MenuEntry::KeptLooksSubmenu { .. } if !kept_looks_show() => 0,
+            MenuEntry::KeptLooksSubmenu { .. } if !kept_looks => 0,
             _ => 1,
         })
         .sum();
@@ -2556,16 +2561,18 @@ mod nav_tests {
 
     #[test]
     fn dropdown_children_run_with_the_rows() {
-        for (i, menu) in MENUS.iter().enumerate() {
-            let mut last = None;
-            for (slot, _) in menu_entry_rows(i) {
-                let child = dropdown_child_index(menu, slot);
-                assert!(
-                    last.is_none_or(|last| child > last),
-                    "{}: row {slot:?} landed on child {child} behind {last:?}",
-                    menu.label
-                );
-                last = Some(child);
+        for kept_looks in [false, true] {
+            for (i, menu) in MENUS.iter().enumerate() {
+                let mut last = None;
+                for (slot, _) in menu_entry_rows(i, kept_looks) {
+                    let child = dropdown_child_index(menu, slot, kept_looks);
+                    assert!(
+                        last.is_none_or(|last| child > last),
+                        "{}: row {slot:?} landed on child {child} behind {last:?}",
+                        menu.label
+                    );
+                    last = Some(child);
+                }
             }
         }
     }

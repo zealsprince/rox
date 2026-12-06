@@ -307,7 +307,9 @@ impl MenuPanel {
     }
 
     fn menu_rows(&self) -> Vec<(NavSlot, NavRow)> {
-        self.open_top.map(menu_entry_rows).unwrap_or_default()
+        self.open_top
+            .map(|menu| menu_entry_rows(menu, kept_looks_show()))
+            .unwrap_or_default()
     }
 
     fn sub_rows(&self) -> Vec<NavRow> {

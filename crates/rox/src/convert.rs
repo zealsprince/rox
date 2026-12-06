@@ -328,9 +328,15 @@ pub fn checked(custom: &Custom) -> Option<Result<(), String>> {
 }
 
 pub fn check(custom: &Custom) -> Result<(), String> {
+    check_with(custom, binary)
+}
+
+/// The binary comes from the caller, so the tests can name ffmpeg without reading the settings.
+fn check_with(custom: &Custom, binary: impl FnOnce() -> String) -> Result<(), String> {
     if let Some(known) = checked(custom) {
         return known;
     }
+
     let answer = run_check(custom, &binary());
     checks()
         .lock()
@@ -1480,13 +1486,14 @@ mod runtime {
         if !ffmpeg_here("the custom format") {
             return;
         }
+        let ffmpeg = || "ffmpeg".to_string();
         let vorbis = Custom::parse("ogg", "-c:a libvorbis -q:a 4").unwrap();
-        if let Err(reason) = check(&vorbis) {
+        if let Err(reason) = check_with(&vorbis, ffmpeg) {
             eprintln!("convert: skipping the custom format, this ffmpeg said: {reason}");
             return;
         }
         let nonsense = Custom::parse("ogg", "-c:a rox-not-an-encoder").unwrap();
-        assert!(check(&nonsense).is_err());
+        assert!(check_with(&nonsense, ffmpeg).is_err());
         assert_eq!(checked(&vorbis), Some(Ok(())));
 
         let dir = scratch("custom");

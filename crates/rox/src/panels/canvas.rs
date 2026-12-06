@@ -3783,8 +3783,15 @@ pub(crate) fn target_choices(
 pub(crate) const RENDERERS_PAGE: &str = "settings-page-renderers";
 
 pub(crate) fn suggests_rest(owner: &str) -> bool {
+    suggests_rest_in(owner, &rox_services::renderers::all())
+}
+
+pub(crate) fn suggests_rest_in(
+    owner: &str,
+    renderers: &[rox_services::renderers::Renderer],
+) -> bool {
     target::renderer_id(owner).is_some_and(|id| {
-        rox_services::renderers::all()
+        renderers
             .iter()
             .any(|renderer| renderer.id == id && renderer.rests)
     })

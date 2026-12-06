@@ -143,35 +143,59 @@ fn listed(
 }
 
 pub fn tier(folder: &Loaded, cap: &RendererCap) -> Tier {
-    tier_in(folder, cap, &sandbox::support())
+    tier_in(folder, cap, &sandbox::support(), data_folder().as_deref())
 }
 
-fn tier_in(folder: &Loaded, cap: &RendererCap, support: &Support) -> Tier {
+fn tier_in(
+    folder: &Loaded,
+    cap: &RendererCap,
+    support: &Support,
+    data: Option<&std::path::Path>,
+) -> Tier {
     Tier::of(cap.unconfined, &cap.access, support, || {
-        interpreter_install(folder)
+        interpreter_install(folder, data)
     })
 }
 
 pub fn plugin_tier(folder: &Loaded) -> Option<Tier> {
-    plugin_tier_in(folder, &sandbox::support())
+    plugin_tier_in(folder, &sandbox::support(), data_folder().as_deref())
 }
 
-fn plugin_tier_in(folder: &Loaded, support: &Support) -> Option<Tier> {
+fn plugin_tier_in(
+    folder: &Loaded,
+    support: &Support,
+    data: Option<&std::path::Path>,
+) -> Option<Tier> {
     let (unconfined, access) = sandbox::plugin_asks(&folder.manifest.as_ref()?.capabilities)?;
 
     Some(Tier::of(unconfined, &access, support, || {
-        interpreter_install(folder)
+        interpreter_install(folder, data)
     }))
 }
 
+/// The tier helpers take this as an argument so the tests never touch the real data folder.
+fn data_folder() -> Option<std::path::PathBuf> {
+    settings::data_dir().canonicalize().ok()
+}
+
 pub fn package_tier(folder: &Loaded) -> Option<Tier> {
+    package_tier_in(folder, &sandbox::support(), data_folder().as_deref())
+}
+
+/// `data` is rox's data folder: a program's install is never granted when it holds that folder
+/// or sits inside it. Only a test passes `None`. The app goes through `package_tier`.
+pub fn package_tier_in(
+    folder: &Loaded,
+    support: &Support,
+    data: Option<&std::path::Path>,
+) -> Option<Tier> {
     match folder
         .manifest
         .as_ref()
         .and_then(|manifest| manifest.capabilities.renderer.as_ref())
     {
-        Some(cap) => Some(tier(folder, cap)),
-        None => plugin_tier(folder),
+        Some(cap) => Some(tier_in(folder, cap, support, data)),
+        None => plugin_tier_in(folder, support, data),
     }
 }
 
@@ -253,7 +277,7 @@ fn is_renderer_folder(folder: &Loaded) -> bool {
 /// The Program Folders as a whole are never granted: only the install of each
 /// program the manifest names. A program it doesn't declare gets nothing.
 #[cfg(target_os = "linux")]
-fn interpreter_install(folder: &Loaded) -> Vec<std::path::PathBuf> {
+fn interpreter_install(folder: &Loaded, data: Option<&std::path::Path>) -> Vec<std::path::PathBuf> {
     let Some(manifest) = folder.manifest.as_ref() else {
         return Vec::new();
     };
@@ -270,12 +294,14 @@ fn interpreter_install(folder: &Loaded) -> Vec<std::path::PathBuf> {
     );
 
     let home = dirs::home_dir().and_then(|home| home.canonicalize().ok());
-    let data = settings::data_dir().canonicalize().ok();
-    sandbox::program_installs(&programs, &folder.dir, home.as_deref(), data.as_deref())
+    sandbox::program_installs(&programs, &folder.dir, home.as_deref(), data)
 }
 
 #[cfg(not(target_os = "linux"))]
-fn interpreter_install(_folder: &Loaded) -> Vec<std::path::PathBuf> {
+fn interpreter_install(
+    _folder: &Loaded,
+    _data: Option<&std::path::Path>,
+) -> Vec<std::path::PathBuf> {
     Vec::new()
 }
 
@@ -284,8 +310,9 @@ fn sandbox_holds(
     folder: &Loaded,
     cap: &RendererCap,
     support: &Support,
+    data: Option<&std::path::Path>,
 ) -> bool {
-    record.sandbox.is_empty() || record.sandbox == tier_in(folder, cap, support).key()
+    record.sandbox.is_empty() || record.sandbox == tier_in(folder, cap, support, data).key()
 }
 
 pub fn sandbox_approved(folder: &Loaded, record: Option<&PluginRecord>) -> bool {
@@ -295,11 +322,22 @@ pub fn sandbox_approved(folder: &Loaded, record: Option<&PluginRecord>) -> bool 
         .and_then(|m| m.capabilities.renderer.as_ref())
     else {
         return record.is_none_or(|record| {
-            plugin_holds(record, plugin_tier_in(folder, &sandbox::support()))
+            plugin_holds(
+                record,
+                plugin_tier_in(folder, &sandbox::support(), data_folder().as_deref()),
+            )
         });
     };
 
-    record.is_none_or(|record| sandbox_holds(record, folder, cap, &sandbox::support()))
+    record.is_none_or(|record| {
+        sandbox_holds(
+            record,
+            folder,
+            cap,
+            &sandbox::support(),
+            data_folder().as_deref(),
+        )
+    })
 }
 
 fn plugin_holds(record: &PluginRecord, tier: Option<Tier>) -> bool {
@@ -314,6 +352,7 @@ fn check<'a>(
     records: &[PluginRecord],
     approved: &dyn Fn(Kind, &str, &str) -> bool,
     support: &Support,
+    data: Option<&std::path::Path>,
 ) -> Result<&'a Loaded, Refused> {
     let folder = folders
         .iter()
@@ -337,7 +376,7 @@ fn check<'a>(
         return Err(Refused::Off);
     };
 
-    if !sandbox_holds(record, folder, cap, support) {
+    if !sandbox_holds(record, folder, cap, support, data) {
         return Err(Refused::Tier);
     }
 
@@ -353,6 +392,7 @@ pub fn refusal(id: &str) -> Option<Refused> {
         &records,
         &settings::plugin_approved,
         &sandbox::support(),
+        data_folder().as_deref(),
     );
 
     match gate {
@@ -429,6 +469,7 @@ pub fn asks(id: &str) -> Option<RendererCap> {
         &records,
         &settings::plugin_approved,
         &sandbox::support(),
+        data_folder().as_deref(),
     )
     .ok()?;
 
@@ -512,7 +553,15 @@ pub fn start(
     let folders = crate::plugins::loaded();
     let records = Settings::load().accounts.plugins;
     let support = sandbox::support();
-    let folder = check(id, &folders, &records, &settings::plugin_approved, &support)?;
+    let data = data_folder();
+    let folder = check(
+        id,
+        &folders,
+        &records,
+        &settings::plugin_approved,
+        &support,
+        data.as_deref(),
+    )?;
 
     let missing = missing_programs(folder);
     if !missing.is_empty() {
@@ -550,7 +599,7 @@ pub fn start(
         );
     }
 
-    let tier = tier_in(folder, &asks, &support);
+    let tier = tier_in(folder, &asks, &support, data.as_deref());
     let hello = Hello {
         sizes,
         resizes: asks.resizes,
@@ -1004,8 +1053,18 @@ pub(crate) fn enforce(cx: &mut App) {
     let folders = crate::plugins::loaded();
     let records = Settings::load().accounts.plugins;
     let support = sandbox::support();
-    let passes =
-        |id: &str| check(id, &folders, &records, &settings::plugin_approved, &support).is_ok();
+    let data = data_folder();
+    let passes = |id: &str| {
+        check(
+            id,
+            &folders,
+            &records,
+            &settings::plugin_approved,
+            &support,
+            data.as_deref(),
+        )
+        .is_ok()
+    };
 
     forget_exits(&passes);
 
@@ -1327,7 +1386,7 @@ mod tests {
             }
             package("tones", caps)
         };
-        let key = |extra| plugin_tier_in(&plugin(extra), &full()).map(|tier| tier.key());
+        let key = |extra| plugin_tier_in(&plugin(extra), &full(), None).map(|tier| tier.key());
 
         assert_eq!(
             key(json!({})).as_deref(),
@@ -1349,18 +1408,22 @@ mod tests {
         );
 
         let lost = Support::Unavailable(Unavailable::NoLandlock);
-        let without = plugin_tier_in(&plugin(json!({ "sandbox": {} })), &lost);
+        let without = plugin_tier_in(&plugin(json!({ "sandbox": {} })), &lost, None);
         assert_eq!(without, Some(Tier::Permissions(Unavailable::NoLandlock)));
 
-        assert_eq!(plugin_tier_in(&renderer("bars"), &full()), None);
+        assert_eq!(plugin_tier_in(&renderer("bars"), &full(), None), None);
 
         let approved_as = |sandbox: &str| PluginRecord {
             id: "tones".into(),
             sandbox: sandbox.into(),
             ..Default::default()
         };
-        let closed = plugin_tier_in(&plugin(json!({ "sandbox": {} })), &full());
-        let open = plugin_tier_in(&plugin(json!({ "sandbox": { "network": true } })), &full());
+        let closed = plugin_tier_in(&plugin(json!({ "sandbox": {} })), &full(), None);
+        let open = plugin_tier_in(
+            &plugin(json!({ "sandbox": { "network": true } })),
+            &full(),
+            None,
+        );
 
         assert!(
             plugin_holds(&approved_as(""), None),
@@ -1390,7 +1453,7 @@ mod tests {
             ..record("bars", true)
         };
         let gate = |record: PluginRecord, support: &Support| {
-            check("bars", &folders, &[record], &all_approved, support).map(|_| ())
+            check("bars", &folders, &[record], &all_approved, support, None).map(|_| ())
         };
         let lost = Support::Unavailable(Unavailable::NoLandlock);
         let failed = Support::Unavailable(Unavailable::Failed("EPERM".into()));
@@ -1438,7 +1501,8 @@ mod tests {
                     &[folder],
                     std::slice::from_ref(&sandboxed),
                     &all_approved,
-                    &full()
+                    &full(),
+                    None
                 )
                 .map(|_| ()),
                 Err(Refused::Tier)
@@ -1493,7 +1557,8 @@ mod tests {
                 &folders,
                 std::slice::from_ref(&plugin_on),
                 &plugin_only,
-                &full()
+                &full(),
+                None
             )
             .map(|_| ()),
             Err(Refused::NotApproved)
@@ -1504,7 +1569,8 @@ mod tests {
                 &folders,
                 std::slice::from_ref(&plugin_on),
                 &renderer_only,
-                &full()
+                &full(),
+                None
             )
             .map(|_| ()),
             Err(Refused::Off),
@@ -1516,7 +1582,8 @@ mod tests {
                 &folders,
                 &[record("bars", true)],
                 &renderer_only,
-                &full()
+                &full(),
+                None
             )
             .map(|folder| folder.kind),
             Ok(Kind::Renderer)
@@ -1538,7 +1605,7 @@ mod tests {
         let off = [record("bars", false)];
 
         let gate = |id, records: &[PluginRecord], approved: &dyn Fn(Kind, &str, &str) -> bool| {
-            check(id, &folders, records, approved, &full()).map(|folder| folder.id.clone())
+            check(id, &folders, records, approved, &full(), None).map(|folder| folder.id.clone())
         };
 
         assert_eq!(gate("bars", &on, &all_approved), Ok("bars".into()));
@@ -1563,7 +1630,7 @@ mod tests {
         let mut broken = renderer("bars");
         broken.error = Some("entry draw.sh is missing".into());
         assert_eq!(
-            check("bars", &[broken], &on, &all_approved, &full()).map(|_| ()),
+            check("bars", &[broken], &on, &all_approved, &full(), None).map(|_| ()),
             Err(Refused::Broken("entry draw.sh is missing".into()))
         );
     }
@@ -1578,13 +1645,14 @@ mod tests {
         let folders = [renderer("bars")];
         let on = [record("bars", true)];
         assert_eq!(
-            check("bars", &folders, &on, &all_approved, &full()).map(|folder| folder.id.as_str()),
+            check("bars", &folders, &on, &all_approved, &full(), None)
+                .map(|folder| folder.id.as_str()),
             Ok("bars"),
             "its own switch and its approval are the whole gate"
         );
 
         assert_eq!(
-            check("bars", &folders, &on, &none_approved, &full()).map(|_| ()),
+            check("bars", &folders, &on, &none_approved, &full(), None).map(|_| ()),
             Err(Refused::NotApproved)
         );
         assert_eq!(
@@ -1593,7 +1661,8 @@ mod tests {
                 &folders,
                 &[record("bars", false)],
                 &all_approved,
-                &full()
+                &full(),
+                None
             )
             .map(|_| ()),
             Err(Refused::Off)
@@ -1682,7 +1751,7 @@ mod tests {
         let on = [record(id, true)];
         let off = [record(id, false)];
         let passes = |kept: &str, records: &[PluginRecord]| {
-            kept != id || check(kept, &folders, records, &all_approved, &full()).is_ok()
+            kept != id || check(kept, &folders, records, &all_approved, &full(), None).is_ok()
         };
 
         forget_exits(&|kept| passes(kept, &on));

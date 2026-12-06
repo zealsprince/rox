@@ -127,10 +127,6 @@ pub fn shipped() -> Vec<Entry> {
     out
 }
 
-pub fn saved() -> Vec<Entry> {
-    saved_in(&settings::workspaces_dir())
-}
-
 fn saved_in(dir: &Path) -> Vec<Entry> {
     let Ok(dir) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -408,6 +404,11 @@ impl ApplyCard {
     }
 
     pub fn of(bundle: &WorkspaceBundle) -> ApplyCard {
+        ApplyCard::of_in(&settings::workspaces_dir(), bundle)
+    }
+
+    /// The saved workspaces folder comes in, so the tests never read the real one.
+    pub fn of_in(dir: &Path, bundle: &WorkspaceBundle) -> ApplyCard {
         let meta = &bundle.meta;
         let mut byline = Vec::new();
         if !meta.author.trim().is_empty() {
@@ -433,7 +434,7 @@ impl ApplyCard {
             needs,
             heavy: heavy_line(bundle),
             weight: crate::canvas::cost::warnings(&crate::canvas::cost::heaviest(bundle)),
-            previews: crate::previews::Set::of_workspace(&bundle.name),
+            previews: crate::previews::Set::of_workspace(dir, &bundle.name),
         }
     }
 
@@ -487,8 +488,12 @@ fn relink_ejected_in(root: &Path, workspace: &str, pool: &mut [NamedShader]) -> 
 }
 
 pub fn all() -> Vec<Entry> {
+    all_in(&settings::workspaces_dir())
+}
+
+fn all_in(dir: &Path) -> Vec<Entry> {
     let mut list = shipped();
-    list.extend(saved());
+    list.extend(saved_in(dir));
     list
 }
 
@@ -917,7 +922,7 @@ pub fn resolve_with_origin(name: &str) -> Option<(WorkspaceBundle, Origin)> {
     resolve_in(&settings::workspaces_dir(), name)
 }
 
-fn resolve_in(dir: &Path, name: &str) -> Option<(WorkspaceBundle, Origin)> {
+pub(crate) fn resolve_in(dir: &Path, name: &str) -> Option<(WorkspaceBundle, Origin)> {
     let path = file_of_in(dir, name);
     if let Some(bundle) = read_file(&path) {
         return Some((bundle, Origin::Saved(path)));
@@ -1416,6 +1421,11 @@ mod tests {
             name: name.into(),
             ..Default::default()
         }
+    }
+
+    /// Nothing is saved in this folder, so a card never reads the real one.
+    fn apply_card(bundle: &WorkspaceBundle) -> ApplyCard {
+        ApplyCard::of_in(&std::env::temp_dir().join("rox-ws-nothing-saved"), bundle)
     }
 
     fn scratch(tag: &str) -> PathBuf {
@@ -2244,7 +2254,7 @@ mod tests {
         let hashed = shader::fingerprint("// only in the dump")[..8].to_string();
         assert_eq!(labels, ["Grain", "Bloom", hashed.as_str()], "{labels:?}");
 
-        let line = ApplyCard::of(&bundle).shader_line().expect("a shader line");
+        let line = apply_card(&bundle).shader_line().expect("a shader line");
         let expected_prefix = rox_i18n::t!(
             "workspace-apply-shader-count",
             count = 3u64,
@@ -2256,7 +2266,7 @@ mod tests {
             settings::note_approved(&shader::fingerprint(&shader.source));
         }
         assert!(unapproved_shaders(&bundle).is_empty());
-        assert!(ApplyCard::of(&bundle).shader_line().is_none());
+        assert!(apply_card(&bundle).shader_line().is_none());
 
         for source in ["// grain", "// bloom", "// only in the dump", agreed] {
             settings::forget_approved(&shader::fingerprint(source));
@@ -2346,13 +2356,13 @@ mod tests {
         };
 
         settings::note_approved(&shader::fingerprint(source));
-        let card = ApplyCard::of(&bundle);
+        let card = apply_card(&bundle);
         assert!(card.shaders.is_empty(), "nothing left to agree to");
         assert!(card.wears_shaders);
         assert!(card.splits_apply(), "the dialog still offers both yeses");
         settings::forget_approved(&shader::fingerprint(source));
 
-        assert!(!ApplyCard::of(&WorkspaceBundle::default()).splits_apply());
+        assert!(!apply_card(&WorkspaceBundle::default()).splits_apply());
     }
 
     #[test]
@@ -2465,7 +2475,7 @@ mod tests {
         bundle.meta.author = "Nova".into();
         bundle.meta.version = "2.1".into();
         bundle.meta.description = "Warm and quiet.".into();
-        let card = ApplyCard::of(&bundle);
+        let card = apply_card(&bundle);
         assert_eq!(card.name, "Nightfall");
         let expected_byline = format!(
             "{}, {}",
@@ -2481,7 +2491,7 @@ mod tests {
             Some("Warm and quiet.")
         );
 
-        let plain = ApplyCard::of(&named_bundle("Plain"));
+        let plain = apply_card(&named_bundle("Plain"));
         assert!(plain.byline.is_none());
         assert!(plain.description.is_none());
     }
@@ -2500,7 +2510,7 @@ mod tests {
             name: Some("Dither".into()),
             ..Default::default()
         });
-        let line = ApplyCard::of(&bundle).screen_shader.expect("a shader line");
+        let line = apply_card(&bundle).screen_shader.expect("a shader line");
         assert!(line.contains("Dither"), "{line}");
 
         bundle.post_shader = Some(rox_core::settings::PostShaderConfig {
@@ -2508,22 +2518,22 @@ mod tests {
             source: "// inline".into(),
             ..Default::default()
         });
-        assert!(ApplyCard::of(&bundle).screen_shader.is_some());
+        assert!(apply_card(&bundle).screen_shader.is_some());
 
         bundle.post_shader = Some(rox_core::settings::PostShaderConfig {
             enabled: false,
             name: Some("Dither".into()),
             ..Default::default()
         });
-        assert!(ApplyCard::of(&bundle).screen_shader.is_none());
+        assert!(apply_card(&bundle).screen_shader.is_none());
         bundle.post_shader = Some(rox_core::settings::PostShaderConfig {
             enabled: true,
             name: Some("Gone".into()),
             ..Default::default()
         });
-        assert!(ApplyCard::of(&bundle).screen_shader.is_none());
+        assert!(apply_card(&bundle).screen_shader.is_none());
         bundle.post_shader = None;
-        assert!(ApplyCard::of(&bundle).screen_shader.is_none());
+        assert!(apply_card(&bundle).screen_shader.is_none());
     }
 
     #[test]
@@ -2742,10 +2752,16 @@ mod tests {
 
     #[test]
     fn all_appends_user_bundles_after_shipped() {
-        let list = all();
+        let dir = scratch("all");
+        std::fs::write(dir.join("Mine.roxw"), b"").unwrap();
+
+        let list = all_in(&dir);
         let cut = list.iter().position(|e| !e.builtin).unwrap_or(list.len());
         assert!(list[..cut].iter().all(|e| e.builtin));
         assert!(list[cut..].iter().all(|e| !e.builtin));
+        assert_eq!(list.last().map(|e| e.name.as_str()), Some("Mine"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

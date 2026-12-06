@@ -15,7 +15,10 @@ mod alsa;
 #[cfg(target_os = "macos")]
 mod coreaudio;
 
+mod owned;
 mod wasapi;
+
+pub use owned::{Hold, Opened, Opening, Released, open_owned};
 
 const RING_SECS: f64 = 0.5;
 /// Right after exclusive releases a device, CoreAudio refuses queries while it relocks the clock

@@ -16,6 +16,7 @@ pub(crate) enum Waiter {
     Notifications,
     Taskbar,
     Kwin,
+    Appearance,
 }
 
 type Retry = Box<dyn FnOnce(&mut App)>;

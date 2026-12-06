@@ -10,10 +10,8 @@ use lofty::tag::ItemKey;
 
 use super::layout::leading_id3_len;
 use super::numbers::total_row;
-use super::{
-    Change, Field, Touched, apply_named, apply_rating, parse_flac, parse_opts, parse_opus,
-    parse_opus_with,
-};
+use super::opus::{parse_opus, parse_opus_with};
+use super::{Change, Field, Touched, apply_named, apply_rating, parse_flac, parse_opts};
 use crate::ogg;
 
 pub(super) fn write_vorbis(tag: &mut VorbisComments, changes: &[Change]) {

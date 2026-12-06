@@ -9,8 +9,9 @@ use lofty::prelude::*;
 use lofty::tag::{ItemKey, ItemValue, Tag};
 
 use super::mp4::{atom_text, atom_unknown, ilst_key, ilst_label, is_fmps_atom, split_ilst};
+use super::opus::parse_opus;
 use super::vorbis::vorbis_comments;
-use super::{Field, PicKind, field_of, file_type, parse_flac, parse_mp4, parse_mpeg, parse_opus};
+use super::{Field, PicKind, field_of, file_type, parse_flac, parse_mp4, parse_mpeg};
 use crate::{art, embed_tag, genre, rating};
 
 pub fn read(path: &Path) -> Result<Vec<(Field, String)>, String> {

@@ -7,6 +7,7 @@ use super::*;
 use crate::embed_tag;
 use lofty::id3::v2::Frame;
 use lofty::mp4::Ilst;
+use lofty::ogg::OggPictureStorage;
 use std::borrow::Cow;
 
 pub(crate) fn scratch(tmp: &tempfile::TempDir, name: &str) -> PathBuf {

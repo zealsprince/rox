@@ -11,8 +11,7 @@ use lofty::file::{AudioFile, FileType};
 use lofty::flac::FlacFile;
 use lofty::mp4::{Atom, AtomData, AtomIdent, Mp4File};
 use lofty::mpeg::MpegFile;
-use lofty::ogg::{OggPictureStorage, OpusFile};
-use lofty::picture::{MimeType, Picture, PictureInformation, PictureType};
+use lofty::picture::PictureType;
 use lofty::prelude::*;
 use lofty::probe::Probe;
 use lofty::tag::{ItemKey, ItemValue, Tag, TagItem};
@@ -34,10 +33,7 @@ use self::read::read_unknown_inner;
 pub use self::read::{UnknownValue, read, read_pictures, read_unknown, supported};
 
 mod vorbis;
-use self::vorbis::{
-    flac_comments, is_picture_key, restore_number_keys, verify_comments, vorbis_comments,
-    write_vorbis,
-};
+use self::vorbis::{flac_comments, restore_number_keys, vorbis_comments, write_vorbis};
 
 mod id3;
 use self::id3::{apply_unknown_mpeg, id3_frames, keep_unowned_frames};
@@ -57,6 +53,9 @@ use self::mp4::{
 
 mod pictures;
 use self::pictures::{apply_pictures, set_front_picture};
+
+mod opus;
+use self::opus::{apply_pictures_ogg, parse_opus, parse_opus_with};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Field {
@@ -550,23 +549,6 @@ fn apply_rating(generic: &mut Tag, changes: &[Change]) {
     }
 }
 
-fn apply_pictures_ogg(store: &mut impl OggPictureStorage, pictures: &[PicChange]) {
-    for change in pictures {
-        for &pic_type in change.kind.owned_types() {
-            store.remove_picture_type(pic_type);
-        }
-        if let Some((data, mime)) = &change.data {
-            let picture = Picture::unchecked(data.clone())
-                .pic_type(change.kind.primary_type())
-                .mime_type(MimeType::from_str(mime))
-                .build();
-
-            let info = PictureInformation::from_picture(&picture).unwrap_or_default();
-            let _ = store.insert_picture(picture, Some(info));
-        }
-    }
-}
-
 /// The comments a commit may rewrite; every other comment must come out byte for byte.
 struct Touched {
     keys: Vec<String>,
@@ -661,67 +643,6 @@ impl Touched {
             || ItemKey::from_key(lofty::tag::TagType::Mp4Ilst, &full)
                 .is_some_and(|item| self.items.contains(&item))
     }
-}
-
-/// Refuses, before anything is copied, every shape lofty would rewrite lossily.
-fn opus_stream(path: &Path) -> Result<ogg::Stream, WriteError> {
-    let stream = ogg::Stream::read(path)?;
-    let refuse = |refusal: Refusal, what: &str| {
-        Err(WriteError::refused(
-            refusal,
-            format!(
-                "writing tags into an Opus file with {what} is not supported: {}",
-                path.display()
-            ),
-        ))
-    };
-
-    if let Some(problem) = stream.problem() {
-        return refuse(Refusal::OpusStream, problem);
-    }
-    let Some(comments) = ogg::comments(&stream.tags) else {
-        return refuse(Refusal::OpusHeader, "a malformed comment header");
-    };
-    if std::str::from_utf8(comments.vendor).is_err() {
-        return refuse(Refusal::OpusHeader, "a vendor string that isn't UTF-8");
-    }
-    // RFC 7845 keeps trailing data whose first bit is set, and lofty drops it.
-    if comments.trailing.first().is_some_and(|b| b & 1 == 1) {
-        return refuse(Refusal::OpusHeader, "binary data after the comments");
-    }
-
-    let mut covers = 0;
-    for item in &comments.items {
-        let Some((key, value)) = ogg::split_comment(item) else {
-            return refuse(Refusal::OpusComment, "a comment that has no key");
-        };
-        if key.is_empty() || !key.iter().all(|b| (0x20..=0x7d).contains(b)) {
-            return refuse(
-                Refusal::OpusComment,
-                "a comment key outside the Vorbis character set",
-            );
-        }
-        if value.is_empty() {
-            return refuse(Refusal::OpusComment, "an empty comment");
-        }
-        if std::str::from_utf8(value).is_err() {
-            return refuse(Refusal::OpusComment, "a comment that isn't UTF-8");
-        }
-        covers += usize::from(is_picture_key(key));
-    }
-    if parse_opus(path)?.vorbis_comments().pictures().len() != covers {
-        return refuse(Refusal::OpusCover, "a cover that can't be decoded");
-    }
-    Ok(stream)
-}
-
-fn verify_opus(before: &ogg::Stream, tmp: &Path, changes: &[Change]) -> Result<(), String> {
-    let after = ogg::Stream::read(tmp)?;
-    if let Some(problem) = after.problem() {
-        return Err(format!("verify: the rewritten stream has {problem}"));
-    }
-    before.same_audio(&after)?;
-    verify_comments(&before.tags, &after.tags, changes)
 }
 
 fn verify_fields(tmp: &Path, kind: FileType, changes: &[Change]) -> Result<(), String> {
@@ -914,15 +835,6 @@ fn parse_flac(path: &Path) -> Result<FlacFile, String> {
 fn parse_mp4(path: &Path) -> Result<Mp4File, String> {
     let mut file = fs::File::open(path).map_err(|e| format!("open: {e}"))?;
     Mp4File::read_from(&mut file, parse_opts()).map_err(|e| format!("parse: {e}"))
-}
-
-fn parse_opus(path: &Path) -> Result<OpusFile, String> {
-    parse_opus_with(path, parse_opts())
-}
-
-fn parse_opus_with(path: &Path, opts: ParseOptions) -> Result<OpusFile, String> {
-    let mut file = fs::File::open(path).map_err(|e| format!("open: {e}"))?;
-    OpusFile::read_from(&mut file, opts).map_err(|e| format!("parse: {e}"))
 }
 
 #[cfg(test)]

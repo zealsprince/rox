@@ -2387,6 +2387,11 @@ about-window-title = rox - 关于
 
 ## Launch failures
 launch-window-failed = rox 无法打开窗口：{ $reason }。请确认 rox 是在桌面会话中启动的。
+launch-no-display = rox 没有可以打开窗口的显示器：WAYLAND_DISPLAY 和 DISPLAY 都没有设置。请在桌面会话中启动 rox。
+launch-no-wayland = rox 无法连接位于 { $socket } 的 Wayland 合成器。请确认桌面会话正在运行，并且 WAYLAND_DISPLAY 指向它的套接字。
+launch-no-wayland-x11 = DISPLAY 也已设置：取消设置 WAYLAND_DISPLAY 即可让 rox 改用 X11 启动。
+launch-no-x11 = rox 无法连接 X11 显示 { $display }：{ $reason }。请确认 X 服务器正在运行，并且此用户可以连接。
+launch-no-gpu = rox 无法启动显卡驱动：{ $reason }。请确认已为这块 GPU 安装 Vulkan 驱动。
 
 ## Welcome window
 welcome-add-folder = 添加文件夹

@@ -2465,6 +2465,11 @@ about-window-title = rox - Informazioni
 
 ## Launch failures
 launch-window-failed = rox non è riuscito ad aprire la sua finestra: { $reason }. Controlla che rox sia stato avviato in una sessione desktop.
+launch-no-display = rox non ha uno schermo su cui aprire una finestra: né WAYLAND_DISPLAY né DISPLAY sono impostate. Avvia rox da una sessione desktop.
+launch-no-wayland = rox non è riuscito a raggiungere il compositor Wayland in { $socket }. Controlla che la sessione desktop sia attiva e che WAYLAND_DISPLAY indichi il suo socket.
+launch-no-wayland-x11 = Anche DISPLAY è impostata: rimuovi WAYLAND_DISPLAY per avviare rox su X11.
+launch-no-x11 = rox non è riuscito a collegarsi al display X11 { $display }: { $reason }. Controlla che il server X sia attivo e che questo utente possa collegarsi.
+launch-no-gpu = rox non è riuscito ad avviare il driver grafico: { $reason }. Controlla che sia installato un driver Vulkan per questa GPU.
 
 ## Welcome window
 welcome-add-folder = Aggiungi cartella

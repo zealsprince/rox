@@ -2388,6 +2388,11 @@ about-window-title = rox - バージョン情報
 
 ## Launch failures
 launch-window-failed = rox はウィンドウを開けませんでした: { $reason }。rox をデスクトップセッション内で起動したか確認してください。
+launch-no-display = rox がウィンドウを開けるディスプレイがありません: WAYLAND_DISPLAY も DISPLAY も設定されていません。デスクトップセッション内で rox を起動してください。
+launch-no-wayland = { $socket } の Wayland コンポジターに接続できませんでした。デスクトップセッションが動いているか、WAYLAND_DISPLAY がそのソケットを指しているか確認してください。
+launch-no-wayland-x11 = DISPLAY も設定されています。WAYLAND_DISPLAY を外すと rox は X11 で起動します。
+launch-no-x11 = X11 ディスプレイ { $display } に接続できませんでした: { $reason }。X サーバーが動いているか、このユーザーが接続できるか確認してください。
+launch-no-gpu = グラフィックドライバーを起動できませんでした: { $reason }。この GPU 用の Vulkan ドライバーがインストールされているか確認してください。
 
 ## Welcome window
 welcome-add-folder = フォルダーを追加

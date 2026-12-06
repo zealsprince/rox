@@ -221,8 +221,7 @@ fn open_workspace_window(
 
         // A later workspace window failing leaves the ones already open to carry on.
         if rox_panel_api::windows::front_workspace(cx).is_none() {
-            eprintln!("{}", startup::no_window::window_failed(&format!("{err:#}")));
-            std::process::exit(1);
+            startup::no_window::give_up(|| startup::no_window::window_failed(&format!("{err:#}")));
         }
     }
 }
@@ -397,7 +396,12 @@ fn main() {
     let Some(instance) = startup::single_instance::claim(&launch) else {
         return;
     };
-    let app = Application::new().with_assets(Assets);
+
+    // After the claim, so a launch that only hands files to a running rox needs no display.
+    if let Some(missing) = startup::no_window::check() {
+        startup::no_window::give_up(|| missing.line());
+    }
+    let app = startup::no_window::start_platform(Application::new).with_assets(Assets);
 
     app.on_reopen(|cx| {
         if rox_panel_api::windows::front_workspace(cx).is_none() {

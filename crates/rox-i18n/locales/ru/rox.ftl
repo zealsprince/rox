@@ -2476,6 +2476,11 @@ about-window-title = rox - О программе
 
 ## Launch failures
 launch-window-failed = rox не удалось открыть окно: { $reason }. Проверьте, что rox запущен внутри сеанса рабочего стола.
+launch-no-display = rox негде открыть окно: не заданы ни WAYLAND_DISPLAY, ни DISPLAY. Запустите rox внутри сеанса рабочего стола.
+launch-no-wayland = rox не удалось подключиться к композитору Wayland по адресу { $socket }. Проверьте, что сеанс рабочего стола запущен и WAYLAND_DISPLAY указывает на его сокет.
+launch-no-wayland-x11 = DISPLAY тоже задана: уберите WAYLAND_DISPLAY, чтобы запустить rox под X11.
+launch-no-x11 = rox не удалось подключиться к дисплею X11 { $display }: { $reason }. Проверьте, что X-сервер запущен и этому пользователю разрешено подключаться.
+launch-no-gpu = rox не удалось запустить графический драйвер: { $reason }. Проверьте, что для этой видеокарты установлен драйвер Vulkan.
 
 ## Welcome window
 welcome-add-folder = Добавить папку

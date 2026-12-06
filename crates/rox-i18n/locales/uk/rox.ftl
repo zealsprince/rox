@@ -3208,6 +3208,7 @@ tag-write-refused-tempo = rox не вміє записувати темп у ф�
 
 ## Tag write refusals: links, layouts and file access
 tag-write-refused-hard-linked = Цей файл має більше одного імені на диску (жорстке посилання). Збереження розділило б ці імена на окремі копії, тому rox його не чіпав. Файл не змінено.
+tag-write-refused-mp4-cover-kind = Файли MP4 зберігають обкладинки, не вказуючи, яка з них яка, тому rox може задати в них лише передню обкладинку. Файл не змінено.
 
 
 ## Convert

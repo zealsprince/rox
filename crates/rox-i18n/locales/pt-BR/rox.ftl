@@ -3192,6 +3192,7 @@ tag-write-refused-tempo = O rox não consegue gravar um andamento em um arquivo 
 
 ## Tag write refusals: links, layouts and file access
 tag-write-refused-hard-linked = Este arquivo tem mais de um nome no disco (um link físico). Salvar separaria esses nomes em cópias diferentes, então o rox não mexeu nele. O arquivo não foi alterado.
+tag-write-refused-mp4-cover-kind = Arquivos MP4 guardam as capas sem dizer qual é qual, então o rox só consegue definir a capa frontal neles. O arquivo não foi alterado.
 
 
 ## Convert

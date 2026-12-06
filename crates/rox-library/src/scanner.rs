@@ -703,7 +703,7 @@ fn cue_rows(
 /// Isolated per file: a parser error or panic costs that file its tags, never the scan.
 fn read_tags(path: &Path) -> Option<TrackRow> {
     let source = crate::tag_source::open(path).ok()?;
-    let (file, rating, r128) = catch_unwind(AssertUnwindSafe(move || {
+    let (file, rating, r128, genres) = catch_unwind(AssertUnwindSafe(move || {
         let probe = lofty::probe::Probe::new(source)
             .guess_file_type()
             .ok()?
@@ -715,13 +715,13 @@ fn read_tags(path: &Path) -> Option<TrackRow> {
                 let mut reader = probe.into_inner();
                 let mpeg = MpegFile::read_from(&mut reader, opts).ok()?;
                 let rating = mpeg.id3v2().and_then(crate::rating::from_id3v2);
-                Some((TaggedFile::from(mpeg), rating, None))
+                Some((TaggedFile::from(mpeg), rating, None, None))
             }
             Some(lofty::file::FileType::Flac) => {
                 let mut reader = probe.into_inner();
                 let flac = FlacFile::read_from(&mut reader, opts).ok()?;
                 let rating = flac.vorbis_comments().and_then(crate::rating::from_vorbis);
-                Some((TaggedFile::from(flac), rating, None))
+                Some((TaggedFile::from(flac), rating, None, None))
             }
             Some(lofty::file::FileType::Opus) => {
                 let mut reader = probe.into_inner();
@@ -729,15 +729,18 @@ fn read_tags(path: &Path) -> Option<TrackRow> {
                 let comments = opus.vorbis_comments();
                 let rating = crate::rating::from_vorbis(comments);
                 let r128 = crate::replaygain::read_r128(comments);
-                Some((TaggedFile::from(opus), rating, r128))
+                Some((TaggedFile::from(opus), rating, r128, None))
             }
             Some(lofty::file::FileType::Mp4) => {
                 let mut reader = probe.into_inner();
                 let mp4 = lofty::mp4::Mp4File::read_from(&mut reader, opts).ok()?;
                 let rating = mp4.ilst().and_then(crate::rating::from_ilst);
-                Some((TaggedFile::from(mp4), rating, None))
+
+                // lofty's generic tag keeps only the first value of `©gen`.
+                let genres = mp4.ilst().and_then(crate::writer::mp4_genres);
+                Some((TaggedFile::from(mp4), rating, None, genres))
             }
-            _ => probe.read().ok().map(|f| (f, None, None)),
+            _ => probe.read().ok().map(|f| (f, None, None, None)),
         }
     }))
     .ok()??;
@@ -805,7 +808,10 @@ fn read_tags(path: &Path) -> Option<TrackRow> {
             .unwrap_or_default()
             .to_string();
 
-        row.genre = crate::genre::join(tag.get_strings(lofty::tag::ItemKey::Genre));
+        row.genre = match &genres {
+            Some(genres) => crate::genre::join(genres.iter().map(String::as_str)),
+            None => crate::genre::join(tag.get_strings(lofty::tag::ItemKey::Genre)),
+        };
         // lofty hands every COMM frame over as a comment, iTunNORM included. Only the bare one is
         // the comment a person wrote.
         row.comment = tag

@@ -3240,6 +3240,7 @@ tag-write-refused-tempo = rox can't write a tempo into an MP4 file. The file was
 
 ## Tag write refusals: links, layouts and file access
 tag-write-refused-hard-linked = This file has more than one name on disk (a hard link). Saving would split those names into separate copies, so rox left it alone. The file wasn't changed.
+tag-write-refused-mp4-cover-kind = MP4 files store covers without saying which is which, so rox can only set the front cover in them. The file wasn't changed.
 
 
 ## Convert

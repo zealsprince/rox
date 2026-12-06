@@ -3086,6 +3086,7 @@ tag-write-refused-tempo = rox 无法向 MP4 文件写入速度。文件未被修
 
 ## Tag write refusals: links, layouts and file access
 tag-write-refused-hard-linked = 这个文件在磁盘上有多个名称（硬链接）。保存会把这些名称拆成各自独立的副本，所以 rox 没有改动它。文件未被修改。
+tag-write-refused-mp4-cover-kind = MP4 文件保存封面时不标明是哪一张，所以 rox 只能在其中设置正面封面。文件未被修改。
 
 
 ## Convert

@@ -3087,6 +3087,7 @@ tag-write-refused-tempo = rox は MP4 ファイルにテンポを書き込めま
 
 ## Tag write refusals: links, layouts and file access
 tag-write-refused-hard-linked = このファイルにはディスク上に複数の名前があります (ハードリンク)。保存するとそれらが別々のコピーに分かれてしまうため、rox は変更しませんでした。ファイルは変更されていません。
+tag-write-refused-mp4-cover-kind = MP4 ファイルはカバー画像をどれが何かを区別せずに保存するため、rox が設定できるのは表カバーだけです。ファイルは変更されていません。
 
 
 ## Convert

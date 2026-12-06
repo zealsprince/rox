@@ -3243,6 +3243,7 @@ tag-write-refused-tempo = rox no puede escribir un tempo en un archivo MP4. El a
 
 ## Tag write refusals: links, layouts and file access
 tag-write-refused-hard-linked = Este archivo tiene más de un nombre en el disco (un enlace duro). Guardarlo separaría esos nombres en copias distintas, así que rox no lo tocó. El archivo no se modificó.
+tag-write-refused-mp4-cover-kind = Los archivos MP4 guardan las portadas sin indicar cuál es cuál, así que rox solo puede poner la portada frontal en ellos. El archivo no se modificó.
 
 
 ## Convert

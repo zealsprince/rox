@@ -220,11 +220,8 @@ fn read_inner(path: &Path) -> Result<Vec<(Field, String)>, String> {
             }
         }
         FileType::Mp4 => {
-            let (remainder, generic) = parse_mp4(path)?
-                .ilst()
-                .cloned()
-                .unwrap_or_default()
-                .split_tag();
+            let (remainder, generic) =
+                split_ilst(parse_mp4(path)?.ilst().cloned().unwrap_or_default());
             named_fields(generic, &mut out);
             for atom in &*remainder {
                 let key = ilst_key(atom.ident());
@@ -372,11 +369,8 @@ fn read_unknown_inner(path: &Path) -> Result<Vec<(String, UnknownValue)>, String
             }
         }
         FileType::Mp4 => {
-            let (remainder, generic) = parse_mp4(path)?
-                .ilst()
-                .cloned()
-                .unwrap_or_default()
-                .split_tag();
+            let (remainder, generic) =
+                split_ilst(parse_mp4(path)?.ilst().cloned().unwrap_or_default());
             mapped_unknowns(&generic, lofty::tag::TagType::Mp4Ilst, None, &mut out);
             for atom in &*remainder {
                 let key = ilst_key(atom.ident());
@@ -500,11 +494,7 @@ fn embedded_pictures(
             .map(|(picture, _)| pic_tuple(picture))
             .collect(),
         // MP4 has no picture type: every `covr` reads back as `Other`, which the front slot owns.
-        FileType::Mp4 => parse_mp4(path)?
-            .ilst()
-            .cloned()
-            .unwrap_or_default()
-            .split_tag()
+        FileType::Mp4 => split_ilst(parse_mp4(path)?.ilst().cloned().unwrap_or_default())
             .1
             .pictures()
             .iter()
@@ -571,6 +561,8 @@ pub enum Refusal {
     Mp4Atom(String),
     /// More than one name points at the file, and the rename would leave the others behind.
     HardLinked,
+    /// MP4 stores covers without a kind, so only the front cover has a place to go.
+    Mp4CoverKind,
 }
 
 impl WriteError {
@@ -877,6 +869,17 @@ fn commit_inner(
         FileType::Mp4 => crate::mp4::ilst_children(path),
         _ => None,
     };
+    let id3_in_front = match kind {
+        FileType::Flac => Some(flac_id3_prefix(path)?),
+        _ => None,
+    };
+    if kind == FileType::Mp4 && pictures.iter().any(|p| p.kind != PicKind::Front) {
+        return Err(WriteError::refused(
+            Refusal::Mp4CoverKind,
+            "MP4 stores covers without a kind, so only the front cover can be written".into(),
+        ));
+    }
+
     let changes = resolve_tempo(kind, expand_rating(changes))?;
     let numbers_before = numbers(path)?;
     let changes = changes.as_slice();
@@ -934,6 +937,11 @@ fn commit_inner(
         && *before != mpeg_tail(tmp)?
     {
         return Err("verify: the ID3v1 or APE tag changed across the write".into());
+    }
+    if let Some(before) = &id3_in_front
+        && *before != flac_id3_prefix(tmp)?
+    {
+        return Err("verify: the ID3 tag in front of the FLAC changed across the write".into());
     }
     if let Some(before) = &ilst_before {
         verify_mp4(before, tmp, &touched, !pictures.is_empty())?;
@@ -1025,6 +1033,10 @@ fn write_tags(
             restore_number_keys(&mut tag, &flac_comments(tmp)?);
             write_vorbis(&mut tag, changes);
             flac.set_vorbis_comments(tag);
+
+            // lofty would re-encode an ID3 tag in front of the stream. Left out of the save, its
+            // bytes stay where they are and only the FLAC blocks behind it are rewritten.
+            drop(flac.remove_id3v2());
             apply_pictures_ogg(&mut flac, pictures);
             file.rewind().map_err(|e| format!("rewind: {e}"))?;
             flac.save_to(&mut file, WriteOptions::default())
@@ -1058,12 +1070,12 @@ fn write_tags(
                     _ => {}
                 }
             }
-            let (remainder, mut generic) = tag.split_tag();
+            let (remainder, mut generic) = split_ilst(tag);
             apply_unknown_generic(&mut generic, lofty::tag::TagType::Mp4Ilst, changes);
             apply_named(&mut generic, changes);
             // No apply_rating on MP4: lofty maps the popularimeter to the `rate` atom, which no
             // player reads as stars.
-            apply_pictures(&mut generic, pictures);
+            apply_mp4_covers(&mut generic, pictures);
             let mut ilst = remainder.merge_tag(generic);
             if let Some(before) = &before {
                 let touched = Touched::new(changes);
@@ -1406,6 +1418,75 @@ fn atom_text(data: &AtomData) -> Option<String> {
     match data {
         AtomData::UTF8(text) | AtomData::UTF16(text) => Some(text.clone()),
         _ => None,
+    }
+}
+
+pub(crate) const MP4_GENRE: AtomIdent<'static> = AtomIdent::Fourcc(*b"\xa9gen");
+
+/// Every genre in `©gen`, when it holds more than one.
+pub(crate) fn mp4_genres(ilst: &Ilst) -> Option<Vec<String>> {
+    let genres: Vec<String> = ilst.get(&MP4_GENRE)?.data().filter_map(atom_text).collect();
+
+    (genres.len() > 1).then_some(genres)
+}
+
+/// lofty's split keeps only the first value of an atom, so a second genre or cover would read as
+/// gone, and a write that owns them would drop it.
+fn split_ilst(ilst: Ilst) -> (<Ilst as lofty::tag::SplitTag>::Remainder, Tag) {
+    let genres = mp4_genres(&ilst);
+    let covers: Vec<Picture> = ilst
+        .pictures()
+        .map(|pictures| pictures.cloned().collect())
+        .unwrap_or_default();
+
+    let (remainder, mut generic) = ilst.split_tag();
+
+    if let Some(genres) = genres {
+        generic.remove_key(ItemKey::Genre);
+        for genre in genres {
+            generic.push(TagItem::new(ItemKey::Genre, ItemValue::Text(genre)));
+        }
+    }
+
+    if covers.len() > 1 {
+        while !generic.pictures().is_empty() {
+            generic.remove_picture(0);
+        }
+        for cover in covers {
+            generic.push_picture(cover);
+        }
+    }
+
+    (remainder, generic)
+}
+
+/// MP4 covers carry no kind. The first is the front and the rest stay as they are, where the
+/// slot logic for typed covers would have dropped every one of them with the front.
+fn apply_mp4_covers(generic: &mut Tag, pictures: &[PicChange]) {
+    let mut covers = generic.pictures().to_vec();
+
+    for change in pictures {
+        match &change.data {
+            Some((data, mime)) => {
+                let picture = Picture::unchecked(data.clone())
+                    .pic_type(PictureType::Other)
+                    .mime_type(MimeType::from_str(mime))
+                    .build();
+                match covers.first_mut() {
+                    Some(front) => *front = picture,
+                    None => covers.push(picture),
+                }
+            }
+            None if !covers.is_empty() => drop(covers.remove(0)),
+            None => {}
+        }
+    }
+
+    while !generic.pictures().is_empty() {
+        generic.remove_picture(0);
+    }
+    for cover in covers {
+        generic.push_picture(cover);
     }
 }
 
@@ -1876,7 +1957,7 @@ fn verify_fields(tmp: &Path, kind: FileType, changes: &[Change]) -> Result<(), S
                     (key, value)
                 })
                 .collect();
-            (tag.split_tag().1, customs)
+            (split_ilst(tag).1, customs)
         }
         _ => unreachable!("file_type only passes writable formats"),
     };
@@ -1984,12 +2065,7 @@ fn numbers(path: &Path) -> Result<Vec<(ItemKey, Option<String>)>, String> {
         }
 
         FileType::Mp4 => {
-            let generic = parse_mp4(path)?
-                .ilst()
-                .cloned()
-                .unwrap_or_default()
-                .split_tag()
-                .1;
+            let generic = split_ilst(parse_mp4(path)?.ilst().cloned().unwrap_or_default()).1;
             let text = |key| generic.get_string(key).map(str::to_string);
             [
                 (text(ItemKey::TrackNumber), text(ItemKey::TrackTotal)),
@@ -2086,6 +2162,16 @@ fn expected_pictures(
         }
     }
     for change in pictures {
+        if kind == FileType::Mp4 {
+            match &change.data {
+                Some((data, _)) if !items.is_empty() => items[0].1 = data.clone(),
+                Some((data, _)) => items.push((PictureType::Other, data.clone())),
+                None if !items.is_empty() => drop(items.remove(0)),
+                None => {}
+            }
+            continue;
+        }
+
         for &pic_type in change.kind.owned_types() {
             items.retain(|(t, _)| *t != pic_type);
         }
@@ -2294,13 +2380,15 @@ fn audio_span(path: &Path, kind: FileType) -> Result<Vec<(u64, u64)>, String> {
             Ok(vec![(start.min(len), end.max(start.min(len)))])
         }
         FileType::Flac => {
+            let start = leading_id3_len(&mut file)?;
             let mut magic = [0u8; 4];
-            file.read_exact(&mut magic)
+            file.seek(SeekFrom::Start(start))
+                .and_then(|_| file.read_exact(&mut magic))
                 .map_err(|e| format!("read: {e}"))?;
             if &magic != b"fLaC" {
                 return Err("not a flac stream".into());
             }
-            let mut pos = 4u64;
+            let mut pos = start + 4;
             loop {
                 let mut block = [0u8; 4];
                 file.seek(SeekFrom::Start(pos))
@@ -2326,9 +2414,39 @@ fn audio_span(path: &Path, kind: FileType) -> Result<Vec<(u64, u64)>, String> {
     }
 }
 
+/// How many bytes an ID3v2 tag at the start of the file takes, footer included, or 0.
+fn leading_id3_len(file: &mut fs::File) -> Result<u64, String> {
+    let mut header = [0u8; 10];
+    file.seek(SeekFrom::Start(0))
+        .map_err(|e| format!("seek: {e}"))?;
+    if file.read_exact(&mut header).is_err() || &header[..3] != b"ID3" {
+        return Ok(0);
+    }
+
+    let size = art::synchsafe(&header[6..10]).ok_or("malformed ID3v2 size")? as u64;
+    let footer = if header[5] & 0x10 != 0 { 10 } else { 0 };
+    Ok(10 + size + footer)
+}
+
+/// The ID3 tag some rippers put in front of a FLAC stream, as stored.
+fn flac_id3_prefix(path: &Path) -> Result<Vec<u8>, String> {
+    let mut file = fs::File::open(path).map_err(|e| format!("open: {e}"))?;
+    let len = leading_id3_len(&mut file)?;
+
+    let mut out = Vec::new();
+    file.seek(SeekFrom::Start(0))
+        .and_then(|_| file.take(len).read_to_end(&mut out))
+        .map_err(|e| format!("read: {e}"))?;
+    Ok(out)
+}
+
 /// The VORBIS_COMMENT block's body behind an `OpusTags` magic, so `ogg::comments` reads it too.
 fn flac_comments(path: &Path) -> Result<Vec<u8>, String> {
     let mut file = fs::File::open(path).map_err(|e| format!("open: {e}"))?;
+    let start = leading_id3_len(&mut file)?;
+    file.seek(SeekFrom::Start(start))
+        .map_err(|e| format!("seek: {e}"))?;
+
     let mut magic = [0u8; 4];
     file.read_exact(&mut magic)
         .map_err(|e| format!("read: {e}"))?;
@@ -3666,6 +3784,154 @@ mod tests {
         .unwrap();
         assert!(read_pictures(&path).unwrap().is_empty());
         assert!(fs::read(&path).unwrap().ends_with(&m4a_audio()));
+    }
+
+    /// An ID3v2.4 tag holding one title, the way some rippers put it in front of a FLAC.
+    fn id3_prefix() -> Vec<u8> {
+        let body = [&[3u8][..], b"Front tag"].concat();
+        let mut frame = b"TIT2".to_vec();
+        frame.extend(synch(body.len() as u32));
+        frame.extend([0, 0]);
+        frame.extend(&body);
+
+        let mut tag = b"ID3\x04\x00\x00".to_vec();
+        tag.extend(synch(frame.len() as u32));
+        tag.extend(frame);
+        tag
+    }
+
+    #[test]
+    fn a_flac_behind_an_id3_tag_takes_an_edit_and_keeps_the_tag_bytes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "flac-id3");
+        let path = flac_file(&dir, "track.flac");
+        let flac = fs::read(&path).unwrap();
+        let prefix = id3_prefix();
+        fs::write(&path, [prefix.clone(), flac.clone()].concat()).unwrap();
+
+        commit(&path, &[set(Field::Title, "Edited")]).unwrap();
+
+        let after = fs::read(&path).unwrap();
+        assert!(
+            after.starts_with(&prefix),
+            "the ID3 block stays byte for byte"
+        );
+        assert!(
+            after.ends_with(&flac[flac.len() - 600..]),
+            "and the audio too"
+        );
+        assert_eq!(
+            value_of(&read(&path).unwrap(), &Field::Title).as_deref(),
+            Some("Edited")
+        );
+    }
+
+    fn png() -> Vec<u8> {
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        out.extend([0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82]);
+        out
+    }
+
+    /// The raw `ilst` children named `name`.
+    fn ilst_children_named(path: &Path, name: &[u8; 4]) -> Vec<Vec<u8>> {
+        crate::mp4::ilst_children(path)
+            .unwrap()
+            .into_iter()
+            .filter(|raw| raw.get(4..8) == Some(&name[..]))
+            .collect()
+    }
+
+    fn data_children(raw: &[u8]) -> usize {
+        atom_children(&raw[8..])
+            .unwrap()
+            .iter()
+            .filter(|(kind, _)| *kind == b"data")
+            .count()
+    }
+
+    #[test]
+    fn m4a_takes_two_genres_in_one_atom() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "m4a-genres");
+        let path = m4a_file(&dir, "track.m4a");
+
+        commit(&path, &[set(Field::Genre, "Rock; Pop")]).unwrap();
+
+        assert_eq!(
+            value_of(&read(&path).unwrap(), &Field::Genre).as_deref(),
+            Some("Rock; Pop")
+        );
+        let genres = ilst_children_named(&path, b"\xa9gen");
+        assert_eq!(genres.len(), 1);
+        assert_eq!(data_children(&genres[0]), 2);
+    }
+
+    #[test]
+    fn m4a_reads_every_genre_an_atom_holds_and_keeps_it_through_an_edit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "m4a-genre-atom");
+        let genre = m4a_atom(
+            b"\xa9gen",
+            &[ilst_data(1, b"Rock"), ilst_data(1, b"Pop")].concat(),
+        );
+        let path = m4a_with(
+            &dir,
+            "track.m4a",
+            &[m4a_atom(b"\xa9nam", &ilst_data(1, b"Old")), genre.clone()],
+        );
+
+        assert_eq!(
+            value_of(&read(&path).unwrap(), &Field::Genre).as_deref(),
+            Some("Rock; Pop")
+        );
+
+        commit(&path, &[set(Field::Title, "New")]).unwrap();
+        assert_eq!(ilst_children_named(&path, b"\xa9gen"), [genre]);
+    }
+
+    #[test]
+    fn m4a_with_two_covers_keeps_the_second_when_the_front_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "m4a-covers");
+        let covers = m4a_atom(
+            b"covr",
+            &[ilst_data(13, &jpeg(0x11)), ilst_data(14, &png())].concat(),
+        );
+        let path = m4a_with(&dir, "track.m4a", std::slice::from_ref(&covers));
+
+        commit(&path, &[set(Field::Title, "New")]).unwrap();
+        assert_eq!(ilst_children_named(&path, b"covr"), [covers]);
+
+        commit_with(&path, &[], &[set_pic(PicKind::Front, jpeg(0x22))]).unwrap();
+        let stored = ilst_children_named(&path, b"covr");
+        assert_eq!(stored.len(), 1);
+        assert_eq!(
+            data_children(&stored[0]),
+            2,
+            "the second cover is still stored"
+        );
+
+        let images: Vec<Vec<u8>> = embedded_pictures(&path, FileType::Mp4)
+            .unwrap()
+            .into_iter()
+            .map(|(_, data, _)| data)
+            .collect();
+        assert_eq!(images, [jpeg(0x22), png()]);
+        assert_eq!(read_pictures(&path).unwrap()[0].1, jpeg(0x22));
+    }
+
+    #[test]
+    fn m4a_refuses_a_cover_kind_it_cannot_store() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, "m4a-back");
+        let path = m4a_file(&dir, "track.m4a");
+        commit_with(&path, &[], &[set_pic(PicKind::Front, jpeg(0x11))]).unwrap();
+        let before = fs::read(&path).unwrap();
+
+        let refused = commit_with(&path, &[], &[set_pic(PicKind::Back, png())]).unwrap_err();
+
+        assert_eq!(refused.refusal(), Some(&Refusal::Mp4CoverKind));
+        assert_eq!(fs::read(&path).unwrap(), before);
     }
 
     #[test]

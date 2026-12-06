@@ -35,6 +35,8 @@ pub fn describe(error: &WriteError) -> SharedString {
         Refusal::Mp4Atom(atom) => rox_i18n::t!("tag-write-refused-mp4-atom", atom = atom.clone()),
 
         Refusal::HardLinked => rox_i18n::t!("tag-write-refused-hard-linked"),
+
+        Refusal::Mp4CoverKind => rox_i18n::t!("tag-write-refused-mp4-cover-kind"),
     }
 }
 

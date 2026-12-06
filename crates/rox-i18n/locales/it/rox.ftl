@@ -3215,6 +3215,7 @@ tag-write-refused-tempo = rox non può scrivere un tempo in un file MP4. Il file
 
 ## Tag write refusals: links, layouts and file access
 tag-write-refused-hard-linked = Questo file ha più di un nome sul disco (un collegamento fisico). Salvarlo separerebbe quei nomi in copie distinte, quindi rox non l'ha toccato. Il file non è stato modificato.
+tag-write-refused-mp4-cover-kind = I file MP4 salvano le copertine senza dire quale sia quale, quindi rox può impostare solo la copertina anteriore. Il file non è stato modificato.
 
 
 ## Convert

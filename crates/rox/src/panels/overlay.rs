@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use gpui::{
     App, Context, Div, EntityId, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton,
-    MouseDownEvent, Pixels, SharedString, WeakEntity, Window, div, prelude::*,
+    MouseDownEvent, Pixels, WeakEntity, Window, div, prelude::*,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
@@ -415,13 +415,7 @@ impl Panel for OverlayPanel {
         )
     }
 
-    fn tab_name(&self, _cx: &App) -> Option<SharedString> {
-        self.config.chrome.title.clone().map(SharedString::from)
-    }
-
-    fn locked(&self, _cx: &App) -> bool {
-        self.config.chrome.locked
-    }
+    rox_panel_api::chrome_panel!(own dump);
 
     fn inner_padding(&self, _cx: &App) -> bool {
         false
@@ -445,10 +439,6 @@ impl Panel for OverlayPanel {
                 rox_dock::resizable::PANEL_MIN_SIZE,
             ),
         )
-    }
-
-    fn max_size(&self, cx: &App) -> gpui::Size<gpui::Pixels> {
-        rox_panel_api::panel::chrome_max_size(&self.config.chrome, self.min_size(cx))
     }
 
     fn dump(&self, cx: &App) -> rox_dock::PanelState {

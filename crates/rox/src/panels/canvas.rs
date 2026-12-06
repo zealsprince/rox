@@ -3939,13 +3939,7 @@ impl Panel for CanvasPanel {
         )
     }
 
-    fn tab_name(&self, _cx: &App) -> Option<SharedString> {
-        self.config.chrome.title.clone().map(SharedString::from)
-    }
-
-    fn locked(&self, _cx: &App) -> bool {
-        self.config.chrome.locked
-    }
+    rox_panel_api::chrome_panel!(own dump);
 
     fn inner_padding(&self, _cx: &App) -> bool {
         false
@@ -3969,10 +3963,6 @@ impl Panel for CanvasPanel {
                 rox_dock::resizable::PANEL_MIN_SIZE,
             ),
         )
-    }
-
-    fn max_size(&self, cx: &App) -> gpui::Size<Pixels> {
-        panel::chrome_max_size(&self.config.chrome, self.min_size(cx))
     }
 
     fn dump(&self, cx: &App) -> PanelState {

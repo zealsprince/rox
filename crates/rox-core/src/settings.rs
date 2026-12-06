@@ -251,7 +251,10 @@ pub fn safe_file_stem(name: &str, fallback: &str) -> String {
 }
 
 pub fn write_json<T: Serialize>(path: &Path, value: &T, what: &str) -> bool {
-    write_json_noted(path, value, what, |_| {})
+    matches!(
+        write_json_noted(path, value, what, |_| {}),
+        snapshot::Wrote::Done { .. }
+    )
 }
 
 fn write_json_noted<T: Serialize>(
@@ -259,11 +262,13 @@ fn write_json_noted<T: Serialize>(
     value: &T,
     what: &str,
     note: impl FnOnce(&str),
-) -> bool {
+) -> snapshot::Wrote {
+    use snapshot::Wrote;
+
     // Held because it wouldn't open: whatever is in it stays.
     if guard::held(path) {
         log::debug!("{what}: {} is held, not writing", path.display());
-        return false;
+        return Wrote::Failed;
     }
     guard::before_write(path, what);
 
@@ -272,7 +277,7 @@ fn write_json_noted<T: Serialize>(
         // A non-finite f32 fails here. Keep the old file rather than panic.
         Err(e) => {
             log::warn!("{what}: serializing: {e}");
-            return false;
+            return Wrote::Failed;
         }
     };
     if let Some(dir) = path.parent()
@@ -280,7 +285,7 @@ fn write_json_noted<T: Serialize>(
     {
         log::warn!("{what}: creating {}: {e}", dir.display());
         guard::save_failed(path, &e);
-        return false;
+        return Wrote::Failed;
     }
     note(&text);
 
@@ -290,19 +295,22 @@ fn write_json_noted<T: Serialize>(
         log::warn!("{what}: writing {}: {e}", tmp.display());
         let _ = std::fs::remove_file(&tmp);
         guard::save_failed(path, &e);
-        return false;
+        return Wrote::Failed;
     }
+
+    let ours = std::fs::metadata(&tmp).ok();
     if let Err(e) = std::fs::rename(&tmp, path) {
         log::warn!("{what}: replacing {}: {e}", path.display());
         let _ = std::fs::remove_file(&tmp);
         guard::save_failed(path, &e);
-        return false;
+        return Wrote::Failed;
     }
+    let stamp = snapshot::own_stamp(ours.as_ref(), path);
 
     // Our own write is the newest good text, or a bad read before the next load would fall back
     // to the text from before it.
     guard::note_parsed(path, &text);
-    true
+    Wrote::Done { text, stamp }
 }
 
 /// A queue fails whole, since its `cursor` indexes `entries`: dropping one would resume the wrong
@@ -400,8 +408,8 @@ fn write_shard<T: Serialize>(
     after: &Option<String>,
     forced: bool,
     value: &T,
-) {
-    write_shard_noted(path, what, before, after, forced, value, |_| {});
+) -> snapshot::Wrote {
+    write_shard_noted(path, what, before, after, forced, value, |_| {})
 }
 
 fn write_shard_noted<T: Serialize>(
@@ -412,9 +420,11 @@ fn write_shard_noted<T: Serialize>(
     forced: bool,
     value: &T,
     note: impl FnOnce(&str),
-) {
+) -> snapshot::Wrote {
     if forced || before != after || !path.exists() {
-        write_json_noted(&path, value, what, note);
+        write_json_noted(&path, value, what, note)
+    } else {
+        snapshot::Wrote::Skipped
     }
 }
 
@@ -3699,19 +3709,7 @@ impl Settings {
     }
 
     pub fn update(f: impl FnOnce(&mut Settings)) {
-        // Serialize the read-modify-write, or a background writer and the UI thread could drop each
-        // other's change.
-        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        Self::update_in(&snapshot::Paths::in_dir(data_dir()), f);
-    }
-
-    fn update_in(paths: &snapshot::Paths, f: impl FnOnce(&mut Settings)) {
-        let mut settings = Settings::read_in(paths);
-
-        let before = settings.prints();
-        f(&mut settings);
-        settings.save_changed_in(paths, &before);
+        snapshot::STORE.update(&data_dir_unmade(), data_dir, f);
     }
 
     fn prints(&self) -> Shards {
@@ -3725,10 +3723,15 @@ impl Settings {
         }
     }
 
-    fn save_changed_in(&self, paths: &snapshot::Paths, before: &Shards) {
-        let after = self.prints();
+    /// In `Shards` order.
+    fn save_changed_in(
+        &self,
+        paths: &snapshot::Paths,
+        before: &Shards,
+        after: &Shards,
+    ) -> [snapshot::Wrote; 6] {
         let forced = self.migrated;
-        write_shard(
+        let core = write_shard(
             paths.core.clone(),
             "settings",
             &before.core,
@@ -3737,7 +3740,7 @@ impl Settings {
             self,
         );
 
-        write_shard_noted(
+        let look = write_shard_noted(
             paths.look.clone(),
             "look",
             &before.look,
@@ -3749,7 +3752,7 @@ impl Settings {
                 live_look::note_written(text);
             },
         );
-        write_shard(
+        let windows = write_shard(
             paths.windows.clone(),
             "windows",
             &before.windows,
@@ -3757,7 +3760,7 @@ impl Settings {
             forced,
             &self.windows,
         );
-        write_shard(
+        let session = write_shard(
             paths.session.clone(),
             "session",
             &before.session,
@@ -3765,7 +3768,7 @@ impl Settings {
             forced,
             &self.session,
         );
-        write_shard(
+        let accounts = write_shard(
             paths.accounts.clone(),
             "accounts",
             &before.accounts,
@@ -3773,7 +3776,7 @@ impl Settings {
             forced,
             &self.accounts,
         );
-        write_shard(
+        let presets = write_shard(
             paths.presets.clone(),
             "presets",
             &before.presets,
@@ -3781,6 +3784,8 @@ impl Settings {
             forced,
             &self.presets,
         );
+
+        [core, look, windows, session, accounts, presets]
     }
 
     pub fn palette_dark(&self) -> Palette {

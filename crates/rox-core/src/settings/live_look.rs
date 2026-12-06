@@ -95,6 +95,12 @@ pub(crate) fn note_written(text: &str) {
     RECORD.lock().unwrap().note_written(text, Instant::now());
 }
 
+/// After our own look write lands: the file now holds text that parses, which is what the next
+/// read would have found.
+pub(crate) fn note_own_look() {
+    RECORD.lock().unwrap().parsed = true;
+}
+
 pub fn loaded_from_file() -> bool {
     RECORD.lock().unwrap().parsed
 }

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
-use super::Settings;
+use super::{Settings, Shards, live_look};
 
 #[derive(Clone)]
 pub(crate) struct Paths {
@@ -47,6 +47,20 @@ impl Paths {
     }
 }
 
+/// The look's place in `Shards` order.
+const LOOK: usize = 1;
+
+/// What a write to one shard came to, in `Shards` order.
+pub(crate) enum Wrote {
+    Skipped,
+    Failed,
+    /// `stamp` is None when the file may not be ours by the time it was stat'ed.
+    Done {
+        text: String,
+        stamp: Option<Stamp>,
+    },
+}
+
 /// Size and seconds alone miss a save in the same second. On unix the change time can't be set
 /// from outside and a save by rename brings a new inode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,10 +95,38 @@ pub(crate) fn stamp(path: &Path) -> Option<Stamp> {
     std::fs::metadata(path).ok().map(|meta| Stamp::of(&meta))
 }
 
+/// Taken after our rename. Another program can replace or rewrite the file between the rename
+/// and the stat, so the stamp only counts when the inode, length and write time are still the
+/// temp file's. Elsewhere it can't be told.
+pub(crate) fn own_stamp(tmp: Option<&Metadata>, path: &Path) -> Option<Stamp> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+
+        let tmp = tmp?;
+        let after = std::fs::metadata(path).ok()?;
+        let same = tmp.dev() == after.dev()
+            && tmp.ino() == after.ino()
+            && tmp.len() == after.len()
+            && tmp.modified().ok() == after.modified().ok();
+
+        same.then(|| Stamp::of(&after))
+    }
+
+    #[cfg(not(unix))]
+    {
+        let _ = (tmp, path);
+        None
+    }
+}
+
 struct Snapshot {
     paths: Paths,
     stamps: [Option<Stamp>; 6],
+    bytes: [Option<Vec<u8>>; 6],
     settings: Settings,
+    /// The compact print of `settings`, so an update serializes once.
+    prints: Option<Shards>,
 }
 
 impl Snapshot {
@@ -92,12 +134,15 @@ impl Snapshot {
     /// stamp and the next load reads again.
     fn read(paths: Paths) -> Snapshot {
         let stamps = paths.all().map(stamp);
+        let bytes = paths.all().map(|path| std::fs::read(path).ok());
         let settings = Settings::read_in(&paths);
 
         Snapshot {
             paths,
             stamps,
+            bytes,
             settings,
+            prints: None,
         }
     }
 
@@ -108,16 +153,40 @@ impl Snapshot {
             .zip(&self.stamps)
             .all(|(path, was)| stamp(path) == *was)
     }
+
+    /// For an update, which writes: a stamp can miss two same-size saves in one clock tick, the
+    /// bytes can't.
+    fn bytes_match(&self) -> bool {
+        self.stamps_match()
+            && self
+                .paths
+                .all()
+                .iter()
+                .zip(&self.bytes)
+                .all(|(path, was)| std::fs::read(path).ok() == *was)
+    }
+
+    #[cfg(test)]
+    fn cross_check(&self) {
+        let fresh = Settings::read_in(&self.paths);
+        assert!(
+            fresh.prints() == self.settings.prints(),
+            "the snapshot after an update differs from a fresh read of {}",
+            self.paths.dir.display()
+        );
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Lock order: `rebuild`, then `cell`.
+/// Lock order: `update`, then `rebuild`, then `cell`. A load never takes `update`, so it doesn't
+/// wait behind an update's writes, and a load inside an update's closure can't deadlock.
 pub(crate) struct Store {
     cell: Mutex<Option<Arc<Snapshot>>>,
     rebuild: Mutex<()>,
+    update: Mutex<()>,
     #[cfg(test)]
     rereads: std::sync::atomic::AtomicUsize,
 }
@@ -129,6 +198,7 @@ impl Store {
         Store {
             cell: Mutex::new(None),
             rebuild: Mutex::new(()),
+            update: Mutex::new(()),
             #[cfg(test)]
             rereads: std::sync::atomic::AtomicUsize::new(0),
         }
@@ -154,15 +224,22 @@ impl Store {
             return snapshot.settings.clone();
         }
 
-        self.reread(dir, make).settings.clone()
+        self.reread(dir, make, Snapshot::stamps_match)
+            .settings
+            .clone()
     }
 
-    fn reread(&self, dir: &Path, make: impl FnOnce() -> PathBuf) -> Arc<Snapshot> {
+    fn reread(
+        &self,
+        dir: &Path,
+        make: impl FnOnce() -> PathBuf,
+        fresh: fn(&Snapshot) -> bool,
+    ) -> Arc<Snapshot> {
         let _rebuild = lock(&self.rebuild);
 
         // Another thread may have read while this one waited.
         if let Some(snapshot) = self.current(dir)
-            && snapshot.stamps_match()
+            && fresh(&snapshot)
         {
             return snapshot;
         }
@@ -173,12 +250,93 @@ impl Store {
 
         let snapshot = Arc::new(Snapshot::read(Paths::in_dir(make())));
 
-        // A migrating load reads again every time, as it always has: the forced writes of the
-        // update after it and the workspace move depend on it.
+        // A migrating load reads again every time, as it always has: its forced writes and the
+        // workspace move depend on it.
         let keep = !snapshot.settings.migrated;
         self.publish(keep.then(|| snapshot.clone()));
 
         snapshot
+    }
+
+    pub fn update(
+        &self,
+        dir: &Path,
+        make: impl FnOnce() -> PathBuf,
+        f: impl FnOnce(&mut Settings),
+    ) {
+        // Serialize the read-modify-write, or a background writer and the UI thread could drop
+        // each other's change.
+        let _update = lock(&self.update);
+
+        let snapshot = match self.current(dir) {
+            Some(snapshot) if snapshot.bytes_match() => snapshot,
+            _ => self.reread(dir, make, Snapshot::bytes_match),
+        };
+
+        let mut settings = snapshot.settings.clone();
+        let before = match &snapshot.prints {
+            Some(prints) => prints.clone(),
+            None => settings.prints(),
+        };
+
+        f(&mut settings);
+        let after = settings.prints();
+        let wrote = settings.save_changed_in(&snapshot.paths, &before, &after);
+
+        self.settle(&snapshot, settings, after, wrote);
+    }
+
+    /// Anything unsure leaves no snapshot, so the next load reads the disk: a failed or held
+    /// write (whose change is gone at that read), a stamp that may not be ours, a migration.
+    fn settle(
+        &self,
+        snapshot: &Snapshot,
+        mut settings: Settings,
+        after: Shards,
+        wrote: [Wrote; 6],
+    ) {
+        let mut stamps = snapshot.stamps;
+        let mut bytes = snapshot.bytes.clone();
+        let mut sure = !settings.migrated;
+
+        for (index, wrote) in wrote.into_iter().enumerate() {
+            match wrote {
+                Wrote::Skipped => {}
+
+                Wrote::Failed => sure = false,
+
+                Wrote::Done { text, stamp } => {
+                    if index == LOOK {
+                        live_look::note_own_look();
+                    }
+
+                    sure &= stamp.is_some();
+                    stamps[index] = stamp;
+                    bytes[index] = Some(text.into_bytes());
+                }
+            }
+        }
+
+        if !sure {
+            self.publish(None);
+            return;
+        }
+
+        // A load brings out-of-range values back in, and the files keep what the closure wrote,
+        // as they always have.
+        let changed = settings.normalize(&serde_json::Value::Null);
+        let next = Snapshot {
+            paths: snapshot.paths.clone(),
+            stamps,
+            bytes,
+            settings,
+            prints: (!changed).then_some(after),
+        };
+
+        #[cfg(test)]
+        next.cross_check();
+
+        self.publish(Some(Arc::new(next)));
     }
 }
 
@@ -273,8 +431,8 @@ mod tests {
         store.load(dir, || dir.to_path_buf())
     }
 
-    fn update_with(_store: &Store, dir: &Path, f: impl FnOnce(&mut Settings)) {
-        Settings::update_in(&Paths::in_dir(dir.to_path_buf()), f);
+    fn update_with(store: &Store, dir: &Path, f: impl FnOnce(&mut Settings)) {
+        store.update(dir, || dir.to_path_buf(), f);
     }
 
     fn json(text: &str) -> serde_json::Value {
@@ -291,6 +449,18 @@ mod tests {
         for _ in 0..5 {
             assert_eq!(folder.load().session.volume, 0.5);
         }
+        assert_eq!(folder.rereads(), first);
+    }
+
+    #[test]
+    fn an_update_leaves_a_snapshot_the_next_load_uses() {
+        let _turn = look_turn();
+        let folder = Folder::seeded();
+        folder.load();
+        let first = folder.rereads();
+
+        folder.update(|s| s.watch_library = false);
+        assert!(!folder.load().watch_library);
         assert_eq!(folder.rereads(), first);
     }
 
@@ -753,6 +923,41 @@ mod tests {
             assert_eq!(load_with(&folder.store, &folder.dir).session.volume, 0.5);
         });
         assert_eq!(folder.load().session.volume, 0.125);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_replaced_after_our_rename_leaves_no_stamp() {
+        let _turn = look_turn();
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("settings.json");
+        let ours = tmp.path().join("settings.json.tmp");
+        std::fs::write(&ours, "ours").unwrap();
+        let meta = std::fs::metadata(&ours).unwrap();
+        std::fs::rename(&ours, &path).unwrap();
+        assert!(own_stamp(Some(&meta), &path).is_some());
+
+        // Another rox replaces it before the stat.
+        let theirs = tmp.path().join("theirs");
+        std::fs::write(&theirs, "theirs").unwrap();
+        std::fs::rename(&theirs, &path).unwrap();
+        assert!(own_stamp(Some(&meta), &path).is_none());
+        assert!(own_stamp(None, &path).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_rewritten_in_place_after_our_rename_leaves_no_stamp() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("settings.json");
+        let ours = tmp.path().join("settings.json.tmp");
+        std::fs::write(&ours, "ours").unwrap();
+        let meta = std::fs::metadata(&ours).unwrap();
+        std::fs::rename(&ours, &path).unwrap();
+
+        // The same inode, so only the length gives it away.
+        std::fs::write(&path, "theirs, longer").unwrap();
+        assert!(own_stamp(Some(&meta), &path).is_none());
     }
 
     #[test]

@@ -146,7 +146,7 @@ fn credits(
 
 struct Args {
     tracks: u64,
-    out: PathBuf,
+    out: Option<PathBuf>,
     seed: u64,
     batch: usize,
     force: bool,
@@ -171,7 +171,7 @@ fn is_genlib_db(path: &std::path::Path) -> bool {
 fn parse_args() -> Result<Args, String> {
     let mut args = Args {
         tracks: 100_000,
-        out: PathBuf::from("/tmp/rox-bench.db"),
+        out: None,
         seed: 0x5EED,
         batch: 50_000,
         force: false,
@@ -190,7 +190,7 @@ fn parse_args() -> Result<Args, String> {
                     .parse()
                     .map_err(|_| format!("--tracks wants a number, got {v}"))?;
             }
-            "--out" => args.out = PathBuf::from(value()?),
+            "--out" => args.out = Some(PathBuf::from(value()?)),
             "--seed" => {
                 let v = value()?;
                 args.seed = v
@@ -234,21 +234,30 @@ fn main() {
         }
     };
 
-    if args.out.exists() && !args.force && !is_genlib_db(&args.out) {
+    // No default path, so a run without --out stops before it writes anything.
+    let Some(out) = args.out.clone() else {
+        eprintln!(
+            "genlib: pass --out PATH for the database, for example --out /tmp/rox-bench.db. \
+             Nothing was written."
+        );
+        std::process::exit(2);
+    };
+
+    if out.exists() && !args.force && !is_genlib_db(&out) {
         eprintln!(
             "genlib: {} already exists and genlib did not write it; \
              pass --force to overwrite it anyway",
-            args.out.display()
+            out.display()
         );
         std::process::exit(2);
     }
     for suffix in ["", "-wal", "-shm"] {
-        let mut path = args.out.clone().into_os_string();
+        let mut path = out.clone().into_os_string();
         path.push(suffix);
         let _ = std::fs::remove_file(&path);
     }
 
-    let mut conn = store::open(&args.out).expect("open the database");
+    let mut conn = store::open(&out).expect("open the database");
     store::init_schema(&conn).expect("build the schema");
     conn.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS {MARKER} (seed INTEGER NOT NULL, tracks INTEGER NOT NULL);"
@@ -426,10 +435,10 @@ fn main() {
         .expect("checkpoint the WAL");
     drop(conn);
 
-    let bytes = std::fs::metadata(&args.out).map(|m| m.len()).unwrap_or(0);
+    let bytes = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
     eprintln!(
         "genlib: wrote {written} tracks to {} in {:.1}s, {:.2} GB",
-        args.out.display(),
+        out.display(),
         started.elapsed().as_secs_f64(),
         bytes as f64 / 1e9
     );

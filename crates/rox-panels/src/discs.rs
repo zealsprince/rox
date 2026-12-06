@@ -355,6 +355,14 @@ mod tests {
     #[test]
     #[ignore]
     fn dump_bakes() {
+        let Some(dir) = std::env::var_os("ROX_BAKE_DUMP_DIR").map(PathBuf::from) else {
+            eprintln!(
+                "ROX_BAKE_DUMP_DIR is unset, so bake-crop.png, bake-cd.png and bake-vinyl.png \
+                 weren't written. Set it to a folder to get them there."
+            );
+            return;
+        };
+
         let art = RgbaImage::from_fn(400, 400, |x, y| {
             let checker = ((x / 50) + (y / 50)) % 2 == 0;
             image::Rgba(if checker {
@@ -373,7 +381,10 @@ mod tests {
             for pixel in disc.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
             }
-            disc.save(format!("/tmp/bake-{name}.png")).unwrap();
+
+            let path = dir.join(format!("bake-{name}.png"));
+            disc.save(&path).unwrap();
+            eprintln!("wrote {}", path.display());
         }
     }
 

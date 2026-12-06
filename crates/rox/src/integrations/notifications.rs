@@ -124,6 +124,8 @@ impl Global for Notifier {}
 enum Push {
     Show(Notice, Option<String>),
     Close,
+    #[cfg(target_os = "linux")]
+    Bus(zbus::Connection),
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     Enable,
 }
@@ -154,7 +156,45 @@ fn sender(cx: &mut App) -> async_channel::Sender<Push> {
 
 #[cfg(target_os = "linux")]
 fn spawn(rx: async_channel::Receiver<Push>, cx: &mut App) {
-    cx.background_executor().spawn(serve(rx)).detach();
+    use crate::integrations::session_bus::{self, Waiter};
+
+    cx.spawn(async move |cx| {
+        let bus = cx
+            .background_executor()
+            .spawn(async { zbus::Connection::session().await })
+            .await;
+
+        if let Err(err) = &bus {
+            log::warn!("notifications: no session bus, no track notifications: {err}");
+            cx.update(|cx| session_bus::when_bus_appears(Waiter::Notifications, cx, retry))
+                .ok();
+        }
+
+        cx.background_executor().spawn(serve(bus.ok(), rx)).detach();
+    })
+    .detach();
+}
+
+#[cfg(target_os = "linux")]
+fn retry(cx: &mut App) {
+    let Some(tx) = cx.default_global::<Notifier>().tx.clone() else {
+        return;
+    };
+
+    cx.background_executor()
+        .spawn(async move {
+            match zbus::Connection::session().await {
+                Ok(conn) => {
+                    log::info!("notifications: the session bus appeared, track notifications on");
+                    let _ = tx.send(Push::Bus(conn)).await;
+                }
+
+                Err(err) => {
+                    log::warn!("notifications: still no session bus after it appeared: {err}")
+                }
+            }
+        })
+        .detach();
 }
 
 #[cfg(target_os = "linux")]
@@ -191,14 +231,13 @@ const DEST: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
 
 #[cfg(target_os = "linux")]
-async fn serve(rx: async_channel::Receiver<Push>) {
-    let conn = match zbus::Connection::session().await {
-        Ok(conn) => conn,
-        Err(err) => {
-            log::warn!("notifications: no session bus, no track notifications: {err}");
-            while rx.recv().await.is_ok() {}
-            return;
-        }
+async fn serve(conn: Option<zbus::Connection>, rx: async_channel::Receiver<Push>) {
+    let conn = match conn {
+        Some(conn) => conn,
+        None => match late_bus(&rx).await {
+            Some(conn) => conn,
+            None => return,
+        },
     };
 
     let mut shown = 0u32;
@@ -228,6 +267,8 @@ async fn serve(rx: async_channel::Receiver<Push>) {
                     .await
                     .map(|_| ())
             }
+
+            Push::Bus(_) => Ok(()),
         };
 
         if let Err(err) = sent {
@@ -239,6 +280,17 @@ async fn serve(rx: async_channel::Receiver<Push>) {
             }
         }
     }
+}
+
+/// Waits for the connection a retry hands over. Pushes that come before it are dropped.
+#[cfg(target_os = "linux")]
+async fn late_bus(rx: &async_channel::Receiver<Push>) -> Option<zbus::Connection> {
+    while let Ok(push) = rx.recv().await {
+        if let Push::Bus(conn) = push {
+            return Some(conn);
+        }
+    }
+    None
 }
 
 #[cfg(target_os = "linux")]

@@ -9,6 +9,9 @@ use notify_debouncer_full::notify::{self, EventKind, RecommendedWatcher, Recursi
 pub(crate) enum Waiter {
     Tray,
     MediaKeys,
+    Notifications,
+    Taskbar,
+    Kwin,
 }
 
 type Retry = Box<dyn FnOnce(&mut App)>;
@@ -22,21 +25,47 @@ struct BusWatch {
 
 impl Global for BusWatch {}
 
+enum Armed {
+    Watching,
+    AlreadyUp,
+    Unwatchable,
+}
+
 /// Runs `retry` once, the first time the session bus socket appears. A socket that's already
-/// there, or an address with no socket file, means nothing will run.
+/// there runs it once straight away. An address with no socket file means nothing will run.
 pub(crate) fn when_bus_appears(
     waiter: Waiter,
     cx: &mut App,
     retry: impl FnOnce(&mut App) + 'static,
 ) {
-    let armed = cx.default_global::<BusWatch>().watcher.is_some();
-    if !armed && !arm(cx) {
-        return;
-    }
+    let socket = session_socket();
+    wait_for(socket, waiter, cx, retry);
+}
 
-    cx.default_global::<BusWatch>()
-        .waiting
-        .insert(waiter, Box::new(retry));
+fn wait_for(
+    socket: Option<PathBuf>,
+    waiter: Waiter,
+    cx: &mut App,
+    retry: impl FnOnce(&mut App) + 'static,
+) {
+    let armed = if cx.default_global::<BusWatch>().watcher.is_some() {
+        Armed::Watching
+    } else {
+        arm(socket, cx)
+    };
+
+    match armed {
+        Armed::Watching => {
+            cx.default_global::<BusWatch>()
+                .waiting
+                .insert(waiter, Box::new(retry));
+        }
+
+        // Retries never come back here, so this runs once and can't loop.
+        Armed::AlreadyUp => cx.defer(retry),
+
+        Armed::Unwatchable => {}
+    }
 }
 
 /// The watch ends once nobody is waiting on it.
@@ -50,15 +79,19 @@ pub(crate) fn stop_waiting(waiter: Waiter, cx: &mut App) {
     }
 }
 
-fn arm(cx: &mut App) -> bool {
-    use notify::Watcher as _;
-
+fn session_socket() -> Option<PathBuf> {
     let address = std::env::var("DBUS_SESSION_BUS_ADDRESS").ok();
     let runtime_dir = std::env::var("XDG_RUNTIME_DIR").ok();
     // SAFETY: geteuid takes nothing and can't fail.
     let uid = unsafe { libc::geteuid() };
 
-    let Some(socket) = bus_socket(address.as_deref(), runtime_dir.as_deref(), uid) else {
+    bus_socket(address.as_deref(), runtime_dir.as_deref(), uid)
+}
+
+fn arm(socket: Option<PathBuf>, cx: &mut App) -> Armed {
+    use notify::Watcher as _;
+
+    let Some(socket) = socket else {
         let watch = cx.default_global::<BusWatch>();
         if !watch.said_unwatchable {
             watch.said_unwatchable = true;
@@ -66,13 +99,21 @@ fn arm(cx: &mut App) -> bool {
                 "session bus: the address names no socket file, so no retry when it appears"
             );
         }
-        return false;
+        return Armed::Unwatchable;
     };
 
-    // The socket is there, so whatever failed did so for some other reason.
-    let Some(dir) = socket.parent().filter(|_| !socket.exists()) else {
-        return false;
+    let Some(dir) = socket.parent() else {
+        return Armed::Unwatchable;
     };
+
+    // It came up after the failed connection, so no event is coming for it.
+    if socket.exists() {
+        log::info!(
+            "session bus: {} is there now, one more try",
+            socket.display()
+        );
+        return Armed::AlreadyUp;
+    }
 
     // Only the socket's own arrival counts. Other files come and go in a runtime folder.
     let (tx, appeared) = async_channel::bounded::<()>(1);
@@ -88,13 +129,13 @@ fn arm(cx: &mut App) -> bool {
         Ok(watcher) => watcher,
         Err(err) => {
             log::warn!("session bus: can't watch for it: {err}");
-            return false;
+            return Armed::Unwatchable;
         }
     };
 
     if let Err(err) = watcher.watch(dir, RecursiveMode::NonRecursive) {
         log::warn!("session bus: can't watch {}: {err}", dir.display());
-        return false;
+        return Armed::Unwatchable;
     }
 
     // It may have come up between the failed connection and the watch.
@@ -125,7 +166,7 @@ fn arm(cx: &mut App) -> bool {
     })
     .detach();
 
-    true
+    Armed::Watching
 }
 
 /// The socket a session bus address names, when it's a form whose arrival a file watch can see.
@@ -173,7 +214,53 @@ fn unescape_address_value(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
     use super::*;
+
+    fn counter() -> (Rc<Cell<u32>>, impl FnOnce(&mut App) + 'static) {
+        let runs = Rc::new(Cell::new(0));
+        let counted = runs.clone();
+        (runs, move |_: &mut App| counted.set(counted.get() + 1))
+    }
+
+    #[gpui::test]
+    fn a_socket_already_there_gets_one_try_straight_away(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("bus");
+        std::fs::write(&socket, "").unwrap();
+
+        let (runs, retry) = counter();
+        cx.update(|cx| wait_for(Some(socket), Waiter::Tray, cx, retry));
+        cx.run_until_parked();
+
+        assert_eq!(runs.get(), 1);
+        cx.update(|cx| assert!(cx.default_global::<BusWatch>().watcher.is_none()));
+    }
+
+    #[gpui::test]
+    fn a_missing_socket_is_watched_until_nobody_waits(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("bus");
+
+        let (runs, retry) = counter();
+        let (_, other) = counter();
+        cx.update(|cx| {
+            wait_for(Some(socket.clone()), Waiter::Tray, cx, retry);
+            wait_for(Some(socket), Waiter::Taskbar, cx, other);
+        });
+        cx.run_until_parked();
+
+        assert_eq!(runs.get(), 0);
+        cx.update(|cx| {
+            assert_eq!(cx.default_global::<BusWatch>().waiting.len(), 2);
+            stop_waiting(Waiter::Tray, cx);
+            assert!(cx.default_global::<BusWatch>().watcher.is_some());
+            stop_waiting(Waiter::Taskbar, cx);
+            assert!(cx.default_global::<BusWatch>().watcher.is_none());
+        });
+    }
 
     #[test]
     fn a_socket_path_address_is_watched_and_others_are_not() {

@@ -84,9 +84,7 @@ pub(crate) fn start(cx: &mut App) {
         ..Default::default()
     });
 
-    cx.background_executor()
-        .spawn(serve(queue, events, quit_rx))
-        .detach();
+    attach(queue, events, quit_rx, false, cx);
 
     cx.spawn(async move |cx| {
         while let Ok(event) = inbox.recv().await {
@@ -118,6 +116,51 @@ pub(crate) fn start(cx: &mut App) {
                 let _ = landed.recv().await;
             }
         }
+    })
+    .detach();
+}
+
+fn attach(
+    queue: async_channel::Receiver<Option<Command>>,
+    events: async_channel::Sender<Event>,
+    quit: async_channel::Receiver<async_channel::Sender<()>>,
+    retried: bool,
+    cx: &mut App,
+) {
+    use crate::integrations::session_bus::{self, Waiter};
+
+    cx.spawn(async move |cx| {
+        let bus = cx
+            .background_executor()
+            .spawn(async { zbus::Connection::session().await })
+            .await;
+
+        let conn = match bus {
+            Ok(conn) => conn,
+            Err(err) => {
+                if retried {
+                    log::info!(
+                        "kwin: still no window placement after the session bus appeared: {err}"
+                    );
+                    return;
+                }
+
+                log::info!("kwin: no session bus, no window placement: {err}");
+                cx.update(|cx| {
+                    session_bus::when_bus_appears(Waiter::Kwin, cx, move |cx| {
+                        // Places queued while waiting are for windows that have settled since.
+                        while queue.try_recv().is_ok() {}
+                        attach(queue, events, quit, true, cx);
+                    });
+                })
+                .ok();
+                return;
+            }
+        };
+
+        cx.background_executor()
+            .spawn(serve(conn, queue, events, quit))
+            .detach();
     })
     .detach();
 }
@@ -258,12 +301,13 @@ fn handle(event: Event, cx: &mut App) {
 }
 
 async fn serve(
+    conn: zbus::Connection,
     queue: async_channel::Receiver<Option<Command>>,
     events: async_channel::Sender<Event>,
     quit: async_channel::Receiver<async_channel::Sender<()>>,
 ) {
-    let (conn, plugin) = match connect(queue, events).await {
-        Ok(up) => up,
+    let plugin = match connect(&conn, queue, events).await {
+        Ok(plugin) => plugin,
         Err(err) => {
             log::info!("kwin: no window placement: {err:#}");
             return;
@@ -289,10 +333,10 @@ async fn serve(
 }
 
 async fn connect(
+    conn: &zbus::Connection,
     queue: async_channel::Receiver<Option<Command>>,
     events: async_channel::Sender<Event>,
-) -> anyhow::Result<(zbus::Connection, String)> {
-    let conn = zbus::Connection::session().await?;
+) -> anyhow::Result<String> {
     let kwin: String = conn
         .call_method(
             Some("org.freedesktop.DBus"),
@@ -332,11 +376,11 @@ async fn connect(
         .context("no runtime dir")?
         .join(format!("{plugin}.js"));
     std::fs::write(&path, source)?;
-    let loaded = load(&conn, &path, &plugin).await;
+    let loaded = load(conn, &path, &plugin).await;
     let _ = std::fs::remove_file(&path);
     loaded?;
 
-    Ok((conn, plugin))
+    Ok(plugin)
 }
 
 async fn load(conn: &zbus::Connection, path: &std::path::Path, plugin: &str) -> anyhow::Result<()> {

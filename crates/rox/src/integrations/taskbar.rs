@@ -67,6 +67,7 @@ fn sync(cx: &mut App) -> bool {
 enum Push {
     Set(Option<u8>),
     Clear(async_channel::Sender<()>),
+    Bus(zbus::Connection),
 }
 
 #[cfg(target_os = "linux")]
@@ -81,7 +82,7 @@ fn publish(percent: Option<u8>, cx: &mut App) {
         Some(tx) => tx,
         None => {
             let (tx, rx) = async_channel::unbounded();
-            cx.background_executor().spawn(serve(rx)).detach();
+            spawn(rx, cx);
             cx.default_global::<Taskbar>().unity = Some(tx.clone());
 
             cx.on_app_quit(|cx| {
@@ -104,17 +105,63 @@ fn publish(percent: Option<u8>, cx: &mut App) {
 }
 
 #[cfg(target_os = "linux")]
-async fn serve(rx: async_channel::Receiver<Push>) {
-    let conn = zbus::Connection::session().await;
-    if let Err(err) = &conn {
-        log::warn!("taskbar: no session bus, no launcher progress: {err}");
-    }
+fn spawn(rx: async_channel::Receiver<Push>, cx: &mut App) {
+    use crate::integrations::session_bus::{self, Waiter};
+
+    cx.spawn(async move |cx| {
+        let bus = cx
+            .background_executor()
+            .spawn(async { zbus::Connection::session().await })
+            .await;
+
+        if let Err(err) = &bus {
+            log::warn!("taskbar: no session bus, no launcher progress: {err}");
+            cx.update(|cx| session_bus::when_bus_appears(Waiter::Taskbar, cx, retry))
+                .ok();
+        }
+
+        cx.background_executor().spawn(serve(bus.ok(), rx)).detach();
+    })
+    .detach();
+}
+
+#[cfg(target_os = "linux")]
+fn retry(cx: &mut App) {
+    let Some(tx) = cx.default_global::<Taskbar>().unity.clone() else {
+        return;
+    };
+
+    cx.background_executor()
+        .spawn(async move {
+            match zbus::Connection::session().await {
+                Ok(conn) => {
+                    log::info!("taskbar: the session bus appeared, launcher progress on");
+                    let _ = tx.send(Push::Bus(conn)).await;
+                }
+
+                Err(err) => log::warn!("taskbar: still no session bus after it appeared: {err}"),
+            }
+        })
+        .detach();
+}
+
+#[cfg(target_os = "linux")]
+async fn serve(mut conn: Option<zbus::Connection>, rx: async_channel::Receiver<Push>) {
+    let mut last = None;
     while let Ok(push) = rx.recv().await {
         let (percent, ack) = match push {
             Push::Set(percent) => (percent, None),
             Push::Clear(ack) => (None, Some(ack)),
+
+            // Catches the launcher up on a scan that started before the bus did.
+            Push::Bus(late) => {
+                conn = Some(late);
+                (last, None)
+            }
         };
-        if let Ok(conn) = &conn {
+        last = percent;
+
+        if let Some(conn) = &conn {
             emit(conn, percent).await;
         }
 

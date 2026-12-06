@@ -2588,14 +2588,7 @@ fn audio_span(path: &Path, kind: FileType) -> Result<Vec<(u64, u64)>, String> {
     let len = file.metadata().map_err(|e| format!("stat: {e}"))?.len();
     match kind {
         FileType::Mpeg => {
-            let mut start = 0u64;
-            let mut header = [0u8; 10];
-            if file.read_exact(&mut header).is_ok() && &header[..3] == b"ID3" {
-                let size = art::synchsafe(&header[6..10]).ok_or("malformed ID3v2 size")? as u64;
-                let footer = if header[5] & 0x10 != 0 { 10 } else { 0 };
-                start = 10 + size + footer;
-            }
-
+            let mut start = leading_id3_len(&mut file)?;
             file.seek(SeekFrom::Start(start.min(len)))
                 .map_err(|e| format!("seek: {e}"))?;
             let (junk, sync) =

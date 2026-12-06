@@ -1,0 +1,336 @@
+use super::*;
+
+pub(super) const CHUNK: usize = 65_536;
+
+pub struct Arena {
+    bytes: String,
+    offsets: Vec<u32>,
+}
+
+impl Default for Arena {
+    fn default() -> Self {
+        Arena {
+            bytes: String::new(),
+            offsets: vec![0],
+        }
+    }
+}
+
+pub(super) fn note_arena_overflow() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        log::error!(
+            "projection: the title arena hit its 4 GiB ceiling; \
+             rows are being dropped and incremental updates fall back to a full reload"
+        );
+    });
+}
+
+impl Arena {
+    pub(super) fn checked_end(current: usize, added: usize) -> Option<u32> {
+        u32::try_from(current.checked_add(added)?).ok()
+    }
+
+    pub(super) fn fits(&self, added: usize) -> bool {
+        Self::checked_end(self.bytes.len(), added).is_some()
+    }
+
+    pub(super) fn bytes_len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    /// On false the caller must drop the whole row: the columns are positional, so a partial row
+    /// shifts every row after it.
+    pub(super) fn push(&mut self, s: &str) -> bool {
+        let Some(end) = Self::checked_end(self.bytes.len(), s.len()) else {
+            note_arena_overflow();
+            return false;
+        };
+        self.bytes.push_str(s);
+        self.offsets.push(end);
+        true
+    }
+
+    pub(super) fn push_folded(&mut self, s: &str) -> bool {
+        if s.is_ascii() {
+            if !self.fits(s.len()) {
+                note_arena_overflow();
+                return false;
+            }
+            self.bytes
+                .extend(s.bytes().map(|b| b.to_ascii_lowercase() as char));
+        } else {
+            let folded = crate::fold::fold(s);
+            if !self.fits(folded.len()) {
+                note_arena_overflow();
+                return false;
+            }
+            self.bytes.push_str(&folded);
+        }
+        self.offsets.push(self.bytes.len() as u32);
+        true
+    }
+
+    pub(super) fn pop(&mut self) {
+        if self.offsets.len() > 1 {
+            self.offsets.pop();
+            let end = *self.offsets.last().expect("the base offset always stays");
+            self.bytes.truncate(end as usize);
+        }
+    }
+
+    pub(super) fn is_blank(&self) -> bool {
+        self.bytes.is_empty()
+    }
+
+    pub fn get(&self, i: usize) -> &str {
+        &self.bytes[self.offsets[i] as usize..self.offsets[i + 1] as usize]
+    }
+
+    pub(super) fn append(&mut self, other: &Arena) -> bool {
+        let Some(_) = Self::checked_end(self.bytes.len(), other.bytes.len()) else {
+            note_arena_overflow();
+            return false;
+        };
+        let base = self.bytes.len() as u32;
+        self.bytes.push_str(&other.bytes);
+        self.offsets
+            .extend(other.offsets[1..].iter().map(|o| o + base));
+        true
+    }
+
+    pub fn heap_bytes(&self) -> usize {
+        self.bytes.capacity() + self.offsets.capacity() * 4
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Interner {
+    fold: bool,
+    map: HashMap<Box<str>, u32>,
+    pub(super) table: Vec<String>,
+    variants: Vec<HashMap<String, u32>>,
+    pub(super) sorts: Vec<HashMap<String, u32>>,
+}
+
+impl Interner {
+    pub(super) fn folded(fold: bool) -> Self {
+        Interner {
+            fold,
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn intern(&mut self, s: &str, sort: &str) -> u32 {
+        self.intern_weighted(s, sort, 1)
+    }
+
+    fn intern_weighted(&mut self, s: &str, sort: &str, weight: u32) -> u32 {
+        let sym = self.intern_name(s, weight);
+        if !sort.is_empty() {
+            *self.sorts[sym as usize]
+                .entry(sort.to_string())
+                .or_default() += weight;
+        }
+        sym
+    }
+
+    fn intern_name(&mut self, s: &str, weight: u32) -> u32 {
+        if self.fold {
+            let key = s.to_lowercase();
+            if let Some(&sym) = self.map.get(key.as_str()) {
+                *self.variants[sym as usize]
+                    .entry(s.to_string())
+                    .or_default() += weight;
+                return sym;
+            }
+            let sym = self.table.len() as u32;
+            self.map.insert(key.into_boxed_str(), sym);
+            self.table.push(s.to_string());
+            self.variants.push(HashMap::from([(s.to_string(), weight)]));
+            self.sorts.push(HashMap::new());
+            return sym;
+        }
+        if let Some(&sym) = self.map.get(s) {
+            return sym;
+        }
+        let sym = self.table.len() as u32;
+        self.map.insert(s.into(), sym);
+        self.table.push(s.to_string());
+        self.sorts.push(HashMap::new());
+        sym
+    }
+
+    pub(super) fn display(&self, sym: usize) -> &str {
+        if self.fold {
+            weighted_pick(&self.variants[sym])
+                .map(String::as_str)
+                .unwrap_or(&self.table[sym])
+        } else {
+            &self.table[sym]
+        }
+    }
+
+    pub(super) fn absorb(&mut self, other: &Interner) -> Vec<u32> {
+        if !self.fold {
+            return other
+                .table
+                .iter()
+                .enumerate()
+                .map(|(sym, s)| {
+                    let mapped = self.intern_weighted(s, "", 1);
+                    self.absorb_sorts(mapped, &other.sorts[sym]);
+                    mapped
+                })
+                .collect();
+        }
+        other
+            .table
+            .iter()
+            .enumerate()
+            .map(|(sym, s)| {
+                let mut mapped = self.intern_weighted(s, "", 0);
+                for (variant, &weight) in &other.variants[sym] {
+                    mapped = self.intern_weighted(variant, "", weight);
+                }
+                self.absorb_sorts(mapped, &other.sorts[sym]);
+                mapped
+            })
+            .collect()
+    }
+
+    fn absorb_sorts(&mut self, sym: u32, sorts: &HashMap<String, u32>) {
+        for (sort, &weight) in sorts {
+            *self.sorts[sym as usize].entry(sort.clone()).or_default() += weight;
+        }
+    }
+}
+
+pub(super) fn weighted_pick(counts: &HashMap<String, u32>) -> Option<&String> {
+    counts
+        .iter()
+        .max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0)))
+        .map(|(s, _)| s)
+}
+
+pub struct SymTable {
+    pub strings: Vec<String>,
+    pub lower: Vec<String>,
+    pub sort: Vec<String>,
+    pub sort_lower: Vec<String>,
+}
+
+impl From<Interner> for SymTable {
+    fn from(mut interner: Interner) -> Self {
+        let strings: Vec<String> = if interner.fold {
+            std::mem::take(&mut interner.table)
+                .into_iter()
+                .zip(&interner.variants)
+                .map(|(first, variants)| weighted_pick(variants).cloned().unwrap_or(first))
+                .collect()
+        } else {
+            std::mem::take(&mut interner.table)
+        };
+        let lower = strings.par_iter().map(|s| crate::fold::fold(s)).collect();
+
+        let sort: Vec<String> = interner
+            .sorts
+            .iter()
+            .map(|sorts| weighted_pick(sorts).cloned().unwrap_or_default())
+            .collect();
+        let (sort, sort_lower) = if sort.iter().all(String::is_empty) {
+            (Vec::new(), Vec::new())
+        } else {
+            let folded = sort.par_iter().map(|s| crate::fold::fold(s)).collect();
+            (sort, folded)
+        };
+        SymTable {
+            strings,
+            lower,
+            sort,
+            sort_lower,
+        }
+    }
+}
+
+impl SymTable {
+    pub(super) fn heap_bytes(&self) -> usize {
+        self.strings
+            .iter()
+            .chain(self.lower.iter())
+            .chain(self.sort.iter())
+            .chain(self.sort_lower.iter())
+            .map(|s| s.capacity() + 24)
+            .sum()
+    }
+
+    pub fn sort_name(&self, sym: usize) -> &str {
+        self.sort.get(sym).map(String::as_str).unwrap_or("")
+    }
+
+    pub(super) fn sort_lowered(&self, sym: usize) -> &str {
+        self.sort_lower.get(sym).map(String::as_str).unwrap_or("")
+    }
+
+    pub(super) fn lookup_key(&self, sym: usize, fold: bool) -> Box<str> {
+        if fold {
+            self.strings[sym].to_lowercase().into()
+        } else {
+            self.strings[sym].as_str().into()
+        }
+    }
+
+    pub(super) fn push_symbol(&mut self, display: &str, sort: &str) -> u32 {
+        let sym = self.strings.len() as u32;
+
+        if !self.sort.is_empty() || !sort.is_empty() {
+            self.fill_sorts();
+            self.sort.push(sort.to_string());
+            self.sort_lower.push(crate::fold::fold(sort));
+        }
+        self.strings.push(display.to_string());
+        self.lower.push(crate::fold::fold(display));
+        sym
+    }
+
+    pub(super) fn adopt_sort(&mut self, sym: usize, sort: &str) -> bool {
+        if sort.is_empty() || !self.sort_name(sym).is_empty() {
+            return false;
+        }
+        self.fill_sorts();
+        self.sort[sym] = sort.to_string();
+        self.sort_lower[sym] = crate::fold::fold(sort);
+        true
+    }
+
+    pub(super) fn fill_from_meta(&mut self, meta: &HashMap<String, String>) -> usize {
+        let mut filled = 0;
+        for sym in 0..self.strings.len() {
+            if !self.sort_name(sym).is_empty() {
+                continue;
+            }
+
+            let Some(sort) = meta.get(&self.strings[sym]).cloned() else {
+                continue;
+            };
+            if self.adopt_sort(sym, &sort) {
+                filled += 1;
+            }
+        }
+        filled
+    }
+
+    fn fill_sorts(&mut self) {
+        if self.sort.len() < self.strings.len() {
+            self.sort.resize(self.strings.len(), String::new());
+            self.sort_lower.resize(self.strings.len(), String::new());
+        }
+    }
+
+    pub fn sort_key(&self, sym: usize) -> &str {
+        match self.sort_lower.get(sym) {
+            Some(s) if !s.is_empty() => s,
+            _ => &self.lower[sym],
+        }
+    }
+}

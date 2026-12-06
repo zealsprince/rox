@@ -37,6 +37,18 @@ pub fn resolve(name: &CStr) -> *const c_void {
     }
 }
 
+/// Mesa writes its shader cache under the cache home, which a test run must leave empty. It reads
+/// the switch when the first display opens, so this has to land before that.
+#[cfg(test)]
+fn keep_mesa_shader_cache_off() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+
+    // SAFETY: every GL test passes through here before Mesa loads, and the Once holds the others
+    // back until the variable is set. The rest of this crate's tests read the environment only
+    // through std, which locks around it.
+    ONCE.call_once(|| unsafe { std::env::set_var("MESA_SHADER_CACHE_DISABLE", "true") });
+}
+
 impl HeadlessGl {
     pub fn get_proc_address(&self, name: &CStr) -> *const c_void {
         self.display.get_proc_address(name)
@@ -48,6 +60,9 @@ impl HeadlessGl {
 }
 
 pub fn create() -> Result<HeadlessGl, String> {
+    #[cfg(test)]
+    keep_mesa_shader_cache_off();
+
     #[cfg(windows)]
     let window = windows_helper::HiddenWindow::create()?;
 

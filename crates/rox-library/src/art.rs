@@ -195,7 +195,8 @@ fn folder_art(path: &Path, kind: ArtKind) -> Cover {
                 None => continue,
             }
         };
-        if best.as_ref().is_none_or(|(r, _)| rank < *r) {
+        // Checked only for a would-be winner, so a pipe loses to the next name down.
+        if best.as_ref().is_none_or(|(r, _)| rank < *r) && crate::regular_file(&candidate) {
             best = Some((rank, candidate));
         }
     }
@@ -474,6 +475,34 @@ mod tests {
         assert_eq!(back, png(b"shared"));
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Reading a pipe waits for a writer, so a lookup that tried would never come back.
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_named_like_art_loses_to_the_next_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let track = tmp.path().join("track.mp3");
+        std::fs::write(&track, b"not really audio").unwrap();
+        std::fs::write(tmp.path().join("folder.png"), png(b"the real one")).unwrap();
+
+        let made = std::process::Command::new("mkfifo")
+            .arg(tmp.path().join("cover.jpg"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(cover_art(&track).map(|(bytes, _)| bytes));
+        });
+
+        // Fails here instead of hanging the run if the lookup opened the pipe.
+        let art = rx.recv_timeout(std::time::Duration::from_secs(20));
+        assert_eq!(
+            art.expect("the lookup finished"),
+            Some(png(b"the real one"))
+        );
     }
 
     fn png(mark: &[u8]) -> Vec<u8> {

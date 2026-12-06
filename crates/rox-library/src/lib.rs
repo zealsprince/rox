@@ -59,6 +59,12 @@ pub(crate) fn parse_opts() -> lofty::config::ParseOptions {
     lofty::config::ParseOptions::new().parsing_mode(lofty::config::ParsingMode::Relaxed)
 }
 
+/// A file found by its name in a library folder may be a pipe, a socket or a device, and
+/// opening a pipe waits for a writer that may never come. A symlink counts by its target.
+pub(crate) fn regular_file(path: &std::path::Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| meta.is_file())
+}
+
 pub fn value_eq(a: &str, b: &str, fold: bool) -> bool {
     a == b || (fold && a.to_lowercase() == b.to_lowercase())
 }

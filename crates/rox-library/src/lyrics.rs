@@ -89,6 +89,10 @@ pub fn load(subject: &Subject, store_dir: Option<&Path>) -> Option<Lyrics> {
     }
     if let Some(path) = subject.file() {
         for side in sidecar_candidates(path) {
+            if !crate::regular_file(&side) {
+                continue;
+            }
+
             if let Ok(text) = fs::read_to_string(&side)
                 && !text.trim().is_empty()
             {
@@ -733,6 +737,35 @@ mod tests {
         assert!(load(&track, Some(&dir)).is_some());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Reading a pipe waits for a writer, so a load that tried would never come back.
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_named_like_a_sidecar_loses_to_the_next_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = crate::writer::scratch(&tmp, "lyrics-pipe");
+        let track = crate::writer::flac_file(&dir, "track.flac");
+        let real = dir.join("track.flac.lrc");
+        fs::write(&real, "[00:01.00]the real words").unwrap();
+
+        let made = std::process::Command::new("mkfifo")
+            .arg(track.with_extension("lrc"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(load(&Subject::File(track), None).map(|lyrics| lyrics.source));
+        });
+
+        // Fails here instead of hanging the run if the load opened the pipe.
+        let source = rx.recv_timeout(std::time::Duration::from_secs(20));
+        assert!(matches!(
+            source.expect("the load finished"),
+            Some(Source::Sidecar(side)) if side == real
+        ));
     }
 
     #[test]

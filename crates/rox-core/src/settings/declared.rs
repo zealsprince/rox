@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use gpui::App;
+use rox_design::palette;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -451,6 +452,19 @@ pub static SEAMS: Toggle<AppearanceBundle> = Toggle {
     app: OnceLock::new(),
 };
 
+pub static RATING_STYLE: Choice<AppearanceBundle, RatingStyle> = Choice {
+    name: "rating_style",
+    label: "settings-playback-rating-scale",
+    search: &["stars", "numeric"],
+    shape: (),
+    get: |a| a.rating_style,
+    put: |a, style| a.rating_style = style,
+    live: Live::Own(AtomicU8::new(0)),
+    after: refresh,
+    socket: true,
+    app: OnceLock::new(),
+};
+
 pub static HIDE_MENUBAR: Toggle<AppearanceBundle> = Toggle {
     name: "hide_menubar",
     label: "settings-appearance-hide-menubar",
@@ -494,10 +508,34 @@ pub static RESIZE_BORDER: Toggle<AppearanceBundle> = Toggle {
 };
 
 /// In seed order.
-pub static LOOK: &[&dyn Seed<AppearanceBundle>] =
-    &[&SEAMS, &HIDE_MENUBAR, &OS_DECORATIONS, &RESIZE_BORDER];
+pub static LOOK: &[&dyn Seed<AppearanceBundle>] = &[
+    &SEAMS,
+    &RATING_STYLE,
+    &HIDE_MENUBAR,
+    &OS_DECORATIONS,
+    &RESIZE_BORDER,
+];
 
 // ── Core: the settings file ──
+
+pub static APP_FONT_SIZE: Range<Settings> = Range {
+    name: "app_font_size",
+    label: "settings-appearance-font-size",
+    search: &["text size", "scale", "zoom"],
+    shape: Bounds {
+        min: palette::FONT_SIZE_MIN,
+        max: palette::FONT_SIZE_MAX,
+    },
+    get: |s| s.app_font_size,
+    put: |s, size| s.app_font_size = size,
+    live: Live::Elsewhere {
+        load: palette::app_font_size,
+        store: palette::set_app_font_size,
+    },
+    after: nothing,
+    socket: true,
+    app: OnceLock::new(),
+};
 
 pub static FOLD_CASE: Toggle<Settings> = Toggle {
     name: "fold_case",
@@ -613,6 +651,7 @@ pub static RESIZE_LOCK: Toggle<Settings> = Toggle {
 
 /// In seed order.
 pub static CORE: &[&dyn Seed<Settings>] = &[
+    &APP_FONT_SIZE,
     &FOLD_CASE,
     &SHOW_READINGS,
     &LEADING_ZERO,

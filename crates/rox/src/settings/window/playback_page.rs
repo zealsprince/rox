@@ -49,8 +49,7 @@ impl SettingsWindow {
 
     fn set_rating_style(&mut self, style: RatingStyle, cx: &mut Context<Self>) {
         self.rating_style = style;
-        settings::set_rating_style(style, cx);
-        Settings::update(move |s| s.look.bundle.appearance.rating_style = style);
+        declared::RATING_STYLE.set(style, cx);
         cx.notify();
     }
 

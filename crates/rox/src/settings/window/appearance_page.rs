@@ -145,7 +145,7 @@ impl SettingsWindow {
 
     fn set_font_size(&mut self, value: f32, cx: &mut Context<Self>) {
         self.font_size = value;
-        palette::set_app_font_size(self.font_size, cx);
+        declared::APP_FONT_SIZE.apply(self.font_size, cx);
         self.persist_appearance_soon(cx);
         cx.notify();
     }

@@ -165,19 +165,8 @@ pub enum RatingStyle {
     Numeric,
 }
 
-static RATING_NUMERIC: AtomicBool = AtomicBool::new(false);
-
 pub fn rating_style() -> RatingStyle {
-    if RATING_NUMERIC.load(Ordering::Relaxed) {
-        RatingStyle::Numeric
-    } else {
-        RatingStyle::Stars
-    }
-}
-
-pub fn set_rating_style(style: RatingStyle, cx: &mut App) {
-    RATING_NUMERIC.store(style == RatingStyle::Numeric, Ordering::Relaxed);
-    cx.refresh_windows();
+    declared::RATING_STYLE.now()
 }
 
 static RATING_DOTS: AtomicBool = AtomicBool::new(false);

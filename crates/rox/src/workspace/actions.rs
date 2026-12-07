@@ -423,8 +423,5 @@ pub(super) fn nudge_font_size(delta: f32, cx: &mut App) {
 
 pub(super) fn set_font_size(size: f32, cx: &mut App) {
     let size = size.clamp(palette::FONT_SIZE_MIN, palette::FONT_SIZE_MAX);
-    palette::set_app_font_size(size, cx);
-    Settings::update(move |s| s.app_font_size = size);
-
-    cx.refresh_windows();
+    rox_core::settings::declared::APP_FONT_SIZE.set(size, cx);
 }

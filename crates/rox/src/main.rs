@@ -77,8 +77,8 @@ use rox_core::settings::{
     resize_border, seed_os_appearance, set_acoustic_analysis, set_app_font, set_app_frame,
     set_bare_child_windows, set_child_titlebar, set_chrome_side, set_chrome_style, set_gain_mode,
     set_language, set_menubar_buttons, set_plugin_favourites, set_plugins_enabled, set_rating_dots,
-    set_rating_style, set_reduce_motion, set_tempo_analysis, set_theme, set_track_notifications,
-    set_unknown_plugin, set_workspace_migrator, split_folders, window_decorations,
+    set_reduce_motion, set_tempo_analysis, set_theme, set_track_notifications, set_unknown_plugin,
+    set_workspace_migrator, split_folders, window_decorations,
 };
 use rox_core::{APP_ID, logging};
 use rox_design::assets::Assets;
@@ -493,8 +493,6 @@ fn main() {
 
         workspace_fonts::register(cx);
         set_app_font(settings.look.bundle.appearance.app_font.clone(), cx);
-        palette::set_app_font_size(settings.app_font_size, cx);
-        set_rating_style(settings.look.bundle.appearance.rating_style, cx);
         set_rating_dots(settings.look.bundle.appearance.rating_dots, cx);
         tokens::set_slider_look(settings.look.bundle.appearance.slider, cx);
         set_menubar_buttons(settings.look.bundle.appearance.menubar_buttons, cx);
@@ -564,6 +562,8 @@ fn lend_settings() {
 fn hook_settings() {
     declared::OS_DECORATIONS.on_change(workspace::apply_decorations);
     declared::RESIZE_BORDER.on_change(workspace::apply_resize_border);
+    // The palette repaints through each window's handle, which misses a window mid-update.
+    declared::APP_FONT_SIZE.on_change(|cx| cx.refresh_windows());
     declared::QUIT_TO_TRAY.on_change(|cx| {
         integrations::tray::sync(cx);
         cx.refresh_windows();

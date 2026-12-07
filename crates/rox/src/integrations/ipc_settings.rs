@@ -5,9 +5,7 @@ use gpui::App;
 use serde_json::{Value, json};
 
 use rox_core::settings::declared::{self, Kind, Reach, Val};
-use rox_core::settings::{
-    self, ChromeSide, ChromeStyle, RatingStyle, ReduceMotion, Settings, Theme,
-};
+use rox_core::settings::{self, ChromeSide, ChromeStyle, ReduceMotion, Settings, Theme};
 use rox_design::palette;
 use rox_ipc::RpcError;
 
@@ -202,48 +200,11 @@ static KEYS: &[Key] = &[
         },
     },
     Key {
-        name: "rating_style",
-        kind: Kind::Choice(|| vec!["stars", "numeric"]),
-        read: |s| {
-            Val::Choice(match s.look.bundle.appearance.rating_style {
-                RatingStyle::Stars => "stars",
-                RatingStyle::Numeric => "numeric",
-            })
-        },
-        write: |s, v| {
-            s.look.bundle.appearance.rating_style = match v.choice() {
-                "numeric" => RatingStyle::Numeric,
-                _ => RatingStyle::Stars,
-            }
-        },
-        apply: |v, cx| {
-            let style = match v.choice() {
-                "numeric" => RatingStyle::Numeric,
-                _ => RatingStyle::Stars,
-            };
-            settings::set_rating_style(style, cx);
-        },
-    },
-    Key {
         name: "rating_dots",
         kind: Kind::Bool,
         read: |s| Val::Bool(s.look.bundle.appearance.rating_dots),
         write: |s, v| s.look.bundle.appearance.rating_dots = v.on(),
         apply: |v, cx| settings::set_rating_dots(v.on(), cx),
-    },
-    Key {
-        name: "app_font_size",
-        kind: Kind::Number {
-            min: palette::FONT_SIZE_MIN as f64,
-            max: palette::FONT_SIZE_MAX as f64,
-        },
-        read: |s| Val::Number(s.app_font_size as f64),
-        write: |s, v| s.app_font_size = v.number() as f32,
-        apply: |v, cx| {
-            palette::set_app_font_size(v.number() as f32, cx);
-            // The palette repaints through each window's handle, which misses a window mid-update.
-            cx.refresh_windows();
-        },
     },
     Key {
         name: "track_notifications",

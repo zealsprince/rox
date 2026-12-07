@@ -38,7 +38,8 @@ pub(super) struct PluginsPage {
     syncing: HashSet<String>,
     errors: HashMap<String, String>,
     trash_failed: HashMap<(Kind, String), String>,
-    config_dirty: bool,
+    /// Typed but not yet saved, the newest value per field.
+    config_typed: HashMap<(Kind, String, String), Value>,
     open: HashSet<String>,
 }
 
@@ -125,7 +126,6 @@ impl ProgramFolders {
                     }
 
                     rox_plugins::search::set_extra_dirs(settings::split_folders(&text));
-                    Settings::update(move |s| s.program_folders = text);
                     this.program_folders.dirty = true;
                     this.ffmpeg_test = None;
                     cx.notify();
@@ -649,8 +649,9 @@ impl SettingsWindow {
                                 return;
                             };
 
-                            host::set_config(package, &plugin, &name, value);
-                            this.plugin_page.config_dirty = true;
+                            this.plugin_page
+                                .config_typed
+                                .insert((package, plugin.clone(), name.clone()), value);
                         }
 
                         InputEvent::Blur | InputEvent::PressEnter { .. } => {
@@ -668,15 +669,25 @@ impl SettingsWindow {
     }
 
     pub(super) fn commit_program_folders(&mut self, cx: &mut App) {
-        if std::mem::take(&mut self.program_folders.dirty) {
-            host::rescan(cx);
+        if !std::mem::take(&mut self.program_folders.dirty) {
+            return;
         }
+
+        let text = self.program_folders.plugins.read(cx).value().to_string();
+        Settings::update(move |s| s.program_folders = text);
+        host::rescan(cx);
     }
 
     pub(super) fn commit_plugin_config(&mut self, cx: &mut App) {
-        if std::mem::take(&mut self.plugin_page.config_dirty) {
-            host::apply(cx);
+        let typed = std::mem::take(&mut self.plugin_page.config_typed);
+        if typed.is_empty() {
+            return;
         }
+
+        for ((package, plugin, name), value) in typed {
+            host::set_config(package, &plugin, &name, value);
+        }
+        host::apply(cx);
     }
 
     pub(super) fn switch_plugin(&mut self, kind: Kind, id: &str, on: bool, cx: &mut Context<Self>) {

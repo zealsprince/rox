@@ -170,6 +170,14 @@ impl PresenceSample {
     }
 }
 
+/// Discord turns down a whole activity when a line runs past 128 characters, and the lines are
+/// built from tags.
+const LINE_CHARS: usize = 128;
+
+fn presence_line(line: String) -> String {
+    rox_package::text::plain(&line, LINE_CHARS, false)
+}
+
 pub fn preview(text: &str, sample: &PresenceSample) -> Result<String, String> {
     Ok(pattern::parse_line::<PresenceField>(text)?.render_line(&sample.values()))
 }
@@ -327,9 +335,9 @@ impl DiscordPresence {
                 let values = sample.values();
 
                 Some(DiscordTrackState {
-                    first_line: self.first_line.render_line(&values),
-                    second_line: self.second_line.render_line(&values),
-                    hover_line: self.hover_line.render_line(&values),
+                    first_line: presence_line(self.first_line.render_line(&values)),
+                    second_line: presence_line(self.second_line.render_line(&values)),
+                    hover_line: presence_line(self.hover_line.render_line(&values)),
                     title: sample.title.clone(),
                     artist: sample.artist.clone(),
                     album: sample.album.clone(),
@@ -683,5 +691,17 @@ mod tests {
     #[test]
     fn a_blank_line_renders_nothing() {
         assert_eq!(preview("", &PresenceSample::default()).unwrap(), "");
+    }
+
+    #[test]
+    fn a_presence_line_is_one_line_discord_takes() {
+        let sample = PresenceSample {
+            title: format!("NUL\0HERE\n{}", "A".repeat(6_000)),
+            ..PresenceSample::default()
+        };
+        let line = presence_line(preview(DEFAULT_PRESENCE_FIRST_LINE, &sample).unwrap());
+
+        assert!(line.starts_with("Aphex Twin - NULHERE AAA"));
+        assert_eq!(line.chars().count(), LINE_CHARS);
     }
 }

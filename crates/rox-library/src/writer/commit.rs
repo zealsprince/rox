@@ -602,7 +602,7 @@ pub fn restore_hops(root: &Path, clones: &[PathBuf]) -> Vec<PathBuf> {
             continue;
         };
 
-        // Checked again right before, since a rename onto a taken name replaces it on Windows.
+        // Checked again right before: a rename onto a taken name would replace it.
         if fs::symlink_metadata(&original).is_ok() {
             continue;
         }

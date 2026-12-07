@@ -157,7 +157,6 @@ fn mp3_unknown_tags_cover_the_three_tiers() {
     use lofty::id3::v2::{
         BinaryFrame, ExtendedTextFrame, FrameId, Id3v2Tag, PrivateFrame, TextInformationFrame,
     };
-    use std::borrow::Cow;
 
     let tmp = tempfile::tempdir().unwrap();
     let dir = scratch(&tmp, "mp3-unknown");
@@ -270,7 +269,6 @@ fn mp3_unknown_edits_address_every_tier() {
     use lofty::id3::v2::{
         ExtendedTextFrame, FrameId, Id3v2Tag, PrivateFrame, TextInformationFrame,
     };
-    use std::borrow::Cow;
 
     let tmp = tempfile::tempdir().unwrap();
     let dir = scratch(&tmp, "mp3-unknown-edit");

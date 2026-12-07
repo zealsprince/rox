@@ -51,6 +51,8 @@ pub trait Held: Copy + PartialEq + Serialize + Send + Sync + 'static {
     fn kind(shape: &Self::Shape) -> Kind;
     fn val(self) -> Val;
     fn from_val(value: &Val) -> Self;
+    /// What an unlent copy reads as: false, zero, the first choice.
+    fn first() -> Self;
 }
 
 impl Held for bool {
@@ -75,6 +77,10 @@ impl Held for bool {
 
     fn from_val(value: &Val) -> bool {
         value.on()
+    }
+
+    fn first() -> bool {
+        false
     }
 }
 
@@ -109,6 +115,10 @@ impl Held for f32 {
 
     fn from_val(value: &Val) -> f32 {
         value.number() as f32
+    }
+
+    fn first() -> f32 {
+        0.0
     }
 }
 
@@ -156,6 +166,10 @@ impl<T: Pick> Held for T {
             .unwrap_or(&T::NAMES[0])
             .0
     }
+
+    fn first() -> T {
+        T::NAMES[0].0
+    }
 }
 
 impl Pick for RatingStyle {
@@ -174,7 +188,7 @@ pub enum Live<V: Held> {
         store: fn(V, &mut App),
     },
     /// Held by a crate this one can't depend on. The app lends its load and store before the
-    /// seed; until then a store goes nowhere and a read gives the value's first state.
+    /// seed; until then a store goes nowhere and a read gives `Held::first`.
     Lent(OnceLock<Lend<V>>),
 }
 
@@ -211,7 +225,7 @@ impl<S: Shard, V: Held> Declared<S, V> {
             Live::Elsewhere { load, .. } => load(),
             Live::Lent(lent) => match lent.get() {
                 Some((load, _)) => load(),
-                None => V::from_val(&Val::Bool(false)),
+                None => V::first(),
             },
         }
     }

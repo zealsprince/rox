@@ -90,23 +90,9 @@ impl<S: Shard> Toggle<S> {
     pub fn set(&'static self, on: bool, cx: &mut App) {
         self.apply(on, cx);
 
-        self.write_file(on);
-        self.app_effect(cx);
-    }
-
-    /// The socket's order: file first, then the running copy and the app.
-    pub fn set_saved_first(&'static self, on: bool, cx: &mut App) {
-        self.write_file(on);
-        self.apply(on, cx);
-        self.app_effect(cx);
-    }
-
-    fn write_file(&self, on: bool) {
         let put = self.put;
         Settings::update(move |s| put(S::of_mut(s), on));
-    }
 
-    pub fn app_effect(&self, cx: &mut App) {
         if let Some(app) = self.app.get() {
             app(cx);
         }
@@ -231,7 +217,7 @@ impl<S: Shard> Reach for Toggle<S> {
     }
 
     fn set(&'static self, value: Val, cx: &mut App) {
-        self.set_saved_first(value.on(), cx);
+        Toggle::set(self, value.on(), cx);
     }
 }
 

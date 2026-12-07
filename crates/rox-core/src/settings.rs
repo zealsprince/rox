@@ -118,12 +118,25 @@ pub fn use_data_dir(dir: PathBuf) -> bool {
     DATA_DIR.set((dir, false)).is_ok()
 }
 
+static DATA_DIR_MADE: AtomicBool = AtomicBool::new(false);
+
+/// Made until it's there once. A writer makes its own parent, so a folder removed mid-session
+/// comes back with the next save rather than with the next path lookup.
 pub fn data_dir() -> PathBuf {
     let (dir, _) = DATA_DIR.get_or_init(resolve_data_dir);
-    if let Err(e) = std::fs::create_dir_all(dir) {
-        guard::data_dir_failed(dir, &e);
-    }
+    make_once(dir, &DATA_DIR_MADE);
     dir.clone()
+}
+
+fn make_once(dir: &Path, made: &AtomicBool) {
+    if made.load(Ordering::Relaxed) {
+        return;
+    }
+
+    match std::fs::create_dir_all(dir) {
+        Ok(()) => made.store(true, Ordering::Relaxed),
+        Err(e) => guard::data_dir_failed(dir, &e),
+    }
 }
 
 /// Names the folder without making it, for a default that only points inside it. Whatever
@@ -6567,6 +6580,36 @@ mod tests {
         assert_eq!(merged.strength, 0.8);
         assert_eq!(merged.color, MilkdropColor::Cover);
         assert!(!merged.locked, "the machine's own field survives the merge");
+    }
+
+    // No notice checks here: the DataDir notice is once per process and would hush every
+    // SaveFailed after it.
+    #[test]
+    fn the_data_folder_is_made_once_and_a_save_makes_it_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("rox");
+        let made = AtomicBool::new(false);
+
+        // A file in the way fails the make, and the next lookup tries again.
+        std::fs::write(&dir, "").unwrap();
+        make_once(&dir, &made);
+        assert!(!made.load(Ordering::Relaxed));
+
+        std::fs::remove_file(&dir).unwrap();
+        make_once(&dir, &made);
+        assert!(dir.is_dir());
+        assert!(made.load(Ordering::Relaxed));
+
+        std::fs::remove_dir(&dir).unwrap();
+        make_once(&dir, &made);
+        assert!(!dir.exists(), "made once, not at every lookup");
+
+        assert!(write_json(
+            &dir.join("session.json"),
+            &SessionState::default(),
+            "session"
+        ));
+        assert!(dir.join("session.json").is_file());
     }
 
     #[test]

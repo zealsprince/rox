@@ -23,6 +23,10 @@ static CEILING_SECS: AtomicU32 = AtomicU32::new(settings::DEFAULT_LIVE_BUFFER_SE
 
 const MAX_COPIES: u32 = 999;
 
+/// A stream title can run to any length, and most file systems stop a name at 255 bytes. The
+/// copy number, the extension and `.part` still go on after this.
+const NAME_BYTES: usize = 200;
+
 pub struct Take {
     pub title: IcyTitle,
     pub bytes: Vec<u8>,
@@ -340,7 +344,11 @@ fn stem_for(title: &IcyTitle) -> String {
         format!("{artist} - {song}")
     };
 
-    safe_file_stem(&name, "Capture")
+    file_name(&name)
+}
+
+fn file_name(text: &str) -> String {
+    rox_package::text::single_line(&safe_file_stem(text, "Capture"), NAME_BYTES)
 }
 
 fn free_path(
@@ -434,7 +442,7 @@ fn relative_for(
 
 fn fold_segments(path: &Path) -> PathBuf {
     path.iter()
-        .map(|segment| safe_file_stem(&segment.to_string_lossy(), "Capture"))
+        .map(|segment| file_name(&segment.to_string_lossy()))
         .collect()
 }
 
@@ -879,5 +887,29 @@ mod tests {
             1,
             "the title, and nothing else"
         );
+    }
+
+    #[test]
+    fn a_stream_title_of_any_length_still_saves() {
+        let dir = tempfile::tempdir().unwrap();
+        let take = Take {
+            title: title("Gen\0Two", &"A".repeat(6_000)),
+            bytes: b"not audio".to_vec(),
+        };
+
+        let path = write(
+            dir.path(),
+            &take,
+            &station(),
+            &pattern("%artist% - %title%"),
+            "",
+            &now(),
+        )
+        .unwrap();
+
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("Gen Two - AAA"));
+        assert!(name.len() <= NAME_BYTES + ".mp3".len());
+        assert!(path.exists());
     }
 }

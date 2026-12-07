@@ -19,6 +19,14 @@ pub fn write(path: &Path, bytes: impl AsRef<[u8]>) -> io::Result<()> {
     file(path)?.write_all(bytes.as_ref())
 }
 
+/// `write` for a file about to be renamed over another. Without the sync a crash can land the
+/// rename before the bytes, leaving an empty file where the old one was.
+pub fn write_synced(path: &Path, bytes: impl AsRef<[u8]>) -> io::Result<()> {
+    let mut out = file(path)?;
+    out.write_all(bytes.as_ref())?;
+    out.sync_all()
+}
+
 pub fn copy(from: &Path, to: &Path) -> io::Result<u64> {
     copy_with(from, to, false)
 }

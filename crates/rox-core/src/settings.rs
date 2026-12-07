@@ -289,9 +289,11 @@ fn write_json_noted<T: Serialize>(
     }
     note(&text);
 
-    // A full disk leaves part of the text behind, so the temp file goes either way.
+    // A full disk leaves part of the text behind, so the temp file goes either way. The folder
+    // isn't synced: a crash then keeps either file whole and can only lose the newest change, and
+    // the folder sync doubled the write on btrfs (5 ms to 10 ms).
     let tmp = path.with_extension("json.tmp");
-    if let Err(e) = rox_package::fresh::write(&tmp, &text) {
+    if let Err(e) = rox_package::fresh::write_synced(&tmp, &text) {
         log::warn!("{what}: writing {}: {e}", tmp.display());
         let _ = std::fs::remove_file(&tmp);
         guard::save_failed(path, &e);

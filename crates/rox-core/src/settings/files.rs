@@ -24,7 +24,15 @@ fn write_json_noted<T: Serialize>(
         log::debug!("{what}: {} is held, not writing", path.display());
         return Wrote::Failed;
     }
-    guard::before_write(path, what);
+
+    // Someone's save in progress: the change waits for the file to read again.
+    if guard::stale(path) {
+        log::info!(
+            "{what}: {} doesn't parse yet, holding the change",
+            path.display()
+        );
+        return Wrote::Held;
+    }
 
     let text = match serde_json::to_string_pretty(value) {
         Ok(text) => text,

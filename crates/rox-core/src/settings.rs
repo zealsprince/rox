@@ -10,6 +10,7 @@ pub mod live_look;
 pub mod look_history;
 pub mod panel_presets;
 mod paths;
+mod pending;
 pub mod roxo;
 pub mod roxw;
 pub mod shown;
@@ -117,6 +118,19 @@ struct Shards {
     session: Option<String>,
     accounts: Option<String>,
     presets: Option<String>,
+}
+
+impl Shards {
+    fn all(&self) -> [&Option<String>; 6] {
+        [
+            &self.core,
+            &self.look,
+            &self.windows,
+            &self.session,
+            &self.accounts,
+            &self.presets,
+        ]
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -1631,6 +1645,9 @@ impl Settings {
     pub fn from_edit(text: &str) -> Option<Settings> {
         let mut settings: Settings = serde_json::from_str(text).ok()?;
         declared::bound_all(&mut settings, &Settings::default());
+
+        // A change rox holds isn't in the user's text yet, and reads as running all the same.
+        snapshot::STORE.overlay_core(&data_dir_unmade(), &mut settings);
         Some(settings)
     }
 
@@ -1851,14 +1868,15 @@ impl Settings {
         paths: &snapshot::Paths,
         before: &Shards,
         after: &Shards,
+        landing: [bool; 6],
     ) -> [snapshot::Wrote; 6] {
-        let forced = self.migrated;
+        let forced = |index: usize| self.migrated || landing[index];
         let core = write_shard(
             paths.core.clone(),
             "settings",
             &before.core,
             &after.core,
-            forced,
+            forced(0),
             self,
         );
 
@@ -1867,7 +1885,7 @@ impl Settings {
             "look",
             &before.look,
             &after.look,
-            forced,
+            forced(1),
             &self.look,
             |text| {
                 look_history::keep_before_write(&paths.look);
@@ -1879,7 +1897,7 @@ impl Settings {
             "windows",
             &before.windows,
             &after.windows,
-            forced,
+            forced(2),
             &self.windows,
         );
         let session = write_shard(
@@ -1887,7 +1905,7 @@ impl Settings {
             "session",
             &before.session,
             &after.session,
-            forced,
+            forced(3),
             &self.session,
         );
         let accounts = write_shard(
@@ -1895,7 +1913,7 @@ impl Settings {
             "accounts",
             &before.accounts,
             &after.accounts,
-            forced,
+            forced(4),
             &self.accounts,
         );
         let presets = write_shard(
@@ -1903,7 +1921,7 @@ impl Settings {
             "presets",
             &before.presets,
             &after.presets,
-            forced,
+            forced(5),
             &self.presets,
         );
 

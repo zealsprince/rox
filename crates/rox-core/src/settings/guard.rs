@@ -2,7 +2,7 @@
 //! over it, and one that won't open is held read-only for the session. Either way the window gets
 //! one notice, and a save that fails gets one per cause. A file that parsed once keeps its last
 //! good text through a bad read, since a program saving in place leaves it half written for a
-//! moment.
+//! moment, and rox holds its own changes until the file reads again (`pending`).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
@@ -97,7 +97,7 @@ struct State {
     held: HashSet<PathBuf>,
     reset: HashSet<PathBuf>,
     good: HashMap<PathBuf, String>,
-    /// Read bad after a good read and not yet written: the next save copies the bad text first.
+    /// Read bad and not yet read good or written since: a save holds its change.
     stale: HashSet<PathBuf>,
     reads: HashMap<PathBuf, usize>,
     said: HashSet<String>,
@@ -327,24 +327,9 @@ fn unparsable(path: &Path, what: &str, reason: &dyn Display) -> Option<String> {
     }
 }
 
-/// Before a save lands on a file that read bad after reading good. A writer that has finished
-/// since leaves text that parses, and only text that doesn't is worth a copy.
-pub(crate) fn before_write(path: &Path, what: &str) {
-    if !state().stale.remove(path) {
-        return;
-    }
-
-    let Ok(bytes) = std::fs::read(path) else {
-        return;
-    };
-    if serde_json::from_slice::<serde_json::Value>(&bytes).is_ok() {
-        return;
-    }
-
-    match copy_at(path, &bytes, stamp_now()) {
-        Ok(copy) => log::warn!("{what}: kept the unparsed text in {}", copy.display()),
-        Err(e) => log::warn!("{what}: keeping a copy of {}: {e}", path.display()),
-    }
+/// Read bad since its last good read or write. A save holds its change rather than write over it.
+pub(crate) fn stale(path: &Path) -> bool {
+    state().stale.contains(path)
 }
 
 pub(crate) fn set_aside(path: &Path, what: &str, reason: &dyn Display) {
@@ -417,15 +402,6 @@ pub(crate) fn set_aside_at(path: &Path, now: NaiveDateTime) -> io::Result<PathBu
     let (copy, prefix) = copy_name(path, now)?;
 
     std::fs::rename(path, &copy)?;
-    prune(path.parent().unwrap_or(Path::new(".")), &prefix, &copy);
-
-    Ok(copy)
-}
-
-fn copy_at(path: &Path, bytes: &[u8], now: NaiveDateTime) -> io::Result<PathBuf> {
-    let (copy, prefix) = copy_name(path, now)?;
-
-    rox_package::fresh::write(&copy, bytes)?;
     prune(path.parent().unwrap_or(Path::new(".")), &prefix, &copy);
 
     Ok(copy)
@@ -638,39 +614,20 @@ mod tests {
     }
 
     #[test]
-    fn a_save_after_a_bad_read_copies_the_unparsed_text_first() {
+    fn a_bad_read_after_a_good_one_is_stale_until_one_parses() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("windows.json");
         std::fs::write(&path, r#"{ "a": 1 }"#).unwrap();
         value(&path);
+
         std::fs::write(&path, r#"{ "a": 1, "b": "#).unwrap();
         value(&path);
+        assert!(stale(&path));
+        assert!(copies_in(tmp.path(), "windows.damaged-").is_empty());
 
-        before_write(&path, "windows");
-        let copies = copies_in(tmp.path(), "windows.damaged-");
-        assert_eq!(
-            std::fs::read_to_string(&copies[0]).unwrap(),
-            r#"{ "a": 1, "b": "#
-        );
-        assert!(path.exists());
-
-        // Once per bad read, not once per save.
-        before_write(&path, "windows");
-        assert_eq!(copies_in(tmp.path(), "windows.damaged-").len(), 1);
-    }
-
-    #[test]
-    fn a_save_after_the_writer_finished_keeps_no_copy() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("presets.json");
-        std::fs::write(&path, r#"{ "a": 1 }"#).unwrap();
-        value(&path);
-        std::fs::write(&path, r#"{ "a"#).unwrap();
-        value(&path);
         std::fs::write(&path, r#"{ "a": 3 }"#).unwrap();
-
-        before_write(&path, "presets");
-        assert!(copies_in(tmp.path(), "presets.damaged-").is_empty());
+        value(&path);
+        assert!(!stale(&path));
     }
 
     #[test]

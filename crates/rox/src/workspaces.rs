@@ -1393,6 +1393,9 @@ pub(crate) fn watch(cx: &mut App) {
 
 /// A missing, unreadable or half-written file changes nothing: the next event brings the rest.
 fn reload_core(file: &Path, cx: &mut App) {
+    // Lands a change rox held while the file didn't parse, so the text below already has it.
+    Settings::load();
+
     let Ok(text) = std::fs::read_to_string(file) else {
         return;
     };

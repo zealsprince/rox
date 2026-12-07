@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
-use super::{Settings, Shards, live_look};
+use super::pending::{self, Patch};
+use super::{Settings, Shards, guard, live_look};
 
 #[derive(Clone)]
 pub(crate) struct Paths {
@@ -54,6 +55,8 @@ const LOOK: usize = 1;
 pub(crate) enum Wrote {
     Skipped,
     Failed,
+    /// The file doesn't parse: the change waits in `pending`.
+    Held,
     /// `stamp` is None when the file may not be ours by the time it was stat'ed.
     Done {
         text: String,
@@ -167,8 +170,9 @@ impl Snapshot {
     }
 
     #[cfg(test)]
-    fn cross_check(&self) {
-        let fresh = Settings::read_in(&self.paths);
+    fn cross_check(&self, held: &Held) {
+        let mut fresh = Settings::read_in(&self.paths);
+        held.overlay(&mut fresh);
         assert!(
             fresh.prints() == self.settings.prints(),
             "the snapshot after an update differs from a fresh read of {}",
@@ -181,12 +185,29 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Lock order: `update`, then `rebuild`, then `cell`. A load never takes `update`, so it doesn't
+/// Held changes for one folder, in `Shards` order.
+struct Held {
+    dir: Option<PathBuf>,
+    patches: [Option<Patch>; 6],
+}
+
+impl Held {
+    fn overlay(&self, settings: &mut Settings) {
+        for (index, patch) in self.patches.iter().enumerate() {
+            if let Some(patch) = patch {
+                pending::overlay(settings, index, patch);
+            }
+        }
+    }
+}
+
+/// Lock order: `update`, then `rebuild`, then `cell` or `held`. A load never takes `update`, so it doesn't
 /// wait behind an update's writes, and a load inside an update's closure can't deadlock.
 pub(crate) struct Store {
     cell: Mutex<Option<Arc<Snapshot>>>,
     rebuild: Mutex<()>,
     update: Mutex<()>,
+    held: Mutex<Held>,
     #[cfg(test)]
     rereads: std::sync::atomic::AtomicUsize,
 }
@@ -199,6 +220,10 @@ impl Store {
             cell: Mutex::new(None),
             rebuild: Mutex::new(()),
             update: Mutex::new(()),
+            held: Mutex::new(Held {
+                dir: None,
+                patches: [const { None }; 6],
+            }),
             #[cfg(test)]
             rereads: std::sync::atomic::AtomicUsize::new(0),
         }
@@ -216,6 +241,40 @@ impl Store {
         *lock(&self.cell) = snapshot;
     }
 
+    /// Read from beside the files the first time a folder is seen, so a change held when rox
+    /// quit lands at the next launch.
+    fn held(&self, paths: &Paths) -> MutexGuard<'_, Held> {
+        let mut held = lock(&self.held);
+
+        if held.dir.as_deref() != Some(paths.dir.as_path()) {
+            held.dir = Some(paths.dir.clone());
+            held.patches = paths.all().map(pending::read_sidecar);
+        }
+
+        held
+    }
+
+    /// Held shards whose file reads again, which the next update writes whether it changed them
+    /// or not.
+    fn landing(&self, paths: &Paths) -> [bool; 6] {
+        let held = self.held(paths);
+        let files = paths.all();
+
+        std::array::from_fn(|index| {
+            held.patches[index].is_some()
+                && !guard::stale(files[index])
+                && !guard::held(files[index])
+        })
+    }
+
+    pub fn overlay_core(&self, dir: &Path, settings: &mut Settings) {
+        let held = self.held(&Paths::in_dir(dir.to_path_buf()));
+
+        if let Some(patch) = &held.patches[0] {
+            pending::overlay(settings, 0, patch);
+        }
+    }
+
     /// `make` resolves and makes the folder, which only a reread needs.
     pub fn load(&self, dir: &Path, make: impl FnOnce() -> PathBuf) -> Settings {
         if let Some(snapshot) = self.current(dir)
@@ -224,9 +283,19 @@ impl Store {
             return snapshot.settings.clone();
         }
 
-        self.reread(dir, make, Snapshot::stamps_match)
-            .settings
-            .clone()
+        let snapshot = self.reread(dir, make, Snapshot::stamps_match);
+
+        // The file a change was held for reads again. Skipped inside an update's closure, which
+        // holds the lock, and whose own write lands it.
+        if self.landing(&snapshot.paths).contains(&true)
+            && let Ok(update) = self.update.try_lock()
+        {
+            drop(update);
+            let dir = snapshot.paths.dir.clone();
+            self.update(&dir, || dir.clone(), |_| {});
+        }
+
+        snapshot.settings.clone()
     }
 
     fn reread(
@@ -248,7 +317,9 @@ impl Store {
         self.rereads
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
-        let snapshot = Arc::new(Snapshot::read(Paths::in_dir(make())));
+        let mut snapshot = Snapshot::read(Paths::in_dir(make()));
+        self.held(&snapshot.paths).overlay(&mut snapshot.settings);
+        let snapshot = Arc::new(snapshot);
 
         // A migrating load reads again every time, as it always has: its forced writes and the
         // workspace move depend on it.
@@ -279,11 +350,12 @@ impl Store {
             None => settings.prints(),
         };
 
+        let landing = self.landing(&snapshot.paths);
         f(&mut settings);
         let after = settings.prints();
-        let wrote = settings.save_changed_in(&snapshot.paths, &before, &after);
+        let wrote = settings.save_changed_in(&snapshot.paths, &before, &after, landing);
 
-        self.settle(&snapshot, settings, after, wrote);
+        self.settle(&snapshot, settings, &before, after, wrote);
     }
 
     /// Anything unsure leaves no snapshot, so the next load reads the disk: a failed or held
@@ -292,12 +364,14 @@ impl Store {
         &self,
         snapshot: &Snapshot,
         mut settings: Settings,
+        before: &Shards,
         after: Shards,
         wrote: [Wrote; 6],
     ) {
         let mut stamps = snapshot.stamps;
         let mut bytes = snapshot.bytes.clone();
         let mut sure = !settings.migrated;
+        let files = snapshot.paths.all();
 
         for (index, wrote) in wrote.into_iter().enumerate() {
             match wrote {
@@ -305,10 +379,23 @@ impl Store {
 
                 Wrote::Failed => sure = false,
 
+                // The file and its stamp stay as they were, and the snapshot carries the change.
+                Wrote::Held => self.hold(files[index], index, before, &after),
+
                 Wrote::Done { text, stamp } => {
                     if index == LOOK {
                         live_look::note_own_look();
                     }
+
+                    let mut held = self.held(&snapshot.paths);
+                    if held.patches[index].take().is_some() {
+                        pending::remove_sidecar(files[index]);
+                        log::info!(
+                            "settings: {} reads again, wrote the held change",
+                            files[index].display()
+                        );
+                    }
+                    drop(held);
 
                     sure &= stamp.is_some();
                     stamps[index] = stamp;
@@ -334,9 +421,31 @@ impl Store {
         };
 
         #[cfg(test)]
-        next.cross_check();
+        next.cross_check(&self.held(&next.paths));
 
         self.publish(Some(Arc::new(next)));
+    }
+
+    fn hold(&self, file: &Path, index: usize, before: &Shards, after: &Shards) {
+        let print = |shards: &Shards| {
+            shards.all()[index]
+                .as_deref()
+                .and_then(|text| serde_json::from_str(text).ok())
+                .unwrap_or_default()
+        };
+        let Some(change) = pending::diff(&print(before), &print(after)) else {
+            return;
+        };
+
+        let dir = file.parent().unwrap_or(Path::new(".")).to_path_buf();
+        let mut held = self.held(&Paths::in_dir(dir));
+        let merged = match held.patches[index].take() {
+            Some(older) => pending::merge(older, change),
+            None => change,
+        };
+
+        pending::write_sidecar(file, &merged);
+        held.patches[index] = Some(merged);
     }
 }
 
@@ -783,24 +892,84 @@ mod tests {
         assert_eq!(settings.session.volume, 0.25);
     }
 
-    // Today's behaviour, kept: an update that changes the half-saved file copies the half text
-    // aside, then writes the last good text with the change over the file the other program is
-    // still saving.
     #[test]
-    fn c11_an_update_of_the_half_saved_file_copies_it_aside_and_writes_over_it() {
+    fn c11_a_change_to_a_half_saved_file_is_held_and_lands_on_the_finished_save() {
         let _turn = look_turn();
         let folder = Folder::seeded();
         folder.load();
-        let (half, _) = truncated(&folder);
+        let (half, done) = truncated(&folder);
 
         folder.update(|s| s.fold_case = true);
+        assert_eq!(folder.read("settings.json"), half, "never written over");
+        assert_eq!(folder.copies("settings.json"), 0, "never moved aside");
+        assert!(folder.path("settings.held.json").exists());
+        assert!(folder.load().fold_case, "the load carries the held change");
 
-        let copies = guard::copies_in(&folder.dir, "settings.damaged-");
-        assert_eq!(copies.len(), 1);
-        assert_eq!(std::fs::read_to_string(&copies[0]).unwrap(), half);
+        folder.write("settings.json", &done);
+        let settings = folder.load();
+        assert!(settings.fold_case);
+        assert!(!settings.watch_library, "the user's edit");
+
         let written = json(&folder.read("settings.json"));
         assert_eq!(written["fold_case"], true);
-        assert_eq!(written["watch_library"], true);
+        assert_eq!(written["watch_library"], false);
+        assert!(!folder.path("settings.held.json").exists());
+    }
+
+    #[test]
+    fn c11_two_held_changes_both_land() {
+        let _turn = look_turn();
+        let folder = Folder::seeded();
+        folder.load();
+        let (_, done) = truncated(&folder);
+
+        folder.update(|s| s.fold_case = true);
+        folder.update(|s| s.show_readings = !s.show_readings);
+        folder.write("settings.json", &done);
+        folder.load();
+
+        let written = json(&folder.read("settings.json"));
+        assert_eq!(written["fold_case"], true);
+        assert_eq!(written["show_readings"], !Settings::default().show_readings);
+        assert_eq!(written["watch_library"], false);
+    }
+
+    #[test]
+    fn c11_a_held_change_waits_through_a_quit_and_lands_at_the_next_launch() {
+        let _turn = look_turn();
+        let folder = Folder::seeded();
+        folder.load();
+        let (_, done) = truncated(&folder);
+        folder.update(|s| s.fold_case = true);
+
+        // The next launch: a fresh store, and the user's save finished while rox was closed.
+        folder.write("settings.json", &done);
+        let next = Store::new();
+        let settings = load_with(&next, &folder.dir);
+
+        assert!(settings.fold_case);
+        assert!(!settings.watch_library);
+        assert_eq!(json(&folder.read("settings.json"))["fold_case"], true);
+        assert!(!folder.path("settings.held.json").exists());
+    }
+
+    #[test]
+    fn c11_a_load_inside_an_update_leaves_the_landing_to_that_update() {
+        let _turn = look_turn();
+        let folder = Folder::seeded();
+        folder.load();
+        let (_, done) = truncated(&folder);
+        folder.update(|s| s.fold_case = true);
+        folder.write("settings.json", &done);
+
+        folder.update(|s| {
+            assert!(load_with(&folder.store, &folder.dir).fold_case);
+            s.leading_zero = !s.leading_zero;
+        });
+
+        let written = json(&folder.read("settings.json"));
+        assert_eq!(written["fold_case"], true);
+        assert_eq!(written["watch_library"], false);
     }
 
     #[test]

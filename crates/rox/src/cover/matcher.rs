@@ -454,7 +454,9 @@ impl Render for CoverMatch {
 
         let content = match &self.phase {
             Phase::Searching => note(rox_i18n::t!("cover-matcher-searching")).into_any_element(),
-            Phase::Failed(e) => crate::console_window::notice(e.clone()).into_any_element(),
+            Phase::Failed(e) => {
+                rox_panel_api::openers::console_notice(e.clone()).into_any_element()
+            }
             Phase::Ready(loaded) if loaded.is_empty() => {
                 note(rox_i18n::t!("cover-matcher-no-covers")).into_any_element()
             }

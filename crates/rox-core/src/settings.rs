@@ -1688,6 +1688,8 @@ impl Settings {
         changed |= frame != appearance.frame;
         appearance.frame = frame;
 
+        changed |= declared::bound_all(self, &Settings::default());
+
         let visual = self
             .backdrop_visual
             .clone()

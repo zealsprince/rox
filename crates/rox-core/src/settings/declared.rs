@@ -53,6 +53,12 @@ pub trait Held: Copy + PartialEq + Serialize + Send + Sync + 'static {
     fn from_val(value: &Val) -> Self;
     /// What an unlent copy reads as: false, zero, the first choice.
     fn first() -> Self;
+
+    /// Inside the shape's bounds, or `stock` when there's no reading the value at all. Only a
+    /// number has bounds.
+    fn bound(self, _shape: &Self::Shape, _stock: Self) -> Self {
+        self
+    }
 }
 
 impl Held for bool {
@@ -84,7 +90,7 @@ impl Held for bool {
     }
 }
 
-/// What the socket accepts. The file isn't clamped to it on load.
+/// What the socket accepts, and where a load brings the file's value back to.
 pub struct Bounds {
     pub min: f32,
     pub max: f32,
@@ -119,6 +125,14 @@ impl Held for f32 {
 
     fn first() -> f32 {
         0.0
+    }
+
+    fn bound(self, bounds: &Bounds, stock: f32) -> f32 {
+        if self.is_finite() {
+            self.clamp(bounds.min, bounds.max)
+        } else {
+            stock
+        }
     }
 }
 
@@ -409,6 +423,8 @@ pub trait Seed<S>: Reach {
     fn saved(&self, shard: &S) -> Value;
     /// Its own running copy, if it keeps one, for the tests.
     fn running(&self) -> Option<Value>;
+    /// Brings a loaded value back inside its bounds; true when that changed it.
+    fn bound(&self, settings: &mut Settings, stock: &Settings) -> bool;
 }
 
 impl<S: Shard, V: Held> Seed<S> for Declared<S, V> {
@@ -426,6 +442,28 @@ impl<S: Shard, V: Held> Seed<S> for Declared<S, V> {
             _ => None,
         }
     }
+
+    fn bound(&self, settings: &mut Settings, stock: &Settings) -> bool {
+        let loaded = self.read(settings);
+        let fixed = loaded.bound(&self.shape, self.read(stock));
+        if fixed == loaded {
+            return false;
+        }
+
+        self.write(settings, fixed);
+        true
+    }
+}
+
+/// Every declared value back inside its bounds after a load; true when any moved.
+pub fn bound_all(settings: &mut Settings, stock: &Settings) -> bool {
+    let look = LOOK
+        .iter()
+        .fold(false, |moved, d| d.bound(settings, stock) | moved);
+    let core = CORE
+        .iter()
+        .fold(false, |moved, d| d.bound(settings, stock) | moved);
+    look | core
 }
 
 /// The declared settings the socket reaches, after the app's own table.

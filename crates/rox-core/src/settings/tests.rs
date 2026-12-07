@@ -2925,3 +2925,26 @@ fn a_bad_read_after_our_own_save_keeps_what_we_saved() {
     let read: SessionState = load_shard(&path, "session", &serde_json::Value::Null, from_legacy);
     assert_eq!(read.volume, 0.25);
 }
+
+#[test]
+fn a_declared_number_comes_back_inside_its_bounds_on_load() {
+    let stock = Settings::default();
+
+    let mut big = Settings {
+        app_font_size: 40.0,
+        ..Default::default()
+    };
+    assert!(big.normalize(&serde_json::Value::Null));
+    assert_eq!(big.app_font_size, rox_design::palette::FONT_SIZE_MAX);
+
+    let mut lost = Settings {
+        app_font_size: f32::NAN,
+        ..Default::default()
+    };
+    lost.normalize(&serde_json::Value::Null);
+    assert_eq!(lost.app_font_size, stock.app_font_size);
+
+    let mut kept = Settings::default();
+    kept.normalize(&serde_json::Value::Null);
+    assert_eq!(kept.app_font_size, stock.app_font_size);
+}

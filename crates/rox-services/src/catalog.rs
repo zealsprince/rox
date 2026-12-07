@@ -361,6 +361,15 @@ impl Library {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let db_path = rox_core::settings::data_dir().join("library.db");
 
+        let prestarted = PRESTARTED
+            .lock()
+            .unwrap()
+            .take()
+            .filter(|prestarted| prestarted.db_path == db_path);
+        if let Some(prestarted) = prestarted {
+            return Self::adopt(prestarted, cx);
+        }
+
         // One read of settings.json for the whole launch. The roots update below touches no field
         // read after it.
         Self::at(db_path, rox_core::settings::Settings::load(), cx)
@@ -371,22 +380,42 @@ impl Library {
         settings: rox_core::settings::Settings,
         cx: &mut Context<Self>,
     ) -> Self {
-        let loaded = settings.library_roots.clone();
-        let before = loaded.len();
-        let mut scan_roots: Vec<PathBuf> = Vec::with_capacity(before);
-        for root in loaded {
-            if scan_roots.iter().any(|r| root.starts_with(r)) {
-                continue;
-            }
-            scan_roots.retain(|r| !r.starts_with(&root));
-            scan_roots.push(root);
-        }
-        if scan_roots.len() != before {
-            let roots = scan_roots.clone();
+        let plan = launch_plan(&settings);
+        let mut this = Self::built(db_path, &settings, &plan);
+        this.open(plan, cx);
+        this
+    }
+
+    /// Takes over the job `prestart` began before the window, and lands it as `open` would.
+    fn adopt(prestarted: Prestarted, cx: &mut Context<Self>) -> Self {
+        let Prestarted {
+            db_path,
+            settings,
+            plan,
+            launched,
+        } = prestarted;
+        let mut this = Self::built(db_path, &settings, &plan);
+
+        this.opening = true;
+        this.busy = Some(rox_i18n::t!("library-busy-loading"));
+        cx.spawn(async move |this, cx| {
+            let Ok(launched) = launched.recv().await else {
+                return;
+            };
+            this.update(cx, |this, cx| this.land_launch(launched, plan, 0, cx))
+                .ok();
+        })
+        .detach();
+        this
+    }
+
+    fn built(db_path: PathBuf, settings: &rox_core::settings::Settings, plan: &LaunchPlan) -> Self {
+        if plan.roots.len() != settings.library_roots.len() {
+            let roots = plan.roots.clone();
             rox_core::settings::Settings::update(move |s| s.library_roots = roots);
         }
 
-        let mut this = Library {
+        Library {
             db_path,
             conn: None,
             projection: None,
@@ -394,20 +423,20 @@ impl Library {
             revision: 0,
             order: Arc::new(Vec::new()),
             row_by_id: HashMap::new(),
-            scan_roots,
-            exclude: Arc::new(Exclusions::new(&settings.library_exclude)),
+            scan_roots: plan.roots.clone(),
+            exclude: plan.exclude.clone(),
             busy: None,
             interim_loading: false,
             load_owed: false,
             scan: None,
             pending_ratings: HashMap::new(),
             rating_write_running: false,
-            link_on: settings.link_recordings,
+            link_on: plan.link,
             status: SharedString::default().into(),
             locked: None,
             damaged: false,
             opening: false,
-            watch_on: settings.watch_library,
+            watch_on: plan.watch_on,
             watcher: None,
             watch_task: None,
             pending: HashSet::new(),
@@ -415,12 +444,7 @@ impl Library {
             self_writes: HashMap::new(),
             self_renames: HashMap::new(),
             playlist_undo: History::default(),
-        };
-
-        let last_scan = settings.session.last_scan;
-        let stale = now_secs().saturating_sub(last_scan) > CATCH_UP_STALE;
-        this.open(First::Launch { stale }, settings.accounts, cx);
-        this
+        }
     }
 
     fn plan(&self, first: First, accounts: rox_core::settings::AccountsState) -> LaunchPlan {
@@ -437,18 +461,13 @@ impl Library {
     /// The schema check, any migrations, the launch writes and the first load run as one job off
     /// the UI thread, with one landing. The job is on a worker before this returns, so it runs
     /// beside the window's construction and first frame.
-    fn open(
-        &mut self,
-        first: First,
-        accounts: rox_core::settings::AccountsState,
-        cx: &mut Context<Self>,
-    ) {
+    fn open(&mut self, plan: LaunchPlan, cx: &mut Context<Self>) {
         self.opening = true;
         self.busy = Some(rox_i18n::t!("library-busy-loading"));
         cx.notify();
 
         let settling = store::settling(&self.db_path);
-        self.attempt_open(settling, Arc::new(self.plan(first, accounts)), 0, cx);
+        self.attempt_open(settling, Arc::new(plan), 0, cx);
     }
 
     fn attempt_open(
@@ -590,7 +609,7 @@ impl Library {
 
         self.damaged = false;
         self.status = SharedString::default().into();
-        self.open(First::Fresh, accounts, cx);
+        self.open(self.plan(First::Fresh, accounts), cx);
     }
 
     /// Retries the launch-time writes until the other program lets go, or gives up.
@@ -3016,6 +3035,68 @@ pub fn read_failed(reason: impl std::fmt::Display) -> SharedString {
     Failed::Load.line(reason)
 }
 
+/// The launch plan straight from settings, so it can be made before any Library exists. Nested
+/// roots fold into the outermost.
+fn launch_plan(settings: &rox_core::settings::Settings) -> LaunchPlan {
+    let mut roots: Vec<PathBuf> = Vec::with_capacity(settings.library_roots.len());
+    for root in &settings.library_roots {
+        if roots.iter().any(|r| root.starts_with(r)) {
+            continue;
+        }
+        roots.retain(|r| !r.starts_with(root));
+        roots.push(root.clone());
+    }
+
+    let stale = now_secs().saturating_sub(settings.session.last_scan) > CATCH_UP_STALE;
+    LaunchPlan {
+        first: First::Launch { stale },
+        accounts: settings.accounts.clone(),
+        watch_on: settings.watch_library,
+        roots,
+        exclude: Arc::new(Exclusions::new(&settings.library_exclude)),
+        link: settings.link_recordings,
+    }
+}
+
+/// The launch's job, begun by `prestart` and taken over by `Library::new`.
+struct Prestarted {
+    db_path: PathBuf,
+    settings: rox_core::settings::Settings,
+    plan: Arc<LaunchPlan>,
+    launched: async_channel::Receiver<Launched>,
+}
+
+static PRESTARTED: Mutex<Option<Prestarted>> = Mutex::new(None);
+
+/// Begins the launch's open, writes and first load on a thread of its own, before the platform and
+/// the window come up. Call it only once this process owns the data directory: it migrates and
+/// writes. If no Library ever takes it over, the job runs to the end and its result is dropped.
+pub fn prestart(settings: rox_core::settings::Settings) {
+    let db_path = rox_core::settings::data_dir().join("library.db");
+    *PRESTARTED.lock().unwrap() = prestart_at(db_path, settings);
+}
+
+fn prestart_at(db_path: PathBuf, settings: rox_core::settings::Settings) -> Option<Prestarted> {
+    let plan = Arc::new(launch_plan(&settings));
+    let settling = store::settling(&db_path);
+    let (done, launched) = async_channel::bounded(1);
+
+    let job = plan.clone();
+    let spawned = std::thread::Builder::new()
+        .name("library-open".to_string())
+        .spawn(move || {
+            let _ = done.send_blocking(launch_attempt(settling, &job, false));
+        });
+    spawned.ok()?;
+
+    Some(Prestarted {
+        db_path,
+        settings,
+        plan,
+        launched,
+    })
+}
+
 fn open_with_aliases(settling: &store::Settling) -> rusqlite::Result<Connection> {
     let conn = store::open_settling(settling)?;
     store::init_schema(&conn)?;
@@ -3806,7 +3887,7 @@ mod tests {
         use rox_library::rusqlite::Connection;
         use rox_library::store;
 
-        use crate::catalog::{LOCK_RETRY, Library, LibraryEvent};
+        use crate::catalog::{LOCK_RETRY, Library, LibraryEvent, Prestarted, prestart_at};
 
         fn library(
             db: &Path,
@@ -3862,6 +3943,107 @@ mod tests {
                 assert!(library.busy().is_none());
             });
             assert!(store::open(&db).is_ok());
+        }
+
+        /// The job runs on a thread of its own, outside the test executor.
+        fn finished(prestarted: &Prestarted) {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while prestarted.launched.is_empty() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the job never finished"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+
+        fn lock_out(db: &Path) -> Connection {
+            store::init_schema(&store::open(db).unwrap()).unwrap();
+
+            // An exclusive locking mode keeps the lock past the transaction, readers included.
+            let holder = Connection::open(db).unwrap();
+            holder
+                .pragma_update(None, "locking_mode", "EXCLUSIVE")
+                .unwrap();
+            holder.execute_batch("BEGIN EXCLUSIVE; COMMIT;").unwrap();
+            holder
+        }
+
+        #[gpui::test]
+        fn a_library_takes_over_the_job_begun_before_the_window(cx: &mut TestAppContext) {
+            let tmp = tempfile::tempdir().unwrap();
+            let db = tmp.path().join("library.db");
+            let prestarted = prestart_at(db.clone(), Settings::default()).unwrap();
+            finished(&prestarted);
+
+            let library = cx.new(|cx| Library::adopt(prestarted, cx));
+            assert!(library.read_with(cx, |library, _| library.opening()));
+
+            cx.run_until_parked();
+            library.read_with(cx, |library, _| {
+                assert!(!library.opening());
+                assert!(library.opened());
+                assert!(library.projection().is_some());
+                assert!(library.busy().is_none());
+            });
+            assert!(store::open(&db).is_ok());
+        }
+
+        #[gpui::test]
+        fn a_prestart_that_fails_lands_as_a_failed_open(cx: &mut TestAppContext) {
+            let tmp = tempfile::tempdir().unwrap();
+            let db = tmp.path().join("library.db");
+            std::fs::write(&db, vec![0x5a; 65536]).unwrap();
+
+            let prestarted = prestart_at(db.clone(), Settings::default()).unwrap();
+            finished(&prestarted);
+            assert!(!store::is_settling(&db), "a failed open lets the hold go");
+
+            let library = cx.new(|cx| Library::adopt(prestarted, cx));
+            cx.run_until_parked();
+            library.read_with(cx, |library, _| {
+                assert!(!library.opening());
+                assert!(!library.opened());
+                assert!(library.damaged());
+                assert!(!library.status().is_empty());
+            });
+        }
+
+        #[gpui::test]
+        fn a_prestart_that_finds_the_file_locked_retries_once_adopted(cx: &mut TestAppContext) {
+            let tmp = tempfile::tempdir().unwrap();
+            let db = tmp.path().join("library.db");
+            let holder = lock_out(&db);
+
+            let prestarted = prestart_at(db.clone(), Settings::default()).unwrap();
+            finished(&prestarted);
+            assert!(store::is_settling(&db), "the locked result keeps the hold");
+
+            let library = cx.new(|cx| Library::adopt(prestarted, cx));
+            cx.run_until_parked();
+            library.read_with(cx, |library, _| {
+                assert!(library.opening());
+                assert!(!library.status().is_empty(), "it says it's waiting");
+            });
+
+            drop(holder);
+            cx.executor().advance_clock(LOCK_RETRY);
+            cx.run_until_parked();
+            library.read_with(cx, |library, _| {
+                assert!(!library.opening());
+                assert!(library.opened());
+            });
+        }
+
+        #[test]
+        fn a_prestart_nobody_takes_over_still_lets_its_hold_go() {
+            let tmp = tempfile::tempdir().unwrap();
+            let db = tmp.path().join("library.db");
+
+            let prestarted = prestart_at(db.clone(), Settings::default()).unwrap();
+            finished(&prestarted);
+            assert!(store::open(&db).is_ok());
+            drop(prestarted);
         }
 
         #[gpui::test]

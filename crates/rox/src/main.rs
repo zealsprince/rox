@@ -393,6 +393,17 @@ fn main() {
         return;
     };
 
+    // The library's open and first load start here, beside the platform's and the window's
+    // construction. What the job reads from process state is set first: its log lines, the
+    // source labels' language, and whether the projection folds case.
+    logging::init();
+    // Before anything can write settings.json.
+    note_first_run();
+    let early = Settings::load();
+    rox_i18n::set_locale(early.language.as_deref());
+    declared::FOLD_CASE.prime(early.fold_case);
+    rox_services::catalog::prestart(early);
+
     // After the claim, so a launch that only hands files to a running rox needs no display.
     if let Some(missing) = startup::no_window::check() {
         startup::no_window::give_up(|| missing.line());
@@ -414,8 +425,6 @@ fn main() {
         rx
     };
     app.run(move |cx: &mut App| {
-        logging::init();
-
         startup::signals::install(cx);
         rox_core::desktop::init();
 
@@ -423,7 +432,6 @@ fn main() {
         #[cfg(target_os = "macos")]
         serve_open_urls(opened, cx);
 
-        note_first_run();
         rox_core::settings::note_loaded(&Settings::load());
 
         workspaces::migrate_v1_files();

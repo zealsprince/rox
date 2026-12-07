@@ -1,6 +1,8 @@
+use std::time::{Duration, Instant};
+
 use gpui::{
     Context, Div, Entity, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, div,
+    StatefulInteractiveElement, Styled, Task, Window, div,
 };
 use gpui_component::Sizable;
 use rox_design::{palette, tokens};
@@ -52,21 +54,64 @@ pub fn wait_line(phase: Phase) -> Option<SharedString> {
     }
 }
 
+/// A load shorter than this never shows its spinner. A warm launch loads in about three frames,
+/// and a spinner that long reads as a flicker.
+const HOLD_BACK: Duration = Duration::from_millis(150);
+
+/// Whether the wait stays blank a little longer. Only a load holds back: a scan says how far it
+/// has got from the start. The panel's face stays the wait, so nothing else shows in its place.
+fn held_back(phase: Phase, waited: Duration) -> bool {
+    matches!(phase, Phase::Loading) && waited < HOLD_BACK
+}
+
 pub struct LibraryWait {
     library: Entity<Library>,
+    // When this load began, keyed by the library's revision, which moves on every landing.
+    since: Option<(u64, Instant)>,
+    reveal: Option<Task<()>>,
 }
 
 impl LibraryWait {
     pub fn new(library: Entity<Library>) -> Self {
-        Self { library }
+        Self {
+            library,
+            since: None,
+            reveal: None,
+        }
+    }
+
+    fn waited(&mut self, revision: u64, cx: &mut Context<Self>) -> Duration {
+        let since = match self.since {
+            Some((seen, since)) if seen == revision => since,
+            _ => {
+                let now = Instant::now();
+                self.since = Some((revision, now));
+                self.reveal = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(HOLD_BACK).await;
+                    this.update(cx, |_, cx| cx.notify()).ok();
+                }));
+                now
+            }
+        };
+        since.elapsed()
     }
 }
 
 impl Render for LibraryWait {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(line) = wait_line(self.library.read(cx).phase()) else {
+        let (phase, revision) = {
+            let library = self.library.read(cx);
+            (library.phase(), library.revision())
+        };
+        let Some(line) = wait_line(phase) else {
+            self.since = None;
+            self.reveal = None;
             return div();
         };
+
+        if held_back(phase, self.waited(revision, cx)) {
+            return div();
+        }
 
         // The mark's steps re-render this view, and that keeps the line current while a scan runs.
         wait_face(line)
@@ -161,6 +206,18 @@ mod tests {
         }
         assert_eq!(face(Phase::Filled, false, true), Face::NoMatches);
         assert_eq!(face(Phase::Filled, false, false), Face::Bare);
+    }
+
+    #[test]
+    fn a_load_holds_its_spinner_back_and_a_scan_never_does() {
+        let ms = Duration::from_millis;
+        assert!(held_back(LOADING, ms(0)));
+        assert!(held_back(LOADING, ms(149)));
+        assert!(!held_back(LOADING, HOLD_BACK));
+        assert!(!held_back(LOADING, ms(2_000)));
+        for phase in [LISTING, READING] {
+            assert!(!held_back(phase, ms(0)));
+        }
     }
 
     #[test]

@@ -4,8 +4,9 @@
 use gpui::App;
 use serde_json::{Value, json};
 
+use rox_core::settings::keys::{self, Toggle};
 use rox_core::settings::{
-    self, ChromeSide, ChromeStyle, RatingStyle, ReduceMotion, Settings, Theme,
+    self, AppearanceBundle, ChromeSide, ChromeStyle, RatingStyle, ReduceMotion, Settings, Theme,
 };
 use rox_design::palette;
 use rox_ipc::RpcError;
@@ -217,15 +218,6 @@ static KEYS: &[Key] = &[
         apply: |v, cx| settings::set_show_readings(v.on(), cx),
     },
     Key {
-        name: "hide_menubar",
-        kind: Kind::Bool,
-        read: |s| Val::Bool(s.look.bundle.appearance.hide_menubar),
-        write: |s, v| s.look.bundle.appearance.hide_menubar = v.on(),
-        apply: |v, cx| {
-            settings::set_hide_menubar(v.on(), cx);
-        },
-    },
-    Key {
         name: "menubar_tasks",
         kind: Kind::Bool,
         read: |s| Val::Bool(s.look.bundle.appearance.menubar_buttons.tasks),
@@ -399,15 +391,81 @@ static KEYS: &[Key] = &[
     },
 ];
 
-fn key_named(name: &str) -> Result<&'static Key, RpcError> {
-    KEYS.iter().find(|key| key.name == name).ok_or_else(|| {
+static BOOL: Kind = Kind::Bool;
+
+/// A key the socket reaches: one from the table above, or a declared setting marked for it.
+#[derive(Clone, Copy)]
+enum Row {
+    Hand(&'static Key),
+    Look(&'static Toggle<AppearanceBundle>),
+    Core(&'static Toggle<Settings>),
+}
+
+impl Row {
+    fn name(self) -> &'static str {
+        match self {
+            Row::Hand(key) => key.name,
+            Row::Look(toggle) => toggle.name,
+            Row::Core(toggle) => toggle.name,
+        }
+    }
+
+    fn kind(self) -> &'static Kind {
+        match self {
+            Row::Hand(key) => &key.kind,
+            Row::Look(_) | Row::Core(_) => &BOOL,
+        }
+    }
+
+    fn read(self, settings: &Settings) -> Val {
+        match self {
+            Row::Hand(key) => (key.read)(settings),
+            Row::Look(toggle) => Val::Bool(toggle.read(settings)),
+            Row::Core(toggle) => Val::Bool(toggle.read(settings)),
+        }
+    }
+
+    #[cfg(test)]
+    fn write(self, settings: &mut Settings, value: &Val) {
+        match self {
+            Row::Hand(key) => (key.write)(settings, value),
+            Row::Look(toggle) => toggle.write(settings, value.on()),
+            Row::Core(toggle) => toggle.write(settings, value.on()),
+        }
+    }
+
+    fn set(self, value: Val, cx: &mut App) {
+        match self {
+            Row::Hand(key) => {
+                let stored = value.clone();
+                Settings::update(move |s| (key.write)(s, &stored));
+                (key.apply)(&value, cx);
+            }
+            Row::Look(toggle) => toggle.set_saved_first(value.on(), cx),
+            Row::Core(toggle) => toggle.set_saved_first(value.on(), cx),
+        }
+    }
+}
+
+fn rows() -> impl Iterator<Item = Row> {
+    let look = keys::LOOK.iter().filter(|toggle| toggle.socket);
+    let core = keys::CORE.iter().filter(|toggle| toggle.socket);
+
+    KEYS.iter()
+        .map(Row::Hand)
+        .chain(look.map(|toggle| Row::Look(toggle)))
+        .chain(core.map(|toggle| Row::Core(toggle)))
+}
+
+fn key_named(name: &str) -> Result<Row, RpcError> {
+    rows().find(|row| row.name() == name).ok_or_else(|| {
         RpcError::invalid_params(format!(
             "no setting {name:?} can be read or set here; settings.list names the ones that can"
         ))
     })
 }
 
-fn key_param(params: &Value) -> Result<&'static Key, RpcError> {
+fn key_param(params: &Value) -> Result<Row, RpcError> {
     let name = params
         .get("key")
         .and_then(Value::as_str)
@@ -418,12 +476,11 @@ fn key_param(params: &Value) -> Result<&'static Key, RpcError> {
 
 pub fn list() -> Value {
     let saved = Settings::load();
-    let keys: Vec<Value> = KEYS
-        .iter()
+    let keys: Vec<Value> = rows()
         .map(|key| {
-            let mut row = key.kind.describe();
-            row["key"] = json!(key.name);
-            row["value"] = (key.read)(&saved).json();
+            let mut row = key.kind().describe();
+            row["key"] = json!(key.name());
+            row["value"] = key.read(&saved).json();
             row
         })
         .collect();
@@ -434,7 +491,7 @@ pub fn list() -> Value {
 pub fn get(params: &Value) -> Result<Value, RpcError> {
     let key = key_param(params)?;
 
-    Ok(json!({ "key": key.name, "value": (key.read)(&Settings::load()).json() }))
+    Ok(json!({ "key": key.name(), "value": key.read(&Settings::load()).json() }))
 }
 
 pub fn set(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
@@ -443,15 +500,14 @@ pub fn set(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
         .get("value")
         .ok_or_else(|| RpcError::invalid_params("takes {\"key\", \"value\"}"))?;
     let value = key
-        .kind
+        .kind()
         .parse(given)
-        .map_err(|why| RpcError::invalid_params(format!("{} {why}", key.name)))?;
+        .map_err(|why| RpcError::invalid_params(format!("{} {why}", key.name())))?;
 
-    let stored = value.clone();
-    Settings::update(move |s| (key.write)(s, &stored));
-    (key.apply)(&value, cx);
+    let shown = value.json();
+    key.set(value, cx);
 
-    Ok(json!({ "key": key.name, "value": value.json() }))
+    Ok(json!({ "key": key.name(), "value": shown }))
 }
 
 #[cfg(test)]
@@ -474,11 +530,12 @@ mod tests {
     fn every_key_reads_back_what_was_set() {
         let mut store = Settings::default();
 
-        for key in KEYS {
-            for value in samples(&key.kind) {
-                let parsed = key.kind.parse(&value.json()).expect(key.name);
-                (key.write)(&mut store, &parsed);
-                assert_eq!((key.read)(&store), value, "{}", key.name);
+        for key in rows() {
+            for value in samples(key.kind()) {
+                let parsed = key.kind().parse(&value.json());
+                let parsed = parsed.unwrap_or_else(|why| panic!("{}: {why}", key.name()));
+                key.write(&mut store, &parsed);
+                assert_eq!(key.read(&store), value, "{}", key.name());
             }
         }
     }
@@ -495,7 +552,7 @@ mod tests {
 
     #[test]
     fn a_value_of_the_wrong_type_is_refused() {
-        let kind = |name| &key_named(name).unwrap().kind;
+        let kind = |name| key_named(name).unwrap().kind();
 
         assert!(kind("design_mode").parse(&json!("true")).is_err());
         assert!(kind("design_mode").parse(&json!(1)).is_err());
@@ -515,7 +572,7 @@ mod tests {
 
     #[test]
     fn no_key_names_a_secret_or_a_gate() {
-        for key in KEYS {
+        for key in rows().map(Row::name) {
             for word in [
                 "password",
                 "token",
@@ -538,7 +595,7 @@ mod tests {
                 "path",
                 "download",
             ] {
-                assert!(!key.name.contains(word), "{} names {word}", key.name);
+                assert!(!key.contains(word), "{key} names {word}");
             }
         }
     }
@@ -547,12 +604,12 @@ mod tests {
     fn names_are_unique_and_snake_case() {
         let mut seen = std::collections::HashSet::new();
 
-        for key in KEYS {
-            assert!(seen.insert(key.name), "{} twice", key.name);
+        // The declared rows chain after the table, so a declared name can't hide a hand one.
+        for key in rows().map(Row::name) {
+            assert!(seen.insert(key), "{key} twice");
             assert!(
-                key.name.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
-                "{}",
-                key.name
+                key.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
+                "{key}"
             );
         }
     }

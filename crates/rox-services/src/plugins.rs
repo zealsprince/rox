@@ -340,6 +340,11 @@ pub fn allowed() -> bool {
 fn expire_picks(library: &Entity<Library>, cx: &mut App) {
     let db_path = library.read(cx).db_path();
     let expired = cx.background_executor().spawn(async move {
+        // It runs at launch, so it waits out the library's own open instead of being refused.
+        if !store::settled(&db_path).await {
+            return 0;
+        }
+
         let session = Settings::load().session;
         let keep: HashSet<i64> = session
             .last_queue

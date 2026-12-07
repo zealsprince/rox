@@ -895,12 +895,18 @@ impl Player {
         }
     }
 
-    fn queue_meta_for(&mut self, keys: &[TrackKey]) -> QueueMeta {
+    /// Opened on first use. The store refuses it while the library's own open runs, and the next
+    /// use tries again.
+    fn meta_conn(&mut self) -> Option<&rox_library::rusqlite::Connection> {
         if self.meta_conn.is_none() {
             let db = rox_core::settings::data_dir().join("library.db");
             self.meta_conn = db.exists().then(|| store::open(&db).ok()).flatten();
         }
-        resolve_queue_meta(self.meta_conn.as_ref(), keys)
+        self.meta_conn.as_ref()
+    }
+
+    fn queue_meta_for(&mut self, keys: &[TrackKey]) -> QueueMeta {
+        resolve_queue_meta(self.meta_conn(), keys)
     }
 
     fn locators_for(&self, keys: &[TrackKey]) -> Vec<Locator> {
@@ -2524,11 +2530,7 @@ impl Player {
     }
 
     fn resolve_picks(&mut self, picks: &[Pick]) -> Vec<(TrackKey, Option<u64>)> {
-        if self.meta_conn.is_none() {
-            let db = rox_core::settings::data_dir().join("library.db");
-            self.meta_conn = db.exists().then(|| store::open(&db).ok()).flatten();
-        }
-        let Some(conn) = self.meta_conn.as_ref() else {
+        let Some(conn) = self.meta_conn() else {
             return Vec::new();
         };
         picks

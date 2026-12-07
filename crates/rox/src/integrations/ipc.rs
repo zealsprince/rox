@@ -102,7 +102,30 @@ fn publish_events(state: &AppState, events: rox_ipc::Events, cx: &mut App) {
     .detach();
 }
 
+/// Methods that read the library's file, refused while its open is in flight: before then the
+/// file may be mid-upgrade or still locked by another program.
+const READS_LIBRARY: [&str; 6] = [
+    "library.search",
+    "library.track",
+    "library.history",
+    "library.folders",
+    "queue.list",
+    "tasks.start",
+];
+
+const STILL_OPENING: &str = "the library is still opening; try again in a moment";
+
+fn opening_refusal(method: &str, opening: bool) -> Option<RpcError> {
+    (opening && READS_LIBRARY.contains(&method)).then(|| RpcError::app(STILL_OPENING))
+}
+
 fn dispatch(state: &AppState, request: Request, cx: &mut App) {
+    let opening = state.library.read(cx).opening();
+    if let Some(refused) = opening_refusal(&request.method, opening) {
+        request.respond(Err(refused));
+        return;
+    }
+
     match request.method.as_str() {
         "library.search" => return search(state, request, cx),
         "library.artwork" => return artwork(request, cx),
@@ -792,6 +815,13 @@ enum AddTarget {
     Path(PathBuf),
 }
 
+impl AddTarget {
+    /// A file adds while the library opens. A library key has nothing to be found in yet.
+    fn needs_library(&self) -> bool {
+        matches!(self, AddTarget::Row(_) | AddTarget::Station(_))
+    }
+}
+
 fn add_target(s: &str, is_file: impl Fn(&str) -> bool) -> AddTarget {
     let key = TrackKey::from_fragment(s, &is_file);
 
@@ -833,7 +863,13 @@ fn queue_add(state: &AppState, params: &Value, cx: &mut App) -> Result<Value, Rp
                 return Err(RpcError::invalid_params("paths are strings"));
             };
 
-            match add_target(s, |p| std::path::Path::new(p).is_file()) {
+            let target = add_target(s, |p| std::path::Path::new(p).is_file());
+
+            if target.needs_library() && library.opening() {
+                return Err(RpcError::app(STILL_OPENING));
+            }
+
+            match target {
                 AddTarget::Row(key) => {
                     if library.id_for_key(&key).is_none() {
                         return Err(RpcError::app(format!(
@@ -962,6 +998,32 @@ mod tests {
     use super::*;
 
     use rox_core::settings::{LocalModel, Settings};
+
+    #[test]
+    fn library_reads_wait_out_the_open_and_the_transport_never_does() {
+        let refused = opening_refusal("library.search", true).expect("refused while opening");
+        assert_eq!(refused.message, STILL_OPENING);
+
+        assert!(opening_refusal("library.search", false).is_none());
+        for method in [
+            "player.toggle",
+            "player.status",
+            "queue.add",
+            "library.artwork",
+        ] {
+            assert!(opening_refusal(method, true).is_none(), "{method}");
+        }
+        for method in READS_LIBRARY {
+            assert!(opening_refusal(method, true).is_some(), "{method}");
+        }
+    }
+
+    #[test]
+    fn only_a_library_key_waits_to_be_queued() {
+        let file = |p: &str| p == "/music/a.flac";
+        assert!(!add_target("/music/a.flac", file).needs_library());
+        assert!(add_target("http://127.0.0.1:8767/stream", file).needs_library());
+    }
 
     fn key_paths(value: &Value, prefix: &str, out: &mut Vec<String>) {
         match value {

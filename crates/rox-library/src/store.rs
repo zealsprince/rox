@@ -11,8 +11,25 @@ mod stats;
 pub use stats::*;
 mod measure;
 pub use measure::*;
+mod hold;
+pub use hold::{Settling, is_settling, settled, settling};
 
+/// Every connection to a library file goes through here. While that file's own open checks and
+/// upgrades the schema, this refuses as busy, so nothing reads a half-migrated file or races the
+/// upgrade for its lock.
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
+    if is_settling(path) {
+        return Err(hold::still_opening());
+    }
+    open_unheld(path)
+}
+
+/// The settling open itself, the one connection a hold lets through.
+pub fn open_settling(settling: &Settling) -> rusqlite::Result<Connection> {
+    open_unheld(settling.path())
+}
+
+fn open_unheld(path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;

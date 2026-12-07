@@ -160,6 +160,12 @@ and they come back under `absorbed`. `library.remove_folder` takes a folder exac
 and leaves the files where they are. Both are refused while the library is busy, where
 the window's buttons would do nothing.
 
+Right after launch the library's file is still opening, and an upgrade to a new version
+can keep it opening for a while. Until it's open, `library.search`, `library.track`,
+`library.history`, `library.folders`, `queue.list`, `tasks.start`, and a `queue.add` of
+a library key or a station answer with the error "the library is still opening; try
+again in a moment". Adding files and the transport methods work throughout.
+
 ## Settings
 
 `settings.set` reaches a fixed list of settings, by the names `settings.list` gives.

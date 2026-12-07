@@ -150,8 +150,8 @@ fn live_server(source: &str) -> Option<Server> {
         .find(|server| server.source_id() == source)
 }
 
-pub fn publish_labels() {
-    rox_library::cue::set_source_labels(labels(&accounts_state()));
+pub fn publish_labels(accounts: &AccountsState) {
+    rox_library::cue::set_source_labels(labels(accounts));
 }
 
 fn labels(accounts: &AccountsState) -> HashMap<String, String> {
@@ -304,10 +304,18 @@ fn drop_departed_or_warn(conn: &mut Connection, kept: &Kept) -> usize {
 
 /// The rows a launch removed for sources that have left. Runs until one attempt lands, so a
 /// lock at launch leaves it for the retry instead of for the next launch.
-pub fn depart_at_startup(conn: &mut Connection) -> rusqlite::Result<usize> {
+pub fn depart_at_startup(
+    conn: &mut Connection,
+    accounts: &AccountsState,
+) -> rusqlite::Result<usize> {
     static DONE: AtomicBool = AtomicBool::new(false);
 
-    depart_once(conn, &accounts_state(), &DONE)
+    depart_once(conn, accounts, &DONE)
+}
+
+/// The accounts as settings.json has them now, for a retry that runs long after the launch.
+pub fn accounts_now() -> AccountsState {
+    accounts_state()
 }
 
 fn depart_once(
@@ -893,8 +901,8 @@ fn structured_lyrics(server: &Server) -> bool {
     answer.unwrap_or(false)
 }
 
-pub fn hidden_sources() -> impl Fn(&str) -> bool {
-    let live = live_ids(&accounts_state());
+pub fn hidden_sources(accounts: &AccountsState) -> impl Fn(&str) -> bool {
+    let live = live_ids(accounts);
 
     move |source| hides(&live, source)
 }

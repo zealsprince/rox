@@ -327,12 +327,14 @@ fn close_active_window(cx: &mut App) {
 fn restore_session(state: &AppState, saved: Saved, cx: &mut App) {
     state.player.update(cx, |player, _| player.begin_restore());
 
+    // The read waits on a worker for the library's own open to settle, so it never races a
+    // migration or a lock, and starts the moment the schema is current.
     let db_path = state.library.read(cx).db_path();
     let player = state.player.downgrade();
     cx.spawn(async move |cx| {
         let restored = cx
             .background_executor()
-            .spawn(async move { session_restore::resolve(&db_path, &saved) })
+            .spawn(session_restore::resolve_after_open(db_path, saved))
             .await;
         player
             .update(cx, |player, cx| player.land_restore(restored, cx))

@@ -28,6 +28,10 @@ use crate::sources_registry;
 use crate::undo::{self, History};
 
 pub enum LibraryEvent {
+    /// The database is open and its schema current. Readers that came up before it read again.
+    Opened,
+    /// The open failed for good: `damaged` says whether the file wasn't a database at all.
+    OpenFailed,
     Updated,
     Rated,
     Played,
@@ -230,6 +234,50 @@ impl First {
     }
 }
 
+/// What the launch needs to read the library off the UI thread, taken before it starts.
+struct LaunchPlan {
+    first: First,
+    // The launch writes prune the sources these no longer name, from the one settings read.
+    accounts: rox_core::settings::AccountsState,
+    watch_on: bool,
+    roots: Vec<PathBuf>,
+    exclude: Arc<Exclusions>,
+    link: bool,
+}
+
+type LoadResult = Result<
+    (Loaded, Option<ScanSummary>, Option<WatchSummary>, Relinked),
+    rox_library::rusqlite::Error,
+>;
+
+/// One attempt at the launch, as it comes back to the UI thread.
+enum Launched {
+    /// Another program held the file. The hold stays, and the next attempt takes it over.
+    Locked(store::Settling),
+    Failed(rusqlite::Error),
+    Opened(Box<Opening>),
+}
+
+struct Opening {
+    conn: Connection,
+    root: Option<PathBuf>,
+    tidied: rusqlite::Result<usize>,
+    // The first load, already read, unless the launch starts with a scan.
+    load: Option<LoadResult>,
+}
+
+/// How a finished refresh lands, beside its result.
+#[derive(Default)]
+struct Landing {
+    was_scan: bool,
+    full_scan: bool,
+    was_watch: bool,
+    // A watch sync's paths and renames, put back to pend if it fails.
+    retry: Option<(Vec<PathBuf>, Renames)>,
+}
+
+type Renames = Vec<(PathBuf, PathBuf)>;
+
 enum Refresh {
     Load,
     Scan(Vec<PathBuf>),
@@ -272,6 +320,7 @@ pub struct Library {
     locked: Option<SharedString>,
     // The file at launch wasn't a readable database. Only the user's choice moves it.
     damaged: bool,
+    opening: bool,
     watch_on: bool,
     watcher: Option<LibraryWatcher>,
     watch_task: Option<Task<()>>,
@@ -311,24 +360,17 @@ impl EventEmitter<LibraryJob> for Library {}
 impl Library {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let db_path = rox_core::settings::data_dir().join("library.db");
-        let mut damaged = false;
-        let (conn, status) = match open_db(&db_path) {
-            Ok(conn) => (Some(conn), SharedString::default()),
-            Err(e) => {
-                damaged = store::is_damaged(&e);
-                (None, Failed::Open.line(e))
-            }
-        };
-
-        if let Some(conn) = &conn
-            && let Ok(aliases) = rox_library::genre_meta::aliases(conn)
-        {
-            rox_library::genre::set_aliases(aliases);
-        }
 
         // One read of settings.json for the whole launch. The roots update below touches no field
         // read after it.
-        let settings = rox_core::settings::Settings::load();
+        Self::at(db_path, rox_core::settings::Settings::load(), cx)
+    }
+
+    fn at(
+        db_path: PathBuf,
+        settings: rox_core::settings::Settings,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let loaded = settings.library_roots.clone();
         let before = loaded.len();
         let mut scan_roots: Vec<PathBuf> = Vec::with_capacity(before);
@@ -346,7 +388,7 @@ impl Library {
 
         let mut this = Library {
             db_path,
-            conn,
+            conn: None,
             projection: None,
             projection_gen: 0,
             revision: 0,
@@ -361,9 +403,10 @@ impl Library {
             pending_ratings: HashMap::new(),
             rating_write_running: false,
             link_on: settings.link_recordings,
-            status: status.into(),
+            status: SharedString::default().into(),
             locked: None,
-            damaged,
+            damaged: false,
+            opening: false,
             watch_on: settings.watch_library,
             watcher: None,
             watch_task: None,
@@ -376,61 +419,139 @@ impl Library {
 
         let last_scan = settings.session.last_scan;
         let stale = now_secs().saturating_sub(last_scan) > CATCH_UP_STALE;
-        if this.conn.is_some() {
-            this.launch(First::Launch { stale }, cx);
-        } else if this.watch_on {
-            this.arm_watch(cx);
-        }
+        this.open(First::Launch { stale }, settings.accounts, cx);
         this
     }
 
-    /// The launch writes and the roots fallback run on their own connection, and the first load
-    /// waits for their first attempt, so a departed source's rows are gone before it reads. Only
-    /// another program's lock lets them through, as it always has. Busy from here, so the panels
-    /// say the library is loading rather than offering to add a folder.
-    fn launch(&mut self, first: First, cx: &mut Context<Self>) {
+    fn plan(&self, first: First, accounts: rox_core::settings::AccountsState) -> LaunchPlan {
+        LaunchPlan {
+            first,
+            accounts,
+            watch_on: self.watch_on,
+            roots: self.scan_roots.clone(),
+            exclude: self.exclude.clone(),
+            link: self.link_on,
+        }
+    }
+
+    /// The schema check, any migrations, the launch writes and the first load run as one job off
+    /// the UI thread, with one landing. The job is on a worker before this returns, so it runs
+    /// beside the window's construction and first frame.
+    fn open(
+        &mut self,
+        first: First,
+        accounts: rox_core::settings::AccountsState,
+        cx: &mut Context<Self>,
+    ) {
+        self.opening = true;
         self.busy = Some(rox_i18n::t!("library-busy-loading"));
         cx.notify();
 
-        let db_path = self.db_path.clone();
-        let want_root = self.scan_roots.is_empty();
+        let settling = store::settling(&self.db_path);
+        self.attempt_open(settling, Arc::new(self.plan(first, accounts)), 0, cx);
+    }
+
+    fn attempt_open(
+        &mut self,
+        settling: store::Settling,
+        plan: Arc<LaunchPlan>,
+        attempt: u32,
+        cx: &mut Context<Self>,
+    ) {
+        let last = attempt == LOCK_TRIES;
+        let job_plan = plan.clone();
+        let job = cx
+            .background_executor()
+            .spawn(async move { launch_attempt(settling, &job_plan, last) });
+
         cx.spawn(async move |this, cx| {
-            let (tidied, root) = cx
-                .background_executor()
-                .spawn(async move {
-                    let conn = store::open(&db_path);
-                    let root = match (&conn, want_root) {
-                        (Ok(conn), true) => store::common_root(conn).ok().flatten(),
-                        _ => None,
-                    };
-                    (conn.and_then(|mut conn| tidy_briefly(&mut conn)), root)
-                })
-                .await;
-
-            this.update(cx, |this, cx| {
-                this.busy = None;
-                if let Some(root) = root
-                    && this.scan_roots.is_empty()
-                {
-                    this.scan_roots.push(root);
-                }
-
-                if first.scans(this.watch_on, &this.scan_roots) {
-                    this.reload(Refresh::Scan(this.scan_roots.clone()), cx);
-                } else {
-                    this.reload(Refresh::Load, cx);
-                }
-                if this.watch_on {
-                    this.arm_watch(cx);
-                }
-
-                if tidied.is_err_and(|e| store::is_busy(&e)) {
-                    this.wait_for_lock(cx);
-                }
-            })
-            .ok();
+            let launched = job.await;
+            this.update(cx, |this, cx| this.land_launch(launched, plan, attempt, cx))
+                .ok();
         })
         .detach();
+    }
+
+    fn land_launch(
+        &mut self,
+        launched: Launched,
+        plan: Arc<LaunchPlan>,
+        attempt: u32,
+        cx: &mut Context<Self>,
+    ) {
+        let opening = match launched {
+            Launched::Locked(settling) => {
+                self.locked = Some(rox_i18n::t!("library-locked-waiting"));
+                cx.notify();
+
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(LOCK_RETRY).await;
+                    this.update(cx, |this, cx| {
+                        this.attempt_open(settling, plan, attempt + 1, cx)
+                    })
+                    .ok();
+                })
+                .detach();
+                return;
+            }
+
+            Launched::Failed(e) => {
+                self.opening = false;
+                self.busy = None;
+                self.locked = None;
+                self.damaged = store::is_damaged(&e);
+                self.status = Failed::Open.line(e).into();
+                cx.emit(LibraryEvent::OpenFailed);
+                if self.watch_on {
+                    self.arm_watch(cx);
+                }
+                cx.notify();
+                return;
+            }
+
+            Launched::Opened(opening) => *opening,
+        };
+
+        self.opening = false;
+        self.busy = None;
+        self.locked = None;
+        self.conn = Some(opening.conn);
+        cx.emit(LibraryEvent::Opened);
+
+        // Anything that read before the open saw nothing, so everything counts as changed. The
+        // first load brings Updated.
+        cx.emit(LibraryEvent::PlaylistsChanged);
+        cx.emit(LibraryEvent::BookmarksChanged);
+        cx.emit(LibraryEvent::PlaysReloaded);
+        cx.emit(LibraryEvent::LinksChanged);
+
+        if let Some(root) = opening.root
+            && self.scan_roots.is_empty()
+        {
+            self.scan_roots.push(root);
+        }
+        if self.watch_on {
+            self.arm_watch(cx);
+        }
+
+        match opening.load {
+            Some(loaded) => self.land_refresh(loaded, Landing::default(), cx),
+            None => self.reload(Refresh::Scan(self.scan_roots.clone()), cx),
+        }
+
+        if opening.tidied.is_err_and(|e| store::is_busy(&e)) {
+            self.wait_for_lock(cx);
+        }
+    }
+
+    /// True until the launch's open lands, either way.
+    pub fn opening(&self) -> bool {
+        self.opening
+    }
+
+    #[cfg(test)]
+    fn opened(&self) -> bool {
+        self.conn.is_some()
     }
 
     pub fn damaged(&self) -> bool {
@@ -439,6 +560,15 @@ impl Library {
 
     /// Sets a damaged database aside, keeping it, and starts a fresh one from the folders.
     pub fn start_fresh(&mut self, cx: &mut Context<Self>) {
+        // A choice the user made long after the launch, so it reads the accounts as they are.
+        self.start_fresh_with(crate::sources::accounts_now(), cx);
+    }
+
+    fn start_fresh_with(
+        &mut self,
+        accounts: rox_core::settings::AccountsState,
+        cx: &mut Context<Self>,
+    ) {
         if !self.damaged {
             return;
         }
@@ -458,19 +588,9 @@ impl Library {
             kept.display()
         );
 
-        let conn = match open_db(&self.db_path) {
-            Ok(conn) => conn,
-            Err(e) => {
-                self.status = Failed::Open.line(e).into();
-                cx.notify();
-                return;
-            }
-        };
-
-        self.conn = Some(conn);
         self.damaged = false;
         self.status = SharedString::default().into();
-        self.launch(First::Fresh, cx);
+        self.open(First::Fresh, accounts, cx);
     }
 
     /// Retries the launch-time writes until the other program lets go, or gives up.
@@ -486,7 +606,11 @@ impl Library {
                 let path = db_path.clone();
                 let tidied = cx
                     .background_executor()
-                    .spawn(async move { tidy_briefly(&mut store::open(&path)?) })
+                    .spawn(async move {
+                        // Minutes can pass between retries, so each prunes by the accounts then.
+                        let accounts = crate::sources::accounts_now();
+                        tidy_briefly(&mut store::open(&path)?, &accounts)
+                    })
                     .await;
 
                 // Any other failure is no longer a lock, and it never stopped a launch before.
@@ -2258,101 +2382,123 @@ impl Library {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { load(&db_path, refresh, &exclude, &progress, patch, link) })
+                .spawn(async move {
+                    let accounts = crate::sources::accounts_now();
+                    load(
+                        &db_path, refresh, &exclude, &progress, patch, link, &accounts,
+                    )
+                })
                 .await;
             this.update(cx, |this, cx| {
-                this.busy = None;
-                this.scan = None;
-                let ok = result.is_ok();
-
-                let mut owed = false;
-                let mut hearts = false;
-                match result {
-                    Ok((loaded, summary, watch, relinked)) => {
-                        match loaded {
-                            Loaded::Full {
-                                projection,
-                                order,
-                                row_by_id,
-                            } => {
-                                this.status = StatusLine::Scan {
-                                    total: projection.browse_len(),
-                                    summary: summary.clone(),
-                                    watch: watch.clone(),
-                                };
-                                this.swap_projection(*projection, order, row_by_id);
-                            }
-                            Loaded::Patch {
-                                shard,
-                                gone,
-                                plays,
-                                spans,
-                            } => {
-                                owed = !this.apply_patch(*shard, &gone, &plays, &spans);
-                                let total = this.projection.as_ref().map_or(0, |p| p.browse_len());
-                                this.status = StatusLine::Scan {
-                                    total,
-                                    summary: summary.clone(),
-                                    watch: watch.clone(),
-                                };
-                            }
-                        }
-
-                        if relinked.listens > 0 {
-                            this.reload_plays(cx);
-                        }
-                        hearts = relinked.hearts;
-
-                        for &(id, rating) in &relinked.rated {
-                            this.queue_rating_write(id, rating, cx);
-                        }
-
-                        let aborted = summary.as_ref().is_some_and(|s| s.aborted);
-                        if was_scan && !aborted {
-                            let now = now_secs();
-                            rox_core::settings::Settings::update(move |s| {
-                                s.session.last_scan = now
-                            });
-                        }
-                        if full_scan && !aborted {
-                            cx.emit(LibraryJob::ScanFinished);
-                        }
-                    }
-                    Err(e) => {
-                        this.status = Failed::Load.line(e).into();
-                        if let Some((paths, renames)) = retry {
-                            this.pending.extend(paths);
-                            this.pending_renames.extend(renames);
-                        }
-                    }
-                }
-
-                let described = this.analyzed(crate::acoustic::acoustic_source().id());
-                rox_core::settings::set_acoustic_described(described, cx);
-
-                if hearts {
-                    cx.emit(LibraryEvent::PlaylistsChanged);
-                }
-                cx.emit(LibraryEvent::Updated);
-                cx.notify();
-
-                if owed {
-                    this.reload(Refresh::Load, cx);
-                }
-                this.settle_owed_load(cx);
-                if ok {
-                    this.pump_watch(cx);
-                }
-
-                if ok && was_watch && this.busy.is_none() {
-                    cx.emit(LibraryJob::WatchSettled);
-                }
+                this.land_refresh(
+                    result,
+                    Landing {
+                        was_scan,
+                        full_scan,
+                        was_watch,
+                        retry,
+                    },
+                    cx,
+                )
             })
             .ok();
         })
         .detach();
         cx.emit(LibraryEvent::Updated);
         cx.notify();
+    }
+
+    fn land_refresh(&mut self, result: LoadResult, landing: Landing, cx: &mut Context<Self>) {
+        let Landing {
+            was_scan,
+            full_scan,
+            was_watch,
+            retry,
+        } = landing;
+        self.busy = None;
+        self.scan = None;
+        let ok = result.is_ok();
+
+        let mut owed = false;
+        let mut hearts = false;
+        match result {
+            Ok((loaded, summary, watch, relinked)) => {
+                match loaded {
+                    Loaded::Full {
+                        projection,
+                        order,
+                        row_by_id,
+                    } => {
+                        self.status = StatusLine::Scan {
+                            total: projection.browse_len(),
+                            summary: summary.clone(),
+                            watch: watch.clone(),
+                        };
+                        self.swap_projection(*projection, order, row_by_id);
+                    }
+                    Loaded::Patch {
+                        shard,
+                        gone,
+                        plays,
+                        spans,
+                    } => {
+                        owed = !self.apply_patch(*shard, &gone, &plays, &spans);
+                        let total = self.projection.as_ref().map_or(0, |p| p.browse_len());
+                        self.status = StatusLine::Scan {
+                            total,
+                            summary: summary.clone(),
+                            watch: watch.clone(),
+                        };
+                    }
+                }
+
+                if relinked.listens > 0 {
+                    self.reload_plays(cx);
+                }
+                hearts = relinked.hearts;
+
+                for &(id, rating) in &relinked.rated {
+                    self.queue_rating_write(id, rating, cx);
+                }
+
+                let aborted = summary.as_ref().is_some_and(|s| s.aborted);
+                if was_scan && !aborted {
+                    let now = now_secs();
+                    rox_core::settings::Settings::update(move |s| s.session.last_scan = now);
+                }
+                if full_scan && !aborted {
+                    cx.emit(LibraryJob::ScanFinished);
+                }
+            }
+            Err(e) => {
+                self.status = Failed::Load.line(e).into();
+                if let Some((paths, renames)) = retry {
+                    self.pending.extend(paths);
+                    self.pending_renames.extend(renames);
+                }
+            }
+        }
+
+        let described = self.analyzed(crate::acoustic::acoustic_source().id());
+        rox_core::settings::set_acoustic_described(described, cx);
+
+        if hearts {
+            cx.emit(LibraryEvent::PlaylistsChanged);
+        }
+        cx.emit(LibraryEvent::Updated);
+        cx.notify();
+
+        if owed {
+            self.reload(Refresh::Load, cx);
+        }
+        self.settle_owed_load(cx);
+        if ok {
+            self.pump_watch(cx);
+        }
+
+        if ok && was_watch && self.busy.is_none() {
+            cx.emit(LibraryJob::WatchSettled);
+        }
     }
 
     fn poll_scan(&self, progress: Arc<ScanProgress>, cx: &mut Context<Self>) {
@@ -2413,7 +2559,9 @@ impl Library {
                 let db_path = db_path.clone();
                 let loaded = cx
                     .background_executor()
-                    .spawn(async move { load_projection(&db_path) })
+                    .spawn(
+                        async move { load_projection(&db_path, &crate::sources::accounts_now()) },
+                    )
                     .await;
                 let Ok((projection, order, row_by_id)) = loaded else {
                     this.update(cx, |this, _| this.interim_loading = false).ok();
@@ -2468,7 +2616,6 @@ struct Touched {
     removed: Vec<i64>,
 }
 
-#[allow(clippy::type_complexity)]
 fn load(
     db_path: &std::path::Path,
     refresh: Refresh,
@@ -2476,10 +2623,8 @@ fn load(
     progress: &ScanProgress,
     patch: Option<bool>,
     link: bool,
-) -> Result<
-    (Loaded, Option<ScanSummary>, Option<WatchSummary>, Relinked),
-    rox_library::rusqlite::Error,
-> {
+    accounts: &rox_core::settings::AccountsState,
+) -> LoadResult {
     let mut watch = None;
     let mut touched = Touched::default();
     let mut relinked = Relinked::default();
@@ -2603,7 +2748,7 @@ fn load(
             ));
         }
     }
-    let (projection, order, row_by_id) = load_projection(db_path)?;
+    let (projection, order, row_by_id) = load_projection(db_path, accounts)?;
     Ok((
         Loaded::Full {
             projection: Box::new(projection),
@@ -2809,6 +2954,7 @@ fn watch_sync(
 #[allow(clippy::type_complexity)]
 fn load_projection(
     db_path: &std::path::Path,
+    accounts: &rox_core::settings::AccountsState,
 ) -> Result<(Projection, Vec<u32>, HashMap<i64, u32>), rox_library::rusqlite::Error> {
     let shards = std::thread::available_parallelism()
         .map(|n| n.get())
@@ -2816,8 +2962,8 @@ fn load_projection(
     let mut projection =
         Projection::load_parallel(db_path, shards, rox_core::settings::fold_case())?;
 
-    crate::sources::publish_labels();
-    projection.hide_sources(crate::sources::hidden_sources());
+    crate::sources::publish_labels(accounts);
+    projection.hide_sources(crate::sources::hidden_sources(accounts));
     let row_by_id: HashMap<i64, u32> = projection
         .db_id
         .iter()
@@ -2850,16 +2996,67 @@ pub fn read_failed(reason: impl std::fmt::Display) -> SharedString {
     Failed::Load.line(reason)
 }
 
-fn open_db(path: &Path) -> rusqlite::Result<Connection> {
-    let conn = store::open(path)?;
+fn open_with_aliases(settling: &store::Settling) -> rusqlite::Result<Connection> {
+    let conn = store::open_settling(settling)?;
     store::init_schema(&conn)?;
+    if let Ok(aliases) = rox_library::genre_meta::aliases(&conn) {
+        rox_library::genre::set_aliases(aliases);
+    }
     Ok(conn)
+}
+
+/// One launch attempt, all of it off the UI thread: the open and its migrations, then the launch
+/// writes, then the first load unless the launch scans. The hold settles the moment the schema is
+/// current, so the restore and every other reader start then, not at the landing.
+fn launch_attempt(settling: store::Settling, plan: &LaunchPlan, last: bool) -> Launched {
+    let conn = match open_with_aliases(&settling) {
+        Ok(conn) => conn,
+        Err(e) if store::is_busy(&e) && !last => return Launched::Locked(settling),
+        Err(e) => {
+            settling.settle(false);
+            return Launched::Failed(e);
+        }
+    };
+    let path = settling.path().to_path_buf();
+    settling.settle(true);
+
+    // The launch writes go first, so a departed source's rows are gone before the load reads.
+    let root = plan
+        .roots
+        .is_empty()
+        .then(|| store::common_root(&conn).ok().flatten())
+        .flatten();
+    let tidied = store::open(&path).and_then(|mut conn| tidy_briefly(&mut conn, &plan.accounts));
+
+    let roots: Vec<PathBuf> = plan.roots.iter().cloned().chain(root.clone()).collect();
+    let load = (!plan.first.scans(plan.watch_on, &roots)).then(|| {
+        let progress = ScanProgress::default();
+        load(
+            &path,
+            Refresh::Load,
+            &plan.exclude,
+            &progress,
+            None,
+            plan.link,
+            &plan.accounts,
+        )
+    });
+
+    Launched::Opened(Box::new(Opening {
+        conn,
+        root,
+        tidied,
+        load,
+    }))
 }
 
 /// Every attempt at the launch writes, the first and each retry, goes through here. It answers
 /// how many rows of departed sources it removed.
-fn tidy_briefly(conn: &mut Connection) -> rusqlite::Result<usize> {
-    briefly(conn, tidy_at_launch)
+fn tidy_briefly(
+    conn: &mut Connection,
+    accounts: &rox_core::settings::AccountsState,
+) -> rusqlite::Result<usize> {
+    briefly(conn, |conn| tidy_at_launch(conn, accounts))
 }
 
 fn briefly<T>(
@@ -2872,8 +3069,11 @@ fn briefly<T>(
 
 /// The writes a launch makes on a library that may already be tidy. Errors other than a lock
 /// were always shrugged off here, and still are by the caller.
-fn tidy_at_launch(conn: &mut Connection) -> rusqlite::Result<usize> {
-    let departed = crate::sources::depart_at_startup(conn);
+fn tidy_at_launch(
+    conn: &mut Connection,
+    accounts: &rox_core::settings::AccountsState,
+) -> rusqlite::Result<usize> {
+    let departed = crate::sources::depart_at_startup(conn, accounts);
 
     let ensured = playlists::ensure_favourites(conn, now_secs()).map(|_| ());
     let deduped = playlists::dedupe_favourites(conn, now_secs()).map(|_| ());
@@ -3571,6 +3771,156 @@ mod tests {
                 span: rox_library::cue::Span { start_ms, end_ms },
             }),
             ..plain_row(path)
+        }
+    }
+
+    mod opening {
+        use std::cell::RefCell;
+        use std::path::Path;
+        use std::rc::Rc;
+
+        use gpui::{AppContext as _, Entity, TestAppContext};
+        use rox_core::settings::Settings;
+        use rox_library::rusqlite::Connection;
+        use rox_library::store;
+
+        use crate::catalog::{LOCK_RETRY, Library, LibraryEvent};
+
+        fn library(
+            db: &Path,
+            cx: &mut TestAppContext,
+        ) -> (Entity<Library>, Rc<RefCell<Vec<&'static str>>>) {
+            let library = cx.new(|cx| Library::at(db.to_path_buf(), Settings::default(), cx));
+
+            let seen = Rc::new(RefCell::new(Vec::new()));
+            let log = seen.clone();
+            cx.update(|cx| {
+                cx.subscribe(&library, move |_, event, _| {
+                    log.borrow_mut().push(match event {
+                        LibraryEvent::Opened => "opened",
+                        LibraryEvent::OpenFailed => "failed",
+                        LibraryEvent::Updated => "updated",
+                        _ => "other",
+                    })
+                })
+                .detach()
+            });
+            (library, seen)
+        }
+
+        fn files(dir: &Path) -> Vec<String> {
+            let mut names: Vec<String> = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        }
+
+        #[gpui::test]
+        fn the_open_lands_once_and_brings_the_first_load(cx: &mut TestAppContext) {
+            let tmp = tempfile::tempdir().unwrap();
+            let db = tmp.path().join("library.db");
+            let (library, seen) = library(&db, cx);
+
+            assert!(library.read_with(cx, |library, _| library.opening()));
+            assert!(store::is_settling(&db), "held from the constructor on");
+            assert!(store::open(&db).is_err_and(|e| store::is_busy(&e)));
+
+            cx.run_until_parked();
+            let seen = seen.borrow();
+            assert_eq!(seen.iter().filter(|e| **e == "opened").count(), 1);
+            let opened = seen.iter().position(|e| *e == "opened").unwrap();
+            assert!(seen[opened..].contains(&"updated"), "{seen:?}");
+
+            library.read_with(cx, |library, _| {
+                assert!(!library.opening());
+                assert!(library.opened());
+                assert!(library.projection().is_some());
+                assert!(library.busy().is_none());
+            });
+            assert!(store::open(&db).is_ok());
+        }
+
+        #[gpui::test]
+        fn a_file_locked_at_launch_opens_once_the_lock_goes(cx: &mut TestAppContext) {
+            let tmp = tempfile::tempdir().unwrap();
+            let db = tmp.path().join("library.db");
+            store::init_schema(&store::open(&db).unwrap()).unwrap();
+
+            // An exclusive locking mode keeps the lock past the transaction, readers included.
+            let holder = Connection::open(&db).unwrap();
+            holder
+                .pragma_update(None, "locking_mode", "EXCLUSIVE")
+                .unwrap();
+            holder.execute_batch("BEGIN EXCLUSIVE; COMMIT;").unwrap();
+
+            let (library, seen) = library(&db, cx);
+            cx.run_until_parked();
+            library.read_with(cx, |library, _| {
+                assert!(library.opening());
+                assert!(!library.opened());
+                assert!(!library.status().is_empty(), "it says it's waiting");
+            });
+            assert!(seen.borrow().is_empty(), "{:?}", seen.borrow());
+
+            drop(holder);
+            cx.executor().advance_clock(LOCK_RETRY);
+            cx.run_until_parked();
+            library.read_with(cx, |library, _| {
+                assert!(!library.opening());
+                assert!(library.opened());
+            });
+            assert_eq!(seen.borrow().iter().filter(|e| **e == "opened").count(), 1);
+        }
+
+        #[gpui::test]
+        fn a_file_that_isnt_a_database_fails_and_stays_put(cx: &mut TestAppContext) {
+            let tmp = tempfile::tempdir().unwrap();
+            let db = tmp.path().join("library.db");
+            let garbage = vec![0x5a; 64 * 1024];
+            std::fs::write(&db, &garbage).unwrap();
+
+            let (library, seen) = library(&db, cx);
+            cx.run_until_parked();
+            assert_eq!(*seen.borrow(), ["failed"]);
+            library.read_with(cx, |library, _| {
+                assert!(library.damaged());
+                assert!(!library.opening());
+                assert!(!library.opened());
+            });
+
+            assert_eq!(std::fs::read(&db).unwrap(), garbage);
+            assert_eq!(files(tmp.path()), ["library.db"]);
+        }
+
+        #[gpui::test]
+        fn starting_fresh_after_a_failed_open_opens_a_new_library(cx: &mut TestAppContext) {
+            let tmp = tempfile::tempdir().unwrap();
+            let db = tmp.path().join("library.db");
+            let garbage = vec![0x5a; 64 * 1024];
+            std::fs::write(&db, &garbage).unwrap();
+
+            let (library, seen) = library(&db, cx);
+            cx.run_until_parked();
+            library.update(cx, |library, cx| {
+                library.start_fresh_with(Default::default(), cx)
+            });
+            cx.run_until_parked();
+
+            assert_eq!(seen.borrow()[..2], ["failed", "opened"]);
+            library.read_with(cx, |library, _| {
+                assert!(!library.damaged());
+                assert!(library.opened());
+            });
+
+            let kept: Vec<String> = files(tmp.path())
+                .into_iter()
+                .filter(|name| name.contains("-damaged-"))
+                .collect();
+            assert_eq!(kept.len(), 1, "{kept:?}");
+            assert_eq!(std::fs::read(tmp.path().join(&kept[0])).unwrap(), garbage);
+            assert!(store::open(&db).is_ok_and(|conn| store::init_schema(&conn).is_ok()));
         }
     }
 }

@@ -259,17 +259,23 @@ pub(crate) fn confirm_delete(ask: rox_panel_api::openers::Confirm, cx: &mut App)
     });
 }
 
-/// A library file that isn't a database gets one offer to start over. It never moves unasked.
+/// A library file that isn't a database gets one offer to start over, once the open has said
+/// so. It never moves unasked.
 pub(super) fn offer_fresh_library(
     library: &Entity<Library>,
     player: &Entity<Player>,
     cx: &mut App,
 ) {
-    if !library.read(cx).damaged() {
-        return;
-    }
+    let player = player.clone();
+    cx.subscribe(library, move |library, event, cx| {
+        if matches!(event, LibraryEvent::OpenFailed) && library.read(cx).damaged() {
+            ask_fresh_library(library, player.clone(), cx);
+        }
+    })
+    .detach();
+}
 
-    let (library, player) = (library.clone(), player.clone());
+fn ask_fresh_library(library: Entity<Library>, player: Entity<Player>, cx: &mut App) {
     let ask = rox_panel_api::openers::Confirm {
         title: rox_i18n::t!("library-damaged-title"),
         body: rox_i18n::t!("library-damaged-body"),

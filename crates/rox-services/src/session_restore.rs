@@ -3,7 +3,7 @@
 //! it is on disk.
 
 use std::cell::Cell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rox_core::settings::{LastTrack, QueueState, SessionState};
 use rox_library::cue::TrackKey;
@@ -65,6 +65,15 @@ pub fn resolve(db_path: &Path, saved: &Saved) -> Restored {
             Restored::Unavailable
         }
     }
+}
+
+/// Waits off the UI thread for the library's own open to settle, then reads. A failed open leaves
+/// nothing to read against.
+pub async fn resolve_after_open(db_path: PathBuf, saved: Saved) -> Restored {
+    if !store::settled(&db_path).await {
+        return Restored::Unavailable;
+    }
+    resolve(&db_path, &saved)
 }
 
 fn read(db_path: &Path, saved: &Saved) -> rox_library::rusqlite::Result<Restored> {
@@ -437,5 +446,56 @@ mod tests {
         let garbage = tmp.path().join("garbage.db");
         std::fs::write(&garbage, vec![0x5a; 64 * 1024]).unwrap();
         assert!(matches!(resolve(&garbage, &saved), Restored::Unavailable));
+    }
+
+    /// Runs the restore's wait, and answers what it landed, or None while it still waits.
+    fn waiting_restore(
+        db: PathBuf,
+        cx: &mut gpui::TestAppContext,
+    ) -> std::rc::Rc<std::cell::RefCell<Option<Restored>>> {
+        let saved = Saved {
+            queue: None,
+            track: Some(LastTrack {
+                id: 7,
+                sub: 0,
+                position_secs: 3.0,
+            }),
+        };
+        let landed = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let into = landed.clone();
+        let read = cx.background_executor.spawn(resolve_after_open(db, saved));
+        cx.foreground_executor
+            .spawn(async move { *into.borrow_mut() = Some(read.await) })
+            .detach();
+        landed
+    }
+
+    #[gpui::test]
+    fn the_restore_reads_the_moment_the_open_settles(cx: &mut gpui::TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("library.db");
+        store::init_schema(&store::open(&db).unwrap()).unwrap();
+
+        let settling = store::settling(&db);
+        let landed = waiting_restore(db.clone(), cx);
+        cx.run_until_parked();
+        assert!(landed.borrow().is_none(), "it waits while the open runs");
+
+        settling.settle(true);
+        cx.run_until_parked();
+        assert!(matches!(*landed.borrow(), Some(Restored::Gone)));
+    }
+
+    #[gpui::test]
+    fn a_failed_open_lands_the_restore_as_unavailable(cx: &mut gpui::TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("library.db");
+        store::init_schema(&store::open(&db).unwrap()).unwrap();
+
+        let settling = store::settling(&db);
+        let landed = waiting_restore(db, cx);
+        drop(settling);
+        cx.run_until_parked();
+        assert!(matches!(*landed.borrow(), Some(Restored::Unavailable)));
     }
 }

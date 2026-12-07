@@ -10,7 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
-use chrono::{NaiveDateTime, TimeDelta, Timelike, Utc};
+use chrono::{Local, NaiveDateTime, TimeDelta, Timelike};
 use gpui::SharedString;
 use serde::de::DeserializeOwned;
 
@@ -316,7 +316,7 @@ pub(crate) fn before_write(path: &Path, what: &str) {
         return;
     }
 
-    match copy_at(path, &bytes, Utc::now().naive_utc()) {
+    match copy_at(path, &bytes, stamp_now()) {
         Ok(copy) => log::warn!("{what}: kept the unparsed text in {}", copy.display()),
         Err(e) => log::warn!("{what}: keeping a copy of {}: {e}", path.display()),
     }
@@ -325,7 +325,7 @@ pub(crate) fn before_write(path: &Path, what: &str) {
 pub(crate) fn set_aside(path: &Path, what: &str, reason: &dyn Display) {
     log::warn!("{what}: {} doesn't parse: {reason}", path.display());
 
-    match set_aside_at(path, Utc::now().naive_utc()) {
+    match set_aside_at(path, stamp_now()) {
         Ok(copy) => {
             log::warn!("{what}: moved it to {} and reset it", copy.display());
             state().reset.insert(path.to_path_buf());
@@ -367,7 +367,12 @@ fn copy_prefix(path: &Path) -> Option<String> {
     Some(format!("{stem}{MARK}"))
 }
 
-/// A sibling named for the time, in UTC so a name never goes backwards.
+/// Local, like the library database's set-aside name, so the two read alike in the folder.
+fn stamp_now() -> NaiveDateTime {
+    Local::now().naive_local()
+}
+
+/// A sibling named for the time.
 fn copy_name(path: &Path, now: NaiveDateTime) -> io::Result<(PathBuf, String)> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let prefix = copy_prefix(path).ok_or_else(|| io::Error::other("no file name"))?;
@@ -387,7 +392,7 @@ pub(crate) fn set_aside_at(path: &Path, now: NaiveDateTime) -> io::Result<PathBu
     let (copy, prefix) = copy_name(path, now)?;
 
     std::fs::rename(path, &copy)?;
-    prune(path.parent().unwrap_or(Path::new(".")), &prefix);
+    prune(path.parent().unwrap_or(Path::new(".")), &prefix, &copy);
 
     Ok(copy)
 }
@@ -396,7 +401,7 @@ fn copy_at(path: &Path, bytes: &[u8], now: NaiveDateTime) -> io::Result<PathBuf>
     let (copy, prefix) = copy_name(path, now)?;
 
     rox_package::fresh::write(&copy, bytes)?;
-    prune(path.parent().unwrap_or(Path::new(".")), &prefix);
+    prune(path.parent().unwrap_or(Path::new(".")), &prefix, &copy);
 
     Ok(copy)
 }
@@ -421,8 +426,13 @@ pub(crate) fn copies_in(dir: &Path, prefix: &str) -> Vec<PathBuf> {
     copies.into_iter().map(|(_, path)| path).collect()
 }
 
-fn prune(dir: &Path, prefix: &str) {
-    for old in copies_in(dir, prefix).into_iter().skip(KEEP) {
+/// Names sort by local time, which repeats an hour each autumn and jumps with the clock, so the
+/// copy just made can sort oldest. It's never the one pruned.
+fn prune(dir: &Path, prefix: &str, newest: &Path) {
+    let older = copies_in(dir, prefix)
+        .into_iter()
+        .filter(|copy| copy != newest);
+    for old in older.skip(KEEP - 1) {
         if let Err(e) = std::fs::remove_file(&old) {
             log::warn!("settings: removing {}: {e}", old.display());
         }
@@ -490,6 +500,30 @@ mod tests {
             format!("launch {}", KEEP + 1)
         );
         assert!(other.exists());
+    }
+
+    #[test]
+    fn a_copy_named_before_the_others_after_a_clock_change_is_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("windows.json");
+
+        for minute in 0..KEEP {
+            std::fs::write(&path, format!("launch {minute}")).unwrap();
+            set_aside_at(&path, at(&format!("20261025-02{minute:02}00"))).unwrap();
+        }
+
+        // The autumn hour again: the newest copy gets the oldest name.
+        std::fs::write(&path, "after the fold").unwrap();
+        let newest = set_aside_at(&path, at("20261025-015900")).unwrap();
+
+        let kept = copies_in(tmp.path(), "windows.damaged-");
+        assert_eq!(kept.len(), KEEP);
+        assert!(kept.contains(&newest));
+        assert!(
+            !kept
+                .iter()
+                .any(|copy| copy.ends_with("windows.damaged-20261025-020000.json"))
+        );
     }
 
     #[test]

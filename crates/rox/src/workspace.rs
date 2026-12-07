@@ -869,7 +869,6 @@ impl Workspace {
             crate::integrations::ipc::serve(&state, cx);
             crate::integrations::broadcast::start(&state, cx);
             crate::workspaces::watch(cx);
-            crate::workspaces::watch_live(cx);
         }
 
         let media = if is_primary {

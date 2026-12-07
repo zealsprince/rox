@@ -2017,13 +2017,19 @@ mod live_watch {
         )
     }
 
+    fn saved() -> PathBuf {
+        Path::new("/nowhere/rox/workspaces").to_path_buf()
+    }
+
     const CORE: Touched = Touched {
         look: false,
         core: true,
+        archives: Vec::new(),
     };
 
     #[test]
     fn a_save_by_rename_touches_the_settings() {
+        let saved = saved();
         let (look, core, tmp) = files();
         let renamed = EventKind::Modify(ModifyKind::Name(RenameMode::Both));
         let batch = [
@@ -2031,26 +2037,42 @@ mod live_watch {
             event(renamed, &[&tmp, &core]),
         ];
 
-        assert_eq!(touched_by(&batch, &look, &core), CORE);
+        assert_eq!(touched_by(&batch, &look, &core, &saved), CORE);
     }
 
     #[test]
     fn a_save_in_place_touches_the_settings() {
+        let saved = saved();
         let (look, core, _) = files();
         let written = EventKind::Modify(ModifyKind::Data(DataChange::Content));
         let batch = [event(written, &[&core]), event(written, &[&core])];
 
-        assert_eq!(touched_by(&batch, &look, &core), CORE);
+        assert_eq!(touched_by(&batch, &look, &core, &saved), CORE);
     }
 
     #[test]
     fn a_delete_or_another_file_touches_nothing() {
+        let saved = saved();
         let (look, core, tmp) = files();
         let batch = [
             event(EventKind::Remove(RemoveKind::File), &[&core]),
             event(EventKind::Create(CreateKind::File), &[&tmp]),
         ];
 
-        assert_eq!(touched_by(&batch, &look, &core), Touched::default());
+        assert_eq!(touched_by(&batch, &look, &core, &saved), Touched::default());
+    }
+
+    #[test]
+    fn a_saved_workspace_is_named_and_a_look_in_the_data_folder_is_not() {
+        let saved = saved();
+        let (look, core, _) = files();
+        let archive = saved.join(format!("Critters.{}", rox_core::settings::roxw::EXT));
+        let stray = Path::new("/nowhere/rox").join(format!("x.{}", rox_core::settings::roxw::EXT));
+        let written = EventKind::Modify(ModifyKind::Data(DataChange::Content));
+        let batch = [event(written, &[&archive]), event(written, &[&stray])];
+
+        let touched = touched_by(&batch, &look, &core, &saved);
+        assert_eq!(touched.archives, vec![archive]);
+        assert!(!touched.look && !touched.core);
     }
 }

@@ -1205,51 +1205,6 @@ fn back_up(dir: &Path, json: &Path) -> Result<(), String> {
 
 const WATCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(500);
 
-pub(crate) fn watch(cx: &mut App) {
-    use notify_debouncer_full::notify::{EventKind, RecursiveMode};
-    use notify_debouncer_full::{DebounceEventResult, new_debouncer};
-
-    let dir = settings::workspaces_dir();
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        log::warn!("workspace watch: creating {}: {e}", dir.display());
-        return;
-    }
-    let (tx, events) = async_channel::unbounded::<Vec<PathBuf>>();
-    let mut debouncer =
-        match new_debouncer(WATCH_DEBOUNCE, None, move |result: DebounceEventResult| {
-            let Ok(batch) = result else { return };
-            let paths: Vec<PathBuf> = batch
-                .iter()
-                .filter(|event| matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_)))
-                .flat_map(|event| event.paths.iter().cloned())
-                .filter(|path| is_archive(path))
-                .collect();
-            if !paths.is_empty() {
-                let _ = tx.send_blocking(paths);
-            }
-        }) {
-            Ok(debouncer) => debouncer,
-            Err(e) => {
-                log::warn!("workspace watch: not watching: {e}");
-                return;
-            }
-        };
-    if let Err(e) = debouncer.watch(&dir, RecursiveMode::NonRecursive) {
-        log::warn!("workspace watch: not watching {}: {e}", dir.display());
-        return;
-    }
-    log::info!("workspace watch: watching {}", dir.display());
-    cx.spawn(async move |cx| {
-        let _hold = debouncer;
-        while let Ok(paths) = events.recv().await {
-            if cx.update(|cx| reload_if_active(&paths, cx)).is_err() {
-                break;
-            }
-        }
-    })
-    .detach();
-}
-
 fn reload_if_active(paths: &[PathBuf], cx: &mut App) {
     let active = Settings::load().look.bundle.name;
     if active.trim().is_empty() {
@@ -1321,11 +1276,18 @@ struct LiveSeen {
     layout: Option<serde_json::Value>,
 }
 
-/// Which of the watched files a batch touched.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// What a batch touched in the two watched folders.
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Touched {
     look: bool,
     core: bool,
+    archives: Vec<PathBuf>,
+}
+
+impl Touched {
+    fn any(&self) -> bool {
+        self.look || self.core || !self.archives.is_empty()
+    }
 }
 
 /// A delete alone touches nothing: the running values stay until a file is back.
@@ -1333,6 +1295,7 @@ fn touched_by(
     batch: &[notify_debouncer_full::DebouncedEvent],
     look: &Path,
     core: &Path,
+    archives: &Path,
 ) -> Touched {
     use notify_debouncer_full::notify::EventKind;
 
@@ -1345,48 +1308,62 @@ fn touched_by(
 
         touched.look |= event.paths.iter().any(|path| path == look);
         touched.core |= event.paths.iter().any(|path| path == core);
+
+        let saved = event
+            .paths
+            .iter()
+            .filter(|path| path.parent() == Some(archives) && is_archive(path));
+        touched.archives.extend(saved.cloned());
     }
 
     touched
 }
 
-/// The look and the settings file, which share a folder and so one watch. The folder is watched:
-/// an editor that saves by rename replaces the file a direct watch holds.
-pub(crate) fn watch_live(cx: &mut App) {
+/// The data folder for the look and the settings file, and the saved workspaces under it, on one
+/// debouncer: each one wakes on its own tick forever. Folders are watched rather than files: an
+/// editor that saves by rename replaces the file a direct watch holds.
+pub(crate) fn watch(cx: &mut App) {
     use notify_debouncer_full::notify::RecursiveMode;
     use notify_debouncer_full::{DebounceEventResult, new_debouncer};
 
     let file = settings::look_path();
     let core = settings::settings_path();
+    let saved = settings::workspaces_dir();
     let Some(dir) = file.parent().map(Path::to_path_buf) else {
         return;
     };
     let (tx, events) = async_channel::unbounded::<Touched>();
 
-    let (look_path, core_path) = (file.clone(), core.clone());
+    let (look_path, core_path, saved_dir) = (file.clone(), core.clone(), saved.clone());
     let mut debouncer =
         match new_debouncer(WATCH_DEBOUNCE, None, move |result: DebounceEventResult| {
             let Ok(batch) = result else { return };
-            let touched = touched_by(&batch, &look_path, &core_path);
-            if touched.look || touched.core {
+            let touched = touched_by(&batch, &look_path, &core_path, &saved_dir);
+            if touched.any() {
                 let _ = tx.send_blocking(touched);
             }
         }) {
             Ok(debouncer) => debouncer,
             Err(e) => {
-                log::warn!("look watch: not watching: {e}");
+                log::warn!("settings watch: not watching: {e}");
                 return;
             }
         };
-    if let Err(e) = debouncer.watch(&dir, RecursiveMode::NonRecursive) {
-        log::warn!("look watch: not watching {}: {e}", dir.display());
+
+    let mut watching = Vec::new();
+    if let Err(e) = std::fs::create_dir_all(&saved) {
+        log::warn!("settings watch: creating {}: {e}", saved.display());
+    }
+    for folder in [&dir, &saved] {
+        match debouncer.watch(folder, RecursiveMode::NonRecursive) {
+            Ok(()) => watching.push(folder.display().to_string()),
+            Err(e) => log::warn!("settings watch: not watching {}: {e}", folder.display()),
+        }
+    }
+    if watching.is_empty() {
         return;
     }
-    log::info!(
-        "look watch: watching {} and {}",
-        file.display(),
-        core.display()
-    );
+    log::info!("settings watch: watching {}", watching.join(" and "));
 
     let mut seen = LiveSeen {
         layout: Settings::load().look.layout,
@@ -1395,6 +1372,9 @@ pub(crate) fn watch_live(cx: &mut App) {
         let _hold = debouncer;
         while let Ok(touched) = events.recv().await {
             let reloaded = cx.update(|cx| {
+                if !touched.archives.is_empty() {
+                    reload_if_active(&touched.archives, cx);
+                }
                 if touched.look {
                     reload_live(&file, &mut seen, cx);
                 }

@@ -1002,7 +1002,7 @@ mod tests {
         let source = include_str!("workspace/panels.rs");
         let start = source
             .find("fn register_panels(")
-            .expect("workspace.rs registers the restore builders");
+            .expect("workspace/panels.rs registers the restore builders");
         let body = &source[start..];
         let body = &body[..body.find("\n}\n").expect("the function ends")];
 

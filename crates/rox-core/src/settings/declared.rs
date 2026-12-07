@@ -52,7 +52,6 @@ pub struct Toggle<S: Shard> {
     /// The row's translation key; its description and search words hang off it.
     pub label: &'static str,
     pub search: &'static [&'static str],
-    pub default: bool,
     pub get: fn(&S) -> bool,
     pub put: fn(&mut S, bool),
     pub live: Live,
@@ -143,7 +142,6 @@ pub static SEAMS: Toggle<AppearanceBundle> = Toggle {
     name: "seams",
     label: "settings-appearance-panel-seams",
     search: &["divider", "gutter", "grid lines"],
-    default: true,
     get: |a| a.seams,
     put: |a, on| a.seams = on,
     live: dock(rox_dock::resizable::seams, rox_dock::resizable::set_seams),
@@ -156,7 +154,6 @@ pub static HIDE_MENUBAR: Toggle<AppearanceBundle> = Toggle {
     name: "hide_menubar",
     label: "settings-appearance-hide-menubar",
     search: &["menu bar", "toolbar", "alt"],
-    default: false,
     get: |a| a.hide_menubar,
     put: |a, on| a.hide_menubar = on,
     live: Live::Own(AtomicBool::new(false)),
@@ -172,7 +169,6 @@ pub static OS_DECORATIONS: Toggle<AppearanceBundle> = Toggle {
     name: "os_decorations",
     label: "settings-appearance-os-decorations",
     search: &["title bar", "chrome", "frameless"],
-    default: true,
     get: |a| a.os_decorations,
     put: |a, on| a.os_decorations = on,
     live: Live::Own(AtomicBool::new(true)),
@@ -185,7 +181,6 @@ pub static RESIZE_BORDER: Toggle<AppearanceBundle> = Toggle {
     name: "resize_border",
     label: "settings-appearance-resize-border",
     search: &["border", "edge", "frame", "borderless"],
-    default: true,
     get: |a| a.resize_border,
     put: |a, on| a.resize_border = on,
     live: Live::Own(AtomicBool::new(true)),
@@ -204,7 +199,6 @@ pub static FOLD_CASE: Toggle<Settings> = Toggle {
     name: "fold_case",
     label: "settings-library-merge-case",
     search: &["fold", "duplicates", "capitalization"],
-    default: false,
     get: |s| s.fold_case,
     put: |s, on| s.fold_case = on,
     live: Live::Own(AtomicBool::new(false)),
@@ -217,7 +211,6 @@ pub static SHOW_READINGS: Toggle<Settings> = Toggle {
     name: "show_readings",
     label: "settings-show-readings",
     search: &["romaji", "reading", "pronunciation", "sort name"],
-    default: true,
     get: |s| s.show_readings,
     put: |s, on| s.show_readings = on,
     live: Live::Own(AtomicBool::new(true)),
@@ -230,7 +223,6 @@ pub static LEADING_ZERO: Toggle<Settings> = Toggle {
     name: "leading_zero",
     label: "settings-track-leading-zero",
     search: &["track number", "zero", "padding", "01", "digits"],
-    default: DEFAULT_LEADING_ZERO,
     get: |s| s.leading_zero,
     put: |s, on| s.leading_zero = on,
     live: Live::Own(AtomicBool::new(DEFAULT_LEADING_ZERO)),
@@ -247,7 +239,6 @@ pub static QUIT_TO_TRAY: Toggle<Settings> = Toggle {
     name: "quit_to_tray",
     label: "settings-application-remain-in-tray",
     search: &["quit", "minimize", "background"],
-    default: false,
     get: |s| s.quit_to_tray,
     put: |s, on| s.quit_to_tray = on,
     live: Live::Own(AtomicBool::new(false)),
@@ -260,7 +251,6 @@ pub static DESIGN_MODE: Toggle<Settings> = Toggle {
     name: "design_mode",
     label: "settings-appearance-design-mode",
     search: &["edit", "layout", "rearrange", "lock"],
-    default: true,
     get: |s| s.design_mode,
     put: |s, on| s.design_mode = on,
     live: dock(rox_dock::design_mode, rox_dock::set_design_mode),
@@ -277,7 +267,6 @@ pub static RESIZE_LOCK: Toggle<Settings> = Toggle {
     name: "resize_lock",
     label: "settings-application-lock-panel-resize",
     search: &["resize", "lock", "design", "drag", "seam"],
-    default: false,
     get: |s| s.resize_lock,
     put: |s, on| s.resize_lock = on,
     live: dock(rox_dock::resize_lock, rox_dock::set_resize_lock),
@@ -315,6 +304,17 @@ mod tests {
     use super::*;
     use crate::settings::workspace_schema;
 
+    fn starts_at<S: Shard>(toggle: &Toggle<S>, default: bool) {
+        if let Live::Own(cell) = &toggle.live {
+            assert_eq!(
+                cell.load(Ordering::Relaxed),
+                default,
+                "{}: the running copy",
+                toggle.name
+            );
+        }
+    }
+
     #[test]
     fn a_look_declaration_names_its_field_default_and_schema_entry() {
         let stock = AppearanceBundle::default();
@@ -325,18 +325,19 @@ mod tests {
 
         for toggle in LOOK {
             let name = toggle.name;
-            assert_eq!((toggle.get)(&stock), toggle.default, "{name}: the default");
+            let default = (toggle.get)(&stock);
             assert_eq!(
                 toggle.read(&fresh),
-                toggle.default,
+                default,
                 "{name}: a fresh settings file"
             );
             assert_eq!(
                 saved[name],
-                serde_json::json!(toggle.default),
+                serde_json::json!(default),
                 "{name}: the file's key"
             );
             assert!(fields.get(name).is_some(), "{name}: the workspace schema");
+            starts_at(toggle, default);
         }
     }
 
@@ -347,12 +348,13 @@ mod tests {
 
         for toggle in CORE {
             let name = toggle.name;
-            assert_eq!((toggle.get)(&stock), toggle.default, "{name}: the default");
+            let default = (toggle.get)(&stock);
             assert_eq!(
                 saved[name],
-                serde_json::json!(toggle.default),
+                serde_json::json!(default),
                 "{name}: the file's key"
             );
+            starts_at(toggle, default);
         }
     }
 
@@ -360,18 +362,15 @@ mod tests {
     fn put_writes_the_field_get_reads() {
         for toggle in LOOK {
             let mut appearance = AppearanceBundle::default();
-            (toggle.put)(&mut appearance, !toggle.default);
-            assert_eq!(
-                (toggle.get)(&appearance),
-                !toggle.default,
-                "{}",
-                toggle.name
-            );
+            let flipped = !(toggle.get)(&appearance);
+            (toggle.put)(&mut appearance, flipped);
+            assert_eq!((toggle.get)(&appearance), flipped, "{}", toggle.name);
         }
         for toggle in CORE {
             let mut settings = Settings::default();
-            (toggle.put)(&mut settings, !toggle.default);
-            assert_eq!((toggle.get)(&settings), !toggle.default, "{}", toggle.name);
+            let flipped = !(toggle.get)(&settings);
+            (toggle.put)(&mut settings, flipped);
+            assert_eq!((toggle.get)(&settings), flipped, "{}", toggle.name);
         }
     }
 

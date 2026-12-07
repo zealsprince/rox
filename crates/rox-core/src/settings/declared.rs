@@ -11,8 +11,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{
-    AppearanceBundle, ChromeSide, ChromeStyle, DEFAULT_LEADING_ZERO, RatingStyle, Settings,
-    menu_states_moved,
+    AppearanceBundle, ChromeSide, ChromeStyle, DEFAULT_LEADING_ZERO, RatingStyle, ReduceMotion,
+    Settings, Theme, menu_states_moved, reduce_motion_choice, set_reduce_motion, set_theme, theme,
 };
 
 /// The part of the settings a declared field lives in: the settings file, or the look a workspace
@@ -193,6 +193,22 @@ impl Pick for RatingStyle {
     const NAMES: &'static [(Self, &'static str)] = &[
         (RatingStyle::Stars, "stars"),
         (RatingStyle::Numeric, "numeric"),
+    ];
+}
+
+impl Pick for Theme {
+    const NAMES: &'static [(Self, &'static str)] = &[
+        (Theme::Dark, "dark"),
+        (Theme::Light, "light"),
+        (Theme::System, "system"),
+    ];
+}
+
+impl Pick for ReduceMotion {
+    const NAMES: &'static [(Self, &'static str)] = &[
+        (ReduceMotion::System, "system"),
+        (ReduceMotion::On, "on"),
+        (ReduceMotion::Off, "off"),
     ];
 }
 
@@ -475,17 +491,19 @@ pub fn bound_all(settings: &mut Settings, stock: &Settings) -> bool {
     let look = LOOK
         .iter()
         .fold(false, |moved, d| d.bound(settings, stock) | moved);
-    let core = CORE
+    let core = EARLY
         .iter()
+        .chain(CORE)
         .fold(false, |moved, d| d.bound(settings, stock) | moved);
     look | core
 }
 
 /// The declared settings the socket reaches, after the app's own table.
 pub fn socket() -> impl Iterator<Item = &'static dyn Reach> {
+    let early = EARLY.iter().map(|d| *d as &dyn Reach);
     let look = LOOK.iter().map(|d| *d as &dyn Reach);
     let core = CORE.iter().map(|d| *d as &dyn Reach);
-    look.chain(core).filter(|d| d.socket())
+    early.chain(look).chain(core).filter(|d| d.socket())
 }
 
 fn nothing(_: &mut App) {}
@@ -642,6 +660,43 @@ pub static LOOK: &[&dyn Seed<AppearanceBundle>] = &[
     &CHROME_SIDE,
     &RESIZE_BORDER,
 ];
+
+// ── Early: core settings seeded ahead of the palette setters ──
+
+pub static THEME: Choice<Settings, Theme> = Choice {
+    name: "theme",
+    label: "settings-appearance-theme",
+    search: &["dark", "light", "mode", "appearance"],
+    shape: (),
+    get: |s| s.theme,
+    put: |s, theme| s.theme = theme,
+    live: Live::Elsewhere {
+        load: theme,
+        store: set_theme,
+    },
+    after: nothing,
+    socket: true,
+    app: OnceLock::new(),
+};
+
+pub static REDUCE_MOTION: Choice<Settings, ReduceMotion> = Choice {
+    name: "reduce_motion",
+    label: "settings-appearance-reduce-motion",
+    search: &["animation", "motion", "accessibility", "still"],
+    shape: (),
+    get: |s| s.reduce_motion,
+    put: |s, choice| s.reduce_motion = choice,
+    live: Live::Elsewhere {
+        load: reduce_motion_choice,
+        store: set_reduce_motion,
+    },
+    after: nothing,
+    socket: true,
+    app: OnceLock::new(),
+};
+
+/// In seed order. Theme's switch ease reads reduce_motion, which it always ran ahead of.
+pub static EARLY: &[&dyn Seed<Settings>] = &[&THEME, &REDUCE_MOTION];
 
 // ── Core: the settings file ──
 
@@ -815,6 +870,12 @@ pub fn seed_look(appearance: &AppearanceBundle, cx: &mut App) {
     }
 }
 
+pub fn seed_early(settings: &Settings, cx: &mut App) {
+    for declared in EARLY {
+        declared.seed(settings, cx);
+    }
+}
+
 pub fn seed_core(settings: &Settings, cx: &mut App) {
     for declared in CORE {
         declared.seed(settings, cx);
@@ -865,7 +926,7 @@ mod tests {
         let stock = Settings::default();
         let saved = serde_json::to_value(&stock).unwrap();
 
-        for declared in CORE {
+        for declared in EARLY.iter().chain(CORE) {
             let name = declared.name();
             let default = declared.saved(&stock);
             assert_eq!(saved[name], default, "{name}: the file's key");
@@ -880,7 +941,7 @@ mod tests {
         let every = LOOK
             .iter()
             .map(|d| *d as &dyn Reach)
-            .chain(CORE.iter().map(|d| *d as _));
+            .chain(EARLY.iter().chain(CORE).map(|d| *d as _));
 
         for declared in every {
             let mut settings = Settings::default();
@@ -896,7 +957,7 @@ mod tests {
         let names: Vec<&str> = LOOK
             .iter()
             .map(|d| d.name())
-            .chain(CORE.iter().map(|d| d.name()))
+            .chain(EARLY.iter().chain(CORE).map(|d| d.name()))
             .collect();
 
         assert_eq!(names.iter().collect::<HashSet<_>>().len(), names.len());

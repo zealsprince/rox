@@ -579,8 +579,7 @@ pub fn init(cx: &mut App) {
             palette::Mode::Dark => settings::Theme::Light,
             palette::Mode::Light => settings::Theme::Dark,
         };
-        settings::set_theme(next, cx);
-        Settings::update(move |s| s.theme = next);
+        declared::THEME.set(next, cx);
     });
 
     cx.on_action(|_: &ToggleResizeLock, cx| {

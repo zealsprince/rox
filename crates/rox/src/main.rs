@@ -72,8 +72,8 @@ use rox_core::settings::{
     MIN_WINDOW_SIZE, Settings, layouts, note_first_run, note_os_appearance, os_decorations,
     resize_border, seed_os_appearance, set_acoustic_analysis, set_app_font, set_app_frame,
     set_bare_child_windows, set_child_titlebar, set_gain_mode, set_language, set_menubar_buttons,
-    set_plugin_favourites, set_plugins_enabled, set_reduce_motion, set_tempo_analysis, set_theme,
-    set_unknown_plugin, set_workspace_migrator, split_folders, window_decorations,
+    set_plugin_favourites, set_plugins_enabled, set_tempo_analysis, set_unknown_plugin,
+    set_workspace_migrator, split_folders, window_decorations,
 };
 use rox_core::{APP_ID, logging};
 use rox_design::assets::Assets;
@@ -474,8 +474,7 @@ fn main() {
         keymap::init(cx);
         palette::set_palettes(settings.palette_dark(), settings.palette_light(), cx);
         seed_os_appearance(cx);
-        set_theme(settings.theme, cx);
-        set_reduce_motion(settings.reduce_motion, cx);
+        declared::seed_early(&settings, cx);
         integrations::motion::reread(cx);
         palette::set_scalars(
             settings.look.bundle.appearance.surface_opacity,

@@ -5,7 +5,7 @@ use gpui::App;
 use serde_json::{Value, json};
 
 use rox_core::settings::declared::{self, Kind, Reach, Val};
-use rox_core::settings::{self, ReduceMotion, Settings, Theme};
+use rox_core::settings::{self, Settings};
 use rox_ipc::RpcError;
 
 struct Key {
@@ -20,46 +20,6 @@ fn languages() -> Vec<&'static str> {
     std::iter::once("system")
         .chain(rox_i18n::LOCALES.iter().map(|locale| locale.id))
         .collect()
-}
-
-fn themes() -> Vec<&'static str> {
-    vec!["dark", "light", "system"]
-}
-
-fn theme_of(name: &str) -> Theme {
-    match name {
-        "dark" => Theme::Dark,
-        "light" => Theme::Light,
-        _ => Theme::System,
-    }
-}
-
-fn theme_name(theme: Theme) -> &'static str {
-    match theme {
-        Theme::Dark => "dark",
-        Theme::Light => "light",
-        Theme::System => "system",
-    }
-}
-
-fn reduce_motions() -> Vec<&'static str> {
-    vec!["system", "on", "off"]
-}
-
-fn reduce_motion_of(name: &str) -> ReduceMotion {
-    match name {
-        "on" => ReduceMotion::On,
-        "off" => ReduceMotion::Off,
-        _ => ReduceMotion::System,
-    }
-}
-
-fn reduce_motion_name(choice: ReduceMotion) -> &'static str {
-    match choice {
-        ReduceMotion::System => "system",
-        ReduceMotion::On => "on",
-        ReduceMotion::Off => "off",
-    }
 }
 
 fn language_name(saved: Option<&str>) -> &'static str {
@@ -90,20 +50,6 @@ static KEYS: &[Key] = &[
             };
             settings::set_language(language, cx);
         },
-    },
-    Key {
-        name: "theme",
-        kind: Kind::Choice(themes),
-        read: |s| Val::Choice(theme_name(s.theme)),
-        write: |s, v| s.theme = theme_of(v.choice()),
-        apply: |v, cx| settings::set_theme(theme_of(v.choice()), cx),
-    },
-    Key {
-        name: "reduce_motion",
-        kind: Kind::Choice(reduce_motions),
-        read: |s| Val::Choice(reduce_motion_name(s.reduce_motion)),
-        write: |s, v| s.reduce_motion = reduce_motion_of(v.choice()),
-        apply: |v, cx| settings::set_reduce_motion(reduce_motion_of(v.choice()), cx),
     },
     Key {
         name: "menubar_tasks",

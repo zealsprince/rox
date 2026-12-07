@@ -39,8 +39,7 @@ impl SettingsWindow {
     }
 
     fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
-        settings::set_theme(theme, cx);
-        Settings::update(move |s| s.theme = theme);
+        declared::THEME.set(theme, cx);
         cx.notify();
     }
 
@@ -81,8 +80,7 @@ impl SettingsWindow {
     }
 
     fn set_reduce_motion(&mut self, choice: ReduceMotion, cx: &mut Context<Self>) {
-        settings::set_reduce_motion(choice, cx);
-        Settings::update(move |s| s.reduce_motion = choice);
+        declared::REDUCE_MOTION.set(choice, cx);
         cx.notify();
     }
 

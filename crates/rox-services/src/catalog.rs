@@ -2385,7 +2385,15 @@ impl Library {
                 .spawn(async move {
                     let accounts = crate::sources::accounts_now();
                     load(
-                        &db_path, refresh, &exclude, &progress, patch, link, &accounts,
+                        refresh,
+                        LoadInputs {
+                            db_path: &db_path,
+                            exclude: &exclude,
+                            progress: &progress,
+                            patch,
+                            link,
+                            accounts: &accounts,
+                        },
                     )
                 })
                 .await;
@@ -2616,15 +2624,27 @@ struct Touched {
     removed: Vec<i64>,
 }
 
-fn load(
-    db_path: &std::path::Path,
-    refresh: Refresh,
-    exclude: &Exclusions,
-    progress: &ScanProgress,
+/// What a load reads besides the refresh it runs.
+struct LoadInputs<'a> {
+    db_path: &'a Path,
+    exclude: &'a Exclusions,
+    progress: &'a ScanProgress,
+    /// Patch the projection in place, folding case or not, instead of building a new one.
     patch: Option<bool>,
     link: bool,
-    accounts: &rox_core::settings::AccountsState,
-) -> LoadResult {
+    accounts: &'a rox_core::settings::AccountsState,
+}
+
+fn load(refresh: Refresh, inputs: LoadInputs) -> LoadResult {
+    let LoadInputs {
+        db_path,
+        exclude,
+        progress,
+        patch,
+        link,
+        accounts,
+    } = inputs;
+
     let mut watch = None;
     let mut touched = Touched::default();
     let mut relinked = Relinked::default();
@@ -3032,13 +3052,15 @@ fn launch_attempt(settling: store::Settling, plan: &LaunchPlan, last: bool) -> L
     let load = (!plan.first.scans(plan.watch_on, &roots)).then(|| {
         let progress = ScanProgress::default();
         load(
-            &path,
             Refresh::Load,
-            &plan.exclude,
-            &progress,
-            None,
-            plan.link,
-            &plan.accounts,
+            LoadInputs {
+                db_path: &path,
+                exclude: &plan.exclude,
+                progress: &progress,
+                patch: None,
+                link: plan.link,
+                accounts: &plan.accounts,
+            },
         )
     });
 

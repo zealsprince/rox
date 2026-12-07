@@ -332,89 +332,101 @@ fn source_choices<P: 'static>(
     )
 }
 
+// The panel fields QueryFilter reads. Every panel points these at its own fields,
+// so the provided methods below are the one copy of the query wiring.
+pub struct QueryFields<'a> {
+    pub shared: &'a Entity<SharedQuery>,
+    pub selection: &'a Entity<Selection>,
+    pub query_box: &'a Entity<SearchBox>,
+    pub source: QuerySource,
+    pub query: &'a str,
+    pub box_shown: bool,
+    pub selection_ids: &'a [i64],
+}
+
+pub struct QueryFieldsMut<'a> {
+    pub source: &'a mut QuerySource,
+    pub query: &'a mut String,
+    pub box_shown: &'a mut bool,
+    pub resync: &'a mut bool,
+    pub selection_ids: &'a mut Vec<i64>,
+}
+
 pub trait QueryFilter: Sized + 'static {
-    fn shared_query(&self) -> &Entity<SharedQuery>;
-    fn selection(&self) -> &Entity<Selection>;
-
-    fn selection_ids(&self) -> &[i64];
-    fn set_selection_ids(&mut self, ids: Vec<i64>);
-    fn query_box(&self) -> &Entity<SearchBox>;
-    fn query_source(&self) -> QuerySource;
-    fn set_query_source_value(&mut self, source: QuerySource);
-
-    fn local_query(&self) -> String;
-    fn set_local_query(&mut self, query: String);
-
-    fn query_box_shown(&self) -> bool;
-    fn set_query_box_shown(&mut self, shown: bool);
+    fn query_fields(&self) -> QueryFields<'_>;
+    fn query_fields_mut(&mut self) -> QueryFieldsMut<'_>;
     fn rebuild_query_view(&mut self, cx: &mut Context<Self>);
-
-    fn set_query_resync(&mut self, pending: bool);
 
     fn after_query_change(&mut self, cx: &mut Context<Self>) {
         let _ = cx;
     }
 
     fn effective_query(&self, cx: &App) -> String {
-        match self.query_source() {
-            QuerySource::Global => self.shared_query().read(cx).text().to_string(),
-            QuerySource::Local | QuerySource::Selection if self.query_box_shown() => {
-                self.local_query()
+        match self.query_fields().source {
+            QuerySource::Global => self.query_fields().shared.read(cx).text().to_string(),
+            QuerySource::Local | QuerySource::Selection if self.query_fields().box_shown => {
+                self.query_fields().query.to_string()
             }
             QuerySource::Local | QuerySource::Selection => String::new(),
         }
     }
 
     fn effective_filter(&self, cx: &App) -> FilterSet {
-        match self.query_source() {
-            QuerySource::Global => self.shared_query().read(cx).filter().clone(),
+        match self.query_fields().source {
+            QuerySource::Global => self.query_fields().shared.read(cx).filter().clone(),
             QuerySource::Local => FilterSet::default(),
-            QuerySource::Selection => FilterSet::with_ids(self.selection_ids().to_vec()),
+            QuerySource::Selection => {
+                FilterSet::with_ids(self.query_fields().selection_ids.to_vec())
+            }
         }
     }
 
     fn query_box_text(&self, cx: &App) -> String {
-        match self.query_source() {
-            QuerySource::Global => self.shared_query().read(cx).text().to_string(),
-            QuerySource::Local | QuerySource::Selection => self.local_query(),
+        match self.query_fields().source {
+            QuerySource::Global => self.query_fields().shared.read(cx).text().to_string(),
+            QuerySource::Local | QuerySource::Selection => self.query_fields().query.to_string(),
         }
     }
 
     fn sync_query_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.query_box_text(cx);
-        self.query_box().clone().update(cx, |box_, cx| {
-            if box_.query() != text {
-                box_.set_value(&text, window, cx);
-            }
-        });
+        self.query_fields()
+            .query_box
+            .clone()
+            .update(cx, |box_, cx| {
+                if box_.query() != text {
+                    box_.set_value(&text, window, cx);
+                }
+            });
     }
 
     fn pick_query_source(&mut self, source: QuerySource, cx: &mut Context<Self>) {
-        if self.query_source() == source {
+        if self.query_fields().source == source {
             return;
         }
-        self.set_query_source_value(source);
+        *self.query_fields_mut().source = source;
 
         if source == QuerySource::Selection {
-            let ids = self.selection().read(cx).tracks().to_vec();
-            self.set_selection_ids(ids);
+            let ids = self.query_fields().selection.read(cx).tracks().to_vec();
+            *self.query_fields_mut().selection_ids = ids;
         }
-        self.set_query_resync(true);
+        *self.query_fields_mut().resync = true;
         self.rebuild_query_view(cx);
         cx.notify();
         self.after_query_change(cx);
     }
 
     fn on_query_box_changed(&mut self, cx: &mut Context<Self>) {
-        let text = self.query_box().read(cx).query().to_string();
-        match self.query_source() {
+        let text = self.query_fields().query_box.read(cx).query().to_string();
+        match self.query_fields().source {
             QuerySource::Global => {
-                self.shared_query()
+                self.query_fields()
+                    .shared
                     .clone()
                     .update(cx, |q, cx| q.set(text, cx));
             }
             QuerySource::Local | QuerySource::Selection => {
-                self.set_local_query(text);
+                *self.query_fields_mut().query = text;
                 self.rebuild_query_view(cx);
             }
         }
@@ -427,43 +439,45 @@ pub trait QueryFilter: Sized + 'static {
             return;
         }
         let query = field_term(field, value);
-        match self.query_source() {
+        match self.query_fields().source {
             QuerySource::Global => {
-                if !self.shared_query().read(cx).has_box() {
-                    self.set_query_box_shown(true);
+                if !self.query_fields().shared.read(cx).has_box() {
+                    *self.query_fields_mut().box_shown = true;
                 }
-                self.shared_query()
+                self.query_fields()
+                    .shared
                     .clone()
                     .update(cx, |q, cx| q.set(query, cx));
             }
 
             QuerySource::Local | QuerySource::Selection => {
-                self.set_query_box_shown(true);
-                self.set_local_query(query);
+                *self.query_fields_mut().box_shown = true;
+                *self.query_fields_mut().query = query;
                 self.rebuild_query_view(cx);
             }
         }
-        self.set_query_resync(true);
+        *self.query_fields_mut().resync = true;
         cx.notify();
         self.after_query_change(cx);
     }
 
     fn on_selection_changed(&mut self, source: EntityId, cx: &mut Context<Self>) {
-        if self.query_source() != QuerySource::Selection || source == cx.entity().entity_id() {
+        if self.query_fields().source != QuerySource::Selection || source == cx.entity().entity_id()
+        {
             return;
         }
-        let ids = self.selection().read(cx).tracks().to_vec();
-        self.set_selection_ids(ids);
+        let ids = self.query_fields().selection.read(cx).tracks().to_vec();
+        *self.query_fields_mut().selection_ids = ids;
         self.rebuild_query_view(cx);
         cx.notify();
         self.after_query_change(cx);
     }
 
     fn on_shared_query_changed(&mut self, cx: &mut Context<Self>) {
-        if self.query_source() != QuerySource::Global {
+        if self.query_fields().source != QuerySource::Global {
             return;
         }
-        self.set_query_resync(true);
+        *self.query_fields_mut().resync = true;
         self.rebuild_query_view(cx);
         cx.notify();
         self.after_query_change(cx);

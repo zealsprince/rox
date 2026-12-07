@@ -40,7 +40,9 @@ use crate::panel::{
 };
 use crate::panel_settings;
 use crate::query::search::{SearchBox, SearchEvent};
-use crate::query::shared_query::{QueryFilter, QuerySource, SharedQueryEvent};
+use crate::query::shared_query::{
+    QueryFields, QueryFieldsMut, QueryFilter, QuerySource, SharedQueryEvent,
+};
 use crate::selection::SelectionEvent;
 use crate::settings::ui as settings_ui;
 use crate::settings::{GainModeSetting, ShuffleMode};
@@ -3632,46 +3634,32 @@ impl Focusable for LibraryPanel {
 }
 
 impl QueryFilter for LibraryPanel {
-    fn shared_query(&self) -> &Entity<crate::query::shared_query::SharedQuery> {
-        &self.state.query
+    fn query_fields(&self) -> QueryFields<'_> {
+        QueryFields {
+            shared: &self.state.query,
+            selection: &self.state.selection,
+            query_box: &self.search,
+            source: self.query_source,
+            query: &self.query,
+            box_shown: self.show_search,
+            selection_ids: &self.selection_ids,
+        }
     }
-    fn query_box(&self) -> &Entity<SearchBox> {
-        &self.search
-    }
-    fn query_source(&self) -> QuerySource {
-        self.query_source
-    }
-    fn set_query_source_value(&mut self, source: QuerySource) {
-        self.query_source = source;
-    }
-    fn local_query(&self) -> String {
-        self.query.clone()
-    }
-    fn set_local_query(&mut self, query: String) {
-        self.query = query;
-    }
-    fn query_box_shown(&self) -> bool {
-        self.show_search
-    }
-    fn set_query_box_shown(&mut self, shown: bool) {
-        self.show_search = shown;
+
+    fn query_fields_mut(&mut self) -> QueryFieldsMut<'_> {
+        QueryFieldsMut {
+            source: &mut self.query_source,
+            query: &mut self.query,
+            box_shown: &mut self.show_search,
+            resync: &mut self.resync_box,
+            selection_ids: &mut self.selection_ids,
+        }
     }
 
     fn rebuild_query_view(&mut self, cx: &mut Context<Self>) {
         self.refresh_view_debounced(cx);
     }
-    fn set_query_resync(&mut self, pending: bool) {
-        self.resync_box = pending;
-    }
-    fn selection(&self) -> &Entity<crate::selection::Selection> {
-        &self.state.selection
-    }
-    fn selection_ids(&self) -> &[i64] {
-        &self.selection_ids
-    }
-    fn set_selection_ids(&mut self, ids: Vec<i64>) {
-        self.selection_ids = ids;
-    }
+
     fn after_query_change(&mut self, cx: &mut Context<Self>) {
         self.refresh_title_bar(cx);
     }

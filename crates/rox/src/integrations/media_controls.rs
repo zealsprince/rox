@@ -239,7 +239,7 @@ impl MediaSession {
                 notice_waiting: None,
             };
             #[cfg(target_os = "linux")]
-            session.attach_when_bus_answers(false, cx);
+            session.attach_keys(cx);
 
             session.publish(cx);
             session
@@ -247,53 +247,18 @@ impl MediaSession {
     }
 
     #[cfg(target_os = "linux")]
-    fn attach_when_bus_answers(&self, retried: bool, cx: &mut Context<Self>) {
+    /// souvlaki panics without a bus and can't be told the bus went away, so the shared
+    /// connection says when to attach and when to attach again.
+    fn attach_keys(&self, cx: &mut Context<Self>) {
         use crate::integrations::session_bus::{self, Waiter};
 
-        cx.spawn(async move |this, cx| {
-            let executor = cx.background_executor().clone();
-            let bus = cx
-                .background_executor()
-                .spawn(async move { session_bus::connect(&executor).await })
-                .await;
-            if let Err(err) = bus {
-                if retried {
-                    log::warn!(
-                        "media controls: still no media keys after the session bus appeared: {err}"
-                    );
-                    return;
-                }
-
-                log::warn!("media controls: no session bus, no media keys: {err}");
-                cx.update(|cx| {
-                    session_bus::when_bus_appears(Waiter::MediaKeys, cx, move |cx| {
-                        this.update(cx, |this, cx| this.attach_when_bus_answers(true, cx))
-                            .ok();
-                    });
-                })
-                .ok();
-                return;
-            }
-
-            let weak = this.clone();
+        let this = cx.weak_entity();
+        let on_bus = move |_, cx: &mut App| {
             this.update(cx, |this, cx| {
+                this.keys.reset();
                 if !this.keys.attach() {
                     return;
                 }
-
-                if retried {
-                    log::info!("media controls: the session bus appeared, media keys attached");
-                }
-
-                session_bus::when_bus_lost(Waiter::MediaKeys, cx, move |cx| {
-                    session_bus::when_bus_returns(Waiter::MediaKeys, cx, move |cx| {
-                        weak.update(cx, |this, cx| {
-                            this.keys.reset();
-                            this.attach_when_bus_answers(true, cx);
-                        })
-                        .ok();
-                    });
-                });
 
                 this.track = None;
                 this.live_rev = None;
@@ -301,8 +266,8 @@ impl MediaSession {
                 this.publish(cx);
             })
             .ok();
-        })
-        .detach();
+        };
+        session_bus::attach(Waiter::MediaKeys, cx, on_bus, |_| {});
     }
 
     fn apply(&mut self, cmd: MediaCommand, cx: &mut Context<Self>) {

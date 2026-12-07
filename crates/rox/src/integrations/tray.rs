@@ -249,16 +249,20 @@ fn install(
     service.pushed = None;
     drain(events, cx);
 
-    // ksni doesn't notice a bus that went away, so the tray is dropped and started again.
-    session_bus::when_bus_lost(session_bus::Waiter::Tray, cx, |cx| {
-        drop_tray(cx.default_global::<TrayService>());
-        session_bus::when_bus_returns(session_bus::Waiter::Tray, cx, |cx| {
-            let service = cx.default_global::<TrayService>();
-            if rox_core::settings::quit_to_tray() && service.handle.is_none() {
+    // ksni doesn't notice a bus that went away, so the shared connection says when to drop the
+    // tray and when to start it again.
+    session_bus::attach(
+        session_bus::Waiter::Tray,
+        cx,
+        |_, cx| {
+            if rox_core::settings::quit_to_tray()
+                && cx.default_global::<TrayService>().handle.is_none()
+            {
                 start(true, cx);
             }
-        });
-    });
+        },
+        |cx| drop_tray(cx.default_global::<TrayService>()),
+    );
 }
 
 /// ksni holds its tray's lock while it registers with the watcher, and a watcher that never

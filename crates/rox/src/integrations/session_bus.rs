@@ -10,8 +10,8 @@ use std::time::Duration;
 use gpui::{App, BackgroundExecutor, Global};
 use notify_debouncer_full::notify::{self, EventKind, RecommendedWatcher, RecursiveMode};
 
-/// Who waits on the session bus: the shared connection's users, and the tray and media keys,
-/// which keep connections of their own.
+/// Who waits on the session bus. The tray and media keys keep connections of their own and use
+/// the shared one to hear when the bus comes and goes.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Waiter {
     Tray,
@@ -55,8 +55,6 @@ struct Shared {
     connecting: bool,
     missed: bool,
     users: HashMap<Waiter, (OnBus, OnLost)>,
-    lost: HashMap<Waiter, Retry>,
-    back: HashMap<Waiter, Retry>,
 }
 
 impl Global for Shared {}
@@ -163,29 +161,6 @@ pub(crate) fn missed_at_launch(cx: &App) -> bool {
         .is_some_and(|shared| shared.missed)
 }
 
-/// Runs `lost` once if the session bus goes away after this, such as a bus that crashed or was
-/// restarted. It's for the tray and media keys, whose connections are their own.
-pub(crate) fn when_bus_lost(waiter: Waiter, cx: &mut App, lost: impl FnOnce(&mut App) + 'static) {
-    cx.default_global::<Shared>()
-        .lost
-        .insert(waiter, Box::new(lost));
-    open(cx);
-}
-
-/// After the bus went away, runs `retry` once the shared connection is back.
-pub(crate) fn when_bus_returns(
-    waiter: Waiter,
-    cx: &mut App,
-    retry: impl FnOnce(&mut App) + 'static,
-) {
-    let shared = cx.default_global::<Shared>();
-    if shared.conn.is_some() {
-        cx.defer(retry);
-    } else {
-        shared.back.insert(waiter, Box::new(retry));
-    }
-}
-
 /// One try at launch and one more when the socket appears, as for each user before they shared.
 fn open(cx: &mut App) {
     let shared = cx.default_global::<Shared>();
@@ -216,7 +191,7 @@ fn open(cx: &mut App) {
                     shared.missed = true;
                     log::warn!(
                         "session bus: none, so no notifications, launcher progress, window \
-                         placement or desktop settings yet: {err}"
+                         placement, desktop settings or media keys yet: {err}"
                     );
                     when_bus_appears(Waiter::Shared, cx, open);
                 }
@@ -237,7 +212,6 @@ fn install(conn: zbus::Connection, cx: &mut App) {
         .values()
         .map(|(on_bus, _)| on_bus.clone())
         .collect();
-    let back: Vec<Retry> = shared.back.drain().map(|(_, retry)| retry).collect();
 
     let watched = conn.clone();
     cx.spawn(async move |cx| {
@@ -248,9 +222,6 @@ fn install(conn: zbus::Connection, cx: &mut App) {
 
     for on_bus in users {
         on_bus(conn.clone(), cx);
-    }
-    for retry in back {
-        retry(cx);
     }
 }
 
@@ -297,14 +268,10 @@ fn lost(generation: u64, cx: &mut App) {
         .values()
         .map(|(_, on_lost)| on_lost.clone())
         .collect();
-    let lost: Vec<Retry> = shared.lost.drain().map(|(_, lost)| lost).collect();
     log::warn!("session bus: it went away, waiting for it to come back");
 
     for on_lost in users {
         on_lost(cx);
-    }
-    for lost in lost {
-        lost(cx);
     }
     come_back(cx);
 }

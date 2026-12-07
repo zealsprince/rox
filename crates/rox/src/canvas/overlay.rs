@@ -46,6 +46,7 @@ mod tree_rows;
 use image_rows::image_rows;
 pub(crate) use objects_ui::{dialog_layer, object_dialog, objects_menu};
 use shader_rows::shader_rows;
+use target_rows::{settings, sizing};
 pub(crate) use text_rows::text_roles;
 use text_rows::{sync_pattern, text_rows};
 use tree_rows::{tree, weight};
@@ -1697,7 +1698,7 @@ fn target_rows(
             None,
             renderer,
         ))
-        .child(target_rows::sizing(
+        .child(sizing(
             item,
             setting_block(
                 rox_i18n::t!("canvas-target-resolution"),
@@ -1707,7 +1708,7 @@ fn target_rows(
             ),
             cx,
         ))
-        .children(target_rows::settings(panel, item, owner, cx))
+        .children(settings(panel, item, owner, cx))
         .child(setting_row(
             rox_i18n::t!("canvas-target-rests"),
             rox_i18n::try_translate("canvas-target-rests.description"),

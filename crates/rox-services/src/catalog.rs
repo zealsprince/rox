@@ -125,7 +125,8 @@ const PATCH_MAX_ROWS: usize = 5_000;
 
 const CATCH_UP_STALE: i64 = 24 * 60 * 60;
 
-// The launch-time writes wait this long on a lock before they step aside, so the window draws.
+// The launch-time writes wait this long on a lock before they step aside, so the first load
+// isn't held behind another program's writer. The retry loop takes them from there.
 const LAUNCH_WAIT: Duration = Duration::from_millis(100);
 const LOCK_RETRY: Duration = Duration::from_secs(1);
 const LOCK_TRIES: u32 = 120;
@@ -211,6 +212,24 @@ impl Phase {
     }
 }
 
+/// What the first load after an open is: the launch's, which scans to catch up only when the
+/// last scan is stale, or a fresh library's, which scans the folders outright.
+#[derive(Clone, Copy)]
+enum First {
+    Launch { stale: bool },
+    Fresh,
+}
+
+impl First {
+    fn scans(self, watch_on: bool, roots: &[PathBuf]) -> bool {
+        let wanted = match self {
+            First::Launch { stale } => watch_on && stale,
+            First::Fresh => true,
+        };
+        wanted && !roots.is_empty()
+    }
+}
+
 enum Refresh {
     Load,
     Scan(Vec<PathBuf>),
@@ -293,7 +312,7 @@ impl Library {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let db_path = rox_core::settings::data_dir().join("library.db");
         let mut damaged = false;
-        let (mut conn, status) = match open_db(&db_path) {
+        let (conn, status) = match open_db(&db_path) {
             Ok(conn) => (Some(conn), SharedString::default()),
             Err(e) => {
                 damaged = store::is_damaged(&e);
@@ -301,17 +320,10 @@ impl Library {
             }
         };
 
-        let mut locked = false;
-        if let Some(conn) = &mut conn {
-            // Reads go past another program's lock, writes wait on it. These writes are
-            // housekeeping, so they get a short wait here and retry off the UI thread.
-            let _ = conn.busy_timeout(LAUNCH_WAIT);
-            locked = tidy_at_launch(conn).is_err_and(|e| store::is_busy(&e));
-            let _ = conn.busy_timeout(store::BUSY_WAIT);
-
-            if let Ok(aliases) = rox_library::genre_meta::aliases(conn) {
-                rox_library::genre::set_aliases(aliases);
-            }
+        if let Some(conn) = &conn
+            && let Ok(aliases) = rox_library::genre_meta::aliases(conn)
+        {
+            rox_library::genre::set_aliases(aliases);
         }
 
         // One read of settings.json for the whole launch. The roots update below touches no field
@@ -330,14 +342,6 @@ impl Library {
         if scan_roots.len() != before {
             let roots = scan_roots.clone();
             rox_core::settings::Settings::update(move |s| s.library_roots = roots);
-        }
-
-        if scan_roots.is_empty()
-            && let Some(root) = conn
-                .as_ref()
-                .and_then(|conn| store::common_root(conn).ok().flatten())
-        {
-            scan_roots.push(root);
         }
 
         let mut this = Library {
@@ -372,22 +376,61 @@ impl Library {
 
         let last_scan = settings.session.last_scan;
         let stale = now_secs().saturating_sub(last_scan) > CATCH_UP_STALE;
-        let catch_up = this.watch_on && !this.scan_roots.is_empty() && stale;
         if this.conn.is_some() {
-            if catch_up {
-                this.reload(Refresh::Scan(this.scan_roots.clone()), cx);
-            } else {
-                this.reload(Refresh::Load, cx);
-            }
-        }
-        if this.watch_on {
+            this.launch(First::Launch { stale }, cx);
+        } else if this.watch_on {
             this.arm_watch(cx);
         }
-
-        if locked {
-            this.wait_for_lock(cx);
-        }
         this
+    }
+
+    /// The launch writes and the roots fallback run on their own connection, and the first load
+    /// waits for their first attempt, so a departed source's rows are gone before it reads. Only
+    /// another program's lock lets them through, as it always has. Busy from here, so the panels
+    /// say the library is loading rather than offering to add a folder.
+    fn launch(&mut self, first: First, cx: &mut Context<Self>) {
+        self.busy = Some(rox_i18n::t!("library-busy-loading"));
+        cx.notify();
+
+        let db_path = self.db_path.clone();
+        let want_root = self.scan_roots.is_empty();
+        cx.spawn(async move |this, cx| {
+            let (tidied, root) = cx
+                .background_executor()
+                .spawn(async move {
+                    let conn = store::open(&db_path);
+                    let root = match (&conn, want_root) {
+                        (Ok(conn), true) => store::common_root(conn).ok().flatten(),
+                        _ => None,
+                    };
+                    (conn.and_then(|mut conn| tidy_briefly(&mut conn)), root)
+                })
+                .await;
+
+            this.update(cx, |this, cx| {
+                this.busy = None;
+                if let Some(root) = root
+                    && this.scan_roots.is_empty()
+                {
+                    this.scan_roots.push(root);
+                }
+
+                if first.scans(this.watch_on, &this.scan_roots) {
+                    this.reload(Refresh::Scan(this.scan_roots.clone()), cx);
+                } else {
+                    this.reload(Refresh::Load, cx);
+                }
+                if this.watch_on {
+                    this.arm_watch(cx);
+                }
+
+                if tidied.is_err_and(|e| store::is_busy(&e)) {
+                    this.wait_for_lock(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn damaged(&self) -> bool {
@@ -415,7 +458,7 @@ impl Library {
             kept.display()
         );
 
-        let mut conn = match open_db(&self.db_path) {
+        let conn = match open_db(&self.db_path) {
             Ok(conn) => conn,
             Err(e) => {
                 self.status = Failed::Open.line(e).into();
@@ -423,19 +466,11 @@ impl Library {
                 return;
             }
         };
-        let _ = tidy_at_launch(&mut conn);
 
         self.conn = Some(conn);
         self.damaged = false;
         self.status = SharedString::default().into();
-
-        // The normal first scan of the configured folders, or an empty library without any.
-        if self.scan_roots.is_empty() {
-            self.reload(Refresh::Load, cx);
-        } else {
-            self.reload(Refresh::Scan(self.scan_roots.clone()), cx);
-        }
-        cx.notify();
+        self.launch(First::Fresh, cx);
     }
 
     /// Retries the launch-time writes until the other program lets go, or gives up.
@@ -451,11 +486,7 @@ impl Library {
                 let path = db_path.clone();
                 let tidied = cx
                     .background_executor()
-                    .spawn(async move {
-                        let mut conn = store::open(&path)?;
-                        conn.busy_timeout(LAUNCH_WAIT)?;
-                        tidy_at_launch(&mut conn)
-                    })
+                    .spawn(async move { tidy_briefly(&mut store::open(&path)?) })
                     .await;
 
                 // Any other failure is no longer a lock, and it never stopped a launch before.
@@ -2820,6 +2851,19 @@ fn open_db(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
+/// Every attempt at the launch writes, the first and each retry, goes through here.
+fn tidy_briefly(conn: &mut Connection) -> rusqlite::Result<()> {
+    briefly(conn, tidy_at_launch)
+}
+
+fn briefly<T>(
+    conn: &mut Connection,
+    write: impl FnOnce(&mut Connection) -> rusqlite::Result<T>,
+) -> rusqlite::Result<T> {
+    conn.busy_timeout(LAUNCH_WAIT)?;
+    write(conn)
+}
+
 /// The writes a launch makes on a library that may already be tidy. Errors other than a lock
 /// were always shrugged off here, and still are by the caller.
 fn tidy_at_launch(conn: &mut Connection) -> rusqlite::Result<()> {
@@ -2970,7 +3014,10 @@ pub fn browse(library: &Entity<Library>, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Failed, Phase, Touched, keys_from, read_failed, resolve_m3u_entry, watch_sync};
+    use super::{
+        Failed, First, LAUNCH_WAIT, Phase, Touched, briefly, keys_from, read_failed,
+        resolve_m3u_entry, watch_sync,
+    };
     use rox_library::exclude::Exclusions;
     use rox_library::store;
 
@@ -3046,6 +3093,47 @@ mod tests {
             Phase::Empty { folders: true }
         );
         assert_eq!(Phase::of(12, false, None, true), Phase::Filled);
+    }
+
+    #[test]
+    fn only_a_stale_watched_launch_or_a_fresh_library_scans_first() {
+        let roots = [std::path::PathBuf::from("/m")];
+
+        assert!(First::Launch { stale: true }.scans(true, &roots));
+        assert!(!First::Launch { stale: true }.scans(false, &roots));
+        assert!(!First::Launch { stale: false }.scans(true, &roots));
+        assert!(First::Fresh.scans(false, &roots));
+        assert!(!First::Fresh.scans(true, &[]));
+    }
+
+    // Through `briefly` with the favourites write alone: the departed-source prune reads the
+    // accounts settings, which would make a data folder.
+    #[test]
+    fn the_launch_writes_step_aside_for_another_writer_then_land() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("library.db");
+        store::init_schema(&store::open(&db).unwrap()).unwrap();
+
+        let other = store::open(&db).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+        let at = std::time::Instant::now();
+        let favourites = |conn: &mut rox_library::rusqlite::Connection| {
+            rox_library::playlists::ensure_favourites(conn, 100)
+        };
+
+        let held = briefly(&mut store::open(&db).unwrap(), favourites);
+        assert!(held.is_err_and(|e| store::is_busy(&e)));
+        assert!(at.elapsed() < LAUNCH_WAIT * 10, "waited {:?}", at.elapsed());
+
+        other.execute_batch("COMMIT").unwrap();
+        let mut conn = store::open(&db).unwrap();
+        briefly(&mut conn, favourites).unwrap();
+        assert!(
+            rox_library::playlists::favourites_id(&conn)
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[test]

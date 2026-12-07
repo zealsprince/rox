@@ -875,6 +875,38 @@ pub fn key_for_id(conn: &Connection, id: i64) -> rusqlite::Result<Option<crate::
     }
 }
 
+/// Each id's key, read as many ids at a time as the connection binds in one statement. Ids with
+/// no row are missing from the map, and a repeated id is read once.
+pub fn keys_for_ids(
+    conn: &Connection,
+    ids: &[i64],
+) -> rusqlite::Result<HashMap<i64, crate::cue::TrackKey>> {
+    use rusqlite::limits::Limit;
+
+    let mut unique = ids.to_vec();
+    unique.sort_unstable();
+    unique.dedup();
+
+    let chunk = conn.limit(Limit::SQLITE_LIMIT_VARIABLE_NUMBER)?.max(1) as usize;
+    let mut keys = HashMap::with_capacity(unique.len());
+    for ids in unique.chunks(chunk) {
+        let marks = vec!["?"; ids.len()].join(",");
+        let mut stmt = conn.prepare(&format!(
+            "SELECT id, source, path, sub FROM tracks WHERE id IN ({marks})"
+        ))?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(ids))?;
+        while let Some(row) = rows.next()? {
+            let key = crate::cue::TrackKey {
+                source: crate::cue::source_id(&row.get::<_, String>(1)?),
+                path: PathBuf::from(row.get::<_, String>(2)?),
+                sub: row.get::<_, u16>(3)?,
+            };
+            keys.insert(row.get(0)?, key);
+        }
+    }
+    Ok(keys)
+}
+
 pub fn all_ids(conn: &Connection) -> rusqlite::Result<Vec<i64>> {
     let mut stmt = conn.prepare_cached(
         "SELECT id FROM tracks WHERE source = 'local'

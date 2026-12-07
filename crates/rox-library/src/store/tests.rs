@@ -2065,3 +2065,29 @@ fn locators_for_answers_a_plugin_row_by_its_key() {
         })
     );
 }
+
+#[test]
+fn keys_for_ids_reads_in_chunks_the_size_of_the_variable_limit() {
+    use rusqlite::limits::Limit;
+
+    let conn = Connection::open_in_memory().unwrap();
+    init_schema(&conn).unwrap();
+    for n in 1..=7 {
+        conn.execute(
+            "INSERT INTO tracks (id, path, title, artist, album, genre, year, track_no,
+                                 duration_ms, size, mtime)
+             VALUES (?1, ?2, '', '', '', '', 0, 0, 0, 0, 0)",
+            rusqlite::params![n, format!("/m/{n}.flac")],
+        )
+        .unwrap();
+    }
+
+    // Three ids per statement, so seven ids, a repeat and a missing one take three chunks.
+    conn.set_limit(Limit::SQLITE_LIMIT_VARIABLE_NUMBER, 3)
+        .unwrap();
+    let keys = keys_for_ids(&conn, &[7, 1, 2, 3, 4, 5, 6, 1, 99]).unwrap();
+
+    assert_eq!(keys.len(), 7);
+    assert_eq!(keys[&5].path, PathBuf::from("/m/5.flac"));
+    assert!(!keys.contains_key(&99));
+}

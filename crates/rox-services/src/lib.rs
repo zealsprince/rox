@@ -29,6 +29,7 @@ pub mod radio_art;
 pub mod release_facts;
 pub mod renderers;
 pub mod selection;
+pub mod session_restore;
 pub mod sources;
 pub mod sources_registry;
 pub mod station_art;

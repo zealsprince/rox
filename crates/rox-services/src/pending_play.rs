@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use gpui::Task;
 use rox_library::cue::TrackKey;
 
+use crate::player::Prefetched;
 use crate::queue_undo::Op;
 
 /// What the caller wanted done once the session exists.
@@ -42,6 +43,8 @@ pub(crate) struct PendingPlay {
     pub(crate) limit: Option<Task<()>>,
     /// When this attempt was asked for. Opening it again counts as a new ask.
     pub(crate) asked: Instant,
+    /// What a restore read ahead for the queue, so the open doesn't read it on the UI thread.
+    pub(crate) prefetched: Option<Prefetched>,
 }
 
 /// How long after its ask a parked play may still start when its open finally answers. Past it,
@@ -94,6 +97,7 @@ impl PendingPlay {
             parked: false,
             limit: None,
             asked: Instant::now(),
+            prefetched: None,
         }
     }
 

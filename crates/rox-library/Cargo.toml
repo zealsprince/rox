@@ -18,7 +18,8 @@ rox-package = { path = "../rox-package" }
 # building this crate. `genre` re-exports them.
 rox-genre = { path = "../rox-genre" }
 # Durable store per ADR 5: bundled SQLite, WAL.
-rusqlite = { version = "0.34", features = ["bundled"] }
+# limits: a batched read sizes its chunks by the connection's own bound-variable limit.
+rusqlite = { version = "0.34", features = ["bundled", "limits"] }
 # Parallel projection load, sort-index builds, and search scans.
 rayon = "1.10"
 # SIMD substring search for the title arena scan.

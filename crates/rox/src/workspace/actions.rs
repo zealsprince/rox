@@ -260,17 +260,28 @@ pub(crate) fn confirm_delete(ask: rox_panel_api::openers::Confirm, cx: &mut App)
 }
 
 /// A library file that isn't a database gets one offer to start over. It never moves unasked.
-pub(super) fn offer_fresh_library(library: &Entity<Library>, cx: &mut App) {
+pub(super) fn offer_fresh_library(
+    library: &Entity<Library>,
+    player: &Entity<Player>,
+    cx: &mut App,
+) {
     if !library.read(cx).damaged() {
         return;
     }
 
-    let library = library.clone();
+    let (library, player) = (library.clone(), player.clone());
     let ask = rox_panel_api::openers::Confirm {
         title: rox_i18n::t!("library-damaged-title"),
         body: rox_i18n::t!("library-damaged-body"),
         yes: rox_i18n::t!("library-damaged-yes"),
-        run: Box::new(move |cx| library.update(cx, |library, cx| library.start_fresh(cx))),
+        run: Box::new(move |cx| {
+            library.update(cx, |library, cx| library.start_fresh(cx));
+
+            // The saved session's ids named rows in the file just set aside.
+            if !library.read(cx).damaged() {
+                player.update(cx, |player, cx| player.forget_restore(cx));
+            }
+        }),
     };
     confirm_delete(ask, cx);
 }

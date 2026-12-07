@@ -104,6 +104,7 @@ use rox_services::player::{AbState, Player};
 use rox_services::portraits::Portraits;
 use rox_services::radio::Radio;
 use rox_services::selection::{Selection, SelectionEvent};
+use rox_services::session_restore::{self, Saved};
 use rox_services::thumbs::Thumbs;
 use rox_viz::signal::{Route, SignalHub};
 
@@ -321,6 +322,25 @@ fn close_active_window(cx: &mut App) {
             }
         });
     });
+}
+
+/// The saved session is read off the UI thread and lands on the player when it's back. The
+/// player holds presses meanwhile, and the saved session stays on disk until it resolves.
+fn restore_session(state: &AppState, saved: Saved, cx: &mut App) {
+    state.player.update(cx, |player, _| player.begin_restore());
+
+    let db_path = state.library.read(cx).db_path();
+    let player = state.player.downgrade();
+    cx.spawn(async move |cx| {
+        let restored = cx
+            .background_executor()
+            .spawn(async move { session_restore::resolve(&db_path, &saved) })
+            .await;
+        player
+            .update(cx, |player, cx| player.land_restore(restored, cx))
+            .ok();
+    })
+    .detach();
 }
 
 pub(crate) fn play_launch_paths(
@@ -622,7 +642,7 @@ impl Workspace {
             rox_services::plugin_favourites::follow(&library, cx);
             rox_services::sources::follow_library(&library, cx);
             rox_services::sources::sync_at_launch(&library, cx);
-            offer_fresh_library(&library, cx);
+            offer_fresh_library(&library, &player, cx);
 
             let thumbs = cx.new(|cx| Thumbs::new(&library, cx));
             let radio = cx.new(|cx| Radio::new(&player, &library, &thumbs, cx));
@@ -680,63 +700,12 @@ impl Workspace {
 
         let is_primary = cx.default_global::<WorkspaceWindows>().open.is_empty();
 
-        if settings.restore_last_track && is_primary && !adopted {
-            // Through `keys_for`: a station's path is a stream URL, not a local file.
-            let queue = settings.session.last_queue.as_ref().and_then(|q| {
-                let library = state.library.read(cx);
-                let mut keys = Vec::with_capacity(q.entries.len());
-                let mut explicit = Vec::with_capacity(q.entries.len());
-                let mut cursor = 0;
-                for (i, entry) in q.entries.iter().enumerate() {
-                    let key = library
-                        .keys_for(&[entry.id])
-                        .ok()
-                        .and_then(|mut rows| rows.pop());
-                    if let Some(key) = key {
-                        if i <= q.cursor {
-                            cursor = keys.len();
-                        }
-
-                        keys.push(TrackKey {
-                            sub: entry.sub,
-                            ..key
-                        });
-                        explicit.push(entry.explicit);
-                    }
-                }
-                (!keys.is_empty()).then_some((keys, explicit, cursor, q.position_secs))
-            });
-            if let Some((keys, explicit, cursor, position_secs)) = queue {
-                let station = settings
-                    .session
-                    .last_queue
-                    .as_ref()
-                    .map(|q| q.station.clone())
-                    .unwrap_or_default();
-
-                state.player.update(cx, |player, cx| {
-                    player.restore_queue(keys, explicit, cursor, position_secs, cx);
-                    if !station.is_empty() {
-                        player.restore_station(&station, cx);
-                    }
-                });
-            } else if let Some(last) = settings.session.last_track {
-                let key = state
-                    .library
-                    .read(cx)
-                    .keys_for(&[last.id])
-                    .ok()
-                    .and_then(|mut rows| rows.pop());
-                if let Some(key) = key {
-                    let key = TrackKey {
-                        sub: last.sub,
-                        ..key
-                    };
-                    state
-                        .player
-                        .update(cx, |player, cx| player.restore(key, last.position_secs, cx));
-                }
-            }
+        if settings.restore_last_track
+            && is_primary
+            && !adopted
+            && let Some(saved) = Saved::of(&settings.session)
+        {
+            restore_session(&state, saved, cx);
         }
 
         // Deferred through a spawn: this constructor runs inside the window's own open.

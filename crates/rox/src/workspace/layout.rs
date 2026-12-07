@@ -564,6 +564,22 @@ impl Workspace {
             pinned: self.pinned(window, cx),
         };
 
+        // A restore still on its way, or one the library couldn't read, keeps the saved session.
+        let session =
+            (!self.state.player.read(cx).keeps_saved_session()).then(|| self.live_session(cx));
+        Settings::update(move |s| {
+            if let Some(layout) = layout {
+                s.look.layout = Some(layout);
+            }
+            s.windows.main = Some(window_state);
+            if let Some((last_track, last_queue)) = session {
+                s.session.last_track = last_track;
+                s.session.last_queue = last_queue;
+            }
+        });
+    }
+
+    fn live_session(&self, cx: &App) -> (Option<LastTrack>, Option<QueueState>) {
         let library = self.state.library.read(cx);
         let last_track = self.state.player.read(cx).now_playing().and_then(|now| {
             let id = library.id_for_key(&now.key)?;
@@ -599,13 +615,7 @@ impl Workspace {
                 })
             },
         );
-        Settings::update(move |s| {
-            if let Some(layout) = layout {
-                s.look.layout = Some(layout);
-            }
-            s.windows.main = Some(window_state);
-            s.session.last_track = last_track;
-            s.session.last_queue = last_queue;
-        });
+
+        (last_track, last_queue)
     }
 }

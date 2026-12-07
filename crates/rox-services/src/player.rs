@@ -41,6 +41,7 @@ use rox_viz::AudioFeed;
 use crate::catalog::Library;
 use crate::pending_play::{LateOpen, PendingPlay, Then, late_open};
 use crate::queue_undo::{self, EntryRef, Item, Op, Order, QueueStep};
+use crate::session_restore::{self, Answer, Landing, PendingRestore, Press, Restored};
 use crate::sources_registry;
 use crate::undo::History;
 use crate::unknown_resolver::{self, Edit, Found, Job, Placeholders, Slot, Step, Waiting};
@@ -385,6 +386,26 @@ struct QueueMeta {
     gains: Vec<gain::ReplayGain>,
     ids: Vec<Option<i64>>,
     spans: Vec<Option<Span>>,
+}
+
+/// A queue's metadata and locators read ahead off the UI thread. The open uses them when it
+/// lands on the same queue, and reads its own when tracks were added meanwhile.
+pub struct Prefetched {
+    meta: QueueMeta,
+    locators: Vec<Locator>,
+}
+
+impl Prefetched {
+    pub(crate) fn read(conn: &rox_library::rusqlite::Connection, keys: &[TrackKey]) -> Self {
+        Prefetched {
+            meta: resolve_queue_meta(Some(conn), keys),
+            locators: resolve_locators(Some(conn), keys),
+        }
+    }
+
+    fn fits(&self, queue: &[TrackKey]) -> bool {
+        self.meta.ids.len() == queue.len() && self.locators.len() == queue.len()
+    }
 }
 
 fn resolve_queue_meta(
@@ -780,6 +801,7 @@ pub struct Player {
     pump: Option<Task<()>>,
     persist_gen: u64,
     meta_conn: Option<rox_library::rusqlite::Connection>,
+    restoring: Option<PendingRestore>,
     stop_after: bool,
     ab_pending_a: Option<(TrackKey, f64)>,
     sleep: Option<Instant>,
@@ -836,6 +858,7 @@ impl Player {
             pump: None,
             persist_gen: 0,
             meta_conn: None,
+            restoring: None,
             stop_after: false,
             ab_pending_a: None,
             sleep: None,
@@ -1023,35 +1046,98 @@ impl Player {
         }
     }
 
-    pub fn restore(&mut self, key: TrackKey, position_secs: f64, cx: &mut Context<Self>) {
-        self.start_session(
-            vec![key],
-            0,
-            Some(position_secs.max(0.0)),
-            Vec::new(),
-            true,
-            cx,
-        );
-        self.queue_undo.borrow_mut().clear();
+    /// Marks the saved session as on its way, so presses before it lands are held for it and
+    /// persistence leaves it alone.
+    pub fn begin_restore(&mut self) {
+        self.restoring = Some(PendingRestore::default());
     }
 
-    pub fn restore_queue(
-        &mut self,
-        queue: Vec<TrackKey>,
-        explicit: Vec<bool>,
-        cursor: usize,
-        position_secs: f64,
-        cx: &mut Context<Self>,
-    ) {
-        self.start_session(
+    /// While true, persistence keeps the saved session on disk instead of the live one.
+    pub fn keeps_saved_session(&self) -> bool {
+        session_restore::keeps_saved(self.restoring.as_ref())
+    }
+
+    /// The damaged library was set aside, so the saved session names nothing any more.
+    pub fn forget_restore(&mut self, cx: &mut Context<Self>) {
+        if session_restore::press(self.restoring.as_ref(), Press::Fresh) == Answer::Forget {
+            self.restoring = None;
+            cx.notify();
+        }
+    }
+
+    /// The saved session, read off the UI thread, is back.
+    pub fn land_restore(&mut self, restored: Restored, cx: &mut Context<Self>) {
+        let found = match &restored {
+            Restored::Queue { .. } | Restored::Track { .. } => session_restore::Found::Session,
+            Restored::Gone => session_restore::Found::Gone,
+            Restored::Unavailable => session_restore::Found::Unavailable,
+        };
+
+        match session_restore::landing(self.restoring.take(), found) {
+            Landing::Drop => {}
+
+            Landing::Keep => self.restoring = Some(PendingRestore::unreadable()),
+
+            Landing::Enqueue(added) => {
+                if !added.is_empty() {
+                    self.enqueue(added, cx);
+                }
+            }
+
+            Landing::Apply { resume, added } => {
+                self.start_restored(restored, cx);
+                if resume {
+                    self.toggle_pause();
+                }
+                if !added.is_empty() {
+                    self.enqueue(added, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn start_restored(&mut self, restored: Restored, cx: &mut Context<Self>) {
+        let (queue, cursor, position_secs, explicit, station, prefetched) = match restored {
+            Restored::Queue {
+                keys,
+                explicit,
+                cursor,
+                position_secs,
+                station,
+                prefetched,
+            } => (keys, cursor, position_secs, explicit, station, prefetched),
+
+            Restored::Track {
+                key,
+                position_secs,
+                prefetched,
+            } => (
+                vec![key],
+                0,
+                position_secs,
+                Vec::new(),
+                String::new(),
+                prefetched,
+            ),
+
+            Restored::Gone | Restored::Unavailable => return,
+        };
+
+        self.start_session_with(
             queue,
             cursor,
             Some(position_secs.max(0.0)),
             explicit,
             true,
+            Some(prefetched),
             cx,
         );
         self.queue_undo.borrow_mut().clear();
+
+        if !station.is_empty() {
+            self.restore_station(&station, cx);
+        }
     }
 
     pub fn queue_rev(&self) -> Option<u64> {
@@ -1334,6 +1420,16 @@ impl Player {
         }
 
         if self.session.is_none() {
+            // A restore on its way takes the adds, and they queue after it once it lands.
+            if !and_play
+                && session_restore::press(self.restoring.as_ref(), Press::Add) == Answer::Hold
+                && let Some(restoring) = self.restoring.as_mut()
+            {
+                restoring.added.extend(keys);
+                cx.notify();
+                return None;
+            }
+
             // A play waiting on its output takes the adds, so they start and persist with it.
             if !and_play && let Some(pending) = self.pending.as_mut() {
                 pending.added.extend(keys);
@@ -1341,18 +1437,18 @@ impl Player {
                 return None;
             }
 
-            match and_play {
-                true => self.play(keys, cx),
-                false => {
-                    let explicit = vec![true; keys.len()];
-                    let count = keys.len() as u64;
-                    self.start_session(keys, 0, Some(0.0), explicit, true, cx);
-                    if self.session.is_some() {
-                        return Some(Op::Remove(
-                            (0..count).map(|id| self.entry_ref(id)).collect(),
-                        ));
-                    }
-                }
+            if and_play {
+                self.play(keys, cx);
+                return None;
+            }
+
+            let explicit = vec![true; keys.len()];
+            let count = keys.len() as u64;
+            self.start_session(keys, 0, Some(0.0), explicit, true, cx);
+            if self.session.is_some() {
+                return Some(Op::Remove(
+                    (0..count).map(|id| self.entry_ref(id)).collect(),
+                ));
             }
             return None;
         }
@@ -1750,10 +1846,29 @@ impl Player {
         preserve_order: bool,
         cx: &mut Context<Self>,
     ) {
+        self.start_session_with(queue, start, paused_at, explicit, preserve_order, None, cx);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_session_with(
+        &mut self,
+        queue: Vec<TrackKey>,
+        start: usize,
+        paused_at: Option<f64>,
+        explicit: Vec<bool>,
+        preserve_order: bool,
+        prefetched: Option<Prefetched>,
+        cx: &mut Context<Self>,
+    ) {
         if queue.is_empty() {
             return;
         }
         let start = start.min(queue.len() - 1);
+
+        // Anything that starts a session of its own replaces the one still being restored.
+        if session_restore::press(self.restoring.as_ref(), Press::PlayOther) == Answer::Forget {
+            self.restoring = None;
+        }
 
         remember_held(&mut self.heard, self.pool_ids.iter().flatten().copied());
         self.pool_ids = Vec::new();
@@ -1772,14 +1887,9 @@ impl Player {
 
         // The newest play wins. An open still running for an older one is dropped when it lands.
         let id = self.next_open_id();
-        self.pending = Some(PendingPlay::new(
-            id,
-            queue,
-            start,
-            explicit,
-            preserve_order,
-            paused_at,
-        ));
+        let mut pending = PendingPlay::new(id, queue, start, explicit, preserve_order, paused_at);
+        pending.prefetched = prefetched;
+        self.pending = Some(pending);
         self.open_pending(cx);
         cx.notify();
     }
@@ -2029,13 +2139,15 @@ impl Player {
             preserve_order,
             then,
             added,
+            prefetched,
             ..
         } = pending;
 
-        let meta = self.queue_meta_for(&queue);
+        let (meta, locators) = match prefetched.filter(|read| read.fits(&queue)) {
+            Some(read) => (read.meta, read.locators),
+            None => (self.queue_meta_for(&queue), self.locators_for(&queue)),
+        };
         let (groups, gains, spans) = (meta.groups, meta.gains, meta.spans);
-
-        let locators = self.locators_for(&queue);
         let prime = paused_at.map(|secs| {
             let offset = spans
                 .get(start)
@@ -2136,7 +2248,15 @@ impl Player {
         }
     }
 
+    /// The user's stop, which also drops a restore still on its way.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
+        if session_restore::press(self.restoring.as_ref(), Press::Stop) == Answer::Forget {
+            self.restoring = None;
+        }
+        self.halt(cx);
+    }
+
+    fn halt(&mut self, cx: &mut Context<Self>) {
         self.end_session();
         // Throws a waiting or parked play away on purpose, queue and all.
         self.pending = None;
@@ -2752,7 +2872,7 @@ impl Player {
             return;
         }
 
-        self.stop(cx);
+        self.halt(cx);
         self.error = Some(rox_i18n::t!("player-error-device-lost").to_string().into());
         cx.notify();
     }
@@ -3166,6 +3286,10 @@ impl Player {
         if self.session.is_none() {
             if let Some(pending) = self.waiting() {
                 pending.toggle();
+            } else if session_restore::press(self.restoring.as_ref(), Press::Toggle) == Answer::Hold
+                && let Some(restoring) = self.restoring.as_ref()
+            {
+                restoring.toggle();
             }
             return;
         }
@@ -3583,8 +3707,12 @@ impl Player {
     fn transport_playing(&self) -> bool {
         match self.session.as_ref() {
             Some(s) => s.shared.playing.load(Ordering::Relaxed),
-            // Play and pause presses read this, so a waiting play answers as it will start.
-            None => self.waiting().is_some_and(PendingPlay::will_play),
+            // Play and pause presses read this, so a waiting play or restore answers as it will
+            // start.
+            None => {
+                self.waiting().is_some_and(PendingPlay::will_play)
+                    || self.restoring.as_ref().is_some_and(PendingRestore::resumes)
+            }
         }
     }
 

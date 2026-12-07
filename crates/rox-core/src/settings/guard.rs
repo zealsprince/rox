@@ -14,6 +14,8 @@ use chrono::{Local, NaiveDateTime, TimeDelta, Timelike};
 use gpui::SharedString;
 use serde::de::DeserializeOwned;
 
+use super::pending;
+
 /// Copies kept per file, so a file that's broken at every launch can't fill the folder.
 pub const KEEP: usize = 3;
 
@@ -33,6 +35,11 @@ pub enum Notice {
     Reset {
         file: String,
         copy: PathBuf,
+        /// Changes held for it when rox last ran went back on top of the defaults.
+        kept: bool,
+    },
+    Waiting {
+        file: String,
     },
     Held {
         file: String,
@@ -53,11 +60,25 @@ pub enum Notice {
 impl Notice {
     pub fn line(&self) -> SharedString {
         match self {
-            Notice::Reset { file, copy } => rox_i18n::t!(
+            Notice::Reset {
+                file,
+                copy,
+                kept: false,
+            } => rox_i18n::t!(
                 "settings-file-reset",
                 file = file.clone(),
                 copy = file_name(copy)
             ),
+            Notice::Reset {
+                file,
+                copy,
+                kept: true,
+            } => rox_i18n::t!(
+                "settings-file-reset-kept",
+                file = file.clone(),
+                copy = file_name(copy)
+            ),
+            Notice::Waiting { file } => rox_i18n::t!("settings-file-waiting", file = file.clone()),
             Notice::Held { file, reason } => {
                 rox_i18n::t!(
                     "settings-file-held",
@@ -99,6 +120,10 @@ struct State {
     good: HashMap<PathBuf, String>,
     /// Read bad and not yet read good or written since: a save holds its change.
     stale: HashSet<PathBuf>,
+    /// Which stretch of staleness each stale file is in, so a late timer can tell it's stale for
+    /// a reason that has since passed.
+    stretches: HashMap<PathBuf, u64>,
+    stretch: u64,
     reads: HashMap<PathBuf, usize>,
     said: HashSet<String>,
     queue: Vec<Notice>,
@@ -118,7 +143,10 @@ fn say(notice: Notice) {
     // nothing saves.
     let covered = matches!(
         notice,
-        Notice::Held { .. } | Notice::AccountsOff | Notice::SaveFailed { .. }
+        Notice::Held { .. }
+            | Notice::AccountsOff
+            | Notice::SaveFailed { .. }
+            | Notice::Waiting { .. }
     );
     if covered && state.said.contains(DATA_DIR) {
         return;
@@ -269,7 +297,16 @@ fn keep_good<T: DeserializeOwned>(
 /// For a loader that parses the text itself.
 pub(crate) fn note_parsed(path: &Path, text: &str) {
     let mut state = state();
-    state.stale.remove(path);
+
+    // The next stretch says it again.
+    if state.stale.remove(path) {
+        state.stretches.remove(path);
+        let waiting = Notice::Waiting {
+            file: file_name(path),
+        }
+        .cause();
+        state.said.remove(&waiting);
+    }
 
     if state.good.get(path).map(String::as_str) != Some(text) {
         state.good.insert(path.to_path_buf(), text.to_string());
@@ -278,7 +315,9 @@ pub(crate) fn note_parsed(path: &Path, text: &str) {
 
 /// For a loader that keeps its own last good value through a bad read.
 pub(crate) fn note_stale(path: &Path) {
-    state().stale.insert(path.to_path_buf());
+    if went_stale(&mut state(), path) {
+        wait_then_say(path);
+    }
 }
 
 /// True until a file's second read. Only a file that's broken when rox first reads it moves aside:
@@ -298,13 +337,14 @@ fn unparsable(path: &Path, what: &str, reason: &dyn Display) -> Option<String> {
     let kept = {
         let mut state = state();
         let good = state.good.get(path).cloned();
-        let fresh = good.is_some() && state.stale.insert(path.to_path_buf());
+        let fresh = good.is_some() && went_stale(&mut state, path);
         good.map(|good| (good, fresh))
     };
 
     match kept {
         Some((good, fresh)) => {
             if fresh {
+                wait_then_say(path);
                 log::warn!(
                     "{what}: {} doesn't read, keeping the last text that did: {reason}",
                     path.display()
@@ -319,12 +359,68 @@ fn unparsable(path: &Path, what: &str, reason: &dyn Display) -> Option<String> {
         }
 
         None => {
-            if state().stale.insert(path.to_path_buf()) {
+            if went_stale(&mut state(), path) {
+                wait_then_say(path);
                 log::warn!("{what}: {} doesn't read yet: {reason}", path.display());
             }
             None
         }
     }
+}
+
+/// Long past an editor's half-written save, which is gone within the watcher's 500 ms batch,
+/// and soon enough to still be about the change someone just made.
+const WAITING_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn went_stale(state: &mut State, path: &Path) -> bool {
+    if !state.stale.insert(path.to_path_buf()) {
+        return false;
+    }
+
+    state.stretch += 1;
+    let stretch = state.stretch;
+    state.stretches.insert(path.to_path_buf(), stretch);
+    true
+}
+
+fn wait_then_say(path: &Path) {
+    let Some(stretch) = state().stretches.get(path).copied() else {
+        return;
+    };
+
+    // Tests say it themselves, without the wait.
+    if cfg!(test) {
+        return;
+    }
+
+    let name = file_name(path);
+    let path = path.to_path_buf();
+    let spawned = std::thread::Builder::new()
+        .name("settings-waiting".into())
+        .spawn(move || {
+            std::thread::sleep(WAITING_AFTER);
+            say_waiting(&path, stretch);
+        });
+    if let Err(e) = spawned {
+        log::warn!("settings: no thread to say {name} is waiting: {e}");
+    }
+}
+
+/// Only while the file is still in the stretch the timer started in.
+pub(crate) fn say_waiting(path: &Path, stretch: u64) {
+    let current = state().stretches.get(path).copied();
+    if current != Some(stretch) {
+        return;
+    }
+
+    say(Notice::Waiting {
+        file: file_name(path),
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn stretch_of(path: &Path) -> Option<u64> {
+    state().stretches.get(path).copied()
 }
 
 /// Read bad since its last good read or write. A save holds its change rather than write over it.
@@ -342,6 +438,7 @@ pub(crate) fn set_aside(path: &Path, what: &str, reason: &dyn Display) {
             say(Notice::Reset {
                 file: file_name(path),
                 copy,
+                kept: pending::sidecar(path).exists(),
             });
         }
 
@@ -671,6 +768,15 @@ mod tests {
             Notice::Reset {
                 file: "settings.json".into(),
                 copy: PathBuf::from("/data/settings.damaged-20261206-101500.json"),
+                kept: false,
+            },
+            Notice::Reset {
+                file: "settings.json".into(),
+                copy: PathBuf::from("/data/settings.damaged-20261206-101500.json"),
+                kept: true,
+            },
+            Notice::Waiting {
+                file: "settings.json".into(),
             },
             Notice::Held {
                 file: "accounts.json".into(),
@@ -697,6 +803,7 @@ mod tests {
         let reset = Notice::Reset {
             file: "settings.json".into(),
             copy: PathBuf::from("/data/settings.damaged-20261206-101500.json"),
+            kept: false,
         };
         let line = reset.line();
         assert!(line.contains("settings.json"));
@@ -704,5 +811,80 @@ mod tests {
 
         // The copy sits beside the file, so the folder stays out of a line that has to fit a toast.
         assert!(!line.contains("/data/"), "{line}");
+    }
+
+    // Notices are one queue per process, so the tests that drain it take turns.
+    static NOTICES: Mutex<()> = Mutex::new(());
+
+    fn notices_turn() -> MutexGuard<'static, ()> {
+        NOTICES.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn read_json(path: &Path) {
+        let _: Loaded<(serde_json::Value, String)> = load(path, "test");
+    }
+
+    fn waiting_for(name: &str) -> usize {
+        take_notices()
+            .into_iter()
+            .filter(|notice| matches!(notice, Notice::Waiting { file } if file == name))
+            .count()
+    }
+
+    #[test]
+    fn waiting_is_said_once_per_stretch_and_only_inside_it() {
+        let _turn = notices_turn();
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("waiting-stretch.json");
+        std::fs::write(&path, "{}").unwrap();
+        read_json(&path);
+
+        std::fs::write(&path, "{").unwrap();
+        read_json(&path);
+        let first = stretch_of(&path).unwrap();
+        say_waiting(&path, first);
+        say_waiting(&path, first);
+        assert_eq!(waiting_for("waiting-stretch.json"), 1);
+
+        // Parses again: a timer from that stretch says nothing.
+        std::fs::write(&path, "{}").unwrap();
+        read_json(&path);
+        assert!(!stale(&path));
+        say_waiting(&path, first);
+        assert_eq!(waiting_for("waiting-stretch.json"), 0);
+
+        std::fs::write(&path, "{").unwrap();
+        read_json(&path);
+        let second = stretch_of(&path).unwrap();
+        assert_ne!(first, second);
+        say_waiting(&path, second);
+        assert_eq!(waiting_for("waiting-stretch.json"), 1);
+    }
+
+    #[test]
+    fn a_reset_with_changes_held_for_it_says_they_came_back() {
+        let _turn = notices_turn();
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("kept-reset.json");
+
+        let mut kept = Vec::new();
+        for held in [false, true] {
+            std::fs::write(&path, "{").unwrap();
+            if held {
+                std::fs::write(pending::sidecar(&path), "{}").unwrap();
+            }
+
+            set_aside(&path, "test", &"broken");
+            kept.extend(
+                take_notices()
+                    .into_iter()
+                    .filter_map(|notice| match notice {
+                        Notice::Reset { file, kept, .. } if file == "kept-reset.json" => Some(kept),
+                        _ => None,
+                    }),
+            );
+        }
+
+        assert_eq!(kept, [false, true]);
     }
 }

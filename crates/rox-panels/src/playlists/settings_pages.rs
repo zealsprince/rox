@@ -155,3 +155,274 @@ impl PanelSettings for PlaylistsPanel {
         vec![rows, headers, art]
     }
 }
+
+impl PlaylistsPanel {
+    fn restyle(&mut self, cx: &mut Context<Self>) {
+        self.request_layout_save(cx);
+        cx.notify();
+    }
+
+    fn rows_rows<'a>(&mut self, rows: Rows<'a>, cx: &mut Context<Self>) -> Rows<'a> {
+        let (row_height, row_spacing) = (self.row_height, self.row_spacing);
+        rows.keyed(
+            "library-row-height",
+            &[],
+            settings_ui::scalar(
+                &self.row_scrub,
+                &self.value_edit,
+                row_height,
+                settings_ui::span(ROW_HEIGHT_MIN, ROW_HEIGHT_MAX, " px"),
+                |this: &mut Self, value, cx| {
+                    this.row_height = value;
+                    this.restyle(cx);
+                },
+                cx,
+            ),
+        )
+        .keyed(
+            "library-row-spacing",
+            &[],
+            settings_ui::scalar(
+                &self.row_spacing_scrub,
+                &self.value_edit,
+                row_spacing,
+                settings_ui::span(0., ROW_SPACING_MAX, " px"),
+                |this: &mut Self, value, cx| {
+                    this.row_spacing = value;
+                    this.restyle(cx);
+                },
+                cx,
+            ),
+        )
+        .keyed(
+            "library-stripes",
+            &[],
+            panel::toggle(
+                self.stripes,
+                |this: &mut Self, on, cx| {
+                    this.stripes = on;
+                    this.restyle(cx);
+                },
+                cx,
+            ),
+        )
+        .keyed(
+            "library-row-borders",
+            &[],
+            panel::toggle(
+                self.row_borders,
+                |this: &mut Self, on, cx| {
+                    this.row_borders = on;
+                    this.restyle(cx);
+                },
+                cx,
+            ),
+        )
+        .keyed(
+            "library-compact-plays",
+            &[],
+            panel::toggle(
+                self.compact_plays,
+                |this: &mut Self, on, cx| {
+                    this.compact_plays = on;
+                    this.restyle(cx);
+                },
+                cx,
+            ),
+        )
+    }
+
+    fn headings_rows<'a>(&mut self, rows: Rows<'a>, cx: &mut Context<Self>) -> Rows<'a> {
+        let expanded = self.config.headers == Headers::Expanded;
+        let (head_height, head_text) = (self.head_height, self.head_text);
+        let (gap_above, gap_below) = (self.header_gap_above, self.header_gap_below);
+        rows.row(
+            rox_i18n::t!("library-line-height"),
+            Some(rox_i18n::t!("playlists-line-height-description")),
+            settings_ui::scalar(
+                &self.head_scrub,
+                &self.value_edit,
+                head_height,
+                settings_ui::span(ROW_HEIGHT_MIN, HEAD_HEIGHT_MAX, " px"),
+                |this: &mut Self, value, cx| {
+                    this.head_height = value;
+                    this.restyle(cx);
+                },
+                cx,
+            ),
+        )
+        .keyed(
+            "library-text-size",
+            &[],
+            settings_ui::scalar(
+                &self.head_text_scrub,
+                &self.value_edit,
+                head_text,
+                settings_ui::span(HEAD_TEXT_MIN, HEAD_TEXT_MAX, " px"),
+                |this: &mut Self, value, cx| {
+                    this.head_text = value;
+                    this.restyle(cx);
+                },
+                cx,
+            ),
+        )
+        .keyed(
+            "library-flush-background",
+            &[],
+            panel::toggle(
+                self.header_flush,
+                |this: &mut Self, on, cx| {
+                    this.header_flush = on;
+                    this.restyle(cx);
+                },
+                cx,
+            ),
+        )
+        .keyed(
+            "library-gap-above",
+            &[],
+            settings_ui::scalar(
+                &self.header_gap_above_scrub,
+                &self.value_edit,
+                gap_above,
+                settings_ui::span(0., HEAD_GAP_MAX, " px"),
+                |this: &mut Self, value, cx| {
+                    this.header_gap_above = value;
+                    this.restyle(cx);
+                },
+                cx,
+            ),
+        )
+        .keyed(
+            "library-gap-below",
+            &[],
+            settings_ui::scalar(
+                &self.header_gap_below_scrub,
+                &self.value_edit,
+                gap_below,
+                settings_ui::span(0., HEAD_GAP_MAX, " px"),
+                |this: &mut Self, value, cx| {
+                    this.header_gap_below = value;
+                    this.restyle(cx);
+                },
+                cx,
+            ),
+        )
+        .when(!expanded, |rows| {
+            rows.block(
+                "library-header-row",
+                &[],
+                panel::arrange_editor(
+                    "playlists-head-compact",
+                    group_head::PIECES,
+                    &self.header_compact,
+                    |this: &mut Self, items, cx| {
+                        this.header_compact = items;
+                        this.restyle(cx);
+                    },
+                    cx,
+                ),
+            )
+        })
+        .when(expanded, |rows| {
+            rows.labelled(&rox_i18n::t!("playlists-name-line"), &[], || {
+                panel::setting_block(
+                    rox_i18n::t!("playlists-name-line"),
+                    Some(rox_i18n::t!("playlists-name-line-description")),
+                    None,
+                    panel::arrange_editor(
+                        "playlists-head-name",
+                        group_head::PIECES,
+                        &self.header_name_line,
+                        |this: &mut Self, items, cx| {
+                            this.header_name_line = items;
+                            this.restyle(cx);
+                        },
+                        cx,
+                    ),
+                )
+                .into_any_element()
+            })
+            .labelled(&rox_i18n::t!("playlists-meta-line"), &[], || {
+                panel::setting_block(
+                    rox_i18n::t!("playlists-meta-line"),
+                    Some(rox_i18n::t!("playlists-meta-line-description")),
+                    None,
+                    panel::arrange_editor(
+                        "playlists-head-meta",
+                        group_head::PIECES,
+                        &self.header_meta_line,
+                        |this: &mut Self, items, cx| {
+                            this.header_meta_line = items;
+                            this.restyle(cx);
+                        },
+                        cx,
+                    ),
+                )
+                .into_any_element()
+            })
+        })
+    }
+
+    fn art_rows<'a>(&mut self, rows: Rows<'a>, cx: &mut Context<Self>) -> Rows<'a> {
+        let (rounding, margin) = (self.art_rounding, self.art_margin);
+        rows.row(
+            rox_i18n::t!("head-piece-art"),
+            Some(rox_i18n::t!("playlists-art-description")),
+            panel::toggle(
+                self.header_art,
+                |this: &mut Self, on, cx| {
+                    this.header_art = on;
+                    this.restyle(cx);
+                },
+                cx,
+            ),
+        )
+        .keyed(
+            "library-art-rounding",
+            &[],
+            settings_ui::scalar(
+                &self.art_scrub,
+                &self.value_edit,
+                rounding,
+                settings_ui::span(0., ART_ROUNDING_MAX, " px"),
+                |this: &mut Self, value, cx| {
+                    this.art_rounding = value;
+                    this.restyle(cx);
+                },
+                cx,
+            ),
+        )
+        .keyed(
+            "library-art-position",
+            &[],
+            panel::choices_shared(
+                &[
+                    (rox_i18n::t!("side-left"), ArtSide::Left),
+                    (rox_i18n::t!("side-right"), ArtSide::Right),
+                ],
+                self.art_side,
+                |this: &mut Self, side, cx| {
+                    this.art_side = side;
+                    this.restyle(cx);
+                },
+                cx,
+            ),
+        )
+        .keyed(
+            "library-art-margin",
+            &[],
+            settings_ui::scalar(
+                &self.art_margin_scrub,
+                &self.value_edit,
+                margin,
+                settings_ui::span(0., ART_MARGIN_MAX, " px"),
+                |this: &mut Self, value, cx| {
+                    this.art_margin = value;
+                    this.restyle(cx);
+                },
+                cx,
+            ),
+        )
+    }
+}

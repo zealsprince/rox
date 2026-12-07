@@ -85,7 +85,10 @@ mod renderers_page;
 mod shader_page;
 mod storage_page;
 mod subsonic;
+mod typed;
 mod workspace_page;
+
+use typed::{Typed, TypedFields};
 
 use audio_page::output_mode;
 use library_page::seed_root_stats;
@@ -490,14 +493,10 @@ struct SettingsWindow {
     persist_palette: bool,
     _picker_changes: Vec<Subscription>,
     _lastfm_changes: Vec<Subscription>,
-    _broadcast_changes: Vec<Subscription>,
-    _ffmpeg_changed: Subscription,
+    typed: TypedFields,
+    _typed_changes: Vec<Subscription>,
     _exclude_submit: Subscription,
     _station_submit: Vec<Subscription>,
-    _capture_pattern_changed: Subscription,
-    _discord_line_changes: Vec<Subscription>,
-    _capture_album_changed: Subscription,
-    _acoustid_key_changed: Subscription,
     _scrobbler_changed: Subscription,
     _listenbrainz_changed: Subscription,
     _listenbrainz_submit: Vec<Subscription>,
@@ -723,36 +722,28 @@ impl SettingsWindow {
                 .masked(true)
                 .default_value(settings.accounts.lastfm.api_secret.clone())
         });
-        let scrobbler = state.scrobbler.clone();
-        let mut _lastfm_changes = Vec::with_capacity(2);
-        for (input, apply) in [
-            (
-                &lastfm_key,
-                (|s: &mut Scrobbler, value, cx: &mut gpui::Context<Scrobbler>| {
-                    s.set_api_key(value, cx)
-                }) as fn(&mut Scrobbler, String, &mut gpui::Context<Scrobbler>),
-            ),
-            (&lastfm_secret, |s, value, cx| s.set_api_secret(value, cx)),
-        ] {
-            _lastfm_changes.push(cx.subscribe(input, {
-                let scrobbler = scrobbler.clone();
-                move |this: &mut Self, input, event: &InputEvent, cx| match event {
-                    InputEvent::Change => {
-                        let value = input.read(cx).value().trim().to_string();
-                        scrobbler.update(cx, |s, cx| apply(s, value, cx));
-                        this.lastfm_check = None;
-                        this.lastfm_check_gen += 1;
-                        cx.notify();
-                    }
+        let _lastfm_changes = [&lastfm_key, &lastfm_secret]
+            .into_iter()
+            .map(|input| {
+                cx.subscribe(
+                    input,
+                    |this: &mut Self, _, event: &InputEvent, cx| match event {
+                        InputEvent::Change => {
+                            this.lastfm_check = None;
+                            this.lastfm_check_gen += 1;
+                            cx.notify();
+                        }
 
-                    InputEvent::Blur | InputEvent::PressEnter { .. } => {
-                        this.check_lastfm_pair(cx);
-                    }
+                        InputEvent::Blur | InputEvent::PressEnter { .. } => {
+                            this.commit_lastfm(cx);
+                            this.check_lastfm_pair(cx);
+                        }
 
-                    InputEvent::Focus => {}
-                }
-            }));
-        }
+                        InputEvent::Focus => {}
+                    },
+                )
+            })
+            .collect();
         let broadcast_host = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder_key("settings-audio-broadcast-host-placeholder", window, cx)
@@ -784,35 +775,6 @@ impl SettingsWindow {
                 .placeholder_key("settings-audio-broadcast-name-placeholder", window, cx)
                 .default_value(settings.broadcast.name.clone())
         });
-        let mut _broadcast_changes = Vec::with_capacity(6);
-        for (input, write) in [
-            (
-                &broadcast_host,
-                (|s: &mut Settings, value: String| s.broadcast.host = value)
-                    as fn(&mut Settings, String),
-            ),
-            (&broadcast_port, |s, value| {
-                s.broadcast.port = value.parse().unwrap_or(8000);
-            }),
-            (&broadcast_mount, |s, value| s.broadcast.mount = value),
-            (&broadcast_user, |s, value| s.broadcast.user = value),
-            (&broadcast_password, |s, value| s.broadcast.password = value),
-            (&broadcast_name, |s, value| s.broadcast.name = value),
-        ] {
-            _broadcast_changes.push(cx.subscribe(input, {
-                move |this: &mut Self, input, event: &InputEvent, cx| match event {
-                    InputEvent::Change => {
-                        let value = input.read(cx).value().trim().to_string();
-                        Settings::update(move |s| write(s, value));
-                        this.broadcast_dirty = true;
-                    }
-
-                    InputEvent::Blur | InputEvent::PressEnter { .. } => this.broadcast_moved(),
-
-                    InputEvent::Focus => {}
-                }
-            }));
-        }
         // Into accounts.json, not the settings file: a server password is a real credential.
         let subsonic: Vec<subsonic::SubsonicForm> = settings
             .accounts
@@ -878,14 +840,6 @@ impl SettingsWindow {
                 .placeholder("ffmpeg")
                 .default_value(settings.convert.ffmpeg.clone())
         });
-        let _ffmpeg_changed = cx.subscribe(&ffmpeg_path, |this, input, event: &InputEvent, cx| {
-            if let InputEvent::Change = event {
-                let value = input.read(cx).value().trim().to_string();
-                Settings::update(move |s| s.convert.ffmpeg = value);
-                this.ffmpeg_test = None;
-                cx.notify();
-            }
-        });
         let program_folders =
             plugins_page::ProgramFolders::new(&settings.program_folders, window, cx);
         let catalog_address =
@@ -906,69 +860,17 @@ impl SettingsWindow {
                 .placeholder(DEFAULT_PRESENCE_HOVER)
                 .default_value(settings.accounts.discord.hover_line.clone())
         });
-        let _discord_line_changes = vec![
-            cx.subscribe(
-                &discord_first_line,
-                |this: &mut Self, input, event: &InputEvent, cx| {
-                    if let InputEvent::Change = event {
-                        let value = input.read(cx).value().trim().to_string();
-                        Settings::update(move |s| s.accounts.discord.first_line = value);
-                        this.discord.update(cx, |d, cx| d.reload_config(cx));
-                        cx.notify();
-                    }
-                },
-            ),
-            cx.subscribe(
-                &discord_second_line,
-                |this: &mut Self, input, event: &InputEvent, cx| {
-                    if let InputEvent::Change = event {
-                        let value = input.read(cx).value().trim().to_string();
-                        Settings::update(move |s| s.accounts.discord.second_line = value);
-                        this.discord.update(cx, |d, cx| d.reload_config(cx));
-                        cx.notify();
-                    }
-                },
-            ),
-            cx.subscribe(
-                &discord_hover_line,
-                |this: &mut Self, input, event: &InputEvent, cx| {
-                    if let InputEvent::Change = event {
-                        let value = input.read(cx).value().trim().to_string();
-                        Settings::update(move |s| s.accounts.discord.hover_line = value);
-                        this.discord.update(cx, |d, cx| d.reload_config(cx));
-                        cx.notify();
-                    }
-                },
-            ),
-        ];
-
         let capture_pattern = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(settings::DEFAULT_CAPTURE_PATTERN)
                 .default_value(settings.capture.pattern.clone())
         });
-        let _capture_pattern_changed =
-            cx.subscribe(&capture_pattern, |_, input, event: &InputEvent, cx| {
-                if let InputEvent::Change = event {
-                    let value = input.read(cx).value().trim().to_string();
-                    Settings::update(move |s| s.capture.pattern = value);
-                    cx.notify();
-                }
-            });
 
         let capture_album = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder_key("settings-playback-capture-album-placeholder", window, cx)
                 .default_value(settings.capture.album.clone())
         });
-        let _capture_album_changed =
-            cx.subscribe(&capture_album, |_, input, event: &InputEvent, cx| {
-                if let InputEvent::Change = event {
-                    let value = input.read(cx).value().trim().to_string();
-                    Settings::update(move |s| s.capture.album = value);
-                    cx.notify();
-                }
-            });
 
         let acoustid_key = cx.new(|cx| {
             InputState::new(window, cx)
@@ -976,26 +878,25 @@ impl SettingsWindow {
                 .masked(true)
                 .default_value(settings.accounts.providers.acoustid_key.clone())
         });
-        let _acoustid_key_changed = cx.subscribe(
-            &acoustid_key,
-            |this, input, event: &InputEvent, cx| match event {
-                InputEvent::Change => {
-                    let value = input.read(cx).value().trim().to_string();
-                    this.providers.acoustid_key = value.clone();
-                    Settings::update(move |s| s.accounts.providers.acoustid_key = value);
-                    this.acoustid_check = None;
-                    this.acoustid_check_gen += 1;
-                    cx.notify();
-                }
-
-                InputEvent::Blur | InputEvent::PressEnter { .. } => {
-                    let value = input.read(cx).value().trim().to_string();
-                    this.check_acoustid_key(value, cx);
-                }
-
-                InputEvent::Focus => {}
-            },
-        );
+        let mut typed = TypedFields::default();
+        let _typed_changes = [
+            (Typed::BroadcastHost, &broadcast_host),
+            (Typed::BroadcastPort, &broadcast_port),
+            (Typed::BroadcastMount, &broadcast_mount),
+            (Typed::BroadcastUser, &broadcast_user),
+            (Typed::BroadcastPassword, &broadcast_password),
+            (Typed::BroadcastName, &broadcast_name),
+            (Typed::Ffmpeg, &ffmpeg_path),
+            (Typed::DiscordFirstLine, &discord_first_line),
+            (Typed::DiscordSecondLine, &discord_second_line),
+            (Typed::DiscordHoverLine, &discord_hover_line),
+            (Typed::CapturePattern, &capture_pattern),
+            (Typed::CaptureAlbum, &capture_album),
+            (Typed::AcoustidKey, &acoustid_key),
+        ]
+        .into_iter()
+        .map(|(kind, input)| typed.follow(kind, input, cx))
+        .collect();
 
         let search = cx.new(|cx| {
             SearchBox::new("query-search", "", window, cx)
@@ -1104,7 +1005,7 @@ impl SettingsWindow {
             output_devices,
             playback,
             thumbs: state.thumbs,
-            scrobbler,
+            scrobbler: state.scrobbler.clone(),
             listenbrainz: state.listenbrainz.clone(),
             librefm: state.librefm.clone(),
             discord: state.discord.clone(),
@@ -1243,18 +1144,14 @@ impl SettingsWindow {
             recording: None,
             _picker_changes,
             _lastfm_changes,
-            _broadcast_changes,
-            _ffmpeg_changed,
+            typed,
+            _typed_changes,
             _exclude_submit,
             _station_submit,
-            _capture_pattern_changed,
-            _discord_line_changes,
-            _capture_album_changed,
             acoustid_check: None,
             acoustid_check_gen: 0,
             lastfm_check: None,
             lastfm_check_gen: 0,
-            _acoustid_key_changed,
             _scrobbler_changed,
             _listenbrainz_changed,
             _listenbrainz_submit,
@@ -1276,12 +1173,58 @@ impl SettingsWindow {
     }
 
     fn flush_pending_edits(&mut self, this: WeakEntity<Self>, cx: &mut App) -> Task<()> {
-        self.broadcast_moved();
+        self.commit_typed(cx);
+        self.commit_lastfm(cx);
         self.commit_plugin_config(cx);
         self.commit_program_folders(cx);
         self.commit_catalog_address(cx);
 
         self.subsonic_commit(this, cx).unwrap_or(Task::ready(()))
+    }
+
+    fn typed_changed(&mut self, typed: Typed, input: &Entity<InputState>, cx: &mut Context<Self>) {
+        self.typed.touch(typed);
+
+        match typed {
+            Typed::Ffmpeg => self.ffmpeg_test = None,
+
+            Typed::AcoustidKey => {
+                self.providers.acoustid_key = input.read(cx).value().trim().to_string();
+                self.acoustid_check = None;
+                self.acoustid_check_gen += 1;
+            }
+
+            _ => {}
+        }
+
+        cx.notify();
+    }
+
+    /// Writes what the free-text fields hold, then lets what follows them catch up.
+    fn commit_typed(&mut self, cx: &mut App) {
+        let changed = self.typed.commit(cx);
+
+        if changed.iter().any(|typed| typed.is_discord()) {
+            self.discord.update(cx, |d, cx| d.reload_config(cx));
+        }
+        if changed.iter().any(|typed| typed.is_broadcast()) {
+            self.broadcast_dirty = true;
+        }
+        self.broadcast_moved();
+    }
+
+    fn commit_lastfm(&mut self, cx: &mut App) {
+        let key = self.lastfm_key.read(cx).value().trim().to_string();
+        let secret = self.lastfm_secret.read(cx).value().trim().to_string();
+
+        self.scrobbler.update(cx, |s, cx| {
+            if s.config().api_key != key {
+                s.set_api_key(key, cx);
+            }
+            if s.config().api_secret != secret {
+                s.set_api_secret(secret, cx);
+            }
+        });
     }
 
     fn label_for(&self, id: &str, fallback: &str) -> String {

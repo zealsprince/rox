@@ -939,6 +939,8 @@ impl SettingsWindow {
     }
 
     fn set_broadcast_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
+        // A click doesn't take the focus, so a field still being typed in hasn't saved.
+        self.commit_typed(cx);
         Settings::update(move |s| s.broadcast.enabled = on);
         crate::integrations::broadcast::apply();
         cx.notify();
@@ -976,6 +978,7 @@ impl SettingsWindow {
     }
 
     fn test_ffmpeg(&mut self, cx: &mut Context<Self>) {
+        self.commit_typed(cx);
         cx.spawn(async move |this, cx| {
             let answer = cx
                 .background_executor()

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use rox_design::palette;
 
-use super::{GainModeSetting, keys};
+use super::{GainModeSetting, declared};
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -192,11 +192,11 @@ pub fn set_rating_dots(on: bool, cx: &mut App) {
 }
 
 pub fn hide_menubar() -> bool {
-    keys::HIDE_MENUBAR.now()
+    declared::HIDE_MENUBAR.now()
 }
 
 pub fn set_hide_menubar(on: bool, cx: &mut App) {
-    keys::HIDE_MENUBAR.apply(on, cx);
+    declared::HIDE_MENUBAR.apply(on, cx);
 }
 
 /// Which of the menubar's status-side buttons draw.
@@ -254,33 +254,33 @@ pub fn set_menubar_buttons(buttons: MenubarButtons, cx: &mut App) {
 }
 
 pub fn fold_case() -> bool {
-    keys::FOLD_CASE.now()
+    declared::FOLD_CASE.now()
 }
 
 pub fn set_fold_case(on: bool) {
-    keys::FOLD_CASE.store(on);
+    declared::FOLD_CASE.store(on);
 }
 
 pub fn show_readings() -> bool {
-    keys::SHOW_READINGS.now()
+    declared::SHOW_READINGS.now()
 }
 
 pub fn set_show_readings(on: bool, cx: &mut App) {
-    keys::SHOW_READINGS.apply(on, cx);
+    declared::SHOW_READINGS.apply(on, cx);
 }
 
 pub const DEFAULT_LEADING_ZERO: bool = false;
 
 pub fn leading_zero() -> bool {
-    keys::LEADING_ZERO.now()
+    declared::LEADING_ZERO.now()
 }
 
 pub fn set_leading_zero(on: bool, cx: &mut App) {
-    keys::LEADING_ZERO.apply(on, cx);
+    declared::LEADING_ZERO.apply(on, cx);
 }
 
 pub fn os_decorations() -> bool {
-    keys::OS_DECORATIONS.now()
+    declared::OS_DECORATIONS.now()
 }
 
 pub fn window_decorations() -> WindowDecorations {
@@ -292,7 +292,7 @@ pub fn window_decorations() -> WindowDecorations {
 }
 
 pub fn set_os_decorations(on: bool) {
-    keys::OS_DECORATIONS.store(on);
+    declared::OS_DECORATIONS.store(on);
 }
 
 static BARE_CHILD_WINDOWS: AtomicBool = AtomicBool::new(false);
@@ -367,43 +367,43 @@ pub fn set_chrome_side(side: ChromeSide) {
 }
 
 pub fn resize_border() -> bool {
-    keys::RESIZE_BORDER.now()
+    declared::RESIZE_BORDER.now()
 }
 
 pub fn set_resize_border(on: bool) {
-    keys::RESIZE_BORDER.store(on);
+    declared::RESIZE_BORDER.store(on);
 }
 
 pub fn seams() -> bool {
-    keys::SEAMS.now()
+    declared::SEAMS.now()
 }
 
 pub fn set_seams(on: bool, cx: &mut App) {
-    keys::SEAMS.apply(on, cx);
+    declared::SEAMS.apply(on, cx);
 }
 
 pub fn design_mode() -> bool {
-    keys::DESIGN_MODE.now()
+    declared::DESIGN_MODE.now()
 }
 
 pub fn set_design_mode(on: bool, cx: &mut App) {
-    keys::DESIGN_MODE.apply(on, cx);
+    declared::DESIGN_MODE.apply(on, cx);
 }
 
 pub fn resize_lock() -> bool {
-    keys::RESIZE_LOCK.now()
+    declared::RESIZE_LOCK.now()
 }
 
 pub fn set_resize_lock(on: bool, cx: &mut App) {
-    keys::RESIZE_LOCK.apply(on, cx);
+    declared::RESIZE_LOCK.apply(on, cx);
 }
 
 pub fn quit_to_tray() -> bool {
-    keys::QUIT_TO_TRAY.now()
+    declared::QUIT_TO_TRAY.now()
 }
 
 pub fn set_quit_to_tray(on: bool, cx: &mut App) {
-    keys::QUIT_TO_TRAY.apply(on, cx);
+    declared::QUIT_TO_TRAY.apply(on, cx);
 }
 
 static TRACK_NOTIFICATIONS: AtomicBool = AtomicBool::new(false);

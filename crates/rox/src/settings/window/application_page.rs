@@ -283,7 +283,7 @@ impl SettingsWindow {
                 icons::LAYOUT_DASHBOARD,
                 rox_i18n::t!("settings-application-section-layout"),
                 None,
-                |rows| rows.declared(&keys::RESIZE_LOCK, cx),
+                |rows| rows.toggle(&declared::RESIZE_LOCK, cx),
             ))
             .section(Section::new(
                 q,
@@ -292,7 +292,7 @@ impl SettingsWindow {
                 None,
                 |rows| {
                     rows.when(tray::supported(), |rows| {
-                        rows.declared(&keys::QUIT_TO_TRAY, cx)
+                        rows.toggle(&declared::QUIT_TO_TRAY, cx)
                             .when(tray_missing, |rows| {
                                 rows.custom(&["tray", "icon", "quit"], || {
                                     div()

@@ -71,7 +71,7 @@ use gpui::{
 };
 use gpui_component::Root;
 
-use rox_core::settings::keys;
+use rox_core::settings::declared;
 use rox_core::settings::{
     MIN_WINDOW_SIZE, Settings, layouts, note_first_run, note_os_appearance, os_decorations,
     resize_border, seed_os_appearance, set_acoustic_analysis, set_app_font, set_app_frame,
@@ -502,8 +502,8 @@ fn main() {
         set_child_titlebar(settings.look.bundle.appearance.child_titlebar);
         set_chrome_style(settings.look.bundle.appearance.chrome_style);
         set_chrome_side(settings.look.bundle.appearance.chrome_side);
-        keys::seed_look(&settings.look.bundle.appearance, cx);
-        keys::seed_core(&settings, cx);
+        declared::seed_look(&settings.look.bundle.appearance, cx);
+        declared::seed_core(&settings, cx);
         hook_settings();
         rox_library::genre::set_split_compounds(settings.split_genre_compounds);
         rox_library::writer::set_break_hard_links(settings.break_hard_links);
@@ -555,9 +555,9 @@ fn main() {
 
 /// The app's part of a declared setting's change, which rox-core can't name. A seed never runs it.
 fn hook_settings() {
-    keys::OS_DECORATIONS.on_change(workspace::apply_decorations);
-    keys::RESIZE_BORDER.on_change(workspace::apply_resize_border);
-    keys::QUIT_TO_TRAY.on_change(|cx| {
+    declared::OS_DECORATIONS.on_change(workspace::apply_decorations);
+    declared::RESIZE_BORDER.on_change(workspace::apply_resize_border);
+    declared::QUIT_TO_TRAY.on_change(|cx| {
         integrations::tray::sync(cx);
         cx.refresh_windows();
     });

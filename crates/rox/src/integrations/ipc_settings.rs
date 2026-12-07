@@ -4,7 +4,7 @@
 use gpui::App;
 use serde_json::{Value, json};
 
-use rox_core::settings::keys::{self, Toggle};
+use rox_core::settings::declared::{self, Toggle};
 use rox_core::settings::{
     self, AppearanceBundle, ChromeSide, ChromeStyle, RatingStyle, ReduceMotion, Settings, Theme,
 };
@@ -397,8 +397,8 @@ impl Row {
 }
 
 fn rows() -> impl Iterator<Item = Row> {
-    let look = keys::LOOK.iter().filter(|toggle| toggle.socket);
-    let core = keys::CORE.iter().filter(|toggle| toggle.socket);
+    let look = declared::LOOK.iter().filter(|toggle| toggle.socket);
+    let core = declared::CORE.iter().filter(|toggle| toggle.socket);
 
     KEYS.iter()
         .map(Row::Hand)

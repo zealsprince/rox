@@ -437,8 +437,8 @@ impl SettingsWindow {
                         ],
                         panel::toggle(link_on, Self::set_link_recordings, cx),
                     )
-                    .declared(&keys::SHOW_READINGS, cx)
-                    .declared(&keys::LEADING_ZERO, cx)
+                    .toggle(&declared::SHOW_READINGS, cx)
+                    .toggle(&declared::LEADING_ZERO, cx)
                     .keyed(
                         "settings-library-split-genres",
                         &["separator", "multi-genre"],

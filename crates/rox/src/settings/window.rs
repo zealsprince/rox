@@ -26,7 +26,7 @@ use crate::replaygain_job;
 use crate::startup::{updater, updates};
 use crate::tempo_job;
 use crate::workspace::{ApplyShaders, Workspace};
-use rox_core::settings::keys::{self, Shard, Toggle};
+use rox_core::settings::declared::{self, Shard, Toggle};
 use rox_core::settings::layouts::Preset;
 use rox_core::settings::{
     self, AcousticSave, BORDER_MAX, ChromeSide, ChromeStyle, DEFAULT_PRESENCE_FIRST_LINE,
@@ -1701,20 +1701,12 @@ impl Render for SettingsWindow {
 
 /// A row for a declared toggle. Label, search words and switch come from the declaration, and a
 /// flip runs its whole change.
-trait DeclaredRow {
-    fn declared<S: Shard, P: 'static>(
-        self,
-        toggle: &'static Toggle<S>,
-        cx: &mut Context<P>,
-    ) -> Self;
+trait ToggleRow {
+    fn toggle<S: Shard, P: 'static>(self, toggle: &'static Toggle<S>, cx: &mut Context<P>) -> Self;
 }
 
-impl DeclaredRow for Rows<'_> {
-    fn declared<S: Shard, P: 'static>(
-        self,
-        toggle: &'static Toggle<S>,
-        cx: &mut Context<P>,
-    ) -> Self {
+impl ToggleRow for Rows<'_> {
+    fn toggle<S: Shard, P: 'static>(self, toggle: &'static Toggle<S>, cx: &mut Context<P>) -> Self {
         let switch = panel::toggle(
             toggle.now(),
             move |_: &mut P, on, cx| {

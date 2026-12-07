@@ -1,8 +1,8 @@
 pub mod assets;
 mod bundle;
+pub mod declared;
 mod files;
 pub mod guard;
-pub mod keys;
 pub mod layouts;
 mod legacy;
 mod live;

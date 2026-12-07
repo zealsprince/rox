@@ -688,14 +688,14 @@ impl SettingsWindow {
                             cx,
                         ),
                     )
-                    .declared(&keys::DESIGN_MODE, cx)
-                    .declared(&keys::HIDE_MENUBAR, cx)
+                    .toggle(&declared::DESIGN_MODE, cx)
+                    .toggle(&declared::HIDE_MENUBAR, cx)
                     .keyed(
                         motion_key,
                         &["animation", "motion", "accessibility", "still"],
                         motion,
                     )
-                    .declared(&keys::OS_DECORATIONS, cx)
+                    .toggle(&declared::OS_DECORATIONS, cx)
                     .keyed(
                         "settings-appearance-bare-child-windows",
                         &["title bar", "chrome", "frameless", "settings", "popout"],
@@ -757,7 +757,7 @@ impl SettingsWindow {
                         },
                     )
                     .when(cfg!(target_os = "windows"), |rows| {
-                        rows.declared(&keys::RESIZE_BORDER, cx)
+                        rows.toggle(&declared::RESIZE_BORDER, cx)
                     })
                 },
             ))
@@ -946,7 +946,7 @@ impl SettingsWindow {
                             cx,
                         ),
                     )
-                    .declared(&keys::SEAMS, cx)
+                    .toggle(&declared::SEAMS, cx)
                     .keyed(
                         "settings-appearance-slider-rounding",
                         &["corner radius", "rounded", "volume", "square"],

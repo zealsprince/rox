@@ -914,7 +914,7 @@ fn show_look(bundle: &WorkspaceBundle, cx: &mut App) {
     settings::set_child_titlebar(a.child_titlebar);
     settings::set_chrome_style(a.chrome_style);
     settings::set_chrome_side(a.chrome_side);
-    settings::keys::seed_look(a, cx);
+    settings::declared::seed_look(a, cx);
     settings::set_backdrop_visual_look(&a.milkdrop);
     crate::backdrop_visual::wake(cx);
     crate::workspace::apply_decorations(cx);

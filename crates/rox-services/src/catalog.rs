@@ -490,9 +490,14 @@ impl Library {
                     .await;
 
                 // Any other failure is no longer a lock, and it never stopped a launch before.
-                if !tidied.is_err_and(|e| store::is_busy(&e)) {
+                if !tidied.as_ref().is_err_and(store::is_busy) {
                     this.update(cx, |this, cx| {
                         this.locked = None;
+
+                        // The first load ran without this prune, so it still shows those rows.
+                        if tidied.is_ok_and(|gone| gone > 0) {
+                            this.reload_projection(cx);
+                        }
                         cx.notify();
                     })
                     .ok();
@@ -2851,8 +2856,9 @@ fn open_db(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-/// Every attempt at the launch writes, the first and each retry, goes through here.
-fn tidy_briefly(conn: &mut Connection) -> rusqlite::Result<()> {
+/// Every attempt at the launch writes, the first and each retry, goes through here. It answers
+/// how many rows of departed sources it removed.
+fn tidy_briefly(conn: &mut Connection) -> rusqlite::Result<usize> {
     briefly(conn, tidy_at_launch)
 }
 
@@ -2866,12 +2872,12 @@ fn briefly<T>(
 
 /// The writes a launch makes on a library that may already be tidy. Errors other than a lock
 /// were always shrugged off here, and still are by the caller.
-fn tidy_at_launch(conn: &mut Connection) -> rusqlite::Result<()> {
-    crate::sources::depart_at_startup(conn);
+fn tidy_at_launch(conn: &mut Connection) -> rusqlite::Result<usize> {
+    let departed = crate::sources::depart_at_startup(conn);
 
     let ensured = playlists::ensure_favourites(conn, now_secs()).map(|_| ());
     let deduped = playlists::dedupe_favourites(conn, now_secs()).map(|_| ());
-    ensured.and(deduped)
+    ensured.and(deduped).and(departed)
 }
 
 /// A library step that failed, as the status line words it. The reason is the database's own

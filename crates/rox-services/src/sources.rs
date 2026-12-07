@@ -16,7 +16,7 @@ use rox_library::cue::{Origin, PLUGIN_PREFIX};
 use rox_library::members;
 use rox_library::playlists;
 use rox_library::replaygain::ReplayGain;
-use rox_library::rusqlite::Connection;
+use rox_library::rusqlite::{self, Connection};
 use rox_library::stations::{self, Station};
 use rox_library::store;
 use rox_net::sources::subsonic::{Server, ServerInfo};
@@ -271,45 +271,61 @@ fn kept_plugins(records: &[PluginRecord]) -> Option<HashSet<String>> {
     Some(plugin_records(records).map(plugin_source).collect())
 }
 
-fn drop_departed(conn: &mut Connection, kept: &Kept) -> usize {
-    let departed: Vec<String> = store::sources(conn)
-        .unwrap_or_default()
+/// Stops at the first failure, so a lock reaches the caller instead of passing for "none left".
+fn drop_departed(conn: &mut Connection, kept: &Kept) -> rusqlite::Result<usize> {
+    let departed: Vec<String> = store::sources(conn)?
         .into_iter()
         .map(|(source, _)| source)
         .filter(|source| kept.departs(source))
         .collect();
 
     let nothing = HashSet::new();
-    departed
-        .iter()
-        .filter_map(|source| match source.starts_with(PLUGIN_PREFIX) {
-            true => members::remove_source(conn, source).ok(),
-            false => store::prune_source(conn, source, &nothing).ok(),
-        })
-        .sum()
+    let mut gone = 0;
+    for source in &departed {
+        gone += if source.starts_with(PLUGIN_PREFIX) {
+            members::remove_source(conn, source)?
+        } else {
+            store::prune_source(conn, source, &nothing)?
+        };
+    }
+    Ok(gone)
 }
 
 fn prune_for(conn: &mut Connection, accounts: &AccountsState) -> usize {
-    drop_departed(conn, &kept_ids(accounts))
+    drop_departed_or_warn(conn, &kept_ids(accounts))
 }
 
-pub fn depart_at_startup(conn: &mut Connection) -> usize {
+fn drop_departed_or_warn(conn: &mut Connection, kept: &Kept) -> usize {
+    drop_departed(conn, kept).unwrap_or_else(|e| {
+        log::warn!("sources: removing departed rows failed: {e}");
+        0
+    })
+}
+
+/// The rows a launch removed for sources that have left. Runs until one attempt lands, so a
+/// lock at launch leaves it for the retry instead of for the next launch.
+pub fn depart_at_startup(conn: &mut Connection) -> rusqlite::Result<usize> {
     static DONE: AtomicBool = AtomicBool::new(false);
 
     depart_once(conn, &accounts_state(), &DONE)
 }
 
-fn depart_once(conn: &mut Connection, accounts: &AccountsState, done: &AtomicBool) -> usize {
-    if syncing() || done.swap(true, Ordering::Relaxed) {
-        return 0;
+fn depart_once(
+    conn: &mut Connection,
+    accounts: &AccountsState,
+    done: &AtomicBool,
+) -> rusqlite::Result<usize> {
+    if syncing() || done.load(Ordering::Relaxed) {
+        return Ok(0);
     }
 
-    let gone = prune_for(conn, accounts);
+    let gone = drop_departed(conn, &kept_ids(accounts))?;
+    done.store(true, Ordering::Relaxed);
     if gone > 0 {
         log::info!("sources: {gone} rows of departed sources removed at startup");
     }
 
-    gone
+    Ok(gone)
 }
 
 pub fn follow_accounts(library: Entity<Library>, cx: &mut App) -> Task<usize> {
@@ -405,7 +421,7 @@ fn remove_rows(conn: &mut Connection, source: Option<&str>, left: &AccountsState
         subsonic: left.subsonic_servers.iter().map(source_of).collect(),
         plugins: kept_plugins(&left.plugins),
     };
-    let departed = drop_departed(conn, &kept);
+    let departed = drop_departed_or_warn(conn, &kept);
 
     own + departed
 }
@@ -1590,7 +1606,7 @@ mod tests {
             subsonic: Some(HashSet::from([home.clone()])),
             plugins: None,
         };
-        assert_eq!(drop_departed(&mut conn, &kept), 2);
+        assert_eq!(drop_departed(&mut conn, &kept).unwrap(), 2);
 
         assert_eq!(count(&conn, "radio"), 1);
         assert_eq!(count(&conn, "local"), 1);
@@ -1925,7 +1941,7 @@ mod tests {
 
         assert_eq!(prune_for(&mut conn, &on), 0);
         assert_eq!(
-            depart_once(&mut conn, &on, &AtomicBool::new(false)),
+            depart_once(&mut conn, &on, &AtomicBool::new(false)).unwrap(),
             0,
             "deleting the folder is how many people update a plugin"
         );
@@ -1968,7 +1984,7 @@ mod tests {
         let done = AtomicBool::new(false);
 
         assert_eq!(
-            depart_once(&mut conn, &state(&[], &[plugin("other", true)]), &done),
+            depart_once(&mut conn, &state(&[], &[plugin("other", true)]), &done).unwrap(),
             2
         );
         assert_eq!(count(&conn, "plugin:demo"), 0);
@@ -1976,7 +1992,7 @@ mod tests {
 
         let mut again = library(&["plugin:demo"]);
         assert_eq!(
-            depart_once(&mut again, &state(&[], &[plugin("other", true)]), &done),
+            depart_once(&mut again, &state(&[], &[plugin("other", true)]), &done).unwrap(),
             0
         );
         assert_eq!(count(&again, "plugin:demo"), 2);
@@ -1987,7 +2003,7 @@ mod tests {
         let mut conn = library(&["plugin:demo"]);
 
         assert_eq!(
-            depart_once(&mut conn, &state(&[], &[]), &AtomicBool::new(false)),
+            depart_once(&mut conn, &state(&[], &[]), &AtomicBool::new(false)).unwrap(),
             0
         );
         assert_eq!(count(&conn, "plugin:demo"), 2);
@@ -1998,8 +2014,27 @@ mod tests {
         let mut conn = library(&["plugin:demo"]);
 
         let left = state(&[], &[plugin("demo", false)]);
-        assert_eq!(depart_once(&mut conn, &left, &AtomicBool::new(false)), 0);
+        assert_eq!(
+            depart_once(&mut conn, &left, &AtomicBool::new(false)).unwrap(),
+            0
+        );
         assert_eq!(count(&conn, "plugin:demo"), 2);
+    }
+
+    #[test]
+    fn a_failed_startup_prune_runs_again_until_one_lands() {
+        let done = AtomicBool::new(false);
+        let left = state(&[], &[plugin("other", true)]);
+
+        // No tracks table stands in for a lock: the read fails, so nothing is marked done.
+        let mut unreadable = Connection::open_in_memory().unwrap();
+        assert!(depart_once(&mut unreadable, &left, &done).is_err());
+        assert!(!done.load(Ordering::Relaxed));
+
+        let mut conn = library(&["plugin:demo"]);
+        assert_eq!(depart_once(&mut conn, &left, &done).unwrap(), 2);
+        assert!(done.load(Ordering::Relaxed));
+        assert_eq!(count(&conn, "plugin:demo"), 0);
     }
 
     #[test]

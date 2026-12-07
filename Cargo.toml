@@ -39,8 +39,13 @@ license = "AGPL-3.0-only"
 # slower than optimized, which turned waveform peak generation into a ten
 # second stall under `cargo run`. Deps only rebuild when they change, so this
 # is a one-time compile cost.
+#
+# Dependencies keep line tables only. A panic through a dependency still shows
+# its frames with file and line, inlined ones included, but full debug info
+# made the dev binary 2.5 GB instead of 1.75 GB and the target dir 5 GB bigger.
 [profile.dev.package."*"]
 opt-level = 3
+debug = "line-tables-only"
 
 # The "*" override covers dependencies only, not workspace members, and
 # rox-viz's FFT is a hot loop on the UI thread every pump tick. Unoptimized

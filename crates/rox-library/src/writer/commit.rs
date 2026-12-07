@@ -211,7 +211,7 @@ enum Stage {
 /// The clones this rox is writing right now, which a sweep never touches however old they look.
 static WRITING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
-struct Writing(PathBuf);
+pub struct Writing(PathBuf);
 
 impl Writing {
     fn start(tmp: &Path) -> Writing {
@@ -558,10 +558,88 @@ fn sync_folder(path: &Path) {
 
 pub const CLONE_SUFFIX: &str = ".rox-write";
 
+/// A case-only rename parks the file under this name between its two renames.
+pub const HOP_SUFFIX: &str = ".rox-move";
+
+/// A name rox only ever writes through, so the watcher passes over it.
 pub fn is_clone_path(path: &Path) -> bool {
     path.file_name()
         .and_then(|n| n.to_str())
-        .is_some_and(|n| n.ends_with(CLONE_SUFFIX))
+        .is_some_and(|n| n.ends_with(CLONE_SUFFIX) || n.ends_with(HOP_SUFFIX))
+}
+
+pub fn hop_path(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(HOP_SUFFIX);
+    path.with_file_name(name)
+}
+
+/// Keeps a scan off `path` for as long as the guard lives, as a write in progress does.
+pub fn hold(path: &Path) -> Writing {
+    Writing::start(path)
+}
+
+/// Puts back a file a case-only rename left under its hop name, found by a scan of `root`. Until
+/// the second rename the hop is the only copy of the track, so a crash between the two would
+/// otherwise lose it from the library.
+///
+/// One goes back only when it is a plain file inside `root`, nothing here holds it, the name
+/// without the suffix is an audio file's, and nothing has that name now. Returns the paths put
+/// back. Nothing is deleted or overwritten, so a stranger's file that happens to fit only gets
+/// the name it already spells out.
+pub fn restore_hops(root: &Path, clones: &[PathBuf]) -> Vec<PathBuf> {
+    let Ok(root) = fs::canonicalize(root) else {
+        return Vec::new();
+    };
+    let writing = WRITING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+
+    let mut restored = Vec::new();
+    for hop in clones {
+        let Some(original) = orphaned_hop(&root, hop, &writing) else {
+            continue;
+        };
+
+        // Checked again right before, since a rename onto a taken name replaces it on Windows.
+        if fs::symlink_metadata(&original).is_ok() {
+            continue;
+        }
+
+        match fs::rename(hop, &original) {
+            Ok(()) => {
+                log::info!(
+                    "put {} back, left by a rename that didn't finish",
+                    original.display()
+                );
+                restored.push(original);
+            }
+            Err(e) => log::warn!("couldn't put {} back: {e}", hop.display()),
+        }
+    }
+
+    restored
+}
+
+fn orphaned_hop(root: &Path, hop: &Path, writing: &[PathBuf]) -> Option<PathBuf> {
+    let meta = fs::symlink_metadata(hop).ok()?;
+    if !meta.is_file() || writing.iter().any(|held| held == hop) {
+        return None;
+    }
+
+    let name = hop.file_name()?.to_str()?.strip_suffix(HOP_SUFFIX)?;
+    let original = hop.with_file_name(name);
+    let inside = hop
+        .parent()
+        .and_then(|folder| fs::canonicalize(folder).ok())
+        .is_some_and(|folder| folder.starts_with(root));
+    let absent = matches!(
+        fs::symlink_metadata(&original),
+        Err(e) if e.kind() == ErrorKind::NotFound
+    );
+
+    (inside && absent && crate::scanner::is_audio(&original)).then_some(original)
 }
 
 pub(crate) fn tmp_path(path: &Path) -> PathBuf {

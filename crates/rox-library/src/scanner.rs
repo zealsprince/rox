@@ -52,6 +52,8 @@ pub fn scan(
     let mut walk = Walk::default();
     collect(root, root, exclude, &mut walk);
     crate::writer::sweep_clones(root, &walk.clones);
+    walk.audio
+        .extend(crate::writer::restore_hops(root, &walk.clones));
 
     // Sort by the string form: the prune binary-searches stored path strings, and PathBuf order
     // puts "/m/a/b.mp3" before "/m/a.mp3".
@@ -976,6 +978,54 @@ mod tests {
             hop.exists(),
             "a clone with nothing beside it may be the only copy"
         );
+    }
+
+    #[test]
+    fn a_scan_puts_back_the_file_a_crashed_rename_left_parked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = writer::scratch(&tmp, "hops");
+        let park = |name: &str| {
+            let track = writer::mp3_file(&root, name);
+            let hop = writer::hop_path(&track);
+            std::fs::rename(&track, &hop).unwrap();
+            (track, hop)
+        };
+
+        // A crash between the two renames: the hop is the only copy.
+        let (lost, lost_hop) = park("lost.mp3");
+        let bytes = std::fs::read(&lost_hop).unwrap();
+
+        // Something took the old name since, so putting it back would replace that.
+        let (taken, taken_hop) = park("taken.mp3");
+        std::fs::write(&taken, b"someone else's").unwrap();
+
+        // A name that isn't an audio file's, and a hop a rename here still holds.
+        let notes = root.join("notes.txt.rox-move");
+        std::fs::write(&notes, b"not ours").unwrap();
+        let (_, busy_hop) = park("busy.mp3");
+        let held = writer::hold(&busy_hop);
+
+        let mut conn = Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+        scan(&mut conn, &root, &Exclusions::default(), |_, _, _| true).unwrap();
+        drop(held);
+
+        assert_eq!(
+            std::fs::read(&lost).unwrap(),
+            bytes,
+            "back under its old name"
+        );
+        assert!(!lost_hop.exists());
+        let paths = store::local_files(&conn).unwrap();
+        assert!(
+            paths.contains_key(lost.to_str().unwrap()),
+            "and indexed by the same scan"
+        );
+
+        assert_eq!(std::fs::read(&taken).unwrap(), b"someone else's");
+        assert!(taken_hop.exists());
+        assert!(notes.exists());
+        assert!(busy_hop.exists());
     }
 
     #[test]

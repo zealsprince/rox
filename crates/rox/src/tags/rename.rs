@@ -16,7 +16,7 @@ use rox_core::settings::Settings;
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_library::lyrics;
-use rox_library::writer::{CLONE_SUFFIX, Field};
+use rox_library::writer::{self, CLONE_SUFFIX, Field};
 use rox_panel_api::panel::{self, AppState};
 use rox_panel_kit::ui::{self as settings_ui, Seg, kbd_line, section, small_button};
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
@@ -211,8 +211,8 @@ fn plan(tracks: &[Track], pattern: &guess::Pattern, exists: &dyn Fn(&Path) -> bo
     moves
 }
 
-/// The writer's clone naming, so the watcher ignores the hop.
-fn hop_path(path: &Path) -> PathBuf {
+/// The writer's clone naming, so the watcher ignores the copy.
+fn copy_path(path: &Path) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(CLONE_SUFFIX);
     path.with_file_name(name)
@@ -233,15 +233,18 @@ fn move_file(from: &Path, to: &Path, case_only: bool) -> Result<(), String> {
     if let Some(dir) = to.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
+    // Between the two renames the hop is the only copy. A crash there leaves it for the next
+    // scan to put back under its old name. The hold keeps a scan in this rox off it meanwhile.
     if case_only {
-        let hop = hop_path(from);
+        let hop = writer::hop_path(from);
+        let _held = writer::hold(&hop);
         fs::rename(from, &hop).map_err(|e| format!("{e}"))?;
         return fs::rename(&hop, to).map_err(|e| format!("{e}"));
     }
     match fs::rename(from, to) {
         Ok(()) => Ok(()),
         Err(e) if cross_device(&e) => {
-            let hop = hop_path(to);
+            let hop = copy_path(to);
             let copy = (|| -> std::io::Result<()> {
                 rox_package::fresh::copy(from, &hop)?;
                 fs::File::open(&hop)?.sync_all()?;
@@ -826,6 +829,7 @@ impl Render for RenameFiles {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rox_library::writer::HOP_SUFFIX;
 
     fn track(from: &str, sub: u16, root: Option<&str>, values: &[(Field, &str)]) -> Track {
         Track {
@@ -994,7 +998,7 @@ mod tests {
         let left: Vec<_> = fs::read_dir(cased.parent().unwrap())
             .unwrap()
             .filter_map(|e| e.ok().map(|e| e.file_name()))
-            .filter(|n| n.to_string_lossy().contains(CLONE_SUFFIX))
+            .filter(|n| n.to_string_lossy().contains(HOP_SUFFIX))
             .collect();
         assert!(left.is_empty(), "the hop file doesn't survive the move");
 

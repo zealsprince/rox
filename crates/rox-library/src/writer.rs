@@ -24,9 +24,9 @@ use crate::replaygain::{self, ReplayGain};
 mod commit;
 pub(crate) use self::commit::tmp_path;
 pub use self::commit::{
-    CLONE_SUFFIX, Failure, Refusal, WriteError, break_hard_links, commit, commit_batch,
-    commit_embedding, commit_key, commit_replay_gain, commit_with, is_clone_path,
-    set_break_hard_links, sweep_clones, writes_to_file,
+    CLONE_SUFFIX, Failure, HOP_SUFFIX, Refusal, WriteError, Writing, break_hard_links, commit,
+    commit_batch, commit_embedding, commit_key, commit_replay_gain, commit_with, hold, hop_path,
+    is_clone_path, restore_hops, set_break_hard_links, sweep_clones, writes_to_file,
 };
 
 mod read;

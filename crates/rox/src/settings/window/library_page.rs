@@ -32,6 +32,12 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    fn set_break_hard_links(&mut self, on: bool, cx: &mut Context<Self>) {
+        rox_library::writer::set_break_hard_links(on);
+        Settings::update(move |s| s.break_hard_links = on);
+        cx.notify();
+    }
+
     fn set_show_readings(&mut self, on: bool, cx: &mut Context<Self>) {
         settings::set_show_readings(on, cx);
         Settings::update(move |s| s.show_readings = on);
@@ -512,6 +518,15 @@ impl SettingsWindow {
                         "portable",
                     ],
                     div(),
+                )
+                .keyed(
+                    "settings-library-break-hard-links",
+                    &["hard link", "link", "inode", "copy", "refused", "save"],
+                    panel::toggle(
+                        rox_library::writer::break_hard_links(),
+                        Self::set_break_hard_links,
+                        cx,
+                    ),
                 )
             },
         )

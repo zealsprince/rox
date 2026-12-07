@@ -512,6 +512,7 @@ fn main() {
         set_show_readings(settings.show_readings, cx);
         set_leading_zero(settings.leading_zero, cx);
         rox_library::genre::set_split_compounds(settings.split_genre_compounds);
+        rox_library::writer::set_break_hard_links(settings.break_hard_links);
         set_quit_to_tray(settings.quit_to_tray, cx);
         set_track_notifications(settings.track_notifications);
         set_design_mode(settings.design_mode, cx);

@@ -3085,7 +3085,9 @@ tag-write-refused-opus-stream = 这个 Opus 文件的页面排布方式让 rox �
 tag-write-refused-tempo = rox 无法向 MP4 文件写入速度。文件未被修改。
 
 ## Tag write refusals: links, layouts and file access
-tag-write-refused-hard-linked = 这个文件在磁盘上有多个名称（硬链接）。保存会把这些名称拆成各自独立的副本，所以 rox 没有改动它。文件未被修改。
+tag-write-refused-hard-linked = 这个文件在磁盘上有多个名称（硬链接）。保存会把这些名称拆成各自独立的副本，所以 rox 没有改动它。文件未被修改。如仍要保存，请在资料库设置中打开“保存时拆开硬链接”。
+settings-library-break-hard-links = 保存时拆开硬链接
+    .description = 在磁盘上有多个名称的文件（硬链接）在保存标签或评分时会被拒绝。打开此项后保存会继续：保存的那个名称会得到一份带新标签的独立副本，其他名称都保留原来的文件不变
 tag-write-refused-mp4-cover-kind = MP4 文件保存封面时不标明是哪一张，所以 rox 只能在其中设置正面封面。文件未被修改。
 tag-write-failed-missing = 文件已经不在了，所以没有写入任何内容。
 tag-write-failed-not-a-file = 这是一个文件夹，不是音乐文件，所以没有写入任何内容。

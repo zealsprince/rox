@@ -3179,7 +3179,9 @@ tag-write-refused-opus-stream = Die Seiten dieser Opus-Datei sind so angeordnet,
 tag-write-refused-tempo = rox kann kein Tempo in eine MP4-Datei schreiben. Die Datei wurde nicht geändert.
 
 ## Tag write refusals: links, layouts and file access
-tag-write-refused-hard-linked = Diese Datei hat mehr als einen Namen auf dem Datenträger (einen harten Link). Beim Speichern würden diese Namen zu getrennten Kopien, deshalb hat rox sie nicht angerührt. Die Datei wurde nicht geändert.
+tag-write-refused-hard-linked = Diese Datei hat mehr als einen Namen auf dem Datenträger (einen harten Link). Beim Speichern würden diese Namen zu getrennten Kopien, deshalb hat rox sie nicht angerührt. Die Datei wurde nicht geändert. Um sie trotzdem zu speichern, schalte in den Bibliothekseinstellungen „Harte Links beim Speichern auftrennen“ ein.
+settings-library-break-hard-links = Harte Links beim Speichern auftrennen
+    .description = Eine Datei mit mehr als einem Namen auf dem Datenträger (ein harter Link) wird abgelehnt, wenn du Tags oder eine Bewertung in ihr speicherst. Ist das hier an, geht das Speichern durch: Der gespeicherte Name bekommt eine eigene Kopie mit den neuen Tags, und alle anderen Namen behalten die alte Datei unverändert
 tag-write-refused-mp4-cover-kind = MP4-Dateien speichern Cover, ohne anzugeben, welches welches ist, deshalb kann rox in ihnen nur das Frontcover setzen. Die Datei wurde nicht geändert.
 tag-write-failed-missing = Die Datei ist nicht mehr da, deshalb wurde nichts geschrieben.
 tag-write-failed-not-a-file = Das ist ein Ordner, keine Musikdatei, deshalb wurde nichts geschrieben.

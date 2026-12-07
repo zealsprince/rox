@@ -3214,7 +3214,9 @@ tag-write-refused-opus-stream = Le pagine di questo file Opus sono disposte in u
 tag-write-refused-tempo = rox non può scrivere un tempo in un file MP4. Il file non è stato modificato.
 
 ## Tag write refusals: links, layouts and file access
-tag-write-refused-hard-linked = Questo file ha più di un nome sul disco (un collegamento fisico). Salvarlo separerebbe quei nomi in copie distinte, quindi rox non l'ha toccato. Il file non è stato modificato.
+tag-write-refused-hard-linked = Questo file ha più di un nome sul disco (un collegamento fisico). Salvarlo separerebbe quei nomi in copie distinte, quindi rox non l'ha toccato. Il file non è stato modificato. Per salvarlo comunque, attiva «Separa i collegamenti fisici al salvataggio» nelle impostazioni della libreria.
+settings-library-break-hard-links = Separa i collegamenti fisici al salvataggio
+    .description = Un file con più di un nome sul disco (un collegamento fisico) viene rifiutato quando ci salvi tag o una valutazione. Con questa opzione attiva il salvataggio va a buon fine: il nome salvato riceve una copia tutta sua con i nuovi tag, e tutti gli altri nomi tengono il vecchio file così com'era
 tag-write-refused-mp4-cover-kind = I file MP4 salvano le copertine senza dire quale sia quale, quindi rox può impostare solo la copertina anteriore. Il file non è stato modificato.
 tag-write-failed-missing = Il file non c'è più, quindi non è stato scritto nulla.
 tag-write-failed-not-a-file = Questa è una cartella, non un file musicale, quindi non è stato scritto nulla.

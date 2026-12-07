@@ -2,6 +2,7 @@ use std::cell::Cell;
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -157,7 +158,27 @@ pub fn commit_with(
     changes: &[Change],
     pictures: &[PicChange],
 ) -> Result<(), WriteError> {
-    let real = landing(path).map_err(|e| e.stopped_at(Stage::Read, path))?;
+    commit_linked(path, changes, pictures, break_hard_links())
+}
+
+/// The library setting that lets a save split a hard-linked file. Off, such a file is refused.
+static BREAK_HARD_LINKS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_break_hard_links(on: bool) {
+    BREAK_HARD_LINKS.store(on, Ordering::Relaxed);
+}
+
+pub fn break_hard_links() -> bool {
+    BREAK_HARD_LINKS.load(Ordering::Relaxed)
+}
+
+pub(super) fn commit_linked(
+    path: &Path,
+    changes: &[Change],
+    pictures: &[PicChange],
+    break_links: bool,
+) -> Result<(), WriteError> {
+    let real = landing(path, break_links).map_err(|e| e.stopped_at(Stage::Read, path))?;
     let tmp = tmp_path(&real);
     let _writing = Writing::start(&tmp);
 
@@ -276,14 +297,17 @@ pub(super) fn stale_clone(root: &Path, clone: &Path, writing: &[PathBuf]) -> boo
 /// its target with the old tags, so a link is followed to its target and the clone is made beside
 /// that, where the rename stays on one filesystem. The scanner follows links the same way, so
 /// this is the file the library already shows.
-fn landing(path: &Path) -> Result<PathBuf, WriteError> {
+///
+/// With `break_links` a hard-linked file goes through as any other: the rename gives this name
+/// its own copy with the new tags, and the other names keep the old bytes.
+fn landing(path: &Path, break_links: bool) -> Result<PathBuf, WriteError> {
     let linked = fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
     let real = match linked {
         true => fs::canonicalize(path).map_err(|e| format!("open: {e}"))?,
         false => path.to_path_buf(),
     };
 
-    if hard_links(&real) > 1 {
+    if !break_links && hard_links(&real) > 1 {
         return Err(WriteError::refused(
             Refusal::HardLinked,
             format!("{} has more than one hard link", real.display()),

@@ -470,6 +470,7 @@ pub struct Settings {
     pub link_recordings: bool,
     pub fold_case: bool,
     pub split_genre_compounds: bool,
+    pub break_hard_links: bool,
     pub show_readings: bool,
     pub leading_zero: bool,
     #[serde(deserialize_with = "lenient::or_default")]
@@ -3485,6 +3486,7 @@ impl Default for Settings {
             link_recordings: false,
             fold_case: false,
             split_genre_compounds: true,
+            break_hard_links: false,
             show_readings: true,
             leading_zero: DEFAULT_LEADING_ZERO,
             theme: Theme::default(),

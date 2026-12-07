@@ -3086,7 +3086,9 @@ tag-write-refused-opus-stream = この Opus ファイルのページ構成は、
 tag-write-refused-tempo = rox は MP4 ファイルにテンポを書き込めません。ファイルは変更されていません。
 
 ## Tag write refusals: links, layouts and file access
-tag-write-refused-hard-linked = このファイルにはディスク上に複数の名前があります (ハードリンク)。保存するとそれらが別々のコピーに分かれてしまうため、rox は変更しませんでした。ファイルは変更されていません。
+tag-write-refused-hard-linked = このファイルにはディスク上に複数の名前があります (ハードリンク)。保存するとそれらが別々のコピーに分かれてしまうため、rox は変更しませんでした。ファイルは変更されていません。それでも保存するには、ライブラリ設定の「保存時にハードリンクを切り離す」をオンにしてください。
+settings-library-break-hard-links = 保存時にハードリンクを切り離す
+    .description = ディスク上に複数の名前があるファイル (ハードリンク) は、タグや評価を保存するときに拒否されます。これをオンにすると保存が通ります。保存した名前には新しいタグを持つ専用のコピーが作られ、ほかの名前はすべて元のファイルのまま残ります
 tag-write-refused-mp4-cover-kind = MP4 ファイルはカバー画像をどれが何かを区別せずに保存するため、rox が設定できるのは表カバーだけです。ファイルは変更されていません。
 tag-write-failed-missing = ファイルがもう存在しないため、何も書き込みませんでした。
 tag-write-failed-not-a-file = これは音楽ファイルではなくフォルダーなので、何も書き込みませんでした。

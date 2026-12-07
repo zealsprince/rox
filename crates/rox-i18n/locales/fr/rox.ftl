@@ -3251,7 +3251,9 @@ tag-write-refused-opus-stream = Les pages de ce fichier Opus sont agencées d'un
 tag-write-refused-tempo = rox ne peut pas écrire de tempo dans un fichier MP4. Le fichier n'a pas été modifié.
 
 ## Tag write refusals: links, layouts and file access
-tag-write-refused-hard-linked = Ce fichier porte plus d'un nom sur le disque (un lien physique). L'enregistrer séparerait ces noms en copies distinctes, alors rox n'y a pas touché. Le fichier n'a pas été modifié.
+tag-write-refused-hard-linked = Ce fichier porte plus d'un nom sur le disque (un lien physique). L'enregistrer séparerait ces noms en copies distinctes, alors rox n'y a pas touché. Le fichier n'a pas été modifié. Pour l'enregistrer quand même, activez « Séparer les liens physiques à l'enregistrement » dans les réglages de la bibliothèque.
+settings-library-break-hard-links = Séparer les liens physiques à l'enregistrement
+    .description = Un fichier qui porte plus d'un nom sur le disque (un lien physique) est refusé quand vous y enregistrez des tags ou une note. Si cette option est activée, l'enregistrement passe : le nom enregistré reçoit sa propre copie avec les nouveaux tags, et tous les autres noms gardent l'ancien fichier tel quel
 tag-write-refused-mp4-cover-kind = Les fichiers MP4 stockent les pochettes sans préciser laquelle est laquelle, alors rox ne peut y définir que la pochette avant. Le fichier n'a pas été modifié.
 tag-write-failed-missing = Le fichier n'est plus là, donc rien n'a été écrit.
 tag-write-failed-not-a-file = C'est un dossier, pas un fichier de musique, donc rien n'a été écrit.

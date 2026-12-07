@@ -1,4 +1,4 @@
-use super::commit::{STALE_CLONE, stale_clone};
+use super::commit::{STALE_CLONE, commit_linked, stale_clone};
 use super::id3::{PlainFrame, plain_frame, verify_id3};
 use super::mp4::{ITUNES_MEAN, atom_children, ilst_key, is_fmps_atom, verify_mp4};
 use super::numbers::{numbers, verify_numbers};
@@ -1400,6 +1400,43 @@ fn a_hard_linked_file_is_refused_and_both_names_keep_their_bytes() {
     assert_eq!(refused.refusal(), Some(&Refusal::HardLinked));
     assert_eq!(fs::read(&real).unwrap(), before);
     assert_eq!(fs::read(&other).unwrap(), before);
+    assert!(!tmp_path(&real).exists());
+}
+
+#[test]
+fn a_rating_write_follows_the_hard_link_refusal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "hard-linked-rating");
+    let real = flac_file(&dir, "real.flac");
+    fs::hard_link(&real, dir.join("other.flac")).unwrap();
+
+    let refused = commit_key(&real, 0, &[set(Field::Rating, "4")], &[]).unwrap_err();
+
+    assert_eq!(refused.refusal(), Some(&Refusal::HardLinked));
+}
+
+/// The setting itself is process-wide, so this goes in under it to leave other tests alone.
+#[test]
+fn a_hard_linked_file_saves_through_when_breaking_links_is_allowed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "hard-linked-broken");
+    let real = flac_file(&dir, "real.flac");
+    let other = dir.join("other.flac");
+    fs::hard_link(&real, &other).unwrap();
+    let before = fs::read(&real).unwrap();
+
+    commit_linked(&real, &[set(Field::Title, "Split")], &[], true).unwrap();
+
+    let fields = read(&real).unwrap();
+    assert!(
+        fields.contains(&(Field::Title, "Split".to_string())),
+        "{fields:?}"
+    );
+    assert_eq!(
+        fs::read(&other).unwrap(),
+        before,
+        "the other name keeps the old bytes"
+    );
     assert!(!tmp_path(&real).exists());
 }
 

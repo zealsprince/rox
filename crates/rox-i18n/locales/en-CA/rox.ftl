@@ -3239,7 +3239,9 @@ tag-write-refused-opus-stream = This Opus file's pages are laid out in a way rox
 tag-write-refused-tempo = rox can't write a tempo into an MP4 file. The file wasn't changed.
 
 ## Tag write refusals: links, layouts and file access
-tag-write-refused-hard-linked = This file has more than one name on disk (a hard link). Saving would split those names into separate copies, so rox left it alone. The file wasn't changed.
+tag-write-refused-hard-linked = This file has more than one name on disk (a hard link). Saving would split those names into separate copies, so rox left it alone. The file wasn't changed. To save it anyway, turn on Break hard links when saving in the Library settings.
+settings-library-break-hard-links = Break hard links when saving
+    .description = A file with more than one name on disk (a hard link) is refused when you save tags or a rating into it. With this on, the save goes through: the name you saved gets its own copy with the new tags, and every other name keeps the old file as it was
 tag-write-refused-mp4-cover-kind = MP4 files store covers without saying which is which, so rox can only set the front cover in them. The file wasn't changed.
 tag-write-failed-missing = The file isn't there any more, so nothing was written.
 tag-write-failed-not-a-file = This is a folder, not a music file, so nothing was written.

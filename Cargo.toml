@@ -35,6 +35,13 @@ version = "2.0.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 
+# Debug info stays in .dwo files beside the objects instead of going through
+# the linker. A touch rebuild of rox went from 12.5s to 7.6s (the link from
+# 6.7s to 2.1s) and the binary from 1.8 GB to 0.7 GB. macOS already defaults
+# to this, and cargo leaves it off on Windows, which doesn't support it.
+[profile.dev]
+split-debuginfo = "unpacked"
+
 # Our crates stay unoptimized for fast dev iteration, but dependencies build
 # with full optimization: unoptimized Symphonia decodes an order of magnitude
 # slower than optimized, which turned waveform peak generation into a ten

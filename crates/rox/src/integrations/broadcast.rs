@@ -48,11 +48,12 @@ pub fn start(state: &AppState, cx: &mut App) {
                     .unwrap_or_default()
             });
         let artist = tags.map(|t| t.artist).unwrap_or_default();
-        broadcast::set_song(if artist.is_empty() {
+        let song = if artist.is_empty() {
             title
         } else {
             format!("{artist} - {title}")
-        });
+        };
+        broadcast::set_song(super::outbound::song(&song));
     })
     .detach();
 }

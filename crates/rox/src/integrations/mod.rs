@@ -13,6 +13,7 @@ mod kwin;
 pub mod media_controls;
 pub(crate) mod motion;
 pub(crate) mod notifications;
+mod outbound;
 pub mod placement;
 #[cfg(target_os = "linux")]
 pub(crate) mod session_bus;

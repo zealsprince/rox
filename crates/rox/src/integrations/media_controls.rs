@@ -389,6 +389,7 @@ impl MediaSession {
                 .filter(|d| *d > 0.0)
                 .map(Duration::from_secs_f64),
         }
+        .outbound()
     }
 }
 

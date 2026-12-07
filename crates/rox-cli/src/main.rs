@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 
 use rox_ipc::client::Client;
 
+mod shown;
+
 macro_rules! out {
     ($($arg:tt)*) => {
         write_out(format_args!($($arg)*))
@@ -19,11 +21,27 @@ macro_rules! outln {
     };
 }
 
-/// std ignores SIGPIPE, so a closed pipe is a BrokenPipe error `println!` would panic on.
+/// Piped output is cleaned too: a log read back with `cat` or `less -R` is a terminal again, and
+/// a script that needs the bytes as they are has `--json`.
 fn write_out(args: std::fmt::Arguments) {
+    write_raw(&shown::terminal_safe(&args.to_string()));
+}
+
+/// JSON escapes every C0 control itself, and `--json` promises the answer byte for byte.
+fn write_json(value: &Value, pretty: bool) {
+    let text = if pretty {
+        serde_json::to_string_pretty(value)
+    } else {
+        serde_json::to_string(value)
+    };
+    write_raw(&format!("{}\n", text.unwrap_or_default()));
+}
+
+/// std ignores SIGPIPE, so a closed pipe is a BrokenPipe error `println!` would panic on.
+fn write_raw(text: &str) {
     use std::io::Write;
 
-    let Err(err) = std::io::stdout().lock().write_fmt(args) else {
+    let Err(err) = std::io::stdout().lock().write_all(text.as_bytes()) else {
         return;
     };
 
@@ -185,7 +203,7 @@ fn main() -> ExitCode {
     let mut client = match Client::connect_first(&sockets) {
         Ok(client) => client,
         Err(err) => {
-            eprintln!("{err}");
+            eprintln!("{}", shown::terminal_safe(&err.to_string()));
             return ExitCode::from(2);
         }
     };
@@ -193,7 +211,7 @@ fn main() -> ExitCode {
     match run(&mut client, &command, args, window, as_json) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("{err}");
+            eprintln!("{}", shown::terminal_safe(&err));
             ExitCode::from(1)
         }
     }
@@ -542,16 +560,15 @@ fn run(
         params["window"] = json!(id);
     }
 
-    let result = client
+    let mut result = client
         .call(&method, params)
         .map_err(|err| refused(&method, err))?;
     if as_json {
-        outln!(
-            "{}",
-            serde_json::to_string_pretty(&result).unwrap_or_default()
-        );
+        write_json(&result, true);
         return Ok(());
     }
+
+    shown::one_line_strings(&mut result);
     match command {
         "status" | "toggle" | "play" | "pause" | "next" | "prev" | "stop" | "seek" | "volume" => {
             print_status(&result)
@@ -631,17 +648,20 @@ fn watch(client: &mut Client, as_json: bool) -> Result<(), String> {
         .call("subscribe", json!({}))
         .map_err(|err| err.to_string())?;
     if !as_json {
-        let status = client
+        let mut status = client
             .call("transport.status", json!({}))
             .map_err(|err| err.to_string())?;
+        shown::one_line_strings(&mut status);
         print_status(&status);
     }
     loop {
-        let (method, params) = client.next_event().map_err(|err| err.to_string())?;
+        let (method, mut params) = client.next_event().map_err(|err| err.to_string())?;
         if as_json {
-            outln!("{}", json!({ "method": method, "params": params }));
+            write_json(&json!({ "method": method, "params": params }), false);
             continue;
         }
+
+        shown::one_line_strings(&mut params);
         match method.as_str() {
             "event.playback" => print_status(&params),
             "event.track" => print_track_change(&params),

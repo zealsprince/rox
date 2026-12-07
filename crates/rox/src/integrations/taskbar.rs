@@ -83,8 +83,8 @@ fn publish(percent: Option<u8>, cx: &mut App) {
         Some(tx) => tx,
         None => {
             let (tx, rx) = async_channel::unbounded();
-            spawn(rx, cx);
             cx.default_global::<Taskbar>().unity = Some(tx.clone());
+            spawn(rx, cx);
 
             cx.on_app_quit(|cx| {
                 let tx = cx.default_global::<Taskbar>().unity.clone();
@@ -109,67 +109,24 @@ fn publish(percent: Option<u8>, cx: &mut App) {
 fn spawn(rx: async_channel::Receiver<Push>, cx: &mut App) {
     use crate::integrations::session_bus::{self, Waiter};
 
-    cx.spawn(async move |cx| {
-        let executor = cx.background_executor().clone();
-        let bus = cx
-            .background_executor()
-            .spawn(async move { session_bus::connect(&executor).await })
-            .await;
+    cx.background_executor().spawn(serve(rx)).detach();
 
-        match &bus {
-            Ok(_) => cx.update(watch_loss).ok(),
-            Err(err) => {
-                log::warn!("taskbar: no session bus, no launcher progress: {err}");
-                cx.update(|cx| session_bus::when_bus_appears(Waiter::Taskbar, cx, retry))
-                    .ok()
-            }
-        };
-
-        cx.background_executor().spawn(serve(bus.ok(), rx)).detach();
-    })
-    .detach();
-}
-
-#[cfg(target_os = "linux")]
-fn watch_loss(cx: &mut App) {
-    use crate::integrations::session_bus::{self, Waiter};
-
-    session_bus::when_bus_lost(Waiter::Taskbar, cx, |cx| {
+    let push = |push: Push, cx: &mut App| {
         if let Some(tx) = cx.default_global::<Taskbar>().unity.as_ref() {
-            let _ = tx.try_send(Push::Lost);
+            let _ = tx.try_send(push);
         }
-        session_bus::when_bus_returns(Waiter::Taskbar, cx, retry);
-    });
-}
-
-#[cfg(target_os = "linux")]
-fn retry(cx: &mut App) {
-    let Some(tx) = cx.default_global::<Taskbar>().unity.clone() else {
-        return;
     };
-
-    cx.spawn(async move |cx| {
-        let executor = cx.background_executor().clone();
-        let bus = cx
-            .background_executor()
-            .spawn(async move { crate::integrations::session_bus::connect(&executor).await })
-            .await;
-
-        match bus {
-            Ok(conn) => {
-                log::info!("taskbar: the session bus appeared, launcher progress on");
-                let _ = tx.send(Push::Bus(conn)).await;
-                cx.update(watch_loss).ok();
-            }
-
-            Err(err) => log::warn!("taskbar: still no session bus after it appeared: {err}"),
-        }
-    })
-    .detach();
+    session_bus::attach(
+        Waiter::Taskbar,
+        cx,
+        move |conn, cx| push(Push::Bus(conn), cx),
+        move |cx| push(Push::Lost, cx),
+    );
 }
 
 #[cfg(target_os = "linux")]
-async fn serve(mut conn: Option<zbus::Connection>, rx: async_channel::Receiver<Push>) {
+async fn serve(rx: async_channel::Receiver<Push>) {
+    let mut conn = None;
     let mut last = None;
     while let Ok(push) = rx.recv().await {
         let (percent, ack) = match push {

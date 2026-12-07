@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::Poll;
 use std::time::Duration;
@@ -9,7 +10,8 @@ use std::time::Duration;
 use gpui::{App, BackgroundExecutor, Global};
 use notify_debouncer_full::notify::{self, EventKind, RecommendedWatcher, RecursiveMode};
 
-/// Who gave up on the session bus at launch and wants one more try when it appears.
+/// Who waits on the session bus: the shared connection's users, and the tray and media keys,
+/// which keep connections of their own.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Waiter {
     Tray,
@@ -18,6 +20,7 @@ pub(crate) enum Waiter {
     Taskbar,
     Kwin,
     Appearance,
+    Shared,
 }
 
 type Retry = Box<dyn FnOnce(&mut App)>;
@@ -39,16 +42,24 @@ struct BusWatch {
 
 impl Global for BusWatch {}
 
-/// Who holds something on the session bus that it must drop and redo if the bus goes away.
+type OnBus = Rc<dyn Fn(zbus::Connection, &mut App)>;
+type OnLost = Rc<dyn Fn(&mut App)>;
+
+/// The one connection notifications, the taskbar, KWin placement and the desktop settings share,
+/// and who to tell when it comes and goes.
 #[derive(Default)]
-struct Loss {
-    watching: bool,
+struct Shared {
+    conn: Option<zbus::Connection>,
+    /// Counts connections, so a loss reported for an old one is ignored.
+    generation: u64,
+    connecting: bool,
+    missed: bool,
+    users: HashMap<Waiter, (OnBus, OnLost)>,
     lost: HashMap<Waiter, Retry>,
-    returning: bool,
     back: HashMap<Waiter, Retry>,
 }
 
-impl Global for Loss {}
+impl Global for Shared {}
 
 enum Armed {
     Watching,
@@ -73,9 +84,18 @@ pub(crate) fn when_bus_appears(
 
 /// The session bus, or an error once it has taken `ANSWER` without finishing the handshake.
 pub(crate) async fn connect(executor: &BackgroundExecutor) -> zbus::Result<zbus::Connection> {
-    answered(executor, zbus::Connection::session())
+    answered(executor, build())
         .await
         .unwrap_or_else(|| Err(no_answer()))
+}
+
+/// Every method call on the connection gives up after `ANSWER`, so a peer that never answers
+/// holds only its own call.
+async fn build() -> zbus::Result<zbus::Connection> {
+    zbus::connection::Builder::session()?
+        .method_timeout(ANSWER)
+        .build()
+        .await
 }
 
 /// `work`'s output, or None once `ANSWER` has passed without it.
@@ -112,55 +132,94 @@ fn no_answer() -> zbus::Error {
     ))
 }
 
+/// Calls `on_bus` with the shared connection, before this returns if it's up and again for each
+/// new one after the bus went away, and `on_lost` each time it goes.
+pub(crate) fn attach(
+    waiter: Waiter,
+    cx: &mut App,
+    on_bus: impl Fn(zbus::Connection, &mut App) + 'static,
+    on_lost: impl Fn(&mut App) + 'static,
+) {
+    let on_bus: OnBus = Rc::new(on_bus);
+    let shared = cx.default_global::<Shared>();
+    shared
+        .users
+        .insert(waiter, (on_bus.clone(), Rc::new(on_lost)));
+
+    match shared.conn.clone() {
+        Some(conn) => on_bus(conn, cx),
+        None => open(cx),
+    }
+}
+
+/// The shared connection, if it's up.
+pub(crate) fn current(cx: &App) -> Option<zbus::Connection> {
+    cx.try_global::<Shared>()?.conn.clone()
+}
+
+/// Whether the launch found no session bus.
+pub(crate) fn missed_at_launch(cx: &App) -> bool {
+    cx.try_global::<Shared>()
+        .is_some_and(|shared| shared.missed)
+}
+
 /// Runs `lost` once if the session bus goes away after this, such as a bus that crashed or was
-/// restarted. One connection of its own watches for every caller.
+/// restarted. It's for the tray and media keys, whose connections are their own.
 pub(crate) fn when_bus_lost(waiter: Waiter, cx: &mut App, lost: impl FnOnce(&mut App) + 'static) {
-    let loss = cx.default_global::<Loss>();
-    loss.lost.insert(waiter, Box::new(lost));
-    if loss.watching {
+    cx.default_global::<Shared>()
+        .lost
+        .insert(waiter, Box::new(lost));
+    open(cx);
+}
+
+/// After the bus went away, runs `retry` once the shared connection is back.
+pub(crate) fn when_bus_returns(
+    waiter: Waiter,
+    cx: &mut App,
+    retry: impl FnOnce(&mut App) + 'static,
+) {
+    let shared = cx.default_global::<Shared>();
+    if shared.conn.is_some() {
+        cx.defer(retry);
+    } else {
+        shared.back.insert(waiter, Box::new(retry));
+    }
+}
+
+/// One try at launch and one more when the socket appears, as for each user before they shared.
+fn open(cx: &mut App) {
+    let shared = cx.default_global::<Shared>();
+    if shared.conn.is_some() || shared.connecting || went_quiet() {
         return;
     }
-    loss.watching = true;
+    shared.connecting = true;
 
     cx.spawn(async move |cx| {
         let executor = cx.background_executor().clone();
-        let watched = cx
+        let bus = cx
             .background_executor()
-            .spawn(async move {
-                let conn = answered(&executor, zbus::Connection::session())
-                    .await?
-                    .ok()?;
-                let mut stream = zbus::MessageStream::from(&conn);
-
-                // The stream yields an error once the socket is gone, and ends after it.
-                std::future::poll_fn(|task| {
-                    loop {
-                        use zbus::export::futures_core::Stream as _;
-
-                        match std::pin::Pin::new(&mut stream).poll_next(task) {
-                            Poll::Ready(Some(Ok(_))) => continue,
-                            Poll::Ready(_) => return Poll::Ready(Some(())),
-                            Poll::Pending => return Poll::Pending,
-                        }
-                    }
-                })
-                .await
-            })
+            .spawn(async move { connect(&executor).await })
             .await;
 
         cx.update(|cx| {
-            let loss = cx.default_global::<Loss>();
-            loss.watching = false;
+            let shared = cx.default_global::<Shared>();
+            shared.connecting = false;
 
-            // No connection to watch, so the callers stay registered for the next try.
-            if watched.is_none() {
-                return;
-            }
+            match bus {
+                Ok(conn) => install(conn, cx),
 
-            log::warn!("session bus: it went away, waiting for it to come back");
-            let lost: Vec<Retry> = loss.lost.drain().map(|(_, lost)| lost).collect();
-            for lost in lost {
-                lost(cx);
+                Err(err) if shared.missed => {
+                    log::warn!("session bus: still none after it appeared: {err}");
+                }
+
+                Err(err) => {
+                    shared.missed = true;
+                    log::warn!(
+                        "session bus: none, so no notifications, launcher progress, window \
+                         placement or desktop settings yet: {err}"
+                    );
+                    when_bus_appears(Waiter::Shared, cx, open);
+                }
             }
         })
         .ok();
@@ -168,51 +227,110 @@ pub(crate) fn when_bus_lost(waiter: Waiter, cx: &mut App, lost: impl FnOnce(&mut
     .detach();
 }
 
-/// After the bus went away, runs `retry` once a connection to it goes through again.
+fn install(conn: zbus::Connection, cx: &mut App) {
+    let shared = cx.default_global::<Shared>();
+    shared.conn = Some(conn.clone());
+    shared.generation += 1;
+    let generation = shared.generation;
+    let users: Vec<OnBus> = shared
+        .users
+        .values()
+        .map(|(on_bus, _)| on_bus.clone())
+        .collect();
+    let back: Vec<Retry> = shared.back.drain().map(|(_, retry)| retry).collect();
+
+    let watched = conn.clone();
+    cx.spawn(async move |cx| {
+        cx.background_executor().spawn(gone(watched)).await;
+        cx.update(|cx| lost(generation, cx)).ok();
+    })
+    .detach();
+
+    for on_bus in users {
+        on_bus(conn.clone(), cx);
+    }
+    for retry in back {
+        retry(cx);
+    }
+}
+
+/// Returns once the connection has failed.
 ///
-/// The socket file can outlive a bus that died, so this tries a connection instead of watching
-/// for the file. The tries back off from 1 s to 30 s and hold no thread.
-pub(crate) fn when_bus_returns(
-    waiter: Waiter,
-    cx: &mut App,
-    retry: impl FnOnce(&mut App) + 'static,
-) {
-    let loss = cx.default_global::<Loss>();
-    loss.back.insert(waiter, Box::new(retry));
-    if loss.returning {
+/// zbus hands the socket's error to every stream on the connection before it ends them. A stream
+/// for messages that never come queues nothing, so it can't hold up replies to the other users. A
+/// method call rule also needs no AddMatch round trip to the bus.
+async fn gone(conn: zbus::Connection) {
+    use zbus::export::futures_core::Stream as _;
+
+    let rule = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::MethodCall)
+        .path("/com/zealsprince/rox/never")
+        .map(|rule| rule.build());
+    let Ok(rule) = rule else {
+        return;
+    };
+    let Ok(mut stream) = zbus::MessageStream::for_match_rule(rule, &conn, Some(1)).await else {
+        return;
+    };
+
+    std::future::poll_fn(|task| {
+        loop {
+            match std::pin::Pin::new(&mut stream).poll_next(task) {
+                Poll::Ready(Some(Ok(_))) => continue,
+                Poll::Ready(_) => return Poll::Ready(()),
+                Poll::Pending => return Poll::Pending,
+            }
+        }
+    })
+    .await
+}
+
+fn lost(generation: u64, cx: &mut App) {
+    let shared = cx.default_global::<Shared>();
+    if shared.generation != generation || shared.conn.is_none() {
         return;
     }
-    loss.returning = true;
 
+    shared.conn = None;
+    let users: Vec<OnLost> = shared
+        .users
+        .values()
+        .map(|(_, on_lost)| on_lost.clone())
+        .collect();
+    let lost: Vec<Retry> = shared.lost.drain().map(|(_, lost)| lost).collect();
+    log::warn!("session bus: it went away, waiting for it to come back");
+
+    for on_lost in users {
+        on_lost(cx);
+    }
+    for lost in lost {
+        lost(cx);
+    }
+    come_back(cx);
+}
+
+/// The socket file can outlive a bus that died, so this tries connections instead of watching
+/// for the file. The tries back off from 1 s to 30 s and hold no thread.
+fn come_back(cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut wait = Duration::from_secs(1);
-        loop {
+        let conn = loop {
             cx.background_executor().timer(wait).await;
             wait = (wait * 2).min(Duration::from_secs(30));
 
             let executor = cx.background_executor().clone();
-            let back = cx
+            let tried = cx
                 .background_executor()
-                .spawn(async move {
-                    matches!(
-                        answered(&executor, zbus::Connection::session()).await,
-                        Some(Ok(_))
-                    )
-                })
+                .spawn(async move { answered(&executor, build()).await })
                 .await;
-            if back {
-                break;
+            if let Some(Ok(conn)) = tried {
+                break conn;
             }
-        }
+        };
 
         cx.update(|cx| {
             log::info!("session bus: it's back");
-            let loss = cx.default_global::<Loss>();
-            loss.returning = false;
-            let back: Vec<Retry> = loss.back.drain().map(|(_, retry)| retry).collect();
-            for retry in back {
-                retry(cx);
-            }
+            install(conn, cx);
         })
         .ok();
     })

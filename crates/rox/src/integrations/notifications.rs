@@ -150,9 +150,10 @@ fn sender(cx: &mut App) -> async_channel::Sender<Push> {
         return tx;
     }
 
+    // Stored first, so the connection spawn hands over lands ahead of the first notice.
     let (tx, rx) = async_channel::unbounded();
-    spawn(rx, cx);
     cx.default_global::<Notifier>().tx = Some(tx.clone());
+    spawn(rx, cx);
     tx
 }
 
@@ -160,66 +161,19 @@ fn sender(cx: &mut App) -> async_channel::Sender<Push> {
 fn spawn(rx: async_channel::Receiver<Push>, cx: &mut App) {
     use crate::integrations::session_bus::{self, Waiter};
 
-    cx.spawn(async move |cx| {
-        let executor = cx.background_executor().clone();
-        let bus = cx
-            .background_executor()
-            .spawn(async move { session_bus::connect(&executor).await })
-            .await;
+    cx.background_executor().spawn(serve(rx)).detach();
 
-        match &bus {
-            Ok(_) => cx.update(watch_loss).ok(),
-            Err(err) => {
-                log::warn!("notifications: no session bus, no track notifications: {err}");
-                cx.update(|cx| session_bus::when_bus_appears(Waiter::Notifications, cx, retry))
-                    .ok()
-            }
-        };
-
-        let executor = cx.background_executor().clone();
-        cx.background_executor()
-            .spawn(serve(executor, bus.ok(), rx))
-            .detach();
-    })
-    .detach();
-}
-
-#[cfg(target_os = "linux")]
-fn watch_loss(cx: &mut App) {
-    use crate::integrations::session_bus::{self, Waiter};
-
-    session_bus::when_bus_lost(Waiter::Notifications, cx, |cx| {
+    let push = |push: Push, cx: &mut App| {
         if let Some(tx) = cx.default_global::<Notifier>().tx.as_ref() {
-            let _ = tx.try_send(Push::Lost);
+            let _ = tx.try_send(push);
         }
-        session_bus::when_bus_returns(Waiter::Notifications, cx, retry);
-    });
-}
-
-#[cfg(target_os = "linux")]
-fn retry(cx: &mut App) {
-    let Some(tx) = cx.default_global::<Notifier>().tx.clone() else {
-        return;
     };
-
-    cx.spawn(async move |cx| {
-        let executor = cx.background_executor().clone();
-        let bus = cx
-            .background_executor()
-            .spawn(async move { crate::integrations::session_bus::connect(&executor).await })
-            .await;
-
-        match bus {
-            Ok(conn) => {
-                log::info!("notifications: the session bus appeared, track notifications on");
-                let _ = tx.send(Push::Bus(conn)).await;
-                cx.update(watch_loss).ok();
-            }
-
-            Err(err) => log::warn!("notifications: still no session bus after it appeared: {err}"),
-        }
-    })
-    .detach();
+    session_bus::attach(
+        Waiter::Notifications,
+        cx,
+        move |conn, cx| push(Push::Bus(conn), cx),
+        move |cx| push(Push::Lost, cx),
+    );
 }
 
 #[cfg(target_os = "linux")]
@@ -256,11 +210,8 @@ const DEST: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
 
 #[cfg(target_os = "linux")]
-async fn serve(
-    executor: gpui::BackgroundExecutor,
-    mut conn: Option<zbus::Connection>,
-    rx: async_channel::Receiver<Push>,
-) {
+async fn serve(rx: async_channel::Receiver<Push>) {
+    let mut conn = None;
     let mut shown = 0u32;
     let mut markup = None;
     let mut warned = false;
@@ -289,31 +240,25 @@ async fn serve(
             Push::Show(notice, cover) => {
                 // Asked once per server. One that doesn't say gets its body as plain text.
                 if markup.is_none() {
-                    markup = Some(bounded(&executor, body_markup(conn)).await.unwrap_or(false));
+                    markup = Some(body_markup(conn).await.unwrap_or(false));
                 }
 
                 let body = match markup {
                     Some(true) => escape_markup(&notice.body),
                     _ => notice.body,
                 };
-                bounded(
-                    &executor,
-                    notify(conn, shown, &notice.summary, &body, cover.as_deref()),
-                )
-                .await
-                .map(|id| shown = id)
+                notify(conn, shown, &notice.summary, &body, cover.as_deref())
+                    .await
+                    .map(|id| shown = id)
             }
 
             Push::Close if shown == 0 => Ok(()),
 
             Push::Close => {
                 let id = std::mem::take(&mut shown);
-                let close = async {
-                    conn.call_method(Some(DEST), PATH, Some(DEST), "CloseNotification", &(id,))
-                        .await
-                        .map(|_| ())
-                };
-                bounded(&executor, close).await
+                conn.call_method(Some(DEST), PATH, Some(DEST), "CloseNotification", &(id,))
+                    .await
+                    .map(|_| ())
             }
 
             Push::Bus(_) | Push::Lost => Ok(()),
@@ -328,17 +273,6 @@ async fn serve(
             }
         }
     }
-}
-
-/// A server that never answers would otherwise hold every notice after this one.
-#[cfg(target_os = "linux")]
-async fn bounded<T>(
-    executor: &gpui::BackgroundExecutor,
-    call: impl std::future::Future<Output = zbus::Result<T>>,
-) -> zbus::Result<T> {
-    crate::integrations::session_bus::answered(executor, call)
-        .await
-        .unwrap_or_else(|| Err(zbus::Error::Failure("no answer in time".into())))
 }
 
 #[cfg(target_os = "linux")]

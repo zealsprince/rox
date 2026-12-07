@@ -8,7 +8,6 @@ pub(crate) fn reread(cx: &mut App) {
 
 #[cfg(target_os = "linux")]
 mod platform {
-    use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use gpui::{App, WindowAppearance};
@@ -21,52 +20,39 @@ mod platform {
     const PATH: &str = "/org/freedesktop/portal/desktop";
     const SETTINGS: &str = "org.freedesktop.portal.Settings";
 
-    static BUS: Mutex<Option<zbus::Connection>> = Mutex::new(None);
-
     static READ_BEFORE: AtomicBool = AtomicBool::new(false);
 
-    // gpui reads the light or dark setting once, at launch, and never again if there was no bus.
-    static APPEARANCE_MISSED: AtomicBool = AtomicBool::new(false);
-
     pub(super) fn read(cx: &mut App) {
-        let first = !READ_BEFORE.swap(true, Ordering::Relaxed);
-        let missed = APPEARANCE_MISSED.load(Ordering::Relaxed);
+        // The first read waits for the bus, and every connection after it reads again.
+        if !READ_BEFORE.swap(true, Ordering::Relaxed) {
+            session_bus::attach(Waiter::Appearance, cx, ask_with, |_| {});
+            return;
+        }
 
-        let executor = cx.background_executor().clone();
+        match session_bus::current(cx) {
+            Some(conn) => ask_with(conn, cx),
+            None => settings::note_system_reduces_motion(false, cx),
+        }
+    }
+
+    fn ask_with(conn: zbus::Connection, cx: &mut App) {
+        // gpui reads the light or dark setting once, at launch, and found none without a bus.
+        let missed = session_bus::missed_at_launch(cx);
         let asked = cx.background_executor().spawn(async move {
-            let conn = connection(&executor).await?;
             let reduces = ask(&conn).await;
             let dark = if missed {
                 prefers_dark(&conn).await
             } else {
                 None
             };
-            Some((reduces, dark))
+            (reduces, dark)
         });
 
         cx.spawn(async move |cx| {
-            let asked = asked.await;
+            let (reduces, dark) = asked.await;
 
             cx.update(|cx| {
-                let Some((reduces, dark)) = asked else {
-                    settings::note_system_reduces_motion(false, cx);
-
-                    // gpui reads at launch too, so no bus here is taken to mean its read
-                    // found none.
-                    if first {
-                        APPEARANCE_MISSED.store(true, Ordering::Relaxed);
-                        session_bus::when_bus_appears(Waiter::Appearance, cx, super::reread);
-                    }
-                    return;
-                };
-
                 settings::note_system_reduces_motion(reduces.unwrap_or(false), cx);
-
-                // The held connection dies with the bus, and reads on it would only fail.
-                session_bus::when_bus_lost(Waiter::Appearance, cx, |cx| {
-                    *BUS.lock().unwrap() = None;
-                    session_bus::when_bus_returns(Waiter::Appearance, cx, super::reread);
-                });
 
                 if let Some(dark) = dark {
                     let appearance = if dark {
@@ -94,24 +80,6 @@ mod platform {
     async fn prefers_dark(conn: &zbus::Connection) -> Option<bool> {
         let value = read_one(conn, "org.freedesktop.appearance", "color-scheme").await?;
         color_scheme_dark(&value)
-    }
-
-    async fn connection(executor: &gpui::BackgroundExecutor) -> Option<zbus::Connection> {
-        let held = BUS.lock().unwrap().clone();
-        if held.is_some() {
-            return held;
-        }
-
-        match session_bus::connect(executor).await {
-            Ok(conn) => {
-                *BUS.lock().unwrap() = Some(conn.clone());
-                Some(conn)
-            }
-            Err(e) => {
-                log::debug!("reduce motion: no session bus, no system preference: {e}");
-                None
-            }
-        }
     }
 
     async fn read_one(conn: &zbus::Connection, namespace: &str, key: &str) -> Option<OwnedValue> {

@@ -2078,30 +2078,55 @@ mod live_watch {
 }
 
 mod hand_written {
-    use gpui::TestAppContext;
+    use gpui::{App, TestAppContext};
     use rox_core::settings::{self, Settings};
 
     use super::super::reseed_hand_written;
 
-    fn edited(change: impl FnOnce(&mut Settings)) -> Settings {
-        let mut edited = Settings::default();
+    /// Edits that change one thing from a base every other key already runs as. The language
+    /// stays on choices that read as the source locale, so tests running beside these keep their
+    /// strings. "System" would follow whatever the machine speaks.
+    fn base(cx: &mut App) -> Settings {
+        let base = edited(&Settings::default(), |s| {
+            s.language = Some(rox_i18n::SOURCE_LOCALE.to_string());
+        });
+        reseed_hand_written(&base, cx);
+        base
+    }
+
+    fn edited(from: &Settings, change: impl FnOnce(&mut Settings)) -> Settings {
+        let mut edited = from.clone();
         change(&mut edited);
         edited
     }
 
+    fn applies(edited: &Settings, key: &str, cx: &mut App) -> bool {
+        let applied = reseed_hand_written(edited, cx);
+        assert!(applied.len() <= 1, "{applied:?}");
+        applied.contains(&key)
+    }
+
+    // One test, since what runs is process-wide and two tests would race over it.
     #[gpui::test]
-    fn a_hand_edit_turns_tempo_analysis_on_once(cx: &mut TestAppContext) {
+    fn a_hand_edit_applies_each_setting_once(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            settings::set_tempo_analysis(false, cx);
+            let base = base(cx);
 
-            let on = edited(|s| s.tempo_analysis = true);
-            assert_eq!(reseed_hand_written(&on, cx), ["tempo_analysis"]);
-            assert!(settings::tempo_analysis());
-            assert!(reseed_hand_written(&on, cx).is_empty());
+            let on = edited(&base, |s| s.tempo_analysis = !s.tempo_analysis);
+            assert!(applies(&on, "tempo_analysis", cx));
+            assert_eq!(settings::tempo_analysis(), on.tempo_analysis);
+            assert!(!applies(&on, "tempo_analysis", cx));
+            assert!(applies(&base, "tempo_analysis", cx));
 
-            let off = edited(|s| s.tempo_analysis = false);
-            assert_eq!(reseed_hand_written(&off, cx), ["tempo_analysis"]);
-            assert!(!settings::tempo_analysis());
+            let switched = cx.default_global::<settings::LanguageSwitch>().0;
+            let english = edited(&base, |s| s.language = Some("en".to_string()));
+            assert!(applies(&english, "language", cx));
+            assert_eq!(
+                cx.default_global::<settings::LanguageSwitch>().0,
+                switched + 1
+            );
+            assert!(!applies(&english, "language", cx));
+            assert!(applies(&base, "language", cx));
         });
     }
 }

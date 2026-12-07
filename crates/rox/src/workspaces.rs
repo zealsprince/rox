@@ -1428,6 +1428,10 @@ fn reload_core(file: &Path, cx: &mut App) {
 fn reseed_hand_written(edited: &Settings, cx: &mut App) -> Vec<&'static str> {
     let mut applied = Vec::new();
 
+    if settings::set_language(edited.language.as_deref(), cx) {
+        applied.push("language");
+    }
+
     if settings::set_tempo_analysis(edited.tempo_analysis, cx) {
         applied.push("tempo_analysis");
     }

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
-use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Mutex, PoisonError, RwLock};
 
 use gpui::{App, SharedString, WindowAppearance, WindowDecorations};
 use serde::{Deserialize, Serialize};
@@ -41,10 +41,25 @@ fn theme_switch_ease() -> std::time::Duration {
     }
 }
 
-pub fn set_language(language: Option<&str>, cx: &mut App) {
+/// The choice last applied, None until the first. The locale alone can't tell "system" apart
+/// from picking the language the system already speaks.
+static LANGUAGE: Mutex<Option<Option<String>>> = Mutex::new(None);
+
+/// False when it already ran in that language.
+pub fn set_language(language: Option<&str>, cx: &mut App) -> bool {
+    let chosen = Some(language.map(str::to_string));
+    {
+        let mut running = LANGUAGE.lock().unwrap_or_else(PoisonError::into_inner);
+        if *running == chosen {
+            return false;
+        }
+        *running = chosen;
+    }
+
     rox_i18n::set_locale(language);
     cx.default_global::<LanguageSwitch>().0 += 1;
     cx.refresh_windows();
+    true
 }
 
 #[derive(Default)]

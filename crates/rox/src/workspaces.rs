@@ -1321,27 +1321,55 @@ struct LiveSeen {
     layout: Option<serde_json::Value>,
 }
 
-/// Its folder is watched: an editor that saves by rename replaces the file a direct watch holds.
+/// Which of the watched files a batch touched.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Touched {
+    look: bool,
+    core: bool,
+}
+
+/// A delete alone touches nothing: the running values stay until a file is back.
+fn touched_by(
+    batch: &[notify_debouncer_full::DebouncedEvent],
+    look: &Path,
+    core: &Path,
+) -> Touched {
+    use notify_debouncer_full::notify::EventKind;
+
+    let mut touched = Touched::default();
+
+    for event in batch {
+        if !matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_)) {
+            continue;
+        }
+
+        touched.look |= event.paths.iter().any(|path| path == look);
+        touched.core |= event.paths.iter().any(|path| path == core);
+    }
+
+    touched
+}
+
+/// The look and the settings file, which share a folder and so one watch. The folder is watched:
+/// an editor that saves by rename replaces the file a direct watch holds.
 pub(crate) fn watch_live(cx: &mut App) {
-    use notify_debouncer_full::notify::{EventKind, RecursiveMode};
+    use notify_debouncer_full::notify::RecursiveMode;
     use notify_debouncer_full::{DebounceEventResult, new_debouncer};
 
     let file = settings::look_path();
+    let core = settings::settings_path();
     let Some(dir) = file.parent().map(Path::to_path_buf) else {
         return;
     };
-    let (tx, events) = async_channel::unbounded::<()>();
+    let (tx, events) = async_channel::unbounded::<Touched>();
 
-    let watched = file.clone();
+    let (look_path, core_path) = (file.clone(), core.clone());
     let mut debouncer =
         match new_debouncer(WATCH_DEBOUNCE, None, move |result: DebounceEventResult| {
             let Ok(batch) = result else { return };
-            let touched = batch
-                .iter()
-                .filter(|event| matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_)))
-                .any(|event| event.paths.contains(&watched));
-            if touched {
-                let _ = tx.send_blocking(());
+            let touched = touched_by(&batch, &look_path, &core_path);
+            if touched.look || touched.core {
+                let _ = tx.send_blocking(touched);
             }
         }) {
             Ok(debouncer) => debouncer,
@@ -1354,20 +1382,61 @@ pub(crate) fn watch_live(cx: &mut App) {
         log::warn!("look watch: not watching {}: {e}", dir.display());
         return;
     }
-    log::info!("look watch: watching {}", file.display());
+    log::info!(
+        "look watch: watching {} and {}",
+        file.display(),
+        core.display()
+    );
 
     let mut seen = LiveSeen {
         layout: Settings::load().look.layout,
     };
     cx.spawn(async move |cx| {
         let _hold = debouncer;
-        while let Ok(()) = events.recv().await {
-            if cx.update(|cx| reload_live(&file, &mut seen, cx)).is_err() {
+        while let Ok(touched) = events.recv().await {
+            let reloaded = cx.update(|cx| {
+                if touched.look {
+                    reload_live(&file, &mut seen, cx);
+                }
+                if touched.core {
+                    reload_core(&core, cx);
+                }
+            });
+
+            if reloaded.is_err() {
                 break;
             }
         }
     })
     .detach();
+}
+
+/// A missing, unreadable or half-written file changes nothing: the next event brings the rest.
+fn reload_core(file: &Path, cx: &mut App) {
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return;
+    };
+
+    let Some(edited) = Settings::from_edit(&text) else {
+        log::info!(
+            "settings: {} doesn't parse yet, keeping what runs",
+            file.display()
+        );
+        return;
+    };
+
+    let applied = settings::declared::reseed_core(&edited, cx);
+    if applied.is_empty() {
+        return;
+    }
+
+    log::info!(
+        "settings: {} changed on disk, applied {}",
+        file.display(),
+        applied.join(", ")
+    );
+    // Once for the batch, so an open page shows the value without a hook per key.
+    cx.refresh_windows();
 }
 
 fn reload_live(file: &Path, seen: &mut LiveSeen, cx: &mut App) {

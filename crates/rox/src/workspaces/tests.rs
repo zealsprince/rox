@@ -1988,3 +1988,69 @@ fn an_edited_table_names_the_files_that_dont_match() {
     assert!(problems.iter().all(|p| !p.contains("plate.png")));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+mod live_watch {
+    use std::path::{Path, PathBuf};
+    use std::time::Instant;
+
+    use notify_debouncer_full::DebouncedEvent;
+    use notify_debouncer_full::notify::event::{
+        CreateKind, DataChange, ModifyKind, RemoveKind, RenameMode,
+    };
+    use notify_debouncer_full::notify::{Event, EventKind};
+
+    use super::super::{Touched, touched_by};
+
+    fn event(kind: EventKind, paths: &[&Path]) -> DebouncedEvent {
+        let event = paths.iter().fold(Event::new(kind), |event, path| {
+            event.add_path(path.to_path_buf())
+        });
+        DebouncedEvent::new(event, Instant::now())
+    }
+
+    fn files() -> (PathBuf, PathBuf, PathBuf) {
+        let dir = Path::new("/nowhere/rox");
+        (
+            dir.join("workspace.json"),
+            dir.join("settings.json"),
+            dir.join("settings.json.tmp"),
+        )
+    }
+
+    const CORE: Touched = Touched {
+        look: false,
+        core: true,
+    };
+
+    #[test]
+    fn a_save_by_rename_touches_the_settings() {
+        let (look, core, tmp) = files();
+        let renamed = EventKind::Modify(ModifyKind::Name(RenameMode::Both));
+        let batch = [
+            event(EventKind::Create(CreateKind::File), &[&tmp]),
+            event(renamed, &[&tmp, &core]),
+        ];
+
+        assert_eq!(touched_by(&batch, &look, &core), CORE);
+    }
+
+    #[test]
+    fn a_save_in_place_touches_the_settings() {
+        let (look, core, _) = files();
+        let written = EventKind::Modify(ModifyKind::Data(DataChange::Content));
+        let batch = [event(written, &[&core]), event(written, &[&core])];
+
+        assert_eq!(touched_by(&batch, &look, &core), CORE);
+    }
+
+    #[test]
+    fn a_delete_or_another_file_touches_nothing() {
+        let (look, core, tmp) = files();
+        let batch = [
+            event(EventKind::Remove(RemoveKind::File), &[&core]),
+            event(EventKind::Create(CreateKind::File), &[&tmp]),
+        ];
+
+        assert_eq!(touched_by(&batch, &look, &core), Touched::default());
+    }
+}

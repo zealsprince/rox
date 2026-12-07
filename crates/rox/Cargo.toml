@@ -106,7 +106,7 @@ libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Quit-to-tray over StatusNotifierItem, on async-io rather than tokio.
-ksni = { version = "0.3.6", default-features = false, features = ["blocking", "async-io"] }
+ksni = { version = "0.3.6", default-features = false, features = ["async-io"] }
 # The updater unpacks the release tarball.
 flate2 = "1"
 tar = "0.4"

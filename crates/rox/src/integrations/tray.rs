@@ -10,11 +10,17 @@ use rox_panel_api::panel::AppState;
 struct TrayService {
     hold: Option<Held>,
     #[cfg(target_os = "linux")]
-    handle: Option<ksni::blocking::Handle<RoxTray>>,
+    handle: Option<ksni::Handle<RoxTray>>,
+    /// Play states on their way to the tray, oldest first. See `push_states`.
+    #[cfg(target_os = "linux")]
+    states: Option<async_channel::Sender<(bool, bool)>>,
     #[cfg(target_os = "linux")]
     shown: bool,
     #[cfg(target_os = "linux")]
     starting: bool,
+    /// Set once the watcher has failed a registration, so the retries after it stay quiet.
+    #[cfg(target_os = "linux")]
+    watcher_failed: bool,
     #[cfg(target_os = "windows")]
     icon: Option<WindowsTray>,
 
@@ -214,16 +220,11 @@ impl ksni::Tray for RoxTray {
 }
 
 #[cfg(target_os = "linux")]
-type Spawned = (
-    Result<ksni::blocking::Handle<RoxTray>, ksni::Error>,
-    async_channel::Receiver<TrayCommand>,
-);
+async fn launch(
+    tx: async_channel::Sender<TrayCommand>,
+) -> Result<ksni::Handle<RoxTray>, ksni::Error> {
+    use ksni::TrayMethods as _;
 
-#[cfg(target_os = "linux")]
-fn launch() -> Spawned {
-    use ksni::blocking::TrayMethods as _;
-
-    let (tx, events) = async_channel::unbounded();
     let tray = RoxTray {
         has_track: false,
         playing: false,
@@ -231,20 +232,60 @@ fn launch() -> Spawned {
     };
 
     // ksni then keeps the item alive with no watcher and re-registers when one appears.
-    (tray.assume_sni_available(true).spawn(), events)
+    tray.assume_sni_available(true).spawn().await
 }
 
 #[cfg(target_os = "linux")]
 fn install(
-    handle: ksni::blocking::Handle<RoxTray>,
+    handle: ksni::Handle<RoxTray>,
     events: async_channel::Receiver<TrayCommand>,
     cx: &mut App,
 ) {
+    let states = push_states(handle.clone(), cx);
     let service = cx.default_global::<TrayService>();
     service.handle = Some(handle);
+    service.states = Some(states);
     service.shown = true;
     service.pushed = None;
     drain(events, cx);
+}
+
+/// ksni holds its tray's lock while it registers with the watcher, and a watcher that never
+/// answers holds it for good. Updates wait for that lock here, in one task, so they reach the
+/// tray in the order they were sent and the UI thread never waits on it. Only the newest state
+/// queued behind a slow update is worth sending.
+#[cfg(target_os = "linux")]
+fn push_states(handle: ksni::Handle<RoxTray>, cx: &mut App) -> async_channel::Sender<(bool, bool)> {
+    let (tx, states) = async_channel::unbounded::<(bool, bool)>();
+
+    cx.spawn(async move |_| {
+        while let Ok(mut state) = states.recv().await {
+            while let Ok(newer) = states.try_recv() {
+                state = newer;
+            }
+
+            let (has_track, playing) = state;
+            handle
+                .update(|tray| {
+                    tray.has_track = has_track;
+                    tray.playing = playing;
+                })
+                .await;
+        }
+    })
+    .detach();
+
+    tx
+}
+
+/// Asks the tray to go and doesn't wait: a tray stuck on its watcher would never say it went.
+#[cfg(target_os = "linux")]
+fn drop_tray(service: &mut TrayService) {
+    service.pushed = None;
+    service.states = None;
+    if let Some(handle) = service.handle.take() {
+        drop(handle.shutdown());
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -259,16 +300,12 @@ pub(crate) fn sync(cx: &mut App) {
     if needs_start(on, has, service.starting, session_bus::went_quiet()) {
         start(false, cx);
     } else if !on && has {
-        let service = cx.default_global::<TrayService>();
-        service.pushed = None;
-        if let Some(handle) = service.handle.take() {
-            let _ = handle.shutdown();
-        }
+        drop_tray(cx.default_global::<TrayService>());
     }
 }
 
-/// One start at a time: a launch on a silent socket holds its thread for good, and a socket that
-/// went quiet once would only hold another.
+/// One start at a time: a launch on a silent socket never finishes, and a socket that went quiet
+/// once would only hold another.
 #[cfg(target_os = "linux")]
 fn needs_start(on: bool, has: bool, starting: bool, quiet: bool) -> bool {
     on && !has && !starting && !quiet
@@ -283,30 +320,21 @@ fn start(retried: bool, cx: &mut App) {
     service.starting = true;
 
     cx.spawn(async move |cx| {
-        // The spawn connects to the bus and blocks until it has, so it stays off the UI thread.
         let executor = cx.background_executor().clone();
-        let (tx, launched) = async_channel::bounded(1);
-        executor
-            .spawn(async move {
-                let _ = tx.send(launch()).await;
-            })
-            .detach();
+        let (tx, events) = async_channel::unbounded();
+        let mut launching = cx.spawn(async move |_| launch(tx).await);
 
-        let Some(Ok((spawned, events))) = session_bus::answered(&executor, launched.recv()).await
-        else {
-            cx.update(|cx| cx.default_global::<TrayService>().starting = false)
-                .ok();
-            gave_up(retried, &session_bus::no_answer());
-
-            // The launch stays blocked on the socket. If it ever gets through, nobody wants it.
-            executor
-                .spawn(async move {
-                    if let Ok((Ok(handle), _)) = launched.recv().await {
-                        let _ = handle.shutdown();
-                    }
-                })
-                .detach();
-            return;
+        // A watcher that's slow or silent is the tray's own trouble, so this says so and keeps
+        // waiting, without marking the whole bus quiet. The launch holds no thread while it waits.
+        let spawned = match session_bus::answered(&executor, &mut launching).await {
+            Some(spawned) => spawned,
+            None => {
+                log::warn!(
+                    "tray: the session bus or its status notifier watcher hasn't answered, the \
+                     icon appears once it does"
+                );
+                launching.await
+            }
         };
 
         cx.update(|cx| {
@@ -317,6 +345,7 @@ fn start(retried: bool, cx: &mut App) {
                 && cx.default_global::<TrayService>().handle.is_none();
             match spawned {
                 Ok(handle) if wanted => {
+                    cx.default_global::<TrayService>().watcher_failed = false;
                     if retried {
                         log::info!("tray: the session bus appeared, tray started");
                     }
@@ -325,7 +354,18 @@ fn start(retried: bool, cx: &mut App) {
                 }
 
                 Ok(handle) => {
-                    let _ = handle.shutdown();
+                    drop(handle.shutdown());
+                }
+
+                Err(err @ ksni::Error::Watcher(_)) => {
+                    let service = cx.default_global::<TrayService>();
+                    if service.watcher_failed {
+                        log::debug!("tray: the watcher still won't take the icon: {err}");
+                    } else {
+                        service.watcher_failed = true;
+                        log::warn!("tray: the watcher wouldn't take the icon, trying again: {err}");
+                    }
+                    retry_after_watcher(cx);
                 }
 
                 Err(err) => {
@@ -337,6 +377,26 @@ fn start(retried: bool, cx: &mut App) {
                         });
                     }
                 }
+            }
+        })
+        .ok();
+    })
+    .detach();
+}
+
+/// A watcher that failed a registration, by a timeout or by going away mid-call, may be replaced
+/// by one that works. ksni only follows a new watcher once its first registration went through.
+#[cfg(target_os = "linux")]
+const WATCHER_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
+
+#[cfg(target_os = "linux")]
+fn retry_after_watcher(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(WATCHER_RETRY).await;
+        cx.update(|cx| {
+            let service = cx.default_global::<TrayService>();
+            if rox_core::settings::quit_to_tray() && service.handle.is_none() {
+                start(false, cx);
             }
         })
         .ok();
@@ -545,9 +605,7 @@ pub(crate) fn sync(_cx: &mut App) {}
 
 #[cfg(target_os = "linux")]
 fn shutdown(cx: &mut App) {
-    if let Some(handle) = cx.default_global::<TrayService>().handle.take() {
-        handle.shutdown().wait();
-    }
+    drop_tray(cx.default_global::<TrayService>());
 }
 
 #[cfg(target_os = "windows")]
@@ -651,17 +709,15 @@ fn watcher_moved(offline: Option<String>, cx: &mut App) {
 #[cfg(target_os = "linux")]
 pub(crate) fn set_playing(has_track: bool, playing: bool, cx: &mut App) {
     let service = cx.default_global::<TrayService>();
-    let Some(handle) = service.handle.clone() else {
+    let Some(states) = service.states.clone() else {
         return;
     };
     if service.pushed == Some((has_track, playing)) {
         return;
     }
+
     service.pushed = Some((has_track, playing));
-    handle.update(|tray| {
-        tray.has_track = has_track;
-        tray.playing = playing;
-    });
+    let _ = states.try_send((has_track, playing));
 }
 
 #[cfg(target_os = "windows")]

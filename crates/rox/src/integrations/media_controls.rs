@@ -30,7 +30,8 @@ const SEEK_STEP: f64 = 5.0;
 const SEEK_EPSILON: Duration = Duration::from_millis(1000);
 
 pub struct MediaKeys {
-    controls: MediaControls,
+    /// Only None while it's dropped, so the drop can hand it to another thread.
+    controls: Option<MediaControls>,
     sender: async_channel::Sender<MediaCommand>,
     events: async_channel::Receiver<MediaCommand>,
     state: Option<bool>,
@@ -40,6 +41,20 @@ pub struct MediaKeys {
     /// MPRIS clients extrapolate from the last pushed progress, so a seek has to be pushed.
     pushed_position: Option<Duration>,
     pushed_at: Option<Instant>,
+}
+
+impl Drop for MediaKeys {
+    fn drop(&mut self) {
+        // souvlaki's drop joins its MPRIS thread, which waits out every bus call it's in: quit
+        // took 16 s behind a bus answering every 3 s. Joined on a thread of its own, quit goes on
+        // and the process ending takes that thread along.
+        #[cfg(target_os = "linux")]
+        if let Some(controls) = self.controls.take() {
+            let _ = std::thread::Builder::new()
+                .name("mpris-close".into())
+                .spawn(move || drop(controls));
+        }
+    }
 }
 
 pub struct NowPlayingMeta {
@@ -67,7 +82,7 @@ impl MediaKeys {
         let controls = MediaControls::new(config).ok()?;
         let (sender, events) = async_channel::unbounded();
         let mut keys = MediaKeys {
-            controls,
+            controls: Some(controls),
             sender,
             events,
             state: None,
@@ -87,8 +102,12 @@ impl MediaKeys {
 
     /// souvlaki's MPRIS thread unwraps its connection and panics without a session bus.
     fn attach(&mut self) -> bool {
+        let Some(controls) = self.controls.as_mut() else {
+            return false;
+        };
+
         let tx = self.sender.clone();
-        self.controls
+        controls
             .attach(move |event| {
                 if let Some(cmd) = interpret(event) {
                     let _ = tx.try_send(cmd);
@@ -114,7 +133,11 @@ impl MediaKeys {
     }
 
     fn emit(&mut self) {
-        let _ = self.controls.set_metadata(match &self.meta {
+        let Some(controls) = self.controls.as_mut() else {
+            return;
+        };
+
+        let _ = controls.set_metadata(match &self.meta {
             Some(m) => MediaMetadata {
                 title: Some(&m.title),
                 artist: Some(&m.artist),
@@ -138,7 +161,11 @@ impl MediaKeys {
         self.pushed_position = position;
         self.pushed_at = Some(Instant::now());
         let progress = position.map(MediaPosition);
-        let _ = self.controls.set_playback(match state {
+        let Some(controls) = self.controls.as_mut() else {
+            return;
+        };
+
+        let _ = controls.set_playback(match state {
             None => MediaPlayback::Stopped,
             Some(true) => MediaPlayback::Playing { progress },
             Some(false) => MediaPlayback::Paused { progress },

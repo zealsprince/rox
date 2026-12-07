@@ -7289,10 +7289,12 @@ name = "rox-playback"
 version = "2.0.0"
 dependencies = [
  "alsa",
+ "async-io 2.6.0",
  "audio_thread_priority",
  "base64 0.22.1",
  "cpal",
  "ebur128",
+ "futures-lite 2.6.1",
  "libc",
  "log",
  "mp3lame-encoder",

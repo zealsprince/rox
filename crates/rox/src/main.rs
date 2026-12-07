@@ -32,7 +32,6 @@ mod integrations;
 mod keymap;
 mod lastfm;
 mod lyrics;
-mod matching;
 mod milkdrop_picker;
 mod needs;
 mod objects;
@@ -85,6 +84,7 @@ use rox_design::assets::Assets;
 use rox_design::palette;
 use rox_design::tokens;
 use rox_net::providers;
+use rox_panel_kit::matching;
 use rox_services::acoustic::set_acoustic_model;
 use workspace::Workspace;
 

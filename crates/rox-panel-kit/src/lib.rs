@@ -27,6 +27,8 @@ pub mod fade;
 
 pub mod grade;
 
+pub mod matching;
+
 pub mod wall;
 
 mod font_picker;

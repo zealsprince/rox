@@ -147,7 +147,7 @@ pub fn list() -> Value {
         .map(|key| {
             let mut row = key.kind().describe();
             row["key"] = json!(key.name());
-            row["value"] = key.read(&saved).json();
+            row["value"] = key.answer(&saved).json();
             row
         })
         .collect();
@@ -158,7 +158,7 @@ pub fn list() -> Value {
 pub fn get(params: &Value) -> Result<Value, RpcError> {
     let key = key_param(params)?;
 
-    Ok(json!({ "key": key.name(), "value": key.read(&Settings::load()).json() }))
+    Ok(json!({ "key": key.name(), "value": key.answer(&Settings::load()).json() }))
 }
 
 pub fn set(params: &Value, cx: &mut App) -> Result<Value, RpcError> {

@@ -123,3 +123,14 @@ fn an_edit_comes_back_inside_its_bounds() {
     assert!(edited.fold_case);
     assert!(edited.app_font_size <= rox_design::palette::FONT_SIZE_MAX);
 }
+
+#[test]
+fn the_socket_answers_the_running_value_and_reads_the_files() {
+    let settings = Settings {
+        fold_case: true,
+        ..Settings::default()
+    };
+
+    assert_eq!(Reach::answer(&PROBE, &settings), Val::Bool(false));
+    assert_eq!(Reach::read(&PROBE, &settings), Val::Bool(true));
+}

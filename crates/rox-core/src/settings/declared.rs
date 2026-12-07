@@ -414,6 +414,12 @@ pub trait Reach: Sync {
     fn write(&self, settings: &mut Settings, value: &Val);
     fn set(&'static self, value: Val, cx: &mut App);
 
+    /// What the socket reports: the value the app runs on where it keeps one, the file's
+    /// otherwise.
+    fn answer(&self, saved: &Settings) -> Val {
+        self.read(saved)
+    }
+
     fn socket(&self) -> bool {
         true
     }
@@ -430,6 +436,10 @@ impl<S: Shard, V: Held> Reach for Declared<S, V> {
 
     fn read(&self, settings: &Settings) -> Val {
         Declared::read(self, settings).val()
+    }
+
+    fn answer(&self, _: &Settings) -> Val {
+        self.now().val()
     }
 
     fn write(&self, settings: &mut Settings, value: &Val) {

@@ -30,6 +30,9 @@ memchr = "2.7"
 # for a leaf crate but no crate to the build.
 icu_normalizer = "2.3.0"
 icu_properties = "2.3.0"
+# Shift-JIS cue sheets, read and written back in their own encoding. Already
+# in the lockfile through another crate, so this adds an edge but no crate.
+encoding_rs = "0.8"
 # Tag reads for the scanner per ADR 4: lofty is the single metadata layer.
 lofty = "0.24"
 # Thumbnail decode, downscale, and re-encode for the artwork service.

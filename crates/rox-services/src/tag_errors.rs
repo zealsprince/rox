@@ -1,7 +1,7 @@
 use gpui::SharedString;
 
 use rox_library::lyrics::SaveError;
-use rox_library::writer::{Failure, Refusal, WriteError};
+use rox_library::writer::{CueRefusal, CueWhy, Failure, Field, Refusal, WriteError};
 
 /// A failed tag write as the user reads it. Every failure leaves the file as it was.
 pub fn describe(error: &WriteError) -> SharedString {
@@ -41,6 +41,94 @@ pub fn describe(error: &WriteError) -> SharedString {
         Refusal::HardLinked => rox_i18n::t!("tag-write-refused-hard-linked"),
 
         Refusal::Mp4CoverKind => rox_i18n::t!("tag-write-refused-mp4-cover-kind"),
+
+        Refusal::Cue(list) => cue_lines(list),
+    }
+}
+
+/// One line per reason, then one saying the sheet is as it was.
+fn cue_lines(list: &[CueRefusal]) -> SharedString {
+    let mut lines: Vec<String> = list.iter().map(|r| cue_line(r).to_string()).collect();
+    lines.push(rox_i18n::t!("tag-cue-unchanged").to_string());
+
+    lines.join("\n").into()
+}
+
+fn cue_line(refusal: &CueRefusal) -> SharedString {
+    let field = refusal
+        .field
+        .as_ref()
+        .map(field_label)
+        .unwrap_or_default()
+        .to_string();
+
+    match &refusal.why {
+        CueWhy::NoHome => rox_i18n::t!("tag-cue-no-home", field = field),
+
+        CueWhy::TrackNumber => rox_i18n::t!("tag-cue-track-number"),
+
+        CueWhy::AlbumWide => rox_i18n::t!("tag-cue-album-wide", field = field),
+
+        CueWhy::Quote => rox_i18n::t!("tag-cue-quote", field = field),
+
+        CueWhy::LineBreak => rox_i18n::t!("tag-cue-line-break", field = field),
+
+        CueWhy::Unencodable { ch, encoding } => rox_i18n::t!(
+            "tag-cue-unencodable",
+            field = field,
+            character = ch.to_string(),
+            encoding = encoding.to_string()
+        ),
+
+        CueWhy::GuessedEncoding => rox_i18n::t!("tag-cue-guessed-encoding", field = field),
+
+        CueWhy::ClearTitle => rox_i18n::t!("tag-cue-clear-title"),
+
+        CueWhy::ClearInherited => rox_i18n::t!("tag-cue-clear-inherited", field = field),
+
+        CueWhy::SingleTrack => rox_i18n::t!("tag-cue-single-track"),
+
+        CueWhy::Utf16 => rox_i18n::t!("tag-cue-utf16"),
+
+        CueWhy::DuplicateTrack => rox_i18n::t!("tag-cue-duplicate-track"),
+
+        CueWhy::SheetChanged => rox_i18n::t!("tag-cue-sheet-changed"),
+
+        CueWhy::LineEncoding => rox_i18n::t!("tag-cue-line-encoding"),
+
+        CueWhy::EncodingWouldChange { encoding } => {
+            rox_i18n::t!(
+                "tag-cue-encoding-would-change",
+                encoding = encoding.to_string()
+            )
+        }
+
+        CueWhy::Cover => rox_i18n::t!("tag-cue-cover"),
+    }
+}
+
+/// The name the tag editor shows for a field. A tag without one goes by its own key.
+fn field_label(field: &Field) -> SharedString {
+    match field {
+        Field::Title => rox_i18n::t!("tags-field-title"),
+        Field::Artist => rox_i18n::t!("tags-field-artist"),
+        Field::Album => rox_i18n::t!("tags-field-album"),
+        Field::AlbumArtist => rox_i18n::t!("tags-field-album-artist"),
+        Field::Genre => rox_i18n::t!("tags-field-genre"),
+        Field::Year => rox_i18n::t!("tags-field-year"),
+        Field::TrackNo => rox_i18n::t!("tags-field-track"),
+        Field::DiscNo => rox_i18n::t!("tags-field-disc"),
+        Field::Comment => rox_i18n::t!("tags-field-comment"),
+        Field::Composer => rox_i18n::t!("tags-field-composer"),
+        Field::TitleSort => rox_i18n::t!("tags-field-title-sort"),
+        Field::ArtistSort => rox_i18n::t!("tags-field-artist-sort"),
+        Field::AlbumArtistSort => rox_i18n::t!("tags-field-album-artist-sort"),
+        Field::AlbumSort => rox_i18n::t!("tags-field-album-sort"),
+        Field::Lyrics => rox_i18n::t!("tags-field-lyrics"),
+        Field::Rating => rox_i18n::t!("tags-field-rating"),
+        Field::ReplayGain(_) => rox_i18n::t!("tags-field-replay-gain"),
+        Field::Tempo => rox_i18n::t!("tags-field-tempo"),
+        Field::Custom(key) | Field::Unknown(key) => key.clone().into(),
     }
 }
 
@@ -133,5 +221,60 @@ mod tests {
             assert!(line.contains(argument), "{refusal:?}: {line}");
             assert!(!line.contains(DETAIL), "{refusal:?}: {line}");
         }
+    }
+
+    #[test]
+    fn every_cue_refusal_reads_in_words_and_names_its_field() {
+        rox_i18n::set_locale(Some(rox_i18n::SOURCE_LOCALE));
+
+        let fielded = [
+            CueWhy::NoHome,
+            CueWhy::AlbumWide,
+            CueWhy::Quote,
+            CueWhy::LineBreak,
+            CueWhy::Unencodable {
+                ch: '🎵',
+                encoding: "Shift-JIS",
+            },
+            CueWhy::GuessedEncoding,
+            CueWhy::ClearInherited,
+        ];
+        let sheet_wide = [
+            CueWhy::TrackNumber,
+            CueWhy::ClearTitle,
+            CueWhy::SingleTrack,
+            CueWhy::Utf16,
+            CueWhy::DuplicateTrack,
+            CueWhy::SheetChanged,
+            CueWhy::LineEncoding,
+            CueWhy::EncodingWouldChange {
+                encoding: "Shift-JIS",
+            },
+            CueWhy::Cover,
+        ];
+
+        let mut list: Vec<CueRefusal> = fielded
+            .iter()
+            .map(|why| CueRefusal {
+                field: Some(Field::Composer),
+                why: why.clone(),
+            })
+            .collect();
+        list.extend(sheet_wide.iter().map(|why| CueRefusal {
+            field: None,
+            why: why.clone(),
+        }));
+        let text = describe(&WriteError::refused(Refusal::Cue(list), DETAIL.into()));
+        let lines: Vec<&str> = text.lines().collect();
+
+        assert_eq!(lines.len(), fielded.len() + sheet_wide.len() + 1);
+        for (line, why) in lines.iter().zip(&fielded) {
+            assert!(line.contains("Composer"), "{why:?}: {line}");
+        }
+        assert!(lines[4].contains('🎵') && lines[4].contains("Shift-JIS"));
+        for line in &lines {
+            assert!(!line.contains('⟦') && !line.is_empty(), "{line}");
+        }
+        assert!(!text.contains(DETAIL));
     }
 }

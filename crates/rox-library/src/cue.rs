@@ -167,6 +167,7 @@ impl TrackKey {
 pub struct CueSheet {
     pub title: String,
     pub performer: String,
+    pub songwriter: String,
     pub genre: String,
     pub year: u16,
     pub files: Vec<CueFile>,
@@ -183,6 +184,7 @@ pub struct CueTrack {
     pub number: u16,
     pub title: String,
     pub performer: String,
+    pub songwriter: String,
     pub span: Span,
 }
 
@@ -193,11 +195,82 @@ const CP1252_HIGH: [char; 32] = [
     '\u{02dc}', '\u{2122}', '\u{0161}', '\u{203a}', '\u{0153}', '\u{fffd}', '\u{017e}', '\u{0178}',
 ];
 
-fn decode(bytes: &[u8]) -> String {
-    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
-    match std::str::from_utf8(bytes) {
-        Ok(text) => text.to_string(),
-        Err(_) => bytes
+pub(crate) const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
+
+/// How a sheet's bytes are read, and so how a value written into it has to be encoded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SheetEncoding {
+    /// Nothing past ASCII, so every reading below gives the same text.
+    Ascii,
+    Utf8 {
+        bom: bool,
+    },
+    ShiftJis,
+    /// Windows-1252, read that way because nothing else fits. Always a guess: no byte proves it.
+    Cp1252,
+    /// UTF-16 with its byte order mark. Read as Windows-1252 bytes, as before, and never written.
+    Utf16,
+}
+
+/// UTF-8 first, since valid UTF-8 is almost never anything else. Shift-JIS needs strong evidence,
+/// because ordinary Western text decodes as Shift-JIS too: "év" in Windows-1252 is one valid
+/// double-byte character. Everything else is read as Windows-1252, as it always was.
+pub fn detect(bytes: &[u8]) -> SheetEncoding {
+    if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
+        return SheetEncoding::Utf16;
+    }
+
+    let bom = bytes.starts_with(UTF8_BOM);
+    let body = bytes.strip_prefix(UTF8_BOM).unwrap_or(bytes);
+    if body.is_ascii() {
+        return match bom {
+            true => SheetEncoding::Utf8 { bom },
+            false => SheetEncoding::Ascii,
+        };
+    }
+    if std::str::from_utf8(body).is_ok() {
+        return SheetEncoding::Utf8 { bom };
+    }
+    if !bom && shift_jis_evidence(body) {
+        return SheetEncoding::ShiftJis;
+    }
+
+    SheetEncoding::Cp1252
+}
+
+/// The bytes decode strictly as Shift-JIS, and either one of them is a byte Windows-1252 leaves
+/// undefined or the text holds kana. Halfwidth katakana alone is no evidence: those single bytes
+/// are accented letters in Windows-1252.
+fn shift_jis_evidence(body: &[u8]) -> bool {
+    let Some(text) =
+        encoding_rs::SHIFT_JIS.decode_without_bom_handling_and_without_replacement(body)
+    else {
+        return false;
+    };
+
+    let undefined = body
+        .iter()
+        .any(|b| matches!(b, 0x81 | 0x8D | 0x8F | 0x90 | 0x9D));
+    let kana = text
+        .chars()
+        .any(|c| matches!(c, '\u{3041}'..='\u{309F}' | '\u{30A0}'..='\u{30FF}'));
+
+    undefined || kana
+}
+
+pub fn decode_as(bytes: &[u8], encoding: SheetEncoding) -> String {
+    let bytes = bytes.strip_prefix(UTF8_BOM).unwrap_or(bytes);
+    match encoding {
+        SheetEncoding::Ascii | SheetEncoding::Utf8 { .. } => {
+            String::from_utf8_lossy(bytes).into_owned()
+        }
+
+        SheetEncoding::ShiftJis => encoding_rs::SHIFT_JIS
+            .decode_without_bom_handling(bytes)
+            .0
+            .into_owned(),
+
+        SheetEncoding::Cp1252 | SheetEncoding::Utf16 => bytes
             .iter()
             .map(|&b| match b {
                 0x80..=0x9F => CP1252_HIGH[(b - 0x80) as usize],
@@ -205,6 +278,24 @@ fn decode(bytes: &[u8]) -> String {
             })
             .collect(),
     }
+}
+
+/// The Windows-1252 bytes for `text`, or the first character it has no byte for.
+pub(crate) fn encode_cp1252(text: &str) -> Result<Vec<u8>, char> {
+    text.chars()
+        .map(|c| match c as u32 {
+            0..=0x7F | 0xA0..=0xFF => Ok(c as u8),
+            _ => CP1252_HIGH
+                .iter()
+                .position(|&high| high == c && c != '\u{fffd}')
+                .map(|at| 0x80 + at as u8)
+                .ok_or(c),
+        })
+        .collect()
+}
+
+fn decode(bytes: &[u8]) -> String {
+    decode_as(bytes, detect(bytes))
 }
 
 fn split_token(s: &str) -> Option<(&str, &str)> {
@@ -245,6 +336,7 @@ struct Pending {
     number: u16,
     title: String,
     performer: String,
+    songwriter: String,
     index00: Option<u32>,
     index01: Option<u32>,
 }
@@ -266,6 +358,7 @@ fn flush_track(state: &mut TrackState, file: &mut Option<CueFile>) -> bool {
         number: pending.number,
         title: pending.title,
         performer: pending.performer,
+        songwriter: pending.songwriter,
         span: Span {
             start_ms,
             end_ms: None,
@@ -328,6 +421,7 @@ pub fn parse(bytes: &[u8]) -> Option<CueSheet> {
                             number: pending.number,
                             title: pending.title.clone(),
                             performer: pending.performer.clone(),
+                            songwriter: pending.songwriter.clone(),
                             span: Span {
                                 start_ms,
                                 end_ms: None,
@@ -356,6 +450,7 @@ pub fn parse(bytes: &[u8]) -> Option<CueSheet> {
                         number,
                         title: String::new(),
                         performer: String::new(),
+                        songwriter: String::new(),
                         index00: None,
                         index01: None,
                     }),
@@ -375,6 +470,14 @@ pub fn parse(bytes: &[u8]) -> Option<CueSheet> {
                 match &mut state {
                     TrackState::Audio(pending) => pending.performer = value,
                     TrackState::Album => sheet.performer = value,
+                    TrackState::Skipped => {}
+                }
+            }
+            "SONGWRITER" => {
+                let value = read_arg(rest).map(|(v, _)| v).unwrap_or_default();
+                match &mut state {
+                    TrackState::Audio(pending) => pending.songwriter = value,
+                    TrackState::Album => sheet.songwriter = value,
                     TrackState::Skipped => {}
                 }
             }
@@ -425,6 +528,9 @@ pub fn parse(bytes: &[u8]) -> Option<CueSheet> {
         for track in &mut file.tracks {
             if track.performer.is_empty() {
                 track.performer = sheet.performer.clone();
+            }
+            if track.songwriter.is_empty() {
+                track.songwriter = sheet.songwriter.clone();
             }
         }
     }

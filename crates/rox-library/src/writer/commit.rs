@@ -50,6 +50,8 @@ pub enum Refusal {
     HardLinked,
     /// MP4 stores covers without a kind, so only the front cover has a place to go.
     Mp4CoverKind,
+    /// A cue sheet edit that can't go in as asked, with every reason found.
+    Cue(Vec<super::cue::CueRefusal>),
 }
 
 /// A commit that stopped for a reason other than the file's layout, by the step it stopped at.
@@ -102,7 +104,7 @@ impl WriteError {
 }
 
 impl WriteError {
-    fn stopped_at(self, stage: Stage, path: &Path) -> WriteError {
+    pub(super) fn stopped_at(self, stage: Stage, path: &Path) -> WriteError {
         if self.refusal.is_some() || self.failure.is_some() {
             return self;
         }
@@ -200,7 +202,7 @@ pub(super) fn commit_linked(
 /// Where a commit had got to, so an error without a reason of its own still says which step
 /// stopped it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Stage {
+pub(super) enum Stage {
     Read,
     Copy,
     Write,
@@ -301,7 +303,7 @@ pub(super) fn stale_clone(root: &Path, clone: &Path, writing: &[PathBuf]) -> boo
 ///
 /// With `break_links` a hard-linked file goes through as any other: the rename gives this name
 /// its own copy with the new tags, and the other names keep the old bytes.
-fn landing(path: &Path, break_links: bool) -> Result<PathBuf, WriteError> {
+pub(super) fn landing(path: &Path, break_links: bool) -> Result<PathBuf, WriteError> {
     let linked = fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
     let real = match linked {
         true => fs::canonicalize(path).map_err(|e| format!("open: {e}"))?,
@@ -364,7 +366,8 @@ fn hard_links(path: &Path) -> u64 {
     }
 }
 
-/// Only sub 0 is writable: a title or rating written into a cue image would apply to every track.
+/// Sub 0 is the file itself. A cue track's tags are its sheet's lines: in the image they would
+/// apply to every track cut from it.
 pub fn writes_to_file(sub: u16) -> bool {
     sub == 0
 }
@@ -375,10 +378,30 @@ pub fn commit_key(
     changes: &[Change],
     pictures: &[PicChange],
 ) -> Result<(), WriteError> {
-    if !writes_to_file(sub) {
+    if writes_to_file(sub) {
+        return commit_with(path, changes, pictures);
+    }
+
+    // A cue track's tags are its sheet's lines. A save of several tracks hands its cue edits to
+    // `commit_cue` together, so a sheet-wide field can go through.
+    if !pictures.is_empty() {
+        return Err(super::cue::refusal(None, super::cue::CueWhy::Cover));
+    }
+
+    // A rating is kept in the library, so it needs no sheet and never looks for one.
+    if super::cue::library_only(changes) {
         return Ok(());
     }
-    commit_with(path, changes, pictures)
+
+    let edit = super::CueEdit {
+        image: path,
+        number: sub,
+        changes,
+    };
+    super::commit_cue(&[edit])
+        .pop()
+        .unwrap_or_else(|| Err("no result for the cue edit".into()))
+        .map(|_| ())
 }
 
 pub fn commit_batch(edits: &[Edit]) -> Vec<(PathBuf, Result<(), WriteError>)> {
@@ -546,7 +569,7 @@ fn commit_inner(
 
 /// The rename is only on disk once the folder is. A failure here can't undo a rename that
 /// already happened, so it's left to the system's own flush.
-fn sync_folder(path: &Path) {
+pub(super) fn sync_folder(path: &Path) {
     #[cfg(unix)]
     if let Some(folder) = path.parent() {
         let _ = fs::File::open(folder).and_then(|folder| folder.sync_all());

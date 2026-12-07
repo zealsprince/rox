@@ -29,9 +29,14 @@ pub use self::commit::{
     is_clone_path, restore_hops, set_break_hard_links, sweep_clones, writes_to_file,
 };
 
+mod cue;
+pub use self::cue::{
+    CueEdit, CueFields, CueRefusal, CueSaved, CueWhy, commit_cue, cue_fields, cue_tracks,
+};
+
 mod read;
 use self::read::read_unknown_inner;
-pub use self::read::{UnknownValue, read, read_pictures, read_unknown, supported};
+pub use self::read::{UnknownValue, read, read_key, read_pictures, read_unknown, supported};
 
 mod vorbis;
 use self::vorbis::{flac_comments, restore_number_keys, vorbis_comments, write_vorbis};

@@ -82,6 +82,18 @@ enum Mode {
     Queue,
 }
 
+fn write_failure(job: &Written, e: &writer::WriteError) -> SharedString {
+    let name = job
+        .key
+        .path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| job.key.path.display().to_string());
+    let reason = rox_services::tag_errors::describe(e).to_string();
+
+    rox_i18n::t!("tag-genres-write-error", name = name, error = reason)
+}
+
 #[derive(Clone, Debug)]
 struct Written {
     walk: bool,
@@ -558,18 +570,64 @@ impl GenreTagger {
         cx.spawn_in(window, async move |this, cx| {
             let mut written: Vec<(Written, Change)> = Vec::new();
             let mut failure: Option<SharedString> = None;
+            let change_for = |job: &Written| Change {
+                field: Field::Genre,
+                value: match &genre {
+                    Some(genre) => Some(genre.clone()),
+                    None => (!job.before.is_empty()).then(|| job.before.clone()),
+                },
+            };
+
+            // A cue track's genre is its sheet's REM GENRE, one line for every track, so its
+            // jobs go to the sheet writer together.
+            let (sheet_jobs, jobs): (Vec<Written>, Vec<Written>) = jobs
+                .into_iter()
+                .partition(|job| !writer::writes_to_file(job.key.sub));
+            if !sheet_jobs.is_empty() {
+                let asks: Vec<(Written, Change)> = sheet_jobs
+                    .into_iter()
+                    .map(|job| {
+                        let change = change_for(&job);
+                        (job, change)
+                    })
+                    .collect();
+                let (asks, results) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let edits: Vec<writer::CueEdit> = asks
+                            .iter()
+                            .map(|(job, change)| writer::CueEdit {
+                                image: &job.key.path,
+                                number: job.key.sub,
+                                changes: std::slice::from_ref(change),
+                            })
+                            .collect();
+                        let results = writer::commit_cue(&edits);
+                        drop(edits);
+                        (asks, results)
+                    })
+                    .await;
+                let done = results.len();
+                for ((job, change), result) in asks.into_iter().zip(results) {
+                    match result {
+                        Ok(_) => written.push((job, change)),
+                        Err(e) => {
+                            failure.get_or_insert_with(|| write_failure(&job, &e));
+                        }
+                    }
+                }
+                this.update(cx, |this, cx| {
+                    this.progress.0 += done;
+                    cx.notify();
+                })
+                .ok();
+            }
+
             for job in jobs {
                 if cancel.load(Ordering::Relaxed) {
                     break;
                 }
-                let value = match &genre {
-                    Some(genre) => Some(genre.clone()),
-                    None => (!job.before.is_empty()).then(|| job.before.clone()),
-                };
-                let change = Change {
-                    field: Field::Genre,
-                    value,
-                };
+                let change = change_for(&job);
                 let result = cx
                     .background_executor()
                     .spawn({
@@ -586,20 +644,7 @@ impl GenreTagger {
                 match result {
                     Ok(()) => written.push((job, change)),
                     Err(e) => {
-                        if failure.is_none() {
-                            let name = job
-                                .key
-                                .path
-                                .file_name()
-                                .map(|n| n.to_string_lossy().into_owned())
-                                .unwrap_or_else(|| job.key.path.display().to_string());
-                            let reason = rox_services::tag_errors::describe(&e).to_string();
-                            failure = Some(
-                                rox_i18n::t!("tag-genres-write-error", name = name, error = reason)
-                                    .to_string()
-                                    .into(),
-                            );
-                        }
+                        failure.get_or_insert_with(|| write_failure(&job, &e));
                     }
                 }
             }

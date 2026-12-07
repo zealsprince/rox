@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -434,6 +435,37 @@ impl CoverEditor {
                 });
             }
         }
+
+        // A cue track's cover is its image's, shown for every track cut from it. So the image
+        // takes one write, and only when all of those tracks are selected.
+        let mut seen: HashSet<PathBuf> = HashSet::new();
+        let mut partial = false;
+        edits.retain(|edit: &Edit| {
+            if !seen.insert(edit.path.clone()) {
+                return false;
+            }
+
+            let picked: Vec<u16> = self
+                .tracks
+                .iter()
+                .filter(|track| track.path == edit.path && track.sub != 0)
+                .map(|track| track.sub)
+                .collect();
+            if picked.is_empty() {
+                return true;
+            }
+
+            let whole = writer::cue_tracks(&edit.path)
+                .is_some_and(|all| all.iter().all(|n| picked.contains(n)));
+            partial |= !whole;
+            whole
+        });
+        if partial {
+            self.error = Some(rox_i18n::t!("tag-cue-cover"));
+            cx.notify();
+            return;
+        }
+
         if edits.is_empty() {
             window.remove_window();
             return;
@@ -641,7 +673,10 @@ impl CoverEditor {
             None
         };
         let hint = match reason {
+            // Shrinks and wraps, so a long refusal can't push the buttons out of the window.
             Some((reason, color)) => div()
+                .flex_1()
+                .min_w_0()
                 .text_xs()
                 .text_color(color)
                 .child(reason)

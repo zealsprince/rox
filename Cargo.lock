@@ -7135,6 +7135,7 @@ dependencies = [
  "async-channel 2.5.0",
  "base64 0.22.1",
  "criterion",
+ "encoding_rs",
  "globset",
  "half",
  "icu_normalizer",

@@ -19,6 +19,45 @@ pub fn read(path: &Path) -> Result<Vec<(Field, String)>, String> {
         .unwrap_or_else(|_| Err(format!("tag parser panicked on {}", path.display())))
 }
 
+/// A track's fields as the library shows them. For a cue track that's its sheet's lines where
+/// the sheet has a value and the image's own tags for the rest, the baseline `commit_key` takes.
+pub fn read_key(path: &Path, sub: u16) -> Result<Vec<(Field, String)>, String> {
+    if super::writes_to_file(sub) {
+        return read(path);
+    }
+
+    let mut fields = match supported(path) {
+        true => read(path).unwrap_or_default(),
+        false => Vec::new(),
+    };
+    let mut put = |field: Field, value: String| {
+        fields.retain(|(f, _)| *f != field);
+        fields.push((field, value));
+    };
+    put(Field::TrackNo, sub.to_string());
+
+    // A one-track sheet shows the image's own tags, so the sheet adds nothing there.
+    if let Some(cue) = super::cue_fields(path, sub).filter(|cue| !cue.single) {
+        let year = match cue.year {
+            0 => String::new(),
+            year => year.to_string(),
+        };
+        let sheet = [
+            (Field::Title, cue.title),
+            (Field::Artist, cue.artist),
+            (Field::Album, cue.album),
+            (Field::AlbumArtist, cue.album_artist),
+            (Field::Genre, cue.genre),
+            (Field::Year, year),
+        ];
+        for (field, value) in sheet.into_iter().filter(|(_, value)| !value.is_empty()) {
+            put(field, value);
+        }
+    }
+
+    Ok(fields)
+}
+
 fn read_inner(path: &Path) -> Result<Vec<(Field, String)>, String> {
     let kind = file_type(path)?;
     let mut out = Vec::new();

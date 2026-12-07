@@ -227,11 +227,11 @@ impl TagMatch {
     }
 
     fn read_current(&self, cx: &mut Context<Self>) {
-        let path = self.key.path.clone();
+        let (path, sub) = (self.key.path.clone(), self.key.sub);
         cx.spawn(async move |this, cx| {
             let read = cx
                 .background_executor()
-                .spawn(async move { writer::read(&path) })
+                .spawn(async move { writer::read_key(&path, sub) })
                 .await;
             this.update(cx, |this, cx| {
                 if let Ok(fields) = read {

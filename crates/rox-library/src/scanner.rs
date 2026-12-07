@@ -505,6 +505,26 @@ fn claims(cues: &[PathBuf], audio: &[PathBuf]) -> HashMap<PathBuf, Claim> {
     out
 }
 
+/// The sheet that claims `image` and the tracks it cuts from it, found the way a reindex of the
+/// image's folder finds them.
+pub(crate) fn claim_for(image: &Path) -> Option<(PathBuf, Vec<crate::cue::CueTrack>)> {
+    let dir = image.parent()?;
+    let mut cues = Vec::new();
+    let mut nearby = Vec::new();
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let path = entry.path();
+        if is_cue(&path) {
+            cues.push(path);
+        } else if is_audio(&path) {
+            nearby.push(path);
+        }
+    }
+    cues.sort();
+
+    let claim = claims(&cues, &nearby).remove(image)?;
+    Some((claim.cue_path, claim.tracks))
+}
+
 fn resolve_image(
     cue_dir: &Path,
     arg: &str,
@@ -708,7 +728,7 @@ fn cue_rows(
 }
 
 /// Isolated per file: a parser error or panic costs that file its tags, never the scan.
-fn read_tags(path: &Path) -> Option<TrackRow> {
+pub(crate) fn read_tags(path: &Path) -> Option<TrackRow> {
     let source = crate::tag_source::open(path).ok()?;
     let (file, rating, r128, genres) = catch_unwind(AssertUnwindSafe(move || {
         let probe = lofty::probe::Probe::new(source)
@@ -2138,6 +2158,7 @@ FILE "disc.wav" WAVE
             number,
             title: title.into(),
             performer: performer.into(),
+            songwriter: String::new(),
             span: crate::cue::Span {
                 start_ms: u32::from(number) * 1_000,
                 end_ms: None,
@@ -2203,6 +2224,7 @@ FILE "disc.wav" WAVE
                 number: 1,
                 title: String::new(),
                 performer: String::new(),
+                songwriter: String::new(),
                 span: crate::cue::Span {
                     start_ms: 0,
                     end_ms: None,
@@ -2247,6 +2269,7 @@ FILE "disc.wav" WAVE
                 number: 1,
                 title: "Track01".into(),
                 performer: "Unknown Artist".into(),
+                songwriter: String::new(),
                 span: crate::cue::Span {
                     start_ms: 0,
                     end_ms: None,
@@ -2281,6 +2304,7 @@ FILE "disc.wav" WAVE
                 number: 1,
                 title: "One".into(),
                 performer: String::new(),
+                songwriter: String::new(),
                 span: crate::cue::Span {
                     start_ms: 0,
                     end_ms: None,

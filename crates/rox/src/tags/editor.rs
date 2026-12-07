@@ -584,6 +584,19 @@ enum FileRead {
     },
 }
 
+/// A cue track's fields as the library shows them: the sheet's where it has a value, the
+/// image's tags for the rest. Its extra tags are the sheet's composer, the one a sheet can hold.
+fn cue_read(image: &std::path::Path, sub: u16) -> FileRead {
+    let composer = writer::cue_fields(image, sub)
+        .filter(|cue| !cue.single && !cue.composer.is_empty())
+        .map(|cue| ("COMPOSER".to_string(), UnknownValue::Text(cue.composer)));
+
+    FileRead::Read {
+        fields: writer::read_key(image, sub),
+        unknown: Ok(composer.into_iter().collect()),
+    }
+}
+
 struct AdditionalTags {
     rows: Vec<AdditionalRow>,
     columns: usize,
@@ -851,21 +864,23 @@ impl TagEditor {
     }
 
     fn read_baselines(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths: Vec<PathBuf> = self.tracks.iter().map(|track| track.path.clone()).collect();
+        let keys: Vec<(PathBuf, u16)> = self
+            .tracks
+            .iter()
+            .map(|track| (track.path.clone(), track.sub))
+            .collect();
         cx.spawn_in(window, async move |this, cx| {
             let reads = cx
                 .background_executor()
                 .spawn(async move {
-                    paths
-                        .iter()
-                        .map(|path| {
-                            if !writer::supported(path) {
-                                return FileRead::Unsupported;
-                            }
-                            FileRead::Read {
+                    keys.iter()
+                        .map(|(path, sub)| match sub {
+                            0 if !writer::supported(path) => FileRead::Unsupported,
+                            0 => FileRead::Read {
                                 fields: writer::read(path),
                                 unknown: writer::read_unknown(path),
-                            }
+                            },
+                            sub => cue_read(path, *sub),
                         })
                         .collect::<Vec<_>>()
                 })
@@ -2093,14 +2108,40 @@ impl TagEditor {
             }
 
             let total = edits.len();
-            let queue = Arc::new(Mutex::new(
-                edits
-                    .into_iter()
-                    .enumerate()
-                    .map(|(ix, (edit, sub))| (ix, edit, sub))
-                    .collect::<VecDeque<_>>(),
-            ));
+            let (files, sheets): (VecDeque<_>, VecDeque<_>) = edits
+                .into_iter()
+                .enumerate()
+                .map(|(ix, (edit, sub))| (ix, edit, sub))
+                .partition(|(_, _, sub)| writer::writes_to_file(*sub));
+            let queue = Arc::new(Mutex::new(files));
             let (tx, rx) = async_channel::unbounded();
+
+            // A cue track's edit goes into its sheet. One job, since a sheet takes every edit on
+            // it in one write.
+            let sheet_tx = tx.clone();
+            let sheet_worker = cx.background_executor().spawn(async move {
+                if sheets.is_empty() {
+                    return;
+                }
+
+                let asks: Vec<writer::CueEdit> = sheets
+                    .iter()
+                    .map(|(_, edit, sub)| writer::CueEdit {
+                        image: &edit.path,
+                        number: *sub,
+                        changes: &edit.changes,
+                    })
+                    .collect();
+                let results = writer::commit_cue(&asks);
+                drop(asks);
+
+                for ((ix, edit, sub), result) in sheets.into_iter().zip(results) {
+                    let result = result.map(|saved| saved.pinned);
+                    if sheet_tx.send((ix, edit, sub, result)).await.is_err() {
+                        break;
+                    }
+                }
+            });
             let count = std::thread::available_parallelism()
                 .map(|n| n.get() / 2)
                 .unwrap_or(1)
@@ -2115,9 +2156,9 @@ impl TagEditor {
                             let Some((ix, edit, sub)) = next else {
                                 break;
                             };
-                            // Through the key, so a cue track's edit stays in the library.
                             let result =
-                                writer::commit_key(&edit.path, sub, &edit.changes, &edit.pictures);
+                                writer::commit_key(&edit.path, sub, &edit.changes, &edit.pictures)
+                                    .map(|()| 0);
                             if tx.send((ix, edit, sub, result)).await.is_err() {
                                 break;
                             }
@@ -2130,11 +2171,13 @@ impl TagEditor {
             let mut committed: Vec<Edit> = Vec::new();
             let mut committed_subs: Vec<u16> = Vec::new();
             let mut failures = 0usize;
+            let mut pinned = 0usize;
 
             let mut first_error: Option<(usize, String)> = None;
             while let Ok((ix, edit, sub, result)) = rx.recv().await {
                 match result {
-                    Ok(()) => {
+                    Ok(added) => {
+                        pinned += added;
                         committed.push(edit);
                         committed_subs.push(sub);
                     }
@@ -2163,10 +2206,15 @@ impl TagEditor {
                 }
             }
             drop(workers);
+            drop(sheet_worker);
             let first_error = first_error.map(|(_, e)| e);
             this.update_in(cx, move |this, window, cx| {
-                for edit in &committed {
-                    let Some(ix) = this.tracks.iter().position(|t| t.path == edit.path) else {
+                for (edit, sub) in committed.iter().zip(&committed_subs) {
+                    let Some(ix) = this
+                        .tracks
+                        .iter()
+                        .position(|t| t.path == edit.path && t.sub == *sub)
+                    else {
                         continue;
                     };
                     for change in &edit.changes {
@@ -2199,6 +2247,14 @@ impl TagEditor {
                     library.update(cx, |library, cx| {
                         library.apply_edits(&committed, &committed_subs, cx)
                     });
+                }
+                // Lines the user didn't type went into a sheet, so the save says how many.
+                if pinned > 0 {
+                    let line = rox_i18n::t!("tags-editor-cue-pinned", count = pinned as u64);
+                    let toast =
+                        rox_panel_api::toast::Toast::new(rox_panel_api::panel::Tone::Info, line);
+                    let origin = window.window_handle();
+                    cx.defer(move |cx| toast.post(origin, cx));
                 }
                 match first_error {
                     None => {
@@ -2558,7 +2614,10 @@ impl TagEditor {
                 None
             };
             match reason {
+                // Shrinks and wraps, so a long refusal can't push the buttons out of the window.
                 Some(reason) => div()
+                    .flex_1()
+                    .min_w_0()
                     .text_xs()
                     .text_color(palette::tone_warn())
                     .child(reason)

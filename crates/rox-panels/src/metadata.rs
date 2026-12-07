@@ -1152,8 +1152,8 @@ impl MetadataPanel {
             let read = cx
                 .background_executor()
                 .spawn({
-                    let path = key.path.clone();
-                    async move { writer::read(&path) }
+                    let (path, sub) = (key.path.clone(), key.sub);
+                    async move { writer::read_key(&path, sub) }
                 })
                 .await;
             this.update_in(cx, |this, window, cx| {
@@ -1218,8 +1218,7 @@ impl MetadataPanel {
                 .spawn({
                     let key = key.clone();
                     let changes = changes.clone();
-                    // Through the key: writing a cue track's title to the shared image would title
-                    // the whole disc.
+                    // Through the key, so a cue track's edit goes into its sheet.
                     async move { writer::commit_key(&key.path, key.sub, &changes, &[]) }
                 })
                 .await;

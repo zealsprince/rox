@@ -2076,3 +2076,32 @@ mod live_watch {
         assert!(!touched.look && !touched.core);
     }
 }
+
+mod hand_written {
+    use gpui::TestAppContext;
+    use rox_core::settings::{self, Settings};
+
+    use super::super::reseed_hand_written;
+
+    fn edited(change: impl FnOnce(&mut Settings)) -> Settings {
+        let mut edited = Settings::default();
+        change(&mut edited);
+        edited
+    }
+
+    #[gpui::test]
+    fn a_hand_edit_turns_tempo_analysis_on_once(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            settings::set_tempo_analysis(false, cx);
+
+            let on = edited(|s| s.tempo_analysis = true);
+            assert_eq!(reseed_hand_written(&on, cx), ["tempo_analysis"]);
+            assert!(settings::tempo_analysis());
+            assert!(reseed_hand_written(&on, cx).is_empty());
+
+            let off = edited(|s| s.tempo_analysis = false);
+            assert_eq!(reseed_hand_written(&off, cx), ["tempo_analysis"]);
+            assert!(!settings::tempo_analysis());
+        });
+    }
+}

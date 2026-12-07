@@ -1408,7 +1408,8 @@ fn reload_core(file: &Path, cx: &mut App) {
         return;
     };
 
-    let applied = settings::declared::reseed_core(&edited, cx);
+    let mut applied = settings::declared::reseed_core(&edited, cx);
+    applied.extend(reseed_hand_written(&edited, cx));
     if applied.is_empty() {
         return;
     }
@@ -1420,6 +1421,18 @@ fn reload_core(file: &Path, cx: &mut App) {
     );
     // Once for the batch, so an open page shows the value without a hook per key.
     cx.refresh_windows();
+}
+
+/// The settings without a declared entry that still apply while rox runs. Each goes through the
+/// same call its Settings page row makes.
+fn reseed_hand_written(edited: &Settings, cx: &mut App) -> Vec<&'static str> {
+    let mut applied = Vec::new();
+
+    if settings::set_tempo_analysis(edited.tempo_analysis, cx) {
+        applied.push("tempo_analysis");
+    }
+
+    applied
 }
 
 fn reload_live(file: &Path, seen: &mut LiveSeen, cx: &mut App) {

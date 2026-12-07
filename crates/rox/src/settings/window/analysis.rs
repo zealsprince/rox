@@ -266,7 +266,7 @@ impl SettingsWindow {
     }
 
     pub(super) fn tempo_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
-        let on = self.tempo_analysis;
+        let on = settings::tempo_analysis();
         let auto = self.tempo_auto;
         let note = on.then(|| self.tempo_note());
         Section::new(
@@ -299,7 +299,6 @@ impl SettingsWindow {
     }
 
     fn set_tempo_analysis(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.tempo_analysis = on;
         Settings::update(move |s| s.tempo_analysis = on);
         settings::set_tempo_analysis(on, cx);
         cx.notify();

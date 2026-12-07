@@ -394,9 +394,14 @@ pub fn tempo_analysis() -> bool {
     TEMPO_ANALYSIS.load(Ordering::Relaxed)
 }
 
-pub fn set_tempo_analysis(on: bool, cx: &mut App) {
-    TEMPO_ANALYSIS.store(on, Ordering::Relaxed);
+/// False when it already ran that way.
+pub fn set_tempo_analysis(on: bool, cx: &mut App) -> bool {
+    if TEMPO_ANALYSIS.swap(on, Ordering::Relaxed) == on {
+        return false;
+    }
+
     cx.refresh_windows();
+    true
 }
 
 static GAIN_MODE: AtomicU8 = AtomicU8::new(0);

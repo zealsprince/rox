@@ -79,10 +79,37 @@ fn carry(input: &File, meta: &std::fs::Metadata, out: &File, to: &Path) {
             Ok(None) => Ok(()),
             Err(e) => Err(e),
         };
-        if let Err(e) = carried {
-            log::warn!("{}: couldn't carry {name:?} over: {e}", to.display());
+        if let Err(e) = carried
+            && first_refusal(meta.dev(), &name, e.kind())
+        {
+            log::warn!(
+                "{}: couldn't carry {name:?} over: {e}. Other files on this filesystem that hit \
+                 the same won't be logged again until rox restarts",
+                to.display()
+            );
         }
     }
+}
+
+/// A filesystem that turns one attribute down turns it down for every file, so a save across a
+/// whole album would log the same line per track. Each filesystem, attribute and kind of failure
+/// is logged once a session.
+#[cfg(unix)]
+fn first_refusal(dev: u64, name: &std::ffi::OsStr, kind: io::ErrorKind) -> bool {
+    use std::sync::{Mutex, PoisonError};
+
+    static SEEN: Mutex<Vec<(u64, std::ffi::OsString, io::ErrorKind)>> = Mutex::new(Vec::new());
+
+    let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+    if seen
+        .iter()
+        .any(|(d, n, k)| *d == dev && n == name && *k == kind)
+    {
+        return false;
+    }
+
+    seen.push((dev, name.to_os_string(), kind));
+    true
 }
 
 /// `create_dir_all` would accept a link to a folder and the writes would land in its target.
@@ -105,6 +132,22 @@ pub fn dir(path: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[cfg(unix)]
+    #[test]
+    fn an_attribute_refusal_is_logged_once_per_filesystem_and_kind() {
+        let name = std::ffi::OsStr::new("user.rox-test-once");
+
+        assert!(first_refusal(1, name, io::ErrorKind::Unsupported));
+        assert!(!first_refusal(1, name, io::ErrorKind::Unsupported));
+        assert!(first_refusal(1, name, io::ErrorKind::PermissionDenied));
+        assert!(first_refusal(2, name, io::ErrorKind::Unsupported));
+        assert!(first_refusal(
+            1,
+            std::ffi::OsStr::new("user.rox-test-other"),
+            io::ErrorKind::Unsupported
+        ));
+    }
 
     struct Scratch(PathBuf);
 

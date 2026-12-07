@@ -1,0 +1,691 @@
+use super::*;
+
+fn base(mode: Mode) -> Base {
+    Base {
+        dark: Palette::default(),
+        light: Palette::light(),
+        mode,
+        art_theming: false,
+        keep_theme: false,
+        surface_opacity: 1.0,
+        backdrop_strength: 1.0,
+        backdrop_all_windows: true,
+        font_size: FONT_SIZE_DEFAULT,
+    }
+}
+
+#[test]
+fn a_child_window_keeps_its_surfaces_under_a_see_through_look() {
+    assert_eq!(window_opacity(true, true, None, 0.0), 0.0);
+    assert_eq!(window_opacity(true, false, None, 0.5), 0.5);
+
+    assert_eq!(window_opacity(false, true, None, 0.0), CHILD_SURFACE_FLOOR);
+    assert_eq!(window_opacity(false, true, None, 0.9), 0.9);
+    assert_eq!(window_opacity(false, true, Some(0.2), 0.0), 0.2);
+
+    assert_eq!(window_opacity(false, false, Some(0.2), 0.0), 1.0);
+}
+
+#[test]
+fn a_theme_switch_eases_over_its_length_and_a_zero_one_lands() {
+    let mut tint = Tint::settled(Palette::default());
+
+    tint.retarget(&base(Mode::Light), Duration::from_secs(60));
+    assert!(tint.progress() < 0.01, "a minute-long run has barely moved");
+    assert_eq!(tint.snapshot().bg_root, Palette::default().bg_root);
+    assert_eq!(tint.target.bg_root, Palette::light().bg_root);
+
+    tint.retarget(&base(Mode::Dark), Duration::ZERO);
+    assert_eq!(tint.progress(), 1.0);
+    assert_eq!(tint.snapshot().bg_root, Palette::default().bg_root);
+}
+
+fn read_through(tint: &Tint, pick: fn(&Palette) -> Rgba) -> (f32, f32, f32) {
+    let step = 0.0002;
+    let turn = tint.ink.unwrap_or((0.0, 0.0));
+    let (mut outside, mut under_3, mut under_45) = (f32::MAX, 0.0, 0.0);
+    let mut at = 0.0;
+    while at <= tint.length {
+        let palette = tint.snapshot_at(at);
+        let ratio = contrast(pick(&palette), palette.bg_panel);
+        if at < turn.0 || at > turn.0 + turn.1 {
+            outside = outside.min(ratio);
+        }
+        if ratio < 3.0 {
+            under_3 += step * 1000.0;
+        }
+        if ratio < 4.5 {
+            under_45 += step * 1000.0;
+        }
+        at += step;
+    }
+    (outside, under_3, under_45)
+}
+
+fn switch(from: Mode, length: f32) -> Tint {
+    let to = match from {
+        Mode::Dark => Mode::Light,
+        Mode::Light => Mode::Dark,
+    };
+    let mut tint = Tint::settled(*base(from).active());
+    tint.retarget(&base(to), Duration::from_secs_f32(length));
+    tint
+}
+
+#[test]
+fn a_theme_switch_turns_the_text_over_once_the_ground_has_crossed() {
+    for from in [Mode::Dark, Mode::Light] {
+        for length in [0.35, 0.6, 5.0] {
+            let tint = switch(from, length);
+            let (start, span) = tint.ink.expect("dark on light turns to light on dark");
+            assert!(span <= INK_SPAN.max(length * INK_SLOW_SHARE) && start + span <= length);
+
+            let (title, title_3, _) = read_through(&tint, |p| p.text_bright);
+            let (body, body_3, _) = read_through(&tint, |p| p.text);
+            assert!(title >= 3.0, "{length}: title {title}");
+            assert!(body >= 2.0, "{length}: body {body}");
+
+            let mut plain = tint;
+            plain.ink = None;
+            let (_, plain_3, _) = read_through(&plain, |p| p.text_bright);
+            let (_, plain_body_3, _) = read_through(&plain, |p| p.text);
+            assert!(title_3 < span * 1000.0 * 0.65, "{length}: {title_3} ms");
+            assert!(
+                title_3 < plain_3 * 0.6,
+                "{length}: {title_3} against {plain_3}"
+            );
+            assert!(
+                body_3 < plain_body_3 * 0.7,
+                "{length}: {body_3} against {plain_body_3}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_tint_within_one_theme_keeps_the_one_curve() {
+    let seed = Seed {
+        primary: Some(rgb(0xc0392b)),
+        secondary: None,
+        lightness: 0.4,
+    };
+    let mut tint = Tint::settled(Palette::default());
+    tint.seed = Some(seed);
+    let mut themed = base(Mode::Dark);
+    themed.art_theming = true;
+    tint.retarget(&themed, Duration::from_secs_f32(EASE_SECS));
+    assert!(tint.ink.is_none());
+
+    let at = EASE_SECS / 3.0;
+    let u = smooth(at / EASE_SECS);
+    let plain = Palette::blended(&tint.from, &tint.target, u, u);
+    assert_eq!(tint.snapshot_at(at).text, plain.text);
+    assert_eq!(tint.snapshot_at(at).bg_panel, plain.bg_panel);
+}
+
+#[test]
+fn a_second_switch_turns_back_from_where_each_role_is() {
+    let length = 0.6;
+    let (start, span) = switch(Mode::Dark, length).ink.expect("turns");
+
+    for at in [0.1, start + span / 2.0, start + span + 0.05, 0.5] {
+        let mut tint = switch(Mode::Dark, length);
+        tint.eased_at = Instant::now() - Duration::from_secs_f32(at);
+        let before = tint.snapshot();
+
+        tint.retarget(&base(Mode::Dark), Duration::from_secs_f32(length));
+        let after = tint.snapshot_at(0.0);
+        for role in ROLES {
+            let (a, b) = ((role.get)(&before), (role.get)(&after));
+            let off = (a.r - b.r)
+                .abs()
+                .max((a.g - b.g).abs())
+                .max((a.b - b.b).abs());
+            assert!(off < 0.01, "{at}: {} jumped {off}", role.name);
+        }
+
+        if (start..start + span).contains(&at) {
+            assert_eq!(tint.ink.map(|(start, _)| start), Some(0.0));
+        }
+        assert_eq!(tint.target.text, Palette::default().text);
+    }
+}
+
+#[test]
+fn the_stock_widget_set_flips_inside_the_ink_turn() {
+    for from in [Mode::Dark, Mode::Light] {
+        let tint = switch(from, 0.6);
+        let (start, span) = tint.ink.expect("turns");
+        let starts_light = tint.stock_light_at(0.0);
+
+        let mut at = 0.0;
+        while tint.stock_light_at(at) == starts_light {
+            at += 0.001;
+            assert!(at <= tint.length, "never flipped");
+        }
+        assert!(
+            at >= start && at <= start + span + 0.001,
+            "{at} outside {start}+{span}"
+        );
+    }
+}
+
+#[test]
+fn reduce_motion_cuts_the_art_tint() {
+    assert_eq!(ease_for(true), Duration::ZERO);
+    assert_eq!(ease_for(false), Duration::from_secs_f32(EASE_SECS));
+}
+
+#[test]
+fn a_looks_theme_ease_is_held_in_range() {
+    set_theme_ease(Some(600));
+    assert_eq!(theme_ease(), Duration::from_millis(600));
+    set_theme_ease(Some(u32::MAX));
+    assert_eq!(
+        theme_ease(),
+        Duration::from_millis(u64::from(THEME_EASE_MAX_MS))
+    );
+    set_theme_ease(None);
+    assert_eq!(theme_ease(), THEME_EASE_DEFAULT);
+    assert_eq!(THEME_EASE_DEFAULT, Duration::from_millis(350));
+}
+
+#[test]
+fn oklch_roundtrips() {
+    for hex in [
+        0xfdcb00, 0x121212, 0xe0e0e0, 0x4a6a55, 0x808080, 0xff0000, 0x00ff00, 0x0000ff, 0xffffff,
+        0x000000,
+    ] {
+        let color = rgb(hex);
+        let (l, c, h) = rgba_to_oklch(color);
+        let back = oklch_to_rgba(l, c, h, 1.0);
+        for (a, b) in [(color.r, back.r), (color.g, back.g), (color.b, back.b)] {
+            assert!((a - b).abs() < 0.005, "{hex:06x} drifted: {a} vs {b}");
+        }
+    }
+}
+
+#[test]
+fn the_stock_panels_read_as_their_theme() {
+    assert!(!reads_light(Palette::default().bg_panel));
+    assert!(reads_light(Palette::light().bg_panel));
+}
+
+#[test]
+fn map_roundtrips() {
+    let palette = Palette {
+        accent: rgb(0x336699),
+        ..Default::default()
+    };
+    let back = Palette::from_map(&palette.to_map());
+    for role in ROLES {
+        let (a, b) = ((role.get)(&palette), (role.get)(&back));
+        for (a, b) in [(a.r, b.r), (a.g, b.g), (a.b, b.b)] {
+            assert!((a - b).abs() < 0.003, "{} drifted: {a} vs {b}", role.name);
+        }
+    }
+}
+
+#[test]
+fn sides_parse() {
+    let theme: PanelTheme =
+        serde_json::from_str(r#"{"margin": 4.0, "padding": {"top": 2.0, "left": 8.0}}"#).unwrap();
+    assert_eq!(theme.margin, Some(Sides::all(4.0)));
+    let padding = theme.padding.unwrap();
+    assert_eq!((padding.top, padding.left), (2.0, 8.0));
+
+    assert_eq!((padding.right, padding.bottom), (0.0, 0.0));
+
+    let json = serde_json::to_string(&theme).unwrap();
+    assert!(json.contains(r#""margin":4.0"#), "{json}");
+    assert!(json.contains(r#""padding":{"#), "{json}");
+    let back: PanelTheme = serde_json::from_str(&json).unwrap();
+    assert_eq!(back.margin, theme.margin);
+    assert_eq!(back.padding, theme.padding);
+}
+
+#[test]
+fn legacy_border_edges_fold() {
+    let own: PanelTheme =
+        serde_json::from_str(r#"{"border": 2.0, "border_edges": {"top": false}}"#).unwrap();
+    let sides = own.border_sides(Sides::all(1.0));
+    assert_eq!(
+        (sides.top, sides.right, sides.bottom, sides.left),
+        (0.0, 2.0, 2.0, 2.0)
+    );
+
+    let inherited: PanelTheme =
+        serde_json::from_str(r#"{"border_edges": {"top": false, "right": false}}"#).unwrap();
+    let sides = inherited.border_sides(Sides::all(1.0));
+    assert_eq!(
+        (sides.top, sides.right, sides.bottom, sides.left),
+        (0.0, 0.0, 1.0, 1.0)
+    );
+
+    let unmasked: PanelTheme = serde_json::from_str(
+        r#"{"border": 2.0, "border_edges": {"top": true, "right": true, "bottom": true, "left": true}}"#,
+    )
+    .unwrap();
+    assert!(unmasked.legacy_border_edges.is_none());
+
+    let json = serde_json::to_string(&own).unwrap();
+    assert!(!json.contains("border_edges"), "{json}");
+}
+
+fn dark_seed(color: Rgba) -> Seed {
+    Seed {
+        primary: Some(color),
+        secondary: None,
+        lightness: 0.3,
+    }
+}
+
+fn test_base(keep_theme: bool) -> Base {
+    Base {
+        dark: Palette::default(),
+        light: Palette::light(),
+        mode: Mode::Dark,
+        art_theming: true,
+        keep_theme,
+        surface_opacity: 1.0,
+        backdrop_strength: 1.0,
+        backdrop_all_windows: true,
+        font_size: FONT_SIZE_DEFAULT,
+    }
+}
+
+#[test]
+fn derivation_preserves_lightness() {
+    let base = Palette::default();
+    for seed in [rgb(0xff2200), rgb(0x2244ff), rgb(0x88ff00), rgb(0xfdcb00)] {
+        let derived = derive(&test_base(false), Some(dark_seed(seed)));
+        for (before, after) in [
+            (base.bg_root, derived.bg_root),
+            (base.bg_menu, derived.bg_menu),
+            (base.text, derived.text),
+            (base.text_muted, derived.text_muted),
+            (base.accent, derived.accent),
+            (base.border, derived.border),
+        ] {
+            let (l_before, ..) = rgba_to_oklch(before);
+            let (l_after, ..) = rgba_to_oklch(after);
+            assert!(
+                (l_before - l_after).abs() < 0.02,
+                "lightness drifted: {l_before} vs {l_after}"
+            );
+        }
+    }
+}
+
+#[test]
+fn borders_outrun_the_gray_cap() {
+    let base = Palette::default();
+    let seed = rgb(0x88ff00);
+    let (.., seed_h) = rgba_to_oklch(seed);
+    let derived = derive(&test_base(false), Some(dark_seed(seed)));
+    let (l, c, h) = rgba_to_oklch(derived.border);
+    let (base_l, ..) = rgba_to_oklch(base.border);
+    assert!((l - base_l).abs() < 0.02, "border lightness drifted");
+    assert!(c > TINT_CAP + 0.02, "border stuck at the gray cap: {c}");
+    assert!((h - seed_h).abs() < 0.05, "border missed the hue");
+}
+
+#[test]
+fn achromatic_cover_neutralizes_accent() {
+    let base = Palette::default();
+    let (accent_l, accent_c, _) = rgba_to_oklch(base.accent);
+    assert!(
+        accent_c > CHROMATIC,
+        "premise: the default accent is colorful"
+    );
+    let derived = derive(
+        &test_base(false),
+        Some(Seed {
+            primary: None,
+            secondary: None,
+            lightness: 0.3,
+        }),
+    );
+    for role in [derived.accent, derived.accent_hover] {
+        let (_, c, _) = rgba_to_oklch(role);
+        assert!(c < 0.02, "colorful role kept its chroma: {c}");
+    }
+    let (l, ..) = rgba_to_oklch(derived.accent);
+    assert!((l - accent_l).abs() < 0.02, "accent lightness drifted");
+    let (text_l, ..) = rgba_to_oklch(derived.text);
+    let (base_text_l, ..) = rgba_to_oklch(base.text);
+    assert!((text_l - base_text_l).abs() < 0.02, "text drifted");
+}
+
+#[test]
+fn bright_cover_goes_light() {
+    for primary in [Some(rgb(0xff2200)), None] {
+        let derived = derive(
+            &test_base(false),
+            Some(Seed {
+                primary,
+                secondary: None,
+                lightness: 0.9,
+            }),
+        );
+        let (root_l, ..) = rgba_to_oklch(derived.bg_root);
+        let (text_l, ..) = rgba_to_oklch(derived.text);
+        assert!(root_l > 0.8, "root stayed dark: {root_l}");
+        assert!(text_l < 0.5, "text stayed light: {text_l}");
+    }
+}
+
+#[test]
+fn bright_cover_uses_light_theme_palette() {
+    let mut base = test_base(false);
+    base.light.bg_root = rgb(0xc9c9c9);
+    let derived = derive(
+        &base,
+        Some(Seed {
+            primary: Some(rgb(0xff2200)),
+            secondary: None,
+            lightness: 0.9,
+        }),
+    );
+    let (root_l, ..) = rgba_to_oklch(derived.bg_root);
+    let (edit_l, ..) = rgba_to_oklch(base.light.bg_root);
+    let (stock_l, ..) = rgba_to_oklch(Palette::light().bg_root);
+    assert!(
+        (root_l - edit_l).abs() < 0.02,
+        "root ignored the light theme's edit: {root_l}"
+    );
+    assert!((edit_l - stock_l).abs() > 0.04, "premise: the edit moved");
+}
+
+#[test]
+fn dark_cover_flips_a_light_theme_dark() {
+    let mut base = test_base(false);
+    base.mode = Mode::Light;
+    let derived = derive(&base, Some(dark_seed(rgb(0xff2200))));
+    let (root_l, ..) = rgba_to_oklch(derived.bg_root);
+    let (text_l, ..) = rgba_to_oklch(derived.text);
+    assert!(root_l < 0.3, "root stayed light: {root_l}");
+    assert!(text_l > 0.5, "text stayed dark: {text_l}");
+}
+
+#[test]
+fn keep_theme_holds_the_active_palette() {
+    let base = Palette::default();
+    let derived = derive(
+        &test_base(true),
+        Some(Seed {
+            primary: Some(rgb(0xff2200)),
+            secondary: None,
+            lightness: 0.9,
+        }),
+    );
+    let (root_l, ..) = rgba_to_oklch(derived.bg_root);
+    let (text_l, ..) = rgba_to_oklch(derived.text);
+    let (base_root_l, ..) = rgba_to_oklch(base.bg_root);
+    let (base_text_l, ..) = rgba_to_oklch(base.text);
+    assert!(
+        (root_l - base_root_l).abs() < 0.02,
+        "root left the dark ladder: {root_l}"
+    );
+    assert!(
+        (text_l - base_text_l).abs() < 0.02,
+        "text left the dark ladder: {text_l}"
+    );
+}
+
+#[test]
+fn inverse_lands_on_designed_ladder() {
+    let dark = Palette::default();
+    let light = Palette::light();
+    let flipped = dark.inverse();
+
+    for role in ROLES {
+        let flip = (role.get)(&flipped);
+        let want = (role.get)(&light);
+        assert!(
+            (flip.r - want.r).abs() < 0.02
+                && (flip.g - want.g).abs() < 0.02
+                && (flip.b - want.b).abs() < 0.02,
+            "role {} didn't land on the light ladder",
+            role.name
+        );
+    }
+
+    assert!(rgba_to_oklch(flipped.bg_root).0 > rgba_to_oklch(dark.bg_root).0);
+    assert!(rgba_to_oklch(flipped.text).0 < rgba_to_oklch(dark.text).0);
+
+    let round = flipped.inverse();
+    for role in ROLES {
+        let (rl, ..) = rgba_to_oklch((role.get)(&round));
+        let (dl, ..) = rgba_to_oklch((role.get)(&dark));
+        assert!(
+            (rl - dl).abs() < 0.02,
+            "round trip drifted on {}",
+            role.name
+        );
+    }
+
+    let mut edited = dark;
+    edited.bg_panel = rgb(0x0a1a2e);
+    let flipped = edited.inverse();
+    let (edited_l, ..) = rgba_to_oklch(edited.bg_panel);
+    let (dark_l, ..) = rgba_to_oklch(dark.bg_panel);
+    let (light_l, light_c, _) = rgba_to_oklch(light.bg_panel);
+    let (flip_l, flip_c, _) = rgba_to_oklch(flipped.bg_panel);
+    assert!(
+        (flip_l - (light_l + (edited_l - dark_l))).abs() < 0.02,
+        "edit lightness didn't carry"
+    );
+    assert!(flip_c > light_c, "edit chroma didn't carry");
+}
+
+#[test]
+fn secondary_takes_highlight() {
+    let blue = rgb(0x2244ff);
+    let (.., blue_h) = rgba_to_oklch(blue);
+    let derived = derive(
+        &test_base(false),
+        Some(Seed {
+            secondary: Some(blue),
+            ..dark_seed(rgb(0xff2200))
+        }),
+    );
+    let (l, c, h) = rgba_to_oklch(derived.highlight);
+    let (lo, hi) = HIGHLIGHT_DARK_BAND;
+    assert!(
+        (lo - 0.01..=hi + 0.01).contains(&l),
+        "highlight left the dark band: {l}"
+    );
+    assert!((h - blue_h).abs() < 0.05, "highlight missed the hue");
+    assert!(c > 0.1, "highlight barely tinted: {c}");
+}
+
+fn assert_rgb_eq(a: Rgba, b: Rgba, what: &str) {
+    for (a, b) in [(a.r, b.r), (a.g, b.g), (a.b, b.b)] {
+        assert!((a - b).abs() < 0.003, "{what} drifted: {a} vs {b}");
+    }
+}
+
+#[test]
+fn scope_overrides_and_falls_through() {
+    let mut theme = PanelTheme::default();
+    theme.set_color("accent", Some(rgb(0x2244ff)));
+    theme.surface_opacity = Some(0.5);
+    let scope = theme.scope().unwrap();
+
+    let outside_accent = accent();
+    let outside_text = text();
+    scoped(&scope, || {
+        assert_rgb_eq(accent(), rgb(0x2244ff), "overridden accent");
+        let root = bg_root();
+        assert!((root.a - 0.5).abs() < 0.001, "surface kept app opacity");
+        assert_rgb_eq(text(), mix(outside_text, text_bright(), 0.5), "lifted ink");
+    });
+    assert_rgb_eq(accent(), outside_accent, "accent after the scope");
+    assert!((bg_root().a - 1.0).abs() < 0.001, "opacity after the scope");
+}
+
+#[test]
+fn muted_ink_keeps_its_contrast_on_a_clear_surface() {
+    let theme = PanelTheme {
+        surface_opacity: Some(0.0),
+        ..Default::default()
+    };
+    let scope = theme.scope().unwrap();
+
+    let outside_muted = text_muted();
+    scoped(&scope, || {
+        assert_rgb_eq(text_muted(), text_bright(), "lifted all the way");
+        assert_rgb_eq(text_muted_opaque(), outside_muted, "unlifted");
+    });
+}
+
+#[test]
+fn scope_reference_follows_role() {
+    let mut theme = PanelTheme::default();
+    theme.set_reference("bg_root", "accent");
+    theme.set_reference("border", "no_such_role");
+    assert_eq!(theme.reference("bg_root"), Some("accent"));
+    assert_eq!(theme.reference("border"), None);
+    assert_eq!(theme.reference("accent"), None);
+    assert_rgb_eq(
+        theme.color("bg_root").unwrap(),
+        resolved().accent,
+        "seed resolve",
+    );
+
+    let scope = theme.scope().unwrap();
+    let outside_border = border();
+    scoped(&scope, || {
+        assert_rgb_eq(bg_root(), accent(), "referenced root");
+        assert_rgb_eq(border(), outside_border, "bad reference fell through");
+    });
+}
+
+#[test]
+fn panel_theme_roundtrips() {
+    let mut theme = PanelTheme::default();
+    theme.set_color("accent", Some(rgb(0x336699)));
+    theme.surface_opacity = Some(0.8);
+    let json = serde_json::to_string(&theme).unwrap();
+    let back: PanelTheme = serde_json::from_str(&json).unwrap();
+    assert_rgb_eq(
+        back.color("accent").unwrap(),
+        rgb(0x336699),
+        "accent override",
+    );
+    assert_eq!(back.surface_opacity, Some(0.8));
+
+    theme.set_color("accent", None);
+    theme.surface_opacity = None;
+    assert!(theme.is_empty());
+    assert!(theme.scope().is_none());
+    assert_eq!(serde_json::to_string(&theme).unwrap(), "{}");
+}
+
+#[test]
+fn text_shadow_starts_off_and_draws_nothing() {
+    let theme = PanelTheme::default();
+    assert_eq!(theme.text_shadow, None);
+    assert_eq!(theme.shadow_strength(), 1.0);
+    assert_eq!(theme.shadow_pick(), ShadowPick::Background);
+    assert_eq!(
+        theme.text_shadow().color.a,
+        0.0,
+        "transparent turns a cascade off"
+    );
+}
+
+#[test]
+fn default_strength_draws_the_lyrics_shadow_it_replaced() {
+    let theme = PanelTheme {
+        text_shadow: Some(true),
+        ..Default::default()
+    };
+    let shadow = theme.text_shadow();
+    assert_rgb_eq(shadow.color.to_rgb(), bg_root_solid(), "background");
+    assert_eq!(shadow.color.a, 1.0);
+    assert_eq!(shadow.offset, gpui::point(0.08, 0.08));
+    assert_eq!(shadow.blur, 0.3);
+    assert_eq!(shadow.gain, 1.0);
+}
+
+#[test]
+fn shadow_strength_fades_below_full_and_thickens_above() {
+    let at = |strength: f32| {
+        PanelTheme {
+            text_shadow: Some(true),
+            shadow_strength: Some(strength),
+            ..Default::default()
+        }
+        .text_shadow()
+    };
+
+    let faint = at(0.25);
+    assert_eq!((faint.color.a, faint.gain), (0.25, 1.0));
+
+    let heavy = at(3.0);
+    assert_eq!((heavy.color.a, heavy.gain), (1.0, 3.0));
+
+    assert_eq!(at(99.0).gain, SHADOW_STRENGTH_MAX, "clamped");
+    assert_eq!(at(f32::NAN).gain, 1.0, "a bad value falls back");
+}
+
+#[test]
+fn shadow_settings_round_trip_and_pick_their_colour() {
+    let theme = PanelTheme {
+        text_shadow: Some(true),
+        shadow_strength: Some(2.5),
+        shadow_color: Some("#336699".into()),
+        ..Default::default()
+    };
+    let json = serde_json::to_string(&theme).unwrap();
+    let back: PanelTheme = serde_json::from_str(&json).unwrap();
+    assert!(back == theme);
+    assert!(!back.is_empty());
+    assert_eq!(back.shadow_pick(), ShadowPick::Custom(rgb(0x336699)));
+    assert_rgb_eq(back.text_shadow().color.to_rgb(), rgb(0x336699), "custom");
+
+    let black = PanelTheme {
+        shadow_color: Some(SHADOW_BLACK.into()),
+        ..Default::default()
+    };
+    assert_eq!(black.shadow_pick(), ShadowPick::Black);
+
+    let junk = PanelTheme {
+        shadow_color: Some("plum".into()),
+        ..Default::default()
+    };
+    assert_eq!(junk.shadow_pick(), ShadowPick::Background);
+}
+
+#[test]
+fn a_tinted_window_settles_on_its_own_colours_with_no_window_focused() {
+    let mut base = base(Mode::Dark);
+    base.art_theming = true;
+    let seed = Seed {
+        primary: Some(rgb(0x1a2448)),
+        secondary: None,
+        lightness: 0.2,
+    };
+    let navy = derive(&base, Some(seed));
+    assert_ne!(to_hex(navy.bg_root), to_hex(Palette::default().bg_root));
+
+    let mut tint = Tint {
+        seed: Some(seed),
+        ..Tint::settled(Palette::default())
+    };
+    tint.retarget(&base, Duration::from_secs(10));
+    assert!(focused_player().is_none());
+
+    let (painted, landed) = tinted(tint, || (bg_root(), settled()));
+    assert_ne!(to_hex(painted), to_hex(navy.bg_root));
+    assert_eq!(to_hex(landed.bg_root), to_hex(navy.bg_root));
+    assert_eq!(to_hex(landed.bg_elevated), to_hex(navy.bg_elevated));
+
+    let mut theme = PanelTheme::default();
+    theme.set_color("bg_root", Some(rgb(0x336699)));
+    let scope = theme.scope().unwrap();
+    let root = tinted(tint, || scoped(&scope, || settled().bg_root));
+    assert_eq!(to_hex(root), "#336699");
+}

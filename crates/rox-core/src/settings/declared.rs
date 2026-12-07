@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::App;
+use serde_json::{Value, json};
 
 use super::{AppearanceBundle, DEFAULT_LEADING_ZERO, Settings, menu_states_moved};
 
@@ -124,6 +125,121 @@ impl<S: Shard> Toggle<S> {
             log::warn!("settings: {} already has its app hook", self.name);
         }
     }
+}
+
+/// A setting's value as the socket carries it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Val {
+    Bool(bool),
+    Choice(&'static str),
+    Number(f64),
+}
+
+impl Val {
+    pub fn json(&self) -> Value {
+        match self {
+            Val::Bool(on) => json!(on),
+            Val::Choice(name) => json!(name),
+            Val::Number(n) => json!(n),
+        }
+    }
+
+    pub fn on(&self) -> bool {
+        matches!(self, Val::Bool(true))
+    }
+
+    pub fn choice(&self) -> &'static str {
+        match self {
+            Val::Choice(name) => name,
+            _ => "",
+        }
+    }
+
+    pub fn number(&self) -> f64 {
+        match self {
+            Val::Number(n) => *n,
+            _ => 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Kind {
+    Bool,
+    Choice(fn() -> Vec<&'static str>),
+    Number { min: f64, max: f64 },
+}
+
+impl Kind {
+    pub fn parse(&self, value: &Value) -> Result<Val, String> {
+        match self {
+            Kind::Bool => value
+                .as_bool()
+                .map(Val::Bool)
+                .ok_or_else(|| "takes true or false".to_string()),
+
+            Kind::Choice(names) => {
+                let names = names();
+                value
+                    .as_str()
+                    .and_then(|given| names.iter().find(|name| **name == given))
+                    .map(|name| Val::Choice(name))
+                    .ok_or_else(|| format!("takes one of {}", names.join(", ")))
+            }
+
+            Kind::Number { min, max } => value
+                .as_f64()
+                .filter(|n| n.is_finite() && (*min..=*max).contains(n))
+                .map(Val::Number)
+                .ok_or_else(|| format!("takes a number from {min} to {max}")),
+        }
+    }
+
+    pub fn describe(&self) -> Value {
+        match self {
+            Kind::Bool => json!({ "type": "bool" }),
+            Kind::Choice(names) => json!({ "type": "choice", "values": names() }),
+            Kind::Number { min, max } => json!({ "type": "number", "min": min, "max": max }),
+        }
+    }
+}
+
+/// What the socket sees of a setting, declared here or kept by hand in the app.
+pub trait Reach: Sync {
+    fn name(&self) -> &'static str;
+    fn kind(&self) -> Kind;
+    fn read(&self, settings: &Settings) -> Val;
+    fn write(&self, settings: &mut Settings, value: &Val);
+    fn set(&'static self, value: Val, cx: &mut App);
+}
+
+impl<S: Shard> Reach for Toggle<S> {
+    fn name(&self) -> &'static str {
+        self.name
+    }
+
+    fn kind(&self) -> Kind {
+        Kind::Bool
+    }
+
+    fn read(&self, settings: &Settings) -> Val {
+        Val::Bool(Toggle::read(self, settings))
+    }
+
+    fn write(&self, settings: &mut Settings, value: &Val) {
+        Toggle::write(self, settings, value.on());
+    }
+
+    fn set(&'static self, value: Val, cx: &mut App) {
+        self.set_saved_first(value.on(), cx);
+    }
+}
+
+/// The declared settings the socket reaches, after the app's own table.
+pub fn socket() -> impl Iterator<Item = &'static dyn Reach> {
+    let look = LOOK.iter().filter(|t| t.socket).map(|t| *t as &dyn Reach);
+    let core = CORE.iter().filter(|t| t.socket).map(|t| *t as &dyn Reach);
+    look.chain(core)
 }
 
 fn nothing(_: &mut App) {}

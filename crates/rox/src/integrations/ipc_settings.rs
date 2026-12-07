@@ -4,87 +4,12 @@
 use gpui::App;
 use serde_json::{Value, json};
 
-use rox_core::settings::declared::{self, Toggle};
+use rox_core::settings::declared::{self, Kind, Reach, Val};
 use rox_core::settings::{
-    self, AppearanceBundle, ChromeSide, ChromeStyle, RatingStyle, ReduceMotion, Settings, Theme,
+    self, ChromeSide, ChromeStyle, RatingStyle, ReduceMotion, Settings, Theme,
 };
 use rox_design::palette;
 use rox_ipc::RpcError;
-
-#[derive(Clone, Debug, PartialEq)]
-enum Val {
-    Bool(bool),
-    Choice(&'static str),
-    Number(f64),
-}
-
-impl Val {
-    fn json(&self) -> Value {
-        match self {
-            Val::Bool(on) => json!(on),
-            Val::Choice(name) => json!(name),
-            Val::Number(n) => json!(n),
-        }
-    }
-
-    fn on(&self) -> bool {
-        matches!(self, Val::Bool(true))
-    }
-
-    fn choice(&self) -> &'static str {
-        match self {
-            Val::Choice(name) => name,
-            _ => "",
-        }
-    }
-
-    fn number(&self) -> f64 {
-        match self {
-            Val::Number(n) => *n,
-            _ => 0.0,
-        }
-    }
-}
-
-enum Kind {
-    Bool,
-    Choice(fn() -> Vec<&'static str>),
-    Number { min: f64, max: f64 },
-}
-
-impl Kind {
-    fn parse(&self, value: &Value) -> Result<Val, String> {
-        match self {
-            Kind::Bool => value
-                .as_bool()
-                .map(Val::Bool)
-                .ok_or_else(|| "takes true or false".to_string()),
-
-            Kind::Choice(names) => {
-                let names = names();
-                value
-                    .as_str()
-                    .and_then(|given| names.iter().find(|name| **name == given))
-                    .map(|name| Val::Choice(name))
-                    .ok_or_else(|| format!("takes one of {}", names.join(", ")))
-            }
-
-            Kind::Number { min, max } => value
-                .as_f64()
-                .filter(|n| n.is_finite() && (*min..=*max).contains(n))
-                .map(Val::Number)
-                .ok_or_else(|| format!("takes a number from {min} to {max}")),
-        }
-    }
-
-    fn describe(&self) -> Value {
-        match self {
-            Kind::Bool => json!({ "type": "bool" }),
-            Kind::Choice(names) => json!({ "type": "choice", "values": names() }),
-            Kind::Number { min, max } => json!({ "type": "number", "min": min, "max": max }),
-        }
-    }
-}
 
 struct Key {
     name: &'static str,
@@ -340,73 +265,38 @@ static KEYS: &[Key] = &[
     },
 ];
 
-static BOOL: Kind = Kind::Bool;
-
-/// A key the socket reaches: one from the table above, or a declared setting marked for it.
-#[derive(Clone, Copy)]
-enum Row {
-    Hand(&'static Key),
-    Look(&'static Toggle<AppearanceBundle>),
-    Core(&'static Toggle<Settings>),
-}
-
-impl Row {
-    fn name(self) -> &'static str {
-        match self {
-            Row::Hand(key) => key.name,
-            Row::Look(toggle) => toggle.name,
-            Row::Core(toggle) => toggle.name,
-        }
+impl Reach for Key {
+    fn name(&self) -> &'static str {
+        self.name
     }
 
-    fn kind(self) -> &'static Kind {
-        match self {
-            Row::Hand(key) => &key.kind,
-            Row::Look(_) | Row::Core(_) => &BOOL,
-        }
+    fn kind(&self) -> Kind {
+        self.kind
     }
 
-    fn read(self, settings: &Settings) -> Val {
-        match self {
-            Row::Hand(key) => (key.read)(settings),
-            Row::Look(toggle) => Val::Bool(toggle.read(settings)),
-            Row::Core(toggle) => Val::Bool(toggle.read(settings)),
-        }
+    fn read(&self, settings: &Settings) -> Val {
+        (self.read)(settings)
     }
 
-    #[cfg(test)]
-    fn write(self, settings: &mut Settings, value: &Val) {
-        match self {
-            Row::Hand(key) => (key.write)(settings, value),
-            Row::Look(toggle) => toggle.write(settings, value.on()),
-            Row::Core(toggle) => toggle.write(settings, value.on()),
-        }
+    fn write(&self, settings: &mut Settings, value: &Val) {
+        (self.write)(settings, value)
     }
 
-    fn set(self, value: Val, cx: &mut App) {
-        match self {
-            Row::Hand(key) => {
-                let stored = value.clone();
-                Settings::update(move |s| (key.write)(s, &stored));
-                (key.apply)(&value, cx);
-            }
-            Row::Look(toggle) => toggle.set_saved_first(value.on(), cx),
-            Row::Core(toggle) => toggle.set_saved_first(value.on(), cx),
-        }
+    fn set(&'static self, value: Val, cx: &mut App) {
+        let stored = value.clone();
+        Settings::update(move |s| (self.write)(s, &stored));
+        (self.apply)(&value, cx);
     }
 }
 
-fn rows() -> impl Iterator<Item = Row> {
-    let look = declared::LOOK.iter().filter(|toggle| toggle.socket);
-    let core = declared::CORE.iter().filter(|toggle| toggle.socket);
-
+/// The table above, then the declared settings marked for the socket.
+fn rows() -> impl Iterator<Item = &'static dyn Reach> {
     KEYS.iter()
-        .map(Row::Hand)
-        .chain(look.map(|toggle| Row::Look(toggle)))
-        .chain(core.map(|toggle| Row::Core(toggle)))
+        .map(|key| key as &dyn Reach)
+        .chain(declared::socket())
 }
 
-fn key_named(name: &str) -> Result<Row, RpcError> {
+fn key_named(name: &str) -> Result<&'static dyn Reach, RpcError> {
     rows().find(|row| row.name() == name).ok_or_else(|| {
         RpcError::invalid_params(format!(
             "no setting {name:?} can be read or set here; settings.list names the ones that can"
@@ -414,7 +304,7 @@ fn key_named(name: &str) -> Result<Row, RpcError> {
     })
 }
 
-fn key_param(params: &Value) -> Result<Row, RpcError> {
+fn key_param(params: &Value) -> Result<&'static dyn Reach, RpcError> {
     let name = params
         .get("key")
         .and_then(Value::as_str)
@@ -480,7 +370,7 @@ mod tests {
         let mut store = Settings::default();
 
         for key in rows() {
-            for value in samples(key.kind()) {
+            for value in samples(&key.kind()) {
                 let parsed = key.kind().parse(&value.json());
                 let parsed = parsed.unwrap_or_else(|why| panic!("{}: {why}", key.name()));
                 key.write(&mut store, &parsed);
@@ -501,7 +391,7 @@ mod tests {
 
     #[test]
     fn a_value_of_the_wrong_type_is_refused() {
-        let kind = |name| key_named(name).unwrap().kind();
+        let kind = |name: &str| key_named(name).unwrap().kind();
 
         assert!(kind("design_mode").parse(&json!("true")).is_err());
         assert!(kind("design_mode").parse(&json!(1)).is_err());
@@ -521,7 +411,7 @@ mod tests {
 
     #[test]
     fn no_key_names_a_secret_or_a_gate() {
-        for key in rows().map(Row::name) {
+        for key in rows().map(|row| row.name()) {
             for word in [
                 "password",
                 "token",
@@ -554,7 +444,7 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
 
         // The declared rows chain after the table, so a declared name can't hide a hand one.
-        for key in rows().map(Row::name) {
+        for key in rows().map(|row| row.name()) {
             assert!(seen.insert(key), "{key} twice");
             assert!(
                 key.chars().all(|c| c.is_ascii_lowercase() || c == '_'),

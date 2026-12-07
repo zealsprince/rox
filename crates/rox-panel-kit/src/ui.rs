@@ -723,7 +723,17 @@ pub fn small_button(
     inert: bool,
     on_click: impl Fn(&Press, &mut Window, &mut App) + 'static,
 ) -> SmallButton {
-    let label = label.into();
+    small_button_with(label.into(), icon, inert, Rc::new(on_click))
+}
+
+// The body stays out of the generic wrapper, so each closure type that calls
+// small_button doesn't get its own copy of it.
+fn small_button_with(
+    label: SharedString,
+    icon: &'static str,
+    inert: bool,
+    on_click: OnPress,
+) -> SmallButton {
     SmallButton {
         id: ElementId::Name(format!("{label}:{icon}").into()),
         base: div()
@@ -741,7 +751,7 @@ pub fn small_button(
         label,
         icon,
         inert,
-        on_click: Rc::new(on_click),
+        on_click,
     }
 }
 

@@ -871,6 +871,41 @@ fn m4a_with_two_covers_keeps_the_second_when_the_front_changes() {
 }
 
 #[test]
+fn each_format_says_which_cover_kinds_it_takes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "picture-kinds");
+
+    for path in [
+        mp3_file(&dir, "a.mp3"),
+        flac_file(&dir, "a.flac"),
+        opus_file(&dir, "a.opus"),
+    ] {
+        assert_eq!(picture_kinds(&path), PicKind::ALL, "{}", path.display());
+    }
+    assert_eq!(picture_kinds(&m4a_file(&dir, "a.m4a")), [PicKind::Front]);
+
+    // A WAV the writer refuses whole, and a file that isn't audio, take nothing.
+    let mut wav = b"RIFF".to_vec();
+    wav.extend(40u32.to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend([1, 0, 1, 0]);
+    wav.extend(8000u32.to_le_bytes());
+    wav.extend(16000u32.to_le_bytes());
+    wav.extend([2, 0, 16, 0]);
+    wav.extend(b"data");
+    wav.extend(4u32.to_le_bytes());
+    wav.extend([0, 0, 0, 0]);
+    let wav_path = dir.join("a.wav");
+    fs::write(&wav_path, wav).unwrap();
+    assert!(picture_kinds(&wav_path).is_empty());
+
+    let text = dir.join("notes.txt");
+    fs::write(&text, b"not audio").unwrap();
+    assert!(picture_kinds(&text).is_empty());
+}
+
+#[test]
 fn m4a_refuses_a_cover_kind_it_cannot_store() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = scratch(&tmp, "m4a-back");

@@ -111,6 +111,9 @@ enum Action {
 struct Slot {
     current: Current,
     action: Action,
+    /// Every file in the selection takes this kind. The writer says which, so a slot it would
+    /// refuse is never offered.
+    taken: bool,
 }
 
 pub struct CoverEditor {
@@ -197,6 +200,7 @@ impl CoverEditor {
                 .map(|_| Slot {
                     current: Current::None,
                     action: Action::Keep,
+                    taken: true,
                 })
                 .collect(),
             error: None,
@@ -218,13 +222,24 @@ impl CoverEditor {
             let reads = cx
                 .background_executor()
                 .spawn(async move {
-                    paths
+                    let reads = paths
                         .iter()
                         .map(|path| writer::read_pictures(path))
-                        .collect::<Vec<_>>()
+                        .collect::<Vec<_>>();
+                    let kinds: Vec<&'static [PicKind]> = paths
+                        .iter()
+                        .map(|path| writer::picture_kinds(path))
+                        .collect();
+
+                    (reads, kinds)
                 })
                 .await;
+            let (reads, kinds) = reads;
             this.update_in(cx, |this, _, cx| {
+                for (slot, kind) in this.slots.iter_mut().zip(SLOTS) {
+                    slot.taken = kinds.iter().all(|takes| takes.contains(kind));
+                }
+
                 let mut baselines = Vec::with_capacity(reads.len());
                 for (read, track) in reads.into_iter().zip(&this.tracks) {
                     match read {
@@ -353,6 +368,12 @@ impl CoverEditor {
         let Some(front) = SLOTS.iter().position(|kind| *kind == PicKind::Front) else {
             return;
         };
+        if !self.slots[front].taken {
+            self.error = Some(rox_i18n::t!("cover-editor-no-slots"));
+            cx.notify();
+            return;
+        }
+
         match decode(&bytes, &mime) {
             Some(image) => {
                 self.slots[front].action = Action::Set {
@@ -561,21 +582,37 @@ impl CoverEditor {
             )
             .into_any_element()
         });
-        let cards = div().flex().flex_col().gap(tokens::SPACE_MD).children(
-            (0..SLOTS.len()).step_by(2).map(|i| {
+        let shown: Vec<usize> = (0..SLOTS.len()).filter(|&i| self.slots[i].taken).collect();
+        let notice = match shown.len() {
+            0 => Some(rox_i18n::t!("cover-editor-no-slots")),
+            n if n < SLOTS.len() => Some(rox_i18n::t!("cover-editor-front-only")),
+            _ => None,
+        };
+
+        let cards = div()
+            .flex()
+            .flex_col()
+            .gap(tokens::SPACE_MD)
+            .children(shown.chunks(2).map(|pair| {
                 let mut row = div()
                     .flex()
                     .flex_row()
                     .gap(tokens::SPACE_MD)
-                    .child(self.slot_card(i, cx).flex_1().min_w_0());
-                if i + 1 < SLOTS.len() {
-                    row = row.child(self.slot_card(i + 1, cx).flex_1().min_w_0());
-                } else {
-                    row = row.child(div().flex_1());
-                }
+                    .child(self.slot_card(pair[0], cx).flex_1().min_w_0());
+                row = match pair.get(1) {
+                    Some(&next) => row.child(self.slot_card(next, cx).flex_1().min_w_0()),
+                    None => row.child(div().flex_1()),
+                };
                 row
-            }),
-        );
+            }))
+            .when_some(notice, |d, notice| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(palette::text_muted())
+                        .child(notice),
+                )
+            });
         section(
             rox_i18n::t!("cover-editor-section"),
             search,

@@ -4,8 +4,22 @@ use lofty::file::FileType;
 use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::tag::Tag;
 
-use super::PicChange;
 use super::read::embedded_pictures;
+use super::{PicChange, PicKind, file_type};
+
+/// The cover kinds a format takes. MP4 stores covers without a kind, so only the front has a
+/// place to go there.
+pub(super) fn kinds_for(kind: FileType) -> &'static [PicKind] {
+    match kind {
+        FileType::Mp4 => &[PicKind::Front],
+        _ => &PicKind::ALL,
+    }
+}
+
+/// The cover kinds rox can write into this file. A file the writer refuses takes none.
+pub fn picture_kinds(path: &Path) -> &'static [PicKind] {
+    file_type(path).map_or(&[], kinds_for)
+}
 
 pub(super) fn set_front_picture(generic: &mut Tag, data: Vec<u8>, mime: &str) {
     let ix = generic

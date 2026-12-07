@@ -14,10 +14,10 @@ use super::layout::{audio_span, hash_span};
 use super::mp4::verify_mp4;
 use super::numbers::{numbers, verify_numbers};
 use super::opus::{opus_stream, verify_opus};
-use super::pictures::{expected_pictures, verify_pictures};
+use super::pictures::{expected_pictures, kinds_for, verify_pictures};
 use super::vorbis::{flac_comments, flac_id3_prefix, verify_comments};
 use super::{
-    Change, Edit, Field, PicChange, PicKind, Touched, expand_rating, file_type, r128_changes,
+    Change, Edit, Field, PicChange, Touched, expand_rating, file_type, r128_changes,
     replay_gain_changes, resolve_tempo, verify_fields, write_tags,
 };
 use crate::replaygain::ReplayGain;
@@ -442,7 +442,7 @@ fn commit_inner(
         FileType::Flac => Some(flac_id3_prefix(path)?),
         _ => None,
     };
-    if kind == FileType::Mp4 && pictures.iter().any(|p| p.kind != PicKind::Front) {
+    if pictures.iter().any(|p| !kinds_for(kind).contains(&p.kind)) {
         return Err(WriteError::refused(
             Refusal::Mp4CoverKind,
             "MP4 stores covers without a kind, so only the front cover can be written".into(),

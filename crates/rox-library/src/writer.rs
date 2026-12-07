@@ -53,6 +53,7 @@ use self::mp4::{
 };
 
 mod pictures;
+pub use self::pictures::picture_kinds;
 use self::pictures::{apply_pictures, set_front_picture};
 
 mod opus;
@@ -116,6 +117,13 @@ pub enum PicKind {
 }
 
 impl PicKind {
+    pub const ALL: [PicKind; 4] = [
+        PicKind::Front,
+        PicKind::Back,
+        PicKind::Media,
+        PicKind::Artist,
+    ];
+
     fn primary_type(self) -> PictureType {
         match self {
             PicKind::Front => PictureType::CoverFront,
@@ -137,14 +145,9 @@ impl PicKind {
     }
 
     fn from_type(kind: PictureType) -> Option<Self> {
-        [
-            PicKind::Front,
-            PicKind::Back,
-            PicKind::Media,
-            PicKind::Artist,
-        ]
-        .into_iter()
-        .find(|slot| slot.owned_types().contains(&kind))
+        PicKind::ALL
+            .into_iter()
+            .find(|slot| slot.owned_types().contains(&kind))
     }
 }
 

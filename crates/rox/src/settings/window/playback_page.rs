@@ -55,8 +55,7 @@ impl SettingsWindow {
 
     fn set_rating_dots(&mut self, on: bool, cx: &mut Context<Self>) {
         self.rating_dots = on;
-        settings::set_rating_dots(on, cx);
-        Settings::update(move |s| s.look.bundle.appearance.rating_dots = on);
+        declared::RATING_DOTS.set(on, cx);
         cx.notify();
     }
 

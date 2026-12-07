@@ -903,17 +903,13 @@ fn show_look(bundle: &WorkspaceBundle, cx: &mut App) {
     palette::set_backdrop_all_windows(a.backdrop_all_windows, cx);
     settings::set_app_frame(a.frame, cx);
     palette::set_keep_theme(a.keep_theme, cx);
-    palette::set_art_theming(a.art_theming, cx);
+    settings::declared::seed_look(a, cx);
     palette::set_theme_ease(a.theme_ease);
     settings::set_app_font(a.app_font.clone(), cx);
-    settings::set_rating_dots(a.rating_dots, cx);
     tokens::set_slider_look(a.slider, cx);
     settings::set_menubar_buttons(a.menubar_buttons, cx);
     settings::set_bare_child_windows(a.bare_child_windows);
     settings::set_child_titlebar(a.child_titlebar);
-    settings::set_chrome_style(a.chrome_style);
-    settings::set_chrome_side(a.chrome_side);
-    settings::declared::seed_look(a, cx);
     settings::set_backdrop_visual_look(&a.milkdrop);
     crate::backdrop_visual::wake(cx);
     crate::workspace::apply_decorations(cx);

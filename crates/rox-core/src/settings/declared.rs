@@ -10,7 +10,10 @@ use rox_design::palette;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{AppearanceBundle, DEFAULT_LEADING_ZERO, RatingStyle, Settings, menu_states_moved};
+use super::{
+    AppearanceBundle, ChromeSide, ChromeStyle, DEFAULT_LEADING_ZERO, RatingStyle, Settings,
+    menu_states_moved,
+};
 
 /// The part of the settings a declared field lives in: the settings file, or the look a workspace
 /// carries.
@@ -191,6 +194,18 @@ impl Pick for RatingStyle {
         (RatingStyle::Stars, "stars"),
         (RatingStyle::Numeric, "numeric"),
     ];
+}
+
+impl Pick for ChromeStyle {
+    const NAMES: &'static [(Self, &'static str)] = &[
+        (ChromeStyle::Icons, "icons"),
+        (ChromeStyle::Traffic, "traffic"),
+    ];
+}
+
+impl Pick for ChromeSide {
+    const NAMES: &'static [(Self, &'static str)] =
+        &[(ChromeSide::Left, "left"), (ChromeSide::Right, "right")];
 }
 
 /// The copy every read goes to, so a render never loads settings.
@@ -504,6 +519,22 @@ pub static SEAMS: Toggle<AppearanceBundle> = Toggle {
     app: OnceLock::new(),
 };
 
+pub static ART_THEMING: Toggle<AppearanceBundle> = Toggle {
+    name: "art_theming",
+    label: "settings-appearance-song-theming",
+    search: &["album art", "tint", "accent"],
+    shape: (),
+    get: |a| a.art_theming,
+    put: |a, on| a.art_theming = on,
+    live: Live::Elsewhere {
+        load: palette::art_theming,
+        store: palette::set_art_theming,
+    },
+    after: nothing,
+    socket: true,
+    app: OnceLock::new(),
+};
+
 pub static RATING_STYLE: Choice<AppearanceBundle, RatingStyle> = Choice {
     name: "rating_style",
     label: "settings-playback-rating-scale",
@@ -512,6 +543,19 @@ pub static RATING_STYLE: Choice<AppearanceBundle, RatingStyle> = Choice {
     get: |a| a.rating_style,
     put: |a, style| a.rating_style = style,
     live: Live::Own(AtomicU8::new(0)),
+    after: refresh,
+    socket: true,
+    app: OnceLock::new(),
+};
+
+pub static RATING_DOTS: Toggle<AppearanceBundle> = Toggle {
+    name: "rating_dots",
+    label: "settings-playback-unrated-dots",
+    search: &["stars", "empty"],
+    shape: (),
+    get: |a| a.rating_dots,
+    put: |a, on| a.rating_dots = on,
+    live: Live::Own(AtomicBool::new(false)),
     after: refresh,
     socket: true,
     app: OnceLock::new(),
@@ -546,6 +590,33 @@ pub static OS_DECORATIONS: Toggle<AppearanceBundle> = Toggle {
     app: OnceLock::new(),
 };
 
+pub static CHROME_STYLE: Choice<AppearanceBundle, ChromeStyle> = Choice {
+    name: "chrome_style",
+    label: "settings-appearance-chrome-style",
+    search: &["title bar", "buttons", "close", "traffic lights"],
+    shape: (),
+    get: |a| a.chrome_style,
+    put: |a, style| a.chrome_style = style,
+    live: Live::Own(AtomicU8::new(0)),
+    after: nothing,
+    socket: true,
+    app: OnceLock::new(),
+};
+
+/// Right is the default, the second name.
+pub static CHROME_SIDE: Choice<AppearanceBundle, ChromeSide> = Choice {
+    name: "chrome_side",
+    label: "settings-appearance-chrome-side",
+    search: &["title bar", "buttons", "align", "left", "right"],
+    shape: (),
+    get: |a| a.chrome_side,
+    put: |a, side| a.chrome_side = side,
+    live: Live::Own(AtomicU8::new(1)),
+    after: nothing,
+    socket: true,
+    app: OnceLock::new(),
+};
+
 pub static RESIZE_BORDER: Toggle<AppearanceBundle> = Toggle {
     name: "resize_border",
     label: "settings-appearance-resize-border",
@@ -562,9 +633,13 @@ pub static RESIZE_BORDER: Toggle<AppearanceBundle> = Toggle {
 /// In seed order.
 pub static LOOK: &[&dyn Seed<AppearanceBundle>] = &[
     &SEAMS,
+    &ART_THEMING,
     &RATING_STYLE,
+    &RATING_DOTS,
     &HIDE_MENUBAR,
     &OS_DECORATIONS,
+    &CHROME_STYLE,
+    &CHROME_SIDE,
     &RESIZE_BORDER,
 ];
 
@@ -671,6 +746,25 @@ pub static QUIT_TO_TRAY: Toggle<Settings> = Toggle {
     app: OnceLock::new(),
 };
 
+pub static TRACK_NOTIFICATIONS: Toggle<Settings> = Toggle {
+    name: "track_notifications",
+    label: "settings-application-track-notifications",
+    search: &[
+        "notification",
+        "notify",
+        "popup",
+        "now playing",
+        "track change",
+    ],
+    shape: (),
+    get: |s| s.track_notifications,
+    put: |s, on| s.track_notifications = on,
+    live: Live::Own(AtomicBool::new(false)),
+    after: nothing,
+    socket: true,
+    app: OnceLock::new(),
+};
+
 pub static DESIGN_MODE: Toggle<Settings> = Toggle {
     name: "design_mode",
     label: "settings-appearance-design-mode",
@@ -710,6 +804,7 @@ pub static CORE: &[&dyn Seed<Settings>] = &[
     &SPLIT_GENRE_COMPOUNDS,
     &BREAK_HARD_LINKS,
     &QUIT_TO_TRAY,
+    &TRACK_NOTIFICATIONS,
     &DESIGN_MODE,
     &RESIZE_LOCK,
 ];

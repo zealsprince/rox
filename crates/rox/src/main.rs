@@ -71,10 +71,9 @@ use rox_core::settings::declared;
 use rox_core::settings::{
     MIN_WINDOW_SIZE, Settings, layouts, note_first_run, note_os_appearance, os_decorations,
     resize_border, seed_os_appearance, set_acoustic_analysis, set_app_font, set_app_frame,
-    set_bare_child_windows, set_child_titlebar, set_chrome_side, set_chrome_style, set_gain_mode,
-    set_language, set_menubar_buttons, set_plugin_favourites, set_plugins_enabled, set_rating_dots,
-    set_reduce_motion, set_tempo_analysis, set_theme, set_track_notifications, set_unknown_plugin,
-    set_workspace_migrator, split_folders, window_decorations,
+    set_bare_child_windows, set_child_titlebar, set_gain_mode, set_language, set_menubar_buttons,
+    set_plugin_favourites, set_plugins_enabled, set_reduce_motion, set_tempo_analysis, set_theme,
+    set_unknown_plugin, set_workspace_migrator, split_folders, window_decorations,
 };
 use rox_core::{APP_ID, logging};
 use rox_design::assets::Assets;
@@ -486,23 +485,18 @@ fn main() {
         palette::set_backdrop_all_windows(settings.look.bundle.appearance.backdrop_all_windows, cx);
         set_app_frame(settings.look.bundle.appearance.frame, cx);
         palette::set_keep_theme(settings.look.bundle.appearance.keep_theme, cx);
-        palette::set_art_theming(settings.look.bundle.appearance.art_theming, cx);
+        declared::seed_look(&settings.look.bundle.appearance, cx);
         palette::set_theme_ease(settings.look.bundle.appearance.theme_ease);
 
         workspace_fonts::register(cx);
         set_app_font(settings.look.bundle.appearance.app_font.clone(), cx);
-        set_rating_dots(settings.look.bundle.appearance.rating_dots, cx);
         tokens::set_slider_look(settings.look.bundle.appearance.slider, cx);
         set_menubar_buttons(settings.look.bundle.appearance.menubar_buttons, cx);
         set_bare_child_windows(settings.look.bundle.appearance.bare_child_windows);
         set_child_titlebar(settings.look.bundle.appearance.child_titlebar);
-        set_chrome_style(settings.look.bundle.appearance.chrome_style);
-        set_chrome_side(settings.look.bundle.appearance.chrome_side);
-        declared::seed_look(&settings.look.bundle.appearance, cx);
         lend_settings();
         declared::seed_core(&settings, cx);
         hook_settings();
-        set_track_notifications(settings.track_notifications);
         set_plugins_enabled(settings.plugins_enabled, cx);
         set_plugin_favourites(settings.plugin_favourites, cx);
         set_unknown_plugin(settings.unknown_plugin.clone());
@@ -563,6 +557,13 @@ fn hook_settings() {
     // The palette repaints through each window's handle, which misses a window mid-update. On the
     // hook, not in `after`, so the page's scrub doesn't refresh every window on every tick.
     declared::APP_FONT_SIZE.on_change(|cx| cx.refresh_windows());
+    declared::ART_THEMING.on_change(workspace::native_menu::rebuild);
+    declared::CHROME_STYLE.on_change(workspace::refresh_all_windows);
+    declared::CHROME_SIDE.on_change(workspace::refresh_all_windows);
+    declared::TRACK_NOTIFICATIONS.on_change(|cx| {
+        integrations::notifications::sync(cx);
+        cx.refresh_windows();
+    });
     declared::QUIT_TO_TRAY.on_change(|cx| {
         integrations::tray::sync(cx);
         cx.refresh_windows();

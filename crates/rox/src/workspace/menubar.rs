@@ -138,10 +138,7 @@ impl Workspace {
                 declared::OS_DECORATIONS.set(!settings::os_decorations(), cx);
             }
             MenuAction::ToggleArtTheming => {
-                let on = !palette::art_theming();
-                palette::set_art_theming(on, cx);
-                Settings::update(move |s| s.look.bundle.appearance.art_theming = on);
-                native_menu::rebuild(cx);
+                declared::ART_THEMING.set(!palette::art_theming(), cx);
             }
             MenuAction::TogglePostShader => {
                 crate::workspace::toggle_post_shader(cx);

@@ -5,8 +5,7 @@ use gpui::App;
 use serde_json::{Value, json};
 
 use rox_core::settings::declared::{self, Kind, Reach, Val};
-use rox_core::settings::{self, ChromeSide, ChromeStyle, ReduceMotion, Settings, Theme};
-use rox_design::palette;
+use rox_core::settings::{self, ReduceMotion, Settings, Theme};
 use rox_ipc::RpcError;
 
 struct Key {
@@ -73,10 +72,6 @@ fn language_name(saved: Option<&str>) -> &'static str {
     }
 }
 
-fn rebuild_menu(cx: &mut App) {
-    crate::workspace::native_menu::rebuild(cx);
-}
-
 static KEYS: &[Key] = &[
     Key {
         name: "language",
@@ -141,80 +136,6 @@ static KEYS: &[Key] = &[
             let mut buttons = settings::menubar_buttons();
             buttons.rescan = v.on();
             settings::set_menubar_buttons(buttons, cx);
-        },
-    },
-    Key {
-        name: "chrome_style",
-        kind: Kind::Choice(|| vec!["icons", "traffic"]),
-        read: |s| {
-            Val::Choice(match s.look.bundle.appearance.chrome_style {
-                ChromeStyle::Icons => "icons",
-                ChromeStyle::Traffic => "traffic",
-            })
-        },
-        write: |s, v| {
-            s.look.bundle.appearance.chrome_style = match v.choice() {
-                "traffic" => ChromeStyle::Traffic,
-                _ => ChromeStyle::Icons,
-            }
-        },
-        apply: |v, cx| {
-            settings::set_chrome_style(match v.choice() {
-                "traffic" => ChromeStyle::Traffic,
-                _ => ChromeStyle::Icons,
-            });
-            crate::workspace::refresh_all_windows(cx);
-        },
-    },
-    Key {
-        name: "chrome_side",
-        kind: Kind::Choice(|| vec!["left", "right"]),
-        read: |s| {
-            Val::Choice(match s.look.bundle.appearance.chrome_side {
-                ChromeSide::Left => "left",
-                ChromeSide::Right => "right",
-            })
-        },
-        write: |s, v| {
-            s.look.bundle.appearance.chrome_side = match v.choice() {
-                "left" => ChromeSide::Left,
-                _ => ChromeSide::Right,
-            }
-        },
-        apply: |v, cx| {
-            settings::set_chrome_side(match v.choice() {
-                "left" => ChromeSide::Left,
-                _ => ChromeSide::Right,
-            });
-            crate::workspace::refresh_all_windows(cx);
-        },
-    },
-    Key {
-        name: "art_theming",
-        kind: Kind::Bool,
-        read: |s| Val::Bool(s.look.bundle.appearance.art_theming),
-        write: |s, v| s.look.bundle.appearance.art_theming = v.on(),
-        apply: |v, cx| {
-            palette::set_art_theming(v.on(), cx);
-            rebuild_menu(cx);
-        },
-    },
-    Key {
-        name: "rating_dots",
-        kind: Kind::Bool,
-        read: |s| Val::Bool(s.look.bundle.appearance.rating_dots),
-        write: |s, v| s.look.bundle.appearance.rating_dots = v.on(),
-        apply: |v, cx| settings::set_rating_dots(v.on(), cx),
-    },
-    Key {
-        name: "track_notifications",
-        kind: Kind::Bool,
-        read: |s| Val::Bool(s.track_notifications),
-        write: |s, v| s.track_notifications = v.on(),
-        apply: |v, cx| {
-            settings::set_track_notifications(v.on());
-            crate::integrations::notifications::sync(cx);
-            cx.refresh_windows();
         },
     },
     Key {

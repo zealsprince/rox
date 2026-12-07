@@ -169,15 +169,8 @@ pub fn rating_style() -> RatingStyle {
     declared::RATING_STYLE.now()
 }
 
-static RATING_DOTS: AtomicBool = AtomicBool::new(false);
-
 pub fn rating_dots() -> bool {
-    RATING_DOTS.load(Ordering::Relaxed)
-}
-
-pub fn set_rating_dots(on: bool, cx: &mut App) {
-    RATING_DOTS.store(on, Ordering::Relaxed);
-    cx.refresh_windows();
+    declared::RATING_DOTS.now()
 }
 
 pub fn hide_menubar() -> bool {
@@ -310,29 +303,12 @@ pub enum ChromeSide {
     Right,
 }
 
-static CHROME_STYLE: AtomicU8 = AtomicU8::new(ChromeStyle::Icons as u8);
-static CHROME_SIDE: AtomicU8 = AtomicU8::new(ChromeSide::Right as u8);
-
 pub fn chrome_style() -> ChromeStyle {
-    match CHROME_STYLE.load(Ordering::Relaxed) {
-        1 => ChromeStyle::Traffic,
-        _ => ChromeStyle::Icons,
-    }
-}
-
-pub fn set_chrome_style(style: ChromeStyle) {
-    CHROME_STYLE.store(style as u8, Ordering::Relaxed);
+    declared::CHROME_STYLE.now()
 }
 
 pub fn chrome_side() -> ChromeSide {
-    match CHROME_SIDE.load(Ordering::Relaxed) {
-        0 => ChromeSide::Left,
-        _ => ChromeSide::Right,
-    }
-}
-
-pub fn set_chrome_side(side: ChromeSide) {
-    CHROME_SIDE.store(side as u8, Ordering::Relaxed);
+    declared::CHROME_SIDE.now()
 }
 
 pub fn resize_border() -> bool {
@@ -355,14 +331,8 @@ pub fn quit_to_tray() -> bool {
     declared::QUIT_TO_TRAY.now()
 }
 
-static TRACK_NOTIFICATIONS: AtomicBool = AtomicBool::new(false);
-
 pub fn track_notifications() -> bool {
-    TRACK_NOTIFICATIONS.load(Ordering::Relaxed)
-}
-
-pub fn set_track_notifications(on: bool) {
-    TRACK_NOTIFICATIONS.store(on, Ordering::Relaxed);
+    declared::TRACK_NOTIFICATIONS.now()
 }
 
 static PLUGINS_ENABLED: AtomicBool = AtomicBool::new(false);

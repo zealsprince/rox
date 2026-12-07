@@ -110,9 +110,7 @@ impl SettingsWindow {
     }
 
     fn set_track_notifications(&mut self, on: bool, cx: &mut Context<Self>) {
-        settings::set_track_notifications(on);
-        Settings::update(move |s| s.track_notifications = on);
-        notifications::sync(cx);
+        declared::TRACK_NOTIFICATIONS.set(on, cx);
         cx.notify();
     }
 

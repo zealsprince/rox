@@ -27,8 +27,7 @@ impl SettingsWindow {
     }
 
     fn set_art_theming(&mut self, on: bool, cx: &mut Context<Self>) {
-        palette::set_art_theming(on, cx);
-        Settings::update(move |s| s.look.bundle.appearance.art_theming = on);
+        declared::ART_THEMING.set(on, cx);
         cx.notify();
     }
 
@@ -102,16 +101,12 @@ impl SettingsWindow {
     }
 
     fn set_chrome_style(&mut self, style: ChromeStyle, cx: &mut Context<Self>) {
-        settings::set_chrome_style(style);
-        Settings::update(move |s| s.look.bundle.appearance.chrome_style = style);
-        crate::workspace::refresh_all_windows(cx);
+        declared::CHROME_STYLE.set(style, cx);
         cx.notify();
     }
 
     fn set_chrome_side(&mut self, side: ChromeSide, cx: &mut Context<Self>) {
-        settings::set_chrome_side(side);
-        Settings::update(move |s| s.look.bundle.appearance.chrome_side = side);
-        crate::workspace::refresh_all_windows(cx);
+        declared::CHROME_SIDE.set(side, cx);
         cx.notify();
     }
 
@@ -790,7 +785,7 @@ impl SettingsWindow {
                     .keyed(
                         "settings-appearance-song-theming",
                         &["album art", "tint", "accent"],
-                        panel::toggle(palette::art_theming(), Self::set_art_theming, cx),
+                        panel::toggle(declared::ART_THEMING.now(), Self::set_art_theming, cx),
                     )
                     .keyed(
                         "settings-appearance-keep-theme",

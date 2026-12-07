@@ -134,3 +134,13 @@ fn the_socket_answers_the_running_value_and_reads_the_files() {
     assert_eq!(Reach::answer(&PROBE, &settings), Val::Bool(false));
     assert_eq!(Reach::read(&PROBE, &settings), Val::Bool(true));
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_running_copy_nothing_wrote_reads_early_and_a_primed_one_doesnt() {
+    // No test seeds the lists, so the check is live for the whole run.
+    assert!(read_early("never_declared"));
+
+    FOLD_CASE.prime(FOLD_CASE.now());
+    assert!(!read_early(FOLD_CASE.name));
+}

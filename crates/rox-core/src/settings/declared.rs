@@ -2,8 +2,9 @@
 //! and its socket name. The startup seed, a workspace switch, the settings row and
 //! `settings.set` all read from here.
 
-use std::sync::OnceLock;
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use gpui::App;
 use serde::Serialize;
@@ -261,8 +262,41 @@ pub type Toggle<S> = Declared<S, bool>;
 pub type Range<S> = Declared<S, f32>;
 pub type Choice<S, T> = Declared<S, T>;
 
+// A read before anything wrote the running copy gets the stock value. The library's job starts
+// before the window, so debug builds warn about such a read until the app has seeded.
+static SEEDED: AtomicBool = AtomicBool::new(false);
+static WRITTEN: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+
+fn written(name: &'static str) {
+    if cfg!(debug_assertions) && !SEEDED.load(Ordering::Relaxed) {
+        WRITTEN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(name);
+    }
+}
+
+#[cfg(debug_assertions)]
+fn read_early(name: &str) -> bool {
+    !SEEDED.load(Ordering::Relaxed)
+        && !WRITTEN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(name)
+}
+
+/// Every list has its running copies now, so the early-read check stands down.
+fn seeded() {
+    SEEDED.store(true, Ordering::Relaxed);
+}
+
 impl<S: Shard, V: Held> Declared<S, V> {
     pub fn now(&self) -> V {
+        #[cfg(debug_assertions)]
+        if read_early(self.name) {
+            log::warn!("settings: {} read before its seed", self.name);
+        }
+
         match &self.live {
             Live::Own(cell) => V::load(cell),
             Live::Elsewhere { load, .. } => load(),
@@ -274,6 +308,7 @@ impl<S: Shard, V: Held> Declared<S, V> {
     }
 
     fn store(&self, value: V, cx: &mut App) {
+        written(self.name);
         match &self.live {
             Live::Own(cell) => V::store(cell, value),
             Live::Elsewhere { store, .. } => store(value, cx),
@@ -309,6 +344,23 @@ impl<S: Shard, V: Held> Declared<S, V> {
 
     pub fn write(&self, settings: &mut Settings, value: V) {
         (self.put)(S::of_mut(settings), value);
+    }
+
+    /// The running copy alone, for a job that starts before the app exists. The seed still runs
+    /// later and does the rest.
+    pub fn prime(&self, value: V) {
+        written(self.name);
+        match &self.live {
+            Live::Own(cell) => V::store(cell, value),
+            Live::Lent(lent) => {
+                if let Some((_, store)) = lent.get() {
+                    store(value);
+                }
+            }
+            Live::Elsewhere { .. } => {
+                log::warn!("settings: {} has no running copy to prime", self.name);
+            }
+        }
     }
 
     pub fn lend(&self, load: fn() -> V, store: fn(V)) {

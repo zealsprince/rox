@@ -384,6 +384,7 @@ pub fn seed_core(settings: &Settings, cx: &mut App) {
     for declared in CORE {
         declared.seed(settings, cx);
     }
+    super::seeded();
 }
 
 /// After the settings file changed on disk. Only a value that differs from the running one is

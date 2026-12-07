@@ -238,8 +238,8 @@ pub(super) const STALE_CLONE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Removes clones a crashed write left behind, found by a scan of `root`. One goes only when it
 /// is a plain file a day old or more, no write here owns it, it sits inside `root`, and the file
-/// it was cloned from is still beside it. A rename's hop uses the same name and is the track
-/// itself until the second rename, so a clone with nothing beside it stays.
+/// it was cloned from is still beside it. A clone with nothing beside it may be the only copy
+/// of a track, so it stays. A rename's hop has its own suffix and is never swept.
 pub fn sweep_clones(root: &Path, clones: &[PathBuf]) {
     let Ok(root) = fs::canonicalize(root) else {
         return;

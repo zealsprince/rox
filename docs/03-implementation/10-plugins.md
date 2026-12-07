@@ -811,7 +811,7 @@ waits on the user's pick. The entry points (the tag editor's Look Up, its per-ro
 in table mode and the Metadata panel's Find Online) show when `metadata_available` finds
 MusicBrainz on or a switched-on plugin offering Tag Lookup. The tag editor reads that
 when it opens and again when the online flag moves (`refresh_lookup`,
-`rox/src/tags/editor.rs`), and the Metadata panel reads it when its menu opens
+`rox-tagging/src/tags/editor.rs`), and the Metadata panel reads it when its menu opens
 (`rox-panels/src/metadata.rs`).
 
 ### `provider.artist`

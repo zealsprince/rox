@@ -25,6 +25,7 @@ members = [
     "crates/rox-canvas",
     "crates/rox-frames",
     "crates/rox-services",
+    "crates/rox-tagging",
     "crates/rox-viz",
 ]
 default-members = ["crates/rox"]

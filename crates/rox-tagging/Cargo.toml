@@ -1,0 +1,32 @@
+[package]
+name = "rox-tagging"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+# No doc examples in this crate, so rustdoc's test pass would only cost a build.
+doctest = false
+
+[dependencies]
+gpui = { workspace = true }
+gpui-component = { workspace = true }
+rox-panel-api = { path = "../rox-panel-api" }
+rox-panel-kit = { path = "../rox-panel-kit" }
+rox-services = { path = "../rox-services" }
+rox-core = { path = "../rox-core" }
+rox-design = { path = "../rox-design" }
+rox-i18n = { path = "../rox-i18n" }
+rox-library = { path = "../rox-library" }
+rox-net = { path = "../rox-net" }
+# Staged writes go through its exclusive create (`fresh`).
+rox-package = { path = "../rox-package" }
+rox-playback = { path = "../rox-playback" }
+log = "0.4"
+# The tag editor's batch find and replace.
+regex = "1"
+async-channel = "2"
+
+[dev-dependencies]
+# A scratch folder per test that deletes itself, on a pass or a panic.
+tempfile = "3"

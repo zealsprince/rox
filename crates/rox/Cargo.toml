@@ -62,6 +62,8 @@ rox-canvas = { path = "../rox-canvas" }
 # The frame mapping a render target reads its renderer's frames from (ADR 37).
 rox-frames = { path = "../rox-frames" }
 rox-services = { path = "../rox-services" }
+# The tag editor, cover editor and genre tagger.
+rox-tagging = { path = "../rox-tagging" }
 rox-viz = { path = "../rox-viz" }
 # Home for file pickers, runtime dir for the instance socket, data dir for
 # the desktop entry.
@@ -83,8 +85,6 @@ semver = "1"
 log = "0.4"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 anyhow = "1"
-# The tag editor's batch find and replace.
-regex = "1"
 # The zbus backend is pure Rust, so a build needs no system libdbus.
 souvlaki = { version = "0.8", default-features = false, features = ["use_zbus"] }
 # Media-key events from souvlaki's thread to the UI, no poll.

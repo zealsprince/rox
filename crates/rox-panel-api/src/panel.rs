@@ -1335,7 +1335,7 @@ fn child_titlebar(title: SharedString) -> TitlebarOptions {
     );
 
     TitlebarOptions {
-        title: Some(title),
+        title: Some(crate::windows::clean_title(&title).into()),
         appears_transparent: cfg!(any(target_os = "windows", target_os = "macos")) && bare,
         ..Default::default()
     }

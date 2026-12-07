@@ -7235,6 +7235,7 @@ dependencies = [
  "rox-dock",
  "rox-i18n",
  "rox-library",
+ "rox-package",
  "rox-panel-kit",
  "rox-playback",
  "rox-services",

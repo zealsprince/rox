@@ -45,14 +45,37 @@ static WINDOW_TITLES: RwLock<BTreeMap<u64, String>> = RwLock::new(BTreeMap::new(
 
 static TITLE_TAGS: RwLock<BTreeMap<u64, String>> = RwLock::new(BTreeMap::new());
 
-/// On Wayland only a post-open set reaches the compositor.
+/// The most a title takes, its tag included. A title travels as one Wayland message, which
+/// libwayland caps at 4096 bytes: a 4083 byte title fits, one more drops the connection.
+const TITLE_BYTES: usize = 1024;
+
+/// Titles carry track tags and stream titles, text from outside: a NUL in one panics gpui's
+/// Wayland call.
+pub fn clean_title(title: &str) -> String {
+    rox_package::text::single_line(title, TITLE_BYTES)
+}
+
+/// On Wayland only a post-open set reaches the compositor. The cleaned title is the one kept,
+/// so the fallback strip and `roxctl windows` show what the compositor got.
 pub fn set_window_title(window: &mut Window, title: &str) {
     let id = window.window_handle().window_id().as_u64();
-    match TITLE_TAGS.read().unwrap().get(&id) {
-        Some(tag) => window.set_window_title(&format!("{title}{tag}")),
-        None => window.set_window_title(title),
+    let tag = TITLE_TAGS.read().unwrap().get(&id).cloned();
+
+    let (sent, kept) = titled(title, tag.as_deref());
+    window.set_window_title(&sent);
+    WINDOW_TITLES.write().unwrap().insert(id, kept);
+}
+
+/// What the compositor gets and what's kept. The tag goes on after the cut, since KWin finds
+/// the window by it.
+fn titled(title: &str, tag: Option<&str>) -> (String, String) {
+    let room = TITLE_BYTES.saturating_sub(tag.map_or(0, str::len));
+    let title = rox_package::text::single_line(title, room);
+
+    match tag {
+        Some(tag) => (format!("{title}{tag}"), title),
+        None => (title.clone(), title),
     }
-    WINDOW_TITLES.write().unwrap().insert(id, title.to_string());
 }
 
 pub fn set_title_tag(window: &mut Window, tag: Option<String>) {
@@ -234,7 +257,7 @@ fn cap_size(size: Size<Pixels>, displays: impl IntoIterator<Item = Size<Pixels>>
 
 #[cfg(test)]
 mod tests {
-    use super::{Escape, cap_size, escape};
+    use super::{Escape, TITLE_BYTES, cap_size, escape, titled};
     use gpui::{px, size};
 
     #[test]
@@ -285,5 +308,30 @@ mod tests {
     fn other_keys_and_chords_leave_the_window_open() {
         assert_eq!(escape("escape", true, false), None);
         assert_eq!(escape("w", false, false), None);
+    }
+
+    #[test]
+    fn a_title_with_a_nul_or_a_break_reaches_the_compositor_as_one_clean_line() {
+        let (sent, kept) = titled("Gen - NUL\0HERE - rox", None);
+        assert_eq!(sent, "Gen - NUL HERE - rox");
+        assert_eq!(kept, sent);
+
+        let (sent, _) = titled("CTRL\nBELL\u{7} - rox", Some(" [rox:7]"));
+        assert_eq!(sent, "CTRL BELL - rox [rox:7]");
+    }
+
+    #[test]
+    fn a_long_title_is_cut_and_keeps_its_tag_whole() {
+        let long = format!("Gen - {} - rox", "A".repeat(6_000));
+
+        let (sent, kept) = titled(&long, None);
+        assert_eq!(sent.len(), TITLE_BYTES);
+        assert_eq!(kept, sent);
+
+        let tag = " [rox:4294967297]";
+        let (sent, kept) = titled(&long, Some(tag));
+        assert_eq!(sent.len(), TITLE_BYTES);
+        assert!(sent.ends_with(tag));
+        assert_eq!(format!("{kept}{tag}"), sent);
     }
 }

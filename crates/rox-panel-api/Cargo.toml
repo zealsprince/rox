@@ -16,6 +16,7 @@ rox-i18n = { path = "../rox-i18n" }
 rox-dock = { path = "../rox-dock" }
 rox-core = { path = "../rox-core" }
 rox-library = { path = "../rox-library" }
+rox-package = { path = "../rox-package" }
 rox-panel-kit = { path = "../rox-panel-kit" }
 rox-playback = { path = "../rox-playback" }
 rox-services = { path = "../rox-services" }

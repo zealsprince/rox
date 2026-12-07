@@ -425,6 +425,13 @@ fn main() {
         rx
     };
     app.run(move |cx: &mut App| {
+        // First, so every quit path runs it and whatever writes later lands on a file that reads.
+        cx.on_app_quit(|_| {
+            Settings::restore_stale();
+            async {}
+        })
+        .detach();
+
         startup::signals::install(cx);
         rox_core::desktop::init();
 

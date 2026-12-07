@@ -423,6 +423,15 @@ pub(crate) fn stretch_of(path: &Path) -> Option<u64> {
     state().stretches.get(path).copied()
 }
 
+/// The text the file last parsed with, in this process.
+pub(crate) fn good_text(path: &Path) -> Option<String> {
+    state().good.get(path).cloned()
+}
+
+pub(crate) fn set_aside_now(path: &Path) -> io::Result<PathBuf> {
+    set_aside_at(path, stamp_now())
+}
+
 /// Read bad since its last good read or write. A save holds its change rather than write over it.
 pub(crate) fn stale(path: &Path) -> bool {
     state().stale.contains(path)

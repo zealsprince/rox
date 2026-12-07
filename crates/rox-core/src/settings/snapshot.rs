@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::SystemTime;
 
 use super::pending::{self, Patch};
-use super::{Settings, Shards, guard, live_look};
+use super::{Settings, Shards, files, guard, live_look};
 
 #[derive(Clone)]
 pub(crate) struct Paths {
@@ -179,6 +179,15 @@ impl Snapshot {
             self.paths.dir.display()
         );
     }
+}
+
+fn restored_text(good: &str, patch: Option<&Patch>) -> Option<String> {
+    let mut value: serde_json::Value = serde_json::from_str(good).ok()?;
+    if let Some(patch) = patch {
+        pending::apply(&mut value, patch);
+    }
+
+    serde_json::to_string_pretty(&value).ok()
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -426,6 +435,52 @@ impl Store {
         next.cross_check(&self.held(&next.paths));
 
         self.publish(Some(Arc::new(next)));
+    }
+
+    /// At quit, for each file that still doesn't parse: the text it last parsed with goes back,
+    /// with the held change on top, and the unparsable text moves aside as a launch would move
+    /// it. Left alone, the next launch would reset that file to the defaults.
+    pub fn restore_stale(&self, dir: &Path) {
+        // A file that parses again lands its change the usual way, with nothing moved aside.
+        self.load(dir, || dir.to_path_buf());
+
+        let _update = lock(&self.update);
+        let paths = Paths::in_dir(dir.to_path_buf());
+        let mut held = self.held(&paths);
+        let mut restored = false;
+
+        for (index, file) in paths.all().into_iter().enumerate() {
+            if !guard::stale(file) {
+                continue;
+            }
+            let Some(text) = guard::good_text(file)
+                .and_then(|good| restored_text(&good, held.patches[index].as_ref()))
+            else {
+                continue;
+            };
+
+            match files::restore_beside(file, &text) {
+                Ok(copy) => {
+                    log::info!(
+                        "settings: {} still didn't parse at quit, put back its last good text and \
+                         moved it to {}",
+                        file.display(),
+                        copy.display()
+                    );
+                    if held.patches[index].take().is_some() {
+                        pending::remove_sidecar(file);
+                    }
+                    restored = true;
+                }
+
+                Err(e) => log::warn!("settings: restoring {}: {e}", file.display()),
+            }
+        }
+
+        drop(held);
+        if restored {
+            self.publish(None);
+        }
     }
 
     fn hold(&self, file: &Path, index: usize, before: &Shards, after: &Shards) {
@@ -1232,5 +1287,63 @@ mod tests {
         folder.write("settings.json", &done);
         folder.load();
         assert_eq!(json(&folder.read("settings.json"))["fold_case"], true);
+    }
+
+    fn copy_text(folder: &Folder, name: &str) -> String {
+        let stem = name.trim_end_matches(".json");
+        let copies = guard::copies_in(&folder.dir, &format!("{stem}.damaged-"));
+        std::fs::read_to_string(&copies[0]).unwrap()
+    }
+
+    #[test]
+    fn c11_a_file_still_broken_at_quit_gets_its_last_good_text_and_the_change() {
+        let _turn = look_turn();
+        let folder = Folder::seeded();
+        folder.load();
+        let (half, _) = truncated(&folder);
+        folder.update(|s| s.fold_case = true);
+        let sidecar = pending::sidecar(&folder.path("settings.json"));
+        assert!(sidecar.exists());
+
+        folder.store.restore_stale(&folder.dir);
+
+        let restored = json(&folder.read("settings.json"));
+        assert_eq!(restored["fold_case"], true, "the held change");
+        assert_eq!(restored["watch_library"], true, "the last good text");
+        assert_eq!(folder.copies("settings.json"), 1);
+        assert_eq!(copy_text(&folder, "settings.json"), half);
+        assert!(!sidecar.exists());
+        assert!(folder.load().fold_case);
+    }
+
+    #[test]
+    fn c11_a_file_that_parses_again_before_quit_lands_without_a_copy() {
+        let _turn = look_turn();
+        let folder = Folder::seeded();
+        folder.load();
+        let (_, done) = truncated(&folder);
+        folder.update(|s| s.fold_case = true);
+        folder.write("settings.json", &done);
+
+        folder.store.restore_stale(&folder.dir);
+
+        let landed = json(&folder.read("settings.json"));
+        assert_eq!(landed["fold_case"], true);
+        assert_eq!(landed["watch_library"], false, "the hand edit");
+        assert_eq!(folder.copies("settings.json"), 0);
+        assert!(!pending::sidecar(&folder.path("settings.json")).exists());
+    }
+
+    #[test]
+    fn c11_a_folder_with_nothing_broken_is_left_alone_at_quit() {
+        let _turn = look_turn();
+        let folder = Folder::seeded();
+        folder.load();
+        let before = folder.read("settings.json");
+
+        folder.store.restore_stale(&folder.dir);
+
+        assert_eq!(folder.read("settings.json"), before);
+        assert_eq!(folder.copies("settings.json"), 0);
     }
 }

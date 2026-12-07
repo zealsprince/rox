@@ -1655,6 +1655,11 @@ impl Settings {
         snapshot::STORE.load(&data_dir_unmade(), data_dir)
     }
 
+    /// For quit: a file still unparsable gets its last good text back with the held changes.
+    pub fn restore_stale() {
+        snapshot::STORE.restore_stale(&data_dir_unmade());
+    }
+
     /// The six files as they are on disk, through the guard.
     fn read_in(paths: &snapshot::Paths) -> Settings {
         let (mut settings, raw, value) = Self::read_core(&paths.core);

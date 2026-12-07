@@ -77,6 +77,28 @@ fn write_json_noted<T: Serialize>(
     Wrote::Done { text, stamp }
 }
 
+/// The new text goes into a temp file first, so a failed write leaves the unparsable file where it
+/// was. Returns where that file moved.
+pub(crate) fn restore_beside(path: &Path, text: &str) -> std::io::Result<PathBuf> {
+    let tmp = path.with_extension("json.tmp");
+    if let Err(e) = rox_package::fresh::write_synced(&tmp, text) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+
+    let copy = match guard::set_aside_now(path) {
+        Ok(copy) => copy,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+    };
+    std::fs::rename(&tmp, path)?;
+
+    guard::note_parsed(path, text);
+    Ok(copy)
+}
+
 /// Never falls through to the legacy read, which would resurrect stale contents.
 pub(super) fn load_shard<T, F>(
     path: &Path,

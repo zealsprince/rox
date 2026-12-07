@@ -99,6 +99,7 @@ struct State {
     good: HashMap<PathBuf, String>,
     /// Read bad after a good read and not yet written: the next save copies the bad text first.
     stale: HashSet<PathBuf>,
+    reads: HashMap<PathBuf, usize>,
     said: HashSet<String>,
     queue: Vec<Notice>,
     wake: Option<Box<dyn Fn() + Send + Sync>>,
@@ -189,6 +190,7 @@ fn read_raw(path: &Path, what: &str) -> Raw {
     if held(path) {
         return Raw::Reset;
     }
+    *state().reads.entry(path.to_path_buf()).or_default() += 1;
 
     match std::fs::read(path) {
         Ok(bytes) => match String::from_utf8(bytes) {
@@ -196,11 +198,16 @@ fn read_raw(path: &Path, what: &str) -> Raw {
             Err(e) => Raw::Bad(Box::new(e)),
         },
 
+        // Gone after rox has read or written it: what the session runs on, so a save puts it
+        // back with the change instead of writing the defaults for every key.
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             if was_reset(path) {
-                Raw::Reset
-            } else {
-                Raw::Missing
+                return Raw::Reset;
+            }
+
+            match state().good.get(path).cloned() {
+                Some(good) => Raw::Text(good),
+                None => Raw::Missing,
             }
         }
 
@@ -274,8 +281,19 @@ pub(crate) fn note_stale(path: &Path) {
     state().stale.insert(path.to_path_buf());
 }
 
+/// True until a file's second read. Only a file that's broken when rox first reads it moves aside:
+/// one that breaks later is someone's save in progress.
+pub(crate) fn first_read(path: &Path) -> bool {
+    state().reads.get(path).is_none_or(|reads| *reads <= 1)
+}
+
+/// Read or written in this process, so a missing file isn't a first run.
+pub(crate) fn known(path: &Path) -> bool {
+    state().good.contains_key(path)
+}
+
 /// The last good text when the file has parsed before in this process, after one log line.
-/// Otherwise the file moves aside.
+/// Otherwise the file moves aside on its first read and reads as reset after that.
 fn unparsable(path: &Path, what: &str, reason: &dyn Display) -> Option<String> {
     let kept = {
         let mut state = state();
@@ -295,8 +313,15 @@ fn unparsable(path: &Path, what: &str, reason: &dyn Display) -> Option<String> {
             Some(good)
         }
 
-        None => {
+        None if first_read(path) => {
             set_aside(path, what, reason);
+            None
+        }
+
+        None => {
+            if state().stale.insert(path.to_path_buf()) {
+                log::warn!("{what}: {} doesn't read yet: {reason}", path.display());
+            }
             None
         }
     }

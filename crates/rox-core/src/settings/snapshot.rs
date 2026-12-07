@@ -1003,4 +1003,44 @@ mod tests {
 
         assert_eq!(folder.load().session.volume, 0.375);
     }
+
+    #[test]
+    fn a_save_after_a_delete_puts_back_what_ran_with_the_change() {
+        let _turn = look_turn();
+        let folder = Folder::seeded();
+        folder.update(|s| s.fold_case = true);
+        std::fs::remove_file(folder.path("settings.json")).unwrap();
+
+        assert!(folder.load().fold_case, "a delete changes nothing");
+        folder.update(|s| s.show_readings = !s.show_readings);
+
+        let written = json(&folder.read("settings.json"));
+        assert_eq!(written["fold_case"], true, "not the defaults");
+        assert_eq!(written["show_readings"], !Settings::default().show_readings);
+    }
+
+    #[test]
+    fn a_shard_deleted_mid_session_is_no_reason_to_migrate() {
+        let _turn = look_turn();
+        let folder = Folder::seeded();
+        folder.load();
+        std::fs::remove_file(folder.path("session.json")).unwrap();
+
+        let settings = folder.load();
+        assert!(!settings.migrated);
+        assert_eq!(settings.session.volume, 0.5);
+        assert!(!folder.path("settings.json.bak-presplit").exists());
+    }
+
+    #[test]
+    fn a_file_that_breaks_after_its_first_read_is_never_moved_aside() {
+        let _turn = look_turn();
+        let folder = Folder::new();
+        folder.load();
+
+        folder.write("settings.json", "{");
+        folder.load();
+        assert_eq!(folder.read("settings.json"), "{");
+        assert_eq!(folder.copies("settings.json"), 0);
+    }
 }

@@ -73,8 +73,14 @@ impl Record {
                 );
                 look
             }
-            None => {
+            None if guard::first_read(path) => {
                 guard::set_aside(path, "look", &e);
+                LookState::default()
+            }
+
+            None => {
+                guard::note_stale(path);
+                log::warn!("look: {} doesn't parse yet: {e}", path.display());
                 LookState::default()
             }
         }

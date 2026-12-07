@@ -1787,7 +1787,10 @@ impl Settings {
             "accounts.json",
         ]
         .iter()
-        .any(|file| !dir.join(file).exists())
+        .any(|file| {
+            let path = dir.join(file);
+            !path.exists() && !guard::known(&path)
+        })
     }
 
     fn migrate_split(value: &serde_json::Value, raw: &str, core: &Path) {

@@ -24,16 +24,9 @@ impl SettingsWindow {
 
     fn set_split_genre_compounds(&mut self, on: bool, cx: &mut Context<Self>) {
         self.split_genre_compounds = on;
-        rox_library::genre::set_split_compounds(on);
-        Settings::update(move |s| s.split_genre_compounds = on);
+        declared::SPLIT_GENRE_COMPOUNDS.set(on, cx);
         self.library
             .update(cx, |library, cx| library.reload_projection(cx));
-        cx.notify();
-    }
-
-    fn set_break_hard_links(&mut self, on: bool, cx: &mut Context<Self>) {
-        rox_library::writer::set_break_hard_links(on);
-        Settings::update(move |s| s.break_hard_links = on);
         cx.notify();
     }
 
@@ -498,15 +491,7 @@ impl SettingsWindow {
                     ],
                     div(),
                 )
-                .keyed(
-                    "settings-library-break-hard-links",
-                    &["hard link", "link", "inode", "copy", "refused", "save"],
-                    panel::toggle(
-                        rox_library::writer::break_hard_links(),
-                        Self::set_break_hard_links,
-                        cx,
-                    ),
-                )
+                .toggle(&declared::BREAK_HARD_LINKS, cx)
             },
         )
     }

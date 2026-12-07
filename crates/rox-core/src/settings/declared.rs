@@ -45,7 +45,13 @@ pub enum Live {
         load: fn() -> bool,
         store: fn(bool),
     },
+    /// Held by a crate this one can't depend on. The app lends its load and store before the
+    /// seed; until then a store goes nowhere and a read gives false.
+    Lent(OnceLock<Lend>),
 }
+
+/// A load and a store lent by the app.
+type Lend = (fn() -> bool, fn(bool));
 
 pub struct Toggle<S: Shard> {
     /// The field's name in its file, and the socket's name for it.
@@ -70,6 +76,7 @@ impl<S: Shard> Toggle<S> {
         match &self.live {
             Live::Own(on) => on.load(Ordering::Relaxed),
             Live::Elsewhere { load, .. } => load(),
+            Live::Lent(lent) => lent.get().is_some_and(|(load, _)| load()),
         }
     }
 
@@ -77,6 +84,11 @@ impl<S: Shard> Toggle<S> {
         match &self.live {
             Live::Own(slot) => slot.store(on, Ordering::Relaxed),
             Live::Elsewhere { store, .. } => store(on),
+            Live::Lent(lent) => {
+                if let Some((_, store)) = lent.get() {
+                    store(on);
+                }
+            }
         }
     }
 
@@ -104,6 +116,17 @@ impl<S: Shard> Toggle<S> {
 
     pub fn write(&self, settings: &mut Settings, on: bool) {
         (self.put)(S::of_mut(settings), on);
+    }
+
+    pub fn lend(&self, load: fn() -> bool, store: fn(bool)) {
+        let Live::Lent(lent) = &self.live else {
+            log::warn!("settings: {} keeps its own running copy", self.name);
+            return;
+        };
+
+        if lent.set((load, store)).is_err() {
+            log::warn!("settings: {} is already lent", self.name);
+        }
     }
 
     pub fn on_change(&self, hook: fn(&mut App)) {
@@ -309,6 +332,30 @@ pub static FOLD_CASE: Toggle<Settings> = Toggle {
     app: OnceLock::new(),
 };
 
+pub static SPLIT_GENRE_COMPOUNDS: Toggle<Settings> = Toggle {
+    name: "split_genre_compounds",
+    label: "settings-library-split-genres",
+    search: &["separator", "multi-genre"],
+    get: |s| s.split_genre_compounds,
+    put: |s, on| s.split_genre_compounds = on,
+    live: Live::Lent(OnceLock::new()),
+    after: nothing,
+    socket: false,
+    app: OnceLock::new(),
+};
+
+pub static BREAK_HARD_LINKS: Toggle<Settings> = Toggle {
+    name: "break_hard_links",
+    label: "settings-library-break-hard-links",
+    search: &["hard link", "link", "inode", "copy", "refused", "save"],
+    get: |s| s.break_hard_links,
+    put: |s, on| s.break_hard_links = on,
+    live: Live::Lent(OnceLock::new()),
+    after: nothing,
+    socket: false,
+    app: OnceLock::new(),
+};
+
 pub static SHOW_READINGS: Toggle<Settings> = Toggle {
     name: "show_readings",
     label: "settings-show-readings",
@@ -382,6 +429,8 @@ pub static CORE: &[&Toggle<Settings>] = &[
     &FOLD_CASE,
     &SHOW_READINGS,
     &LEADING_ZERO,
+    &SPLIT_GENRE_COMPOUNDS,
+    &BREAK_HARD_LINKS,
     &QUIT_TO_TRAY,
     &DESIGN_MODE,
     &RESIZE_LOCK,

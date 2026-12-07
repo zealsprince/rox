@@ -11,6 +11,10 @@ pub fn set_split_compounds(on: bool) {
     SPLIT_COMPOUNDS.store(on, Ordering::Relaxed);
 }
 
+pub fn split_compounds() -> bool {
+    SPLIT_COMPOUNDS.load(Ordering::Relaxed)
+}
+
 static ALIASES: RwLock<Option<Arc<HashMap<String, String>>>> = RwLock::new(None);
 
 pub fn set_aliases(map: HashMap<String, String>) {

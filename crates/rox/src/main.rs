@@ -503,10 +503,9 @@ fn main() {
         set_chrome_style(settings.look.bundle.appearance.chrome_style);
         set_chrome_side(settings.look.bundle.appearance.chrome_side);
         declared::seed_look(&settings.look.bundle.appearance, cx);
+        lend_settings();
         declared::seed_core(&settings, cx);
         hook_settings();
-        rox_library::genre::set_split_compounds(settings.split_genre_compounds);
-        rox_library::writer::set_break_hard_links(settings.break_hard_links);
         set_track_notifications(settings.track_notifications);
         set_plugins_enabled(settings.plugins_enabled, cx);
         set_plugin_favourites(settings.plugin_favourites, cx);
@@ -551,6 +550,14 @@ fn main() {
         workspace::native_menu::rebuild(cx);
         cx.activate(true);
     });
+}
+
+/// Running copies that live in crates rox-core can't reach. Before the seed, which writes them.
+fn lend_settings() {
+    use rox_library::{genre, writer};
+
+    declared::SPLIT_GENRE_COMPOUNDS.lend(genre::split_compounds, genre::set_split_compounds);
+    declared::BREAK_HARD_LINKS.lend(writer::break_hard_links, writer::set_break_hard_links);
 }
 
 /// The app's part of a declared setting's change, which rox-core can't name. A seed never runs it.

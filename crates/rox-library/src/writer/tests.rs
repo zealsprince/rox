@@ -1511,6 +1511,66 @@ fn a_read_only_file_is_refused_in_words_and_left_alone() {
     assert!(!tmp_path(&path).exists());
 }
 
+/// Run as a plain user: root opens the file for writing anyway.
+#[cfg(unix)]
+#[test]
+fn a_file_this_user_cannot_write_is_refused_though_a_write_bit_is_on() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "not-ours-to-write");
+    let path = flac_file(&dir, "track.flac");
+
+    // The group may write, the owner may not.
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o464)).unwrap();
+    if fs::OpenOptions::new().write(true).open(&path).is_ok() {
+        eprintln!("skipped: this user writes past the owner bits");
+        return;
+    }
+    let before = fs::read(&path).unwrap();
+
+    let failed = commit(&path, &[set(Field::Title, "New")]).unwrap_err();
+
+    assert_eq!(failed.failure(), Some(&Failure::ReadOnly));
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert!(!tmp_path(&path).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_write_probe_leaves_the_file_and_its_times_alone() {
+    use std::os::unix::fs::MetadataExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "write-probe");
+    let path = flac_file(&dir, "track.flac");
+
+    // Times far enough back that a touch would show.
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    let stamp = |path: &Path| {
+        let meta = fs::metadata(path).unwrap();
+        (
+            meta.len(),
+            meta.mtime(),
+            meta.mtime_nsec(),
+            meta.ctime(),
+            meta.ctime_nsec(),
+        )
+    };
+    let (bytes, before) = (fs::read(&path).unwrap(), stamp(&path));
+
+    super::commit::writable(&path).unwrap();
+
+    assert_eq!(stamp(&path), before);
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+}
+
 #[test]
 fn a_failed_commit_says_which_step_stopped_it() {
     let tmp = tempfile::tempdir().unwrap();

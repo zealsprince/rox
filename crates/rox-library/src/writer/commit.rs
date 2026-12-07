@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::fs;
+use std::io::ErrorKind;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -317,6 +318,35 @@ fn landing(path: &Path, break_links: bool) -> Result<PathBuf, WriteError> {
     Ok(real)
 }
 
+/// A file this user can't write is the user, or their system, saying no. The rename would replace
+/// it anyway, since that only needs the folder to be writable.
+///
+/// Opening it for writing asks the system itself, so owner, group, ACLs, an immutable flag and a
+/// read-only mount all answer in one call. The open neither truncates nor writes, so the file
+/// keeps its bytes and its times. A file with every write bit off is refused even for root, who
+/// could open it.
+pub(super) fn writable(path: &Path) -> Result<(), WriteError> {
+    let meta = fs::metadata(path).map_err(|e| format!("stat: {e}"))?;
+    if meta.permissions().readonly() {
+        let detail = format!("{} is read-only", path.display());
+        return Err(WriteError::failed(Failure::ReadOnly, detail));
+    }
+
+    match fs::OpenOptions::new().write(true).open(path) {
+        Ok(_) => Ok(()),
+        Err(e)
+            if matches!(
+                e.kind(),
+                ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
+            ) =>
+        {
+            let detail = format!("{} can't be opened for writing: {e}", path.display());
+            Err(WriteError::failed(Failure::ReadOnly, detail))
+        }
+        Err(e) => Err(format!("open for writing: {e}").into()),
+    }
+}
+
 /// How many names the file has. Windows can't tell through std, so it reads as one there.
 fn hard_links(path: &Path) -> u64 {
     #[cfg(unix)]
@@ -449,13 +479,7 @@ fn commit_inner(
         Vec::new()
     };
 
-    // A read-only file is the user saying no. The rename would replace it anyway, since that
-    // only needs the folder to be writable.
-    let meta = fs::metadata(path).map_err(|e| format!("stat: {e}"))?;
-    if meta.permissions().readonly() {
-        let detail = format!("{} is read-only", path.display());
-        return Err(WriteError::failed(Failure::ReadOnly, detail));
-    }
+    writable(path)?;
 
     stage.set(Stage::Copy);
     let rescued = rescue.is_some();

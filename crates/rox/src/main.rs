@@ -71,14 +71,13 @@ use gpui::{
 };
 use gpui_component::Root;
 
+use rox_core::settings::keys;
 use rox_core::settings::{
     MIN_WINDOW_SIZE, Settings, layouts, note_first_run, note_os_appearance, os_decorations,
     resize_border, seed_os_appearance, set_acoustic_analysis, set_app_font, set_app_frame,
-    set_bare_child_windows, set_child_titlebar, set_chrome_side, set_chrome_style, set_design_mode,
-    set_fold_case, set_gain_mode, set_language, set_leading_zero, set_menubar_buttons,
-    set_os_decorations, set_plugin_favourites, set_plugins_enabled, set_quit_to_tray,
-    set_rating_dots, set_rating_style, set_reduce_motion, set_resize_border, set_resize_lock,
-    set_seams, set_show_readings, set_tempo_analysis, set_theme, set_track_notifications,
+    set_bare_child_windows, set_child_titlebar, set_chrome_side, set_chrome_style, set_gain_mode,
+    set_language, set_menubar_buttons, set_plugin_favourites, set_plugins_enabled, set_rating_dots,
+    set_rating_style, set_reduce_motion, set_tempo_analysis, set_theme, set_track_notifications,
     set_unknown_plugin, set_workspace_migrator, split_folders, window_decorations,
 };
 use rox_core::{APP_ID, logging};
@@ -488,7 +487,6 @@ fn main() {
         );
         palette::set_backdrop_all_windows(settings.look.bundle.appearance.backdrop_all_windows, cx);
         set_app_frame(settings.look.bundle.appearance.frame, cx);
-        set_seams(settings.look.bundle.appearance.seams, cx);
         palette::set_keep_theme(settings.look.bundle.appearance.keep_theme, cx);
         palette::set_art_theming(settings.look.bundle.appearance.art_theming, cx);
         palette::set_theme_ease(settings.look.bundle.appearance.theme_ease);
@@ -499,23 +497,17 @@ fn main() {
         set_rating_style(settings.look.bundle.appearance.rating_style, cx);
         set_rating_dots(settings.look.bundle.appearance.rating_dots, cx);
         tokens::set_slider_look(settings.look.bundle.appearance.slider, cx);
-        rox_core::settings::keys::seed_look(&settings.look.bundle.appearance, cx);
         set_menubar_buttons(settings.look.bundle.appearance.menubar_buttons, cx);
-        set_os_decorations(settings.look.bundle.appearance.os_decorations);
         set_bare_child_windows(settings.look.bundle.appearance.bare_child_windows);
         set_child_titlebar(settings.look.bundle.appearance.child_titlebar);
         set_chrome_style(settings.look.bundle.appearance.chrome_style);
         set_chrome_side(settings.look.bundle.appearance.chrome_side);
-        set_resize_border(settings.look.bundle.appearance.resize_border);
-        set_fold_case(settings.fold_case);
-        set_show_readings(settings.show_readings, cx);
-        set_leading_zero(settings.leading_zero, cx);
+        keys::seed_look(&settings.look.bundle.appearance, cx);
+        keys::seed_core(&settings, cx);
+        hook_settings();
         rox_library::genre::set_split_compounds(settings.split_genre_compounds);
         rox_library::writer::set_break_hard_links(settings.break_hard_links);
-        set_quit_to_tray(settings.quit_to_tray, cx);
         set_track_notifications(settings.track_notifications);
-        set_design_mode(settings.design_mode, cx);
-        set_resize_lock(settings.resize_lock, cx);
         set_plugins_enabled(settings.plugins_enabled, cx);
         set_plugin_favourites(settings.plugin_favourites, cx);
         set_unknown_plugin(settings.unknown_plugin.clone());
@@ -558,5 +550,15 @@ fn main() {
 
         workspace::native_menu::rebuild(cx);
         cx.activate(true);
+    });
+}
+
+/// The app's part of a declared setting's change, which rox-core can't name. A seed never runs it.
+fn hook_settings() {
+    keys::OS_DECORATIONS.on_change(workspace::apply_decorations);
+    keys::RESIZE_BORDER.on_change(workspace::apply_resize_border);
+    keys::QUIT_TO_TRAY.on_change(|cx| {
+        integrations::tray::sync(cx);
+        cx.refresh_windows();
     });
 }

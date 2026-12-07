@@ -109,13 +109,6 @@ impl SettingsWindow {
             .into_any_element()
     }
 
-    fn set_quit_to_tray(&mut self, on: bool, cx: &mut Context<Self>) {
-        settings::set_quit_to_tray(on, cx);
-        Settings::update(move |s| s.quit_to_tray = on);
-        tray::sync(cx);
-        cx.notify();
-    }
-
     fn set_track_notifications(&mut self, on: bool, cx: &mut Context<Self>) {
         settings::set_track_notifications(on);
         Settings::update(move |s| s.track_notifications = on);
@@ -169,12 +162,6 @@ impl SettingsWindow {
             .ok();
         })
         .detach();
-        cx.notify();
-    }
-
-    fn set_resize_lock(&mut self, on: bool, cx: &mut Context<Self>) {
-        settings::set_resize_lock(on, cx);
-        Settings::update(move |s| s.resize_lock = on);
         cx.notify();
     }
 
@@ -296,13 +283,7 @@ impl SettingsWindow {
                 icons::LAYOUT_DASHBOARD,
                 rox_i18n::t!("settings-application-section-layout"),
                 None,
-                |rows| {
-                    rows.keyed(
-                        "settings-application-lock-panel-resize",
-                        &["resize", "lock", "design", "drag", "seam"],
-                        panel::toggle(settings::resize_lock(), Self::set_resize_lock, cx),
-                    )
-                },
+                |rows| rows.declared(&keys::RESIZE_LOCK, cx),
             ))
             .section(Section::new(
                 q,
@@ -311,22 +292,18 @@ impl SettingsWindow {
                 None,
                 |rows| {
                     rows.when(tray::supported(), |rows| {
-                        rows.keyed(
-                            "settings-application-remain-in-tray",
-                            &["quit", "minimize", "background"],
-                            panel::toggle(settings::quit_to_tray(), Self::set_quit_to_tray, cx),
-                        )
-                        .when(tray_missing, |rows| {
-                            rows.custom(&["tray", "icon", "quit"], || {
-                                div()
-                                    .text_xs()
-                                    .text_color(palette::tone_warn())
-                                    .child(rox_i18n::t!(
-                                        "settings-application-remain-in-tray-unavailable"
-                                    ))
-                                    .into_any_element()
+                        rows.declared(&keys::QUIT_TO_TRAY, cx)
+                            .when(tray_missing, |rows| {
+                                rows.custom(&["tray", "icon", "quit"], || {
+                                    div()
+                                        .text_xs()
+                                        .text_color(palette::tone_warn())
+                                        .child(rox_i18n::t!(
+                                            "settings-application-remain-in-tray-unavailable"
+                                        ))
+                                        .into_any_element()
+                                })
                             })
-                        })
                     })
                     .when(notifications::supported(), |rows| {
                         let key = "settings-application-track-notifications";

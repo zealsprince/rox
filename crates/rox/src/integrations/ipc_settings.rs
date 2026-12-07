@@ -188,36 +188,6 @@ static KEYS: &[Key] = &[
         apply: |v, cx| settings::set_reduce_motion(reduce_motion_of(v.choice()), cx),
     },
     Key {
-        name: "design_mode",
-        kind: Kind::Bool,
-        read: |s| Val::Bool(s.design_mode),
-        write: |s, v| s.design_mode = v.on(),
-        apply: |v, cx| {
-            settings::set_design_mode(v.on(), cx);
-        },
-    },
-    Key {
-        name: "resize_lock",
-        kind: Kind::Bool,
-        read: |s| Val::Bool(s.resize_lock),
-        write: |s, v| s.resize_lock = v.on(),
-        apply: |v, cx| settings::set_resize_lock(v.on(), cx),
-    },
-    Key {
-        name: "seams",
-        kind: Kind::Bool,
-        read: |s| Val::Bool(s.look.bundle.appearance.seams),
-        write: |s, v| s.look.bundle.appearance.seams = v.on(),
-        apply: |v, cx| settings::set_seams(v.on(), cx),
-    },
-    Key {
-        name: "show_readings",
-        kind: Kind::Bool,
-        read: |s| Val::Bool(s.show_readings),
-        write: |s, v| s.show_readings = v.on(),
-        apply: |v, cx| settings::set_show_readings(v.on(), cx),
-    },
-    Key {
         name: "menubar_tasks",
         kind: Kind::Bool,
         read: |s| Val::Bool(s.look.bundle.appearance.menubar_buttons.tasks),
@@ -248,16 +218,6 @@ static KEYS: &[Key] = &[
             let mut buttons = settings::menubar_buttons();
             buttons.rescan = v.on();
             settings::set_menubar_buttons(buttons, cx);
-        },
-    },
-    Key {
-        name: "os_decorations",
-        kind: Kind::Bool,
-        read: |s| Val::Bool(s.look.bundle.appearance.os_decorations),
-        write: |s, v| s.look.bundle.appearance.os_decorations = v.on(),
-        apply: |v, cx| {
-            settings::set_os_decorations(v.on());
-            crate::workspace::apply_decorations(cx);
         },
     },
     Key {
@@ -357,17 +317,6 @@ static KEYS: &[Key] = &[
         apply: |v, cx| {
             palette::set_app_font_size(v.number() as f32, cx);
             // The palette repaints through each window's handle, which misses a window mid-update.
-            cx.refresh_windows();
-        },
-    },
-    Key {
-        name: "quit_to_tray",
-        kind: Kind::Bool,
-        read: |s| Val::Bool(s.quit_to_tray),
-        write: |s, v| s.quit_to_tray = v.on(),
-        apply: |v, cx| {
-            settings::set_quit_to_tray(v.on(), cx);
-            crate::integrations::tray::sync(cx);
             cx.refresh_windows();
         },
     },

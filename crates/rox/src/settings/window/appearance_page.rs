@@ -87,25 +87,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    fn set_design_mode(&mut self, on: bool, cx: &mut Context<Self>) {
-        settings::set_design_mode(on, cx);
-        Settings::update(move |s| s.design_mode = on);
-        cx.notify();
-    }
-
-    fn set_seams(&mut self, on: bool, cx: &mut Context<Self>) {
-        settings::set_seams(on, cx);
-        Settings::update(move |s| s.look.bundle.appearance.seams = on);
-        cx.notify();
-    }
-
-    fn set_os_decorations(&mut self, on: bool, cx: &mut Context<Self>) {
-        settings::set_os_decorations(on);
-        Settings::update(move |s| s.look.bundle.appearance.os_decorations = on);
-        crate::workspace::apply_decorations(cx);
-        cx.notify();
-    }
-
     fn set_bare_child_windows(&mut self, on: bool, cx: &mut Context<Self>) {
         settings::set_bare_child_windows(on);
         Settings::update(move |s| s.look.bundle.appearance.bare_child_windows = on);
@@ -131,13 +112,6 @@ impl SettingsWindow {
         settings::set_chrome_side(side);
         Settings::update(move |s| s.look.bundle.appearance.chrome_side = side);
         crate::workspace::refresh_all_windows(cx);
-        cx.notify();
-    }
-
-    fn set_resize_border(&mut self, on: bool, cx: &mut Context<Self>) {
-        settings::set_resize_border(on);
-        Settings::update(move |s| s.look.bundle.appearance.resize_border = on);
-        crate::workspace::apply_resize_border(cx);
         cx.notify();
     }
 
@@ -714,22 +688,14 @@ impl SettingsWindow {
                             cx,
                         ),
                     )
-                    .keyed(
-                        "settings-appearance-design-mode",
-                        &["edit", "layout", "rearrange", "lock"],
-                        panel::toggle(settings::design_mode(), Self::set_design_mode, cx),
-                    )
+                    .declared(&keys::DESIGN_MODE, cx)
                     .declared(&keys::HIDE_MENUBAR, cx)
                     .keyed(
                         motion_key,
                         &["animation", "motion", "accessibility", "still"],
                         motion,
                     )
-                    .keyed(
-                        "settings-appearance-os-decorations",
-                        &["title bar", "chrome", "frameless"],
-                        panel::toggle(settings::os_decorations(), Self::set_os_decorations, cx),
-                    )
+                    .declared(&keys::OS_DECORATIONS, cx)
                     .keyed(
                         "settings-appearance-bare-child-windows",
                         &["title bar", "chrome", "frameless", "settings", "popout"],
@@ -791,11 +757,7 @@ impl SettingsWindow {
                         },
                     )
                     .when(cfg!(target_os = "windows"), |rows| {
-                        rows.keyed(
-                            "settings-appearance-resize-border",
-                            &["border", "edge", "frame", "borderless"],
-                            panel::toggle(settings::resize_border(), Self::set_resize_border, cx),
-                        )
+                        rows.declared(&keys::RESIZE_BORDER, cx)
                     })
                 },
             ))
@@ -984,11 +946,7 @@ impl SettingsWindow {
                             cx,
                         ),
                     )
-                    .keyed(
-                        "settings-appearance-panel-seams",
-                        &["divider", "gutter", "grid lines"],
-                        panel::toggle(settings::seams(), Self::set_seams, cx),
-                    )
+                    .declared(&keys::SEAMS, cx)
                     .keyed(
                         "settings-appearance-slider-rounding",
                         &["corner radius", "rounded", "volume", "square"],

@@ -253,46 +253,34 @@ pub fn set_menubar_buttons(buttons: MenubarButtons, cx: &mut App) {
     cx.refresh_windows();
 }
 
-static FOLD_CASE: AtomicBool = AtomicBool::new(false);
-
 pub fn fold_case() -> bool {
-    FOLD_CASE.load(Ordering::Relaxed)
+    keys::FOLD_CASE.now()
 }
 
 pub fn set_fold_case(on: bool) {
-    FOLD_CASE.store(on, Ordering::Relaxed);
+    keys::FOLD_CASE.store(on);
 }
 
-static SHOW_READINGS: AtomicBool = AtomicBool::new(true);
-
 pub fn show_readings() -> bool {
-    SHOW_READINGS.load(Ordering::Relaxed)
+    keys::SHOW_READINGS.now()
 }
 
 pub fn set_show_readings(on: bool, cx: &mut App) {
-    SHOW_READINGS.store(on, Ordering::Relaxed);
-    cx.refresh_windows();
+    keys::SHOW_READINGS.apply(on, cx);
 }
 
 pub const DEFAULT_LEADING_ZERO: bool = false;
 
-static LEADING_ZERO: AtomicBool = AtomicBool::new(DEFAULT_LEADING_ZERO);
-
 pub fn leading_zero() -> bool {
-    LEADING_ZERO.load(Ordering::Relaxed)
+    keys::LEADING_ZERO.now()
 }
 
 pub fn set_leading_zero(on: bool, cx: &mut App) {
-    LEADING_ZERO.store(on, Ordering::Relaxed);
-    for window in cx.windows() {
-        window.update(cx, |_, window, _| window.refresh()).ok();
-    }
+    keys::LEADING_ZERO.apply(on, cx);
 }
 
-static OS_DECORATIONS: AtomicBool = AtomicBool::new(true);
-
 pub fn os_decorations() -> bool {
-    OS_DECORATIONS.load(Ordering::Relaxed)
+    keys::OS_DECORATIONS.now()
 }
 
 pub fn window_decorations() -> WindowDecorations {
@@ -304,7 +292,7 @@ pub fn window_decorations() -> WindowDecorations {
 }
 
 pub fn set_os_decorations(on: bool) {
-    OS_DECORATIONS.store(on, Ordering::Relaxed);
+    keys::OS_DECORATIONS.store(on);
 }
 
 static BARE_CHILD_WINDOWS: AtomicBool = AtomicBool::new(false);
@@ -378,54 +366,44 @@ pub fn set_chrome_side(side: ChromeSide) {
     CHROME_SIDE.store(side as u8, Ordering::Relaxed);
 }
 
-static RESIZE_BORDER: AtomicBool = AtomicBool::new(true);
-
 pub fn resize_border() -> bool {
-    RESIZE_BORDER.load(Ordering::Relaxed)
+    keys::RESIZE_BORDER.now()
 }
 
 pub fn set_resize_border(on: bool) {
-    RESIZE_BORDER.store(on, Ordering::Relaxed);
+    keys::RESIZE_BORDER.store(on);
 }
 
 pub fn seams() -> bool {
-    rox_dock::resizable::seams()
+    keys::SEAMS.now()
 }
 
 pub fn set_seams(on: bool, cx: &mut App) {
-    rox_dock::resizable::set_seams(on);
-    cx.refresh_windows();
+    keys::SEAMS.apply(on, cx);
 }
 
 pub fn design_mode() -> bool {
-    rox_dock::design_mode()
+    keys::DESIGN_MODE.now()
 }
 
 pub fn set_design_mode(on: bool, cx: &mut App) {
-    rox_dock::set_design_mode(on);
-    // As an effect: the window the toggle came from is mid-update, so its handle can't be reached.
-    cx.refresh_windows();
-    menu_states_moved(cx);
+    keys::DESIGN_MODE.apply(on, cx);
 }
 
 pub fn resize_lock() -> bool {
-    rox_dock::resize_lock()
+    keys::RESIZE_LOCK.now()
 }
 
 pub fn set_resize_lock(on: bool, cx: &mut App) {
-    rox_dock::set_resize_lock(on);
-    cx.refresh_windows();
+    keys::RESIZE_LOCK.apply(on, cx);
 }
 
-static QUIT_TO_TRAY: AtomicBool = AtomicBool::new(false);
-
 pub fn quit_to_tray() -> bool {
-    QUIT_TO_TRAY.load(Ordering::Relaxed)
+    keys::QUIT_TO_TRAY.now()
 }
 
 pub fn set_quit_to_tray(on: bool, cx: &mut App) {
-    QUIT_TO_TRAY.store(on, Ordering::Relaxed);
-    menu_states_moved(cx);
+    keys::QUIT_TO_TRAY.apply(on, cx);
 }
 
 static TRACK_NOTIFICATIONS: AtomicBool = AtomicBool::new(false);

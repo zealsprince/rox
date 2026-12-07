@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::App;
 
-use super::{AppearanceBundle, Settings, menu_states_moved};
+use super::{AppearanceBundle, DEFAULT_LEADING_ZERO, Settings, menu_states_moved};
 
 /// The part of the settings a declared field lives in: the settings file, or the look a workspace
 /// carries.
@@ -127,7 +127,30 @@ impl<S: Shard> Toggle<S> {
     }
 }
 
+fn nothing(_: &mut App) {}
+
+fn refresh(cx: &mut App) {
+    cx.refresh_windows();
+}
+
+const fn dock(load: fn() -> bool, store: fn(bool)) -> Live {
+    Live::Elsewhere { load, store }
+}
+
 // ── Look: carried by a workspace, seeded again when one applies ──
+
+pub static SEAMS: Toggle<AppearanceBundle> = Toggle {
+    name: "seams",
+    label: "settings-appearance-panel-seams",
+    search: &["divider", "gutter", "grid lines"],
+    default: true,
+    get: |a| a.seams,
+    put: |a, on| a.seams = on,
+    live: dock(rox_dock::resizable::seams, rox_dock::resizable::set_seams),
+    after: refresh,
+    socket: true,
+    app: OnceLock::new(),
+};
 
 pub static HIDE_MENUBAR: Toggle<AppearanceBundle> = Toggle {
     name: "hide_menubar",
@@ -145,13 +168,133 @@ pub static HIDE_MENUBAR: Toggle<AppearanceBundle> = Toggle {
     app: OnceLock::new(),
 };
 
+pub static OS_DECORATIONS: Toggle<AppearanceBundle> = Toggle {
+    name: "os_decorations",
+    label: "settings-appearance-os-decorations",
+    search: &["title bar", "chrome", "frameless"],
+    default: true,
+    get: |a| a.os_decorations,
+    put: |a, on| a.os_decorations = on,
+    live: Live::Own(AtomicBool::new(true)),
+    after: nothing,
+    socket: true,
+    app: OnceLock::new(),
+};
+
+pub static RESIZE_BORDER: Toggle<AppearanceBundle> = Toggle {
+    name: "resize_border",
+    label: "settings-appearance-resize-border",
+    search: &["border", "edge", "frame", "borderless"],
+    default: true,
+    get: |a| a.resize_border,
+    put: |a, on| a.resize_border = on,
+    live: Live::Own(AtomicBool::new(true)),
+    after: nothing,
+    socket: false,
+    app: OnceLock::new(),
+};
+
 /// In seed order.
-pub static LOOK: &[&Toggle<AppearanceBundle>] = &[&HIDE_MENUBAR];
+pub static LOOK: &[&Toggle<AppearanceBundle>] =
+    &[&SEAMS, &HIDE_MENUBAR, &OS_DECORATIONS, &RESIZE_BORDER];
 
 // ── Core: the settings file ──
 
+pub static FOLD_CASE: Toggle<Settings> = Toggle {
+    name: "fold_case",
+    label: "settings-library-merge-case",
+    search: &["fold", "duplicates", "capitalization"],
+    default: false,
+    get: |s| s.fold_case,
+    put: |s, on| s.fold_case = on,
+    live: Live::Own(AtomicBool::new(false)),
+    after: nothing,
+    socket: false,
+    app: OnceLock::new(),
+};
+
+pub static SHOW_READINGS: Toggle<Settings> = Toggle {
+    name: "show_readings",
+    label: "settings-show-readings",
+    search: &["romaji", "reading", "pronunciation", "sort name"],
+    default: true,
+    get: |s| s.show_readings,
+    put: |s, on| s.show_readings = on,
+    live: Live::Own(AtomicBool::new(true)),
+    after: refresh,
+    socket: true,
+    app: OnceLock::new(),
+};
+
+pub static LEADING_ZERO: Toggle<Settings> = Toggle {
+    name: "leading_zero",
+    label: "settings-track-leading-zero",
+    search: &["track number", "zero", "padding", "01", "digits"],
+    default: DEFAULT_LEADING_ZERO,
+    get: |s| s.leading_zero,
+    put: |s, on| s.leading_zero = on,
+    live: Live::Own(AtomicBool::new(DEFAULT_LEADING_ZERO)),
+    after: |cx| {
+        for window in cx.windows() {
+            window.update(cx, |_, window, _| window.refresh()).ok();
+        }
+    },
+    socket: false,
+    app: OnceLock::new(),
+};
+
+pub static QUIT_TO_TRAY: Toggle<Settings> = Toggle {
+    name: "quit_to_tray",
+    label: "settings-application-remain-in-tray",
+    search: &["quit", "minimize", "background"],
+    default: false,
+    get: |s| s.quit_to_tray,
+    put: |s, on| s.quit_to_tray = on,
+    live: Live::Own(AtomicBool::new(false)),
+    after: menu_states_moved,
+    socket: true,
+    app: OnceLock::new(),
+};
+
+pub static DESIGN_MODE: Toggle<Settings> = Toggle {
+    name: "design_mode",
+    label: "settings-appearance-design-mode",
+    search: &["edit", "layout", "rearrange", "lock"],
+    default: true,
+    get: |s| s.design_mode,
+    put: |s, on| s.design_mode = on,
+    live: dock(rox_dock::design_mode, rox_dock::set_design_mode),
+    // As an effect: the window the toggle came from is mid-update, so its handle can't be reached.
+    after: |cx| {
+        cx.refresh_windows();
+        menu_states_moved(cx);
+    },
+    socket: true,
+    app: OnceLock::new(),
+};
+
+pub static RESIZE_LOCK: Toggle<Settings> = Toggle {
+    name: "resize_lock",
+    label: "settings-application-lock-panel-resize",
+    search: &["resize", "lock", "design", "drag", "seam"],
+    default: false,
+    get: |s| s.resize_lock,
+    put: |s, on| s.resize_lock = on,
+    live: dock(rox_dock::resize_lock, rox_dock::set_resize_lock),
+    after: refresh,
+    socket: true,
+    app: OnceLock::new(),
+};
+
 /// In seed order.
-pub static CORE: &[&Toggle<Settings>] = &[];
+pub static CORE: &[&Toggle<Settings>] = &[
+    &FOLD_CASE,
+    &SHOW_READINGS,
+    &LEADING_ZERO,
+    &QUIT_TO_TRAY,
+    &DESIGN_MODE,
+    &RESIZE_LOCK,
+];
 
 pub fn seed_look(appearance: &AppearanceBundle, cx: &mut App) {
     for toggle in LOOK {

@@ -3,12 +3,13 @@
 //! `settings.set` all read from here.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use gpui::App;
+use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{AppearanceBundle, DEFAULT_LEADING_ZERO, Settings, menu_states_moved};
+use super::{AppearanceBundle, DEFAULT_LEADING_ZERO, RatingStyle, Settings, menu_states_moved};
 
 /// The part of the settings a declared field lives in: the settings file, or the look a workspace
 /// carries.
@@ -37,31 +38,158 @@ impl Shard for AppearanceBundle {
     }
 }
 
+/// A value a declaration can hold: how its own running copy is kept and how the socket carries
+/// it.
+pub trait Held: Copy + PartialEq + Serialize + Send + Sync + 'static {
+    type Cell: Sync;
+    /// What a declaration adds about its values: a number's bounds, nothing for the rest.
+    type Shape: Sync;
+
+    fn load(cell: &Self::Cell) -> Self;
+    fn store(cell: &Self::Cell, value: Self);
+    fn kind(shape: &Self::Shape) -> Kind;
+    fn val(self) -> Val;
+    fn from_val(value: &Val) -> Self;
+}
+
+impl Held for bool {
+    type Cell = AtomicBool;
+    type Shape = ();
+
+    fn load(cell: &AtomicBool) -> bool {
+        cell.load(Ordering::Relaxed)
+    }
+
+    fn store(cell: &AtomicBool, on: bool) {
+        cell.store(on, Ordering::Relaxed);
+    }
+
+    fn kind(_: &()) -> Kind {
+        Kind::Bool
+    }
+
+    fn val(self) -> Val {
+        Val::Bool(self)
+    }
+
+    fn from_val(value: &Val) -> bool {
+        value.on()
+    }
+}
+
+/// What the socket accepts. The file isn't clamped to it on load.
+pub struct Bounds {
+    pub min: f32,
+    pub max: f32,
+}
+
+impl Held for f32 {
+    type Cell = AtomicU32;
+    type Shape = Bounds;
+
+    fn load(cell: &AtomicU32) -> f32 {
+        f32::from_bits(cell.load(Ordering::Relaxed))
+    }
+
+    fn store(cell: &AtomicU32, value: f32) {
+        cell.store(value.to_bits(), Ordering::Relaxed);
+    }
+
+    fn kind(bounds: &Bounds) -> Kind {
+        Kind::Number {
+            min: bounds.min as f64,
+            max: bounds.max as f64,
+        }
+    }
+
+    fn val(self) -> Val {
+        Val::Number(self as f64)
+    }
+
+    fn from_val(value: &Val) -> f32 {
+        value.number() as f32
+    }
+}
+
+/// An enum offered as a choice: each variant beside the name the socket uses, in the order it
+/// lists them. Its own running copy is the variant's index.
+pub trait Pick: Copy + PartialEq + Serialize + Send + Sync + 'static {
+    const NAMES: &'static [(Self, &'static str)];
+
+    fn names() -> Vec<&'static str> {
+        Self::NAMES.iter().map(|(_, name)| *name).collect()
+    }
+}
+
+impl<T: Pick> Held for T {
+    type Cell = AtomicU8;
+    type Shape = ();
+
+    fn load(cell: &AtomicU8) -> T {
+        let at = cell.load(Ordering::Relaxed) as usize;
+        T::NAMES.get(at).unwrap_or(&T::NAMES[0]).0
+    }
+
+    fn store(cell: &AtomicU8, value: T) {
+        let at = T::NAMES.iter().position(|(v, _)| *v == value).unwrap_or(0);
+        cell.store(at as u8, Ordering::Relaxed);
+    }
+
+    fn kind(_: &()) -> Kind {
+        Kind::Choice(T::names)
+    }
+
+    fn val(self) -> Val {
+        let name = T::NAMES
+            .iter()
+            .find(|(v, _)| *v == self)
+            .map_or("", |(_, name)| name);
+        Val::Choice(name)
+    }
+
+    fn from_val(value: &Val) -> T {
+        let given = value.choice();
+        T::NAMES
+            .iter()
+            .find(|(_, name)| *name == given)
+            .unwrap_or(&T::NAMES[0])
+            .0
+    }
+}
+
+impl Pick for RatingStyle {
+    const NAMES: &'static [(Self, &'static str)] = &[
+        (RatingStyle::Stars, "stars"),
+        (RatingStyle::Numeric, "numeric"),
+    ];
+}
+
 /// The copy every read goes to, so a render never loads settings.
-pub enum Live {
-    Own(AtomicBool),
+pub enum Live<V: Held> {
+    Own(V::Cell),
     /// Held by a crate this one depends on.
     Elsewhere {
-        load: fn() -> bool,
-        store: fn(bool),
+        load: fn() -> V,
+        store: fn(V, &mut App),
     },
     /// Held by a crate this one can't depend on. The app lends its load and store before the
-    /// seed; until then a store goes nowhere and a read gives false.
-    Lent(OnceLock<Lend>),
+    /// seed; until then a store goes nowhere and a read gives the value's first state.
+    Lent(OnceLock<Lend<V>>),
 }
 
 /// A load and a store lent by the app.
-type Lend = (fn() -> bool, fn(bool));
+type Lend<V> = (fn() -> V, fn(V));
 
-pub struct Toggle<S: Shard> {
+pub struct Declared<S: Shard, V: Held> {
     /// The field's name in its file, and the socket's name for it.
     pub name: &'static str,
     /// The row's translation key; its description and search words hang off it.
     pub label: &'static str,
     pub search: &'static [&'static str],
-    pub get: fn(&S) -> bool,
-    pub put: fn(&mut S, bool),
-    pub live: Live,
+    pub shape: V::Shape,
+    pub get: fn(&S) -> V,
+    pub put: fn(&mut S, V),
+    pub live: Live<V>,
     /// What a change does here past the store, in the order the old setter did it.
     pub after: fn(&mut App),
     /// Opt-in: the socket reaches only what's marked.
@@ -71,54 +199,61 @@ pub struct Toggle<S: Shard> {
     pub app: OnceLock<fn(&mut App)>,
 }
 
-impl<S: Shard> Toggle<S> {
-    pub fn now(&self) -> bool {
+pub type Toggle<S> = Declared<S, bool>;
+pub type Range<S> = Declared<S, f32>;
+pub type Choice<S, T> = Declared<S, T>;
+
+impl<S: Shard, V: Held> Declared<S, V> {
+    pub fn now(&self) -> V {
         match &self.live {
-            Live::Own(on) => on.load(Ordering::Relaxed),
+            Live::Own(cell) => V::load(cell),
             Live::Elsewhere { load, .. } => load(),
-            Live::Lent(lent) => lent.get().is_some_and(|(load, _)| load()),
+            Live::Lent(lent) => match lent.get() {
+                Some((load, _)) => load(),
+                None => V::from_val(&Val::Bool(false)),
+            },
         }
     }
 
-    pub fn store(&self, on: bool) {
+    fn store(&self, value: V, cx: &mut App) {
         match &self.live {
-            Live::Own(slot) => slot.store(on, Ordering::Relaxed),
-            Live::Elsewhere { store, .. } => store(on),
+            Live::Own(cell) => V::store(cell, value),
+            Live::Elsewhere { store, .. } => store(value, cx),
             Live::Lent(lent) => {
                 if let Some((_, store)) = lent.get() {
-                    store(on);
+                    store(value);
                 }
             }
         }
     }
 
     /// The running copy and what follows it here, without touching the file.
-    pub fn apply(&self, on: bool, cx: &mut App) {
-        self.store(on);
+    pub fn apply(&self, value: V, cx: &mut App) {
+        self.store(value, cx);
         (self.after)(cx);
     }
 
     /// A change from a row, a menu or the socket: running copy, file, then the app.
-    pub fn set(&'static self, on: bool, cx: &mut App) {
-        self.apply(on, cx);
+    pub fn set(&'static self, value: V, cx: &mut App) {
+        self.apply(value, cx);
 
         let put = self.put;
-        Settings::update(move |s| put(S::of_mut(s), on));
+        Settings::update(move |s| put(S::of_mut(s), value));
 
         if let Some(app) = self.app.get() {
             app(cx);
         }
     }
 
-    pub fn read(&self, settings: &Settings) -> bool {
+    pub fn read(&self, settings: &Settings) -> V {
         (self.get)(S::of(settings))
     }
 
-    pub fn write(&self, settings: &mut Settings, on: bool) {
-        (self.put)(S::of_mut(settings), on);
+    pub fn write(&self, settings: &mut Settings, value: V) {
+        (self.put)(S::of_mut(settings), value);
     }
 
-    pub fn lend(&self, load: fn() -> bool, store: fn(bool)) {
+    pub fn lend(&self, load: fn() -> V, store: fn(V)) {
         let Live::Lent(lent) = &self.live else {
             log::warn!("settings: {} keeps its own running copy", self.name);
             return;
@@ -220,35 +355,69 @@ pub trait Reach: Sync {
     fn read(&self, settings: &Settings) -> Val;
     fn write(&self, settings: &mut Settings, value: &Val);
     fn set(&'static self, value: Val, cx: &mut App);
+
+    fn socket(&self) -> bool {
+        true
+    }
 }
 
-impl<S: Shard> Reach for Toggle<S> {
+impl<S: Shard, V: Held> Reach for Declared<S, V> {
     fn name(&self) -> &'static str {
         self.name
     }
 
     fn kind(&self) -> Kind {
-        Kind::Bool
+        V::kind(&self.shape)
     }
 
     fn read(&self, settings: &Settings) -> Val {
-        Val::Bool(Toggle::read(self, settings))
+        Declared::read(self, settings).val()
     }
 
     fn write(&self, settings: &mut Settings, value: &Val) {
-        Toggle::write(self, settings, value.on());
+        Declared::write(self, settings, V::from_val(value));
     }
 
     fn set(&'static self, value: Val, cx: &mut App) {
-        Toggle::set(self, value.on(), cx);
+        Declared::set(self, V::from_val(&value), cx);
+    }
+
+    fn socket(&self) -> bool {
+        self.socket
+    }
+}
+
+/// A declaration as its shard's seed list holds it, whatever its kind.
+pub trait Seed<S>: Reach {
+    fn seed(&self, shard: &S, cx: &mut App);
+    /// The field as the file writes it, for the tests.
+    fn saved(&self, shard: &S) -> Value;
+    /// Its own running copy, if it keeps one, for the tests.
+    fn running(&self) -> Option<Value>;
+}
+
+impl<S: Shard, V: Held> Seed<S> for Declared<S, V> {
+    fn seed(&self, shard: &S, cx: &mut App) {
+        self.apply((self.get)(shard), cx);
+    }
+
+    fn saved(&self, shard: &S) -> Value {
+        serde_json::to_value((self.get)(shard)).unwrap_or_default()
+    }
+
+    fn running(&self) -> Option<Value> {
+        match &self.live {
+            Live::Own(cell) => serde_json::to_value(V::load(cell)).ok(),
+            _ => None,
+        }
     }
 }
 
 /// The declared settings the socket reaches, after the app's own table.
 pub fn socket() -> impl Iterator<Item = &'static dyn Reach> {
-    let look = LOOK.iter().filter(|t| t.socket).map(|t| *t as &dyn Reach);
-    let core = CORE.iter().filter(|t| t.socket).map(|t| *t as &dyn Reach);
-    look.chain(core)
+    let look = LOOK.iter().map(|d| *d as &dyn Reach);
+    let core = CORE.iter().map(|d| *d as &dyn Reach);
+    look.chain(core).filter(|d| d.socket())
 }
 
 fn nothing(_: &mut App) {}
@@ -257,8 +426,14 @@ fn refresh(cx: &mut App) {
     cx.refresh_windows();
 }
 
-const fn dock(load: fn() -> bool, store: fn(bool)) -> Live {
-    Live::Elsewhere { load, store }
+/// rox_dock's copies take no context.
+macro_rules! dock {
+    ($load:path, $store:path) => {
+        Live::Elsewhere {
+            load: $load,
+            store: |on, _| $store(on),
+        }
+    };
 }
 
 // ── Look: carried by a workspace, seeded again when one applies ──
@@ -267,9 +442,10 @@ pub static SEAMS: Toggle<AppearanceBundle> = Toggle {
     name: "seams",
     label: "settings-appearance-panel-seams",
     search: &["divider", "gutter", "grid lines"],
+    shape: (),
     get: |a| a.seams,
     put: |a, on| a.seams = on,
-    live: dock(rox_dock::resizable::seams, rox_dock::resizable::set_seams),
+    live: dock!(rox_dock::resizable::seams, rox_dock::resizable::set_seams),
     after: refresh,
     socket: true,
     app: OnceLock::new(),
@@ -279,6 +455,7 @@ pub static HIDE_MENUBAR: Toggle<AppearanceBundle> = Toggle {
     name: "hide_menubar",
     label: "settings-appearance-hide-menubar",
     search: &["menu bar", "toolbar", "alt"],
+    shape: (),
     get: |a| a.hide_menubar,
     put: |a, on| a.hide_menubar = on,
     live: Live::Own(AtomicBool::new(false)),
@@ -294,6 +471,7 @@ pub static OS_DECORATIONS: Toggle<AppearanceBundle> = Toggle {
     name: "os_decorations",
     label: "settings-appearance-os-decorations",
     search: &["title bar", "chrome", "frameless"],
+    shape: (),
     get: |a| a.os_decorations,
     put: |a, on| a.os_decorations = on,
     live: Live::Own(AtomicBool::new(true)),
@@ -306,6 +484,7 @@ pub static RESIZE_BORDER: Toggle<AppearanceBundle> = Toggle {
     name: "resize_border",
     label: "settings-appearance-resize-border",
     search: &["border", "edge", "frame", "borderless"],
+    shape: (),
     get: |a| a.resize_border,
     put: |a, on| a.resize_border = on,
     live: Live::Own(AtomicBool::new(true)),
@@ -315,7 +494,7 @@ pub static RESIZE_BORDER: Toggle<AppearanceBundle> = Toggle {
 };
 
 /// In seed order.
-pub static LOOK: &[&Toggle<AppearanceBundle>] =
+pub static LOOK: &[&dyn Seed<AppearanceBundle>] =
     &[&SEAMS, &HIDE_MENUBAR, &OS_DECORATIONS, &RESIZE_BORDER];
 
 // ── Core: the settings file ──
@@ -324,6 +503,7 @@ pub static FOLD_CASE: Toggle<Settings> = Toggle {
     name: "fold_case",
     label: "settings-library-merge-case",
     search: &["fold", "duplicates", "capitalization"],
+    shape: (),
     get: |s| s.fold_case,
     put: |s, on| s.fold_case = on,
     live: Live::Own(AtomicBool::new(false)),
@@ -336,6 +516,7 @@ pub static SPLIT_GENRE_COMPOUNDS: Toggle<Settings> = Toggle {
     name: "split_genre_compounds",
     label: "settings-library-split-genres",
     search: &["separator", "multi-genre"],
+    shape: (),
     get: |s| s.split_genre_compounds,
     put: |s, on| s.split_genre_compounds = on,
     live: Live::Lent(OnceLock::new()),
@@ -348,6 +529,7 @@ pub static BREAK_HARD_LINKS: Toggle<Settings> = Toggle {
     name: "break_hard_links",
     label: "settings-library-break-hard-links",
     search: &["hard link", "link", "inode", "copy", "refused", "save"],
+    shape: (),
     get: |s| s.break_hard_links,
     put: |s, on| s.break_hard_links = on,
     live: Live::Lent(OnceLock::new()),
@@ -360,6 +542,7 @@ pub static SHOW_READINGS: Toggle<Settings> = Toggle {
     name: "show_readings",
     label: "settings-show-readings",
     search: &["romaji", "reading", "pronunciation", "sort name"],
+    shape: (),
     get: |s| s.show_readings,
     put: |s, on| s.show_readings = on,
     live: Live::Own(AtomicBool::new(true)),
@@ -372,6 +555,7 @@ pub static LEADING_ZERO: Toggle<Settings> = Toggle {
     name: "leading_zero",
     label: "settings-track-leading-zero",
     search: &["track number", "zero", "padding", "01", "digits"],
+    shape: (),
     get: |s| s.leading_zero,
     put: |s, on| s.leading_zero = on,
     live: Live::Own(AtomicBool::new(DEFAULT_LEADING_ZERO)),
@@ -388,6 +572,7 @@ pub static QUIT_TO_TRAY: Toggle<Settings> = Toggle {
     name: "quit_to_tray",
     label: "settings-application-remain-in-tray",
     search: &["quit", "minimize", "background"],
+    shape: (),
     get: |s| s.quit_to_tray,
     put: |s, on| s.quit_to_tray = on,
     live: Live::Own(AtomicBool::new(false)),
@@ -400,9 +585,10 @@ pub static DESIGN_MODE: Toggle<Settings> = Toggle {
     name: "design_mode",
     label: "settings-appearance-design-mode",
     search: &["edit", "layout", "rearrange", "lock"],
+    shape: (),
     get: |s| s.design_mode,
     put: |s, on| s.design_mode = on,
-    live: dock(rox_dock::design_mode, rox_dock::set_design_mode),
+    live: dock!(rox_dock::design_mode, rox_dock::set_design_mode),
     // As an effect: the window the toggle came from is mid-update, so its handle can't be reached.
     after: |cx| {
         cx.refresh_windows();
@@ -416,16 +602,17 @@ pub static RESIZE_LOCK: Toggle<Settings> = Toggle {
     name: "resize_lock",
     label: "settings-application-lock-panel-resize",
     search: &["resize", "lock", "design", "drag", "seam"],
+    shape: (),
     get: |s| s.resize_lock,
     put: |s, on| s.resize_lock = on,
-    live: dock(rox_dock::resize_lock, rox_dock::set_resize_lock),
+    live: dock!(rox_dock::resize_lock, rox_dock::set_resize_lock),
     after: refresh,
     socket: true,
     app: OnceLock::new(),
 };
 
 /// In seed order.
-pub static CORE: &[&Toggle<Settings>] = &[
+pub static CORE: &[&dyn Seed<Settings>] = &[
     &FOLD_CASE,
     &SHOW_READINGS,
     &LEADING_ZERO,
@@ -437,14 +624,14 @@ pub static CORE: &[&Toggle<Settings>] = &[
 ];
 
 pub fn seed_look(appearance: &AppearanceBundle, cx: &mut App) {
-    for toggle in LOOK {
-        toggle.apply((toggle.get)(appearance), cx);
+    for declared in LOOK {
+        declared.seed(appearance, cx);
     }
 }
 
 pub fn seed_core(settings: &Settings, cx: &mut App) {
-    for toggle in CORE {
-        toggle.apply((toggle.get)(settings), cx);
+    for declared in CORE {
+        declared.seed(settings, cx);
     }
 }
 
@@ -455,14 +642,11 @@ mod tests {
     use super::*;
     use crate::settings::workspace_schema;
 
-    fn starts_at<S: Shard>(toggle: &Toggle<S>, default: bool) {
-        if let Live::Own(cell) = &toggle.live {
-            assert_eq!(
-                cell.load(Ordering::Relaxed),
-                default,
-                "{}: the running copy",
-                toggle.name
-            );
+    fn samples(kind: Kind) -> Vec<Val> {
+        match kind {
+            Kind::Bool => vec![Val::Bool(true), Val::Bool(false)],
+            Kind::Choice(names) => names().into_iter().map(Val::Choice).collect(),
+            Kind::Number { min, max } => vec![Val::Number(min), Val::Number(max)],
         }
     }
 
@@ -474,21 +658,19 @@ mod tests {
         let schema = workspace_schema();
         let fields = &schema["$defs"]["AppearanceBundle"]["properties"];
 
-        for toggle in LOOK {
-            let name = toggle.name;
-            let default = (toggle.get)(&stock);
+        for declared in LOOK {
+            let name = declared.name();
+            let default = declared.saved(&stock);
+            assert_eq!(saved[name], default, "{name}: the file's key");
             assert_eq!(
-                toggle.read(&fresh),
+                declared.saved(&fresh.look.bundle.appearance),
                 default,
-                "{name}: a fresh settings file"
-            );
-            assert_eq!(
-                saved[name],
-                serde_json::json!(default),
-                "{name}: the file's key"
+                "{name}: fresh"
             );
             assert!(fields.get(name).is_some(), "{name}: the workspace schema");
-            starts_at(toggle, default);
+            if let Some(running) = declared.running() {
+                assert_eq!(running, default, "{name}: the running copy");
+            }
         }
     }
 
@@ -497,48 +679,40 @@ mod tests {
         let stock = Settings::default();
         let saved = serde_json::to_value(&stock).unwrap();
 
-        for toggle in CORE {
-            let name = toggle.name;
-            let default = (toggle.get)(&stock);
-            assert_eq!(
-                saved[name],
-                serde_json::json!(default),
-                "{name}: the file's key"
-            );
-            starts_at(toggle, default);
+        for declared in CORE {
+            let name = declared.name();
+            let default = declared.saved(&stock);
+            assert_eq!(saved[name], default, "{name}: the file's key");
+            if let Some(running) = declared.running() {
+                assert_eq!(running, default, "{name}: the running copy");
+            }
         }
     }
 
     #[test]
-    fn put_writes_the_field_get_reads() {
-        for toggle in LOOK {
-            let mut appearance = AppearanceBundle::default();
-            let flipped = !(toggle.get)(&appearance);
-            (toggle.put)(&mut appearance, flipped);
-            assert_eq!((toggle.get)(&appearance), flipped, "{}", toggle.name);
-        }
-        for toggle in CORE {
+    fn write_puts_what_read_gets() {
+        let every = LOOK
+            .iter()
+            .map(|d| *d as &dyn Reach)
+            .chain(CORE.iter().map(|d| *d as _));
+
+        for declared in every {
             let mut settings = Settings::default();
-            let flipped = !(toggle.get)(&settings);
-            (toggle.put)(&mut settings, flipped);
-            assert_eq!((toggle.get)(&settings), flipped, "{}", toggle.name);
+            for value in samples(declared.kind()) {
+                declared.write(&mut settings, &value);
+                assert_eq!(declared.read(&settings), value, "{}", declared.name());
+            }
         }
     }
 
     #[test]
-    fn declared_names_and_labels_are_unique() {
+    fn declared_names_are_unique() {
         let names: Vec<&str> = LOOK
             .iter()
-            .map(|t| t.name)
-            .chain(CORE.iter().map(|t| t.name))
-            .collect();
-        let labels: Vec<&str> = LOOK
-            .iter()
-            .map(|t| t.label)
-            .chain(CORE.iter().map(|t| t.label))
+            .map(|d| d.name())
+            .chain(CORE.iter().map(|d| d.name()))
             .collect();
 
         assert_eq!(names.iter().collect::<HashSet<_>>().len(), names.len());
-        assert_eq!(labels.iter().collect::<HashSet<_>>().len(), labels.len());
     }
 }

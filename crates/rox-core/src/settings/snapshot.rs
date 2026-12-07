@@ -5,7 +5,7 @@
 
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::SystemTime;
 
 use super::pending::{self, Patch};
@@ -254,6 +254,11 @@ impl Store {
         held
     }
 
+    /// A poisoned lock counts as free, since `lock` recovers it for the update that follows.
+    fn update_free(&self) -> bool {
+        !matches!(self.update.try_lock(), Err(TryLockError::WouldBlock))
+    }
+
     /// Held shards whose file reads again, which the next update writes whether it changed them
     /// or not.
     fn landing(&self, paths: &Paths) -> [bool; 6] {
@@ -287,10 +292,7 @@ impl Store {
 
         // The file a change was held for reads again. Skipped inside an update's closure, which
         // holds the lock, and whose own write lands it.
-        if self.landing(&snapshot.paths).contains(&true)
-            && let Ok(update) = self.update.try_lock()
-        {
-            drop(update);
+        if self.landing(&snapshot.paths).contains(&true) && self.update_free() {
             let dir = snapshot.paths.dir.clone();
             self.update(&dir, || dir.clone(), |_| {});
         }
@@ -1211,5 +1213,24 @@ mod tests {
         folder.load();
         assert_eq!(folder.read("settings.json"), "{");
         assert_eq!(folder.copies("settings.json"), 0);
+    }
+
+    #[test]
+    fn c11_a_held_change_lands_on_a_load_after_an_update_panicked() {
+        let _turn = look_turn();
+        let folder = Folder::seeded();
+        folder.load();
+        let (_, done) = truncated(&folder);
+        folder.update(|s| s.fold_case = true);
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            folder.update(|_| panic!("poisons the update lock"));
+        }));
+        assert!(result.is_err());
+        assert!(folder.store.update.is_poisoned());
+
+        folder.write("settings.json", &done);
+        folder.load();
+        assert_eq!(json(&folder.read("settings.json"))["fold_case"], true);
     }
 }

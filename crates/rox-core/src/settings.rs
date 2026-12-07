@@ -2388,7 +2388,9 @@ impl Default for CaptureSettings {
     fn default() -> Self {
         CaptureSettings {
             enabled: false,
-            folder: default_capture_folder(),
+            // Empty until a read fills it in, since the default reads user-dirs.dirs and serde
+            // builds a default even for a file that names the folder.
+            folder: PathBuf::new(),
             pattern: DEFAULT_CAPTURE_PATTERN.to_string(),
             album: String::new(),
         }
@@ -3640,6 +3642,13 @@ impl Settings {
             && let Some(root) = self.library_root.take()
         {
             self.library_roots.push(root);
+            changed = true;
+        }
+
+        // Resolved once and saved with the next write, as it always was, so captures keep their
+        // folder when the music folder moves later.
+        if self.capture.folder.as_os_str().is_empty() {
+            self.capture.folder = default_capture_folder();
             changed = true;
         }
 

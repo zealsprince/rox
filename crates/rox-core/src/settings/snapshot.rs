@@ -635,6 +635,32 @@ mod tests {
     }
 
     #[test]
+    fn c05_an_unnamed_capture_folder_is_resolved_and_saved_and_a_named_one_kept() {
+        let _turn = look_turn();
+        assert!(Settings::default().capture.folder.as_os_str().is_empty());
+
+        let folder = Folder::new();
+        folder.write("settings.json", "{}");
+        let default = crate::settings::default_capture_folder();
+        assert_eq!(folder.load().capture.folder, default);
+
+        // Pinned by the next write of the file, so a moved music folder doesn't move captures.
+        folder.update(|s| s.watch_library = !s.watch_library);
+        let saved = json(&folder.read("settings.json"));
+        assert_eq!(
+            saved["capture"]["folder"],
+            default.to_string_lossy().as_ref()
+        );
+
+        let named = Folder::new();
+        named.write(
+            "settings.json",
+            r#"{ "capture": { "folder": "/srv/caps" } }"#,
+        );
+        assert_eq!(named.load().capture.folder, PathBuf::from("/srv/caps"));
+    }
+
+    #[test]
     fn c05_an_update_writes_what_it_was_given_and_loads_it_in_range() {
         let _turn = look_turn();
         let folder = Folder::seeded();

@@ -12,7 +12,7 @@ use gpui::{
 use gpui_component::tooltip::Tooltip;
 use rox_panel_api::spin::Spinner;
 
-use rox_core::settings::{roxo, roxw};
+use rox_core::settings::{declared, roxo, roxw};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_package::Limits;
@@ -911,14 +911,14 @@ pub(crate) fn capture_look(both: bool, cx: &mut App) -> gpui::Task<Result<Pictur
     cx.spawn(async move |cx| {
         let design = rox_core::settings::design_mode();
         if design {
-            cx.update(|cx| rox_core::settings::set_design_mode(false, cx))
+            cx.update(|cx| declared::DESIGN_MODE.apply(false, cx))
                 .map_err(|e| e.to_string())?;
             cx.background_executor().timer(THEME_SETTLE).await;
         }
 
         let frames = grab_themes(window, both, cx).await;
         if design {
-            cx.update(|cx| rox_core::settings::set_design_mode(true, cx))
+            cx.update(|cx| declared::DESIGN_MODE.apply(true, cx))
                 .map_err(|e| e.to_string())?;
         }
         let frames = frames?;

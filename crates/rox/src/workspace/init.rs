@@ -1,4 +1,5 @@
 use super::*;
+use rox_core::settings::declared;
 
 actions!(
     rox,
@@ -583,21 +584,15 @@ pub fn init(cx: &mut App) {
     });
 
     cx.on_action(|_: &ToggleResizeLock, cx| {
-        let on = !settings::resize_lock();
-        settings::set_resize_lock(on, cx);
-        Settings::update(move |s| s.resize_lock = on);
+        declared::RESIZE_LOCK.set(!settings::resize_lock(), cx);
     });
 
     cx.on_action(|_: &ToggleSeams, cx| {
-        let on = !settings::seams();
-        settings::set_seams(on, cx);
-        Settings::update(move |s| s.look.bundle.appearance.seams = on);
+        declared::SEAMS.set(!settings::seams(), cx);
     });
 
     cx.on_action(|_: &ToggleReadings, cx| {
-        let on = !settings::show_readings();
-        settings::set_show_readings(on, cx);
-        Settings::update(move |s| s.show_readings = on);
+        declared::SHOW_READINGS.set(!settings::show_readings(), cx);
     });
 
     cx.on_action(|_: &ToggleScrobbling, cx| {

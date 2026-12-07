@@ -195,10 +195,6 @@ pub fn hide_menubar() -> bool {
     declared::HIDE_MENUBAR.now()
 }
 
-pub fn set_hide_menubar(on: bool, cx: &mut App) {
-    declared::HIDE_MENUBAR.apply(on, cx);
-}
-
 /// Which of the menubar's status-side buttons draw.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
@@ -257,26 +253,14 @@ pub fn fold_case() -> bool {
     declared::FOLD_CASE.now()
 }
 
-pub fn set_fold_case(on: bool) {
-    declared::FOLD_CASE.store(on);
-}
-
 pub fn show_readings() -> bool {
     declared::SHOW_READINGS.now()
-}
-
-pub fn set_show_readings(on: bool, cx: &mut App) {
-    declared::SHOW_READINGS.apply(on, cx);
 }
 
 pub const DEFAULT_LEADING_ZERO: bool = false;
 
 pub fn leading_zero() -> bool {
     declared::LEADING_ZERO.now()
-}
-
-pub fn set_leading_zero(on: bool, cx: &mut App) {
-    declared::LEADING_ZERO.apply(on, cx);
 }
 
 pub fn os_decorations() -> bool {
@@ -289,10 +273,6 @@ pub fn window_decorations() -> WindowDecorations {
     } else {
         WindowDecorations::Client
     }
-}
-
-pub fn set_os_decorations(on: bool) {
-    declared::OS_DECORATIONS.store(on);
 }
 
 static BARE_CHILD_WINDOWS: AtomicBool = AtomicBool::new(false);
@@ -370,40 +350,20 @@ pub fn resize_border() -> bool {
     declared::RESIZE_BORDER.now()
 }
 
-pub fn set_resize_border(on: bool) {
-    declared::RESIZE_BORDER.store(on);
-}
-
 pub fn seams() -> bool {
     declared::SEAMS.now()
-}
-
-pub fn set_seams(on: bool, cx: &mut App) {
-    declared::SEAMS.apply(on, cx);
 }
 
 pub fn design_mode() -> bool {
     declared::DESIGN_MODE.now()
 }
 
-pub fn set_design_mode(on: bool, cx: &mut App) {
-    declared::DESIGN_MODE.apply(on, cx);
-}
-
 pub fn resize_lock() -> bool {
     declared::RESIZE_LOCK.now()
 }
 
-pub fn set_resize_lock(on: bool, cx: &mut App) {
-    declared::RESIZE_LOCK.apply(on, cx);
-}
-
 pub fn quit_to_tray() -> bool {
     declared::QUIT_TO_TRAY.now()
-}
-
-pub fn set_quit_to_tray(on: bool, cx: &mut App) {
-    declared::QUIT_TO_TRAY.apply(on, cx);
 }
 
 static TRACK_NOTIFICATIONS: AtomicBool = AtomicBool::new(false);

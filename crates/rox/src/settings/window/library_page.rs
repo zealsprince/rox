@@ -16,8 +16,7 @@ impl SettingsWindow {
 
     fn set_fold_case(&mut self, on: bool, cx: &mut Context<Self>) {
         self.fold_case = on;
-        settings::set_fold_case(on);
-        Settings::update(move |s| s.fold_case = on);
+        declared::FOLD_CASE.set(on, cx);
         self.library
             .update(cx, |library, cx| library.reload_projection(cx));
         cx.notify();

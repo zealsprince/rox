@@ -3,6 +3,7 @@ use super::*;
 use gpui::{Corner, MouseDownEvent, Stateful, anchored, point};
 use gpui_component::scroll::Scrollbar;
 use rox_core::settings::MenubarButtons;
+use rox_core::settings::declared;
 use rox_core::settings::panel_presets::PresetEntry;
 
 pub(crate) type NavSlot = (usize, Option<usize>);
@@ -126,9 +127,7 @@ impl Workspace {
             }
             MenuAction::OpenChat => rox_core::desktop::open_url(cx, "menubar: open chat", CHAT_URL),
             MenuAction::ToggleMenubar => {
-                let on = !settings::hide_menubar();
-                settings::set_hide_menubar(on, cx);
-                Settings::update(move |s| s.look.bundle.appearance.hide_menubar = on);
+                declared::HIDE_MENUBAR.set(!settings::hide_menubar(), cx);
             }
 
             MenuAction::ToggleDesignMode => {
@@ -136,10 +135,7 @@ impl Workspace {
                 toggle_design_mode(cx);
             }
             MenuAction::ToggleDecorations => {
-                let on = !settings::os_decorations();
-                settings::set_os_decorations(on);
-                Settings::update(move |s| s.look.bundle.appearance.os_decorations = on);
-                apply_decorations(cx);
+                declared::OS_DECORATIONS.set(!settings::os_decorations(), cx);
             }
             MenuAction::ToggleArtTheming => {
                 let on = !palette::art_theming();
@@ -154,11 +150,7 @@ impl Workspace {
             MenuAction::ImportWorkspace => self.import_workspace(window, cx),
             MenuAction::ConvertLayoutToCanvas => self.convert_layout_to_canvas(window, cx),
             MenuAction::ToggleQuitToTray => {
-                let on = !settings::quit_to_tray();
-                settings::set_quit_to_tray(on, cx);
-                Settings::update(move |s| s.quit_to_tray = on);
-                tray::sync(cx);
-                cx.refresh_windows();
+                declared::QUIT_TO_TRAY.set(!settings::quit_to_tray(), cx);
             }
             MenuAction::CloseWindow => {
                 // Deferred: the teardown reads every panel, which panics inside its own update.
@@ -2212,9 +2204,7 @@ impl Workspace {
 }
 
 pub(crate) fn toggle_design_mode(cx: &mut App) {
-    let on = !settings::design_mode();
-    settings::set_design_mode(on, cx);
-    Settings::update(move |s| s.design_mode = on);
+    declared::DESIGN_MODE.set(!settings::design_mode(), cx);
 }
 
 fn submenu_shell(

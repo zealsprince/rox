@@ -403,7 +403,7 @@ fn placeholder(label: impl Into<SharedString>) -> gpui::MenuItem {
 #[cfg(test)]
 mod tests {
     use gpui::{App, TestAppContext};
-    use rox_core::settings::{self, MenuStates};
+    use rox_core::settings::{self, MenuStates, declared};
 
     fn moves(cx: &mut App, set: impl FnOnce(&mut App)) -> bool {
         let before = cx.default_global::<MenuStates>().0;
@@ -418,9 +418,9 @@ mod tests {
             let (menubar, design) = (settings::hide_menubar(), settings::design_mode());
             let tray = settings::quit_to_tray();
 
-            assert!(moves(cx, |cx| settings::set_hide_menubar(menubar, cx)));
-            assert!(moves(cx, |cx| settings::set_design_mode(design, cx)));
-            assert!(moves(cx, |cx| settings::set_quit_to_tray(tray, cx)));
+            assert!(moves(cx, |cx| declared::HIDE_MENUBAR.apply(menubar, cx)));
+            assert!(moves(cx, |cx| declared::DESIGN_MODE.apply(design, cx)));
+            assert!(moves(cx, |cx| declared::QUIT_TO_TRAY.apply(tray, cx)));
         });
     }
 }

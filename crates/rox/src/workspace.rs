@@ -1115,33 +1115,6 @@ pub fn init(cx: &mut App) {
     });
 }
 
-const VOLUME_STEP: f32 = 0.05;
-
-fn nudge_volume(delta: f32, cx: &mut App) {
-    with_front_workspace(cx, move |ws, _, cx| {
-        ws.state.player.update(cx, |player, cx| {
-            let volume = (player.volume() + delta).clamp(0.0, 1.0);
-            player.set_volume(volume, cx);
-        });
-    });
-}
-
-fn run_menu_action(action: MenuAction, cx: &mut App) {
-    with_front_workspace(cx, move |ws, window, cx| ws.run(action, window, cx));
-}
-
-fn nudge_font_size(delta: f32, cx: &mut App) {
-    set_font_size(palette::app_font_size() + delta, cx);
-}
-
-fn set_font_size(size: f32, cx: &mut App) {
-    let size = size.clamp(palette::FONT_SIZE_MIN, palette::FONT_SIZE_MAX);
-    palette::set_app_font_size(size, cx);
-    Settings::update(move |s| s.app_font_size = size);
-
-    cx.refresh_windows();
-}
-
 fn register_panels(state: &AppState, workspace: WeakEntity<Workspace>, cx: &mut App) {
     let s = state.clone();
     register_panel(cx, "library", move |_, _, info, window, cx| {

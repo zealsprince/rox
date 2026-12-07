@@ -390,3 +390,30 @@ pub(crate) fn panel_menu_item(def: &'static PanelDef) -> MenuItem {
         action: MenuAction::OpenPanel(def),
     }
 }
+
+pub(super) const VOLUME_STEP: f32 = 0.05;
+
+pub(super) fn nudge_volume(delta: f32, cx: &mut App) {
+    with_front_workspace(cx, move |ws, _, cx| {
+        ws.state.player.update(cx, |player, cx| {
+            let volume = (player.volume() + delta).clamp(0.0, 1.0);
+            player.set_volume(volume, cx);
+        });
+    });
+}
+
+pub(super) fn run_menu_action(action: MenuAction, cx: &mut App) {
+    with_front_workspace(cx, move |ws, window, cx| ws.run(action, window, cx));
+}
+
+pub(super) fn nudge_font_size(delta: f32, cx: &mut App) {
+    set_font_size(palette::app_font_size() + delta, cx);
+}
+
+pub(super) fn set_font_size(size: f32, cx: &mut App) {
+    let size = size.clamp(palette::FONT_SIZE_MIN, palette::FONT_SIZE_MAX);
+    palette::set_app_font_size(size, cx);
+    Settings::update(move |s| s.app_font_size = size);
+
+    cx.refresh_windows();
+}

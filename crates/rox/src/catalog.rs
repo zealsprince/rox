@@ -67,11 +67,40 @@ impl From<Failure> for Problem {
     }
 }
 
-/// Only the Settings field writes this, so nothing a package, link or socket sends can move it.
+/// Only the Settings field and settings.json write this, so nothing a package, link or socket
+/// sends can move it.
 static ADDRESS: RwLock<String> = RwLock::new(String::new());
 
 pub(crate) fn set_address(text: &str) {
     *ADDRESS.write().unwrap_or_else(PoisonError::into_inner) = text.trim().to_string();
+}
+
+/// The address moved while rox runs. False when it already used that one.
+pub(crate) fn readdress(text: &str, cx: &mut App) -> bool {
+    let text = text.trim();
+    if !swap_address(&ADDRESS, text) {
+        return false;
+    }
+
+    log::info!(
+        "catalog: address set to {}",
+        match text.is_empty() {
+            true => "rox's own",
+            false => text,
+        }
+    );
+    moved(cx);
+    true
+}
+
+fn swap_address(address: &RwLock<String>, text: &str) -> bool {
+    let mut address = address.write().unwrap_or_else(PoisonError::into_inner);
+    if *address == text {
+        return false;
+    }
+
+    *address = text.to_string();
+    true
 }
 
 fn origin() -> Result<Origin, Problem> {
@@ -1699,6 +1728,16 @@ mod tests {
         assert!(refused.contains("symlink"), "{refused}");
 
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn an_address_moves_only_when_it_differs() {
+        let address = RwLock::new(String::new());
+
+        assert!(!swap_address(&address, ""));
+        assert!(swap_address(&address, "https://example.org"));
+        assert!(!swap_address(&address, "https://example.org"));
+        assert!(swap_address(&address, ""));
     }
 
     #[test]

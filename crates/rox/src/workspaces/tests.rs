@@ -2083,7 +2083,8 @@ mod hand_written {
 
     use super::super::reseed_hand_written;
 
-    /// Edits that change one thing from a base every other key already runs as. The language
+    /// Edits that change one thing from a base every other key already runs as. The catalog address
+    /// stays rox's own, since moving it reloads the catalog files in the data folder. The language
     /// stays on choices that read as the source locale, so tests running beside these keep their
     /// strings. "System" would follow whatever the machine speaks.
     fn base(cx: &mut App) -> Settings {

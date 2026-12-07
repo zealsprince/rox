@@ -75,19 +75,8 @@ impl SettingsWindow {
             return;
         }
 
-        log::info!(
-            "catalog: address set to {}",
-            match saved.is_empty() {
-                true => "rox's own",
-                false => saved.as_str(),
-            }
-        );
-        crate::catalog::set_address(&saved);
-        Settings::update({
-            let saved = saved.clone();
-            move |s| s.catalog_origin = saved
-        });
-        crate::catalog::moved(cx);
+        crate::catalog::readdress(&saved, cx);
+        Settings::update(move |s| s.catalog_origin = saved);
     }
 
     fn catalog_address_field(&self) -> AnyElement {

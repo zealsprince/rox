@@ -1436,6 +1436,10 @@ fn reseed_hand_written(edited: &Settings, cx: &mut App) -> Vec<&'static str> {
         applied.push("tempo_analysis");
     }
 
+    if crate::catalog::readdress(&edited.catalog_origin, cx) {
+        applied.push("catalog_origin");
+    }
+
     applied
 }
 

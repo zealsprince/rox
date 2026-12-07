@@ -1,5 +1,3 @@
-use rox_package::text::single_line;
-
 use crate::playlists::ExportTrack;
 
 pub fn to_pls(rows: &[ExportTrack]) -> String {
@@ -11,13 +9,7 @@ pub fn to_pls(rows: &[ExportTrack]) -> String {
         } else {
             -1
         };
-        let display = if row.artist.is_empty() {
-            row.title.clone()
-        } else {
-            format!("{} - {}", row.artist, row.title)
-        };
-        // A break in a tag would start a line the player reads as another key.
-        let display = single_line(&display, usize::MAX);
+        let display = row.display();
         out.push_str(&format!("File{n}={}\n", row.path));
         out.push_str(&format!("Title{n}={display}\n"));
         out.push_str(&format!("Length{n}={secs}\n"));

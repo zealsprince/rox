@@ -721,6 +721,20 @@ pub struct ExportTrack {
     pub duration_secs: i64,
 }
 
+impl ExportTrack {
+    /// The one line a playlist file shows for the track. A break in a tag would start a line the
+    /// player reads as another entry.
+    pub fn display(&self) -> String {
+        let display = if self.artist.is_empty() {
+            self.title.clone()
+        } else {
+            format!("{} - {}", self.artist, self.title)
+        };
+
+        rox_package::text::single_line(&display, usize::MAX)
+    }
+}
+
 pub fn export_rows(conn: &Connection, playlist_id: i64) -> rusqlite::Result<Vec<ExportTrack>> {
     let mut stmt = conn.prepare_cached(
         "SELECT t.path, t.title, t.artist, t.duration_ms

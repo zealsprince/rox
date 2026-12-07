@@ -421,3 +421,170 @@ impl Workspace {
         });
     }
 }
+
+pub(super) fn register_panels(state: &AppState, workspace: WeakEntity<Workspace>, cx: &mut App) {
+    let s = state.clone();
+    register_panel(cx, "library", move |_, _, info, window, cx| {
+        let config: LibraryConfig = panel::config_from_info(info);
+        Box::new(cx.new(|cx| LibraryPanel::new(s.clone(), config, window, cx)))
+    });
+
+    macro_rules! configured {
+        ($name:literal, $panel:ty) => {{
+            let s = state.clone();
+            register_panel(cx, $name, move |_, _, info, _, cx| {
+                let config = panel::config_from_info(info);
+                Box::new(cx.new(|cx| <$panel>::new(s.clone(), config, cx)))
+            });
+        }};
+    }
+
+    macro_rules! configured_windowed {
+        ($name:literal, $panel:ty) => {{
+            let s = state.clone();
+            register_panel(cx, $name, move |_, _, info, window, cx| {
+                let config = panel::config_from_info(info);
+                Box::new(cx.new(|cx| <$panel>::new(s.clone(), config, window, cx)))
+            });
+        }};
+    }
+
+    let s = state.clone();
+    register_panel(cx, "filter", move |_, _, info, window, cx| {
+        let config: FilterConfig = panel::config_from_info(info);
+        Box::new(cx.new(|cx| FilterPanel::new(s.clone(), config, window, cx)))
+    });
+
+    let s = state.clone();
+    register_panel(cx, "folder tree", move |_, _, info, window, cx| {
+        let config = panel::config_from_info(info);
+        Box::new(cx.new(|cx| FolderTreePanel::new(s.clone(), config, window, cx)))
+    });
+    configured!("seek", SeekStripPanel);
+    configured!("track info", TrackInfoPanel);
+    configured!("status", StatusPanel);
+    configured!("cover art", CoverArtPanel);
+    configured!("metadata", MetadataPanel);
+    configured!("lyrics", LyricsPanel);
+    configured!("biography", BiographyPanel);
+    configured!("output", OutputPanel);
+    configured_windowed!("history", HistoryPanel);
+    configured!("bookmarks", BookmarksPanel);
+
+    configured_windowed!("stations", StationsPanel);
+    configured_windowed!("source browser", SourceBrowserPanel);
+    configured_windowed!("queue", QueuePanel);
+    configured!("queue widget", QueueWidgetPanel);
+    configured!("custom controls", ControlsPanel);
+    configured!("eq widget", EqWidgetPanel);
+    configured!("stats widget", StatsWidgetPanel);
+    configured!("health widget", HealthWidgetPanel);
+    // The retired rating and favourite panels restore as track info cards. [compat]
+    for (name, piece) in [
+        ("rating", rox_panels::transport::InfoPiece::Rating),
+        ("favourite", rox_panels::transport::InfoPiece::Favourite),
+    ] {
+        let s = state.clone();
+        register_panel(cx, name, move |_, _, info, _, cx| {
+            let mut config: rox_panels::transport::TrackInfoConfig = panel::config_from_info(info);
+            config.items = vec![piece];
+            Box::new(cx.new(|cx| TrackInfoPanel::new(s.clone(), config, cx)))
+        });
+    }
+    configured_windowed!("playlists", PlaylistsPanel);
+
+    macro_rules! composite {
+        ($name:literal, $panel:ty) => {{
+            let s = state.clone();
+            let ws = workspace.clone();
+            register_panel(
+                cx,
+                $name,
+                move |dock_area, panel_state, info, window, cx| {
+                    let config = panel::config_from_info(info);
+                    let slots = composite::restore_slots(&dock_area, panel_state, window, cx);
+                    Box::new(
+                        cx.new(|cx| <$panel>::restore(s.clone(), ws.clone(), config, slots, cx)),
+                    )
+                },
+            );
+        }};
+    }
+    composite!("drawer", DrawerPanel);
+    composite!("group", GroupPanel);
+    composite!("overlay", OverlayPanel);
+    // "depth" was this panel's old name; saved layouts still use it.
+    composite!("depth", OverlayPanel);
+    composite!("slide", SlidePanel);
+
+    let s = state.clone();
+    let ws = workspace.clone();
+    register_panel(cx, "canvas", move |_, _, info, window, cx| {
+        let config = panel::config_from_info(info);
+        Box::new(cx.new(|cx| CanvasPanel::restore(s.clone(), ws.clone(), config, window, cx)))
+    });
+
+    let s = state.clone();
+    register_panel(cx, "album grid", move |_, _, info, window, cx| {
+        let config: GridConfig = panel::config_from_info(info);
+        Box::new(cx.new(|cx| GridPanel::new(s.clone(), config, window, cx)))
+    });
+
+    let s = state.clone();
+    register_panel(cx, "artist grid", move |_, _, info, window, cx| {
+        let config: ArtistGridConfig = panel::config_from_info(info);
+        Box::new(cx.new(|cx| ArtistGridPanel::new(s.clone(), config, window, cx)))
+    });
+
+    let s = state.clone();
+    register_panel(cx, "genre grid", move |_, _, info, window, cx| {
+        let config: GenreGridConfig = panel::config_from_info(info);
+        Box::new(cx.new(|cx| GenreGridPanel::new(s.clone(), config, window, cx)))
+    });
+
+    let s = state.clone();
+    register_panel(cx, "art view", move |_, _, info, window, cx| {
+        let config: ArtConfig = panel::config_from_info(info);
+        Box::new(cx.new(|cx| ArtPanel::new(s.clone(), config, window, cx)))
+    });
+
+    let s = state.clone();
+    register_panel(cx, "search", move |_, _, info, window, cx| {
+        let config: SearchConfig = panel::config_from_info(info);
+        Box::new(cx.new(|cx| SearchPanel::new(s.clone(), config, window, cx)))
+    });
+    configured!("playback", TransportPanel);
+    configured!("volume", VolumePanel);
+    configured!("spectrum", SpectrumPanel);
+    configured!("spectrogram", SpectrogramPanel);
+    configured!("oscilloscope", OscilloscopePanel);
+    configured!("waveform", WaveformPanel);
+    configured!("vu meter", VuPanel);
+
+    configured!("shader", ShaderPanel);
+    configured!("milkdrop", MilkdropPanel);
+    configured!("renderer", crate::panels::renderer::RendererPanel);
+    configured!("drag anchor", DragAnchorPanel);
+    configured!("spacer", SpacerPanel);
+    configured!("theme toggle", ThemeTogglePanel);
+
+    let s = state.clone();
+    let ws = workspace.clone();
+    register_panel(cx, "window controls", move |_, _, info, _, cx| {
+        let config: WindowControlsConfig = panel::config_from_info(info);
+        Box::new(cx.new(|cx| WindowControlsPanel::new(s.clone(), ws.clone(), config, cx)))
+    });
+    // The retired mini toggle panel restores as window controls. [compat]
+    let s = state.clone();
+    let ws = workspace.clone();
+    register_panel(cx, "mini toggle", move |_, _, info, _, cx| {
+        let mut config: WindowControlsConfig = panel::config_from_info(info);
+        config.items = vec![ControlItem::Mini];
+        Box::new(cx.new(|cx| WindowControlsPanel::new(s.clone(), ws.clone(), config, cx)))
+    });
+    let s = state.clone();
+    register_panel(cx, "menu", move |_, _, info, _, cx| {
+        let config: MenuConfig = panel::config_from_info(info);
+        Box::new(cx.new(|cx| MenuPanel::new(s.clone(), workspace.clone(), config, cx)))
+    });
+}

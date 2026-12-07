@@ -999,7 +999,7 @@ mod tests {
 
     #[test]
     fn every_catalog_kind_has_a_restore_builder() {
-        let source = include_str!("workspace.rs");
+        let source = include_str!("workspace/panels.rs");
         let start = source
             .find("fn register_panels(")
             .expect("workspace.rs registers the restore builders");
